@@ -251,6 +251,19 @@ export function Spotlight({
   }, [closing])
   const phase: 'open' | 'closing' | 'closed' = open ? 'open' : closing ? 'closing' : 'closed'
 
+  // The exit animation shows the panel as it was when it closed. A caller may
+  // stop computing once `open` is false (SpotlightSearch passes no sections and
+  // previews that return null while closed), and the query is kept across a
+  // close: with the live props, every close with a query (a chosen result or
+  // action, ⌘K, a click outside) would show "No results for <query>" and drop
+  // the preview for the whole fade. So the last open render's sections and
+  // preview function are held while closing.
+  const live = phase === 'open'
+  const [held, setHeld] = useState({ sections, preview })
+  if (live && (held.sections !== sections || held.preview !== preview)) setHeld({ sections, preview })
+  const viewSections = live ? sections : held.sections
+  const previewOf = live ? preview : held.preview
+
   const panelRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -286,11 +299,11 @@ export function Spotlight({
 
   const q = query.trim()
   const scopeDef = scopes.find((s) => s.id === scope)
-  const flat = sections.flatMap((s) => s.rows)
+  const flat = viewSections.flatMap((s) => s.rows)
   const groupStarts: number[] = []
   {
     let i = 0
-    for (const s of sections) { groupStarts.push(i); i += s.rows.length }
+    for (const s of viewSections) { groupStarts.push(i); i += s.rows.length }
   }
   const expanded = flat.length > 0 || q.length > 0
 
@@ -321,9 +334,9 @@ export function Spotlight({
   }, [fresh])
 
   // Keep the last results on screen while the body collapses.
-  const [shown, setShown] = useState({ sections, query })
-  if (expanded && (shown.sections !== sections || shown.query !== query)) setShown({ sections, query })
-  const view = expanded ? sections : shown.sections
+  const [shown, setShown] = useState({ sections: viewSections, query })
+  if (expanded && (shown.sections !== viewSections || shown.query !== query)) setShown({ sections: viewSections, query })
+  const view = expanded ? viewSections : shown.sections
   const viewQuery = expanded ? query : shown.query
 
   const pinnedIndex = pinned === null ? -1 : flat.findIndex((r) => r.key === pinned)
@@ -334,7 +347,7 @@ export function Spotlight({
   }
   const current = flat.length ? flat[activeIndex] : null
   const split = panelW >= 620
-  const currentPreview = split && current ? preview(current) : null
+  const currentPreview = split && current ? previewOf(current) : null
   const maxH = `min(${resultsHeight}px, calc(100vh - 15vh - 120px))`
 
   const applyHeight = useCallback(() => {
