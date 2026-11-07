@@ -45,8 +45,9 @@ function setup(overrides: Partial<SpotlightProps> = {}) {
     emptyHint: 'Try a broader term.',
     ...overrides,
   }
-  const { container } = render(<Spotlight {...props} />)
-  return { props, container, input: screen.queryByTestId('spotlight-input') as HTMLInputElement }
+  const { container, rerender } = render(<Spotlight {...props} />)
+  const again = (next: SpotlightProps) => rerender(<Spotlight {...next} />)
+  return { props, container, again, input: screen.queryByTestId('spotlight-input') as HTMLInputElement }
 }
 
 const activeKey = () => document.querySelector('[role=option][aria-selected=true]')?.getAttribute('data-key')
@@ -160,5 +161,39 @@ describe('Spotlight view', () => {
     expect(screen.getByTestId('spotlight-preview').textContent).toContain('Payment service')
     fireEvent.click(screen.getByText('Reveal in model'))
     expect(props.onChoose).toHaveBeenLastCalledWith(expect.objectContaining({ key: 'app:pay' }), 'meta')
+  })
+
+  // Regression: a caller that stops computing once closed (SpotlightSearch does)
+  // passes no sections and a preview that returns null, while the query is kept.
+  // The exit fade used to read those live props and show "No results for <query>".
+  it('keeps the last open frame on screen while it fades out', async () => {
+    const { props, input, container, again } = setup()
+    // The results change while open: the held frame is the last one, not the first.
+    const latest = { ...props, query: 'paym', sections: SECTIONS.slice(0, 2) }
+    again(latest)
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(activeKey()).toBe('app:form')
+    const keysOpen = [...document.querySelectorAll('[data-testid=spotlight-row]')].map((r) => r.getAttribute('data-key'))
+    expect(keysOpen).toEqual(['app:pay', 'app:form', 'system:gw'])
+
+    again({ ...latest, open: false, sections: [], preview: () => null })
+
+    expect(container.querySelector('.ms-spot--closing')).toBeTruthy()
+    expect(screen.queryByTestId('spotlight-empty')).toBeNull()
+    expect([...document.querySelectorAll('[data-testid=spotlight-row]')].map((r) => r.getAttribute('data-key'))).toEqual(keysOpen)
+    expect(activeKey()).toBe('app:form')
+    expect(screen.getByTestId('spotlight-preview').textContent).toContain('Payment form')
+
+    // Then it unmounts as before.
+    await waitFor(() => expect(container.innerHTML).toBe(''))
+  })
+
+  it('shows the new results when it opens again after a close', () => {
+    const { props, again } = setup()
+    again({ ...props, open: false, sections: [], preview: () => null })
+    const NEXT: SpotlightSection[] = [{ id: 'objects', label: 'Model objects', rows: [{ key: 'store:db', kind: 'store', title: 'Orders database' }] }]
+    again({ ...props, open: true, query: 'orders', sections: NEXT })
+    expect([...document.querySelectorAll('[data-testid=spotlight-row]')].map((r) => r.getAttribute('data-key'))).toEqual(['store:db'])
+    expect(screen.getByTestId('spotlight-preview').textContent).toContain('Orders database')
   })
 })

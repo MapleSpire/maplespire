@@ -102,6 +102,23 @@ describe('SpotlightSearch', () => {
     expect(screen.getByTestId('spotlight-section-recent').textContent).toContain('Payment service')
   })
 
+  // Regression: choosing a result closes the Spotlight with the query kept, and
+  // this container computes nothing while closed. The 150 ms exit fade used to
+  // render "No results for <query>" without a preview, on every chosen result.
+  it('fades out on the chosen result, not on an empty list', async () => {
+    render(<SpotlightSearch />)
+    type('payment')
+    expect(screen.getByTestId('spotlight-preview').textContent).toContain('Payment service')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(useUIStore.getState().searchOpen).toBe(false)
+
+    expect(document.querySelector('.ms-spot--closing')).toBeTruthy()
+    expect(screen.queryByTestId('spotlight-empty')).toBeNull()
+    expect(rowKeys()).toEqual(['app:pay', 'connection:c1'])
+    expect(screen.getByTestId('spotlight-preview').textContent).toContain('Payment service')
+    await waitFor(() => expect(screen.queryByTestId('spotlight')).toBeNull())
+  })
+
   it('keeps the query across a close, as the design specifies', () => {
     render(<SpotlightSearch />)
     type('orders')
