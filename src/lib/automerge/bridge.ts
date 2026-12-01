@@ -14,7 +14,7 @@
 
 import type { AutomergeUrl, DocHandle, DocHandleChangePayload, DocumentId } from '@automerge/automerge-repo'
 import { isValidAutomergeUrl } from '@automerge/automerge-repo'
-import { decodeChange, getActorId, getAllChanges, getHeads } from '@automerge/automerge'
+import { decodeChange, getActorId, getAllChanges, getChangesSince, getHeads, hasHeads, ImmutableString, view as viewAt } from '@automerge/automerge'
 import { useModelStore } from '../../stores/modelStore'
 import { undoHistory } from '../history/undoHistory'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
@@ -65,7 +65,7 @@ import {
   resolvedWorkspaceFor,
   type WorkspaceBinding,
 } from './workspaceBinding'
-import { applyCollectionReconcile, planCollectionReconcile, reconcile, reconcileIsNoop } from './reconcile'
+import { applyCollectionReconcile, planCollectionReconcile, reconcile, reconcileIsNoop, reconcileKey } from './reconcile'
 import { clearedOverlayEditsToRestore, mergeStoredRescues, rescuePatch, storeForm, type StoredOverlayRescue } from './overlayClearRescue'
 import { ResidentPendingWrites } from './residentPendingWrites'
 import { createResidentDebtDriver, type ResidentDebtAttempt, type ResidentDebtDriver, type ResidentDebtDriverState } from './residentDebtDriver'
@@ -88,7 +88,7 @@ import {
   MONOLITH_COLLECTIONS,
   entityKeyOf,
 } from './entityFamilies'
-import { applyDiagramViewFields, classifyDiagramViewEdit, ScopeEditTracker, setObjectScopesForReconcile, withObjectScopesAtBirth } from './diagramViewWrite'
+import { applyDiagramViewFields, classifyDiagramViewEdit, DIAGRAM_VIEW_FIELDS, objectScopesForReconcile, ScopeEditTracker, setObjectScopesForReconcile, withObjectScopesAtBirth } from './diagramViewWrite'
 import { syncModelIndex, resetModelIndexSync, applyOffWindowEditsToIndex, notifyServerInvalidation } from '../modelQuery/indexSync'
 import { isBootFromServerEnabled } from '../modelQuery/flag'
 import { isServerReadModelEnabled } from '../modelQuery/tierFlag'
@@ -107,6 +107,7 @@ import { fetchDiagramMeta, type DiagramBootstrap } from '../modelQuery/diagramMe
 import { fetchDiagramListPage } from '../modelQuery/diagrams'
 import { buildLocalDiagramRender } from '../modelQuery/diagramRenderLocal'
 import { publishAfterDurableFlush } from './durableReferences'
+import { createInboxStampClock, inboxWriteStampFields, INBOX_DELETED_STAMP, stampInboxFields } from './inboxStamps'
 import { MODEL_SHARD_SIZE, SHARD_SIZE } from './shardSizes'
 import {
   DeferredReferenceQueue,
@@ -185,7 +186,7 @@ import {
   persistPlacementIntentsNow,
   type PlacementIntentSnapshot,
 } from './placementIntents'
-import { isLowerConnectionId } from '../diagrams/lowerRouting'
+import { isLowerConnectionId, lowerRoutingFields } from '../diagrams/lowerRouting'
 import { DiagramCollectionCapture, planDiagramCollectionAck } from './diagramCollectionCapture'
 import {
   DiagramStubCapture,
@@ -246,6 +247,17 @@ import {
 import { isModelShardingEnabled, setModelSharding } from './shardingFlag'
 import { planShardAssignment, partitionByShard } from './shardRouting'
 import { planRegistryWrites } from './registryWritePlan'
+import { LocalDiagramEdits, type DiagramMetaStoreField } from './localDiagramEdits'
+import {
+  applyOwed,
+  diffDiagramDoc,
+  LocalDocEdits,
+  onlyFields,
+  owesField,
+  withMembers,
+  withoutFields,
+  type Owed,
+} from './localDocEdits'
 import {
   resolveOptionalRegistryWriteHead,
   resolveSummaryRegistryInitialDiagram,
@@ -275,7 +287,7 @@ import type {
   DecisionRecord,
 } from '../../types'
 import { appendMetaUrl, readMetaUrl, readMetaUrls, withMetaUrlView, writeMetaUrls } from './modelMetaUrls'
-
+import { mergeStoredOwedEdits, OwedDiagramDocEdits, type StoredOwedEdits } from './owedDiagramDocEdits'
 /**
  * The bridge between the Zustand model store (which the canvas/UI read & write)
  * and the Automerge documents (the system of record + real-time sync).
@@ -661,6 +673,267 @@ async function carryRepointedWork(booted: string, hydrated: Promise<void>, epoch
   }
 }
 
+/** The session (durable-ack epoch) whose fenced registry entries were re-homed. */
+let rehomedEpoch = -1
+/** Bounds of one re-homing pass: ledger documents loaded, registry documents
+ * handled, entries asked about. */
+const REHOME_MAX_LOADED = 32
+const REHOME_MAX_DOCUMENTS = 8
+const REHOME_MAX_ENTRIES = 400
+
+/**
+ * The registry keys THIS browser still owes the server in a registry
+ * document, read from its CHANGES, never from its merged state: a stale local
+ * copy also lists entries someone else deleted since, and adopting those would
+ * resurrect them.
+ *
+ * Only the changes of `writers` BEYOND `since` count (T-SUM-1 C):
+ * `since` is the frontier the server had acknowledged when the ledger entry
+ * opened (`DurableHeadLedger.sinceOf`). A change before it reached the server
+ * — under the same actor too: one tab writes online, then offline — and
+ * whatever another writer did to it since (a deletion) is the truth; counting
+ * it resurrected diagrams other writers deleted. An unknown frontier, or one
+ * this copy does not hold, answers null: nothing may be attributed.
+ *
+ * `created`: an entry an owed change PUT (the key assigned in `diagrams`);
+ * `edited`: an entry only an owed NESTED edit touched (a rename) — against a
+ * concurrent deletion of the key that edit is lost in Automerge itself;
+ * `deleted`: an entry an owed change removed.
+ */
+export function ownRegistryKeys(
+  doc: unknown,
+  writers: ReadonlySet<string>,
+  since: readonly string[] | null | undefined,
+): { created: Set<string>; edited: Set<string>; deleted: Set<string> } | null {
+  // An UNKNOWN base (an entry an older build persisted, before `since`
+  // existed — milestone C): every change of the entry's writers
+  // is attributed to the pending work, the milestone B rule. Returning null
+  // there switched the re-homing off for exactly the browsers defect (a) is
+  // about (an offline creation on a build before this one, reloaded here).
+  // The residual — such a browser's stale copy can re-home an acknowledged
+  // creation another writer deleted since — is that rule's, and only for
+  // ledgers persisted before this build (T-SUM-1 milestone C).
+  let owed: Set<string> | null = null
+  try {
+    if (since) {
+      if (!hasHeads(doc as never, [...since])) return null
+      owed = new Set(getChangesSince(doc as never, [...since]).map((raw) => decodeChange(raw).hash as string))
+    }
+  } catch {
+    return null
+  }
+  const created = new Set<string>()
+  const edited = new Set<string>()
+  const deleted = new Set<string>()
+  const diagramsMaps = new Set<string>()
+  // Any object created inside an entry (the entry map, its lists and maps)
+  // → that entry's key, so a nested edit at any depth is attributed.
+  const entryKey = new Map<string, string>()
+  for (const raw of getAllChanges(doc as never)) {
+    const change = decodeChange(raw) as unknown as {
+      actor: string; startOp: number; hash: string
+      ops: Array<{ action: string; obj: string; key?: string | null }>
+    }
+    const own = writers.has(change.actor) && (owed === null || owed.has(change.hash))
+    change.ops.forEach((op, index) => {
+      const opId = `${change.startOp + index}@${change.actor}`
+      if (op.obj === '_root' && op.key === 'diagrams' && op.action === 'makeMap') diagramsMaps.add(opId)
+      if (diagramsMaps.has(op.obj) && typeof op.key === 'string') {
+        if (op.action.startsWith('make')) entryKey.set(opId, op.key)
+        if (!own) return
+        // The LAST owed action on the key decides (changes come in causal
+        // order): a deletion then a re-creation (an undo) is a creation.
+        if (op.action === 'del') {
+          deleted.add(op.key)
+          created.delete(op.key)
+        } else {
+          created.add(op.key)
+          deleted.delete(op.key)
+        }
+        return
+      }
+      const key = entryKey.get(op.obj)
+      if (!key) return
+      if (op.action.startsWith('make')) entryKey.set(opId, key)
+      if (own) edited.add(key)
+    })
+  }
+  for (const key of edited) if (created.has(key) || deleted.has(key)) edited.delete(key)
+  return { created, edited, deleted }
+}
+
+/**
+ * T-SUM-1 defect (a), the JOURNAL-INDEPENDENT half. A diagram created offline
+ * on a workspace promoted meanwhile lives in a registry document this browser
+ * wrote and the server now fences: its local copy still waits in the durable
+ * ledger (`pending-durable-heads`, which survives the loss of the intent
+ * journal), and nothing would ever acknowledge it. Under the summary
+ * contract, each such document is read LOCALLY (bounded), and every entry
+ * THIS browser's actors CREATED after the frontier the server last
+ * acknowledged (`ownRegistryKeys` — never another writer's entry, never a
+ * stale key of the copy, never an own entry the server already held)
+ * that the server does not serve (`diagram-meta` answers 404) is adopted
+ * as session-local with its own DiagramDoc, so `writeSummaryLocalRegistry`
+ * re-homes it into the inbox. An own NESTED edit of an entry the server does
+ * not serve is another writer's deletion winning, and is dropped.
+ *
+ * The ledger entry is FORGOTTEN only when every own write was re-expressed
+ * that way AND every adopted entry is in an inbox flushed locally (M4): an
+ * own edit of a diagram the server serves, an own deletion, an entry the
+ * server could not be asked about, an unknown frontier or unknown writers
+ * keep it (an honest "saving", and the index a later fix finds the work by).
+ */
+async function rehomeFencedRegistryEntries(epoch: number): Promise<void> {
+  try {
+    const head = rootHandle?.doc()?.registryWriteUrl
+    const targets = new Set([head, ...summaryInboxUrls, ...(modelMetaHandle?.doc()?.registryInboxUrls ?? [])]
+      .filter((url): url is string => typeof url === 'string')
+      .map((url) => url.replace(/^automerge:/, '')))
+    // Only THIS workspace's waits: the ledger also keeps other workspaces'
+    // documents (dormant). An untagged entry matches only a session that
+    // cannot name its workspace either (`releaseSent`'s rule).
+    const booted = documentsWorkspaceKey()
+    const candidates = durableHeads.snapshot()
+      .filter((entry) => (durableHeads.workspaceOf(entry.documentId) ?? null) === booted)
+      .map((entry) => String(entry.documentId))
+      .filter((documentId) => !targets.has(documentId))
+      .slice(0, REHOME_MAX_LOADED)
+    let asked = 0
+    let handled = 0
+    for (const documentId of candidates) {
+      if (handled >= REHOME_MAX_DOCUMENTS) break
+      let handle: DocHandle<RegistryShard>
+      try {
+        handle = await findHeldRegistryShardHandle(`automerge:${documentId}`)
+      } catch {
+        continue
+      }
+      if (epoch !== durableAckEpoch || !started || !registrySummaryOnly) return
+      const doc = handle.doc()
+      // The budget counts REGISTRY documents only: fenced base shards wait in
+      // the same ledger and must not starve the registry.
+      if (!doc?.diagrams || typeof doc.diagrams !== 'object' || doc.registryInbox === 1) continue
+      handled += 1
+      const writers = durableHeads.writersOf(handle.documentId)
+      if (!writers || writers.size === 0) continue
+      // Only the changes the server never acknowledged; a frontier
+      // this copy does not hold adopts and forgets nothing, an ABSENT one (an
+      // older build's ledger) falls back to every own change.
+      const own = ownRegistryKeys(doc, writers, durableHeads.sinceOf(handle.documentId))
+      if (!own) continue
+      let complete = own.deleted.size === 0
+      const adopted: DiagramMeta[] = []
+      /** Ids that must be IN an inbox, flushed, before the ledger lets go (M4). */
+      const mustLand: string[] = []
+      for (const id of [...own.created, ...own.edited].sort()) {
+        const meta = doc.diagrams[id]
+        if (!meta || typeof meta !== 'object' || !meta.docUrl) continue
+        if (tombstoneDiagrams.has(id)) continue
+        // Already re-expressed into one of this browser's inboxes.
+        if (inboxHolding(id)) continue
+        if (summaryLocalDiagramIds.has(id)) { mustLand.push(id); continue }
+        if (asked >= REHOME_MAX_ENTRIES) { complete = false; break }
+        asked += 1
+        let served: DiagramBootstrap | undefined
+        let failed = false
+        try {
+          served = await fetchDiagramMeta(id)
+        } catch {
+          failed = true
+        }
+        // Re-checked after EVERY await, the failed one included (R5).
+        if (epoch !== durableAckEpoch) return
+        if (failed) { complete = false; continue }
+        if (own.created.has(id)) {
+          // A creation the server serves reached it (an earlier re-homing
+          // folded it): re-expressed. One it does not serve is adopted.
+          if (!served) {
+            adopted.push({ ...(meta as DiagramMeta), id })
+            mustLand.push(id)
+          }
+        } else if (served) {
+          // An own edit of a diagram the server serves: not re-expressed here
+          // (an honest "saving").
+          complete = false
+        }
+        // An own edit of an entry the server does not serve: another writer
+        // deleted it, and the deletion wins (Automerge's own rule for a nested
+        // edit against a deletion of the key) — nothing to re-home.
+      }
+      if (epoch !== durableAckEpoch || !started || !registrySummaryOnly) return
+      if (adopted.length) {
+        withRemote(() => {
+          const state = useModelStore.getState()
+          const have = new Set(state.diagrams.map((diagram) => diagram.id))
+          const created: Diagram[] = adopted
+            .filter((meta) => !have.has(meta.id))
+            .map((meta) => ({
+              id: meta.id, name: meta.name, type: meta.type,
+              objectIds: [...(meta.objectIds ?? [])], connectionIds: [...(meta.connectionIds ?? [])],
+              groupIds: [...(meta.groupIds ?? [])], layouts: {},
+              ...(meta.parentObjectId !== undefined ? { parentObjectId: meta.parentObjectId } : {}),
+            }) as Diagram)
+          for (const meta of adopted) {
+            docUrlById.set(meta.id, meta.docUrl)
+            summaryLocalDiagramIds.add(meta.id)
+          }
+          if (created.length) {
+            const diagrams = [...state.diagrams, ...created]
+            localDiagramHold.noteCreated(diagrams, state.diagrams)
+            useModelStore.setState({ diagrams })
+            stubCapture.seed(diagrams)
+          }
+        })
+        console.info(JSON.stringify({ event: 'registry.fenced_entries_rehomed', documentId, count: adopted.length }))
+        scheduleWrite('normal')
+      }
+      // M4: the ledger is the index this work is found again by. It lets the
+      // document go only once every re-homed entry is IN an inbox of this
+      // browser and that inbox is flushed locally (the write is debounced
+      // and gated on the DiagramDoc's own durability); otherwise it keeps it —
+      // an honest "saving", redone idempotently by the next session.
+      if (complete && mustLand.length) {
+        const landed = await rehomedEntriesLanded(mustLand, epoch)
+        if (epoch !== durableAckEpoch || !started) return
+        if (!landed) complete = false
+      }
+      if (complete) durableHeads.forget([handle.documentId])
+    }
+  } catch (error) {
+    console.warn('re-homing fenced registry entries failed', error)
+  }
+}
+
+/** One of this browser's inboxes that holds `id`, if any. */
+function inboxHolding(id: string): DocHandle<RegistryShard> | undefined {
+  return shardHandles.find((handle) => summaryInboxUrls.has(handle.url) && Boolean(handle.doc()?.diagrams?.[id]))
+}
+
+/** How long the re-homing waits for its entries to reach an inbox (M4). */
+const REHOME_LAND_TIMEOUT_MS = 5_000
+const REHOME_LAND_POLL_MS = 50
+
+/** True once every id is in an inbox of this browser and those inboxes are
+ * flushed to local storage; false past the bound or when the session ends. */
+async function rehomedEntriesLanded(ids: readonly string[], epoch: number): Promise<boolean> {
+  const deadline = Date.now() + REHOME_LAND_TIMEOUT_MS
+  for (;;) {
+    if (epoch !== durableAckEpoch || !started) return false
+    const holders = ids.map((id) => inboxHolding(id))
+    if (holders.every(Boolean)) {
+      const documentIds = [...new Set(holders.map((holder) => holder!.documentId))]
+      try {
+        await repo.flush(documentIds)
+      } catch {
+        return false
+      }
+      return epoch === durableAckEpoch
+    }
+    if (Date.now() >= deadline) return false
+    await new Promise((resolve) => setTimeout(resolve, REHOME_LAND_POLL_MS))
+  }
+}
+
 /** The documents among `workspace`'s SENT carriers that that workspace's
  * server holds, asked in batches the endpoint accepts. Throws when it cannot
  * be asked (the caller's "unknown"). */
@@ -968,7 +1241,7 @@ async function runDurableAcknowledgement(): Promise<void> {
   }
 }
 
-function trackDurableHandle<T>(handle: DocHandle<T>, localChange = false): void {
+function trackDurableHandle<T>(handle: DocHandle<T>, localChange = false, since?: readonly string[]): void {
   const doc = handle.doc()
   if (!doc) return
   // Tagged with the workspace the document belongs to; an unknown one leaves
@@ -977,8 +1250,11 @@ function trackDurableHandle<T>(handle: DocHandle<T>, localChange = false): void 
   // copy by the entry's own writers, never by the bounded actor journal. Any
   // other mark (a creation, a resumed handle whose content an earlier page load
   // wrote) leaves them unknown: nothing filtered.
+  // `since` (T-SUM-1 C): the frontier an entry this mark OPENS starts from —
+  // the heads before a local change, `[]` for a creation; unknown for any
+  // other mark.
   durableHeads.mark(handle.documentId, getHeads(doc as never), documentsWorkspaceKey() ?? undefined,
-    localChange ? getActorId(doc as never) : undefined)
+    localChange ? getActorId(doc as never) : undefined, since)
   activeDocumentShare.pin(handle.documentId, 'durability-pending')
   queueDurableLedgerPersistence()
   if (syncTransportConnected) useAutomergeStatus.getState().setStatus('saving')
@@ -986,7 +1262,7 @@ function trackDurableHandle<T>(handle: DocHandle<T>, localChange = false): void 
 }
 
 function trackCreatedHandle<T>(handle: DocHandle<T>): DocHandle<T> {
-  trackDurableHandle(handle)
+  trackDurableHandle(handle, false, [])
   return handle
 }
 
@@ -1001,6 +1277,258 @@ const docUrlById = new Map<string, string>()
 function forgetDiagramDocUrl(id: string): void {
   docUrlById.delete(id)
   unpublishedDiagramDocs.forget(id)
+  if (owedDiagramDocEdits.has(id)) {
+    owedDiagramDocEdits.forget(id)
+    schedulePersistOwedDiagramDocEdits()
+  }
+}
+/** T-SUM-1c: the scalar fields a local edit changed that the diagram's
+ * DiagramDoc does not hold yet (`owedDiagramDocEdits.ts`). */
+const owedDiagramDocEdits = new OwedDiagramDocEdits()
+/** T-SUM-1c: the share role under which an owed edit's document is resolved;
+ * given back once the edit is written (the write's own `durability-pending`
+ * lease keeps the document announced until the server holds it). */
+const OWED_DIAGRAM_DOC_ROLE = 'owed-diagram-edit'
+/** T-SUM-1c: the ids whose DiagramDoc is being resolved for an owed edit,
+ * each with the token of the request in flight (a request of an earlier
+ * session settling late must not release this one's). */
+const resolvingOwedDiagramDocs = new Map<string, symbol>()
+/** T-SUM-1c: a resolution that failed is asked again on its
+ * own, 2 s doubling to 60 s, not only at the next unrelated edit. */
+const OWED_DRAIN_RETRY_MIN_MS = 2_000
+const OWED_DRAIN_RETRY_MAX_MS = 60_000
+/** T-SUM-1c: DiagramDocs resolved at once for owed edits. */
+const OWED_DRAIN_CONCURRENCY = 4
+/** T-SUM-1c: how long an owed edit waits for its diagram to be
+ * located again (the overlay rescues' wait, `OVERLAY_RESCUE_WAIT_MS`). */
+const OWED_DIAGRAM_DOC_EDIT_MAX_AGE_MS = 7 * 24 * 60 * 60_000
+let owedDrainRetryMs = OWED_DRAIN_RETRY_MIN_MS
+let owedDrainRetryTimer: ReturnType<typeof setTimeout> | null = null
+/** T-SUM-1c: the owed edits survive a reload — persisted under
+ * this key, read back at boot (`hydrateOwedDiagramDocEdits`). */
+const OWED_DIAGRAM_DOC_EDITS_KEY = 'owed-diagram-doc-edits:v1'
+let owedPersistTimer: ReturnType<typeof setTimeout> | null = null
+let owedPersistence: Promise<void> = Promise.resolve()
+
+/** T-SUM-1c: the owed edits' changes since the last call, written to the
+ * persisted mirror as ONE read-modify-write per entry (`mergeStoredOwedEdits`):
+ * this tab's fields added, the ones it finished removed — each removal only
+ * of the entry it retired (a stored one with a newer edit time, another
+ * tab's, stays). Never this memory written over the key (`silent-failures.md`:
+ * a mirror written from memory before memory has read it deletes it). */
+function persistOwedDiagramDocEdits(): void {
+  if (owedPersistTimer) {
+    clearTimeout(owedPersistTimer)
+    owedPersistTimer = null
+  }
+  const { upserts, removals } = owedDiagramDocEdits.takePersistence()
+  if (Object.keys(upserts).length === 0 && removals.length === 0) return
+  const store = durableLedgerStore ?? workspaceKvStore()
+  owedPersistence = owedPersistence.catch(() => undefined).then(async () => {
+    await store.update<StoredOwedEdits>(OWED_DIAGRAM_DOC_EDITS_KEY, (stored) => mergeStoredOwedEdits(stored, upserts, removals))
+  }).catch((error) => { console.warn('[bridge] owed diagram edits could not be persisted', error) })
+}
+
+/** Debounced: a rename is typed one keystroke at a time. */
+function schedulePersistOwedDiagramDocEdits(): void {
+  if (owedPersistTimer) return
+  owedPersistTimer = setTimeout(() => {
+    owedPersistTimer = null
+    persistOwedDiagramDocEdits()
+  }, 250)
+}
+
+/** Boot: the owed edits an earlier session (or another tab) left. */
+async function hydrateOwedDiagramDocEdits(epoch: number, store: KvStore): Promise<void> {
+  const stored = await store.get<unknown>(OWED_DIAGRAM_DOC_EDITS_KEY).catch(() => undefined)
+  if (epoch !== durableAckEpoch) return
+  // An adopted entry goes through the recency rule wherever it is written
+  // (`settleOwedDiagramDocEdits`): one this session already settled holds
+  // in the document, or yields there to the newer value.
+  owedDiagramDocEdits.adopt(stored)
+  if (owedDiagramDocEdits.size > 0 && started) armOwedDrainRetry()
+}
+
+/** T-SUM-1c: whether another write changed `key` in `doc` after
+ * `at` (ms): the document as of the last change made at or before that
+ * second, against the document now. Automerge change times are whole seconds
+ * of their writer's clock; a change in the same second counts as older (the
+ * edit is written). Read only for a LATE write whose document holds a value
+ * the edit never saw. */
+function diagramDocFieldChangedSince(doc: unknown, key: string, at: number): boolean {
+  const cutoff = Math.floor(at / 1000)
+  const kept = getAllChanges(doc as never).map((raw) => decodeChange(raw)).filter((change) => (change.time ?? 0) <= cutoff)
+  const depended = new Set(kept.flatMap((change) => change.deps))
+  const heads = kept.map((change) => change.hash).filter((hash) => !depended.has(hash))
+  const before = heads.length > 0 ? (viewAt(doc as never, heads as never) as Record<string, unknown>)[key] : undefined
+  const now = (doc as Record<string, unknown>)[key]
+  // An immutable string reads as an object carrying `val`; text reads as a string.
+  const plain = (value: unknown) => (value instanceof ImmutableString ? value.val : value)
+  return plain(before) !== plain(now)
+}
+
+/** T-SUM-1c: write what `id`'s DiagramDoc is owed into `handle` — a
+ * document resolved AFTER the edit (by the drain, or by an open that attaches
+ * it), so a field it holds with a value the edit never saw is written only if
+ * no change to it is newer than the edit; otherwise the newer edit wins and
+ * the owed one is dropped (the recency rule). Nothing while
+ * the epoch hop holds the writes (the next pass does it), nothing into a
+ * document that has not materialized; a diagram deleted meanwhile owes
+ * nothing. */
+function settleOwedDiagramDocEdits(id: string, handle: DocHandle<DiagramDoc>): void {
+  if (!owedDiagramDocEdits.has(id) || writesPausedByHop) return
+  if (tombstoneDiagrams.has(id)) {
+    owedDiagramDocEdits.forget(id)
+    schedulePersistOwedDiagramDocEdits()
+    return
+  }
+  const doc = handle.doc() as unknown as Record<string, unknown> | undefined
+  if (!doc) return
+  if (!owedDiagramDocEdits.differs(id, doc)) return
+  const plan = owedDiagramDocEdits.planLateWrite(id, doc, (key, at) => diagramDocFieldChangedSince(doc, key, at))
+  for (const key of plan.yield) owedDiagramDocEdits.dropField(id, key)
+  if (plan.write.length > 0) {
+    changeAndTrack(handle, (draft) => owedDiagramDocEdits.applyTo(id, draft as unknown as Record<string, unknown>, plan.write))
+  }
+  if (plan.yield.length > 0) {
+    adoptNewerDiagramDocFields(id, plan.yield, doc)
+    schedulePersistOwedDiagramDocEdits()
+  }
+}
+
+/** T-SUM-1c: a field yielded to a newer edit takes the document's value in
+ * this client's own copies — the store, the summary window and its bootstrap
+ * — so neither the screen nor the next write pass (which writes the store
+ * into the inbox and, for the active diagram, the document) brings the older
+ * value back. */
+function adoptNewerDiagramDocFields(id: string, keys: readonly string[], doc: Readonly<Record<string, unknown>>): void {
+  const patchOf = (record: Record<string, unknown>): Record<string, unknown> => {
+    const next = { ...record }
+    for (const key of keys) {
+      const value = doc[key]
+      const plain = value instanceof ImmutableString ? value.val : value
+      if (plain === undefined) delete next[key]
+      else next[key] = plain
+    }
+    return next
+  }
+  const windowIndex = serverRegistryDiagrams.findIndex((meta) => meta.id === id)
+  if (windowIndex >= 0) serverRegistryDiagrams[windowIndex] = patchOf(serverRegistryDiagrams[windowIndex] as unknown as Record<string, unknown>) as unknown as DiagramMeta
+  const bootstrap = serverDiagramBootstraps.get(id)
+  if (bootstrap) serverDiagramBootstraps.set(id, { ...bootstrap, diagram: patchOf(bootstrap.diagram as unknown as Record<string, unknown>) as unknown as Diagram })
+  const diagrams = useModelStore.getState().diagrams
+  if (diagrams.some((diagram) => diagram.id === id)) {
+    withRemote(() => useModelStore.setState({
+      diagrams: useModelStore.getState().diagrams.map((diagram) => (
+        diagram.id === id ? patchOf(diagram as unknown as Record<string, unknown>) as unknown as Diagram : diagram
+      )),
+    }))
+  }
+}
+
+function armOwedDrainRetry(): void {
+  if (owedDrainRetryTimer || !started) return
+  const epoch = durableAckEpoch
+  const delay = owedDrainRetryMs
+  owedDrainRetryMs = Math.min(OWED_DRAIN_RETRY_MAX_MS, owedDrainRetryMs * 2)
+  owedDrainRetryTimer = setTimeout(() => {
+    owedDrainRetryTimer = null
+    if (!started || epoch !== durableAckEpoch) return
+    drainOwedDiagramDocEdits()
+    // Still owed (a document not resolvable yet, a url not known yet: a
+    // debt read back at boot before the registry index): ask again later.
+    if (owedDiagramDocEdits.size > 0) armOwedDrainRetry()
+  }, delay)
+}
+
+function stopOwedDiagramDocEdits(): void {
+  // What this session changed reaches the mirror before memory goes.
+  persistOwedDiagramDocEdits()
+  if (owedDrainRetryTimer) clearTimeout(owedDrainRetryTimer)
+  owedDrainRetryTimer = null
+  owedDrainRetryMs = OWED_DRAIN_RETRY_MIN_MS
+  owedDiagramDocEdits.clear()
+  resolvingOwedDiagramDocs.clear()
+}
+
+/** T-SUM-1c: every owed edit whose diagram is not the ATTACHED active one
+ * (flushWrite writes that document itself, step 3) goes to its DiagramDoc,
+ * resolved for it: the document of a diagram whose open has not attached yet
+ * (the first paint waits for the server's render), of one the user left
+ * before the attach, or of one renamed from the Diagrams list. Called at the
+ * START of a write pass; the document is written when it resolves, after
+ * that pass wrote the registry meta, so the edit is retired there. */
+function drainOwedDiagramDocEdits(): void {
+  // Only under a summary registry (a debt read back on a workspace demoted
+  // since writes nothing), and never while the hop holds the writes.
+  if (!registrySummaryOnly || writesPausedByHop) return
+  const expiredBefore = Date.now() - OWED_DIAGRAM_DOC_EDIT_MAX_AGE_MS
+  for (const id of owedDiagramDocEdits.ids()) {
+    if (id === activeDiagramId && activeDiagramHandle) {
+      // The attached document, held: the recency rule runs here on every
+      // pass, before step 3 writes the store into it — an attach whose own
+      // settle the hop held off, or a debt read back after the attach, is
+      // arbitrated all the same.
+      settleOwedDiagramDocEdits(id, activeDiagramHandle)
+      continue
+    }
+    if (tombstoneDiagrams.has(id)) {
+      owedDiagramDocEdits.forget(id)
+      schedulePersistOwedDiagramDocEdits()
+      continue
+    }
+    // A debt this browser could not place for a week (its diagram never
+    // located again) is given up, as the overlay rescues are.
+    if (owedDiagramDocEdits.dropOlderThan(id, expiredBefore)) schedulePersistOwedDiagramDocEdits()
+    if (!owedDiagramDocEdits.has(id)) continue
+    const url = docUrlById.get(id)
+    if (!url || resolvingOwedDiagramDocs.has(id) || !isValidAutomergeUrl(url)) continue
+    // Bounded fan-out: a bulk edit of many diagrams resolves
+    // their documents a few at a time; each one settled starts the next.
+    if (resolvingOwedDiagramDocs.size >= OWED_DRAIN_CONCURRENCY) return
+    const token = Symbol(id)
+    resolvingOwedDiagramDocs.set(id, token)
+    const epoch = durableAckEpoch
+    let settled = false
+    void findDiagramHandle(url, OWED_DIAGRAM_DOC_ROLE).then((handle) => {
+      // A stopped bridge, another session, a diagram re-pointed or
+      // forgotten meanwhile: not this edit's document any more.
+      if (!started || epoch !== durableAckEpoch || docUrlById.get(id) !== url) return
+      settleOwedDiagramDocEdits(id, handle)
+      owedDiagramDocEdits.retire(id, handle.doc() as unknown as Record<string, unknown> | undefined)
+      schedulePersistOwedDiagramDocEdits()
+      if (owedDiagramDocEdits.has(id)) {
+        // Still owed (the hop held the writes, the document has not
+        // materialized): the timer asks again, never this request's own
+        // completion (that re-drained the same id in a loop).
+        armOwedDrainRetry()
+      } else {
+        owedDrainRetryMs = OWED_DRAIN_RETRY_MIN_MS
+        settled = true
+      }
+    }).catch((error: unknown) => {
+      // Stays owed (and overlaid); asked again on its own.
+      console.warn('[bridge] the DiagramDoc an edit is owed to did not resolve', id, error)
+      if (started && epoch === durableAckEpoch) armOwedDrainRetry()
+    }).finally(() => {
+      // Only this request's own bookkeeping: a later session's request for
+      // the same id (and its lease) is not this one's to end.
+      if (resolvingOwedDiagramDocs.get(id) !== token) return
+      resolvingOwedDiagramDocs.delete(id)
+      releaseDocumentRequest(url as AutomergeUrl, OWED_DIAGRAM_DOC_ROLE)
+      // The next one waiting behind the cap starts only once THIS id is no
+      // longer owed: every re-drain follows a debt that shrank, so it ends.
+      if (settled && started && epoch === durableAckEpoch) drainOwedDiagramDocEdits()
+    })
+  }
+}
+
+/** T-SUM-1c: at the END of a write pass, the attached active document holds
+ * what the pass wrote, and so does this client's registry meta for it. */
+function retireOwedActiveDiagramDocEdits(): void {
+  if (!activeDiagramId || !activeDiagramHandle || !owedDiagramDocEdits.has(activeDiagramId)) return
+  owedDiagramDocEdits.retire(activeDiagramId, activeDiagramHandle.doc() as unknown as Record<string, unknown> | undefined)
+  schedulePersistOwedDiagramDocEdits()
 }
 /** id → shard url that holds this diagram's meta. */
 const shardByDiagramId = new Map<string, string>()
@@ -1062,7 +1590,12 @@ class SummaryContractBootError extends Error {
 let workspaceContractStale = false
 let serverRegistryDiagrams: DiagramMeta[] = []
 const serverDiagramBootstraps = new Map<string, DiagramBootstrap>()
+/** T-SUM-1: the client's WRITE TARGET on a summary workspace — its own
+ * registry inbox, never the server-owned registry head. */
 let summaryRegistryWriteUrl: string | null = null
+/** Every inbox of this client loaded this session (the current one and any
+ * it filled earlier). The root's head, when loaded, is a read-only witness. */
+const summaryInboxUrls = new Set<string>()
 /** Diagram ids explicitly created by this client while only a bounded registry
  * window is resident. This is the proof required to mutate registry membership;
  * absence from the window alone is never treated as a deletion. */
@@ -1309,6 +1842,41 @@ export function __resetBootCachedRootFallbackForTest(): void {
  * allowed to acknowledge an intent. Production never calls this. */
 export function __summaryRegistryMetasForTest(): DiagramMeta[] {
   return summaryRegistryMetas()
+}
+
+/** TEST-ONLY (T-SUM-1c): the diagram ids an edit is still owed to. */
+/** T-ORD-CREATE-LOSS: entries `localDiagramEdits` still owes (test probe). */
+export function __localDiagramEditsSizeForTest(): number {
+  return localDiagramEdits.size
+}
+/** T-ORD-DOC-FIELDS: diagrams `localDocEdits` holds a record for (test probe). */
+export function __localDocEditsSizeForTest(): number {
+  return localDocEdits.size
+}
+
+export function __owedDiagramDocEditsForTest(): string[] {
+  return owedDiagramDocEdits.ids()
+}
+
+/** TEST-ONLY (T-SUM-1): the summary write state — session-local ids, the
+ * write target and the inboxes loaded. */
+export function __summaryWriteStateForTest(): {
+  local: string[]; target: string | null; inboxes: string[]; shards: string[]; shardOf: Record<string, string>
+} {
+  return {
+    local: [...summaryLocalDiagramIds],
+    target: summaryRegistryWriteUrl,
+    inboxes: [...summaryInboxUrls],
+    shards: shardHandles.map((handle) => handle.url),
+    shardOf: Object.fromEntries(shardByDiagramId),
+  }
+}
+
+/** TEST-ONLY (T-SUM-1 C, I2): the epoch hop's `assign` step alone — the
+ * session's ModelMeta handle replaced, nothing else. Production never calls
+ * this; the hop does the same assignment (`swapEpoch`). */
+export function __replaceModelMetaHandleForTest(handle: DocHandle<ModelMeta> | null): void {
+  modelMetaHandle = handle
 }
 
 /** TEST-ONLY: how many document heads the durable ledger is still waiting on.
@@ -1898,6 +2466,17 @@ const smallCapture = new SmallCollectionCapture()
 const DIAGRAM_INTENT_KINDS = DIAGRAM_COLLECTION_INTENT_KINDS
 const diagramCapture = new DiagramCollectionCapture()
 const stubCapture = new DiagramStubCapture()
+/** T-ORD-CREATE-LOSS: what this session changed in the diagrams slice — the
+ * only removals and the only meta fields the registry write pass may express
+ * from the store (`localDiagramEdits.ts`). Fed by `onStoreChange`, local
+ * changes only. */
+const localDiagramEdits = new LocalDiagramEdits()
+/** T-ORD-DOC-FIELDS: what this session changed in each diagram's DiagramDoc
+ * fields, down to the leaf — under boot-from-server the only places flushWrite
+ * writes into the open document from the store (`localDocEdits.ts`). Fed by
+ * `onStoreChange`, local changes only, and by the replays that re-express
+ * this browser's own journaled edits. */
+const localDocEdits = new LocalDocEdits()
 /** Diagram ids whose freshly created DiagramDoc has not yet been confirmed
  * durable by `repo.flush` — their registry meta (the docUrl pointer) is NOT
  * placed until it has. This enforces the create→flush→publish invariant on
@@ -2380,6 +2959,10 @@ async function ensureModelSharded(): Promise<boolean> {
 
   if (root.modelMetaUrl && isValidAutomergeUrl(root.modelMetaUrl)) {
     modelMetaHandle = await findModelMetaHandle(root.modelMetaUrl)
+    // T-SUM-1 C (I2): an inbox installed (or minted) before the ModelMeta
+    // resolved — `installRecordedRegistryInbox` runs earlier in the boot — is
+    // declared now, not at the next session.
+    declarePendingRegistryInboxes()
     // The epoch this session booted on: a root repointing away from it
     // starts the live hop (step 1, `maybeStartEpochHop`).
     bootedMetaUrl = root.modelMetaUrl
@@ -2936,6 +3519,9 @@ async function swapEpoch(next: EpochHandles, retired: readonly string[] = []): P
   // pointer held on the meta it left. A cut shard of this browser's is an epoch
   // document like the others now.
   for (const url of cutOwn) locallyCreatedModelShardUrls.delete(url)
+  // T-SUM-1 C (I2): this browser's inboxes are declared in the meta it now
+  // writes, whatever the meta it left knew of them.
+  declarePendingRegistryInboxes()
   const nextPredecessor = predecessorIdOf(next.meta.doc())
   if (nextPredecessor === prevMeta.documentId) supersededMetaDocumentIds.add(prevMeta.documentId)
   // The link is persisted (a reload walks it without a load).
@@ -3906,11 +4492,22 @@ function writeHeldReference(reference: DeferredReference, epoch: number): boolea
     // the epoch bump in startBridge), so the epoch test above already rules
     // out another root, and a resumed entry for another root is given up
     // before it is held (resumeHeldReferences).
+    // T-SUM-1 (1): a held "write head" (queued by an older build) is never
+    // written into the root — the client does not mint the registry head. It
+    // is declared as this client's inbox, which the server folds.
+    // Under the SUMMARY contract the same holds for a classic overflow shard
+    // held from an earlier (ordinary) session: the root is server-managed and
+    // will never name it, so its diagrams reach the server as an inbox.
+    if (reference.writeHead || registrySummaryOnly) {
+      const meta = modelMetaHandle
+      if (!meta) return false
+      declareRegistryInbox(meta, reference.url)
+      return true
+    }
     const root = rootHandle
     if (!root) return false
     changeAndTrack(root, (draft) => {
       if (!draft.shardUrls.includes(reference.url)) draft.shardUrls.push(reference.url)
-      if (reference.writeHead) draft.registryWriteUrl = reference.url
     })
     return true
   }
@@ -5190,13 +5787,24 @@ async function resumeDeferredRegistryShardReferences(root: DocHandle<RootDoc>): 
     holderDocumentId: root.documentId,
     holderName: 'root',
     lost: 'its diagrams are lost to this workspace',
-    isPublished: (reference) => Boolean(doc?.shardUrls.includes(reference.url)),
+    isPublished: (reference) => Boolean(doc?.shardUrls.includes(reference.url))
+      || ((reference.writeHead || registrySummaryOnly)
+        && Boolean(modelMetaHandle?.doc()?.registryInboxUrls?.includes(reference.url))),
     find: (url) => findHeldRegistryShardHandle(url),
     onResumed: (reference, handle) => {
       if (!shardHandles.some((loaded) => loaded.url === handle.url)) shardHandles.push(handle)
       attachShardListener(handle)
       // This browser chose it as the write head; its own metas live there.
-      if (reference.writeHead && registrySummaryOnly) summaryRegistryWriteUrl = handle.url
+      // An older build minted it as a summary "write head"; it is this
+      // client's INBOX now (T-SUM-1), published into ModelMeta, not the root.
+      if (registrySummaryOnly) {
+        // T-SUM-1: this browser's own document — its inbox now (writable by it).
+        // Never a document the root lists: those are fenced baseline shards.
+        if (!doc?.shardUrls.includes(handle.url)) {
+          if (reference.writeHead || !summaryRegistryWriteUrl) summaryRegistryWriteUrl = handle.url
+          summaryInboxUrls.add(handle.url)
+        }
+      }
     },
   })
 }
@@ -5627,6 +6235,11 @@ async function replaySmallCollectionIntents(): Promise<void> {
             ? { ...diagram, groupIds: diagram.groupIds.filter((id) => !deletedGroupIds.has(id)) }
             : diagram)
           : s.diagrams
+        // T-ORD-CREATE-LOSS: the strip is this browser's
+        // replayed delete, under withRemote — owed to the registry pass.
+        if (!registrySummaryOnly && diagrams !== s.diagrams) localDiagramEdits.note(s.diagrams, diagrams)
+        // T-ORD-DOC-FIELDS: and to the open DiagramDoc's composition.
+        if (diagrams !== s.diagrams) noteLocalDocEdits(s, { ...s, diagrams })
         useModelStore.setState({ groups, domains, tags, decisionRecords, diagrams })
         smallCapture.seed({
           ...(touched('group') ? { group: groups } : {}),
@@ -5968,6 +6581,17 @@ async function replayDiagramStubIntents(): Promise<void> {
           localDiagramHold.noteCreated(diagrams, s.diagrams)
           if (registrySummaryOnly) for (const diagram of created) captureSummaryLocalDiagram(diagram)
         }
+        // T-SUM-1 defect (a): a replayed creation whose diagram is ALREADY on
+        // screen (its own local DiagramDoc reopened it) is not in the server's
+        // registry and not session-local — nothing would ever write its meta.
+        // Adopt it, so `writeSummaryLocalRegistry` places it in the inbox.
+        if (registrySummaryOnly) {
+          for (const snapshot of plan.replayCreates) {
+            if (!have.has(snapshot.id) || summaryLocalDiagramIds.has(snapshot.id)) continue
+            if (serverRegistryDiagrams.some((meta) => meta.id === snapshot.id)) continue
+            summaryLocalDiagramIds.add(snapshot.id)
+          }
+        }
         // Summary mode writes metas only for ids in summaryLocalDiagramIds —
         // a per-session memo the crash erased. Re-admit every replayed id
         // whose meta lives in a locally loaded shard (write-head), or the
@@ -5980,6 +6604,13 @@ async function replayDiagramStubIntents(): Promise<void> {
             if (currentMetaStubs.has(id)) summaryLocalDiagramIds.add(id)
           }
         }
+        // T-ORD-CREATE-LOSS: the replay re-expresses THIS
+        // browser's journaled edits — under `withRemote`, which
+        // `onStoreChange` skips — so they are owed to the registry pass here,
+        // or a replayed rename or delete would never reach the shards.
+        if (!registrySummaryOnly) localDiagramEdits.note(s.diagrams, diagrams, [], plan.replayDeletes)
+        // T-ORD-DOC-FIELDS: and to the DiagramDoc fields it patches.
+        noteLocalDocEdits(s, { ...s, diagrams })
         useModelStore.setState({ diagrams })
         stubCapture.seed(diagrams)
       })
@@ -6050,6 +6681,12 @@ async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }):
     // either, and each pass self-guards on its carrier being resident.
     scheduleDiagramCollectionReplay()
     scheduleDiagramStubReplay()
+    // T-SUM-1 defect (a): once per session, the journal-independent re-homing
+    // of registry entries a fenced document holds (see the function).
+    if (registrySummaryOnly && rehomedEpoch !== epoch) {
+      rehomedEpoch = epoch
+      void rehomeFencedRegistryEntries(epoch)
+    }
     // Remote-delete anti-entropy: the junction IS the crash-recovery path —
     // a sweep aborted by a kill re-runs here at the next boot/reconnect.
     scheduleDiagramAbsenceSweep()
@@ -7643,8 +8280,12 @@ function buildDiagramsArray(): Diagram[] {
     return resolveDiagramProjection(meta, activeDiagramId, activeDoc, bootstrap?.diagram)
   })
   // Keep a just-created diagram that has not reached a registry shard yet —
-  // otherwise this projection is what deletes it.
-  return localDiagramHold.apply(projected, useModelStore.getState().diagrams)
+  // otherwise this projection is what deletes it. T-SUM-1c: and a local edit
+  // no DiagramDoc holds yet stays on screen — the registry meta projected
+  // here can predate it (the open of a new diagram projected the default name
+  // back over a rename the debounced flush had not written: measured).
+  const held = localDiagramHold.apply(projected, useModelStore.getState().diagrams)
+  return registrySummaryOnly ? owedDiagramDocEdits.overlay(held) : held
 }
 
 function retirePendingLocalDiagrams(): void {
@@ -7677,7 +8318,15 @@ function rebuildRegistryIndex(): void {
       if (tombstoneDiagrams.has(meta.id)) continue
       docUrlById.set(meta.id, unpublishedDiagramDocs.resolve(meta.id, meta.docUrl))
     }
-    for (const handle of shardHandles) {
+    // T-SUM-1 C (M5): this browser's INBOXES last, so they take precedence.
+    // Once the server folds an own creation, the head lists it too; a head
+    // that installed after the inbox (late in the boot) used to take the
+    // index, and a deletion then skipped the inbox — the entry stayed in both.
+    const inboxesLast = [
+      ...shardHandles.filter((handle) => !summaryInboxUrls.has(handle.url)),
+      ...shardHandles.filter((handle) => summaryInboxUrls.has(handle.url)),
+    ]
+    for (const handle of inboxesLast) {
       for (const meta of Object.values(handle.doc()?.diagrams ?? {})) {
         if (tombstoneDiagrams.has(meta.id)) continue
         docUrlById.set(meta.id, unpublishedDiagramDocs.resolve(meta.id, meta.docUrl))
@@ -8245,6 +8894,23 @@ function detachActive(): void {
 }
 
 function attachActive(id: string, handle: DocHandle<DiagramDoc>): void {
+  // T-SUM-1c: an edit still owed to this document — made before
+  // the open, read back from an earlier session — goes through the recency
+  // rule NOW, before the projection the attach runs and before any active
+  // write, which would otherwise carry the overlaid older value into the
+  // document over a newer edit made elsewhere. Before the change listener:
+  // this client's own write is not a remote change to re-project.
+  // Not retired here: the window meta the projection reads may still predate
+  // the edit until the next write pass (the end of which retires it).
+  if (registrySummaryOnly) settleOwedDiagramDocEdits(id, handle)
+  // T-ORD-DOC-FIELDS: only this document is written from now on. What was
+  // noted for the outgoing diagram was written by the flush its switch forced;
+  // an edit of a diagram that was not open (a list view's layout, a delete
+  // touching every diagram) is not written into its DiagramDoc by step 3 at
+  // all — its own carriers are the placement journal and the registry — so
+  // its record is dropped here rather than written at a later open from
+  // whatever that open's projection put in the store.
+  localDocEdits.retainOnly(id)
   activeDiagramId = id
   activeDiagramHandle = handle
   notifyActiveDiagramHandle()
@@ -8442,6 +9108,88 @@ function flowsFor(id: string): Flow[] {
   return useModelStore.getState().flows.filter((f) => f.diagramId === id)
 }
 
+/** The store slices a DiagramDoc is built from. */
+interface DocSlices {
+  diagrams: readonly Diagram[]
+  comments: readonly Comment[]
+  flows: readonly Flow[]
+  connections: readonly Connection[]
+}
+
+/** The ids of the entries whose reference differs between two slices (and of
+ * those only one of them holds), with `key` naming each entry's diagram. */
+function touchedDiagramIds<T>(previous: readonly T[], next: readonly T[], diagramOf: (item: T) => string, into: Set<string>): void {
+  if (previous === next) return
+  if (previous.length === next.length) {
+    let aligned = true
+    for (let index = 0; index < next.length; index += 1) {
+      if (previous[index] === next[index]) continue
+      if (diagramOf(previous[index]) !== diagramOf(next[index])) aligned = false
+      into.add(diagramOf(previous[index]))
+      into.add(diagramOf(next[index]))
+    }
+    if (aligned) return
+  }
+  const before = new Set(previous)
+  const after = new Set(next)
+  for (const item of previous) if (!after.has(item)) into.add(diagramOf(item))
+  for (const item of next) if (!before.has(item)) into.add(diagramOf(item))
+}
+
+/**
+ * T-ORD-DOC-FIELDS: note in `localDocEdits` what one LOCAL change of the
+ * store did to each diagram's DiagramDoc-shaped value (its fields, its
+ * comments, its flows; lower roll-ups excluded, as step 3 excludes them). A
+ * diagram that leaves the slice owes nothing more; one that enters it is
+ * seeded whole into a new document (`ensureDiagramDoc`) and noted from then on.
+ */
+function noteLocalDocEdits(previous: DocSlices, next: DocSlices): void {
+  const ids = new Set<string>()
+  touchedDiagramIds(previous.diagrams, next.diagrams, (diagram) => diagram.id, ids)
+  touchedDiagramIds(previous.comments, next.comments, (comment) => comment.diagramId, ids)
+  touchedDiagramIds(previous.flows, next.flows, (flow) => flow.diagramId, ids)
+  if (ids.size === 0) return
+  const commentsChanged = previous.comments !== next.comments
+  const flowsChanged = previous.flows !== next.flows
+  const shared: Record<string, unknown> = {}
+  const byIdFor = <T extends { id: string; diagramId: string }>(items: readonly T[], id: string) => {
+    const out: Record<string, T> = {}
+    for (const item of items) if (item.diagramId === id) out[item.id] = item
+    return out
+  }
+  let lowerBefore: Set<string> | null = null
+  let lowerAfter: Set<string> | null = null
+  const lowerOf = (connections: readonly Connection[]) => new Set(connections.filter((c) => c.kind === 'lower').map((c) => c.id))
+  const persisted = (cids: readonly string[], lower: Set<string>) => cids.filter((cid) => !lower.has(cid) && !isLowerConnectionId(cid))
+  for (const id of ids) {
+    const after = next.diagrams.find((diagram) => diagram.id === id)
+    if (!after) {
+      localDocEdits.forget(id)
+      continue
+    }
+    const before = previous.diagrams.find((diagram) => diagram.id === id)
+    if (!before) continue
+    let beforeConnections: readonly string[] = before.connectionIds
+    let afterConnections: readonly string[] = after.connectionIds
+    if (beforeConnections !== afterConnections) {
+      lowerBefore ??= lowerOf(previous.connections)
+      lowerAfter ??= lowerOf(next.connections)
+      beforeConnections = persisted(beforeConnections ?? [], lowerBefore)
+      afterConnections = persisted(afterConnections ?? [], lowerAfter)
+    }
+    const shape = (diagram: Diagram, connectionIds: readonly string[], slices: DocSlices): Record<string, unknown> => {
+      const { id: _id, ...fields } = diagram
+      return {
+        ...fields,
+        connectionIds,
+        comments: commentsChanged ? byIdFor(slices.comments, id) : shared,
+        flows: flowsChanged ? byIdFor(slices.flows, id) : shared,
+      }
+    }
+    localDocEdits.note(id, diffDiagramDoc(shape(before, beforeConnections, previous), shape(after, afterConnections, next)))
+  }
+}
+
 interface RegistryShardSelection {
   handle: DocHandle<RegistryShard>
   created: boolean
@@ -8463,21 +9211,106 @@ function findOrCreateShardForNew(): RegistryShardSelection {
   return { handle: newHandle, created: true }
 }
 
-/** Summary-only workspaces never reuse an immutable baseline registry shard.
- * They append to one bounded write head that is the only registry document the
- * interactive client loads. Older roots acquire that pointer lazily on the
- * first creation. */
+/** T-SUM-1 exit (1): a summary-only client writes new diagrams into ITS OWN
+ * registry INBOX — never into an immutable baseline shard, and never into the
+ * registry head, which only the SERVER writes, rotates and names in the root
+ * (`foldRegistryInboxNow` / `rotateRegistryHead`, server
+ * `staticDeltaProjector.ts`).
+ *
+ * The inbox needs no allocation: it is created locally like any DiagramDoc,
+ * offline included (a minted id when the reserve holds one, a random id
+ * otherwise). It is reused across sessions (`REGISTRY_INBOX_KEY`), and a new
+ * one is opened when this client's own inbox reaches SHARD_SIZE — an inbox,
+ * not a head. */
 function findOrCreateSummaryWriteShard(): RegistryShardSelection {
-  const writeUrl = summaryRegistryWriteUrl ?? rootHandle?.doc()?.registryWriteUrl
-  if (writeUrl) {
-    const existing = shardHandles.find((handle) => handle.url === writeUrl)
-    if (existing) return { handle: existing, created: false }
+  const inboxUrl = summaryRegistryWriteUrl
+  if (inboxUrl) {
+    const existing = shardHandles.find((handle) => handle.url === inboxUrl)
+    if (existing && Object.keys(existing.doc()?.diagrams ?? {}).length < SHARD_SIZE) {
+      return { handle: existing, created: false }
+    }
   }
-  const handle = trackCreatedHandle(createRegistryShardHandle({ diagrams: {} }))
+  const handle = trackCreatedHandle(createRegistryShardHandle({ diagrams: {}, registryInbox: 1 }))
   shardHandles.push(handle)
   attachShardListener(handle)
   summaryRegistryWriteUrl = handle.url
+  summaryInboxUrls.add(handle.url)
   return { handle, created: true }
+}
+
+/** The kv key under which this browser records its inbox for the workspace. */
+export const REGISTRY_INBOX_KEY = 'registry-inbox-url'
+
+/** Declare a new inbox: remembered for this workspace, and appended to
+ * `ModelMeta.registryInboxUrls` after the LOCAL flush. Not held for the
+ * server's acknowledgement (deferredReferences.ts): that hold protects the
+ * documents OTHER clients resolve, and no other client resolves an inbox; the
+ * server enrols a declared inbox before it arrives (`enrolRegistryInboxes`). */
+function publishRegistryInbox(handle: DocHandle<RegistryShard>): void {
+  void workspaceKvStore().set(REGISTRY_INBOX_KEY, handle.url).catch((error) => {
+    console.warn('registry inbox url could not be remembered; the next session opens another', error)
+  })
+  // T-SUM-1 C (I2): owed until declared. Milestone A declared it once, into
+  // the ModelMeta handle of the moment, and dropped it when there was none
+  // yet or when a hop replaced it during the flush: the server never enrolled
+  // the inbox, while the client released its intents on the inbox's own
+  // durability. Now it waits in `undeclaredInboxes` and every write pass, the
+  // ModelMeta install and the hop declare it into the CURRENT ModelMeta.
+  undeclaredInboxes.set(handle.url, false)
+  const epoch = durableAckEpoch
+  void publishAfterDurableFlush(repo, () => {
+    if (epoch !== durableAckEpoch) return
+    if (undeclaredInboxes.has(handle.url)) undeclaredInboxes.set(handle.url, true)
+    declarePendingRegistryInboxes()
+  }).catch((error) => {
+    console.warn('registry inbox durability flush failed', error)
+  })
+}
+
+/** T-SUM-1 C (I2): this session's inboxes not yet declared in ModelMeta, and
+ * whether each is flushed locally (only then may the pointer be written). */
+const undeclaredInboxes = new Map<string, boolean>()
+
+/** Declare every inbox of this browser the CURRENT ModelMeta does not list:
+ * the ones minted this session once flushed, and any loaded one (recorded,
+ * resumed — local documents already) the meta lacks. */
+function declarePendingRegistryInboxes(): void {
+  const meta = modelMetaHandle
+  if (!meta?.doc() || !registrySummaryOnly) return
+  const listed = new Set(meta.doc()?.registryInboxUrls ?? [])
+  for (const url of new Set([...undeclaredInboxes.keys(), ...summaryInboxUrls])) {
+    if (undeclaredInboxes.get(url) === false) continue
+    if (!listed.has(url)) declareRegistryInbox(meta, url)
+    undeclaredInboxes.delete(url)
+  }
+}
+
+function declareRegistryInbox(meta: DocHandle<ModelMeta>, url: string): void {
+  if ((meta.doc()?.registryInboxUrls ?? []).includes(url)) return
+  changeAndTrack(meta, (m) => {
+    if (!m.registryInboxUrls) m.registryInboxUrls = [url]
+    else if (!m.registryInboxUrls.includes(url)) m.registryInboxUrls.push(url)
+  })
+}
+
+/** Reload: the inbox this browser recorded for the workspace becomes the write
+ * target again, so one browser keeps one inbox (bounded `registryInboxUrls`).
+ * Local only — a miss (cleared storage, another device) costs one new inbox. */
+async function installRecordedRegistryInbox(ref: WorkspaceRef): Promise<void> {
+  const url = await workspaceKvStore().get<string>(REGISTRY_INBOX_KEY).catch(() => undefined)
+  if (typeof url !== 'string' || !isValidAutomergeUrl(url)) return
+  let handle: DocHandle<RegistryShard>
+  try {
+    handle = await findHeldRegistryShardHandle(url)
+  } catch {
+    return
+  }
+  if (!started || !workspaceRefEquals(currentRef, ref) || !registrySummaryOnly) return
+  if (!shardHandles.some((loaded) => loaded.url === handle.url)) shardHandles.push(handle)
+  attachShardListener(handle)
+  summaryInboxUrls.add(handle.url)
+  if (!summaryRegistryWriteUrl) summaryRegistryWriteUrl = handle.url
+  if (modelMetaHandle) declareRegistryInbox(modelMetaHandle, handle.url)
 }
 
 /**
@@ -8500,7 +9333,7 @@ function findOrCreateSummaryWriteShard(): RegistryShardSelection {
  * from appending into the next workspace's root (`writeHeldReference` checks
  * the holder and the session epoch).
  */
-function publishNewRegistryShard(handle: DocHandle<RegistryShard>, summaryWriteHead = false): void {
+function publishNewRegistryShard(handle: DocHandle<RegistryShard>): void {
   const targetRoot = rootHandle
   if (!targetRoot) return
   if (isMintedDocumentId(handle.documentId)) {
@@ -8508,7 +9341,6 @@ function publishNewRegistryShard(handle: DocHandle<RegistryShard>, summaryWriteH
       holderDocumentId: targetRoot.documentId,
       field: 'shardUrls',
       url: handle.url,
-      ...(summaryWriteHead ? { writeHead: true } : {}),
     }
     const epoch = durableAckEpoch
     const persisted = deferredReferences.add(reference).catch((error) => {
@@ -8532,7 +9364,6 @@ function publishNewRegistryShard(handle: DocHandle<RegistryShard>, summaryWriteH
     if (!root || root.shardUrls.includes(handle.url)) return
     changeAndTrack(targetRoot, (draft) => {
       draft.shardUrls.push(handle.url)
-      if (summaryWriteHead) draft.registryWriteUrl = handle.url
     })
   }).catch((error) => {
     console.warn('registry shard durability flush failed', error)
@@ -8620,6 +9451,15 @@ function captureSummaryLocalDiagram(diagram: Diagram): void {
   )
 }
 
+/** T-SUM-1 C (I1): this session's strictly increasing inbox stamp clock. */
+const nextInboxStamp = createInboxStampClock()
+
+/** A plain copy of a registry meta read from a document, or undefined. */
+function plainMeta(meta: unknown): Record<string, unknown> | undefined {
+  if (!meta || typeof meta !== 'object') return undefined
+  return JSON.parse(JSON.stringify(meta)) as Record<string, unknown>
+}
+
 /** Persist only diagram ids that were explicitly created by this client. The
  * rest of the 30k-entry registry is absent from the store and must never be
  * inferred as deleted or rewritten. */
@@ -8630,9 +9470,23 @@ function writeSummaryLocalRegistry(
   for (const id of [...summaryLocalDiagramIds]) {
     const diagram = state.diagrams.find((candidate) => candidate.id === id)
     const shardUrl = shardByDiagramId.get(id)
-    const existingHandle = shardUrl
+    const locatedHandle = shardUrl
       ? shardHandles.find((handle) => handle.url === shardUrl)
       : undefined
+    // T-SUM-1 (1): only this client's INBOX is written. A meta found in the
+    // server's head (loaded as a read-only witness, or written there by an
+    // older build) is re-expressed: an update into the inbox (the fold
+    // forwards it to that head), a deletion through the ModelMeta tombstone.
+    // M5: an inbox of this browser that still holds the id is the write
+    // target even when the index names another document (the head).
+    const existingHandle = (locatedHandle && summaryInboxUrls.has(locatedHandle.url) ? locatedHandle : undefined)
+      ?? inboxHolding(id)
+    if (!diagram && !existingHandle && locatedHandle?.doc()?.diagrams[id]) {
+      summaryLocalDiagramIds.delete(id)
+      shardByDiagramId.delete(id)
+      scheduleWrite('normal')
+      continue
+    }
 
     if (!diagram) {
       // Ack the 'diagram' delete intent HERE, at the moment the removal is
@@ -8645,7 +9499,12 @@ function writeSummaryLocalRegistry(
       // exists, the intent retires against a no-op carrier).
       const deleteRevision = pendingEntityIntents.revisionNow
       if (existingHandle?.doc()?.diagrams[id]) {
-        changeAndTrack(existingHandle, (shard) => { delete shard.diagrams[id] })
+        const at = nextInboxStamp()
+        changeAndTrack(existingHandle, (shard) => {
+          delete shard.diagrams[id]
+          // T-SUM-1 C (I1): the deletion's recency; the field stamps stay.
+          stampInboxFields(shard, id, [INBOX_DELETED_STAMP], at)
+        })
         acknowledgeEntityIntentBatch('diagram', [id], deleteRevision, existingHandle.documentId)
       } else if (pendingEntityIntents.pendingOp(workspaceRefKey(currentRef), 'diagram', id) === 'delete') {
         const workspaceKey = workspaceRefKey(currentRef)
@@ -8683,10 +9542,6 @@ function writeSummaryLocalRegistry(
     }
 
     const docUrl = ensureDiagramDoc(diagram)
-    // Create→flush→publish, same gate as the classic placeIds pass:
-    // the write-head shard is already server-synced, so a meta written now
-    // would publish a docUrl whose document is not yet durable anywhere.
-    if (pendingDurableDiagramDocs.has(id)) continue
     const meta = buildMeta(
       diagram,
       {
@@ -8697,22 +9552,56 @@ function writeSummaryLocalRegistry(
       },
       docUrl,
     )
+    // T-SUM-1c: the in-memory window (what a projection of this diagram
+    // shows while it is not the active one: its bootstrap) follows the store
+    // on EVERY pass, the gated one included. Left at the value
+    // `captureSummaryLocalDiagram` gave it at the creation, the next open's
+    // projection put the default name back over a rename typed meanwhile
+    // (measured on the end-to-end suite). The window is
+    // never published, so the gate below does not concern it.
     upsertSummaryRegistryWindow(meta, diagram)
+    // Create→flush→publish, same gate as the classic placeIds pass:
+    // the write-head shard is already server-synced, so a meta written now
+    // would publish a docUrl whose document is not yet durable anywhere.
+    if (pendingDurableDiagramDocs.has(id)) continue
     // Both branches below place the meta in the write head.
     unpublishedDiagramDocs.forget(id)
 
+    // T-SUM-1 C (I1): the fields this write EDITS are stamped — those that
+    // differ from this inbox's own value AND from the meta another registry
+    // document (the head witness) holds: a value adopted from another writer
+    // is not this client's edit (`inboxWriteStampFields`). Any loaded non-inbox
+    // registry document, not only the one the index names (that may be the
+    // inbox itself).
+    const remoteHolder = shardHandles.find((handle) => (
+      handle !== existingHandle && !summaryInboxUrls.has(handle.url) && Boolean(handle.doc()?.diagrams?.[id])
+    ))
+    const foundElsewhere = plainMeta(remoteHolder?.doc()?.diagrams[id])
+
     if (existingHandle) {
+      const previous = plainMeta(existingHandle.doc()?.diagrams[id])
+      const fields = inboxWriteStampFields(previous, foundElsewhere, meta as unknown as Record<string, unknown>)
+      if (previous && !fields.length) continue
+      const at = nextInboxStamp()
       changeAndTrack(existingHandle, (shard) => {
         if (shard.diagrams[id]) reconcile(shard.diagrams[id], meta, DIAGRAM_META_SCHEMA)
         else shard.diagrams[id] = meta
+        stampInboxFields(shard, id, fields, at)
       })
       continue
     }
 
     const selection = findOrCreateSummaryWriteShard()
-    changeAndTrack(selection.handle, (shard) => { shard.diagrams[id] = meta })
+    const fields = inboxWriteStampFields(
+      plainMeta(selection.handle.doc()?.diagrams[id]), foundElsewhere, meta as unknown as Record<string, unknown>,
+    )
+    const at = nextInboxStamp()
+    changeAndTrack(selection.handle, (shard) => {
+      shard.diagrams[id] = meta
+      stampInboxFields(shard, id, fields, at)
+    })
     shardByDiagramId.set(id, selection.handle.url)
-    if (selection.created) publishNewRegistryShard(selection.handle, true)
+    if (selection.created) publishRegistryInbox(selection.handle)
   }
 }
 
@@ -8790,12 +9679,180 @@ function ensureDiagramDoc(diagram: Diagram): string {
   return handle.url
 }
 
+/** The composition fields: their membership truth is the DiagramDoc, so the
+ * open diagram's stay owed to the registry until its document is written. */
+const DOC_COMPOSITION_FIELDS: readonly DiagramMetaStoreField[] = ['objectIds', 'connectionIds', 'groupIds']
+/** The scalars whose authority is the registry meta on an ordinary workspace. */
+const META_SCALAR_FIELDS: readonly ('name' | 'type' | 'parentObjectId')[] = ['name', 'type', 'parentObjectId']
+
+/** T-ORD-DOC-FIELDS: the view fields the targeted fast path writes. */
+const VIEW_FIELD_NAMES: ReadonlySet<string> = new Set(DIAGRAM_VIEW_FIELDS)
+/** The DiagramDoc fields step 3 does not take from `localDocEdits` under
+ * boot-from-server: the scalars whose authority depends on the registry mode,
+ * the scope map (`setObjectScopesForReconcile`'s delta rule), the history. */
+const DOC_SELF_RULED_FIELDS: ReadonlySet<string> = new Set(['name', 'type', 'parentObjectId', 'objectScopes', 'checkpoints'])
+
+/** The part of `diagramId`'s record a placement snapshot wrote (the layout
+ * entries it set, the routing fields of each lower route's space), sharing
+ * the record's nodes so `settle` retires exactly those. A lower route's
+ * entry recorded whole (created here) stays owed: the snapshot wrote one
+ * space of it. */
+function placementOwed(diagramId: string, snapshot: PlacementIntentSnapshot): Owed | undefined {
+  const root = localDocEdits.owedFor(diagramId)
+  if (!root || root.kind !== 'node') return undefined
+  const picked = new Map<string, Owed>()
+  const pick = (field: string, keys: Iterable<string>) => {
+    const node = root.children.get(field)
+    if (!node || node.kind !== 'node') return
+    const children = new Map<string, Owed>()
+    for (const key of keys) {
+      const child = node.children.get(key)
+      if (child) children.set(key, child)
+    }
+    if (children.size > 0) picked.set(field, { kind: 'node', children })
+  }
+  const placed = [...snapshot.objects, ...snapshot.groups.filter((group) => group.position && group.size)]
+  pick('layouts', placed.filter((record) => record.space === '2d').map((record) => record.id))
+  pick('layouts3d', placed.filter((record) => record.space === '3d').map((record) => record.id))
+  const routing = root.children.get('lowerRouting')
+  if (routing?.kind === 'node') {
+    const routes = new Map<string, Owed>()
+    for (const route of snapshot.lowerRoutes) {
+      const entry = routing.children.get(route.pair)
+      if (!entry || entry.kind !== 'node') continue
+      const already = routes.get(route.pair)
+      const fields = new Map<string, Owed>(already?.kind === 'node' ? already.children : [])
+      for (const field of lowerRoutingFields(route.space)) {
+        const child = entry.children.get(field)
+        if (child) fields.set(field, child)
+      }
+      if (fields.size > 0) routes.set(route.pair, { kind: 'node', children: fields })
+    }
+    if (routes.size > 0) picked.set('lowerRouting', { kind: 'node', children: routes })
+  }
+  return picked.size > 0 ? { kind: 'node', children: picked } : undefined
+}
+
+/** The diagram's meta as the loaded registry shards hold it now. */
+function registryMetaOf(id: string): DiagramMeta | undefined {
+  const url = shardByDiagramId.get(id)
+  const owner = url ? shardHandles.find((handle) => handle.url === url) : undefined
+  return owner?.doc()?.diagrams[id]
+}
+
+/**
+ * flushWrite step 3 under boot-from-server, both registry modes: write into
+ * the open DiagramDoc what this session changed (`localDocEdits`), and keep
+ * every other field, comment, flow, layout entry, member and list element as
+ * the document holds it — the store is not re-projected from it while its
+ * user edits, so its copy of anything else can be older than a colleague's
+ * write (T-ORD-DOC-FIELDS: 12 of 12 bridge probes lost her change
+ * before this rule, `bridgeDocFields.test.ts`).
+ *
+ * The scalars name, type and parentObjectId: on an ordinary workspace the
+ * registry meta is their authority (the projection takes them from it), so a
+ * field this session did not edit takes the current meta's value — a rename
+ * made while the diagram was closed reaches its document (T-ORD-CREATE-LOSS);
+ * under a summary registry the document is (the server
+ * projects the row from it), so only an edit made here is written. The scope
+ * map keeps its delta rule (`setObjectScopesForReconcile`), checkpoints are
+ * never written from the store. The placement snapshot is written too: a
+ * placement replayed from the journal reached the store under a projection,
+ * which notes nothing.
+ */
+function writeActiveDiagramDocDelta(
+  handle: DocHandle<DiagramDoc>,
+  diagramId: string,
+  active: Diagram,
+  withoutLower: (cids: string[]) => string[],
+  placementSnapshot: PlacementIntentSnapshot | undefined,
+): void {
+  const written = localDocEdits.owedFor(diagramId)
+  const meta = registrySummaryOnly ? undefined : registryMetaOf(diagramId)
+  changeAndTrack(handle, (doc) => {
+    const draft = doc as unknown as Record<string, unknown>
+    const local = diagramToDiagramDoc(
+      { ...active, connectionIds: withoutLower(active.connectionIds) },
+      commentsFor(diagramId),
+      flowsFor(diagramId),
+    ) as unknown as Record<string, unknown>
+    // The journaled placements first, then this session's record over them:
+    // the record holds the store's latest value at each place it names — a
+    // shape dragged then deleted in one window has its layout key removed
+    // after the snapshot re-set it.
+    if (placementSnapshot) applyPlacementSnapshotToDiagramDoc(doc, placementSnapshot)
+    applyOwed(draft, withoutFields(written, DOC_SELF_RULED_FIELDS), local, DIAGRAM_DOC_SCHEMA)
+    for (const field of META_SCALAR_FIELDS) {
+      const schema = DIAGRAM_DOC_SCHEMA.fields[field]
+      if (registrySummaryOnly) {
+        if (owesField(written, field)) reconcileKey(draft, field, local[field], schema)
+      } else if (localDiagramEdits.fieldOwed(diagramId, field)) {
+        reconcileKey(draft, field, local[field], schema)
+      } else if (meta) {
+        const value = (meta as unknown as Record<string, unknown>)[field]
+        // A meta without a name or type (never written so) leaves the store's.
+        if (value !== undefined) reconcileKey(draft, field, value, schema)
+        else if (field === 'parentObjectId') reconcileKey(draft, field, undefined, schema)
+        else reconcileKey(draft, field, local[field], schema)
+      }
+    }
+    // The scope map is never deleted and never created by an unrelated
+    // write: see setObjectScopesForReconcile.
+    reconcileKey(
+      draft,
+      'objectScopes',
+      objectScopesForReconcile(draft.objectScopes, active.objectScopes, scopeEdits.take(diagramId)),
+      DIAGRAM_DOC_SCHEMA.fields.objectScopes,
+    )
+  })
+  localDocEdits.settle(diagramId, written)
+}
+
+/**
+ * T-ORD-CREATE-LOSS: a removal this session owes for an id no shard lists is
+ * done — there is nothing left to remove. Settled by ABSENCE only from a
+ * registry whose every shard has materialized (`retirePendingLocalDiagrams`'
+ * rule): an unresolved shard may still hold it, and its return must find the
+ * removal owed (T-DIAGDEF (2c)). Every RESOLVED shard that does not list the
+ * id now is recorded (`removedFrom`): a later listing there is a colleague's
+ * re-creation (their placement can land in any shard), while
+ * a shard unresolved now keeps the removal owed. Not under a frozen contract
+ * (nothing was written); a summary registry is server-owned and owes nothing
+ * here.
+ */
+function settleLocalDiagramRemovals(frozen: boolean): void {
+  if (registrySummaryOnly) {
+    localDiagramEdits.reset()
+    return
+  }
+  if (frozen) return
+  const pending = localDiagramEdits.pendingRemovals()
+  if (pending.length === 0) return
+  for (const handle of shardHandles) {
+    const diagrams = handle.doc()?.diagrams
+    if (!diagrams) continue
+    for (const id of pending) if (diagrams[id] === undefined) localDiagramEdits.removedFrom(id, handle.url)
+  }
+  if (!shardHandles.every((handle) => handle.doc() !== undefined)) return
+  const listed = new Set<string>()
+  for (const handle of shardHandles) for (const id of Object.keys(handle.doc()?.diagrams ?? {})) listed.add(id)
+  for (const id of pending) if (!listed.has(id)) localDiagramEdits.removalExpressed(id)
+}
+
 function flushWrite(): void {
   if (!rootHandle) return
+  // T-SUM-1 C (I2): every write pass retries the inbox declarations owed.
+  declarePendingRegistryInboxes()
   // The doc/meta/shard writes below each emit a 'change' that would echo back as a
   // re-projection; suppress those for a short window so they don't clobber the field the
   // user is editing or re-fetch the render on every keystroke.
   suppressEchoUntil = Date.now() + ECHO_SUPPRESS_MS
+  // T-SUM-1c: a scalar edit owed to a DiagramDoc this session holds is
+  // written now, whichever path this pass takes below — step 3 writes only
+  // the ATTACHED active document, and an edit made before the attach (or to a
+  // diagram left before it) reached the registry meta and never the document
+  // the server projects the row from.
+  drainOwedDiagramDocEdits()
   // Boot-from-server window: the model object/connection shards are NOT loaded and the
   // store is WINDOWED to the active diagram, so the MODEL write (step 1) MUST be skipped —
   // reconciling the windowed store into a base shard would DELETE every off-window
@@ -8876,10 +9933,25 @@ function flushWrite(): void {
     && activeDiagramHandle
     && activeDiagramId
   ) {
+    // T-ORD-DOC-FIELDS: under boot-from-server the store's view fields are
+    // not re-projected from the document, so only the ones this session
+    // changed are written (a colleague's skin survives a decor pick here).
+    const viewWritten = bfsActive && viewDiagram
+      ? onlyFields(localDocEdits.owedFor(activeDiagramId), VIEW_FIELD_NAMES)
+      : undefined
     changeAndTrack(activeDiagramHandle, (doc) => {
       if (placementSnapshot) applyPlacementSnapshotToDiagramDoc(doc, placementSnapshot)
-      if (viewDiagram) applyDiagramViewFields(doc, viewDiagram)
+      if (viewDiagram && !bfsActive) applyDiagramViewFields(doc, viewDiagram)
+      if (viewWritten) {
+        applyOwed(doc as unknown as Record<string, unknown>, viewWritten, viewDiagram as unknown as Record<string, unknown>, DIAGRAM_DOC_SCHEMA)
+      }
     })
+    localDocEdits.settle(activeDiagramId, viewWritten)
+    if (placementSnapshot) localDocEdits.settle(activeDiagramId, placementOwed(activeDiagramId, placementSnapshot))
+    // T-SUM-1c: a view field this change wrote is no longer owed. No
+    // registry meta is written here, and none is owed: a meta field's edit
+    // (a rename) arms the full write, which this path never takes over.
+    retireOwedActiveDiagramDocEdits()
     if (placementSnapshot) {
       acknowledgePlacementSnapshot(
         placementWorkspaceKey,
@@ -9020,6 +10092,17 @@ function flushWrite(): void {
   // the same reason one level up: the server owns registry membership now. Both
   // loops below iterate the plan, so an empty plan is the whole freeze —
   // nothing is even built for it (metas are built per planned id only).
+  // T-ORD-CREATE-LOSS: an owed removal ends when a shard this
+  // session already removed the id from lists it again — a colleague re-created
+  // it since, the newer edit (owner rule) — instead of deleting that re-creation
+  // on every pass while another shard stays unresolved.
+  if (!contractFrozen && !registrySummaryOnly) {
+    for (const id of localDiagramEdits.pendingRemovals()) {
+      if (shardHandles.some((handle) => handle.doc()?.diagrams[id] !== undefined && localDiagramEdits.recreatedIn(id, handle.url))) {
+        localDiagramEdits.removalExpressed(id)
+      }
+    }
+  }
   const registryPlan = contractFrozen
     ? { reconcile: [], placeIds: [] }
     : planRegistryWrites({
@@ -9028,6 +10111,7 @@ function flushWrite(): void {
       shards: shardHandles.map((handle) => ({
         diagramIds: Object.keys(handle.doc()?.diagrams ?? {}),
       })),
+      removalOwed: (id) => localDiagramEdits.removalOwed(id),
     })
 
   // The desired meta of a diagram NOT yet in any shard (the placement loop
@@ -9087,25 +10171,86 @@ function flushWrite(): void {
   // change draft), so the two can never disagree about what "current" means.
   const registryMetaFor = (dg: Diagram, existing: DiagramMeta | undefined): DiagramMeta => {
     const isActive = dg.id === activeDiagramId
+    // T-ORD-CREATE-LOSS: a field is written from the store only when a LOCAL
+    // edit changed it (`localDiagramEdits`); any other field keeps the value
+    // the shard holds now. The store is not a live projection of the shards
+    // under boot-from-server, so its copy of a field nobody edited here can be
+    // older than a colleague's write (measured: a rename written back over —
+    // `bridgeOrdinaryConcurrentCreate.test.ts`). With no entry to keep from,
+    // the store is all there is.
+    const owed = (field: DiagramMetaStoreField): boolean => !existing || localDiagramEdits.fieldOwed(dg.id, field)
     // Non-active: preserve the existing composition, but still strip ids deleted this
     // session so a delete reaches every diagram's registry (the bug a reload exposed:
     // the deleted member lingered in non-active diagrams' objectIds). Active: the store
-    // is authoritative (deleteObject already cleaned it).
+    // is authoritative (deleteObject already cleaned it) for the fields edited here.
+    const kept = stripDeletedFromComposition(
+      {
+        objectIds: existing?.objectIds ?? [],
+        connectionIds: existing?.connectionIds ?? [],
+        groupIds: existing?.groupIds ?? [],
+        // Scope overrides are preserved like the composition: a stale stub
+        // must never overwrite what a peer wrote for a diagram not open here.
+        objectScopes: existing?.objectScopes,
+      },
+      tombstoneObjects,
+      tombstoneConnections,
+      tombstoneGroups
+    )
+    // The ACTIVE diagram's composition outside boot-from-server is a live
+    // projection of its attached DiagramDoc (`projectAll`, synchronous on every
+    // change), so it is mirrored into the meta on every pass as before — which
+    // also repairs a meta a partial persist left behind. Under
+    // boot-from-server the store's copy can be older than the shard's, so a
+    // field this session did not edit is mirrored from the attached DiagramDoc
+    // itself (CRDT-merged, never older than a colleague's write the way the
+    // store can be), or kept when none is attached.
+    const mirror = (field: DiagramMetaStoreField): boolean => !bfsActive || owed(field)
+    const attached = isActive && bfsActive && activeDiagramHandle ? activeDiagramDoc() : undefined
+    // (No tombstone strip or lower filter here: an id this session deleted
+    // left the store's composition, which is then owed; step 3 never writes a
+    // lower connection into the document.)
+    const healed = attached
+      ? {
+          objectIds: [...(attached.objectIds ?? [])],
+          connectionIds: [...(attached.connectionIds ?? [])],
+          groupIds: [...(attached.groupIds ?? [])],
+          objectScopes: attached.objectScopes ? { ...attached.objectScopes } : kept.objectScopes,
+        }
+      : kept
+    // T-ORD-DOC-FIELDS (case 2): an owed list is not written whole under
+    // boot-from-server — the members this session added or removed are
+    // applied to the current one (and an owed scope map's changed keys), so
+    // a colleague's concurrent addition to the same list survives. Whole only
+    // for a field owed whole (a creation) or with no entry to apply onto.
+    const elements = (field: DiagramMetaStoreField) => (
+      bfsActive && existing ? localDiagramEdits.elementsOwed(dg.id, field) : undefined
+    )
+    const list = (field: 'objectIds' | 'connectionIds' | 'groupIds', store: string[]): string[] => {
+      if (!mirror(field)) return healed[field]
+      const changed = elements(field)
+      return changed ? withMembers(healed[field], changed) : store
+    }
+    const scopes = (): Diagram['objectScopes'] => {
+      if (!mirror('objectScopes')) return healed.objectScopes
+      const changed = elements('objectScopes')
+      if (!changed) return dg.objectScopes
+      return objectScopesForReconcile(healed.objectScopes, dg.objectScopes, new Set(changed.keys())) as Diagram['objectScopes']
+    }
     const composition = isActive
-      ? { objectIds: dg.objectIds, connectionIds: withoutLower(dg.connectionIds), groupIds: dg.groupIds, objectScopes: dg.objectScopes }
-      : stripDeletedFromComposition(
-          {
-            objectIds: existing?.objectIds ?? [],
-            connectionIds: existing?.connectionIds ?? [],
-            groupIds: existing?.groupIds ?? [],
-            // Scope overrides are preserved like the composition: a stale stub
-            // must never overwrite what a peer wrote for a diagram not open here.
-            objectScopes: existing?.objectScopes,
-          },
-          tombstoneObjects,
-          tombstoneConnections,
-          tombstoneGroups
-        )
+      ? {
+          objectIds: list('objectIds', dg.objectIds),
+          connectionIds: withoutLower(list('connectionIds', dg.connectionIds)),
+          groupIds: list('groupIds', dg.groupIds),
+          objectScopes: scopes(),
+        }
+      : kept
+    const scalars: Diagram = { ...dg }
+    if (existing && !owed('name') && typeof existing.name === 'string') scalars.name = existing.name
+    if (existing && !owed('type') && typeof existing.type === 'string') scalars.type = existing.type as Diagram['type']
+    if (existing && !owed('parentObjectId')) {
+      if (typeof existing.parentObjectId === 'string') scalars.parentObjectId = existing.parentObjectId
+      else delete scalars.parentObjectId
+    }
     // A meta that names a document keeps it: nothing in this client may repoint
     // a published diagram (a colleague's diagram this client's index has not
     // learned would otherwise be repointed at a stub minted for it). Only a meta
@@ -9115,8 +10260,12 @@ function flushWrite(): void {
     const docUrl = existing?.docUrl
       || (pendingDurableDiagramDocs.has(dg.id) ? '' : docUrlById.get(dg.id))
       || ''
-    return buildMeta(dg, composition, docUrl)
+    return buildMeta(scalars, composition, docUrl)
   }
+  /** T-ORD-CREATE-LOSS: what this pass expressed (settled after the loops). */
+  const expressedIds = new Set<string>()
+  /** The diagram whose DiagramDoc step 3 wrote in this pass, if any. */
+  let activeDocWritten: string | null = null
   for (const shardPlan of registryPlan.reconcile) {
     const handle = shardHandles[shardPlan.shardIndex]
     const shard = handle.doc()
@@ -9137,6 +10286,11 @@ function flushWrite(): void {
       const existing = shard.diagrams[id]
       return !reconcileIsNoop(existing, registryMetaFor(dg, existing), DIAGRAM_META_SCHEMA)
     })
+    // An entry the pre-diff found equal already holds every owed field.
+    const writing = new Set(toUpdate)
+    for (const id of shardPlan.updateIds) {
+      if (!writing.has(id) && storeDiagramById.has(id)) expressedIds.add(id)
+    }
     if (toRemove.length === 0 && toUpdate.length === 0) continue
     changeAndTrack(handle, (s) => {
       for (const id of toRemove) {
@@ -9153,6 +10307,8 @@ function flushWrite(): void {
         reconcile(s.diagrams[id], registryMetaFor(dg, s.diagrams[id]), DIAGRAM_META_SCHEMA)
       }
     })
+    for (const id of toUpdate) expressedIds.add(id)
+    for (const id of toRemove) localDiagramEdits.removedFrom(id, handle.url)
     // Dependent intents die with the removed diagrams: their carrier's
     // registry removal was just expressed in this shard, and neither the
     // active-doc flush nor an activation can ever cover them again —
@@ -9202,10 +10358,15 @@ function flushWrite(): void {
     changeAndTrack(targetShard, (s) => {
       s.diagrams[dg.id] = meta
     })
+    expressedIds.add(dg.id)
     shardByDiagramId.set(dg.id, targetShard.url)
     unpublishedDiagramDocs.forget(dg.id)
     if (selection.created) publishNewRegistryShard(targetShard)
   }
+  // A removal is settled ONLY by `settleLocalDiagramRemovals`: a
+  // second shard listing the id can be unresolved now, and its return must
+  // still find the removal owed.
+  settleLocalDiagramRemovals(contractFrozen)
 
   // 3) Active diagram doc (full view). Checkpoints live only in the doc — never
   // clobber them with store data (the store doesn't carry them).
@@ -9215,18 +10376,27 @@ function flushWrite(): void {
       // Revision BEFORE the write — the standing ack contract (an intent
       // re-recorded mid-flight has a higher revision and survives).
       const collectionRevision = pendingEntityIntents.revisionNow
-      changeAndTrack(activeDiagramHandle, (doc) => {
-        const target = diagramToDiagramDoc(
-          { ...active, connectionIds: withoutLower(active.connectionIds) },
-          commentsFor(activeDiagramId!),
-          flowsFor(activeDiagramId!),
-          doc.checkpoints ?? []
-        )
-        // The scope map is never deleted and never created by an unrelated
-        // write: see setObjectScopesForReconcile.
-        setObjectScopesForReconcile(target, active.objectScopes, doc, scopeEdits.take(activeDiagramId!))
-        reconcile(doc, target, DIAGRAM_DOC_SCHEMA)
-      })
+      if (bfsActive) {
+        writeActiveDiagramDocDelta(activeDiagramHandle, activeDiagramId, active, withoutLower, placementSnapshot)
+      } else {
+        // Outside boot-from-server the store is a live projection of this
+        // document (`projectAll` on every change, synchronously), so its whole
+        // copy is written as before.
+        changeAndTrack(activeDiagramHandle, (doc) => {
+          const target = diagramToDiagramDoc(
+            { ...active, connectionIds: withoutLower(active.connectionIds) },
+            commentsFor(activeDiagramId!),
+            flowsFor(activeDiagramId!),
+            doc.checkpoints ?? []
+          )
+          // The scope map is never deleted and never created by an unrelated
+          // write: see setObjectScopesForReconcile.
+          setObjectScopesForReconcile(target, active.objectScopes, doc, scopeEdits.take(activeDiagramId!))
+          reconcile(doc, target, DIAGRAM_DOC_SCHEMA)
+        })
+        localDocEdits.forget(activeDiagramId)
+      }
+      activeDocWritten = activeDiagramId
       if (placementSnapshot) {
         acknowledgePlacementSnapshot(
           placementWorkspaceKey,
@@ -9253,6 +10423,18 @@ function flushWrite(): void {
       diagramCapture.seed({ comment: fresh.comments, flow: fresh.flows })
     }
   }
+  // Owed fields settle once EVERY shard was written (an id two shards list —
+  // a rehome in flight — owes its fields to both) and the active document
+  // took them (step 3 reads them). The ACTIVE diagram's COMPOSITION stays owed
+  // until its document was written (an edit made before the
+  // document attached would otherwise be kept out of it by step 3's rule);
+  // its scalars settle at once — step 3 takes those from the meta — so a
+  // document that never attaches does not keep the store's name, type or
+  // parent written over a colleague's later edit.
+  for (const id of expressedIds) {
+    if (id === activeDiagramId && activeDocWritten !== id) localDiagramEdits.expressedExcept(id, DOC_COMPOSITION_FIELDS)
+    else localDiagramEdits.expressed(id)
+  }
 
   // Value-checked acknowledgement for the diagram-stub intents the
   // registry pass above expressed — witnessed against the metas AS WRITTEN
@@ -9272,6 +10454,9 @@ function flushWrite(): void {
     // Registry metas are written above; whatever landed no longer needs holding.
     retirePendingLocalDiagrams()
   }
+  // T-SUM-1c: the active document and the meta this pass wrote now hold the
+  // edits owed to them; those stop being overlaid.
+  retireOwedActiveDiagramDocEdits()
 }
 
 /** The step-3 companion of `writeSmallCollections`' ack: plan against the doc
@@ -9934,6 +11119,26 @@ function onStoreChange(state: ModelStoreSnapshot, previous: ModelStoreSnapshot):
   if (applyingRemote) return
   // Before any early return: every local change to a scope map must be recorded.
   scopeEdits.note(previous.diagrams, state.diagrams)
+  // T-ORD-CREATE-LOSS: and every local change of the diagrams slice — the
+  // registry pass expresses these and nothing else (an ordinary workspace
+  // under boot-from-server holds a store the shards do not re-project).
+  if (!registrySummaryOnly) {
+    localDiagramEdits.note(previous.diagrams, state.diagrams, previous.pendingDeletedDiagramIds, state.pendingDeletedDiagramIds)
+  }
+  // T-ORD-DOC-FIELDS: and of every DiagramDoc field, comment and flow — what
+  // step 3 writes into the open document under boot-from-server (both
+  // registry modes: the document is the same carrier in each).
+  noteLocalDocEdits(previous, state)
+  // T-SUM-1c: and, under a summary registry, every local edit of a diagram's
+  // scalar fields until its DiagramDoc holds it (flushWrite writes it). Only
+  // there: the row others see is projected from the DiagramDoc, and that is
+  // where the loss was measured; an ordinary workspace kept every typed name
+  // in its DiagramDocs (measured), and its
+  // write path stays as it was.
+  if (registrySummaryOnly) {
+    owedDiagramDocEdits.note(previous.diagrams, state.diagrams)
+    if (owedDiagramDocEdits.size > 0) schedulePersistOwedDiagramDocEdits()
+  }
   if (isBootFromServerEnabled() && state.selectedItems !== previous.selectedItems) {
     syncHydration()
   }
@@ -10563,9 +11768,9 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
   // that may be perfectly healthy.
   deniedRecovery.clear()
   setSyncTransportConnected(false)
-  setLocalDocumentChangeListener((handle) => {
+  setLocalDocumentChangeListener((handle, before) => {
     lastModelActivityAt = Date.now()
-    trackDurableHandle(handle, true)
+    trackDurableHandle(handle, true, before)
     recordLocalActor(handle)
     taggedCarriers?.add(handle.documentId)
   })
@@ -10622,6 +11827,8 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
   await durableHydration
   // The overlay rescues an earlier session left.
   void hydrateOverlayRescues(durableAckEpoch, ledgerStore)
+  // T-SUM-1c: and the DiagramDoc edits it still owed.
+  void hydrateOwedDiagramDocEdits(durableAckEpoch, ledgerStore)
   // A superseded boot must not route: the transport is module state, and the
   // live boot may still be reading ITS ledger, with nothing withheld yet
   // (found 2026-10-31).
@@ -10796,7 +12003,8 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
         if (!shardHandles.some((handle) => handle.url === writeHandle.url)) {
           shardHandles.push(writeHandle)
         }
-        if (!summaryRegistryWriteUrl) summaryRegistryWriteUrl = writeHandle.url
+        // T-SUM-1 (1): a READ-ONLY witness. The head is the server's; this
+        // client writes its inbox (`findOrCreateSummaryWriteShard`).
         attachShardListener(writeHandle)
         // The junctions that ran before this install abstained (no resolved
         // write head) with no retry of their own — without this line a
@@ -10825,6 +12033,14 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
           else console.warn('deferred summary registry write head is unavailable', settled.error)
         })
       }
+    }
+    // T-SUM-1 (1): this browser's inbox from an earlier session, if any.
+    // Awaited, bounded like the held-shard resume (`findHeldRegistryShardHandle`):
+    // a creation racing it would open a second inbox for this browser.
+    if (registrySummaryOnly) {
+      await installRecordedRegistryInbox(ref).catch((error) => {
+        console.warn('recorded registry inbox could not be installed', error)
+      })
     }
     const skipMonolith = bfsActive || workspaceSharded
     if (!skipMonolith) {
@@ -11599,9 +12815,12 @@ export function stopBridge(): void {
   serverRegistryDiagrams = []
   serverDiagramBootstraps.clear()
   summaryRegistryWriteUrl = null
+  summaryInboxUrls.clear()
+  undeclaredInboxes.clear()
   summaryLocalDiagramIds.clear()
   localDiagramHold.clear()
   scopeEdits.clear()
+  stopOwedDiagramDocEdits()
   shardByDiagramId.clear()
   resetProjectionCache()
   resetModelIndexSync()
@@ -11660,6 +12879,8 @@ export function stopBridge(): void {
   smallCapture.reset()
   diagramCapture.reset()
   stubCapture.reset()
+  localDiagramEdits.reset()
+  localDocEdits.reset()
   lastServerProjectionGeneration = -1
   serverProjectionRequestSequence = 0
   lastAppliedServerProjectionRequest = 0

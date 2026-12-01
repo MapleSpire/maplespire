@@ -53,6 +53,19 @@ import { executePlan, planApply, selectionOnDiagram, type Direction } from '../l
 import type { ModelDiff } from '../lib/history/modelDiff'
 import { undoHistory, type ApplyOutcome } from '../lib/history/undoHistory'
 import type { PastePlan } from '../lib/clipboard/pastePlan'
+import { appendedOrderKey, pinnedOrderKeys, planStepMove } from '../lib/flows/stepOrder'
+
+/** Step order key: in a KEYED flow, give every keyless step (appended by a
+ * client that had not seen the flow's first move) the key of where it reads
+ * now, before a delete changes the list — as its `implicitKey`, which never
+ * overrides a colleague's move. */
+function pinKeylessSteps(steps: FlowStep[]): void {
+  const pins = pinnedOrderKeys(steps)
+  for (const step of steps) {
+    const key = pins.get(step.id)
+    if (key !== undefined) step.implicitKey = key
+  }
+}
 
 export interface ObjectPlacementUpdate {
   id: string
@@ -1234,7 +1247,9 @@ interface ModelState {
   addFlowStep: (flowId: string, step: Omit<FlowStep, 'id' | 'order'>) => string
   updateFlowStep: (flowId: string, stepId: string, data: Partial<FlowStep>) => void
   deleteFlowStep: (flowId: string, stepId: string) => void
-  reorderFlowSteps: (flowId: string, stepIds: string[]) => void
+  /** Step order key: move `stepIds` (in that order) to right after `afterStepId` in
+   * flow order (null: first). Writes the moved steps' order keys only. */
+  moveFlowSteps: (flowId: string, stepIds: string[], afterStepId: string | null) => void
   duplicateFlowStep: (flowId: string, stepId: string) => void
   duplicateFlow: (flowId: string) => string
 
@@ -3270,7 +3285,10 @@ export const useModelStore = create<ModelState>()(
         const flow = state.flows.find((f) => f.id === flowId)
         if (!flow) return
         const order = flow.steps.length > 0 ? Math.max(...flow.steps.map((s) => s.order)) + 1 : 1
-        flow.steps.push({ ...step, id, order } as FlowStep)
+        // Step order key: last in flow order (a key after the largest once the flow has keys).
+        const orderKey = appendedOrderKey(flow.steps)
+        const { orderKey: _ignored, implicitKey: _implicit, ...rest } = step as FlowStep
+        flow.steps.push({ ...rest, id, order, ...(orderKey ? { orderKey } : {}) } as FlowStep)
       })
       return id
     },
@@ -3280,7 +3298,8 @@ export const useModelStore = create<ModelState>()(
         const flow = state.flows.find((f) => f.id === flowId)
         if (!flow) return
         const step = flow.steps.find((s) => s.id === stepId)
-        if (step) Object.assign(step, data)
+        if (!step) return
+        Object.assign(step, data)
       })
     },
 
@@ -3288,20 +3307,28 @@ export const useModelStore = create<ModelState>()(
       set((state) => {
         const flow = state.flows.find((f) => f.id === flowId)
         if (!flow) return
+        // Step order key: keyless steps pinned where they read BEFORE the list shrinks.
+        pinKeylessSteps(flow.steps)
         flow.steps = flow.steps.filter((s) => s.id !== stepId)
       })
     },
 
-    reorderFlowSteps: (flowId, stepIds) => {
+    moveFlowSteps: (flowId, stepIds, afterStepId) => {
       set((state) => {
         const flow = state.flows.find((f) => f.id === flowId)
         if (!flow) return
-        const map = new Map(flow.steps.map((s) => [s.id, s]))
-        flow.steps = stepIds.map((id, i) => {
-          const s = map.get(id)!
-          s.order = i + 1
-          return s
-        })
+        // Step order key: a move writes keys only (`planStepMove`) — the moved steps'
+        // `orderKey`, and a keyless step's migration key as its
+        // `implicitKey`, which never overrides a colleague's move; the list
+        // is never reordered, so no step is deleted and re-inserted, and a
+        // colleague's concurrent edit of a moved step survives.
+        const plan = planStepMove(flow.steps, stepIds, afterStepId)
+        for (const s of flow.steps) {
+          const key = plan.orderKeys.get(s.id)
+          if (key !== undefined) s.orderKey = key
+          const implicit = plan.implicitKeys.get(s.id)
+          if (implicit !== undefined) s.implicitKey = implicit
+        }
       })
     },
 
@@ -3313,7 +3340,9 @@ export const useModelStore = create<ModelState>()(
         const step = flow.steps.find((s) => s.id === stepId)
         if (!step) return
         const order = Math.max(...flow.steps.map((s) => s.order)) + 1
-        flow.steps.push({ ...step, id, order } as FlowStep)
+        const orderKey = appendedOrderKey(flow.steps)
+        const { orderKey: _ignored, implicitKey: _implicit, ...rest } = step
+        flow.steps.push({ ...rest, id, order, ...(orderKey ? { orderKey } : {}) } as FlowStep)
       })
       return id
     },

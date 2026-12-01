@@ -8515,6 +8515,21 @@ export class ProjectorFleet {
     return this.byKey.size
   }
 
+  /** Workspaces resident OR starting (in flight, or served while attaching):
+   * what the cap will have to hold once every start in flight lands. The live
+   * residency checks this, not `size()` — a burst of frames on N > cap
+   * workspaces after a restart would otherwise see `size() ≈ 1` for each and
+   * queue N cold builds whose completions evict one another (T-ORD-UNATTACHED).
+   * `inFlight.set` runs synchronously inside `ensure()`, so a start
+   * is counted from the very call that began it. */
+  occupancy(): number {
+    if (this.inFlight.size === 0 && this.serving.size === 0) return this.byKey.size
+    const keys = new Set(this.byKey.keys())
+    for (const k of this.inFlight.keys()) keys.add(k)
+    for (const k of this.serving.keys()) keys.add(k)
+    return keys.size
+  }
+
   /** The resident cap `evictIfOverCap` enforces (`READ_MODEL_MAX_PROJECTORS`). */
   capacity(): number {
     return this.cap

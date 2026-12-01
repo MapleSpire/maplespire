@@ -47,6 +47,7 @@
 import type { C4Object, Connection, Diagram, Flow, Group, MessageStep, Position, Size } from '../../../types'
 import { scaleFactorFor } from '../../structurizr/json/layoutPolicy'
 import { resolveLowerRouting } from '../../diagrams/lowerRouting'
+import { orderedFlowSteps } from '../../flows/stepOrder'
 import { upstreamSizeOf } from './styles'
 import { ENVIRONMENT_PROPERTY, SOURCE_ID_PROPERTY, SOURCE_INSTANCE_OF_PROPERTY } from '../../structurizr/json/provenance'
 import {
@@ -607,10 +608,10 @@ function stepRows(
     )
   }
 
-  const messages = flow.steps
+  // Step order key: flow order (order key, else list position), not the legacy `order` number.
+  const messages = orderedFlowSteps(flow.steps)
     .filter(isMessageStep)
-    .map((step, index) => ({ step, index }))
-    .sort((a, b) => a.step.order - b.step.order || a.index - b.index)
+    .map((step) => ({ step }))
 
   const rows: WireRelationshipView[] = []
   const requested = new Set<string>()

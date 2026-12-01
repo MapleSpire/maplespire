@@ -158,6 +158,8 @@ export { DOCUMENT_CONTENT_CHUNK_TYPES, documentContentChunkFilter } from './docu
  */
 const READ_MODEL_QUEUE_DOCUMENT_KINDS = [
   'model-meta', 'object-overlay', 'connection-overlay', 'diagram', 'registry-shard',
+  // T-SUM-1: a client's registry inbox, folded into the head by the server.
+  'registry-inbox',
 ] as const
 
 /** The kind filter as a SQL fragment, shared by both statements that enqueue. */

@@ -72,6 +72,7 @@ import { readMetaUrl, readMetaUrls, readMetaUrlsUnion, withMetaUrlView } from '.
 import { modelEpochConfig } from '../readModel/modelEpochConfig.js'
 import { storageDurableHeads } from '../readModel/modelEpochStep.js'
 import { MODEL_EPOCH_FSCK_CHECKS, checkModelEpochs, gatherModelEpochFacts } from './modelEpochFsck.js'
+import { registryHeadCeiling } from '../readModel/registryFold.js'
 
 export type FsckSeverity =
   /** A user edit is accepted by the UI and never reaches durable storage. */
@@ -98,6 +99,7 @@ export const FSCK_CHECKS = {
   'claim-coverage': 'A coverage-marked workspace has no reachable document missing its claim.',
   'diagram-tombstone-honoured': 'Every id in ModelMeta.deletedDiagramIds is absent from ro_diagrams.',
   'registry-head-projected': 'Every diagram in the registry write head has a ro_diagrams row.',
+  'registry-head-bounded': 'The current registry write head holds at most the rotation ceiling (T-SUM-1).',
   'overlay-chain-bounded': 'The overlay segment chains are short enough that the D3 folder is running.',
   'overlay-head-bounded': 'The current overlay write heads are small enough that the rotation is running.',
   'ordinary-head-actors-bounded': 'With ordinary head rotation on, the current write heads stay near their actor/change thresholds.',
@@ -216,18 +218,12 @@ export interface WorkspaceFsckReport {
    * How many entries the registry WRITE HEAD carries, or null when there is no
    * write head (a monolith workspace).
    *
-   * The head is NOT bounded by SHARD_SIZE: `findOrCreateSummaryWriteShard`
-   * (`bridge.ts`) reuses `root.registryWriteUrl` with NO size test, unlike its
-   * twin `findOrCreateShardForNew`, and nothing else rotates it — so it holds
-   * every diagram ever created on the workspace, and the reconciliation reads
-   * it in full on the CREATION path.
-   *
-   * This is deliberately a NUMBER IN THE HEADLINE and not an `FSCK_CHECKS` row,
-   * on the precedent set by `diagramTombstoneCount` right above: a workspace
-   * that has legitimately accumulated diagrams is not broken, and turning growth
-   * into a violation would make `npm run fsck` exit non-zero for it — diluting
-   * the one property that makes `clean` worth reading. What it provides is
-   * VISIBILITY.
+   * Since T-SUM-1 the SERVER rotates the head past `registryHeadCeiling()`
+   * (clients write their own inboxes, the fold fills the head to the ceiling
+   * and rotates), so growth past the ceiling is now a defect and the
+   * `registry-head-bounded` check reports it. This number stays in the
+   * headline for visibility; a head written directly by an older build can
+   * still sit above the ceiling until its pass schedules the rotation.
    */
   registryWriteHeadDiagramCount: number | null
   /**
@@ -357,6 +353,10 @@ export function collectReferencedUrls(
     'editsObjectShardUrls', 'editsConnectionShardUrls', 'editsObjectShardUrl', 'editsConnectionShardUrl'] as const) {
     for (const shard of urlList(readMetaUrlsUnion(modelMeta, key))) out.add(shard)
   }
+  // T-SUM-1: the clients' registry inboxes are referenced by ModelMeta and
+  // claimed by the server's enrolment; without this every inbox would read as
+  // `document-orphaned` on a healthy summary workspace.
+  for (const inbox of urlList(modelMeta?.registryInboxUrls)) out.add(inbox)
 
   for (const registry of registries) {
     const diagrams = registry?.diagrams
@@ -1702,6 +1702,35 @@ export function checkWorkspaceStructure(input: StructureCheckInput): {
     }
   }
 
+  // ── registry-head-bounded (T-SUM-1 exit 2) ───────────────────────────────
+  // The server now rotates the head past `registryHeadCeiling()` (the fold
+  // places at most that many ids, and a head pass over the ceiling schedules a
+  // rotation), so a CURRENT head above it means the rotation is not running —
+  // a violation, no longer the growth `registryWriteHeadDiagramCount` used to
+  // report as a mere headline number. Rotated heads are not judged: an older
+  // build still writing its session's head is projected, not lost.
+  if (!input.root) {
+    skip('registry-head-bounded', 'the root document did not resolve')
+  } else if (!input.registryWriteHeadUrl) {
+    skip('registry-head-bounded', 'monolith workspace: the root names no registry write head')
+  } else if (!input.registryWriteHeadDiagramIds) {
+    skip('registry-head-bounded', 'the registry write head did not resolve')
+  } else {
+    ran('registry-head-bounded')
+    const count = new Set(input.registryWriteHeadDiagramIds).size
+    const ceiling = registryHeadCeiling()
+    if (count > ceiling) {
+      findings.push({
+        check: 'registry-head-bounded',
+        severity: 'degraded',
+        detail: `the registry write head holds ${count} diagrams, above the rotation ceiling of ${ceiling}: `
+          + 'the server-side rotation is not running (or is refused), so the head grows towards a full '
+          + 'registry again and every creation re-reads it in full',
+        documentUrl: input.registryWriteHeadUrl,
+      })
+    }
+  }
+
   // ── the model epoch checks (G4-16f) ───────────────────────────────────────
   // Their facts are SQL, gathered by `fsckWorkspace`, which replaces this
   // accounting with the real answer; the structure input alone carries none.
@@ -2309,8 +2338,9 @@ export async function fsckWorkspace(
   }
 
   // The write head's diagram ids, and which of them the read model can
-  // actually serve. NOT bounded by SHARD_SIZE (see
-  // `registryWriteHeadDiagramCount`), so this is answered by SQL in one query,
+  // actually serve. Bounded by the rotation ceiling only when the rotation
+  // runs (`registry-head-bounded` says when it does not), so this is answered
+  // by SQL in one query,
   // for the same reason as the tombstone pair: resolving each diagram would
   // make the checker cost what it is checking.
   const writeHeadDiagrams = writeHeadDoc?.diagrams

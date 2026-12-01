@@ -85,6 +85,36 @@ async function until<T>(fn: () => Promise<T> | T, ok: (v: T) => boolean, ms = 60
 }
 const settle = (ms = 300) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/**
+ * Resolves once no client of `p` has been checked out, connecting or waited
+ * for during `quietMs` in a row — every projector of this file uses `p`, so
+ * the passes a stopped projector still completes have drained. Throws after
+ * `maxMs`: a pool that never goes quiet is a pass that never ends, and the
+ * teardown must say so rather than drop the schema under it.
+ */
+async function poolQuiet(p: pg.Pool, quietMs = 500, maxMs = 15_000): Promise<void> {
+  const start = Date.now()
+  let lastActivity = start
+  const touch = () => { lastActivity = Date.now() }
+  p.on('acquire', touch)
+  p.on('release', touch)
+  try {
+    for (;;) {
+      const now = Date.now()
+      if (p.totalCount > p.idleCount || p.waitingCount > 0) lastActivity = now
+      else if (now - lastActivity >= quietMs) return
+      if (now - start > maxMs) {
+        throw new Error(`poolQuiet: ${p.totalCount - p.idleCount} client(s) still checked out and ${p.waitingCount} `
+          + `waiting after ${maxMs} ms`)
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+  } finally {
+    p.off('acquire', touch)
+    p.off('release', touch)
+  }
+}
+
 type Entity = { id: string; [field: string]: unknown }
 type ObjHead = { objects: Record<string, Entity>; writeBatchIds: string[]; forwardedBatchIds?: string[] }
 type ConnHead = { connections: Record<string, Entity>; writeBatchIds: string[]; forwardedBatchIds?: string[] }
@@ -232,13 +262,36 @@ const SHADOW_ALL: OrdinaryHeadRotationConfig = {
 }
 
 suite('ordinary head forwarding (phase 2) — projector + PostgreSQL', () => {
+  /**
+   * The teardown, in order: the projectors are stopped (every test's
+   * `finally`), their passes in flight drain, the schema goes, the pool ends.
+   *
+   * A bare `DROP SCHEMA … CASCADE` here deadlocked (40P01, the DROP the
+   * victim): it takes ACCESS EXCLUSIVE on the schema's tables one after
+   * another while a stopped projector's pass — allowed to complete, see the
+   * block below — is still open. Measured 2026-11-26:
+   * in 25 of 70 runs under load such an
+   * ordinary projection transaction was open at the DROP, holding the
+   * projection mutex and ROW EXCLUSIVE on `read_model_change_events`,
+   * `read_model_document_watermarks` and `read_model_overlay_batch_acks`; in
+   * 3 it then asked for `read_model_projection_state` (its integrity UPDATE),
+   * which the DROP held, while the DROP waited for one it held.
+   *
+   * Hence `poolQuiet` first, so no pass of this file is in flight, and the
+   * DROP under the projection mutex like every TRUNCATE
+   * (`underProjectionMutex`), for a pass that would resume after the quiet
+   * window: one of the two then waits holding nothing. `pool.end()` last, as
+   * it waits for every checked-out client.
+   */
   afterAll(async () => {
-    const c = await pool!.connect()
     try {
-      await c.query(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`)
+      await poolQuiet(pool!)
     } finally {
-      c.release()
-      await pool!.end()
+      try {
+        await underProjectionMutex(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`)
+      } finally {
+        await pool!.end()
+      }
     }
   })
   /**
@@ -250,31 +303,38 @@ suite('ordinary head forwarding (phase 2) — projector + PostgreSQL', () => {
    * develop as on G4-16. A bare TRUNCATE takes ACCESS EXCLUSIVE on its tables
    * in turn; such a transaction holding one and asking for another is a
    * deadlock (40P01), either side the victim — both were seen in one CI run.
+   * The afterAll's DROP SCHEMA does the same, table after table.
    *
-   * So every TRUNCATE here runs in a transaction that FIRST takes the
-   * workspace's projection mutex, which every projection transaction takes
+   * So every TRUNCATE, and the DROP, runs in a transaction that FIRST takes
+   * the workspace's projection mutex, which every projection transaction takes
    * before it touches a table (`withReadModelProjectionTransaction`): a
-   * straggler either holds it, and the TRUNCATE waits holding nothing, or
+   * straggler either holds it, and the statement waits holding nothing, or
    * waits for it holding nothing — never the cycle, however late it starts.
    * One that starts after the TRUNCATE is fenced out (`readWriteFence`,
    * `assertReadModelWriteFence`): the beforeEach's TRUNCATE empties the fence
    * row, and the next projector's cold build claims it. This settles the
    * deadlock only; it does not make a stopped projector's late write vanish.
    */
-  async function truncateUnderProjectionMutex(tables: string): Promise<void> {
+  async function underProjectionMutex(statement: string): Promise<void> {
     const client = await pool!.connect()
+    let rollbackFailure: Error | undefined
     try {
       await client.query('BEGIN')
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [projectionMutexKey(WS)])
-      await client.query(`TRUNCATE ${tables}`)
+      await client.query(statement)
       await client.query('COMMIT')
     } catch (error) {
-      await client.query('ROLLBACK').catch(() => undefined)
+      await client.query('ROLLBACK').catch((rollback: unknown) => {
+        rollbackFailure = rollback instanceof Error ? rollback : new Error(String(rollback))
+      })
       throw error
     } finally {
-      client.release()
+      // A connection whose ROLLBACK failed may still hold the mutex: the pool
+      // destroys it instead of lending it on.
+      client.release(rollbackFailure)
     }
   }
+  const truncateUnderProjectionMutex = (tables: string) => underProjectionMutex(`TRUNCATE ${tables}`)
   beforeEach(async () => {
     await truncateUnderProjectionMutex(`ro_objects, ro_connections, ro_groups, read_model_projection_state,
       read_model_change_events, read_model_overlay_batch_acks, read_model_overlay_entity_bases,
@@ -305,6 +365,60 @@ suite('ordinary head forwarding (phase 2) — projector + PostgreSQL', () => {
       settle(100).then(() => truncateUnderProjectionMutex(tables)),
     ])
     expect(outcomes.map((outcome) => outcome.status)).toEqual(['fulfilled', 'fulfilled'])
+  })
+
+  it('THE SUITE\'S DROP: a projection transaction holding one table of a schema and asking for another deadlocks a bare DROP SCHEMA, never the one under the projection mutex', async () => {
+    // A scratch schema of two tables, so the suite's own is dropped once, in
+    // afterAll. Measured on PostgreSQL 16 (a lock-order
+    // probe): DROP SCHEMA … CASCADE locks `a` (created first) before
+    // `b` (the control below asserts the 40P01, so a change of order shows),
+    // and a straggler holding `b` that reads `a` once the DROP is blocked
+    // closes the cycle — the afterAll's shape, where
+    // the straggler held `read_model_document_watermarks` and asked for
+    // `read_model_projection_state`.
+    const scratch = 'rmohf_drop_test'
+    const fresh = async () => {
+      await pool!.query(`DROP SCHEMA IF EXISTS ${scratch} CASCADE`)
+      await pool!.query(`CREATE SCHEMA ${scratch}`)
+      await pool!.query(`CREATE TABLE ${scratch}.a (x int)`)
+      await pool!.query(`CREATE TABLE ${scratch}.b (x int)`)
+    }
+    // Waits, on its own connection, until a backend of this database waits on
+    // a lock while running a statement that starts with `prefix`.
+    const blocked = async (prefix: string) => {
+      const waiting = await until(async () => (await pool!.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock' AND starts_with(query, $1)`,
+        [prefix],
+      )).rows[0].n, (n) => n > 0)
+      expect(waiting, `nothing waited on a lock running "${prefix}…"`).toBeGreaterThan(0)
+    }
+    const straggler = (dropBlockedOn: string) => withReadModelProjectionTransaction(pool!, WS, 'ordinary', async (tx) => {
+      await tx.query(`LOCK TABLE ${scratch}.b IN ROW EXCLUSIVE MODE`)
+      await blocked(dropBlockedOn)
+      await tx.query(`SELECT count(*) FROM ${scratch}.a`)
+    })
+    try {
+      // Control: the bare DROP, blocked on `b` after locking `a`, deadlocks.
+      await fresh()
+      const control = await Promise.allSettled([
+        straggler(`DROP SCHEMA ${scratch}`),
+        settle(100).then(() => pool!.query(`DROP SCHEMA ${scratch} CASCADE`)),
+      ])
+      expect(control.filter((outcome) => outcome.status === 'rejected')
+        .map((outcome) => (outcome as PromiseRejectedResult).reason?.code)).toEqual(['40P01'])
+      // The helper: blocked on the mutex holding nothing; both complete, and
+      // the schema is gone.
+      await fresh()
+      const outcomes = await Promise.allSettled([
+        straggler('SELECT pg_advisory_xact_lock'),
+        settle(100).then(() => underProjectionMutex(`DROP SCHEMA ${scratch} CASCADE`)),
+      ])
+      expect(outcomes.map((outcome) => outcome.status)).toEqual(['fulfilled', 'fulfilled'])
+      expect((await pool!.query('SELECT 1 FROM pg_namespace WHERE nspname = $1', [scratch])).rowCount).toBe(0)
+    } finally {
+      await pool!.query(`DROP SCHEMA IF EXISTS ${scratch} CASCADE`)
+    }
   })
 
   it.each([
@@ -342,7 +456,9 @@ suite('ordinary head forwarding (phase 2) — projector + PostgreSQL', () => {
       // Witnesses: the forwarder ran and committed exactly up to the retired head.
       expect(await until(() => forwardedHeadsOf(ws.retired.documentId), (h) => h !== null))
         .toEqual([...A.getHeads(ws.retired.doc() as A.Doc<unknown>)].sort())
-      expect(log.lines.some((line) => (line.batchIdsAdded as string[]).includes('a1'))).toBe(true)
+      // Logged after the commit resolves in this process (see the IDEMPOTENT case).
+      expect(await until(() => log.lines.some((line) => (line.batchIdsAdded as string[]).includes('a1')), (seen) => seen))
+        .toBe(true)
       // The retired head itself was never written by the server.
       expect(ws.retired.doc().forwardedBatchIds).toBeUndefined()
 
@@ -449,7 +565,10 @@ suite('ordinary head forwarding (phase 2) — projector + PostgreSQL', () => {
       // Witness: the replay ran (the row is committed again, by a new line).
       expect(await until(() => forwardedHeadsOf(ws.retired.documentId), (h) => h !== null))
         .toEqual([...A.getHeads(ws.retired.doc() as A.Doc<unknown>)].sort())
-      expect(log.lines.length).toBe(linesBefore + 1)
+      // The line is logged AFTER the commit resolves in this process, so the
+      // row can be read committed first (1 run in 180 under load, measured
+      // 2026-11-26): wait for it.
+      expect(await until(() => log.lines.length, (n) => n > linesBefore)).toBe(linesBefore + 1)
       expect(log.lines.at(-1)).toMatchObject({ written: 0, batchIdsAdded: [], committed: true })
       expect(current.doc().forwardedBatchIds).toEqual(['a1'])
       expect(A.getHeads(current.doc() as A.Doc<unknown>)).toEqual(headsBefore)

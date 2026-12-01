@@ -37,6 +37,7 @@ import type { CanvasViewportInsets } from '../../canvas/engine/CanvasEngine'
 import { editorCanvasInsets } from '../diagram/canvasViewportControls'
 import { useModelStore } from '../../stores/modelStore'
 import type { Flow, FlowStep, FlowStepType, MessageStep, ProcessStep } from '../../types'
+import { withOrderedSteps } from '../../lib/flows/stepOrder'
 import { MarkdownEditor } from './MarkdownEditor'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -72,7 +73,7 @@ export function FlowPanel() {
   const updateFlowStep = useModelStore((s) => s.updateFlowStep)
   const deleteFlowStep = useModelStore((s) => s.deleteFlowStep)
   const duplicateFlowStep = useModelStore((s) => s.duplicateFlowStep)
-  const reorderFlowSteps = useModelStore((s) => s.reorderFlowSteps)
+  const moveFlowSteps = useModelStore((s) => s.moveFlowSteps)
   const objects = useModelStore((s) => s.objects)
   const connections = useModelStore((s) => s.connections)
   const groups = useModelStore((s) => s.groups)
@@ -88,7 +89,9 @@ export function FlowPanel() {
   const currentStepRef = useRef<HTMLButtonElement>(null)
 
   const diagramFlows = flows.filter((f) => f.diagramId === currentDiagram?.id)
-  const currentFlow = diagramFlows.find((f) => f.id === currentFlowId)
+  const storedFlow = diagramFlows.find((f) => f.id === currentFlowId)
+  // Step order key: every index below (playback, insert-after, drag) is in flow order.
+  const currentFlow = useMemo(() => (storedFlow ? withOrderedSteps(storedFlow) : undefined), [storedFlow])
   const isPlaying = !!currentFlowId && !flowEditMode
 
   // Auto-scroll current step into view during play mode
@@ -262,12 +265,11 @@ export function FlowPanel() {
       createdStepIds.push(id)
     }
 
-    // Reorder to insert created steps at correct position
-    if (createdStepIds.length > 0) {
-      const newOrder = [...steps.map((s) => s.id)]
-      // Insert all new steps at insertIndex, maintaining their creation order
-      newOrder.splice(insertIndex, 0, ...createdStepIds)
-      reorderFlowSteps(flowId, newOrder)
+    // Place the created steps (appended last) after the step they were added
+    // after, keeping their creation order. Added at the end: already there —
+    // no move, so a list-ordered flow is not migrated by an append (step order key).
+    if (createdStepIds.length > 0 && insertIndex < steps.length) {
+      moveFlowSteps(flowId, createdStepIds, insertIndex > 0 ? steps[insertIndex - 1].id : null)
     }
     setAddingStepAfter(null)
   }
@@ -314,7 +316,9 @@ export function FlowPanel() {
     const newIds = [...ids]
     newIds.splice(fromIdx, 1)
     newIds.splice(toIdx, 0, draggedStepId)
-    reorderFlowSteps(currentFlow.id, newIds)
+    // Step order key: the gesture — only the dragged step gets a new key.
+    const at = newIds.indexOf(draggedStepId)
+    moveFlowSteps(currentFlow.id, [draggedStepId], at > 0 ? newIds[at - 1] : null)
     setDraggedStepId(null)
     setDragOverStepId(null)
   }

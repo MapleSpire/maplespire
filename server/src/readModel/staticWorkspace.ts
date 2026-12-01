@@ -184,6 +184,35 @@ async function markStaticReadModelWorkspaceInTransaction(
          created_at = now()`,
     [key.landscapeId, key.versionId, source, baseVersionId],
   )
+  // T-SUM-1: a (re-)marked workspace has a NEW baseline — the heads the fold
+  // ledger names may now be frozen `registry` shards, so the LEDGER restarts
+  // with it (no fold writes into a frozen shard).
+  //
+  // The per-inbox CONTRIBUTIONS (and fold progress) are KEPT (milestone C).
+  // They are the fold's edge: what each inbox last forwarded. A
+  // demotion waits for every stored inbox to be folded, so on the new baseline
+  // an inbox entry still equal to its contribution is ALREADY in it — and may
+  // have been deleted or renamed since by a classic session. Resetting them
+  // made the next fold of a reused inbox re-forward every old entry:
+  // resurrections, reverted renames, a full copy into the new head.
+  await db.query(
+    `DELETE FROM read_model_registry_folds WHERE landscape_id = $1 AND version_id = $2`,
+    [key.landscapeId, key.versionId],
+  )
+  // T-SUM-1 milestone D: the FENCED change sets of the previous
+  // baseline go with it. They are a cache of what the classic writers still
+  // hold (the fence never acknowledged them, so each writer resends them on
+  // its next session), and their contributions are merge bases of an older
+  // epoch: kept, they would be read against a baseline they were not cut from.
+  await db.query(
+    `WITH fenced_changes AS (
+       DELETE FROM read_model_fenced_changes WHERE landscape_id = $1 AND version_id = $2
+     ), fenced_sources AS (
+       DELETE FROM read_model_fenced_forward_sources WHERE landscape_id = $1 AND version_id = $2
+     )
+     DELETE FROM read_model_fenced_documents WHERE landscape_id = $1 AND version_id = $2`,
+    [key.landscapeId, key.versionId],
+  )
   if (!allowedDocuments.length) {
     await db.query(
       `DELETE FROM read_model_static_documents

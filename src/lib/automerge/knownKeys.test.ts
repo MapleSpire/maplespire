@@ -15,7 +15,7 @@
 import { describe, it, expect } from 'vitest'
 import { EXACT, listOf, mapOf, structOf } from './reconcile'
 import type { Diagram, Position, Size } from '../../types'
-import { COLLECTION_SCHEMAS, DIAGRAM_DOC_SCHEMA, ENTITY_SCHEMAS, ROOT_MODEL_SCHEMA } from './knownKeys'
+import { ATOMIC_STRUCT_PATHS, COLLECTION_SCHEMAS, DIAGRAM_DOC_SCHEMA, ENTITY_SCHEMAS, ROOT_MODEL_SCHEMA, atomicPathsOf } from './knownKeys'
 
 /**
  * The registry's detector is the COMPILER (`tsc -b`, which includes this
@@ -85,5 +85,14 @@ describe('knownKeys registry', () => {
   it('is frozen: a registry mutated at runtime would change deletion semantics silently', () => {
     expect(Object.isFrozen(ENTITY_SCHEMAS.objects)).toBe(true)
     expect(Object.isFrozen(ENTITY_SCHEMAS.objects.fields)).toBe(true)
+  })
+})
+
+describe('the declared atomic structs', () => {
+  it('ATOMIC_STRUCT_PATHS is exactly what the schemas declare atomic, in every registry', () => {
+    expect(atomicPathsOf(DIAGRAM_DOC_SCHEMA).sort()).toEqual([...ATOMIC_STRUCT_PATHS].sort())
+    // Nothing else anywhere is atomic (registry metas, model collections).
+    expect(atomicPathsOf(ROOT_MODEL_SCHEMA)).toEqual([])
+    for (const schema of Object.values(COLLECTION_SCHEMAS)) expect(atomicPathsOf(schema)).toEqual([])
   })
 })

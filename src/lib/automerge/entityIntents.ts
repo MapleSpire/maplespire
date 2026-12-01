@@ -16,6 +16,7 @@ import type { C4Object, Comment, Connection, DecisionRecord, Diagram, Domain, Fl
 import type { KvStore } from '../modelQuery/kvStore'
 import { adoptTabJournalNamespace } from './tabJournalAdoption'
 import { stripUndefined } from './docSafe'
+import { mergeEntityThreeWay } from './localDocEdits'
 import { startClientTimelineMeasure } from '../observability/clientTimeline'
 import {
   DIAGRAM_JOURNAL_KINDS,
@@ -1406,9 +1407,12 @@ export function planDiagramCollectionIntentReplay(
     let value: Record<string, unknown>
     if (current !== undefined) {
       // The MERGE predicate, not raw equality — same livelock rationale as the
-      // small-collection planner.
+      // small-collection planner. Deep (T-ORD-DOC-FIELDS): a reply or a flow
+      // step a colleague added to the comment/flow this browser edited is
+      // kept, as the write pass keeps it (`mergeEntityThreeWay`); the ack
+      // (`planDiagramCollectionAck`) decides with the same function.
       const durable = stripUndefined(current) as Record<string, unknown>
-      const merged = mergeChangedFields(snapshot, baseline, durable)
+      const merged = mergeEntityThreeWay(snapshot, baseline, durable)
       if (deepEqualPlain(merged, durable)) {
         plan.satisfied.push({ kind, id: intent.id, revision: intent.revision })
         continue

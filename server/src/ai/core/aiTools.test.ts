@@ -180,7 +180,11 @@ const richSeed: Seed = {
         f1: {
           id: 'f1', name: 'Checkout', diagramId: 'D1',
           steps: [
-            { id: 's1', order: 1, type: 'message', title: 'Pay', fromObjectId: 'actU', toObjectId: 'sysA', connectionId: 'c2' },
+            // Step order key: flow order is the order key (keyless: after the largest key
+            // before it in the list), never the legacy `order` number.
+            { id: 's1', order: 1, orderKey: 'a1', type: 'message', title: 'Pay', fromObjectId: 'actU', toObjectId: 'sysA', connectionId: 'c2' },
+            { id: 's0', order: 2, orderKey: 'a0', type: 'information', title: 'First' },
+            { id: 's9', order: 0, type: 'information', title: 'Last' },
           ],
         },
       },
@@ -400,9 +404,11 @@ describe('read tools (monolith)', () => {
     expect(diagram.flows.map((f) => f.id)).toEqual(['f1'])
     expect(diagram.openComments).toBe(1)
 
-    const flow = (await executeAiTool(ctx, 'get_flow', { id: 'f1' })) as { steps: { from?: string; to?: string }[] }
-    expect(flow.steps[0].from).toBe('Customer')
-    expect(flow.steps[0].to).toBe('Payments System')
+    const flow = (await executeAiTool(ctx, 'get_flow', { id: 'f1' })) as { steps: { from?: string; to?: string; title?: string; order?: number }[] }
+    expect(flow.steps.map((s) => s.title)).toEqual(['First', 'Pay', 'Last'])
+    expect(flow.steps.map((s) => s.order)).toEqual([1, 2, 3])
+    expect(flow.steps[1].from).toBe('Customer')
+    expect(flow.steps[1].to).toBe('Payments System')
 
     const comments = (await executeAiTool(ctx, 'list_comments', { unresolvedOnly: true })) as {
       comments: { id: string; diagramName: unknown }[]

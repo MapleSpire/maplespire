@@ -645,6 +645,19 @@ describe.skipIf(!TEST_DATABASE_URL)('É4-F — claim-at-create bootstrap publish
       uninstall?.()
       install((w) => w.versionId === draft!.id)
       const openedBefore = bootstrapScopeModule.bootstrapScopeSnapshot().opened
+      // T-SUM-1: after a server-side rotation the draft's CURRENT head is
+      // `registryWriteUrl`, no longer `shardUrls[0]`; the clone's meta must
+      // land in the current head (a retired one is unbounded).
+      const draftRootHandle = await findReadyDocument<{ registryWriteUrl?: string; shardUrls: string[] }>(repo, draft!.rootUrl)
+      const rotatedHead = repo.create<{ diagrams: Record<string, unknown> }>({ diagrams: {} })
+      await rotatedHead.whenReady()
+      draftRootHandle.change((rootDoc) => {
+        rootDoc.registryWriteUrl = rotatedHead.url
+        // In the MIDDLE: neither `shardUrls[0]` nor the last entry may stand
+        // in for the named head.
+        rootDoc.shardUrls.push(rotatedHead.url)
+        rootDoc.shardUrls.push(repo.create({ diagrams: {} }).url)
+      })
       // THE DEADLOCK THIS ARM GUARDS: claiming the clone through the
       // autocommit hook — an INSERT on another connection whose foreign key
       // needs a KEY SHARE lock on the draft's `versions` row, held FOR UPDATE
@@ -655,6 +668,7 @@ describe.skipIf(!TEST_DATABASE_URL)('É4-F — claim-at-create bootstrap publish
       expect(Date.now() - startedAt, 'the clone must not wait on its own row lock').toBeLessThan(5_000)
       expect(cloned).toBeDefined()
       expect(String(cloned!.docUrl)).not.toBe(source.url)
+      expect(Object.keys(rotatedHead.doc()?.diagrams ?? {}), 'the clone is registered in the CURRENT head').toEqual(['diag-1'])
       expect(bootstrapScopeModule.bootstrapScopeSnapshot().opened - openedBefore).toBe(1)
       expect(bootstrapScopeModule.bootstrapScopeSnapshot().refusedAtOpen - refusedBefore, 'no further refusal').toBe(1)
       const claimedAfter = await claimedIds(landscapeId, draft!.id)

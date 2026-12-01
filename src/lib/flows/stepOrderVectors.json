@@ -1,0 +1,10 @@
+[
+  { "steps": [{ "id": "s3" }, { "id": "s1" }, { "id": "s2" }], "ordered": ["s3", "s1", "s2"] },
+  { "steps": [{ "id": "z", "orderKey": "a1" }, { "id": "b", "orderKey": "a0V" }, { "id": "a", "orderKey": "a0V" }, { "id": "x", "orderKey": 42 }], "ordered": ["a", "b", "z", "x"] },
+  { "steps": [{ "id": "p", "orderKey": "Zz" }, { "id": "q" }, { "id": "r", "orderKey": "a0" }], "ordered": ["p", "q", "r"] },
+  { "steps": [{ "id": "k1", "orderKey": "a10" }, { "id": "k2", "orderKey": "a1" }, { "id": "k3", "orderKey": "" }], "ordered": ["k1", "k2", "k3"] },
+  { "steps": [{ "id": "m1", "orderKey": "b00" }, { "id": "m2", "orderKey": "az" }, { "id": "m3", "orderKey": "aZ" }], "ordered": ["m3", "m2", "m1"] },
+  { "steps": [{ "id": "s1", "orderKey": "a2" }, { "id": "s2", "orderKey": "a0" }, { "id": "s3", "orderKey": "a1" }, { "id": "s4" }], "ordered": ["s2", "s3", "s1", "s4"] },
+  { "steps": [{ "id": "x" }, { "id": "y", "orderKey": "a5" }, { "id": "z" }, { "id": "w", "orderKey": "a3" }, { "id": "v" }], "ordered": ["x", "w", "y", "z", "v"] },
+  { "steps": [{ "id": "s1", "implicitKey": "a0" }, { "id": "s2", "implicitKey": "a1", "orderKey": "Zz" }, { "id": "s3", "implicitKey": "a2" }, { "id": "s4", "implicitKey": "bad0", "orderKey": "a1V" }], "ordered": ["s2", "s1", "s4", "s3"] }
+]

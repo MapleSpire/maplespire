@@ -20,7 +20,9 @@ import { withWorkspaceParams } from '../modelQuery/workspaceParams'
 
 import { API_BASE } from '../api/base'
 
-type LocalDocumentChangeListener = (handle: DocHandle<unknown>) => void
+/** `before`: the document's heads BEFORE the change (T-SUM-1 C —
+ * the frontier a ledger entry the change OPENS starts from). */
+type LocalDocumentChangeListener = (handle: DocHandle<unknown>, before: string[]) => void
 let localDocumentChangeListener: LocalDocumentChangeListener | null = null
 
 export function setLocalDocumentChangeListener(listener: LocalDocumentChangeListener | null): void {
@@ -51,7 +53,7 @@ export function changeWithDurabilityTracking<T>(handle: DocHandle<T>, callback: 
   if (!doc) return
   const after = getHeads(doc as never)
   if (before.length !== after.length || before.some((head, index) => head !== after[index])) {
-    localDocumentChangeListener?.(handle as DocHandle<unknown>)
+    localDocumentChangeListener?.(handle as DocHandle<unknown>, before)
   }
 }
 
@@ -71,6 +73,14 @@ export interface DurableHeadSnapshot {
    * written under more than `DURABLE_ENTRY_ACTORS_MAX` actors), and then
    * nothing may be filtered by actor for it. Never sent to the server. */
   actors?: string[]
+  /** T-SUM-1 C: the frontier the server held when the entry
+   * OPENED — the heads before the change that opened it, advanced by every
+   * durable acknowledgement of an older frontier. The changes beyond it are
+   * everything this browser still owes the server; the ones before it the
+   * server holds (and another writer may have undone since). `[]`: a document
+   * this browser created. Absent: unknown, and then no change may be
+   * attributed to the pending work. Never sent to the server. */
+  since?: string[]
 }
 
 /** Past this many actors an entry's list says "unknown" (`actors` absent). */
@@ -111,7 +121,7 @@ export function mergeDurableHeadSnapshots(
 ): DurableHeadSnapshot[] {
   const merged = new Map<DocumentId, DurableHeadSnapshot>()
   for (const entry of Array.isArray(persisted) ? persisted : []) {
-    if (isDurableHeadSnapshot(entry)) merged.set(entry.documentId, withHeads(entry, entry.heads, workspaceTagOf(entry), actorsOf(entry)))
+    if (isDurableHeadSnapshot(entry)) merged.set(entry.documentId, withHeads(entry, entry.heads, workspaceTagOf(entry), actorsOf(entry), sinceOf(entry)))
   }
   for (const entry of local) {
     // The workspace tag travels with its document: a local entry without one
@@ -122,9 +132,27 @@ export function mergeDurableHeadSnapshots(
     // side is unknown.
     const mine = actorsOf(entry)
     const theirs = before ? actorsOf(before) : new Set<string>()
-    merged.set(entry.documentId, withHeads(entry, entry.heads, tag, mine && theirs ? new Set([...theirs, ...mine]) : null))
+    merged.set(entry.documentId, withHeads(
+      entry, entry.heads, tag, mine && theirs ? new Set([...theirs, ...mine]) : null,
+      joinedSince(before ? sinceOf(before) : undefined, sinceOf(entry), Boolean(before)),
+    ))
   }
   return [...merged.values()]
+}
+
+/** A persisted acknowledged frontier, if it is one; null when unknown. */
+function sinceOf(entry: Partial<DurableHeadSnapshot> | undefined): string[] | null {
+  const since = entry?.since
+  if (!Array.isArray(since)) return null
+  return since.every((head) => typeof head === 'string' && /^[0-9a-f]{64}$/.test(head)) ? [...since].sort() : null
+}
+
+/** The base of an entry both an earlier copy (`older`, present when
+ * `hasOlder`) and a later one (`newer`) describe: the OLDER base — the earlier
+ * copy's edits are still unacknowledged — and unknown when either is. */
+function joinedSince(older: string[] | null | undefined, newer: string[] | null, hasOlder: boolean): string[] | null {
+  if (!hasOlder) return newer
+  return older && newer ? older : null
 }
 
 /** A persisted actor list, if it is one; null when unknown. */
@@ -145,12 +173,14 @@ function withHeads(
   heads: readonly string[],
   workspace: string | null | undefined,
   actors: ReadonlySet<string> | null = null,
+  since: readonly string[] | null = null,
 ): DurableHeadSnapshot {
   return {
     documentId: entry.documentId,
     heads: [...heads],
     ...(workspace !== undefined ? { workspace } : {}),
     ...(actors && actors.size <= DURABLE_ENTRY_ACTORS_MAX ? { actors: [...actors] } : {}),
+    ...(since ? { since: [...since] } : {}),
   }
 }
 
@@ -161,6 +191,8 @@ export class DurableHeadLedger {
   private readonly workspaces = new Map<DocumentId, string | null>()
   /** See `DurableHeadSnapshot.actors`; null is unknown. */
   private readonly writers = new Map<DocumentId, Set<string> | null>()
+  /** See `DurableHeadSnapshot.since`; null is unknown. */
+  private readonly bases = new Map<DocumentId, string[] | null>()
   /**
    * Entries this session holds but does not owe the server: DORMANT. Every
    * hydrated entry starts dormant — it may belong to a version the session
@@ -193,10 +225,13 @@ export class DurableHeadLedger {
         const theirs = actorsOf(entry)
         const joined = mine && theirs ? new Set([...theirs, ...mine]) : null
         this.writers.set(entry.documentId, joined && joined.size <= DURABLE_ENTRY_ACTORS_MAX ? joined : null)
+        // The earlier session's base is the older one (T-SUM-1 C, B2).
+        this.bases.set(entry.documentId, joinedSince(sinceOf(entry), this.bases.get(entry.documentId) ?? null, true))
         continue
       }
       this.mark(entry.documentId, entry.heads, workspaceTagOf(entry))
       this.writers.set(entry.documentId, actorsOf(entry))
+      this.bases.set(entry.documentId, sinceOf(entry))
       this.dormant.add(entry.documentId)
     }
   }
@@ -216,9 +251,18 @@ export class DurableHeadLedger {
    * version (a FOLLOW's lifecycle flush) would otherwise retag it with the new
    * version, and the next boot would activate it there (architect lens,
    * 2026-10-31). */
-  mark(documentId: DocumentId, heads: readonly string[], workspace?: string | null, actor?: string): void {
+  mark(
+    documentId: DocumentId,
+    heads: readonly string[],
+    workspace?: string | null,
+    actor?: string,
+    /** The heads before the change being marked (`DurableHeadSnapshot.since`):
+     * kept only when it OPENS the entry; undefined leaves the base unknown. */
+    since?: readonly string[],
+  ): void {
     const opened = !this.pending.has(documentId)
     this.pending.set(documentId, [...heads].sort())
+    if (opened) this.bases.set(documentId, since ? [...since].sort() : null)
     if (workspace !== undefined && !this.dormant.has(documentId)) this.workspaces.set(documentId, workspace)
     // The writer: a mark that names none, or one past the
     // bound, leaves the entry's writers unknown until it is acknowledged.
@@ -236,6 +280,13 @@ export class DurableHeadLedger {
   writersOf(documentId: DocumentId): ReadonlySet<string> | null | undefined {
     if (!this.pending.has(documentId)) return undefined
     return this.writers.get(documentId) ?? null
+  }
+
+  /** The frontier the server held for `documentId` when its entry opened (or
+   * since acknowledged): null when unknown, undefined when not owed. */
+  sinceOf(documentId: DocumentId): readonly string[] | null | undefined {
+    if (!this.pending.has(documentId)) return undefined
+    return this.bases.get(documentId) ?? null
   }
 
   /** The tag of a pending document: a workspace, null (unknown), or undefined
@@ -258,11 +309,13 @@ export class DurableHeadLedger {
     return [...this.pending.entries()].map(([documentId, heads]) => {
       const workspace = this.workspaces.get(documentId)
       const writers = this.writers.get(documentId)
+      const since = this.bases.get(documentId)
       return {
         documentId,
         heads: [...heads],
         ...(workspace !== undefined ? { workspace } : {}),
         ...(writers ? { actors: [...writers] } : {}),
+        ...(since ? { since: [...since] } : {}),
       }
     })
   }
@@ -281,7 +334,12 @@ export class DurableHeadLedger {
         this.pending.delete(item.documentId)
         this.workspaces.delete(item.documentId)
         this.writers.delete(item.documentId)
+        this.bases.delete(item.documentId)
         this.dormant.delete(item.documentId)
+      } else if (durable.has(item.documentId) && current) {
+        // …but it does move the BASE (T-SUM-1 C, B2): the server holds the
+        // older frontier, so the changes up to it are no longer pending work.
+        this.bases.set(item.documentId, [...item.heads].sort())
       }
     }
   }
@@ -298,6 +356,7 @@ export class DurableHeadLedger {
       this.pending.delete(documentId)
       this.workspaces.delete(documentId)
       this.writers.delete(documentId)
+      this.bases.delete(documentId)
       this.dormant.delete(documentId)
     }
   }
@@ -306,6 +365,7 @@ export class DurableHeadLedger {
     this.pending.clear()
     this.workspaces.clear()
     this.writers.clear()
+    this.bases.clear()
     this.dormant.clear()
   }
 

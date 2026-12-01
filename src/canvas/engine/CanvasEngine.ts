@@ -73,6 +73,7 @@ import type { FrameSnapshot, SnapshotObject } from '../../plugins/sandbox/snapsh
 import { SpatialGridIndex, type SpatialBounds } from './spatialGrid'
 import { AdaptiveFrameQuality } from './frameQuality'
 import { autoSizedInnerGroupIds, storedGroupsCarriedBy } from '../../lib/groupNesting'
+import { orderedFlowSteps, withOrderedSteps } from '../../lib/flows/stepOrder'
 import {
   parentWrapperBox,
   HDR_DESC_BASE,
@@ -1040,7 +1041,8 @@ export class CanvasEngine {
     this.objects = objects
     this.connections = connections
     this.groups = groups
-    this.flows = flows
+    // Step order key: the playback index counts steps in flow order.
+    this.flows = flows.map(withOrderedSteps)
     this.tags = tags
     this.relatedDiagramObjectIds = new Set(relatedDiagramObjectIds)
     this.objectMap = new Map(objects.map((o) => [o.id, o]))
@@ -1571,7 +1573,7 @@ export class CanvasEngine {
    *  left part lands under an open sidebar. */
   focusOnFlowStep(flow: Flow, stepIndex: number, insets: CanvasViewportInsets = {}) {
     if (stepIndex < 0 || stepIndex >= flow.steps.length) return
-    const step = flow.steps[stepIndex]
+    const step = orderedFlowSteps(flow.steps)[stepIndex]
     if (!step) return
 
     if (step.type === 'process') {

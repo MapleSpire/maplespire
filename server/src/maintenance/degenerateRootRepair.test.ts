@@ -66,6 +66,24 @@ describe('degenerate root repair planning', () => {
     })
   })
 
+  it('T-SUM-1: a client registry INBOX is never rebuilt into the root as a registry shard', () => {
+    const root = url('TZmtdi8zC33kWVUGNMqhBXS3A1o')
+    const model = url('2NfEPRV1awVEULnJRWDBSPaxZd4e')
+    const meta = url('4PEGVNPywgd47har7UezSo36zco1')
+    const registry = url('2SYiG2XrfrJcpXKAUHPmxomFJ4PW')
+    const inbox = url('3MJ3jrPsz3KfL8HeBNRy6c5MNy8u')
+    const kindless = url('3UdY6JLP7ptBZTTsZKYFJZwQzjVd')
+    const plan = buildDegenerateRootRepairPlan(root, [
+      { url: root, value: {} },
+      { url: model, value: { objects: {}, connections: {}, groups: {}, domains: {}, tagSnapshots: {}, decisionRecords: {} } },
+      { url: meta, value: { objectShardUrls: [], connectionShardUrls: [], registryInboxUrls: [inbox, kindless] } },
+      { url: registry, value: { diagrams: {} } },
+      { url: inbox, value: { diagrams: {}, registryInbox: 1 } },
+      { url: kindless, value: { diagrams: {} }, kind: 'registry-inbox' },
+    ] as never)
+    expect(plan.shardUrls).toEqual([registry])
+  })
+
   it('refuses ambiguous or incompletely mapped children', () => {
     const root = url('TZmtdi8zC33kWVUGNMqhBXS3A1o')
     const missing = url('342d6xQHAMipWsvAPCRrZKqEKnMh')

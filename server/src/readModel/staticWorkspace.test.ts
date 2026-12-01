@@ -74,6 +74,14 @@ describe('static read-model workspaces', () => {
     if (sql.includes('DELETE FROM read_model_static_documents')) return 'CLEAR'
     if (sql.includes('INSERT INTO read_model_static_documents')) return 'DOCUMENTS'
     if (sql.includes('INSERT INTO automerge_document_workspace')) return 'ASSIGNMENTS'
+    // T-SUM-1: the fold LEDGER restarts with the baseline; the per-inbox
+    // contributions and fold progress must NOT (milestone C: a
+    // reused inbox would re-forward every old entry).
+    if (sql.includes('DELETE FROM read_model_registry_folds')) return 'FOLD-RESET'
+    if (sql.includes('DELETE FROM read_model_registry_fold_')) return 'CONTRIBUTIONS-RESET'
+    // T-SUM-1 milestone D: the fenced change sets of the previous
+    // baseline are dropped with it, in the same transaction.
+    if (sql.startsWith('WITH fenced_changes AS (')) return 'FENCED-RESET'
     return sql
   })
 
@@ -93,7 +101,7 @@ describe('static read-model workspaces', () => {
     // `registerStaticReadModelDocuments`. With the documents first, those two
     // transactions would take the pair in opposite orders — ABBA on a
     // re-promotion, where they genuinely overlap and share no mutex.
-    expect(shape(statements)).toEqual(['BEGIN', 'WORKSPACE', 'ASSIGNMENTS', 'CLEAR', 'DOCUMENTS', 'COMMIT'])
+    expect(shape(statements)).toEqual(['BEGIN', 'WORKSPACE', 'FOLD-RESET', 'FENCED-RESET', 'ASSIGNMENTS', 'CLEAR', 'DOCUMENTS', 'COMMIT'])
     // On the CLIENT, never on the pool — statements issued on the pool are
     // outside the transaction and atomic with nothing.
     expect(poolQuery).not.toHaveBeenCalled()
@@ -109,7 +117,7 @@ describe('static read-model workspaces', () => {
     await expect(markStaticReadModelWorkspace(pool as never, key, 'performance-seed', [
       { documentId: 'root-doc', kind: 'root' },
     ])).rejects.toThrow('statement failed')
-    expect(shape(statements)).toEqual(['BEGIN', 'WORKSPACE', 'ASSIGNMENTS', 'CLEAR', 'DOCUMENTS', 'ROLLBACK'])
+    expect(shape(statements)).toEqual(['BEGIN', 'WORKSPACE', 'FOLD-RESET', 'FENCED-RESET', 'ASSIGNMENTS', 'CLEAR', 'DOCUMENTS', 'ROLLBACK'])
     expect(client.release).toHaveBeenCalledOnce()
   })
 
@@ -126,7 +134,7 @@ describe('static read-model workspaces', () => {
     await markStaticReadModelWorkspace({ query } as never, key, 'performance-seed', [
       { documentId: 'root-doc', kind: 'root' },
     ])
-    expect(shape(statements)).toEqual(['WORKSPACE', 'ASSIGNMENTS', 'CLEAR', 'DOCUMENTS'])
+    expect(shape(statements)).toEqual(['WORKSPACE', 'FOLD-RESET', 'FENCED-RESET', 'ASSIGNMENTS', 'CLEAR', 'DOCUMENTS'])
   })
 
   it('registers rotated documents atomically too — the row and its route together', async () => {

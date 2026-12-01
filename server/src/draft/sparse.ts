@@ -402,7 +402,9 @@ export async function ensureSparseDraftDiagram(
     }
 
     const root = (await find<SparseRootLike>(repo, row.root_url)).doc()
-    const registryUrl = root?.shardUrls?.[0]
+    // T-SUM-1: the CURRENT head, which the server rotates; `shardUrls[0]` is
+    // a retired head once a rotation has run, and nothing bounds it.
+    const registryUrl = root?.registryWriteUrl ?? root?.shardUrls?.[0]
     if (!registryUrl) throw new Error('sparse draft registry unavailable')
     const registry = await find<RegistryLike>(repo, registryUrl)
     registry.change((doc) => {

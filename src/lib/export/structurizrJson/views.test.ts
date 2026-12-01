@@ -335,6 +335,25 @@ describe('Structurizr JSON views — flows become dynamic views', () => {
     }
   })
 
+  it('rows follow the flow order (order key), not the list position or the legacy order number', () => {
+    const mapped = importWorkspace(dynamicJson)
+    const plainRows = buildWireViewSet(buildExportContext(bundleOf(mapped))).dynamicViews?.[0]?.relationships ?? []
+    expect(plainRows.length).toBeGreaterThan(2)
+    // The same flows, their steps listed BACKWARDS with backwards `order`
+    // numbers, and order keys stating the original order.
+    const keyed = bundleOf(mapped)
+    for (const [diagramId, flows] of Object.entries(keyed.flowsByDiagram)) {
+      keyed.flowsByDiagram[diagramId] = flows.map((flow) => ({
+        ...flow,
+        steps: flow.steps
+          .map((step, index) => ({ ...step, orderKey: `a${index}`, order: flow.steps.length - index }))
+          .reverse(),
+      }))
+    }
+    const keyedRows = buildWireViewSet(buildExportContext(keyed)).dynamicViews?.[0]?.relationships ?? []
+    expect(keyedRows.map((row) => [row.id, row.description, row.response])).toEqual(plainRows.map((row) => [row.id, row.description, row.response]))
+  })
+
   it('leaves out a backwards step it cannot state, rather than drawing it forwards', () => {
     // v6.2.0 refuses a response with no request, and a flow can legitimately
     // start on the return leg — MapleSpire lets a step run either way down an

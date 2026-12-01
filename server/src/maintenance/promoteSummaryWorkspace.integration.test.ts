@@ -1608,6 +1608,94 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     expect(forced.applied).not.toBeNull()
   })
 
+  // ── T-SUM-1 milestone C: the unfolded-inbox witness ──────────────────────
+  /** A client inbox of `L/V1`: allow-listed `registry-inbox`, with a queue row
+   * owed (`revision > projected_revision`); STORED unless `arrived` is false. */
+  async function unfoldedInbox(L: string, arrived = true): Promise<string> {
+    const box = arrived
+      ? repo.create<{ diagrams: Record<string, unknown>; registryInbox: number }>({ diagrams: {}, registryInbox: 1 })
+      : null
+    if (box) await repo.flush([box.documentId])
+    const documentId = box ? String(box.documentId) : 'NeverArrivedInbox' + L.replace(/[^A-Za-z]/g, '')
+    await db.pool.query(
+      `INSERT INTO read_model_static_documents (landscape_id, version_id, document_id, kind)
+       VALUES ($1, 'V1', $2, 'registry-inbox')`, [L, documentId],
+    )
+    await db.pool.query(
+      `INSERT INTO read_model_static_document_queue (landscape_id, version_id, document_id, revision, projected_revision, enqueued_at)
+       VALUES ($1, 'V1', $2, 1, 0, now())
+       ON CONFLICT (landscape_id, version_id, document_id) DO UPDATE SET revision = 1, projected_revision = 0`,
+      [L, documentId],
+    )
+    return documentId
+  }
+
+  it('T-SUM-1 I4: an inbox whose document never ARRIVED does not block the demotion (nothing of it is here to lose)', async () => {
+    const L = 'L-demote-inbox-ghost'
+    await provision(L, 'V1')
+    expect((await promote(L, 'V1', { apply: true })).report.applied).not.toBeNull()
+    await unfoldedInbox(L, false)
+    const report = await demoteSummaryWorkspace({ db: db.pool, repo, workspace: { landscapeId: L, versionId: 'V1' }, connectedPeers: () => 0 })
+    expect(report.blockers.map((blocker) => blocker.code)).not.toContain('registry-inbox-unfolded')
+  })
+
+  it('T-SUM-1 I4: an inbox with only a SYNC-STATE row has not arrived either, and does not block', async () => {
+    const L = 'L-demote-inbox-syncstate'
+    await provision(L, 'V1')
+    expect((await promote(L, 'V1', { apply: true })).report.applied).not.toBeNull()
+    const documentId = await unfoldedInbox(L, false)
+    await db.pool.query(
+      `INSERT INTO automerge_storage (key, data) VALUES ($1 || '/sync-state/peer-browser-1', decode('00', 'hex'))`, [documentId],
+    )
+    const report = await demoteSummaryWorkspace({ db: db.pool, repo, workspace: { landscapeId: L, versionId: 'V1' }, connectedPeers: () => 0 })
+    expect(report.blockers.map((blocker) => blocker.code)).not.toContain('registry-inbox-unfolded')
+  })
+
+  it('T-SUM-1 I4: a stored, unfolded inbox blocks; its OWN operator flag lifts it, and nothing else does', async () => {
+    const L = 'L-demote-inbox-unfolded'
+    await provision(L, 'V1')
+    expect((await promote(L, 'V1', { apply: true })).report.applied).not.toBeNull()
+    await unfoldedInbox(L)
+    const workspace = { landscapeId: L, versionId: 'V1' }
+    const blocked = await demoteSummaryWorkspace({ db: db.pool, repo, workspace, connectedPeers: () => 0, allowConnectedPeers: true, allowDiagramResurrection: true })
+    expect(blocked.blockers.map((blocker) => blocker.code)).toEqual(['registry-inbox-unfolded'])
+    const forced = await demoteSummaryWorkspace({
+      db: db.pool, repo, workspace, connectedPeers: () => 0,
+      ...({ allowUnfoldedRegistryInboxes: true } as Record<string, unknown>),
+    })
+    expect(forced.blockers).toEqual([])
+    expect(forced.overridden.map((blocker) => blocker.code)).toEqual(['registry-inbox-unfolded'])
+  })
+
+  it('T-SUM-1 I3: an inbox revision that lands between the verdict and the apply lock is caught UNDER the lock', async () => {
+    const L = 'L-demote-inbox-late'
+    await provision(L, 'V1')
+    expect((await promote(L, 'V1', { apply: true })).report.applied).not.toBeNull()
+    let armed = true
+    // The apply lock is taken through `lockDb`: the late save lands right
+    // before it (after every witness of the verdict was read).
+    const lockDb = new Proxy(db.pool, {
+      get(target, property) {
+        if (property === 'connect') {
+          return async (...callback: unknown[]) => {
+            if (callback.length) return (target.connect as (...args: unknown[]) => unknown)(...callback)
+            if (armed) { armed = false; await unfoldedInbox(L) }
+            return target.connect()
+          }
+        }
+        const value = Reflect.get(target, property, target) as unknown
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
+      },
+    })
+    const report = await demoteSummaryWorkspace({
+      db: db.pool, lockDb, repo, workspace: { landscapeId: L, versionId: 'V1' }, apply: true, connectedPeers: () => 0,
+    })
+    expect(armed, 'the late inbox revision was injected').toBe(false)
+    expect(report.applied).toBeNull()
+    expect(report.blockers.map((blocker) => blocker.code)).toContain('witness-moved')
+    expect((await staticRow(L, 'V1'))?.source).toBe(PROMOTED_STATIC_SOURCE)
+  })
+
   it('un ModelMeta que la démotion ne peut pas résoudre bloque : non mesurable n est pas zéro (T6)', async () => {
     // The `connectedPeers` rule, applied to the tombstone witness's reading
     // half: `metaHandle ? … : null` silently becoming `: 0` would open the

@@ -142,6 +142,10 @@ export interface ModelMeta {
   decisionRecordCount?: number
   /** Maximum records per immutable ADR shard. */
   decisionRecordShardSize?: number
+  /** T-SUM-1: the registry INBOXES of a summary workspace's clients, append
+   * only. Each is written by its client alone and folded into the
+   * server-owned registry head by the server alone. */
+  registryInboxUrls?: string[]
   /**
    * URL of the PERSISTENT, model-level "edits overlay" object shard — the offline-first
    * write target under boot-from-server. Created ONCE and reused across
@@ -232,6 +236,13 @@ export interface DecisionRecordShard {
  * DiagramMeta entries. The full registry = union of all shards. */
 export interface RegistryShard {
   diagrams: Record<string, DiagramMeta>
+  /** T-SUM-1: `1` on a client's registry inbox (never on a head). */
+  registryInbox?: number
+  /** T-SUM-1 C: on an inbox only — when its client last changed
+   * each field of each entry (ms, its own clock), `$deleted` for a deletion
+   * (`inboxStamps.ts`). The server's fold resolves two writers of one id by
+   * these, field by field. */
+  editedAt?: Record<string, Record<string, number>>
 }
 
 /** A named restore point on a diagram's history. `heads` are Automerge head

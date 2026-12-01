@@ -95,4 +95,29 @@ describe('ViewerFlowPanel', () => {
 
     expect(engine.focusOnFlowStep).toHaveBeenLastCalledWith(flows[0], 0, insets)
   })
+
+  it('lists and plays the steps in flow order (order key), not list order', () => {
+    const flows: Flow[] = [{
+      id: 'flow-1',
+      name: 'Checkout',
+      diagramId: 'diagram-1',
+      steps: [
+        { type: 'information', id: 'second', order: 0, orderKey: 'a1', title: 'Second' },
+        { type: 'information', id: 'first', order: 1, orderKey: 'a0', title: 'First' },
+      ],
+    }]
+    const engine = {
+      setFlowEditMode: vi.fn(),
+      setFlowState: vi.fn(),
+      focusOnFlowStep: vi.fn(),
+    } as unknown as CanvasEngine
+    const engineRef = createRef<CanvasEngine>()
+    engineRef.current = engine
+    render(<ViewerFlowPanel flows={flows} engineRef={engineRef} insets={{}} />)
+    const titles = screen.getAllByRole('button').map((b) => b.textContent ?? '').filter((text) => /First|Second/.test(text))
+    expect(titles.map((text) => text.replace(/^\d+/, ''))).toEqual(['First', 'Second'])
+    fireEvent.click(screen.getByRole('button', { name: /Play flow/ }))
+    const played = (engine.focusOnFlowStep as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0] as Flow
+    expect(played.steps[0].id).toBe('first')
+  })
 })

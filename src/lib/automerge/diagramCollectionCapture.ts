@@ -17,12 +17,12 @@ import {
   DIAGRAM_COLLECTION_INTENT_KINDS,
   deepEqualPlain,
   isDiagramCollectionKind,
-  mergeChangedFields,
   type DiagramCollectionIntentKind,
   type PendingEntityIntents,
   type SerializedEntityIntent,
 } from './entityIntents'
 import { stripUndefined } from './docSafe'
+import { mergeEntityThreeWay } from './localDocEdits'
 
 /**
  * The CAPTURE and ACK layers of the DIAGRAM-COLLECTION crash journal (phase
@@ -131,18 +131,17 @@ export class DiagramCollectionCapture {
         const pendingOp = journal.pendingOp(workspaceKey, kind, key)
         if (pendingOp === null) outcome.newIntentKey = true
         else if (pendingOp === 'delete') outcome.persistImmediately = true
-        // A pending CREATION must stay a creation: a baseline adopted from a
-        // reseed that included the not-yet-acknowledged entity would demote
-        // the intent to a field patch, and the replay would assert fields of
-        // an entity it never recreates (see PendingEntityIntents.
-        // pendingCreation). Only applies while the creation is unacked; the
-        // ordinary edit path records the durable baseline as before.
-        const stillCreation = journal.pendingCreation(workspaceKey, kind, key)
-        journal.recordUpsert(
-          workspaceKey, kind, key,
-          item,
-          stillCreation ? undefined : base as Comment | Flow | undefined,
-        )
+        // T-ORD-DOC-FIELDS: the baseline is kept even while this entity's
+        // creation is unacknowledged (pending or SENT). Dropped, as it was,
+        // every edit of a comment or flow created in this session wrote the
+        // snapshot WHOLE: the value-checked ack read the document's merged
+        // value (a colleague's reply, her `resolved`) as not expressed, and
+        // the replay put this session's copy over it (bridgeDocFields.test.ts).
+        // The creation is still owed: `recordUpsert` flags it
+        // (`createIfAbsent`) beside the baseline, and this family's replay
+        // creates an entity the document lacks from the snapshot whatever the
+        // baseline (`planDiagramCollectionIntentReplay`).
+        journal.recordUpsert(workspaceKey, kind, key, item, base as Comment | Flow | undefined)
         outcome.recorded = true
       }
       for (const key of [...baseline.keys()]) {
@@ -223,7 +222,8 @@ export function planDiagramCollectionAck(
         ? stripUndefined(intent.baseline) as unknown as Record<string, unknown>
         : undefined
       const writtenValue = stripUndefined(value) as Record<string, unknown>
-      expressed = deepEqualPlain(mergeChangedFields(snapshot, baseline, writtenValue), writtenValue)
+      // Deep, as the replay merges (T-ORD-DOC-FIELDS: `mergeEntityThreeWay`).
+      expressed = deepEqualPlain(mergeEntityThreeWay(snapshot, baseline, writtenValue), writtenValue)
     }
     if (expressed) plan.ackByKind[kind].push(intent.id)
     else plan.survivors = true

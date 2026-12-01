@@ -111,7 +111,12 @@ describe('DiagramCollectionCapture — capture', () => {
     expect(journal.pending(WS).some((intent) => intent.kind === 'flow' && intent.op === 'delete')).toBe(true)
   })
 
-  it('a pending CREATION stays a creation across a baseline reseed (never demoted to a field patch)', () => {
+  // T-ORD-DOC-FIELDS: the creation is still owed across a baseline reseed —
+  // flagged `createIfAbsent` beside the baseline, which is now KEPT so an
+  // edit merges onto a colleague's concurrent change instead of being
+  // written whole (it used to be dropped: the replay then put the whole
+  // snapshot over her reply).
+  it('a pending CREATION is still recreated whole across a baseline reseed, and an edit of it merges', () => {
     const capture = new DiagramCollectionCapture()
     const journal = new PendingEntityIntents()
     capture.seed({ comment: [], flow: [] })
@@ -125,10 +130,23 @@ describe('DiagramCollectionCapture — capture', () => {
 
     const [intent] = journal.pending(WS)
     expect(intent.op).toBe('upsert')
-    // Still baseline-less: the replay must RECREATE the whole comment, not
-    // assert two fields of a comment that no longer exists anywhere.
-    expect(intent.op === 'upsert' ? intent.baseline : null).toBeUndefined()
+    expect(intent.op === 'upsert' ? intent.createIfAbsent : null).toBe(true)
     expect(intent.op === 'upsert' ? (intent.snapshot as Comment).text : null).toBe('edited before ack')
+    // Absent from the document: the replay RECREATES the whole comment.
+    const absent = planDiagramCollectionIntentReplay({
+      intents: journal.pending(WS), activeDiagramId: 'd1', current: { comment: new Map(), flow: new Map() },
+    })
+    expect(absent.replayUpserts.comment).toEqual([c1edited])
+    // Present with a colleague's reply and resolve: both are kept.
+    const theirs = {
+      ...c1, resolved: true,
+      replies: [{ id: 'r-marie', text: 'hers', author: 'm', createdAt: '2026-11-30T00:00:00Z' }],
+    }
+    const present = planDiagramCollectionIntentReplay({
+      intents: journal.pending(WS), activeDiagramId: 'd1',
+      current: { comment: new Map([['c1', theirs as unknown as Record<string, unknown>]]), flow: new Map() },
+    })
+    expect(present.replayUpserts.comment).toEqual([{ ...theirs, text: 'edited before ack' }])
   })
 
   it('create-then-delete inside the pre-ack window RETIRES the creation — no resurrection by replay', () => {
@@ -208,6 +226,29 @@ describe('planDiagramCollectionAck — the flush-side value check', () => {
 
     expect(plan.ackByKind.comment).toEqual(['c1'])
     expect(plan.survivors).toBe(true)
+  })
+
+  // T-ORD-DOC-FIELDS: ack and replay merge deep, the same rule — my reply
+  // added over hers is expressed by a document holding both, and a replay
+  // writes both.
+  it('my reply over a colleague\'s: acked against a document holding both, replayed as both', () => {
+    const journal = new PendingEntityIntents()
+    const base = comment('c1', 'd1', 'shared')
+    const reply = (id: string) => ({ id, text: id, author: 'a', createdAt: '2026-11-30T00:00:00Z' })
+    const mine = { ...base, replies: [reply('r-me')] }
+    journal.recordUpsert(WS, 'comment', 'c1', mine, base)
+    const revision = journal.revisionNow
+    const both = { ...base, resolved: true, replies: [reply('r-her'), reply('r-me')] }
+    const acked = planDiagramCollectionAck(
+      journal.pending(WS), { comment: new Map([['c1', both]]), flow: new Map() }, 'd1', revision,
+    )
+    expect(acked.ackByKind.comment).toEqual(['c1'])
+    const hers = { ...base, resolved: true, replies: [reply('r-her')] }
+    const replay = planDiagramCollectionIntentReplay({
+      intents: journal.pending(WS), activeDiagramId: 'd1',
+      current: { comment: new Map([['c1', hers as unknown as Record<string, unknown>]]), flow: new Map() },
+    })
+    expect(replay.replayUpserts.comment).toEqual([both])
   })
 
   it('a delete is expressed by ABSENCE from the written map', () => {

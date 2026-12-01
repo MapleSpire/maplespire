@@ -1167,7 +1167,9 @@ let compactionReattach: CompactionReattachSupervisor | null = null
 let redundantIndexRetry: RedundantIndexDropRetry | null = null
 /** Residency follows the live workspace: the ownership gate of the
  * sync server tells this of every document frame on a workspace this cell
- * owns, and it makes the fleet's projector resident without waiting for a read.
+ * owns — and, without cells, the adapter tells it of every frame its gates
+ * accepted (`buildAcceptedFrameResidency`, T-ORD-UNATTACHED) — and it makes
+ * the fleet's projector resident without waiting for a read.
  * The fleet is handed LAZILY: `startAutomergeSync` runs before the fleet
  * exists (`readModelFleet` is assigned in the read-model bring-up below), and a
  * frame that arrives before then is counted, never an error — and not asked
@@ -2502,6 +2504,9 @@ app.post('/api/platform/workspace/demote-summary', route(async (req, res) => {
     // anyone deleted since the promotion.
     allowDiagramResurrection:
       (req.body as { allowDiagramResurrection?: unknown })?.allowDiagramResurrection === true,
+    // T-SUM-1 milestone C (I4): the escape from a fold that can never finish.
+    allowUnfoldedRegistryInboxes:
+      (req.body as { allowUnfoldedRegistryInboxes?: unknown })?.allowUnfoldedRegistryInboxes === true,
     hooks: {
       ensureOrdinaryProjector: async (key) => {
         try {
@@ -3046,6 +3051,7 @@ async function main() {
     residency,
     setPinnedCoreDocument,
     forgetDocumentRequests,
+    setFencedChangeForwarding,
     drain: drainAutomerge,
     shutdown: shutdownAutomerge,
   } = started
@@ -4262,6 +4268,12 @@ async function main() {
         defaultProjectorPending = outcome === 'retrying'
       }
       if (readiness.shuttingDown) return
+      // The frames that reached the sync server before the fleet existed
+      // (`fleetUnavailable`): a tab reconnecting the instant the port rebinds
+      // can say everything it has to say in that window (T-ORD-UNATTACHED).
+      // After the default's first attempt, so a replayed workspace
+      // never queues ahead of the default's cold build.
+      liveResidency.fleetAvailable()
       staticDeltaProjector = new StaticDeltaProjector(
         repo,
         readModelPool,
@@ -4279,10 +4291,21 @@ async function main() {
         forgetDocumentRequests,
       )
       await staticDeltaProjector.start()
+      // T-SUM-1 exit (4): the change sets the baseline fence drops are
+      // recorded and forwarded into the overlay head / registry fold by the
+      // static projector (`readModel/fencedForward.ts`). Read through the
+      // variable, so a stopped projector (set to null) forwards nothing; the
+      // recorded rows wait for the next projector's recovery tick.
+      setFencedChangeForwarding((key, documentId) => staticDeltaProjector?.noteFencedChanges(key, documentId))
       // Do not advertise the pod while the default cold build or static
       // descriptor/control-document hydration is still consuming the same DB,
       // Repo and event loop as user reads. The first post-ready request must see
       // the fully attached read plane, not compete with startup work.
+      // T-RELOAD-TAIL: `start()` waits for the workspace tails up to a ceiling
+      // (`STATIC_RELOAD_TAIL_WAIT_CEILING_MS`, 5 min), no longer for ever — a
+      // tail that never settles (a zombie) no longer keeps the pod unready;
+      // `ReadModelStaticPassOverdue` and the `static_reload_tail_wait_overdue`
+      // log say so instead.
       //
       // EXCEPT an ADOPTED default workspace (READ_MODEL_ADOPT=on, G4-16f
       // C6-2b): the pod is ready right after the verify and the claim,

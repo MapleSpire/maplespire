@@ -113,6 +113,12 @@ export interface SyncWriteGateOptions {
   /** Called once per denied (or dual would-deny) write attempt — caller owns
    * throttling/audit. `enforced` is false under 'dual' (message still passed). */
   onDenied?: (info: { peerId: string; documentId: string; enforced: boolean }) => void
+  /** Called with the MESSAGE itself, once per change-carrying message the gate
+   * DROPS (stage 'on' only; never for a delivered one). Synchronous and
+   * fire-and-forget: the per-socket FIFO does not wait on it, and a throw is
+   * logged, never propagated. The baseline fence hands the fenced change set
+   * to the server-side forwarder through it (T-SUM-1 exit (4)). */
+  onDropped?: (message: GateMessage) => void
 }
 
 export interface SyncWriteGate {
@@ -163,6 +169,13 @@ export function createSyncWriteGate(opts: SyncWriteGateOptions): SyncWriteGate {
       return
     }
     opts.onDenied?.({ peerId: message.senderId, documentId, enforced: true })
+    if (opts.onDropped) {
+      try {
+        opts.onDropped(message)
+      } catch (err) {
+        console.warn('[syncWriteGate] onDropped hook failed (message still dropped):', err)
+      }
+    }
     // stage 'on': dropped — never reaches the synchronizer.
   }
 

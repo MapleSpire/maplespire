@@ -87,9 +87,12 @@ const EXPECTED: Record<typeof CLIENT, Record<Cell, boolean>> = {
   // SEE the rename, journal present and absent — their loss was that defect,
   // not the promotion. The
   // diagram cells are unchanged: still lost, still T-SUM-1.
+  // Re-measured 27/11/2026 with T-SUM-1 milestone B (the entries this browser
+  // wrote into a fenced registry shard are re-homed into its inbox): the two
+  // DIAGRAM cells now SEE the creation, journal present and absent.
   bfs: {
-    'diagram-present': false,
-    'diagram-absent': false,
+    'diagram-present': true,
+    'diagram-absent': true,
     'object-present': true,
     'object-absent': true,
   },
@@ -99,11 +102,22 @@ const EXPECTED: Record<typeof CLIENT, Record<Cell, boolean>> = {
   // write, the kind the baseline fence drops. Re-measured 22/11/2026 with the
   // T-SUM-0b fix (run 20261122T142714Z): unchanged, all four still LOST —
   // T-SUM-0b touches overlay heads, not `object-base` shards.
+  // Re-measured 27/11/2026 with T-SUM-1 milestone B: the two DIAGRAM cells now
+  // SEE the creation; the two OBJECT cells are unchanged — still LOST, still
+  // T-SUM-1 exit (4): a classic `object-base` write is neither journaled in a
+  // form the summary replay re-expresses nor re-homed from the document.
+  // Re-measured 27/11/2026 with T-SUM-1 milestone D (the server FORWARDS the
+  // change set the baseline fence drops into the object overlay head,
+  // `server/src/readModel/fencedForward.ts`): the two OBJECT cells now SEE the
+  // rename, journal present and absent — it is forwarded when Paul's live tab
+  // comes back online, before any reload. Paul's own badge
+  // still says "saving" after the reload: the baseline shard he wrote stays
+  // unacknowledged by design.
   classic: {
-    'diagram-present': false,
-    'diagram-absent': false,
-    'object-present': false,
-    'object-absent': false,
+    'diagram-present': true,
+    'diagram-absent': true,
+    'object-present': true,
+    'object-absent': true,
   },
 }
 
