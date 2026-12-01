@@ -221,6 +221,16 @@ describe('summary exports', () => {
     expect(md).toContain('- Layer: frontend (1 objects)')
   })
 
+  it('numbers the steps in flow order (order key), not by list position or the legacy order number', () => {
+    const bundle = fixtureBundle()
+    const flow = bundle.flowsByDiagram.d1[0]
+    // Listed s1, s2 with order 1, 2 — but keyed s2 first.
+    flow.steps = [{ ...flow.steps[0], orderKey: 'a1' }, { ...flow.steps[1], orderKey: 'a0' }] as typeof flow.steps
+    const md = renderSummaryMarkdown(buildSummaryModel(bundle, sliceForSummary(bundle, 'landscape')))
+    expect(md).toContain('1. Web app, storefront → Orders "DB": Save order')
+    expect(md).toContain('2. A customer checks out')
+  })
+
   it('llms.txt opens with the H1 then a > blurb', () => {
     const bundle = fixtureBundle()
     const txt = renderSummaryLlmsTxt(buildSummaryModel(bundle, sliceForSummary(bundle, 'landscape')))

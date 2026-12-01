@@ -22,6 +22,7 @@ import {
 } from './maintenance/coordinator.js'
 import { cachedHandles, findReadyDocument } from './automergeRepoCompat.js'
 import { isDocumentStorageKey } from './automergeStorage.js'
+import { documentContentChunkFilter } from './documentContent.js'
 import { envNumber } from './envNumber.js'
 import { enumerateMaintainableWorkspaces } from './maintenance/maintainableWorkspaces.js'
 import { foldedArrivalPendingSql } from './readModel/ordinaryFoldedArrivals.js'
@@ -53,6 +54,8 @@ interface MetaLike {
   editsObjectShardUrls?: string[]
   editsConnectionShardUrl?: string
   editsConnectionShardUrls?: string[]
+  /** T-SUM-1: the clients' registry inboxes of a summary workspace. */
+  registryInboxUrls?: unknown
 }
 interface ShardLike { diagrams?: Record<string, { docUrl?: string }> }
 
@@ -197,6 +200,25 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
     for (const u of readMetaUrlsUnion(m, 'editsConnectionShardUrl') ?? []) add(u)
     for (const u of readMetaUrlsUnion(m, 'editsObjectShardUrls') ?? []) add(u)
     for (const u of readMetaUrlsUnion(m, 'editsConnectionShardUrls') ?? []) add(u)
+    // T-SUM-1 milestone C (I6): the clients' registry INBOXES, which fsck's
+    // `collectReferencedUrls` already counts as referenced — and the
+    // DiagramDocs their entries name, which nothing else names while those
+    // entries are unfolded (after a demotion the static manifest that used to
+    // cover them is gone). An inbox that never reached storage has nothing to
+    // read and protects nothing: it does not make the walk incomplete.
+    for (const u of Array.isArray(m.registryInboxUrls) ? m.registryInboxUrls : []) {
+      if (typeof u !== 'string' || !isValidAutomergeUrl(u)) continue
+      add(u)
+      // A CONTENT chunk: a lone sync-state row is no document to read, and
+      // reading it would fail and abort the whole sweep.
+      const { rows: stored } = await db.query(
+        `SELECT 1 FROM automerge_storage WHERE split_part(key, '/', 1) = $1 AND ${documentContentChunkFilter('key')} LIMIT 1`,
+        [docIdOf(u)],
+      )
+      if (!stored.length) continue
+      const inbox = (await read(u, metaUrl)) as ShardLike | undefined
+      for (const d of Object.values(inbox?.diagrams ?? {})) add(d?.docUrl)
+    }
     return true
   }
 

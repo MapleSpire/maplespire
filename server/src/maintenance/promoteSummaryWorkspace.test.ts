@@ -501,6 +501,12 @@ describe('evaluateDemotionPreconditions', () => {
     expect(evaluateDemotionPreconditions({ ...demotable, diagramTombstones: 0 })).toEqual([])
   })
 
+  it('T-SUM-1: refuses while a client registry inbox is not folded (its creations would be lost)', () => {
+    expect(evaluateDemotionPreconditions({ ...demotable, unfoldedRegistryInboxes: 2 }).map((b) => b.code))
+      .toEqual(['registry-inbox-unfolded'])
+    expect(evaluateDemotionPreconditions({ ...demotable, unfoldedRegistryInboxes: 0 })).toEqual([])
+  })
+
   it('la résurrection n est PAS couverte par l override des pairs connectés', () => {
     // The set is pinned as a SET one describe above. This is the other half:
     // `diagram-tombstones-outstanding` must stay OUT of it, so that ticking

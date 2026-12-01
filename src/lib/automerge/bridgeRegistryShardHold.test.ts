@@ -34,6 +34,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DocHandle, DocumentId } from '@automerge/automerge-repo'
 import * as repoModule from './repo'
 import * as durableSyncModule from './durableSync'
+import * as handleRetryModule from './handleRetry'
 import { DEFAULT_WORKSPACE_REF } from './workspace'
 import { DEFERRED_REFERENCES_KEY } from './deferredReferences'
 import { OVERLAY_WRITE_HEAD_VERSION } from './overlayWriteHead'
@@ -163,6 +164,8 @@ function addDiagram(): string {
 }
 
 const POLL = { timeout: 5_000, interval: 20 }
+/** The bridge's persisted durable ledger (`DURABLE_HEAD_LEDGER_KEY`). */
+const DURABLE_LEDGER_KEY = 'pending-durable-heads:v1'
 
 /** True once an acknowledgement round has sent this document to the server. */
 function askedAbout(documentId: string): boolean {
@@ -230,6 +233,281 @@ describe('a new registry shard is pointed at by the root only after the server h
     const { stopBridge } = await import('./bridge')
     stopBridge()
     vi.restoreAllMocks()
+  })
+
+  it('T-SUM-1 defect (a): a diagram created OFFLINE on an ordinary workspace promoted meanwhile reaches an inbox after the summary reload', async () => {
+    // Session 1, CLASSIC, offline: the creation lands in a classic registry
+    // shard the server never receives (and, once promoted, would fence).
+    const ws = workspace()
+    await boot(ws)
+    const id = addDiagram()
+    await expect.poll(() => createdRegistryShards.some((h) => Boolean(read(h).diagrams?.[id])), POLL).toBe(true)
+    const { stopBridge, startBridge } = await import('./bridge')
+    stopBridge()
+
+    // The operator promotes while Paul is away: summary root, overlay heads.
+    const objectHead = repoModule.repo.create<any>({ objects: {}, writeHeadVersion: 1 })
+    const connectionHead = repoModule.repo.create<any>({ connections: {}, writeHeadVersion: 1 })
+    ws.modelMeta.change((m: any) => {
+      m.editsOverlayWriteHeadVersion = OVERLAY_WRITE_HEAD_VERSION
+      m.editsObjectShardUrl = objectHead.url
+      m.editsConnectionShardUrl = connectionHead.url
+      m.editsObjectShardUrls = [objectHead.url]
+      m.editsConnectionShardUrls = [connectionHead.url]
+      m.staticBaseline = true
+      m.deletedObjectIds = []
+      m.deletedConnectionIds = []
+    })
+    ws.root.change((r: any) => { r.registrySummaryOnly = true })
+
+    // Session 2: the reload lands on the SUMMARY contract. The browser still
+    // holds its own copy of the registry document it wrote offline (the
+    // classic overflow shard the root never named).
+    const offlineShards = [...createdRegistryShards]
+    heldInBrowser.push(...offlineShards)
+    for (const shard of offlineShards) serverHolds.add(shard.documentId)
+    createdRegistryShards = []
+    vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([] as any)
+    vi.spyOn(repoModule, 'getModelShardHandles').mockResolvedValue([] as any)
+    await startBridge(DEFAULT_WORKSPACE_REF)
+
+    // The creation reaches a document the server folds — an inbox ModelMeta
+    // declares — never the root it may not write, never lost.
+    const all = () => [...offlineShards, ...createdRegistryShards]
+    await expect.poll(() => {
+      const inboxes = [...(read(ws.modelMeta).registryInboxUrls ?? [])]
+      return inboxes.some((url) => all().some((h) => h.url === url && Boolean(read(h).diagrams?.[id])))
+    }, POLL).toBe(true)
+    expect(read(ws.root).registryWriteUrl).toBeUndefined()
+    expect([...read(ws.root).shardUrls]).toEqual([ws.shard.url])
+  })
+
+  /** Session 1 (classic, offline) writes a creation into a BASELINE shard the
+   * root lists; the operator then promotes. Returns what session 2 needs. */
+  async function offlineCreationInBaselineShard() {
+    const ws = workspace()
+    const baseline = repoModule.repo.create<any>({ diagrams: {} })
+    ws.root.change((r: any) => { r.shardUrls.push(baseline.url) })
+    wire(ws)
+    vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([ws.shard, baseline] as any)
+    const { startBridge, stopBridge } = await import('./bridge')
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    const id = addDiagram()
+    await expect.poll(() => Boolean(read(baseline).diagrams?.[id]), POLL).toBe(true)
+    stopBridge()
+    const objectHead = repoModule.repo.create<any>({ objects: {}, writeHeadVersion: 1 })
+    const connectionHead = repoModule.repo.create<any>({ connections: {}, writeHeadVersion: 1 })
+    ws.modelMeta.change((m: any) => {
+      m.editsOverlayWriteHeadVersion = OVERLAY_WRITE_HEAD_VERSION
+      m.editsObjectShardUrl = objectHead.url
+      m.editsConnectionShardUrl = connectionHead.url
+      m.editsObjectShardUrls = [objectHead.url]
+      m.editsConnectionShardUrls = [connectionHead.url]
+      m.staticBaseline = true
+      m.deletedObjectIds = []
+      m.deletedConnectionIds = []
+    })
+    ws.root.change((r: any) => { r.registrySummaryOnly = true })
+    heldInBrowser.push(baseline)
+    vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([] as any)
+    vi.spyOn(repoModule, 'getModelShardHandles').mockResolvedValue([] as any)
+    return { ws, baseline, id, startBridge }
+  }
+
+  it('T-SUM-1 defect (a), journal ABSENT: an own entry of a fenced baseline shard is RE-HOMED into an inbox, and the ledger lets it go', async () => {
+    const { ws, baseline, id, startBridge } = await offlineCreationInBaselineShard()
+    mocks.fetchDiagramMeta.mockResolvedValue(undefined)
+    createdRegistryShards = []
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    await expect.poll(() => {
+      const inboxes = [...(read(ws.modelMeta).registryInboxUrls ?? [])]
+      return inboxes.some((url) => createdRegistryShards.some((h) => h.url === url && Boolean(read(h).diagrams?.[id])))
+    }, POLL).toBe(true)
+    const { __bridgeDurableHeadDocumentIdsForTest } = await import('./bridge')
+    await expect.poll(() => __bridgeDurableHeadDocumentIdsForTest().includes(baseline.documentId), POLL).toBe(false)
+    expect(read(ws.root).registryWriteUrl).toBeUndefined()
+  })
+
+  it('T-SUM-1 C: from a ledger an OLDER build persisted (no `since`), the offline creation is still re-homed', async () => {
+    const { ws, id, startBridge } = await offlineCreationInBaselineShard()
+    const store = await memoryStore()
+    const persisted = ((await store.get(DURABLE_LEDGER_KEY)) ?? []) as Array<Record<string, unknown>>
+    expect(persisted.some((entry) => Array.isArray(entry.since)), 'anti-void: this build wrote a base').toBe(true)
+    await store.set(DURABLE_LEDGER_KEY, persisted.map(({ since: _since, ...rest }) => rest))
+    mocks.fetchDiagramMeta.mockResolvedValue(undefined)
+    createdRegistryShards = []
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    await expect.poll(() => {
+      const inboxes = [...(read(ws.modelMeta).registryInboxUrls ?? [])]
+      return inboxes.some((url) => createdRegistryShards.some((h) => h.url === url && Boolean(read(h).diagrams?.[id])))
+    }, POLL).toBe(true)
+  })
+
+  // Milestone C changed this case: an own CREATION the server
+  // serves has reached it (ids are minted by their creating browser; an
+  // earlier re-homing folded it) — it is re-expressed, not pending work, so
+  // the ledger lets the document go instead of holding "saving" for ever.
+  it('T-SUM-1 defect (a): an own CREATION the server already SERVES is not re-homed again, and the ledger lets the document go', async () => {
+    const { baseline, id, startBridge } = await offlineCreationInBaselineShard()
+    mocks.fetchDiagramMeta.mockImplementation(async (asked: string) => (asked === id ? { meta: diagramMeta(id, 'automerge:served') } as any : undefined))
+    createdRegistryShards = []
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    // The re-homing ASKED about the entry (anti-void), then had time to act.
+    await expect.poll(() => mocks.fetchDiagramMeta.mock.calls.some(([asked]) => asked === id), POLL).toBe(true)
+    const { __bridgeDurableHeadDocumentIdsForTest } = await import('./bridge')
+    await expect.poll(() => __bridgeDurableHeadDocumentIdsForTest().includes(baseline.documentId), POLL).toBe(false)
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(createdRegistryShards.some((h) => Boolean(read(h).diagrams?.[id]))).toBe(false)
+  })
+
+  it('T-SUM-1 C (B2): an offline EDIT of a diagram the server SERVES is not re-homed, and the ledger keeps the document (honest "saving")', async () => {
+    const { ws, baseline, acked, startBridge } = await ackedThenOfflineWrite((draft, id) => {
+      draft.diagrams[id].name = 'renamed offline'
+    })
+    mocks.fetchDiagramMeta.mockImplementation(async (asked: string) => (asked === acked ? { meta: diagramMeta(acked, 'automerge:served') } as any : undefined))
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    await expect.poll(() => mocks.fetchDiagramMeta.mock.calls.some(([asked]) => asked === acked), POLL).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    const { __bridgeDurableHeadDocumentIdsForTest } = await import('./bridge')
+    expect(__bridgeDurableHeadDocumentIdsForTest()).toContain(baseline.documentId)
+    expect(inboxIdsOf(ws)).not.toContain(acked)
+  })
+
+  it('T-SUM-1 C (M4): the ledger lets a fenced document go only once its re-homed entry is IN an inbox and that inbox is flushed', async () => {
+    const { baseline, id, startBridge } = await offlineCreationInBaselineShard()
+    mocks.fetchDiagramMeta.mockResolvedValue(undefined)
+    createdRegistryShards = []
+    const isInbox = (h: DocHandle<any>) => read(h).registryInbox === 1
+    let releaseFlush!: () => void
+    const held = new Promise<void>((resolve) => { releaseFlush = resolve })
+    const realFlush = repoModule.repo.flush.bind(repoModule.repo)
+    vi.spyOn(repoModule.repo, 'flush').mockImplementation(async (ids?: DocumentId[]) => {
+      if (ids?.some((d) => createdRegistryShards.some((h) => h.documentId === d && isInbox(h)))) await held
+      return realFlush(ids)
+    })
+    const { __bridgeDurableHeadDocumentIdsForTest } = await import('./bridge')
+    const inLedger = () => __bridgeDurableHeadDocumentIdsForTest().includes(baseline.documentId)
+    const inInbox = () => createdRegistryShards.some((h) => isInbox(h) && Boolean(read(h).diagrams?.[id]))
+    let seen = false
+    let forgotTooEarly = false
+    const sampler = setInterval(() => {
+      if (inLedger()) seen = true
+      else if (seen && !inInbox()) forgotTooEarly = true
+    }, 2)
+    try {
+      await startBridge(DEFAULT_WORKSPACE_REF)
+      await expect.poll(inInbox, POLL).toBe(true)
+      // In the inbox, but its local flush is held: the ledger keeps the document.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(inLedger()).toBe(true)
+      releaseFlush()
+      await expect.poll(inLedger, POLL).toBe(false)
+    } finally {
+      clearInterval(sampler)
+      releaseFlush()
+    }
+    expect(seen, 'anti-void: the ledger held the document at boot').toBe(true)
+    expect(forgotTooEarly, 'the ledger let go before the entry was in an inbox').toBe(false)
+  })
+
+  it('T-SUM-1 defect (a): when the server cannot be ASKED, nothing is adopted and the ledger keeps the document', async () => {
+    const { baseline, id, startBridge } = await offlineCreationInBaselineShard()
+    mocks.fetchDiagramMeta.mockImplementation(async (asked: string) => { if (asked === id) throw new Error('offline'); return undefined })
+    createdRegistryShards = []
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    // The re-homing ASKED about the entry (anti-void), then had time to act.
+    await expect.poll(() => mocks.fetchDiagramMeta.mock.calls.some(([asked]) => asked === id), POLL).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(createdRegistryShards.some((h) => Boolean(read(h).diagrams?.[id]))).toBe(false)
+    const { __bridgeDurableHeadDocumentIdsForTest } = await import('./bridge')
+    expect(__bridgeDurableHeadDocumentIdsForTest()).toContain(baseline.documentId)
+  })
+
+  /** The operator promotes `ws` while the browser is away. */
+  function promoteToSummary(ws: Workspace): void {
+    const objectHead = repoModule.repo.create<any>({ objects: {}, writeHeadVersion: 1 })
+    const connectionHead = repoModule.repo.create<any>({ connections: {}, writeHeadVersion: 1 })
+    ws.modelMeta.change((m: any) => {
+      m.editsOverlayWriteHeadVersion = OVERLAY_WRITE_HEAD_VERSION
+      m.editsObjectShardUrl = objectHead.url
+      m.editsConnectionShardUrl = connectionHead.url
+      m.editsObjectShardUrls = [objectHead.url]
+      m.editsConnectionShardUrls = [connectionHead.url]
+      m.staticBaseline = true
+      m.deletedObjectIds = []
+      m.deletedConnectionIds = []
+    })
+    ws.root.change((r: any) => { r.registrySummaryOnly = true })
+  }
+
+  /** Session 1 (classic, ONLINE then offline): an own entry `acked` the server
+   * acknowledged, then an offline change of the same document by the same tab
+   * (`offline`, which the ledger entry reopens under the SAME actor).
+   * Only the offline change is this browser's pending work. */
+  async function ackedThenOfflineWrite(offline: (draft: any, acked: string) => void) {
+    const ws = workspace()
+    const baseline = repoModule.repo.create<any>({ diagrams: {} })
+    ws.root.change((r: any) => { r.shardUrls.push(baseline.url) })
+    wire(ws)
+    vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([ws.shard, baseline] as any)
+    const { startBridge, stopBridge, __bridgeDurableHeadDocumentIdsForTest } = await import('./bridge')
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    const acked = addDiagram()
+    await expect.poll(() => Boolean(read(baseline).diagrams?.[acked]), POLL).toBe(true)
+    serverHolds.add(baseline.documentId)
+    await expect.poll(() => __bridgeDurableHeadDocumentIdsForTest().includes(baseline.documentId), POLL).toBe(false)
+    // Offline from here: nothing more is acknowledged.
+    serverHolds.delete(baseline.documentId)
+    const { changeWithDurabilityTracking } = await import('./durableSync')
+    changeWithDurabilityTracking(baseline, (draft: any) => { offline(draft, acked) })
+    await expect.poll(() => __bridgeDurableHeadDocumentIdsForTest().includes(baseline.documentId), POLL).toBe(true)
+    await expect.poll(async () => JSON.stringify((await (await memoryStore()).get(DURABLE_LEDGER_KEY)) ?? null), POLL)
+      .toContain(baseline.documentId)
+    stopBridge()
+    // Meanwhile another writer DELETED `acked` (the server answers 404 for it),
+    // and the operator promoted.
+    promoteToSummary(ws)
+    heldInBrowser.push(baseline)
+    vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([] as any)
+    vi.spyOn(repoModule, 'getModelShardHandles').mockResolvedValue([] as any)
+    mocks.fetchDiagramMeta.mockResolvedValue(undefined)
+    createdRegistryShards = []
+    return { ws, baseline, acked, startBridge }
+  }
+
+  const inboxIdsOf = (ws: Workspace) => {
+    const inboxes = new Set([...(read(ws.modelMeta).registryInboxUrls ?? [])])
+    return createdRegistryShards.filter((h) => inboxes.has(h.url)).flatMap((h) => Object.keys(read(h).diagrams ?? {}))
+  }
+
+  it('T-SUM-1 C (B2): re-homing adopts only the entries written AFTER the last acknowledged frontier — an acked own entry another writer deleted stays deleted', async () => {
+    const offlineDoc = repoModule.repo.create<any>({
+      name: 'Diagram dg-offline', type: 'container', objectIds: ['o1'], connectionIds: [], groupIds: [],
+      layouts: {}, comments: {}, flows: {}, checkpoints: [],
+    })
+    const { ws, startBridge, acked } = await ackedThenOfflineWrite((draft) => {
+      draft.diagrams['dg-offline'] = diagramMeta('dg-offline', offlineDoc.url)
+    })
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    // The offline creation is re-homed (anti-void: the pass ran)…
+    await expect.poll(() => inboxIdsOf(ws), POLL).toContain('dg-offline')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    // …the acknowledged one, deleted by another writer since, is NOT resurrected.
+    expect(inboxIdsOf(ws)).not.toContain(acked)
+  })
+
+  it('T-SUM-1 C (B2): an offline RENAME of an acked own entry another writer deleted is not re-homed (delete wins), and the ledger lets the document go', async () => {
+    const { ws, baseline, acked, startBridge } = await ackedThenOfflineWrite((draft, id) => {
+      draft.diagrams[id].name = 'renamed offline'
+    })
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    const { __bridgeDurableHeadDocumentIdsForTest } = await import('./bridge')
+    // Asked about it (anti-void), then let go: nothing of it is pending work.
+    await expect.poll(() => mocks.fetchDiagramMeta.mock.calls.some(([asked]) => asked === acked), POLL).toBe(true)
+    await expect.poll(() => __bridgeDurableHeadDocumentIdsForTest().includes(baseline.documentId), POLL).toBe(false)
+    // Time for any adoption's debounced write to land.
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(inboxIdsOf(ws)).not.toContain(acked)
   })
 
   it('a MINTED overflow shard is used at once, held out of the root, and published when the server acknowledges it', async () => {
@@ -301,7 +579,9 @@ describe('a new registry shard is pointed at by the root only after the server h
     await expect.poll(async () => (await memoryStore()).get(DEFERRED_REFERENCES_KEY), POLL).toEqual([])
   })
 
-  it('a held WRITE-HEAD entry publishes both root fields in one write', async () => {
+  // T-SUM-1 (1) replaced "a held WRITE-HEAD entry publishes both root fields in
+  // one write": that was the client minting the registry head.
+  it('T-SUM-1 (1): a held WRITE-HEAD entry is declared as an inbox in ModelMeta, never written into the root', async () => {
     const ws = workspace()
     const held = repoModule.repo.create<any>({ diagrams: {} })
     heldInBrowser.push(held)
@@ -309,12 +589,13 @@ describe('a new registry shard is pointed at by the root only after the server h
       { holderDocumentId: ws.root.documentId, field: 'shardUrls', url: held.url, writeHead: true },
     ])
     await boot(ws)
-    expect(read(ws.root).registryWriteUrl).toBeUndefined()
 
     serverHolds.add(held.documentId)
 
-    await expect.poll(() => read(ws.root).registryWriteUrl, POLL).toBe(held.url)
-    expect([...read(ws.root).shardUrls]).toEqual([ws.shard.url, held.url])
+    await expect.poll(() => [...(read(ws.modelMeta).registryInboxUrls ?? [])], POLL).toEqual([held.url])
+    await expect.poll(async () => (await memoryStore()).get(DEFERRED_REFERENCES_KEY), POLL).toEqual([])
+    expect(read(ws.root).registryWriteUrl).toBeUndefined()
+    expect([...read(ws.root).shardUrls]).toEqual([ws.shard.url])
   })
 
   it('a registry entry and a model entry share the queue; neither resume counts a failure against the other', async () => {
@@ -633,9 +914,18 @@ describe('a summary workspace\'s new write head is published only after the serv
 
     await expect.poll(() => Object.keys(read(head).diagrams ?? {}), POLL).toEqual([id])
     expect(createdRegistryShards).toEqual([])
+    // T-SUM-1 (1): the held document an older build minted as a "write head"
+    // is published as this client's INBOX (folded by the server), never into
+    // the root it is not allowed to write.
+    serverHolds.add(head.documentId)
+    await expect.poll(() => [...(read(ws.meta).registryInboxUrls ?? [])], POLL).toEqual([head.url])
+    expect(read(ws.root).registryWriteUrl).toBeUndefined()
   })
 
-  it('holds shardUrls AND registryWriteUrl until the acknowledgement, then writes both', async () => {
+  // T-SUM-1 exit (1). These two replace "holds shardUrls AND registryWriteUrl
+  // until the acknowledgement, then writes both", which pinned the defect: the
+  // CLIENT minted the registry head and repointed the root at it.
+  it('T-SUM-1 (1): with no head, a creation lands in the client INBOX, declared in ModelMeta; the root is never written', async () => {
     const ws = summaryWorkspace()
     vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
     vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
@@ -648,19 +938,304 @@ describe('a summary workspace\'s new write head is published only after the serv
     const id = addDiagram()
 
     await expect.poll(() => createdRegistryShards.length, POLL).toBe(1)
-    const [head] = createdRegistryShards
-    await expect.poll(() => Object.keys(read(head).diagrams ?? {}), POLL).toEqual([id])
-    await expect.poll(async () => (await memoryStore()).get(DEFERRED_REFERENCES_KEY), POLL).toEqual([
-      { holderDocumentId: ws.root.documentId, field: 'shardUrls', url: head.url, writeHead: true },
-    ])
-    await expect.poll(() => askedAbout(head.documentId), POLL).toBe(true)
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    const [inbox] = createdRegistryShards
+    await expect.poll(() => Object.keys(read(inbox).diagrams ?? {}), POLL).toEqual([id])
+    expect(read(inbox).registryInbox).toBe(1)
+    await expect.poll(() => [...(read(ws.meta).registryInboxUrls ?? [])], POLL).toEqual([inbox.url])
+    serverHolds.add(inbox.documentId)
+    await new Promise((resolve) => setTimeout(resolve, 200))
     expect(read(ws.root).registryWriteUrl).toBeUndefined()
     expect([...read(ws.root).shardUrls]).toEqual([ws.registryBase.url])
+  })
 
-    serverHolds.add(head.documentId)
+  it('T-SUM-1 (1): the inbox is RECORDED for the workspace and rolls over at SHARD_SIZE into a second declared inbox', async () => {
+    const ws = summaryWorkspace()
+    vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
+    vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
+    vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([] as any)
+    vi.spyOn(repoModule, 'getModelShardHandles').mockResolvedValue([] as any)
+    const { startBridge, REGISTRY_INBOX_KEY } = await import('./bridge')
+    await startBridge(DEFAULT_WORKSPACE_REF)
 
-    await expect.poll(() => read(ws.root).registryWriteUrl, POLL).toBe(head.url)
-    expect([...read(ws.root).shardUrls]).toEqual([ws.registryBase.url, head.url])
+    const first = addDiagram()
+    await expect.poll(() => createdRegistryShards.length, POLL).toBe(1)
+    const [inbox1] = createdRegistryShards
+    await expect.poll(() => Object.keys(read(inbox1).diagrams ?? {}), POLL).toEqual([first])
+    await expect.poll(async () => (await memoryStore()).get(REGISTRY_INBOX_KEY), POLL).toBe(inbox1.url)
+
+    // SHARD_SIZE is 1 in this file: the inbox is full, the next creation opens
+    // a second INBOX (never a head) and the record follows it.
+    const second = addDiagram()
+    await expect.poll(() => createdRegistryShards.length, POLL).toBe(2)
+    const inbox2 = createdRegistryShards[1]
+    await expect.poll(() => Object.keys(read(inbox2).diagrams ?? {}), POLL).toEqual([second])
+    expect(read(inbox2).registryInbox).toBe(1)
+    await expect.poll(() => [...(read(ws.meta).registryInboxUrls ?? [])], POLL).toEqual([inbox1.url, inbox2.url])
+    await expect.poll(async () => (await memoryStore()).get(REGISTRY_INBOX_KEY), POLL).toBe(inbox2.url)
+    expect(read(ws.root).registryWriteUrl).toBeUndefined()
+  })
+
+  it('T-SUM-1 (1): a reload REUSES the recorded inbox instead of opening another', async () => {
+    const ws = summaryWorkspace()
+    const recorded = repoModule.repo.create<RegistryShard>({ diagrams: {}, registryInbox: 1 } as RegistryShard)
+    const { REGISTRY_INBOX_KEY } = await import('./bridge')
+    await (await memoryStore()).set(REGISTRY_INBOX_KEY, recorded.url)
+    vi.spyOn(repoModule, 'findHeldRegistryShardHandle').mockImplementation(async (url: string) => {
+      if (url !== recorded.url) throw new Error('not in this browser')
+      return recorded as any
+    })
+    vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
+    vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
+    vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([] as any)
+    vi.spyOn(repoModule, 'getModelShardHandles').mockResolvedValue([] as any)
+    const { startBridge } = await import('./bridge')
+    await startBridge(DEFAULT_WORKSPACE_REF)
+
+    const id = addDiagram()
+
+    await expect.poll(() => Object.keys(read(recorded).diagrams ?? {}), POLL).toEqual([id])
+    expect(createdRegistryShards).toEqual([])
+  })
+
+  it('T-SUM-1 C (I2): a recorded inbox ModelMeta does not list (installed before the ModelMeta resolves) is declared in THIS session', async () => {
+    const ws = summaryWorkspace()
+    const recorded = repoModule.repo.create<RegistryShard>({ diagrams: {}, registryInbox: 1 } as RegistryShard)
+    const { REGISTRY_INBOX_KEY } = await import('./bridge')
+    await (await memoryStore()).set(REGISTRY_INBOX_KEY, recorded.url)
+    vi.spyOn(repoModule, 'findHeldRegistryShardHandle').mockImplementation(async (url: string) => {
+      if (url !== recorded.url) throw new Error('not in this browser')
+      return recorded as any
+    })
+    vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
+    vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
+    vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([] as any)
+    vi.spyOn(repoModule, 'getModelShardHandles').mockResolvedValue([] as any)
+    const { startBridge, __summaryWriteStateForTest } = await import('./bridge')
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    expect(__summaryWriteStateForTest().inboxes, 'anti-void: the recorded inbox was installed').toContain(recorded.url)
+    await expect.poll(() => [...(read(ws.meta).registryInboxUrls ?? [])], POLL).toEqual([recorded.url])
+  })
+
+  it('T-SUM-1 C (I2): an inbox minted while its flush is in flight across a ModelMeta change is declared in the CURRENT ModelMeta', async () => {
+    const ws = summaryWorkspace()
+    vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
+    vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
+    vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([] as any)
+    vi.spyOn(repoModule, 'getModelShardHandles').mockResolvedValue([] as any)
+    const { startBridge, __replaceModelMetaHandleForTest } = await import('./bridge')
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    // The inbox's local flush (the whole-repo flush before the pointer) is held…
+    let releaseFlush!: () => void
+    const held = new Promise<void>((resolve) => { releaseFlush = resolve })
+    let flushHeld = false
+    const realFlush = repoModule.repo.flush.bind(repoModule.repo)
+    vi.spyOn(repoModule.repo, 'flush').mockImplementation(async (ids?: DocumentId[]) => {
+      if (!ids) { flushHeld = true; await held }
+      return realFlush(ids)
+    })
+    const id = addDiagram()
+    await expect.poll(() => createdRegistryShards.length, POLL).toBe(1)
+    const [inbox] = createdRegistryShards
+    await expect.poll(() => Boolean(read(inbox).diagrams?.[id]), POLL).toBe(true)
+    await expect.poll(() => flushHeld, POLL).toBe(true)
+    // Another write pass while the flush is held: an inbox not yet flushed
+    // locally is never declared (content before pointer).
+    useModelStore.getState().updateDiagram(id, { name: 'renamed while held' })
+    await expect.poll(() => read(inbox).diagrams?.[id]?.name, POLL).toBe('renamed while held')
+    expect([...(read(ws.meta).registryInboxUrls ?? [])]).toEqual([])
+    // …while the session moves to another ModelMeta (the epoch hop's swap).
+    const nextMeta = repoModule.repo.create<ModelMeta>({ ...(JSON.parse(JSON.stringify(read(ws.meta))) as ModelMeta) })
+    __replaceModelMetaHandleForTest(nextMeta as any)
+    releaseFlush()
+    await expect.poll(() => [...(read(nextMeta).registryInboxUrls ?? [])], POLL).toEqual([inbox.url])
+  })
+
+  it('T-SUM-1 C (I2): an inbox flushed while the session has NO ModelMeta handle is declared by a later write pass once one is installed', async () => {
+    const ws = summaryWorkspace()
+    vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
+    vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
+    vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([] as any)
+    vi.spyOn(repoModule, 'getModelShardHandles').mockResolvedValue([] as any)
+    const { startBridge, __replaceModelMetaHandleForTest } = await import('./bridge')
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    let releaseFlush!: () => void
+    const held = new Promise<void>((resolve) => { releaseFlush = resolve })
+    let flushHeld = false
+    const realFlush = repoModule.repo.flush.bind(repoModule.repo)
+    vi.spyOn(repoModule.repo, 'flush').mockImplementation(async (ids?: DocumentId[]) => {
+      if (!ids) { flushHeld = true; await held }
+      return realFlush(ids)
+    })
+    const id = addDiagram()
+    await expect.poll(() => createdRegistryShards.length, POLL).toBe(1)
+    const [inbox] = createdRegistryShards
+    await expect.poll(() => flushHeld, POLL).toBe(true)
+    // The flush completes while there is no ModelMeta handle (degraded)…
+    __replaceModelMetaHandleForTest(null)
+    releaseFlush()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect([...(read(ws.meta).registryInboxUrls ?? [])]).toEqual([])
+    // …one comes back (assignment only), and the next write pass declares.
+    __replaceModelMetaHandleForTest(ws.meta as any)
+    useModelStore.getState().updateDiagram(id, { name: 'a later edit' })
+    await expect.poll(() => [...(read(ws.meta).registryInboxUrls ?? [])], POLL).toEqual([inbox.url])
+  })
+
+  it('T-SUM-1 C (I1): the inbox STAMPS each field it changes — every field at creation, only `name` on a rename, `$deleted` on a deletion', async () => {
+    const ws = summaryWorkspace()
+    vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
+    vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
+    vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([] as any)
+    vi.spyOn(repoModule, 'getModelShardHandles').mockResolvedValue([] as any)
+    const { startBridge } = await import('./bridge')
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    const id = addDiagram()
+    await expect.poll(() => createdRegistryShards.length, POLL).toBe(1)
+    const [inbox] = createdRegistryShards
+    await expect.poll(() => Boolean(read(inbox).diagrams?.[id]), POLL).toBe(true)
+    const created = { ...(read(inbox).editedAt?.[id] ?? {}) } as Record<string, number>
+    // Every field the entry carries, one stamp.
+    expect(Object.keys(created).sort()).toEqual(Object.keys(read(inbox).diagrams[id]).sort())
+    expect(new Set(Object.values(created)).size).toBe(1)
+    const at = Object.values(created)[0]!
+
+    useModelStore.getState().updateDiagram(id, { name: 'Renamed' })
+    await expect.poll(() => read(inbox).diagrams?.[id]?.name, POLL).toBe('Renamed')
+    const renamed = read(inbox).editedAt[id] as Record<string, number>
+    expect(renamed.name).toBeGreaterThan(at)
+    for (const field of Object.keys(created).filter((f) => f !== 'name')) expect(renamed[field], field).toBe(at)
+
+    // An idle write pass stamps nothing.
+    const heads = inbox.heads()
+    useModelStore.getState().updateDiagram(id, { name: 'Renamed' })
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(inbox.heads()).toEqual(heads)
+
+    useModelStore.getState().deleteDiagram(id)
+    await expect.poll(() => Boolean(read(inbox).diagrams?.[id]), POLL).toBe(false)
+    expect(read(inbox).editedAt[id].$deleted).toBeGreaterThan(renamed.name)
+    expect(read(inbox).editedAt[id].name, 'the stamps are kept').toBe(renamed.name)
+  })
+
+  it('T-SUM-1 C: a value the head witness already holds (another writer\'s) is NOT stamped when this client writes it', async () => {
+    const ws = summaryWorkspace()
+    const head = repoModule.repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
+    ws.root.change((root: any) => { root.registryWriteUrl = head.url })
+    vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
+    vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
+    vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([] as any)
+    vi.spyOn(repoModule, 'getModelShardHandles').mockResolvedValue([] as any)
+    const { startBridge, __summaryWriteStateForTest } = await import('./bridge')
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    expect(__summaryWriteStateForTest().shards, 'anti-void: the head witness is loaded').toContain(head.url)
+    const id = addDiagram()
+    await expect.poll(() => createdRegistryShards.length, POLL).toBe(1)
+    const [inbox] = createdRegistryShards
+    await expect.poll(() => Boolean(read(inbox).diagrams?.[id]), POLL).toBe(true)
+    const at = read(inbox).editedAt[id].name as number
+    // The server folded it, then another writer renamed it: the head witness
+    // says 'Marie renamed it'. This client's store takes that value.
+    head.change((doc: any) => { doc.diagrams[id] = { ...JSON.parse(JSON.stringify(read(inbox).diagrams[id])), name: 'Marie renamed it' } })
+    useModelStore.getState().updateDiagram(id, { name: 'Marie renamed it' })
+    // Then this client edits ANOTHER field: that write carries the adopted
+    // name along, but only the field it edits is stamped.
+    useModelStore.getState().updateDiagram(id, { type: 'component' } as any)
+    await expect.poll(() => read(inbox).diagrams?.[id]?.type, POLL).toBe('component')
+    expect(read(inbox).diagrams[id].name).toBe('Marie renamed it')
+    expect(read(inbox).editedAt[id].type, 'the edited field is stamped').toBeGreaterThan(at)
+    expect(read(inbox).editedAt[id].name, 'an adopted value keeps its old stamp').toBe(at)
+  })
+
+  it('T-SUM-1 C (M5): a head that installs LATE in the boot, after the recorded inbox, does not take an own entry\'s index away from the INBOX', async () => {
+    const ws = summaryWorkspace()
+    const head = repoModule.repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
+    const own = diagramMeta('dg-own-folded', 'automerge:own')
+    // Last session: created into this browser's inbox; the server folded it.
+    const recorded = repoModule.repo.create<RegistryShard>({ diagrams: { [own.id]: own }, registryInbox: 1 } as any)
+    head.change((doc: any) => { doc.diagrams[own.id] = { ...own } })
+    ws.root.change((root: any) => { root.registryWriteUrl = head.url })
+    const { REGISTRY_INBOX_KEY } = await import('./bridge')
+    await (await memoryStore()).set(REGISTRY_INBOX_KEY, recorded.url)
+    let releaseHead!: () => void
+    const headReady = new Promise<void>((resolve) => { releaseHead = resolve })
+    vi.spyOn(repoModule, 'findHeldRegistryShardHandle').mockImplementation(async (url: string) => {
+      if (url !== recorded.url) throw new Error('not in this browser')
+      // The head finishes syncing right AFTER the inbox is installed, while
+      // the boot is still on its way to the registry index.
+      setTimeout(releaseHead, 0)
+      return recorded as any
+    })
+    const actual = handleRetryModule.resolveReadyHandleWithRetry
+    vi.spyOn(handleRetryModule, 'resolveReadyHandleWithRetry').mockImplementation((async (r: any, url: any, options: any) => {
+      if (url === head.url) { await headReady; return head }
+      return actual(r, url, options)
+    }) as any)
+    vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
+    vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
+    vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([] as any)
+    vi.spyOn(repoModule, 'getModelShardHandles').mockResolvedValue([] as any)
+    const { startBridge, __summaryWriteStateForTest } = await import('./bridge')
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    const state = __summaryWriteStateForTest()
+    // Anti-void: the head did install, and after the inbox.
+    expect(state.shards.indexOf(head.url)).toBeGreaterThan(state.shards.indexOf(recorded.url))
+    expect(state.shards.indexOf(recorded.url)).toBeGreaterThanOrEqual(0)
+    expect(state.shardOf[own.id]).toBe(recorded.url)
+  }, 15_000)
+
+  it('T-SUM-1 C (M5): after a LATE head lists an own diagram (the fold), deleting it still removes it from the INBOX', async () => {
+    const ws = summaryWorkspace()
+    const head = repoModule.repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
+    ws.root.change((root: any) => { root.registryWriteUrl = head.url })
+    vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
+    vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
+    vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([] as any)
+    vi.spyOn(repoModule, 'getModelShardHandles').mockResolvedValue([] as any)
+    // The head is still syncing at boot: it installs LATE, after the inbox.
+    let releaseHead!: () => void
+    const headReady = new Promise<void>((resolve) => { releaseHead = resolve })
+    const actual = handleRetryModule.resolveReadyHandleWithRetry
+    vi.spyOn(handleRetryModule, 'resolveReadyHandleWithRetry').mockImplementation((async (r: any, url: any, options: any) => {
+      if (url === head.url) { await headReady; return head }
+      return actual(r, url, options)
+    }) as any)
+    const { startBridge, __summaryWriteStateForTest } = await import('./bridge')
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    const id = addDiagram()
+    await expect.poll(() => createdRegistryShards.length, POLL).toBe(1)
+    const [inbox] = createdRegistryShards
+    await expect.poll(() => Boolean(read(inbox).diagrams?.[id]), POLL).toBe(true)
+    expect(__summaryWriteStateForTest().shards, 'anti-void: the head is not installed yet').not.toContain(head.url)
+    releaseHead()
+    await expect.poll(() => __summaryWriteStateForTest().shards.includes(head.url), POLL).toBe(true)
+    // The server folds the creation into its head (a change of a loaded shard).
+    head.change((doc: any) => { doc.diagrams[id] = JSON.parse(JSON.stringify(read(inbox).diagrams[id])) })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+
+    useModelStore.getState().deleteDiagram(id)
+    await expect.poll(() => Boolean(read(inbox).diagrams?.[id]), POLL).toBe(false)
+    expect(read(head).diagrams[id], 'the client never writes the head').toBeTruthy()
+  }, 15_000)
+
+  it('T-SUM-1 (1): the head the root names is never written by the client; creations go into the inbox', async () => {
+    const ws = summaryWorkspace()
+    const head = repoModule.repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
+    ws.root.change((root: any) => { root.registryWriteUrl = head.url })
+    vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
+    vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
+    vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([] as any)
+    vi.spyOn(repoModule, 'getModelShardHandles').mockResolvedValue([] as any)
+    const { startBridge } = await import('./bridge')
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    const headsBefore = head.heads()
+
+    const id = addDiagram()
+
+    await expect.poll(() => createdRegistryShards.length, POLL).toBe(1)
+    const [inbox] = createdRegistryShards
+    await expect.poll(() => Object.keys(read(inbox).diagrams ?? {}), POLL).toEqual([id])
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(head.heads()).toEqual(headsBefore)
+    expect(read(ws.root).registryWriteUrl).toBe(head.url)
   })
 })

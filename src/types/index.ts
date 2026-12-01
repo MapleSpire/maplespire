@@ -306,7 +306,14 @@ export type FlowStepType = 'introduction' | 'message' | 'process' | 'information
 
 export interface FlowStepBase {
   id: string
+  /** Legacy position number, kept as written; NOT the step order (step order key). */
   order: number
+  /** Step order key: the fractional order key (`lib/flows/stepOrder.ts`). Absent on a
+   * step of a flow never reordered since step order keys: it reads at its list index. */
+  orderKey?: string
+  /** Step order key: the key a step was pinned with where it already read (a
+   * migration, a pin before a delete) — never a move; `orderKey` wins. */
+  implicitKey?: string
   type: FlowStepType
   title: string
   description?: string

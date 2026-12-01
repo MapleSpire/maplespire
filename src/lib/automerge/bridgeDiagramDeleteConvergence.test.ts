@@ -113,6 +113,8 @@ function fixture(options: { summaryOnly: boolean }) {
     deletedObjectIds: [], deletedConnectionIds: [],
   } as unknown as ModelMeta)
   const writeHead = repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
+  // T-SUM-1: the client's write target is its inbox (see bridgeSummaryDelete.test.ts).
+  kv.set('registry-inbox-url', writeHead.url)
   const registryBase = repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
   const root = repo.create<RootDoc>({
     modelUrl: '',

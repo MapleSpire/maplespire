@@ -103,6 +103,9 @@ function isModelMeta(value: PlainDocument): boolean {
 }
 
 function isRegistry(value: PlainDocument): boolean {
+  // T-SUM-1: a client registry INBOX has the same shape but is not a registry
+  // shard of the root — it is declared in ModelMeta and folded by the server.
+  if (value.registryInbox === 1) return false
   return value.diagrams !== null && typeof value.diagrams === 'object' && !Array.isArray(value.diagrams)
 }
 
@@ -246,7 +249,8 @@ export function buildDegenerateRootRepairPlan(
     .filter(({ value, kind }) => kind === 'model-meta' || isModelMeta(value))
     .map(({ url }) => url)
   const registryCandidates = documents
-    .filter(({ value, kind }) => ['registry', 'registry-shard'].includes(kind ?? '') || isRegistry(value))
+    .filter(({ value, kind }) => kind !== 'registry-inbox'
+      && (['registry', 'registry-shard'].includes(kind ?? '') || isRegistry(value)))
     .map(({ url }) => url)
   const modelUrl = modelCandidates.length === 1
     ? modelCandidates[0]

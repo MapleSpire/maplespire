@@ -29,7 +29,11 @@ import { ProjectorCompactionInProgressError } from './projectorService.js'
  * projector resident, without waiting for a read. The ownership gate
  * (`automergeServer.ts`) already resolves the document's workspace and the
  * cell's ownership for every `sync`/`request` frame; this class is what it
- * tells. It never decodes a payload (the gate's hot-path rule), never awaits
+ * tells. WITHOUT cells every workspace is this process's own, and the adapter
+ * tells it of every frame its gates accepted (`buildAcceptedFrameResidency`):
+ * a full-model browser syncs and never reads, so a restart left its workspace
+ * unprojected for as long as nobody read it (T-ORD-UNATTACHED). It never
+ * decodes a payload (the gate's hot-path rule), never awaits
  * inside the gate, never throws, and asks the fleet at most once per workspace
  * per `throttleMs`.
  *
@@ -68,6 +72,10 @@ export interface ResidencyFleet {
   /** Resident projectors right now, and the cap the eviction enforces. */
   size(): number
   capacity(): number
+  /** Resident OR starting (`ProjectorFleet.occupancy`): what the cap will hold
+   * once the starts in flight land. Checked against `capacity()` when
+   * present; `size()` otherwise (a double that never has starts in flight). */
+  occupancy?(): number
   /** Recency for the eviction; false when the key is not resident. */
   touch(key: WorkspaceKey): boolean
 }
@@ -90,7 +98,8 @@ export interface LiveWorkspaceResidencyOptions {
 }
 
 export interface LiveWorkspaceResidencySnapshot {
-  /** Owned document frames the gate reported. */
+  /** Document frames reported: owned ones by the ownership gate, or, without
+   * cells, every frame the adapter's gates accepted. */
   activity: number
   /** Frames that found the projector already resident — the steady state. */
   alreadyResident: number
@@ -112,8 +121,10 @@ export interface LiveWorkspaceResidencySnapshot {
   failed: number
   /** The synchronous prefix (fleet accessor, `isResident`) threw (logged). */
   noteFailed: number
-  /** Frames seen before the fleet existed. */
+  /** Frames seen before the fleet existed (their workspaces are remembered). */
   fleetUnavailable: number
+  /** Workspaces followed by `fleetAvailable()`, once the fleet existed. */
+  replayedAfterBoot: number
 }
 
 const DEFAULT_THROTTLE_MS = 5_000
@@ -123,10 +134,14 @@ const DEFAULT_SUPPRESS_MS = 10 * 60_000
 /** Bound on the per-workspace maps: a wholesale clear, like the gate's own
  * denial throttles — losing one costs one extra `ensure()`, never a verdict. */
 const MAP_LIMIT = 10_000
+/** Workspaces remembered from before the fleet existed. More than the fleet
+ * could ever hold (the cap is 8 by default); past it, a read decides. */
+const AWAITING_FLEET_LIMIT = 1_000
 
 export class LiveWorkspaceResidency {
   private readonly lastEnsureAt = new Map<string, number>()
   private readonly suppressedUntil = new Map<string, number>()
+  private readonly awaitingFleet = new Map<string, WorkspaceKey>()
   private readonly counters: LiveWorkspaceResidencySnapshot = {
     activity: 0,
     alreadyResident: 0,
@@ -140,6 +155,7 @@ export class LiveWorkspaceResidency {
     failed: 0,
     noteFailed: 0,
     fleetUnavailable: 0,
+    replayedAfterBoot: 0,
   }
   private readonly throttleMs: number
   private readonly suppressMs: number
@@ -158,14 +174,36 @@ export class LiveWorkspaceResidency {
   }
 
   /**
-   * Called by the ownership gate, SYNCHRONOUSLY, for a document frame on a
-   * workspace this cell owns. Returns at once and never throws — the gate's
-   * `canWrite` turns any throw into "not writable", which would DROP the
+   * Called SYNCHRONOUSLY for a document frame on a workspace this process
+   * serves: by the ownership gate for a workspace this cell owns, or, without
+   * cells, by the adapter for a frame its gates accepted
+   * (`buildAcceptedFrameResidency`). Returns at once and never throws — the
+   * gate's `canWrite` turns any throw into "not writable", which would DROP the
    * owner's own clients' changes — so the synchronous prefix is under `try`
    * too, not only the fleet call.
    */
   noteOwnedActivity(workspace: WorkspaceKey): void {
     this.counters.activity += 1
+    this.followSafely(workspace)
+  }
+
+  /**
+   * The fleet exists now: follow, once each, the workspaces whose frames
+   * arrived before it did (`fleetUnavailable`). Called by the wiring right
+   * after the fleet is assigned. Through the same path as a frame — the
+   * ownership, cap, throttle and suppression rules all apply — and never
+   * throws.
+   */
+  fleetAvailable(): void {
+    const waiting = [...this.awaitingFleet.values()]
+    this.awaitingFleet.clear()
+    for (const workspace of waiting) {
+      this.counters.replayedAfterBoot += 1
+      this.followSafely(workspace)
+    }
+  }
+
+  private followSafely(workspace: WorkspaceKey): void {
     try {
       this.follow(workspace)
     } catch (error) {
@@ -182,6 +220,16 @@ export class LiveWorkspaceResidency {
     const fleet = this.options.fleet()
     if (!fleet) {
       this.counters.fleetUnavailable += 1
+      // Remembered, not dropped: the sync server listens long before the
+      // fleet exists, and a tab reconnects the instant the port rebinds. Its
+      // whole burst can land in that window and then nothing more comes once
+      // it is in sync, so a frame forgotten here was the defect again, moved
+      // into the boot window. `fleetAvailable()`
+      // replays each workspace once. Bounded like the other maps.
+      const key = `${workspace.landscapeId}/${workspace.versionId}`
+      if (!this.awaitingFleet.has(key) && this.awaitingFleet.size < AWAITING_FLEET_LIMIT) {
+        this.awaitingFleet.set(key, { landscapeId: workspace.landscapeId, versionId: workspace.versionId })
+      }
       return
     }
     if (fleet.isResident(workspace)) {
@@ -204,7 +252,7 @@ export class LiveWorkspaceResidency {
       this.counters.throttled += 1
       return
     }
-    if (fleet.size() >= fleet.capacity()) {
+    if ((fleet.occupancy?.() ?? fleet.size()) >= fleet.capacity()) {
       // Not stamped: the moment a slot frees up, the next frame ensures.
       this.counters.capSaturated += 1
       return

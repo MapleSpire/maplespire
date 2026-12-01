@@ -23,6 +23,7 @@ describe('planRegistryWrites', () => {
       // remaining 29,999 diagrams were deleted, nor that it needs a new shard.
       storeDiagramIds: ['active-diagram'],
       shards: [],
+      removalOwed: () => true,
     })
 
     expect(plan).toEqual({ reconcile: [], placeIds: [] })
@@ -33,6 +34,7 @@ describe('planRegistryWrites', () => {
       registrySummaryOnly: true,
       storeDiagramIds: ['active-diagram'],
       shards: [{ diagramIds: ['active-diagram', 'off-window-diagram'] }],
+      removalOwed: () => true,
     })
 
     expect(plan).toEqual({ reconcile: [], placeIds: [] })
@@ -43,11 +45,31 @@ describe('planRegistryWrites', () => {
       registrySummaryOnly: false,
       storeDiagramIds: ['kept', 'new'],
       shards: [{ diagramIds: ['kept', 'deleted'] }],
+      removalOwed: (id) => id === 'deleted',
     })
 
     expect(plan).toEqual({
       reconcile: [{ shardIndex: 0, removeIds: ['deleted'], updateIds: ['kept'] }],
       placeIds: ['new'],
+    })
+  })
+
+  it('T-ORD-CREATE-LOSS: leaves alone an entry the store lacks that this session did not remove', () => {
+    const plan = planRegistryWrites({
+      registrySummaryOnly: false,
+      storeDiagramIds: ['kept'],
+      // 'colleague' was placed by another writer; this store was not
+      // re-projected with it yet. 'deleted' was removed here.
+      shards: [{ diagramIds: ['kept', 'colleague', 'deleted'] }, { diagramIds: ['colleague-2'] }],
+      removalOwed: (id) => id === 'deleted',
+    })
+
+    expect(plan).toEqual({
+      reconcile: [
+        { shardIndex: 0, removeIds: ['deleted'], updateIds: ['kept'] },
+        { shardIndex: 1, removeIds: [], updateIds: [] },
+      ],
+      placeIds: [],
     })
   })
 })

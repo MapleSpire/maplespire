@@ -1615,6 +1615,29 @@ describe('WorkspaceDocIndex — doc graph walk (in-memory Repo, no DB)', () => {
     expect(await index.resolveDocWorkspace(String(diagram.documentId))).toBeNull()
   })
 
+  it('T-SUM-1 (5): a summary workspace admits the registry INBOX its ModelMeta declares, even under a random id', async () => {
+    const repo = new Repo({})
+    const overlay = repo.create({ objects: {} })
+    const inbox = repo.create({ diagrams: {}, registryInbox: 1 })
+    const meta = repo.create({
+      objectShardUrls: [], connectionShardUrls: [], decisionRecordShardUrls: [],
+      editsObjectShardUrl: overlay.url, editsConnectionShardUrl: overlay.url,
+      registryInboxUrls: [inbox.url],
+    })
+    const root = repo.create({ modelMetaUrl: meta.url, shardUrls: [], registrySummaryOnly: true })
+    await Promise.all([overlay, inbox, meta, root].map((handle) => handle.whenReady()))
+
+    const index = new WorkspaceDocIndex(repo, fakePool(), { durable: false })
+    notifyWorkspaceCreated({ landscapeId: 'L-inbox', versionId: 'V-inbox', rootUrl: root.url })
+    const deadline = Date.now() + 2_000
+    let resolved: { landscapeId: string; versionId: string } | null = null
+    while (Date.now() < deadline && !resolved) {
+      resolved = await index.resolveDocWorkspace(String(inbox.documentId))
+      if (!resolved) await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    expect(resolved).toEqual({ landscapeId: 'L-inbox', versionId: 'V-inbox' })
+  })
+
   it('incremental re-walk: a NEW diagram doc linked into the registry AFTER the first walk becomes resolvable', async () => {
     const repo = new Repo({})
     const registry = repo.create({ diagrams: {} as Record<string, { docUrl?: string }> })

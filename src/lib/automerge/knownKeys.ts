@@ -38,7 +38,7 @@ import type {
   TechnologyUsage,
 } from '../../types'
 import type { SceneDecor3D, SceneDecorPropOverride } from '../../canvas3d/decor/decorSpec'
-import { EXACT, listOf, mapOf, structOf, type MapSchema, type StructSchema } from './reconcile'
+import { EXACT, atomicStructOf, isAtomicSchema, listOf, mapOf, structOf, type MapSchema, type ReconcileSchema, type StructSchema } from './reconcile'
 import type { Checkpoint, DiagramDoc, DiagramMeta, RootModel } from './types'
 
 /**
@@ -77,7 +77,8 @@ import type { Checkpoint, DiagramDoc, DiagramMeta, RootModel } from './types'
 
 const POSITION = structOf<Position>({ x: EXACT, y: EXACT })
 const SIZE = structOf<Size>({ width: EXACT, height: EXACT })
-const PLACEMENT = structOf<NonNullable<Diagram['layouts']>[string]>({ position: POSITION, size: SIZE })
+/** Atomic structs: a shape's layout box is one value (`atomicStructOf`). */
+const PLACEMENT = atomicStructOf<NonNullable<Diagram['layouts']>[string]>({ position: POSITION, size: SIZE })
 
 const TECHNOLOGY_SNAPSHOT = structOf<TechnologySnapshot>({
   schemaVersion: EXACT,
@@ -276,6 +277,8 @@ export const COMMENT_SCHEMA = structOf<Comment>({
 const FLOW_STEP = structOf<FlowStep>({
   id: EXACT,
   order: EXACT,
+  orderKey: EXACT,
+  implicitKey: EXACT,
   type: EXACT,
   title: EXACT,
   description: EXACT,
@@ -332,7 +335,8 @@ const SCENE_DECOR_PROP = structOf<SceneDecorPropOverride>({
   scale: EXACT,
 })
 
-const SCENE_DECOR = structOf<SceneDecor3D>({
+/** Atomic structs: the decor pick is one value (`atomicStructOf`). */
+const SCENE_DECOR = atomicStructOf<SceneDecor3D>({
   packId: EXACT,
   density: EXACT,
   boardStyle: EXACT,
@@ -365,6 +369,29 @@ export const DIAGRAM_DOC_SCHEMA = structOf<DiagramDoc>({
   flows: mapOf(FLOW_SCHEMA),
   checkpoints: listOf(CHECKPOINT),
 })
+
+/**
+ * THE declared list of atomic structs (written whole, last writer wins
+ * the whole value), as paths of the DiagramDoc (`*` = any key of a map).
+ * `knownKeys.test.ts` checks it equals the atomic structs the schemas
+ * actually declare (`atomicPathsOf`), so adding one without listing it here
+ * — or listing one that is not — fails. Everything else is per field.
+ */
+export const ATOMIC_STRUCT_PATHS: readonly string[] = Object.freeze([
+  'layouts.*',
+  'layouts3d.*',
+  'sceneDecor',
+])
+
+/** Every path below `schema` whose struct is atomic. */
+export function atomicPathsOf(schema: ReconcileSchema, prefix = ''): string[] {
+  const at = (key: string) => (prefix ? `${prefix}.${key}` : key)
+  if (isAtomicSchema(schema)) return [prefix]
+  if (schema.kind === 'struct') return Object.entries(schema.fields).flatMap(([key, child]) => atomicPathsOf(child, at(key)))
+  if (schema.kind === 'map') return atomicPathsOf(schema.value, at('*'))
+  if (schema.kind === 'list') return atomicPathsOf(schema.element, at('[]'))
+  return []
+}
 
 /** The per-collection registry: entity schema by the collection's document
  * field name. Each collection itself is an id-keyed map (`mapOf(entity)`). */

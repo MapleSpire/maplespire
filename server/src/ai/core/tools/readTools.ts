@@ -24,6 +24,7 @@ import {
 } from './shapes.js'
 import { ICON_COUNT, listIconPacks, searchIcons } from './icons.js'
 import { resolveObjectScope } from '../objectScope.js'
+import { orderedFlowSteps } from '../flowStepOrder.js'
 
 /**
  * Read tools — list/detail over the workspace model: objects, domains,
@@ -352,14 +353,16 @@ export const readTools: AiToolDef[] = [
       for (const d of Object.values(m.diagrams)) {
         const f = ((d.detail?.flows ?? {}) as Record<string, FlowView>)[input.id]
         if (!f) continue
-        const steps = [...(f.steps ?? [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+        // Step order key: flow order (order key, else list position); `order` is the
+        // 1-based position in it, not the legacy stored number.
+        const steps = orderedFlowSteps(f.steps ?? [])
         return {
           id: f.id,
           name: f.name,
           diagramId: d.id,
           diagramName: d.meta.name,
-          steps: steps.map((s) => ({
-            order: s.order,
+          steps: steps.map((s, index) => ({
+            order: index + 1,
             type: s.type,
             title: s.title,
             description: s.description,

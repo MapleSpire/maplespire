@@ -33,11 +33,19 @@ export interface RegistryWritePlan {
  * Zustand. Treating that window as the complete registry would delete every
  * off-window diagram or publish client-only registry shards. The server owns
  * registry membership for that mode, so the only safe client plan is empty.
+ *
+ * T-ORD-CREATE-LOSS: on an ordinary workspace too, absence from the store is
+ * not a deletion. A shard entry the store lacks is removed only when
+ * `removalOwed` says THIS session removed it (`LocalDiagramEdits`); any other
+ * absent entry — a colleague's creation the store has not been re-projected
+ * with yet — is left alone. Measured before this rule: 24-31 of 40 diagrams
+ * created by two concurrent writers were removed by the other writer's pass.
  */
 export function planRegistryWrites(input: {
   registrySummaryOnly: boolean
   storeDiagramIds: readonly string[]
   shards: readonly RegistryShardSnapshot[]
+  removalOwed: (id: string) => boolean
 }): RegistryWritePlan {
   if (input.registrySummaryOnly) return { reconcile: [], placeIds: [] }
 
@@ -49,7 +57,7 @@ export function planRegistryWrites(input: {
     for (const id of shard.diagramIds) {
       placedIds.add(id)
       if (storeIds.has(id)) updateIds.push(id)
-      else removeIds.push(id)
+      else if (input.removalOwed(id)) removeIds.push(id)
     }
     return { shardIndex, removeIds, updateIds }
   })

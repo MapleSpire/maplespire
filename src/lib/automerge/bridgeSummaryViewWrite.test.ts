@@ -213,4 +213,32 @@ describe('view-settings edit of a session-local diagram under a summary registry
     // user-visible symptom first).
     expect(marksAfterEdit).toBe(0)
   })
+
+  // T-ORD-CREATE-LOSS: step 3's rule —
+  // keep from the DiagramDoc what this session did not edit — must not run
+  // under a summary registry, where nothing is noted as edited.
+  it('a composition and name edit of the OPEN diagram reaches its DiagramDoc', async () => {
+    summaryFixture()
+    const { startBridge, getActiveDiagramHandle, isRegistrySummaryOnlyActive } = await import('./bridge')
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    expect(isRegistrySummaryOnlyActive()).toBe(true)
+    useModelStore.setState({
+      diagrams: [...useModelStore.getState().diagrams, {
+        id: MINE, name: 'Made here', type: 'container',
+        objectIds: [], connectionIds: [], groupIds: [], layouts: {},
+      } as any],
+    })
+    await settleWrites()
+    useModelStore.getState().setCurrentDiagram(MINE)
+    await vi.waitFor(() => expect(getActiveDiagramHandle()).not.toBeNull(), { timeout: 3_000 })
+    await settleWrites()
+    const mineDoc = getActiveDiagramHandle()!
+    useModelStore.getState().updateDiagram(MINE, { objectIds: ['o-1'], groupIds: ['g-1'], name: 'Renamed here' } as any)
+    await settleWrites()
+    await settleWrites()
+    const doc = mineDoc.doc() as any
+    expect([...(doc?.objectIds ?? [])]).toEqual(['o-1'])
+    expect([...(doc?.groupIds ?? [])]).toEqual(['g-1'])
+    expect(doc?.name).toBe('Renamed here')
+  })
 })

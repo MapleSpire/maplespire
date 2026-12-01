@@ -32,6 +32,7 @@ import type { BootstrapScope } from './bootstrapScope.js'
 import { createSelectiveSync, stageAwareAccessCheck } from './selectiveSync.js'
 import { createSyncWriteGate, throttledOnce, type GateMessage, type SyncWriteGate, type WriteCheck } from './syncWriteGate.js'
 import type { WorkspaceKey } from './readModel/projector.js'
+import { buildFencedChangeForwarder, type FencedMessage } from './readModel/fencedForward.js'
 import { authStage } from './auth/middleware.js'
 import { authenticateUpgrade, createCachedUpgradeSessionVerifier, rejectUpgrade, ConnectionRegistry, startEpochRevocation } from './auth/wsAuth.js'
 import { sharedSessionEpochValidator } from './auth/sessionEpoch.js'
@@ -151,6 +152,13 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
    * gate (the doc index re-watches an evicted control document on its return,
    * `WorkspaceDocIndex.noteDocumentMessage`). Must be synchronous and cheap. */
   documentMessage: ((documentId: string) => void) | null = null
+  /** Told the sender and document of every sync/request message AFTER every
+   * gate let it through, at the moment it is handed to the Repo — so a frame a
+   * gate drops is never reported. Without sync cells this is how residency
+   * follows the live workspace (`buildAcceptedFrameResidency`; T-ORD-UNATTACHED).
+   * Must be synchronous and cheap; a throw is logged and never stops the frame. */
+  acceptedDocumentMessage: ((peerId: string, documentId: string) => void) | null = null
+  private acceptedHookFailureLoggedAt = -Infinity
 
   constructor(
     server: ConstructorParameters<typeof NodeWSServerAdapter>[0],
@@ -230,6 +238,18 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
     this.transportTelemetry?.observeBuffered(socket.bufferedAmount || 0)
   }
 
+  /** T-SUM-1 milestone D: make one peer start a NEW sync session.
+   * Used when a fenced change set could not be recorded: the fence
+   * acknowledged nothing, the peer's sync state counts those changes as sent,
+   * and only a new session resends them. 1013 is "try again later" — the
+   * client adapter reconnects on its own. Returns whether a socket was closed. */
+  reconnectPeer(peerId: string, reason: string): boolean {
+    const socket = (this.sockets as Record<string, WebSocket | undefined>)[peerId]
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false
+    socket.close(1013, reason.slice(0, 120))
+    return true
+  }
+
   /** Read by the `peer-candidate` listener registered in `startAutomergeSync`
    * — valid only synchronously within the `receiveMessage` call that produced
    * the event, which is exactly when the listener runs. */
@@ -292,11 +312,15 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
         // class's receiveMessage, so lastSocket is the authenticated socket
         // this message arrived on — the gate's per-connection FIFO key.
         const socketKey: object = this.lastSocket ?? message
+        const deliver = () => {
+          this.noteAcceptedDocumentMessage(message)
+          this.forwardEmit(event, args)
+        }
         const throughRbac = () => {
           if (this.writeGate) {
-            this.writeGate.process(message, socketKey, () => this.forwardEmit(event, args))
+            this.writeGate.process(message, socketKey, deliver)
           } else {
-            this.forwardEmit(event, args)
+            deliver()
           }
         }
         const throughFence = () => {
@@ -311,7 +335,30 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
         return true
       }
     }
+    if (event === 'message') {
+      // No gate installed (`baselineWriteFence` always is in production; a test
+      // adapter may have none): the frame goes straight to the Repo.
+      const message = args[0] as GateMessage | undefined
+      if (message && (message.type === 'sync' || message.type === 'request') && message.documentId != null) {
+        this.noteAcceptedDocumentMessage(message)
+      }
+    }
     return this.forwardEmit(event, args)
+  }
+
+  /** `acceptedDocumentMessage`, never throwing into the delivery: a throw here
+   * would sit between a gate's verdict and the Repo, and lose the frame. */
+  private noteAcceptedDocumentMessage(message: GateMessage): void {
+    if (!this.acceptedDocumentMessage) return
+    try {
+      this.acceptedDocumentMessage(String(message.senderId), String(message.documentId))
+    } catch (error) {
+      const now = Date.now()
+      if (now - this.acceptedHookFailureLoggedAt >= 60_000) {
+        this.acceptedHookFailureLoggedAt = now
+        console.warn('[automerge] accepted-document hook failed', error)
+      }
+    }
   }
 
   /** Single cast point for delegating to eventemitter3's generically-typed emit. */
@@ -839,6 +886,43 @@ export function buildOwnershipWriteCheck(deps: {
 }
 
 /**
+ * RESIDENCY FOLLOWS THE LIVE WORKSPACE, WITHOUT SYNC CELLS (T-ORD-UNATTACHED).
+ *
+ * The ownership gate above tells the residency of every frame on an owned
+ * workspace, but it only exists when sync cells are on. Without cells the
+ * assumption used to be that "reads are the only way a workspace reaches this
+ * process and they already ensure" — false for a full-model browser, which
+ * syncs over its socket and never calls `/api/model/*`. After a restart, an
+ * ordinary workspace other than the default (which boot attaches) written only
+ * by such clients had no projector, and its diagrams never reached
+ * `ro_diagrams` until somebody read it (measured: 0 rows in 20 s, the
+ * process test `readModel/ordinaryUnattached.process.integration.test.ts`).
+ *
+ * Called by the adapter for a frame every gate ACCEPTED (`acceptedDocumentMessage`),
+ * so a dropped write never warms anything. The workspace is the socket's ROUTE
+ * — the canonical key the upgrade resolved and, at stage `on`, access-checked;
+ * every browser socket carries one (`workspaceWebSocketUrl`) — and for a legacy
+ * unrouted socket, the doc index's process cache (`peekDocWorkspace`:
+ * synchronous, no SQL, no repair scheduled). No placement is resolved here on
+ * purpose: `resolveDocumentPlacement` awaits, and on a miss schedules a stale
+ * repair, which the per-frame path must not do; a frame on an unplaced
+ * document is simply not counted, and the next one is. Synchronous, never
+ * awaited; `noteOwnedActivity` throttles per workspace, starts nothing once
+ * the fleet's resident-plus-starting count reaches its cap (`occupancy`), and
+ * suppresses non-retryable refusals (a static workspace).
+ */
+export function buildAcceptedFrameResidency(deps: {
+  workspaceForPeer: (peerId: string) => WorkspaceKey | null | undefined
+  peekDocWorkspace: (documentId: string) => WorkspaceKey | null
+  residency: Pick<LiveWorkspaceResidency, 'noteOwnedActivity'>
+}): (peerId: string, documentId: string) => void {
+  return (peerId, documentId) => {
+    const workspace = deps.workspaceForPeer(peerId) ?? deps.peekDocWorkspace(documentId)
+    if (workspace) deps.residency.noteOwnedActivity(workspace)
+  }
+}
+
+/**
  * Attaches an Automerge sync peer to the existing HTTP server.
  *
  * The server is a full, durable Automerge peer: it relays sync messages between
@@ -872,11 +956,13 @@ export async function startAutomergeSync(
   httpServer: Server,
   options: {
     ownership?: SyncCellOwnership
-    /** Told, by the ownership gate, of every document frame on a
-     * workspace this cell owns, so the read-model projector becomes resident
-     * on the owner without waiting for a read (`liveWorkspaceResidency.ts`).
-     * Only meaningful with `ownership.enabled`: without cells, reads are the
-     * only way a workspace reaches this process and they already ensure. */
+    /** Told of every document frame on a live workspace, so the read-model
+     * projector becomes resident without waiting for a read
+     * (`liveWorkspaceResidency.ts`). With `ownership.enabled`, by the
+     * ownership gate, for owned workspaces only; without cells, by
+     * `buildAcceptedFrameResidency`, for every frame the gates accepted — a
+     * full-model client never reads, so "reads already ensure" did not hold
+     * (T-ORD-UNATTACHED). */
     readModelResidency?: LiveWorkspaceResidency
   } = {},
 ): Promise<{
@@ -895,6 +981,10 @@ export async function startAutomergeSync(
   residency: AutomergeResidencyLeases
   setPinnedCoreDocument: (owner: string, documentId?: string) => void
   forgetDocumentRequests: (documentId: string) => void
+  /** T-SUM-1 exit (4): start (or, with null, stop) forwarding the change sets
+   * the baseline fence drops — recorded in SQL, then `onRecorded` schedules
+   * the forward (`StaticDeltaProjector.noteFencedChanges`). */
+  setFencedChangeForwarding: (onRecorded: ((key: WorkspaceKey, documentId: string) => void) | null) => void
   /** Stop transport admission and durably flush every accepted write. Once
    * this resolves a sync-cell lease can be released without risking a stale
    * writer, while the slower Repo teardown continues afterward. */
@@ -1217,6 +1307,10 @@ export async function startAutomergeSync(
     onDropped: (reason) => transportTelemetry.recordPresenceDropped(reason === 'rate-limited'),
   })
 
+  /** The RBAC write verdict, when an RBAC write gate is installed — consulted
+   * by the fenced-change forwarder below, which sits behind the fence and so
+   * never meets that gate. */
+  let rbacWriteCheck: WriteCheck | null = null
   if (stage !== 'off' && docIndex) {
 
     // WRITE enforcement (the read gate above only decides what a peer may SEE;
@@ -1225,6 +1319,7 @@ export async function startAutomergeSync(
     // re-offers the same changes on every sync round, and one line a minute is
     // signal while one line per message is noise.
     const rawWriteCheck = buildWriteCheck(pool, docIndex, connectionRegistry, { onFault: reportGateFault })
+    rbacWriteCheck = rawWriteCheck
     const deniedAt = new Map<string, number>()
     const DENY_LOG_THROTTLE_MS = 60_000
     adapter.writeGate = createSyncWriteGate({
@@ -1268,6 +1363,32 @@ export async function startAutomergeSync(
   // reads flow, nothing is pinned, no shareConfigChanged() lift is owed — the
   // client re-offers on the next sync round and its heads are simply never
   // acknowledged, which keeps its sync badge honestly on "Enregistrement…".
+  let fencedChangeSink: ((message: FencedMessage) => void) | null = null
+  const setFencedChangeForwarding = (onRecorded: ((key: WorkspaceKey, documentId: string) => void) | null): void => {
+    fencedChangeSink = onRecorded
+      ? buildFencedChangeForwarder({
+        pool,
+        // The verdict the RBAC write gate BEHIND the fence would have given:
+        // the fence runs first, so a fenced message never meets that gate.
+        authorize: async (peerId, documentId) => {
+          if (authStage() !== 'on' || !rbacWriteCheck) return true
+          return rbacWriteCheck(peerId, documentId)
+        },
+        onRecorded,
+        onUnrecorded: (peerId, documentId, reason) => {
+          const closed = adapter.reconnectPeer(peerId, `fenced change set not recorded (${reason})`)
+          console.warn(JSON.stringify({ event: 'sync.baseline_fence.forward_reconnect', peerId, documentId, reason, closed }))
+        },
+        // The resident copy only (never a `find`: no await on this path): a
+        // document chunk carries the baseline's whole history, which is not
+        // stored again.
+        serverDoc: (documentId) => {
+          const handle = cachedHandles(repo)[documentId as DocumentId]
+          return handle?.isReady() ? handle.doc() : undefined
+        },
+      })
+      : null
+  }
   {
     const fenceDeniedAt = new Map<string, number>()
     // The fence's faults deliberately do NOT feed `reportGateFault` / the deny
@@ -1293,6 +1414,15 @@ export async function startAutomergeSync(
     adapter.baselineWriteFence = createSyncWriteGate({
       stage: () => 'on',
       canWrite: buildBaselineWriteFence(pool, { onFault: reportFenceFault }),
+      // T-SUM-1 exit (4): the dropped change set goes to the server-side
+      // forwarder (`readModel/fencedForward.ts`) once the read-model
+      // projector exists (`setFencedChangeForwarding`); until then it is
+      // dropped as before, and the writer resends it on its next session.
+      onDropped: (message) => fencedChangeSink?.({
+        peerId: String(message.senderId),
+        documentId: String(message.documentId),
+        data: message.data,
+      }),
       onDenied: ({ peerId, documentId }) => {
         // One line per (peer, doc) per window — pinned in both directions by
         // syncWriteGate.test.ts (`throttledOnce`): spam AND silence both fall.
@@ -1653,6 +1783,18 @@ export async function startAutomergeSync(
   // ...and an evicted control document coming back (a peer's message about
   // it) re-walks its workspace: see `WorkspaceDocIndex.noteDocumentMessage`.
   if (docIndex) adapter.documentMessage = (documentId) => docIndex.noteDocumentMessage(documentId)
+  // Without cells, every workspace is this process's: residency follows every
+  // accepted frame (T-ORD-UNATTACHED). With cells the ownership gate does it,
+  // for owned workspaces only — installing this too would ask the fleet for
+  // workspaces this cell does not own (refused, but each refusal releases
+  // the key and counts the frame twice).
+  if (!options.ownership?.enabled && options.readModelResidency) {
+    adapter.acceptedDocumentMessage = buildAcceptedFrameResidency({
+      workspaceForPeer: (peerId) => connectionRegistry.workspaceForPeer(peerId),
+      peekDocWorkspace: (documentId) => docIndex?.peekDocWorkspace(documentId) ?? null,
+      residency: options.readModelResidency,
+    })
+  }
 
   // Peer-aware + lease-aware eviction. Projectors pin only live listener docs,
   // so READ_MODEL no longer turns eviction off for the entire repository.
@@ -1728,6 +1870,7 @@ export async function startAutomergeSync(
     residency,
     setPinnedCoreDocument,
     forgetDocumentRequests,
+    setFencedChangeForwarding,
     drain,
     shutdown,
   }

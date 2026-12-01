@@ -15,6 +15,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Repo } from '@automerge/automerge-repo'
 import { ProjectorFleet, type startReadModelProjector } from './projectorService.js'
+import { LiveWorkspaceResidency } from './liveWorkspaceResidency.js'
 
 /**
  * `ProjectorFleet.touch()` is what turns the eviction from FIFO into LRU:
@@ -78,6 +79,35 @@ describe('ProjectorFleet — touch() makes the eviction least-recently-USED, not
     expect(fleet.isResident(A)).toBe(false)
     expect(fleet.isResident(B)).toBe(true)
     expect(fleet.isResident(C)).toBe(true)
+    fleet.stopAll()
+  })
+})
+
+describe('ProjectorFleet.occupancy() — the live residency starts nothing past the cap', () => {
+  it('counts starts in flight, so a burst of frames on more workspaces than the cap starts only cap-many', async () => {
+    const releases: (() => void)[] = []
+    // A cold build that does not end until the test lets it.
+    const startProjector = vi.fn(() => new Promise<() => void>((resolve) => { releases.push(() => resolve(vi.fn())) }))
+    const fleet = new ProjectorFleet(new Repo({}), async () => 'automerge:root', {
+      fallbackRootUrl: 'automerge:fallback',
+      db: fakeDb(),
+      maxProjectors: 2,
+      startProjector: startProjector as unknown as typeof startReadModelProjector,
+    })
+    const residency = new LiveWorkspaceResidency({ fleet: () => fleet, isExpectedRefusal: () => false })
+    residency.noteOwnedActivity(A)
+    residency.noteOwnedActivity(B)
+    expect(fleet.size()).toBe(0)
+    expect(fleet.occupancy()).toBe(2)
+    residency.noteOwnedActivity(C)
+    expect(residency.snapshot()).toMatchObject({ ensuresRequested: 2, capSaturated: 1 })
+    await vi.waitFor(() => expect(releases).toHaveLength(2))
+    for (const release of releases) release()
+    await residency.pending(A)
+    await residency.pending(B)
+    expect(fleet.size()).toBe(2)
+    expect(fleet.occupancy()).toBe(2)
+    expect(startProjector).toHaveBeenCalledTimes(2)
     fleet.stopAll()
   })
 })

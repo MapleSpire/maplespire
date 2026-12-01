@@ -553,6 +553,122 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
   await db.query(`CREATE INDEX IF NOT EXISTS idx_read_model_overlay_rotations_recovery
     ON read_model_overlay_rotations (status, created_at)
     WHERE status = 'admitted'`)
+  // T-SUM-1: the server-owned registry.
+  // The fold LEDGER: the one registry head a diagram id lives in, and the
+  // source (a client inbox, or a head that already held it) that put it there.
+  // One row per id is what makes the fold idempotent and deduplicated across
+  // cells: of two cells folding the same id, the INSERT ... ON CONFLICT DO
+  // NOTHING decides one head. `deleted` keeps the decision after a forwarded
+  // deletion, so another inbox still listing the id cannot resurrect it.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_registry_folds (
+      landscape_id        TEXT NOT NULL,
+      version_id          TEXT NOT NULL,
+      diagram_id          TEXT NOT NULL,
+      source_document_id  TEXT NOT NULL,
+      head_document_id    TEXT NOT NULL,
+      deleted             BOOLEAN NOT NULL DEFAULT false,
+      folded_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (landscape_id, version_id, diagram_id)
+    )
+  `)
+  // What each SOURCE last contributed per id (its meta fingerprint). The fold
+  // is EDGE-triggered on this: an inbox entry is forwarded only when it changed
+  // since that inbox's last fold, so an unchanged inbox never reverts a later
+  // writer of the head (a repair, another inbox of the same browser).
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_registry_fold_sources (
+      landscape_id        TEXT NOT NULL,
+      version_id          TEXT NOT NULL,
+      source_document_id  TEXT NOT NULL,
+      diagram_id          TEXT NOT NULL,
+      fingerprint         TEXT NOT NULL,
+      PRIMARY KEY (landscape_id, version_id, source_document_id, diagram_id)
+    )
+  `)
+  await db.query(`CREATE INDEX IF NOT EXISTS idx_read_model_registry_folds_head
+    ON read_model_registry_folds (landscape_id, version_id, head_document_id)`)
+  // Milestone C: per field, the (edit stamp, source) of the value
+  // the head holds — `{ field: [ms, sourceDocumentId] }`, plus `$deleted` for
+  // the last forwarded deletion. The fold writes a field only when its stamp
+  // is newer, so arrival order and a retried pass decide nothing.
+  await db.query(`ALTER TABLE read_model_registry_folds
+    ADD COLUMN IF NOT EXISTS field_stamps JSONB NOT NULL DEFAULT '{}'::jsonb`)
+  // Milestone C: the inbox HEADS each source was last folded at. A
+  // pass whose snapshot does not contain them is older than a fold another
+  // cell already recorded, and plans nothing (it would delete what it has not
+  // seen). Kept across a re-mark, like the contributions.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_registry_fold_progress (
+      landscape_id        TEXT NOT NULL,
+      version_id          TEXT NOT NULL,
+      source_document_id  TEXT NOT NULL,
+      heads               TEXT[] NOT NULL,
+      PRIMARY KEY (landscape_id, version_id, source_document_id)
+    )
+  `)
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_registry_head_rotations (
+      landscape_id       TEXT NOT NULL,
+      version_id         TEXT NOT NULL,
+      old_document_id    TEXT,
+      new_document_id    TEXT NOT NULL,
+      new_url            TEXT NOT NULL,
+      status             TEXT NOT NULL DEFAULT 'admitted'
+                         CHECK (status IN ('admitted', 'published', 'superseded')),
+      created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+      published_at       TIMESTAMPTZ,
+      PRIMARY KEY (landscape_id, version_id, new_document_id)
+    )
+  `)
+  // T-SUM-1 exit (4), milestone D (`fencedForward.ts`): the change sets the
+  // baseline write fence DROPS, kept so the server can forward them into the
+  // overlay head / registry fold. The baseline document itself is never
+  // changed. One row per (document, change hash): a re-sent change is a no-op.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_fenced_changes (
+      landscape_id  TEXT NOT NULL,
+      version_id    TEXT NOT NULL,
+      document_id   TEXT NOT NULL,
+      change_hash   TEXT NOT NULL,
+      change        BYTEA NOT NULL,
+      received_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (landscape_id, version_id, document_id, change_hash)
+    )
+  `)
+  // Per fenced document: a revision advanced by every record that stored a NEW
+  // change, and the revision the last completed forward read. The recovery
+  // tick forwards every document with forwarded_revision < received_revision.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_fenced_documents (
+      landscape_id        TEXT NOT NULL,
+      version_id          TEXT NOT NULL,
+      document_id         TEXT NOT NULL,
+      kind                TEXT NOT NULL,
+      received_revision   BIGINT NOT NULL DEFAULT 0,
+      forwarded_revision  BIGINT NOT NULL DEFAULT 0,
+      received_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+      forwarded_at        TIMESTAMPTZ,
+      PRIMARY KEY (landscape_id, version_id, document_id)
+    )
+  `)
+  await db.query(`CREATE INDEX IF NOT EXISTS idx_read_model_fenced_documents_owed
+    ON read_model_fenced_documents (received_at)
+    WHERE forwarded_revision < received_revision`)
+  // What each fenced object/connection document last forwarded per entity
+  // (NULL: its deletion, reported, not forwarded). The forward is EDGE-
+  // triggered on it, like the registry fold on its contributions: an
+  // unchanged fenced document never reverts a later writer.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_fenced_forward_sources (
+      landscape_id        TEXT NOT NULL,
+      version_id          TEXT NOT NULL,
+      source_document_id  TEXT NOT NULL,
+      entity_id           TEXT NOT NULL,
+      value               JSONB,
+      PRIMARY KEY (landscape_id, version_id, source_document_id, entity_id)
+    )
+  `)
   await db.query(`
     CREATE TABLE IF NOT EXISTS read_model_overlay_batch_acks (
       landscape_id        TEXT NOT NULL,

@@ -24,7 +24,7 @@ import {
   setLocalDocumentChangeListener,
   withChangeMessage,
 } from './durableSync'
-import { decodeChange, getAllChanges } from '@automerge/automerge'
+import { decodeChange, getAllChanges, getHeads } from '@automerge/automerge'
 
 afterEach(() => setLocalDocumentChangeListener(null))
 
@@ -71,9 +71,55 @@ describe('durable sync ledger', () => {
 
     ledger.acknowledge(sent, [{ documentId: 'doc-1', durable: true }])
 
+    // The older frontier's durable answer does not close the entry — but the
+    // server holds it, so it becomes the entry's base (T-SUM-1 C).
     expect(ledger.snapshot()).toEqual([
-      { documentId: 'doc-1', heads: ['b'.repeat(64)] },
+      { documentId: 'doc-1', heads: ['b'.repeat(64)], since: ['a'.repeat(64)] },
     ])
+  })
+
+  it('T-SUM-1 C: an entry records the frontier it OPENED from, keeps it across later marks, persists and merges the OLDER one, unknown on either side is unknown', () => {
+    const head = (c: string) => [c.repeat(64)]
+    const ledger = new DurableHeadLedger()
+    ledger.mark('doc-1' as never, head('b'), undefined, 'aa11', head('a'))
+    ledger.mark('doc-1' as never, head('c'), undefined, 'aa11', head('b'))
+    expect(ledger.sinceOf('doc-1' as never)).toEqual(head('a'))
+    expect(ledger.snapshot()[0]!.since).toEqual(head('a'))
+    // A mark with no base (a resumed handle) that OPENS an entry: unknown.
+    ledger.mark('doc-2' as never, head('d'))
+    expect(ledger.sinceOf('doc-2' as never)).toBeNull()
+    expect(ledger.snapshot().find((e) => e.documentId === 'doc-2')).not.toHaveProperty('since')
+    // A creation opens from the empty frontier.
+    ledger.mark('doc-3' as never, head('e'), undefined, undefined, [])
+    expect(ledger.sinceOf('doc-3' as never)).toEqual([])
+    // Closed by its exact frontier, the base goes with it.
+    ledger.acknowledge(ledger.snapshot(), [{ documentId: 'doc-1', durable: true }])
+    expect(ledger.sinceOf('doc-1' as never)).toBeUndefined()
+
+    // Persisted then hydrated by the next session: the base survives.
+    const id = new Repo({ network: [] }).create({}).documentId
+    const next = new DurableHeadLedger()
+    next.hydrate([{ documentId: id, heads: head('c'), since: head('a') }])
+    expect(next.sinceOf(id)).toEqual(head('a'))
+    // Marked during the read: the persisted (older) base wins…
+    const racing = new DurableHeadLedger()
+    racing.mark(id, head('d'), undefined, 'aa11', head('c'))
+    racing.hydrate([{ documentId: id, heads: head('c'), since: head('a') }])
+    expect(racing.sinceOf(id)).toEqual(head('a'))
+    // …and an unknown persisted base makes it unknown.
+    const unknown = new DurableHeadLedger()
+    unknown.mark(id, head('d'), undefined, 'aa11', head('c'))
+    unknown.hydrate([{ documentId: id, heads: head('c') }])
+    expect(unknown.sinceOf(id)).toBeNull()
+    // The pre-read merge keeps the older base the same way.
+    expect(mergeDurableHeadSnapshots(
+      [{ documentId: id, heads: head('c'), since: head('a') }],
+      [{ documentId: id, heads: head('d'), since: head('c') }],
+    )[0]!.since).toEqual(head('a'))
+    expect(mergeDurableHeadSnapshots(
+      [{ documentId: id, heads: head('c') }],
+      [{ documentId: id, heads: head('d'), since: head('c') }],
+    )[0]).not.toHaveProperty('since')
   })
 
   it('an entry keeps its WRITERS until acknowledged — persisted, merged with another tab\'s, unknown when a mark names none or past the bound', () => {
@@ -168,8 +214,10 @@ describe('durable sync ledger', () => {
 
     changeWithDurabilityTracking(handle, (doc) => { doc.value = 1 })
     expect(listener).not.toHaveBeenCalled()
+    const before = getHeads(handle.doc() as never)
     changeWithDurabilityTracking(handle, (doc) => { doc.value = 2 })
-    expect(listener).toHaveBeenCalledWith(handle)
+    // With the heads BEFORE the change (T-SUM-1 C).
+    expect(listener).toHaveBeenCalledWith(handle, before)
   })
 
   it('withChangeMessage tags every change inside it; nested restores the outer; an exception restores none', () => {

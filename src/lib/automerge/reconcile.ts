@@ -60,6 +60,8 @@ function isPlainObject(v: unknown): v is Plain {
 export interface StructSchema<T = any> { // eslint-disable-line @typescript-eslint/no-explicit-any
   readonly kind: 'struct'
   readonly fields: Readonly<Record<string, ReconcileSchema>>
+  /** Atomic structs: written as ONE value — see `atomicStructOf`. */
+  readonly atomic?: true
   readonly __schemaFor?: (t: T) => T
 }
 /** A by-key map whose keys are data: a key the target lacks is deleted. */
@@ -132,6 +134,50 @@ export function structOf<T = never>(fields: NoInfer<StructFieldsArg<T>>): Struct
     fields: Object.freeze({ ...(fields as object) }) as Readonly<Record<string, ReconcileSchema>>,
   })
 }
+/**
+ * Atomic structs: a struct written as ONE value. Wherever a reconcile reaches it and the
+ * target differs, the whole struct is ASSIGNED as a new object (one Automerge
+ * op at its key) instead of being reconciled field by field. Two writers
+ * that each assign it are one conflict at that key, resolved by the
+ * document's order of writes like any scalar: every replica ends with ONE
+ * writer's whole value, never his pack with her seed, never his x with her y.
+ * A field of the stored struct this build does not declare (a newer client's)
+ * is carried into the new value (V0-08). The declared list is
+ * `ATOMIC_STRUCT_PATHS` in knownKeys.ts.
+ */
+export function atomicStructOf<T = never>(fields: NoInfer<StructFieldsArg<T>>): StructSchema<T> {
+  return Object.freeze({ ...structOf<T>(fields), atomic: true as const })
+}
+
+/** True for an atomic struct (`atomicStructOf`). */
+export function isAtomicSchema(schema: ReconcileSchema | undefined): boolean {
+  return schema?.kind === 'struct' && schema.atomic === true
+}
+
+/** The whole value `next` for an atomic struct holding `current`: `next`,
+ * plus the fields of `current` this build does not declare, at any depth
+ * (a newer client's `position.z`, a decor prop's new field). */
+function atomicValue(current: unknown, next: Plain, schema: StructSchema): Plain {
+  const whole = clonePlain(next)
+  carryUndeclared(current, whole, schema)
+  return whole
+}
+
+function carryUndeclared(current: unknown, whole: Plain, schema: ReconcileSchema): void {
+  if (!isPlainObject(current)) return
+  for (const key of Object.keys(current)) {
+    const value = current[key]
+    if (value === undefined) continue
+    if (schema.kind === 'struct' && !Object.hasOwn(schema.fields, key)) {
+      if (!Object.hasOwn(whole, key)) whole[key] = clonePlain(value)
+      continue
+    }
+    if ((schema.kind === 'struct' || schema.kind === 'map') && isPlainObject(whole[key])) {
+      carryUndeclared(value, whole[key] as Plain, childSchema(schema, key))
+    }
+  }
+}
+
 export function mapOf<V extends ReconcileSchema>(value: V): MapSchema<V> {
   return Object.freeze({ kind: 'map', value })
 }
@@ -146,6 +192,14 @@ function childSchema(schema: ReconcileSchema, key: string): ReconcileSchema {
   if (schema.kind === 'map') return schema.value
   if (schema.kind === 'struct') return Object.hasOwn(schema.fields, key) ? schema.fields[key] : EXACT
   return EXACT
+}
+
+/** `childSchema` for targeted writers that walk one path of a document
+ * (`localDocEdits.ts`): the schema of the value at `key`, or of an element
+ * when `key` is omitted on a list. */
+export function schemaOfKey(schema: ReconcileSchema, key?: string): ReconcileSchema {
+  if (key === undefined) return schema.kind === 'list' ? schema.element : EXACT
+  return childSchema(schema, key)
 }
 
 /** Whether a key present in the draft and ABSENT from the target is deleted.
@@ -239,8 +293,11 @@ function reconcileObject(draft: Plain, target: Plain, schema: ReconcileSchema): 
  * semantics: keying by id does NOT make a reorder safe (Automerge has no move
  * op, so a move is delete+insert, and a concurrent delete of a moved element is
  * simply lost), and `Flow.steps` is the one array with a real reorder writer.
- * That is a product decision about delete-wins vs move-wins, not a mechanical
- * fix, so it stays out of here.
+ * That product decision was taken: steps are ordered by a fractional
+ * order key (`lib/flows/stepOrder.ts`) and their list is never reordered by
+ * a move. A DELETE still shifts the slots after it, so the index walk (the
+ * classic whole pass) can still write a step over a colleague's concurrent
+ * edit of a later one — pre-existing, not covered here.
  */
 const KEYED_BY_ID: ReadonlySet<string> = new Set(['related'])
 
@@ -359,6 +416,11 @@ function reconcileValue(container: Plain, key: string, next: unknown, schema: Re
     return
   }
   if (isPlainObject(next)) {
+    if (schema.kind === 'struct' && schema.atomic) {
+      // Atomic structs: one value — assigned whole, or not written at all.
+      if (!isPlainObject(current) || !reconcileIsNoop(current, next, schema)) container[key] = atomicValue(current, next, schema)
+      return
+    }
     if (isPlainObject(current)) reconcileObject(current, next, schema)
     else container[key] = clonePlain(next)
     return

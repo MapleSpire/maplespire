@@ -123,6 +123,7 @@ import { countModelEpochBlockers } from '../readModel/modelEpochStore.js'
 import type { Queryable } from '../readModel/types.js'
 import { collectReferencedUrls, fsckWorkspace, type WorkspaceFsckReport } from './workspaceFsck.js'
 import { withMetaUrlView } from '../modelMetaUrls.js'
+import { documentContentChunkFilter } from '../documentContent.js'
 
 // ============================================================================
 // Shapes
@@ -145,6 +146,7 @@ export type StaticDocumentKind =
   | 'connection-overlay'
   | 'registry'
   | 'registry-shard'
+  | 'registry-inbox'
   | 'diagram'
 
 export interface AllowListEntry {
@@ -455,6 +457,9 @@ export function buildPromotionAllowList(input: AllowListInput): {
   if (legacy) put(legacy, 'model-legacy')
   const metaUrl = oneUrl(root.modelMetaUrl)
   if (metaUrl) put(metaUrl, 'model-meta')
+  // T-SUM-1: client registry inboxes (a re-promotion after a demotion finds
+  // them claimed). WRITABLE, never baseline: their clients keep writing them.
+  for (const url of urlList(modelMetaRaw?.registryInboxUrls)) put(url, 'registry-inbox')
 
   for (const [diagramId, docUrl] of diagramDocUrls) {
     if (!isValidAutomergeUrl(docUrl)) continue
@@ -1701,6 +1706,8 @@ export type DemotionBlockerCode =
   | 'peers-connected'
   | 'quiesce-unproven'
   | 'diagram-tombstones-outstanding'
+  /** T-SUM-1: a client registry inbox is not folded yet. */
+  | 'registry-inbox-unfolded'
   /** Another lifecycle door holds the workspace's apply lock. */
   | 'lifecycle-in-flight'
   /** A witness the verdict rests on moved between the verdict and the lock. */
@@ -1739,6 +1746,44 @@ export const DEMOTION_OVERRIDABLE_BLOCKERS: ReadonlySet<DemotionBlockerCode> = n
  * the checkbox for "there is a tab open".
  */
 export const DEMOTION_RESURRECTION_BLOCKER: DemotionBlockerCode = 'diagram-tombstones-outstanding'
+
+/** T-SUM-1 milestone C (I4): overridable by its own flag
+ * (`allowUnfoldedRegistryInboxes`) and nothing else — not the quiesce
+ * checkbox, not the resurrection one: it is a third promise (unfolded
+ * creations stay behind). */
+export const DEMOTION_UNFOLDED_INBOX_BLOCKER: DemotionBlockerCode = 'registry-inbox-unfolded'
+
+/**
+ * T-SUM-1: what the registry fold still owes a workspace — client inboxes
+ * with an unacknowledged revision WHOSE DOCUMENT IS STORED here, plus head
+ * rotations admitted and not published.
+ *
+ * Milestone C (I4): an inbox enrolled from its pointer whose document never
+ * reached this server is NOT counted. "Reached" is a CONTENT chunk (snapshot
+ * or incremental): a lone sync-state row (a peer that only announced it)
+ * holds nothing (T-SUM-1 milestone C). Nothing of it is here to lose (its
+ * content lives in the browser that holds it), and counting it made one
+ * synced pointer without its document block every demotion for ever.
+ */
+async function readUnfoldedRegistryWork(db: Queryable, workspace: WorkspaceKey): Promise<number> {
+  const { rows } = await db.query<{ inboxes: string; rotations: string }>(
+    `SELECT
+       (SELECT count(*) FROM read_model_static_documents document
+          JOIN read_model_static_document_queue queue
+            ON queue.landscape_id = document.landscape_id AND queue.version_id = document.version_id
+           AND queue.document_id = document.document_id
+         WHERE document.landscape_id = $1 AND document.version_id = $2
+           AND document.kind = 'registry-inbox' AND queue.revision > queue.projected_revision
+           AND EXISTS (SELECT 1 FROM automerge_storage storage
+                        WHERE split_part(storage.key, '/', 1) = document.document_id
+                          AND ${documentContentChunkFilter('storage.key')}))::text AS inboxes,
+       (SELECT count(*) FROM read_model_registry_head_rotations rotation
+         WHERE rotation.landscape_id = $1 AND rotation.version_id = $2
+           AND rotation.status = 'admitted')::text AS rotations`,
+    [workspace.landscapeId, workspace.versionId],
+  )
+  return Number(rows[0]?.inboxes ?? 0) + Number(rows[0]?.rotations ?? 0)
+}
 
 export interface SummaryDemotionReport {
   workspace: WorkspaceKey
@@ -1791,6 +1836,8 @@ export interface DemotionFacts {
    * never zero.
    */
   diagramTombstones?: number | null
+  /** T-SUM-1: registry inboxes with a revision the fold has not acknowledged. */
+  unfoldedRegistryInboxes?: number
 }
 
 /**
@@ -1860,6 +1907,16 @@ export function evaluateDemotionPreconditions(facts: DemotionFacts): DemotionBlo
       + 'to accept it explicitly.',
     )
   }
+  if ((facts.unfoldedRegistryInboxes ?? 0) > 0) {
+    block(
+      'registry-inbox-unfolded',
+      `${facts.unfoldedRegistryInboxes} stored client registry inbox(es) carry a revision the server has not `
+      + 'folded into the registry head yet, or registry head rotation(s) are admitted and not published. '
+      + 'After the demotion no ordinary reader looks at an inbox, nor at a head the root does not list, so '
+      + 'those diagram creations would be lost. Wait for the fold (the projection queue drains it) and '
+      + 're-run; for a fold that can never finish, allowUnfoldedRegistryInboxes accepts the loss.',
+    )
+  }
   if (facts.connectedPeers !== null && facts.connectedPeers > 0) {
     block(
       'peers-connected',
@@ -1896,6 +1953,12 @@ export interface DemoteSummaryOptions {
   /** Accept that every tombstoned diagram comes back. Deliberately its own
    * flag: this is not the same promise as overriding a quiesce. */
   allowDiagramResurrection?: boolean
+  /** T-SUM-1 milestone C (I4): the operator's escape from
+   * `registry-inbox-unfolded` — a fold that can never finish (a head the
+   * ledger names lost for good) would otherwise block the demotion for ever.
+   * Its own flag: it accepts that the diagram creations still unfolded in
+   * those inboxes are not carried into the ordinary registry. */
+  allowUnfoldedRegistryInboxes?: boolean
   hooks?: {
     /** Re-attach the ordinary projector (`cold_build`, idempotent). */
     ensureOrdinaryProjector?: (key: WorkspaceKey) => Promise<unknown> | unknown
@@ -1948,7 +2011,7 @@ async function readActiveSparseChildren(db: Queryable, key: WorkspaceKey): Promi
 export async function demoteSummaryWorkspace(options: DemoteSummaryOptions): Promise<SummaryDemotionReport> {
   const {
     db, lockDb, repo, workspace, apply = false, assumeQuiesced = false,
-    allowConnectedPeers = false, allowDiagramResurrection = false, hooks = {},
+    allowConnectedPeers = false, allowDiagramResurrection = false, allowUnfoldedRegistryInboxes = false, hooks = {},
     resolveTimeoutMs = 15_000, onProgress,
   } = options
   const overridable = DEMOTION_OVERRIDABLE_BLOCKERS
@@ -1981,14 +2044,21 @@ export async function demoteSummaryWorkspace(options: DemoteSummaryOptions): Pro
     diagramTombstones = metaHandle ? new Set(deleted ?? []).size : null
   }
 
+  // T-SUM-1: client inboxes whose last revision the fold has not acknowledged,
+  // and registry head rotations not published yet. After the demotion no
+  // ordinary reader looks at an inbox, nor at a head the root does not list.
+  const unfoldedRegistryWork = await readUnfoldedRegistryWork(db, workspace)
+
   const verdict = evaluateDemotionPreconditions({
     rootUrl, root, staticSource, activeSparseChildren, connectedPeers,
     quiesceAssertedByOperator: assumeQuiesced,
     diagramTombstones,
+    unfoldedRegistryInboxes: unfoldedRegistryWork,
   })
   const overridden = (blocker: DemotionBlocker) => (
     (allowConnectedPeers && overridable.has(blocker.code))
     || (allowDiagramResurrection && blocker.code === DEMOTION_RESURRECTION_BLOCKER)
+    || (allowUnfoldedRegistryInboxes && blocker.code === DEMOTION_UNFOLDED_INBOX_BLOCKER)
   )
   const report: SummaryDemotionReport = {
     workspace,
@@ -2046,7 +2116,18 @@ export async function demoteSummaryWorkspace(options: DemoteSummaryOptions): Pro
     const currentSparseChildren = await readActiveSparseChildren(db, workspace)
     const sparseChildrenMoved = currentSparseChildren.length !== activeSparseChildren.length
       || currentSparseChildren.some((child, index) => child !== activeSparseChildren[index])
-    const movedWitness = currentStaticSource !== staticSource
+    // T-SUM-1 milestone C (I3): the unfolded-registry witness too. A client
+    // inbox revision saved between the verdict and the lock (an offline
+    // session reconnecting) would otherwise be demoted away unfolded.
+    const currentUnfoldedRegistryWork = await readUnfoldedRegistryWork(db, workspace)
+    const unfoldedRegistryMoved = currentUnfoldedRegistryWork > 0
+      && currentUnfoldedRegistryWork !== unfoldedRegistryWork
+      && !allowUnfoldedRegistryInboxes
+    const movedWitness = unfoldedRegistryMoved
+      ? `${currentUnfoldedRegistryWork} unfolded registry inbox revision(s) or unpublished head rotation(s) `
+        + `appeared between the verdict (${unfoldedRegistryWork}) and the apply lock: their diagram creations `
+        + 'would be lost. Wait for the fold and re-run.'
+      : currentStaticSource !== staticSource
       ? `read_model_static_workspaces.source changed from ${staticSource ?? 'none'} to `
         + `${currentStaticSource ?? 'none'} between the verdict and the apply lock`
       : currentSummaryOnly !== (root.registrySummaryOnly === true)

@@ -308,4 +308,65 @@ describe.skipIf(!TEST_DATABASE_URL)('D3 — racine GC des segments overlay reten
       [liveHead, liveRetained, liveCurrentExpired, liveNullNotCurrent].sort(),
     )
   }, 30_000)
+
+  it('T-SUM-1 I6: an inbox with only a SYNC-STATE row is marked, not read — the sweep is not aborted', async () => {
+    const now = new Date('2026-08-19T12:00:00.000Z')
+    const old = new Date(now.getTime() - 2 * 86_400_000)
+    const id = (url: string) => url.replace('automerge:', '')
+    const ghostInbox = generateAutomergeUrl()
+    const registry = repo.create({ diagrams: {} })
+    const meta = repo.create({ objectShardUrls: [], connectionShardUrls: [], registryInboxUrls: [ghostInbox] })
+    const root = repo.create({ modelMetaUrl: meta.url, shardUrls: [registry.url] })
+    await db.pool.query(
+      `INSERT INTO automerge_storage (key, data, created_at, updated_at) VALUES
+       ($2 || '/sync-state/peer-browser-1', decode('00', 'hex'), $1, $1)`,
+      [old, id(ghostInbox)],
+    )
+    await db.pool.query(
+      `INSERT INTO versions (id, landscape_id, root_url) VALUES ('V-ghost', 'L-inbox-ghost', $1)`, [root.url],
+    )
+    const coordinator = new MaintenanceCoordinator(db.pool, 'gc-registry-inbox-ghost-test')
+    try {
+      const outcome = await coordinator.runFenced('automerge_gc', async (fence) => (
+        gcOrphanedDocs(repo, { db: db.pool, fence, minimumAgeMs: 86_400_000, now })
+      ))
+      expect(outcome).toMatchObject({ status: 'completed', value: { aborted: false } })
+    } finally {
+      // Its root must not leak into the next test of this schema.
+      await db.pool.query(`DELETE FROM versions WHERE landscape_id = 'L-inbox-ghost'`)
+    }
+  }, 30_000)
+
+  it('T-SUM-1 I6: an ORDINARY (demoted) workspace keeps its registry inboxes and the DiagramDocs only they name', async () => {
+    const now = new Date('2026-08-19T12:00:00.000Z')
+    const old = new Date(now.getTime() - 2 * 86_400_000)
+    const id = (url: string) => url.replace('automerge:', '')
+    const inboxOnlyDiagram = generateAutomergeUrl()
+    const inbox = repo.create({ diagrams: { 'dg-unfolded': { id: 'dg-unfolded', name: 'n', docUrl: inboxOnlyDiagram } }, registryInbox: 1 })
+    const registry = repo.create({ diagrams: {} })
+    const meta = repo.create({ objectShardUrls: [], connectionShardUrls: [], registryInboxUrls: [inbox.url] })
+    const root = repo.create({ modelMetaUrl: meta.url, shardUrls: [registry.url] })
+    const orphan = id(generateAutomergeUrl())
+    await db.pool.query(
+      `INSERT INTO automerge_storage (key, data, created_at, updated_at) VALUES
+       ($2 || '/snapshot/1', decode('00', 'hex'), $1, $1),
+       ($3 || '/snapshot/1', decode('00', 'hex'), $1, $1),
+       ($4 || '/snapshot/1', decode('00', 'hex'), $1, $1)`,
+      [old, inbox.documentId, id(inboxOnlyDiagram), orphan],
+    )
+    await db.pool.query(
+      `INSERT INTO versions (id, landscape_id, root_url) VALUES ('V-demoted', 'L-inbox', $1)`, [root.url],
+    )
+    const coordinator = new MaintenanceCoordinator(db.pool, 'gc-registry-inbox-test')
+    const outcome = await coordinator.runFenced('automerge_gc', async (fence) => (
+      gcOrphanedDocs(repo, { db: db.pool, fence, minimumAgeMs: 86_400_000, now })
+    ))
+    expect(outcome).toMatchObject({ status: 'completed', value: { aborted: false } })
+    const { rows } = await db.pool.query<{ doc: string }>(
+      `SELECT DISTINCT split_part(key, '/', 1) AS doc FROM automerge_storage WHERE split_part(key, '/', 1) = ANY($1::text[])`,
+      [[String(inbox.documentId), id(inboxOnlyDiagram), orphan]],
+    )
+    // The control: a real orphan of the same age IS swept by the same run.
+    expect(rows.map((row) => row.doc).sort()).toEqual([String(inbox.documentId), id(inboxOnlyDiagram)].sort())
+  }, 30_000)
 })

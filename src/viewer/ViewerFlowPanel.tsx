@@ -20,6 +20,7 @@ import { useTranslation } from 'react-i18next'
 import { cn } from '../lib/utils'
 import type { CanvasEngine, CanvasViewportInsets } from '../canvas/engine/CanvasEngine'
 import type { Flow } from '../types'
+import { withOrderedSteps } from '../lib/flows/stepOrder'
 
 /** Read-only flow playback: lists the diagram's flows and steps through them,
  * driving the existing engine flow rendering (no edit affordances). */
@@ -37,7 +38,9 @@ export function ViewerFlowPanel({
   const [flowId, setFlowId] = useState<string | null>(flows[0]?.id ?? null)
   const [stepIndex, setStepIndex] = useState(0)
   const [playing, setPlaying] = useState(false)
-  const flow = flows.find((f) => f.id === flowId) ?? null
+  const storedFlow = flows.find((f) => f.id === flowId) ?? null
+  // Step order key: steps listed and played in flow order.
+  const flow = useMemo(() => (storedFlow ? withOrderedSteps(storedFlow) : null), [storedFlow])
 
   // Leaving the panel (tab switch / unmount) clears flow render state. The engine
   // instance is stable for the viewer's lifetime, so capture it for cleanup.

@@ -82,8 +82,28 @@
  * (`SUMMARY_E2E_CONTROL_PORT`, default 3589): `POST /server/stop`,
  * `POST /server/start`.
  *
+ * `--suite=registry-concurrency` (NOT in CI — T-SUM-1 exit (6)) runs
+ * `summary-registry-concurrency.spec.ts` on the summary fixture AND an
+ * ordinary org-demo landscape the spec promotes: Paul and Marie create 50
+ * diagrams each, 10 of them with this stack's server STOPPED (the same
+ * control endpoint as `switch-down`), against a server whose registry head
+ * ceiling is 25 (`AM_REGISTRY_HEAD_CEILING`), so the head rotates while they
+ * write; a cold profile must then see exactly the 100 cards.
+ *
+ * `--suite=ordinary-concurrency` (NOT in CI — T-ORD-CREATE-LOSS) runs `ordinary-registry-concurrency.spec.ts`
+ * on an ordinary org-demo landscape that stays ORDINARY: Paul and Marie each
+ * create and rename 20 diagrams concurrently, and every one must reach both
+ * writers' stores, the registry the workspace root names, `ro_diagrams`, and
+ * a cold profile.
+ *
+ * `--suite=doc-fields-concurrency` (NOT in CI — T-ORD-DOC-FIELDS) runs `doc-fields-concurrency.spec.ts` on an
+ * ordinary org-demo landscape AND the summary fixture: Paul and Marie edit the
+ * same open diagram at once (comments, replies, flow steps, composition,
+ * layouts, view settings), and every edit must reach the stored DiagramDoc,
+ * both writers' stores and a cold profile.
+ *
  * Usage:
- *   node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down] [--arm=fixture|promoted|both] [--stack-only] [-- <playwright args>]
+ *   node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down|registry-concurrency|ordinary-concurrency|doc-fields-concurrency] [--arm=fixture|promoted|both] [--stack-only] [-- <playwright args>]
  *
  * Exit: 0 GREEN, 1 RED (a test failed, or a report is not what a full run
  * produces), 2 VOID (no database to run against, or bad arguments).
@@ -105,7 +125,7 @@ const PORTS = {
   vite: process.env.SUMMARY_E2E_VITE_PORT ?? '5587',
   control: process.env.SUMMARY_E2E_CONTROL_PORT ?? '3589',
 }
-const SUITES = ['visibility', 'offline', 'replay', 'resurrection', 'switch-down']
+const SUITES = ['visibility', 'offline', 'replay', 'resurrection', 'switch-down', 'registry-concurrency', 'ordinary-concurrency', 'doc-fields-concurrency']
 const DB_NAME = 'maplespire_summary_e2e'
 const PAUL = 'paul@summary.e2e.test'
 const MARIE = 'marie@summary.e2e.test'
@@ -114,7 +134,7 @@ const SERVER = `http://localhost:${PORTS.server}`
 const OFFLINE_CELLS = 4
 
 export const USAGE = `Usage:
-  node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down] [--arm=fixture|promoted|both] [--client=bfs|classic|both] [--stack-only] [-- <playwright args>]`
+  node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down|registry-concurrency|ordinary-concurrency|doc-fields-concurrency] [--arm=fixture|promoted|both] [--client=bfs|classic|both] [--stack-only] [-- <playwright args>]`
 
 export function parseArgs(argv) {
   const dash = argv.indexOf('--')
@@ -402,6 +422,12 @@ const httpOk = (url) => async () => (await fetch(url)).ok
 
 /** The tests `workspace-switch-server-down.spec.ts` declares (judged exactly). */
 const SWITCH_DOWN_TESTS = 4
+/** The tests `summary-registry-concurrency.spec.ts` declares: one per arm. */
+const REGISTRY_CONCURRENCY_TESTS = 2
+/** The registry head ceiling of that suite's server: its 100 creations fill
+ * exactly four heads, so the last one's own pass rotates to an EMPTY head —
+ * the one head only the rotation's enrolment puts in the projection queue. */
+const REGISTRY_CONCURRENCY_CEILING = '25'
 /** The switch-down suite's server control (`startServerControl`), closed at teardown. */
 let control = null
 
@@ -576,6 +602,9 @@ async function main() {
       ...(args.suite === 'replay' || args.suite === 'resurrection'
         ? { AM_OVERLAY_SEGMENT_SIZE: '8', AM_OVERLAY_ROTATION_QUIET_MS: '500' }
         : {}),
+      // T-SUM-1 exit (6): a REGISTRY head the server rotates within the run
+      // (100 creations against a ceiling of 25).
+      ...(args.suite === 'registry-concurrency' ? { AM_REGISTRY_HEAD_CEILING: REGISTRY_CONCURRENCY_CEILING } : {}),
     }
     const startServer = () => startChild('server', process.execPath, [tsx, 'src/index.ts'], { cwd: SERVER_DIR, logDir, env: serverEnv })
 
@@ -622,7 +651,7 @@ async function main() {
       await db.query(`INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, 'admin') ON CONFLICT DO NOTHING`, [paulOrg, marie.body.user.id])
       await db.query('UPDATE users SET last_org_id = $1 WHERE id = $2', [paulOrg, marie.body.user.id])
 
-      if ((args.suite === 'visibility' && args.arm !== 'promoted') || args.suite === 'replay' || args.suite === 'resurrection' || args.suite === 'switch-down') {
+      if ((args.suite === 'visibility' && args.arm !== 'promoted') || args.suite === 'replay' || args.suite === 'resurrection' || args.suite === 'switch-down' || args.suite === 'registry-concurrency' || args.suite === 'doc-fields-concurrency') {
         // The seeder refuses a live server (storage-fence races), so it runs
         // between two boots.
         await stopAndWait(server, 'server')
@@ -637,7 +666,7 @@ async function main() {
         server = startServer()
         await waitFor('server (after seed)', httpOk(`${SERVER}/api/ready`), 180_000, server)
       }
-      if ((args.suite === 'visibility' && args.arm !== 'fixture') || args.suite === 'switch-down') ordinary = await seedOrdinaryLandscape(db, paul)
+      if ((args.suite === 'visibility' && args.arm !== 'fixture') || args.suite === 'switch-down' || args.suite === 'registry-concurrency' || args.suite === 'ordinary-concurrency' || args.suite === 'doc-fields-concurrency') ordinary = await seedOrdinaryLandscape(db, paul)
       if (args.suite === 'resurrection') {
         ordinary = await seedOrdinaryLandscape(db, paul)
         // The compaction allow-list is read at boot: restart with this
@@ -674,7 +703,7 @@ async function main() {
 
     // T-DIAGDEF-2: the switch-down suite stops and restarts THIS server.
     let controlUrl = null
-    if (args.suite === 'switch-down') {
+    if (args.suite === 'switch-down' || args.suite === 'registry-concurrency') {
       const running = () => server.exitCode === null && server.signalCode === null
       control = await startServerControl(PORTS.control, {
         // Idempotent both ways: a stop of a stopped server, or a start of a
@@ -863,6 +892,32 @@ async function main() {
         DATABASE_URL,
         E2E_SWITCH_DOWN_OBSERVATIONS: path.join(logDir, 'switch-down-observations.jsonl'),
       }, SWITCH_DOWN_TESTS))
+    } else if (args.suite === 'registry-concurrency') {
+      verdicts.push(await runSpec('registry-concurrency', {
+        E2E_BOOT_URL: bfsUrl,
+        E2E_SUMMARY_SPEC: 'summary-registry-concurrency.spec.ts',
+        E2E_CONCURRENCY_WORKSPACES: JSON.stringify({ fixture, ordinary }),
+        E2E_REGISTRY_HEAD_CEILING: REGISTRY_CONCURRENCY_CEILING,
+        E2E_SERVER_CONTROL: controlUrl,
+        DATABASE_URL,
+        E2E_CONCURRENCY_OBSERVATIONS: path.join(logDir, 'registry-concurrency-observations.jsonl'),
+      }, REGISTRY_CONCURRENCY_TESTS))
+    } else if (args.suite === 'ordinary-concurrency') {
+      verdicts.push(await runSpec('ordinary-concurrency', {
+        E2E_BOOT_URL: bfsUrl,
+        E2E_SUMMARY_SPEC: 'ordinary-registry-concurrency.spec.ts',
+        E2E_ORDINARY_WORKSPACE: JSON.stringify(ordinary),
+        DATABASE_URL,
+        E2E_ORDINARY_OBSERVATIONS: path.join(logDir, 'ordinary-concurrency-observations.jsonl'),
+      }, 1))
+    } else if (args.suite === 'doc-fields-concurrency') {
+      verdicts.push(await runSpec('doc-fields-concurrency', {
+        E2E_BOOT_URL: bfsUrl,
+        E2E_SUMMARY_SPEC: 'doc-fields-concurrency.spec.ts',
+        E2E_DOCFIELDS_WORKSPACES: JSON.stringify({ ordinary, fixture }),
+        DATABASE_URL,
+        E2E_DOCFIELDS_OBSERVATIONS: path.join(logDir, 'doc-fields-concurrency-observations.jsonl'),
+      }, 2))
     } else if (args.suite === 'resurrection') {
       verdicts.push(await runSpec('resurrection', {
         E2E_BOOT_URL: bfsUrl,

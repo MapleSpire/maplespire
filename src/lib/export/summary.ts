@@ -18,6 +18,7 @@ import i18n from '../i18n'
 import { orderedTechnologyUsages } from '../technologyUsage'
 import { referencedTagSnapshots } from '../tags/assignments'
 import { parentLookup, withEffectiveScope } from '../diagrams/objectScope'
+import { orderedFlowSteps } from '../flows/stepOrder'
 
 /** Pick the slice of the bundle a summary covers. `pickId` names the domain /
  * object / diagram when the scope needs one; ignored for `landscape`. */
@@ -170,7 +171,8 @@ export function buildSummaryModel(bundle: ExportBundle, slice: SummarySlice): Su
   const flows = slice.flows.map((f) => ({
     name: f.name,
     diagram: diagramName(f.diagramId),
-    steps: [...f.steps].sort((a, b) => a.order - b.order).map((s) => flowStepText(s, nameOf)),
+    // Step order key: flow order (order key, else list position), not the legacy `order` number.
+    steps: orderedFlowSteps(f.steps).map((s) => flowStepText(s, nameOf)),
   }))
 
   const tags = slice.tags.map((tag) => ({

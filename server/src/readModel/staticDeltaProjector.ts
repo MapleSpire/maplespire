@@ -14,7 +14,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
-import { decodeChange, getChangesSince, hasHeads, type Doc } from '@automerge/automerge'
+import { decodeChange, getChangesSince, hasHeads, type Doc, type Heads } from '@automerge/automerge'
 import type { AutomergeUrl, DocHandle, DocumentId, Repo } from '@automerge/automerge-repo'
 import type { Pool, PoolClient } from 'pg'
 import {
@@ -101,6 +101,31 @@ import {
   OVERLAY_CHAIN_FOLD_MIN,
 } from './overlayChainFold.js'
 import { OVERLAY_SEGMENT_SIZE } from '../overlaySegments.js'
+import {
+  changedEntryIds,
+  mergeFieldsInto,
+  parseFieldStamps,
+  planFoldApply,
+  planFoldClaims,
+  registryEntries,
+  registryHeadCeiling,
+  registryStamps,
+  type FoldLedgerRow,
+  type RegistryMeta,
+} from './registryFold.js'
+import {
+  FENCED_FORWARD_COLLECTIONS,
+  applyEntityDelta,
+  buildFencedShadow,
+  fencedBaselineDeletions,
+  fencedRegistrySource,
+  markFencedForwarded,
+  planFencedCollectionForward,
+  readFencedContributions,
+  readFencedDocument,
+  readOwedFencedDocuments,
+  recordFencedContributions,
+} from './fencedForward.js'
 import {
   captureArrivalWatermark,
   headsEqual,
@@ -376,6 +401,107 @@ export function mergeRegistryMetaOverRow(
  * would make this branch a second producer of root semantics. */
 interface StaticRootLike {
   registryWriteUrl?: string
+  shardUrls?: string[]
+  /** T-SUM-1: only a summary root has a server-owned registry head. */
+  registrySummaryOnly?: boolean
+}
+
+/** T-SUM-1: the projection queue row that makes a NEW static document part of
+ * the recovery path. A document registered after its last save has no row
+ * (the storage CTE enqueues on save only), so the recovery tick would never
+ * project it after a restart. Inserted explicitly, never left to a later save
+ * that may not come. */
+async function enrolInStaticQueue(tx: Queryable, key: WorkspaceKey, documentId: string): Promise<void> {
+  await tx.query(
+    `INSERT INTO read_model_static_document_queue (
+       landscape_id, version_id, document_id, revision, projected_revision, enqueued_at
+     ) VALUES ($1, $2, $3, 1, 0, now())
+     ON CONFLICT (landscape_id, version_id, document_id) DO NOTHING`,
+    [key.landscapeId, key.versionId, documentId],
+  )
+}
+
+/** T-SUM-1 (3): the cross-cell arbiter. FIRST CLAIM WINS: of two cells
+ * placing one diagram id during a takeover, the second INSERT is a no-op and
+ * that cell then reads — and writes into — the winner's head. A last-writer
+ * update here would let the two cells write the id into two heads. */
+export async function insertFoldClaims(
+  tx: Queryable,
+  key: WorkspaceKey,
+  sourceDocumentId: string,
+  claims: readonly { diagramId: string; headDocumentId: string }[],
+): Promise<void> {
+  if (!claims.length) return
+  await tx.query(
+    `INSERT INTO read_model_registry_folds (
+       landscape_id, version_id, diagram_id, source_document_id, head_document_id
+     )
+     SELECT $1, $2, item."diagramId", $3, item."headDocumentId"
+     FROM jsonb_to_recordset($4::jsonb) AS item("diagramId" text, "headDocumentId" text)
+     ON CONFLICT (landscape_id, version_id, diagram_id) DO NOTHING`,
+    [key.landscapeId, key.versionId, sourceDocumentId, JSON.stringify(claims)],
+  )
+}
+
+/** What `sourceDocumentId` contributed at its last fold (id → fingerprint),
+ * the inbox heads that fold was made at (null: never folded), and the ledger
+ * rows of those ids plus `diagramIds`. */
+async function readFoldState(
+  db: Queryable,
+  key: WorkspaceKey,
+  diagramIds: readonly string[],
+  sourceDocumentId: string,
+): Promise<{ ledger: Map<string, FoldLedgerRow>; contributed: Map<string, string>; foldedHeads: string[] | null }> {
+  const { rows: sources } = await db.query<{ diagram_id: string; fingerprint: string }>(
+    `SELECT diagram_id, fingerprint FROM read_model_registry_fold_sources
+      WHERE landscape_id = $1 AND version_id = $2 AND source_document_id = $3`,
+    [key.landscapeId, key.versionId, sourceDocumentId],
+  )
+  const contributed = new Map(sources.map((row) => [row.diagram_id, row.fingerprint]))
+  const { rows: progress } = await db.query<{ heads: string[] }>(
+    `SELECT heads FROM read_model_registry_fold_progress
+      WHERE landscape_id = $1 AND version_id = $2 AND source_document_id = $3`,
+    [key.landscapeId, key.versionId, sourceDocumentId],
+  )
+  const { rows } = await db.query<{ diagram_id: string; head_document_id: string; deleted: boolean; field_stamps: unknown }>(
+    `SELECT diagram_id, head_document_id, deleted, field_stamps FROM read_model_registry_folds
+      WHERE landscape_id = $1 AND version_id = $2 AND diagram_id = ANY($3::text[])`,
+    [key.landscapeId, key.versionId, [...new Set([...diagramIds, ...contributed.keys()])]],
+  )
+  const ledger = new Map<string, FoldLedgerRow>(rows.map((row) => [row.diagram_id, {
+    diagramId: row.diagram_id,
+    headDocumentId: row.head_document_id,
+    deleted: row.deleted === true,
+    stamps: parseFieldStamps(row.field_stamps),
+  }]))
+  return { ledger, contributed, foldedHeads: progress[0]?.heads ?? null }
+}
+
+/**
+ * B3 (milestone C): does the SAMPLE (its heads, `sampledHeads`) contain every
+ * change the last recorded fold of its inbox saw (`foldedHeads`)? False when
+ * it is older — another cell's copy, a stale sample: such a pass would delete
+ * what it has not seen. Asked of the CURRENT document (`live`), never of the
+ * sampled object: an outdated Automerge doc answers `hasHeads` from the shared
+ * newer state (measured with automerge 3: `hasHeads(outdated, newerHeads)` is
+ * true), while `getHeads` on it keeps its own. Unknown or unreadable is not a
+ * proof either.
+ */
+function sampleCoversFold(
+  live: unknown,
+  sampledHeads: readonly string[] | null,
+  foldedHeads: readonly string[] | null,
+): boolean {
+  if (!foldedHeads || foldedHeads.length === 0) return true
+  if (!live || !sampledHeads || sampledHeads.length === 0) return false
+  try {
+    const doc = live as Doc<unknown>
+    if (!hasHeads(doc, [...foldedHeads] as Heads) || !hasHeads(doc, [...sampledHeads] as Heads)) return false
+    const beyondSample = new Set(getChangesSince(doc, [...sampledHeads] as Heads).map((change) => decodeChange(change).hash))
+    return foldedHeads.every((head) => !beyondSample.has(head))
+  } catch {
+    return false
+  }
 }
 
 interface StaticOverlayState {
@@ -656,6 +782,25 @@ const STATIC_STOP_DRAIN_CEILING_MS = 10_000
  * per watch) and counted. Above every pass measured here (a first ModelMeta
  * build, 26–35 s), at the capped retry backoff (5 min). */
 const STATIC_PASS_WATCH_CEILING_MS = 300_000
+/** T-RELOAD-TAIL (1): how long one step of a reload (`hydrateControlDocuments`,
+ * `recoverChangedDocuments`) waits for the workspace tails before going on
+ * without them. Until T-RELOAD-TAIL that wait had no bound, and a tail that
+ * never settles (a zombie publication) parked the serial reload chain — every
+ * descriptor reload and every recovery of the instance — for good (measured:
+ * the chain parked in `hydrateControlDocuments`). Past it the workspace is skipped by every later
+ * wait, and by the two paged sweeps, until its tail settles (`overdueTails`).
+ *
+ * CHOSEN, NOT MEASURED, and set to the pass-watch ceiling above on purpose: a
+ * tail is a QUEUE (a ModelMeta build, the passes a boot recovery queues
+ * behind it, rotations, folds), and no tail length has been measured — only
+ * single passes (26–35 s, the constant above). At this value a tail is
+ * declared overdue no sooner than a pass in it would be declared a zombie,
+ * and a slow but healthy workspace keeps the ordering (and, at `start()`,
+ * the readiness hold, index.ts) it had. The price is paid once per stuck
+ * tail, not per tick, so a long ceiling costs the other workspaces one
+ * five-minute delay instead of the permanent one it replaces. */
+const STATIC_RELOAD_TAIL_WAIT_CEILING_MS = STATIC_PASS_WATCH_CEILING_MS
+
 /** T-ZEROWM (A): orphan-zero sweep bounds — rows read per tick, relaunches
  * per document logged one by one (past them: T-ZEROWM-3, the capped backoff
  * below, logged once per step), first backoff (doubles). */
@@ -876,7 +1021,7 @@ export function staticRecoveryBackoffMetricSamples(
  * line `read_model.static_pass_watch_overdue`.
  */
 export function staticPassWatchMetricSamples(
-  snapshots: ReadonlyArray<{ overdueWatchesInFlight: number }>
+  snapshots: ReadonlyArray<{ overdueWatchesInFlight: number; overdueReloadTails?: number }>
     = [...liveStaticProjectors].map((projector) => projector.passWatchSnapshot()),
 ): MetricSample[] {
   return [
@@ -891,6 +1036,12 @@ export function staticPassWatchMetricSamples(
       help: 'Static projection passes in flight now past their ceiling (5 min by default), not counting the passes of the same documents queued behind them. A pass of the document waits for it, so its document is not projected while it lives: read read_model.static_pass_watch_overdue; the pass ending, or a restart of the instance, ends it.',
       type: 'gauge',
       values: [{ value: snapshots.reduce((sum, snapshot) => sum + snapshot.overdueWatchesInFlight, 0) }],
+    },
+    {
+      name: 'maplespire_read_model_static_reload_tails_overdue',
+      help: 'Static workspaces whose publication tail a reload step saw still pending past its ceiling (5 min by default) and that has not settled since (T-RELOAD-TAIL). The reload chain no longer waits for them, and the durable recovery and the orphan-zero sweep leave their documents owed until that tail settles: read read_model.static_reload_tail_wait_overdue; the tail settling, or a restart of the instance, ends it.',
+      type: 'gauge',
+      values: [{ value: snapshots.reduce((sum, snapshot) => sum + (snapshot.overdueReloadTails ?? 0), 0) }],
     },
   ]
 }
@@ -1500,6 +1651,56 @@ export class StaticDeltaProjector {
   passWatchCheckMs = 1_000
   private reloadTimer: NodeJS.Timeout | null = null
   private reloadTail: Promise<void> = Promise.resolve()
+  /** T-RELOAD-TAIL (2): reload executions in flight — ticks queued on
+   * `reloadTail` and `start()` bodies — so a `start()` knows, without an
+   * await, whether a previous one is still running (a `stop()` whose drain
+   * passed its ceiling returns without waiting for its tick, and no `stop()`
+   * waits for a `start()`). */
+  private reloadRunsInFlight = 0
+  /** T-RELOAD-TAIL (2): the body of the last `start()` (its reload
+   * steps), never rejecting. Not on `reloadTail` — `stop()`'s drain never
+   * waited for a `start()` and still does not — but counted in
+   * {@link reloadRunsInFlight}: a `stop()` landing INSIDE a start's steps,
+   * then a `start()`, must not run the two bodies side by side either. */
+  private startBody: Promise<void> = Promise.resolve()
+  /** T-RELOAD-TAIL (2): bumped by every `stop()`, even one that finds the
+   * projector already stopped. A `start()` waiting for a previous run reads
+   * it after the wait: changed, it was stopped meanwhile and starts nothing.
+   * A counter rather than a ticket slot, so concurrent waiting starts are
+   * all cancelled. */
+  private stopGeneration = 0
+  /** T-RELOAD-TAIL (1): {@link STATIC_RELOAD_TAIL_WAIT_CEILING_MS}; writable
+   * for tests. */
+  reloadTailWaitCeilingMs = STATIC_RELOAD_TAIL_WAIT_CEILING_MS
+  /** T-RELOAD-TAIL (1): per workspace, its tail that a reload step's wait saw
+   * pass the ceiling, until that tail settles. Every later tail of the
+   * workspace is queued behind it (`previous.then`, the only way a tail is
+   * installed), so it cannot settle first: later waits skip the workspace
+   * instead of paying the ceiling again; the two paged sweeps leave the
+   * workspace's rows out meanwhile. Bounded by the workspaces. An entry goes
+   * only when THAT promise settles: anything that ever releases a zombie by
+   * giving a workspace a fresh tail instead of settling the old one (an
+   * epoch barrier, T-STATIC-EPOCH) must delete the workspace's entry here, or
+   * the workspace stays skipped for good. */
+  private readonly overdueTails = new Map<string, Promise<void>>()
+
+  /** {@link overdueTails}' workspaces as two parallel arrays, for SQL. */
+  private overdueWorkspaceColumns(): [string[], string[]] {
+    const landscapes: string[] = []
+    const versions: string[] = []
+    for (const workspace of this.overdueTails.keys()) {
+      const separator = workspace.indexOf('\u0000')
+      landscapes.push(workspace.slice(0, separator))
+      versions.push(workspace.slice(separator + 1))
+    }
+    return [landscapes, versions]
+  }
+  /** T-RELOAD-TAIL (1): the reload steps waiting for the tails NOW, woken by
+   * `stop()` so they stop waiting at once (they then meet `stopped`). A set
+   * of the waits in flight (each removes itself), not one promise per run:
+   * a reaction per wait on a promise that lives as long as the run would
+   * grow with every tick. */
+  private readonly tailWaitWakers = new Set<() => void>()
   private stopped = false
   private stopEvictionListener: (() => void) | null = null
 
@@ -1534,12 +1735,63 @@ export class StaticDeltaProjector {
   }
 
   async start(): Promise<void> {
-    this.stopped = false
-    this.life = { leasesReleased: false }
     if (!this.watchTimer) {
       this.watchTimer = setInterval(() => this.notePassWatchesOverdue(), this.passWatchCheckMs)
       this.watchTimer.unref()
     }
+    // T-RELOAD-TAIL (2): a `stop()` whose drain passed its ceiling returned
+    // without waiting for the reload tick in flight, and no `stop()` waits for
+    // a `start()` whose steps it landed in. Starting now would run this
+    // method's reload steps BESIDE that execution — two
+    // `recoverChangedDocuments` sharing `acknowledgedThisTick`, two descriptor
+    // reconciliations — and, `stopped` going false under it, the old one would
+    // no longer stop at its guards (an old `start()` would even arm a second
+    // pair of intervals no `stop()` clears). So wait for every execution in
+    // flight first, with `stopped` still true: each meets its next guard and
+    // ends. A loop: a concurrent `start()` that woke first may have begun its
+    // own body, which this one then waits for in turn. Bounded by those
+    // executions' own steps (T-RELOAD-TAIL (1): no longer by a tail that never
+    // settles; what is left unbounded is a statement waiting on a RELATION
+    // lock, `recoverAdmittedOverlayRotations`, which then holds this start
+    // instead of overlapping it); logged past the drain ceiling. No await at
+    // all when nothing is in flight (every first start).
+    const generation = this.stopGeneration
+    while (this.reloadRunsInFlight > 0) {
+      const waitedFrom = Date.now()
+      const warn = setTimeout(() => {
+        console.warn(JSON.stringify({
+          event: 'read_model.static_start_waits_previous_reload',
+          waitedMs: Date.now() - waitedFrom,
+        }))
+      }, this.stopDrainCeilingMs)
+      warn.unref()
+      try {
+        await Promise.all([this.reloadTail, this.startBody])
+      } finally {
+        clearTimeout(warn)
+      }
+      if (this.stopGeneration !== generation) {
+        // Stopped meanwhile: this start has started nothing. The watch timer
+        // it armed goes, unless a start that won the race is running.
+        if (this.stopped && this.reloadRunsInFlight === 0 && this.watchTimer) {
+          clearInterval(this.watchTimer)
+          this.watchTimer = null
+        }
+        return
+      }
+    }
+    // No await between the check above and this count.
+    this.reloadRunsInFlight += 1
+    const body = this.startNow()
+    this.startBody = body.then(() => undefined, () => undefined)
+    void this.startBody.then(() => { this.reloadRunsInFlight -= 1 })
+    return body
+  }
+
+  /** {@link start}'s reload steps, once no other execution is in flight. */
+  private async startNow(): Promise<void> {
+    this.stopped = false
+    this.life = { leasesReleased: false }
     // The first repair tick after a start walks again.
     this.unprojectedReopenedAt.clear()
     // `stop()` took it out of the set /metrics reads; a start after a stop
@@ -1553,9 +1805,19 @@ export class StaticDeltaProjector {
       this.detach(documentId)
     }) ?? null
     await this.reloadDescriptors()
+    // A `stop()` landed in the reload above: no listener on a stopped
+    // projector (`stop()` already took it off), nothing after.
+    if (this.stopped) return
+    // Idempotent across a start while running: `stop()` removes it once.
+    this.repo.off('document', this.onDocument)
     this.repo.on('document', this.onDocument)
     await this.hydrateControlDocuments()
     await this.recoverAdmittedOverlayRotations()
+    // T-SUM-1 milestone C (I5): schedules, on each workspace's tail.
+    await this.recoverAdmittedRegistryRotations()
+    // T-SUM-1 milestone D: fenced change sets recorded but not forwarded
+    // (a crash, a takeover). Schedules, on each workspace's tail.
+    await this.recoverFencedForwards()
     await this.recoverChangedDocuments()
     await this.recoverCurrentOverlayRotationObligations()
     this.scheduleOverlayChainFolds()
@@ -1568,9 +1830,17 @@ export class StaticDeltaProjector {
     // `read_model_projection_state.projector_instance_id` with a dead
     // instance's id that will never detach.
     if (this.stopped) return
+    // Idempotent across a start while running: a second pair of
+    // intervals would outlive every `stop()`, which clears the fields only.
+    if (this.scanTimer) clearInterval(this.scanTimer)
+    if (this.reloadTimer) clearInterval(this.reloadTimer)
     this.scanTimer = setInterval(() => this.scanResidentHandles(), this.scanIntervalMs)
     this.reloadTimer = setInterval(() => {
-      this.reloadTail = this.reloadTail.then(async () => {
+      // Every step below has its own `stopped` head guard (T-RELOAD-TAIL (2):
+      // `hydrateControlDocuments` and `recoverCurrentOverlayRotationObligations`
+      // gained theirs), so a tick a `stop()` landed in — one a `start()` may be
+      // waiting for — ends at its next step.
+      const tick = this.reloadTail.then(async () => {
         if (this.stopped) return
         await this.reloadDescriptors()
         // A cell that regains a partition has no in-memory debounce timer from
@@ -1582,6 +1852,8 @@ export class StaticDeltaProjector {
         // rotations are durable work, so retry them whenever descriptors are
         // refreshed after a later lease acquisition.
         await this.recoverAdmittedOverlayRotations()
+        await this.recoverAdmittedRegistryRotations()
+        await this.recoverFencedForwards()
         await this.recoverChangedDocuments()
         await this.relaunchOrphanZeroCertificates()
         // T-DIAGDEF: rows an earlier resurrection left behind.
@@ -1603,6 +1875,10 @@ export class StaticDeltaProjector {
       }).catch((error) => {
         console.error('[read-model] static descriptor reload failed', error)
       })
+      this.reloadTail = tick
+      // Never rejects (the `catch` above), so neither does this.
+      this.reloadRunsInFlight += 1
+      void tick.finally(() => { this.reloadRunsInFlight -= 1 })
     }, this.descriptorReloadMs)
     this.scanTimer.unref()
     this.reloadTimer.unref()
@@ -1743,8 +2019,15 @@ export class StaticDeltaProjector {
   }
 
   async stop(): Promise<void> {
+    // T-RELOAD-TAIL (2): every `start()` still waiting for a previous
+    // execution has started nothing (`stopped` is still true): it sees this
+    // and returns, its watch timer with it.
+    this.stopGeneration += 1
     if (this.stopped) return
     this.stopped = true
+    // T-RELOAD-TAIL (1): a reload step waiting for the workspace tails stops
+    // waiting now; the drain below waits for those tails itself.
+    for (const wake of [...this.tailWaitWakers]) wake()
     if (this.scanTimer) clearInterval(this.scanTimer)
     if (this.reloadTimer) clearInterval(this.reloadTimer)
     if (this.watchTimer) clearInterval(this.watchTimer)
@@ -1805,7 +2088,8 @@ export class StaticDeltaProjector {
     // T-ZEROWM (B): already drained above, within the ceiling; when the
     // ceiling passed, waiting for the same work again here would make the
     // ceiling a fiction — the overdue log has said what is still in flight,
-    // and index.ts's forced exit bounds the rest.
+    // and index.ts's forced exit bounds the rest. A `start()` in the same
+    // process waits for that tick before its own run (T-RELOAD-TAIL (2)).
     if (drained) {
       await this.reloadTail
       // Before the tails: a queued repair re-checks `stopped` and returns, and
@@ -2157,10 +2441,17 @@ export class StaticDeltaProjector {
    * also backfills every plural overlay segment into the durable allow-list.
    * Base shards and the 30k DiagramDocs remain unopened. */
   private async hydrateControlDocuments(): Promise<void> {
+    // T-RELOAD-TAIL: a HEAD and a per-row guard, like the steps
+    // after it. `stop()` empties `listened`, so a tick (or a `start()`) a
+    // stop landed in would otherwise load every control document again —
+    // five tries each — against a pool the caller is ending, and hold a
+    // `start()` waiting for it.
+    if (this.stopped) return
     const controls = [...this.descriptors.values()].filter((descriptor) => (
       descriptor.kind === 'root' || descriptor.kind === 'model-meta'
     ))
     for (const descriptor of controls) {
+      if (this.stopped) return
       if (this.listened.has(descriptor.documentId)) continue
       try {
         const handle = await resolveHandleWithRetry(
@@ -2172,16 +2463,96 @@ export class StaticDeltaProjector {
         console.error(`[read-model] static ${descriptor.kind} hydration failed`, error)
       }
     }
-    await Promise.allSettled([...this.workspaceTails.values()])
+    await this.settleWorkspaceTails('hydrate-control-documents')
   }
+
+  /**
+   * T-RELOAD-TAIL (1): wait for the workspace tails — the publications and
+   * transactions queued so far — BOUNDED, for the reload steps
+   * (`hydrateControlDocuments`, `recoverChangedDocuments`, at `start()` and
+   * on every tick).
+   *
+   * Until T-RELOAD-TAIL this was `await Promise.allSettled(tails)`: a tail
+   * that never settles — a zombie publication, or one behind it — parked the
+   * reload chain for good, and with it every descriptor reload and every
+   * recovery of every OTHER workspace of the instance (the chain is serial,
+   * and its seriality is relied on: `acknowledgedThisTick`, one recovery at a
+   * time). The chain stays serial; its one unbounded wait is bounded instead.
+   *
+   * Past `reloadTailWaitCeilingMs` the step goes on without the tails still
+   * pending, logs `read_model.static_reload_tail_wait_overdue` and records
+   * each in `overdueTails`; every later wait skips those workspaces until
+   * that tail settles, and so do the two paged sweeps (the durable recovery
+   * and the orphan-zero sweep, in SQL — their passes would only
+   * park behind the zombie, pinned and leased, and their rows fill the page
+   * every other workspace is read from). So a stuck workspace costs the
+   * others ONE ceiling, then nothing; its own owed rows wait in the queue
+   * for its tail to settle (or a restart). What going on gives up elsewhere
+   * is ordering: nothing after the wait reads a tail's outcome (the recovery
+   * and the zero sweep skip busy documents per document, and the queue says
+   * what is still owed), and change-event passes publish on these tails
+   * concurrently with every tick anyway. At `start()` the wait is ALSO what
+   * holds readiness back (index.ts) — now up to the ceiling, no longer for
+   * ever. `stop()` ends the wait at once (`tailWaitWakers`); its drain waits
+   * for the tails itself. Tails never reject (each is installed as
+   * `task.then(() => undefined, () => undefined)`); never throws all the same.
+   */
+  private async settleWorkspaceTails(step: string): Promise<void> {
+    const waited = [...this.workspaceTails].filter(([workspace]) => !this.overdueTails.has(workspace))
+    if (!waited.length || this.stopped) return
+    const settled = new Set<string>()
+    let timer: NodeJS.Timeout | undefined
+    let wake: (() => void) | undefined
+    let outcome: 'settled' | 'overdue' | 'stopped'
+    try {
+      outcome = await Promise.race([
+        Promise.allSettled(waited.map(([workspace, tail]) => tail.then(() => { settled.add(workspace) })))
+          .then(() => 'settled' as const),
+        new Promise<'overdue' | 'stopped'>((resolve) => {
+          timer = setTimeout(() => resolve('overdue'), this.reloadTailWaitCeilingMs)
+          timer.unref()
+          wake = () => resolve('stopped')
+          this.tailWaitWakers.add(wake)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+      if (wake) this.tailWaitWakers.delete(wake)
+    }
+    if (outcome !== 'overdue') return
+    const overdue: string[] = []
+    for (const [workspace, tail] of waited) {
+      if (settled.has(workspace)) continue
+      overdue.push(workspace.replace('\u0000', '/'))
+      this.overdueTails.set(workspace, tail)
+      void tail.then(() => {
+        if (this.overdueTails.get(workspace) === tail) this.overdueTails.delete(workspace)
+      })
+    }
+    this.reloadTailWaitsOverdue += 1
+    console.warn(JSON.stringify({
+      event: 'read_model.static_reload_tail_wait_overdue',
+      step,
+      ceilingMs: this.reloadTailWaitCeilingMs,
+      workspaces: overdue,
+      overdueWorkspaces: this.overdueTails.size,
+      overdueWaits: this.reloadTailWaitsOverdue,
+    }))
+  }
+
+  /** T-RELOAD-TAIL (1): reload-step waits that passed their ceiling. */
+  private reloadTailWaitsOverdue = 0
 
   /** Rotation eligibility is derived from the bounded current document, not
    * from an in-memory timer. Re-evaluate it after startup and every ownership
    * reconciliation so a failover between projection and the deferred timer
    * cannot strand an overfull write head indefinitely. */
   private async recoverCurrentOverlayRotationObligations(): Promise<void> {
+    // T-RELOAD-TAIL: `stop()` clears the map only after
+    // its drain; a `start()` a stop landed in reaches this during that drain.
     for (const [workspace, current] of this.currentOverlayDocumentIds) {
       for (const kind of ['object', 'connection'] as const) {
+        if (this.stopped) return
         const documentId = current[kind]
         if (!documentId) continue
         const descriptor = this.descriptors.get(documentId)
@@ -2208,17 +2579,60 @@ export class StaticDeltaProjector {
     // T-ZEROWM-4: the acknowledgements committed during this run
     // (from BEFORE its SELECT), for `acknowledgedSinceSelect`. One run at a
     // time: the reload chain is serial, and `start()` runs it before the chain
-    // — except after a `stop()` whose drain passed its ceiling (it does not
-    // wait for `reloadTail`) followed by a `start()` in the same process: two
-    // runs may then overlap and share or lose this Map. That only costs the
-    // optimisation (redundant passes come back); every acknowledgement noted
-    // here is still later than each run's SELECT, so no due row is skipped.
+    // — after a `stop()` whose drain passed its ceiling too (it does not wait
+    // for `reloadTail`): the next `start()` waits for that tick before its own
+    // run (T-RELOAD-TAIL (2)). Were two runs ever to overlap, they would share
+    // or lose this Map, which only costs the optimisation (redundant passes
+    // come back): every acknowledgement noted here is still later than each
+    // run's SELECT, so no due row is skipped.
     this.acknowledgedThisTick = new Map()
     try {
       await this.recoverChangedDocumentsNow()
     } finally {
       this.acknowledgedThisTick = null
     }
+  }
+
+  /** I4: the inboxes among `documentIds` with NO chunk in storage (not
+   * arrived). Neither resident nor stored is "absent"; a failed read is
+   * "unknown", and unknown is read like any other row. */
+  private async absentRegistryInboxes(documentIds: readonly string[]): Promise<Set<string>> {
+    if (!documentIds.length || !this.repo.storageSubsystem) return new Set()
+    try {
+      const { rows } = await this.db.query<{ document_id: string }>(
+        `SELECT DISTINCT split_part(key, '/', 1) AS document_id FROM automerge_storage
+          WHERE split_part(key, '/', 1) = ANY($1::text[]) AND ${documentContentChunkFilter('key')}`,
+        [[...documentIds]],
+      )
+      const stored = new Set(rows.map((row) => row.document_id))
+      return new Set(documentIds.filter((documentId) => (
+        !stored.has(documentId)
+        && this.repo.synchronizer.docSynchronizers[documentId as DocumentId]?.query.peek()?.state !== 'ready'
+      )))
+    } catch {
+      return new Set()
+    }
+  }
+
+  /** I4: an inbox whose fold could not finish (a head the ledger names does
+   * not resolve) rests, doubling from 1 s to 5 min, instead of resolving
+   * everything again on every tick. A successful fold clears it. */
+  private readonly registryFoldRest = new Map<string, { until: number; delayMs: number }>()
+  /** T-SUM-1 milestone D: fenced documents with a forward queued on their
+   * workspace's tail (`workspace\0documentId`), and the rest of one that could
+   * not finish (1 s doubling to 5 min, the fold's rule). */
+  private readonly fencedForwardsPending = new Set<string>()
+  private readonly fencedForwardRest = new Map<string, { until: number; delayMs: number }>()
+
+  private registryFoldResting(documentId: string): boolean {
+    const rest = this.registryFoldRest.get(documentId)
+    return Boolean(rest && Date.now() < rest.until)
+  }
+
+  private noteRegistryFoldUnresolved(documentId: string): void {
+    const previous = this.registryFoldRest.get(documentId)
+    const delayMs = Math.min(300_000, previous ? previous.delayMs * 2 : 1_000)
+    this.registryFoldRest.set(documentId, { until: Date.now() + delayMs, delayMs })
   }
 
   private async recoverChangedDocumentsNow(): Promise<void> {
@@ -2229,8 +2643,14 @@ export class StaticDeltaProjector {
     const now = Date.now()
     const resting = [...this.withdrawnReopens]
       .filter(([, tracked]) => tracked.revision !== null && now < tracked.nextAt)
-    const { rows } = await this.db.query<{ document_id: string; revision: string }>(
-      `SELECT queue.document_id, queue.revision::text AS revision
+    // T-RELOAD-TAIL: nor the workspaces whose tail is overdue
+    // (`overdueTails`) — excluded in SQL, so their owed rows cannot fill the
+    // page every other workspace is read from; a pass of theirs would only
+    // park behind the zombie, its handle loaded and leased. Read again once
+    // that tail settles.
+    const [stuckLandscapes, stuckVersions] = this.overdueWorkspaceColumns()
+    const { rows } = await this.db.query<{ document_id: string; revision: string; kind: string }>(
+      `SELECT queue.document_id, queue.revision::text AS revision, document.kind
        FROM read_model_static_document_queue queue
        JOIN read_model_static_documents document
          ON document.landscape_id = queue.landscape_id
@@ -2240,16 +2660,32 @@ export class StaticDeltaProjector {
          AND NOT EXISTS (
            SELECT 1 FROM unnest($1::text[], $2::bigint[]) AS resting(document_id, revision)
             WHERE resting.document_id = queue.document_id AND resting.revision = queue.revision)
+         AND NOT EXISTS (
+           SELECT 1 FROM unnest($3::text[], $4::text[]) AS stuck(landscape_id, version_id)
+            WHERE stuck.landscape_id = queue.landscape_id AND stuck.version_id = queue.version_id)
        ORDER BY queue.enqueued_at
        LIMIT 1000`,
-      [resting.map(([documentId]) => documentId), resting.map(([, tracked]) => tracked.revision)],
+      [
+        resting.map(([documentId]) => documentId), resting.map(([, tracked]) => tracked.revision),
+        stuckLandscapes, stuckVersions,
+      ],
+    )
+    // T-SUM-1 milestone C (I4): a registry INBOX is enrolled from its pointer,
+    // before its document reaches this server (its first save enqueues it
+    // again). Until then it is not resolved at all — five tries, 250 ms apart,
+    // on every tick, for a document that is not here, was the cost.
+    const absentInboxes = await this.absentRegistryInboxes(
+      rows.filter((row) => row.kind === 'registry-inbox').map((row) => row.document_id),
     )
     for (const row of rows) {
       // Per ROW as well as at the head: this loop is up to 1 000 iterations of
       // `resolveHandleWithRetry` (five tries, 250 ms apart) and a projection.
       if (this.stopped) return
+      if (absentInboxes.has(row.document_id) || this.registryFoldResting(row.document_id)) continue
       const descriptor = this.descriptors.get(row.document_id)
       if (!descriptor || !this.ownsWorkspace(descriptor)) continue
+      // …and per row, for a tail found overdue since the SELECT.
+      if (this.overdueTails.has(keyOf(descriptor))) continue
       // T-DIAGDEF: NOT a document whose pass is running (or already
       // re-requested, or scheduled). `trigger` would mark it `pending`, and the
       // running pass's `finally` re-runs it AT ONCE — after that pass was
@@ -2334,7 +2770,7 @@ export class StaticDeltaProjector {
         console.error('[read-model] static changed-document recovery failed', error)
       }
     }
-    await Promise.allSettled([...this.workspaceTails.values()])
+    await this.settleWorkspaceTails('recover-changed-documents')
   }
 
   /** T-ZEROWM-4: during one run of `recoverChangedDocuments`, per
@@ -2406,7 +2842,13 @@ export class StaticDeltaProjector {
    */
   private async relaunchOrphanZeroCertificates(): Promise<void> {
     if (this.stopped || this.attachedWorkspaces.size === 0) return
-    const workspaces = [...this.attachedWorkspaces.values()]
+    // T-RELOAD-TAIL: not the workspaces whose tail is overdue —
+    // their relaunches would only park behind the zombie, and 32 such rows
+    // fill this sweep's page for every other workspace.
+    const workspaces = [...this.attachedWorkspaces]
+      .filter(([workspace]) => !this.overdueTails.has(workspace))
+      .map(([, descriptor]) => descriptor)
+    if (workspaces.length === 0) return
     const now = Date.now()
     // NOT re-read (32 skipped rows used to fill
     // every page for ever, their `updated_at` never moving): documents backing
@@ -2459,6 +2901,8 @@ export class StaticDeltaProjector {
       // watch): an evicted relaunch runs on to its withdrawal while its 0 is
       // still on an acknowledged row, past a short backoff.
       if (!descriptor || !this.ownsWorkspace(descriptor) || this.recoveryMustWait(row.document_id)) continue
+      // T-RELOAD-TAIL: a tail found overdue since the SELECT.
+      if (this.overdueTails.has(keyOf(descriptor))) continue
       let durable: readonly string[] | undefined
       try {
         const prepared = await prepareDocumentWatermarkProofs(this.db, storage
@@ -2878,12 +3322,14 @@ export class StaticDeltaProjector {
   }
 
   /** T-ZEROWM-4: the watches in flight past their ceiling (`/metrics`). */
-  passWatchSnapshot(now = Date.now()): { overdueWatchesInFlight: number } {
+  passWatchSnapshot(now = Date.now()): { overdueWatchesInFlight: number; overdueReloadTails: number } {
     let overdueWatchesInFlight = 0
     for (const watches of this.passWithdrawals.values()) {
       for (const watch of watches) if (!watch.waiting && now - watch.startedAt >= this.passWatchCeilingMs) overdueWatchesInFlight += 1
     }
-    return { overdueWatchesInFlight }
+    // T-RELOAD-TAIL: a stuck tail that is not a pass (a
+    // rotation, a fold, a repair) has no watch; this says it is there.
+    return { overdueWatchesInFlight, overdueReloadTails: this.overdueTails.size }
   }
 
   /** T-ZEROWM (A): keep a head the pointer has just left resident while a pass
@@ -3400,11 +3846,23 @@ export class StaticDeltaProjector {
       )
     } else if (descriptor.kind === 'model-meta') {
       // The URL fields as their ruling values, plain strings.
+      // T-SUM-1 (5): the inboxes it declares are enrolled after the meta pass
+      // (a failure there must not hold the overlays back; the next pass of
+      // this ModelMeta retries it).
       result = this.projectMeta(descriptor, withMetaUrlView(snapshot) as StaticMetaLike, sourceRevision)
+        .then(() => this.enrolRegistryInboxes(descriptor, snapshot))
     } else if (descriptor.kind === 'diagram' && descriptor.entityId) {
       result = this.projectDiagram(descriptor, snapshot as StaticDiagramLike, sourceRevision)
     } else if (descriptor.kind === 'registry-shard') {
       result = this.projectRegistryShard(descriptor, snapshot as RegistryShardLike, sourceRevision)
+        .then(() => this.maybeScheduleRegistryHeadRotation(descriptor, snapshot as RegistryShardLike))
+    } else if (descriptor.kind === 'registry-inbox') {
+      // With the SAMPLED heads: the fold compares them with the last recorded
+      // fold of this inbox (B3). `getHeads` of the sampled doc is its own even
+      // once outdated (`sampleCoversFold`).
+      result = this.projectRegistryInbox(
+        descriptor, snapshot as RegistryShardLike, sourceRevision, automergeHeadsOrNull(liveDoc),
+      )
     } else if (descriptor.kind === 'root') {
       result = this.projectRoot(descriptor, snapshot as StaticRootLike)
         .then(() => this.stampRootPass(descriptor))
@@ -5117,6 +5575,10 @@ export class StaticDeltaProjector {
   private async metaChangeIsDurable(
     metaHandle: DocHandle<StaticMetaLike>,
     requiredHeads: readonly string[],
+    /** The connection to read the proof on. The registry rotation passes the
+     * client it already holds (with its advisory lock): borrowing a second one
+     * from the pool there is a nested acquisition (milestone C, M3). */
+    db: Queryable = this.db,
   ): Promise<boolean> {
     const storage = this.repo.storageSubsystem
     if (!storage) return true
@@ -5124,7 +5586,7 @@ export class StaticDeltaProjector {
     for (let attempt = 0; attempt < ROTATION_DURABILITY_ATTEMPTS; attempt += 1) {
       let durable: readonly string[] | undefined
       try {
-        const prepared = await prepareDocumentWatermarkProofs(this.db, [{
+        const prepared = await prepareDocumentWatermarkProofs(db, [{
           documentId, drainPendingSaves: () => storage.drainDocumentSaves(documentId),
         }], durableHeadsMemo)
         durable = prepared.durableHeadsById.get(documentId)
@@ -5949,6 +6411,934 @@ export class StaticDeltaProjector {
     this.trigger(shardDescriptor, handle, true)
   }
 
+  // ── T-SUM-1: client inboxes, the fold, and the server-owned head rotation ──
+
+  /** Run `work` in this workspace's tail slot WITHOUT a transaction, so it can
+   * open several bounded transactions and flush documents in between. Inside
+   * the slot only `transactionNow` may be used: `publish`, `transactionOnly`
+   * and `acknowledgeOnly` queue on this same tail and would wait for
+   * themselves. */
+  private onWorkspaceTail<T>(key: WorkspaceKey, work: () => Promise<T>): Promise<T> {
+    const workspace = keyOf(key)
+    const previous = this.workspaceTails.get(workspace) ?? Promise.resolve()
+    const task = previous.then(work)
+    this.workspaceTails.set(workspace, task.then(() => undefined, () => undefined))
+    return task
+  }
+
+  private rootDescriptorOf(key: WorkspaceKey): StaticDocumentDescriptor | undefined {
+    for (const candidate of this.descriptors.values()) {
+      if (candidate.kind === 'root' && keyOf(candidate) === keyOf(key)) return candidate
+    }
+    return undefined
+  }
+
+  /**
+   * Exit (5): every inbox a ModelMeta declares (`registryInboxUrls`) is
+   * CLAIMED for this workspace (`automerge_document_workspace`), ALLOW-LISTED
+   * as `registry-inbox` (`resolveDurable` refuses a static workspace's
+   * document absent from `read_model_static_documents`), ENROLLED in the
+   * projection queue, and attached.
+   *
+   * The client writes the pointer after the inbox's LOCAL flush, so the
+   * document may not have reached this server yet: enrolment does not wait
+   * for it. Its first save enqueues it (`registry-inbox` is a queue kind) and
+   * the recovery tick projects it.
+   *
+   * Two refusals, both `projectRoot`'s: a row of ANOTHER kind is never
+   * re-kinded (a baseline document must not become writable through a
+   * pointer a client controls), and an id claimed by another workspace is
+   * logged and skipped (the `shared-root` disease fsck reports).
+   */
+  private async enrolRegistryInboxes(
+    descriptor: StaticDocumentDescriptor,
+    meta: Record<string, unknown>,
+  ): Promise<void> {
+    const declared = Array.isArray(meta.registryInboxUrls) ? meta.registryInboxUrls : []
+    const fresh = new Map<string, string>()
+    for (const url of declared) {
+      if (typeof url !== 'string' || !url.startsWith('automerge:')) continue
+      const documentId = documentIdOf(url)
+      if (!documentId || fresh.has(documentId)) continue
+      const known = this.descriptors.get(documentId)
+      if (known) {
+        if (keyOf(known) !== keyOf(descriptor)) console.warn(JSON.stringify({
+          event: 'read_model.registry_inbox_foreign',
+          documentId,
+          workspace: `${descriptor.landscapeId}/${descriptor.versionId}`,
+        }))
+        continue
+      }
+      fresh.set(documentId, url)
+    }
+    if (!fresh.size) return
+    // M1 (milestone C): inboxes exist only on a SUMMARY workspace. A
+    // client-controlled list on any other static ModelMeta enrols nothing (the
+    // fold refuses such a root too: it would mint a head on it).
+    const rootDescriptor = this.rootDescriptorOf(descriptor)
+    if (!rootDescriptor) return
+    const rootHandle = await this.resolveDocumentHandle<StaticRootLike>(rootDescriptor.documentId)
+    if (rootHandle.doc()?.registrySummaryOnly !== true) {
+      console.warn(JSON.stringify({
+        event: 'read_model.registry_inbox_not_summary',
+        workspace: `${descriptor.landscapeId}/${descriptor.versionId}`,
+        declared: fresh.size,
+      }))
+      return
+    }
+    const enrolled: string[] = []
+    const committed = await this.transactionOnly(descriptor, async (tx) => {
+      enrolled.length = 0
+      const { rows } = await tx.query<{ document_id: string; kind: string }>(
+        `SELECT document_id, kind FROM read_model_static_documents
+          WHERE landscape_id = $1 AND version_id = $2 AND document_id = ANY($3::text[])`,
+        [descriptor.landscapeId, descriptor.versionId, [...fresh.keys()]],
+      )
+      const kinds = new Map(rows.map((row) => [row.document_id, row.kind]))
+      const candidates = [...fresh.keys()].filter((documentId) => {
+        const kind = kinds.get(documentId)
+        if (kind === undefined || kind === 'registry-inbox') return true
+        console.warn(JSON.stringify({
+          event: 'read_model.registry_inbox_kind_preserved',
+          documentId,
+          kind,
+          workspace: `${descriptor.landscapeId}/${descriptor.versionId}`,
+        }))
+        return false
+      })
+      if (!candidates.length) return
+      const claims = await claimWorkspaceDocuments(tx, descriptor, candidates)
+      if (claims.missingVersion) {
+        throw new Error(`registry inbox enrolment for ${descriptor.landscapeId}/${descriptor.versionId} has no versions row`)
+      }
+      for (const loser of claims.foreign) console.warn(JSON.stringify({
+        event: 'read_model.registry_inbox_foreign',
+        documentId: loser.documentId,
+        workspace: `${descriptor.landscapeId}/${descriptor.versionId}`,
+      }))
+      const ours = new Set([...claims.claimed, ...claims.alreadyOurs])
+      const accepted = candidates.filter((documentId) => ours.has(documentId))
+      if (!accepted.length) return
+      await registerStaticReadModelDocuments(tx, descriptor, accepted.map((documentId) => ({
+        documentId, kind: 'registry-inbox',
+      })))
+      for (const documentId of accepted) await enrolInStaticQueue(tx, descriptor, documentId)
+      enrolled.push(...accepted)
+    })
+    if (!committed) return
+    // `release()` is a fixed point (`activatePublishedOverlayHead`): a
+    // workspace released while the enrolment awaited gets no descriptor back.
+    if (this.stopped || !this.attachedWorkspaces.has(keyOf(descriptor))) return
+    for (const documentId of enrolled) {
+      const inboxDescriptor: StaticDocumentDescriptor = {
+        ...descriptor, documentId, kind: 'registry-inbox', entityId: null,
+      }
+      this.descriptors.set(documentId, inboxDescriptor)
+      console.warn(JSON.stringify({
+        event: 'read_model.registry_inbox_enrolled',
+        documentId,
+        workspace: `${descriptor.landscapeId}/${descriptor.versionId}`,
+      }))
+      try {
+        const handle = await resolveHandleWithRetry(
+          this.repo, fresh.get(documentId) as AutomergeUrl, { tries: 2, delayMs: 100 },
+        )
+        this.attach(handle)
+        this.trigger(inboxDescriptor, handle, true)
+      } catch {
+        // Not here yet: enrolled, so its arrival is projected (see above).
+      }
+    }
+  }
+
+  /**
+   * Exit (3): fold one client inbox into the head chain. The inbox itself is
+   * never projected into `ro_diagrams` — the head pass is the one writer of
+   * those rows — so this pass writes DOCUMENTS (the heads) and the LEDGER, and
+   * acknowledges the inbox's queue revision only once the heads are flushed.
+   * A pass that cannot finish (plane lost, rotation contended, a head that
+   * does not resolve) returns WITHOUT acknowledging: the queue keeps it owed.
+   */
+  private async projectRegistryInbox(
+    descriptor: StaticDocumentDescriptor,
+    doc: RegistryShardLike,
+    sourceRevision: number,
+    sampledHeads: readonly string[] | null,
+  ): Promise<void> {
+    if (!(await this.holdsStaticPlane(descriptor))) return
+    await this.onWorkspaceTail(descriptor, () => this.foldRegistryInboxNow(descriptor, doc, sourceRevision, sampledHeads))
+  }
+
+  private async foldRegistryInboxNow(
+    descriptor: StaticDocumentDescriptor,
+    doc: RegistryShardLike,
+    sourceRevision: number,
+    /** The heads `doc` was sampled at (B3). Null: unknown — then a fold that
+     * other passes already recorded cannot be proven covered, and abstains. */
+    sampledHeads: readonly string[] | null,
+  ): Promise<boolean> {
+    // Returns true only when the fold COMPLETED (every head resolved, the
+    // contributions recorded); the fenced forward (milestone D) acknowledges
+    // its revision on that alone.
+    if (this.stopped || !this.ownsWorkspace(descriptor)) return false
+    const entries = registryEntries(doc)
+    const stamps = registryStamps(doc as { editedAt?: unknown })
+    const snapshotHeads = [...(sampledHeads ?? [])]
+    const ids = [...entries.keys()]
+    const rootDescriptor = this.rootDescriptorOf(descriptor)
+    if (!rootDescriptor) {
+      throw new Error(`registry inbox ${descriptor.documentId}: workspace ${descriptor.landscapeId}/${descriptor.versionId} has no registered root`)
+    }
+    const rootHandle = await this.resolveDocumentHandle<StaticRootLike>(rootDescriptor.documentId)
+    // M1 (milestone C): only a SUMMARY root has a server-owned head. Folding
+    // into a classic root would make the server mint a head and write
+    // `registryWriteUrl` on a root whose clients never read one.
+    if (rootHandle.doc()?.registrySummaryOnly !== true) {
+      console.warn(JSON.stringify({
+        event: 'read_model.registry_inbox_not_summary',
+        inboxDocumentId: descriptor.documentId,
+        workspace: `${descriptor.landscapeId}/${descriptor.versionId}`,
+      }))
+      return false
+    }
+    const ceiling = registryHeadCeiling()
+    /** B3: a sample older than the last recorded fold of this inbox plans
+     * nothing. Checked against THIS cell's current copy of the inbox. */
+    const staleSnapshot = async (foldedHeads: readonly string[] | null): Promise<boolean> => {
+      if (!foldedHeads?.length) return false
+      const live = await this.resolveDocumentHandle<RegistryShardLike>(descriptor.documentId)
+        .then((handle) => handle.doc())
+        .catch(() => undefined)
+      if (sampleCoversFold(live, sampledHeads, foldedHeads)) return false
+      console.warn(JSON.stringify({
+        event: 'read_model.registry_inbox_snapshot_stale',
+        inboxDocumentId: descriptor.documentId,
+        workspace: `${descriptor.landscapeId}/${descriptor.versionId}`,
+      }))
+      return true
+    }
+
+    // Phase 1 — CLAIMS. Bounded: each round either places everything left or
+    // rotates once, and one rotation makes room for `ceiling` ids.
+    for (let round = 0; ; round += 1) {
+      if (round > Math.ceil(ids.length / ceiling) + 2) {
+        throw new Error(`registry inbox ${descriptor.documentId}: the fold did not converge`)
+      }
+      const currentUrl = rootHandle.doc()?.registryWriteUrl
+      const currentHeadId = typeof currentUrl === 'string' && currentUrl ? documentIdOf(currentUrl) : null
+      const { ledger, contributed, foldedHeads } = await readFoldState(this.db, descriptor, ids, descriptor.documentId)
+      if (await staleSnapshot(foldedHeads)) return false
+      // M1: the head the root names must be a WRITABLE head. Anything else (a
+      // frozen baseline `registry` shard a repair left there) is treated as
+      // FULL, so the fold rotates to a fresh head instead of writing into it.
+      // Read from SQL, not the descriptor cache, which can lag a rotation.
+      let currentHeadWritable = true
+      if (currentHeadId) {
+        const { rows: kinds } = await this.db.query<{ kind: string }>(
+          `SELECT kind FROM read_model_static_documents
+            WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+          [descriptor.landscapeId, descriptor.versionId, currentHeadId],
+        )
+        if (kinds[0]?.kind !== 'registry-shard') {
+          console.warn(JSON.stringify({
+            event: 'read_model.registry_head_not_writable',
+            headDocumentId: currentHeadId,
+            kind: kinds[0]?.kind ?? null,
+            workspace: `${descriptor.landscapeId}/${descriptor.versionId}`,
+          }))
+          currentHeadWritable = false
+        }
+      }
+      const unclaimed = changedEntryIds(entries, contributed, stamps).filter((id) => !ledger.has(id))
+      const listedIn = new Map<string, string>()
+      let currentEntries = new Map<string, RegistryMeta>()
+      if (currentHeadId && currentHeadWritable) {
+        const current = await this.resolveDocumentHandle<RegistryShardLike>(currentHeadId)
+        currentEntries = registryEntries(current.doc())
+        for (const id of unclaimed) if (currentEntries.has(id)) listedIn.set(id, currentHeadId)
+      }
+      if (unclaimed.length) {
+        // Adoption: an id a WRITABLE head already lists (an older build wrote
+        // it there) is placed in that head, never copied into a second one.
+        // Never a baseline `registry` shard: the server does not write those.
+        const { rows } = await this.db.query<{ entity_id: string; owner_id: string }>(
+          `SELECT membership.entity_id, membership.owner_id
+             FROM read_model_static_membership_deltas membership
+             JOIN read_model_static_documents document
+               ON document.landscape_id = membership.landscape_id
+              AND document.version_id = membership.version_id
+              AND document.document_id = membership.owner_id
+              AND document.kind = 'registry-shard'
+            WHERE membership.landscape_id = $1 AND membership.version_id = $2
+              AND membership.membership_kind = 'registry_shard_diagram' AND membership.tombstone = false
+              AND membership.entity_id = ANY($3::text[])`,
+          [descriptor.landscapeId, descriptor.versionId, unclaimed],
+        )
+        for (const row of rows) if (!listedIn.has(row.entity_id)) listedIn.set(row.entity_id, row.owner_id)
+      }
+      // The current head's LOAD: what it holds plus what the ledger already
+      // assigned to it and has not written yet (another inbox's claim).
+      let currentHeadLoad = currentHeadWritable ? currentEntries.size : ceiling
+      if (currentHeadId && currentHeadWritable) {
+        const { rows } = await this.db.query<{ load: string }>(
+          `SELECT count(*)::text AS load FROM read_model_registry_folds
+            WHERE landscape_id = $1 AND version_id = $2 AND head_document_id = $3
+              AND NOT deleted AND NOT (diagram_id = ANY($4::text[]))`,
+          [descriptor.landscapeId, descriptor.versionId, currentHeadId, [...currentEntries.keys()]],
+        )
+        currentHeadLoad += Number(rows[0]?.load ?? 0)
+      }
+      const plan = planFoldClaims({
+        entries, contributed, stamps, ledger, listedIn, currentHeadDocumentId: currentHeadId, currentHeadLoad, ceiling,
+      })
+      if (plan.claims.length) {
+        const committed = await this.transactionNow(descriptor, (tx) => (
+          insertFoldClaims(tx, descriptor, descriptor.documentId, plan.claims)
+        ))
+        if (!committed) return false
+      }
+      if (!plan.rotationNeeded) break
+      if (!(await this.rotateRegistryHead(descriptor, rootHandle, currentHeadId))) return false
+    }
+
+    // Phase 2 — APPLY, from the ledger as committed (another cell may have
+    // won a claim: its head is the one written).
+    if (this.stopped || !(await this.holdsStaticPlane(descriptor))) return false
+    const { ledger, contributed, foldedHeads } = await readFoldState(this.db, descriptor, ids, descriptor.documentId)
+    // B3: re-checked on the state the plan is made from — another cell may
+    // have folded (and recorded) a newer copy of this inbox since phase 1.
+    if (await staleSnapshot(foldedHeads)) return false
+    const headHandles = new Map<string, DocHandle<RegistryShardLike>>()
+    const heads = new Map<string, Map<string, RegistryMeta>>()
+    for (const headId of new Set([...ledger.values()].map((row) => row.headDocumentId))) {
+      try {
+        const handle = await this.resolveDocumentHandle<RegistryShardLike>(headId)
+        headHandles.set(headId, handle)
+        heads.set(headId, registryEntries(handle.doc()))
+      } catch (error) {
+        console.warn(JSON.stringify({
+          event: 'read_model.registry_fold_head_unresolved',
+          headDocumentId: headId,
+          inboxDocumentId: descriptor.documentId,
+          error: String((error as Error)?.message ?? error),
+        }))
+      }
+    }
+    const plan = planFoldApply({
+      entries, contributed, ledger, heads, stamps, sourceDocumentId: descriptor.documentId,
+    })
+    const touched = new Set<string>()
+    for (const write of plan.writes) touched.add(write.headDocumentId)
+    for (const removal of plan.deletes) touched.add(removal.headDocumentId)
+    // B3: the head is a document every client of the workspace syncs. A cell
+    // that lost the workspace must not change it at all, so ownership and the
+    // plane are asserted in a FENCED transaction right before the change —
+    // committed first, never held across the flush (the lock-inversion rule).
+    // The acknowledgement below is fenced too; what this adds is that a stale
+    // cell's plan never reaches the document it would serve.
+    if (touched.size) {
+      const fenced = await this.transactionNow(descriptor, async () => undefined)
+      if (!fenced || this.stopped) return false
+    }
+    for (const headId of touched) {
+      const writes = plan.writes.filter((write) => write.headDocumentId === headId)
+      const deletes = plan.deletes.filter((removal) => removal.headDocumentId === headId)
+      headHandles.get(headId)!.change((headDoc: RegistryShardLike) => {
+        headDoc.diagrams ??= {}
+        for (const write of writes) {
+          const existing = headDoc.diagrams[write.diagramId] as Record<string, unknown> | undefined
+          // I1: FIELD BY FIELD into the existing map, never a replacement of
+          // it (an older build's concurrent op on that map would be orphaned).
+          if (write.create || !existing || typeof existing !== 'object') {
+            if (existing && typeof existing === 'object') {
+              mergeFieldsInto(existing, write.meta, Object.keys(existing).filter((field) => !(field in write.meta)))
+            } else {
+              headDoc.diagrams[write.diagramId] = JSON.parse(JSON.stringify(write.meta)) as DiagramInput & { docUrl?: string }
+            }
+          } else {
+            mergeFieldsInto(existing, write.set, write.unset)
+          }
+        }
+        for (const removal of deletes) delete headDoc.diagrams[removal.diagramId]
+      })
+    }
+    // The contributions are recorded only AFTER the heads are flushed: a
+    // crash in between re-forwards them (idempotent), never skips them.
+    if (touched.size) await this.repo.flush([...touched] as DocumentId[])
+    const recorded = await this.transactionNow(descriptor, async (tx) => {
+      if (plan.stampUpdates.length) {
+        await tx.query(
+          `UPDATE read_model_registry_folds folds SET field_stamps = item.stamps
+             FROM jsonb_to_recordset($3::jsonb) AS item("diagramId" text, stamps jsonb)
+            WHERE folds.landscape_id = $1 AND folds.version_id = $2 AND folds.diagram_id = item."diagramId"`,
+          [descriptor.landscapeId, descriptor.versionId, JSON.stringify(plan.stampUpdates)],
+        )
+      }
+      if (snapshotHeads.length) {
+        await tx.query(
+          `INSERT INTO read_model_registry_fold_progress (landscape_id, version_id, source_document_id, heads)
+           VALUES ($1, $2, $3, $4::text[])
+           ON CONFLICT (landscape_id, version_id, source_document_id) DO UPDATE SET heads = EXCLUDED.heads`,
+          [descriptor.landscapeId, descriptor.versionId, descriptor.documentId, snapshotHeads],
+        )
+      }
+      if (plan.records.length) {
+        await tx.query(
+          `INSERT INTO read_model_registry_fold_sources (
+             landscape_id, version_id, source_document_id, diagram_id, fingerprint
+           )
+           SELECT $1, $2, $3, item."diagramId", item.fingerprint
+           FROM jsonb_to_recordset($4::jsonb) AS item("diagramId" text, fingerprint text)
+           ON CONFLICT (landscape_id, version_id, source_document_id, diagram_id)
+           DO UPDATE SET fingerprint = EXCLUDED.fingerprint`,
+          [descriptor.landscapeId, descriptor.versionId, descriptor.documentId, JSON.stringify(plan.records)],
+        )
+      }
+      if (plan.forgets.length) {
+        await tx.query(
+          `DELETE FROM read_model_registry_fold_sources
+            WHERE landscape_id = $1 AND version_id = $2 AND source_document_id = $3
+              AND diagram_id = ANY($4::text[])`,
+          [descriptor.landscapeId, descriptor.versionId, descriptor.documentId, plan.forgets],
+        )
+      }
+      if (plan.markDeleted.length || plan.undeletes.length) {
+        await tx.query(
+          `UPDATE read_model_registry_folds SET deleted = (diagram_id = ANY($3::text[])), folded_at = now()
+            WHERE landscape_id = $1 AND version_id = $2
+              AND diagram_id = ANY($3::text[] || $4::text[])`,
+          [descriptor.landscapeId, descriptor.versionId, plan.markDeleted, plan.undeletes],
+        )
+      }
+      // A head that did not resolve leaves the pass OWED: no acknowledgement.
+      if (sourceRevision > 0 && !plan.unresolved) {
+        await tx.query(
+          `UPDATE read_model_static_document_queue
+           SET projected_revision = GREATEST(projected_revision, $4),
+               projected_at = now()
+           WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+          [descriptor.landscapeId, descriptor.versionId, descriptor.documentId, sourceRevision],
+        )
+        await this.recordPassWatermark(tx, descriptor, sourceRevision)
+      }
+    })
+    if (plan.unresolved) this.noteRegistryFoldUnresolved(descriptor.documentId)
+    else this.registryFoldRest.delete(descriptor.documentId)
+    return recorded && !plan.unresolved
+  }
+
+  /**
+   * T-SUM-1 exit (4), milestone D: a fenced baseline document has recorded
+   * changes (`fencedForward.ts`). Schedules ONE forward of it on the
+   * workspace's tail (a second note while one is pending is absorbed: the
+   * pending pass reads every stored change). Called by the sync path's
+   * forwarder and by the recovery tick.
+   */
+  noteFencedChanges(key: WorkspaceKey, documentId: string): void {
+    if (this.stopped) return
+    const pendingKey = `${keyOf(key)}\u0000${documentId}`
+    if (this.fencedForwardsPending.has(pendingKey)) return
+    const rest = this.fencedForwardRest.get(pendingKey)
+    if (rest && rest.until > Date.now()) return
+    this.fencedForwardsPending.add(pendingKey)
+    void this.onWorkspaceTail(key, async () => {
+      this.fencedForwardsPending.delete(pendingKey)
+      const done = await this.forwardFencedDocumentNow(key, documentId)
+      if (done) {
+        this.fencedForwardRest.delete(pendingKey)
+        return
+      }
+      const delayMs = Math.min(300_000, (rest?.delayMs ?? 500) * 2)
+      this.fencedForwardRest.set(pendingKey, { until: Date.now() + delayMs, delayMs })
+    }).catch((error) => {
+      this.fencedForwardsPending.delete(pendingKey)
+      const delayMs = Math.min(300_000, (rest?.delayMs ?? 500) * 2)
+      this.fencedForwardRest.set(pendingKey, { until: Date.now() + delayMs, delayMs })
+      console.error(JSON.stringify({
+        event: 'read_model.fenced_forward_failed',
+        documentId,
+        workspace: `${key.landscapeId}/${key.versionId}`,
+        error: String((error as Error)?.message ?? error),
+      }))
+    })
+  }
+
+  /** The recovery tick's half of {@link noteFencedChanges}: every fenced
+   * document whose recorded changes are not forwarded yet, for the workspaces
+   * this cell owns. */
+  private async recoverFencedForwards(): Promise<void> {
+    if (this.stopped) return
+    let owed: Array<WorkspaceKey & { documentId: string }>
+    // Only the workspaces this cell can forward: the roots it
+    // holds descriptors for and owns.
+    const owned = [...this.descriptors.values()]
+      .filter((candidate) => candidate.kind === 'root' && this.ownsWorkspace(candidate))
+      .map((candidate) => ({ landscapeId: candidate.landscapeId, versionId: candidate.versionId }))
+    try {
+      owed = await readOwedFencedDocuments(this.db, owned)
+    } catch (error) {
+      console.error('[read-model] owed fenced forwards could not be read', error)
+      return
+    }
+    for (const row of owed) {
+      if (this.stopped) return
+      const key = { landscapeId: row.landscapeId, versionId: row.versionId }
+      if (!this.rootDescriptorOf(key) || !this.ownsWorkspace(key)) continue
+      this.noteFencedChanges(key, row.documentId)
+    }
+  }
+
+  /**
+   * One forward of a fenced document, ON THE WORKSPACE'S TAIL. Returns true
+   * when the revision it read is acknowledged (or there is nothing to do).
+   *
+   * Order (the fold's and the overlay rotation's rules): plan from the SHADOW
+   * (the frozen copy + the stored changes, never stored) → a committed fenced
+   * ownership/plane transaction → the head change → the head FLUSHED → the
+   * contributions and `forwarded_revision` in one fenced transaction. A crash
+   * anywhere before the last step re-forwards (idempotent: the merge sees its
+   * own value already current); no transaction is held across the flush.
+   */
+  private async forwardFencedDocumentNow(key: WorkspaceKey, documentId: string): Promise<boolean> {
+    if (this.stopped || !this.ownsWorkspace(key)) return false
+    const fenced = await readFencedDocument(this.db, key, documentId)
+    if (!fenced) return true
+    const { row, changes } = fenced
+    if (row.forwardedRevision >= row.receivedRevision) return true
+    const descriptor: StaticDocumentDescriptor = {
+      ...key, documentId, kind: row.kind, entityId: null, orgId: null,
+    }
+    if (!(await this.holdsStaticPlane(descriptor))) return false
+    // Read WITHOUT `attach()`: a baseline shard needs no listener of ours,
+    // and the shadow is a clone — this handle is never changed.
+    const baselineHandle = await resolveHandleWithRetry(
+      this.repo, `automerge:${documentId}` as AutomergeUrl, { tries: 5, delayMs: 250 },
+    )
+    const baseline = baselineHandle.doc() as Doc<Record<string, unknown>> | undefined
+    if (!baseline) return false
+    const shadow = buildFencedShadow(baseline, changes)
+    const collection = FENCED_FORWARD_COLLECTIONS[row.kind]
+    const deletedFromBaseline = fencedBaselineDeletions(baseline, shadow.doc, collection)
+    if (deletedFromBaseline.length && row.kind === 'registry') {
+      // Module header of fencedForward.ts: a baseline entry the fenced writer
+      // removed is reported, not forwarded.
+      console.warn(JSON.stringify({
+        event: 'read_model.fenced_registry_deletion_not_forwarded',
+        documentId,
+        workspace: `${key.landscapeId}/${key.versionId}`,
+        diagramIds: deletedFromBaseline.slice(0, 50),
+        count: deletedFromBaseline.length,
+      }))
+    }
+    if (shadow.incomplete) {
+      console.warn(JSON.stringify({
+        event: 'read_model.fenced_forward_incomplete',
+        documentId,
+        workspace: `${key.landscapeId}/${key.versionId}`,
+        applied: shadow.applied.length,
+        stored: changes.length,
+      }))
+    }
+
+    if (row.kind === 'registry') {
+      const source = fencedRegistrySource(
+        baseline as Doc<{ diagrams?: Record<string, unknown> }>,
+        shadow as unknown as Parameters<typeof fencedRegistrySource>[1],
+      )
+      // The fold takes the fenced document as one more SOURCE: its ledger,
+      // per-field stamps, edge-triggered contributions, rotation and
+      // cross-cell arbiter are the inbox's, unchanged.
+      const folded = await this.foldRegistryInboxNow(
+        descriptor, source as unknown as RegistryShardLike, 0, null,
+      )
+      if (!folded) return false
+      return this.transactionNow(descriptor, (tx) => markFencedForwarded(tx, key, documentId, row.receivedRevision))
+    }
+
+    const overlayKind = row.kind === 'object-base' ? 'object' : 'connection'
+    const metaDescriptor = [...this.descriptors.values()].find((candidate) => (
+      candidate.kind === 'model-meta' && keyOf(candidate) === keyOf(key)
+    ))
+    if (!metaDescriptor) return false
+    const metaHandle = await this.resolveDocumentHandle<StaticMetaLike>(metaDescriptor.documentId)
+    const meta = metaHandle.doc()
+    if (!meta) return false
+    const currentField = overlayKind === 'object' ? 'editsObjectShardUrl' : 'editsConnectionShardUrl'
+    const segmentsField = overlayKind === 'object' ? 'editsObjectShardUrls' : 'editsConnectionShardUrls'
+    const currentUrl = meta[currentField]
+    if (typeof currentUrl !== 'string' || !currentUrl) {
+      console.warn(JSON.stringify({
+        event: 'read_model.fenced_forward_no_overlay_head',
+        documentId,
+        workspace: `${key.landscapeId}/${key.versionId}`,
+        collection: overlayKind,
+      }))
+      return false
+    }
+    const chain = canonicalOverlayDocumentIds(unique(meta[segmentsField] ?? []), currentUrl).map(documentIdOf)
+    const currentId = documentIdOf(currentUrl)
+    const segments = new Map<string, Record<string, unknown>>()
+    for (const segmentId of chain) {
+      const handle = await this.resolveDocumentHandle<ObjectOverlayLike & ConnectionOverlayLike>(segmentId)
+      const doc = handle.doc()
+      segments.set(segmentId, plain((overlayKind === 'object' ? doc?.objects : doc?.connections) ?? {}) as Record<string, unknown>)
+    }
+    const baselineEntities = plain<Record<string, unknown>>(baseline[collection] ?? {})
+    const effective = (entityId: string): unknown => {
+      for (let index = chain.length - 1; index >= 0; index -= 1) {
+        const value = segments.get(chain[index])?.[entityId]
+        if (value !== undefined) return value
+      }
+      return baselineEntities[entityId]
+    }
+    const tombstones = new Set(overlayKind === 'object' ? meta.deletedObjectIds ?? [] : meta.deletedConnectionIds ?? [])
+    const contributed = await readFencedContributions<unknown>(this.db, key, documentId)
+    const plan = planFencedCollectionForward<unknown>({
+      baseline: baselineEntities,
+      shadow: plain<Record<string, unknown>>(shadow.doc[collection] ?? {}),
+      contributed,
+      current: effective,
+      tombstones,
+    })
+    if (plan.upserts.size || plan.deletions.length) {
+      // Resolved BEFORE the fenced check: nothing is awaited between the
+      // check and the change.
+      const currentHandle = await this.resolveDocumentHandle<ObjectOverlayLike & ConnectionOverlayLike>(currentId)
+      const allowed = await this.transactionNow(descriptor, async () => undefined)
+      if (!allowed || this.stopped) return false
+      const flushed: string[] = []
+      if (plan.upserts.size) {
+        currentHandle.change((doc) => {
+          if (overlayKind === 'object' && !doc.objects) doc.objects = {}
+          if (overlayKind === 'connection' && !doc.connections) doc.connections = {}
+          const target = (overlayKind === 'object' ? doc.objects : doc.connections) as Record<string, unknown>
+          // Field by field against the value planned from, never
+          // a replacement of the entity's map.
+          for (const [entityId, { value, before }] of plan.upserts) applyEntityDelta(target, entityId, before, value)
+        })
+        flushed.push(currentHandle.documentId)
+      }
+      if (plan.deletions.length) {
+        // The writer's own creation, deleted: the summary plane's
+        // deletion channel, append-only, in place.
+        const field = overlayKind === 'object' ? 'deletedObjectIds' : 'deletedConnectionIds'
+        metaHandle.change((doc) => {
+          if (!Array.isArray(doc[field])) doc[field] = []
+          const list = doc[field] as string[]
+          for (const entityId of plan.deletions) if (!list.includes(entityId)) list.push(entityId)
+        })
+        flushed.push(metaHandle.documentId)
+      }
+      await this.repo.flush(flushed as DocumentId[])
+    }
+    return this.transactionNow(descriptor, async (tx) => {
+      if (plan.conflicts.length) {
+        await recordOverlayConflicts(
+          tx, key, overlayKind, documentId, currentId, [`fenced-${documentId}`], plan.conflicts,
+        )
+      }
+      await recordFencedContributions(tx, key, documentId, plan.records)
+      await markFencedForwarded(tx, key, documentId, row.receivedRevision)
+    })
+  }
+
+  /** Exit (2), the second door: a head an older build writes DIRECTLY can
+   * grow past the ceiling; its own pass schedules the rotation, so the next
+   * boot of those clients writes the new head. */
+  private async maybeScheduleRegistryHeadRotation(
+    descriptor: StaticDocumentDescriptor,
+    doc: RegistryShardLike,
+  ): Promise<void> {
+    if (Object.keys(doc.diagrams ?? {}).length < registryHeadCeiling()) return
+    const rootDescriptor = this.rootDescriptorOf(descriptor)
+    if (!rootDescriptor) return
+    const rootHandle = await this.resolveDocumentHandle<StaticRootLike>(rootDescriptor.documentId)
+    const currentUrl = rootHandle.doc()?.registryWriteUrl
+    if (typeof currentUrl !== 'string' || documentIdOf(currentUrl) !== descriptor.documentId) return
+    void this.onWorkspaceTail(descriptor, () => this.rotateRegistryHead(descriptor, rootHandle, descriptor.documentId))
+      .catch((error) => console.error('[read-model] registry head rotation failed', error))
+  }
+
+  /**
+   * Exit (2): the SERVER rotates the registry head. The client never does.
+   *
+   * Content before pointer, the overlay rotation's order: the new head is
+   * created, CLAIMED, registered `registry-shard` and ENROLLED in the queue in
+   * one fenced transaction, flushed, and only then named by the root
+   * (`registryWriteUrl`, appended to `shardUrls`); the rotation is `published`
+   * once the root change is DURABLE. A crash after admission is resumed from
+   * the `admitted` row (the same child is reused, never a second one).
+   *
+   * Serialised by a session-level advisory lock that REFUSES a contender
+   * (`overlayRotationLock.ts`): a second cell rotating the same head is the
+   * hazard. No transaction is open across a flush. Returns true when the root
+   * names a head other than `expectedCurrentId` afterwards (this rotation, or
+   * one another cell published), false when it did nothing.
+   */
+  private async rotateRegistryHead(
+    descriptor: StaticDocumentDescriptor,
+    rootHandle: DocHandle<StaticRootLike>,
+    expectedCurrentId: string | null,
+    /** I5 recovery: finish an admitted rotation, never start a new one. */
+    options: { resumeOnly?: boolean } = {},
+  ): Promise<boolean> {
+    if (this.stopped || !(await this.holdsStaticPlane(descriptor))) return false
+    if (this.stopped) return false
+    const client = await this.db.connect()
+    const lockKey = `registry-head-rotation:${descriptor.landscapeId}:${descriptor.versionId}`
+    let lock: OverlayRotationLockState = 'unknown'
+    let inTransaction = false
+    try {
+      lock = await acquireOverlayRotationLock(client, lockKey)
+      if (lock !== 'acquired') {
+        console.warn(JSON.stringify({
+          event: 'read_model.registry_head_rotation_contended',
+          workspace: `${descriptor.landscapeId}/${descriptor.versionId}`,
+          state: lock,
+        }))
+        return false
+      }
+      if (!this.ownsWorkspace(descriptor)) return false
+      const currentUrl = rootHandle.doc()?.registryWriteUrl
+      const currentId = typeof currentUrl === 'string' && currentUrl ? documentIdOf(currentUrl) : null
+      const fence = () => this.assertPlaneAndOwnership(client, descriptor, this.expectedOwnershipFence(descriptor))
+      /** A short fenced transaction, committed before any document write. */
+      const fencedCheck = async () => {
+        await this.beginBoundedTransaction(client)
+        inTransaction = true
+        await fence()
+        await client.query('COMMIT')
+        inTransaction = false
+      }
+
+      const { rows: admitted } = await client.query<{ old_document_id: string | null; new_document_id: string; new_url: string }>(
+        `SELECT old_document_id, new_document_id, new_url FROM read_model_registry_head_rotations
+          WHERE landscape_id = $1 AND version_id = $2 AND status = 'admitted'
+          ORDER BY created_at`,
+        [descriptor.landscapeId, descriptor.versionId],
+      )
+      // I5 (milestone C): the root ALREADY names an admitted child — its
+      // pointer was applied but never proven durable (or the process died
+      // before `published`). Finish THAT rotation; minting another would
+      // strand the claims later folds made into this child.
+      const named = admitted.find((row) => row.new_document_id === currentId)
+      if (named) {
+        const head = await this.resolveDocumentHandle<RegistryShardLike>(named.new_document_id)
+        return await this.publishRegistryRotation(client, descriptor, rootHandle, head, named.old_document_id, fencedCheck, fence)
+      }
+      if (options.resumeOnly) {
+        // The recovery sweep: an admitted row for a head the root moved past
+        // is closed — `published` when the root lists it (it WAS the head)
+        // and that root is proven durable, `superseded` when it does not. It
+        // never mints a child; the head the root NAMES is `named`'s, above.
+        const stale = admitted.filter((row) => row.old_document_id !== currentId && row.new_document_id !== currentId)
+        let rootDurable: boolean | null = null
+        const closes: Array<{ documentId: string; status: 'published' | 'superseded' }> = []
+        for (const row of stale) {
+          const listed = (rootHandle.doc()?.shardUrls ?? []).some((url) => documentIdOf(url) === row.new_document_id)
+          if (listed && rootDurable === null) {
+            await this.repo.flush([rootHandle.documentId])
+            rootDurable = await this.metaChangeIsDurable(
+              rootHandle as unknown as DocHandle<StaticMetaLike>, automergeHeadsOrNull(rootHandle.doc()) ?? [], client,
+            )
+          }
+          if (listed && !rootDurable) continue
+          closes.push({ documentId: row.new_document_id, status: listed ? 'published' : 'superseded' })
+        }
+        if (closes.length) {
+          // Fenced: a cell that lost the workspace must not close a rotation
+          // the new owner is about to resume.
+          await this.beginBoundedTransaction(client)
+          inTransaction = true
+          await fence()
+          for (const close of closes) {
+            await client.query(
+              `UPDATE read_model_registry_head_rotations
+                  SET status = $4, published_at = CASE WHEN $4 = 'published' THEN COALESCE(published_at, now()) END
+                WHERE landscape_id = $1 AND version_id = $2 AND new_document_id = $3 AND status = 'admitted'`,
+              [descriptor.landscapeId, descriptor.versionId, close.documentId, close.status],
+            )
+          }
+          await fence()
+          await client.query('COMMIT')
+          inTransaction = false
+        }
+        if (!admitted.some((row) => row.old_document_id === currentId)) return false
+      }
+      if (currentId !== expectedCurrentId) return true
+
+      const resumable = admitted.find((row) => row.old_document_id === currentId)
+      let child: DocHandle<RegistryShardLike> | null = null
+      if (resumable) {
+        // The `admitted` row is written only after the child was FLUSHED
+        // (below), so it normally resolves. If it does not (storage lost,
+        // another pod's RAM), it is SUPERSEDED and a fresh child is minted:
+        // an admitted row must never be able to wedge the rotation.
+        try {
+          child = await this.resolveDocumentHandle<RegistryShardLike>(resumable.new_document_id)
+        } catch (error) {
+          console.warn(JSON.stringify({
+            event: 'read_model.registry_head_rotation_admitted_unresolved',
+            workspace: `${descriptor.landscapeId}/${descriptor.versionId}`,
+            newDocumentId: resumable.new_document_id,
+            error: String((error as Error)?.message ?? error),
+          }))
+          await client.query(
+            `UPDATE read_model_registry_head_rotations SET status = 'superseded'
+              WHERE landscape_id = $1 AND version_id = $2 AND new_document_id = $3 AND status = 'admitted'`,
+            [descriptor.landscapeId, descriptor.versionId, resumable.new_document_id],
+          )
+        }
+      }
+      if (!child && options.resumeOnly) return false
+      if (!child) {
+        child = this.repo.create<RegistryShardLike>({ diagrams: {} })
+        await child.whenReady()
+        // M2 / I4 (milestone C): STORED FIRST, while nothing names it. A crash
+        // or a refused flush here leaves an unclaimed, unregistered document
+        // the GC collects — never a queue row owed for ever, a registered
+        // head that storage does not hold, or a claim outside a transaction.
+        await this.repo.flush([child.documentId])
+        // Then ONE fenced transaction: claim, allow-list, enrol, admit.
+        await this.beginBoundedTransaction(client)
+        inTransaction = true
+        await fence()
+        const claims = await claimWorkspaceDocuments(client, descriptor, [String(child.documentId)])
+        if (claims.missingVersion || claims.foreign.length > 0) {
+          throw new Error(claims.missingVersion
+            ? `registry head rotation for ${descriptor.landscapeId}/${descriptor.versionId} has no versions row`
+            : `rotated registry head is already owned by `
+              + `${claims.foreign[0]!.winner.landscapeId}/${claims.foreign[0]!.winner.versionId}`)
+        }
+        await registerStaticReadModelDocuments(client, descriptor, [{ documentId: child.documentId, kind: 'registry-shard' }])
+        await enrolInStaticQueue(client, descriptor, child.documentId)
+        await client.query(
+          `INSERT INTO read_model_registry_head_rotations (
+             landscape_id, version_id, old_document_id, new_document_id, new_url, status
+           ) VALUES ($1, $2, $3, $4, $5, 'admitted')
+           ON CONFLICT DO NOTHING`,
+          [descriptor.landscapeId, descriptor.versionId, currentId, child.documentId, child.url],
+        )
+        await fence()
+        await client.query('COMMIT')
+        inTransaction = false
+      }
+      return await this.publishRegistryRotation(client, descriptor, rootHandle, child, currentId, fencedCheck, fence)
+    } catch (error) {
+      // Unconditional: `publishRegistryRotation` opens transactions of its
+      // own on this client, and a ROLLBACK outside one is a no-op warning.
+      void inTransaction
+      await client.query('ROLLBACK').catch(() => undefined)
+      throw error
+    } finally {
+      await releaseOverlayRotationLock(client, lockKey, lock)
+    }
+  }
+
+  /**
+   * The second half of a registry head rotation: the root names the stored,
+   * admitted child, the root change is proven DURABLE, and only then the row
+   * is `published` (I5: also the resume of a rotation whose pointer was applied
+   * but never proven). The plane and ownership are asserted in a committed
+   * transaction right before the root is written (a cell that lost the
+   * workspace writes no pointer), and the durability proof is read on the
+   * client this rotation already holds (M3: no nested pool borrow).
+   */
+  private async publishRegistryRotation(
+    client: PoolClient,
+    descriptor: StaticDocumentDescriptor,
+    rootHandle: DocHandle<StaticRootLike>,
+    head: DocHandle<RegistryShardLike>,
+    previousId: string | null,
+    fencedCheck: () => Promise<void>,
+    fence: () => Promise<void>,
+  ): Promise<boolean> {
+    const root = rootHandle.doc()
+    if (root?.registryWriteUrl !== head.url || !(root.shardUrls ?? []).includes(head.url)) {
+      await fencedCheck()
+      if (this.stopped) return false
+      rootHandle.change((draft: StaticRootLike) => {
+        draft.registryWriteUrl = head.url
+        draft.shardUrls ??= []
+        if (!draft.shardUrls.includes(head.url)) draft.shardUrls.push(head.url)
+      })
+    }
+    await this.repo.flush([rootHandle.documentId])
+    const requiredHeads = automergeHeadsOrNull(rootHandle.doc()) ?? []
+    if (!(await this.metaChangeIsDurable(rootHandle as unknown as DocHandle<StaticMetaLike>, requiredHeads, client))) {
+      console.warn(JSON.stringify({
+        event: 'read_model.registry_head_rotation_not_durable',
+        workspace: `${descriptor.landscapeId}/${descriptor.versionId}`,
+        newDocumentId: head.documentId,
+      }))
+      return false
+    }
+    await this.beginBoundedTransaction(client)
+    await fence()
+    await client.query(
+      `UPDATE read_model_registry_head_rotations
+          SET status = 'published', published_at = COALESCE(published_at, now())
+        WHERE landscape_id = $1 AND version_id = $2 AND new_document_id = $3`,
+      [descriptor.landscapeId, descriptor.versionId, head.documentId],
+    )
+    await fence()
+    await client.query('COMMIT')
+
+    const headDescriptor: StaticDocumentDescriptor = {
+      ...descriptor, documentId: head.documentId, kind: 'registry-shard', entityId: null,
+    }
+    if (this.attachedWorkspaces.has(keyOf(descriptor))) {
+      this.descriptors.set(head.documentId, headDescriptor)
+      this.attach(head)
+    }
+    console.warn(JSON.stringify({
+      event: 'read_model.registry_head_rotated',
+      workspace: `${descriptor.landscapeId}/${descriptor.versionId}`,
+      previousDocumentId: previousId,
+      newDocumentId: head.documentId,
+    }))
+    return true
+  }
+
+  /**
+   * I5 (milestone C): the recovery of ADMITTED registry head rotations, the
+   * registry twin of `recoverAdmittedOverlayRotations`. A rotation whose root
+   * change was applied but not proven durable, or whose process died between
+   * the admitted row and `published`, is finished from its row: the root is
+   * pointed at the stored child (again), proven durable, and the row
+   * published — or closed when the root has moved past it. SCHEDULED on each
+   * workspace's own tail (the fold's serialisation), never run on the reload
+   * chain: it flushes and holds an advisory lock.
+   */
+  private async recoverAdmittedRegistryRotations(): Promise<void> {
+    if (this.stopped) return
+    let rows: Array<{ landscape_id: string; version_id: string }>
+    try {
+      rows = (await this.db.query<{ landscape_id: string; version_id: string }>(
+        `SELECT DISTINCT landscape_id, version_id FROM read_model_registry_head_rotations
+          WHERE status = 'admitted' LIMIT 1000`,
+      )).rows
+    } catch (error) {
+      // One failed read must not take the rest of the tick (or `start()`)
+      // with it; the next tick reads again.
+      console.error('[read-model] admitted registry rotations could not be read', error)
+      return
+    }
+    for (const row of rows) {
+      if (this.stopped) return
+      const rootDescriptor = this.rootDescriptorOf({ landscapeId: row.landscape_id, versionId: row.version_id })
+      if (!rootDescriptor || !this.ownsWorkspace(rootDescriptor)) continue
+      void this.onWorkspaceTail(rootDescriptor, async () => {
+        if (this.stopped || !(await this.holdsStaticPlane(rootDescriptor))) return
+        const rootHandle = await this.resolveDocumentHandle<StaticRootLike>(rootDescriptor.documentId)
+        if (rootHandle.doc()?.registrySummaryOnly !== true) return
+        const currentUrl = rootHandle.doc()?.registryWriteUrl
+        const currentId = typeof currentUrl === 'string' && currentUrl ? documentIdOf(currentUrl) : null
+        await this.rotateRegistryHead(rootDescriptor, rootHandle, currentId, { resumeOnly: true })
+      }).catch((error) => console.error('[read-model] admitted registry rotation recovery failed', error))
+    }
+  }
+
   /**
    * The diagram tombstones, taken from a DURABILITY WITNESS.
    *
@@ -6040,12 +7430,11 @@ export class StaticDeltaProjector {
    * shard-scoped previous set guarantees a draft registry can never delete the
    * base rows the draft inherited.
    *
-   * COST: the write head is NOT bounded — `findOrCreateSummaryWriteShard`
-   * (client `bridge.ts`) reuses `root.registryWriteUrl` with no size test,
-   * unlike `findOrCreateShardForNew`, and nothing rotates it — so it
-   * accumulates every diagram ever created on the workspace. Two reads here are
-   * O(N) in that count (the membership snapshot and the `ro_diagrams` SELECT);
-   * everything that WRITES is O(changed).
+   * COST: two reads here are O(N) in the head's size (the membership snapshot
+   * and the `ro_diagrams` SELECT); everything that WRITES is O(changed). Since
+   * T-SUM-1 N is bounded by `registryHeadCeiling()`: the fold fills a head to
+   * the ceiling and the server rotates it (`rotateRegistryHead`), and a head an
+   * older build overfills schedules a rotation from its own pass.
    */
   private async projectRegistryShard(
     descriptor: StaticDocumentDescriptor,

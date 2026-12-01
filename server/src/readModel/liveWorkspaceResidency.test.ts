@@ -198,6 +198,45 @@ describe('LiveWorkspaceResidency — residency follows the live workspace', () =
     expect(made.calls).toEqual(['ls-live/v1'])
   })
 
+  it('T-ORD-UNATTACHED: a workspace whose frames all arrived before the fleet existed is followed once the fleet does', async () => {
+    let fleet: ResidencyFleet | null = null
+    const residency = new LiveWorkspaceResidency({ fleet: () => fleet, isExpectedRefusal: () => false })
+    // A reconnecting tab's whole burst, inside the boot window; then silence.
+    residency.noteOwnedActivity(WS)
+    residency.noteOwnedActivity(WS)
+    residency.noteOwnedActivity(OTHER)
+    const made = fakeFleet()
+    fleet = made.fleet
+    residency.fleetAvailable()
+    await settled(residency, WS)
+    await settled(residency, OTHER)
+    expect(made.calls.sort()).toEqual(['ls-live/v1', 'ls-other/v1'])
+    expect(residency.snapshot()).toMatchObject({ fleetUnavailable: 3, replayedAfterBoot: 2, ensured: 2 })
+    // Replayed once: a second call has nothing left.
+    residency.fleetAvailable()
+    expect(made.calls).toHaveLength(2)
+  })
+
+  it('the replay goes through the same rules as a frame — the cap still decides', () => {
+    let fleet: ResidencyFleet | null = null
+    const residency = new LiveWorkspaceResidency({ fleet: () => fleet, isExpectedRefusal: () => false })
+    residency.noteOwnedActivity(WS)
+    const made = fakeFleet({ capacity: 0 })
+    fleet = made.fleet
+    residency.fleetAvailable()
+    expect(made.calls).toEqual([])
+    expect(residency.snapshot()).toMatchObject({ replayedAfterBoot: 1, capSaturated: 1 })
+  })
+
+  it('the cap is checked against resident PLUS starting when the fleet reports it', () => {
+    const made = fakeFleet({ capacity: 2 })
+    const fleet: ResidencyFleet = { ...made.fleet, occupancy: () => 2 }
+    const residency = new LiveWorkspaceResidency({ fleet: () => fleet, isExpectedRefusal: () => false })
+    residency.noteOwnedActivity(WS)
+    expect(made.calls).toEqual([])
+    expect(residency.snapshot()).toMatchObject({ capSaturated: 1, ensuresRequested: 0 })
+  })
+
   it('two VERSIONS of one landscape are two workspaces: each is ensured, each has its own window and its own pending seam', async () => {
     const { fleet, calls } = fakeFleet({ ensure: () => new Promise<boolean>(() => undefined) })
     const residency = new LiveWorkspaceResidency({ fleet: () => fleet, isExpectedRefusal: () => false })

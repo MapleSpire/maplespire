@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { generateAutomergeUrl, isValidAutomergeUrl } from '@automerge/automerge-repo'
 import { MODEL_EPOCH_FSCK_CHECKS } from './modelEpochFsck.js'
 /** The skips of the STRUCTURE checks: the epoch checks are pinned in
@@ -355,7 +355,7 @@ describe('workspace fsck — the document-graph invariants', () => {
       // and this one the size of every listed segment. All three carry the
       // "monolith workspace" prefix, so the run stays COMPLETE.
       'overlay-head-bounded', 'ordinary-head-actors-bounded', 'overlay-segment-bounded', 'claim-coverage',
-      'diagram-tombstone-honoured', 'registry-head-projected',
+      'diagram-tombstone-honoured', 'registry-head-projected', 'registry-head-bounded',
     ])
     // Every skip is a does-not-apply prefix ("monolith workspace" /
     // "uncovered workspace"), which is what lets the caller distinguish
@@ -855,6 +855,48 @@ describe('workspace fsck — diagram-tombstone-honoured (T6)', () => {
     expect(result.checksSkipped.find((entry) => entry.check === 'diagram-tombstone-honoured')?.reason)
       .toContain('ModelMeta did not resolve')
     expect(fsckStatusOf(result.findings, result.checksSkipped)).toBe('incomplete')
+  })
+})
+
+describe('workspace fsck — T-SUM-1 registry inboxes are reachable', () => {
+  it('collectReferencedUrls follows ModelMeta.registryInboxUrls (else every inbox is document-orphaned)', () => {
+    const inbox = generateAutomergeUrl()
+    const referenced = collectReferencedUrls({ modelMetaUrl: generateAutomergeUrl() }, { registryInboxUrls: [inbox] }, [])
+    expect(referenced).toContain(inbox)
+  })
+})
+
+describe('workspace fsck — registry-head-bounded (T-SUM-1 exit 2)', () => {
+  const previous = process.env.AM_REGISTRY_HEAD_CEILING
+  afterEach(() => {
+    if (previous === undefined) delete process.env.AM_REGISTRY_HEAD_CEILING
+    else process.env.AM_REGISTRY_HEAD_CEILING = previous
+  })
+
+  it('a current head ABOVE the ceiling is a violation (the server rotation is not running)', () => {
+    process.env.AM_REGISTRY_HEAD_CEILING = '2'
+    const result = checkWorkspaceStructure(healthyInput({
+      registryWriteHeadUrl: WRITE_HEAD,
+      registryWriteHeadDiagramIds: ['dg-a', 'dg-b', 'dg-c'],
+      projectedWriteHeadDiagramIds: new Set(['dg-a', 'dg-b', 'dg-c']),
+    }))
+    expect(result.checksRun).toContain('registry-head-bounded')
+    const findings = result.findings.filter((f) => f.check === 'registry-head-bounded')
+    expect(findings).toHaveLength(1)
+    expect(findings[0].detail).toContain('3 diagrams')
+    expect(findings[0].documentUrl).toBe(WRITE_HEAD)
+    expect(fsckStatusOf(result.findings, result.checksSkipped)).toBe('violations')
+  })
+
+  it('a head AT the ceiling is clean (the fold fills it to the ceiling, then rotates)', () => {
+    process.env.AM_REGISTRY_HEAD_CEILING = '2'
+    const result = checkWorkspaceStructure(healthyInput({
+      registryWriteHeadUrl: WRITE_HEAD,
+      registryWriteHeadDiagramIds: ['dg-a', 'dg-b'],
+      projectedWriteHeadDiagramIds: new Set(['dg-a', 'dg-b']),
+    }))
+    expect(result.checksRun).toContain('registry-head-bounded')
+    expect(result.findings).toEqual([])
   })
 })
 
