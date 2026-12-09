@@ -15,7 +15,7 @@
 /**
  * The LOAD HOST half of `sync-cell-bench.mjs --load-remote=listen`.
  *
- * Runs on the machine that should carry the load clients (G4-16 M1: the Mac),
+ * Runs on the machine that should carry the load clients,
  * connects to the gate on the stack host, and runs the gate's load cohorts
  * (`qa/load-users.mjs`, from THIS checkout) against the router's LAN
  * publication. It runs nothing else: see `validateSpawnRequest`. The protocol

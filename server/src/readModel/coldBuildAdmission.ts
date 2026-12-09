@@ -103,7 +103,7 @@ export class ColdBuildAdmission {
   constructor(private readonly config: ColdBuildAdmissionConfig = coldBuildAdmissionConfig()) {}
 
   /**
-   * `options` (G4-16f C6-2b, the fleet's adopting starts):
+   * `options`:
    *  - `signal`: an abort while QUEUED removes the job from the queue (it no
    *    longer counts toward `maxQueued`, `cancelled` + 1) and rejects with
    *    the signal's reason; a job already running is not affected;

@@ -49,7 +49,7 @@ function eventUrl(): string {
 }
 
 /**
- * REOPENING A STREAM THE BROWSER GAVE UP ON (T-DIAGDEF).
+ * REOPENING A STREAM THE BROWSER GAVE UP ON.
  *
  * An EventSource reconnects by itself only after a stream that OPENED; a
  * request that fails — a 503 while a cell shuts down, a 502 from the proxy in

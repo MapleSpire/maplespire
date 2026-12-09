@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-// Offline probe for the T-G4 convergence drift: replays the fleet soak's write
+// Offline probe for an earlier change convergence drift: replays the fleet soak's write
 // pattern on ONE hot overlay head (10 objects, 10 fresh writer actors x 4 rounds
 // per cycle, one writeBatchIds entry per write, as qa/load-user-worker.mjs does)
 // and measures, at chosen cycles, what a COLD peer costs: the server-side

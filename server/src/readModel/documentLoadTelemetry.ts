@@ -15,7 +15,7 @@
 import type { MetricSample } from '../runtime/metrics.js'
 
 /**
- * NON-RESIDENT DOCUMENT LOADS BY THE READ-MODEL PROJECTOR (G4-16, M3).
+ * NON-RESIDENT DOCUMENT LOADS BY THE READ-MODEL PROJECTOR.
  *
  * A document not in the Repo's cache is read from storage and
  * `Automerge.load`ed in ONE synchronous wasm call: 30–70 ms for a

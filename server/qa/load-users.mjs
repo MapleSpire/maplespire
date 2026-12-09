@@ -24,7 +24,7 @@
 //                          Default: every user writes (the historical shape).
 //   --writerActors M       `fresh` (default): every cold Repo writes under a new
 //                          actor; `persistent`: writer w keeps one actor derived
-//                          from the root URL for as long as the root lives (D61).
+//                          from the root URL for as long as the root lives.
 //   --objectAssignment A   `shared` (default): every writer writes every object;
 //                          `per-writer`: writer w writes object ids[w % objects]
 //                          only, so writers ≤ objects means no contended object.

@@ -27,7 +27,7 @@ import type { WorkspaceKey } from './projector.js'
 import type { PoolClient } from 'pg'
 
 /**
- * G4-16b phase 4 step 3, from the QA lens's kill tests: `foldOrdinaryChain` DRIVEN DIRECTLY
+ * `foldOrdinaryChain` DRIVEN DIRECTLY
  * over real PostgreSQL, with in-memory Automerge documents for ModelMeta and
  * the segments, so each guard can be reached by the input that selects it.
  * Every test asserts a positive witness (the outcome) before any negative.
@@ -187,7 +187,7 @@ suite('foldOrdinaryChain driven directly — PostgreSQL, in-memory documents', (
     }
   })
 
-  // G4-16f (design R4-a): an OPEN model epoch forward journal holds the fold back.
+  // the model-epoch design (design R4-a): an OPEN model epoch forward journal holds the fold back.
   it('an open model epoch forward journal: skipped epoch-forward-pending, nothing created, nothing changed', async () => {
     const f = await fixture(3)
     await db.pool.query(
@@ -477,7 +477,7 @@ suite('foldOrdinaryChain driven directly — PostgreSQL, in-memory documents', (
     expect(await readOrdinaryChainFold(db.pool, WS, 'object', f.products[1]!.documentId)).toBeTruthy()
   })
 
-  // G4-16d: an old owner's late save sits BELOW a folded head's watermark,
+  // an old owner's late save sits BELOW a folded head's watermark,
   // where the pending probe cannot see it; only the projector's handover
   // re-check finds it, from the head's row. The sweep holds until that
   // re-check has run, then keeps the rows of the heads it still owes.

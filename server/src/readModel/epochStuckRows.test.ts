@@ -63,7 +63,7 @@ const quiet = () => vi.spyOn(console, 'warn').mockImplementation(() => undefined
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
-describe('G4-16j (decision b) — epoch rows stuck repointing', () => {
+describe('the large-workspace read-model work (decision b) — epoch rows stuck repointing', () => {
   it('the gauge counts the rows the query returns, and the oldest age', async () => {
     let rows: Row[] = [row('L1', 2, 700), row('L2', 5, 1_800)]
     const sampler = new EpochStuckRowsSampler(fakeDb(() => rows), () => true, () => undefined)

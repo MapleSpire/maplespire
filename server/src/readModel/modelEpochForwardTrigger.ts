@@ -15,7 +15,7 @@
 import type { WorkspaceKey } from './projector.js'
 
 /**
- * THE EVENT-DRIVEN FORWARD PASS (G4-16f): a late write on
+ * THE EVENT-DRIVEN FORWARD PASS: a late write on
  * a superseded epoch document is forwarded when a tab ASKS about it, not at
  * the next 10-minute sweep. Without it a user who types continuously while a
  * repoint is pending never converges: each latch's paused heads are past the
@@ -111,7 +111,7 @@ export interface ForwardTrigger {
    * tells a draining tab (`forwardBusy`), which then waits before it blocks
    * input: a latch started in such a window could not be served in its 2 s. */
   latchReady(key: WorkspaceKey): boolean
-  /** G4-16j: whether a latch request made NOW keeps its priority — the
+  /** whether a latch request made NOW keeps its priority — the
    * predicate `request` applies (`grantPriority`: the workspace's burst in
    * `priorityGapMs`, the process's reserved share), read without logging.
    * False: the request is served as an ordinary one (demoted). Telemetry
@@ -297,7 +297,7 @@ export function createForwardTrigger(
   /** Whether a latch asked for is granted; a demotion past the reserved
    * share is traced, and logged once per window. */
   function grantPriority(k: string, slot: Slot | undefined, at: number): boolean {
-    // The same predicate as `latchGranted` (G4-16j), so the two cannot drift.
+    // The same predicate as `latchGranted`, so the two cannot drift.
     if (priorityAllowed(slot, at)) return true
     if (slot && recentPriority(slot, at) >= priorityBurst) return false
     trace?.({ event: 'forward_trigger.latch_demoted', workspace: k })

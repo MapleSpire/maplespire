@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF (4) — the shutdown's `http` step over REAL sockets: an HTTP server
+ * the diagram-definition fixes (4) — the shutdown's `http` step over REAL sockets: an HTTP server
  * with an SSE route, a slow write route and a never-answering route, the
  * Automerge-style WebSocket upgrade (noServer, `closeAutomergeSockets`), and
  * clients holding each kind of connection open — the browser a manual test left on
@@ -116,7 +116,7 @@ const traceOf = (lines: string[]) => JSON.parse(lines.find((l) => l.includes('se
   outcome: string; totalMs: number; steps: { step: string; endMs?: number }[]
 }
 
-describe('T-DIAGDEF (4) — the http step ends with a browser connected', () => {
+describe('the diagram-definition fixes (4) — the http step ends with a browser connected', () => {
   let stack: Stack | null = null
   afterEach(async () => {
     if (stack?.server.listening) stack.server.closeAllConnections()

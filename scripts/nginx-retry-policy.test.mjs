@@ -59,7 +59,7 @@ const rejected = (report, code) => {
   }
 }
 
-test('D25: healthy two-member pool has a time budget and an exhaustive default count', () => {
+test('Owner decision: healthy two-member pool has a time budget and an exhaustive default count', () => {
   const report = inspect(sourceFor())
   accepted(report)
   assert.deepEqual(report.pools[0].members, ['sync-cell-a:3001', 'sync-cell-b:3001'])

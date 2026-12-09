@@ -373,7 +373,7 @@ export function setOverlayRotationContendedListener(listener: OverlayRotationCon
 }
 
 export function reportOverlayRotationLockContended(detail: {
-  /** `compaction`: `runWorkspaceCompaction` (G4-16i), which skips its pass. */
+  /** `compaction`: `runWorkspaceCompaction`, which skips its pass. */
   path: 'rotate' | 'recover-admitted' | 'fold' | 'compaction'
   landscapeId: string
   versionId: string

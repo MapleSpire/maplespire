@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF (1) and (2) — a deleted diagram that does not LEAVE.
+ * the diagram-definition fixes (1) and (2) — a deleted diagram that does not LEAVE.
  *
  * (1) SUMMARY workspace, a diagram created in this session then deleted from
  *     its card. The removal is durable at once (`writeSummaryLocalRegistry`
@@ -113,7 +113,7 @@ function fixture(options: { summaryOnly: boolean }) {
     deletedObjectIds: [], deletedConnectionIds: [],
   } as unknown as ModelMeta)
   const writeHead = repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
-  // T-SUM-1: the client's write target is its inbox (see bridgeSummaryDelete.test.ts).
+  // the client's write target is its inbox (see bridgeSummaryDelete.test.ts).
   kv.set('registry-inbox-url', writeHead.url)
   const registryBase = repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
   const root = repo.create<RootDoc>({
@@ -132,7 +132,7 @@ function fixture(options: { summaryOnly: boolean }) {
   return { root, meta, writeHead, registryBase }
 }
 
-describe('T-DIAGDEF — a deleted diagram leaves the client', () => {
+describe('the diagram-definition fixes — a deleted diagram leaves the client', () => {
   beforeEach(async () => {
     kv.clear()
     const { __resetBootCachedRootFallbackForTest } = await import('./bridge')

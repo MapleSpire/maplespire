@@ -112,7 +112,7 @@ describe('ci:local reproduces the runner environment', () => {
 
   it('runs the LOCAL-ONLY compat harness only behind --compat', () => {
     // The one deliberate exception to the rule above: `ci.yml` runs no
-    // browser suite, so the N-1 <-> N harness (V0-09) is not in any workflow.
+    // browser suite, so the N-1 <-> N harness is not in any workflow.
     // That is only honest while it never runs by default. Every invocation of
     // it must sit inside the `if (args.compat)` block, and nowhere else.
     const calls = [...ciLocal.matchAll(/scripts\/compat-n-1\.mjs/g)]

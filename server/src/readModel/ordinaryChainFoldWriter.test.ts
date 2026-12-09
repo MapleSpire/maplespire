@@ -120,7 +120,7 @@ describe('substituteFoldedRun', () => {
     expect(substituteFoldedRun(list, sources, 'P')).toBeNull()
   })
 
-  // G4-16f: two concurrent in-place rewrites can leave a url twice. Read
+  // two concurrent in-place rewrites can leave a url twice. Read
   // first-occurrence-kept, a duplicate does not break a run (it used to: -1,
   // the fold refused until the next publish normalised the list).
   it.each([
@@ -133,7 +133,7 @@ describe('substituteFoldedRun', () => {
   })
 })
 
-describe('spliceFoldedRunInPlace (G4-16f)', () => {
+describe('spliceFoldedRunInPlace', () => {
   const splice = (initial: string[], sources: string[]) => {
     let doc = A.from<{ list: string[] }>({ list: initial })
     let done = false

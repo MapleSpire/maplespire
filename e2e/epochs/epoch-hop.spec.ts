@@ -24,7 +24,7 @@ test.afterEach(() => {
 })
 
 /**
- * G4-16f — the Marie scenario, end to end on a real stack with
+ * the model-epoch design — the Marie scenario, end to end on a real stack with
  * `AM_MODEL_EPOCHS=on` (resident build). Tab A is Marie, tab B is Paul.
  */
 

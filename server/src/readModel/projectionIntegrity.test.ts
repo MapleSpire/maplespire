@@ -57,7 +57,7 @@ describe('readModelDefectMetricSamples', () => {
   })
 })
 
-// G4-16f C6a: what a projection that writes rows WITHOUT a stamp (the
+// the model-epoch design C6a: what a projection that writes rows WITHOUT a stamp (the
 // runner's no-health-span path) must un-seal.
 describe('kindsChangedWithoutStamp', () => {
   it('is every kind when nothing was declared', () => {

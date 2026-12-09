@@ -129,7 +129,7 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{1
 const count = value => Number.isSafeInteger(value) && value >= 0
 const finite = value => typeof value === 'number' && Number.isFinite(value) && value >= 0
 
-/** D60: the loop and convergence budgets are a p99 over the pass's whole
+/** the loop and convergence budgets are a p99 over the pass's whole
  * population — every counted loop window of one cell, every episode-partition
  * convergence — never the maximum of it. A window is one consuming read:
  * nominally 500 ms, longer for the first read of an episode and the last one.
@@ -349,7 +349,7 @@ export class RehearsalObservations {
       active += fact.activeConnections
       if (!fact.eventLoopExcluded) {
         this.maxEventLoopP99MsByService[row.service] = Math.max(this.maxEventLoopP99MsByService[row.service], fact.eventLoopP99Ms)
-        // One window over budget is a published fact, not a verdict (D60).
+        // One window over budget is a published fact, not a verdict.
         this.loopPopulation[row.service].push(fact.eventLoopP99Ms)
         if (fact.eventLoopP99Ms >= LOOP_P99_BUDGET_MS) {
           this.emit('event-loop-window-over-budget', { ...context, service: row.service, value: fact.eventLoopP99Ms,
@@ -380,7 +380,7 @@ export class RehearsalObservations {
       const key = `${phase}:${cycle}:${partition}:convergence`
       if (!count(lastWriteCompletedAt) || !finite(convergenceMs)) continue
       // Later cohort rows can only raise convergedAt, so the last write per
-      // episode-partition is its final value; a population member, not a verdict (D60).
+      // episode-partition is its final value; a population member, not a verdict.
       this.convergencePopulation.set(key, { phase, cycle, partition, convergenceMs })
       if (convergenceMs >= CONVERGENCE_P99_BUDGET_MS && !this.reportedConvergence.has(key)) {
         this.reportedConvergence.add(key)
@@ -476,7 +476,7 @@ export class RehearsalObservations {
         overBudget: convergencePopulation.steady.overBudget, allowedOverBudget: convergencePopulation.steady.allowedOverBudget })
     }
     if (failover.length !== 2) this.refuse('failover convergence population is not exactly two partitions', { failover: failover.length })
-    // convergence() skips a partition it cannot measure; under D60 a skip would
+    // convergence() skips a partition it cannot measure; under that decision a skip would
     // silently drop a member — possibly the worst one — so every recorded
     // steady episode must have contributed both partitions (correctness + QA lenses).
     for (const entry of this.episodes) {

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16f step 1 — the ordinary chain after 0.5 / 1 / 2 / 3 years, SIMULATED:
+ * the model-epoch design step 1 — the ordinary chain after 0.5 / 1 / 2 / 3 years, SIMULATED:
  * the production planner (`planOrdinaryChainFold`) and merge
  * (`foldOverlaySegmentContents`) fed the synthetic stream of
  * `g416f-model.mts`, with no database and no Automerge.
@@ -30,7 +30,7 @@
  * Automerge history, load time or memory. And it is a MODEL: its "foldable"
  * is "listed with a retired row, not current" at quiescence (see the module
  * header of `g416f-model.mts`). `--p1` adds the compaction-on posture as the
- * model encodes it since G4-16i: one compaction per simulated day, every
+ * model encodes it since the large-workspace read-model work: one compaction per simulated day, every
  * segment emptied, the replaced head retired, every emptied segment foldable
  * again (`ChainModel.compact`). Those rows stay marked `inferred`: the
  * model, checked day by day only where a P1 corpus ran (`g416f-aged-corpus.mts

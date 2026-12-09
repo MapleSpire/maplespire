@@ -19,7 +19,7 @@ import type { WorkspaceKey } from './projector.js'
 import type { Queryable } from './types.js'
 
 /**
- * ModelMeta and base-shard EPOCHS (G4-16f) — the DURABLE STATE.
+ * ModelMeta and base-shard EPOCHS — the DURABLE STATE.
  *
  * Two tables, both protocol state that `dropReadModelSchema` keeps (like the
  * retirement and fold tables):

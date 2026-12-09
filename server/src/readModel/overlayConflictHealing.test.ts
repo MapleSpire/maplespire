@@ -257,7 +257,7 @@ describe('the healing invariant — no client-written field disappears without a
     }
   })
 
-  it('CONTENTION regime, CONTROL (re-put every conflicting entity, T-G1c\'s bench behaviour): violated', () => {
+  it('CONTENTION regime, CONTROL (re-put every conflicting entity, an earlier change\'s bench behaviour): violated', () => {
     // The property can fail. Not on every seed — a re-put only orphans a write
     // when a client writes before receiving it — but on this many schedules
     // the window is hit; the count is printed with the failure if it ever is not.
@@ -296,7 +296,7 @@ describe('planWholeEntityHealing — per entity, never a deletion', () => {
     return A.merge(A.merge(joined, sLeft), sRight)
   }
 
-  it('plans ONLY the `$` entity when a same-field entity shares the sample (QA finding 2, T-G1c)', () => {
+  it('plans ONLY the `$` entity when a same-field entity shares the sample (QA finding 2, an earlier change)', () => {
     const doc = twoBranches()
     const conflicts = collectAutomergeEntityConflicts(doc.objects)
     expect([...conflicts.keys()].sort()).toEqual(['s', 'w'])
@@ -443,7 +443,7 @@ describe('healWholeEntityConflicts — the driver', () => {
     expect(recorded).toEqual([])
   })
 
-  it('returns `stale` and writes NOTHING when the document moved between the sample and the change (T-G1c residual (c))', async () => {
+  it('returns `stale` and writes NOTHING when the document moved between the sample and the change (an earlier change residual (c))', async () => {
     const fx = fixture(new Map())
     const sampled = conflicted()
     // A peer's write lands after the sample was taken (during the bases round

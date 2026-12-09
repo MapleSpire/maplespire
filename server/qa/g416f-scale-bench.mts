@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16f: the cold build (its WAL volume) and the two `search_document`
+ * the cold build (its WAL volume) and the two `search_document`
  * readers at 119 000 objects, on a SYNTHETIC corpus (the day-250 snapshot of
  * the first measurements was not kept). Synthetic objects: a name of two
  * vocabulary words and a number, a description of `--desc-words` words drawn

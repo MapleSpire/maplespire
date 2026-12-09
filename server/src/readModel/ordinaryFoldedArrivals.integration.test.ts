@@ -45,7 +45,7 @@ import { commitForwardedHeads } from './ordinaryHeadForwarding.js'
 import { recordOrdinaryChainFold } from './ordinaryChainFold.js'
 
 /**
- * G4-16b phase 4 step 4, the SQL of `ordinaryFoldedArrivals.ts` against real
+ * the large-workspace read-model work phase 4 step 4, the SQL of `ordinaryFoldedArrivals.ts` against real
  * PostgreSQL, one predicate per case. The end-to-end tests drive ONE folded
  * head in ONE workspace, so every predicate that only excludes something
  * (another workspace, an expired row already carried, an equal arrival) is invisible there.
@@ -79,7 +79,7 @@ describe('ordinaryRetiredHeadParkMs (AM_ORDINARY_RETIRED_HEAD_PARK_MS)', () => {
   })
 })
 
-describe('ordinaryHandoverRecheckMs (AM_ORDINARY_FOLD_HANDOVER_RECHECK_MS, G4-16d)', () => {
+describe('ordinaryHandoverRecheckMs (AM_ORDINARY_FOLD_HANDOVER_RECHECK_MS, the large-workspace read-model work)', () => {
   it('defaults to 2 min, accepts 0 (disabled), clamps at 1 h, and rejects garbage to the default', () => {
     expect(ordinaryHandoverRecheckMs({})).toBe(120_000)
     expect(ordinaryHandoverRecheckMs({ AM_ORDINARY_FOLD_HANDOVER_RECHECK_MS: '0' })).toBe(0)
@@ -259,7 +259,7 @@ suite('ordinaryFoldedArrivals SQL — real PostgreSQL', () => {
     await row(WS, 'conn', { collection: 'connection' }); await chunk('conn/snapshot/a', 11)
     await row(WS, 'above', { watermark: 20 });     await chunk('above/incremental/a', 20); await chunk('above/incremental/b', 21)
     await row(WS, 'equal', { watermark: 30 });     await chunk('equal/incremental/a', 30)
-    // Past retain_until and not carried: still polled (G4-16c), GC keeps it.
+    // Past retain_until and not carried: still polled, GC keeps it.
     await row(WS, 'expired', { retainMs: -1_000 }); await chunk('expired/incremental/a', 40)
     // Past retain_until and carried: nothing to poll.
     await row(WS, 'expiredcarried', { retainMs: -1_000, watermark: 45 }); await chunk('expiredcarried/incremental/a', 45)
@@ -293,7 +293,7 @@ suite('ordinaryFoldedArrivals SQL — real PostgreSQL', () => {
     await row(WS, 'synconly', { watermark: 30 });   await chunk('synconly/sync-state/peer', 15)
     await row(OTHER, 'otherws', { watermark: 30 }); await chunk('otherws/incremental/a', 16)
     const named = ['equal', 'below', 'expired', 'nochunk', 'synconly', 'otherws']
-    // An EXPIRED owed head is listed too (G4-16c: past retain_until is still
+    // An EXPIRED owed head is listed too (the large-workspace read-model work: past retain_until is still
     // polled; the handover leftover sits below the watermark, so only the
     // owed list names it).
     expect((await foldedHeadsWithArrivals(db.pool, WS, named)).map((hit) => [hit.documentId, hit.arrivalSeq, hit.watermark, hit.expired]))
@@ -421,7 +421,7 @@ suite('ordinaryFoldedArrivals SQL — real PostgreSQL', () => {
 })
 
 /**
- * The batched compare-and-sets (G4-16f): the fold record's sources in
+ * The batched compare-and-sets: the fold record's sources in
  * ONE UPDATE (`recordOrdinaryChainFold`) and the detach's advances in ONE
  * UPDATE (`advanceFoldedArrivalWatermarks`), each row still by its own
  * compare-and-set. Every write here is fenced, as production's are.

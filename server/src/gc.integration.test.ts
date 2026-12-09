@@ -29,7 +29,7 @@ describe.skipIf(!TEST_DATABASE_URL)('fenced global Automerge GC', () => {
     db = await createIsolatedSchemaDb(TEST_DATABASE_URL!, 'global_gc_worker')
     await db.pool.query(`
       -- PRODUCTION SHAPE, not just the column this suite happens to read. It
-      -- declared root_url alone, and task T-20 broke it: routing every
+      -- declared root_url alone, and task an earlier change broke it: routing every
       -- maintenance sweep through one enumerator means the query also selects
       -- landscape_id and id, and this fixture answered
       -- 'column "landscape_id" does not exist'.
@@ -79,7 +79,7 @@ describe.skipIf(!TEST_DATABASE_URL)('fenced global Automerge GC', () => {
         PRIMARY KEY (landscape_id, version_id, document_id)
       )
     `)
-    // The sweep deletes from these too (G4-16f); their rows are covered by
+    // The sweep deletes from these too; their rows are covered by
     // gc.ordinaryHeads.integration.test.ts, over the real schema.
     await db.pool.query(`CREATE TABLE read_model_adopt_watermarks (document_id TEXT PRIMARY KEY)`)
     await db.pool.query(`CREATE TABLE read_model_sealed_product_extracts (product_document_id TEXT PRIMARY KEY)`)
@@ -309,7 +309,7 @@ describe.skipIf(!TEST_DATABASE_URL)('D3 — racine GC des segments overlay reten
     )
   }, 30_000)
 
-  it('T-SUM-1 I6: an inbox with only a SYNC-STATE row is marked, not read — the sweep is not aborted', async () => {
+  it('the server-owned registry I6: an inbox with only a SYNC-STATE row is marked, not read — the sweep is not aborted', async () => {
     const now = new Date('2026-08-19T12:00:00.000Z')
     const old = new Date(now.getTime() - 2 * 86_400_000)
     const id = (url: string) => url.replace('automerge:', '')
@@ -337,7 +337,7 @@ describe.skipIf(!TEST_DATABASE_URL)('D3 — racine GC des segments overlay reten
     }
   }, 30_000)
 
-  it('T-SUM-1 I6: an ORDINARY (demoted) workspace keeps its registry inboxes and the DiagramDocs only they name', async () => {
+  it('the server-owned registry I6: an ORDINARY (demoted) workspace keeps its registry inboxes and the DiagramDocs only they name', async () => {
     const now = new Date('2026-08-19T12:00:00.000Z')
     const old = new Date(now.getTime() - 2 * 86_400_000)
     const id = (url: string) => url.replace('automerge:', '')

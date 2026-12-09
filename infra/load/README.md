@@ -101,7 +101,7 @@ running a short smoke. The aggregate JSON result deliberately keeps
 the production ingress must still be attached from a production-shaped staging
 run before declaring a supported capacity.
 
-### Load clients on another machine (G4-16 M1)
+### Load clients on another machine
 
 `sync-cell-bench.mjs --load-remote=listen --bind=<LAN IPv4>` keeps the stack,
 the gate, its criteria, the failover pause, stats sampling, calibration and

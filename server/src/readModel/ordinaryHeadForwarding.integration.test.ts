@@ -38,7 +38,7 @@ import { AutomergeResidencyLeases } from '../automergeResidency.js'
  * offline client: a fork of the retired head taken BEFORE the rotation, edited
  * while "offline", merged back.
  *
- * Every test carries a witness that the path it names ran (D33): the
+ * Every test carries a witness that the path it names ran: the
  * forwarder's own log line, `forwarded_heads` committed, the server's write
  * in the current head, or — for the paths that must NOT forward — the direct
  * projection's row.
@@ -300,7 +300,7 @@ suite('ordinary head forwarding (phase 2) — projector + PostgreSQL', () => {
    * `stop()` can leave a projection transaction open, or about to open,
    * into the next test. Measured: one was open (INSERT INTO ro_objects, the
    * content digest, ...) at a later beforeEach in every run of this file, on
-   * develop as on G4-16. A bare TRUNCATE takes ACCESS EXCLUSIVE on its tables
+   * develop as on the large-workspace read-model work. A bare TRUNCATE takes ACCESS EXCLUSIVE on its tables
    * in turn; such a transaction holding one and asking for another is a
    * deadlock (40P01), either side the victim — both were seen in one CI run.
    * The afterAll's DROP SCHEMA does the same, table after table.

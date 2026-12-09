@@ -409,7 +409,7 @@ export async function createShare(input: CreateShareInput): Promise<ShareRecord>
 }
 
 /** The public read behind GET /api/shares/:token. A share whose landscape row no
- * longer exists (an orphan left by a landscape delete before V0-03 added the
+ * longer exists (an orphan left by a landscape delete before the security hardening added the
  * cleanup) reads as NOT FOUND — decided in the same query, no second round
  * trip — so its snapshot stops being served; the row itself is left in place.
  * A NULL landscape_id (legacy row the ensureShareSchema backfill has not
@@ -557,7 +557,7 @@ export async function checkShareAudienceAccess(
       `SELECT email, issuer, email_verified FROM users WHERE id = $1`,
       [claims.userId]
     )
-    // An unverified Microsoft email proves nothing about its domain (V0-02 /
+    // An unverified Microsoft email proves nothing about its domain (the security hardening /
     // finding S1): it cannot satisfy a domain audience.
     if (!rows[0] || !emailUsableForAuthorization(rows[0])) return 'forbidden'
     const email = rows[0].email.toLowerCase()

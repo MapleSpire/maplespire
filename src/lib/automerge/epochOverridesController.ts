@@ -25,7 +25,7 @@ import {
 } from './epochOverrides'
 
 /**
- * The batch re-apply's EFFECTS (G4-16f): fetching the tab's own pending
+ * The batch re-apply's EFFECTS: fetching the tab's own pending
  * override rows, the panel's selection, "Show in diagram", the ONE re-apply
  * edit and its resolution by batch id, the undo that returns the rows to
  * pending, and the crash journal. The bridge supplies the ports

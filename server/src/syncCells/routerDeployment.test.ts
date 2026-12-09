@@ -450,7 +450,7 @@ describe('sync-cell edge router deployment', () => {
     }
   })
 
-  it('T-B3: declared partition defaults are valid and the failover harness retains its opt-in', () => {
+  it('an earlier change: declared partition defaults are valid and the failover harness retains its opt-in', () => {
     // Multi-partition deployments are protected at runtime: a declared mapping
     // mismatch is refused, and the durable topology mirror is compared before
     // Redis creation. This test keeps numeric validation over the manifest
@@ -547,7 +547,7 @@ describe('sync-cell edge router deployment', () => {
     }
   })
 
-  it('T-B3: the declared-count oracle accepts multiple partitions and rejects invalid runtime counts', () => {
+  it('an earlier change: the declared-count oracle accepts multiple partitions and rejects invalid runtime counts', () => {
     for (const value of ['1', '2', '"2"', "'2'", '${PARTITIONS:-2}', '"${PARTITIONS:-2}"', '2 # declared default']) {
       expect(() => expectValidPartitionCountDefault(value), value).not.toThrow()
     }

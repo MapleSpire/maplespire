@@ -17,7 +17,7 @@ import path from 'node:path'
 import { test, expect, request as pwRequest, type APIRequestContext, type APIResponse } from '@playwright/test'
 
 /**
- * V0-16 — authentication, org administration and permissions in a REAL browser
+ * the security hardening — authentication, org administration and permissions in a REAL browser
  * against a REAL AUTH=on server (docs/auth-setup.md). Runs in the
  * `chromium-auth` project:
  *
@@ -424,7 +424,7 @@ test.describe('auth, org administration and permissions (AUTH=on)', () => {
       const refusedWrite = await members.other.api.patch(`/api/landscapes/${admin.landscapeId}`, { data: { name: 'tenant-rename' } })
       expect(refusedWrite.status(), await text(refusedWrite)).toBe(403)
 
-      // Tenant not recorded yet (signed in before V0-02): refused under a non-empty list.
+      // Tenant not recorded yet (signed in before the security hardening): refused under a non-empty list.
       const unknown = await members.unknown.api.get(modelQuery(admin))
       expect(unknown.status(), await text(unknown)).toBe(403)
 

@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-// THE STRICT DECODE BINDING (G4-16f).
+// THE STRICT DECODE BINDING.
 //
 // StorageSubsystem.loadDoc strictly loads (A.load, the bulk-load patch) the
 // very chunks the read model's durable proof later re-reads and re-decodes in

@@ -19,7 +19,7 @@ import type { WorkspaceKey } from './projector.js'
 import type { WorkspaceCompactionDeps } from './workspaceCompaction.js'
 
 /**
- * THE RE-ATTACH A COMPACTION COULD NOT DO, RETRIED (G4-16f, 3-year bench).
+ * THE RE-ATTACH A COMPACTION COULD NOT DO, RETRIED.
  *
  * `runWorkspaceCompaction` detaches the workspace's projector, folds, and
  * re-attaches it with a `{ adopt: false }` cold build. When that re-attach

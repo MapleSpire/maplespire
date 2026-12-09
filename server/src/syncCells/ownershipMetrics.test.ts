@@ -280,7 +280,7 @@ describe('syncCellOwnershipMetricSamples', () => {
     expect(samples.map((sample) => sample.name).sort()).toEqual([...EXPECTED_SERIES].sort())
   })
 
-  it('the T-13g gauges carry the right VALUE, in both directions', () => {
+  it('an earlier change gauges carry the right VALUE, in both directions', () => {
     // `EXPECTED_SERIES` asserts the NAME, `typeOf` asserts the TYPE, and
     // neither looks at the number, so an inverted gauge (`? 1 : 0` → `? 0 : 1`)
     // needs this test. The promtool fixtures cannot see it either:

@@ -33,7 +33,7 @@ const none: ReadonlyMap<string, string | null> = new Map()
 const pinnedWinnersOf = (index: SealedWinnerIndex<V>, url: string): Record<string, V> =>
   Object.fromEntries(index.idsWonBy(url).map((id) => [id, index.pinnedValue(url, id)!]))
 
-describe('SealedWinnerIndex (G4-16f)', () => {
+describe('SealedWinnerIndex', () => {
   // T8: S1, an UNSEALED segment U, S2 — in ModelMeta order. S2 is indexed
   // FIRST (a product parked mid-session can rank before one parked earlier).
   const list = ['S1', 'U', 'S2']

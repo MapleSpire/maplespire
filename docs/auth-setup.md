@@ -70,7 +70,7 @@ only governs HTTP-layer rejection.
 | `PERFORMANCE_SEED` | `off` | `on` permits the distinct offline `seed:performance` CLI. It can create hundreds of thousands of test records and must never be enabled in production. |
 | `PLATFORM_ADMIN_BOOTSTRAP_ISSUER` + `PLATFORM_ADMIN_BOOTSTRAP_SUBJECT` | — | The first sign-in of exactly this identity `(issuer, subject)` — as stored in `users`, and shown to a signed-in user by `GET /api/auth/me` → `user.identity` — is granted `is_platform_admin` while no platform admin exists (idempotent, audited as `system`). See "Platform-admin bootstrap" below. |
 | `PLATFORM_ADMIN_BOOTSTRAP_TOKEN` | — | One-time out-of-band bootstrap (≥ 32 chars, e.g. `openssl rand -base64 32`): a signed-in user `POST`s it to `/api/auth/bootstrap-platform-admin`. Grants while no platform admin exists, once per token value. |
-| `PLATFORM_ADMIN_BOOTSTRAP_EMAIL` | — | **Deprecated (V0-02).** Still honoured, but only as the SUBJECT of a `dev` (dev-login) or `local` (password, email confirmed) identity — never against any OIDC provider's email. |
+| `PLATFORM_ADMIN_BOOTSTRAP_EMAIL` | — | **Deprecated.** Still honoured, but only as the SUBJECT of a `dev` (dev-login) or `local` (password, email confirmed) identity — never against any OIDC provider's email. |
 | `APP_URL` | `http://localhost:5173` | Public base URL of the SPA — used in emails (invite links) and OIDC redirects. |
 | `AUTH_COOKIE_SECURE` | `auto` | `on` forces the `Secure` cookie attribute; `auto` sets it when `APP_URL` is https. |
 | `SHARE_RATE_LIMIT_PER_MIN` | `120` | Per-token rate limit on the public `GET /api/shares/:token` resolution path. Over limit → `429` + `Retry-After`; the first crossing per window is audited (`share.rate_limited`). See "Share links" below. |
@@ -133,7 +133,7 @@ enabled provider id (e.g. `http://localhost:3002/api/auth/callback/google`,
 discovery document's `issuer` is a `{tenantid}`-templated string; the library substitutes
 the token's own `tid` claim before validating `iss`) — no workaround needed in this codebase.
 
-### Microsoft: allowed Entra tenants per org, and unverified emails (V0-02)
+### Microsoft: allowed Entra tenants per org, and unverified emails
 
 The Azure registration stays multi-tenant, so the `microsoft` provider admits **any**
 Entra tenant and personal accounts at sign-in. What an account may then *reach* is per
@@ -151,11 +151,11 @@ org (`server/src/auth/tenantPolicy.ts`):
   as none (workspace access through `rbac_effective_access`, the org admin console,
   invites, `org` share links), and an org-bound AI token (PAT/MCP) is refused on its
   next call. An identity whose tenant is unknown (signed in before
-  V0-02) is refused until it signs in again. The personal-accounts tenant
+  the security hardening) is refused until it signs in again. The personal-accounts tenant
   `9188040d-6c67-4c5b-b112-36a304b66dad` is never a list entry: under a non-empty list it
   is admitted only when the org's `microsoft_personal_accounts_allowed` is on (default
   off).
-- An **empty list keeps the pre-V0-02 behaviour** (every tenant and personal accounts)
+- An **empty list keeps the pre-security hardening behaviour** (every tenant and personal accounts)
   and the admin page shows a warning.
 - A change revokes the sessions of the members it newly excludes (their per-user epoch
   is bumped in the same transaction), and a change that would exclude the acting org

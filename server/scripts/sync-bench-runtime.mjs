@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * B5.16c: the bench gates (failover, load-soak) drive their stack through a
+ * the bench gates (failover, load-soak) drive their stack through a
  * handful of `docker compose` verbs — pause, unpause, `ps --status paused`,
  * `exec postgres psql`, `logs`. With `SYNC_BENCH_RUNTIME=kubernetes` the same
  * verbs are translated for the kubernetes-runtime module on a LOCAL Docker

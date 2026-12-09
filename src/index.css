@@ -159,7 +159,7 @@
   /* Same 1.66:1 rule, hue-matched to --color-warning, so the warning badge sits
      in the same family as the error one instead of borrowing `line`. */
   --color-warning-border: #FAAD53;
-  /* G4-16f: the canvas outline of an overridden offline edit. Violet, so
+  /* the canvas outline of an overridden offline edit. Violet, so
      it never reads as the orange selection accent (#D97A3D; --color-warning
      was 1.03:1 against it). */
   --color-override-outline: #7C3AED;

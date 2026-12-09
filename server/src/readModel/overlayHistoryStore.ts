@@ -324,7 +324,7 @@ export async function overlaySegmentBase(
  * the static projector restores (`objectSegments` / `connectionSegments`).
  *
  * A row at `last_projected_revision = 0` with the `'{}'` snapshot is NOT
- * returned (T-SUM-0b). `last_projected_snapshot` is `NOT NULL DEFAULT '{}'`,
+ * returned. `last_projected_snapshot` is `NOT NULL DEFAULT '{}'`,
  * and three bookkeeping writers insert rows without one: the rotation's child
  * row, `synchronizeOverlayHead` and `synchronizeOverlaySegments`. Read back,
  * such a row claims "projected, and EMPTY" for a segment nobody projected.

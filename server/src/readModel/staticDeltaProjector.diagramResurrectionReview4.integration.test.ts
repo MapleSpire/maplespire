@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF, the re-open of unprojected DiagramDocs on the static plane:
+ * the diagram-definition fixes, the re-open of unprojected DiagramDocs on the static plane:
  *
  *  - the durable re-open of unprojected DiagramDocs runs on the FIRST repair
  *    tick of a workspace after a start, then at most every
@@ -110,7 +110,7 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF — the re-open of unprojected DiagramDo
     await internal().reloadDescriptors()
     await owe(meta.documentId)
     await internal().project(descriptor(meta.documentId, 'model-meta'), meta)
-    // T-ZEROWM-4: and the ModelMeta pass its `attach` started during the call
+    // and the ModelMeta pass its `attach` started during the call
     // above (the pass's scan attaches the ModelMeta itself), which runs AFTER
     // it now — one pass of a document at a time. Its own scan attaches every
     // resident document: run later than a DiagramDoc made below, it attached

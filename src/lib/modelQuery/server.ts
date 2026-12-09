@@ -404,7 +404,7 @@ export interface DurabilityWitnessResult {
   objects: Map<string, C4Object>
   connections: Map<string, Connection>
   /** The asked overlay batch ids the server acknowledges having received
-   * (`read_model_overlay_batch_acks`, T-SUM-2b). A POSITIVE fact, usable like
+   * (`read_model_overlay_batch_acks`, the arrival-watermark work). A POSITIVE fact, usable like
    * presence whatever `absenceProvable` says: the write that batch carried
    * reached the server, so the intent it expressed is accomplished even once
    * the segment carrying the id is out of the client's sight (rotation, fold,
@@ -483,7 +483,7 @@ export async function fetchDurabilityWitness(
   // server (no `batches`) or a malformed one would otherwise read as "none of
   // your writes landed", and under `absenceProvable` the planner would replay
   // every one of them over a colleague's later deletion — the resurrection
-  // this field exists to stop (T-SUM-2b).
+  // this field exists to stop.
   if (batchIds.length > 0 && !isPlainRecord(body.batches)) return NO_WITNESS()
   // Only ids that were ASKED: an answer naming another batch proves nothing
   // about this journal.

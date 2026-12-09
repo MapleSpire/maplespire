@@ -34,7 +34,7 @@ import {
 import { SEALED_PRODUCT_EXTRACTION_VERSION } from './sealedProductCache.js'
 
 /**
- * G4-16f C5: sealed winners computed from SQL over the extract cache, and an
+ * the model-epoch design C5: sealed winners computed from SQL over the extract cache, and an
  * in-memory index that holds ids (and the values of products whose extract
  * is not committed yet) only.
  *

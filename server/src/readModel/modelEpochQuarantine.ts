@@ -27,7 +27,7 @@ import type { ReleasableQueryable } from './queryableShape.js'
 import type { Queryable } from './types.js'
 
 /**
- * THE OPERATOR'S DOOR on a quarantined forward journal (G4-16f). The forwarder
+ * THE OPERATOR'S DOOR on a quarantined forward journal. The forwarder
  * quarantines a journal that keeps failing (`modelEpochForwarder.ts`,
  * `noteJournalFailure`) and raises an alert; from then on the fold writer,
  * compaction and the roll no longer refuse on it, and its source is not
@@ -414,7 +414,7 @@ export const EPOCH_WORKSPACE_USER_TABLES = [
   'read_model_model_epoch_forwards',
   // The users' override actors.
   'read_model_model_epoch_override_actors',
-  // G4-16k's scan cursors — no user
+  // the large-workspace read-model work's scan cursors — no user
   // content, but nothing else ever removes them with their workspace.
   'read_model_overlay_clear_scans',
 ] as const

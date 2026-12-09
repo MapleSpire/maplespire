@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ORD-DOC-FIELDS: what THIS session changed in a diagram's DiagramDoc
+ * what THIS session changed in a diagram's DiagramDoc
  * fields, down to the leaf, so the write pass expresses those changes and
  * nothing else.
  *

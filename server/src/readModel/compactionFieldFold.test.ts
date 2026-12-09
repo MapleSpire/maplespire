@@ -18,7 +18,7 @@ import * as A from '@automerge/automerge'
 import { compactOverlay, foldValueInPlace } from './compaction.js'
 
 /**
- * G4-16f: compaction folds an overlay entity into its base shard FIELD BY FIELD
+ * compaction folds an overlay entity into its base shard FIELD BY FIELD
  * (`foldValueInPlace`) instead of assigning it whole. Real Automerge, no
  * database (like `compaction.test.ts`).
  *

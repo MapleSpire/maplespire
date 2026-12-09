@@ -23,7 +23,7 @@ test.afterEach(() => {
 })
 
 /**
- * G4-16f — a shard created offline into an epoch retired since, WITHOUT any
+ * the model-epoch design — a shard created offline into an epoch retired since, WITHOUT any
  * staging of the shard. Marie's tab, offline, edits an object and creates a model shard (random id: AUTH
  * off, or AUTH on with the mint reserve empty), whose pointer is written at
  * once into the meta she holds. Four rolls land meanwhile and retention

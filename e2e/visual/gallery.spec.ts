@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * Visual gallery (V0-15): three sources x two themes x the surfaces a reviewer looks at first.
+ * Visual gallery: three sources x two themes x the surfaces a reviewer looks at first.
  *
  *   sources   big-bank (the Structurizr JSON fixture) and two reference architectures from
  *             server/src/performanceSeed/referenceArchitectures.ts (commerce, banking), imported

@@ -29,7 +29,7 @@ import {
 } from './sealedProductCache.js'
 
 /**
- * G4-16f C1: the adopt tables and the sealed-product extract cache, against
+ * the model-epoch design C1: the adopt tables and the sealed-product extract cache, against
  * the real schema. Isolated schema, TEST_DATABASE_URL; skips without one.
  */
 const connection = process.env.TEST_DATABASE_URL
@@ -148,7 +148,7 @@ suite('G4-16f C1 — adopt tables and the sealed-product extract cache (real sch
 })
 
 // ------------------------------------------------------------- THE READER
-// G4-16f C4: `readSealedProductCacheHits` / `readSealedProductEntities`
+// the model-epoch design C4: `readSealedProductCacheHits` / `readSealedProductEntities`
 // against extracts the real writer wrote from documents a real Repo saved
 // through the real storage adapter.
 
@@ -303,7 +303,7 @@ suite('G4-16f C4 — the extract cache READER (real PostgreSQL, Repo, writer)', 
   }, 60_000)
 })
 
-describe('G4-16f — codePointOrder (no database)', () => {
+describe('the model-epoch design — codePointOrder (no database)', () => {
   it('orders like the UTF-8 bytes of the keys, astral above the high BMP, unlike the default sort', () => {
     const keys = ['\u{1F600}', '\u{E000}', '\u{FF5E}', 'b', 'a', '', 'ab', '\u{10000}', '\u{D7FF}']
     const bytes = [...keys].sort((x, y) => Buffer.compare(Buffer.from(x), Buffer.from(y)))

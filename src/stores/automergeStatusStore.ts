@@ -17,7 +17,7 @@ import { create } from 'zustand'
 export type AutomergeStatus = 'connecting' | 'saving' | 'ready' | 'offline' | 'error'
 
 /** What an `'error'` is known to be about, when the bridge knows
- * (T-DIAGDEF-2 B): `server-unreachable` — the boot needed the server (no
+ *: `server-unreachable` — the boot needed the server (no
  * local copy of the workspace) and no answer came. */
 export type AutomergeErrorCause = 'server-unreachable'
 

@@ -25,8 +25,8 @@ import {
 import { aiToolRegistry } from './toolRegistry.js'
 
 /**
- * V0-07: the scope catalog. `mcp` is an alias of the four fine scopes bounded
- * to the AI surface, so its reach must stay exactly what V0-01 shipped:
+ * the scope catalog. `mcp` is an alias of the four fine scopes bounded
+ * to the AI surface, so its reach must stay exactly what the security hardening shipped:
  * every method on `/api/ai/*`, nothing else.
  */
 
@@ -55,7 +55,7 @@ const PATHS = [
   '/api/ai/../platform',
 ]
 
-/** The V0-01 rule, restated independently of the catalog. */
+/** The security hardening rule, restated independently of the catalog. */
 function v001McpRule(path: string): boolean {
   const p = (path.split('?')[0] ?? '').toLowerCase()
   if (p.includes('\\') || /%(2e|2f|5c)/i.test(p) || p.split('/').some((s) => s === '.' || s === '..')) return false

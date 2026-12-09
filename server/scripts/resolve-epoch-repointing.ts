@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * Resolve a model epoch roll stuck `repointing` (G4-16f;
+ * Resolve a model epoch roll stuck `repointing` (
  * `resolveStuckRepointing` in `modelEpochRoll.ts`).
  *
  *   npm run epoch:resolve-repointing -- <landscape> <version>                 # what is stuck, nothing written

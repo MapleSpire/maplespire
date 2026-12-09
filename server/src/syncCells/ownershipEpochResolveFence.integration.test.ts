@@ -28,7 +28,7 @@ import {
 } from './ownership.js'
 
 /**
- * G4-16f — `persistLease` refuses every lease write while
+ * the model-epoch design — `persistLease` refuses every lease write while
  * `epoch:resolve-repointing` holds the workspace's fence, for EVERY intent:
  * acquisition, the in-place recovery (`recoverWorkspaceLease` calls
  * `persistLease(recovered, 'acquire')` and runs no acquisition listener) and

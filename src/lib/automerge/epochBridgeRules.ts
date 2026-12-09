@@ -15,7 +15,7 @@
 import { hasHeads } from '@automerge/automerge'
 
 /**
- * The epoch decisions the sync bridge makes (G4-16f, the live epoch hop),
+ * The epoch decisions the sync bridge makes,
  * out of `bridge.ts` so each is unit-tested — the bridge only wires them to
  * its state.
  */

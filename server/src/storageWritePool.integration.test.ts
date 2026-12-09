@@ -18,7 +18,7 @@ import pg from 'pg'
 import { storageWriteApplicationName, storageWritePoolConfig } from './dbConfig.js'
 
 /**
- * G4-16d: the storage WRITE pool's ceilings do what `storageWritePoolConfig`
+ * the storage WRITE pool's ceilings do what `storageWritePoolConfig`
  * says, against a real PostgreSQL — they ride the startup packet, so a
  * connection is born with them. What the handover barrier relies on: an old
  * owner's save cannot run, nor sit open, for ever, and its connection is

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-1 exits (2), (3) and (5), against a real PostgreSQL and a real
+ * the server-owned registry exits (2), (3) and (5), against a real PostgreSQL and a real
  * Automerge repo, through the projector's real dispatcher (`project()`).
  *
  * The oracles are DOCUMENT CONTENT and ROWS, never emitted SQL: which head an

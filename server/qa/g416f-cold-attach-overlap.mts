@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16f cold-attach reductions:
+ * the model-epoch design cold-attach reductions:
  * the cold build's DECODE + ROW WRITES at an object count the aged-corpus
  * harness cannot reach in reasonable time (119 000 objects, ~3 years at the
  * rate of the day-250 corpus), serial or overlapped (P4, a streamed cold

@@ -54,7 +54,7 @@ describe('planRegistryWrites', () => {
     })
   })
 
-  it('T-ORD-CREATE-LOSS: leaves alone an entry the store lacks that this session did not remove', () => {
+  it('the concurrent-creation fix: leaves alone an entry the store lacks that this session did not remove', () => {
     const plan = planRegistryWrites({
       registrySummaryOnly: false,
       storeDiagramIds: ['kept'],

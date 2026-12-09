@@ -25,7 +25,7 @@ import type { Queryable } from './types.js'
 import { guardIdleClientErrors } from '../db/poolErrorGuard.js'
 
 /**
- * G4-16b phase 4 step 2: the fold RECORD (`recordOrdinaryChainFold`) and the
+ * the fold RECORD (`recordOrdinaryChainFold`) and the
  * schema behind it, against PostgreSQL. Most of these began as the QA lens's
  * kill tests: each pins a clause no other test could fail on.
  *
@@ -214,7 +214,7 @@ suite('the fold record (PostgreSQL)', () => {
     expect(await oids()).toEqual(before)
   })
 
-  it('G4-16e origin: the rotator writes rotation, a fold product fold-product; an older schema is backfilled ONCE from the fold records', async () => {
+  it('the large-workspace read-model work origin: the rotator writes rotation, a fold product fold-product; an older schema is backfilled ONCE from the fold records', async () => {
     const origins = async () => Object.fromEntries((await pool!.query<{ document_id: string; origin: string | null }>(
       `SELECT document_id, origin FROM read_model_ordinary_head_retirements WHERE landscape_id = $1 ORDER BY document_id`,
       [WS.landscapeId],
@@ -505,7 +505,7 @@ suite('abandon and sweep (PostgreSQL)', () => {
     expect(await ids()).toEqual(['P1', 'P2', 's3'])
   })
 
-  it('sweep keeps a row named in `keep` (owed a handover re-check, G4-16d), whatever else holds, and takes it once it is not', async () => {
+  it('sweep keeps a row named in `keep` (owed a handover re-check, the large-workspace read-model work), whatever else holds, and takes it once it is not', async () => {
     await chain()
     await expire(['s1', 's2', 'P1', 's3'])
     expect(await inTx((tx) => sweepOrdinaryChainFoldRows(tx, WS, 'object', undefined, ['s1'])))

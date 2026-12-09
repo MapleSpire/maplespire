@@ -56,7 +56,7 @@ describe('server shard resolution', () => {
   })
 })
 
-/** The diagnosis shape (G4-16f q1): every find has its OWN timeout, started
+/** The diagnosis shape: every find has its OWN timeout, started
  * when the find is called, and the loads behind them run one at a time (a
  * synchronous `A.load` each, on the one event loop). */
 function serialLoads(loadMs: number, timeoutMs: number) {
@@ -71,7 +71,7 @@ function serialLoads(loadMs: number, timeoutMs: number) {
   })
 }
 
-describe('resolveWithBoundedConcurrency (G4-16f diagnosis q1)', () => {
+describe('resolveWithBoundedConcurrency', () => {
   const items = Array.from({ length: 12 }, (_, index) => index)
 
   it('control: every find started at once times out on the SUM of the loads', async () => {

@@ -14,7 +14,7 @@
 
 /**
  * THE GRACEFUL SHUTDOWN SEQUENCE of `index.ts`, as one function of its
- * resources (T-ZEROWM-2 (2)): what used to be an inline closure in `main`,
+ * resources (the zero-watermark fixes (2)): what used to be an inline closure in `main`,
  * which no test could import, so its ORDER was never measured. `index.ts`
  * hands it closures over the real resources; `serverShutdown.integration.test.ts`
  * hands it real ones (Repo on the PostgreSQL storage adapter, residency,
@@ -35,7 +35,7 @@
  *     Automerge drain (sockets, residency, final flush); the change hub; HTTP
  *     (which waits for the HTTP handlers, against an absolute deadline from
  *     the signal — `httpShutdown.ts`);
- *  4. the LATE-WRITE flush (T-DIAGDEF): an HTTP handler
+ *  4. the LATE-WRITE flush: an HTTP handler
  *     that finished AFTER the Automerge drain's final flush wrote into the
  *     Repo after it; that write must be durable before the lease goes, or the
  *     next owner loads without a write the client was answered 200 for.
@@ -120,7 +120,7 @@ export function runGracefulShutdown(signal: string, resources: GracefulShutdownR
   }
   return (async () => {
     log(`[server] ${signal} received; draining HTTP and Automerge connections`)
-    // Armed FIRST: before T-ZEROWM-2 it was armed after the
+    // Armed FIRST: before the zero-watermark fixes it was armed after the
     // synchronous intake steps, so one of them throwing left no forced exit
     // while `index.ts` said "forced-exit deadline remains active".
     const forcedExit = setTimeout(() => {
@@ -146,7 +146,7 @@ export function runGracefulShutdown(signal: string, resources: GracefulShutdownR
       // active one finish before closing the repo or its PostgreSQL session.
       await step('maintenance drain', resources.drainMaintenance)
       const drainResults = await Promise.allSettled([
-        // T-ZEROWM (B): AFTER the static projector's stop, which drains its
+        // the zero-watermark fixes (B): AFTER the static projector's stop, which drains its
         // in-flight rotations (bounded) — a rotation verifies its ModelMeta
         // is durable through this decoder before it marks itself `published`;
         // closed under it, it would be left `admitted` until the next boot.
@@ -162,7 +162,7 @@ export function runGracefulShutdown(signal: string, resources: GracefulShutdownR
       // Keep ownership until forced process exit; never compare-release on an
       // allSettled result that did not certify transport closure and flush.
       if (failedDrains.length) throw new AggregateError(failedDrains.map(result => result.reason), 'Server drain incomplete; ownership retained')
-      // T-ZEROWM-2 (2), MEASURED (`serverShutdown.integration.test.ts`): the
+      // the zero-watermark fixes (2), MEASURED (`serverShutdown.integration.test.ts`): the
       // static projector releases its leases AFTER its own drain, so the
       // evictions they start begin AFTER the Automerge drain's residency step
       // above (≈ 200 ms later past a 200 ms ceiling, ≈ 600 ms with a pass held

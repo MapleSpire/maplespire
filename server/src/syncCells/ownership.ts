@@ -1857,7 +1857,7 @@ export class ReconcilePassDeadlineError extends Error {
   constructor(readonly phase: string, readonly deadlineMs: number) {
     super(
       `The reconcile pass exceeded its ${deadlineMs} ms deadline during ${phase} and was abandoned. `
-      + 'Per-statement ceilings bound each query (task T-B4q); this bounds the pass they add up to.',
+      + 'Per-statement ceilings bound each query; this bounds the pass they add up to.',
     )
     this.name = 'ReconcilePassDeadlineError'
   }
@@ -2244,7 +2244,7 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
         cellId: this.config.cellId,
         statementTimeout: this.effectiveCeilings.statementTimeout,
         lockTimeout: this.effectiveCeilings.lockTimeout,
-        consequence: 'one blocked statement freezes every later reconciliation; see task T-B4q',
+        consequence: 'one blocked statement freezes every later reconciliation; see task an earlier change',
       }))
     }
   }
@@ -4126,7 +4126,7 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
     lease: LocalLease,
     intent: 'acquire' | 'repair',
   ): Promise<void> {
-    // THE EPOCH-RESOLVE FENCE (G4-16f). While
+    // THE EPOCH-RESOLVE FENCE. While
     // `epoch:resolve-repointing` holds `maintenance:epoch-resolve-repointing:`
     // in `write_fence`, its network-less Repo is rewriting the root: NO lease
     // may be written — not an acquisition, not the in-place RECOVERY (which

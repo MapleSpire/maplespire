@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { QUARANTINE_CLI_HELP, parseQuarantineCommand } from './modelEpochQuarantine.js'
 
 /**
- * G4-16f: the quarantine CLI's arguments. A bare `--release`
+ * the quarantine CLI's arguments. A bare `--release`
  * used to fall into LIST mode (the operator believed they had released);
  * `--release` and `--discard` together silently picked one.
  */

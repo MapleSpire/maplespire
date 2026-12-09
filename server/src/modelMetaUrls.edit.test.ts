@@ -30,7 +30,7 @@ import { extractModelEntities } from './readModel/projectorService.js'
 import { collectReferencedUrls } from './maintenance/workspaceFsck.js'
 
 /**
- * G4-16f — the in-place list edit of `modelMetaUrls.ts`: unreadable
+ * the model-epoch design — the in-place list edit of `modelMetaUrls.ts`: unreadable
  * elements, the prefix/suffix trim, the op
  * order against the code it replaced, the cut-over's fidelity, the dedupe.
  */

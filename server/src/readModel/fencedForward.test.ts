@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-/** T-SUM-1 milestone D: the pure half of the fenced-change forwarding. */
+/** the pure half of the fenced-change forwarding. */
 
 import { describe, expect, it } from 'vitest'
 import * as A from '@automerge/automerge'

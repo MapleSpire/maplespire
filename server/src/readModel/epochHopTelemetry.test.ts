@@ -56,7 +56,7 @@ function unprovenCycle(t: EpochHopTelemetry, c: ReturnType<typeof clock>, meta: 
   }
 }
 
-describe('G4-16j — latch asks by outcome', () => {
+describe('the large-workspace read-model work — latch asks by outcome', () => {
   it('each outcome is counted under its own label, zero-filled', () => {
     const t = new EpochHopTelemetry()
     const zero = t.samples()
@@ -90,7 +90,7 @@ describe('G4-16j — latch asks by outcome', () => {
   })
 })
 
-describe('G4-16j — the trigger tells a granted latch from a demoted one', () => {
+describe('the large-workspace read-model work — the trigger tells a granted latch from a demoted one', () => {
   it('latchGranted is the predicate request applies: past the burst in the gap, demoted', async () => {
     const c = clock()
     const trigger = createForwardTrigger(async () => undefined, { now: c.now, sleep: async () => undefined, priorityBurst: 2 })
@@ -153,7 +153,7 @@ describe('G4-16j — the trigger tells a granted latch from a demoted one', () =
   })
 })
 
-describe('G4-16j — latch hold histogram', () => {
+describe('the large-workspace read-model work — latch hold histogram', () => {
   it('a hold lands in every bucket at or above it, in _sum and in _count', () => {
     const t = new EpochHopTelemetry()
     t.recordLatch('granted', 30) // 0.03 s
@@ -185,7 +185,7 @@ describe('G4-16j — latch hold histogram', () => {
   })
 })
 
-describe('G4-16j — durable-heads answers by epoch outcome', () => {
+describe('the large-workspace read-model work — durable-heads answers by epoch outcome', () => {
   it('forwarded, forward_pending and epoch_retired on any ask; a forwarded:false answer is none of them', () => {
     const t = new EpochHopTelemetry()
     t.recordAnswers([
@@ -215,7 +215,7 @@ describe('G4-16j — durable-heads answers by epoch outcome', () => {
   })
 })
 
-describe('G4-16j — the stalled-hop gauge', () => {
+describe('the large-workspace read-model work — the stalled-hop gauge', () => {
   const gauge = (t: EpochHopTelemetry) => valueOf(t.samples(), 'maplespire_model_epoch_hop_stalled_metas')
 
   it('three unproven hop cycles in the hour raise it; two do not', () => {
@@ -384,7 +384,7 @@ describe('G4-16j — the stalled-hop gauge', () => {
   })
 })
 
-describe('G4-16j — the route\'s recorder', () => {
+describe('the large-workspace read-model work — the route\'s recorder', () => {
   it('names the asked workspace in the crossing log line', async () => {
     const c = clock()
     const lines: string[] = []
@@ -536,7 +536,7 @@ describe('G4-16j — the route\'s recorder', () => {
 
   it('the durable-heads route calls the recorder, with the latch outcome, after its answer (source pin)', async () => {
     // The weak form (nothing in CI mounts index.ts): the CALL is pinned, not
-    // its behaviour — that is what the real-stack check of G4-16j covers.
+    // its behaviour — that is what the real-stack check of the large-workspace read-model work covers.
     const source = await readFile(path.resolve(import.meta.dirname, '..', 'index.ts'), 'utf8')
     const route = source.split("app.post('/api/automerge/durable-heads'")[1]?.split('app.post(')[0] ?? ''
     expect(route).toMatch(/res\.json\(\{ documents: acknowledged[\s\S]*recordDurableHeadsTelemetry\(\{[\s\S]*latchOutcome\(waited, acknowledged\)/)

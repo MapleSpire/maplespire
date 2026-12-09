@@ -90,7 +90,7 @@ interface MetaLike {
   editsObjectShardUrls?: string[]
   editsConnectionShardUrl?: string
   editsConnectionShardUrls?: string[]
-  /** T-SUM-1: the client registry inboxes of a summary workspace. */
+  /** the client registry inboxes of a summary workspace. */
   registryInboxUrls?: unknown
 }
 interface RegistryShardLike {
@@ -2042,7 +2042,7 @@ export class WorkspaceDocIndex {
           // A reference closure — what either copy names (`readMetaUrlsUnion`).
           for (const u of readMetaUrlsUnion(meta, 'editsObjectShardUrl') ?? []) await reference(u)
           for (const u of readMetaUrlsUnion(meta, 'editsConnectionShardUrl') ?? []) await reference(u)
-          // T-SUM-1 (5): the clients' registry inboxes. A random-id inbox (the
+          // the server-owned registry (5): the clients' registry inboxes. A random-id inbox (the
           // minted reserve was empty, e.g. offline) is admitted only through
           // this trusted pointer; a minted one also verifies by its MAC.
           for (const u of Array.isArray(meta.registryInboxUrls) ? meta.registryInboxUrls : []) {

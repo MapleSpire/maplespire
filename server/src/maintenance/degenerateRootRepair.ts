@@ -45,7 +45,7 @@ export interface DegenerateRootAudit extends RootRepairPlan {
   /** Present when the version has a `read_model_static_workspaces` row — the
    * SAME predicate the plan already uses (`static_source !== null`, the
    * `registrySummaryOnly` option below). The rotated root must keep the
-   * summary contract fields (D2): guarding them with `sparseDraft` silently
+   * summary contract fields: guarding them with `sparseDraft` silently
    * demoted a rotated performance/promoted root to the ordinary contract —
    * unbounded walk, full client materialisation, and a root the fsck
    * `summary-static-coherence` check flags as a degraded hybrid. */
@@ -103,7 +103,7 @@ function isModelMeta(value: PlainDocument): boolean {
 }
 
 function isRegistry(value: PlainDocument): boolean {
-  // T-SUM-1: a client registry INBOX has the same shape but is not a registry
+  // a client registry INBOX has the same shape but is not a registry
   // shard of the root — it is declared in ModelMeta and folded by the server.
   if (value.registryInbox === 1) return false
   return value.diagrams !== null && typeof value.diagrams === 'object' && !Array.isArray(value.diagrams)
@@ -421,7 +421,7 @@ export async function repairDegenerateRoots(
           diagramCount: Number(version.parent_diagram_count),
         }
       : undefined
-    // D2: the summary contract follows the STATIC row, not the sparse-draft
+    // the summary contract follows the STATIC row, not the sparse-draft
     // audit — the same predicate as the plan's `registrySummaryOnly` below. A
     // sparse draft counts its PARENT's diagrams (its baseline lives in the
     // parent's read model); every other static workspace counts its own.

@@ -419,7 +419,7 @@ export async function ensureRbacSchema(pool: Pool): Promise<void> {
 
         SELECT id INTO v_org_scope_id FROM scopes WHERE org_id = v_org_id AND kind = 'org';
 
-        -- V0-02: an Entra identity the owning org's tenant allowlist refuses
+        -- an Entra identity the owning org's tenant allowlist refuses
         -- has no access there at all — neither the admin bypass nor a team
         -- grant (auth/tenantPolicy.ts, the same predicate).
         IF NOT EXISTS (

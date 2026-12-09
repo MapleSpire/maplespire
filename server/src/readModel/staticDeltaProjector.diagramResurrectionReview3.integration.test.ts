@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF, the third hardening round of the static plane's diagram
+ * the diagram-definition fixes, the third hardening round of the static plane's diagram
  * resurrection. Each case is labelled; its tests carry the label:
  *
  *  - I2 a `CREATE INDEX CONCURRENTLY` interrupted by `lock_timeout` leaves an
@@ -160,7 +160,7 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF third hardening round — the static pla
     await registerStaticReadModelDocuments(database.pool, WS, [{ documentId: meta.documentId, kind: 'model-meta' }])
     await (projector as unknown as { reloadDescriptors(): Promise<void> }).reloadDescriptors()
     const walk = vi.spyOn(projector as unknown as { reopenUnprojectedDiagramDocuments: (...a: unknown[]) => Promise<number> }, 'reopenUnprojectedDiagramDocuments')
-    // T-ZEROWM-4: the queue revision is bumped BEFORE the change, and
+    // the queue revision is bumped BEFORE the change, and
     // the passes the change starts settle before the direct one. This Repo has
     // no storage, so a change bumps no queue revision; and the ModelMeta is
     // listened from the first pass on (its scan attaches it). A listener pass

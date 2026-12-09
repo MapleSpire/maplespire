@@ -27,7 +27,7 @@ import type { ReleasableQueryable } from './queryableShape.js'
 import type { Queryable } from './types.js'
 
 /**
- * THE EPOCH SWEEP between two compaction passes (G4-16f: late writes are
+ * THE EPOCH SWEEP between two compaction passes (late writes are
  * forwarded within one event or sweep): a late write on a
  * superseded epoch document no longer waits for the next nightly pass. Every
  * {@link MODEL_EPOCH_SWEEP_INTERVAL_MS}, for each workspace this cell owns

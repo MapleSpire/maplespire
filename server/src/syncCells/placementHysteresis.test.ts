@@ -461,7 +461,7 @@ describe('invalid and unavailable facts fail closed', () => {
     facts.claimCoverageCurrent = false; refusal(input, 'unknown-signal')
     facts.claimCoverageCurrent = true; facts.missingContentDocuments = 1; refusal(input, 'unknown-signal')
   })
-  it('allows positive recent content with incomplete coverage, matching T-14b', () => {
+  it('allows positive recent content with incomplete coverage, matching an earlier change', () => {
     const input = fixture([seed('subject', 0, { active: true }), seed('one', 0), seed('two', 0), seed('three', 0), seed('peer', 1)])
     allFrames(input, frame => { frame.workspaces[0]!.activity.verdict.facts!.claimCoverageCurrent = false })
     expect(admitPlacementProposal(input, NOW).kind).toBe('admit')

@@ -259,7 +259,7 @@ export function loadSoakOverrides(argv) {
 }
 
 /**
- * The G4-16b A/B ARM, load-soak leg only: `--ordinary-head-rotation=off|shadow|on`,
+ * The large-workspace read-model work A/B ARM, load-soak leg only: `--ordinary-head-rotation=off|shadow|on`,
  * with optional `--ordinary-head-max-actors=N` / `--ordinary-head-max-changes=N`
  * (command line only) and `--follow-write-head=on|off` (or the gate's own
  * `SYNC_LOAD_FOLLOW_WRITE_HEAD`).
@@ -313,7 +313,7 @@ export function ordinaryHeadRotationArm(argv, env = process.env) {
 }
 
 /**
- * G4-16h, load-soak leg only: `--promoted-takeover=on|off`. On, the posture
+ * the large-workspace read-model work, load-soak leg only: `--promoted-takeover=on|off`. On, the posture
  * soak rehearsal adds a second 12 000-object workspace on partition zero,
  * PROMOTES it to summary before the takeover, measures both arms' freshness
  * from the one takeover and stops after the failover episode (no soak). The
@@ -1167,7 +1167,7 @@ async function main() {
       // arms calibrate with the same environment.
       calibrationStage = await runIsolatedCalibrationStage({ env: { ...process.env, ...env,
         ...(remoteOptions ? remoteLoadEnvironment(null, legEnv.SYNC_FAILOVER_ROUTER_PORT, env) : {}),
-        // G4-16h: the five-object calibration is the same with or without it.
+        // the five-object calibration is the same with or without it.
         SYNC_LOAD_PROMOTED_TAKEOVER: '' }, image, posture,
         services: leg.services, compose,
         inspectPosture: (project, childEnv) => inspectRunningPosture(project, leg.services, postureConfig, childEnv),
@@ -1202,7 +1202,7 @@ async function main() {
       // boot (the gate's own selection, `--preselect-workspaces`), then
       // recreate the three cells with the arm. Both arms take this path, so
       // both have the same history: one boot, one preselection, one recreate.
-      // An UNARMED run (e.g. the historic G4-7 runs) has none of the three: its
+      // An UNARMED run (e.g. the historic the capacity bench runs) has none of the three: its
       // serving cells are the processes that created the hot workspaces, and
       // it is not a control for either arm.
       process.stderr.write('[bench] ordinary-head rotation arm: preselecting the two hot workspaces\n')

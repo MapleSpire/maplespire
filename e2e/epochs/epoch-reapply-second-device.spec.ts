@@ -23,7 +23,7 @@ test.afterEach(() => {
 })
 
 /**
- * G4-16f — Marie's rows on a SECOND device that never wrote (AUTH on: the
+ * the model-epoch design — Marie's rows on a SECOND device that never wrote (AUTH on: the
  * server lists a user's rows by the actors her devices recorded). Device 1 edits two fields offline; a roll; Paul (another
  * user) edits the same fields; device 1 reconnects and is offered the rows.
  * Device 2 — another browser profile of Marie, with no actor of its own —

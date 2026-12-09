@@ -13,8 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * GATE G5 — the INBOUND EDGE into the projection mutex (task T-G5, decisions D8
- * and D16).
+ * GATE G5 — the INBOUND EDGE into the projection mutex.
  *
  * WHY THE EXISTING RULE HAD TO BE REWRITTEN BEFORE ADDING KEYS TO IT. The
  * subsystem documents "exactly ONE global lock order: `read-model-projection:`
@@ -22,8 +21,8 @@
  * below) encodes it as: never take the projection xact
  * lock while holding ANY session lock.
  *
- * That encoding is STRONGER than the invariant it protects, and D8's arbitration
- * measured the consequence: the maintenance lock D8 introduces —
+ * That encoding is STRONGER than the invariant it protects, and the owner decision's arbitration
+ * measured the consequence: the per-workspace maintenance lock introduces —
  * `maintenance-workspace:<job>:<lid>:<vid>`, held at session scope on the
  * coordinator's own client — is taken OUTSIDE any projection transaction, and a
  * maintenance job that then does a projection takes the projection mutex WHILE
@@ -215,7 +214,7 @@ export interface LifecycleRotationEdge {
 }
 
 /**
- * GATE G4-16f — the `overlay-rotation:` ↔ LIFECYCLE
+ * GATE the model-epoch design — the `overlay-rotation:` ↔ LIFECYCLE
  * edge. The compaction pass holds both rotation keys (session) and the epoch
  * step then asks for the lifecycle lock; a promotion or demotion holds the
  * lifecycle lock and its static publish takes the rotation key
@@ -279,7 +278,7 @@ export interface ModelEpochRotationEdge {
 }
 
 /**
- * GATE G4-16f — the `overlay-rotation:` ↔ `model-epoch:`
+ * GATE the model-epoch design — the `overlay-rotation:` ↔ `model-epoch:`
  * edge, REGISTERED. Compaction holds both rotation keys and then its epoch
  * step and its forwarder take the `model-epoch:` key; the epoch sweep now does
  * the same, in the same order (object, connection, model-epoch), so the fold
@@ -328,11 +327,11 @@ export function modelEpochRotationEdges(calls: readonly LockEdgeCall[]): { edges
  * The keys this subsystem is allowed to acquire at all, for the gate that checks
  * a NEW one was thought about.
  *
- * Not an ordering — a REGISTRY. D8 adds `maintenance-workspace:`; anything else
+ * Not an ordering — a REGISTRY. The maintenance lock adds `maintenance-workspace:`; anything else
  * appearing in a statement stream is a key nobody has reasoned about, and the
  * reasoning is what this whole gate exists to force.
  *
- * G4-16f adds `model-epoch:` (`modelEpochRoll.ts`, the epoch roll and its
+ * the model-epoch design adds `model-epoch:` (`modelEpochRoll.ts`, the epoch roll and its
  * forwarder). The reasoning, as this gate asks: it is a SESSION try-lock taken
  * on its own client, never from inside a projection transaction (no inbound
  * edge), and the row transactions run under it assert the write fence on the

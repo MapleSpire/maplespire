@@ -478,7 +478,7 @@ describe.skipIf(!TEST_DATABASE_URL)('real PostgreSQL backup and restore drill', 
     }
   }, 180_000)
 
-  it('an INVALID index in the source: the restore still verifies AND the finding is counted (G4-16f M1)', async () => {
+  it('an INVALID index in the source: the restore still verifies AND the finding is counted', async () => {
     // The state a deferred 0006 drop leaves (readModel/schema.ts):
     // DROP INDEX CONCURRENTLY marks the index invalid, then times out waiting
     // for an older transaction. pg_dump does not export it (measured

@@ -44,7 +44,7 @@ import { durabilityWitnessPayload } from './queries.js'
 import { compactionFleet, divergenceEligible, ensureServedForReadiness, readRouteServes } from './fleetServing.js'
 
 /**
- * G4-16f C6-1: VERIFY-AND-ADOPT IN SHADOW, with the real projector, real
+ * the model-epoch design C6-1: VERIFY-AND-ADOPT IN SHADOW, with the real projector, real
  * residency leases, a real Repo over the PostgreSQL storage adapter and the
  * real schema. A corpus primed by a first projector (rotation and fold on,
  * sealed products parked, deltas after its cold build) is taken over by a
@@ -686,7 +686,7 @@ interface AttachOptions {
   timers?: boolean
   /** C6-2b: the projector's `onServing` hook. */
   onServing?: () => void
-  /** T-DIAGDEF-2: the attach's own Repo, before the attach starts. */
+  /** the attach's own Repo, before the attach starts. */
   onRepo?: (repo: Repo) => void
 }
 
@@ -1124,7 +1124,7 @@ suite('verify-and-adopt ON (G4-16f C6-2a) — the claim and the background attac
     }
   }, 300_000)
 
-  it('T-DIAGDEF-2: a registry shard appended to the root AFTER B1 read it, before the root watcher: its later edits are projected', async () => {
+  it('the diagram-definition fixes: a registry shard appended to the root AFTER B1 read it, before the root watcher: its later edits are projected', async () => {
     const log = logLines()
     let p2: AttachRun | null = null
     try {
@@ -1281,7 +1281,7 @@ suite('verify-and-adopt ON (G4-16f C6-2a) — the claim and the background attac
         if (c.name !== 'B1 root resolve') expect(run.leasedAtMost, `${c.name}: it held leases`).toBeGreaterThan(0)
         expect(run.listeners(), `${c.name}: no change listener left`).toBe(0)
         expect(run.projectorLeases(), `${c.name}: no lease left`).toBe(0)
-        // Witness (B4 on: the health beat was armed before the failure).
+        // Witness (the health beat was armed before the failure).
         if (c.stage === 'B4' || c.stage === 'B5') expect(run.armedTimers, `${c.name}: it armed timers`).toBeGreaterThan(0)
         expect([...run.liveTimers.values()].map((stack) => stack.split('\n').slice(2, 6).join(' | ')), `${c.name}: no timer left armed`).toEqual([])
         expect(hasSealedProductCacheWriter(WS), `${c.name}: no writer registered`).toBe(false)
@@ -1351,7 +1351,7 @@ suite('verify-and-adopt ON (G4-16f C6-2a) — the claim and the background attac
         fleet = new ProjectorFleet(proxied, async () => ws.rootUrl, {
           fallbackRootUrl: ws.rootUrl, db: pool, residency, ordinaryHeadRotation: config(), adopt: 'on',
         })
-        // C6-2b: a plain ensure resolves at SERVING (before B3); the attach's
+        // C6-2b: a plain ensure resolves at SERVING; the attach's
         // own outcome is `until: 'attached'`.
         const servedAt = fleet.ensure(WS)
         const ensured = fleet.ensure(WS, { until: 'attached' })

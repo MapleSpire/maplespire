@@ -42,7 +42,7 @@ import type { DueWorkClaim } from './dueWork.js'
  * overlap. A fake clock the test advances by hand decides the interleaving
  * itself, so the mutant that removes the gate would still pass.
  */
-describe('compaction queue (T-28f)', () => {
+describe('compaction queue', () => {
   const WS = (n: number): CompactionQueueWorkspace => ({ landscapeId: `land-${n}`, versionId: `ver-${n}` })
   const keyOf = (w: CompactionQueueWorkspace) => `${w.landscapeId}/${w.versionId}`
 

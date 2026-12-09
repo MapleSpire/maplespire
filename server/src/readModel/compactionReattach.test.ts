@@ -102,7 +102,7 @@ function harness(script: Step[], over: Partial<CompactionReattachDeps> = {}) {
 const sample = (supervisor: CompactionReattachSupervisor, name: string) =>
   compactionReattachMetricSamples(supervisor).find((s) => s.name === name)!.values
 
-describe('CompactionReattachSupervisor (G4-16f, a failed compaction re-attach)', () => {
+describe('CompactionReattachSupervisor', () => {
   beforeEach(() => { vi.useFakeTimers({ now: 0 }); depthViolations.length = 0 })
   afterEach(() => {
     vi.useRealTimers()

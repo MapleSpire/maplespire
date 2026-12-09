@@ -115,7 +115,7 @@ function resetEnv(): void {
  * and then raise the cleanup-failed alert for a request the fence refused
  * correctly. These arms pin the classification.
  */
-describe('rollbackForkedDocuments — a fence refusal is its own outcome (B2-5d)', () => {
+describe('rollbackForkedDocuments — a fence refusal is its own outcome', () => {
   const undeletedTotal = () => forkRollbackMetricSamples()[0]!.values[0]!.value
   beforeEach(() => {
     resetForkRollbackCountersForTest()

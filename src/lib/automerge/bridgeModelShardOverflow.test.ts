@@ -251,7 +251,7 @@ describe('model-shard overflow publishes its pointer only after the server holds
 
     await expect.poll(() => createdObjectShards.length, POLL).toBe(1)
     expect(read(ws.modelMeta).objectShardUrls).toEqual([ws.objectShard.url, createdObjectShards[0].url])
-    // G4-16f: ALSO journaled, `unminted`, until the
+    // ALSO journaled, `unminted`, until the
     // server acknowledges the shard — then dequeued.
     const created = createdObjectShards[0]
     // With the hash of the shard's FIRST change,
@@ -468,7 +468,7 @@ describe('model-shard overflow publishes its pointer only after the server holds
     expect(useModelStore.getState().objects.map((o) => o.id).sort()).toEqual(['o1', 'o2', 'o3'])
   })
 
-  it('G4-16f: on a SCALAR-ruled ModelMeta (an epoch meta) "already carried" is read from the ruling list, not the frozen mirror', async () => {
+  it('the model-epoch design: on a SCALAR-ruled ModelMeta (an epoch meta) "already carried" is read from the ruling list, not the frozen mirror', async () => {
     // The pointer was published after the epoch's birth: it is in the scalar
     // list only. Read raw, the frozen text mirror would call it unpublished
     // and hold it again (`bridge.ts` isPublished).

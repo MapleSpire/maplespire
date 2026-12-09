@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16l test 8: the resident debt driver on a fake clock. Every delay is a
+ * the large-workspace read-model work test 8: the resident debt driver on a fake clock. Every delay is a
  * LITERAL (a bound derived from the constant under test agrees with any
  * value it is given).
  */
@@ -59,7 +59,7 @@ function driverWith(over: {
   return { driver, attempt, at, warn }
 }
 
-describe('residentDebtDriver (G4-16l, test 8)', () => {
+describe('residentDebtDriver', () => {
   beforeEach(() => { vi.useFakeTimers({ now: 1_000_000 }) })
   afterEach(() => { vi.useRealTimers() })
 

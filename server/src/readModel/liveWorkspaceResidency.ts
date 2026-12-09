@@ -32,7 +32,7 @@ import { ProjectorCompactionInProgressError } from './projectorService.js'
  * tells. WITHOUT cells every workspace is this process's own, and the adapter
  * tells it of every frame its gates accepted (`buildAcceptedFrameResidency`):
  * a full-model browser syncs and never reads, so a restart left its workspace
- * unprojected for as long as nobody read it (T-ORD-UNATTACHED). It never
+ * unprojected for as long as nobody read it. It never
  * decodes a payload (the gate's hot-path rule), never awaits
  * inside the gate, never throws, and asks the fleet at most once per workspace
  * per `throttleMs`.
@@ -128,7 +128,7 @@ export interface LiveWorkspaceResidencySnapshot {
 }
 
 const DEFAULT_THROTTLE_MS = 5_000
-/** After a compaction-window refusal (T-VANISH): when the next frame may ask. */
+/** After a compaction-window refusal: when the next frame may ask. */
 export const COMPACTION_WINDOW_RETRY_MS = 250
 const DEFAULT_SUPPRESS_MS = 10 * 60_000
 /** Bound on the per-workspace maps: a wholesale clear, like the gate's own
@@ -284,7 +284,7 @@ export class LiveWorkspaceResidency {
       if (await fleet.ensure(workspace)) this.counters.ensured += 1
       else this.counters.unresolved += 1
     } catch (error) {
-      // T-VANISH: a compaction window refuses every start but its own
+      // a compaction window refuses every start but its own
       // re-attach for one pass (103-151 ms measured on the e2e stack). The
       // full throttle would make the first frame AFTER the window wait up to
       // `throttleMs` for nothing; asking on every frame would be an ensure

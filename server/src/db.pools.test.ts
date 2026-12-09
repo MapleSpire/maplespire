@@ -85,7 +85,7 @@ describe('the five module-scope pools are five different pools', () => {
     expect(lifecycle.database).toBe(primary.database)
   })
 
-  it('the storage WRITE pool is tagged with this process\'s name and carries its own ceilings (G4-16d)', () => {
+  it('the storage WRITE pool is tagged with this process\'s name and carries its own ceilings', () => {
     const options = (storageWritePool as unknown as { options: Record<string, unknown> }).options
     expect(options.application_name).toBe(storageWriteApplication)
     expect(String(options.application_name)).toMatch(/^ms-storage:/)

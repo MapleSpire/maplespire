@@ -19,7 +19,7 @@ import { pruneDiscardExports } from './modelEpochQuarantine.js'
 import type { Queryable } from './types.js'
 
 /**
- * RETIREMENT of superseded epoch documents (G4-16f).
+ * RETIREMENT of superseded epoch documents.
  *
  * A superseded document (`superseded_epoch` set, `state = 'live'`) RETIRES
  * once ALL of these hold:

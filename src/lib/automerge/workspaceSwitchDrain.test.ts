@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF — the switch's drain ends when nothing can move:
+ * the diagram-definition fixes — the switch's drain ends when nothing can move:
  * no peer on the outgoing transport, or answers and server-known heads that
  * stop changing. A drain still converging keeps its full bound.
  */
@@ -25,7 +25,7 @@ import { drainOutgoingWorkspace } from './workspaceSwitchDrain'
 const REF = { landscapeId: 'ls', versionId: 'v' }
 const DOC = { documentId: 'doc-1', heads: ['a'.repeat(64)] } as never
 
-describe('T-DIAGDEF — drainOutgoingWorkspace', () => {
+describe('the diagram-definition fixes — drainOutgoingWorkspace', () => {
   it('no peer: unreachable at once, nothing asked', async () => {
     let asks = 0
     const outcome = await drainOutgoingWorkspace({ ref: REF, documents: [DOC] }, {

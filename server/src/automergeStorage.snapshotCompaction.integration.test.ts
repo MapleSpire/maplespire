@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-// `PostgresStorageAdapter.compactToSnapshot` (G4-16f) against real PostgreSQL
+// `PostgresStorageAdapter.compactToSnapshot` against real PostgreSQL
 // and real Repos: the rows a document's storage is reduced to, what a fresh
 // Repo then loads, crash atomicity, the exact-version delete, the fence, and
 // the durable-heads memo entry it leaves. Every "mutant" test names the change

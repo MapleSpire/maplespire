@@ -861,7 +861,7 @@ describe.skipIf(!TEST_DATABASE_URL)('storage fence — the wire from the doc ind
     expect(Array.from((await current.load([SEAM_DOCUMENT, 'snapshot', 'after'])) ?? [])).toEqual([3])
   })
 
-  it('a SERVER-MINTED placement fences the same adapter, but only under `refuse` (B2-4)', async () => {
+  it('a SERVER-MINTED placement fences the same adapter, but only under `refuse`', async () => {
     // THE SECOND SOURCE'S WIRE. `automergeStorage.ts` chains
     // `provisionalPlacementFor(id) ?? placementForFence(id)`, and the seam
     // test calls `placementForFence()` DIRECTLY, so only an arm that sets

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-2b: the entity-intent replay once the server can PROVE an absence,
+ * the entity-intent replay once the server can PROVE an absence,
  * two Chromium, on an ordinary workspace AND on a summary one
  * (`E2E_REPLAY_WORKSPACES`, one entry per plane; the harness's
  * `--suite=resurrection` declares both).
@@ -284,17 +284,17 @@ async function compactOrdinary(paul: Page, target: (typeof WORKSPACES)[number], 
   return compaction
 }
 
-/** T-SUM-2c: how long the witness gets to prove X absent, with no write. */
+/** how long the witness gets to prove X absent, with no write. */
 const PROOF_CEILING_MS = 10_000
 
 /**
  * The precondition of the defect: the witness PROVES X absent — and, since
- * T-SUM-2c, with NO write to get it (exit 3). Before T-SUM-2c, on the
+ * the arrival-watermark work, with NO write to get it (exit 3). Before the arrival-watermark work, on the
  * ordinary plane, the Repo's save of the ModelMeta revision the last pass
  * after the compaction had projected landed 1–3 ms after that pass, the
  * clause's timestamp refused it, and nothing projected again on a quiet
  * workspace: 91 s of `absenceProvable: false` until the next test wrote, in 4
- * runs of 8; T-SUM-2b worked around it with a rename
+ * runs of 8; the arrival-watermark work worked around it with a rename
  * by Paul every 10 s, removed here. Now the proof must come within
  * {@link PROOF_CEILING_MS}, and in fewer than two projection passes (the
  * witness's generation) after the first answer that reads the projection
@@ -303,10 +303,10 @@ const PROOF_CEILING_MS = 10_000
  * passes before `healthy`) are the compaction, not a wait. Returns the
  * passes counted.
  *
- * ORDINARY PLANE ONLY. The summary plane keeps T-SUM-2b's loop
+ * ORDINARY PLANE ONLY. The summary plane keeps the arrival-watermark work's loop
  * ({@link proveAbsentSummary}): measured with this rule on it, a summary
  * proof after a head rotation took 6.2 s, and once more than 10 s, with the
- * rotation's new heads on the timestamp fallback — a known T-SUM-2 residual,
+ * rotation's new heads on the timestamp fallback — a known the arrival-watermark work residual,
  * not covered here.
  */
 async function proveAbsent(paul: Page, target: (typeof WORKSPACES)[number], x: string, paulObjects: string[], context: Record<string, unknown>): Promise<number | null> {
@@ -331,7 +331,7 @@ async function proveAbsent(paul: Page, target: (typeof WORKSPACES)[number], x: s
   return passes
 }
 
-/** T-SUM-2b's precondition, kept for the SUMMARY plane: Paul renames another
+/** the arrival-watermark work's precondition, kept for the SUMMARY plane: Paul renames another
  * object every 10 s until the witness proves X absent (90 s). Returns the
  * renames made. */
 async function proveAbsentSummary(paul: Page, target: (typeof WORKSPACES)[number], x: string, paulObjects: string[], context: Record<string, unknown>): Promise<number> {

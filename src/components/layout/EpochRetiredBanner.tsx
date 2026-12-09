@@ -28,7 +28,7 @@ import { cn } from '../../lib/utils'
 export const RETIRED_BANNER_BOTTOM_VAR = '--epoch-retired-bottom'
 
 /**
- * THE `epoch-retired` BANNER (G4-16f). The epoch this tab held
+ * THE `epoch-retired` BANNER. The epoch this tab held
  * was past retention when it hopped, so what the tab wrote there and the
  * server had not forwarded is not in the model. The hop collected those
  * entities before it swapped; this offers them as a JSON export. Same shape

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF — the background build of the static write-head index:
+ * the diagram-definition fixes — the background build of the static write-head index:
  *
  *  - CANCEL: `stop()` cancels a `CREATE INDEX CONCURRENTLY` in flight (from
  *        another connection) and, past its bound, destroys the connection:

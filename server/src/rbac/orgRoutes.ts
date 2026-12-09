@@ -82,7 +82,7 @@ async function canManageOrg(db: Pool, orgId: string, auth: { userId: string; isP
   // org's own admin is refused, matching workspaceGate.requireOrgAdmin and the
   // login/session-mint refusals; a platform admin (above) still passes so the
   // org can be managed or reinstated. The membership must also be admitted by
-  // the org's Entra tenant policy (V0-02): the org is the one in the URL, not
+  // the org's Entra tenant policy: the org is the one in the URL, not
   // the session's, so the mint-time check never ran on it — a refused
   // membership reads as none.
   const { rows } = await db.query<{ role: string; status?: string | null }>(

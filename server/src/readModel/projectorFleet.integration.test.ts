@@ -219,7 +219,7 @@ suite('ProjectorFleet (R6 per-workspace supervisor)', () => {
     fleet.stopAll()
   })
 
-  it('T-MB — a cell that does not own the default workspace loses nothing to the pin', async () => {
+  it('an earlier change — a cell that does not own the default workspace loses nothing to the pin', async () => {
     // Boot pins the default workspace on every cell. This arm checks that the
     // pin does not spend an LRU place on a cell that does not own it: the cell
     // pins the default workspace anyway — exactly what boot does — and then
@@ -256,7 +256,7 @@ suite('ProjectorFleet (R6 per-workspace supervisor)', () => {
     fleet.stopAll()
   })
 
-  it('T-MB — a pin stops protecting a workspace this cell no longer owns', async () => {
+  it('an earlier change — a pin stops protecting a workspace this cell no longer owns', async () => {
     // Pinning is conditioned on ownership. A pin is a standing instruction
     // taken at boot; if `evictIfOverCap` honoured it without re-asking whether
     // this cell still speaks for the workspace, ownership moving away from a

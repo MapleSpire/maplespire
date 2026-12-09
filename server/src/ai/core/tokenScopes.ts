@@ -14,7 +14,7 @@
 
 /**
  * THE scope catalog for `bvr_` bearer tokens: which `/api` routes, and which
- * AI tools, a token may reach. Deny-by-default (V0-01): a route or a tool no
+ * AI tools, a token may reach. Deny-by-default: a route or a tool no
  * scope covers is refused, and an unknown scope grants nothing.
  *
  * ## Scopes
@@ -64,7 +64,7 @@
  * - `mcp` — an ALIAS, not a grant of its own: the four fine scopes, bounded
  *   to `/api/ai`. Inside `/api/ai` their union is every method (read prefix ∪
  *   write prefix), and outside it the bound grants nothing, so `mcp` reaches
- *   exactly what V0-01 shipped (`tokenScopes.test.ts` compares the two over
+ *   exactly what the security hardening shipped (`tokenScopes.test.ts` compares the two over
  *   every method × a path sample). Every existing row, the PAT default and
  *   every OAuth grant carry `mcp`.
  *

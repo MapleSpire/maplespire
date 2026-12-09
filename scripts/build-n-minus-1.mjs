@@ -14,8 +14,7 @@
 
 /**
  * Build the CLIENT of a pinned older commit (the "N-1" build) into
- * `.n-minus-1/`, for the N-1 <-> N compatibility harness (V0-09,
- * `e2e/compat-n-1.spec.ts`).
+ * `.n-minus-1/`, for the N-1 <-> N compatibility harness.
  *
  * How:
  *  1. resolve the ref to a commit;
@@ -36,7 +35,7 @@
  *                     build whose reconcile keeps fields it does not know, so
  *                     the oldest N-1 the harness can be green against
  *   --ref pre-v0-08   that merge's FIRST PARENT — the last develop commit
- *                     without V0-08, i.e. the deleting reconcile. This is the
+ *                     without the security hardening, i.e. the deleting reconcile. This is the
  *                     harness's RED control, not a supported N-1.
  *   --ref <any rev>   a tag, branch or sha
  *
@@ -60,7 +59,7 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const DEFAULT_OUT = path.join(ROOT, '.n-minus-1')
 export const STAMP = 'compat-build.json'
-/** The merge whose message names this branch delimits pre/post V0-08. */
+/** The merge whose message names this branch delimits pre/post the security hardening. */
 const V008_BRANCH = 'feat/v0-08'
 
 export const USAGE = `Usage:

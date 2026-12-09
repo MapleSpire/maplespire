@@ -1,4 +1,4 @@
-# MapleSpire SAST rules (V0-12). Run together with the registry packs:
+# MapleSpire SAST rules. Run together with the registry packs:
 #   semgrep --config .semgrep.yml --config p/typescript --config p/nodejs
 # (scripts/security-scan.mjs does exactly that.)
 #

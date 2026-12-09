@@ -85,7 +85,7 @@ function StatusNote({ status, row }: { status: RowStatus | undefined; row: Overr
 }
 
 /**
- * THE OVERRIDDEN-EDITS NOTICE AND REVIEW PANEL (G4-16f).
+ * THE OVERRIDDEN-EDITS NOTICE AND REVIEW PANEL.
  *
  * The notice is non-modal: "N of your offline edits were overridden by newer
  * changes", with Review; collapsed, it stays reachable as a pill until every

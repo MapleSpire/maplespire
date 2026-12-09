@@ -19,7 +19,7 @@ import { compactOverlay, type CompactionOptions } from './compaction.js'
 import { DEFAULT_REMATERIALIZE_GRACE_MS, OVERLAY_REMATERIALIZE_MESSAGE, rematerializeGraceMsFromEnv } from './overlayClearRematerialize.js'
 
 /**
- * G4-16k: an offline edit made INSIDE an overlay
+ * an offline edit made INSIDE an overlay
  * entry that a compaction cleared meanwhile, received after the clear, by a
  * browser that never comes back to rescue it. The NEXT pass writes her fields
  * where the entity lives now. Deterministic, in-memory, as compaction.test.ts.
@@ -95,7 +95,7 @@ function memoryScans(): NonNullable<CompactionOptions['clearScans']> & {
   return store
 }
 
-describe('compactOverlay rematerializes an offline edit a clear erased (G4-16k)', () => {
+describe('compactOverlay rematerializes an offline edit a clear erased', () => {
   it('the browser that never comes back: the next pass writes her fields where the entity lives now', async () => {
     const b = await build()
     const first = await compactOverlay(b.repo, b.rootUrl, { mode: 'apply', clearScans: b.scans })

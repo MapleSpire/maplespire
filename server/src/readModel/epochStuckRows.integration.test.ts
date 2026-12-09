@@ -22,7 +22,7 @@ import {
 import { ensureReadModelSchema } from './schema.js'
 
 /**
- * G4-16j (decision b): the stuck-repointing query on PostgreSQL — the state,
+ * the large-workspace read-model work (decision b): the stuck-repointing query on PostgreSQL — the state,
  * the age, and the index it is served by. Isolated schema,
  * TEST_DATABASE_URL; skips without a database.
  */

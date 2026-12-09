@@ -14,7 +14,7 @@
 
 /**
  * ONE MAINTENANCE PASS AT A TIME IN THIS PROCESS, for passes that hold
- * several pooled connections at once (G4-16f).
+ * several pooled connections at once.
  *
  * A compaction pass holds about five connections of the primary pool
  * (`overlay-rotation:` object and connection, `model-epoch:`, the lifecycle

@@ -126,7 +126,7 @@ test('refuses incomplete numeric evidence and unsafe fencing classifications', (
   ]), /stale-owner coalescing budget failed/)
 })
 
-test('G4-3: one refused client write refuses the certificate', () => {
+test('the capacity bench: one refused client write refuses the certificate', () => {
   // A non-zero `rejectedClientEdits` refuses. The load gate sums each client's
   // own field read back from its own document, so the number is real and the
   // certificate is the thing that says no.
@@ -137,7 +137,7 @@ test('G4-3: one refused client write refuses the certificate', () => {
   ]), /correctness or transport counters are not clean/)
 })
 
-test('G4-3: the lost-edit counters must be PRESENT, not merely non-zero', () => {
+test('the capacity bench: the lost-edit counters must be PRESENT, not merely non-zero', () => {
   // The direction that matters. `undefined !== 0` is true, so a missing counter
   // would have read as an incident — safe. The unsafe mirror is a report whose
   // producer stopped carrying the field while the check still compared against

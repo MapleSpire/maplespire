@@ -31,7 +31,7 @@ import { createUnyieldingHolds } from './modelEpochForwardWiring.js'
 import type { WorkspaceKey } from './projector.js'
 
 /**
- * G4-16f, the 3-year bench: a compaction's re-attach refused a storage permit
+ * the model-epoch design, the 3-year bench: a compaction's re-attach refused a storage permit
  * (`StoragePoolExhaustedError('unfenced-mutation', 'queue-timeout')`, 4
  * permits, 2 s) and the read plane stayed DETACHED for the rest of the run.
  *

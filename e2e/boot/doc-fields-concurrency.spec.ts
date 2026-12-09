@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ORD-DOC-FIELDS: two concurrent writers editing the SAME open diagram —
+ * two concurrent writers editing the SAME open diagram —
  * its comments, a shared comment's replies, a shared flow's steps, its
  * composition, its layouts and its view settings — lose nothing, on an
  * ORDINARY workspace and on a SUMMARY one.
@@ -37,7 +37,7 @@
  *
  * Measured before the fix: edits of the other writer were lost.
  *
- * T-DOC-ATOMIC-ORDER (atomic structs, step order keys) adds a CONFLICT phase once the rounds are
+ * the atomic-struct and step-order work (atomic structs, step order keys) adds a CONFLICT phase once the rounds are
  * written, both writers still open, CONFLICT_ROUNDS rounds every 250 ms:
  * Paul re-picks the shared scene decor's pack, moves the shared box along x
  * through `updateDiagram` (a non-placement layout write) and rotates the
@@ -79,7 +79,7 @@ interface Snapshot {
   layouts: Record<string, { x: number; y: number }>
   description: string | null
   defaultConnectionShape: string | null
-  /** The conflict phase (T-DOC-ATOMIC-ORDER). */
+  /** The conflict phase. */
   decor: unknown
   box: unknown
   orderedSteps: Array<{ id: string; description: string | null }>

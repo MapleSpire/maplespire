@@ -81,7 +81,7 @@ describe('WorkspaceShell right details panel', () => {
     expect(screen.queryByText('layoutNav.shell.syncSynced')).toBeNull()
   })
 
-  it('does NOT say Synced while a routed read is being retried through a move (T-MA)', async () => {
+  it('does NOT say Synced while a routed read is being retried through a move', async () => {
     // `status` is a DURABILITY latch and is legitimately 'ready' during a
     // workspace move — nothing is unsaved, the reads are simply being refused
     // with `503 {retryable: true}` — so the badge must not claim "Synced" over

@@ -177,7 +177,7 @@ describe('view-settings edit through the real bridge', () => {
     expect(viewFlushMarks()).toBe(0)
   })
 
-  it('a view-only decor edit keeps a newer client\'s nested sceneDecor field (V0-08)', async () => {
+  it('a view-only decor edit keeps a newer client\'s nested sceneDecor field', async () => {
     const ws = await boot()
     ws.d1Doc.change((d: any) => { d.sceneDecor.lightingV2 = 'dusk' })
     await vi.waitFor(() => expect((useModelStore.getState().diagrams.find((d) => d.id === 'd1')?.sceneDecor as any)?.lightingV2).toBe('dusk'))
@@ -189,7 +189,7 @@ describe('view-settings edit through the real bridge', () => {
     expect(viewFlushMarks()).toBe(1)
   })
 
-  it('the legacy single-RootModel write keeps a newer client\'s object field (V0-08)', async () => {
+  it('the legacy single-RootModel write keeps a newer client\'s object field', async () => {
     const ws = await boot()
     ws.model.change((m: any) => { m.objects.o1.criticalityV2 = 'high' })
     await vi.waitFor(() => expect((useModelStore.getState().objects[0] as any)?.criticalityV2).toBe('high'))

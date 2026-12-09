@@ -13,10 +13,10 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-0, exit (4): what becomes of a write made OFFLINE on an ORDINARY
+ * the summary-workspace boot work, exit (4): what becomes of a write made OFFLINE on an ORDINARY
  * workspace that an operator PROMOTES to summary while the writer is away.
  *
- * This QUALIFIES behaviour, it does not fix it (the fix is T-SUM-1). An
+ * This QUALIFIES behaviour, it does not fix it (the fix is the server-owned registry). An
  * earlier analysis held that the loss is "not established": the diagram-creation
  * journal recreates with the original id and is acknowledged only after a
  * durable flush, so the loss would need the journal to be gone. Each test
@@ -39,9 +39,9 @@
  * store: a card or a row on Marie's screen is the oracle.
  *
  * THE VERDICTS ARE PINNED, NOT HOPED. `EXPECTED` below says, per cell, what
- * the stack was measured to do (the T-SUM-0 measurements, dated below). A
- * cell that LOSES the write asserts the loss, with a message naming T-SUM-1:
- * when T-SUM-1 lands, that cell goes red and its expectation is flipped —
+ * the stack was measured to do. A
+ * cell that LOSES the write asserts the loss, with a message naming the server-owned registry:
+ * when the server-owned registry lands, that cell goes red and its expectation is flipped —
  * that is the point, a qualification that cannot notice the fix is not one.
  *
  * WHICH CLIENT. The write path depends on the build flags:
@@ -74,7 +74,7 @@ const WORKSPACES: Workspace[] = JSON.parse(process.env.E2E_OFFLINE_WORKSPACES ??
 /**
  * What the stack DOES, per client and cell — measured, see the dates below.
  * `true` = Marie sees the write; `false` = she does not (a loss, carried
- * into T-SUM-1). Filled from the measurement, never from the design notes.
+ * into the server-owned registry). Filled from the measurement, never from the design notes.
  */
 const EXPECTED: Record<typeof CLIENT, Record<Cell, boolean>> = {
   // Measured 21/11/2026: all four LOST. Diagram cells:
@@ -83,11 +83,11 @@ const EXPECTED: Record<typeof CLIENT, Record<Cell, boolean>> = {
   // "Synced" after the reload, ro_objects unchanged — confounded by the
   // static-plane object-overlay defect, which loses ONLINE renames too.
   //
-  // Re-measured 22/11/2026 with the T-SUM-0b fix: the two OBJECT cells now
+  // Re-measured 22/11/2026 with the summary-workspace boot work fix: the two OBJECT cells now
   // SEE the rename, journal present and absent — their loss was that defect,
   // not the promotion. The
-  // diagram cells are unchanged: still lost, still T-SUM-1.
-  // Re-measured 27/11/2026 with T-SUM-1 milestone B (the entries this browser
+  // diagram cells are unchanged: still lost, still the server-owned registry.
+  // Re-measured 27/11/2026 with the server-owned registry milestone B (the entries this browser
   // wrote into a fenced registry shard are re-homed into its inbox): the two
   // DIAGRAM cells now SEE the creation, journal present and absent.
   bfs: {
@@ -100,13 +100,13 @@ const EXPECTED: Record<typeof CLIENT, Record<Cell, boolean>> = {
   // badge stays "saving" after the reload in every cell — the writer is told,
   // nobody else ever sees the write. The object edit is an `object-base`
   // write, the kind the baseline fence drops. Re-measured 22/11/2026 with the
-  // T-SUM-0b fix (run 20261122T142714Z): unchanged, all four still LOST —
-  // T-SUM-0b touches overlay heads, not `object-base` shards.
-  // Re-measured 27/11/2026 with T-SUM-1 milestone B: the two DIAGRAM cells now
+  // unchanged, all four still LOST —
+  // the summary-workspace boot work touches overlay heads, not `object-base` shards.
+  // Re-measured 27/11/2026 with the server-owned registry milestone B: the two DIAGRAM cells now
   // SEE the creation; the two OBJECT cells are unchanged — still LOST, still
-  // T-SUM-1 exit (4): a classic `object-base` write is neither journaled in a
+  // a classic `object-base` write is neither journaled in a
   // form the summary replay re-expresses nor re-homed from the document.
-  // Re-measured 27/11/2026 with T-SUM-1 milestone D (the server FORWARDS the
+  // Re-measured 27/11/2026 with the server-owned registry milestone D (the server FORWARDS the
   // change set the baseline fence drops into the object overlay head,
   // `server/src/readModel/fencedForward.ts`): the two OBJECT cells now SEE the
   // rename, journal present and absent — it is forwarded when Paul's live tab

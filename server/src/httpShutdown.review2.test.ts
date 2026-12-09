@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF: the shutdown's handler census and late writes, over real sockets:
+ * the shutdown's handler census and late writes, over real sockets:
  *
  *  - the handler census never leaks: a landing cell WITH the census, a
  *    relayed SSE its client closes, then SIGTERM → `complete`, the set

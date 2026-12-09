@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16f P3p (a cold build merges the GIN pending lists once, at its end;
+ * the model-epoch design P3p (a cold build merges the GIN pending lists once, at its end;
  * `COLD_BUILD_GIN_PENDING_LIST_LIMIT`) under concurrency:
  * several workspaces cold-built AT ONCE into the shared `ro_*` tables, with
  * an incremental writer on another workspace the whole time, and the

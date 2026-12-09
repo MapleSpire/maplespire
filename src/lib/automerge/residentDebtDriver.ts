@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16l: the owner of the resident debt (`residentPendingWrites`).
+ * the owner of the resident debt (`residentPendingWrites`).
  *
  * The debt lives for the whole bridge session; what used to drive it — the
  * boot window's 200 ms retry and its `pagehide` listener — lived for the

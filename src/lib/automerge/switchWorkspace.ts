@@ -60,14 +60,14 @@ async function loadWorkspace(ref: WorkspaceRef, openDiagramId?: string, preferDi
   // no-ops. startBridge() sets 'ready' again when the projection is in.
   useAutomergeStatus.getState().beginWorkspaceSwitch()
   stopBridge()
-  // T-DIAGDEF-2: the destination's access is ASKED now, beside the drain
+  // the destination's access is ASKED now, beside the drain
   // below (both bounded at 3 s: `WORKSPACE_ACCESS_TIMEOUT_MS`,
   // `WORKSPACE_SWITCH_DRAIN_MS`), and applied where it always was, before the
   // bridge starts. In series, a server that accepts and never answers made
   // the two waits add up; before the access probe had a bound at all, it held
   // the switch for good.
   const applyReadOnly = askWorkspaceReadOnly(ref)
-  // T-DIAGDEF: the stop's lifecycle flush has just written the
+  // the stop's lifecycle flush has just written the
   // session's last edits (a not-open diagram's delete, still in the write
   // debounce) into its documents. They leave on the OUTGOING socket before the
   // route moves — bounded; past the bound the persisted ledger re-presents

@@ -13,10 +13,9 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-1c, the independent review's findings, each as the probe that
- * showed it on the first version of the fix: a late write yields to a NEWER edit made elsewhere (B1, the recency
- * rule), a failed resolution is asked again on its own and the debt survives
- * a reload (B2), a previous session's late request does not end this one's
+ * the owed DiagramDoc edits work, the independent review's findings, each as the probe that
+ * showed it on the first version of the fix: a late write yields to a NEWER edit made elsewhere, a failed resolution is asked again on its own and the debt survives
+ * a reload, a previous session's late request does not end this one's
  * (I1), a bulk edit resolves its documents a few at a time (I2), the share
  * lease is given back (M8). Fixture: the bridgeSummaryViewWrite.test.ts
  * summary workspace with a server-owned diagram that has a DiagramDoc.
@@ -143,7 +142,7 @@ async function openOwnedThenLeave(): Promise<void> {
   await settleWrites()
 }
 
-describe('owed DiagramDoc edits, the review\'s cases (T-SUM-1c)', () => {
+describe('owed DiagramDoc edits, the review\'s cases', () => {
   beforeEach(async () => {
     kv.clear()
     const { __resetBootCachedRootFallbackForTest } = await import('./bridge')

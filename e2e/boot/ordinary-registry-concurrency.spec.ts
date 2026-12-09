@@ -13,12 +13,11 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ORD-CREATE-LOSS: two concurrent writers on an ORDINARY workspace (an
+ * two concurrent writers on an ORDINARY workspace (an
  * org-demo landscape, never promoted) lose no creation.
  *
  * Paul and Marie, two Chromium profiles, each create and rename 20 diagrams
- * through the interface, at the same time. Measured before the fix (T-SUM-1c's
- * probe on an ordinary workspace): only 9 and 16 of the
+ * through the interface, at the same time. Measured before the fix: only 9 and 16 of the
  * 40 reached the server's registry and `ro_diagrams`, and both writers' own
  * stores ended with 16 of 40, sync bar "ready", nothing pending.
  *
@@ -210,7 +209,7 @@ async function enterOrdinary(page: Page, ws: Workspace): Promise<void> {
 
 const routeDiagram = (page: Page) => new URL(page.url()).pathname.match(/\/diagram\/([^/?#]+)/)?.[1] ?? null
 
-/** One creation through the interface, then its name (the T-SUM-1 spec's gesture). */
+/** One creation through the interface, then its name. */
 async function createDiagram(page: Page, name: string): Promise<string> {
   const before = routeDiagram(page)
   await openNav(page, 'create-diagram-context')
@@ -265,7 +264,7 @@ async function untilNoneMissing(probe: () => Promise<string[]>, timeoutMs: numbe
   return missing
 }
 
-test('T-ORD-CREATE-LOSS: Paul and Marie each create and rename 20 diagrams on an ordinary workspace, and none is lost', async ({ browser }) => {
+test('the concurrent-creation fix: Paul and Marie each create and rename 20 diagrams on an ordinary workspace, and none is lost', async ({ browser }) => {
   test.setTimeout(1_200_000)
   if (!WORKSPACE || !DATABASE_URL) {
     throw new Error('E2E_ORDINARY_WORKSPACE and DATABASE_URL are required: '

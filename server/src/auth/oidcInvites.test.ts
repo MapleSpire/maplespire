@@ -396,7 +396,7 @@ describe('GET /api/auth/callback/:provider', () => {
 
 // ---------------------------------------------------------------------------
 // oidc.ts — the Microsoft callback against an org's Entra tenant allowlist
-// (V0-02). The IdP exchange is stubbed (openid-client doMock'd) and the
+//. The IdP exchange is stubbed (openid-client doMock'd) and the
 // database answers through queryMock: the tenant decision is played by
 // `policyAllows`, a mirror of tenantAllowedSql over the `tid` the callback
 // itself recorded (`UPDATE users SET idp_tenant_id`), so a callback that never
@@ -513,7 +513,7 @@ describe('GET /api/auth/callback/microsoft — org Entra tenant allowlist', () =
     expect(admitted.headers.get('location')).toBe('https://app.example.com/auth/complete')
   })
 
-  it('an empty list keeps the pre-V0-02 behaviour: any tenant signs in', async () => {
+  it('an empty list keeps the pre-security hardening behaviour: any tenant signs in', async () => {
     idTokenClaims = { sub: 'ms-sub', email: 'person@outlook.com', tid: PERSONAL_TID }
     database({ tenants: [], personalAllowed: false })
     const res = await signIn()

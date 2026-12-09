@@ -243,7 +243,7 @@ export function storageWriteApplicationName(bootId: string, env: DatabaseEnviron
  * `writeDb`, wired in `automergeServer.ts`): every chunk save and removal of
  * the sync server, and nothing else. Reads stay on the primary pool.
  *
- * ── WHY A POOL OF ITS OWN (G4-16d) ──────────────────────────────────────────
+ * ── WHY A POOL OF ITS OWN ──────────────────────────────────────────
  *
  * After an ownership handover the new owner's projector must know when the
  * OLD owner's in-flight saves have ended (`ordinaryFoldedArrivals.ts`, THE

@@ -107,7 +107,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('T-13d ownership configuration and its acquisition consumer', () => {
+describe('an earlier change ownership configuration and its acquisition consumer', () => {
   it('keeps the absent role as pool and reads both env variables through the real ownership factory', () => {
     expect(syncCellOwnershipConfig({})).toMatchObject({ role: 'pool', reservedPartitions: [] })
     const config = syncCellOwnershipConfig({

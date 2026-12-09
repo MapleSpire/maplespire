@@ -23,7 +23,7 @@ test.afterEach(() => {
 })
 
 /**
- * G4-16f — the epoch Marie holds is moved to `retiring` (the retirement
+ * the model-epoch design — the epoch Marie holds is moved to `retiring` (the retirement
  * walk's step 1, GC not run yet) between the rolls and her reconnect: a periodic sweep passed. Her offline edits reach
  * those documents past their forward cursor. Before the fix the durable-heads
  * route answered them `forwarded: false` with no pass to wait for (nothing

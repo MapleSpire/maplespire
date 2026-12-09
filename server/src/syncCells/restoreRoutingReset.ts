@@ -105,7 +105,7 @@ export interface RestoreRoutingResetReport {
    * `persistLease`, reached from three episodic call sites (the two
    * ACQUISITION paths, `acquireMissing` and `recoverWorkspaceLease`, and the
    * fence REPAIR), and REFRESHED on renewal at most once per
-   * `LEASE_OBSERVATION_REFRESH_MS` (5 min; `refreshLeaseObservations`, G4-16f)
+   * `LEASE_OBSERVATION_REFRESH_MS` (5 min; `refreshLeaseObservations`, the model-epoch design)
    * to the lease's new validity. So with `leaseTtlMs` at its 15 s default, a
    * cell that has been serving for an hour carries an observed expiry at most
    * five minutes in the PAST, and is counted here only in the ~15 s after a

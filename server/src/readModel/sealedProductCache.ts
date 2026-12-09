@@ -13,13 +13,13 @@
 // GNU Affero General Public License for more details.
 
 /**
- * THE SEALED-PRODUCT EXTRACT CACHE (G4-16f). A derived, rebuildable copy of
+ * THE SEALED-PRODUCT EXTRACT CACHE. A derived, rebuildable copy of
  * each sealed fold product's entity map, keyed by the EXACT durable row
  * versions it was decoded from.
  *
  * Why: a cold build on an aged corpus spends most of its time loading sealed
  * fold products through Automerge — 426 products x ~250 ms on the high
- * corpus at 3 years (G4-16f measurement, `read_model.cold_build_phases`
+ * corpus at 3 years (the model-epoch design measurement, `read_model.cold_build_phases`
  * sealedProductsMs). A sealed product never changes once written (a change
  * degrades it), so the map read once can be read back from SQL.
  *
@@ -58,7 +58,7 @@
  *    R8). By design: a derived cache with one writer, which a cold build or
  *    a rewrite replaces whole (W4). The same holds for the cold build's
  *    winners statement (digest, version, count) and the on-demand value
- *    read (digest, version; `sealedWinners.ts`, G4-16f C5): never the values.
+ *    read (digest, version; `sealedWinners.ts`, the model-epoch design C5): never the values.
  */
 
 import { createHash } from 'node:crypto'
@@ -200,7 +200,7 @@ export interface SealedProductCacheWriterOptions {
   /** Called once a task's extract is COMMITTED (after its transaction's
    * COMMIT resolved; never for a skip, a refusal or a rollback), with the
    * task as queued — its heads are the heads the decode of S equalled — and
-   * the rows digest the header now carries (G4-16f C5: the projector drops a
+   * the rows digest the header now carries (the projector drops a
    * product's values from memory only then). Synchronous; a throw is logged
    * and changes nothing about the write. */
   onWritten?: (task: SealedProductCacheTask, rowsDigest: string) => void
@@ -231,7 +231,7 @@ type WriterStats = {
 }
 
 /**
- * THE CACHE WRITER (G4-16f). Background, one job at a time, a pause of
+ * THE CACHE WRITER. Background, one job at a time, a pause of
  * `intervalMs` before each job; never inside a projection transaction and
  * never holding the projection mutex: a cache row is a fact about durable
  * bytes, not about the read model, so it needs no fence.

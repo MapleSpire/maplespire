@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16f step 2 — an AGED corpus: one ordinary workspace driven through
+ * one ordinary workspace driven through
  * simulated working days by the REAL rotator and the REAL fold writer
  * (`startReadModelProjector` through `ProjectorFleet`, explicit
  * `OrdinaryHeadRotationConfig`, PostgreSQL storage), snapshotted at chosen
@@ -55,8 +55,7 @@
  *    that many randomly chosen fields of the entity's last written value,
  *    the rest copied, as a user renaming or re-describing an object would.
  *    Neither is a measurement of real users; the partial mode exists because
- *    the field-level compaction fold (G4-16f, `compaction.ts`
- *    `foldValueInPlace`) saves nothing when every field changes. A created
+ *    the field-level compaction fold saves nothing when every field changes. A created
  *    entity is written whole in both modes. The stream, the pure model and
  *    the VOID rule depend on ids and counts only, never on content, so they
  *    are the same in both modes;
@@ -162,7 +161,7 @@ if (EDIT_FIELDS_FLAG !== 'all' && EDIT_FIELDS_FLAG !== '1' && EDIT_FIELDS_FLAG !
 const EDIT_FIELDS: 'all' | number = EDIT_FIELDS_FLAG === 'all' ? 'all' : Number(EDIT_FIELDS_FLAG)
 mkdirSync(OUT, { recursive: true })
 
-/** The folded-head arrival poll (G4-16c) must have watermarked every folded
+/** The folded-head arrival poll must have watermarked every folded
  * head before the GC may delete it; the default period is seconds. Read at
  * projector start. */
 process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS ??= '200'
@@ -225,7 +224,7 @@ const foldSourcesSeen = new Set<string>()
 /** P1: every product that HELD ENTITIES when a compaction that ran (not
  * refused) cleared it. Refolded later = it appears as a fold SOURCE
  * afterwards (a listed product was not folded yet, and a folded one is
- * unlisted, so the two can only happen in that order). Before G4-16i this
+ * unlisted, so the two can only happen in that order). Before the large-workspace read-model work this
  * stayed 0 (a `--rate mid --eh 50 --posture P1` smoke run: 1 cleared, 0 refolded). */
 const emptiedProducts = new Set<string>()
 /** product document id -> entities at birth (the folded event's count). */
@@ -585,7 +584,7 @@ async function quiesce(since: number, what: string): Promise<number> {
  * The end of a step whose folds the model has already predicted: the strict
  * rule above, once the expected folds have landed — in BOTH postures.
  *
- * Until G4-16i, P1 could not use it: a product a compaction had emptied
+ * Until the large-workspace read-model work, P1 could not use it: a product a compaction had emptied
  * stayed unsettled for good, so a final skip never came, and P1 ended a step
  * on any pass or 3 s of silence instead. Since the fix every emptied segment
  * settles, so a P1 step that never reaches a final skip is now a finding: it
@@ -785,7 +784,7 @@ async function runCompaction(cell: Cell): Promise<Record<string, unknown>> {
       // The options pass through: the pass re-attaches `{ adopt: false }`.
       ensure: (key, options) => fleet.ensure(key, options),
       release: (key, reason) => fleet.release(key, reason),
-      // T-VANISH: closes the window the fold's `release` opened.
+      // closes the window the fold's `release` opened.
       endCompactionWindow: (key) => fleet.endCompactionWindow(key),
       residentProjectorInstanceId: (key) => fleet.residentProjectorInstanceId(key),
     },
@@ -892,7 +891,7 @@ async function main(): Promise<void> {
       if (observedFolds !== expected.folds) {
         mismatches.push({ day, step: 'compaction', expected: { rotations: 0, folds: expected.folds }, observed: { rotations: 0, folds: observedFolds } })
       }
-      // Since G4-16i the model never refuses at quiescence: ANY skip is not
+      // Since the large-workspace read-model work the model never refuses at quiescence: ANY skip is not
       // the mechanism under measurement.
       if (compaction.skippedReason) {
         anomalies.push(`day ${day}: compaction skipped=${String(compaction.skippedReason)}, the model ran`)

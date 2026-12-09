@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-1 milestone C: the EDIT-RECENCY stamps a
+ * the EDIT-RECENCY stamps a
  * client writes into its registry inbox, so the server's fold resolves two
  * writers of one diagram id field by field, by when each field was edited —
  * not by which inbox happened to arrive last, and without a retry reverting a

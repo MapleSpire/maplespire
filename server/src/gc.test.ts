@@ -237,7 +237,7 @@ describe('Automerge GC static workspaces', () => {
  * only anchor, and forwardHistoricalOverlay needs its bytes to merge the
  * offline edits of a client that reconnects on a head which rotated away.
  */
-describe('Automerge GC — les segments overlay retenus (D3)', () => {
+describe('Automerge GC — les segments overlay retenus', () => {
   /** A NON-static workspace, so the ModelMeta walk runs rather than the SQL
    * manifest shortcut — that walk is exactly what a fold stops covering. */
   async function foldedWorkspace() {
@@ -388,12 +388,12 @@ describe('Automerge GC — les segments overlay retenus (D3)', () => {
 })
 
 /**
- * G4-16b phase 4: an ordinary chain fold removes its sources from ModelMeta,
+ * an ordinary chain fold removes its sources from ModelMeta,
  * and a `folded` retirement row is then their only anchor. The projector
  * still carries a late write a client syncs into one, but only while its
  * document and claim exist.
  */
-describe('Automerge GC — folded ordinary heads (G4-16b phase 4)', () => {
+describe('Automerge GC — folded ordinary heads', () => {
   async function foldedWorkspace() {
     const repo = new Repo({ network: [] })
     repos.push(repo)
@@ -481,7 +481,7 @@ describe('Automerge GC — folded ordinary heads (G4-16b phase 4)', () => {
   })
 
   /**
-   * G4-16f: GC marks what EITHER copy of a ModelMeta URL field names —
+   * GC marks what EITHER copy of a ModelMeta URL field names —
    * the heads too, in both authorities. Each document below is named by ONE
    * field of ONE copy only, so dropping that read sweeps it.
    */
@@ -526,7 +526,7 @@ describe('Automerge GC — folded ordinary heads (G4-16b phase 4)', () => {
 })
 
 /**
- * G4-16f epochs: GC marks the
+ * the model-epoch design epochs: GC marks the
  * documents of every in-flight, current or retained epoch and the UNION
  * closure of every retained ModelMeta, through `modelEpochGcRoots`. The fake
  * answers the two epoch queries with what their SQL would select; the SQL

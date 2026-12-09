@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto'
 import * as A from '@automerge/automerge'
 
 /**
- * On-demand storage compaction of ONE document to ONE snapshot row (G4-16f):
+ * On-demand storage compaction of ONE document to ONE snapshot row:
  * the pure half of `PostgresStorageAdapter.compactToSnapshot`.
  *
  * Why: the overlay fold writes every base shard once per pass, so each pass

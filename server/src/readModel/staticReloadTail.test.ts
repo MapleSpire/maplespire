@@ -17,7 +17,7 @@ import { Repo } from '@automerge/automerge-repo'
 import { StaticDeltaProjector } from './staticDeltaProjector.js'
 
 /**
- * T-RELOAD-TAIL — the static reload chain (`reloadTail`).
+ * the reload-tail fix — the static reload chain (`reloadTail`).
  *
  * (1) A workspace tail that never settles (a zombie publication) must not
  *     park the reload chain, and with it the recovery of every OTHER
@@ -161,7 +161,7 @@ function concurrency(internal: Internal, projector: StaticDeltaProjector) {
   return seen
 }
 
-describe('T-RELOAD-TAIL (1) — a stuck workspace tail does not hold the reload chain', () => {
+describe('the reload-tail fix (1) — a stuck workspace tail does not hold the reload chain', () => {
   it('another workspace\'s owed document is recovered tick after tick, the stuck one costs ONE ceiling', async () => {
     const h = harness({ reloadMs: 20, tailCeilingMs: 300 })
     const warn = vi.spyOn(console, 'warn')
@@ -256,7 +256,7 @@ describe('T-RELOAD-TAIL (1) — a stuck workspace tail does not hold the reload 
   })
 })
 
-describe('T-RELOAD-TAIL (2) — stop() then start() in the same process', () => {
+describe('the reload-tail fix (2) — stop() then start() in the same process', () => {
   it('start() waits for the tick a stop() past its drain ceiling left in flight: never two reloads at once', async () => {
     const h = harness({ reloadMs: 20, tailCeilingMs: 60_000 })
     await h.projector.start()

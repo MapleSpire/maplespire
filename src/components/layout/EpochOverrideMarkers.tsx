@@ -19,7 +19,7 @@ import { overriddenFields, useEpochOverridesStore } from '../../stores/epochOver
 import { displayValue, fieldLabel, fullValue } from './epochOverrideValue'
 
 /**
- * The view-only HIGHLIGHT LAYER of the G4-16f override review, outside the
+ * The view-only HIGHLIGHT LAYER of the model-epoch design override review, outside the
  * canvas: a marker on a Model Objects / Model Connections row whose entity carries a pending
  * override, and, in the inspector, one marker per overridden field showing
  * both values ("current" — the other user's — and "yours"). Driven by the

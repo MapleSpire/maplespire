@@ -19,7 +19,7 @@ import { listOverridesForActors, overrideActorsOfUser, parseResolveRequest, reso
 import type { WorkspaceKey } from './projector.js'
 
 /**
- * G4-16f (the server half): the OVERRIDE-ROW
+ * the model-epoch design (the server half): the OVERRIDE-ROW
  * routes — a tab's own offline edits the current epoch overrode, read by
  * actor and resolved BY BATCH ID. SQL only, so any cell answers: the read
  * gate, no ownership check. Moved out of `index.ts` so they

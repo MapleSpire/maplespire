@@ -18,7 +18,7 @@ import { test, expect, type Browser, type BrowserContext, type Page } from '@pla
 import { CompatDoor } from './support/compatDoor'
 
 /**
- * N-1 <-> N compatibility harness (V0-09). Run through
+ * N-1 <-> N compatibility harness. Run through
  * `node scripts/compat-n-1.mjs`, which builds the N-1 bundle and stands up the
  * stack this needs; see `playwright.compat.config.ts`.
  *
@@ -32,7 +32,7 @@ import { CompatDoor } from './support/compatDoor'
  *  - its REGISTRY entry (`RegistryShard.diagrams[id]`) — the decisive site.
  *    Every client rebuilds that entry from a whitelist (`buildMeta` in
  *    bridge.ts), so a reconcile that deletes every key its target lacks
- *    deletes the probe on the first rename. That is the V0-08 defect class;
+ *    deletes the probe on the first rename. That is the security hardening defect class;
  *  - its DiagramDoc, top level — a site where the store spreads the document
  *    back into the reconcile target (`diagramDocToDiagram`), so the field is
  *    carried through even by the old reconcile. Reported, as the contrast.

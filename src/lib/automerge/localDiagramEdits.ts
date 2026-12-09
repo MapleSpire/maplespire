@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ORD-CREATE-LOSS: what THIS session changed in the diagrams slice, so the
+ * what THIS session changed in the diagrams slice, so the
  * registry write pass expresses those changes and nothing else.
  *
  * The pass used to reconcile the registry shards FROM the store: an id the
@@ -56,7 +56,7 @@ export class LocalDiagramEdits {
   /** id → the shards (by url) this session already removed it from, while the
    * removal is still owed elsewhere. */
   private readonly removedIn = new Map<string, Set<string>>()
-  /** T-ORD-DOC-FIELDS (case 2): for an owed composition list, the members
+  /** the DiagramDoc field-level writes (case 2): for an owed composition list, the members
    * this session added or removed; for an owed scope map, the keys it
    * changed — so the pass writes those onto the entry's current value
    * instead of the store's whole list (a colleague's concurrent addition
@@ -124,7 +124,7 @@ export class LocalDiagramEdits {
     }
   }
 
-  /** T-ORD-DOC-FIELDS: for an owed composition list, the members this
+  /** for an owed composition list, the members this
    * session added (true) or removed (false); for an owed `objectScopes`, the
    * keys it changed (each `present` marks the key as touched). Undefined:
    * the field is owed whole, or not at all. */
@@ -184,7 +184,7 @@ export class LocalDiagramEdits {
 
   /** A shard this session already removed the id from lists it AGAIN: a
    * colleague re-created it after the removal — a newer edit, which re-creates
-   * a deleted diagram (owner rule, T-SUM-1 milestone C). The removal is over. */
+   * a deleted diagram (owner rule, the server-owned registry milestone C). The removal is over. */
   recreatedIn(id: string, shard: string): boolean {
     return this.removed.has(id) && (this.removedIn.get(id)?.has(shard) ?? false)
   }

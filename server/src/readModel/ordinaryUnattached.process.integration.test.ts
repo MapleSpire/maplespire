@@ -13,10 +13,10 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ORD-UNATTACHED — a diagram created in an ORDINARY workspace by a
+ * the unattached-head fix — a diagram created in an ORDINARY workspace by a
  * full-model client ALONE, after a server restart, reaches `ro_diagrams`.
  *
- * Testing T-DIAGDEF-2 found the row missing: a full-model client syncs over
+ * Testing the diagram-definition fixes found the row missing: a full-model client syncs over
  * the socket and never calls `/api/model/*`, and without sync cells the only
  * thing that made an ordinary workspace's projector resident was such a read
  * (`ensureWorkspace`) — or being the default workspace, which boot attaches.

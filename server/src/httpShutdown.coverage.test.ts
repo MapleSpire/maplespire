@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * EVERY MUTATING ROUTE IS HELD, OR THIS GOES RED (T-DIAGDEF).
+ * EVERY MUTATING ROUTE IS HELD, OR THIS GOES RED.
  *
  * The shutdown releases ownership only once the HTTP handlers stopped running
  * (`httpShutdown.ts`). A WRITE must be counted by its handler's promise
@@ -262,7 +262,7 @@ async function scanTree(): Promise<Scan> {
   return all
 }
 
-describe('T-DIAGDEF — every mutating route holds its handler', () => {
+describe('the diagram-definition fixes — every mutating route holds its handler', () => {
   it('the scan finds the mutating routes at all (vacuity control)', async () => {
     expect((await scanTree()).registrations.length).toBeGreaterThan(80)
   })

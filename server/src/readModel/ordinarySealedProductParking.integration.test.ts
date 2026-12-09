@@ -31,7 +31,7 @@ import { durableHeadsMemo } from './durableHeadsMemo.js'
 import type { WorkspaceKey } from './projector.js'
 
 /**
- * G4-16f: SEALED fold products are PARKED — read once, indexed, given back —
+ * SEALED fold products are PARKED — read once, indexed, given back —
  * with the real projector's own rotations and folds, real residency leases,
  * a real Repo over the PostgreSQL storage adapter, a real schema.
  *
@@ -462,7 +462,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     }
   }, 300_000)
 
-  it('ADOPT (G4-16f C2): the adopt row\'s protocol digests equal the retirement and fold rows after the cold build, right after a rotation commits (no later pass needed), and at every sample while the projector rotates, folds and parks', async () => {
+  it('ADOPT: the adopt row\'s protocol digests equal the retirement and fold rows after the cold build, right after a rotation commits (no later pass needed), and at every sample while the projector rotates, folds and parks', async () => {
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()
@@ -499,7 +499,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     }
   }, 300_000)
 
-  it('CACHE-W (G4-16f C3): every parked product gets its extract in the background — after a mid-session park and after a cold build — and an unlisted product\'s extract is pruned by the next cold build', async () => {
+  it('CACHE-W: every parked product gets its extract in the background — after a mid-session park and after a cold build — and an unlisted product\'s extract is pruned by the next cold build', async () => {
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()
@@ -590,7 +590,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     return { repo2, residency2, stop2 }
   }
 
-  it('CACHE-W2 (G4-16f C4): a cold build over products whose CURRENT rows carry a remembered refusal does not hand them to the writer again (no refused-before skip, no decode)', async () => {
+  it('CACHE-W2: a cold build over products whose CURRENT rows carry a remembered refusal does not hand them to the writer again (no refused-before skip, no decode)', async () => {
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()
@@ -632,7 +632,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     }
   }, 300_000)
 
-  it('CACHE-P1 (G4-16f C4): products served from the cache are NOT written back by the cold build that served them', async () => {
+  it('CACHE-P1: products served from the cache are NOT written back by the cold build that served them', async () => {
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()
@@ -662,7 +662,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     }
   }, 300_000)
 
-  it('CACHE-P2 (G4-16f C3): stopping the projector stops its cache writer (no extract is written after stop)', async () => {
+  it('CACHE-P2: stopping the projector stops its cache writer (no extract is written after stop)', async () => {
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()
@@ -694,7 +694,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     }
   }, 300_000)
 
-  it('CACHE-P3 (G4-16f C4): a product this Repo already holds (with a change storage does not) is read from the RESIDENT document, not from the cache', async () => {
+  it('CACHE-P3: a product this Repo already holds (with a change storage does not) is read from the RESIDENT document, not from the cache', async () => {
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()
@@ -723,7 +723,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     }
   }, 300_000)
 
-  it('CACHE-P4 (G4-16f C4): READ_MODEL_SEALED_CACHE=off stops the READER — a cold build over a full cache reads every product from its document', async () => {
+  it('CACHE-P4: READ_MODEL_SEALED_CACHE=off stops the READER — a cold build over a full cache reads every product from its document', async () => {
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()
@@ -750,7 +750,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     }
   }, 300_000)
 
-  it('CACHE-P5 (G4-16f C3): READ_MODEL_SEALED_CACHE=off stops the WRITER — a cold build with no cache writes none', async () => {
+  it('CACHE-P5: READ_MODEL_SEALED_CACHE=off stops the WRITER — a cold build with no cache writes none', async () => {
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()
@@ -776,7 +776,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     }
   }, 300_000)
 
-  it('CACHE-P6 (G4-16f C4): an extract smaller than the seal is never served, even with a matching digest', async () => {
+  it('CACHE-P6: an extract smaller than the seal is never served, even with a matching digest', async () => {
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()
@@ -807,7 +807,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     }
   }, 300_000)
 
-  it('CACHE-P7 (G4-16f C3): an attach that THROWS after the writer exists (after the cold build queued every product) leaves a writer that never runs', async () => {
+  it('CACHE-P7: an attach that THROWS after the writer exists (after the cold build queued every product) leaves a writer that never runs', async () => {
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()
@@ -829,7 +829,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
       const pool = poolBeforeQuery((text) => { if (text.includes('INSERT INTO read_model_adopt_state')) committed = true })
       const repo2 = storageRepo()
       const registryUrl = ws.registry.url
-      // F4 (G4-16f C6-1): every handle the failed attach resolved, to count
+      // F4: every handle the failed attach resolved, to count
       // the 'change' listeners it leaves.
       const found = new Set<DocHandle<unknown>>()
       const failing = new Proxy(repo2, {
@@ -925,7 +925,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     }
   }, 300_000)
 
-  it('CACHE-P7b (G4-16f C6-1, F4): an attach that throws AFTER it marked itself attached and registered its diagram probe leaves no change listener, no lease, no probe entry, and is detached', async () => {
+  it('CACHE-P7b: an attach that throws AFTER it marked itself attached and registered its diagram probe leaves no change listener, no lease, no probe entry, and is detached', async () => {
     const ws = await workspace(storageRepo())
     const stopA = await start(ws.repo, ws.rootUrl, new AutomergeResidencyLeases(ws.repo))
     stopA()
@@ -984,7 +984,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     expect(attached, 'the failed attach is detached (CAS on its own id)').toMatchObject({ a: false, id: null })
   }, 300_000)
 
-  it('CACHE-P8 (G4-16f B): the writer takes neither the decoder nor a client while a projection of its workspace is in flight, and resumes after it', async () => {
+  it('CACHE-P8: the writer takes neither the decoder nor a client while a projection of its workspace is in flight, and resumes after it', async () => {
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()
@@ -1052,7 +1052,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     }
   }, 300_000)
 
-  it('CACHE-P9 (G4-16f B): the writer takes neither the decoder nor a client while a ROTATION of its workspace is in flight (off the projection tail), and resumes after it', async () => {
+  it('CACHE-P9: the writer takes neither the decoder nor a client while a ROTATION of its workspace is in flight (off the projection tail), and resumes after it', async () => {
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()
@@ -1120,7 +1120,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     }
   }, 300_000)
 
-  it('CACHE-R1 (G4-16f C4): a cold build served from the extract cache writes the same ro_* as one without it, resolves no product, and the proof still certifies every product from the memo', async () => {
+  it('CACHE-R1: a cold build served from the extract cache writes the same ro_* as one without it, resolves no product, and the proof still certifies every product from the memo', async () => {
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()
@@ -1188,7 +1188,7 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     }
   }, 300_000)
 
-  it('CACHE-R2 (G4-16f C4): a write landing on a cache-served product after the read degrades it through the park poll, never projected', async () => {
+  it('CACHE-R2: a write landing on a cache-served product after the read degrades it through the park poll, never projected', async () => {
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()

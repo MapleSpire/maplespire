@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-2, exit (4): the crash replay on a SUMMARY workspace, two Chromium.
+ * the arrival-watermark work, exit (4): the crash replay on a SUMMARY workspace, two Chromium.
  *
  * The entity-intent replay (`maybeReplayEntityIntents`, bridge.ts) asks the
  * server witness about an intent whose entity it cannot find in the overlay
@@ -22,7 +22,7 @@
  * without it a STAMPED intent is deferred — kept journaled, counted by the
  * badge — until a later round can prove the absence.
  *
- * THE SEQUENCE, the one the T-SUM-2 claim names ("a deletion made by Marie
+ * THE SEQUENCE, the one the arrival-watermark work claim names ("a deletion made by Marie
  * before the crash"):
  *
  *  1. Paul (a PERSISTENT profile) renames object X. The rename lands — synced,
@@ -40,7 +40,7 @@
  *  3. Paul reopens on the same profile, the endpoint back. The journal must
  *     drain — the intent ACKNOWLEDGED — within the budget.
  *
- * MEASURED, AND IT DOES NOT DISCRIMINATE T-SUM-2: GREEN on the code before
+ * MEASURED, AND IT DOES NOT DISCRIMINATE the arrival-watermark work: GREEN on the code before
  * the fix and on the fix alike. The crashed tab's intent is
  * already SENT — acknowledged locally by its own batch when it was written —
  * and the reopened tab releases it through `durable-heads` in tens of

@@ -50,7 +50,7 @@ function ownership(initial: { enabled?: boolean; owns?: boolean; token?: string 
   return { reader, state }
 }
 
-describe('requireWriteAuthority (B2-2)', () => {
+describe('requireWriteAuthority', () => {
   it('ownership DISABLED grants, with an explicitly null token', () => {
     // The configuration most installations run. Refusing here would break every
     // write on a single-cell deployment, which has no fence and no owner to be.

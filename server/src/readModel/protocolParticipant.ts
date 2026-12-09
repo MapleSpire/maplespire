@@ -15,7 +15,7 @@
 import type { WorkspaceKey } from './projector.js'
 
 /**
- * THE PROTOCOL PARTICIPANT MARKER (G4-16f): a SESSION setting every
+ * THE PROTOCOL PARTICIPANT MARKER: a SESSION setting every
  * connection of a process of this version carries, set by
  * `guardIdleClientErrors` (`db/poolErrorGuard.ts`) on every physical
  * connection of every pool — the one function every pg pool of the server
@@ -58,7 +58,7 @@ import type { WorkspaceKey } from './projector.js'
  * exactly `maplespire-protocol=<digits>`, anything else is untagged.
  * OPERATORS must never `COMMENT ON` these functions: a hand-written tag
  * would freeze a body (a higher number) or hand it to the next boot to
- * replace. (Earlier, unreleased G4-16f builds replaced these bodies without
+ * replace. (Earlier, unreleased the model-epoch design builds replaced these bodies without
  * re-tagging them; a database one of them booted on carries untagged or
  * stale-tagged bodies, which this version replaces as older.)
  *

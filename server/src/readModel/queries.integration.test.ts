@@ -55,7 +55,7 @@ const sortedIds = (es: { connection: { id?: unknown } }[]) => es.map((e) => Stri
 // function imported below against both).
 // Its own key: `projector.integration.test.ts` ran on 'ws-test'/'v1' too, and
 // two test files' transactions inserting the same keys concurrently wait on
-// each other's uncommitted rows. G4-16f C7: a projector test failed once
+// each other's uncommitted rows. the model-epoch design C7: a projector test failed once
 // after 1 024 ms (the default `deadlock_timeout` is 1 s) in a parallel run
 // and passed alone — the error text was not captured, so a deadlock is the
 // inference, not the observation.

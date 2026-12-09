@@ -18,7 +18,7 @@ import { databasePoolConfig } from '../dbConfig.js'
 import { CLIENT_DEADLINE_MARGIN_MS, DEFAULT_POOL_CONNECTION_TIMEOUT_MS, queryWithStatementTimeout } from './epochStuckRows.js'
 
 /**
- * G4-16j: what the SERVER sees of the epoch hop, on `/metrics`, per cell
+ * what the SERVER sees of the epoch hop, on `/metrics`, per cell
  * (process: `instance`) and never per workspace.
  *
  * The hop runs in the browser (`src/lib/automerge/epochHop.ts`). The server

@@ -22,7 +22,7 @@ import {
 import { appendCompactionSegmentInPlace } from './compaction.js'
 
 /**
- * G4-16f: the call sites that used to assign a whole list into a long-lived
+ * the call sites that used to assign a whole list into a long-lived
  * document (the static plane's tombstone removal and forwarded batch ids,
  * compaction's segment list) — each yields the list it always wrote, its
  * history does not grow with the list's length, and a concurrent writer's
@@ -47,7 +47,7 @@ function opsOf(initial: Doc, write: (doc: Doc) => void): { doc: A.Doc<Doc>; adde
   return { doc, added: ops(doc) - before }
 }
 
-describe('in-place list writes (G4-16f)', () => {
+describe('in-place list writes', () => {
   it('removeTombstonesInPlace: the remaining tombstones, deduplicated; its cost does not grow with the list', () => {
     const { doc } = opsOf({ deletedObjectIds: ['a', 'b', 'a', 'c', 'd'] }, (d) => removeTombstonesInPlace(d, 'deletedObjectIds', ['b', 'd']))
     expect(doc.deletedObjectIds).toEqual(['a', 'c'])

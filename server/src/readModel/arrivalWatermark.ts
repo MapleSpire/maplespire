@@ -211,7 +211,7 @@ export async function prepareDocumentWatermarkProofs(
 }
 
 /**
- * THE TRANSIENT BOUND of the durable proof (G4-16f). A
+ * THE TRANSIENT BOUND of the durable proof. A
  * `transient` decode answer (`durableDecodeFailure.mjs`: out of memory) is a
  * plain failure of the pass, which the projector retries — for ever, if the
  * same bytes run the isolate out of memory every time. So the failures are
@@ -269,7 +269,7 @@ export async function recordSampledDocumentWatermark(
     const currentHeads = readCurrentHeads()
     if (durableHeads && currentHeads && headsEqual(currentHeads, sampledHeads)
       && headsEqual(durableHeads, sampledHeads)) watermark = prepared.watermarkPost
-    // T-ZEROWM-2: THE WITHDRAWN HEAD. The only reason left to refuse is that
+    // THE WITHDRAWN HEAD. The only reason left to refuse is that
     // the handle the pass sampled is no longer the Repo's (`currentHeads`
     // null) — sampled, durable agree — and the caller says it was taken away
     // UNDER the pass (an eviction it was told of, or its own shutdown having
@@ -292,7 +292,7 @@ export async function recordSampledDocumentWatermark(
 }
 
 /**
- * T-ZEROWM-2 (4): the ORDINARY plane's answer to a withdrawn head
+ * the zero-watermark fixes (4): the ORDINARY plane's answer to a withdrawn head
  * ({@link recordSampledDocumentWatermark} returned `'withdrawn'`), in the
  * pass's transaction: the refusal `0` with NULL heads, whatever the row held.
  *
@@ -372,7 +372,7 @@ export async function recordSampledDocumentWatermarks(
  * an older higher value could certify content this projection did not sample.
  * Zero must remain a stored refusal, not a missing row eligible for fallback.
  *
- * `projected_heads` (G4-16f C6b): the heads of the revision the projection
+ * `projected_heads`: the heads of the revision the projection
  * SAMPLED — the revision the rows this transaction wrote are the projection
  * of — in the same statement as the watermark, whatever the watermark (0 is
  * a refused certificate, not unknown content). A document with no sampled
@@ -414,7 +414,7 @@ async function replaceProjectedWatermarks(
 }
 
 /**
- * MARK ONCE (T-SUM-2): at the ENTRY into the static plane, turn the coverage
+ * MARK ONCE: at the ENTRY into the static plane, turn the coverage
  * every allow-listed document of the workspace has RIGHT NOW into an exact
  * certificate. Called by the promotion (inside its transaction, BEFORE its
  * write fence — see the lock-order note at the call site) and by the
@@ -439,7 +439,7 @@ async function replaceProjectedWatermarks(
  * ONE STATEMENT: the coverage is read by the same clause as
  * `absenceProvable` ({@link DOCUMENT_ARRIVAL_COVERED_SQL}) and the certificate
  * written from the same snapshot, at the `max(arrival_seq)` that clause
- * covered — including, since T-SUM-2c, a control document only its positive
+ * covered — including, since the arrival-watermark work, a control document only its positive
  * adopt certificate covers (`aw`, the clause's adopt branch: a value minted
  * after the same flush-drain-heads proof, so the certificate written here,
  * `max(arrival_seq)` ≤ that value, claims no more than it). A document it does not cover — an exact refusal, a `0`, a fallback
@@ -489,7 +489,7 @@ export async function markStaticEntryWatermarks(tx: Queryable, key: WorkspaceKey
  * sampled document is covered up to. GREATEST keeps the record monotone: a
  * late completion of an older sampling can never regress a newer one.
  *
- * It knows no heads, so it writes `projected_heads` NULL (G4-16f C6b): heads
+ * It knows no heads, so it writes `projected_heads` NULL: heads
  * left from an earlier sample would name a revision these rows may no
  * longer be the projection of. NULL makes an adopter refuse and cold-build.
  * No production path calls it today (tests and fixtures only).

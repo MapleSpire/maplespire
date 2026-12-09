@@ -16,7 +16,7 @@ import * as A from '@automerge/automerge'
 
 /**
  * Whether `doc` holds every change of `heads` — `A.hasHeads`, without its
- * cost on a long document (G4-16f).
+ * cost on a long document.
  *
  * `A.hasHeads` answers through `getChangeByHash`, which REBUILDS each change
  * from the document's columns: profiled on an aged e2e stack (a base shard

@@ -15,7 +15,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { ABSENCE_STUCK_AFTER_MS, absenceProofMetricSamples, noteAbsenceProof, resetAbsenceProofForTest, staleGraceMs } from './health.js'
 
-describe('noteAbsenceProof (T-SUM-2c: a refused proof says what it waits on)', () => {
+describe('noteAbsenceProof (a refused proof says what it waits on)', () => {
   const key = { landscapeId: 'l', versionId: 'v' }
   const refused = (fallback: number, sample: string[]) => ({
     caughtUp: true, absenceProvable: false, arrivalRefusals: { zero: 0, exact: 0, fallback, sample },

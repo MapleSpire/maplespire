@@ -243,7 +243,7 @@ describe('owner-aware WebSocket router', () => {
     handler.stop()
   })
 
-  it('SAYS it closed them (T-G1a) — and says nothing when it closed none', async () => {
+  it('SAYS it closed them — and says nothing when it closed none', async () => {
     // THE LINE THAT MADE A CORRECT STACK LOOK BROKEN. The owning cell logs
     // `{"event":"sync.cell.workspace_drained","drainedSockets":0}` when this
     // router got to the socket first — `drainWorkspace` skips a socket already

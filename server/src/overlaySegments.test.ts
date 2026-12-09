@@ -214,7 +214,7 @@ describe('owner placement note on createClaimedOverlaySegment', () => {
   })
 })
 
-describe('createClaimedOverlaySegment content (G4-16b phase 4, a fold product)', () => {
+describe('createClaimedOverlaySegment content', () => {
   it('the fields are in the creating change, and extra fields can neither replace the entity map nor pre-fill writeBatchIds', async () => {
     const repo = new Repo({})
     const restore = setWorkspaceDocumentsRegistrationForTest(async ({ documentIds }) =>
@@ -241,7 +241,7 @@ describe('createClaimedOverlaySegment content (G4-16b phase 4, a fold product)',
     }
   })
 
-  it('G4-16 M3: a large content is written in bounded changes, one timer tick apart, all before the claim', async () => {
+  it('the large-workspace read-model work M3: a large content is written in bounded changes, one timer tick apart, all before the claim', async () => {
     const repo = new Repo({})
     // ~1 KiB entities: several chunks at the 8 KiB budget.
     const entities = Object.fromEntries(Array.from({ length: 40 }, (_, i) =>
@@ -297,7 +297,7 @@ describe('createClaimedOverlaySegment content: the yield between changes (QA)', 
   })
 })
 
-describe('createClaimedOverlaySegment content: `proceed` stops the build (G4-16 M3 review)', () => {
+describe('createClaimedOverlaySegment content: `proceed` stops the build', () => {
   const entities = Object.fromEntries(Array.from({ length: 40 }, (_, i) =>
     [`e${i}`, { id: `e${i}`, name: `entity ${i}`, notes: 'n'.repeat(1_000) }]))
   const run = async (proceed: () => boolean) => {

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF-2 — a workspace switch behind a server that accepts and never
+ * the diagram-definition fixes — a workspace switch behind a server that accepts and never
  * answers must END. Measured on the stack (`e2e/boot/workspace-switch-server-
  * down.spec.ts`, shape `unanswered`): still loading 90 s after the click,
  * waiting on `GET /api/me/workspace-access`, a request with no bound of its
@@ -71,7 +71,7 @@ const within = (job: Promise<void>, ms: number) => Promise.race([
   new Promise<'still running'>((resolve) => setTimeout(() => resolve('still running'), ms)),
 ])
 
-describe('T-DIAGDEF-2 — a switch behind a server that never answers', () => {
+describe('the diagram-definition fixes — a switch behind a server that never answers', () => {
   beforeEach(async () => {
     mocks.loads = []
     mocks.asked = []

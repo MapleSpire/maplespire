@@ -35,7 +35,7 @@ import { sweepModelEpochs } from './modelEpochSweep.js'
 import { epochRolledOrRecovered } from './modelEpochForwardWiring.js'
 
 /**
- * G4-16f — THE EPOCH STEP of the compaction pass, end to end: real
+ * the model-epoch design — THE EPOCH STEP of the compaction pass, end to end: real
  * PostgreSQL storage and schema, a real projector the pass detaches and
  * re-attaches, `runWorkspaceCompaction` with `modelEpochs` wired as
  * `index.ts` wires it (the lifecycle lock included).

@@ -18,7 +18,7 @@ import { createForwardTrigger } from './modelEpochForwardTrigger.js'
 import { awaitTriggeredForward, TRIGGERED_SWEEP, triggeredSweepOptions, yieldToRefusedRotation } from './modelEpochForwardWiring.js'
 import { sweepModelEpochs } from './modelEpochSweep.js'
 
-/** G4-16f: the event-driven forward's wiring decisions, each tested where
+/** the event-driven forward's wiring decisions, each tested where
  * `index.ts` cannot be. */
 const W = { landscapeId: 'L', versionId: 'V' }
 
@@ -76,7 +76,7 @@ describe('triggeredSweepOptions — what each urgency DOES against a compaction 
     expect(triggeredSweepOptions()).toEqual({ ...TRIGGERED_SWEEP, maintenance: false })
   })
 
-  it('D2: a REQUESTED pass (ordinary or latch) skips the maintenance; S9 keeps it', () => {
+  it('Owner decision: a REQUESTED pass (ordinary or latch) skips the maintenance; S9 keeps it', () => {
     expect(triggeredSweepOptions({}).maintenance).toBe(false)
     expect(triggeredSweepOptions({ priority: true }).maintenance).toBe(false)
     expect(triggeredSweepOptions({ reset: true }).maintenance).toBeUndefined()
@@ -217,7 +217,7 @@ describe('awaitTriggeredForward — the durable-heads route\'s forward wait', ()
     expect(out.acknowledged).toBe(pending)
   })
 
-  it('D2: a source still pending while a latch could not be served is marked `forwardBusy`; ready, or forwarded, it is not', async () => {
+  it('Owner decision: a source still pending while a latch could not be served is marked `forwardBusy`; ready, or forwarded, it is not', async () => {
     const busyTrigger = { ...fakeTrigger(0, new Promise<void>(() => undefined)).trigger, latchReady: () => false }
     const busy = await awaitTriggeredForward({ trigger: busyTrigger, key: W, query: {}, acknowledged: pending, reacknowledge: async () => after, waitMs: 20 })
     expect(busy.acknowledged).toEqual([{ documentId: 'd', forwardPending: true, forwardBusy: true }])
@@ -229,7 +229,7 @@ describe('awaitTriggeredForward — the durable-heads route\'s forward wait', ()
     expect(served.acknowledged).toEqual(after)
   })
 
-  it('D2: the pass RUNNING when asked is enough when it carried the heads — answered at its end, the follow-up not waited for', async () => {
+  it('Owner decision: the pass RUNNING when asked is enough when it carried the heads — answered at its end, the follow-up not waited for', async () => {
     let endRunning!: () => void
     const running = new Promise<void>((resolve) => { endRunning = resolve })
     const trigger = { ...fakeTrigger(0, new Promise<void>(() => undefined)).trigger, runningPass: () => running }
@@ -243,7 +243,7 @@ describe('awaitTriggeredForward — the durable-heads route\'s forward wait', ()
     expect(reasked).toBe(1)
   })
 
-  it('D2: the running pass did NOT carry them — the follow-up is waited for, and answered again after it', async () => {
+  it('Owner decision: the running pass did NOT carry them — the follow-up is waited for, and answered again after it', async () => {
     let endFollow!: () => void
     const follow = new Promise<void>((resolve) => { endFollow = resolve })
     const trigger = { ...fakeTrigger(0, follow).trigger, runningPass: () => Promise.resolve() }

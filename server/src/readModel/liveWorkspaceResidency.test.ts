@@ -198,7 +198,7 @@ describe('LiveWorkspaceResidency — residency follows the live workspace', () =
     expect(made.calls).toEqual(['ls-live/v1'])
   })
 
-  it('T-ORD-UNATTACHED: a workspace whose frames all arrived before the fleet existed is followed once the fleet does', async () => {
+  it('the unattached-head fix: a workspace whose frames all arrived before the fleet existed is followed once the fleet does', async () => {
     let fleet: ResidencyFleet | null = null
     const residency = new LiveWorkspaceResidency({ fleet: () => fleet, isExpectedRefusal: () => false })
     // A reconnecting tab's whole burst, inside the boot window; then silence.

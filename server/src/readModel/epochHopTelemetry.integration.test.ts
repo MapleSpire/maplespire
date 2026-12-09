@@ -18,7 +18,7 @@ import { epochMetaDocumentIds } from './epochHopTelemetry.js'
 import { ensureReadModelSchema } from './schema.js'
 
 /**
- * G4-16j: the meta lookup of a latch ask, on PostgreSQL. A wrong column or
+ * the meta lookup of a latch ask, on PostgreSQL. A wrong column or
  * cast would throw something other than 42P01 and every latch ask would be
  * a lookup failure — the stalled-hop gauge blind for ever, its unit tests
  * green (they run on a fake). Isolated schema, TEST_DATABASE_URL; skips

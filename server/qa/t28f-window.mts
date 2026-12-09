@@ -441,7 +441,7 @@ async function main(): Promise<void> {
             fleet: {
               isResident: (key) => fleet!.isResident(key),
               // The options pass through: the pass re-attaches `{ adopt: false }`,
-              // the only start a compaction window admits (T-VANISH).
+              // the only start a compaction window admits.
               ensure: (key, options) => fleet!.ensure(key, options),
               release: (key, reason) => fleet!.release(key, reason),
               endCompactionWindow: (key) => fleet!.endCompactionWindow(key),

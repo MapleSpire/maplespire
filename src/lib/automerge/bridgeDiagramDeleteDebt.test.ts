@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF-2 — on the WHOLE-MODEL plane (an ordinary workspace not
+ * the diagram-definition fixes — on the WHOLE-MODEL plane (an ordinary workspace not
  * booted from the server: `bfsActive` false), a diagram delete that no
  * document holds yet is a debt the badge must show.
  *
@@ -109,7 +109,7 @@ function fixture() {
 
 const status = () => useAutomergeStatus.getState().status
 
-describe('T-DIAGDEF-2 — the badge over a whole-model diagram delete no document holds', () => {
+describe('the diagram-definition fixes — the badge over a whole-model diagram delete no document holds', () => {
   beforeEach(async () => {
     kv.clear()
     const { __resetBootCachedRootFallbackForTest } = await import('./bridge')

@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest'
 import { runAtomically, unpublishedShards, withCarried } from './epochSwap'
 import { collectRetiredDifferences } from './epochRetiredDiff'
 
-/** G4-16f: the swap is atomic, the held overflow
+/** the swap is atomic, the held overflow
  * shards are carried, and the retired export names what differs. */
 describe('runAtomically (the epoch swap)', () => {
   it('a step that throws undoes the completed steps in REVERSE order and rethrows — the old epoch is re-attached', () => {

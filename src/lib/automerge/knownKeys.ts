@@ -43,7 +43,7 @@ import type { Checkpoint, DiagramDoc, DiagramMeta, RootModel } from './types'
 
 /**
  * The KNOWN keys of every reconciled collection, for THIS build's schema
- * version (V0-08). `reconcile` deletes a key the target lacks only when it is
+ * version. `reconcile` deletes a key the target lacks only when it is
  * known here; any other key on a stored entity was written by a newer client
  * and is kept, so an N-1 client editing a document no longer wipes the fields
  * it cannot represent.

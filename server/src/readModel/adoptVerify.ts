@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * VERIFY-AND-ADOPT, THE CLAIM (G4-16f C6-1, C6-2a): may an attach keep the
+ * VERIFY-AND-ADOPT, THE CLAIM: may an attach keep the
  * read model the previous owner left instead of rebuilding it?
  *
  * The verifier runs the claim's checks S1-S5 inside the real projection
@@ -245,7 +245,7 @@ export interface AdoptVerdict {
   mode: 'shadow' | 'on'
   /** `error`: the verifier could not answer (a SQL error, a mutex timeout,
    * a lost plane) — never read as adoptable. `claimed` (`on` only): S6
-   * committed; this instance holds the fence and must attach (B1-B5). */
+   * committed; this instance holds the fence and must attach. */
   verdict: 'adoptable' | 'refused' | 'error' | 'claimed'
   reason: string | null
   /** The step that decided (for `adoptable`, the last one: S5). */
@@ -373,7 +373,7 @@ export class AdoptClaimOutcomeUnknownError extends Error {
 }
 
 /**
- * The CLAIM (`READ_MODEL_ADOPT=on`, G4-16f C6-2a): S1-S5 exactly as
+ * The CLAIM (`READ_MODEL_ADOPT=on`, the model-epoch design C6-2a): S1-S5 exactly as
  * {@link verifyAdoptShadow}, then, on an adoptable verdict, S6 in the same
  * transaction, which COMMITS:
  *  1. `stillClaiming()` (synchronous): false throws `ReadModelWriteFenceError`;
@@ -575,7 +575,7 @@ async function runAdoptVerify(
 export type AdoptAttachStage = 'B1' | 'B2' | 'B3' | 'B4' | 'B5'
 
 /**
- * An adopting attach (B1-B5, `projectorService.ts`) that failed after its
+ * An adopting attach that failed after its
  * claim committed. `aborted`: the attach was released, stopped, disowned or
  * lost its fence while it ran; any other reason is the attach's own
  * failure (`topology-moved`, `seed-heads-unknown`, `gap-failed`, …). Either

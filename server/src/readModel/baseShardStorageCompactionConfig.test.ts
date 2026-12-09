@@ -19,7 +19,7 @@ import {
   baseShardStorageCompactionMode,
 } from './baseShardStorageCompactionConfig.js'
 
-describe('AM_BASE_SHARD_STORAGE_COMPACTION (G4-16f F1 kill switch)', () => {
+describe('AM_BASE_SHARD_STORAGE_COMPACTION', () => {
   it('missing, blank and on are on (the default)', () => {
     expect(baseShardStorageCompactionMode({})).toBe('on')
     expect(baseShardStorageCompactionMode({ [BASE_SHARD_STORAGE_COMPACTION_FLAG]: '' })).toBe('on')

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF-2: a workspace switch while the SERVER is down (the browser is
+ * a workspace switch while the SERVER is down (the browser is
  * online: only the backend is gone), through the real interface, on a stack
  * whose server the spec stops (one SIGTERM) and restarts.
  *
@@ -21,7 +21,7 @@
  *     is stopped at once, the user switches to a workspace this profile has
  *     already visited, the server comes back, the user switches back. The
  *     delete must reach the server — the `ro_diagrams` row leaves — without a
- *     reload. (manual test of T-DIAGDEF: the row stayed, 2/2, even after a reload.)
+ *     reload. (manual test of the diagram-definition fixes: the row stayed, 2/2, even after a reload.)
  *  B. With the server down, a switch to a workspace this profile has NEVER
  *     visited must end within a bound: either the workspace opens, or the user
  *     is told it could not be opened. (manual test: still not done after 25 s.)

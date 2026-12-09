@@ -117,7 +117,7 @@ export interface SyncWriteGateOptions {
    * DROPS (stage 'on' only; never for a delivered one). Synchronous and
    * fire-and-forget: the per-socket FIFO does not wait on it, and a throw is
    * logged, never propagated. The baseline fence hands the fenced change set
-   * to the server-side forwarder through it (T-SUM-1 exit (4)). */
+   * to the server-side forwarder through it (the server-owned registry exit (4)). */
   onDropped?: (message: GateMessage) => void
 }
 

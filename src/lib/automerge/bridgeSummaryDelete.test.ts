@@ -168,7 +168,7 @@ function summaryFixture(options: { summaryOnly?: boolean; deletedDiagramIds?: st
     ...(options.deletedDiagramIds ? { deletedDiagramIds: options.deletedDiagramIds } : {}),
   } as unknown as ModelMeta)
   const writeHead = repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
-  // T-SUM-1: the client writes ITS INBOX, never the server's head. This
+  // the client writes ITS INBOX, never the server's head. This
   // suite's "write head" is that write target: recorded as this browser's
   // inbox, the path a reload takes (`installRecordedRegistryInbox`).
   kv.set('registry-inbox-url', writeHead.url)

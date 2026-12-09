@@ -448,7 +448,7 @@ async function main() {
   const fireDrill = await runStreamed('npm', ['run', '--silent', 'qa:eviction-fire-drill'],
     { cwd: path.join(ROOT, 'server'), env, logFile: path.join(RUN_DIR, 'eviction-fire-drill.log') })
 
-  // T-SUM-0: "Paul's diagram" on a summary workspace, END TO END — the one
+  // "Paul's diagram" on a summary workspace, END TO END — the one
   // browser suite in BOTH runners (`ci.yml`'s test job runs it too), so
   // it is parity, not a local extra. It creates its OWN database
   // (`maplespire_summary_e2e`) on this runner's Postgres, never touches

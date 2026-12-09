@@ -176,7 +176,7 @@ export async function loadLiveTokenOwner(
     if (!r.org_status || r.org_status === 'suspended') return null
     if (t.pins.org === null || Number(r.epoch) !== t.pins.org) return null
     if (t.pins.user === null || Number(r.uepoch) !== t.pins.user) return null
-    // V0-02: the org's Entra tenant allowlist, evaluated live in the same
+    // the org's Entra tenant allowlist, evaluated live in the same
     // statement as the pins — beside the per-user epoch a policy change bumps,
     // not instead of it. Also covers the MCP refresh grant (oauth.ts), which
     // calls this before rotating. Strictly `false`: the

@@ -18,7 +18,7 @@ import type { AddressInfo } from 'node:net'
 import type { Server } from 'node:http'
 
 /**
- * G4-16f: the OVERRIDE-ROW routes over real HTTP. The gate
+ * the OVERRIDE-ROW routes over real HTTP. The gate
  * is mocked (its own suites pin it); what is pinned here is the ROUTE's
  * order and answers: a reader is refused 403 BEFORE the body is parsed (so a
  * reader with a malformed body still gets 403, never 400); a writer with a

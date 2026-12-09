@@ -136,7 +136,7 @@ describe('index.ts boots the default projector through ensureDefaultProjectorAtB
   it('hands it the fleet, the two expected refusals and the shutdown flag', async () => {
     const source = await code()
     expect(source).toContain('const outcome = await ensureDefaultProjectorAtBoot({')
-    // Through the serving helper (G4-16f C6-2b): it calls `fleet.ensure` until
+    // Through the serving helper: it calls `fleet.ensure` until
     // SERVED, so an adopted start makes the pod ready at its claim.
     expect(source).toContain('ensure: () => ensureServedForReadiness(fleet, defaultWorkspaceKey),')
     expect(source).toContain('isStaticRefusal: (error) => error instanceof ProjectorStaticWorkspaceError,')

@@ -111,7 +111,7 @@ describe('DiagramCollectionCapture — capture', () => {
     expect(journal.pending(WS).some((intent) => intent.kind === 'flow' && intent.op === 'delete')).toBe(true)
   })
 
-  // T-ORD-DOC-FIELDS: the creation is still owed across a baseline reseed —
+  // the creation is still owed across a baseline reseed —
   // flagged `createIfAbsent` beside the baseline, which is now KEPT so an
   // edit merges onto a colleague's concurrent change instead of being
   // written whole (it used to be dropped: the replay then put the whole
@@ -228,7 +228,7 @@ describe('planDiagramCollectionAck — the flush-side value check', () => {
     expect(plan.survivors).toBe(true)
   })
 
-  // T-ORD-DOC-FIELDS: ack and replay merge deep, the same rule — my reply
+  // ack and replay merge deep, the same rule — my reply
   // added over hers is expressed by a document holding both, and a replay
   // writes both.
   it('my reply over a colleague\'s: acked against a document holding both, replayed as both', () => {

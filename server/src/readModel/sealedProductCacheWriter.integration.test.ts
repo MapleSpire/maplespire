@@ -24,7 +24,7 @@ import { DecodeWaitAbandoned, DurableDecodeError, durableHeadsDecoder, type Deco
 import type { WorkspaceKey } from './projector.js'
 
 /**
- * G4-16f C3: the sealed-product cache WRITER, against a real PostgreSQL,
+ * the model-epoch design C3: the sealed-product cache WRITER, against a real PostgreSQL,
  * documents written by a real Repo through the real storage adapter, and the
  * real strict decoder worker. Isolated schema, TEST_DATABASE_URL; skips
  * without one.
@@ -379,7 +379,7 @@ suite('G4-16f C3 — the sealed-product cache writer (real PostgreSQL, Repo, str
       .map((row) => row.id)).toEqual([String(b.documentId)])
   }, 60_000)
 
-  it('W23 (G4-16f C5): onWritten fires once per product written, AFTER its commit (another connection sees the header), with the task and the header\'s digest — never for a heads-moved skip, a refusal or a rolled-back write', async () => {
+  it('W23: onWritten fires once per product written, AFTER its commit (another connection sees the header), with the task and the header\'s digest — never for a heads-moved skip, a refusal or a rolled-back write', async () => {
     const [ok, moved, failing] = [await product('w23a'), await product('w23b'), await product('w23c')]
     const movedTask = task(moved)
     moved.change((doc) => { doc.objects['w23b-0']!.name = 'moved after the extraction' })

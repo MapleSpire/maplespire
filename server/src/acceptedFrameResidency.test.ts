@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ORD-UNATTACHED, the two pieces the process test
+ * the unattached-head fix, the two pieces the process test
  * (`readModel/ordinaryUnattached.process.integration.test.ts`) cannot single
  * out: WHICH workspace an accepted frame warms, and that the adapter reports
  * a frame only once every gate has let it through — and never loses it.

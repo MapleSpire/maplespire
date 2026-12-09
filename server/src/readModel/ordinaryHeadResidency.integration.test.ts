@@ -35,7 +35,7 @@ import type { WorkspaceKey } from './projector.js'
  * the real residency leases, a real Repo over PostgreSQL storage, the real
  * projector's own rotations and folds.
  *
- * Why it exists (G4-16b-defer2h, mesures/): on the 2 h fleet soak the cells
+ * Why it exists: on the 2 h fleet soak the cells
  * that own a hot workspace grow 20–30 MiB/h, outside the V8 heap, with the
  * chain fold on or off. Reading the code named two holders; these tests pin
  * what each one does TODAY, so a fix shows up here as a changed assertion:
@@ -606,7 +606,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     }
   }, 180_000)
 
-  it('G4-16e, fold OFF: the stats counters follow real rotations — count, chain, parked heads, rows, current head — and the chain alert fires once on the crossing', async () => {
+  it('the large-workspace read-model work, fold OFF: the stats counters follow real rotations — count, chain, parked heads, rows, current head — and the chain alert fires once on the crossing', async () => {
     process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
     process.env.AM_ORDINARY_RETIRED_HEAD_PARK_MS = '300'
     ordinaryRotationTelemetry.resetForTest()
@@ -720,7 +720,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()
     // A threshold the chain passes before the first fold: with the fold on,
-    // never an alert (G4-16e).
+    // never an alert.
     const stop = await start(ws, residency, true, 1)
     try {
       const retired = [await fillAndRotate(ws, 'h0'), await fillAndRotate(ws, 'h1')]
@@ -735,7 +735,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
       const detached = await until(() => log.events('read_model.ordinary_fold_source_detached'), (lines) => lines.length >= retired.length, 60_000)
       expect(new Set(detached.map((line) => docId(String(line.url))))).toEqual(new Set(retired))
       // The detach released the lease (and set the watermark, so the poll
-      // does not load it again: G4-16 M3 below); wait for the last eviction.
+      // does not load it again: the large-workspace read-model work M3 below); wait for the last eviction.
       for (const id of retired) {
         const gone = await until(async () => { await residency.drain(); return !resident(ws.repo, id) }, (v) => v, 15_000)
         expect(gone).toBe(true)
@@ -743,7 +743,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
       // Control: the current head is still resident and leased.
       expect(resident(ws.repo, docId(currentHead(ws)))).toBe(true)
       expect(await residency.evict(docId(currentHead(ws)))).toBe(false)
-      // G4-16e: the durable rate counts ROTATIONS, not fold products. A fold
+      // the durable rate counts ROTATIONS, not fold products. A fold
       // gives its product a `retired` row; one more rotation (a pointer move,
       // so the projector reloads its rows) brings that row into the cache.
       await fillAndRotate(ws, 'h2')
@@ -768,7 +768,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     }
   }, 180_000)
 
-  // ---- G4-16 M3: the poll never reloads a source the detach just evicted ----
+  // ---- the large-workspace read-model work M3: the poll never reloads a source the detach just evicted ----
 
   const degradedSince = async () => (await db.pool.query<{ degraded_since: unknown }>(
     'SELECT degraded_since FROM read_model_projection_state WHERE landscape_id = $1 AND version_id = $2',
@@ -815,7 +815,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     }) as IsolatedSchemaDb['pool']
   }
 
-  it('G4-16 M3, fold ON, no peer: the detach sets each source\'s watermark, the poll never reloads the evicted sources, and a late write is still carried', async () => {
+  it('the large-workspace read-model work M3, fold ON, no peer: the detach sets each source\'s watermark, the poll never reloads the evicted sources, and a late write is still carried', async () => {
     process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
@@ -865,7 +865,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     }
   }, 180_000)
 
-  it('G4-16 M3: a poll that read a source\'s row BEFORE its detach committed the watermark does not reload it either', async () => {
+  it('the large-workspace read-model work M3: a poll that read a source\'s row BEFORE its detach committed the watermark does not reload it either', async () => {
     process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
@@ -933,7 +933,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     }
   }, 180_000)
 
-  // ---- G4-16 M3 (QA): writes that reach a fold source WHILE its detach runs ----
+  // ---- the large-workspace read-model work M3 (QA): writes that reach a fold source WHILE its detach runs ----
 
   /** The test pool, every pool-level query offered to `after` once it ran. */
   function poolAfterQuery(after: (text: string, rows: unknown[]) => Promise<void>) {
@@ -1048,7 +1048,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     }
   }
 
-  it('G4-16 M3 (QA): a change in a source\'s handle before the detach\'s first flush leaves its heads unsettled: no watermark, and the change is still carried', async () => {
+  it('the large-workspace read-model work M3 (QA): a change in a source\'s handle before the detach\'s first flush leaves its heads unsettled: no watermark, and the change is still carried', async () => {
     await foldWithInjection('before-first-flush', async (run) => {
       expect(run.mine.watermark).toBeNull()
       expect(run.other.watermark).not.toBeNull()
@@ -1056,27 +1056,27 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     })
   }, 180_000)
 
-  it('G4-16 M3 (QA): a change that reaches a source after its heads were sampled and is saved at once (its chunk is above S) is carried', async () => {
+  it('the large-workspace read-model work M3 (QA): a change that reaches a source after its heads were sampled and is saved at once (its chunk is above S) is carried', async () => {
     await foldWithInjection('after-sample-saved', async (run) => {
       expect(run.mine.watermark).not.toBeNull()
       expect((await run.carried('x-saved'))?.name).toBe('x-saved')
     })
   }, 180_000)
 
-  it('G4-16 M3 (QA): a change that reaches a source after its heads were sampled and is only in its handle is saved by the last flush and carried', async () => {
+  it('the large-workspace read-model work M3 (QA): a change that reaches a source after its heads were sampled and is only in its handle is saved by the last flush and carried', async () => {
     await foldWithInjection('after-sample-unsaved', async (run) => {
       expect(run.mine.watermark).not.toBeNull()
       expect((await run.carried('x-unsaved'))?.name).toBe('x-unsaved')
     })
   }, 180_000)
 
-  it('G4-16 M3 (QA): a refused CAS reports no watermark (and the poll carries the source as before)', async () => {
+  it('the large-workspace read-model work M3 (QA): a refused CAS reports no watermark (and the poll carries the source as before)', async () => {
     await foldWithInjection('cas-refused', async (run) => {
       expect(run.mine.watermark).toBeNull()
     })
   }, 180_000)
 
-  it('G4-16 M3 (QA): the batch\'s watermark read FAILS after the first flush while a change reaches a source: the last flush (in a finally) still saves it, and it is carried', async () => {
+  it('the large-workspace read-model work M3 (QA): the batch\'s watermark read FAILS after the first flush while a change reaches a source: the last flush (in a finally) still saves it, and it is carried', async () => {
     await foldWithInjection('unsaved-after-failed-read', async (run) => {
       // The batch got no watermark at all: the throw came before the commit.
       expect(run.mine.watermark).toBeNull()
@@ -1086,7 +1086,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     })
   }, 180_000)
 
-  it('G4-16 M3 (QA): a write fence lost under the detach\'s watermark batch is reported as a lost fence (not a warning), and the sources are still detached without watermark', async () => {
+  it('the large-workspace read-model work M3 (QA): a write fence lost under the detach\'s watermark batch is reported as a lost fence (not a warning), and the sources are still detached without watermark', async () => {
     await foldWithInjection('fence-lost', async (run) => {
       expect(run.mine.watermark).toBeNull()
       expect(run.other.watermark).toBeNull()
@@ -1096,7 +1096,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     })
   }, 180_000)
 
-  it('G4-16 M3 review: a throw mid-way through a detach batch still finishes every source it took — lease back, out of the detaching set — and a late write to an earlier one still reaches its row', async () => {
+  it('the large-workspace read-model work M3 review: a throw mid-way through a detach batch still finishes every source it took — lease back, out of the detaching set — and a late write to an earlier one still reaches its row', async () => {
     process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
@@ -1182,7 +1182,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     }) as IsolatedSchemaDb['pool']
   }
 
-  // ---- G4-16f: the rotation child a failed or superseded rotation leaves ----
+  // ---- the model-epoch design: the rotation child a failed or superseded rotation leaves ----
 
   /** Every document `repo.create` makes from here on, in order. */
   function recordCreates(repo: Repo) {
@@ -1196,7 +1196,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     return { ids, restore: () => spy.mockRestore() }
   }
 
-  it('G4-16f: a rotation that throws after its child exists (BEGIN, N times) gives each child\'s lease back — the cache does not grow with N', async () => {
+  it('the model-epoch design: a rotation that throws after its child exists (BEGIN, N times) gives each child\'s lease back — the cache does not grow with N', async () => {
     process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
@@ -1243,7 +1243,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     }
   }, 120_000)
 
-  it('G4-16f: a SUPERSEDED rotation (ownership lost while its child is built) gives the child\'s lease back, and the next rotation still lands', async () => {
+  it('the model-epoch design: a SUPERSEDED rotation (ownership lost while its child is built) gives the child\'s lease back, and the next rotation still lands', async () => {
     process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
@@ -1301,7 +1301,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     }
   }, 120_000)
 
-  it('G4-16 M3 review: a pass IN FLIGHT on an earlier source when the detach batch throws is awaited before its lease goes, and the unsaved write it carries is not lost', async () => {
+  it('the large-workspace read-model work M3 review: a pass IN FLIGHT on an earlier source when the detach batch throws is awaited before its lease goes, and the unsaved write it carries is not lost', async () => {
     process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
@@ -1398,7 +1398,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     }
   }, 180_000)
 
-  it('G4-16 M3 review: a fold pass that throws after its product exists and before its record commits gives the product\'s lease back, and the retry folds', async () => {
+  it('the large-workspace read-model work M3 review: a fold pass that throws after its product exists and before its record commits gives the product\'s lease back, and the retry folds', async () => {
     process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
@@ -1501,18 +1501,18 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     }
   }
 
-  it('G4-16 M3 (QA): a fold pass whose COMMIT throws leaves an orphan product: its lease goes', async () => {
+  it('the large-workspace read-model work M3 (QA): a fold pass whose COMMIT throws leaves an orphan product: its lease goes', async () => {
     const run = await foldFailingAroundCommit('commit')
     // Sampled the moment the failure was logged: the orphan is not leased.
     expect(run.leasedAtFailure).toBe(false)
   }, 180_000)
 
-  it('G4-16 M3 (QA): a fold pass that throws AFTER its record committed keeps the product\'s lease (the next pass publishes it)', async () => {
+  it('the large-workspace read-model work M3 (QA): a fold pass that throws AFTER its record committed keeps the product\'s lease (the next pass publishes it)', async () => {
     const run = await foldFailingAroundCommit('after-commit')
     expect(run.leasedAtFailure).toBe(true)
   }, 180_000)
 
-  it('G4-16 M3 review: a fold pass that finds stillOwned() false (a renewal flicker) is RETRIED, and folds once it reads true again', async () => {
+  it('the large-workspace read-model work M3 review: a fold pass that finds stillOwned() false (a renewal flicker) is RETRIED, and folds once it reads true again', async () => {
     process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
@@ -1641,19 +1641,19 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     }
   }
 
-  it('G4-16 M3 (QA): a stillOwned() flicker while the fold product is being built does NOT stop it: the fold completes once ownership is back', async () => {
+  it('the large-workspace read-model work M3 (QA): a stillOwned() flicker while the fold product is being built does NOT stop it: the fold completes once ownership is back', async () => {
     await foldBuildDisturbed('flicker')
   }, 180_000)
 
-  it('G4-16 M3 (QA): the write fence lost while the fold product is being built: no claim, no listing, and the unnamed product gives its lease back', async () => {
+  it('the large-workspace read-model work M3 (QA): the write fence lost while the fold product is being built: no claim, no listing, and the unnamed product gives its lease back', async () => {
     await foldBuildDisturbed('fence')
   }, 180_000)
 
-  it('G4-16 M3 (QA): a stop() while the fold product is being built: the build stops before the claim', async () => {
+  it('the large-workspace read-model work M3 (QA): a stop() while the fold product is being built: the build stops before the claim', async () => {
     await foldBuildDisturbed('stop')
   }, 180_000)
 
-  it('G4-16 M3 (QA): a load the poll has to make for a folded source is counted under its caller (and logged only when slow)', async () => {
+  it('the large-workspace read-model work M3 (QA): a load the poll has to make for a folded source is counted under its caller (and logged only when slow)', async () => {
     process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
@@ -1687,7 +1687,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     }
   }, 180_000)
 
-  it('G4-16 M3 (QA M19b), fold OFF: a parked head is parked from its resident handle (no load), and a late write to it once evicted is counted under parked-arrival', async () => {
+  it('the large-workspace read-model work M3 (QA M19b), fold OFF: a parked head is parked from its resident handle (no load), and a late write to it once evicted is counted under parked-arrival', async () => {
     process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
     process.env.AM_ORDINARY_RETIRED_HEAD_PARK_MS = '300'
     const ws = await workspace(storageRepo())
@@ -1717,7 +1717,7 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     }
   }, 180_000)
 
-  it('G4-16 M3 (QA): a cold start counts the loads of its own attach as attach loads, summed in one line; none as steady', async () => {
+  it('the large-workspace read-model work M3 (QA): a cold start counts the loads of its own attach as attach loads, summed in one line; none as steady', async () => {
     process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
     const seeded = await workspace(storageRepo())
     await seeded.repo.flush()

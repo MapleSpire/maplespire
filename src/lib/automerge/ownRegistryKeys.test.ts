@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-1 milestone B: the re-homing of a fenced registry
+ * the re-homing of a fenced registry
  * document adopts only what THIS browser's actors wrote, read from the
  * document's CHANGES. A stale local copy also lists entries another writer
  * created (and maybe deleted since); adopting those would resurrect them.

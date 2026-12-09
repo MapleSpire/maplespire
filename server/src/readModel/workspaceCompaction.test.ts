@@ -81,7 +81,7 @@ interface FakeDbOptions {
   /** Flips what the projection row reports after a re-attach, to model a stale
    *  row being healed. */
   onRefresh?: () => void
-  /** G4-16f guard (g): a model epoch forward journal is open. */
+  /** the model-epoch design guard (g): a model epoch forward journal is open. */
   forwardJournalOpen?: boolean
   /** Dismissed override rows (entity_id, path, late_value). */
   declined?: Array<{ entity_id: string; path: string[]; late_value: unknown }>
@@ -91,7 +91,7 @@ interface FakeDbOptions {
  *  a fake that quietly returns `{rows: []}` to an unexpected statement turns a
  *  new query into a silent false. It also asserts the workspace it was asked
  *  about — without that, pointing any call site at a different key is invisible. */
-/** The statements `fakeDb` answered on the G4-16k scan table, in order. */
+/** The statements `fakeDb` answered on the large-workspace read-model work scan table, in order. */
 const overlayScanStatements: string[] = []
 
 function fakeDb(opts: FakeDbOptions, scanRows = new Map<string, string[]>(),
@@ -100,7 +100,7 @@ function fakeDb(opts: FakeDbOptions, scanRows = new Map<string, string[]>(),
   return {
     staticReads: () => staticReads,
     async query<R extends Record<string, unknown>>(text: string, params?: unknown[]) {
-      // G4-16f guard (g): no epoch forward table in this fake — the pass reads
+      // the model-epoch design guard (g): no epoch forward table in this fake — the pass reads
       // "no journal open" and goes on. Asked before the workspace parameters:
       // the existence probe has none.
       // The per-pass gate (`modelEpochRowsExist`): the table, then "any row".
@@ -135,7 +135,7 @@ function fakeDb(opts: FakeDbOptions, scanRows = new Map<string, string[]>(),
         const rows = (opts.declined ?? []).map((row) => ({ state: 'dismissed', ...row }))
         return { rows: rows as unknown as R[], rowCount: rows.length }
       }
-      // G4-16k: the rematerialization's scan store (`overlayClearScanStore`).
+      // the rematerialization's scan store (`overlayClearScanStore`).
       if (text.includes('read_model_overlay_clear_scans')) {
         expect(params?.slice(0, 2), OTHER_KEY_PARAMS).toEqual([KEY.landscapeId, KEY.versionId])
         const verb = text.trim().split(/\s+/)[0]
@@ -187,7 +187,7 @@ function fakeDb(opts: FakeDbOptions, scanRows = new Map<string, string[]>(),
 }
 
 /** The pooled clients the pass takes for its two `overlay-rotation:` keys
- * (G4-16i), and the settle transaction it commits on them. Answers exactly
+ *, and the settle transaction it commits on them. Answers exactly
  * the statements that path issues and REFUSES anything else, like `fakeDb`.
  * `locked` decides each acquisition, in order (`true` when unset); every
  * statement and every hand-back is recorded in `events`, in order. A workspace
@@ -300,7 +300,7 @@ interface Spies {
   deps: WorkspaceCompactionDeps
   releases: () => number
   ensures: () => number
-  /** What each `ensure` was asked (G4-16f C6-2a: compaction never adopts). */
+  /** What each `ensure` was asked (compaction never adopts). */
   ensureOptions: () => unknown[]
   warnings: () => string[]
   keysSeen: () => string[]
@@ -343,7 +343,7 @@ const expectOnlyTheKeyUnderTest = (s: Spies) => {
   expect([...new Set(s.keysSeen())], OTHER_KEY_PARAMS).toEqual([`${KEY.landscapeId}/${KEY.versionId}`])
 }
 
-describe('runWorkspaceCompaction (T-28d)', () => {
+describe('runWorkspaceCompaction', () => {
   it('mints the rotated heads CLAIMED for this workspace (E4-F)', async () => {
     // Dropping `workspace: key` sends `compactOverlay` down the plain
     // `repo.create` path, so the fresh write head and any overflow shard are
@@ -359,7 +359,7 @@ describe('runWorkspaceCompaction (T-28d)', () => {
       'a document was claimed for the wrong workspace').toEqual([`${KEY.landscapeId}/${KEY.versionId}`])
   })
 
-  it('G4-16k: the pass reads and records its overlay rematerialization scans for THIS workspace', async () => {
+  it('the large-workspace read-model work: the pass reads and records its overlay rematerialization scans for THIS workspace', async () => {
     // Without the `clearScans` wiring every pass would read each segment's
     // whole history, and a segment a singular-pointer meta forgets after its
     // head rotates would never be scanned again.
@@ -370,7 +370,7 @@ describe('runWorkspaceCompaction (T-28d)', () => {
     expect(overlayScanStatements).toEqual(['SELECT object', 'INSERT object', 'SELECT connection', 'INSERT connection'])
   })
 
-  it('G4-16k: the production pass gives a late edit the browser\'s grace period (a day) before writing it back', async () => {
+  it('the large-workspace read-model work: the production pass gives a late edit the browser\'s grace period (a day) before writing it back', async () => {
     const f = await fixture()
     const rows = new Map<string, string[]>()
     const marie = A.clone(f.overlay.doc() as A.Doc<{ objects: Record<string, Obj> }>)
@@ -423,7 +423,7 @@ describe('runWorkspaceCompaction (T-28d)', () => {
     await runWorkspaceCompaction(KEY, s.deps)
     // Once before the fold, once in the `finally`.
     expect(ensures, 'a non-resident workspace was compacted without being ensured first').toBe(2)
-    // G4-16f C6-2a: neither may ADOPT.
+    // the model-epoch design C6-2a: neither may ADOPT.
     expect(asked).toEqual([{ adopt: false }, { adopt: false }])
   })
 
@@ -445,7 +445,7 @@ describe('runWorkspaceCompaction (T-28d)', () => {
     // Detach-then-re-attach actually happened.
     expect(s.releases(), 'the read plane was never detached before the writes').toBe(1)
     expect(s.ensures(), 'the read plane was never put back').toBe(1)
-    // G4-16f C6-2a: the re-attach is a cold build, never an adoption.
+    // the model-epoch design C6-2a: the re-attach is a cold build, never an adoption.
     expect(s.ensureOptions()).toEqual([{ adopt: false }])
     expectOnlyTheKeyUnderTest(s)
 
@@ -738,7 +738,7 @@ describe('runWorkspaceCompaction (T-28d)', () => {
     expect(outcome.result.skippedReason,
       'a stale row from this cell latched compaction off instead of healing').toBeUndefined()
     expect(outcome.result.objectsFolded).toBe(1)
-    // G4-16f C6-2a: the refresh (then the post-fold re-attach) never adopts —
+    // the model-epoch design C6-2a: the refresh (then the post-fold re-attach) never adopts —
     // the refresh reads the acknowledgement the moment `ensure` returns.
     expect(asked).toEqual([{ adopt: false }, { adopt: false }])
   })
@@ -753,7 +753,7 @@ describe('runWorkspaceCompaction (T-28d)', () => {
     expect(outcome.result.objectsFolded).toBe(1)
   })
 
-  it('GUARD (g), G4-16f R4-a — refuses while a model epoch forward journal is open: nothing detached, nothing written', async () => {
+  it('GUARD (g), the model-epoch design R4-a — refuses while a model epoch forward journal is open: nothing detached, nothing written', async () => {
     const f = await fixture()
     // `modelEpochs` present, flag OFF: with epoch rows the guard holds under
     // every value of the flag (absent, the pass issues no epoch statement).
@@ -867,7 +867,7 @@ describe('runWorkspaceCompaction (T-28d)', () => {
     expect(outcome.reattach).toBe('skipped_reattach_failed')
   })
 
-  it('G4-16f — a FAILED re-attach (thrown, or attaching nothing) is handed to the retry, once, with its cause; a successful, a not-owned and a never-detached pass are not', async () => {
+  it('the model-epoch design — a FAILED re-attach (thrown, or attaching nothing) is handed to the retry, once, with its cause; a successful, a not-owned and a never-detached pass are not', async () => {
     const f = await fixture()
     const handed: Array<{ key: string; cause: string; reason: string }> = []
     const onReadPlaneLeftDetached = (key: WorkspaceKey, cause: unknown, reason: string) => {
@@ -898,7 +898,7 @@ describe('runWorkspaceCompaction (T-28d)', () => {
     expect(handed, 'a re-attach that worked, or a pass that never detached, is not handed over').toEqual([])
   })
 
-  it('G4-16f — ownership lost at the re-attach is handed over as not_owned (dormant, retried once owned again); a shutdown is not handed over', async () => {
+  it('the model-epoch design — ownership lost at the re-attach is handed over as not_owned (dormant, retried once owned again); a shutdown is not handed over', async () => {
     const handed: string[] = []
     const onReadPlaneLeftDetached = (_key: WorkspaceKey, _cause: unknown, reason: string) => { handed.push(reason) }
     let calls = 0
@@ -923,7 +923,7 @@ describe('runWorkspaceCompaction (T-28d)', () => {
     expect(handed).toEqual([])
   })
 
-  it('G4-16f — a thrown re-attach is classified: ProjectorOwnershipError → not_owned; a stop or a promotion is not handed over', async () => {
+  it('the model-epoch design — a thrown re-attach is classified: ProjectorOwnershipError → not_owned; a stop or a promotion is not handed over', async () => {
     const { ProjectorOwnershipError, ProjectorStaticWorkspaceError } = await import('./projectorService.js')
     const { ColdBuildAdmissionStoppedError } = await import('./coldBuildAdmission.js')
     const cases: Array<[Error, string[]]> = [
@@ -945,7 +945,7 @@ describe('runWorkspaceCompaction (T-28d)', () => {
     }
   })
 
-  it('G4-16f — the instance refresh (guard (b)) hands a failed re-attach to the retry, and a throwing hook does not break the pass', async () => {
+  it('the model-epoch design — the instance refresh (guard (b)) hands a failed re-attach to the retry, and a throwing hook does not break the pass', async () => {
     const f = await fixture()
     const handed: string[] = []
     const outcome = await runWorkspaceCompaction(KEY, spied(f, fakeDb({ projectorInstanceId: 'another-cell' }), {
@@ -962,7 +962,7 @@ describe('runWorkspaceCompaction (T-28d)', () => {
     expect(handed).toEqual([`${KEY.versionId}:reattach_failed`])
   })
 
-  it('G4-16f — the instance refresh that attaches NOTHING is handed over as no_root', async () => {
+  it('the model-epoch design — the instance refresh that attaches NOTHING is handed over as no_root', async () => {
     const handed: string[] = []
     const outcome = await runWorkspaceCompaction(KEY, spied(await fixture(), fakeDb({ projectorInstanceId: 'another-cell' }), {
       fleet: { isResident: () => true, ensure: async () => false, release: () => undefined, residentProjectorInstanceId: () => 'this-cell' },
@@ -972,7 +972,7 @@ describe('runWorkspaceCompaction (T-28d)', () => {
     expect(handed).toEqual(['no_root'])
   })
 
-  it('G4-16f — every re-attach the pass runs is WATCHED: the pass\'s and the instance refresh\'s, settled after the ensure', async () => {
+  it('the model-epoch design — every re-attach the pass runs is WATCHED: the pass\'s and the instance refresh\'s, settled after the ensure', async () => {
     const watched: string[] = []
     const watchReattach = (key: WorkspaceKey) => { watched.push(`start:${key.versionId}`); return () => { watched.push(`end:${key.versionId}`) } }
     let inFlight = false
@@ -992,7 +992,7 @@ describe('runWorkspaceCompaction (T-28d)', () => {
     expect(watched, 'the refresh is watched, and settled when it throws').toEqual([`start:${KEY.versionId}`, `end:${KEY.versionId}`])
   })
 
-  it('G4-16f — the log says "rebuilt" only when the re-attach attached, and the HTTP body carries the re-attach outcome', async () => {
+  it('the model-epoch design — the log says "rebuilt" only when the re-attach attached, and the HTTP body carries the re-attach outcome', async () => {
     const { compactionHttpBody } = await import('./workspaceCompaction.js')
     const logs: string[] = []
     const failed = await runWorkspaceCompaction(KEY, spied(await fixture(), fakeDb({}), {
@@ -1022,7 +1022,7 @@ describe('runWorkspaceCompaction (T-28d)', () => {
     expect(s.releases()).toBe(0)
   })
 
-  // ---- G4-16i guard (d): both overlay-rotation keys, by refusal ----
+  // ---- the large-workspace read-model work guard (d): both overlay-rotation keys, by refusal ----
   const OBJECT_KEY = `overlay-rotation:${KEY.landscapeId}:${KEY.versionId}:object`
   const CONNECTION_KEY = `overlay-rotation:${KEY.landscapeId}:${KEY.versionId}:connection`
 

@@ -23,7 +23,7 @@ function leafKeys(tree: unknown, prefix = ''): string[] {
 }
 
 /**
- * G4-16f: the epoch strings are tested through a `t` that returns the key, so a key missing
+ * the epoch strings are tested through a `t` that returns the key, so a key missing
  * from one locale broke nothing. The two trees must name the same keys, and
  * no value may be empty.
  */

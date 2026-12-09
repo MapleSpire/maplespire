@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-1 exit (6): the server-owned registry on a REAL stack, under two
+ * the server-owned registry on a REAL stack, under two
  * concurrent writers, an outage and forced head rotations.
  *
  * Per arm — a PROMOTED ordinary workspace and a performance FIXTURE — two
@@ -35,7 +35,7 @@
  *    page, searched by the run's tag, every card collected through scrolling
  *    and "load more"), each answered by `/api/model/diagrams/page`;
  *  - `ro_diagrams` gained exactly 100 rows of the run, 100 distinct ids, each
- *    with the name it was given (T-SUM-1c: required, polled while the
+ *    with the name it was given (required, polled while the
  *    DiagramDoc projections land), and the editor's name field never fell
  *    back after a fill;
  *  - the fold ledger names exactly one head per id, and no id is listed by
@@ -179,8 +179,8 @@ async function createDiagram(page: Page, name: string): Promise<string> {
     await field.blur().catch(() => {})
     held = await expect(field).toHaveValue(name, { timeout: 4_000 }).then(() => true, () => false)
   }
-  // T-SUM-1c (3): the editor's name field never falls back to the default
-  // (measured, T-SUM-1 runs 1 and 4: it did after several fills). A field that needed a second fill is a
+  // the owed DiagramDoc edits work (3): the editor's name field never falls back to the default
+  // (measured, the server-owned registry runs 1 and 4: it did after several fills). A field that needed a second fill is a
   // revert too; it is recorded and judged at the end of the arm.
   if (fills > 1) {
     const event = { diagramId: id, typed: name, fills, held, shown: await field.inputValue().catch(() => null) }
@@ -193,7 +193,7 @@ async function createDiagram(page: Page, name: string): Promise<string> {
 /** Every rename the editor reverted in this worker (`createDiagram`). */
 const reverted: Array<Record<string, unknown>> = []
 
-/** T-SUM-1c (3), the field's source between two fills: the page's store. A
+/** the owed DiagramDoc edits work (3), the field's source between two fills: the page's store. A
  * diagram whose name the store held as typed (not a default "New … diagram")
  * and then showed as a default again is recorded in the page, whenever it
  * happens — the fill check above only sees the moment it looks. */
@@ -420,8 +420,8 @@ for (const arm of ['fixture', 'promoted'] as const) {
       expect(rows.length, 'ro_diagrams: rows of the run').toBe(EXPECTED)
       expect(new Set(rows.map((row) => row.id)).size, 'ro_diagrams: distinct ids').toBe(EXPECTED)
       expect(rowsAfter - rowsBefore, 'ro_diagrams gained exactly the rows of the run').toBe(EXPECTED)
-      // ── T-SUM-1c: the NAMES. Every row of the run ends with the name its
-      // writer typed (measured before the fix, T-SUM-1 milestone D: 14-23 %
+      // ── the owed DiagramDoc edits work: the NAMES. Every row of the run ends with the name its
+      // writer typed (measured before the fix, the server-owned registry milestone D: 14-23 %
       // of the fixture's rows and 1-8 % of the promoted arm's kept the
       // default, the DiagramDoc never written). The DiagramDoc projection can
       // land after the row count, so the names are polled before they are

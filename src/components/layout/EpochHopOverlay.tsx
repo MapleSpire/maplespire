@@ -56,7 +56,7 @@ function applyLatch(latched: boolean, state: { focus: HTMLElement | null; guarde
 }
 
 /**
- * THE LATCH'S FACE (G4-16f, the hop's swap step): while the epoch hop holds its
+ * THE LATCH'S FACE: while the epoch hop holds its
  * bounded latch (at most 2 s plus the swap), the app is read-only — a
  * "Updating the model…" veil over the canvas and the model pages, the app
  * root `inert` (no pointer, no focus), every key refused. No edit is made

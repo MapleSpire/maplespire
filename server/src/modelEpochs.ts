@@ -24,7 +24,7 @@ import {
 } from './modelMetaUrls.js'
 
 /**
- * ModelMeta and base-shard EPOCHS (G4-16f) — the BUILDERS.
+ * ModelMeta and base-shard EPOCHS — the BUILDERS.
  *
  * An epoch document is a FRESH Automerge document whose ONE change writes the
  * state of its predecessor at the cut heads `H_cut`: the same keys, the same
@@ -279,7 +279,7 @@ export function copyTypedValue(
 }
 
 /**
- * THE LITERAL BUILDER (G4-16f, roll step S3): the root key `key` of the copy,
+ * THE LITERAL BUILDER: the root key `key` of the copy,
  * written as ONE nested literal assignment, then the few puts a literal cannot
  * spell (`literalKeepsDatatype`) at their paths, inside the SAME change. The
  * per-value proxy writes of {@link writeTyped} were ~85 % of a roll's S3

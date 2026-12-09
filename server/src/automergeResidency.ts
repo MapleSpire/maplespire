@@ -29,13 +29,13 @@ export type AutomergeDocumentType =
 interface LeaseOwner {
   workspace: string
   documentType: AutomergeDocumentType
-  /** T-ZEROWM-3: taken by `acquireTransient` (leaves by `relinquish`). */
+  /** taken by `acquireTransient` (leaves by `relinquish`). */
   transient?: boolean
 }
 
 interface DocumentLease {
   owners: Map<string, LeaseOwner>
-  /** T-ZEROWM-3: an owner that RELEASES (evicting intent) left while others
+  /** an owner that RELEASES (evicting intent) left while others
    * still held the document — see {@link AutomergeResidencyLeases.relinquish}. */
   evictionIntent?: boolean
 }
@@ -57,7 +57,7 @@ export interface AutomergeResidencySnapshot {
   evictedDocuments: number
   evictionSkippedActivePeer: number
   /** Evictions refused because the document's last content save failed and
-   * its delta is held only in memory (G4-16d round 3). */
+   * its delta is held only in memory. */
   evictionSkippedUnsavedWrite: number
   /** Evictions refused because the document the caller decided about is no
    * longer the one this process holds. Without it a refusal appears in
@@ -207,7 +207,7 @@ export class AutomergeResidencyLeases {
     this.lease(handle, owner, workspace, documentType, false).evictionIntent = false
   }
 
-  /** T-ZEROWM-3: an owner that only keeps the document resident for the
+  /** an owner that only keeps the document resident for the
    * length of a pass and leaves with {@link relinquish}: it does NOT clear a
    * pending eviction intent, so the document goes when it leaves last if a
    * releasing owner meant it to. */
@@ -252,7 +252,7 @@ export class AutomergeResidencyLeases {
    * (a folded ordinary head, `ordinaryChainFold.ts`); `releaseOwner` drops all
    * of them. Returns whether `owner` held it.
    *
-   * T-ZEROWM-3: when other owners still hold it, the eviction is REMEMBERED
+   * when other owners still hold it, the eviction is REMEMBERED
    * (the lease's eviction intent) rather than lost, and carried out by the
    * last owner to leave — even one that only {@link relinquish}es. */
   release(documentId: DocumentId, owner: string): boolean {
@@ -263,7 +263,7 @@ export class AutomergeResidencyLeases {
   }
 
   /**
-   * T-ZEROWM-3: drop ONE document from `owner`'s lease without asking for its
+   * drop ONE document from `owner`'s lease without asking for its
    * eviction. For an owner that only kept a document resident for the length
    * of a pass ({@link acquireTransient}; the static recovery pass) and must not
    * drop a handle someone else may be using unleased the moment that pass

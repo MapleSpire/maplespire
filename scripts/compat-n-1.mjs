@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * Run the N-1 <-> N compatibility harness (V0-09) end to end, on a stack of
+ * Run the N-1 <-> N compatibility harness end to end, on a stack of
  * its own, and take it down again.
  *
  *  1. `.n-minus-1/` <- `scripts/build-n-minus-1.mjs --ref <ref>` (kept when it

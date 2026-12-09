@@ -48,7 +48,7 @@ export const ORDINARY_HEAD_ROTATION_MAX_ACTORS_ENV = 'AM_ORDINARY_HEAD_ROTATION_
 export const ORDINARY_HEAD_ROTATION_MAX_CHANGES_ENV = 'AM_ORDINARY_HEAD_ROTATION_MAX_CHANGES'
 export const DEFAULT_ORDINARY_HEAD_MAX_ACTORS = 128
 export const DEFAULT_ORDINARY_HEAD_MAX_CHANGES = 512
-/** G4-16b phase 4: the ordinary CHAIN FOLD (`ordinaryChainFoldWriter.ts`),
+/** the ordinary CHAIN FOLD (`ordinaryChainFoldWriter.ts`),
  * `off` (default) or `on`. `on` is refused unless rotation is `on`: it
  * folds only what rotation retired, for the same allow-list. A binary older
  * than phase 4 step 2 mishandles a `folded` row, so turn it on only once
@@ -63,14 +63,13 @@ export const ORDINARY_CHAIN_FOLD_RETAIN_HOURS_ENV = 'AM_ORDINARY_CHAIN_FOLD_RETA
 export const DEFAULT_ORDINARY_CHAIN_FOLD_MIN = 8
 export const DEFAULT_ORDINARY_CHAIN_FOLD_BUDGET = 8
 export const DEFAULT_ORDINARY_CHAIN_FOLD_RETAIN_HOURS = 168
-/** G4-16e: with rotation `on` and the fold `off`, alert when the overlay list
+/** with rotation `on` and the fold `off`, alert when the overlay list
  * ModelMeta names for a kind (`editsObjectShardUrls`) is LONGER than this
  * (`ordinaryRotationTelemetry.ts`: one log line on the crossing, a flag in
  * `/api/automerge/stats`). 0 disables. Read only when rotation is not `off`. */
 export const ORDINARY_CHAIN_ALERT_LENGTH_ENV = 'AM_ORDINARY_CHAIN_ALERT_LENGTH'
 /** 64 segments: an attach (cold build) measured ~24 ms per listed segment on
- * the Mac (K = 10 / 100 / 1000: 0.38 / 2.3 / 23.8 s,
- * `docs/plan-cellulaire/mesures/G4-16e-rotation-rate.json`), so 64 adds
+ * the Mac, so 64 adds
  * ~1.5 s — a threshold for a person to look, not a limit anything enforces. */
 export const DEFAULT_ORDINARY_CHAIN_ALERT_LENGTH = 64
 /** A due head is rotated once its writes have been quiet this long, or once
@@ -90,7 +89,7 @@ export const DEFAULT_ORDINARY_HEAD_ROTATION_MAX_DEFER_MS = 30_000
 export type OrdinaryHeadKind = 'object' | 'connection'
 type Dimension = 'actors' | 'changes'
 /** Which threshold made a head due, on the FIRST pass that found it due:
- * `both` when that one pass crossed the two at once (G4-16e). */
+ * `both` when that one pass crossed the two at once. */
 export type OrdinaryHeadRotationTrigger = Dimension | 'both'
 /** Two kinds, a handful of due-but-unrotated heads each: far above what one
  * projector holds, small enough never to matter. */
@@ -117,7 +116,7 @@ export interface OrdinaryHeadRotationConfig {
      * `OVERLAY_SEGMENT_ENTITY_CEILING` / `OVERLAY_CHAIN_FOLD_WINDOW_ENTITIES`
      * (their environment knobs). Not read from the environment here: an
      * injection for tests, so a product seals at a few entities. The
-     * projector parks what seals at THIS ceiling (G4-16f), so the writer and
+     * projector parks what seals at THIS ceiling, so the writer and
      * the parking always agree on it. */
     readonly segmentCeiling?: number
     readonly windowEntities?: number
@@ -220,9 +219,9 @@ export function ordinaryHeadRotationAdmits(config: OrdinaryHeadRotationConfig, k
 export class OrdinaryHeadRotationObserver {
   private readonly admitted: boolean
   private readonly reported = new Map<string, Set<Dimension>>()
-  /** The last counts `observe` read, per kind (G4-16e telemetry). */
+  /** The last counts `observe` read, per kind. */
   private readonly latest = new Map<OrdinaryHeadKind, { url: string; actors: number; changes: number }>()
-  /** url -> what made it due first (G4-16e: does rotation follow sessions,
+  /** url -> what made it due first (does rotation follow sessions,
    * the actors threshold, or edit volume, the changes one?). Taken (deleted)
    * by the rotation that retires the head, and capped at
    * {@link MAX_REMEMBERED_TRIGGERS} oldest-first for heads that were due and
@@ -251,7 +250,7 @@ export class OrdinaryHeadRotationObserver {
     return latest && latest.url === url ? { actors: latest.actors, changes: latest.changes } : null
   }
 
-  /** What made `url` due first, or null if it never was (G4-16e). */
+  /** What made `url` due first, or null if it never was. */
   trigger(url: string): OrdinaryHeadRotationTrigger | null {
     return this.triggers.get(url) ?? null
   }

@@ -30,7 +30,7 @@ import type { OverlayCollection } from './overlayHistoryProtocol.js'
 import type { WorkspaceKey } from './projector.js'
 
 /**
- * G4-16i: `settleCompactedOrdinarySegments` and `compactionSegmentRefusal`
+ * `settleCompactedOrdinarySegments` and `compactionSegmentRefusal`
  * driven DIRECTLY over a real PostgreSQL schema, one branch per test. The
  * end-to-end file (`compactionOrdinaryFold.integration.test.ts`) only reaches
  * the "current head without a row" and "fold product, first settle" branches;

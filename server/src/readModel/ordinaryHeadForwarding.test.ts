@@ -111,7 +111,7 @@ describe('planRetiredHeadForward', () => {
 })
 
 /**
- * G4-16: the plan is sliced across macrotasks and reads the delta narrowly.
+ * the plan is sliced across macrotasks and reads the delta narrowly.
  * The reference below is the plan as it was — synchronous, `A.hasHeads`, the
  * whole `view(doc, from)` and the whole `A.diff` — and the new one must equal
  * it on every shape, including the ones that take the whole-document path.
@@ -214,7 +214,7 @@ function spyBackend(doc: unknown, log: string[], tag = '') {
   return () => { for (const name of names) delete backend[name] }
 }
 
-describe('planRetiredHeadForward — sliced and narrow (G4-16), exactly the whole-document plan', () => {
+describe('planRetiredHeadForward — sliced and narrow, exactly the whole-document plan', () => {
   const scenarios: Record<string, () => { retired: unknown; hr: string[]; collection?: 'object' | 'connection'; tombstones?: string[] }> = {
     'the fleet shape: concurrent writers, fresh actors': () => fleetLike(),
     'edits, a removed field, a removed key, a created entity, a tombstone': () => lateWrite(
@@ -657,9 +657,9 @@ describe('planRetiredHeadForward — sliced and narrow (G4-16), exactly the whol
   })
 })
 
-/** QA of 53201bf8 (G4-16): the killing assertions, adapted to the synchronous
+/** QA of 53201bf8: the killing assertions, adapted to the synchronous
  * head check and the time-budgeted entity slices; each keeps what it proves. */
-describe('planRetiredHeadForward — QA assertions (G4-16)', () => {
+describe('planRetiredHeadForward — QA assertions', () => {
   type Shape = Record<string, unknown>
   const late = (initial: Shape, write: (d: Shape) => void) => {
     const atRetirement = A.from<Shape>({ writeBatchIds: [], ...initial })

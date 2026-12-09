@@ -44,7 +44,7 @@ const ERROR_KEYS: Record<string, string> = {
 }
 
 /**
- * Org admin → Settings → "Allowed Entra tenants" (V0-02). Lists the Microsoft
+ * Org admin → Settings → "Allowed Entra tenants". Lists the Microsoft
  * Entra tenants whose accounts may join and use this org, adds/removes them,
  * and toggles personal Microsoft accounts. The server enforces all of it; an
  * empty list means no restriction, which this section warns about.

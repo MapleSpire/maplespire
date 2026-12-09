@@ -87,7 +87,7 @@ describe.skipIf(!TEST_DATABASE_URL)('landscapes.ts: RBAC scope soft-delete on de
       )
     `)
 
-    // deleteLandscape also removes the landscape's share links (V0-03), so it
+    // deleteLandscape also removes the landscape's share links, so it
     // needs db.ts's base shared_links table (ensureShareSchema adds the rest).
     await realPool.query(`
       CREATE TABLE IF NOT EXISTS shared_links (

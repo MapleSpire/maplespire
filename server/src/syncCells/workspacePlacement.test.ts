@@ -25,7 +25,7 @@ const database = (rows: unknown[]) => {
   return { db: { query } as Queryable, query }
 }
 
-describe('workspace placement snapshot (D11)', () => {
+describe('workspace placement snapshot', () => {
   it('reads the effective generation once, then resolves synchronously without SQL', async () => {
     const { db, query } = database([row])
     const resolver = new StoredPlacementResolver('placed')

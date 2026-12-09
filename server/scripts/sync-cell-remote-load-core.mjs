@@ -15,7 +15,7 @@
 /**
  * REMOTE LOAD: the load-soak gate's client processes on ANOTHER machine.
  *
- * WHY (G4-16, mechanism M1). On the Windows bench host the 200 native load
+ * WHY. On the Windows bench host the 200 native load
  * clients share the host with the Docker VM that runs the cells. A captured
  * 100 ms stall froze the whole VM, so the clients may be competing with the
  * VM's vCPUs. The intervention moves ONLY the client processes: the gate, its
@@ -367,7 +367,7 @@ export function validateSpawnRequest(frame, router) {
     } else if (flag === '--objectAssignment') {
       if (!['shared', 'per-writer'].includes(value)) throw new Error('spawn --objectAssignment must be shared or per-writer')
     } else if (flag === '--writerActors') {
-      // D61: `startLoadProcess` passes the profile's writer-actor mode to every cohort.
+      // `startLoadProcess` passes the profile's writer-actor mode to every cohort.
       if (!['fresh', 'persistent'].includes(value)) throw new Error('spawn --writerActors must be fresh or persistent')
     } else {
       throw new Error(`spawn flag ${JSON.stringify(flag).slice(0, 40)} is not a load-users flag`)
@@ -847,8 +847,8 @@ export function runRemoteLoadSession({ host, port, secret, serverDir = SERVER_DI
     // or — rarely — a hello in flight or in fragments had not been parsed when
     // the timer fired. Retrying is right in every one of these cases, so this is
     // a connect error the agent retries (also under --once, bounded by
-    // --wait-ms). Observed on the Windows bench host on 2026-11-06 (G4-17
-    // passes 2 and 3, docs/plan-cellulaire/mesures/G4-17-native-x3.json): a
+    // --wait-ms). Observed on the Windows bench host on 2026-11-06 (the capacity bench
+    // passes 2 and 3, docs/plan-cellulaire/mesures/the capacity bench-native-x3.json): a
     // --once agent started during the bench's boot left on this timeout, and a
     // watcher outside the agent had to relaunch it up to four times before the
     // listener answered. WHICH case that was is not known: the reason was then

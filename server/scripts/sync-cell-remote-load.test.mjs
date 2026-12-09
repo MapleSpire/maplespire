@@ -101,7 +101,7 @@ test('spawn validation: the fixed flags, the QA_* allow-list, and the router the
   refuse({ args: ['--root', 'file:///etc/passwd'] }, /automerge URL/)
   refuse({ args: ['--users', '2'] }, /needs --root/)
   refuse({ args: ['--root', args[1], '--objectAssignment', 'all'] }, /shared or per-writer/)
-  // D61: the gate passes the profile's writer-actor mode to every cohort.
+  // the gate passes the profile's writer-actor mode to every cohort.
   for (const mode of ['fresh', 'persistent']) {
     const withActors = [...args, '--writerActors', mode]
     assert.deepEqual(validateSpawnRequest({ id: 1, args: withActors, env }, router).args, withActors)

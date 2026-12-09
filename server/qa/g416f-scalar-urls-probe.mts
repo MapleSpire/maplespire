@@ -15,7 +15,7 @@
 import '../src/wasmMemoryGauge.install.js'
 
 /**
- * G4-16f — the probe behind the scalar URL fields, moved into the tree and
+ * the model-epoch design — the probe behind the scalar URL fields, moved into the tree and
  * driven through the PRODUCTION writers (`modelMetaUrls.ts`), so it measures
  * the code that ships rather than a hand-written push.
  *
@@ -35,10 +35,9 @@ import '../src/wasmMemoryGauge.install.js'
  *    first epoch);
  *  - `scalar`: the document scalar-ruled from its start, as an epoch meta is
  *    born;
- *  - `epoch`: text for `--epoch-at` edits, then an EPOCH (G4-16f,
- *    `modelEpochs.ts` `buildEpochMeta`): a fresh scalar-native document built
+ *  - `epoch`: text for `--epoch-at` edits, then an EPOCH: a fresh scalar-native document built
  *    from the state at that point, with none of the text history, which then
- *    takes the remaining edits. (Earlier in G4-16f this arm was a
+ *    takes the remaining edits. (Earlier in the model-epoch design this arm was a
  *    `cutover`: the same document cut over IN PLACE under the retired
  *    `AM_META_URL_SCALAR` switch, which kept the text history and only changed
  *    the slope. That path no longer exists: epochs replaced it.)

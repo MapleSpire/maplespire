@@ -83,7 +83,7 @@ describe('extractFromBody — the four families that carry it in the body', () =
     expect(extractFromBody({ landscapeId: '', versionId: 'V-1' })).toEqual({ kind: 'absent' })
   })
 
-  it('accepts every id the HANDLER accepts — one corpus, both validators (task B2-5)', () => {
+  it('accepts every id the HANDLER accepts — one corpus, both validators', () => {
     // THE ARM THAT REPLACES A PROSE CLAIM: the extractor's acceptance must be
     // a superset of the handlers' on both the character set and the length. A
     // subset here is not strictness — `absent` falls through and the write runs
@@ -194,7 +194,7 @@ describe('extractFromMergePath — the family whose workspace is a lookup', () =
     })
   })
 
-  it('claims every spelling Express serves, with the ids UNTOUCHED (task B2-5)', () => {
+  it('claims every spelling Express serves, with the ids UNTOUCHED', () => {
     // Checked against a real Express app in `workspaceHttpRoute.test.ts`, and
     // pinned here at the extractor. The `i` flag changes what MATCHES, never
     // what is CAPTURED, and `versions.id` is case-sensitive `TEXT` — so a
@@ -274,7 +274,7 @@ describe('extractFromMergePath — the family whose workspace is a lookup', () =
   })
 })
 
-describe('extractFromLandscapePath — the two creation doors place on the landscape DEFAULT (B2-5d)', () => {
+describe('extractFromLandscapePath — the two creation doors place on the landscape DEFAULT', () => {
   it('answers needs-landscape-default for both doors, with the id untouched', () => {
     expect(extractFromLandscapePath('/api/landscapes/L-1/drafts', DRAFT_CREATE_PATH))
       .toEqual({ kind: 'needs-landscape-default', landscapeId: 'L-1' })
@@ -315,7 +315,7 @@ describe('extractFromLandscapePath — the two creation doors place on the lands
   })
 })
 
-describe('extractFromAiToolDoor — the three bootstrap tools place on the key their BODY names (B2-10a)', () => {
+describe('extractFromAiToolDoor — the three bootstrap tools place on the key their BODY names', () => {
   const door = (name: string): string => `/api/ai/tools/${name}`
 
   it('the two creations answer needs-landscape-default on the body’s landscape — never on its versionId or its source', () => {
@@ -483,7 +483,7 @@ describe('extractFromAiToolDoor — the three bootstrap tools place on the key t
     expect(extractorFor(door('create_model_object'), 'GET')).toBeNull()
   })
 
-  it('the generic entry is LAST, so the three bootstrap doors never reach it (B2-10d1)', () => {
+  it('the generic entry is LAST, so the three bootstrap doors never reach it', () => {
     // THE ORDERING IS THE RULE, and nothing else enforces it. Moved above the
     // three, this entry would re-place `create_draft` on `{L, current}` —
     // a version that is not the landscape's default when a draft is open, so
@@ -630,7 +630,7 @@ describe('extractorFor — the table', () => {
  * So every arm below asserts the WORKSPACE, and the negative control asserts
  * that near-misses still answer `not-workspace`.
  */
-describe('the five write families are ADMITTED, and to the RIGHT workspace (T-B2a → B2-5)', () => {
+describe('the five write families are ADMITTED, and to the RIGHT workspace', () => {
   const admitted = [...ROUTED_WRITE_PATHS, '/api/landscapes/L-1/drafts/D-9/merge']
   const applyBody = { landscapeId: 'L-7', versionId: 'V-7', apply: true }
 

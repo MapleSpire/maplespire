@@ -20,7 +20,7 @@ import type { WorkspaceKey } from './projector.js'
 import type { Queryable } from './types.js'
 
 /**
- * G4-16k (whether model epochs are enabled or not): the edits an overlay
+ * the large-workspace read-model work (whether model epochs are enabled or not): the edits an overlay
  * compaction's CLEAR erased, found and written again by the SERVER.
  *
  * The compaction folds an overlay entry into a base shard, then deletes the

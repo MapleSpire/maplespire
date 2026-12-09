@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * THE SEALED-WINNER INDEX (G4-16f). What the PARKED sealed fold products of
+ * THE SEALED-WINNER INDEX. What the PARKED sealed fold products of
  * one kind serve, without any of them resident.
  *
  * A sealed product (`ordinaryChainFoldWriter.ts`: a fold marker and at least
@@ -34,7 +34,7 @@
  * overwritten by a later sealed product in the very same pass, whatever
  * unsealed segment sits between them.
  *
- * IDS, NOT VALUES (G4-16f C5). The index holds `id -> winning url` and
+ * IDS, NOT VALUES. The index holds `id -> winning url` and
  * `url -> ids won`. A value is held (PINNED) only for a product added with
  * its values and not yet `unpin`ned — the projector pins a product read
  * from its document until the extract cache has committed it

@@ -185,7 +185,7 @@ describe('workspace invalidation transport', () => {
     early(); bridge(); third()
   })
 
-  describe('T-DIAGDEF — a stream the browser CLOSED is reopened, with a bounded delay', () => {
+  describe('the diagram-definition fixes — a stream the browser CLOSED is reopened, with a bounded delay', () => {
     beforeEach(() => { vi.useFakeTimers() })
     afterEach(() => { vi.useRealTimers() })
 

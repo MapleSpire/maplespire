@@ -33,7 +33,7 @@ function offlineEditThenClear(opts: { message?: string | null; edit?: (o: Record
   return A.merge(server, marie)
 }
 
-describe('clearedEntryEdits (G4-16k)', () => {
+describe('clearedEntryEdits', () => {
   it('finds an offline edit inside an entry the clear deleted, with what the clear saw', () => {
     const doc = offlineEditThenClear()
     expect(doc.objects.x).toBeUndefined()
@@ -140,7 +140,7 @@ describe('clearedEntryEdits (G4-16k)', () => {
   })
 })
 
-describe('rematerializedEntity (G4-16k)', () => {
+describe('rematerializedEntity', () => {
   const seen = { id: 'x', name: 'old', description: 'd', properties: { k1: 'v1' } }
   const mine = { id: 'x', name: 'hers', description: 'd', properties: { k1: 'v1', k2: 'v2' } }
 

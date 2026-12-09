@@ -13,14 +13,14 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16f — the cost of the adopt protocol triggers at AGED-CORPUS
+ * the model-epoch design — the cost of the adopt protocol triggers at AGED-CORPUS
  * scale (`schema.ts`, `ADOPT_PROTOCOL_*`; `adoptState.ts`).
  *
  *   cd server
  *   DATABASE_URL=postgres://user:pass@127.0.0.1:5494/db npx tsx qa/g416f-trigger-cost.mts <out.json> [--samples 200]
  *
  * A private schema (`g416f_trigger_cost`, dropped on entry AND exit) holds one
- * synthetic workspace shaped like the G4-16f `high` corpus at three years
+ * synthetic workspace shaped like the model-epoch design `high` corpus at three years
  * (`g416f-aged-corpus.mts --rate high --eh 50 --posture P0`):
  * 455 listed heads, 426 of them sealed fold products. Rows:
  *  - retirements: 426 `retired` fold products (`origin = 'fold-product'`),

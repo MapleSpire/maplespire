@@ -22,7 +22,7 @@ import { declinedOverrideWrites, overlayClearScanStore } from './overlayClearRem
 import type { WorkspaceKey } from './projector.js'
 
 /**
- * G4-16k: the scan store the production compaction passes
+ * the scan store the production compaction passes
  * (`workspaceCompaction.ts`, `overlayClearScanStore`), on PostgreSQL. The
  * table is created by `ensureReadModelSchema`; a row records where a
  * segment's scan stopped, per workspace and collection; the next pass reads

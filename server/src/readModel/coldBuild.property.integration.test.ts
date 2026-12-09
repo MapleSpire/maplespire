@@ -28,7 +28,7 @@ import { randomReadModelCorpus, type ReadModelCorpus } from '../testing/readMode
 import type { ConnectionInput, DiagramInput, GroupInput, ObjectInput } from './types.js'
 
 /**
- * G4-16f C7: the bulk cold build (`coldBuildReadModel`) against the cold build
+ * the model-epoch design C7: the bulk cold build (`coldBuildReadModel`) against the cold build
  * it replaced (`coldBuildReadModelByDeltas`) — every `ro_*` row of the
  * workspace, derived stats included, byte for byte (`to_jsonb(row)::text`,
  * `ro_workspace_stats.updated_at` aside: the transaction's `now()`), on

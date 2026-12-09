@@ -34,7 +34,7 @@ export interface RegistryWritePlan {
  * off-window diagram or publish client-only registry shards. The server owns
  * registry membership for that mode, so the only safe client plan is empty.
  *
- * T-ORD-CREATE-LOSS: on an ordinary workspace too, absence from the store is
+ * on an ordinary workspace too, absence from the store is
  * not a deletion. A shard entry the store lacks is removed only when
  * `removalOwed` says THIS session removed it (`LocalDiagramEdits`); any other
  * absent entry — a colleague's creation the store has not been re-projected

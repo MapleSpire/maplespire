@@ -24,7 +24,7 @@ import { SEALED_PRODUCT_EXTRACTION_VERSION } from './sealedProductCache.js'
 import { SEALED_WINNERS_C5_SQL, sealedWinnersWithoutOffsetFence } from '../testing/sealedWinnersC5.js'
 
 /**
- * G4-16f: the PLAN of the sealed-winners statement under STALE statistics.
+ * the PLAN of the sealed-winners statement under STALE statistics.
  *
  * Measured on a production-like machine:
  * when the planner's statistics do not know the workspace key (a re-keyed

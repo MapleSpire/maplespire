@@ -26,7 +26,7 @@ import {
   modelEpochConfig,
 } from './modelEpochConfig.js'
 
-describe('modelEpochConfig (G4-16f, retention floor)', () => {
+describe('modelEpochConfig', () => {
   it('defaults: off, 3 previous epochs, 30 days', () => {
     expect(modelEpochConfig({})).toEqual({ enabled: false, retain: 3, periodDays: 30 })
     expect(DEFAULT_MODEL_EPOCH_RETAIN).toBe(3)

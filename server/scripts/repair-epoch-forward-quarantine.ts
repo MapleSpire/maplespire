@@ -14,7 +14,7 @@
 
 /**
  * List, release or discard the QUARANTINED epoch forward journals of a
- * workspace (G4-16f; `modelEpochQuarantine.ts`).
+ * workspace (`modelEpochQuarantine.ts`).
  *
  *   npm run repair:epoch-forward-quarantine -- --landscape X --version Y
  *   npm run repair:epoch-forward-quarantine -- --landscape X --version Y --release <journal-id>

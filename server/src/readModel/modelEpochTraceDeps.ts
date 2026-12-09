@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * DIAGNOSTICS ONLY (G4-16f): where an
+ * DIAGNOSTICS ONLY: where an
  * event-driven forward pass spends its time, measured from OUTSIDE the
  * forwarder — the dependencies the trigger hands `sweepModelEpochs` are
  * wrapped, the forwarder itself is untouched. Active only when the server

@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-// Independent QA controls adopted from the external T-12b mutation battery.
+// Independent QA controls adopted from the external an earlier change mutation battery.
 // Real loopback HTTP; synthetic ownership and SQL. No application/DB verdict.
 import { createServer, get, type Server } from 'node:http'
 import { EventEmitter, once } from 'node:events'

@@ -293,7 +293,7 @@ describe('fetchDurabilityWitness — the batched replay witness', () => {
     expect(result.objects.get('A')?.name).toBe('Auth service')
   })
 
-  // ── T-SUM-2b: which of the asked batches the server received ─────────────
+  // ── the arrival-watermark work: which of the asked batches the server received ─────────────
 
   it('sends the asked batch ids and returns the LANDED ones — only those that were asked', async () => {
     rootFetchResolvedCurrentTo(SERVER_DEFAULT_NOW)

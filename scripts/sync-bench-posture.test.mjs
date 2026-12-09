@@ -128,7 +128,7 @@ try {
   if (error.code !== 'ENOENT') throw error
 }
 
-test('T-POST config control uses actual defaults and honours explicit values', () => {
+test('the post-flag hardening config control uses actual defaults and honours explicit values', () => {
   assert.deepEqual(Object.fromEntries(required.map(key => [key, actual.empty.values[key]])), {
     SYNC_CELL_PARTITION_WORKER: 'off', SYNC_CELL_PARTITION_LEASE_TTL_MS: 1500,
     SYNC_CELL_PARTITION_RENEW_INTERVAL_MS: 400, REDIS_COMMAND_TIMEOUT_MS: 1500,
@@ -139,7 +139,7 @@ test('T-POST config control uses actual defaults and honours explicit values', (
   assert.equal(actual.explicit.derivedLeaseCommandTimeoutMs, 850)
 })
 
-test('T-POST inventory reads every selected delta and exposes auxiliary timing declarations', t => {
+test('the post-flag hardening inventory reads every selected delta and exposes auxiliary timing declarations', t => {
   const differences = Object.keys(fields).flatMap(variable => actual.bench.values[variable] === actual.shipped.values[variable] ? [] : [{ variable, benchDefault: actual.bench.values[variable], shippedDefault: actual.shipped.values[variable] }])
   const otherTimingKeys = [...new Set([...Object.keys(benchAnchor), ...Object.keys(shippedAnchor)])].filter(key => /^(?:SYNC|AM|WS|REDIS)[A-Z0-9_]*_MS$/.test(key) && !Object.hasOwn(fields, key)).sort()
   assert.equal(Object.keys(actual.bench.values).length, 9)
@@ -201,7 +201,7 @@ const benchPosture = resolvedBenchPosture(benchConfig)
 const appliedPosture = resolvedBenchPosture(shippedConfig, shipped)
 const selectNine = values => Object.fromEntries(Object.keys(fields).map(key => [key, values[key]]))
 
-test('T-POST shared helper agrees with the independent real-parser control', () => {
+test('the post-flag hardening shared helper agrees with the independent real-parser control', () => {
   assert.deepEqual(Object.keys(POSTURE_VARIABLES).sort(), Object.keys(fields).sort())
   assert.deepEqual(selectNine(shipped.values), actual.shipped.values)
   assert.deepEqual(selectNine(benchPosture.values), actual.bench.values)
@@ -211,7 +211,7 @@ test('T-POST shared helper agrees with the independent real-parser control', () 
   assert.equal(Object.keys(shipped.values).length, 16)
 })
 
-test('T-POST applies the independent nine-setting shipped vector and clears bench overrides', () => {
+test('the post-flag hardening applies the independent nine-setting shipped vector and clears bench overrides', () => {
   // Literal defaults are an independent check on both the mapping and Docker
   // interpolation; catalogue JSON is not an input to this expectation.
   assert.deepEqual(shippedOverrides(readRuntimePostures({ empty: {} }).empty), projectSettings)
@@ -220,14 +220,14 @@ test('T-POST applies the independent nine-setting shipped vector and clears benc
   assert.deepEqual(selectNine(resolvedBenchPosture(restored).values), actual.bench.values)
 })
 
-test('T-POST posture flag is explicit and unambiguous', () => {
+test('the post-flag hardening posture flag is explicit and unambiguous', () => {
   assert.equal(postureChoice([]), null)
   assert.equal(postureChoice(['--posture=bench']), 'bench')
   assert.equal(postureChoice(['--posture=shipped']), 'shipped')
   for (const args of [['--posture'], ['--posture='], ['--posture=other'], ['--posture=bench', '--posture=shipped']]) assert.throws(() => postureChoice(args), /posture/)
 })
 
-test('T-POST shipped resolution ignores ambient posture and removes its temporary env after an error', () => {
+test('the post-flag hardening shipped resolution ignores ambient posture and removes its temporary env after an error', () => {
   const previous = process.env.SYNC_CELL_PARTITION_LEASE_TTL_MS
   process.env.SYNC_CELL_PARTITION_LEASE_TTL_MS = '30000'
   let temporary
@@ -247,7 +247,7 @@ test('T-POST shipped resolution ignores ambient posture and removes its temporar
   }
 })
 
-test('T-POST the real parser child receives settings without credential markers', () => {
+test('the post-flag hardening the real parser child receives settings without credential markers', () => {
   let inspected = false
   const marker = 'qa-credential-marker-never-forward'
   const returned = readRuntimePostures({ probe: { ...explicit, AUTH_SECRET: marker, DATABASE_URL: marker, REDIS_URL: marker, NODE_OPTIONS: marker } }, (file, args, options) => {
@@ -261,7 +261,7 @@ test('T-POST the real parser child receives settings without credential markers'
   assert.deepEqual(selectNine(returned.probe.values), actual.explicit.values)
 })
 
-test('T-POST delivered cells must agree with their environment anchor', () => {
+test('the post-flag hardening delivered cells must agree with their environment anchor', () => {
   assert.deepEqual(shipped.servicesChecked.sort(), ['api', 'api-b'])
   const changed = structuredClone(deliveredConfig)
   changed.services['api-b'].environment.SYNC_CELL_PARTITION_LEASE_TTL_MS = '3000'
@@ -273,7 +273,7 @@ test('T-POST delivered cells must agree with their environment anchor', () => {
   assert.throws(() => resolveShippedPosture(() => JSON.stringify(routerDrift)), /shipped router Redis command budget differs/)
 })
 
-test('T-POST all three resolved cells and the separate WS router consume shipped settings', () => {
+test('the post-flag hardening all three resolved cells and the separate WS router consume shipped settings', () => {
   for (const name of ['sync-cell-a', 'sync-cell-b', 'sync-cell-c']) assert.equal(shippedConfig.services[name].environment.SYNC_CELL_PARTITION_WORKER, 'off')
   assert.equal(shippedConfig.services['sync-ws-router'].environment.REDIS_COMMAND_TIMEOUT_MS, '1500')
   const changed = structuredClone(shippedConfig)
@@ -287,7 +287,7 @@ test('T-POST all three resolved cells and the separate WS router consume shipped
   assert.throws(() => resolvedBenchPosture(drift, shipped), /cell posture mismatch/)
 })
 
-test('T-POST resolved posture refuses an inherited fanout override or an unclassified timing', () => {
+test('the post-flag hardening resolved posture refuses an inherited fanout override or an unclassified timing', () => {
   const contaminated = resolveBench({ ...shippedOverrides(shipped), SYNC_FAILOVER_FANOUT_COALESCE_MS: '250' })
   assert.throws(() => resolvedBenchPosture(contaminated, shipped), /retained harness timing differs.*AM_SYNC_FANOUT_COALESCE_MS/)
   for (const service of ['sync-cell-a', 'sync-ws-router']) {
@@ -297,7 +297,7 @@ test('T-POST resolved posture refuses an inherited fanout override or an unclass
   }
 })
 
-test('G4-16b the ordinary-head rotation arm resolves off by default and moves no qualified setting', () => {
+test('the large-workspace read-model work the ordinary-head rotation arm resolves off by default and moves no qualified setting', () => {
   const cells = ['sync-cell-a', 'sync-cell-b', 'sync-cell-c']
   const arms = registry.experimentArms ?? []
   assert.deepEqual(arms.map(entry => entry.variable), ['AM_ORDINARY_HEAD_ROTATION', 'AM_ORDINARY_CHAIN_FOLD'])
@@ -339,7 +339,7 @@ function milliseconds(value) {
   return Number(match[1]) * (match[2] === 's' ? 1000 : 1)
 }
 
-test('T-POST cell and router healthchecks retain at least twice the Redis budget', () => {
+test('the post-flag hardening cell and router healthchecks retain at least twice the Redis budget', () => {
   for (const [config, posture, literalTimeout] of [[benchConfig, benchPosture, 2000], [shippedConfig, shipped, 3000]]) {
     const checks = Object.entries(config.services).filter(([, value]) => value.healthcheck?.test?.some(part => String(part).includes('/api/ready')))
     assert.deepEqual(checks.map(([name]) => name).sort(), ['sync-cell-a', 'sync-ws-router'])
@@ -374,7 +374,7 @@ function assertCatalogue(bench, delivered, catalogue, anchorKeys) {
 }
 
 const timingKeys = [...new Set([...Object.keys(benchAnchor), ...Object.keys(shippedAnchor), ...Object.keys(benchConfig.services['sync-ws-router'].environment), ...Object.keys(deliveredConfig.services['sync-ws-router'].environment)])].filter(key => /^(?:SYNC|AM|WS|REDIS)[A-Z0-9_]*_MS$/.test(key)).sort()
-test('T-POST catalogue covers all timing declarations without unknown, duplicate or orphan entries', () => {
+test('the post-flag hardening catalogue covers all timing declarations without unknown, duplicate or orphan entries', () => {
   assertCatalogue(actual.bench.values, actual.shipped.values, registry, timingKeys)
   const unknown = [...timingKeys, 'SYNC_CELL_NEW_DEADLINE_MS']
   assert.throws(() => assertCatalogue(actual.bench.values, actual.shipped.values, registry, unknown), /unknown timing variable/)
@@ -420,7 +420,7 @@ const auxiliaryDefaults = {
   AM_STORAGE_FENCE_IDLE_TIMEOUT_MS: Number(one(nodes(tree('server/src/automergeServer.ts'), n => ts.isVariableDeclaration(n) && n.name.getText() === 'configuredFenceIdleTimeoutMs'), 'fence idle fallback').initializer.arguments[0].right.text),
   SYNC_WS_OWNER_RECHECK_MS: Number(one(nodes(tree('server/src/syncCells/ownerAwareWsRouter.ts'), n => ts.isVariableDeclaration(n) && n.name.getText() === 'configuredRecheckMs'), 'router recheck fallback').initializer.right.arguments[0].right.text),
 }
-test('T-POST retained and equal timing declarations match their source fallbacks', () => {
+test('the post-flag hardening retained and equal timing declarations match their source fallbacks', () => {
   const effective = (key, anchor, runtime) => {
     const raw = literalDefault(anchor[key], key)
     const value = raw === undefined ? runtime.values[key] ?? auxiliaryDefaults[key] : Number(raw)
@@ -470,7 +470,7 @@ function runningFixture(change = () => {}) {
   }
   return { services, calls, exec }
 }
-test('T-POST inspects compiled configuration for every cell and the separate router', () => {
+test('the post-flag hardening inspects compiled configuration for every cell and the separate router', () => {
   const f = runningFixture()
   const observed = inspectRunningPosture('qa-posture', f.services, shipped, {}, f.exec)
   assert.deepEqual(observed.map(value => value.service), f.services)

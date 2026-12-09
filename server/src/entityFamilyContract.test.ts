@@ -33,7 +33,7 @@ import { DIAGRAM_FLOW_INDEX_TABLES } from './readModel/projector.js'
 import { extractModelEntities, fullExtractionIntegrity } from './readModel/projectorService.js'
 
 /**
- * The SERVER half of the entity-family contract (V0-10). The registry of
+ * The SERVER half of the entity-family contract. The registry of
  * record is the client's `src/lib/automerge/entityFamilies.ts`; `server/`
  * cannot import it at build time (`rootDir: ./src`), so it is loaded here AT
  * RUN TIME and every server registration point is compared against it — by

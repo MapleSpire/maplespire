@@ -299,7 +299,7 @@ suite('read-model row-write fence (NC-2)', () => {
       await until(async () => beginFailures, (n) => n >= 1)
       const committed = await until(() => roObject(pool!, WS, 'oF1'), (v) => !!v)
       expect(committed).toBeTruthy()
-      // G4-16f C6a: the fallback moved rows WITHOUT advancing the generation,
+      // the model-epoch design C6a: the fallback moved rows WITHOUT advancing the generation,
       // so the object seal must not stay comparable over them — it is
       // removed (`invalidateContentDigests`), not left as a stale match.
       const afterFallback = await objectSeal()

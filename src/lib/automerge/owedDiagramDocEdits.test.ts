@@ -20,7 +20,7 @@ const diagram = (fields: Partial<Diagram> & { id: string }): Diagram => ({
   name: 'New Context diagram', type: 'context', objectIds: [], connectionIds: [], groupIds: [], ...fields,
 } as Diagram)
 
-describe('OwedDiagramDocEdits (T-SUM-1c)', () => {
+describe('OwedDiagramDocEdits', () => {
   it('owes the scalar fields a local edit changed, the last value winning', () => {
     const owed = new OwedDiagramDocEdits()
     const a = diagram({ id: 'a' })

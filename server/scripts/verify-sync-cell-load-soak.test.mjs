@@ -617,7 +617,7 @@ function postureEvidence() {
   }
 }
 
-test('T-POST rejects a measured baseline partition loss before voluntary failover', () => {
+test('the post-flag hardening rejects a measured baseline partition loss before voluntary failover', () => {
   const baseline = postureEvidence()
   baseline.baselineOwnership.after[0].ownership.partitionLossCount = 1
   const record = evaluatePostureBaseline(baseline, postureConfig())
@@ -628,7 +628,7 @@ test('T-POST rejects a measured baseline partition loss before voluntary failove
   }), postureConfig()), /baseline.*partition loss/)
 })
 
-test('T-POST qualifies the complete fleet baseline and retains raw evidence', () => {
+test('the post-flag hardening qualifies the complete fleet baseline and retains raw evidence', () => {
   const baseline = postureEvidence()
   const record = evaluatePostureBaseline(baseline, postureConfig())
   assert.equal(record.status, 'PASS')
@@ -679,7 +679,7 @@ function rehearsalSnapshots(p99 = 20, resetCount = 1) {
   }))
 }
 
-test('G4-7 real seed frontier is accepted by the actual durability API parser', () => {
+test('the capacity bench real seed frontier is accepted by the actual durability API parser', () => {
   const child = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
     import assert from 'node:assert/strict'
     import { Repo } from '@automerge/automerge-repo'
@@ -721,7 +721,7 @@ async function rehearsalSeedFixture(run, { headObjects = 10, backgroundObjects =
   } finally { await repo.shutdown() }
 }
 
-test('G4-7 imports bounded named bases, awaits every frontier, then publishes metadata with the writer head last', async () => {
+test('the capacity bench imports bounded named bases, awaits every frontier, then publishes metadata with the writer head last', async () => {
   await rehearsalSeedFixture(async options => {
     const { repo, head, metaHandle } = options
     const originalHead = JSON.parse(JSON.stringify(head.doc()))
@@ -755,7 +755,7 @@ test('G4-7 imports bounded named bases, awaits every frontier, then publishes me
   }, { backgroundObjects: 513 })
 })
 
-test('G4-7 an absent, false, foreign or failed base acknowledgement prevents graph publication', async () => {
+test('the capacity bench an absent, false, foreign or failed base acknowledgement prevents graph publication', async () => {
   for (const fault of ['absent', 'false', 'foreign', 'throw']) await rehearsalSeedFixture(async options => {
     const original = JSON.parse(JSON.stringify(options.metaHandle.doc()))
     const waitDurable = options.waitDurable
@@ -770,7 +770,7 @@ test('G4-7 an absent, false, foreign or failed base acknowledgement prevents gra
   })
 })
 
-test('G4-7 requires metadata durability and refuses concurrent metadata changes', async () => {
+test('the capacity bench requires metadata durability and refuses concurrent metadata changes', async () => {
   for (const fault of ['undurable-meta', 'concurrent-meta']) await rehearsalSeedFixture(async options => {
     const waitDurable = options.waitDurable
     options.waitDurable = async documents => {
@@ -785,7 +785,7 @@ test('G4-7 requires metadata durability and refuses concurrent metadata changes'
   })
 })
 
-test('G4-7 rejects foreign, duplicated, malformed and already cached minted names before import', async () => {
+test('the capacity bench rejects foreign, duplicated, malformed and already cached minted names before import', async () => {
   for (const fault of ['landscape', 'version', 'count', 'duplicate', 'invalid-bytes', 'cached']) {
     await rehearsalSeedFixture(async options => {
       const mint = options.mint
@@ -811,7 +811,7 @@ test('G4-7 rejects foreign, duplicated, malformed and already cached minted name
   }
 })
 
-test('G4-7 five-object calibration preserves its native head and mints no background document', async () => {
+test('the capacity bench five-object calibration preserves its native head and mints no background document', async () => {
   await rehearsalSeedFixture(async options => {
     options.mint = async () => { throw new Error('calibration must not mint bases') }
     const original = JSON.parse(JSON.stringify(options.metaHandle.doc()))
@@ -823,7 +823,7 @@ test('G4-7 five-object calibration preserves its native head and mints no backgr
   }, { headObjects: 5, backgroundObjects: 0 })
 })
 
-test('G4-7 seeder closure waits for the actual WebSocket close with the real Repo and adapter', async () => {
+test('the capacity bench seeder closure waits for the actual WebSocket close with the real Repo and adapter', async () => {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await once(server, 'listening')
   const connected = once(server, 'connection')
@@ -851,7 +851,7 @@ test('G4-7 seeder closure waits for the actual WebSocket close with the real Rep
   assert.match(gateSource, /const closure = await closeRehearsalSeeder\(repo, adapter\)/)
 })
 
-test('G4-7 closing cannot silently pass on shutdown failure, missing close or a stuck shutdown', async () => {
+test('the capacity bench closing cannot silently pass on shutdown failure, missing close or a stuck shutdown', async () => {
   for (const fault of ['shutdown-failed', 'missing-close', 'shutdown-stuck']) {
     const socket = new EventTarget()
     Object.assign(socket, { readyState: 1, forced: 0, terminate() { this.forced++; this.readyState = 3 } })
@@ -871,7 +871,7 @@ test('G4-7 closing cannot silently pass on shutdown failure, missing close or a 
   }
 })
 
-test('G4-7 admits the unchanged long fleet and keeps seed scale separate from writer objects', () => {
+test('the capacity bench admits the unchanged long fleet and keeps seed scale separate from writer objects', () => {
   const config = rehearsalConfig()
   assert.equal(config.mode, 'soak')
   assert.equal(config.soakDurationMs, 7_200_000)
@@ -886,7 +886,7 @@ test('G4-7 admits the unchanged long fleet and keeps seed scale separate from wr
   ]) assert.throws(() => parseLoadSoakConfig({ SYNC_LOAD_PROFILE: 'fleet', SYNC_BENCH_POSTURE: 'shipped', ...change }, ['--mode=soak']))
 })
 
-test('G4-7 qualifies every episode and refuses missing, duplicated or older cohort facts', () => {
+test('the capacity bench qualifies every episode and refuses missing, duplicated or older cohort facts', () => {
   assert.equal(rehearsalEpisode().record.status, 'PASS')
   for (const mutate of [
     e => { e.baselineResults.pop() },
@@ -912,7 +912,7 @@ test('G4-7 qualifies every episode and refuses missing, duplicated or older coho
   assert.equal(evaluatePostureEpisode(evidence, rehearsalConfig(), 'soak').status, 'RED')
 })
 
-test('G4-7 preserves last actual writer time through normalization and all episode summaries', () => {
+test('the capacity bench preserves last actual writer time through normalization and all episode summaries', () => {
   const { evidence } = rehearsalEpisode()
   for (const row of evidence.baselineResults) { row.editCompletedAt = 4_000; row.convergedAt = 4_100 }
   const values = evidence.baselineResults.map(convergedResult)
@@ -923,14 +923,14 @@ test('G4-7 preserves last actual writer time through normalization and all episo
   assert.equal(summarizeCycleConvergence(values)[0].convergenceMs, Infinity)
 })
 
-test('G4-7 failover requires an actual writer inside the acknowledged pause interval', () => {
+test('the capacity bench failover requires an actual writer inside the acknowledged pause interval', () => {
   const { evidence, takeover } = rehearsalEpisode(2, 'failover')
   assert.equal(evaluatePostureEpisode(evidence, rehearsalConfig(), 'failover', takeover).status, 'PASS')
   takeover.startedAt = 1_001
   assert.equal(evaluatePostureEpisode(evidence, rehearsalConfig(), 'failover', takeover).status, 'VOID')
 })
 
-test('G4-7 receives convergence before child close and a slow freshness result', () => {
+test('the capacity bench receives convergence before child close and a slow freshness result', () => {
   let time = 1_000
   const journal = []
   const recorder = new RehearsalObservations({ initialSnapshots: rehearsalSnapshots(20, 0), publish: event => journal.push(event), wall: () => time, monotonic: () => time })
@@ -943,7 +943,7 @@ test('G4-7 receives convergence before child close and a slow freshness result',
     const line = `QARESULT ${JSON.stringify(raw)}\n`
     tracker.push(line.slice(0, 17)); tracker.push(line.slice(17))
   }
-  // D60: one episode over budget is a published population member, not a verdict.
+  // one episode over budget is a published population member, not a verdict.
   assert.equal(recorder.firstFailure, null)
   const over = journal.filter(event => event.kind === 'convergence-episode-over-budget')
   assert.equal(over.length, 1)
@@ -972,7 +972,7 @@ test('D60 an episode-partition keeps its final convergence and is published over
   assert.equal(recorder.firstFailure, null)
 })
 
-test('G4-7 malformed early JSON becomes VOID evidence without throwing from stdout', () => {
+test('the capacity bench malformed early JSON becomes VOID evidence without throwing from stdout', () => {
   for (const malformed of [null, {}, { values: null }, { values: 7 }]) {
     const recorder = new RehearsalObservations({ initialSnapshots: rehearsalSnapshots(20, 0), publish() {} })
     const rows = rehearsalEpisode().evidence.baselineResults
@@ -985,7 +985,7 @@ test('G4-7 malformed early JSON becomes VOID evidence without throwing from stdo
   }
 })
 
-test('G4-7 sampler serializes pause and exactly one drain before counting the former owner again', async () => {
+test('the capacity bench sampler serializes pause and exactly one drain before counting the former owner again', async () => {
   const cells = rehearsalSnapshots().map(row => ({ service: row.service }))
   const reads = []
   let unblock
@@ -1066,7 +1066,7 @@ test('D60 the drained former-owner window stays out of the population; its next 
   assert.deepEqual(recorder.loopPopulation['sync-cell-b'], [20])
 })
 
-// G4-4's executable exit, ratified as D60 (owner, 2026-10-21): a pass of 2 400
+// the capacity bench's executable exit, ratified as D60 (owner, 2026-10-21): a pass of 2 400
 // windows with exactly one at 150 ms PASSES; the population p99 decides.
 function populatedRecorder({ windows = 2_400, overLoop = 0, loopValue = 150, episodes = 200, overConvergence = 0, journal = [] } = {}) {
   const recorder = new RehearsalObservations({ initialSnapshots: rehearsalSnapshots(20, 0), publish: event => journal.push(event) })
@@ -1159,7 +1159,7 @@ test('D60 the supplementary evaluator stops gating maxima only for the populatio
   assert.throws(() => evaluateLoadSoakEvidence(diverged, { ...config, populationGated: true }), /diverged/, 'lost-edit guards are never population-gated')
 })
 
-test('G4-7 incomplete samples and resets are VOID instead of zero', () => {
+test('the capacity bench incomplete samples and resets are VOID instead of zero', () => {
   for (const [mutate, expectedReason] of [
     [rows => { rows.pop() }, 'incomplete sample cell census'],
     [rows => { delete rows[0].stats.processBootId }, 'missing or invalid sample facts'],
@@ -1180,7 +1180,7 @@ test('G4-7 incomplete samples and resets are VOID instead of zero', () => {
   }
 })
 
-test('G4-7 records opening windows and refuses missing, replayed or stolen consumes', () => {
+test('the capacity bench records opening windows and refuses missing, replayed or stolen consumes', () => {
   for (const mutate of [
     rows => { delete rows[0].stats.transport.eventLoopWindow },
     rows => { rows[0].stats.transport.eventLoopWindow.consumer = 'periodic' },
@@ -1203,7 +1203,7 @@ test('G4-7 records opening windows and refuses missing, replayed or stolen consu
   }
 })
 
-test('G4-7 requires opening consumes and counts the excluded owner drain in its sequence', () => {
+test('the capacity bench requires opening consumes and counts the excluded owner drain in its sequence', () => {
   for (const initialSnapshots of [undefined, [], rehearsalSnapshots().slice(1)]) {
     const recorder = new RehearsalObservations({ initialSnapshots, publish() {} })
     assert.ok(recorder.invalid.some(event => event.reason === 'missing opening event-loop window census'))
@@ -1216,7 +1216,7 @@ test('G4-7 requires opening consumes and counts the excluded owner drain in its 
   assert.ok(recorder.invalid.some(event => event.reason === 'missing or discontinuous event-loop window'), 'a stolen owner window still invalidates the campaign')
 })
 
-test('G4-7 refuses a well-formed replay after an accepted consume', () => {
+test('the capacity bench refuses a well-formed replay after an accepted consume', () => {
   const recorder = new RehearsalObservations({ initialSnapshots: rehearsalSnapshots(20, 0), publish() {} })
   recorder.sample(rehearsalSnapshots(20, 1), { phase: 'baseline', cycle: 0 })
   assert.deepEqual(recorder.invalid, [])
@@ -1228,7 +1228,7 @@ test('G4-7 refuses a well-formed replay after an accepted consume', () => {
   ])
 })
 
-test('G4-7 cellSnapshot consumes qualification windows by default and leaves diagnostics non-destructive', async () => {
+test('the capacity bench cellSnapshot consumes qualification windows by default and leaves diagnostics non-destructive', async () => {
   const fixtures = rehearsalSnapshots(20, 0)
   const nextCount = new Map(fixtures.map(row => [row.service, 0]))
   const read = async url => {
@@ -1258,14 +1258,14 @@ test('G4-7 cellSnapshot consumes qualification windows by default and leaves dia
   assert.deepEqual([...nextCount.values()], [2, 2, 2])
 })
 
-test('G4-7 cannot exempt a live cell from the loop budget using unavailableService', () => {
+test('the capacity bench cannot exempt a live cell from the loop budget using unavailableService', () => {
   const recorder = new RehearsalObservations({ initialSnapshots: rehearsalSnapshots(20, 0), publish() {} })
   recorder.sample(rehearsalSnapshots(150), { phase: 'soak', cycle: 1,
     unavailableService: 'sync-cell-a', excludedEventLoopServices: ['sync-cell-a'] })
   assert.ok(recorder.invalid.some(event => event.reason === 'incomplete sample cell census'))
 })
 
-test('G4-7 sampler and recorder preserve contiguous windows across hold, drain and resume', async () => {
+test('the capacity bench sampler and recorder preserve contiguous windows across hold, drain and resume', async () => {
   const initial = rehearsalSnapshots(20, 0)
   const counts = new Map(initial.map(row => [row.service, 1]))
   const recorder = new RehearsalObservations({ initialSnapshots: initial, publish() {} })
@@ -1287,7 +1287,7 @@ test('G4-7 sampler and recorder preserve contiguous windows across hold, drain a
   assert.deepEqual(recorder.loopWindowCounts, { 'sync-cell-a': 4, 'sync-cell-b': 5, 'sync-cell-c': 5 })
 })
 
-test('G4-7 owner drain excludes only loop p99 and preserves transient guard failures', () => {
+test('the capacity bench owner drain excludes only loop p99 and preserves transient guard failures', () => {
   const snapshots = rehearsalSnapshots()
   const metrics = new MetricsAccumulator(snapshots)
   metrics.excludeEventLoopService('sync-cell-a')
@@ -1309,7 +1309,7 @@ test('G4-7 owner drain excludes only loop p99 and preserves transient guard fail
   assert.equal(recorder.peakActiveConnections, 0, 'a single-cell diagnostic is not a simultaneous fleet census')
 })
 
-test('G4-7 requires actual duration for PASS and a complete cycle even for an early FAIL', () => {
+test('the capacity bench requires actual duration for PASS and a complete cycle even for an early FAIL', () => {
   const final = { freshness: { valid: true, freshAfterTakeoverMs: 1_200 }, calibration: { valid: true, freshAfterTakeoverMs: 200 } }
   for (const [actualSoakMs, fail, addCycle, expected] of [
     [7_200_000, false, true, 'PASS'], [7_199_999, false, true, 'VOID'],
@@ -1327,7 +1327,7 @@ test('G4-7 requires actual duration for PASS and a complete cycle even for an ea
   }
 })
 
-test('G4-7 duplicate episode and invalid 5/12000 calibration cannot qualify', () => {
+test('the capacity bench duplicate episode and invalid 5/12000 calibration cannot qualify', () => {
   const recorder = new RehearsalObservations({ initialSnapshots: rehearsalSnapshots(20, 0), publish() {} })
   recorder.sample(rehearsalSnapshots(), { phase: 'baseline', cycle: 0 })
   recorder.episode(rehearsalEpisode().record, 'soak', 1)
@@ -1380,7 +1380,7 @@ test('D57 HTTP200 must prove the exact workspace, direct owner and fresh marker'
   assert.equal(isFreshWitness(response, workspace, {}), false)
 })
 
-test('T-POST keeps a measured loss RED when the spare takes over its partition', () => {
+test('the post-flag hardening keeps a measured loss RED when the spare takes over its partition', () => {
   const baseline = postureEvidence()
   Object.assign(baseline.baselineOwnership.after[0].ownership, {
     partitionLossCount: 1, partitionIndex: null, ready: false, partitionReady: false,
@@ -1393,7 +1393,7 @@ test('T-POST keeps a measured loss RED when the spare takes over its partition',
   assert.equal(record.criteria.partitionLossCountZero, false)
 })
 
-test('T-POST refuses an unexplained transfer even when another partition has a measured loss', () => {
+test('the post-flag hardening refuses an unexplained transfer even when another partition has a measured loss', () => {
   for (const unrelatedLoss of [false, true]) {
     const baseline = postureEvidence()
     if (unrelatedLoss) baseline.baselineOwnership.after[0].ownership.partitionLossCount = 1
@@ -1409,7 +1409,7 @@ test('T-POST refuses an unexplained transfer even when another partition has a m
   }
 })
 
-test('T-POST reader-only cohorts cannot move the origin past the last writer', () => {
+test('the post-flag hardening reader-only cohorts cannot move the origin past the last writer', () => {
   const baseline = postureEvidence()
   const lateReader = baseline.baselineResults.find((entry) => entry.partition === 0 && entry.cohort === 3)
   lateReader.editCompletedAt = 4_500
@@ -1424,7 +1424,7 @@ test('T-POST reader-only cohorts cannot move the origin past the last writer', (
   assert.equal(record.convergence.partitions[0].editCompletedAt, 1_000)
 })
 
-test('T-POST baseline threshold is strictly less than 3000 ms', () => {
+test('the post-flag hardening baseline threshold is strictly less than 3000 ms', () => {
   for (const [duration, expected] of [[2_999, 'PASS'], [3_000, 'RED'], [3_001, 'RED']]) {
     const baseline = postureEvidence()
     baseline.baselineResults[0].convergedAt = 1_000 + duration
@@ -1433,7 +1433,7 @@ test('T-POST baseline threshold is strictly less than 3000 ms', () => {
   }
 })
 
-test('T-POST starts convergence at the actual last write before the final round delay', () => {
+test('the post-flag hardening starts convergence at the actual last write before the final round delay', () => {
   const baseline = postureEvidence()
   baseline.baselineResults[0].editCompletedAt = 1_400
   baseline.baselineResults[0].convergedAt = 4_100
@@ -1444,7 +1444,7 @@ test('T-POST starts convergence at the actual last write before the final round 
   assert.equal(record.convergence.p99Ms, 3_100)
 })
 
-test('T-POST refuses profile, load-shape and budget deviations instead of overwriting them', () => {
+test('the post-flag hardening refuses profile, load-shape and budget deviations instead of overwriting them', () => {
   const env = { SYNC_BENCH_POSTURE: 'shipped', SYNC_LOAD_PROFILE: 'fleet' }
   assert.equal(parseLoadSoakConfig(env, []).benchPosture, 'shipped')
   assert.equal(parseLoadSoakConfig({ ...env, SYNC_BENCH_POSTURE: 'bench' }, []).benchPosture, 'bench')
@@ -1462,7 +1462,7 @@ test('T-POST refuses profile, load-shape and budget deviations instead of overwr
   assert.equal(parseLoadSoakConfig({ SYNC_LOAD_PROFILE: 'fleet', SYNC_LOAD_USERS_PER_WORKSPACE: '50' }, []).usersPerWorkspace, 50)
 })
 
-test('T-POST treats admission losses, counter resets and broken process identity as VOID', () => {
+test('the post-flag hardening treats admission losses, counter resets and broken process identity as VOID', () => {
   const mutations = [
     (value) => { value.baselineOwnership.before[0].ownership.partitionLossCount = 1; value.baselineOwnership.after[0].ownership.partitionLossCount = 1 },
     (value) => { value.baselineOwnership.before[2].ownership.partitionLossCount = 1 },
@@ -1486,7 +1486,7 @@ test('T-POST treats admission losses, counter resets and broken process identity
   }
 })
 
-test('T-POST cannot qualify partial cohorts, changed profile, timestamps or signalled children', () => {
+test('the post-flag hardening cannot qualify partial cohorts, changed profile, timestamps or signalled children', () => {
   for (const mutate of [
     (value) => { value.baselineResults.pop() },
     (value) => { value.baselineResults[1] = value.baselineResults[0] },
@@ -1509,7 +1509,7 @@ test('T-POST cannot qualify partial cohorts, changed profile, timestamps or sign
   }
 })
 
-test('T-POST natural client failure preserves a measured loss as RED, not a cleanup error', async () => {
+test('the post-flag hardening natural client failure preserves a measured loss as RED, not a cleanup error', async () => {
   const baseline = postureEvidence()
   baseline.baselineOwnership.after[0].ownership.partitionLossCount = 1
   Object.assign(baseline.baselineResults[0], {
@@ -1532,7 +1532,7 @@ test('T-POST natural client failure preserves a measured loss as RED, not a clea
   assert.equal(published[0].baselineError, failure.message)
 })
 
-test('T-POST collects the final baseline and publishes before any subsequent operation', async () => {
+test('the post-flag hardening collects the final baseline and publishes before any subsequent operation', async () => {
   const baseline = postureEvidence()
   const order = []
   const record = await runPostureBaseline(postureConfig(), {
@@ -1549,7 +1549,7 @@ test('T-POST collects the final baseline and publishes before any subsequent ope
   assert.equal(record.status, 'PASS', 'later cleanup does not rewrite the measured baseline')
 })
 
-test('T-POST read failure and child spawn failure publish VOID, never RED', async () => {
+test('the post-flag hardening read failure and child spawn failure publish VOID, never RED', async () => {
   for (const broken of ['read', 'child']) {
     const baseline = postureEvidence()
     const records = []
@@ -1566,7 +1566,7 @@ test('T-POST read failure and child spawn failure publish VOID, never RED', asyn
   }
 })
 
-test('T-POST brackets ownership with process identity reads in the actual call order', async () => {
+test('the post-flag hardening brackets ownership with process identity reads in the actual call order', async () => {
   const calls = []
   const [expected] = postureOwnership()
   const records = await collectBaselineOwnership([{ service: expected.service, baseUrl: 'http://fixture' }], 'cookie', async (url) => {
@@ -1582,7 +1582,7 @@ test('T-POST brackets ownership with process identity reads in the actual call o
   assert.equal(failed[0].ownership, null)
 })
 
-test('G4-7 refuses a routed fleet response while retaining local stats and routing provenance', async () => {
+test('the capacity bench refuses a routed fleet response while retaining local stats and routing provenance', async () => {
   const localFleet = { residentProjectors: 0, inFlightWorkspaces: 0, foreignResidentProjectors: 0 }
   for (const route of [null, 'owner', 'proxied', undefined]) {
     const calls = []
@@ -1601,7 +1601,7 @@ test('G4-7 refuses a routed fleet response while retaining local stats and routi
   }
 })
 
-test('T-POST barrier requires all eight ready cohorts and 100 connections on each owner before admission', async () => {
+test('the post-flag hardening barrier requires all eight ready cohorts and 100 connections on each owner before admission', async () => {
   const admission = postureAdmission()
   const processes = admission.cohorts.map((entry) => ({ partition: entry.partition, cohort: entry.cohort, barrier: { ready: entry, error: null } }))
   let releases = 0
@@ -1627,7 +1627,7 @@ test('T-POST barrier requires all eight ready cohorts and 100 connections on eac
   assert.equal(baselineBarrierAdmission(admission.barrierId, processes, snapshots), null, 'a stray connection is not silently included')
 })
 
-test('T-POST requires admission facts and the same barrier before every cohort edit', () => {
+test('the post-flag hardening requires admission facts and the same barrier before every cohort edit', () => {
   for (const mutate of [
     (value) => { delete value.baselineAdmission },
     (value) => { value.baselineAdmission.cells[0].activeConnections = 99 },
@@ -1643,7 +1643,7 @@ test('T-POST requires admission facts and the same barrier before every cohort e
   }
 })
 
-test('T-G4 mints a fresh release nonce only after complete admission and target revalidation', async () => {
+test('an earlier change mints a fresh release nonce only after complete admission and target revalidation', async () => {
   const fixture = postureAdmission()
   const order = []
   const received = []
@@ -1679,7 +1679,7 @@ test('T-G4 mints a fresh release nonce only after complete admission and target 
   assert.notEqual(first.releaseNonce, fixture.barrierId)
 })
 
-test('T-G4 requires the current causal receipt even when parent and child wall clocks differ', () => {
+test('an earlier change requires the current causal receipt even when parent and child wall clocks differ', () => {
   const healthy = postureEvidence()
   // A real -1 ms shape: the child's releasedAt/editStartedAt one millisecond
   // before the parent's releaseStartedAt. The receipt, not the clocks, proves
@@ -1891,7 +1891,7 @@ test('turns a sampled retired-document threshold crossing into qualification evi
   assert.equal(metrics.retiredDocumentLimitExceeded, true)
 })
 
-test('G4-16b defer2h memory: a recorded sample reaches the summary residency trend with its handles and peers', () => {
+test('the large-workspace read-model work defer2h memory: a recorded sample reaches the summary residency trend with its handles and peers', () => {
   const MiB = 1_048_576
   const snapshot = (rss, handles) => ({
     service: 'sync-cell-b',
@@ -1916,7 +1916,7 @@ test('G4-16b defer2h memory: a recorded sample reaches the summary residency tre
   assert.deepEqual(output.residencyByService['sync-cell-b'].points, [[0, 250, 90, 25, 17, 3, 40, null, null, null]])
 })
 
-test('G4-16e: a cell\'s rotation counters reach the summary and the pass report, one series per rotating workspace/collection', () => {
+test('the large-workspace read-model work: a cell\'s rotation counters reach the summary and the pass report, one series per rotating workspace/collection', () => {
   const MiB = 1_048_576
   const entry = (collection, rotations, overlayChain, extra = {}) => ({
     workspace: 'ls-hot/v1', collection, resident: true, observedAt: null, rotations,
@@ -1959,11 +1959,11 @@ test('G4-16e: a cell\'s rotation counters reach the summary and the pass report,
   const output = evaluateLoadSoakEvidence({ ...base, metrics: { ...base.metrics, rotationByService: metrics.rotationByService } }, config)
   assert.equal(output.outcome, 'passed')
   assert.deepEqual(output.rotationByService, metrics.rotationByService)
-  // An evidence file written before G4-16e has none: null, not {}.
+  // An evidence file written before the large-workspace read-model work has none: null, not {}.
   assert.equal(evaluateLoadSoakEvidence(base, config).rotationByService, null)
 })
 
-test('G4-16e: a rotation sample keeps what the entry says and nulls what it lacks — never 0 or false', () => {
+test('the large-workspace read-model work: a rotation sample keeps what the entry says and nulls what it lacks — never 0 or false', () => {
   assert.equal(rotationSample(1, undefined), null)
   assert.equal(rotationSample(1, { ordinaryHeadRotation: {} }), null)
   assert.deepEqual(rotationSample(1, { ordinaryHeadRotation: { entries: [] } }), { at: 1, bootId: null, series: {} })
@@ -1984,7 +1984,7 @@ test('G4-16e: a rotation sample keeps what the entry says and nulls what it lack
   ] } }).series['l/v/object'], { ...allNull, rotations: 0, chainAlert: false, resident: false, byActors: 0 })
 })
 
-test('G4-16e: the rotation trend keeps the last sample per minute, and a restart reads as a reset, not a fall', () => {
+test('the large-workspace read-model work: the rotation trend keeps the last sample per minute, and a restart reads as a reset, not a fall', () => {
   const point = (at, rotations, bootId = 'boot-1') => ({ at, bootId, series: { 'l/v/object': { rotations, overlayChain: rotations + 1, chainAlert: false } } })
   const trend = summarizeRotationTrend({
     'sync-cell-b': [point(1_000, 1), point(50_000, 2), point(61_000, 3), point(185_000, 0, 'boot-2'), point(250_000, 1, 'boot-2')],
@@ -2114,7 +2114,7 @@ test('accepts the bounded stale-owner in-flight pipeline but rejects an excessiv
   }), config), /bounded failover allowance/)
 })
 
-test('G4-3: one refused client write is SUMMED, and the gate still passes so the certificate is the thing that refuses', () => {
+test('the capacity bench: one refused client write is SUMMED, and the gate still passes so the certificate is the thing that refuses', () => {
   // THE ARM THE LITERAL MADE IMPOSSIBLE. `rejectedClientEdits` was `0` in the
   // pass object, so no evidence file could ever produce a non-zero and the
   // certificate's `load.rejectedClientEdits !== 0` check was unreachable.
@@ -2144,7 +2144,7 @@ test('G4-3: one refused client write is SUMMED, and the gate still passes so the
   )
 })
 
-test('G4-3: the lost-edit totals are in the FAILURE payload, which is the only place they can be non-zero', () => {
+test('the capacity bench: the lost-edit totals are in the FAILURE payload, which is the only place they can be non-zero', () => {
   // WHY THIS ARM EXISTS AT ALL. The divergence loop throws on any non-zero
   // `missingFields`/`staleFields`/`hotDiverged`, so on the PASS path those
   // totals are necessarily zero, and a literal `0` in the pass object would be
@@ -2186,7 +2186,7 @@ test('G4-3: the lost-edit totals are in the FAILURE payload, which is the only p
   )
 })
 
-test('G4-3: a result that does not REPORT its own edits yields null, never a clean zero', () => {
+test('the capacity bench: a result that does not REPORT its own edits yields null, never a clean zero', () => {
   // THE FALSE PASS THIS COUNTER EXISTS TO PREVENT, one level up. An evidence
   // file produced before the client emitted `localOwnFieldsAfterEdit` — or one
   // hand-edited — has no refusal data at all. Reading that absence as zero
@@ -2206,7 +2206,7 @@ test('G4-3: a result that does not REPORT its own edits yields null, never a cle
   assert.equal(malformed.rejectedClientEdits, null)
 })
 
-test('G4-3, the half that never met the other: the shape run() ACTUALLY evaluates — results normalised by convergedResult — still yields a number', () => {
+test('the capacity bench, the half that never met the other: the shape run() ACTUALLY evaluates — results normalised by convergedResult — still yields a number', () => {
   // Every arm above hands RAW results to the evaluator. `run()` never does: it
   // evaluates `baselineRaw.map(convergedResult)`, so `convergedResult` must
   // carry `localOwnFieldsAfterEdit` through or a real run publishes
@@ -2917,7 +2917,7 @@ test('profiles wiring: the gate hands --writers and --objectAssignment to every 
   assert.match(loadUsersSource, /const writers = o\.writers \?\? totalUsers\n/)
 })
 
-test('T-M5b wiring: --host publishes the router and cell ports on every interface of the stack host, and nothing else', () => {
+test('an earlier change wiring: --host publishes the router and cell ports on every interface of the stack host, and nothing else', () => {
   // With every published port bound to 127.0.0.1 in the compose file,
   // `--host` could not reach a stack on another machine.
   const compose = readFileSync(resolve(here, '../../infra/compose/sync-cell-failover.yml'), 'utf8').replace(/\r\n/g, '\n')
@@ -2930,7 +2930,7 @@ test('T-M5b wiring: --host publishes the router and cell ports on every interfac
   assert.equal((compose.match(/SYNC_FAILOVER_BIND/g) ?? []).length, 5, 'four bindings and one comment mention the variable')
 })
 
-test('T-M5b wiring: the router sets its event model EXPLICITLY and above a 100-user pass, the runner reads THAT file, and the per-pass identity line is exact and EXECUTED', () => {
+test('an earlier change wiring: the router sets its event model EXPLICITLY and above a 100-user pass, the runner reads THAT file, and the per-pass identity line is exact and EXECUTED', () => {
   // An empty `events {}` leaves nginx on its compiled-in worker_connections
   // 512, silently. The floor: two hot workspaces x the largest profile x two
   // sockets per proxied WebSocket (downstream + upstream to sync-ws-router),
@@ -3092,7 +3092,7 @@ test('B5.17: shutdownRepo is BOUNDED — a shutdown that never settles is abando
   await shutdownRepo(failing, 50) // swallowed: a finally-site cleanup must not mask the primary error
 })
 
-test('T-MA wiring: the bench frontend addresses the WebSocket router and the HTTP router at the ports THOSE services listen on, derived from their own blocks', () => {
+test('an earlier change wiring: the bench frontend addresses the WebSocket router and the HTTP router at the ports THOSE services listen on, derived from their own blocks', () => {
   // A wrong port here (e.g. the image default 3001, which is a cell's port)
   // makes nginx answer every `/automerge` upgrade with 502, and the app reports
   // « Document … is unavailable » — easily misread as a data problem. Every
@@ -3456,7 +3456,7 @@ test('outside a posture qualification, cohorts are released together and only on
   await assert.rejects(releaseCohortsIfReady(barrierId, ready, () => barrierId), /separate nonce/)
 })
 
-// ── G4-16b: the ordinary-head rotation A/B arm ───────────────────────────────
+// ── the large-workspace read-model work: the ordinary-head rotation A/B arm ───────────────────────────────
 
 const hotWorkspaces = [{ landscapeId: 'land-0', versionId: 'ver-0' }, { landscapeId: 'land-1', versionId: 'ver-1' }]
 const hotKeys = ['land-0/ver-0', 'land-1/ver-1']
@@ -3487,14 +3487,14 @@ const armInput = (requested, overrides = {}) => ({
   ...overrides,
 })
 
-test('G4-16b SYNC_LOAD_ORDINARY_HEAD_ROTATION: unset is no arm, off/shadow/on name one, anything else throws', () => {
+test('the large-workspace read-model work SYNC_LOAD_ORDINARY_HEAD_ROTATION: unset is no arm, off/shadow/on name one, anything else throws', () => {
   assert.equal(ORDINARY_HEAD_ROTATION_ARM_FLAG, 'SYNC_LOAD_ORDINARY_HEAD_ROTATION')
   for (const raw of [undefined, '', '   ']) assert.equal(parseOrdinaryHeadRotationArm(raw), null)
   for (const raw of ['off', 'shadow', 'on', ' on ']) assert.equal(parseOrdinaryHeadRotationArm(raw), raw.trim())
   for (const raw of ['ON', 'true', '1', 'rotate']) assert.throws(() => parseOrdinaryHeadRotationArm(raw), /must be off, shadow or on/)
 })
 
-test('G4-16b no arm parses to the byte-identical config, with no new key and the old deadline', () => {
+test('the large-workspace read-model work no arm parses to the byte-identical config, with no new key and the old deadline', () => {
   for (const [env, argv] of [[{}, []], [{ SYNC_LOAD_PROFILE: 'fleet', SYNC_BENCH_POSTURE: 'shipped' }, ['--mode=soak']]]) {
     const absent = parseLoadSoakConfig(env, argv)
     const blank = parseLoadSoakConfig({ ...env, SYNC_LOAD_ORDINARY_HEAD_ROTATION: '', SYNC_LOAD_PRESELECTED_WORKSPACES: '' }, argv)
@@ -3514,7 +3514,7 @@ test('G4-16b no arm parses to the byte-identical config, with no new key and the
   }
 })
 
-test('G4-16b the arm refuses on without following, segmented mode, and malformed preselections', () => {
+test('the large-workspace read-model work the arm refuses on without following, segmented mode, and malformed preselections', () => {
   assert.throws(() => parseLoadSoakConfig({ SYNC_LOAD_ORDINARY_HEAD_ROTATION: 'on' }, []), /=on requires SYNC_LOAD_FOLLOW_WRITE_HEAD=on/)
   assert.equal(parseLoadSoakConfig({ SYNC_LOAD_ORDINARY_HEAD_ROTATION: 'off' }, []).followWriteHead, false)
   assert.equal(parseLoadSoakConfig({ SYNC_LOAD_ORDINARY_HEAD_ROTATION: 'shadow' }, []).ordinaryHeadRotation, 'shadow')
@@ -3534,7 +3534,7 @@ test('G4-16b the arm refuses on without following, segmented mode, and malformed
   assert.deepEqual([soak.freshWorkspaces, soak.ordinaryHeadRotation, soak.preselectedWorkspaces.length], [true, 'on', 2])
 })
 
-test('G4-16b log events are counted per hot workspace, with forwarding totals and the boot line', () => {
+test('the large-workspace read-model work log events are counted per hot workspace, with forwarding totals and the boot line', () => {
   const hot = hotKeys[0]
   const log = [
     '[read-model] ordinary head rotation: on, 2 workspace(s), maxActors=8 maxChanges=512',
@@ -3567,7 +3567,7 @@ test('G4-16b log events are counted per hot workspace, with forwarding totals an
   assert.deepEqual(ORDINARY_HEAD_EVENTS.length, 6)
 })
 
-test('G4-16b the probe reads the cells\' OWN parse, and runs against the real config function', async () => {
+test('the large-workspace read-model work the probe reads the cells\' OWN parse, and runs against the real config function', async () => {
   const calls = []
   const env = { AM_ORDINARY_HEAD_ROTATION: 'on', AM_ORDINARY_HEAD_ROTATION_WORKSPACE_ALLOWLIST: 'land-1/ver-1 land-0/ver-0',
     AM_ORDINARY_HEAD_ROTATION_MAX_ACTORS: '8', AM_ORDINARY_HEAD_ROTATION_MAX_CHANGES: '' }
@@ -3591,7 +3591,7 @@ test('G4-16b the probe reads the cells\' OWN parse, and runs against the real co
   assert.equal(summarizeOrdinaryHeadRotationConfigs(mixed.cells.slice(0, 2)).agree, false, 'two cells are not the fleet')
 })
 
-test('G4-16b VOID rules: the observed rotation must agree with the requested mode', () => {
+test('the large-workspace read-model work VOID rules: the observed rotation must agree with the requested mode', () => {
   for (const requested of ['off', 'shadow', 'on']) {
     const arm = evaluateOrdinaryHeadRotationArm(armInput(requested))
     assert.equal(arm.status, 'CONSISTENT', `${requested}: ${arm.voidReasons.join('; ')}`)
@@ -3628,7 +3628,7 @@ test('G4-16b VOID rules: the observed rotation must agree with the requested mod
   assert.deepEqual(ordinaryHeadRotationConfigVoids('on', rotationServer('on'), hotWorkspaces), [])
 })
 
-test('G4-16b the report records the arm, and a VOID arm is a VOID verdict that still carries its failures', () => {
+test('the large-workspace read-model work the report records the arm, and a VOID arm is a VOID verdict that still carries its failures', () => {
   // No arm: no new key, same report.
   const plain = evaluateLoadSoakEvidence(evidence(), config)
   assert.equal(Object.hasOwn(plain, 'ordinaryHeadRotation'), false)
@@ -3664,7 +3664,7 @@ test('G4-16b the report records the arm, and a VOID arm is a VOID verdict that s
   assert.match(lines.join('\n'), /verdict outcome is "void"/)
 })
 
-test('G4-16b the write-head ledger carries per-cycle A.stats only where it was read', async () => {
+test('the large-workspace read-model work the write-head ledger carries per-cycle A.stats only where it was read', async () => {
   const doc = A.change(A.from({ objects: {} }), (draft) => { draft.objects.x = { name: 'x' } })
   assert.deepEqual(writeHeadStats(doc), { numActors: 1, numChanges: 2, numOps: A.stats(doc).numOps })
   assert.equal(writeHeadStats({ objects: {} }), null)
@@ -3733,7 +3733,7 @@ async function fakeCells({ landscapes = [] } = {}) {
   }
 }
 
-test('G4-16b preselection chooses as a run would, deletes the fresh landscapes it did not choose, and prints both spellings', async () => {
+test('the large-workspace read-model work preselection chooses as a run would, deletes the fresh landscapes it did not choose, and prints both spellings', async () => {
   const cellsUnderTest = await fakeCells()
   try {
     const config = parseLoadSoakConfig({ ...cellsUnderTest.env, SYNC_LOAD_FRESH_WORKSPACES: 'on' }, ['--preselect-workspaces'])
@@ -3755,7 +3755,7 @@ test('G4-16b preselection chooses as a run would, deletes the fresh landscapes i
   }
 })
 
-test('G4-16b a preselected pair is used as given, owned for cleanup when fresh, and never extended by a third', async () => {
+test('the large-workspace read-model work a preselected pair is used as given, owned for cleanup when fresh, and never extended by a third', async () => {
   const cellsUnderTest = await fakeCells({ landscapes: ['old-0', 'old-1', 'old-2'] })
   try {
     const env = { ...cellsUnderTest.env, SYNC_LOAD_PRESELECTED_WORKSPACES: 'old-1:old-1-v,old-0:old-0-v' }
@@ -3778,7 +3778,7 @@ test('G4-16b a preselected pair is used as given, owned for cleanup when fresh, 
   }
 })
 
-test('G4-16b the bench runner names the arm, writes the allow-list itself, and refuses an arm it cannot observe', () => {
+test('the large-workspace read-model work the bench runner names the arm, writes the allow-list itself, and refuses an arm it cannot observe', () => {
   const probe = spawnSync(process.execPath, [
     '--input-type=module',
     '-e',
@@ -3869,7 +3869,7 @@ console.log('ARM ' + JSON.stringify(out))`,
   assert.match(out.foldDrift.error, /sync-cell-c resolves AM_ORDINARY_CHAIN_FOLD="off", but this arm needs "on"/)
 })
 
-test('G4-16b phase 4: the chain fold\'s events are summarized for the hot workspaces, by quarter of the run', () => {
+test('the large-workspace read-model work phase 4: the chain fold\'s events are summarized for the hot workspaces, by quarter of the run', () => {
   const line = (entry) => JSON.stringify(entry)
   // The read order also lists 24 base shards no fold touches, as on the PC
   // (2026-11-03): the summary follows the overlay list.
@@ -3931,7 +3931,7 @@ test('G4-16b phase 4: the chain fold\'s events are summarized for the hot worksp
   assert.deepEqual(ordinaryChainFoldConcerns(null, fold), [])
 })
 
-test('G4-16b phase 4: a fold pass line without the overlay list names no chain', () => {
+test('the large-workspace read-model work phase 4: a fold pass line without the overlay list names no chain', () => {
   const fold = summarizeOrdinaryChainFoldEvents({
     'sync-cell-a': JSON.stringify({
       event: 'read_model.ordinary_chain_fold_pass', workspace: hotKeys[0], kind: 'object', at: 1_000, outcome: 'skipped', passMs: 3, chain: 30,
@@ -3943,7 +3943,7 @@ test('G4-16b phase 4: a fold pass line without the overlay list names no chain',
   assert.deepEqual(fold.chains, {}, 'the read order alone is not the chain the fold shortens')
 })
 
-test('G4-16b phase 4: the fold the bench asked for is compared with the cells\', and a fold arm that never folds is VOID', () => {
+test('the large-workspace read-model work phase 4: the fold the bench asked for is compared with the cells\', and a fold arm that never folds is VOID', () => {
   const line = (entry) => JSON.stringify(entry)
   const folded = summarizeOrdinaryChainFoldEvents({ 'sync-cell-a': line({ event: 'read_model.ordinary_chain_folded', workspace: hotKeys[0] }), 'sync-cell-b': '', 'sync-cell-c': '' }, hotWorkspaces)
   const none = summarizeOrdinaryChainFoldEvents({ 'sync-cell-a': '', 'sync-cell-b': '', 'sync-cell-c': '' }, hotWorkspaces)
@@ -3973,7 +3973,7 @@ test('G4-16b phase 4: the fold the bench asked for is compared with the cells\',
   assert.throws(() => parseOrdinaryChainFoldArm('yes'), /SYNC_LOAD_ORDINARY_CHAIN_FOLD must be off or on/)
 })
 
-test('G4-16b phase 4: resident memory is summarized per service, by quarter of its sampled span', () => {
+test('the large-workspace read-model work phase 4: resident memory is summarized per service, by quarter of its sampled span', () => {
   assert.deepEqual(summarizeRssTrend({
     'sync-cell-a': [{ at: 0, rss: 100 }, { at: 10, rss: 300 }, { at: 30, rss: 200 }, { at: 40, rss: 250 }],
     'sync-cell-b': [{ at: 5, rss: 50 }],
@@ -3986,7 +3986,7 @@ test('G4-16b phase 4: resident memory is summarized per service, by quarter of i
   assert.deepEqual(summarizeRssTrend(undefined), {})
 })
 
-test('G4-16b defer2h memory: a sample carries what the stats body says may hold the memory, null where it is silent', () => {
+test('the large-workspace read-model work defer2h memory: a sample carries what the stats body says may hold the memory, null where it is silent', () => {
   const MiB = 1_048_576
   assert.deepEqual(residencySample(7, 300 * MiB, {
     totalHandles: 42,
@@ -4003,7 +4003,7 @@ test('G4-16b defer2h memory: a sample carries what the stats body says may hold 
     { at: 1, rss: 5, heapUsed: null, external: null, handles: null, documentsWithPeers: null, peerBindings: null, heapTotal: null, arrayBuffers: null, wasm: null })
 })
 
-test('G4-16b defer2h memory: the residency trend keeps the LAST sample of each minute, for the whole run, per service', () => {
+test('the large-workspace read-model work defer2h memory: the residency trend keeps the LAST sample of each minute, for the whole run, per service', () => {
   const MiB = 1_048_576
   const point = (at, rss, handles) => ({ at, rss: rss * MiB, heapUsed: 10 * MiB, external: null, handles, documentsWithPeers: 1, peerBindings: 2, heapTotal: 20 * MiB, arrayBuffers: null, wasm: rss * MiB / 10 })
   const trend = summarizeResidencyTrend({
@@ -4022,7 +4022,7 @@ test('G4-16b defer2h memory: the residency trend keeps the LAST sample of each m
   assert.deepEqual(summarizeResidencyTrend(undefined), {})
 })
 
-test('G4-16b off/shadow: an ordinary-head log line that does not parse voids the arm; on does not need it', () => {
+test('the large-workspace read-model work off/shadow: an ordinary-head log line that does not parse voids the arm; on does not need it', () => {
   const truncated = summarizeOrdinaryHeadEvents({ 'sync-cell-a': '{"event":"read_model.ordinary_head_rotated", truncated', 'sync-cell-b': '', 'sync-cell-c': '' }, hotWorkspaces)
   for (const requested of ['off', 'shadow']) {
     const arm = evaluateOrdinaryHeadRotationArm(armInput(requested, { serverEvents: truncated }))
@@ -4033,7 +4033,7 @@ test('G4-16b off/shadow: an ordinary-head log line that does not parse voids the
   assert.equal(evaluateOrdinaryHeadRotationArm(armInput('on', { serverEvents: onEvents })).status, 'CONSISTENT')
 })
 
-test('G4-16b G4-7 rehearsal: the arm is judged through refuse, an unobserved arm is refused, and no arm is untouched', async () => {
+test('the large-workspace read-model work the capacity bench rehearsal: the arm is judged through refuse, an unobserved arm is refused, and no arm is untouched', async () => {
   let time = 1_000
   const recorder = () => new RehearsalObservations({ initialSnapshots: rehearsalSnapshots(20, 0), publish() {}, wall: () => time, monotonic: () => time })
   const armed = { ...config, ordinaryHeadRotation: 'on', followWriteHead: true }
@@ -4074,7 +4074,7 @@ test('G4-16b G4-7 rehearsal: the arm is judged through refuse, an unobserved arm
   time += 1
 })
 
-test('G4-16b G4-7 rehearsal: the older evaluator still reports its failures on an armed config', () => {
+test('the large-workspace read-model work the capacity bench rehearsal: the older evaluator still reports its failures on an armed config', () => {
   const armed = { ...config, ordinaryHeadRotation: 'on', followWriteHead: true }
   // The rehearsal's evidence carries no `ordinaryHeadRotation`.
   const failing = evidence({ failoverResults: [{ ...result(8_000), hotDiverged: 1 }] })
@@ -4364,7 +4364,7 @@ test('D60 QA only the rehearsal is population-gated, and its takeover stays a pe
   const start = gateSource.indexOf('async function runLocalRehearsal(')
   assert.notEqual(start, -1)
   const rehearsal = gateSource.slice(start, gateSource.indexOf('\n}\n', start))
-  // Since G4-16b the rehearsal reaches the older evaluator through
+  // Since the large-workspace read-model work the rehearsal reaches the older evaluator through
   // rehearsalSupplementaryFailures, and that helper is where the gate is set.
   assert.match(rehearsal, /const extraFailures = rehearsalSupplementaryFailures\(evidence, config\)/)
   const helperStart = gateSource.indexOf('export function rehearsalSupplementaryFailures(')

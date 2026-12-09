@@ -31,7 +31,7 @@ import type { Diagram } from '../../types'
  * Ids are held, never snapshots — `apply` re-reads the resident list, so an edit
  * that lands in the same window is carried rather than reverted.
  *
- * THE DELETE HALF (T-DIAGDEF (2)), the same window the other way round: a
+ * THE DELETE HALF (the diagram-definition fixes (2)), the same window the other way round: a
  * diagram the user just deleted still HAS its registry meta until the
  * debounced flush removes it, so a projection landing in between brings it
  * back into the store — and the flush then reconciles the registry FROM that

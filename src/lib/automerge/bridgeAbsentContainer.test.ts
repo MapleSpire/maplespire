@@ -143,7 +143,7 @@ function summaryFixture(options: {
     deletedObjectIds: [], deletedConnectionIds: [],
   } as unknown as ModelMeta)
   const writeHead = repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
-  // T-SUM-1: the client's write target is its inbox (see bridgeSummaryDelete.test.ts).
+  // the client's write target is its inbox (see bridgeSummaryDelete.test.ts).
   kv.set('registry-inbox-url', writeHead.url)
   const registryBase = repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
   const root = repo.create<RootDoc>({
@@ -394,7 +394,7 @@ describe('a write into a container the document does not hold yet', () => {
     expect([...(head.writeBatchIds ?? [])]).toHaveLength(1)
   })
 
-  it('an N-1 edit of an object already in the overlay head keeps a newer client\'s field (V0-08)', async () => {
+  it('an N-1 edit of an object already in the overlay head keeps a newer client\'s field', async () => {
     const { objectHead } = summaryFixture()
     const { startBridge, isRegistrySummaryOnlyActive } = await import('./bridge')
     await startBridge(DEFAULT_WORKSPACE_REF)
@@ -438,7 +438,7 @@ describe('a write into a container the document does not hold yet', () => {
     expect([...(head.writeBatchIds ?? [])]).toHaveLength(1)
   })
 
-  it('an N-1 edit of a connection already in the overlay head keeps a newer client\'s field (V0-08)', async () => {
+  it('an N-1 edit of a connection already in the overlay head keeps a newer client\'s field', async () => {
     const { connectionHead } = summaryFixture()
     const { startBridge } = await import('./bridge')
     await startBridge(DEFAULT_WORKSPACE_REF)
@@ -459,7 +459,7 @@ describe('a write into a container the document does not hold yet', () => {
     expect(stored.criticalityV2).toBe('high')
   })
 
-  it('an N-1 rename of a summary-local registry meta keeps a newer client\'s field (V0-08)', async () => {
+  it('an N-1 rename of a summary-local registry meta keeps a newer client\'s field', async () => {
     const { writeHead } = summaryFixture()
     const { startBridge } = await import('./bridge')
     await startBridge(DEFAULT_WORKSPACE_REF)

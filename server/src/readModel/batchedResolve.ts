@@ -50,7 +50,7 @@ export class BoundedResolveDeadlineError extends Error {
  * each STARTED only when a slot frees — so a per-item timeout inside `resolve`
  * (`findReadyDocument`'s 10 s) measures that item's own load and at most
  * `concurrency - 1` others, not the queue of every item started at once
- * (G4-16f diagnosis q1: 28 base-shard finds started together, their `A.load`
+ * (28 base-shard finds started together, their `A.load`
  * calls ran back to back on the event loop, and the last ones timed out on
  * the SUM). `deadlineMs` bounds the whole resolution: past it no item starts,
  * and the call rejects with {@link BoundedResolveDeadlineError} (resolutions

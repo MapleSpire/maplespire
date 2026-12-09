@@ -15,7 +15,7 @@
 import '../src/wasmMemoryGauge.install.js'
 
 /**
- * G4-16f — what the cut-over does to a REAL ModelMeta that already
+ * the model-epoch design — what the cut-over does to a REAL ModelMeta that already
  * carries a text history. Two modes, one process each (wasm32 linear memory
  * never shrinks, so a load measured after another load in the same process
  * reads the first one's high-water mark — measured: +1.9 MiB that way

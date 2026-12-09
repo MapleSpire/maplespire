@@ -23,7 +23,7 @@ import type { WorkspaceKey } from './projector.js'
 import { guardIdleClientErrors } from '../db/poolErrorGuard.js'
 
 /**
- * G4-16f C7, second and third reviews: the LIVE passes with a duplicate id —
+ * the model-epoch design C7, second and third reviews: the LIVE passes with a duplicate id —
  * one inner id under two map keys of ONE document. The full extraction
  * already drops those (`extractModelEntities`); these paths each read one
  * document and used to send its raw list:

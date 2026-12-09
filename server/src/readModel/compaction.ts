@@ -63,14 +63,14 @@ import {
  * read model is reconciled by the caller (it restarts the projector, whose cold build
  * re-derives overlay-last-wins from the compacted shards).
  *
- * ON A ROTATED, FOLDED ORDINARY WORKSPACE (G4-16i). The clear REWRITES every listed
+ * ON A ROTATED, FOLDED ORDINARY WORKSPACE. The clear REWRITES every listed
  * segment, and two kinds of segment have a server-side row that says what the
  * segment holds (`ordinaryHeadForwarding.ts`):
  *  - a fold PRODUCT has a `retired` row whose H_r is its heads at creation, and
  *    nothing forwards a product (`ordinaryChainFold.ts`). Cleared and left so, it
  *    reads as unsettled for ever: the fold never takes it again and every later
  *    compaction refused `retired_head_forward_pending` on it (measured on the
- *    G4-16f aged bench, `compactionOrdinaryFold.integration.test.ts` W1);
+ *    the model-epoch design aged bench, `compactionOrdinaryFold.integration.test.ts` W1);
  *  - the head this pass REPLACES (the current one) had no row, so it was projected
  *    directly and split every fold run that crossed it; nothing bounded the chain.
  * So, between the clear and the ModelMeta change, every segment's heads are
@@ -106,7 +106,7 @@ type ShardDoc = Record<string, Record<string, unknown>>
  * The compaction's segment-list write: `url` appended, the list deduplicated
  * (first kept) — what it always wrote — IN PLACE, not assigned whole: one
  * compaction a day would otherwise re-create every segment url in
- * ModelMeta's history (G4-16f), through `modelMetaUrls.ts` (text or scalar by
+ * ModelMeta's history, through `modelMetaUrls.ts` (text or scalar by
  * the document's marker). Synchronous; inside the ModelMeta `change`.
  * Exported for its test.
  */
@@ -125,7 +125,7 @@ export function appendCompactionSegmentInPlace(
  * proxy of that change, `next` a value materialized from an overlay segment
  * (`handle.doc()`). Exported for its test.
  *
- * WHY (G4-16f): a whole assignment makes a NEW map in Automerge 3, so every
+ * WHY: a whole assignment makes a NEW map in Automerge 3, so every
  * field is written again, and every string field is a text object, one
  * operation per character. Measured on one base shard of 500 aged-bench
  * entities, 40 of them folded per pass: re-folding them UNCHANGED cost 16 730
@@ -272,11 +272,11 @@ export interface CompactionResult {
   /** Tombstoned ids removed from the base shards + overlay this run. */
   objectsDeleted: number
   connectionsDeleted: number
-  /** G4-16k: entities whose offline edits an earlier clear erased, written
+  /** entities whose offline edits an earlier clear erased, written
    * again this pass (`rematerializeClearedEdits`). Absent: none. */
   objectsRematerialized?: number
   connectionsRematerialized?: number
-  /** G4-16k: the step failed (per collection, its error); the fold went on
+  /** the step failed (per collection, its error); the fold went on
    * and the next pass reads the same changes again. Absent: no failure. */
   rematerializeFailed?: string[]
   /** `projection_not_acknowledged` is deliberately ABSENT: `compactOverlay`
@@ -312,13 +312,13 @@ export interface CompactionOptions {
   /** REQUIRED. See `CompactionMode` — there is deliberately no default. */
   mode: CompactionMode
   /**
-   * G4-16k: where each overlay segment's last rematerialization scan stopped
+   * where each overlay segment's last rematerialization scan stopped
    * (its heads then), and how to record a new one — after the writes it led
    * to are flushed. A segment with no row starts at its heads when first
    * seen, so without a store nothing is ever read and nothing rewritten.
    */
   /**
-   * G4-16k: how long ago a pass must have FIRST SEEN every late change of an
+   * how long ago a pass must have FIRST SEEN every late change of an
    * entry before the server writes it back — by the server's clock, recorded
    * in the scan row (the author's `change.time` would let a clock set in the
    * past skip the grace, and one set in the future park the segment for
@@ -442,7 +442,7 @@ export interface CompactionOptions {
     segments: ReadonlyArray<CompactionSegment>,
   ) => Promise<void>
   /**
-   * G4-16f diagnosis F1: called once, in `apply` mode, after BOTH collections
+   * the model-epoch design diagnosis F1: called once, in `apply` mode, after BOTH collections
    * applied without refusal (the clear and the ModelMeta change done), with
    * every base shard the pass resolved, so their storage can be compacted to
    * one snapshot each before the caller re-attaches
@@ -475,7 +475,7 @@ export async function compactOverlay(repo: Repo, rootUrl: string, opts: Compacti
   if (!metaHandle.doc()) return empty
 
   const claim = opts.workspace ? { workspace: opts.workspace, rootUrl } : undefined
-  // G4-16k, BEFORE the fold reads its snapshot: an offline edit an earlier
+  // the large-workspace read-model work, BEFORE the fold reads its snapshot: an offline edit an earlier
   // pass's clear erased is written back where its entity lives now, so this
   // pass folds it like any other value. Apply mode only (a preview writes
   // nothing). Its own resolution ceiling, taken before the fold's: a failure
@@ -573,7 +573,7 @@ export async function compactOverlay(repo: Repo, rootUrl: string, opts: Compacti
 }
 
 /**
- * G4-16k: write back, where each
+ * write back, where each
  * entity lives NOW, the offline edits an earlier pass's clear erased
  * (`overlayClearRematerialize.ts`). The server holds both her late change and
  * the clear once she synced, so this covers the browser that never comes
@@ -844,7 +844,7 @@ async function rematerializeClearedEdits(
   }
 }
 
-/** What the G4-16k step did: entities written, a failure, a first sighting
+/** What the large-workspace read-model work step did: entities written, a failure, a first sighting
  * whose row is not saved (the fold is refused), an ownership guard that said
  * no (the pass stops). */
 type RematerializeOutcome = { written: number; failed?: string; firstRowsUnsaved?: true; ownershipLost?: true }
@@ -883,7 +883,7 @@ function passCeilingPassed(label: string, total: number): BoundedResolveDeadline
 /**
  * Resolve a pass's shard list with a bounded number of finds in flight
  * (`resolveWithBoundedConcurrency`), so `findReadyDocument`'s 10 s deadline
- * starts when THAT find starts. Before (G4-16f diagnosis q1), `Promise.all`
+ * starts when THAT find starts. Before, `Promise.all`
  * started every base shard's find, and so its clock, at once; the projector's
  * detach had evicted them all, their `A.load` calls ran back to back, and the
  * last shards timed out on the sum of every load (day 16 on the bench machine, a
@@ -1274,7 +1274,7 @@ async function applyFold(prepared: {
         await repo.flush([handle.documentId])
         return handle
       })()
-  // BEFORE ModelMeta moves (G4-16i, the header): the rows are committed first,
+  // BEFORE ModelMeta moves: the rows are committed first,
   // over heads already in storage — a row naming heads the stored document
   // lacks refuses every forward of it for ever (`unknown-heads`). A throw ends
   // the pass here, with the pointer unmoved.

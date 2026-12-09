@@ -37,7 +37,7 @@ vi.mock('../db.js', () => ({
 }))
 
 /**
- * V0-06: bearer tokens follow the same revocation rules as sessions —
+ * bearer tokens follow the same revocation rules as sessions —
  * disabled owner, suspended org, and any epoch bump after mint end the token
  * (401 on the bridge and on /mcp) — and new PATs expire (90 days by default,
  * per-org ceiling `orgs.settings.aiTokenMaxDays`).
@@ -218,7 +218,7 @@ describe.skipIf(!TEST_DATABASE_URL)('bearer token revocation + default expiry (l
       try {
         await ensureAuthSchema(legacy.pool)
         await ensureAiSchema(legacy.pool)
-        // Recreate the pre-V0-06 table shape and a legacy token minted under it.
+        // Recreate the pre-security hardening table shape and a legacy token minted under it.
         await legacy.pool.query(
           `ALTER TABLE ai_api_tokens DROP COLUMN pin_org_epoch, DROP COLUMN pin_user_epoch, DROP COLUMN pin_global_epoch`
         )
@@ -351,7 +351,7 @@ describe.skipIf(!TEST_DATABASE_URL)('bearer token revocation + default expiry (l
     }
   }
 
-  describe('V0-07 scopes at mint', () => {
+  describe('the security hardening scopes at mint', () => {
     it('stores requested catalog scopes as given, defaults to mcp, refuses unknown ones', async () => {
       const r = await tokenRoutes('a', 'o1')
       try {
@@ -380,7 +380,7 @@ describe.skipIf(!TEST_DATABASE_URL)('bearer token revocation + default expiry (l
     })
   })
 
-  describe('V0-07 audited revocation', () => {
+  describe('the security hardening audited revocation', () => {
     async function auditRows(tokenId: string) {
       const { rows } = await db.pool.query(
         `SELECT at, org_id, actor_user_id, impersonator_user_id, action, target_kind, target_id, detail

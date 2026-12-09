@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF — ONE SIGTERM to the REAL server while its
+ * the diagram-definition fixes — ONE SIGTERM to the REAL server while its
  * BACKGROUND build of the static write-head index is in progress.
  *
  * The build is a `CREATE INDEX CONCURRENTLY` on a primary-pool connection; it

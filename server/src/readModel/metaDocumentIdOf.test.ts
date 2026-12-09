@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest'
 import { metaDocumentIdOf } from './projectorService.js'
 
 /**
- * G4-16f: `metaIsCurrent` compares the ModelMeta the
+ * `metaIsCurrent` compares the ModelMeta the
  * ROOT names with the one a writer holds BY DOCUMENT ID, so a root spelling
  * the same meta non-canonically is not mistaken for a repoint — which would
  * silently stop the rotator and the fold writer on a workspace nobody rolled.

@@ -27,7 +27,7 @@ const sources = Object.fromEntries(await Promise.all(Object.entries(paths)
   .map(async ([key, path]) => [key, (await readFile(new URL(path, import.meta.url), 'utf8')).replace(/\r\n/g, '\n')])))
 const compose = inspectComposeReadiness(sources.compose, sources.redis)
 
-test('T-PROBE: Compose resolves both cell anchors and the router, with the shipped 1500 ms ceiling', () => {
+test('an earlier change: Compose resolves both cell anchors and the router, with the shipped 1500 ms ceiling', () => {
   assert.deepEqual(compose.map(({ name }) => name), ['api', 'api-b', 'sync-ws-router'])
   assertDeliveredRedisBounds(compose)
   assertReadinessMargins(compose)

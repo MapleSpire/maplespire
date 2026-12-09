@@ -17,7 +17,7 @@ import type { RetiredExport } from '../lib/automerge/epochRetiredDiff'
 import { removeRetiredExportLines } from '../lib/automerge/epochRetiredExportStore'
 
 /**
- * The epoch hop's FACE (G4-16f): what the bridge's hop ports tell the
+ * The epoch hop's FACE: what the bridge's hop ports tell the
  * UI. `latched` is the bounded latch — the "Updating the model…" overlay is
  * up and input is blocked (`EpochHopOverlay`); `retired` is the
  * `epoch-retired` banner's export (`EpochRetiredBanner`).

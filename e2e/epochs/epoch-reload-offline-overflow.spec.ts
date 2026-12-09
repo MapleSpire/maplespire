@@ -18,7 +18,7 @@ import {
 } from '../support/epochStack'
 
 /**
- * G4-16f: an overflow model shard created OFFLINE, then a roll (or two) the
+ * an overflow model shard created OFFLINE, then a roll (or two) the
  * tab never saw, then a reload. Its objects were first found "lost", and
  * measured to be so for this reason: the server forwards the
  * old meta and adopts the shard, but the reloaded tab booted on the new meta

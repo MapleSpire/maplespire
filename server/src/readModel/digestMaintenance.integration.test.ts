@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16f C6a: the object and connection seals MAINTAINED through the delta
+ * the model-epoch design C6a: the object and connection seals MAINTAINED through the delta
  * writers, against a real PostgreSQL.
  *
  * The property: after every projection that declares a kind `maintained`,

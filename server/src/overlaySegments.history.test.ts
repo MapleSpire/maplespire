@@ -21,7 +21,7 @@ import { adoptScalarMetaUrls, readMetaUrl, readMetaUrls } from './modelMetaUrls.
 import { scalarRerun } from './testing/scalarRerun.js'
 
 /**
- * G4-16f: ModelMeta's HISTORY per rotation. `publishOverlaySegment` used to
+ * ModelMeta's HISTORY per rotation. `publishOverlaySegment` used to
  * assign the whole segment list, re-creating every url (and every character
  * of each: strings are text) on every rotation — quadratic history, measured
  * at 7.7 M operations in ModelMeta at three years on the aged bench. Pure:
@@ -36,7 +36,7 @@ const handleOver = (get: () => A.Doc<OverlayMetaLike>, set: (doc: A.Doc<OverlayM
 /** A ModelMeta document behind the `change` a handle exposes. */
 function metaDoc(initial: OverlayMetaLike) {
   let doc = A.from<OverlayMetaLike>(initial)
-  // G4-16f: in this suite's SECOND run (`modelMetaUrls.scalarAuthority.
+  // in this suite's SECOND run (`modelMetaUrls.scalarAuthority.
   // test.ts`) the document is scalar-ruled from its start, as an epoch meta is
   // born, so the per-rotation cost measured is the steady state's.
   if (scalarRerun()) doc = A.change(doc, (d) => adoptScalarMetaUrls(d))
@@ -67,7 +67,7 @@ function opsPerRotation(length: number, rotations = 5): number {
   return (meta.ops() - before) / rotations
 }
 
-describe('publishOverlaySegment: ModelMeta history per rotation (G4-16f)', () => {
+describe('publishOverlaySegment: ModelMeta history per rotation', () => {
   it('adds O(1) operations per rotation whatever the list length (RED on the whole-list assignment)', () => {
     const short = opsPerRotation(10)
     const long = opsPerRotation(200)

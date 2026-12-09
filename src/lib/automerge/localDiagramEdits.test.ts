@@ -115,7 +115,7 @@ describe('LocalDiagramEdits', () => {
     expect(edits.recreatedIn('a', 'shard-1')).toBe(false)
   })
 
-  // T-ORD-DOC-FIELDS (case 2): an owed composition list carries the members
+  // the DiagramDoc field-level writes (case 2): an owed composition list carries the members
   // this session changed, an owed scope map the keys — never for a creation.
   it('an owed list records the members added and removed, across ticks; a scope map its keys', () => {
     const edits = new LocalDiagramEdits()

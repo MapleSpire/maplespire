@@ -51,7 +51,7 @@ import type { ReleasableQueryable } from './queryableShape.js'
 import type { Queryable } from './types.js'
 
 /**
- * THE EPOCH FORWARDER (G4-16f): carries every
+ * THE EPOCH FORWARDER: carries every
  * late write on a superseded epoch document into the current epoch, under
  * the `model-epoch:` key, through a JOURNAL committed before any write.
  *

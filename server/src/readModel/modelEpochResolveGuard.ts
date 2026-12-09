@@ -23,7 +23,7 @@ import type { ReleasableQueryable } from './queryableShape.js'
 import type { Queryable } from './types.js'
 
 /**
- * THE OFFLINE GUARD of `epoch:resolve-repointing` (G4-16f). The CLI writes the root and the
+ * THE OFFLINE GUARD of `epoch:resolve-repointing`. The CLI writes the root and the
  * old metas through its OWN Repo, which has no network: a sync cell serving
  * the workspace never sees those writes, and the CLI may read — and adopt — a
  * root that is stale against that cell's memory. So, whatever

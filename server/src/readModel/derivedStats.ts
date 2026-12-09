@@ -507,7 +507,7 @@ export async function rebuildReadModelDerivedStats(
   // planning the bulk aggregate joins; without this, the default estimates can
   // turn a 30k-row rebuild into a multi-minute nested-loop plan.
   //
-  // BOUNDED (G4-16f C7): these tables hold every workspace's rows, so this
+  // BOUNDED: these tables hold every workspace's rows, so this
   // is a cross-workspace lock taken inside the caller's projection mutex —
   // `analyzeWithinCeiling` says why it must not wait unboundedly, and what
   // a skipped ANALYZE costs (the same stats, just slower to compute).

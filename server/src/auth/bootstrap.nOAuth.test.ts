@@ -17,9 +17,9 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
- * V0-02 / security finding S1 ("nOAuth"): the public Microsoft provider signs
+ * the security hardening / security finding S1 ("nOAuth"): the public Microsoft provider signs
  * in any Entra tenant through `/common`, and a tenant controls the `email` it
- * presents. Before V0-02 `bootstrapPlatformAdmin` matched that email against
+ * presents. Before the security hardening `bootstrapPlatformAdmin` matched that email against
  * PLATFORM_ADMIN_BOOTSTRAP_EMAIL — an address committed in this repository —
  * so on a fresh deployment anyone could sign in through the Microsoft button
  * with it and become platform admin.

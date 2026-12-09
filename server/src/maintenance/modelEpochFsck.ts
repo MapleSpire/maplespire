@@ -20,7 +20,7 @@ import type { WorkspaceKey } from '../readModel/projector.js'
 import type { Queryable } from '../readModel/types.js'
 
 /**
- * THE EPOCH CHECKS of fsck (G4-16f). Facts gathered by SQL
+ * THE EPOCH CHECKS of fsck. Facts gathered by SQL
  * ({@link gatherModelEpochFacts}); the checks are pure ({@link checkModelEpochs}),
  * each pinned by a test that makes it fire (a check nobody saw fire is not
  * a check).

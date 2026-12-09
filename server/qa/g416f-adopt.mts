@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16f C8b — the pieces of the verify-and-adopt bench arms that do not
+ * the model-epoch design C8b — the pieces of the verify-and-adopt bench arms that do not
  * depend on the measuring child (`g416f-measure-child.mts`, which runs at
  * import and so cannot be imported): whether this build accepts
  * `READ_MODEL_ADOPT=on`, the adopt template's plane check, a full `ro_*`
@@ -354,7 +354,7 @@ export async function rekeyForBoot(connectionString: string, schema: string, fro
       digestsCurrent = rows[0]?.ok ?? null
     }
     await client.query('COMMIT')
-    // THE PLANNER'S VIEW OF THE MOVE (G4-16f bootdiag, 2026-11-09). The
+    // THE PLANNER'S VIEW OF THE MOVE. The
     // UPDATEs above move every row to the new key, and the copy's statistics
     // still say the old one (`pg_stats.most_common_vals` = {l-g416f}): a
     // statement planned before autovacuum's next analyze estimates ~1 row

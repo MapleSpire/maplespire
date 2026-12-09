@@ -19,7 +19,7 @@ import { digestOfIds } from './contentDigest.js'
 import { summarizeModelDefects } from './modelDefects.js'
 
 /**
- * G4-16f C7: the merged lists are NOT unique by construction. Shards
+ * the model-epoch design C7: the merged lists are NOT unique by construction. Shards
  * merge by CRDT map KEY while a row is keyed by the entity's inner `id`, and
  * registry shards are flat-mapped. `extractModelEntities` must drop every
  * duplicate (LAST occurrence in list order kept — the client's by-id views
