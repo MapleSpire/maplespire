@@ -39,7 +39,17 @@ export interface CrdtInventory {
   /** `${diagramId}:${flowId}` — flows live on diagram documents, not in the
    * model shards. */
   flows: string[]
+  /**
+   * Kinds this inventory did NOT take, each with the reason. The runner must
+   * not compare them: an empty list here would read as "the CRDT holds none",
+   * which is the false positive the static-plane checks and alerts removed from summary roots.
+   */
+  skipped?: Partial<Record<'objects' | 'connections' | 'groups' | 'diagrams' | 'flows', string>>
 }
+
+/** The named reason a summary root's flows are not inventoried. */
+export const SUMMARY_FLOWS_SKIPPED_REASON = 'registry-summary-only root: flows live on one DiagramDoc per diagram, '
+  + 'which the summary plane exists not to walk'
 
 export type ResolveDoc = (url: string) => Promise<unknown>
 
@@ -54,7 +64,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** A ModelMeta base-shard list as the document RULES it (G4-16f): under
+/** A ModelMeta base-shard list as the document RULES it: under
  * the marker `metaUrlFormat: 2` the list lives in `…Refs` and its elements
  * are `ImmutableString`s (`.val`), which the `typeof` filter below would drop
  * silently. Read here from the document's own shape, NOT through
@@ -116,9 +126,10 @@ export async function collectCrdtInventory(rootDoc: unknown, resolve: ResolveDoc
 
   const modelMetaUrl = typeof rootDoc.modelMetaUrl === 'string' ? rootDoc.modelMetaUrl : null
   const modelUrl = typeof rootDoc.modelUrl === 'string' && rootDoc.modelUrl.length > 0 ? rootDoc.modelUrl : null
+  let meta: Record<string, unknown> | null = null
 
   if (modelMetaUrl) {
-    const meta = await readDoc(resolve, modelMetaUrl, 'ModelMeta')
+    meta = await readDoc(resolve, modelMetaUrl, 'ModelMeta')
     for (const url of stringArray(ruledShardList(meta, 'objectShardUrls'), 'ModelMeta.objectShardUrls')) {
       const shard = await readDoc(resolve, url, 'object shard')
       for (const id of keysOfMap(shard, 'objects', 'object shard')) objects.add(id)
@@ -144,11 +155,36 @@ export async function collectCrdtInventory(rootDoc: unknown, resolve: ResolveDoc
     throw new InventoryError('workspace root carries neither modelMetaUrl nor modelUrl')
   }
 
-  // Diagrams and their flows. A `registrySummaryOnly` root materialises its
-  // registry server-side and exposes no shard urls to walk; that is not an
-  // error, but the caller must know the diagram side was not inventoried.
+  // Diagrams and their flows.
+  //
+  // A `registrySummaryOnly` root: its diagrams are the UNION of the
+  // frozen baseline registries and the server-owned heads — every shard the
+  // root lists, plus `registryWriteUrl` when an older root names it outside
+  // that list — less `ModelMeta.deletedDiagramIds`, because a frozen baseline
+  // is never edited and a deletion there lives only as that tombstone. Before
+  // the static-plane checks and alerts this branch returned NO diagram at all, and every `ro_diagrams`
+  // row of the workspace read as `missing-in-crdt`. Its flows are NOT taken
+  // (one DiagramDoc per diagram is the walk summary mode exists to avoid), and
+  // say so, so the runner skips the kind instead of comparing it with [].
   const summaryOnly = rootDoc.registrySummaryOnly === true
-  if (!summaryOnly) {
+  let skipped: CrdtInventory['skipped']
+  if (summaryOnly) {
+    const shardUrls = stringArray(rootDoc.shardUrls, 'root.shardUrls')
+    const writeUrl = typeof rootDoc.registryWriteUrl === 'string' && rootDoc.registryWriteUrl.length > 0
+      ? rootDoc.registryWriteUrl : null
+    const registryUrls = writeUrl && !shardUrls.includes(writeUrl) ? [...shardUrls, writeUrl] : shardUrls
+    const tombstoned = new Set(meta ? stringArray(meta.deletedDiagramIds, 'ModelMeta.deletedDiagramIds') : [])
+    const seen = new Set<string>()
+    for (const shardUrl of registryUrls) {
+      const shard = await readDoc(resolve, shardUrl, 'registry shard')
+      for (const diagramId of keysOfMap(shard, 'diagrams', 'registry shard')) {
+        if (tombstoned.has(diagramId) || seen.has(diagramId)) continue
+        seen.add(diagramId)
+        diagrams.push(diagramId)
+      }
+    }
+    skipped = { flows: SUMMARY_FLOWS_SKIPPED_REASON }
+  } else {
     for (const shardUrl of stringArray(rootDoc.shardUrls, 'root.shardUrls')) {
       const shard = await readDoc(resolve, shardUrl, 'registry shard')
       const registry = isRecord(shard.diagrams) ? shard.diagrams : {}
@@ -170,6 +206,7 @@ export async function collectCrdtInventory(rootDoc: unknown, resolve: ResolveDoc
     groups: [...groups],
     diagrams,
     flows,
+    ...(skipped ? { skipped } : {}),
   }
 }
 

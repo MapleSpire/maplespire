@@ -235,7 +235,7 @@ export async function createClaimedOverlaySegment(
   }
   await handle.whenReady()
   onDocumentTouched?.(handle as DocHandle<unknown>)
-  // The entities, a bounded change per macrotask (G4-16, M3): one creating
+  // The entities, a bounded change per macrotask: one creating
   // change holding a whole fold product was ONE synchronous wasm call
   // (`Automerge.from` plus its patches), 45–80 ms for 80 fleet-shaped
   // entities, on the owner cell's event loop. Nothing names this document
@@ -290,7 +290,7 @@ export function publishOverlaySegment(
     // urls, deduplicated, the previous current moved last) plus `url` —
     // reached IN PLACE (`rewriteListInPlace`): in the ordinary case one push.
     // It used to be assigned whole, which re-created every element (and every
-    // character of each) per rotation: quadratic ModelMeta history (G4-16f).
+    // character of each) per rotation: quadratic ModelMeta history.
     const segments = overlaySegmentUrls(meta, collection)
     if (!segments.includes(url)) segments.push(url)
     // Through `modelMetaUrls.ts`: text or scalar by the document's marker.
@@ -313,7 +313,20 @@ async function createSegment(
   return handle
 }
 
-/** Write a large server-side batch into bounded last-wins segments. */
+/** Write a large server-side batch into bounded last-wins segments.
+ *
+ * `batchId`: the write goes into
+ * FRESH segments only — never into the head of the moment — each declaring
+ * its own batch (`<batchId>:<segment>`) in the same change as its values, the
+ * protocol-v2 clients' discipline (`bridge.ts`). Both halves were measured on
+ * the summary e2e: written into the head of the
+ * moment, the values were never projected once this write's later segments
+ * retired that head (the static projector's retired-head path forwards only a
+ * pending declared batch); with a batch declared there, the forward carried
+ * the clients' concurrent writes of that head along with it, and their later
+ * edits were then held as conflicts. A segment this write creates has no
+ * other writer until it is published, and is projected as an admitted
+ * segment. The other callers keep their shape. */
 export async function writeOverlayEntities(
   repo: SealedRepo,
   metaHandle: DocHandle<OverlayMetaLike>,
@@ -322,11 +335,12 @@ export async function writeOverlayEntities(
   segmentSize = DEFAULT_SEGMENT_SIZE,
   onDocumentTouched?: DocumentTouched,
   claim?: OverlaySegmentClaim,
+  batchId?: string,
 ): Promise<DocumentId[]> {
   const entries = Object.entries(entities)
   if (!entries.length) return []
   const touchedDocumentIds = new Set<DocumentId>()
-  const urls = overlaySegmentUrls(metaHandle.doc(), collection)
+  const urls = batchId ? [] : overlaySegmentUrls(metaHandle.doc(), collection)
   let current = urls.length
     ? await findShard(repo, urls.at(-1)!, onDocumentTouched)
     : await createSegment(repo, metaHandle, collection, onDocumentTouched, claim)
@@ -348,6 +362,16 @@ export async function writeOverlayEntities(
       if (!doc[collection]) doc[collection] = {}
       const target = doc[collection]
       for (const [id, value] of Object.entries(values)) target[id] = value as Record<string, unknown>
+      if (batchId) {
+        // One batch PER SEGMENT, as the client does per head write: a batch
+        // id is acknowledged once, terminally, by whichever segment's pass
+        // runs first — shared across segments, the others' late values would
+        // read as already projected.
+        const segmentBatchId = `${batchId}:${String(current.documentId)}`
+        const declared = (doc as unknown as { writeBatchIds?: string[] }).writeBatchIds
+        if (!declared) (doc as unknown as { writeBatchIds?: string[] }).writeBatchIds = [segmentBatchId]
+        else if (!declared.includes(segmentBatchId)) declared.push(segmentBatchId)
+      }
     })
     batch = {}
   }

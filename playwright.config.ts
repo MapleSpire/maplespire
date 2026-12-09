@@ -14,7 +14,7 @@
 
 import { defineConfig, devices } from '@playwright/test'
 
-const SYNC_CELL_FAILOVER_SPECS = ['**/workspace-move-retryable.spec.ts', '**/sync-cell-offline-replay.spec.ts']
+const SYNC_CELL_FAILOVER_SPECS = ['**/workspace-move-retryable.spec.ts', '**/sync-cell-offline-replay.spec.ts', '**/sync-cell-born-summary.spec.ts', '**/sync-cell-enterprise-qualification.spec.ts']
 // Specs that need AUTH=on + AUTH_DEV_LOGIN=on: they act as a dev-login user.
 // tag-perspective-new-group administers its own org: the Tag catalog is
 // org-scoped, so an AUTH=off stack has no org and offers no "New group"
@@ -23,7 +23,7 @@ const SYNC_CELL_FAILOVER_SPECS = ['**/workspace-move-retryable.spec.ts', '**/syn
 // an empty personal workspace; at AUTH=off `/` is the landing page, no login
 // form appears and every test times out waiting for /app/landscape/… (6/6,
 // measured 2026-10-25 on an isolated AUTH-off stack).
-// auth-admin-permissions (V0-16) additionally needs AUTH_PASSWORD_LOGIN=on, and skips its
+// auth-admin-permissions additionally needs AUTH_PASSWORD_LOGIN=on, and skips its
 // optional cases when E2E_AUTH_PLATFORM_EMAIL / E2E_AUTH_DATABASE_URL are absent (header of the spec).
 const AUTH_DEV_LOGIN_SPECS = [
   '**/tag-perspective-new-group.spec.ts',
@@ -139,7 +139,7 @@ export default defineConfig({
       testMatch: '**/boot/load/*.spec.ts',
       use: { ...devices['Desktop Chrome'], baseURL: process.env.E2E_BOOT_URL ?? 'http://localhost:5180' },
     },
-    // Visual-comparison gallery (V0-15): `toHaveScreenshot` / text snapshots against
+    // Visual-comparison gallery: `toHaveScreenshot` / text snapshots against
     // an AUTH-off dev:local stack. Read docs/visual-tests.md before touching it.
     //   E2E_VISUAL_URL=http://localhost:<port> npm run e2e:visual
     //   E2E_VISUAL_URL=http://localhost:<port> npm run e2e:visual:update

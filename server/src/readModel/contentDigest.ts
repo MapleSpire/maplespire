@@ -28,8 +28,9 @@
 // resolution, no fight with the residency evictor, no second pass and no race:
 // both operands carry the same generation.
 //
-// (Since G4-16f C6a the object and connection seals are also MAINTAINED
-// through delta writes, and a maintained seal certifies less than the list
+// (Since the model-epoch design C6a the object and connection seals are also MAINTAINED
+// through delta writes — the group and diagram seals too since the static cold build, for
+// the static plane — and a maintained seal certifies less than the list
 // below: see `projectionIntegrity.ts`, WHAT A MAINTAINED SEAL CERTIFIES.)
 //
 // WHAT THIS COVERS (narrowly): the PRIMARY KEYS of four tables —
@@ -141,7 +142,7 @@ export function digestsEqual(a: ContentDigest, b: ContentDigest): boolean {
   return a.n === b.n && a.x === b.x
 }
 
-// ── G4-16f C6a: maintaining a digest through delta writes ──────────────────
+// ── the model-epoch design C6a: maintaining a digest through delta writes ──────────────────
 //
 // The digest is over `id` ALONE (see the header: row content is hole 1), so
 // an `ON CONFLICT … DO UPDATE` of a row that was already there changes
@@ -184,15 +185,22 @@ export function applyDigestDelta(base: ContentDigest, delta: DigestDelta): Conte
   return { n: base.n + delta.n, x: hex64(BigInt(`0x${base.x}`) ^ BigInt(`0x${delta.x}`)) }
 }
 
-/** The kinds whose id-set changes the delta writers record. Groups and
- * diagrams are not here: every pass that writes them is a FULL sync and
- * re-seals them (`syncGroups`, `syncDiagrams`). */
-export type MaintainedDigestKind = 'object' | 'connection'
+/** The kinds whose id-set changes the delta writers record — all four since
+ * the static cold build. Groups and diagrams were left out while every pass that wrote them
+ * was a FULL sync that re-seals them (`syncGroups`, `syncDiagrams`); the
+ * static plane writes them by delta (`syncGroups` from the ModelMeta pass —
+ * a full sync, but one that re-seals nothing, `upsertDiagrams`/`deleteDiagrams` per registry shard and
+ * per DiagramDoc), so those writers record too. A projection that also
+ * re-seals a kind still wins: its fresh digest is merged over the carried
+ * one (`stampProjectionIntegrity`). */
+export type MaintainedDigestKind = DigestKind
 
 /**
- * The id-set changes ONE projection transaction made to `ro_objects` and
- * `ro_connections`, recorded by the writers themselves (`upsertObjects`,
- * `deleteObjects`, `upsertConnections`, `deleteConnections`).
+ * The id-set changes ONE projection transaction made to `ro_objects`,
+ * `ro_connections`, `ro_groups` and `ro_diagrams`, recorded by the writers
+ * themselves (`upsertObjects`, `deleteObjects`, `upsertConnections`,
+ * `deleteConnections`; since the static cold build also `upsertGroups`, `deleteGroups`,
+ * `syncGroups`, `upsertDiagrams`, `deleteDiagrams`, `syncDiagrams`).
  *
  * WHY AMBIENT (bound to the transaction's client) and not a parameter: a
  * parameter is a wire every call site must remember, and the one it forgets

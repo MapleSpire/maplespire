@@ -145,6 +145,12 @@ vite.config.ts.timestamp-*
 # Playwright MCP test artifacts
 .playwright-mcp/
 
+# Claude Code: agent worktrees (each one a full checkout with node_modules) and
+# the per-machine settings (local PATH, personal hooks). The shared
+# .claude/settings.json and .claude/hooks/ stay tracked.
+.claude/worktrees/
+.claude/settings.local.json
+
 # Embedded Postgres data dir (npm run db:embedded)
 server/.pgdata/
 

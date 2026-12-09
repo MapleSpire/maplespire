@@ -125,10 +125,16 @@ function diagramMeta() {
 
 /** A summary workspace (the bridgeOfflineBoot.test.ts fixture): it boots from
  *  the server whatever the build flags say. */
+/** The current object write head of the last `summaryRoot()`. */
+let currentObjectHead: { doc(): Record<string, unknown> | undefined; documentId: string; url: string } | null = null
+/** The ModelMeta of the last `summaryRoot()`. */
+let currentMeta: { change(fn: (doc: any) => void): void } | null = null
+
 function summaryRoot(): unknown {
   const objectBase = repo.create<Record<string, unknown>>({ objects: {} })
   const connectionBase = repo.create<Record<string, unknown>>({ connections: {} })
   const objectHead = repo.create<Record<string, unknown>>({ objects: {}, writeHeadVersion: 1 })
+  currentObjectHead = objectHead as never
   const connectionHead = repo.create<Record<string, unknown>>({ connections: {}, writeHeadVersion: 1 })
   const meta = repo.create<ModelMeta>({
     objectShardUrls: [objectBase.url],
@@ -141,6 +147,7 @@ function summaryRoot(): unknown {
     groups: {}, domains: {}, tagSnapshots: {}, decisionRecords: {},
     deletedObjectIds: [], deletedConnectionIds: [],
   } as unknown as ModelMeta)
+  currentMeta = meta as never
   const writeHead = repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
   const registryBase = repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
   const root = repo.create<RootDoc>({
@@ -434,6 +441,122 @@ describe('the persisted durability ledger across bridge sessions', () => {
 
     expect(await ledger(), 'the next session reads what the failed writes left').toContain(earlier.documentId)
   })
+
+  // a retired overlay segment the static reaper removed. The
+  // server answers it `overlayReaped`; plain `durable: false` (the first case
+  // above) keeps the entry and the badge for ever.
+  it('the static-plane reaper: a document the server answers `overlayReaped` leaves the ledger, its pin and the persisted copy, and the badge reaches ready', async () => {
+    const reapedHead = pendingDocument('written offline into a head the reaper removed')
+    await seed(DEFAULT_WORKSPACE_REF, [reapedHead.entry])
+    const durableSync = await import('./durableSync')
+    vi.spyOn(durableSync, 'acknowledgeDurableDocumentHeads').mockImplementation(async (documents) =>
+      documents.map(({ documentId }) => (documentId === reapedHead.documentId
+        ? { documentId, durable: false, overlayReaped: true }
+        : { documentId, durable: true })))
+    const { startBridge } = await import('./bridge')
+    const { overlayBatchJournal } = await import('./overlayBatchJournal')
+    const workspaceKey = `${DEFAULT_WORKSPACE_REF.landscapeId}/${DEFAULT_WORKSPACE_REF.versionId}`
+    overlayBatchJournal.record({ batchId: 'batch-in-the-reaped-head', workspaceKey, collection: 'object', documentId: reapedHead.documentId, createdAt: 1 })
+    overlayBatchJournal.record({ batchId: 'batch-in-a-live-head', workspaceKey, collection: 'object', documentId: 'a-live-head', createdAt: 2 })
+
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    await vi.waitFor(() => expect(useModelStore.getState().objects.some((o) => o.id === SHAPE)).toBe(true), { timeout: 3_000 })
+    await settle()
+
+    expect(durableSync.acknowledgeDurableDocumentHeads, 'void-run guard: the entry was sent').toHaveBeenCalled()
+    expect(await ledger()).toEqual([])
+    expect(await persisted(DEFAULT_WORKSPACE_REF)).toEqual([])
+    // Its batches leave the journal; another head's stay tracked.
+    expect(overlayBatchJournal.pending(workspaceKey).map((entry) => entry.batchId)).toEqual(['batch-in-a-live-head'])
+    overlayBatchJournal.terminal(['batch-in-a-live-head'])
+  })
+
+  it('the static-plane reaper: an unconfirmed intent a reaped head carries is REROUTED into the current head, conflict-averse (D71 (1))', async () => {
+    // A document that stays pending keeps the acknowledgement rounds going
+    // (each ends with the SENT release round that asks the carriers).
+    const keepsRoundsGoing = pendingDocument('still owed')
+    await seed(DEFAULT_WORKSPACE_REF, [keepsRoundsGoing.entry])
+    const reapedHeadId = repo.create<Record<string, unknown>>({ objects: {} }).documentId
+    const durableSync = await import('./durableSync')
+    vi.spyOn(durableSync, 'acknowledgeDurableDocumentHeads').mockImplementation(async (documents) =>
+      documents.map(({ documentId }) => (documentId === reapedHeadId
+        ? { documentId, durable: false, overlayReaped: true }
+        : { documentId, durable: false })))
+    const { startBridge } = await import('./bridge')
+    const { pendingEntityIntents } = await import('./entityIntents')
+
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    await vi.waitFor(() => expect(useModelStore.getState().objects.some((o) => o.id === SHAPE)).toBe(true), { timeout: 3_000 })
+    await settle()
+    const workspaceKey = `${DEFAULT_WORKSPACE_REF.landscapeId}/${DEFAULT_WORKSPACE_REF.versionId}`
+    const offline = {
+      id: 'o-offline', type: 'system', name: 'Created offline at N-4',
+      position: { x: 0, y: 0 }, size: { width: 200, height: 100 },
+      tagAssignments: {}, tagOrder: [], properties: {}, scope: 'internal', status: 'live',
+    }
+    pendingEntityIntents.recordUpsert(workspaceKey, 'object', offline.id, offline as never)
+    pendingEntityIntents.markSent(workspaceKey, 'object', [offline.id], pendingEntityIntents.revisionNow, {
+      workspace: null, carriers: [{ documentId: reapedHeadId, heads: ['a'.repeat(64)] }],
+    })
+    expect(pendingEntityIntents.sentCount(workspaceKey), 'control: the intent is SENT').toBe(1)
+
+    await vi.waitFor(() => {
+      const objects = currentObjectHead?.doc()?.objects as Record<string, { name?: string }> | undefined
+      expect(objects?.[offline.id]?.name).toBe('Created offline at N-4')
+    }, { timeout: 5_000 })
+    // Written again, it is SENT again — carried by the CURRENT head now, never
+    // by the reaped one.
+    const carriers = pendingEntityIntents.sentCarriers(workspaceKey, null).map((carrier) => carrier.documentId)
+    expect(carriers, 'no longer waiting on the reaped head').not.toContain(reapedHeadId)
+    expect(vi.mocked(console.info).mock.calls.some(([line]) => String(line).includes('overlay.reaped_rerouted'))).toBe(true)
+  })
+
+  it('the static-plane reaper (review M2): while the local write head IS the reaped document, the reroute waits; it lands once ModelMeta names the new head', async () => {
+    const keepsRoundsGoing = pendingDocument('still owed')
+    await seed(DEFAULT_WORKSPACE_REF, [keepsRoundsGoing.entry])
+    const durableSync = await import('./durableSync')
+    const { startBridge } = await import('./bridge')
+    const { pendingEntityIntents } = await import('./entityIntents')
+    let reapedHeadId = ''
+    vi.spyOn(durableSync, 'acknowledgeDurableDocumentHeads').mockImplementation(async (documents) =>
+      documents.map(({ documentId }) => (documentId === reapedHeadId
+        ? { documentId, durable: false, overlayReaped: true }
+        : { documentId, durable: false })))
+
+    await startBridge(DEFAULT_WORKSPACE_REF)
+    await vi.waitFor(() => expect(useModelStore.getState().objects.some((o) => o.id === SHAPE)).toBe(true), { timeout: 3_000 })
+    await settle()
+    // The tab's ModelMeta has not merged the rotations: its write head is the
+    // very document the server reaped.
+    const staleHead = currentObjectHead!
+    reapedHeadId = staleHead.documentId
+    const workspaceKey = `${DEFAULT_WORKSPACE_REF.landscapeId}/${DEFAULT_WORKSPACE_REF.versionId}`
+    const offline = {
+      id: 'o-offline-2', type: 'system', name: 'Written offline into the stale head',
+      position: { x: 0, y: 0 }, size: { width: 200, height: 100 },
+      tagAssignments: {}, tagOrder: [], properties: {}, scope: 'internal', status: 'live',
+    }
+    pendingEntityIntents.recordUpsert(workspaceKey, 'object', offline.id, offline as never)
+    pendingEntityIntents.markSent(workspaceKey, 'object', [offline.id], pendingEntityIntents.revisionNow, {
+      workspace: null, carriers: [{ documentId: reapedHeadId, heads: ['a'.repeat(64)] }],
+    })
+    await vi.waitFor(() => expect(pendingEntityIntents.pendingCount(workspaceKey), 'control: rerouted').toBeGreaterThan(0), { timeout: 5_000 })
+    await settle(2_500)
+    expect((staleHead.doc()?.objects as Record<string, unknown> | undefined)?.[offline.id],
+      'nothing is replayed into the reaped head').toBeUndefined()
+
+    // The rotations arrive: ModelMeta names a new head.
+    const newHead = repo.create<Record<string, unknown>>({ objects: {}, writeHeadVersion: 2 })
+    currentMeta!.change((doc) => {
+      doc.editsObjectShardUrl = newHead.url
+      doc.editsObjectShardUrls = [newHead.url]
+    })
+    await vi.waitFor(() => {
+      const objects = newHead.doc()?.objects as Record<string, { name?: string }> | undefined
+      expect(objects?.[offline.id]?.name).toBe('Written offline into the stale head')
+    }, { timeout: 8_000 })
+    expect((staleHead.doc()?.objects as Record<string, unknown> | undefined)?.[offline.id]).toBeUndefined()
+  }, 20_000)
 
   it('a ledger that could not be read is a durability debt, not an empty ledger', async () => {
     injection.failLedgerReads = true

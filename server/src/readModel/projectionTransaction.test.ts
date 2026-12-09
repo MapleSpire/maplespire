@@ -275,4 +275,42 @@ describe('withReadModelProjectionTransaction', () => {
     // And it is NOT released here either — the caller owns its lifetime.
     expect((poolClientLike as unknown as { release: ReturnType<typeof vi.fn> }).release).not.toHaveBeenCalled()
   })
+
+  // the static projector's epoch barrier.
+  it('beforeCommit runs after the action and immediately before COMMIT — not one microtask between them', async () => {
+    const { client, pool, order } = fakeClient(false)
+    await withReadModelProjectionTransaction(pool, WS, 'ordinary', async () => { order.push('ACTION') }, {
+      beforeCommit: () => {
+        order.push('HOOK')
+        // Anything that could change the verdict between the check and the
+        // COMMIT runs as a later task: a microtask queued here must come
+        // AFTER the COMMIT is issued, or the check guards nothing.
+        queueMicrotask(() => order.push('MICROTASK'))
+      },
+    })
+    expect(shape(order)).toEqual(['BEGIN', 'TIMEOUT', 'MUTEX', 'AUTHORITY', 'TIMEOUT_OFF', 'ACTION', 'HOOK', 'COMMIT', 'MICROTASK'])
+    expect(client.release).toHaveBeenCalledOnce()
+  })
+
+  it('a beforeCommit that throws rolls the transaction back — no COMMIT — releases the client, and rethrows its own error', async () => {
+    const { client, pool, order } = fakeClient(false)
+    const refusal = new Error('fenced')
+    await expect(withReadModelProjectionTransaction(pool, WS, 'ordinary', async () => { order.push('ACTION'); return 1 }, {
+      beforeCommit: () => { throw refusal },
+    })).rejects.toBe(refusal)
+    expect(shape(order)).toEqual(['BEGIN', 'TIMEOUT', 'MUTEX', 'AUTHORITY', 'TIMEOUT_OFF', 'ACTION', 'ROLLBACK'])
+    expect(client.release).toHaveBeenCalledOnce()
+  })
+
+  it('beforeCommit on a caller-owned client is refused: there is no COMMIT here to guard', async () => {
+    const order: string[] = []
+    const callerOwned = {
+      release: vi.fn(),
+      query: vi.fn(async (sql: string) => { order.push(String(sql)); return { rows: [{ present: false }], rowCount: 1 } }),
+    } as unknown as Queryable
+    const action = vi.fn(async () => 1)
+    await expect(withReadModelProjectionTransaction(callerOwned, WS, 'ordinary', action, { beforeCommit: () => {} }))
+      .rejects.toThrow(/beforeCommit needs a pool/)
+    expect(action).not.toHaveBeenCalled()
+  })
 })

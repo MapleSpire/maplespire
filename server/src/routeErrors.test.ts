@@ -31,6 +31,7 @@ import {
 import { StaleSyncCellWriteError } from './automergeStorageErrors.js'
 import { RedisUnavailableError } from './runtime/redis.js'
 import { dependencyOutageResponse } from './runtime/dependencyOutageResponse.js'
+import { WorkspacePreparingError } from './readModel/staticWorkspace.js'
 
 describe('routeErrorResponse', () => {
   it('answers 400 for a malformed cursor — the request is wrong, not the server', () => {
@@ -44,6 +45,19 @@ describe('routeErrorResponse', () => {
       status: 503,
       headers: { 'Retry-After': '2' },
       body: { error: 'document not available yet', retryable: true },
+    })
+  })
+
+  it('answers 409 + retryable for a summary copy being prepared, 409 NOT retryable for one that failed', () => {
+    const key = { landscapeId: 'L', versionId: 'copy' }
+    expect(routeErrorResponse(new WorkspacePreparingError(key, 'preparing'))).toEqual({
+      status: 409,
+      headers: { 'Retry-After': '5' },
+      body: { error: 'workspace is being prepared', preparing: true, copyState: 'preparing', retryable: true },
+    })
+    expect(routeErrorResponse(new WorkspacePreparingError(key, 'failed'))).toEqual({
+      status: 409,
+      body: { error: 'workspace is being prepared', preparing: false, copyState: 'failed', retryable: false },
     })
   })
 

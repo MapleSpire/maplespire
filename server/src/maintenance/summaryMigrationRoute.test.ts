@@ -27,7 +27,9 @@ import {
   UNATTRIBUTED_ACTOR,
   authorizeSummaryMigration,
   summaryMigrationApplies,
+  operatorScriptAuditActor,
   summaryMigrationAuditActor,
+  summaryMigrationAuditEvent,
   summaryMigrationHttpStatus,
   summaryMigrationTarget,
   type SummaryMigrationCaller,
@@ -150,5 +152,53 @@ describe('summaryMigrationAuditActor', () => {
     expect(summaryMigrationAuditActor(undefined)).toBe(UNATTRIBUTED_ACTOR)
     expect(summaryMigrationAuditActor(null)).toBe(UNATTRIBUTED_ACTOR)
     expect(UNATTRIBUTED_ACTOR.length).toBeGreaterThan(0)
+  })
+})
+
+describe('operatorScriptAuditActor', () => {
+  it('names the OS account behind a script apply, prefixed so it is never a user id', () => {
+    expect(operatorScriptAuditActor('olivier')).toBe('operator-script:olivier')
+    expect(operatorScriptAuditActor('  ops  ')).toBe('operator-script:ops')
+    expect(operatorScriptAuditActor(null)).toBe('operator-script:unknown')
+    expect(operatorScriptAuditActor(undefined)).toBe('operator-script:unknown')
+    expect(operatorScriptAuditActor('')).toBe('operator-script:unknown')
+  })
+})
+
+describe('summaryMigrationAuditEvent — one line per applied door', () => {
+  const workspace = { landscapeId: 'L', versionId: 'V' }
+  it('records a promotion: who, which workspace, what was applied, how', () => {
+    expect(summaryMigrationAuditEvent({
+      actorUserId: 'user-paul', workspace, via: 'route',
+      facts: {
+        door: 'promote',
+        applied: { writeHeadUrl: 'automerge:h', allowListSize: 9, diagramCount: 3, fenceWaitMs: 15_000 },
+        overridden: [{ code: 'peers-connected' }],
+      },
+    })).toEqual({
+      actorUserId: 'user-paul',
+      action: 'platform.promote-summary',
+      targetKind: 'workspace',
+      targetId: 'L/V',
+      detail: {
+        writeHeadUrl: 'automerge:h', allowListSize: 9, diagramCount: 3, fenceWaitMs: 15_000,
+        overridden: ['peers-connected'], via: 'route',
+      },
+    })
+  })
+  it('records a demotion and a flag repair under their own actions', () => {
+    const demote = summaryMigrationAuditEvent({
+      actorUserId: 'operator-script:ops', workspace, via: 'operator-script',
+      facts: { door: 'demote', applied: { staticRowsDeleted: 4 }, overridden: [] },
+    })
+    expect(demote.action).toBe('platform.demote-summary')
+    expect(demote.detail).toEqual({ staticRowsDeleted: 4, overridden: [], via: 'operator-script' })
+    const repair = summaryMigrationAuditEvent({
+      actorUserId: 'u', workspace, via: 'route',
+      facts: { door: 'repair', applied: { writeHeadUrl: 'automerge:w', adoptedFromAllowList: true, diagramCount: 2 } },
+    })
+    expect(repair.action).toBe('platform.repair-summary-flag')
+    expect(repair.targetId).toBe('L/V')
+    expect(repair.detail).toEqual({ writeHeadUrl: 'automerge:w', adoptedFromAllowList: true, diagramCount: 2, via: 'route' })
   })
 })

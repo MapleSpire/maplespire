@@ -101,9 +101,11 @@ export function applyResolvedEntityConflicts<T>(
 }
 
 /** Preserve conflicts Automerge intentionally keeps but JSON serialization
- * hides behind one deterministic winner. Paths are entity-relative. */
+ * hides behind one deterministic winner. Paths are entity-relative. `only`,
+ * when given, restricts the walk to those entity ids (absent ones skipped). */
 export function collectAutomergeEntityConflicts(
   entities: Record<string, unknown> | undefined,
+  only?: Iterable<string>,
 ): AutomergeEntityConflicts {
   const result: AutomergeEntityConflicts = new Map()
   const visit = (entityId: string, value: unknown, path: string): void => {
@@ -119,7 +121,11 @@ export function collectAutomergeEntityConflicts(
       visit(entityId, value[prop], propPath)
     }
   }
-  for (const [entityId, value] of Object.entries(entities ?? {})) {
+  const keys = Object.keys(entities ?? {})
+  const wanted = only ? new Set(only) : null
+  const ids = wanted ? keys.filter((id) => wanted.has(id)) : keys
+  for (const entityId of ids) {
+    const value = (entities as Record<string, unknown>)[entityId]
     // An overlay starts empty. Two clients can therefore assign a complete
     // entity to the same map key concurrently; JSON exposes only one winner.
     // Preserve every branch at `$` so the projector can merge their fields

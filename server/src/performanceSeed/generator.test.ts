@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { PerformanceSeedPlan } from './generator.js'
 import {
   FULL_PERFORMANCE_SEED_SCALE,
+  OFFLINE_COPY_PERFORMANCE_SEED_SCALE,
   TEST_PERFORMANCE_SEED_SCALE,
   type PerformanceTagSnapshot,
 } from './types.js'
@@ -39,6 +40,22 @@ function planFor(scale = TEST_PERFORMANCE_SEED_SCALE): PerformanceSeedPlan {
     seed: 77,
   })
 }
+
+describe('the complete offline copy: the offline-copy profile (10 000 diagrams)', () => {
+  // The seed the CLI uses (no `seed` option): a first scale of 5 000
+  // connections generated a self-connection at 4 920 and failed the seed on
+  // the real stack, which no plan test had walked.
+  it('generates every connection and every diagram with the CLI’s seed', () => {
+    const plan = new PerformanceSeedPlan({
+      scale: OFFLINE_COPY_PERFORMANCE_SEED_SCALE,
+      tags: tags(),
+      teamIds: Array.from({ length: OFFLINE_COPY_PERFORMANCE_SEED_SCALE.teams }, (_, index) => `team-${index}`),
+    })
+    expect(plan.summary()).toMatchObject({ profile: 'offline', diagrams: 10_000 })
+    for (let index = 0; index < OFFLINE_COPY_PERFORMANCE_SEED_SCALE.connections; index += 1) plan.connectionAt(index)
+    for (let index = 0; index < 10_000; index += 1) expect(plan.diagramAt(index).objectIds.length).toBeGreaterThan(0)
+  })
+})
 
 describe('distinct enterprise performance seed generator', () => {
   it('pins the full profile to the requested cardinalities and shape distribution', () => {

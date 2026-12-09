@@ -730,7 +730,133 @@ tests:
           - labels: 'ALERTS{alertname="ReadModelStaticPassOverdueOutage", alertstate="firing", instance="api-b:3001", severity="page"}'
             value: 1
 
-  # One cell with a workspace detached since 0 (the age
+  # the static-pass epoch fence (architect lens). A FENCED pass stuck on its workspace's
+  # publication tail, alone (the writable-pass gauge stays 0): the same ticket
+  # five minutes later, at 8 (silent at 7), and the page thirty minutes after
+  # the gauge rose, at 33 (silent at 32).
+  - interval: 1m
+    name: a fenced pass still holding its workspace tail tickets, then pages
+    input_series:
+      - series: 'maplespire_read_model_static_pass_watches_overdue{job="maplespire-api", instance="api-b:3001"}'
+        values: '0+0x40'
+      - series: 'maplespire_read_model_static_fenced_passes_holding_tail{job="maplespire-api", instance="api-a:3001"}'
+        values: '0+0x40'
+      - series: 'maplespire_read_model_static_fenced_passes_holding_tail{job="maplespire-api", instance="api-b:3001"}'
+        values: '0 0 0 1+0x37'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: ReadModelStaticPassOverdue
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: ReadModelStaticPassOverdueOutage
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="ReadModelStaticPassOverdue", alertstate="firing"}'
+        eval_time: 8m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ReadModelStaticPassOverdue", alertstate="firing", instance="api-b:3001", severity="ticket"}'
+            value: 1
+      - expr: 'ALERTS{alertname="ReadModelStaticPassOverdueOutage", alertstate="firing"}'
+        eval_time: 33m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ReadModelStaticPassOverdueOutage", alertstate="firing", instance="api-b:3001", severity="page"}'
+            value: 1
+
+  # the static-plane checks and alerts. A fleet fact both cells report alike: one current registry head
+  # above the ceiling from 3 min. Firing thirty minutes later, at 33 (silent at
+  # 32); `max()`, so two cells reporting the same head do not make it two.
+  - interval: 1m
+    name: a static registry write head above the ceiling tickets after thirty minutes
+    input_series:
+      - series: 'maplespire_read_model_static_registry_heads_over_ceiling{job="maplespire-api", instance="api-a:3001"}'
+        values: '0 0 0 1+0x40'
+      - series: 'maplespire_read_model_static_registry_heads_over_ceiling{job="maplespire-api", instance="api-b:3001"}'
+        values: '0 0 0 1+0x40'
+    alert_rule_test:
+      - eval_time: 32m
+        alertname: ReadModelStaticRegistryHeadOverCeiling
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="ReadModelStaticRegistryHeadOverCeiling", alertstate="firing"}'
+        eval_time: 33m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ReadModelStaticRegistryHeadOverCeiling", alertstate="firing", severity="ticket"}'
+            value: 1
+
+  # the static-plane checks and alerts. The threshold both ways: an object chain AT 256 for forty
+  # minutes stays silent; a connection chain at 257 from 3 min fires thirty
+  # minutes later, at 33 (silent at 32).
+  - interval: 1m
+    name: a static overlay chain at the bound is silent
+    input_series:
+      - series: 'maplespire_read_model_static_overlay_chain_max{job="maplespire-api", instance="api-a:3001", collection="object"}'
+        values: '256+0x45'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: ReadModelStaticOverlayChainUnbounded
+        exp_alerts: []
+  - interval: 1m
+    name: a static overlay chain past the bound tickets after thirty minutes
+    input_series:
+      - series: 'maplespire_read_model_static_overlay_chain_max{job="maplespire-api", instance="api-a:3001", collection="object"}'
+        values: '256+0x45'
+      - series: 'maplespire_read_model_static_overlay_chain_max{job="maplespire-api", instance="api-a:3001", collection="connection"}'
+        values: '200 200 200 257+0x42'
+    alert_rule_test:
+      - eval_time: 32m
+        alertname: ReadModelStaticOverlayChainUnbounded
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="ReadModelStaticOverlayChainUnbounded", alertstate="firing"}'
+        eval_time: 33m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ReadModelStaticOverlayChainUnbounded", alertstate="firing", severity="ticket"}'
+            value: 1
+
+  # the static-plane checks and alerts. The oldest unprojected static document, aging one minute a
+  # minute from 0: past 900 s at 16 min (900 at 15 is not past), a ticket ten
+  # minutes later, at 26 (silent at 25).
+  - interval: 1m
+    name: a static document waiting past fifteen minutes for its projection tickets ten minutes later
+    input_series:
+      - series: 'maplespire_read_model_static_queue_oldest_pending_seconds{job="maplespire-api", instance="api-a:3001"}'
+        values: '0+60x40'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: ReadModelStaticProjectionSlow
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="ReadModelStaticProjectionSlow", alertstate="firing"}'
+        eval_time: 26m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ReadModelStaticProjectionSlow", alertstate="firing", severity="ticket"}'
+            value: 1
+
+  # the static-plane checks and alerts. One cell's foreign-head counter rises at 3 min: firing at 4
+  # (silent at 3), and resolved once the increase leaves the 30 min window
+  # (silent at 40). The other cell's counter is high but FLAT: silent.
+  - interval: 1m
+    name: a foreign static registry write head tickets on the counter's increase, then resolves
+    input_series:
+      - series: 'maplespire_read_model_static_write_head_foreign_total{job="maplespire-api", instance="api-a:3001"}'
+        values: '5+0x45'
+      - series: 'maplespire_read_model_static_write_head_foreign_total{job="maplespire-api", instance="api-b:3001"}'
+        values: '0 0 0 1+0x42'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ReadModelStaticWriteHeadForeign
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: ReadModelStaticWriteHeadForeign
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="ReadModelStaticWriteHeadForeign", alertstate="firing"}'
+        eval_time: 4m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ReadModelStaticWriteHeadForeign", alertstate="firing", instance="api-b:3001", severity="ticket"}'
+            value: 1
+
+  # the model-epoch design (3-year bench). One cell with a workspace detached since 0 (the age
   # gauge: 60 s at 2 min, +60 s a minute): over 300 s from 7 min, a ticket
   # one minute later, at 8 min (silent at 7); over 1800 s from 32 min, a page
   # at 33 (silent at 32) — threshold and window pinned both ways. A second

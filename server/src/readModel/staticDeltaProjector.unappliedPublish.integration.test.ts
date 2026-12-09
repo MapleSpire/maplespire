@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16f: a static publish that APPLIED NOTHING
+ * a static publish that APPLIED NOTHING
  * must never be acknowledged as projected by its retry.
  *
  * Each pass moves in-memory derived state ahead of its publish — the
@@ -38,7 +38,7 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Repo, type DocHandle } from '@automerge/automerge-repo'
-import type { PoolClient } from 'pg'
+import pg, { type PoolClient } from 'pg'
 
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
 import { ensureReadModelSchema } from './schema.js'
@@ -57,6 +57,33 @@ const REFUSAL_LINE: Record<Refusal, string> = {
   mutex: `[read-model] static projection yielded the mutex for ${WS.landscapeId}/${WS.versionId}`,
   authority: `[read-model] static projection refused for ${WS.landscapeId}/${WS.versionId}`,
 }
+
+/** `tombstoneDeltas()`' ledger: id → stamp of the last COMMITTED statement
+ * that deleted it in WS. See there. */
+const committedDeletes = new Map<string, number>()
+let deleteStamp = 0
+const pendingDeletes = new WeakMap<object, Array<[string, number]>>()
+const originalClientQuery = pg.Client.prototype.query
+// Wrapped once for the whole file (restored in `afterAll` below), on the
+// client so that a pool's transaction clients are seen too.
+pg.Client.prototype.query = function recordDeletes(this: object, ...args: unknown[]) {
+  const [text, values] = args as [unknown, unknown]
+  const sql = typeof text === 'string' ? text.trim() : ''
+  if (sql === 'BEGIN') pendingDeletes.set(this, [])
+  else if (sql === 'COMMIT') {
+    for (const [id, stamp] of pendingDeletes.get(this) ?? []) committedDeletes.set(id, stamp)
+    pendingDeletes.delete(this)
+  } else if (sql === 'ROLLBACK') pendingDeletes.delete(this)
+  else if (/^DELETE FROM ro_(objects|connections)\b/.test(sql) && Array.isArray(values)
+    && values[0] === WS.landscapeId && values[1] === WS.versionId && Array.isArray(values[2])) {
+    deleteStamp += 1
+    const entries = (values[2] as string[]).map((id): [string, number] => [id, deleteStamp])
+    const pending = pendingDeletes.get(this)
+    if (pending) pending.push(...entries)
+    else for (const [id, stamp] of entries) committedDeletes.set(id, stamp)
+  }
+  return (originalClientQuery as (...a: unknown[]) => unknown).apply(this, args)
+} as typeof pg.Client.prototype.query
 
 describe.skipIf(!CONNECTION)('a static publish that applied nothing is re-projected, never acknowledged (Automerge → Postgres)', () => {
   let database: IsolatedSchemaDb
@@ -85,15 +112,19 @@ describe.skipIf(!CONNECTION)('a static publish that applied nothing is re-projec
       [WS.landscapeId, WS.versionId],
     )
   })
-  afterAll(async () => { await database?.teardown() })
+  afterAll(async () => {
+    pg.Client.prototype.query = originalClientQuery
+    await database?.teardown()
+  })
 
   beforeEach(async () => {
+    committedDeletes.clear()
     repo = new Repo({ network: [] })
     projector = new StaticDeltaProjector(repo, database.pool)
     for (const table of [
       'ro_objects', 'ro_connections', 'ro_groups', 'ro_group_objects', 'ro_diagrams',
       'read_model_static_documents', 'read_model_static_document_queue', 'ro_workspace_stats',
-      'ro_decision_records', 'read_model_static_entity_deltas', 'read_model_overlay_segments',
+      'ro_decision_records', 'read_model_overlay_segments',
     ]) {
       await database.pool.query(`DELETE FROM ${table} WHERE landscape_id = $1 AND version_id = $2`, [WS.landscapeId, WS.versionId])
     }
@@ -139,13 +170,18 @@ describe.skipIf(!CONNECTION)('a static publish that applied nothing is re-projec
     deletedObjectIds: string[]; deletedConnectionIds: string[]; deletedDiagramIds: string[]
   }
 
-  /** The object/connection TOMBSTONE deltas, with the generation that last
-   * stamped each: a replay re-stamps them with a new one. */
-  const tombstoneDeltas = async () => (await database.pool.query<{ id: string; generation: string }>(
-    `SELECT entity_id AS id, generation::text AS generation FROM read_model_static_entity_deltas
-     WHERE landscape_id = $1 AND version_id = $2 AND entity_kind IN ('object', 'connection') AND tombstone
-     ORDER BY entity_id`, [WS.landscapeId, WS.versionId],
-  )).rows
+  /** The object/connection deletions COMMITTED for this workspace, with the
+   * stamp of the statement that last named each: a replay re-stamps them.
+   *
+   * the static-plane reaper removed `read_model_static_entity_deltas`, which these tests read
+   * as that ledger (a delete re-stamped its row with the pass's generation).
+   * The recorder below is the same observable taken where it happens: every
+   * `DELETE FROM ro_objects` / `ro_connections` (`deleteObjects`,
+   * `deleteConnections`) a client sends for WS, kept only when its
+   * transaction COMMITS, as the delta row was. */
+  const tombstoneDeltas = async () => [...committedDeletes]
+    .map(([id, generation]) => ({ id, generation: String(generation) }))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 
   const decisionTitles = async () => Object.fromEntries((await database.pool.query<{ id: string; title: string }>(
     `SELECT id, title FROM ro_decision_records WHERE landscape_id = $1 AND version_id = $2 ORDER BY id`,

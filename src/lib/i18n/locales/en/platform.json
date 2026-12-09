@@ -23,7 +23,8 @@
         "access": "Access",
         "audit": "Audit",
         "accessDebug": "Access debug",
-        "referenceIntegrity": "Reference integrity"
+        "referenceIntegrity": "Reference integrity",
+        "workspaceRegimes": "Workspace regimes"
       },
       "forbidden": {
         "title": "You need platform-admin access",
@@ -370,6 +371,39 @@
         "applied": "Repaired {{count}} finding(s).",
         "declinedNoReason": "declined by the server"
       }
+    },
+    "workspaceRegimes": {
+      "title": "Workspace regimes",
+      "description": "Every workspace's regime (ordinary or enterprise/summary) and its size from the read model. Past a size where the ordinary regime was measured above its target, the summary promotion is RECOMMENDED here — with the measurement it rests on.",
+      "thresholdsTitle": "Recommendation thresholds (observed, cited)",
+      "neverApplied": "A recommendation is never applied: promoting a workspace changes its clients' boot contract, and stays the operator's own decision. The command shown runs a report; add --apply to promote.",
+      "loadFailed": "Could not load the workspace regimes",
+      "empty": "No workspace",
+      "recommendedCount_one": "{{count}} workspace past a threshold",
+      "recommendedCount_other": "{{count}} workspaces past a threshold",
+      "truncated": "The list is truncated to the largest workspaces.",
+      "columns": {
+        "workspace": "Workspace",
+        "regime": "Regime",
+        "diagrams": "Diagrams",
+        "objects": "Objects",
+        "recommendation": "Recommendation"
+      },
+      "regime": {
+        "ordinary": "Ordinary",
+        "summary": "Enterprise (summary)"
+      },
+      "metric": {
+        "diagrams": "diagrams",
+        "objects": "objects"
+      },
+      "kind": {
+        "already-summary": "Already enterprise",
+        "unmeasured": "Not measured yet (no read-model stats)",
+        "none": "None — below every threshold",
+        "recommend-promotion": "Promotion recommended"
+      },
+      "reason": "{{value}} {{metric}} ≥ {{threshold}}"
     }
   }
 }

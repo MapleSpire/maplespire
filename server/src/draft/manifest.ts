@@ -77,7 +77,53 @@ export interface SparseDraftManifest {
   diagramBases: Record<string, SparseDraftDiagramBase>
 }
 
-export type DraftBaseManifest = RootManifest | SparseDraftManifest
+/**
+ * a DEEP draft of a summary workspace — its asynchronous copy with
+ * the draft flag (`readModel/versionCopyRequest.ts`), consistent with its
+ * parent at the request. It names no per-document heads: the deep-draft merge reviews and
+ * merges it from the read model (`deepDraft.ts`).
+ */
+export interface DeepDraftManifest {
+  schema: 2
+  mode: 'deep-static'
+  createdAt: string
+  /** The PARENT's root at the request. */
+  rootUrl: string
+  parentVersionId: string
+  /** The parent ModelMeta's inline groups, domains and tags AT THE REQUEST,
+   * written by the copy's publication (`versionCopy.ts`) — the merge base of
+   * the collections that have no `ro_*` row to capture. Absent on a deep
+   * draft published before the deep-draft merge: such a draft cannot be merged. */
+  baseInline?: {
+    groups: Record<string, unknown>
+    domains: Record<string, unknown>
+    tagSnapshots: Record<string, unknown>
+  }
+  /** The snapshot of the parent taken BEFORE this draft's merge wrote into
+   * it (`deepDraft.ts`, `ensureMergeSnapshot`), recorded first so a merge
+   * retried after a crash re-uses the pre-merge snapshot. */
+  mergeSnapshotVersionId?: string
+}
+
+export type DraftBaseManifest = RootManifest | SparseDraftManifest | DeepDraftManifest
+
+export function isDeepStaticDraftManifest(value: unknown): value is DeepDraftManifest {
+  return !!value && typeof value === 'object' && (value as { mode?: unknown }).mode === 'deep-static'
+}
+
+export const DEEP_DRAFT_WITHOUT_BASE_MESSAGE =
+  'this deep draft was prepared before deep drafts could be merged and has no recorded merge base; '
+  + 'create a new deep draft to merge changes'
+
+/** A deep draft with no `baseInline` (published before the deep-draft merge): its
+ * review and its merge refuse, typed, rather than diff against a guessed base. */
+export class DeepDraftNotMergeableError extends Error {
+  readonly status = 409
+  constructor(message = DEEP_DRAFT_WITHOUT_BASE_MESSAGE) {
+    super(message)
+    this.name = 'DeepDraftNotMergeableError'
+  }
+}
 
 export function isSparseDraftManifest(value: unknown): value is SparseDraftManifest {
   if (!value || typeof value !== 'object') return false

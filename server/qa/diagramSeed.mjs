@@ -33,7 +33,15 @@ export function buildGoalDiagramDoc({
   shapes = 500,
   connections = 800,
   type = 'container',
+  // the capacity bench S6: comments (each with one reply) and flows of `flowSteps` steps
+  // seeded INTO the document, since they live in it and weigh on its sync.
+  comments = 0,
+  flows = 0,
+  flowSteps = 20,
 } = {}) {
+  for (const [knob, value] of Object.entries({ comments, flows, flowSteps })) {
+    if (!Number.isInteger(value) || value < 0) throw new Error(`${knob} must be a non-negative integer, got ${value}`)
+  }
   const objectIds = Array.from({ length: shapes }, (_, i) => `t1-obj-${i}`)
   const connectionIds = Array.from({ length: connections }, (_, i) => `t1-conn-${i}`)
   const layouts = {}
@@ -54,10 +62,37 @@ export function buildGoalDiagramDoc({
     connectionIds,
     groupIds: [],
     layouts,
-    comments: {},
-    flows: {},
+    comments: seededComments(comments, name),
+    flows: seededFlows(flows, flowSteps, name),
     checkpoints: [],
   }
+}
+
+const SEED_TIME = '2026-01-01T00:00:00.000Z'
+
+function seededComments(count, diagramId) {
+  const comments = {}
+  for (let i = 0; i < count; i += 1) {
+    const id = `seed-c${i}`
+    comments[id] = {
+      id, diagramId, type: 'question', text: `seeded comment ${i}`, position: { x: (i % 40) * 30, y: Math.floor(i / 40) * 30 },
+      author: 'seed', createdAt: SEED_TIME, resolved: false, pinned: false,
+      replies: [{ id: `${id}-r0`, text: `seeded reply ${i}`, author: 'seed', createdAt: SEED_TIME }],
+    }
+  }
+  return comments
+}
+
+function seededFlows(count, stepsPerFlow, diagramId) {
+  const flows = {}
+  for (let i = 0; i < count; i += 1) {
+    const id = `seed-f${i}`
+    flows[id] = {
+      id, name: `seeded flow ${i}`, diagramId,
+      steps: Array.from({ length: stepsPerFlow }, (_, order) => ({ id: `${id}-s${order}`, order, type: order === 0 ? 'introduction' : 'message', title: `step ${order}` })),
+    }
+  }
+  return flows
 }
 
 /** The registry stub. Shape from `DiagramMeta` (src/lib/automerge/types.ts).

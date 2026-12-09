@@ -46,6 +46,25 @@ describe('overlay batch journal', () => {
     overlayBatchJournal.terminal(['durable-batch'])
   })
 
+  it('a persist keeps another tab\'s batches and removes only those this journal saw end', async () => {
+    const store = createMemoryKvStore()
+    const workspaceKey = `merge-${Date.now()}`
+    const sibling = { batchId: 'sibling-batch', workspaceKey: 'L/V1', collection: 'object' as const, documentId: 'h9', createdAt: 5 }
+    overlayBatchJournal.record({ batchId: 'mine-1', workspaceKey, collection: 'object', documentId: 'h1', createdAt: 1 })
+    overlayBatchJournal.record({ batchId: 'mine-2', workspaceKey, collection: 'object', documentId: 'h2', createdAt: 2 })
+    await persistOverlayBatchJournal(store, workspaceKey)
+    // Another tab of the same namespace writes its batch.
+    await store.update<unknown[]>('overlay-write-batches:v2', (old) => [...(old ?? []), sibling])
+    overlayBatchJournal.terminal(['mine-1'])
+    await persistOverlayBatchJournal(store, workspaceKey)
+    expect((await store.get<Array<{ batchId: string }>>('overlay-write-batches:v2'))!.map((entry) => entry.batchId).sort())
+      .toEqual(['mine-2', 'sibling-batch'])
+    // Nothing of its own left: the sibling's batch is still not deleted.
+    overlayBatchJournal.terminal(['mine-2'])
+    await persistOverlayBatchJournal(store, workspaceKey)
+    expect(await store.get('overlay-write-batches:v2')).toEqual([sibling])
+  })
+
   it('generates collection-scoped globally stable ids', () => {
     const first = createOverlayBatchId('object')
     const second = createOverlayBatchId('object')

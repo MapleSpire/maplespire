@@ -15,6 +15,7 @@
 import type { C4Object, Comment, Connection, DecisionRecord, Diagram, Domain, Flow, Group, Tag } from '../../types'
 import type { KvStore } from '../modelQuery/kvStore'
 import { adoptTabJournalNamespace } from './tabJournalAdoption'
+import { PINNED_WORKSPACE_FIELD, isStaleDurabilityStore, rekeyJournalEntries } from './durabilityNamespace'
 import { stripUndefined } from './docSafe'
 import { mergeEntityThreeWay } from './localDocEdits'
 import { startClientTimelineMeasure } from '../observability/clientTimeline'
@@ -193,7 +194,7 @@ interface EntityIntentBase {
    * unconfirmed: the edit is a field patch for every ordinary replay, but a
    * carried replay must create the entity when the new version lacks it. */
   createIfAbsent?: true
-  /** T-SUM-2b: the user RE-ADDED this entity over a tombstone (an undo of a
+  /** the user RE-ADDED this entity over a tombstone (an undo of a
    * delete, a paste of the same id — `detectEdits`, `tombstoneObjects.delete`
    * true). The one upsert the replay may still lift a tombstone for: every
    * other upsert over a durable deletion loses, as it does live (the
@@ -320,6 +321,16 @@ const STORAGE_PREFIX = 'pending-entity-intents:v4'
 const LEGACY_STORAGE_PREFIXES = ['pending-entity-intents:v3', 'pending-entity-intents:v2'] as const
 const REGISTRY_KEY = `${STORAGE_PREFIX}:tabs`
 const tabStorageKey = (tabId: string) => `${STORAGE_PREFIX}:tab:${tabId}`
+
+/** Every per-tab layout this journal is stored in, current then legacy — what
+ * a namespace move (`durabilityJournalMove.ts`) must carry. */
+export const ENTITY_INTENT_JOURNAL_LAYOUTS: ReadonlyArray<{ registryKey: string; keyOfTab: (tabId: string) => string }> = [
+  { registryKey: REGISTRY_KEY, keyOfTab: tabStorageKey },
+  ...LEGACY_STORAGE_PREFIXES.map((prefix) => ({
+    registryKey: `${prefix}:tabs`,
+    keyOfTab: (tabId: string) => `${prefix}:tab:${tabId}`,
+  })),
+]
 /** Above this many pending intents, each persist is a multi-hundred-kB write —
  * survivable, but a signal the producer (bulk import?) should not run through
  * the journal. Logged, never truncated: a silently capped journal would be a
@@ -529,7 +540,7 @@ export class PendingEntityIntents {
     // writes over a colleague's concurrent edit).
     const sentRecord = this.sentByWorkspace.get(workspaceKey)?.get(key)
     const pendingRecord = this.byWorkspace.get(workspaceKey)?.get(key)
-    // T-SUM-2b: a PENDING creation owes its creation just as a SENT one does.
+    // a PENDING creation owes its creation just as a SENT one does.
     // Without it an edit made before the creation's write was acknowledged
     // reads, once the entity is proved absent, as "an entity that existed and
     // was deleted since" — and the replay drops the user's creation.
@@ -838,6 +849,37 @@ export class PendingEntityIntents {
     return requeued
   }
 
+  /**
+   * the static-plane reaper: the server REAPED these documents — retired overlay
+   * segments of a summary workspace, past their retention and its floor
+   * (`server/src/readModel/staticPlaneReaper.ts`). A SENT intent one of them
+   * carries can never be proven durable there, and what it holds that the
+   * server lacks was written while this tab was away. Put it back PENDING and
+   * CARRIED, exactly like a repoint ({@link requeueSent}), so the
+   * conflict-averse replay (`planCarriedUpsert`) writes it into the current
+   * head wherever nobody changed the field since — the later edit of another
+   * user wins. Fresh revision, and — unlike a repoint — the `writtenInBatchId`
+   * is KEPT: the batch belongs to THIS workspace, the server keeps its
+   * acknowledgement across the reap, and the replay asks it first
+   * (`landedBatchIds`): a batch the server already applied or parked in its
+   * conflict register is satisfied without comparing values, so a colleague's
+   * later edit is never re-asserted over (review M1). Returns the requeued
+   * `kind:id` keys.
+   */
+  requeueSentCarriedBy(workspaceKey: string, documentIds: ReadonlySet<string>): string[] {
+    const records = this.sentByWorkspace.get(workspaceKey)
+    if (!records || documentIds.size === 0) return []
+    const requeued: string[] = []
+    for (const [key, record] of [...records]) {
+      if (!record.sent?.carriers.some((carrier) => documentIds.has(carrier.documentId))) continue
+      this.forgetSent(workspaceKey, key)
+      const { sent: _sent, ...rest } = record
+      this.records(workspaceKey).set(key, { ...rest, carried: true, revision: ++this.revision } as SerializedEntityIntent)
+      requeued.push(key)
+    }
+    return requeued
+  }
+
   serialize(workspaceKey: string): SerializedEntityIntent[] {
     // stripUndefined both deep-copies (the live ref must not be shared with
     // IndexedDB's structured clone) and normalizes to exactly what the Automerge
@@ -879,6 +921,23 @@ export class PendingEntityIntents {
     }
   }
 
+  /** drop from memory the intents a `current` session adopted
+   * from a deep link of a version other than `workspace` (pinned): their copy
+   * stays in that version's namespace, and holding them would carry them into
+   * `workspace` (`carryRepointedWork`). Returns how many. */
+  forgetPinnedElsewhere(workspaceKey: string, workspace: string): number {
+    let dropped = 0
+    const records = this.byWorkspace.get(workspaceKey)
+    for (const [key, record] of [...(records ?? [])]) {
+      if (pinnedElsewhere(record, workspace)) { records!.delete(key); dropped++ }
+    }
+    if (records?.size === 0) this.byWorkspace.delete(workspaceKey)
+    for (const [key, record] of [...(this.sentByWorkspace.get(workspaceKey) ?? [])]) {
+      if (pinnedElsewhere(record, workspace)) { this.forgetSent(workspaceKey, key); dropped++ }
+    }
+    return dropped
+  }
+
   private records(workspaceKey: string): Map<string, SerializedEntityIntent> {
     let records = this.byWorkspace.get(workspaceKey)
     if (!records) {
@@ -903,6 +962,11 @@ export class PendingEntityIntents {
     if (!records?.delete(key)) return
     if (records.size === 0) this.sentByWorkspace.delete(workspaceKey)
   }
+}
+
+function pinnedElsewhere(record: unknown, workspace: string): boolean {
+  const pin = (record as Record<string, unknown> | null)?.[PINNED_WORKSPACE_FIELD]
+  return typeof pin === 'string' && pin !== workspace
 }
 
 function sentKey(workspaceKey: string, key: string): string {
@@ -945,7 +1009,7 @@ export interface EntityIntentReplayInput {
   /** Batch ids the SERVER acknowledges having received
    * (`read_model_overlay_batch_acks`, via the durability witness) — the same
    * proof as membership in `objectBatchIds`/`connectionBatchIds`, but one a
-   * rotation, a fold or a compaction cannot take out of sight. T-SUM-2b:
+   * rotation, a fold or a compaction cannot take out of sight. the arrival-watermark work:
    * without it a stamped upsert whose segment left the loaded head reads as
    * "lost", and once the absence is provable its snapshot is replayed over
    * whatever followed — a colleague's deletion included (the entity came
@@ -959,7 +1023,7 @@ export interface EntityIntentReplayInput {
    * counted in `inFlight`. */
   inFlightObjectIds?: ReadonlySet<string>
   inFlightConnectionIds?: ReadonlySet<string>
-  /** T-SUM-2b, the boot-from-server replay only: a DURABLE DELETION wins over
+  /** the arrival-watermark work, the boot-from-server replay only: a DURABLE DELETION wins over
    * an upsert that is not a re-add (`reAdded`), as it does everywhere else —
    * the projector drops a tombstoned id whatever the overlay holds, the
    * server's forwarder skips tombstoned ids, a live offline edit loses to a
@@ -1182,7 +1246,7 @@ export function planEntityIntentReplay(input: EntityIntentReplayInput): EntityIn
       }
       continue
     }
-    // T-SUM-2b: a durable deletion wins over anything but a re-add — the
+    // a durable deletion wins over anything but a re-add — the
     // tombstone is ModelMeta's, a synced document, so no absence proof is
     // needed for it.
     const deletionWins = input.deletionWins === true && intent.reAdded !== true
@@ -1407,7 +1471,7 @@ export function planDiagramCollectionIntentReplay(
     let value: Record<string, unknown>
     if (current !== undefined) {
       // The MERGE predicate, not raw equality — same livelock rationale as the
-      // small-collection planner. Deep (T-ORD-DOC-FIELDS): a reply or a flow
+      // small-collection planner. Deep: a reply or a flow
       // step a colleague added to the comment/flow this browser edited is
       // kept, as the write pass keeps it (`mergeEntityThreeWay`); the ack
       // (`planDiagramCollectionAck`) decides with the same function.
@@ -1444,6 +1508,9 @@ const PERSIST_MAX_WAIT_MS = 500
 let softCapWarned = false
 
 export async function persistEntityIntents(store: KvStore, workspaceKey: string): Promise<void> {
+  // the durability-journal namespace fix (architect R3-1): a write armed by an earlier session of the
+  // active ref, into a namespace it is no longer bound to, is dropped.
+  if (isStaleDurabilityStore(store, workspaceKey)) return
   // Cost note: serialize deep-copies EVERY pending
   // snapshot+baseline, and this runs on every tick that records anything —
   // the journal-size-dependent term of the capture cost. DEV-gated no-op.
@@ -1514,7 +1581,8 @@ async function adoptJournalNamespace(
     keyOfTab,
     ownTabId: entityIntentTabId,
     includeSelf,
-    hydrate: (entries) => pendingEntityIntents.hydrate(workspaceKey, entries),
+    // a sibling ref's records of the same namespace are ours.
+    hydrate: (entries) => pendingEntityIntents.hydrate(workspaceKey, rekeyJournalEntries(entries, workspaceKey, store.namespace)),
     rehome: () => persistEntityIntents(store, workspaceKey),
     contentEquals: deepEqualPlain,
   })

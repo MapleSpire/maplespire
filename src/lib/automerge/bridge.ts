@@ -40,6 +40,7 @@ import {
   prepareDocumentRequest,
   releaseDocumentRequest,
   cachedRootUrlFor,
+  cachedRootWorkspaceKey,
   lastAttemptedRootUrlFor,
   preferCachedRootForNextResolve,
   abandonPreferredCachedRoot,
@@ -103,7 +104,12 @@ import {
   readCachedDiagramRender,
   type DiagramRenderResult,
 } from '../modelQuery/diagramRender'
-import { fetchDiagramMeta, type DiagramBootstrap } from '../modelQuery/diagramMeta'
+import {
+  diagramBootstrapFromOfflineCopy,
+  fetchDiagramMeta,
+  isDiagramMetaServerUnreachable,
+  type DiagramBootstrap,
+} from '../modelQuery/diagramMeta'
 import { fetchDiagramListPage } from '../modelQuery/diagrams'
 import { buildLocalDiagramRender } from '../modelQuery/diagramRenderLocal'
 import { publishAfterDurableFlush } from './durableReferences'
@@ -117,6 +123,21 @@ import {
 } from './deferredReferences'
 import { subscribeCurrentWorkspaceInvalidations } from '../modelQuery/workspaceInvalidation'
 import { workspaceKvStore, type KvStore } from '../modelQuery/kvStore'
+import {
+  ALIAS_DURABILITY_HISTORY_KEY,
+  ALIAS_DURABILITY_HISTORY_MAX,
+  ALIAS_DURABILITY_POINTER_KEY,
+  bindAliasDurabilityNamespace,
+  durabilityKvStore,
+  durabilityNamespaceFor,
+  isConcreteNamespace,
+} from './durabilityNamespace'
+import {
+  DURABLE_HEAD_LEDGER_KEY,
+  OVERLAY_RESCUES_KEY,
+  OWED_DIAGRAM_DOC_EDITS_KEY,
+  moveDurabilityJournals,
+} from './durabilityJournalMove'
 import { withWorkspaceParams } from '../modelQuery/workspaceParams'
 import { apiFetch } from '../api/http'
 import { stripUndefined } from './docSafe'
@@ -361,7 +382,7 @@ const writeScheduler = new PlacementWriteScheduler(() => {
 })
 
 /**
- * T-DIAGDEF-2: the debt the badge now counts for a WHOLE-MODEL
+ * the debt the badge now counts for a WHOLE-MODEL
  * diagram delete no document holds (`pendingDurabilityCount`) needs an engine
  * of its own: the hold is released only by a flush that finds the registry
  * complete, and nothing asked for one when the missing shard came back —
@@ -479,7 +500,6 @@ let durableAckEpoch = 0
 const DURABLE_ACK_DEBOUNCE_MS = 180
 const DURABLE_ACK_RETRY_MS = 750
 const DURABLE_ACK_BATCH_SIZE = 48
-const DURABLE_HEAD_LEDGER_KEY = 'pending-durable-heads:v1'
 let durableLedgerPersistence: Promise<void> = Promise.resolve()
 /** The session (`durableAckEpoch`) whose `durableHeads` has absorbed the
  *  persisted ledger. Only that session's snapshot is the WHOLE set. */
@@ -496,10 +516,82 @@ function durableLedgerHydrated(): boolean {
   return durableLedgerHydratedEpoch === durableAckEpoch
 }
 
+/**
+ * What the ledger persists into `store`. Dormant entries included: they wait
+ * for their version to come back. But a CONCRETE namespace
+ * holds its own version's entries only — and those that name no version — so
+ * a `current` session that boots one version's ledger and resolves to another
+ * does not copy the first version's debt into the second's namespace, where
+ * nothing would ever activate it: that debt stays in its own namespace, for a
+ * session of its version.
+ */
+function ledgerEntriesFor(store: KvStore): DurableHeadSnapshot[] {
+  const entries = durableHeads.persisted()
+  const namespace = store.namespace
+  if (!namespace || !isConcreteNamespace(namespace)) return entries
+  return entries.filter(({ workspace }) => typeof workspace !== 'string' || workspace === namespace)
+}
+
+/** documentId → heads (`headsKey`) of the entries this session last held for
+ * `durableLedgerStore`: what a replace may remove from the key once it no
+ * longer owes them (`queueDurableLedgerPersistence`). Session state. */
+let ledgerHeld = new Map<string, string>()
+
+function headsKey(heads: readonly string[]): string {
+  return [...heads].sort().join(',')
+}
+
+/**
+ * A ledger read from a CONCRETE namespace names its version on every entry.
+ * An entry that names none there was written by that version's session — a
+ * deep link always knows its version — or by an older build: it is that
+ * version's (correctness lens F3). Left untagged, the partition takes it for
+ * the session's own, and a `current` session that guessed this version and
+ * resolved to another would present an old version's document on the new
+ * version's socket.
+ */
+function taggedForNamespace(entries: unknown, namespace: string | undefined): unknown {
+  if (!namespace || !isConcreteNamespace(namespace) || !Array.isArray(entries)) return entries
+  return entries.map((entry) => {
+    if (!entry || typeof entry !== 'object') return entry
+    const workspace = (entry as { workspace?: unknown }).workspace
+    return typeof workspace === 'string' ? entry : { ...(entry as object), workspace: namespace }
+  })
+}
+
+/**
+ * the durability-journal namespace fix (correctness lens, round 2): the merge lets this session's
+ * frontier win per document. When the persisted heads of a document this
+ * session also owes are neither what it last held nor its own frontier,
+ * another tab of the namespace marked it since: winning would move the debt
+ * back to older heads, and once those are acknowledged the other tab's newer
+ * change — never witnessed — would leave the ledger with that tab dead. Both
+ * frontiers are kept (the union of heads), and the acknowledged frontier
+ * becomes unknown.
+ */
+function keepForeignFrontiers(
+  merged: DurableHeadSnapshot[],
+  persisted: readonly DurableHeadSnapshot[],
+  local: readonly DurableHeadSnapshot[],
+  held: ReadonlyMap<string, string>,
+): DurableHeadSnapshot[] {
+  const theirs = new Map(persisted.map((entry) => [entry.documentId as string, entry.heads]))
+  const mine = new Map(local.map((entry) => [entry.documentId as string, headsKey(entry.heads)]))
+  return merged.map((entry) => {
+    const id = entry.documentId as string
+    const foreign = theirs.get(id)
+    const own = mine.get(id)
+    if (!foreign || own === undefined) return entry
+    const foreignKey = headsKey(foreign)
+    if (foreignKey === own || foreignKey === held.get(id)) return entry
+    const { since: _since, ...rest } = entry
+    return { ...rest, heads: [...new Set([...entry.heads, ...foreign])].sort() }
+  })
+}
+
 function queueDurableLedgerPersistence(): void {
-  const store = durableLedgerStore ?? workspaceKvStore()
-  // Dormant entries included: they wait for their version to come back.
-  const snapshot = durableHeads.persisted()
+  const store = durableLedgerStore ?? durabilityKvStore()
+  const snapshot = ledgerEntriesFor(store)
   // Before this session has read the persisted ledger, its snapshot holds only
   // what it marked since `startBridge` cleared it, so writing it as THE ledger
   // deletes what earlier sessions left. Measured 2026-10-31: StrictMode's
@@ -507,11 +599,23 @@ function queueDurableLedgerPersistence(): void {
   // the key, and an offline-created DiagramDoc was never re-presented while the
   // badge said ready. Until the read, a write may only add.
   const replace = durableLedgerHydrated()
+  // the durability-journal namespace fix (correctness lens F1): a deep-link tab and a `current` tab
+  // of the same version now share this key. "Replace" removes only what THIS
+  // session held for this store and no longer owes — an entry another tab
+  // marked, which this one never saw, stays; so does one whose heads moved
+  // since this session held it (another tab marked it again).
+  const owedNow = new Set<string>(snapshot.map((entry) => entry.documentId))
+  const released = new Map(replace ? [...ledgerHeld].filter(([id]) => !owedNow.has(id)) : [])
+  const heldBefore = ledgerHeld
+  if (replace) ledgerHeld = new Map(snapshot.map((entry) => [entry.documentId, headsKey(entry.heads)]))
   durableLedgerPersistence = durableLedgerPersistence
     .catch(() => undefined)
     .then(async () => {
       if (replace) {
-        if (snapshot.length > 0) await store.set(DURABLE_HEAD_LEDGER_KEY, snapshot)
+        const persisted = mergeDurableHeadSnapshots(await store.get<unknown>(DURABLE_HEAD_LEDGER_KEY), [])
+        const kept = persisted.filter((entry) => released.get(entry.documentId) !== headsKey(entry.heads))
+        const next = keepForeignFrontiers(mergeDurableHeadSnapshots(kept, snapshot), kept, snapshot, heldBefore)
+        if (next.length > 0) await store.set(DURABLE_HEAD_LEDGER_KEY, next)
         else await store.del(DURABLE_HEAD_LEDGER_KEY)
       } else if (snapshot.length > 0) {
         // A read then a write, not `store.update`: idb-keyval's update settles
@@ -519,8 +623,8 @@ function queueDurableLedgerPersistence(): void {
         // chain, which the next boot's hydration awaits — pending for ever
         // (seen with a fake-indexeddb probe). The chain already serializes
         // this tab's writes; across tabs the replace above is no more atomic.
-        const persisted = await store.get<unknown>(DURABLE_HEAD_LEDGER_KEY)
-        await store.set(DURABLE_HEAD_LEDGER_KEY, mergeDurableHeadSnapshots(persisted, snapshot))
+        const persisted = mergeDurableHeadSnapshots(await store.get<unknown>(DURABLE_HEAD_LEDGER_KEY), [])
+        await store.set(DURABLE_HEAD_LEDGER_KEY, keepForeignFrontiers(mergeDurableHeadSnapshots(persisted, snapshot), persisted, snapshot, new Map()))
       }
     })
     .catch((error) => {
@@ -545,9 +649,197 @@ async function hydrateDurableLedger(epoch: number, store: KvStore): Promise<void
   // `durableHeads` is module state: a session stopped during the read must
   // leave it to the session that replaced it.
   if (epoch !== durableAckEpoch) return
-  durableHeads.hydrate(entries)
+  const tagged = taggedForNamespace(entries, store.namespace)
+  durableHeads.hydrate(tagged)
+  for (const entry of mergeDurableHeadSnapshots(tagged, [])) {
+    if (store.namespace && isConcreteNamespace(store.namespace) && entry.workspace !== store.namespace) continue
+    ledgerHeld.set(entry.documentId, headsKey(entry.heads))
+  }
   durableLedgerHydratedEpoch = epoch
   activeDocumentShare.withhold(durableHeads.dormantEntries().map(({ documentId }) => documentId))
+}
+
+/**
+ * what a `current` session reads before its root resolution
+ * names its version — the ledger must be read, and its other versions'
+ * documents withheld, before the socket is routed.
+ *
+ * The session is NOT bound yet: until the resolution its ledger store is the
+ * ref's own text (the legacy namespace an older build wrote), and nothing
+ * else is read from a version it only guesses. Returned:
+ * the version its last session's journals went to (the pointer that session
+ * left, `ALIAS_DURABILITY_POINTER_KEY`), and the versions whose ledgers it
+ * reads DORMANT and withheld (`withholdEarlierVersions`): the history, that
+ * pointer, and the version the cached root resolved to. The resolution then
+ * activates the one it names (`settleAliasDurability`).
+ */
+async function openAliasDurability(
+  ref: WorkspaceRef,
+  epoch: number,
+): Promise<{ pointer: string | null; earlier: string[] }> {
+  const legacy = workspaceKvStore(workspaceRefKey(ref))
+  const [pointed, history] = await Promise.all([
+    legacy.get<unknown>(ALIAS_DURABILITY_POINTER_KEY).catch(() => undefined),
+    legacy.get<unknown>(ALIAS_DURABILITY_HISTORY_KEY).catch(() => undefined),
+  ])
+  if (epoch !== durableAckEpoch) return { pointer: null, earlier: [] }
+  const pointer = typeof pointed === 'string' && isConcreteNamespace(pointed) && pointed.split('/')[0] === ref.landscapeId
+    ? pointed
+    : null
+  const cached = cachedRootWorkspaceKey(ref)
+  const earlier = new Set(aliasHistory(history))
+  if (pointer) earlier.add(pointer)
+  if (cached && isConcreteNamespace(cached)) earlier.add(cached)
+  return { pointer, earlier: [...earlier] }
+}
+
+/** The history a legacy namespace holds (`ALIAS_DURABILITY_HISTORY_KEY`):
+ * concrete names only, most recent first. */
+function aliasHistory(stored: unknown): string[] {
+  return Array.isArray(stored)
+    ? stored.filter((namespace): namespace is string => typeof namespace === 'string' && isConcreteNamespace(namespace))
+    : []
+}
+
+/** `added` first, then the rest, without repeats, within the bound. */
+function mergedAliasHistory(stored: unknown, added: readonly string[]): string[] {
+  const out: string[] = []
+  for (const namespace of [...added, ...aliasHistory(stored)]) if (!out.includes(namespace)) out.push(namespace)
+  return out.slice(0, ALIAS_DURABILITY_HISTORY_MAX)
+}
+
+/**
+ * the ledgers of the versions a `current` ref was bound to
+ * before, read DORMANT and WITHHELD — never activated by the partition
+ * unless the resolution names their version again, never written into this
+ * session's namespace (`ledgerEntriesFor`). The old shared `L/current`
+ * namespace did this by keeping every version's entries in one key: the
+ * server announces its root's documents to every peer, and an old version's
+ * document re-presented on the new version's socket splits the work
+ * (`partitionDurableLedger`). An entry that names no version is tagged with
+ * the namespace it was read from, or the partition would take it for this
+ * session's. A namespace whose ledger is empty leaves the history.
+ */
+async function withholdEarlierVersions(ref: WorkspaceRef, epoch: number, namespaces: readonly string[]): Promise<void> {
+  const settled: string[] = []
+  for (const namespace of namespaces) {
+    const entries = await workspaceKvStore(namespace).get<unknown>(DURABLE_HEAD_LEDGER_KEY).catch(() => undefined)
+    if (epoch !== durableAckEpoch) return
+    const tagged = mergeDurableHeadSnapshots(entries, [])
+      .map((entry) => (typeof entry.workspace === 'string' ? entry : { ...entry, workspace: namespace }))
+    if (tagged.length === 0) {
+      settled.push(namespace)
+      continue
+    }
+    durableHeads.hydrate(tagged)
+    activeDocumentShare.withhold(durableHeads.dormantEntries().map(({ documentId }) => documentId))
+  }
+  if (settled.length === 0) return
+  await workspaceKvStore(workspaceRefKey(ref)).update<unknown>(ALIAS_DURABILITY_HISTORY_KEY, (old) =>
+    aliasHistory(old).filter((namespace) => !settled.includes(namespace)))
+    .catch(() => undefined)
+}
+
+/**
+ * the root resolution named the version this `current`
+ * session's documents belong to (`documentsWorkspaceKey()`). Until now the
+ * session wrote its ledger under the ref's own text (the legacy namespace);
+ * from here on, under that version — the namespace a deep link to it uses.
+ * Null for a concrete ref, or a resolution that names no concrete version
+ * (the session then stays on the legacy namespace, as before the task).
+ *
+ * In this order:
+ *  1. wait for every write queued to the legacy namespace. (The intent,
+ *     placement, overlay, owed-edit and rescue journals are not read before
+ *     this point for a `current` session — startBridge's `journalStore` — so
+ *     none of them was written either);
+ *  2. bind the ref to the resolved version and count the ledger unread
+ *     again, so a write before step 4 may only ADD
+ *     (`queueDurableLedgerPersistence`);
+ *  3. move (`moveDurabilityJournals`: nothing leaves a source before the
+ *     target holds it):
+ *       - the legacy namespace, all of it — an older build's journals, and
+ *         this session's ledger marks so far. Its entries of another version
+ *         go to that version's namespace;
+ *       - the version the last session of this ref was bound to (`pointer`),
+ *         when the resolution names another: only the records `current`
+ *         sessions left there. Unsynced work on a `current` tab follows the
+ *         default when it moves (the 2026-10-31 product decision,
+ *         `carryRepointedWork`); a deep link's records, owed DiagramDoc edits
+ *         and overlay rescues, and that version's ledger entries, stay — they
+ *         are that version's;
+ *  4. read the resolved version's ledger (what a deep link left there) and
+ *     write the ledger back from memory.
+ * A failed move unbinds: the session keeps the legacy namespace, whose
+ * records the next boot moves. startBridge then reads the other journals
+ * from the namespace bound here. Never rejects.
+ */
+function settleAliasDurability(ref: WorkspaceRef, epoch: number, pointer: string | null): Promise<void> | null {
+  if (ref.versionId !== CURRENT_VERSION_ID) return null
+  const booted = documentsWorkspaceKey()
+  if (!booted || !isConcreteNamespace(booted)) return null
+  const legacyNamespace = workspaceRefKey(ref)
+  const legacy = workspaceKvStore(legacyNamespace)
+  return (async () => {
+    await Promise.all([durableLedgerPersistence, owedPersistence, overlayRescuePersistence]
+      .map((pending) => pending.catch(() => undefined)))
+    if (epoch !== durableAckEpoch) return
+    if (!bindAliasDurabilityNamespace(ref, booted)) return
+    // A record an earlier session of this page adopted from a deep link of
+    // another version is still in memory under the `current` key: it belongs
+    // to that version, where its copy stays (architect lens, round 2).
+    const aliasKey = workspaceRefKey(ref)
+    pendingEntityIntents.forgetPinnedElsewhere(aliasKey, booted)
+    pendingPlacementIntents.forgetPinnedElsewhere(aliasKey, booted)
+    overlayBatchJournal.forgetPinnedElsewhere(aliasKey, booted)
+    const to = durabilityKvStore(ref)
+    durableLedgerStore = to
+    durableLedgerHydratedEpoch = -1
+    // Namespaces that still hold another version's debt after the moves, so
+    // the next session of this ref withholds them.
+    const also: string[] = []
+    let moved = true
+    const sources: Array<{ namespace: string; aliasKey?: string }> = [{ namespace: legacyNamespace }]
+    if (pointer && pointer !== booted) sources.push({ namespace: pointer, aliasKey: legacyNamespace })
+    for (const source of sources) {
+      try {
+        const report = await moveDurabilityJournals({
+          from: workspaceKvStore(source.namespace), to, fromNamespace: source.namespace, toNamespace: booted,
+          storeFor: workspaceKvStore, aliasKey: source.aliasKey,
+        })
+        if (report.ledgerMoved + report.ledgerDistributed + report.journalKeysMoved.length > 0) {
+          console.info(JSON.stringify({ event: 'durability.namespace_moved', from: source.namespace, to: booted, ...report }))
+        }
+        // (What a move leaves in the pointer's namespace needs no entry: the
+        // session that set the pointer put that namespace in the history.)
+        also.push(...report.distributedTo)
+      } catch (error) {
+        console.warn(`[durability] moving the journals from ${source.namespace} to ${booted} failed`, error)
+        if (source.namespace === legacyNamespace) moved = false
+      }
+      if (epoch !== durableAckEpoch) return
+    }
+    if (!moved) {
+      // The legacy records are still there: this session keeps them there.
+      bindAliasDurabilityNamespace(ref, null)
+      durableLedgerStore = legacy
+    } else if (pointer !== booted || also.length > 0) {
+      // Written once the journals are where it says, never before.
+      await legacy.set(ALIAS_DURABILITY_POINTER_KEY, booted)
+        .then(() => legacy.update<unknown>(ALIAS_DURABILITY_HISTORY_KEY, (old) => mergedAliasHistory(old, [booted, ...also])))
+        .catch((error: unknown) => { console.warn('[durability] the namespace pointer could not be written', error) })
+      if (epoch !== durableAckEpoch) return
+    }
+    // What this session held, it held for the legacy namespace.
+    ledgerHeld = new Map()
+    await hydrateDurableLedger(epoch, durableLedgerStore).catch((error) => {
+      // The ledger stays unread: a debt, never a zero.
+      console.warn('pending PostgreSQL durability ledger hydration failed after the namespace move', error)
+    })
+    if (epoch !== durableAckEpoch) return
+    queueDurableLedgerPersistence()
+    scheduleDurableAcknowledgement(0)
+  })()
 }
 
 /** The placement journal's hydration, for the carry (`carryRepointedWork`) to
@@ -652,8 +944,8 @@ async function carryRepointedWork(booted: string, hydrated: Promise<void>, epoch
       if (key.startsWith('diagram:')) carriedCreationIds.add(key.slice('diagram:'.length))
     }
     const placementDiagrams = pendingPlacementIntents.requeueSent(workspaceKey, booted)
-    if (requeued.length > 0 || releasedEntity > 0) persistEntityIntentsNow(workspaceKvStore(), workspaceKey)
-    if (placementDiagrams.length > 0 || releasedPlacement > 0) persistPlacementIntentsNow(workspaceKvStore(), workspaceKey)
+    if (requeued.length > 0 || releasedEntity > 0) persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
+    if (placementDiagrams.length > 0 || releasedPlacement > 0) persistPlacementIntentsNow(durabilityKvStore(), workspaceKey)
     if (requeued.length + placementDiagrams.length + releasedEntity + releasedPlacement === 0) return
     console.info(JSON.stringify({
       event: 'workspace.repoint_carried',
@@ -687,7 +979,7 @@ const REHOME_MAX_ENTRIES = 400
  * copy also lists entries someone else deleted since, and adopting those would
  * resurrect them.
  *
- * Only the changes of `writers` BEYOND `since` count (T-SUM-1 C):
+ * Only the changes of `writers` BEYOND `since` count:
  * `since` is the frontier the server had acknowledged when the ledger entry
  * opened (`DurableHeadLedger.sinceOf`). A change before it reached the server
  * — under the same actor too: one tab writes online, then offline — and
@@ -712,7 +1004,7 @@ export function ownRegistryKeys(
   // about (an offline creation on a build before this one, reloaded here).
   // The residual — such a browser's stale copy can re-home an acknowledged
   // creation another writer deleted since — is that rule's, and only for
-  // ledgers persisted before this build (T-SUM-1 milestone C).
+  // ledgers persisted before this build.
   let owed: Set<string> | null = null
   try {
     if (since) {
@@ -763,7 +1055,7 @@ export function ownRegistryKeys(
 }
 
 /**
- * T-SUM-1 defect (a), the JOURNAL-INDEPENDENT half. A diagram created offline
+ * the server-owned registry defect (a), the JOURNAL-INDEPENDENT half. A diagram created offline
  * on a workspace promoted meanwhile lives in a registry document this browser
  * wrote and the server now fences: its local copy still waits in the durable
  * ledger (`pending-durable-heads`, which survives the loss of the intent
@@ -1118,11 +1410,14 @@ async function releaseConfirmedSentIntents(): Promise<void> {
     .slice(0, DURABLE_ACK_BATCH_SIZE)
     .map(([documentId, heads]) => ({ documentId: documentId as DocumentId, heads: [...heads].sort() }))
   const epoch = durableAckEpoch
-  const store = workspaceKvStore()
+  const store = durabilityKvStore()
   sentReleaseInFlight = true
   try {
     const answers = asked.length > 0 ? await acknowledgeDurableDocumentHeads(asked) : []
     if (epoch !== durableAckEpoch) return
+    // a carrier the server reaped is never proven durable; its SENT
+    // intents are put back as carried instead of waiting for ever.
+    rerouteReapedOverlays(answers)
     const askedIds = new Set<string>(asked.map(({ documentId }) => documentId))
     const durable = new Set(answers
       .filter((answer) => answer.durable && askedIds.has(answer.documentId))
@@ -1174,6 +1469,8 @@ async function runDurableAcknowledgement(): Promise<void> {
     if (epochHopAbandonedUrl !== null && heldEpochRetiredIn(acknowledged)) resumeAbandonedEpochHop()
     // A retired document held in no epoch.
     offerOrphanedRetiredLedger(acknowledged)
+    // a retired overlay segment the server reaped — rerouted.
+    rerouteReapedOverlays(acknowledged)
     // Any `durable` answer means the server holds the document (heads are
     // causal, so the frontier sent contains its creation) — which is all a held
     // pointer waits for, even if newer edits are still on their way.
@@ -1250,7 +1547,7 @@ function trackDurableHandle<T>(handle: DocHandle<T>, localChange = false, since?
   // copy by the entry's own writers, never by the bounded actor journal. Any
   // other mark (a creation, a resumed handle whose content an earlier page load
   // wrote) leaves them unknown: nothing filtered.
-  // `since` (T-SUM-1 C): the frontier an entry this mark OPENS starts from —
+  // `since`: the frontier an entry this mark OPENS starts from —
   // the heads before a local change, `[]` for a creation; unknown for any
   // other mark.
   durableHeads.mark(handle.documentId, getHeads(doc as never), documentsWorkspaceKey() ?? undefined,
@@ -1282,35 +1579,34 @@ function forgetDiagramDocUrl(id: string): void {
     schedulePersistOwedDiagramDocEdits()
   }
 }
-/** T-SUM-1c: the scalar fields a local edit changed that the diagram's
+/** the scalar fields a local edit changed that the diagram's
  * DiagramDoc does not hold yet (`owedDiagramDocEdits.ts`). */
 const owedDiagramDocEdits = new OwedDiagramDocEdits()
-/** T-SUM-1c: the share role under which an owed edit's document is resolved;
+/** the share role under which an owed edit's document is resolved;
  * given back once the edit is written (the write's own `durability-pending`
  * lease keeps the document announced until the server holds it). */
 const OWED_DIAGRAM_DOC_ROLE = 'owed-diagram-edit'
-/** T-SUM-1c: the ids whose DiagramDoc is being resolved for an owed edit,
+/** the ids whose DiagramDoc is being resolved for an owed edit,
  * each with the token of the request in flight (a request of an earlier
  * session settling late must not release this one's). */
 const resolvingOwedDiagramDocs = new Map<string, symbol>()
-/** T-SUM-1c: a resolution that failed is asked again on its
+/** a resolution that failed is asked again on its
  * own, 2 s doubling to 60 s, not only at the next unrelated edit. */
 const OWED_DRAIN_RETRY_MIN_MS = 2_000
 const OWED_DRAIN_RETRY_MAX_MS = 60_000
-/** T-SUM-1c: DiagramDocs resolved at once for owed edits. */
+/** DiagramDocs resolved at once for owed edits. */
 const OWED_DRAIN_CONCURRENCY = 4
-/** T-SUM-1c: how long an owed edit waits for its diagram to be
+/** how long an owed edit waits for its diagram to be
  * located again (the overlay rescues' wait, `OVERLAY_RESCUE_WAIT_MS`). */
 const OWED_DIAGRAM_DOC_EDIT_MAX_AGE_MS = 7 * 24 * 60 * 60_000
 let owedDrainRetryMs = OWED_DRAIN_RETRY_MIN_MS
 let owedDrainRetryTimer: ReturnType<typeof setTimeout> | null = null
-/** T-SUM-1c: the owed edits survive a reload — persisted under
+/** the owed edits survive a reload — persisted under
  * this key, read back at boot (`hydrateOwedDiagramDocEdits`). */
-const OWED_DIAGRAM_DOC_EDITS_KEY = 'owed-diagram-doc-edits:v1'
 let owedPersistTimer: ReturnType<typeof setTimeout> | null = null
 let owedPersistence: Promise<void> = Promise.resolve()
 
-/** T-SUM-1c: the owed edits' changes since the last call, written to the
+/** the owed edits' changes since the last call, written to the
  * persisted mirror as ONE read-modify-write per entry (`mergeStoredOwedEdits`):
  * this tab's fields added, the ones it finished removed — each removal only
  * of the entry it retired (a stored one with a newer edit time, another
@@ -1323,7 +1619,7 @@ function persistOwedDiagramDocEdits(): void {
   }
   const { upserts, removals } = owedDiagramDocEdits.takePersistence()
   if (Object.keys(upserts).length === 0 && removals.length === 0) return
-  const store = durableLedgerStore ?? workspaceKvStore()
+  const store = durableLedgerStore ?? durabilityKvStore()
   owedPersistence = owedPersistence.catch(() => undefined).then(async () => {
     await store.update<StoredOwedEdits>(OWED_DIAGRAM_DOC_EDITS_KEY, (stored) => mergeStoredOwedEdits(stored, upserts, removals))
   }).catch((error) => { console.warn('[bridge] owed diagram edits could not be persisted', error) })
@@ -1349,7 +1645,7 @@ async function hydrateOwedDiagramDocEdits(epoch: number, store: KvStore): Promis
   if (owedDiagramDocEdits.size > 0 && started) armOwedDrainRetry()
 }
 
-/** T-SUM-1c: whether another write changed `key` in `doc` after
+/** whether another write changed `key` in `doc` after
  * `at` (ms): the document as of the last change made at or before that
  * second, against the document now. Automerge change times are whole seconds
  * of their writer's clock; a change in the same second counts as older (the
@@ -1367,7 +1663,7 @@ function diagramDocFieldChangedSince(doc: unknown, key: string, at: number): boo
   return plain(before) !== plain(now)
 }
 
-/** T-SUM-1c: write what `id`'s DiagramDoc is owed into `handle` — a
+/** write what `id`'s DiagramDoc is owed into `handle` — a
  * document resolved AFTER the edit (by the drain, or by an open that attaches
  * it), so a field it holds with a value the edit never saw is written only if
  * no change to it is newer than the edit; otherwise the newer edit wins and
@@ -1396,7 +1692,7 @@ function settleOwedDiagramDocEdits(id: string, handle: DocHandle<DiagramDoc>): v
   }
 }
 
-/** T-SUM-1c: a field yielded to a newer edit takes the document's value in
+/** a field yielded to a newer edit takes the document's value in
  * this client's own copies — the store, the summary window and its bootstrap
  * — so neither the screen nor the next write pass (which writes the store
  * into the inbox and, for the active diagram, the document) brings the older
@@ -1451,7 +1747,7 @@ function stopOwedDiagramDocEdits(): void {
   resolvingOwedDiagramDocs.clear()
 }
 
-/** T-SUM-1c: every owed edit whose diagram is not the ATTACHED active one
+/** every owed edit whose diagram is not the ATTACHED active one
  * (flushWrite writes that document itself, step 3) goes to its DiagramDoc,
  * resolved for it: the document of a diagram whose open has not attached yet
  * (the first paint waits for the server's render), of one the user left
@@ -1523,7 +1819,7 @@ function drainOwedDiagramDocEdits(): void {
   }
 }
 
-/** T-SUM-1c: at the END of a write pass, the attached active document holds
+/** at the END of a write pass, the attached active document holds
  * what the pass wrote, and so does this client's registry meta for it. */
 function retireOwedActiveDiagramDocEdits(): void {
   if (!activeDiagramId || !activeDiagramHandle || !owedDiagramDocEdits.has(activeDiagramId)) return
@@ -1590,7 +1886,7 @@ class SummaryContractBootError extends Error {
 let workspaceContractStale = false
 let serverRegistryDiagrams: DiagramMeta[] = []
 const serverDiagramBootstraps = new Map<string, DiagramBootstrap>()
-/** T-SUM-1: the client's WRITE TARGET on a summary workspace — its own
+/** the client's WRITE TARGET on a summary workspace — its own
  * registry inbox, never the server-owned registry head. */
 let summaryRegistryWriteUrl: string | null = null
 /** Every inbox of this client loaded this session (the current one and any
@@ -1844,12 +2140,12 @@ export function __summaryRegistryMetasForTest(): DiagramMeta[] {
   return summaryRegistryMetas()
 }
 
-/** TEST-ONLY (T-SUM-1c): the diagram ids an edit is still owed to. */
-/** T-ORD-CREATE-LOSS: entries `localDiagramEdits` still owes (test probe). */
+/** TEST-ONLY: the diagram ids an edit is still owed to. */
+/** entries `localDiagramEdits` still owes (test probe). */
 export function __localDiagramEditsSizeForTest(): number {
   return localDiagramEdits.size
 }
-/** T-ORD-DOC-FIELDS: diagrams `localDocEdits` holds a record for (test probe). */
+/** diagrams `localDocEdits` holds a record for (test probe). */
 export function __localDocEditsSizeForTest(): number {
   return localDocEdits.size
 }
@@ -1858,7 +2154,7 @@ export function __owedDiagramDocEditsForTest(): string[] {
   return owedDiagramDocEdits.ids()
 }
 
-/** TEST-ONLY (T-SUM-1): the summary write state — session-local ids, the
+/** TEST-ONLY: the summary write state — session-local ids, the
  * write target and the inboxes loaded. */
 export function __summaryWriteStateForTest(): {
   local: string[]; target: string | null; inboxes: string[]; shards: string[]; shardOf: Record<string, string>
@@ -1872,7 +2168,7 @@ export function __summaryWriteStateForTest(): {
   }
 }
 
-/** TEST-ONLY (T-SUM-1 C, I2): the epoch hop's `assign` step alone — the
+/** TEST-ONLY: the epoch hop's `assign` step alone — the
  * session's ModelMeta handle replaced, nothing else. Production never calls
  * this; the hop does the same assignment (`swapEpoch`). */
 export function __replaceModelMetaHandleForTest(handle: DocHandle<ModelMeta> | null): void {
@@ -1974,7 +2270,7 @@ let bootLocalEdits: BootLocalEdits | null = null
 let bootBaselinesSeeded = false
 
 /**
- * G4-16l: the session's owner of the resident debt, from `startBridge` to
+ * the session's owner of the resident debt, from `startBridge` to
  * `stopBridge` — not the boot window's. Before it, the window's 200 ms retry
  * and its `pagehide` listener were what drove the debt, and closing the window
  * (a failed boot, a throw between the debt's note and its scheduled write) left
@@ -2007,7 +2303,7 @@ function attemptResidentDebtWrite(): ResidentDebtAttempt {
 }
 
 /**
- * G4-16l, case 3: the failed boot's write of its window debt, which never
+ * the large-workspace read-model work, case 3: the failed boot's write of its window debt, which never
  * throws (a throw from `writeModelShards` used to skip the rest of the catch —
  * its cleanup, the cached-root fallback and the `error` status — and leave
  * the loader on "connecting"). Not retried here: what stays owed is the
@@ -2031,7 +2327,7 @@ function tryWriteBootDebt(): 'written' | 'refused' | 'failed' {
 }
 
 /**
- * TEST SEAM (G4-16l): one synchronous throw at a named site, the next time it
+ * TEST SEAM: one synchronous throw at a named site, the next time it
  * runs. Inert in production: nothing outside a test arms it, and an empty map
  * is one size check per call.
  */
@@ -2051,11 +2347,11 @@ function faultPointForTest(site: BridgeFaultSiteForTest): void {
   onFire?.()
   throw new Error(`injected fault (${site})`)
 }
-/** TEST SEAM (G4-16l): this session's debt driver (null: no session). */
+/** TEST SEAM: this session's debt driver (null: no session). */
 export function __residentDebtDriverForTest(): ResidentDebtDriver | null {
   return residentDebtDriver
 }
-/** TEST SEAM (G4-16l, case 1): writes paused as a hop's latch pauses them,
+/** TEST SEAM: writes paused as a hop's latch pauses them,
  * without a hop. Inert in production: nothing outside a test calls it. */
 export function __pauseWritesAsByHopForTest(paused: boolean): void {
   writesPausedByHop = paused
@@ -2116,7 +2412,7 @@ function seedWriteBaselines(base: ReturnType<typeof useModelStore.getState>, sha
  * is the projection of the loaded shards (a reconcile from a store not
  * projected yet would delete what it does not show).
  *
- * Driven by the session's `residentDebtDriver` (G4-16l; the window's own
+ * Driven by the session's `residentDebtDriver` (the window's own
  * 50 ms then 200 ms timer before it): refused now — a hop's latch, a store not
  * (or no longer) the projection of the loaded shards — it is tried again on
  * the driver's backoff, past the window too when the boot failed inside it.
@@ -2155,7 +2451,7 @@ function writeBootModelNow(): boolean {
  * (measured in a manual test: a device that edits, reconnects and closes
  * while its boot still awaits the active diagram's freshness).
  *
- * G4-16l: the listener is the debt driver's, installed with the session and
+ * the listener is the debt driver's, installed with the session and
  * removed only when `wireConnectionStatus` installs the session's own (one
  * owner of the lifecycle at a time, so no double flush) or by `stopBridge`.
  * A failed boot keeps it: its catch used to remove it, and an edit its write
@@ -2169,7 +2465,7 @@ function watchBootLifecycle(): void {
  * The watch removed, and the window's local edits handed back (null: none).
  * Called by the boot that installed it only once that boot has checked it is
  * not superseded (a superseded boot taking it would take the NEXT boot's
- * window); a stop or a new watch removes it. G4-16l: it cancels nothing on the
+ * window); a stop or a new watch removes it. the large-workspace read-model work: it cancels nothing on the
  * debt's side — what is owed stays the session driver's.
  */
 function stopWatchingBootEdits(): BootLocalEdits | null {
@@ -2315,7 +2611,7 @@ function pendingDurabilityCount(): number {
   return pendingDurabilityDebts({
     // A rescue still owed is an edit the server does not show yet — never
     // "Synced" over it. Nor over a local write no document holds yet.
-    // T-DIAGDEF-2: nor over a WHOLE-MODEL diagram delete no document holds yet.
+    // nor over a WHOLE-MODEL diagram delete no document holds yet.
     // That plane journals no delete intent (`captureExplicitDeletes` is
     // boot-from-server only; the whole-model branch clears the intent and
     // counts on the registry write), so when the write cannot express it — a
@@ -2430,7 +2726,7 @@ const tombstoneDiagrams = new Set<string>()
 const unTombDiagrams = new Set<string>()
 /**
  * SESSION-CREATED diagrams whose removal `writeSummaryLocalRegistry` expressed
- * in the write-head shard (T-DIAGDEF (1)). Their deletion is as durable as a
+ * in the write-head shard (the diagram-definition fixes (1)). Their deletion is as durable as a
  * tombstone — the write head is the one document that listed them — but it is
  * deliberately NOT a tombstone (`planDiagramTombstones` defers them), so
  * `tombstoneDiagrams` drops them at that moment. Published to the store with
@@ -2466,12 +2762,12 @@ const smallCapture = new SmallCollectionCapture()
 const DIAGRAM_INTENT_KINDS = DIAGRAM_COLLECTION_INTENT_KINDS
 const diagramCapture = new DiagramCollectionCapture()
 const stubCapture = new DiagramStubCapture()
-/** T-ORD-CREATE-LOSS: what this session changed in the diagrams slice — the
+/** what this session changed in the diagrams slice — the
  * only removals and the only meta fields the registry write pass may express
  * from the store (`localDiagramEdits.ts`). Fed by `onStoreChange`, local
  * changes only. */
 const localDiagramEdits = new LocalDiagramEdits()
-/** T-ORD-DOC-FIELDS: what this session changed in each diagram's DiagramDoc
+/** what this session changed in each diagram's DiagramDoc
  * fields, down to the leaf — under boot-from-server the only places flushWrite
  * writes into the open document from the store (`localDocEdits.ts`). Fed by
  * `onStoreChange`, local changes only, and by the replays that re-express
@@ -2557,7 +2853,7 @@ function byIdMap<T extends { id: string }>(items: readonly T[]): Record<string, 
  * conflict that hides the loser's puts — otherwise create, then reconcile the
  * RE-READ proxy (`local/no-detached-container-write`). The map's schema is the
  * collection's (`COLLECTION_SCHEMAS[key]`): an absent id is deleted, an
- * entity's unknown fields are kept (V0-08).
+ * entity's unknown fields are kept.
  */
 function reconcileMapField(doc: object, key: EntityCollection, target: Record<string, unknown>): void {
   const fields = doc as Record<string, unknown>
@@ -2658,7 +2954,7 @@ function attachShardListener(handle: DocHandle<RegistryShard>): void {
   const handler = (): void => {
     scheduleDiagramAbsenceSweep()
     reprojectFromChange()
-    // T-DIAGDEF-2: a shard moving is the likeliest moment a held
+    // a shard moving is the likeliest moment a held
     // whole-model delete can be expressed — at once, not at the next retry.
     if (!bfsActive && !workspaceContractStale && localDiagramHold.heldDeletions > 0) scheduleWrite('normal')
   }
@@ -2750,7 +3046,7 @@ function rescueClearedOverlayEdits(handle: DocHandle<unknown>, payload: DocHandl
  * boot, and counted as a durability debt (the badge says "Saving", not
  * "Synced") until an attempt finds nothing owed: her fields are in the
  * documents, or a later write superseded them, or the entity was tombstoned.
- * The browser that never comes back is the server's (G4-16k).
+ * The browser that never comes back is the server's.
  */
 type PendingOverlayRescue = StoredOverlayRescue
 const pendingOverlayRescues = new Map<string, PendingOverlayRescue>()
@@ -2760,7 +3056,6 @@ const pendingOverlayRescues = new Map<string, PendingOverlayRescue>()
  * before memory has READ it deletes it. */
 let overlayRescuesHydrated = false
 let overlayRescueRemovalsOwed: PendingOverlayRescue[] = []
-const OVERLAY_RESCUES_KEY = 'overlay-clear-rescues:v1'
 /** How long a rescue waits for its entity (its folded copy still syncing). */
 const OVERLAY_RESCUE_WAIT_MS = 7 * 24 * 60 * 60_000
 /** Between two attempts while any is owed. */
@@ -2776,7 +3071,7 @@ let overlayRescuePersistence: Promise<void> = Promise.resolve()
  * wait.
  */
 function persistOverlayRescues(upserts: readonly PendingOverlayRescue[], removals: readonly PendingOverlayRescue[]): void {
-  const store = durableLedgerStore ?? workspaceKvStore()
+  const store = durableLedgerStore ?? durabilityKvStore()
   let removing = [...removals]
   if (!overlayRescuesHydrated) {
     overlayRescueRemovalsOwed.push(...removing)
@@ -2959,7 +3254,7 @@ async function ensureModelSharded(): Promise<boolean> {
 
   if (root.modelMetaUrl && isValidAutomergeUrl(root.modelMetaUrl)) {
     modelMetaHandle = await findModelMetaHandle(root.modelMetaUrl)
-    // T-SUM-1 C (I2): an inbox installed (or minted) before the ModelMeta
+    // the server-owned registry C (I2): an inbox installed (or minted) before the ModelMeta
     // resolved — `installRecordedRegistryInbox` runs earlier in the boot — is
     // declared now, not at the next session.
     declarePendingRegistryInboxes()
@@ -3090,7 +3385,7 @@ async function ensureModelSharded(): Promise<boolean> {
   return true
 }
 
-// ── THE LIVE EPOCH HOP: the ports (G4-16f; state machine in epochHop.ts) ──
+// ── THE LIVE EPOCH HOP: the ports (state machine in epochHop.ts) ──
 //
 // The server periodically recreates the ModelMeta and the base shards without
 // history (an epoch) and repoints `root.modelMetaUrl`; late writes on the
@@ -3519,7 +3814,7 @@ async function swapEpoch(next: EpochHandles, retired: readonly string[] = []): P
   // pointer held on the meta it left. A cut shard of this browser's is an epoch
   // document like the others now.
   for (const url of cutOwn) locallyCreatedModelShardUrls.delete(url)
-  // T-SUM-1 C (I2): this browser's inboxes are declared in the meta it now
+  // the server-owned registry C (I2): this browser's inboxes are declared in the meta it now
   // writes, whatever the meta it left knew of them.
   declarePendingRegistryInboxes()
   const nextPredecessor = predecessorIdOf(next.meta.doc())
@@ -3553,7 +3848,7 @@ async function swapEpoch(next: EpochHandles, retired: readonly string[] = []): P
   void refreshOverrides()
 }
 
-// ── BATCH RE-APPLY: the bridge's ports (G4-16f; controller in
+// ── BATCH RE-APPLY: the bridge's ports (the model-epoch design; controller in
 // epochOverridesController.ts) ──────────────────────────────────────────────
 
 /** The Automerge actors this browser profile wrote with (whose override
@@ -3915,7 +4210,7 @@ function epochHopPorts(): EpochHopPorts<EpochHandles> {
     },
     log(event) {
       markClientTimeline(String(event.event), timelineDetail(event))
-      // Diagnostics (B1 convergence): the hop's own timeline, wall-clock so
+      // Diagnostics: the hop's own timeline, wall-clock so
       // it lines up with the server's trigger trace. Bounded.
       hopTrace.push({ t: Date.now(), ...event })
       if (hopTrace.length > HOP_TRACE_MAX) hopTrace.splice(0, hopTrace.length - HOP_TRACE_MAX)
@@ -4274,7 +4569,7 @@ export function epochHopProbe(objectId?: string): {
     followRepresentWaits: [...followRepresentWaits],
     overlayRescuesPending: pendingOverlayRescues.size,
     residentPendingWrites: residentPendingWrites.size,
-    // G4-16l: the debt's owner, the boot window, and whether a boot runs.
+    // the debt's owner, the boot window, and whether a boot runs.
     residentDebt: residentDebtDriver ? { ...residentDebtDriver.state(), writer: residentDebtWriter } : null,
     bootEditWatchActive: bootEditWatch !== null,
     bridgeStarted: started,
@@ -4446,7 +4741,7 @@ function publishModelShardReference(field: 'objectShardUrls' | 'connectionShardU
       // Through `modelMetaUrls.ts`, text or scalar by the marker.
       writeMetaUrls(m, field, [...(readMetaUrls(m, field) ?? []), handle.url])
     })
-    // G4-16f: journaled too, until the server acknowledges the shard — written
+    // journaled too, until the server acknowledges the shard — written
     // offline into a meta a roll then supersedes, the pointer would otherwise
     // reach no tab booted after it. The first change's hash, read while the
     // shard's history is this one creation — the resume asks about it.
@@ -4492,7 +4787,7 @@ function writeHeldReference(reference: DeferredReference, epoch: number): boolea
     // the epoch bump in startBridge), so the epoch test above already rules
     // out another root, and a resumed entry for another root is given up
     // before it is held (resumeHeldReferences).
-    // T-SUM-1 (1): a held "write head" (queued by an older build) is never
+    // the server-owned registry (1): a held "write head" (queued by an older build) is never
     // written into the root — the client does not mint the registry head. It
     // is declared as this client's inbox, which the server folds.
     // Under the SUMMARY contract the same holds for a classic overflow shard
@@ -5737,7 +6032,7 @@ async function resumeModelShardEntries(
     lost: 'its objects are lost to this workspace',
     isPublished: (reference) => {
       const field = reference.field as 'objectShardUrls' | 'connectionShardUrls'
-      // Through `modelMetaUrls.ts`, never the raw field (G4-16f): on a
+      // Through `modelMetaUrls.ts`, never the raw field: on a
       // scalar-ruled ModelMeta — every epoch meta — the raw text
       // field is the frozen mirror, which never names a shard published
       // after the epoch's birth, so a held pointer would be re-published.
@@ -5796,9 +6091,9 @@ async function resumeDeferredRegistryShardReferences(root: DocHandle<RootDoc>): 
       attachShardListener(handle)
       // This browser chose it as the write head; its own metas live there.
       // An older build minted it as a summary "write head"; it is this
-      // client's INBOX now (T-SUM-1), published into ModelMeta, not the root.
+      // client's INBOX now, published into ModelMeta, not the root.
       if (registrySummaryOnly) {
-        // T-SUM-1: this browser's own document — its inbox now (writable by it).
+        // this browser's own document — its inbox now (writable by it).
         // Never a document the root lists: those are fenced baseline shards.
         if (!doc?.shardUrls.includes(handle.url)) {
           if (reference.writeHead || !summaryRegistryWriteUrl) summaryRegistryWriteUrl = handle.url
@@ -5967,6 +6262,102 @@ function retainRetiredOverlayHandle(
   activeDocumentShare.pin(handle.documentId, 'edits-overlay-pending')
 }
 
+/**
+ * the server answered `overlayReaped` for documents this tab
+ * still owes — retired overlay segments of a summary workspace, taken out by
+ * the static reaper after their retention AND its floor
+ * (`server/src/readModel/staticPlaneReaper.ts`). The server stores nothing
+ * sent to them and applies nothing (they are admitted nowhere), so retrying
+ * would leave the badge on "Saving…" for ever and the edits unapplied.
+ * REROUTED instead: every unconfirmed entity intent they carry goes back to
+ * the journal as CARRIED, and the conflict-averse replay writes it into the
+ * current head wherever nobody changed the field since — another user's later
+ * edit wins. The documents leave the durability ledger, their
+ * pins and the overlay batch journal; nothing else depended on them.
+ */
+/** Session state: the overlay documents the server answered `overlayReaped`. */
+const reapedOverlayDocumentIds = new Set<string>()
+let reapedHeadRetryTimer: ReturnType<typeof setTimeout> | null = null
+let reapedHeadRetries = 0
+
+/** Review M2: until this tab's ModelMeta has merged the server's rotations,
+ * its write head can still BE a reaped document — then the replay would read
+ * the user's own offline value as `current`, call the intent satisfied and
+ * forget it, or write it into the reaped head again. */
+function localWriteHeadIsReaped(): boolean {
+  if (reapedOverlayDocumentIds.size === 0) return false
+  // The HANDLES the replay writes through and reads batch ids from, not only
+  // ModelMeta's pointers (round-2 review B1): ModelMeta can name the new head
+  // while `ensureOverlayHandles` (rAF, then a flush) still holds the reaped one.
+  for (const handle of [editsObjectShardHandle, editsConnectionShardHandle]) {
+    if (handle && reapedOverlayDocumentIds.has(handle.documentId)) return true
+  }
+  const doc = modelMetaHandle?.doc()
+  if (!doc) return false
+  for (const field of ['editsObjectShardUrl', 'editsConnectionShardUrl'] as const) {
+    const url = readMetaUrl(doc, field)
+    if (url && reapedOverlayDocumentIds.has(url.slice('automerge:'.length))) return true
+  }
+  return false
+}
+
+/** True (and a retry armed: every 2 s for two minutes, then every 30 s, for
+ * as long as it lasts — resident mode has no other trigger on a head change)
+ * while the local write head is a reaped document; the replays defer on it.
+ * The retry is always the NORMAL replay of the current mode: a degraded
+ * request it replaced must not be the one that runs (round-2 review). */
+function deferReplayWhileHeadIsReaped(): boolean {
+  if (!localWriteHeadIsReaped()) {
+    reapedHeadRetries = 0
+    return false
+  }
+  if (!reapedHeadRetryTimer) {
+    reapedHeadRetries += 1
+    reapedHeadRetryTimer = setTimeout(() => {
+      reapedHeadRetryTimer = null
+      if (bfsActive) void maybeReplayEntityIntents()
+      else void maybeReplayEntityIntentsResident()
+    }, reapedHeadRetries <= 60 ? 2_000 : 30_000)
+  }
+  return true
+}
+
+function rerouteReapedOverlays(answers: readonly unknown[]): void {
+  const reaped = new Set<string>()
+  for (const answer of answers) {
+    const { documentId, overlayReaped } = answer as { documentId?: unknown; overlayReaped?: unknown }
+    if (overlayReaped === true && typeof documentId === 'string') reaped.add(documentId)
+  }
+  if (reaped.size === 0) return
+  for (const documentId of reaped) reapedOverlayDocumentIds.add(documentId)
+  const workspaceKey = workspaceRefKey(currentRef)
+  const requeued = pendingEntityIntents.requeueSentCarriedBy(workspaceKey, reaped)
+  durableHeads.forget([...reaped] as DocumentId[])
+  for (const documentId of reaped) activeDocumentShare.unpin(documentId as DocumentId, 'durability-pending')
+  queueDurableLedgerPersistence()
+  const batches = overlayBatchJournal.pending(workspaceKey)
+    .filter((entry) => reaped.has(entry.documentId))
+    .map((entry) => entry.batchId)
+  if (batches.length) {
+    overlayBatchJournal.terminal(batches)
+    void persistOverlayBatchJournal(durabilityKvStore(), workspaceKey).catch((error: unknown) => {
+      console.warn('overlay batch journal could not be persisted after a reaped head', error)
+    })
+  }
+  releaseAcknowledgedRetiredOverlayHandles()
+  if (requeued.length) {
+    persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
+    if (bfsActive) void maybeReplayEntityIntents()
+    else void maybeReplayEntityIntentsResident()
+  }
+  console.info(JSON.stringify({
+    event: 'overlay.reaped_rerouted',
+    documents: reaped.size,
+    intents: requeued.length,
+    batches: batches.length,
+  }))
+}
+
 function releaseAcknowledgedRetiredOverlayHandles(): void {
   const workspaceKey = workspaceRefKey(currentRef)
   for (const [documentId] of retiredOverlayHandles) {
@@ -6003,7 +6394,7 @@ async function reconcileOverlayBatchAcknowledgements(): Promise<void> {
   }
   if (!terminal.length) return
   overlayBatchJournal.terminal(terminal)
-  await persistOverlayBatchJournal(workspaceKvStore(), workspaceKey)
+  await persistOverlayBatchJournal(durabilityKvStore(), workspaceKey)
   releaseAcknowledgedRetiredOverlayHandles()
   markClientTimeline('overlay.batch.acknowledged', { batches: terminal.length })
 }
@@ -6235,10 +6626,10 @@ async function replaySmallCollectionIntents(): Promise<void> {
             ? { ...diagram, groupIds: diagram.groupIds.filter((id) => !deletedGroupIds.has(id)) }
             : diagram)
           : s.diagrams
-        // T-ORD-CREATE-LOSS: the strip is this browser's
+        // the strip is this browser's
         // replayed delete, under withRemote — owed to the registry pass.
         if (!registrySummaryOnly && diagrams !== s.diagrams) localDiagramEdits.note(s.diagrams, diagrams)
-        // T-ORD-DOC-FIELDS: and to the open DiagramDoc's composition.
+        // and to the open DiagramDoc's composition.
         if (diagrams !== s.diagrams) noteLocalDocEdits(s, { ...s, diagrams })
         useModelStore.setState({ groups, domains, tags, decisionRecords, diagrams })
         smallCapture.seed({
@@ -6278,7 +6669,7 @@ async function replaySmallCollectionIntents(): Promise<void> {
     // follow a mid-flight workspace switch into the NEW workspace's
     // namespace — the old journal serialization (often empty) deleting the
     // new workspace's fresh tab key.
-    const persistStore = workspaceKvStore()
+    const persistStore = durabilityKvStore()
     await forgetIntentsOnceDurable(
       () => repo.flush([metaHandle.documentId]),
       forgetForMode,
@@ -6435,7 +6826,7 @@ async function replayDiagramCollectionIntents(): Promise<void> {
     }
     // Store captured eagerly — same mid-flight-switch rationale as the
     // small-collection replay above.
-    const persistStore = workspaceKvStore()
+    const persistStore = durabilityKvStore()
     await forgetIntentsOnceDurable(
       () => repo.flush([handle.documentId]),
       forgetForMode,
@@ -6581,7 +6972,7 @@ async function replayDiagramStubIntents(): Promise<void> {
           localDiagramHold.noteCreated(diagrams, s.diagrams)
           if (registrySummaryOnly) for (const diagram of created) captureSummaryLocalDiagram(diagram)
         }
-        // T-SUM-1 defect (a): a replayed creation whose diagram is ALREADY on
+        // the server-owned registry defect (a): a replayed creation whose diagram is ALREADY on
         // screen (its own local DiagramDoc reopened it) is not in the server's
         // registry and not session-local — nothing would ever write its meta.
         // Adopt it, so `writeSummaryLocalRegistry` places it in the inbox.
@@ -6604,12 +6995,12 @@ async function replayDiagramStubIntents(): Promise<void> {
             if (currentMetaStubs.has(id)) summaryLocalDiagramIds.add(id)
           }
         }
-        // T-ORD-CREATE-LOSS: the replay re-expresses THIS
+        // the replay re-expresses THIS
         // browser's journaled edits — under `withRemote`, which
         // `onStoreChange` skips — so they are owed to the registry pass here,
         // or a replayed rename or delete would never reach the shards.
         if (!registrySummaryOnly) localDiagramEdits.note(s.diagrams, diagrams, [], plan.replayDeletes)
-        // T-ORD-DOC-FIELDS: and to the DiagramDoc fields it patches.
+        // and to the DiagramDoc fields it patches.
         noteLocalDocEdits(s, { ...s, diagrams })
         useModelStore.setState({ diagrams })
         stubCapture.seed(diagrams)
@@ -6621,7 +7012,7 @@ async function replayDiagramStubIntents(): Promise<void> {
     // the next flush writes the metas, and its planDiagramStubAck retires
     // them against what was actually written.
     const shardDocIds = shardHandles.map((shardHandle) => shardHandle.documentId)
-    const persistStore = workspaceKvStore()
+    const persistStore = durabilityKvStore()
     const sentWorkspace = documentsWorkspaceKey()
     await forgetIntentsOnceDurable(
       () => repo.flush(shardDocIds),
@@ -6655,6 +7046,7 @@ async function replayDiagramStubIntents(): Promise<void> {
  * silently instead of injecting workspace A's intents into B's state.
  */
 async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }): Promise<void> {
+  if (deferReplayWhileHeadIsReaped()) return
   if (entityIntentReplaying) {
     // Remember the request instead of dropping it (durableAckFollowUp's
     // pattern): a normal replay arriving while a degraded one still awaits
@@ -6681,7 +7073,7 @@ async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }):
     // either, and each pass self-guards on its carrier being resident.
     scheduleDiagramCollectionReplay()
     scheduleDiagramStubReplay()
-    // T-SUM-1 defect (a): once per session, the journal-independent re-homing
+    // the server-owned registry defect (a): once per session, the journal-independent re-homing
     // of registry entries a fenced document holds (see the function).
     if (registrySummaryOnly && rehomedEpoch !== epoch) {
       rehomedEpoch = epoch
@@ -6721,12 +7113,16 @@ async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }):
     if (intents.length === 0) return
     // Batch ids carried by the resolved shards — membership proves an intent's
     // write happened, so it is acknowledged without any value comparison.
+    // A REAPED document's batch ids prove nothing: the server never had
+    // what it holds since.
     const objectBatchIds = new Set<string>()
     for (const handle of editsObjectSegmentHandles) {
+      if (reapedOverlayDocumentIds.has(handle.documentId)) continue
       for (const id of handle.doc()?.writeBatchIds ?? []) objectBatchIds.add(id)
     }
     const connectionBatchIds = new Set<string>()
     for (const handle of editsConnectionSegmentHandles) {
+      if (reapedOverlayDocumentIds.has(handle.documentId)) continue
       for (const id of handle.doc()?.writeBatchIds ?? []) connectionBatchIds.add(id)
     }
     // Current values from DURABILITY WITNESSES only: the materialized overlay
@@ -6771,12 +7167,12 @@ async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }):
     }
     const witnessObjectIds: string[] = []
     const witnessConnectionIds: string[] = []
-    // T-SUM-2b: the batch of every stamped upsert the loaded segments do not
+    // the batch of every stamped upsert the loaded segments do not
     // carry. The server is asked whether it ever received it — the only proof
     // left once a rotation, a fold or a compaction took the segment out of
     // sight, and the one that stops a replay from undoing what followed the
     // write (a colleague's deletion: the entity came back, measured on both
-    // planes, T-SUM-2b).
+    // planes, the arrival-watermark work).
     const witnessBatchIds = new Set<string>()
     // Captured with `intents`: an id dirty NOW is skipped below, so it must
     // stay in flight for the planner even if a write consumes it during the
@@ -6894,10 +7290,10 @@ async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }):
       // SENT, not forgotten: the witness may be the local overlay
       // (`markReplayedSent`).
       markReplayedSent(workspaceKey, plan.satisfied, sentWorkspace, carriers as DocumentId[], epoch)
-      persistEntityIntentsNow(workspaceKvStore(), workspaceKey)
+      persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
     }
     // Not silent: these are the user's intents, deliberately not replayed
-    // because a durable deletion wins over them (T-SUM-2b).
+    // because a durable deletion wins over them.
     if (plan.droppedDeleted > 0) {
       markClientTimeline('entity-intents.replay-dropped-deleted', { dropped: plan.droppedDeleted })
       console.warn(`entity intent replay: ${plan.droppedDeleted} edit(s) of entities deleted since were not replayed (a durable deletion wins)`)
@@ -7024,6 +7420,7 @@ function residentCarrierDocumentIds(): DocumentId[] | null {
  * once the resident flush has landed and store == doc again.
  */
 async function maybeReplayEntityIntentsResident(): Promise<void> {
+  if (deferReplayWhileHeadIsReaped()) return
   if (entityIntentReplaying) {
     entityIntentResidentFollowUp = true
     return
@@ -7133,7 +7530,7 @@ async function maybeReplayEntityIntentsResident(): Promise<void> {
       if (epoch !== durableAckEpoch) return
       // SENT, not forgotten: the witness is the local model (`markReplayedSent`).
       markReplayedSent(workspaceKey, plan.satisfied, sentWorkspace, carriers as DocumentId[], epoch)
-      persistEntityIntentsNow(workspaceKvStore(), workspaceKey)
+      persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
     }
     // Interleave guard: skip an upsert whose STORE value already
     // diverged from the doc value the plan merged against — injecting it would
@@ -7222,7 +7619,7 @@ async function maybeReplayEntityIntentsResident(): Promise<void> {
         markIntentsSent(workspaceKey, kind, [id], revision, sentWorkspace, carriers as DocumentId[], epoch)
       }
     }
-    persistEntityIntentsNow(workspaceKvStore(), workspaceKey)
+    persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
     // Latch AFTER the flush succeeded, and only when nothing was left behind —
     // a latch set before the flush would let any flush failure kill the
     // session's reconnect retry.
@@ -7502,7 +7899,7 @@ function writeEditsShards(): void {
       dirtyObjectIds.delete(id)
     }
     objectOverlayWrites += 1
-    void persistOverlayBatchJournal(workspaceKvStore(), workspaceRefKey(currentRef))
+    void persistOverlayBatchJournal(durabilityKvStore(), workspaceRefKey(currentRef))
     // Stamp the intents this batch expressed and persist the stamp NOW: if the
     // tab dies after the doc write but before the acknowledgement below, the
     // replay finds batchId ∈ shard.writeBatchIds and acknowledges without
@@ -7510,7 +7907,7 @@ function writeEditsShards(): void {
     pendingEntityIntents.markWritten(
       workspaceRefKey(currentRef), 'object', wroteObj.map((o) => o.id), intentRevision, batchId,
     )
-    persistEntityIntentsNow(workspaceKvStore(), workspaceRefKey(currentRef))
+    persistEntityIntentsNow(durabilityKvStore(), workspaceRefKey(currentRef))
     acknowledgeEntityIntentBatch(
       'object',
       wroteObj.map((o) => o.id),
@@ -7548,11 +7945,11 @@ function writeEditsShards(): void {
       dirtyConnectionIds.delete(id)
     }
     connectionOverlayWrites += 1
-    void persistOverlayBatchJournal(workspaceKvStore(), workspaceRefKey(currentRef))
+    void persistOverlayBatchJournal(durabilityKvStore(), workspaceRefKey(currentRef))
     pendingEntityIntents.markWritten(
       workspaceRefKey(currentRef), 'connection', wroteConn.map((c) => c.id), intentRevision, batchId,
     )
-    persistEntityIntentsNow(workspaceKvStore(), workspaceRefKey(currentRef))
+    persistEntityIntentsNow(durabilityKvStore(), workspaceRefKey(currentRef))
     acknowledgeEntityIntentBatch(
       'connection',
       wroteConn.map((c) => c.id),
@@ -7859,7 +8256,7 @@ function detectEdits(): void {
         workspaceKey, 'object', o.id, o,
         renderedObjects.get(o.id) ?? hydratedForEdit.get(o.id) ?? lastWrittenObj.get(o.id),
       )
-      // T-SUM-2b: the one upsert a replay may still lift a tombstone for.
+      // the one upsert a replay may still lift a tombstone for.
       if (reAddedObject) pendingEntityIntents.markReAdded(workspaceKey, 'object', o.id)
       intentsRecorded = true
     } else if (reAddedObject) {
@@ -7969,8 +8366,8 @@ function detectEdits(): void {
   const persistImmediately = smallOutcome.persistImmediately
     || diagramOutcome.persistImmediately
     || stubOutcome.persistImmediately
-  if (newIntentKey || persistImmediately) persistEntityIntentsNow(workspaceKvStore(), workspaceKey)
-  else if (intentsRecorded) schedulePersistEntityIntents(workspaceKvStore(), workspaceKey)
+  if (newIntentKey || persistImmediately) persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
+  else if (intentsRecorded) schedulePersistEntityIntents(durabilityKvStore(), workspaceKey)
   // Groups are written whole into ModelMeta by writeSmallCollections rather than
   // through the per-entity overlay, so there is no dirty set to feed here — this
   // exists purely so a projection cannot undo an edit that has not been flushed
@@ -8027,7 +8424,7 @@ function captureExplicitDeletes(state: ModelStoreSnapshot): void {
     || state.pendingDeletedDiagramIds.length) {
     // Immediate, not debounced: deletes are rare, discrete actions, and a hard
     // kill fires no pagehide — no reason to leave even a 50 ms capture window.
-    persistEntityIntentsNow(workspaceKvStore(), workspaceKey)
+    persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
   }
   for (const id of state.pendingDeletedGroupIds) tombstoneGroups.add(id)
   clearExplicitDeleteIntents()
@@ -8128,7 +8525,7 @@ export function tombstoneObjectOffWindow(id: string): void {
   unTombObjects.delete(id)
   deleteObjectFromOverlaySegments(id)
   pendingEntityIntents.recordDelete(workspaceRefKey(currentRef), 'object', id)
-  persistEntityIntentsNow(workspaceKvStore(), workspaceRefKey(currentRef))
+  persistEntityIntentsNow(durabilityKvStore(), workspaceRefKey(currentRef))
   scheduleWrite()
 }
 
@@ -8143,7 +8540,7 @@ export function tombstoneConnectionOffWindow(id: string): void {
   unTombConnections.delete(id)
   deleteConnectionFromOverlaySegments(id)
   pendingEntityIntents.recordDelete(workspaceRefKey(currentRef), 'connection', id)
-  persistEntityIntentsNow(workspaceKvStore(), workspaceRefKey(currentRef))
+  persistEntityIntentsNow(durabilityKvStore(), workspaceRefKey(currentRef))
   scheduleWrite()
 }
 
@@ -8280,7 +8677,7 @@ function buildDiagramsArray(): Diagram[] {
     return resolveDiagramProjection(meta, activeDiagramId, activeDoc, bootstrap?.diagram)
   })
   // Keep a just-created diagram that has not reached a registry shard yet —
-  // otherwise this projection is what deletes it. T-SUM-1c: and a local edit
+  // otherwise this projection is what deletes it. the owed DiagramDoc edits work: and a local edit
   // no DiagramDoc holds yet stays on screen — the registry meta projected
   // here can predate it (the open of a new diagram projected the default name
   // back over a rename the debounced flush had not written: measured).
@@ -8318,7 +8715,7 @@ function rebuildRegistryIndex(): void {
       if (tombstoneDiagrams.has(meta.id)) continue
       docUrlById.set(meta.id, unpublishedDiagramDocs.resolve(meta.id, meta.docUrl))
     }
-    // T-SUM-1 C (M5): this browser's INBOXES last, so they take precedence.
+    // the server-owned registry C (M5): this browser's INBOXES last, so they take precedence.
     // Once the server folds an own creation, the head lists it too; a head
     // that installed after the inbox (late in the boot) used to take the
     // index, and a deletion then skipped the inbox — the entry stayed in both.
@@ -8894,7 +9291,7 @@ function detachActive(): void {
 }
 
 function attachActive(id: string, handle: DocHandle<DiagramDoc>): void {
-  // T-SUM-1c: an edit still owed to this document — made before
+  // an edit still owed to this document — made before
   // the open, read back from an earlier session — goes through the recency
   // rule NOW, before the projection the attach runs and before any active
   // write, which would otherwise carry the overlaid older value into the
@@ -8903,7 +9300,7 @@ function attachActive(id: string, handle: DocHandle<DiagramDoc>): void {
   // Not retired here: the window meta the projection reads may still predate
   // the edit until the next write pass (the end of which retires it).
   if (registrySummaryOnly) settleOwedDiagramDocEdits(id, handle)
-  // T-ORD-DOC-FIELDS: only this document is written from now on. What was
+  // only this document is written from now on. What was
   // noted for the outgoing diagram was written by the flush its switch forced;
   // an edit of a diagram that was not open (a list view's layout, a delete
   // touching every diagram) is not written into its DiagramDoc by step 3 at
@@ -8968,7 +9365,21 @@ async function switchActiveDiagram(
         failureStage = 'meta'
         const finishMeta = startClientTimelineMeasure('diagram.meta')
         try {
-          const bootstrap = await (prepared.bootstrap ?? fetchDiagramMeta(id))
+          let bootstrap: DiagramBootstrap | undefined
+          try {
+            bootstrap = await (prepared.bootstrap ?? fetchDiagramMeta(id))
+          } catch (error) {
+            // the server does not respond — a diagram
+            // outside this session's window opens from the COMPLETE offline
+            // copy (its stub; its DiagramDoc is in the local store), or the
+            // open fails exactly as before. Never over an answer the server
+            // gave: a 404 is `undefined` above and stays "not found".
+            const fromCopy = isDiagramMetaServerUnreachable(error)
+              ? await diagramBootstrapFromOfflineCopy(id).catch(() => undefined)
+              : undefined
+            if (!fromCopy) throw error
+            bootstrap = fromCopy
+          }
           finishMeta({ found: Boolean(bootstrap) })
           if (activeDiagramId !== id) return undefined
           if (bootstrap) {
@@ -9137,7 +9548,7 @@ function touchedDiagramIds<T>(previous: readonly T[], next: readonly T[], diagra
 }
 
 /**
- * T-ORD-DOC-FIELDS: note in `localDocEdits` what one LOCAL change of the
+ * note in `localDocEdits` what one LOCAL change of the
  * store did to each diagram's DiagramDoc-shaped value (its fields, its
  * comments, its flows; lower roll-ups excluded, as step 3 excludes them). A
  * diagram that leaves the slice owes nothing more; one that enters it is
@@ -9211,7 +9622,7 @@ function findOrCreateShardForNew(): RegistryShardSelection {
   return { handle: newHandle, created: true }
 }
 
-/** T-SUM-1 exit (1): a summary-only client writes new diagrams into ITS OWN
+/** a summary-only client writes new diagrams into ITS OWN
  * registry INBOX — never into an immutable baseline shard, and never into the
  * registry head, which only the SERVER writes, rotates and names in the root
  * (`foldRegistryInboxNow` / `rotateRegistryHead`, server
@@ -9250,7 +9661,7 @@ function publishRegistryInbox(handle: DocHandle<RegistryShard>): void {
   void workspaceKvStore().set(REGISTRY_INBOX_KEY, handle.url).catch((error) => {
     console.warn('registry inbox url could not be remembered; the next session opens another', error)
   })
-  // T-SUM-1 C (I2): owed until declared. Milestone A declared it once, into
+  // the server-owned registry C (I2): owed until declared. Milestone A declared it once, into
   // the ModelMeta handle of the moment, and dropped it when there was none
   // yet or when a hop replaced it during the flush: the server never enrolled
   // the inbox, while the client released its intents on the inbox's own
@@ -9267,7 +9678,7 @@ function publishRegistryInbox(handle: DocHandle<RegistryShard>): void {
   })
 }
 
-/** T-SUM-1 C (I2): this session's inboxes not yet declared in ModelMeta, and
+/** the server-owned registry C (I2): this session's inboxes not yet declared in ModelMeta, and
  * whether each is flushed locally (only then may the pointer be written). */
 const undeclaredInboxes = new Map<string, boolean>()
 
@@ -9451,7 +9862,7 @@ function captureSummaryLocalDiagram(diagram: Diagram): void {
   )
 }
 
-/** T-SUM-1 C (I1): this session's strictly increasing inbox stamp clock. */
+/** the server-owned registry C (I1): this session's strictly increasing inbox stamp clock. */
 const nextInboxStamp = createInboxStampClock()
 
 /** A plain copy of a registry meta read from a document, or undefined. */
@@ -9473,7 +9884,7 @@ function writeSummaryLocalRegistry(
     const locatedHandle = shardUrl
       ? shardHandles.find((handle) => handle.url === shardUrl)
       : undefined
-    // T-SUM-1 (1): only this client's INBOX is written. A meta found in the
+    // the server-owned registry (1): only this client's INBOX is written. A meta found in the
     // server's head (loaded as a read-only witness, or written there by an
     // older build) is re-expressed: an update into the inbox (the fold
     // forwards it to that head), a deletion through the ModelMeta tombstone.
@@ -9502,13 +9913,13 @@ function writeSummaryLocalRegistry(
         const at = nextInboxStamp()
         changeAndTrack(existingHandle, (shard) => {
           delete shard.diagrams[id]
-          // T-SUM-1 C (I1): the deletion's recency; the field stamps stay.
+          // the server-owned registry C (I1): the deletion's recency; the field stamps stay.
           stampInboxFields(shard, id, [INBOX_DELETED_STAMP], at)
         })
         acknowledgeEntityIntentBatch('diagram', [id], deleteRevision, existingHandle.documentId)
       } else if (pendingEntityIntents.pendingOp(workspaceRefKey(currentRef), 'diagram', id) === 'delete') {
         const workspaceKey = workspaceRefKey(currentRef)
-        const kvStore = workspaceKvStore()
+        const kvStore = durabilityKvStore()
         void forgetIntentsOnceDurable(
           () => Promise.resolve(),
           () => pendingEntityIntents.acknowledge(workspaceKey, 'diagram', [id], deleteRevision),
@@ -9530,7 +9941,7 @@ function writeSummaryLocalRegistry(
       tombstoneDiagrams.delete(id)
       unTombDiagrams.delete(id)
       // …but NOT the published deletion: the server-paged list hides a card
-      // only behind the store's `deletedDiagramIds` (T-DIAGDEF (1)).
+      // only behind the store's `deletedDiagramIds` (the diagram-definition fixes (1)).
       retiredSessionDiagramIds.add(id)
       publishDiagramTombstones()
       summaryLocalDiagramIds.delete(id)
@@ -9552,7 +9963,7 @@ function writeSummaryLocalRegistry(
       },
       docUrl,
     )
-    // T-SUM-1c: the in-memory window (what a projection of this diagram
+    // the in-memory window (what a projection of this diagram
     // shows while it is not the active one: its bootstrap) follows the store
     // on EVERY pass, the gated one included. Left at the value
     // `captureSummaryLocalDiagram` gave it at the creation, the next open's
@@ -9567,7 +9978,7 @@ function writeSummaryLocalRegistry(
     // Both branches below place the meta in the write head.
     unpublishedDiagramDocs.forget(id)
 
-    // T-SUM-1 C (I1): the fields this write EDITS are stamped — those that
+    // the server-owned registry C (I1): the fields this write EDITS are stamped — those that
     // differ from this inbox's own value AND from the meta another registry
     // document (the head witness) holds: a value adopted from another writer
     // is not this client's edit (`inboxWriteStampFields`). Any loaded non-inbox
@@ -9685,7 +10096,7 @@ const DOC_COMPOSITION_FIELDS: readonly DiagramMetaStoreField[] = ['objectIds', '
 /** The scalars whose authority is the registry meta on an ordinary workspace. */
 const META_SCALAR_FIELDS: readonly ('name' | 'type' | 'parentObjectId')[] = ['name', 'type', 'parentObjectId']
 
-/** T-ORD-DOC-FIELDS: the view fields the targeted fast path writes. */
+/** the view fields the targeted fast path writes. */
 const VIEW_FIELD_NAMES: ReadonlySet<string> = new Set(DIAGRAM_VIEW_FIELDS)
 /** The DiagramDoc fields step 3 does not take from `localDocEdits` under
  * boot-from-server: the scalars whose authority depends on the registry mode,
@@ -9746,13 +10157,13 @@ function registryMetaOf(id: string): DiagramMeta | undefined {
  * every other field, comment, flow, layout entry, member and list element as
  * the document holds it — the store is not re-projected from it while its
  * user edits, so its copy of anything else can be older than a colleague's
- * write (T-ORD-DOC-FIELDS: 12 of 12 bridge probes lost her change
+ * write (12 of 12 bridge probes lost her change
  * before this rule, `bridgeDocFields.test.ts`).
  *
  * The scalars name, type and parentObjectId: on an ordinary workspace the
  * registry meta is their authority (the projection takes them from it), so a
  * field this session did not edit takes the current meta's value — a rename
- * made while the diagram was closed reaches its document (T-ORD-CREATE-LOSS);
+ * made while the diagram was closed reaches its document;
  * under a summary registry the document is (the server
  * projects the row from it), so only an edit made here is written. The scope
  * map keeps its delta rule (`setObjectScopesForReconcile`), checkpoints are
@@ -9809,11 +10220,11 @@ function writeActiveDiagramDocDelta(
 }
 
 /**
- * T-ORD-CREATE-LOSS: a removal this session owes for an id no shard lists is
+ * a removal this session owes for an id no shard lists is
  * done — there is nothing left to remove. Settled by ABSENCE only from a
  * registry whose every shard has materialized (`retirePendingLocalDiagrams`'
  * rule): an unresolved shard may still hold it, and its return must find the
- * removal owed (T-DIAGDEF (2c)). Every RESOLVED shard that does not list the
+ * removal owed (the diagram-definition fixes (2c)). Every RESOLVED shard that does not list the
  * id now is recorded (`removedFrom`): a later listing there is a colleague's
  * re-creation (their placement can land in any shard), while
  * a shard unresolved now keeps the removal owed. Not under a frozen contract
@@ -9841,13 +10252,13 @@ function settleLocalDiagramRemovals(frozen: boolean): void {
 
 function flushWrite(): void {
   if (!rootHandle) return
-  // T-SUM-1 C (I2): every write pass retries the inbox declarations owed.
+  // the server-owned registry C (I2): every write pass retries the inbox declarations owed.
   declarePendingRegistryInboxes()
   // The doc/meta/shard writes below each emit a 'change' that would echo back as a
   // re-projection; suppress those for a short window so they don't clobber the field the
   // user is editing or re-fetch the render on every keystroke.
   suppressEchoUntil = Date.now() + ECHO_SUPPRESS_MS
-  // T-SUM-1c: a scalar edit owed to a DiagramDoc this session holds is
+  // a scalar edit owed to a DiagramDoc this session holds is
   // written now, whichever path this pass takes below — step 3 writes only
   // the ATTACHED active document, and an edit made before the attach (or to a
   // diagram left before it) reached the registry meta and never the document
@@ -9933,7 +10344,7 @@ function flushWrite(): void {
     && activeDiagramHandle
     && activeDiagramId
   ) {
-    // T-ORD-DOC-FIELDS: under boot-from-server the store's view fields are
+    // under boot-from-server the store's view fields are
     // not re-projected from the document, so only the ones this session
     // changed are written (a colleague's skin survives a decor pick here).
     const viewWritten = bfsActive && viewDiagram
@@ -9948,7 +10359,7 @@ function flushWrite(): void {
     })
     localDocEdits.settle(activeDiagramId, viewWritten)
     if (placementSnapshot) localDocEdits.settle(activeDiagramId, placementOwed(activeDiagramId, placementSnapshot))
-    // T-SUM-1c: a view field this change wrote is no longer owed. No
+    // a view field this change wrote is no longer owed. No
     // registry meta is written here, and none is owed: a meta field's edit
     // (a rename) arms the full write, which this path never takes over.
     retireOwedActiveDiagramDocEdits()
@@ -10092,7 +10503,7 @@ function flushWrite(): void {
   // the same reason one level up: the server owns registry membership now. Both
   // loops below iterate the plan, so an empty plan is the whole freeze —
   // nothing is even built for it (metas are built per planned id only).
-  // T-ORD-CREATE-LOSS: an owed removal ends when a shard this
+  // an owed removal ends when a shard this
   // session already removed the id from lists it again — a colleague re-created
   // it since, the newer edit (owner rule) — instead of deleting that re-creation
   // on every pass while another shard stays unresolved.
@@ -10171,7 +10582,7 @@ function flushWrite(): void {
   // change draft), so the two can never disagree about what "current" means.
   const registryMetaFor = (dg: Diagram, existing: DiagramMeta | undefined): DiagramMeta => {
     const isActive = dg.id === activeDiagramId
-    // T-ORD-CREATE-LOSS: a field is written from the store only when a LOCAL
+    // a field is written from the store only when a LOCAL
     // edit changed it (`localDiagramEdits`); any other field keeps the value
     // the shard holds now. The store is not a live projection of the shards
     // under boot-from-server, so its copy of a field nobody edited here can be
@@ -10217,7 +10628,7 @@ function flushWrite(): void {
           objectScopes: attached.objectScopes ? { ...attached.objectScopes } : kept.objectScopes,
         }
       : kept
-    // T-ORD-DOC-FIELDS (case 2): an owed list is not written whole under
+    // the DiagramDoc field-level writes (case 2): an owed list is not written whole under
     // boot-from-server — the members this session added or removed are
     // applied to the current one (and an owed scope map's changed keys), so
     // a colleague's concurrent addition to the same list survives. Whole only
@@ -10262,7 +10673,7 @@ function flushWrite(): void {
       || ''
     return buildMeta(scalars, composition, docUrl)
   }
-  /** T-ORD-CREATE-LOSS: what this pass expressed (settled after the loops). */
+  /** what this pass expressed (settled after the loops). */
   const expressedIds = new Set<string>()
   /** The diagram whose DiagramDoc step 3 wrote in this pass, if any. */
   let activeDocWritten: string | null = null
@@ -10454,7 +10865,7 @@ function flushWrite(): void {
     // Registry metas are written above; whatever landed no longer needs holding.
     retirePendingLocalDiagrams()
   }
-  // T-SUM-1c: the active document and the meta this pass wrote now hold the
+  // the active document and the meta this pass wrote now hold the
   // edits owed to them; those stop being overlaid.
   retireOwedActiveDiagramDocEdits()
 }
@@ -10510,7 +10921,7 @@ function acknowledgeDiagramCollectionsAgainstDoc(
  */
 function retireIntentsForDeletedDiagram(diagramId: string, carrierDocId?: DocumentId): void {
   const workspaceKey = workspaceRefKey(currentRef)
-  const kvStore = workspaceKvStore()
+  const kvStore = durabilityKvStore()
   const throughRevision = pendingEntityIntents.revisionNow
   // Ceiling captured NOW, not MAX_SAFE_INTEGER at ack time: a same-id
   // recreation (JSON import, existing-ids-win) dragged while the witness
@@ -10648,7 +11059,7 @@ async function sweepAbsentDiagramIntents(): Promise<void> {
     // workspace's namespace).
     const entityRevision = pendingEntityIntents.revisionNow
     const placementRevision = pendingPlacementIntents.revisionNow
-    const kvStore = workspaceKvStore()
+    const kvStore = durabilityKvStore()
     // Summary-mode memo cleanup runs SYNCHRONOUSLY, before the next flush:
     // writeSummaryLocalRegistry iterates summaryLocalDiagramIds and — masked
     // by the stale serverRegistryDiagrams entry that summaryRegistryMetas
@@ -10763,7 +11174,7 @@ function acknowledgeDiagramStubsAgainstRegistry(): void {
     return
   }
   const shardDocIds = shardHandles.map((shardHandle) => shardHandle.documentId)
-  const persistStore = workspaceKvStore()
+  const persistStore = durabilityKvStore()
   const workspace = documentsWorkspaceKey()
   const epoch = durableAckEpoch
   const idsByCarrier = registryCarriersOf(ackPlan.ackIds)
@@ -10806,7 +11217,7 @@ function acknowledgePlacementSnapshot(
   snapshot: PlacementIntentSnapshot,
   documentId: DocumentId,
 ): void {
-  const store = workspaceKvStore()
+  const store = durabilityKvStore()
   // A handle.change is synchronous but its IndexedDB adapter is debounced. Keep
   // the recovery journal until this exact DiagramDoc is durably saved locally;
   // otherwise a crash between journal deletion and the adapter save can lose
@@ -10864,7 +11275,7 @@ function acknowledgePlacementSnapshot(
 async function drainOffActivePlacementIntents(): Promise<void> {
   const epoch = durableAckEpoch
   const workspaceKey = workspaceRefKey(currentRef)
-  const store = workspaceKvStore()
+  const store = durabilityKvStore()
   for (const diagramId of pendingPlacementIntents.pendingDiagramIds(workspaceKey)) {
     if (epoch !== durableAckEpoch || !started) return
     if (diagramId === activeDiagramId) continue
@@ -11036,7 +11447,7 @@ function acknowledgeEntityIntentBatch(
 ): void {
   if (ids.length === 0) return
   const workspaceKey = workspaceRefKey(currentRef)
-  const store = workspaceKvStore()
+  const store = durabilityKvStore()
   const workspace = documentsWorkspaceKey()
   const epoch = durableAckEpoch
   // The flush→forget→persist ORDER lives in forgetIntentsOnceDurable, where a
@@ -11094,10 +11505,10 @@ function flushPendingWritesForLifecycle(): void {
   } else {
     writeScheduler.flushNow()
   }
-  void flushPlacementIntentPersistence(workspaceKvStore(), workspaceKey).catch((error) => {
+  void flushPlacementIntentPersistence(durabilityKvStore(), workspaceKey).catch((error) => {
     console.warn('pending placement lifecycle persistence failed', error)
   })
-  void flushEntityIntentPersistence(workspaceKvStore(), workspaceKey).catch((error) => {
+  void flushEntityIntentPersistence(durabilityKvStore(), workspaceKey).catch((error) => {
     console.warn('pending entity intent lifecycle persistence failed', error)
   })
   // Local durability only; network convergence remains asynchronous/offline-safe.
@@ -11119,17 +11530,17 @@ function onStoreChange(state: ModelStoreSnapshot, previous: ModelStoreSnapshot):
   if (applyingRemote) return
   // Before any early return: every local change to a scope map must be recorded.
   scopeEdits.note(previous.diagrams, state.diagrams)
-  // T-ORD-CREATE-LOSS: and every local change of the diagrams slice — the
+  // and every local change of the diagrams slice — the
   // registry pass expresses these and nothing else (an ordinary workspace
   // under boot-from-server holds a store the shards do not re-project).
   if (!registrySummaryOnly) {
     localDiagramEdits.note(previous.diagrams, state.diagrams, previous.pendingDeletedDiagramIds, state.pendingDeletedDiagramIds)
   }
-  // T-ORD-DOC-FIELDS: and of every DiagramDoc field, comment and flow — what
+  // and of every DiagramDoc field, comment and flow — what
   // step 3 writes into the open document under boot-from-server (both
   // registry modes: the document is the same carrier in each).
   noteLocalDocEdits(previous, state)
-  // T-SUM-1c: and, under a summary registry, every local edit of a diagram's
+  // and, under a summary registry, every local edit of a diagram's
   // scalar fields until its DiagramDoc holds it (flushWrite writes it). Only
   // there: the row others see is projected from the DiagramDoc, and that is
   // where the loss was measured; an ordinary workspace kept every typed name
@@ -11151,7 +11562,7 @@ function onStoreChange(state: ModelStoreSnapshot, previous: ModelStoreSnapshot):
     residentPendingWrites.note('connections', previous.connections as never, state.connections as never,
       (c) => (c as unknown as Connection).kind === 'lower')
   }
-  // G4-16l, case 2: a throw between the note above and the write scheduled
+  // the large-workspace read-model work, case 2: a throw between the note above and the write scheduled
   // below left the debt owed and unscheduled — at the boot's replay of her
   // window edits, and in the steady state alike — until a later edit; a
   // reload lost it. The finally hands it to the session's driver, and lets
@@ -11187,7 +11598,7 @@ function scheduleStoreChangeWrites(
   }
   // …and the deleted one, the same window the other way round: deleting the
   // OPEN diagram switches the active diagram below, whose first paint rebuilds
-  // the list from registry metas the flush has not touched yet (T-DIAGDEF (2)).
+  // the list from registry metas the flush has not touched yet (the diagram-definition fixes (2)).
   // Every mode, before the bfs/whole-model split clears the intents.
   if (state.pendingDeletedDiagramIds !== previous.pendingDeletedDiagramIds) {
     localDiagramHold.noteDeleted(state.pendingDeletedDiagramIds)
@@ -11513,7 +11924,7 @@ function onWorkspaceBound(bound: WorkspaceBinding, defer: () => void): void {
  * acknowledgement may produce "Synced" while local heads are pending. */
 function wireConnectionStatus(): void {
   // The session's own lifecycle listeners take over from the debt driver's
-  // (G4-16l: one owner of the lifecycle at a time).
+  // (one owner of the lifecycle at a time).
   residentDebtDriver?.uninstallLifecycle()
   const { setStatus } = useAutomergeStatus.getState()
   // Reach a CONNECTED state on any sync traffic, not just the 'peer' event. automerge-repo does NOT
@@ -11759,7 +12170,16 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
   const bootEpoch = durableAckEpoch
   const superseded = (): boolean => bootEpoch !== durableAckEpoch
   durableHeads.clear()
-  const ledgerStore = workspaceKvStore()
+  ledgerHeld = new Map()
+  // the durability journals of a `current` ref live under the
+  // version it resolves to. The resolution comes after the ledger must be
+  // read (it is withheld before the route): until then the session is bound
+  // to nothing — its ledger store is the ref's own text — and it reads, dormant
+  // and withheld, the versions its earlier sessions were bound to
+  // (`openAliasDurability`). The resolution binds it and moves the journals
+  // (`settleAliasDurability`).
+  bindAliasDurabilityNamespace(ref, null)
+  const ledgerStore = durabilityKvStore(ref)
   durableLedgerStore = ledgerStore
   serverDurability.clear()
   serverUnreachable = false
@@ -11793,7 +12213,7 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
     }
   }
   started = true
-  // G4-16l: the session's owner of the resident debt, until `stopBridge`. A
+  // the session's owner of the resident debt, until `stopBridge`. A
   // driver a failed boot left running (no stop in between) ends here; its
   // session token would refuse it anyway.
   residentDebtDriver?.stop()
@@ -11813,9 +12233,18 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
   serverProjectionRequestSequence = 0
   lastAppliedServerProjectionRequest = 0
   activeDocumentShare.beginSession(workspaceRefKey(ref))
-  const durableHydration = hydrateDurableLedger(durableAckEpoch, ledgerStore).catch((error) => {
-    console.warn('pending PostgreSQL durability ledger hydration failed', error)
-  })
+  const isAliasRef = ref.versionId === CURRENT_VERSION_ID
+  let aliasPointer: string | null = null
+  const durableHydration = hydrateDurableLedger(bootEpoch, ledgerStore)
+    .then(async () => {
+      if (!isAliasRef) return
+      const { pointer, earlier } = await openAliasDurability(ref, bootEpoch)
+      aliasPointer = pointer
+      await withholdEarlierVersions(ref, bootEpoch, earlier)
+    })
+    .catch((error) => {
+      console.warn('pending PostgreSQL durability ledger hydration failed', error)
+    })
   lastServerProjectionGeneration = -1
   const status = useAutomergeStatus.getState()
   status.setStatus('connecting')
@@ -11825,10 +12254,24 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
   // must be before any socket of this session can hand them to the server (see
   // `hydrateDurableLedger`). The read used to overlap the route.
   await durableHydration
-  // The overlay rescues an earlier session left.
-  void hydrateOverlayRescues(durableAckEpoch, ledgerStore)
-  // T-SUM-1c: and the DiagramDoc edits it still owed.
-  void hydrateOwedDiagramDocEdits(durableAckEpoch, ledgerStore)
+  // the journals
+  // below are read from the namespace once it is CONFIRMED — at once for a
+  // concrete ref, after the root resolution (and the rehome) for a `current`
+  // one. Read from a guessed namespace, a deep-link tab's records of the
+  // guessed version were taken as this session's, re-keyed, and carried into
+  // the version the resolution named; and a persist scheduled before the
+  // move wrote this session's records back into the namespace it left. The
+  // badge counts an unread journal as a debt meanwhile, and nothing reads
+  // these before the resolution.
+  let confirmJournalStore!: (store: KvStore) => void
+  const journalStore = new Promise<KvStore>((resolve) => { confirmJournalStore = resolve })
+  if (!isAliasRef) confirmJournalStore(ledgerStore)
+  // Pre-flag pass 8 (MAJOR-1): the overlay rescues an earlier session left.
+  void journalStore.then((store) => hydrateOverlayRescues(bootEpoch, store))
+    .catch((error: unknown) => { console.warn('pending overlay rescue hydration failed', error) })
+  // and the DiagramDoc edits it still owed.
+  void journalStore.then((store) => hydrateOwedDiagramDocEdits(bootEpoch, store))
+    .catch((error: unknown) => { console.warn('pending owed DiagramDoc edit hydration failed', error) })
   // A superseded boot must not route: the transport is module state, and the
   // live boot may still be reading ITS ledger, with nothing withheld yet
   // (found 2026-10-31).
@@ -11853,7 +12296,8 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
   // first projection awaits it, so IndexedDB never serializes the boot path.
   placementIntentsHydrated = false
   const placementHydrationEpoch = durableAckEpoch
-  const placementHydration = hydratePlacementIntents(workspaceKvStore(), workspaceRefKey(ref))
+  const placementHydration = journalStore
+    .then((store) => hydratePlacementIntents(store, workspaceRefKey(ref)))
     .then(() => {
       if (placementHydrationEpoch !== durableAckEpoch) return
       placementIntentsHydrated = true
@@ -11865,7 +12309,7 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
       console.warn('pending placement hydration failed', error)
     })
   placementIntentHydration = placementHydration
-  const overlayBatchHydration =hydrateOverlayBatchJournal(workspaceKvStore(), workspaceRefKey(ref)).catch((error) => {
+  const overlayBatchHydration = journalStore.then((store) => hydrateOverlayBatchJournal(store, workspaceRefKey(ref))).catch((error) => {
     console.warn('pending overlay batch hydration failed', error)
   })
   // Entity-intent crash journal. NEVER awaited by the boot path (only the
@@ -11876,7 +12320,8 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
   // journal beats a "Synced" over one.
   entityIntentsHydrated = false
   const hydrationEpoch = durableAckEpoch
-  entityIntentHydration = hydrateEntityIntents(workspaceKvStore(), workspaceRefKey(ref))
+  entityIntentHydration = journalStore
+    .then((store) => hydrateEntityIntents(store, workspaceRefKey(ref)))
     .then(() => {
       if (hydrationEpoch !== durableAckEpoch) return // a newer session took over
       entityIntentsHydrated = true
@@ -11926,9 +12371,24 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
       finishRoot()
       // The root resolution has named this session's workspace (the
       // root-fetch or root-cache basis `documentsWorkspaceKey` trusts).
+      if (!superseded()) {
+        // a `current` session binds its journals to the
+        // version the resolution names and moves them there first, so the
+        // partition below counts and re-presents what a session of that
+        // version — a deep link — left. Null, and no await, for a deep link.
+        const settled = settleAliasDurability(ref, bootEpoch, aliasPointer)
+        if (settled) await settled
+      }
+      // Not awaited, as before: the boot never waited for these reads (a
+      // rescue found before the read is ADDED to what is stored —
+      // bridgeEpochHop.test.ts, pre-flag pass 10).
+      confirmJournalStore(durabilityKvStore(ref))
       if (!superseded()) partitionDurableLedger()
     } catch (error) {
       finishRoot({ failed: true })
+      // Unresolved: the journals are read where the session is bound, as
+      // they were before the namespace followed the resolution.
+      confirmJournalStore(durabilityKvStore(ref))
       throw error
     }
     // Boot-from-server (step 2c) never uses the monolithic ModelDoc — it projects the
@@ -12003,7 +12463,7 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
         if (!shardHandles.some((handle) => handle.url === writeHandle.url)) {
           shardHandles.push(writeHandle)
         }
-        // T-SUM-1 (1): a READ-ONLY witness. The head is the server's; this
+        // the server-owned registry (1): a READ-ONLY witness. The head is the server's; this
         // client writes its inbox (`findOrCreateSummaryWriteShard`).
         attachShardListener(writeHandle)
         // The junctions that ran before this install abstained (no resolved
@@ -12034,7 +12494,7 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
         })
       }
     }
-    // T-SUM-1 (1): this browser's inbox from an earlier session, if any.
+    // the server-owned registry (1): this browser's inbox from an earlier session, if any.
     // Awaited, bounded like the held-shard resume (`findHeldRegistryShardHandle`):
     // a creation racing it would open a second inbox for this browser.
     if (registrySummaryOnly) {
@@ -12297,7 +12757,7 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
     if (!bootFromServer) void maybeReplayEntityIntentsResident()
 
     rootChangeHandler = () => {
-      // G4-16f, hop step 1: a repointed `modelMetaUrl` starts the live hop,
+      // the model-epoch design, hop step 1: a repointed `modelMetaUrl` starts the live hop,
       // under every contract (summary roots included).
       maybeStartEpochHop()
       if (registrySummaryOnly) {
@@ -12372,7 +12832,7 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
       // below) must never re-seed them from a store that already holds an
       // unwritten edit.
       bootBaselinesSeeded = true
-      // G4-16l: from here the debt is the flush's to write — set with the
+      // from here the debt is the flush's to write — set with the
       // baselines, not at the subscription below, so a throw in between does
       // not leave a 'boot' writer whose window base is gone.
       residentDebtWriter = 'session'
@@ -12508,14 +12968,14 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
     activeDocumentShare.endSession()
     // A failed boot leaves no boot-edit watch behind (this boot is not
     // superseded: checked just above). An edit made in the window before
-    // the failure is WRITTEN first. (Until G4-16l the cleanup
+    // the failure is WRITTEN first. (Until the large-workspace read-model work the cleanup
     // also cancelled the window's retry and removed the only `pagehide`
     // listener; both are the session driver's now, and stay.)
     // Only while the window is still open.
     // Past the subscription the edit is the flush's to write (it reads
     // `workspaceContractStale`; this path does not), and a write here would
     // seed its baselines from the store holding that edit, i.e. erase it.
-    // G4-16l, case 3: through a write that never throws — a throw there used
+    // the large-workspace read-model work, case 3: through a write that never throws — a throw there used
     // to skip everything below and leave the loader on "connecting". What it
     // could not write (refused, or failed) stays owed and is the session
     // driver's: the window closes, the driver and its `pagehide` listener do
@@ -12575,7 +13035,7 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
         return startBridge(ref)
       }
     }
-    // T-DIAGDEF-2 (B): the root request got NO answer and nothing local could
+    // the diagram-definition fixes (B): the root request got NO answer and nothing local could
     // stand in (`fetchRootUrl` already tried the cached root). That says
     // nothing about the REFERENCE, so neither rebound below applies — and both
     // would ask the same unreachable server again, with requests of no bound
@@ -12705,7 +13165,7 @@ export function stopBridge(): void {
   setEpochCapabilityListener(null)
   persistLocalActorsNow()
   localActorIds.clear()
-  // G4-16l: a throw out of this flush (from `writeModelShards`, case 3's fault)
+  // a throw out of this flush (from `writeModelShards`, case 3's fault)
   // used to abort the whole stop — the driver left running, the epoch not
   // bumped, `started` left true so every later `startBridge` returned at once.
   // Logged; the teardown goes on.
@@ -12720,7 +13180,7 @@ export function stopBridge(): void {
   if (residentPendingWrites.size > 0) {
     console.warn(`Automerge bridge: ${residentPendingWrites.size} local edit(s) no document holds are dropped with the session`)
   }
-  // G4-16l: the debt's driver ends with its session — after the lifecycle
+  // the debt's driver ends with its session — after the lifecycle
   // flush, before the debt is cleared (its timer and its listener with it).
   residentDebtDriver?.stop()
   residentDebtDriver = null
@@ -12736,7 +13196,7 @@ export function stopBridge(): void {
   // Before the epoch moves: a session that has read the ledger writes it whole
   // here; after the bump the same call could only add to it.
   queueDurableLedgerPersistence()
-  // T-DIAGDEF: what this session still owes its server — the
+  // what this session still owes its server — the
   // lifecycle flush above has just written into its documents whatever the
   // write debounce held (a not-open diagram's delete, 150 ms) — handed to a
   // workspace switch, which drains it on the OUTGOING transport before routing
@@ -12748,6 +13208,7 @@ export function stopBridge(): void {
   durableAckInFlight = false
   durableAckFollowUp = false
   durableHeads.clear()
+  ledgerHeld = new Map()
   serverDurability.clear()
   // Same lifetime as the ledger it shadows. A new session gets a fresh budget:
   // the per-session cap must not carry a previous workspace's refusals into one
@@ -12762,7 +13223,11 @@ export function stopBridge(): void {
   clearHeldDeletionRetry()
   if (overlayAckTimer) clearTimeout(overlayAckTimer)
   overlayAckTimer = null
-  void persistOverlayBatchJournal(workspaceKvStore(), workspaceRefKey(currentRef)).catch((error) => {
+  if (reapedHeadRetryTimer) clearTimeout(reapedHeadRetryTimer)
+  reapedHeadRetryTimer = null
+  reapedHeadRetries = 0
+  reapedOverlayDocumentIds.clear()
+  void persistOverlayBatchJournal(durabilityKvStore(), workspaceRefKey(currentRef)).catch((error) => {
     console.warn('pending overlay batch lifecycle persistence failed', error)
   })
   pendingNormalWrite = false
@@ -13053,7 +13518,7 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
   // (deleteObject/deleteConnection/addGroup/addGroupToDiagram/deleteGroup/updateGroup/…)
   // for validating the boot-from-server write paths end-to-end.
   w.__modelStore = useModelStore
-  // DEV: the durability badge and the epoch hop's face (G4-16f e2e probes).
+  // DEV: the durability badge and the epoch hop's face.
   w.__automergeStatus = useAutomergeStatus
   w.__epochHopStore = useEpochHopStore
   // DEV: the stores the ROUTE layer reads, from the app's own module instance.
@@ -13105,6 +13570,12 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
     // The placement journal is part of the badge sum — expose its count
     // so the e2e void-run guards can read it.
     placementPending: pendingPlacementIntents.pendingCount(workspaceRefKey(currentRef)),
+    // where this session's durability journals live, and the
+    // documents its ledger owes the server (dormant ones excluded) — the e2e
+    // reads them to tell "counted" from "already durable".
+    durabilityNamespace: durabilityNamespaceFor(currentRef),
+    durableLedgerOwed: durableHeads.snapshot().map(({ documentId }) => documentId),
+    durableLedgerHydrated: durableLedgerHydrated(),
     // The create→flush→publish gate's OBSERVABLE effect, for the e2e: at
     // crash time a just-created diagram's meta must NOT be in any loaded
     // registry shard doc (without this the gate's removal would be

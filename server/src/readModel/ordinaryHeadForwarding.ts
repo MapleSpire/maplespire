@@ -92,14 +92,19 @@ import type { Queryable } from './types.js'
  *    folded UNDER the current head's whole entity and then deleted from the
  *    retired head. It refuses while {@link ordinaryHeadLateWritesPending}
  *    names a segment (`compaction.ts`, `retired_head_forward_pending`);
- *  - promotion to the static plane hands the overlay to a projector that
- *    knows nothing of these rows and projects every segment directly. It
- *    refuses while the workspace has ANY row
- *    ({@link countOrdinaryHeadRetirements}, `ordinary-head-retirements`).
+ *  - promotion to the static plane hands the overlay to the static projector.
+ *    Since the rotated-workspace promotion that projector READS these rows: a late write into a head
+ *    with a forwarding row is carried by {@link forwardRetiredHead} into the
+ *    static plane's current head, from `forwarded_heads ?? H_r`, never from
+ *    the segment's projected snapshot (`staticDeltaProjector.ts`,
+ *    `forwardOrdinaryRetiredHead`). Promotion refuses only the rows the static
+ *    plane cannot carry — a `folded` row, a head ModelMeta no longer lists, a
+ *    row naming the current head (a crashed rotation's stale H_r), a head
+ *    whose late writes are not forwarded yet — and a row set that moved while
+ *    it ran (`promoteSummaryWorkspace.ts`, `ordinary-head-retirements`).
  */
 
-/** `folded`: a retired head merged into a fold product (G4-16b phase 4,
- * `ordinaryChainFold.ts`). It still forwards: a write that reaches it after
+/** `folded`: a retired head merged into a fold product. It still forwards: a write that reaches it after
  * the fold is carried into the current head like any late write. */
 export type OrdinaryHeadRetirementStatus = 'admitted' | 'retired' | 'folded'
 
@@ -112,10 +117,10 @@ export interface OrdinaryHeadRetirement {
   /** The fold product's document id, for a `folded` row only. */
   foldedInto: string | null
   /** `created_at` in epoch ms — the rotation's time for a `retired` row.
-   * Read by {@link loadOrdinaryHeadRetirements} only (the G4-16e durable
+   * Read by {@link loadOrdinaryHeadRetirements} only (the large-workspace read-model work durable
    * rotation rate, `ordinaryRotationTelemetry.ts`); absent elsewhere. */
   createdAtMs?: number
-  /** Who wrote the row (G4-16e): the rotator, a fold record for its product,
+  /** Who wrote the row: the rotator, a fold record for its product,
    * or NULL (an older row, or a test's). Loader only, like `createdAtMs`. */
   origin?: 'rotation' | 'fold-product' | null
 }
@@ -290,7 +295,7 @@ export async function commitForwardedHeadsBatch(
  * current head is a rotation that crashed between recording the row and
  * repointing ModelMeta (`ordinaryHeadRotator.ts`), and that head is projected
  * directly. A segment without a row is never pending either (a head a
- * compaction replaced before G4-16i, projected directly; since then a
+ * compaction replaced before the large-workspace read-model work, projected directly; since then a
  * compaction on a workspace with rows retires the head it replaces,
  * `workspaceCompaction.ts`). Compaction does not call this bare: its wrapper
  * (`compactionSegmentRefusal`) also refuses a listed `folded` row and never
@@ -307,21 +312,23 @@ export async function ordinaryHeadLateWritesPending(
   const rows = await loadOrdinaryHeadRetirements(db, key)
   const pending: string[] = []
   for (const segment of candidates) {
-    const row = rows.get(retirementKey(collection, segment.documentId))
-    if (!forwardsLateWrites(row)) continue
-    if (!sameHeads(segment.heads, row.forwardedHeads ?? row.retirementHeads)) pending.push(segment.documentId)
+    if (retiredHeadLateWritesPending(rows.get(retirementKey(collection, segment.documentId)), segment.heads)) {
+      pending.push(segment.documentId)
+    }
   }
   return pending
 }
 
-/** How many retirement rows the workspace has, any status. */
-export async function countOrdinaryHeadRetirements(db: Queryable, key: WorkspaceKey): Promise<number> {
-  const { rows } = await db.query<{ count: string }>(
-    `SELECT count(*)::text AS count FROM read_model_ordinary_head_retirements
-     WHERE landscape_id = $1 AND version_id = $2`,
-    [key.landscapeId, key.versionId],
-  )
-  return Number(rows[0]?.count ?? 0)
+/** Does a head with this row hold late writes the forwarder has not carried
+ * yet, its live heads being `heads`? Only a forwarding row can say yes: its
+ * heads differ from `forwarded_heads ?? H_r`. The caller decides what the
+ * CURRENT head means (see {@link ordinaryHeadLateWritesPending}). */
+export function retiredHeadLateWritesPending(
+  row: OrdinaryHeadRetirement | undefined,
+  heads: readonly string[],
+): boolean {
+  if (!forwardsLateWrites(row)) return false
+  return !sameHeads(heads, row.forwardedHeads ?? row.retirementHeads)
 }
 
 type Entity = Record<string, unknown>
@@ -341,8 +348,16 @@ export interface RetiredHeadForwardPlan {
   toHeads: string[]
   /** Entities the diff touched that the retired head still holds and no
    * tombstone deletes, with the value at the forwarding point (`base`,
-   * undefined when created since) and now (`historical`). */
-  entities: Map<string, { base: Entity | undefined; historical: Entity }>
+   * undefined when created since) and now (`historical`). `atFrom` is the
+   * retired head's OWN value at the forwarding point (the union of its `$`
+   * branches there, once refined): what it served before this forward's
+   * changes, where a refined `base` may instead be what the chain served.
+   * Absent: `base` is that value. `overridesServed`: the chain shows the
+   * entity DELETED since the base it lent (the segment that lent it no
+   * longer holds the key), so what other segments still serve is stale and
+   * the late put, a re-create, overrides it — unless the current head itself
+   * holds the entity (set by the refinement, `retiredHeadPlanRefinement.ts`). */
+  entities: Map<string, { base: Entity | undefined; historical: Entity; atFrom?: Entity | undefined; overridesServed?: boolean }>
   /** Batch ids (own writes and forwarded ones) that appeared since the
    * forwarding point, in document order. */
   batchIds: string[]
@@ -550,7 +565,7 @@ async function wideDelta(
  * {@link headsPrecede}); the rest runs asynchronously, in slices: it yields to
  * the event loop between phases (the diff, the entity reads, each batch-id
  * list), and plans run one at a time ({@link inPlanLane}), so no loop
- * iteration runs two slices — of this plan or of another forward's (G4-16,
+ * iteration runs two slices — of this plan or of another forward's (the large-workspace read-model work,
  * PC run-01: one synchronous plan was the cell's longest task in the burst
  * after each rotation, 46–81 ms against a 100 ms p99 gate; on the Mac
  * micro-benchmark of the fleet head the longest slice is 2.1 ms where the
@@ -617,7 +632,7 @@ async function assemblePlan(
   tombstones: ReadonlySet<string>,
   delta: ForwardDelta,
 ): Promise<RetiredHeadForwardPlanOutcome> {
-  const entities = new Map<string, { base: Entity | undefined; historical: Entity }>()
+  const entities = new Map<string, { base: Entity | undefined; historical: Entity; atFrom?: Entity | undefined }>()
   const ignored: string[] = []
   let sliceStartedAt = Number.NEGATIVE_INFINITY
   for (const id of delta.touched) {
@@ -704,19 +719,35 @@ export function applyRetiredHeadForward(
     // assigned, not the document's map (`local/no-detached-container-write`).
     if (!doc[field]) doc[field] = {}
     const entities = doc[field] as Record<string, unknown>
-    for (const [entityId, { base, historical }] of plan.entities) {
+    for (const [entityId, { base, historical, overridesServed }] of plan.entities) {
       const liveEntity = entities[entityId]
       const live = isRecord(liveEntity) ? jsonCopy(liveEntity) : undefined
       const current = live ?? servedElsewhere(entityId)
       // THE BASE OF A CREATION IS THE EMPTY RECORD, as in the healer: an
       // entity created in the retired head since the forwarding point and also
       // present in what is served merges field by field, not "current wins".
-      const mergeBase = base ?? (current !== undefined ? {} : undefined)
+      // NOTHING SERVED AT ALL is a creation, whatever base the plan carries:
+      // there is no published value to protect, and merging a (refined) chain
+      // base against an absent `current` produced a conflict with no value,
+      // so a late re-create of a deleted entity was dropped with its batch
+      // acknowledged.
+      // A re-create after a deletion (`overridesServed`) against a value only
+      // OTHER segments still serve (a base shard keeps the entity after a
+      // delete): that value is stale, the late put wins it whole — merged
+      // against the chain base, the base shard's old fields reverted an edit
+      // the user re-created (review round 4, executed). Never against the
+      // current head's own live entity, which someone edited since.
+      const mergeBase = current === undefined
+        ? undefined
+        : live === undefined && overridesServed ? current : (base ?? {})
       const merged = threeWayMergeOverlayEntity<Entity>(mergeBase, historical, current)
       if (merged.conflicts.length) applied.conflicts.push({ entityId, paths: merged.conflicts })
       // Never a delete: entity deletion is ModelMeta's channel.
       if (!isRecord(merged.value)) continue
       if (live === undefined) {
+        // Already served exactly so: nothing to create (what the plan's
+        // "back to the chain's value" filter used to drop before the apply).
+        if (current !== undefined && sameJson(merged.value, current)) continue
         entities[entityId] = jsonCopy(merged.value)
         applied.written.push(entityId)
         applied.created.push(entityId)
@@ -753,8 +784,13 @@ export interface ForwardRetiredHeadArgs {
   /** The CURRENT write head, resolved. */
   current: () => Promise<ForwardTargetHandle>
   /** What the non-current segments serve for these ids, ModelMeta order
-   * (later wins). Asked only for ids the current head does not hold. */
-  servedElsewhere: (entityIds: readonly string[]) => Promise<Map<string, Entity>>
+   * (later wins). Asked only for ids the current head does not hold. The
+   * RETIRED head contributes `retiredAtFrom` (its value at the forwarding
+   * point, absent for an id it did not hold then), never its live value,
+   * which already carries the late write being forwarded: read live, a late
+   * put that WON a `$` conflict became its own `current` and undid the
+   * other branch's published fields. */
+  servedElsewhere: (entityIds: readonly string[], retiredAtFrom: ReadonlyMap<string, Entity>) => Promise<Map<string, Entity>>
   tombstones: () => ReadonlySet<string>
   /** Synchronous ownership: checked at entry and again with NO await between
    * it and the current head's `change`. */
@@ -771,6 +807,12 @@ export interface ForwardRetiredHeadArgs {
    * once the target's projection has published what was written. */
   settled?: (settled: { retiredHeads: string[]; targetDocumentId: DocumentId }) => void
   log?: (line: string) => void
+  /** adjust the plan before it is applied, given the retired
+   * document value it was planned from — the union of `$` branches and the
+   * chain bases (`retiredHeadPlanRefinement.ts`). Both planes pass it since
+   * the large-workspace read-model work (`staticDeltaProjector.ts` and `projectorService.ts`, each with
+   * its own chain); absent, the plan is applied as made. */
+  refinePlan?: (plan: RetiredHeadForwardPlan, retiredDoc: unknown) => Promise<void>
 }
 
 export type ForwardRetiredHeadOutcome =
@@ -794,8 +836,9 @@ export async function forwardRetiredHead(args: ForwardRetiredHeadArgs): Promise<
   // In slices (see the plan): over the value read HERE, whatever the handle
   // receives meanwhile; skipped if ownership is gone when its turn comes.
   let timing: { laneWaitMs: number; planMs: number; path: 'narrow' | 'wide' } | undefined
+  const retiredDoc = args.retired.doc()
   const outcome = await planRetiredHeadForward(
-    args.retired.doc(), args.collection, row.forwardedHeads ?? row.retirementHeads, args.tombstones(),
+    retiredDoc, args.collection, row.forwardedHeads ?? row.retirementHeads, args.tombstones(),
     { proceed: args.mayWrite, timing: (measured) => { timing = measured } },
   )
   if (outcome.kind === 'nothing') return 'nothing'
@@ -812,11 +855,18 @@ export async function forwardRetiredHead(args: ForwardRetiredHeadArgs): Promise<
     return 'unknown-heads'
   }
   const { plan } = outcome
+  if (args.refinePlan) await args.refinePlan(plan, retiredDoc)
   const target = await args.current()
   if (target.documentId === args.retired.documentId) return 'not-retired'
   const held = ((target.doc() as OverlayDocLike | undefined)?.[entityField(args.collection)] ?? {}) as Record<string, unknown>
   const absent = [...plan.entities.keys()].filter((id) => !isRecord(held[id]))
-  const elsewhere = absent.length ? await args.servedElsewhere(absent) : new Map<string, Entity>()
+  const retiredAtFrom = new Map<string, Entity>()
+  for (const id of absent) {
+    const entry = plan.entities.get(id)!
+    const own = 'atFrom' in entry ? entry.atFrom : entry.base
+    if (own !== undefined) retiredAtFrom.set(id, own)
+  }
+  const elsewhere = absent.length ? await args.servedElsewhere(absent, retiredAtFrom) : new Map<string, Entity>()
   // NO await from here to the change: ownership is re-read synchronously and
   // the merge reads the live document it writes.
   if (!args.mayWrite()) return 'not-owner'
@@ -853,7 +903,7 @@ export async function forwardRetiredHead(args: ForwardRetiredHeadArgs): Promise<
     batchIdsAdded: result.batchIdsAdded,
     conflicts: result.conflicts,
     committed: moved,
-    // The plan lane (G4-16): its wait and the plan's own duration, in the
+    // The plan lane: its wait and the plan's own duration, in the
     // log rather than a metric (no workspace label on a metric).
     ...(timing ? {
       planLaneWaitMs: Math.round(timing.laneWaitMs * 10) / 10,

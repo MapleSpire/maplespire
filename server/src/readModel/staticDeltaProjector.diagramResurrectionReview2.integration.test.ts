@@ -13,10 +13,10 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF, the second hardening round of the static plane's diagram
+ * the diagram-definition fixes, the second hardening round of the static plane's diagram
  * resurrection. Each case is labelled; its tests carry the label:
  *
- *  - I-A the repair re-reads the tombstones UNDER the mutex: a tombstone
+ *  - I-The repair re-reads the tombstones UNDER the mutex: a tombstone
  *        lifted (and the diagram re-created) between its candidate read and
  *        its transaction does not delete the re-created diagram;
  *  - I-B the repair is SCHEDULED, never inline: a slow one does not hold the
@@ -399,7 +399,13 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF second hardening round — the static pl
       await client.query(`DROP INDEX IF EXISTS ${STATIC_MEMBERSHIP_HEAD_INDEX}`)
       await client.query(`CREATE INDEX IF NOT EXISTS idx_read_model_static_membership_deltas_entity
         ON read_model_static_membership_deltas (landscape_id, version_id, membership_kind, entity_id)`)
-      expect((await ensureStaticMembershipHeadIndex(client)).deferred).toEqual([])
+      // CONCURRENTLY waits for every older transaction in the DATABASE, not
+      // only this schema's: under a loaded full run (other files' long
+      // transactions) the default three bounded attempts can defer. The calls
+      // that must BUILD get a patient retry budget; the deferral itself is
+      // exercised below with a lock this test holds.
+      const patient = { attempts: 40, retryMs: 250, log: () => undefined }
+      expect((await ensureStaticMembershipHeadIndex(client, patient)).deferred).toEqual([])
       const { rows: names } = await client.query<{ indexname: string }>(
         `SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname LIKE 'idx_read_model_static_membership_deltas_%'`,
       )
@@ -416,7 +422,7 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF second hardening round — the static pl
       expect(outcome.deferred).toEqual([STATIC_MEMBERSHIP_HEAD_INDEX])
       expect(lines.some((line) => line.includes('read_model.static_membership_index_deferred'))).toBe(true)
       await holder.query('ROLLBACK')
-      expect((await ensureStaticMembershipHeadIndex(client)).deferred).toEqual([])
+      expect((await ensureStaticMembershipHeadIndex(client, patient)).deferred).toEqual([])
     } finally {
       await holder.query('ROLLBACK').catch(() => undefined)
       holder.release()

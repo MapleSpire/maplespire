@@ -51,6 +51,7 @@ vi.mock('./workerClient', () => ({
 }))
 
 import { __resetModelReadCacheBootstrap, ensureModelReadCacheReady, isModelReadCacheReady } from './modelReadCacheBootstrap'
+import { __setCopiedDocumentStoreForTest } from '../offline/copiedDiagramDocs'
 
 const json = (value: unknown) => new Response(JSON.stringify(value), {
   status: 200, headers: { 'content-type': 'application/json' },
@@ -142,6 +143,70 @@ describe('streaming model read-cache bootstrap', () => {
     }))
     expect(mocks.apiFetch.mock.calls.filter(([url]) => new URL(url, 'http://localhost').pathname === '/api/model/cache/objects')).toHaveLength(2)
     expect(isModelReadCacheReady('large/current-id')).toBe(true)
+  })
+
+  it('the complete offline copy exit (2): asks for the DiagramDocs, stores each one BEFORE its page is checkpointed, and keeps none in the manifest', async () => {
+    const order: string[] = []
+    const stored: Array<{ documentId: string; bytes: number[] }> = []
+    __setCopiedDocumentStoreForTest(async (documentId, bytes) => {
+      order.push(`store:${documentId}`)
+      stored.push({ documentId, bytes: [...bytes] })
+      return true
+    })
+    mocks.upsertDiagramManifests.mockImplementation(async () => {
+      order.push('checkpoint')
+      return { count: 2 }
+    })
+    const pristine = mocks.apiFetch.getMockImplementation()!
+    mocks.apiFetch.mockImplementation(async (url: string) => {
+      const parsed = new URL(url, 'http://localhost')
+      if (parsed.pathname === '/api/model/cache/diagrams') {
+        expect(parsed.searchParams.get('include')).toBe('docs')
+        return json({
+          projectionGeneration: 9,
+          items: [
+            { diagramId: 'dg-1', objectIds: ['api'], connectionIds: [], groupIds: [], name: 'One', docUrl: 'automerge:2j9knpCseyhnK8izDmLpGP5WMdZQ', doc: btoa(String.fromCharCode(1, 2, 3)) },
+            { diagramId: 'dg-2', objectIds: [], connectionIds: [], groupIds: [], name: 'Two', docUrl: 'automerge:3fW2nSJwtAhPt2Q6jZp8Hk1u3K9X' },
+          ],
+          nextCursor: null,
+        })
+      }
+      return pristine(url)
+    })
+    try {
+      await ensureModelReadCacheReady()
+    } finally {
+      __setCopiedDocumentStoreForTest(null)
+    }
+    expect(stored).toEqual([{ documentId: '2j9knpCseyhnK8izDmLpGP5WMdZQ', bytes: [1, 2, 3] }])
+    expect(order).toEqual(['store:2j9knpCseyhnK8izDmLpGP5WMdZQ', 'checkpoint'])
+    const upserted = mocks.upsertDiagramManifests.mock.calls[0][0] as { items: Array<Record<string, unknown>> }
+    expect(upserted.items.map((item) => item.diagramId)).toEqual(['dg-1', 'dg-2'])
+    for (const item of upserted.items) expect(item).not.toHaveProperty('doc')
+    expect(upserted.items[0]).toMatchObject({ name: 'One', docUrl: 'automerge:2j9knpCseyhnK8izDmLpGP5WMdZQ' })
+  })
+
+  it('the complete offline copy: a DiagramDoc that cannot be stored stops the download BEFORE its page is checkpointed', async () => {
+    __setCopiedDocumentStoreForTest(async () => { throw new DOMException('quota', 'QuotaExceededError') })
+    const pristine = mocks.apiFetch.getMockImplementation()!
+    mocks.apiFetch.mockImplementation(async (url: string) => {
+      const parsed = new URL(url, 'http://localhost')
+      if (parsed.pathname === '/api/model/cache/diagrams') {
+        return json({
+          projectionGeneration: 9,
+          items: [{ diagramId: 'dg-1', objectIds: [], connectionIds: [], groupIds: [], name: 'One', docUrl: 'automerge:2j9knpCseyhnK8izDmLpGP5WMdZQ', doc: btoa('x') }],
+          nextCursor: null,
+        })
+      }
+      return pristine(url)
+    })
+    try {
+      await expect(ensureModelReadCacheReady()).rejects.toThrow(/quota/)
+    } finally {
+      __setCopiedDocumentStoreForTest(null)
+    }
+    expect(mocks.upsertDiagramManifests).not.toHaveBeenCalled()
+    expect(mocks.completeOfflineDownload).not.toHaveBeenCalled()
   })
 
   it('reuses a complete matching generation without rewriting entities', async () => {

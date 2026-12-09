@@ -19,7 +19,8 @@ import { MODEL_EPOCH_FSCK_CHECKS } from './modelEpochFsck.js'
  * `modelEpochFsck.test.ts` (here they skip as "no model epochs"). */
 const structural = <T extends { check: string }>(skipped: readonly T[]): T[] =>
   skipped.filter((entry) => !(entry.check in MODEL_EPOCH_FSCK_CHECKS))
-import { FSCK_CHECKS, REGISTRY_HEAD_PROJECTION_GRACE_MS, checkWorkspaceStructure, collectReferencedUrls, documentIdOf, fsckStatusOf, registryDiagramEntries, groupSharedRoots, OVERLAY_CHAIN_CEILING, OVERLAY_HEAD_CEILING, OVERLAY_HEAD_ROTATION_GRACE_MS, measureOverlayWriteHeads, overlayWriteHeadBytesTotal, OVERLAY_SEGMENT_BYTE_CEILING, type OverlayWriteHeadSize, type OverlaySegmentSize } from './workspaceFsck.js'
+import { STATIC_ALLOW_LIST_DEAD_FLOOR, STATIC_SEAL_MAX_AGE_MS, gatherStaticPlaneFacts } from './workspaceFsck.js'
+import { FSCK_CHECKS, REGISTRY_HEAD_PROJECTION_GRACE_MS, checkWorkspaceStructure, collectReferencedUrls, documentIdOf, fsckStatusOf, registryDiagramEntries, groupSharedRoots, OVERLAY_CHAIN_CEILING, OVERLAY_HEAD_CEILING, OVERLAY_HEAD_ROTATION_GRACE_MS, measureOverlayWriteHeads, overlayWriteHeadBytesTotal, OVERLAY_SEGMENT_BYTE_CEILING, type OverlayWriteHeadSize, type OverlaySegmentSize, type StructureCheckInput } from './workspaceFsck.js'
 import { OVERLAY_WRITE_HEAD_VERSION, buildModelMeta } from '../modelMeta.js'
 import { OVERLAY_SEGMENT_SIZE } from '../overlaySegments.js'
 import { OVERLAY_CHAIN_FOLD_MIN } from '../readModel/overlayChainFold.js'
@@ -151,9 +152,32 @@ function staticInput(overrides: Partial<Parameters<typeof checkWorkspaceStructur
     // shard is the smallest allow-list a real promotion produces, so a count
     // that happens to be 1 cannot be read as "somebody wrote a placeholder".
     staticDocumentRows: 4 as number | null,
+    // the static plane's own facts, healthy — every projected
+    // document certified, a seal an hour old with the queue on, and an
+    // allow-list whose every row is a live document of the graph above.
+    staticBaseVersionId: null,
+    staticUncoveredWatermarkIds: [],
+    staticColdBuild: { workspaceAgeMs: 30 * 86_400_000, lastRun: { outcome: 'equal', reason: null, sealedAgeMs: 3_600_000 } },
+    staticColdBuildQueueOn: true,
+    staticAllowList: [
+      { documentId: documentIdOf(ROOT), kind: 'root', present: true },
+      { documentId: documentIdOf(META), kind: 'model-meta', present: true },
+      { documentId: documentIdOf(REGISTRY), kind: 'registry', present: true },
+      { documentId: documentIdOf(WRITE_HEAD), kind: 'registry-shard', present: true },
+      { documentId: documentIdOf(OBJ_HEAD), kind: 'object-overlay', present: true },
+      { documentId: documentIdOf(CONN_HEAD), kind: 'connection-overlay', present: true },
+      { documentId: documentIdOf(DIAGRAM), kind: 'diagram', present: true },
+    ],
     ...overrides,
   })
 }
+
+/** what the three static-plane checks say on an ORDINARY workspace. */
+const ORDINARY_STATIC_PLANE_SKIPS = [
+  { check: 'static-watermark-coverage', reason: 'ordinary workspace: no static pass stamps a certificate here' },
+  { check: 'static-seal-dated', reason: 'ordinary workspace: there is no static cold build' },
+  { check: 'static-allow-list-growth', reason: 'ordinary workspace: there is no static allow-list' },
+]
 
 describe('workspace fsck — the document-graph invariants', () => {
   it('uses fixture URLs the library actually accepts', () => {
@@ -186,6 +210,7 @@ describe('workspace fsck — the document-graph invariants', () => {
       // ORDINARY head rotation is off unless `AM_ORDINARY_HEAD_ROTATION=on`
       // names the workspace; the fixture next door turns it on.
       { check: 'ordinary-head-actors-bounded', reason: 'ordinary workspace: AM_ORDINARY_HEAD_ROTATION is not on for it' },
+      ...ORDINARY_STATIC_PLANE_SKIPS,
     ])
     // …and a does-not-apply skip must leave the run CLEAN. Without the
     // `ordinary workspace` prefix in `fsckStatusOf`, every ordinary workspace
@@ -230,7 +255,7 @@ describe('workspace fsck — the document-graph invariants', () => {
       expect(structural(result.checksSkipped)).toEqual([{
         check: 'overlay-head-bounded',
         reason: 'ordinary workspace: its rotation bounds actors and changes, not entities (ordinary-head-actors-bounded)',
-      }])
+      }, ...ORDINARY_STATIC_PLANE_SKIPS])
       expect([...result.checksRun, ...result.checksSkipped.map((entry) => entry.check)].sort())
         .toEqual(Object.keys(FSCK_CHECKS).sort())
       expect(fsckStatusOf(result.findings, result.checksSkipped)).toBe('clean')
@@ -356,6 +381,8 @@ describe('workspace fsck — the document-graph invariants', () => {
       // "monolith workspace" prefix, so the run stays COMPLETE.
       'overlay-head-bounded', 'ordinary-head-actors-bounded', 'overlay-segment-bounded', 'claim-coverage',
       'diagram-tombstone-honoured', 'registry-head-projected', 'registry-head-bounded',
+      // a monolith is an ORDINARY workspace — no static plane.
+      'static-watermark-coverage', 'static-seal-dated', 'static-allow-list-growth',
     ])
     // Every skip is a does-not-apply prefix ("monolith workspace" /
     // "uncovered workspace"), which is what lets the caller distinguish
@@ -532,6 +559,45 @@ describe('workspace fsck — the document-graph invariants', () => {
     expect(findings[0].documentUrl).toBe(`automerge:${orphan}`)
     // The root itself and every referenced document are NOT orphans.
     expect(result.findings.filter((f) => f.check !== 'document-orphaned')).toEqual([])
+  })
+
+  it('the registry-head migration: a BASELINE-kind allow-listed document of a STATIC workspace is not an orphan; any other kind, or an ordinary workspace, still is', () => {
+    // A performance fixture's base shards: claimed by the seed, allow-listed
+    // `object-base` / `connection-base` / `decision-record-base`, and absent
+    // from its control ModelMeta on purpose. Every fixture reported each of
+    // them orphaned as created.
+    const input = healthyInput()
+    const base = documentIdOf(generateAutomergeUrl())
+    const frozenRegistry = documentIdOf(generateAutomergeUrl())
+    const diagram = documentIdOf(generateAutomergeUrl())
+    const connectionBase = documentIdOf(generateAutomergeUrl())
+    const decisionBase = documentIdOf(generateAutomergeUrl())
+    const head = documentIdOf(generateAutomergeUrl())
+    const inbox = documentIdOf(generateAutomergeUrl())
+    const all = [base, connectionBase, decisionBase, frozenRegistry, diagram, head, inbox]
+    const orphanIds = (overrides: Partial<StructureCheckInput>) => checkWorkspaceStructure({
+      ...input,
+      admittedIds: new Set([...input.admittedIds, ...all]),
+      presentIds: new Set([...input.presentIds, ...all]),
+      staticAllowList: [
+        { documentId: base, kind: 'object-base', present: true },
+        { documentId: connectionBase, kind: 'connection-base', present: true },
+        { documentId: decisionBase, kind: 'decision-record-base', present: true },
+        { documentId: frozenRegistry, kind: 'registry', present: true },
+        { documentId: diagram, kind: 'diagram', present: true },
+        { documentId: head, kind: 'registry-shard', present: true },
+        { documentId: inbox, kind: 'registry-inbox', present: true },
+      ],
+      ...overrides,
+    }).findings.filter((f) => f.check === 'document-orphaned').map((f) => f.documentUrl).sort()
+    const urls = (...ids: string[]) => ids.map((id) => `automerge:${id}`).sort()
+    expect(orphanIds({ staticSource: 'performance-seed-editable' }),
+      'only the three base-shard kinds are held; an unreachable registry, head or inbox is the orphan T-SUM-11 hunts')
+      .toEqual(urls(frozenRegistry, diagram, head, inbox))
+    expect(orphanIds({ staticSource: null }), 'an ordinary workspace has no static manifest to retain anything')
+      .toEqual(urls(...all))
+    expect(orphanIds({ staticSource: 'performance-seed-editable', staticAllowList: null }), 'an unread allow-list exempts nothing')
+      .toEqual(urls(...all))
   })
 
   it('splits an orphan finding by storage presence: dead row vs still-in-storage', () => {
@@ -858,7 +924,7 @@ describe('workspace fsck — diagram-tombstone-honoured (T6)', () => {
   })
 })
 
-describe('workspace fsck — T-SUM-1 registry inboxes are reachable', () => {
+describe('workspace fsck — the server-owned registry registry inboxes are reachable', () => {
   it('collectReferencedUrls follows ModelMeta.registryInboxUrls (else every inbox is document-orphaned)', () => {
     const inbox = generateAutomergeUrl()
     const referenced = collectReferencedUrls({ modelMetaUrl: generateAutomergeUrl() }, { registryInboxUrls: [inbox] }, [])
@@ -866,7 +932,7 @@ describe('workspace fsck — T-SUM-1 registry inboxes are reachable', () => {
   })
 })
 
-describe('workspace fsck — registry-head-bounded (T-SUM-1 exit 2)', () => {
+describe('workspace fsck — registry-head-bounded', () => {
   const previous = process.env.AM_REGISTRY_HEAD_CEILING
   afterEach(() => {
     if (previous === undefined) delete process.env.AM_REGISTRY_HEAD_CEILING
@@ -1985,5 +2051,205 @@ describe('container-conflict — a list whose losing concurrent copy hides entri
     const unresolved = checkWorkspaceStructure(healthyInput({ modelMeta: undefined, modelMetaUnresolved: true }))
     expect(unresolved.checksSkipped.find((entry) => entry.check === 'container-conflict')?.reason)
       .toBe('the ModelMeta did not resolve')
+  })
+})
+
+describe('workspace fsck — the static plane', () => {
+  const findingsOf = (result: ReturnType<typeof checkWorkspaceStructure>, check: string) =>
+    result.findings.filter((finding) => finding.check === check)
+  const skipOf = (result: ReturnType<typeof checkWorkspaceStructure>, check: string) =>
+    result.checksSkipped.find((entry) => entry.check === check)
+
+  it('gatherStaticPlaneFacts: a table the database predates is "could not look" (null, so the checks skip INCOMPLETE); any other error throws', async () => {
+    const missing = { query: async () => { throw Object.assign(new Error('relation does not exist'), { code: '42P01' }) } }
+    const facts = await gatherStaticPlaneFacts(missing as never, { landscapeId: 'L', versionId: 'V' }, { workspaceAgeMs: 1 })
+    expect(facts).toEqual({ uncoveredWatermarkIds: null, coldBuild: null, allowList: null })
+    const result = checkWorkspaceStructure(staticInput({
+      staticUncoveredWatermarkIds: facts.uncoveredWatermarkIds, staticColdBuild: facts.coldBuild, staticAllowList: facts.allowList,
+    }))
+    expect(fsckStatusOf(result.findings, result.checksSkipped)).toBe('incomplete')
+    const broken = { query: async () => { throw Object.assign(new Error('connection lost'), { code: '08006' }) } }
+    await expect(gatherStaticPlaneFacts(broken as never, { landscapeId: 'L', versionId: 'V' }, { workspaceAgeMs: 1 }))
+      .rejects.toThrow('connection lost')
+  })
+
+  describe('static-watermark-coverage', () => {
+    it('a projected allow-listed document with no certificate row is a finding; none is clean', () => {
+      const faulty = checkWorkspaceStructure(staticInput({ staticUncoveredWatermarkIds: ['doc-a', 'doc-b'] }))
+      expect(faulty.checksRun).toContain('static-watermark-coverage')
+      const findings = findingsOf(faulty, 'static-watermark-coverage')
+      expect(findings).toHaveLength(1)
+      expect(findings[0].severity).toBe('degraded')
+      expect(findings[0].detail).toContain('2 allow-listed document(s)')
+      expect(findings[0].detail).toContain('doc-a, doc-b')
+      expect(findings[0].documentUrl).toBe('automerge:doc-a')
+      expect(fsckStatusOf(faulty.findings, faulty.checksSkipped)).toBe('violations')
+
+      const healthy = checkWorkspaceStructure(staticInput())
+      expect(healthy.checksRun).toContain('static-watermark-coverage')
+      expect(findingsOf(healthy, 'static-watermark-coverage')).toEqual([])
+    })
+
+    it('not gathered, or not readable, is INCOMPLETE — never a silent pass', () => {
+      for (const value of [undefined, null]) {
+        const result = checkWorkspaceStructure(staticInput({ staticUncoveredWatermarkIds: value }))
+        expect(result.checksRun).not.toContain('static-watermark-coverage')
+        expect(skipOf(result, 'static-watermark-coverage')).toBeDefined()
+        expect(fsckStatusOf(result.findings, result.checksSkipped)).toBe('incomplete')
+      }
+    })
+  })
+
+  describe('static-seal-dated', () => {
+    const withRun = (lastRun: { outcome: string; reason: string | null; sealed?: boolean; sealedAgeMs: number | null } | null,
+      extra: Partial<Parameters<typeof checkWorkspaceStructure>[0]> = {}) => checkWorkspaceStructure(staticInput({
+      staticColdBuild: { workspaceAgeMs: 30 * 86_400_000, lastRun }, ...extra,
+    }))
+
+    it('pins the bound as a LITERAL: 72 hours', () => {
+      expect(STATIC_SEAL_MAX_AGE_MS).toBe(259_200_000)
+    })
+
+    it('a seal past the bound is a finding; one AT the bound is not', () => {
+      const stale = withRun({ outcome: 'inconclusive', reason: 'the read model moved', sealedAgeMs: 259_200_001 })
+      expect(stale.checksRun).toContain('static-seal-dated')
+      const findings = findingsOf(stale, 'static-seal-dated')
+      expect(findings).toHaveLength(1)
+      expect(findings[0].severity).toBe('degraded')
+      expect(findings[0].detail).toContain('72 h old')
+      expect(findings[0].detail).toContain('the read model moved')
+      expect(findingsOf(withRun({ outcome: 'equal', reason: null, sealedAgeMs: 259_200_000 }), 'static-seal-dated')).toEqual([])
+    })
+
+    it('a last run whose IDS differ (it could not seal) is a finding, whatever the seal age and the queue', () => {
+      for (const queueOn of [true, false]) {
+        const result = withRun({ outcome: 'differs', reason: '3 rows out of step', sealed: false, sealedAgeMs: 1_000 }, { staticColdBuildQueueOn: queueOn })
+        const findings = findingsOf(result, 'static-seal-dated')
+        expect(findings).toHaveLength(1)
+        expect(findings[0].severity).toBe('degraded')
+        expect(findings[0].detail).toContain('ids DIFFER')
+      }
+    })
+
+    it('a CONTENT-only difference (the run sealed equal ids) is NOT a finding — healthy data produces it', () => {
+      const result = withRun({ outcome: 'differs', reason: '12 rows out of step', sealed: true, sealedAgeMs: 1_000 })
+      expect(result.checksRun).toContain('static-seal-dated')
+      expect(findingsOf(result, 'static-seal-dated')).toEqual([])
+    })
+
+    it('never sealed, or never built, on a workspace older than the bound with the queue on, is a finding', () => {
+      const neverSealed = withRun({ outcome: 'inconclusive', reason: 'witness is partial', sealedAgeMs: null })
+      expect(findingsOf(neverSealed, 'static-seal-dated')[0]?.detail).toContain('ever SEALED')
+      const neverBuilt = withRun(null)
+      expect(findingsOf(neverBuilt, 'static-seal-dated')[0]?.detail).toContain('no static cold build has run')
+    })
+
+    it('a workspace YOUNGER than the bound is not yet owed a seal', () => {
+      const young = checkWorkspaceStructure(staticInput({ staticColdBuild: { workspaceAgeMs: 3_600_000, lastRun: null } }))
+      expect(young.checksRun).toContain('static-seal-dated')
+      expect(findingsOf(young, 'static-seal-dated')).toEqual([])
+    })
+
+    it('with the queue OFF: no run is a does-not-apply skip (clean); a stale seal is not judged', () => {
+      const off = withRun(null, { staticColdBuildQueueOn: false })
+      expect(skipOf(off, 'static-seal-dated')?.reason).toMatch(/^cold build queue off/)
+      expect(fsckStatusOf(off.findings, off.checksSkipped)).toBe('clean')
+      const stale = withRun({ outcome: 'equal', reason: null, sealedAgeMs: 10 * STATIC_SEAL_MAX_AGE_MS }, { staticColdBuildQueueOn: false })
+      expect(stale.checksRun).toContain('static-seal-dated')
+      expect(findingsOf(stale, 'static-seal-dated')).toEqual([])
+    })
+
+    it('a sparse draft does not apply (clean); a record not gathered or unreadable is incomplete', () => {
+      const draft = checkWorkspaceStructure(staticInput({ staticBaseVersionId: 'V-base', staticColdBuild: { workspaceAgeMs: 1e12, lastRun: null } }))
+      expect(skipOf(draft, 'static-seal-dated')?.reason).toMatch(/^sparse draft workspace/)
+      expect(fsckStatusOf(draft.findings, draft.checksSkipped)).toBe('clean')
+      for (const staticColdBuild of [undefined, null]) {
+        const result = checkWorkspaceStructure(staticInput({ staticColdBuild }))
+        expect(result.checksRun).not.toContain('static-seal-dated')
+        expect(fsckStatusOf(result.findings, result.checksSkipped)).toBe('incomplete')
+      }
+    })
+  })
+
+  describe('static-allow-list-growth', () => {
+    const healthyRows = () => staticInput().staticAllowList!
+    const deadRows = (n: number, row: (i: number) => { documentId: string; kind: string; present: boolean }) =>
+      Array.from({ length: n }, (_, i) => row(i))
+
+    it('pins the floor as a LITERAL', () => {
+      expect(STATIC_ALLOW_LIST_DEAD_FLOOR).toBe(64)
+    })
+
+    it('dead rows past the floor and past the live count are a finding — content gone, or held by nothing', () => {
+      const gone = checkWorkspaceStructure(staticInput({
+        staticAllowList: [...healthyRows(), ...deadRows(65, (i) => ({ documentId: `gone-${i}`, kind: 'object-overlay', present: false }))],
+      }))
+      expect(gone.checksRun).toContain('static-allow-list-growth')
+      const findings = findingsOf(gone, 'static-allow-list-growth')
+      expect(findings).toHaveLength(1)
+      expect(findings[0].severity).toBe('degraded')
+      expect(findings[0].detail).toContain('65 of 72')
+      expect(findings[0].detail).toContain('object-overlay 65')
+      // PRESENT, but referenced by nothing the workspace holds (a DiagramDoc
+      // whose registry entry is gone): dead too.
+      const unheld = checkWorkspaceStructure(staticInput({
+        staticAllowList: [...healthyRows(), ...deadRows(65, (i) => ({ documentId: `old-diagram-${i}`, kind: 'diagram', present: true }))],
+      }))
+      expect(findingsOf(unheld, 'static-allow-list-growth')).toHaveLength(1)
+    })
+
+    it('AT the floor is clean, and so is a dead count not above the live one', () => {
+      const atFloor = checkWorkspaceStructure(staticInput({
+        staticAllowList: [...healthyRows(), ...deadRows(64, (i) => ({ documentId: `gone-${i}`, kind: 'diagram', present: false }))],
+      }))
+      expect(findingsOf(atFloor, 'static-allow-list-growth')).toEqual([])
+      // 200 frozen baseline shards are LIVE (kept by design, never referenced
+      // by this graph — the seed's control meta lists none of them), so 150
+      // dead rows stay under the 207 live documents …
+      const baseline = deadRows(200, (i) => ({ documentId: `base-${i}`, kind: 'object-base', present: true }))
+      const under = checkWorkspaceStructure(staticInput({
+        staticAllowList: [...healthyRows(), ...baseline, ...deadRows(150, (i) => ({ documentId: `gone-${i}`, kind: 'diagram', present: false }))],
+      }))
+      expect(findingsOf(under, 'static-allow-list-growth')).toEqual([])
+      // … and 208 do not.
+      const over = checkWorkspaceStructure(staticInput({
+        staticAllowList: [...healthyRows(), ...baseline, ...deadRows(208, (i) => ({ documentId: `gone-${i}`, kind: 'diagram', present: false }))],
+      }))
+      expect(findingsOf(over, 'static-allow-list-growth')[0]?.detail).toContain('208 of 415')
+    })
+
+    it('a row whose document has NO CONTENT is dead even when the graph still holds it', () => {
+      const vanished = deadRows(65, (i) => ({ documentId: `retired-${i}`, kind: 'object-overlay', present: false }))
+      const result = checkWorkspaceStructure(staticInput({
+        staticAllowList: [...healthyRows(), ...vanished],
+        retainedOverlaySegments: vanished.map((row) => ({ documentId: row.documentId, collection: 'object' })),
+      }))
+      expect(findingsOf(result, 'static-allow-list-growth')).toHaveLength(1)
+    })
+
+    it('a RETAINED overlay segment is live, not dead', () => {
+      const retained = deadRows(65, (i) => ({ documentId: `retired-${i}`, kind: 'object-overlay', present: true }))
+      const result = checkWorkspaceStructure(staticInput({
+        staticAllowList: [...healthyRows(), ...retained],
+        retainedOverlaySegments: retained.map((row) => ({ documentId: row.documentId, collection: 'object' })),
+      }))
+      expect(result.checksRun).toContain('static-allow-list-growth')
+      expect(findingsOf(result, 'static-allow-list-growth')).toEqual([])
+    })
+
+    it('cannot judge with a registry unread, the allow-list or the segments unreadable: incomplete', () => {
+      const cases = [
+        staticInput({ unresolvedRegistries: [REGISTRY] }),
+        staticInput({ staticAllowList: undefined }),
+        staticInput({ staticAllowList: null }),
+        staticInput({ retainedOverlaySegments: null }),
+        staticInput({ modelMeta: undefined, modelMetaUnresolved: true }),
+      ]
+      for (const input of cases) {
+        const result = checkWorkspaceStructure(input)
+        expect(result.checksRun).not.toContain('static-allow-list-growth')
+        expect(fsckStatusOf(result.findings, result.checksSkipped)).toBe('incomplete')
+      }
+    })
   })
 })

@@ -41,6 +41,8 @@ import type { ConnectionRow } from '../../lib/modelQuery/types'
 import { useVirtualRows } from '../common/VirtualList'
 import { useCursorRows, useDebouncedValue } from '../common/useCursorRows'
 import { OverrideRowMarker } from '../layout/EpochOverrideMarkers'
+import { OfflineCopyBanner } from '../common/OfflineCopyBanner'
+import { useOfflineCopyStamp } from '../../lib/offline/useOfflineCopyStamp'
 
 // Sender/receiver endpoints render as a per-C4-type tinted tile (design: app keys
 // off the brand orange, system reads blue-grey, others stay calm warm-grey). The
@@ -121,6 +123,7 @@ export function ConnectionsTable({
     keyOf: useCallback((row) => row.connection.id, []),
   })
   const { items: rows, total } = cursorRows
+  const offlineCopyStamp = useOfflineCopyStamp(cursorRows.coverage)
 
   // Lift the whole-model total into the shell footer.
   useEffect(() => {
@@ -180,6 +183,13 @@ export function ConnectionsTable({
           <div className="sticky top-1 z-20 mx-auto flex w-fit items-center gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-[11px] text-warning-text">
             <WifiOff className="h-3.5 w-3.5" />{t('diagramChrome.addShape.partialOffline')}
           </div>
+        )}
+        {offlineCopyStamp && (
+          <OfflineCopyBanner
+            stamp={offlineCopyStamp}
+            testId="connections-complete-offline"
+            className="sticky top-1 z-20 mx-auto w-fit text-[11px]"
+          />
         )}
         {cursorRows.loading && rows.length === 0 && (
           <div className="absolute inset-0 z-20 flex items-center justify-center gap-2 bg-surface-50/80 text-[12px] text-fg-subtle">

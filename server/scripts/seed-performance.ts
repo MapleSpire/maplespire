@@ -23,9 +23,11 @@
  * Examples:
  *   npm run seed:performance -- --profile full --org-id <id> --confirm-large-seed
  *   npm run seed:performance -- --profile smoke --org-id <id>
+ *   npm run seed:performance -- --profile offline --org-id <id>   # 10 000 diagrams
  *   npm run seed:performance -- --profile full --dry-run
  */
 import 'dotenv/config'
+import { writeFileSync } from 'node:fs'
 import { PostgresStorageAdapter } from '../src/automergeStorage.js'
 import { initSchema, pool } from '../src/db.js'
 import { ensureAuthSchema } from '../src/auth/schema.js'
@@ -35,15 +37,21 @@ import { ensureTechnologySchema } from '../src/technologies/schema.js'
 import { PerformanceSeedPlan } from '../src/performanceSeed/generator.js'
 import { performanceTeamIds } from '../src/performanceSeed/principals.js'
 import { seedPerformanceEnvironment } from '../src/performanceSeed/provision.js'
+import { performanceTierScale, type PerformanceTierDeclaration } from '../src/performanceSeed/tierScale.js'
 import {
   FULL_PERFORMANCE_SEED_SCALE,
+  OFFLINE_COPY_PERFORMANCE_SEED_SCALE,
   SMOKE_PERFORMANCE_SEED_SCALE,
   type PerformanceSeedScale,
   type PerformanceTagSnapshot,
 } from '../src/performanceSeed/types.js'
 
 interface CliOptions {
-  profile: 'full' | 'smoke'
+  profile: 'full' | 'smoke' | 'offline' | 'tier'
+  /** `--profile tier` takes `--objects N` or `--scale F`, and `--connections M`. */
+  tier: PerformanceTierDeclaration | null
+  /** write the seed's own declaration (scale, rule, result) here. */
+  declarePath: string | null
   orgId: string | null
   actorUserId: string | null
   landscapeName: string | null
@@ -62,9 +70,21 @@ function valueAfter(args: string[], flag: string): string | null {
 
 function parseOptions(args: string[]): CliOptions {
   const profile = valueAfter(args, '--profile') ?? 'full'
-  if (profile !== 'full' && profile !== 'smoke') throw new Error('--profile must be full or smoke')
+  if (profile !== 'full' && profile !== 'smoke' && profile !== 'offline' && profile !== 'tier') throw new Error('--profile must be full, smoke, offline or tier')
+  const numberAfter = (flag: string) => { const raw = valueAfter(args, flag); return raw === null ? undefined : Number(raw) }
+  const tierFlags = ['--objects', '--scale', '--connections'].filter((flag) => args.includes(flag))
+  if (profile !== 'tier' && tierFlags.length > 0) throw new Error(`${tierFlags.join(', ')} require --profile tier`)
+  const tier = profile === 'tier'
+    ? performanceTierScale({
+      ...(args.includes('--objects') ? { objects: numberAfter('--objects') } : {}),
+      ...(args.includes('--scale') ? { scale: numberAfter('--scale') } : {}),
+      ...(args.includes('--connections') ? { connections: numberAfter('--connections') } : {}),
+    })
+    : null
   return {
     profile,
+    tier,
+    declarePath: valueAfter(args, '--declare'),
     orgId: valueAfter(args, '--org-id'),
     actorUserId: valueAfter(args, '--actor-user-id'),
     landscapeName: valueAfter(args, '--name'),
@@ -107,13 +127,15 @@ async function assertServerStopped(allowLiveServer: boolean): Promise<void> {
   }
 }
 
-function scaleFor(profile: CliOptions['profile']): PerformanceSeedScale {
+function scaleFor(profile: CliOptions['profile'], tier: PerformanceTierDeclaration | null): PerformanceSeedScale {
+  if (profile === 'tier') return tier!.scale
+  if (profile === 'offline') return OFFLINE_COPY_PERFORMANCE_SEED_SCALE
   return profile === 'full' ? FULL_PERFORMANCE_SEED_SCALE : SMOKE_PERFORMANCE_SEED_SCALE
 }
 
 async function main(): Promise<void> {
   const options = parseOptions(process.argv.slice(2))
-  const scale = scaleFor(options.profile)
+  const scale = scaleFor(options.profile, options.tier)
   const dryPlan = new PerformanceSeedPlan({
     scale,
     tags: placeholderTags(),
@@ -121,6 +143,7 @@ async function main(): Promise<void> {
   })
   console.log('[performance-seed] plan')
   console.log(JSON.stringify(dryPlan.summary(), null, 2))
+  if (options.tier) console.log(`[performance-seed] tier: ${JSON.stringify(options.tier)}`)
   if (options.dryRun) return
   if (process.env.PERFORMANCE_SEED !== 'on') {
     throw new Error('PERFORMANCE_SEED=on is required for writes')
@@ -153,7 +176,16 @@ async function main(): Promise<void> {
     },
   })
   console.log('[performance-seed] complete')
-  console.log(JSON.stringify({ ...result, elapsedMs: Date.now() - startedAt }, null, 2))
+  const elapsedMs = Date.now() - startedAt
+  console.log(JSON.stringify({ ...result, elapsedMs }, null, 2))
+  if (options.declarePath) {
+    // The seed declares ITSELF: what was asked, the scale derived from it, the
+    // plan summary and the workspace it produced, in one file a measurement cites.
+    writeFileSync(options.declarePath, `${JSON.stringify({
+      seeder: 'seed-performance', profile: options.profile, tier: options.tier, scale, plan: dryPlan.summary(), result, elapsedMs,
+    }, null, 2)}\n`)
+    console.log(`[performance-seed] declaration written to ${options.declarePath}`)
+  }
 }
 
 main()

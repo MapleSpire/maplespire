@@ -42,6 +42,10 @@ import { OWNABLE_WORKSPACES_SQL } from './ownership.js'
 
 export type WorkspaceRefusal =
   | { kind: 'owner-moved'; status: 503; retryable: true }
+  /** a summary copy being built (`readModel/versionCopy.ts`). Not
+   * owned YET, and it will be: 409, retryable — never the 410 that tells a
+   * client to forget the workspace. */
+  | { kind: 'preparing'; status: 409; retryable: true }
   | { kind: 'not-servable'; status: 410; retryable: false; versionStatus: string }
 
 interface RefusalDb {
@@ -85,6 +89,7 @@ export async function classifyWorkspaceRefusal(
     // retryable.
     if (status === undefined) return { kind: 'owner-moved', status: 503, retryable: true }
     if (isOwnableStatus(status)) return { kind: 'owner-moved', status: 503, retryable: true }
+    if (status === 'preparing') return { kind: 'preparing', status: 409, retryable: true }
     return { kind: 'not-servable', status: 410, retryable: false, versionStatus: status }
   } catch {
     return { kind: 'owner-moved', status: 503, retryable: true }

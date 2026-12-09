@@ -38,6 +38,23 @@ const EXPECTATION: ColdApiExpectation = {
     dependencyFocusId: 'object-a',
     assetPath: ICON_PATH,
   },
+  summary: { staticWorkspaces: 0, candidates: 0, workspace: null },
+}
+
+const SUMMARY_WORKSPACE = {
+  landscapeId: 'summary-landscape',
+  versionId: 'summary-draft',
+  queryVersionId: 'summary-base',
+  objects: 100_000,
+  connections: 160_000,
+  diagrams: 15_000,
+  dependencyFocusId: 'summary-object',
+  assetPath: null,
+}
+
+const WITH_SUMMARY: ColdApiExpectation = {
+  ...EXPECTATION,
+  summary: { staticWorkspaces: 3, candidates: 2, workspace: SUMMARY_WORKSPACE },
 }
 
 type Reply = { status: number; body: string; bytes?: Buffer }
@@ -205,8 +222,10 @@ describe('cold API verification', () => {
       fetchImpl: fakeServer(HEALTHY).fetchImpl,
     })
     expect(outcome.outcome).toBe('failed')
-    expect(outcome.checks.at(-1)?.name).toBe('workspace')
+    expect(outcome.checks.find((check) => check.name === 'workspace')?.ok).toBe(false)
     expect(outcome.selection).toBeNull()
+    // The summary line is still written, so the report says what was (not) asked.
+    expect(outcome.checks.find((check) => check.name === 'summary-workspace')).toBeDefined()
   })
 
   it('keeps the exclusion census when every projection was excluded', async () => {
@@ -227,6 +246,133 @@ describe('cold API verification', () => {
     expect(outcome.outcome).toBe('failed')
     expect(outcome.selection).toEqual(selection)
     expect(server.requested).toEqual(['/api/health', '/api/ready'])
+  })
+
+  describe('the static-plane backup fingerprint: the summary workspace is asked too', () => {
+    /** HEALTHY for the busiest workspace; `summary` decides what the
+     * summary workspace's requests get, keyed by path. */
+    function twoWorkspaces(summary: Record<string, Reply>) {
+      const requested: string[] = []
+      const fetchImpl = async (url: string) => {
+        const parsed = new URL(url)
+        requested.push(`${parsed.pathname}?${parsed.searchParams.get('versionId') ?? ''}`)
+        const reply = parsed.searchParams.get('versionId') === SUMMARY_WORKSPACE.versionId
+          ? summary[parsed.pathname]
+          : (HEALTHY as Record<string, Reply>)[parsed.pathname]
+        const chosen = reply ?? { status: 404, body: '{}' }
+        return {
+          status: chosen.status,
+          text: async () => chosen.body,
+          arrayBuffer: async () => {
+            const buffer = chosen.bytes ?? Buffer.from(chosen.body)
+            return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer
+          },
+        }
+      }
+      return { fetchImpl, requested }
+    }
+
+    it('asks the four pages of the summary workspace under its OWN version id and names the checks apart', async () => {
+      const server = twoWorkspaces(HEALTHY)
+      const outcome = await runColdApiChecks({
+        baseUrl: 'http://127.0.0.1:1234', expectation: WITH_SUMMARY, fetchImpl: server.fetchImpl,
+      })
+      expect(outcome.outcome).toBe('passed')
+      expect(server.requested.filter((path) => path.endsWith(`?${SUMMARY_WORKSPACE.versionId}`))).toEqual([
+        `/api/model/page-objects?${SUMMARY_WORKSPACE.versionId}`,
+        `/api/model/connections/page?${SUMMARY_WORKSPACE.versionId}`,
+        `/api/model/dependencies/page?${SUMMARY_WORKSPACE.versionId}`,
+        `/api/model/diagrams/page?${SUMMARY_WORKSPACE.versionId}`,
+      ])
+      expect(outcome.checks.map((check) => check.name)).toEqual(expect.arrayContaining([
+        'summary-workspace', 'summary-model-objects', 'summary-model-connections',
+        'summary-dependencies', 'summary-diagram-list',
+      ]))
+      expect(outcome.summary).toEqual({
+        staticWorkspaces: 3,
+        candidates: 2,
+        selected: { landscapeId: 'summary-landscape', versionId: 'summary-draft', queryVersionId: 'summary-base', objects: 100_000 },
+      })
+    })
+
+    it('fails when ONLY the summary workspace answers empty — the busiest one passing does not cover it', async () => {
+      const outcome = await runColdApiChecks({
+        baseUrl: 'http://127.0.0.1:1234',
+        expectation: WITH_SUMMARY,
+        fetchImpl: twoWorkspaces({
+          ...HEALTHY,
+          '/api/model/page-objects': { status: 200, body: JSON.stringify({ objects: [] }) },
+        }).fetchImpl,
+      })
+      expect(outcome.outcome).toBe('failed')
+      expect(outcome.checks.find((check) => check.name === 'model-objects')?.ok).toBe(true)
+      expect(outcome.checks.find((check) => check.name === 'summary-model-objects')).toMatchObject({
+        ok: false, detail: 'the workspace has 100000 objects, the page returned 0',
+      })
+    })
+
+    it('names the summary workspace\'s "nothing to focus" line apart from the busiest one\'s', async () => {
+      const outcome = await runColdApiChecks({
+        baseUrl: 'http://127.0.0.1:1234',
+        expectation: { ...WITH_SUMMARY, summary: { ...WITH_SUMMARY.summary!, workspace: { ...SUMMARY_WORKSPACE, dependencyFocusId: null } } },
+        fetchImpl: twoWorkspaces(HEALTHY).fetchImpl,
+      })
+      expect(outcome.outcome).toBe('passed')
+      expect(outcome.checks.filter((check) => check.name === 'dependencies')).toHaveLength(1)
+      expect(outcome.checks.find((check) => check.name === 'summary-dependencies')?.detail).toContain('nothing to focus')
+    })
+
+    it('fails when the summary workspace is not served at all (a 4xx is an answer)', async () => {
+      const outcome = await runColdApiChecks({
+        baseUrl: 'http://127.0.0.1:1234',
+        expectation: WITH_SUMMARY,
+        fetchImpl: twoWorkspaces({ ...HEALTHY, '/api/model/diagrams/page': { status: 404, body: '{"error":"unknown"}' } }).fetchImpl,
+      })
+      expect(outcome.outcome).toBe('failed')
+      expect(outcome.checks.find((check) => check.name === 'summary-diagram-list')?.detail).toContain('HTTP 404')
+    })
+
+    it('says, and does not fail, when the busiest summary workspace serves no objects — nothing to ask', async () => {
+      // A faithful copy of a legitimately emptied workspace must not fail; row
+      // loss is the static-plane fingerprint's to catch. And nothing is asked.
+      const server = twoWorkspaces(HEALTHY)
+      const outcome = await runColdApiChecks({
+        baseUrl: 'http://127.0.0.1:1234',
+        expectation: { ...EXPECTATION, summary: { staticWorkspaces: 1, candidates: 1, workspace: { ...SUMMARY_WORKSPACE, objects: 0 } } },
+        fetchImpl: server.fetchImpl,
+      })
+      expect(outcome.outcome).toBe('passed')
+      expect(outcome.checks.find((check) => check.name === 'summary-workspace')?.detail)
+        .toContain('serves no projected objects')
+      expect(server.requested.filter((path) => path.endsWith(`?${SUMMARY_WORKSPACE.versionId}`))).toEqual([])
+    })
+
+    it('passes, and says so, when the restore has no summary workspace or none a user can open', async () => {
+      for (const [summary, detail] of [
+        [{ staticWorkspaces: 0, candidates: 0, workspace: null }, 'no summary workspace in the restore'],
+        [{ staticWorkspaces: 2, candidates: 0, workspace: null }, '2 summary workspace(s), none an active version'],
+        [null, 'no static plane table'],
+      ] as const) {
+        const outcome = await runColdApiChecks({
+          baseUrl: 'http://127.0.0.1:1234',
+          expectation: { ...EXPECTATION, summary },
+          fetchImpl: fakeServer(HEALTHY).fetchImpl,
+        })
+        expect(outcome.outcome).toBe('passed')
+        expect(outcome.checks.find((check) => check.name === 'summary-workspace')?.detail).toContain(detail)
+      }
+    })
+
+    it('fails closed on an expectation that never asked the summary question', async () => {
+      const { summary: _omitted, ...withoutSummary } = EXPECTATION
+      const outcome = await runColdApiChecks({
+        baseUrl: 'http://127.0.0.1:1234',
+        expectation: withoutSummary as ColdApiExpectation,
+        fetchImpl: fakeServer(HEALTHY).fetchImpl,
+      })
+      expect(outcome.outcome).toBe('failed')
+      expect(outcome.checks.find((check) => check.name === 'summary-workspace')?.ok).toBe(false)
+    })
   })
 
   it('gives up at the deadline rather than retrying a wedged endpoint forever', async () => {

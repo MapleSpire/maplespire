@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   deleteEntities: vi.fn(),
   commitServerGeneration: vi.fn(),
   downloadWorkspaceForOffline: vi.fn(),
+  listDiagramManifestIds: vi.fn(),
 }))
 
 vi.mock('../api/http', () => ({ apiFetch: mocks.apiFetch, workspaceApiFetch: mocks.apiFetch }))
@@ -40,6 +41,7 @@ vi.mock('./workerClient', () => ({
     upsertDiagramManifests: mocks.upsertDiagramManifests,
     deleteEntities: mocks.deleteEntities,
     commitServerGeneration: mocks.commitServerGeneration,
+    listDiagramManifestIds: mocks.listDiagramManifestIds,
   }),
 }))
 vi.mock('./tierFlag', () => ({ isServerReadModelEnabled: () => true }))
@@ -52,6 +54,7 @@ import {
   pollCurrentWorkspaceChangeFeed,
 } from './modelReadCacheChangeFeed'
 import { __resetModelIndexVersionForTest, modelIndexChangesSince, useModelIndexVersion } from './indexSync'
+import { __setCopiedDocumentStoreForTest } from '../offline/copiedDiagramDocs'
 
 const json = (value: unknown) => new Response(JSON.stringify(value), {
   status: 200,
@@ -263,13 +266,18 @@ describe('incremental model read cache feed', () => {
   })
 
   it('advances past a scoped reset without redownloading the complete workspace', async () => {
-    mocks.apiFetch.mockResolvedValue(json({
-      projectionGeneration: 11,
-      events: [{ generation: 11, kind: 'reset', scope: 'diagrams' }],
-      nextGeneration: 11,
-      hasMore: false,
-      resetRequired: false,
-    }))
+    // a `diagrams` reset re-reads the manifests (none here), never
+    // the whole copy.
+    mocks.listDiagramManifestIds.mockResolvedValue({ generation: 5, ids: [] })
+    mocks.apiFetch.mockImplementation(async (url: string) => (new URL(url, 'http://localhost').pathname === '/api/model/cache/changes'
+      ? json({
+        projectionGeneration: 11,
+        events: [{ generation: 11, kind: 'reset', scope: 'diagrams' }],
+        nextGeneration: 11,
+        hasMore: false,
+        resetRequired: false,
+      })
+      : json({ projectionGeneration: 11, items: [], nextCursor: null })))
 
     await pollCurrentWorkspaceChangeFeed()
 
@@ -362,6 +370,111 @@ describe('incremental model read cache feed', () => {
       vi.useRealTimers()
       vi.unstubAllGlobals()
     }
+  })
+})
+
+describe('the complete offline copy: the feed keeps the copy’s diagrams and their DiagramDocs', () => {
+  const ID_A = '2j9knpCseyhnK8izDmLpGP5WMdZQ'
+  const ID_B = '3fW2nSJwtAhPt2Q6jZp8Hk1u3K9X'
+  const store = vi.fn(async (_id: string, _bytes: Uint8Array) => true)
+
+  beforeEach(() => {
+    __resetModelReadCacheChangeFeedForTests()
+    setActiveWorkspaceRef({ landscapeId: 'large', versionId: 'v1' })
+    for (const mock of Object.values(mocks)) mock.mockReset()
+    store.mockReset()
+    store.mockResolvedValue(true)
+    __setCopiedDocumentStoreForTest(store)
+    mocks.storageStatus.mockResolvedValue([fullMeta])
+    mocks.upsertDiagramManifests.mockResolvedValue({ count: 1 })
+    mocks.upsertObjects.mockResolvedValue({ count: 0 })
+    mocks.upsertConnections.mockResolvedValue({ count: 0 })
+    mocks.deleteEntities.mockResolvedValue({})
+    mocks.commitServerGeneration.mockResolvedValue({})
+  })
+
+  afterEach(() => {
+    __setCopiedDocumentStoreForTest(null)
+    setActiveWorkspaceRef(DEFAULT_WORKSPACE_REF)
+  })
+
+  function serve(events: unknown[], byIds: (ids: string[]) => unknown[], pages?: unknown[][]) {
+    const requested: URL[] = []
+    mocks.apiFetch.mockImplementation(async (url: string) => {
+      const parsed = new URL(url, 'http://localhost')
+      requested.push(parsed)
+      if (parsed.pathname === '/api/model/cache/changes') {
+        return json({ projectionGeneration: 12, events, nextGeneration: 12, hasMore: false, resetRequired: false })
+      }
+      if (parsed.pathname === '/api/model/cache/diagrams/by-ids') {
+        return json({ projectionGeneration: 12, items: byIds((parsed.searchParams.get('ids') ?? '').split(',')) })
+      }
+      if (parsed.pathname === '/api/model/cache/diagrams' && pages) {
+        const index = Number(parsed.searchParams.get('after') ?? '0')
+        return json({ projectionGeneration: 12, items: pages[index], nextCursor: index + 1 < pages.length ? String(index + 1) : null })
+      }
+      return json({ projectionGeneration: 12, items: [], nextCursor: null })
+    })
+    return requested
+  }
+
+  it('asks for the DiagramDocs, stores them, keeps none in the manifest, and re-asks for a DEFERRED one alone', async () => {
+    const requested = serve(
+      [{ generation: 12, kind: 'reset', scope: 'all', exact: { diagrams: { upsertIds: ['d1', 'd2'], deleteIds: [] } } }],
+      (ids) => ids.length === 1
+        ? [{ diagramId: 'd2', objectIds: [], connectionIds: [], groupIds: [], name: 'Two', docUrl: `automerge:${ID_B}`, doc: btoa('b') }]
+        : [
+          { diagramId: 'd1', objectIds: [], connectionIds: [], groupIds: [], name: 'One', docUrl: `automerge:${ID_A}`, doc: btoa('a') },
+          { diagramId: 'd2', objectIds: [], connectionIds: [], groupIds: [], name: 'Two', docUrl: `automerge:${ID_B}`, docDeferred: true },
+        ],
+    )
+    await pollCurrentWorkspaceChangeFeed()
+    const byIds = requested.filter((url) => url.pathname === '/api/model/cache/diagrams/by-ids')
+    expect(byIds.every((url) => url.searchParams.get('include') === 'docs')).toBe(true)
+    expect(byIds.map((url) => url.searchParams.get('ids'))).toEqual(['d1,d2', 'd2'])
+    expect(store.mock.calls.map(([id]) => id)).toEqual([ID_A, ID_B])
+    const manifests = mocks.upsertDiagramManifests.mock.calls.flatMap(([input]) => input.items as Array<Record<string, unknown>>)
+    expect(manifests.map((item) => item.diagramId)).toEqual(['d1', 'd2'])
+    for (const item of manifests) {
+      expect(item).not.toHaveProperty('doc')
+      expect(item).not.toHaveProperty('docDeferred')
+    }
+    // A deferred document is never a deletion.
+    expect(mocks.deleteEntities).toHaveBeenCalledWith(expect.objectContaining({ diagramIds: [] }), undefined)
+  })
+
+  it('a DiagramDoc that cannot be stored does not stop the page: the manifests land and the generation commits', async () => {
+    store.mockRejectedValue(new DOMException('full', 'QuotaExceededError'))
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    serve(
+      [{ generation: 12, kind: 'reset', scope: 'all', exact: { diagrams: { upsertIds: ['d1'], deleteIds: [] } } }],
+      () => [{ diagramId: 'd1', objectIds: [], connectionIds: [], groupIds: [], name: 'One', docUrl: `automerge:${ID_A}`, doc: btoa('a') }],
+    )
+    await pollCurrentWorkspaceChangeFeed()
+    expect(mocks.upsertDiagramManifests).toHaveBeenCalled()
+    expect(mocks.commitServerGeneration).toHaveBeenCalledWith(expect.objectContaining({ serverGeneration: 12 }), undefined)
+    expect(errors).toHaveBeenCalled()
+    errors.mockRestore()
+  })
+
+  it('a STATIC-plane registry reset (scope diagrams, no ids) re-reads every manifest, deletes the gone, and fetches only the gained documents', async () => {
+    mocks.listDiagramManifestIds.mockResolvedValue({ generation: 5, ids: ['kept', 'gone'] })
+    const requested = serve(
+      [{ generation: 12, kind: 'reset', scope: 'diagrams' }],
+      (ids) => ids.map((id) => ({ diagramId: id, objectIds: [], connectionIds: [], groupIds: [], name: id, docUrl: `automerge:${ID_B}`, doc: btoa(id) })),
+      [
+        [{ diagramId: 'kept', objectIds: [], connectionIds: [], groupIds: [], name: 'Kept renamed', docUrl: `automerge:${ID_A}` }],
+        [{ diagramId: 'new', objectIds: [], connectionIds: [], groupIds: [], name: 'Created after the copy', docUrl: `automerge:${ID_B}` }],
+      ],
+    )
+    await pollCurrentWorkspaceChangeFeed()
+    const manifests = mocks.upsertDiagramManifests.mock.calls.flatMap(([input]) => input.items as Array<Record<string, unknown>>)
+    expect(manifests.map((item) => [item.diagramId, item.name])).toEqual([['kept', 'Kept renamed'], ['new', 'Created after the copy']])
+    expect(mocks.deleteEntities).toHaveBeenCalledWith(expect.objectContaining({ diagramIds: ['gone'] }), undefined)
+    // Only the diagram the copy did not have brings its document.
+    expect(requested.filter((url) => url.pathname === '/api/model/cache/diagrams/by-ids').map((url) => url.searchParams.get('ids'))).toEqual(['new'])
+    expect(store).toHaveBeenCalledTimes(1)
+    expect(mocks.commitServerGeneration).toHaveBeenCalledWith(expect.objectContaining({ serverGeneration: 12 }), undefined)
   })
 })
 

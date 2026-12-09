@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ZEROWM (A) — a rotation never evicts the old write head under its own
+ * the zero-watermark fixes (A) — a rotation never evicts the old write head under its own
  * pass, and an orphan refusal 0 is re-projected.
  *
  * Born as the zero-watermark diagnosis's demonstration file, where its third
@@ -60,6 +60,8 @@ type PassStamp = { revision: number; sampledHeads: readonly string[] | null; rea
 type Sweep = {
   relaunched: number; legitimate: number; backedOff?: number; retiringLeases: number; withdrawn?: number; sweepLeases?: number
   retiringUnderRecovery?: number
+  /** passes refused for an eviction (epoch bumped under them). */
+  fencedPasses?: number
 }
 
 function deferred() {
@@ -122,7 +124,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
   beforeEach(async () => {
     for (const table of [
       'ro_objects', 'ro_connections', 'read_model_static_documents', 'read_model_static_document_queue',
-      'read_model_static_entity_deltas', 'read_model_overlay_segments', 'read_model_overlay_rotations',
+      'read_model_overlay_segments', 'read_model_overlay_rotations',
       'read_model_overlay_batch_acks', 'ro_workspace_stats', 'automerge_document_workspace',
       'read_model_document_watermarks', 'read_model_projection_state', 'read_model_static_document_state',
     ]) {
@@ -242,16 +244,16 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     const oldHead = connectionHead as DocHandle<unknown>
     const rotationHeld = deferred()
     const releaseRotation = deferred()
-    // T-ZEROWM-2: re-armable (`armAck`), the first gate kept for `ackReached`.
+    // re-armable (`armAck`), the first gate kept for `ackReached`.
     let ackGate = { reached: deferred(), release: deferred() }
     const firstGate = ackGate
     let rotationIsHeld = false
     let holdNextRotation = true
     let ackHook = options.ack
     let racingArmed = false
-    /** `times`: when each failed acknowledgement was attempted (T-ZEROWM-3). */
+    /** `times`: when each failed acknowledgement was attempted. */
     const failures = { everyAck: false, times: [] as number[] }
-    /** T-ZEROWM-4: run once at the old head's NEXT source-revision read (after
+    /** run once at the old head's NEXT source-revision read (after
      * its sample, before any tail work). */
     let sourceReadHook: (() => Promise<void>) | undefined
     const pool = hookedPool(database.pool, async (sql, values, proceed) => {
@@ -363,7 +365,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
         ackHook = hook
         return { reached: gate.reached.promise, release: () => gate.release.resolve() }
       },
-      /** T-ZEROWM-4: run `hook` at the old head's NEXT source-revision read. */
+      /** run `hook` at the old head's NEXT source-revision read. */
       armSourceRead: (hook: () => Promise<void>) => { sourceReadHook = hook },
     }
   }
@@ -380,7 +382,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     held?.handle?.removeAllListeners('heads-changed')
     await repo.removeFromCache(documentId as Parameters<Repo['removeFromCache']>[0])
   }
-  /** T-ZEROWM-4: every pass of `documentId` from now on (`project`, whatever started it). */
+  /** every pass of `documentId` from now on (`project`, whatever started it). */
   const observePasses = (documentId: string) => {
     const starts: number[] = []
     const observed = projector as unknown as { project(descriptor: { documentId: string }, handle: DocHandle<unknown>): Promise<void> }
@@ -391,7 +393,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     }
     return starts
   }
-  /** T-ZEROWM-4: the next `repo.find` of `documentId` — once the document is
+  /** the next `repo.find` of `documentId` — once the document is
    * loaded — runs the projector's 4 Hz scan (which attaches its change
    * listener to the handle being loaded) and replays a change event, the
    * load's own (replayed so that it never lands before the listener); with `started`, it returns only once that event's pass has
@@ -493,7 +495,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     }
   }, 60_000)
 
-  it('T-ZEROWM-3 B1: a rotation during the RECOVERY pass of the current head — once that pass settles the retired head is no longer resident', async () => {
+  it('the zero-watermark fixes B1: a rotation during the RECOVERY pass of the current head — once that pass settles the retired head is no longer resident', async () => {
     // The boot recovery's pass of the protocol-v1 head (saved before start,
     // so owed) is held at its source-revision read — after its sample, before
     // any tail work — while the owed startup rotation publishes a new head.
@@ -503,7 +505,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     const resume = deferred()
     let holding = true
     const ownersAtHold: string[] = []
-    // T-DIAGDEF: the handle the held recovery pass keeps resident.
+    // the handle the held recovery pass keeps resident.
     let heldResidency: unknown
     // The NEXT ModelMeta pass — the one whose
     // segment hydration loads the retired head again — held at its first
@@ -577,7 +579,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     expect(heldResidency, 'control: the held pass had the head resident').toBeDefined()
     expect(residentEntry(oldId) === heldResidency,
       'the retired head the recovery pass held is evicted once that pass settled').toBe(false)
-    // T-ZEROWM-4 (1): waited for, not read at once — the ModelMeta pass's
+    // the zero-watermark fixes (1): waited for, not read at once — the ModelMeta pass's
     // segment hydration reloads the retired head, and a pass its load arms
     // (a coalescing timer: not in `inFlightRuns` yet) now runs under the
     // recovery lease, which goes with that pass (measured under load, 3 runs
@@ -600,9 +602,9 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     }
   }, 60_000)
 
-  // ------------------------------------------------ T-ZEROWM-2 (1): no 0 for a withdrawn head
+  // ------------------------------------------------ the zero-watermark fixes (1): no 0 for a withdrawn head
 
-  it('T-ZEROWM-2 (1): a pass that acknowledges AFTER stop() passed its ceiling and its head was evicted certifies no 0 (the row is left as it was)', async () => {
+  it('the zero-watermark fixes (1): a pass that acknowledges AFTER stop() passed its ceiling and its head was evicted certifies no 0 (the row is left as it was)', async () => {
     const race = await rotationOvertakesTheOldHeadsPass({ keepOldHeadResident: false, ack: 'hold' })
     const stopping = projector as unknown as { stopDrainCeilingMs: number; inFlightRuns: Set<Promise<void>>; stop(): Promise<void> }
     let before: Awaited<ReturnType<typeof certificate>> | undefined
@@ -619,9 +621,13 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
       race.releaseAck()
       await until('the overdue pass settled', () => stopping.inFlightRuns.size === 0)
     }
-    expect(Number((await queueRow(race.oldHead.documentId))?.projected), 'control: the overdue acknowledgement COMMITTED')
-      .toBeGreaterThanOrEqual(race.racingRevision)
-    expect(race.answerFor(), 'control: its readCurrentHeads answered null (the handle was gone)').toBeNull()
+    // stop() past its ceiling fences the passes it gives up
+    // on, so the overdue acknowledgement no longer commits at all — it rolls
+    // back at its pre-COMMIT barrier. Until 05b40524 it COMMITTED (projected
+    // >= the racing revision) and relied on its withdrawal for the 0.
+    expect(Number((await queueRow(race.oldHead.documentId))?.projected), 'the overdue acknowledgement ROLLED BACK')
+      .toBeLessThan(race.racingRevision)
+    expect((stopping as unknown as { zeroCertificateSweepSnapshot(): Sweep }).zeroCertificateSweepSnapshot().fencedPasses, 'it was fenced').toBeGreaterThanOrEqual(1)
     const after = await certificate(race.oldHead.documentId)
     // Measured before the fix: '0'.
     expect(after?.wm, `no refusal 0 written for the withdrawn head (before ${JSON.stringify(before)}, after ${JSON.stringify(after)})`).not.toBe('0')
@@ -646,19 +652,31 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
       const newest = await newestArrival(race.oldHead.documentId)
       return Boolean(stamp && newest && stamp.wm !== '0' && BigInt(stamp.wm) >= BigInt(newest))
     })
-    // T-ZEROWM-4: the retired head's OWN branch at once; the workspace's once
+    // the retired head's OWN branch at once; the workspace's once
     // it settled. Read at one instant, the workspace count also counted the
     // heads the next boot still owed — the rotation's new head among them —
     // whose passes come after (measured under load, 1 run in 30: `exact: 2`
     // right after the retired head was certified).
     expect(await arrivalBranch(String(race.oldHead.documentId)), 'the retired head refuses no more').toBe('exact_ok')
+    // "Settled" spelled out: no pass in flight AND nothing
+    // owed in the queue. Read without it, the refusal count could be 0 at one
+    // instant and not at the next — a pass of the next boot saving its head
+    // (a batch prune, a forward) makes a new arrival its own pass then
+    // certifies; measured 3 times in ~40 runs on the static-pass epoch fence branch
+    // (the `until` saw true, its closing re-read false).
     await until('nothing refused on the exact branches once the workspace settled', async () => {
+      if ((projector as unknown as { inFlightRuns: Set<unknown> }).inFlightRuns.size) return false
+      const { rows: owed } = await database.pool.query(
+        `SELECT 1 FROM read_model_static_document_queue
+          WHERE landscape_id = $1 AND version_id = $2 AND revision > projected_revision LIMIT 1`,
+        [WS.landscapeId, WS.versionId])
+      if (owed.length) return false
       const healed = await getWorkspaceProjectionFreshness(database.pool, WS)
       return healed.arrivalRefusals?.zero === 0 && healed.arrivalRefusals?.exact === 0
     })
   }, 60_000)
 
-  it('T-ZEROWM-2 (1): an unleased document (a diagram) evicted IDLE under its running pass — projector alive — certifies no 0, is left owed, and the next reload tick certifies it with no further write', async () => {
+  it('the zero-watermark fixes (1): an unleased document (a diagram) evicted IDLE under its running pass — projector alive — certifies no 0, is left owed, and the next reload tick certifies it with no further write', async () => {
     const diagram = repo.create<Record<string, unknown>>()
     const id = String(diagram.documentId)
     await registerStaticReadModelDocuments(database.pool, WS, [{ documentId: id, kind: 'diagram', entityId: 'd1' }])
@@ -695,13 +713,21 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     const evicted = await residency.evict(id)
     gate.release.resolve()
     expect(evicted, 'control: the idle eviction went through under the held pass').toBe(true)
-    await until('the held pass committed', async () => Number((await queueRow(id))?.projected) >= heldRevision)
+    // the held pass, evicted inside its transaction, is
+    // refused at its pre-COMMIT barrier — it rolls back instead of committing
+    // a withdrawal (until 05b40524 it committed the re-opening, projected =
+    // its revision; now the queue is left exactly as the save made it).
+    await until('the held pass ended', () => (projector as unknown as { inFlightRuns: Set<unknown> }).inFlightRuns.size === 0, 2_500)
+    // Measured on 05b40524: projected = the held revision (its re-opening committed).
+    expect(Number((await queueRow(id))?.projected), 'the held pass rolled back: nothing acknowledged').toBeLessThan(heldRevision)
+    expect(sweep().fencedPasses ?? 0, 'it was fenced').toBeGreaterThanOrEqual(1)
     const after = await certificate(id)
     // Measured before the fix: '0'.
     expect(after?.wm, `no refusal 0 for the evicted handle (after ${JSON.stringify(after)})`).not.toBe('0')
     expect(after, 'the row is the first pass\'s').toEqual(before)
     const owed = await queueRow(id)
     expect(Number(owed?.revision), `left owed (${JSON.stringify(owed)})`).toBeGreaterThan(Number(owed?.projected))
+    expect(Number(owed?.revision), 'control: the held revision is the one owed').toBeGreaterThanOrEqual(heldRevision)
     const freshness = await getWorkspaceProjectionFreshness(database.pool, WS)
     expect(freshness.arrivalRefusals?.zero, 'nothing on the `zero` branch').toBe(0)
     // No further write: the document was left owed, and a reload tick
@@ -735,14 +761,14 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     return race
   }
 
-  /** T-DIAGDEF: once the sweep healed `healed`, NO ORPHAN 0 is left
+  /** once the sweep healed `healed`, NO ORPHAN 0 is left
    * in the workspace — no document certified 0 on an acknowledged queue row,
    * the sweep's own frontier — at once; and no document on the `zero` branch
    * at all once the workspace settled. Not "zero refusals at this instant":
    * the head the rotation published may still be owed, its pass to come, and
    * refuse meanwhile (measured under load, 2 runs in 30: that new connection
    * head at 0 with revision 8 against 4 projected, healed 3 s later). */
-  /** T-ZEROWM-4: the arrival branch ONE document takes — the CASE the
+  /** the arrival branch ONE document takes — the CASE the
    * absence proof itself reads (`DOCUMENT_ARRIVAL_BRANCH_SQL`), over the same
    * rows (`getWorkspaceProjectionFreshness`). */
   async function arrivalBranch(documentId: string): Promise<string | null> {
@@ -772,7 +798,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
           AND wm.projected_watermark = 0 AND q.revision = q.projected_revision`,
       [WS.landscapeId, WS.versionId])
     expect(orphans, 'no 0 on an acknowledged queue row').toEqual([])
-    // T-ZEROWM-4: the healed head's OWN branch, read directly — not its
+    // the healed head's OWN branch, read directly — not its
     // absence from `arrivalRefusals.sample`, which lists the first FIVE
     // refusing documents by id and so says nothing of a sixth.
     expect(await arrivalBranch(healed), 'the healed head refuses no more: its certificate covers its newest arrival').toBe('exact_ok')
@@ -836,7 +862,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     race.failures.everyAck = false
   }, 60_000)
 
-  it('T-ZEROWM-3 (2): past its logged relaunches the sweep never gives up — it relaunches under a capped backoff, logged once per step, counted, and certifies once the cause is gone (no restart)', async () => {
+  it('the zero-watermark fixes (2): past its logged relaunches the sweep never gives up — it relaunches under a capped backoff, logged once per step, counted, and certifies once the cause is gone (no restart)', async () => {
     const FIRST = 200
     const CAP = 1_500
     const MAX = 2
@@ -953,7 +979,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
       const others = passStarts.filter((start) => start.cause === 'other')
       expect(others.map((start) => start.chain), 'every pass started by the sweep or by a change event').toEqual([])
       // Each failed acknowledgement paired with the relaunch interval it fell
-      // in, [relaunch j, relaunch j+1): AT MOST ONE per relaunch. T-ZEROWM-4:
+      // in, [relaunch j, relaunch j+1): AT MOST ONE per relaunch. the zero-watermark fixes:
       // no allowance any more for a change-event pass — the change event
       // the sweep's own load emits starts a pass DURING its resolve, and the
       // sweep now takes that pass as its relaunch (its lease, its book entry:
@@ -992,9 +1018,9 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     }
   }, 90_000)
 
-  // ------------------------------------------------ T-ZEROWM-2 (3): the sweep relaunches under a lease
+  // ------------------------------------------------ the zero-watermark fixes (3): the sweep relaunches under a lease
 
-  it('T-ZEROWM-2 (3): the sweep relaunches under its own residency lease — an idle eviction during the relaunch is refused, the relaunch certifies, then the lease goes and the head is evicted', async () => {
+  it('the zero-watermark fixes (3): the sweep relaunches under its own residency lease — an idle eviction during the relaunch is refused, the relaunch certifies, then the lease goes and the head is evicted', async () => {
     let held: { reached: Promise<void>; release: () => void } | undefined
     const race = await retiredHeadWithForcedZero('projected', undefined, (settled) => { held = settled.armAck('hold') })
     try {
@@ -1014,7 +1040,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     await noOrphanZeroLeft(String(race.oldHead.documentId))
   }, 60_000)
 
-  it('T-ZEROWM-2 (3): stop() past its ceiling, a relaunch still held, releases the sweep lease', async () => {
+  it('the zero-watermark fixes (3): stop() past its ceiling, a relaunch still held, releases the sweep lease', async () => {
     let held: { reached: Promise<void>; release: () => void } | undefined
     const race = await retiredHeadWithForcedZero('projected', undefined, (settled) => { held = settled.armAck('hold') })
     const stopping = projector as unknown as { stopDrainCeilingMs: number; inFlightRuns: Set<Promise<void>>; stop(): Promise<void> }
@@ -1032,7 +1058,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     }
   }, 60_000)
 
-  it('T-ZEROWM-2 (3): a relaunch whose pass FAILS releases its sweep lease all the same', async () => {
+  it('the zero-watermark fixes (3): a relaunch whose pass FAILS releases its sweep lease all the same', async () => {
     let held: { reached: Promise<void>; release: () => void } | undefined
     const race = await retiredHeadWithForcedZero('projected', { firstBackoffMs: 60_000, maxAttempts: 5 }, (settled) => { held = settled.armAck('fail') })
     await held!.reached
@@ -1042,9 +1068,9 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     expect((await certificate(race.oldHead.documentId))?.wm, 'control: the failed relaunch healed nothing').toBe('0')
   }, 60_000)
 
-  // ------------------------------------------------------------------ T-ZEROWM-3
+  // ------------------------------------------------------------------ the zero-watermark fixes
 
-  it('T-ZEROWM-3 (6): the sweep relaunch of a document ALREADY resident relinquishes it — still resident after — while one it loaded itself is evicted (the case above)', async () => {
+  it('the zero-watermark fixes (6): the sweep relaunch of a document ALREADY resident relinquishes it — still resident after — while one it loaded itself is evicted (the case above)', async () => {
     let loaded: DocHandle<unknown> | undefined
     const race = await retiredHeadWithForcedZero('projected', undefined, async (settled) => {
       // The retired head, evicted by its retiring lease's release, loaded
@@ -1066,7 +1092,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     expect(loaded?.state, 'control: the other holder\'s handle').toBe('ready')
   }, 60_000)
 
-  it('T-ZEROWM-3 (4): saturation on the SWEEP side — an orphan the saturated book does not know is relaunched at the cap, logged as assumed', async () => {
+  it('the zero-watermark fixes (4): saturation on the SWEEP side — an orphan the saturated book does not know is relaunched at the cap, logged as assumed', async () => {
     const CAP = 1_500
     const lines: { at: number; line: string }[] = []
     const warn = vi.spyOn(console, 'warn').mockImplementation((line: unknown) => { lines.push({ at: Date.now(), line: String(line) }) })
@@ -1098,7 +1124,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     }
   }, 60_000)
 
-  // ------------------------------------------------------------------ T-ZEROWM-4
+  // ------------------------------------------------------------------ the zero-watermark fixes
 
   // (2) The sweep's own window, the one already closed for the recovery: its
   // resolve LOADS the retired head; the 4 Hz scan attaches the change listener
@@ -1147,14 +1173,16 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     }, 60_000)
   }
 
-  it('T-ZEROWM-4 (2): a sweep tick between the eviction of a relaunched pass and the commit of its withdrawal starts no second pass', async () => {
-    // The sweep's twin of the recovery case: `detach` empties `docRuns`, the
-    // evicted pass runs on to its withdrawal, and meanwhile the 0 is still on
-    // an acknowledged queue row past its (short) backoff — the sweep's own
-    // frontier. Measured before the fix: a later tick relaunched it, a second
-    // pass concurrent with the first.
+  it('the static-pass epoch fence (was the zero-watermark fixes (2, I-1 of review 9)): a sweep tick between the eviction of a relaunched pass and its end relaunches AT ONCE — the evicted pass, fenced, writes nothing, and the head is healed while it is still held', async () => {
+    // The sweep's twin of the recovery case. Measured on e6196887: a later
+    // tick relaunched it, a second pass concurrent with the first — and that
+    // was a defect then (the evicted pass could still write). the zero-watermark fixes made
+    // the sweep wait (05b40524: no pass in the window, the 0 left until the
+    // dead pass ended). Under the static-pass epoch fence the evicted pass is fenced, so
+    // relaunching beside it is now the RIGHT answer.
     let evictedAt = 0
     let heldUntil = 0
+    let healedAt = 0
     let starts: number[] = []
     const race = await retiredHeadWithForcedZero('projected', { firstBackoffMs: 100, maxAttempts: 5, capMs: 1_500 }, (settled) => {
       const oldId = String(settled.oldHead.documentId)
@@ -1167,15 +1195,21 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
       })
     })
     const oldId = String(race.oldHead.documentId)
-    await until('the held relaunch ended', () => heldUntil > 0, 20_000)
-    await until('control: the evicted relaunch committed its withdrawal', () => (sweep().withdrawn ?? 0) >= 1)
-    const inWindow = starts.filter((at) => at > evictedAt && at < heldUntil)
-    expect(inWindow.map((at) => at - evictedAt), 'no second pass while the evicted one has not ended').toEqual([])
-    await until('the head is certified once the withdrawn pass re-opened it', async () => {
+    const healed = async () => {
       const stamp = await certificate(oldId)
       const newest = await newestArrival(oldId)
       return Boolean(stamp && newest && stamp.wm !== '0' && BigInt(stamp.wm) >= BigInt(newest))
-    }, 20_000)
+    }
+    await until('control: the relaunch was evicted and held', () => evictedAt > 0, 20_000)
+    await until('the head is healed', async () => { if (await healed()) { healedAt ||= Date.now(); return true } return false }, 20_000)
+    await until('the held relaunch ended', () => heldUntil > 0, 20_000)
+    const inWindow = starts.filter((at) => at > evictedAt && at < heldUntil)
+    // Measured on 05b40524: [] — the sweep waited for the dead pass.
+    expect(inWindow.length, 'a second pass relaunched while the evicted one was held').toBeGreaterThanOrEqual(1)
+    expect(healedAt, 'healed before the evicted relaunch was let go').toBeLessThan(heldUntil)
+    await until('every pass settled', () => (projector as unknown as { inFlightRuns: Set<unknown> }).inFlightRuns.size === 0, 20_000)
+    expect(await healed(), 'still healed: the evicted relaunch, released, undid nothing').toBe(true)
+    expect(sweep().fencedPasses ?? 0, 'the evicted relaunch was fenced').toBeGreaterThanOrEqual(1)
   }, 60_000)
 
   // (1) `hydrateOverlayDocuments` — the ModelMeta pass loading its segment
@@ -1183,7 +1217,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
   // load's change event (heard by the scan's listener) starts or arms that
   // head's pass during the hydration's resolve. Measured before the fix: that
   // pass ran with no lease at all (nothing leases a retired head).
-  /** T-ZEROWM-4 (1): a workspace whose ModelMeta lists a retired connection
+  /** the zero-watermark fixes (1): a workspace whose ModelMeta lists a retired connection
    * head, projected by a first life; then a fresh Repo — nothing resident, so
    * the next boot's ModelMeta pass LOADS the retired head (its segment
    * hydration). */
@@ -1230,7 +1264,82 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     return String(retired.documentId)
   }
 
-  it('T-ZEROWM-4: a coalescing timer armed on a handle dropped before it fires starts nothing, leaves nothing armed, and lets its lease go', async () => {
+  it('the static-pass epoch fence: an overlay pass fenced with its publish pending — its in-memory delta moved ahead — is waited for UNTIL it is undone: the next pass projects every key, none is left at the evicted pass\'s baseline', async () => {
+    // The workspace's overlay state (segments, `effective`) is SHARED by the
+    // passes of a head and moved by `updateStaticOverlaySegment` ahead of the
+    // publish. A: o1 'A' → 'A2', moved in memory, its publish held inside its
+    // transaction (at the ro_objects write); the head is evicted (A fenced) and
+    // reloaded; B: o2 'B' → 'B2'. Measured on 2ff6010f (B does not wait for a
+    // fenced pass at all): B diffed against A's moved state — o2 only — and A's
+    // revert, once released, put o1 back in memory under B: o1 stays 'A' in
+    // ro_objects, with the head certified and nothing owed.
+    const objectHead = repo.create<ObjectHead>()
+    const connectionHead = repo.create<ConnectionHead>()
+    const meta = repo.create<Record<string, unknown>>()
+    await registerStaticReadModelDocuments(database.pool, WS, [
+      { documentId: meta.documentId, kind: 'model-meta' },
+      { documentId: objectHead.documentId, kind: 'object-overlay' },
+      { documentId: connectionHead.documentId, kind: 'connection-overlay' },
+    ])
+    objectHead.change((doc) => {
+      doc.objects = { o1: { id: 'o1', name: 'A' }, o2: { id: 'o2', name: 'B' } }
+      doc.writeHeadVersion = 2
+      doc.writeBatchIds = []
+    })
+    connectionHead.change((doc) => { doc.connections = {}; doc.writeHeadVersion = 2; doc.writeBatchIds = [] })
+    meta.change((doc) => {
+      doc.groups = {}
+      doc.editsObjectShardUrls = [objectHead.url]
+      doc.editsObjectShardUrl = objectHead.url
+      doc.editsConnectionShardUrls = [connectionHead.url]
+      doc.editsConnectionShardUrl = connectionHead.url
+    })
+    await repo.flush()
+    const headId = String(objectHead.documentId)
+    let armed = false
+    const held = { reached: deferred(), release: deferred() }
+    const pool = hookedPool(database.pool, async (sql, _values, proceed) => {
+      if (armed && sql.includes('INSERT INTO ro_objects')) {
+        armed = false
+        held.reached.resolve()
+        await held.release.promise
+      }
+      return proceed()
+    })
+    projector = new StaticDeltaProjector(repo, pool, 250, 60_000, () => true, undefined, residency, undefined, undefined, 50, 100)
+    await projector.start()
+    const names = async () => Object.fromEntries((await database.pool.query<{ id: string; name: string }>(
+      `SELECT id, name FROM ro_objects WHERE landscape_id = $1 AND version_id = $2 ORDER BY id`,
+      [WS.landscapeId, WS.versionId])).rows.map((row) => [row.id, row.name]))
+    const tuned = projector as unknown as { inFlightRuns: Set<Promise<void>>; scanResidentHandles(): void }
+    await until('control: the first life projected both objects', async () => JSON.stringify(await names()) === JSON.stringify({ o1: 'A', o2: 'B' }))
+    await until('control: settled', () => tuned.inFlightRuns.size === 0)
+    const starts = observePasses(headId)
+    try {
+      armed = true
+      objectHead.change((doc) => { doc.objects!.o1!.name = 'A2' })
+      await repo.flush([objectHead.documentId])
+      await held.reached.promise
+      await forcedEviction(headId)
+      const fresh = await repo.find<ObjectHead>(objectHead.url)
+      tuned.scanResidentHandles()
+      fresh.change((doc) => { doc.objects!.o2!.name = 'B2' })
+      await repo.flush([fresh.documentId])
+      await until('control: B started', () => starts.length >= 2, 10_000)
+      await sleep(300)
+    } finally {
+      held.release.resolve()
+    }
+    await until('every pass settled', () => tuned.inFlightRuns.size === 0, 20_000)
+    await until('the head is certified', async () => {
+      const row = await queueRow(headId)
+      return Boolean(row && row.projected === row.revision)
+    }, 20_000)
+    expect(await names(), 'every key at its newest value: none left at the evicted pass\'s baseline').toEqual({ o1: 'A2', o2: 'B2' })
+    expect(sweep().fencedPasses ?? 0, 'control: A was fenced').toBeGreaterThanOrEqual(1)
+  }, 60_000)
+
+  it('the zero-watermark fixes (I-2 of the architect review): a coalescing timer armed on a handle dropped before it fires starts nothing, leaves nothing armed, and lets its lease go', async () => {
     // An overlay's change arms a timer (`trigger`, not immediate) on its
     // handle — under a recovery lease, as the hydration takes one for an armed
     // pass. The handle is dropped from the Repo with no announcement (no
@@ -1262,7 +1371,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     expect(leaseOwners(retiredId).filter((owner) => owner.startsWith('static-recovery:')), 'its lease went').toEqual([])
   }, 60_000)
 
-  it('T-ZEROWM-4 (1): a retired head evicted inside the segment hydration\'s resolve is not attached (the dead handle would replace a live listener)', async () => {
+  it('the zero-watermark fixes (1): a retired head evicted inside the segment hydration\'s resolve is not attached (the dead handle would replace a live listener)', async () => {
     const retiredId = await retiredSegmentOnAFreshBoot()
     projector = new StaticDeltaProjector(repo, database.pool, 60_000, 60_000, () => true, undefined, residency, undefined, undefined, 50, 100)
     const plain = repo.find.bind(repo)

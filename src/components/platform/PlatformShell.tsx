@@ -15,7 +15,7 @@
 import { useEffect, useState } from 'react'
 import { useDepsChanged } from '../../hooks/useDepsChanged'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
-import { LayoutGrid, Building2, Users, ShieldCheck, SearchCode, KeyRound, Lock, ShieldAlert, Layers3, Settings2, Link2Off } from 'lucide-react'
+import { LayoutGrid, Building2, Users, ShieldCheck, SearchCode, KeyRound, Lock, ShieldAlert, Layers3, Settings2, Link2Off, Gauge } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useAuthStore } from '../../stores/authStore'
@@ -46,6 +46,7 @@ function navItemsFor(t: TFunction) {
     { to: '/platform/settings', label: t('platform.shell.nav.settings'), icon: Settings2, exact: false },
     { to: '/platform/access', label: t('platform.shell.nav.access'), icon: KeyRound, exact: false },
     { to: '/platform/reference-integrity', label: t('platform.shell.nav.referenceIntegrity'), icon: Link2Off, exact: false },
+    { to: '/platform/workspaces', label: t('platform.shell.nav.workspaceRegimes'), icon: Gauge, exact: false },
     { to: '/platform/audit', label: t('platform.shell.nav.audit'), icon: ShieldCheck, exact: false },
     { to: '/platform/debug', label: t('platform.shell.nav.accessDebug'), icon: SearchCode, exact: false },
   ] as const

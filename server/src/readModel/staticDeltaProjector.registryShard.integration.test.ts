@@ -685,6 +685,97 @@ describe.skipIf(!CONNECTION)('#41 — la revue : ce que les fixtures posées à 
     expect(rows[0]?.name).toBe('renamed')
   })
 
+  it('the registry-head composition fix — on the static plane the DiagramDoc owns the composition; the next fold of the head never reverts it', async () => {
+    // a
+    // summary client writes a diagram's meta into its inbox only while the
+    // diagram is its own session's creation. After a reload, a system added to
+    // the diagram reaches the DiagramDoc and nothing else, so the head keeps
+    // the creation's composition, and the head's next pass (the fold of ANOTHER
+    // diagram) wrote that stale stub over the row the doc pass had written.
+    // Every cold client then stopped drawing the system.
+    const rowOf = async (id: string) => (await database.pool.query<{
+      objectIds: unknown; connectionIds: unknown; groupIds: unknown; column: string[]; name: string
+    }>(
+      `SELECT data->'objectIds' AS "objectIds", data->'connectionIds' AS "connectionIds",
+              data->'groupIds' AS "groupIds", object_ids AS column, data->>'name' AS name
+         FROM ro_diagrams WHERE landscape_id = $1 AND version_id = $2 AND id = $3`,
+      [LANDSCAPE, VERSION, id],
+    )).rows[0]
+    // Model Objects' "in a diagram" filter (`roFilteredObjectTree`) reads the
+    // COLUMN, not the membership table: an off-window reader of the same row.
+    const inSomeDiagram = async (objectId: string) => (await database.pool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM ro_diagrams
+        WHERE landscape_id = $1 AND version_id = $2 AND object_ids @> ARRAY[$3]::text[]`,
+      [LANDSCAPE, VERSION, objectId],
+    )).rows[0]?.n ?? 0
+    const projectDoc = async (handle: DocHandle<unknown>, entityId: string) => {
+      const internal = projector as unknown as {
+        project(descriptor: Record<string, unknown>, handle: DocHandle<unknown>): Promise<void>
+      }
+      await internal.project({ ...descriptorFor(handle.documentId, 'diagram'), entityId }, handle)
+    }
+
+    // 1. The creation: the head's stub and the doc agree on one system.
+    const creation = { objectIds: ['sys-first'], connectionIds: [], groupIds: [] }
+    const doc = repo.create<Record<string, unknown>>({ name: 'dg-c', type: 'context', ...creation })
+    // The stub names its document, as every stub the bridge writes does: the
+    // head pass registers it, and the doc pass checks the row names it.
+    const head = writeHead({ 'dg-c': { ...meta('dg-c'), docUrl: doc.url, ...creation } })
+    await project(head)
+    // Control: with no row yet, the meta SEEDS the composition (a brand-new
+    // diagram is listed with its systems before its document is projected).
+    expect((await rowOf('dg-c'))?.objectIds).toEqual(['sys-first'])
+    await projectDoc(doc, 'dg-c')
+
+    // 2. After a reload: a system, a connection and a group are placed. Only
+    // the DiagramDoc changes.
+    doc.change((d) => {
+      (d.objectIds as string[]).push('sys-late')
+      ;(d.connectionIds as string[]).push('cn-late')
+      ;(d.groupIds as string[]).push('gr-late')
+    })
+    await projectDoc(doc, 'dg-c')
+    const placed = await rowOf('dg-c')
+    expect(placed?.objectIds, 'the doc pass did not write the late placement').toEqual(['sys-first', 'sys-late'])
+    expect(placed?.column).toEqual(['sys-first', 'sys-late'])
+
+    // 3. Another diagram is folded into the SAME head: the head re-projects
+    // dg-c's stub, which still holds the creation's composition.
+    const generationBeforeFold = await renderGeneration('dg-c')
+    head.change((s) => { s.diagrams['dg-other'] = { ...meta('dg-other'), objectIds: ['sys-other'] } })
+    await project(head)
+    // QA mutant m11: a stub that only differs from the row by its stale
+    // composition is NOT a change of dg-c — no rewrite, no render bump.
+    expect(await renderGeneration('dg-c'), 'the fold invalidated dg-c\'s render for a stale stub')
+      .toBe(generationBeforeFold)
+
+    const after = await rowOf('dg-c')
+    expect(after?.objectIds, 'the stale stub reverted the composition the DiagramDoc holds').toEqual(['sys-first', 'sys-late'])
+    expect(after?.column, 'object_ids (diagram-render, Model Objects filter) was reverted').toEqual(['sys-first', 'sys-late'])
+    expect(after?.connectionIds).toEqual(['cn-late'])
+    expect(after?.groupIds).toEqual(['gr-late'])
+    expect(await inSomeDiagram('sys-late'), 'Model Objects would list the late system as in no diagram').toBe(1)
+    // The fold still lands what the head DOES own: the new diagram, and a
+    // rename of dg-c's own stub.
+    expect((await rowOf('dg-other'))?.objectIds).toEqual(['sys-other'])
+    head.change((s) => { (s.diagrams['dg-c'] as Record<string, unknown>).name = 'renamed in the head' })
+    await project(head)
+    const renamed = await rowOf('dg-c')
+    expect(renamed?.name).toBe('renamed in the head')
+    expect(renamed?.objectIds).toEqual(['sys-first', 'sys-late'])
+
+    // QA mutant m08: a composition the doc EMPTIED is still the doc's — the
+    // stub's non-empty array must not come back on the next fold.
+    doc.change((d) => { d.connectionIds = []; d.groupIds = [] })
+    await projectDoc(doc, 'dg-c')
+    head.change((s) => { (s.diagrams['dg-other'] as Record<string, unknown>).name = 'other renamed' })
+    await project(head)
+    const emptied = await rowOf('dg-c')
+    expect(emptied?.connectionIds, 'the stale stub brought back a connection the doc removed').toEqual([])
+    expect(emptied?.groupIds).toEqual([])
+    expect(emptied?.objectIds).toEqual(['sys-first', 'sys-late'])
+  })
+
   it('q3 — la CLE de la carte est identite, celle par laquelle le pont supprime', async () => {
     // Three parties addressed a write-head entry three ways: the bridge deletes
     // by KEY, fsck reads `Object.keys`, and this projection read `meta.id`. They
@@ -750,6 +841,28 @@ describe.skipIf(!CONNECTION)('#41 — la revue : ce que les fixtures posées à 
     expect(rows).toHaveLength(1)
     expect(Number(rows[0].revision)).toBeGreaterThan(Number(rows[0].projected_revision))
   })
+
+  it('the large-workspace read-model work — un diagramme ecrit dans la tete JUSTE AVANT un redemarrage est projete apres lui', async () => {
+    // The user-level consequence of the boot cleanup: a save on the write
+    // head is queued, the process restarts before projecting it (the boot
+    // step `ensureReadModelSchema` runs), and a fresh projector's start-up
+    // recovery must still owe — and do — the pass. Nothing else writes the
+    // head here, so a row erased at boot would leave `dg-restart` out of
+    // `ro_diagrams` for good.
+    const head = writeHead({ 'dg-restart': meta('dg-restart') })
+    await markStaticReadModelWorkspace(
+      database.pool, { landscapeId: LANDSCAPE, versionId: VERSION }, 'test',
+      [{ documentId: head.documentId, kind: 'registry-shard' }],
+    )
+    const adapter = new PostgresStorageAdapter({ db: database.pool, trackStaticReadModel: true })
+    await adapter.save([head.documentId, 'incremental', 'chunk-1'], new Uint8Array([1, 2, 3]))
+    expect(await diagramIds()).toEqual([])
+
+    await ensureReadModelSchema(database.pool) // the restart's boot step
+    await projector.start() // the fresh process's projector: its boot recovery
+
+    await expect.poll(() => diagramIds(), { timeout: 15_000, interval: 100 }).toEqual(['dg-restart'])
+  }, 40_000)
 
   it('m4b — un registre de base immuable reste HORS de la file', async () => {
     // The boundary of the same filter, asserted against a real write rather

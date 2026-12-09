@@ -677,23 +677,7 @@ export async function assertReadModelWriteFence(
   key: WorkspaceKey,
   instanceId: string
 ): Promise<void> {
-  // One statement takes the row and records that it is held. The token is
-  // built from the PARAMETERS, not the scanned row, so however the filter is
-  // ordered it can only ever name this workspace (and it is appended once);
-  // with no row the assertion below throws and the transaction does not go
-  // on to write. `pg_current_xact_id()` assigns the id the FOR UPDATE needs
-  // anyway. The connection's participant version rides on the same row.
-  const { rows } = await db.query<{ write_fence: string | null; participant: number }>(
-    `SELECT write_fence, ${PARTICIPANT_VERSION_SQL} AS participant FROM read_model_projection_state
-     WHERE landscape_id = $1 AND version_id = $2
-       AND (SELECT set_config('${PROTOCOL_FENCE_ROWS_SETTING}',
-              CASE WHEN held.rows LIKE '%,' || held.token || '%' THEN held.rows
-                   ELSE held.rows || ',' || held.token END, true)
-              FROM (SELECT coalesce(current_setting('${PROTOCOL_FENCE_ROWS_SETTING}', true), '') AS rows,
-                           pg_current_xact_id()::text || ':' || md5(jsonb_build_array($1::text, $2::text)::text) AS token) held) IS NOT NULL
-     FOR UPDATE`,
-    [key.landscapeId, key.versionId]
-  )
+  const rows = await takeProjectionStateRow(db, key)
   // The FENCE VERDICT FIRST. An instance that has lost the fence is told so
   // whatever its connection carries: its caller treats a fence loss as an
   // authority loss (it rolls back, never writes failure telemetry onto the
@@ -712,19 +696,75 @@ export async function assertReadModelWriteFence(
   // itself. The connection is recorded as lost (`recordLostMarker`) so the
   // code that checked it out DESTROYS it rather than handing it back to the
   // pool, where it would refuse every later writer that draws it.
+  assertParticipantRow(db, key, rows[0]!)
+}
+
+/** One statement takes the row and records that it is held. The token is
+ * built from the PARAMETERS, not the scanned row, so however the filter is
+ * ordered it can only ever name this workspace (and it is appended once);
+ * with no row the caller throws and the transaction does not go on to write.
+ * `pg_current_xact_id()` assigns the id the FOR UPDATE needs anyway. The
+ * connection's participant version rides on the same row. */
+async function takeProjectionStateRow(
+  db: Queryable,
+  key: WorkspaceKey,
+): Promise<Array<{ write_fence: string | null; participant: number }>> {
+  const { rows } = await db.query<{ write_fence: string | null; participant: number }>(
+    `SELECT write_fence, ${PARTICIPANT_VERSION_SQL} AS participant FROM read_model_projection_state
+     WHERE landscape_id = $1 AND version_id = $2
+       AND (SELECT set_config('${PROTOCOL_FENCE_ROWS_SETTING}',
+              CASE WHEN held.rows LIKE '%,' || held.token || '%' THEN held.rows
+                   ELSE held.rows || ',' || held.token END, true)
+              FROM (SELECT coalesce(current_setting('${PROTOCOL_FENCE_ROWS_SETTING}', true), '') AS rows,
+                           pg_current_xact_id()::text || ':' || md5(jsonb_build_array($1::text, $2::text)::text) AS token) held) IS NOT NULL
+     FOR UPDATE`,
+    [key.landscapeId, key.versionId]
+  )
+  return rows
+}
+
+/** The lost-marker check of {@link assertReadModelWriteFence} (see there). */
+function assertParticipantRow(db: Queryable, key: WorkspaceKey, row: { participant: number }): void {
   try {
-    assertProtocolParticipant(key, Number(rows[0]!.participant))
+    assertProtocolParticipant(key, Number(row.participant))
   } catch (error) {
     if (error instanceof ReadModelProtocolMarkerError && !isPool(db)) recordLostMarker(db, error)
     throw error
   }
 }
 
-/** The CLAIM of a verify-and-adopt attach (G4-16f C6-2a, `adoptVerify.ts`,
- * S6), in the claim's transaction, right after the fence CAS and its
+/**
+ * the STATIC plane's take of `read_model_projection_state` before a
+ * protocol-table write — the forward of a late write into a head an ordinary
+ * rotation retired (`staticDeltaProjector.ts`, `forwardOrdinaryRetiredHead`,
+ * which moves that head's `forwarded_heads`). THE LOCK ORDER is the same as
+ * the ordinary writers' (state row FIRST, then the retirement row, then the
+ * adopt row the trigger re-stamps), and the statement is theirs
+ * ({@link assertReadModelWriteFence}'s), so the trigger admits the write.
+ *
+ * WITHOUT the fence comparison, deliberately: on a static workspace the fence
+ * holds the promotion's lifecycle value (`claimLifecycleWriteFence`), which
+ * no projector instance ever holds. The static plane's authority is the plane
+ * row and the ownership token, which the caller's transaction asserts on both
+ * sides of its action (`transactionNow`). Throws when the row is gone — no
+ * protocol write into a workspace whose state was wiped — and on a lost
+ * participant marker, as the ordinary assert does.
+ */
+export async function holdProjectionStateRowForStaticProtocolWrite(
+  db: Queryable,
+  key: WorkspaceKey,
+): Promise<void> {
+  const rows = await takeProjectionStateRow(db, key)
+  if (rows.length === 0) {
+    throw new Error(`no read_model_projection_state row for ${key.landscapeId}/${key.versionId}: `
+      + 'a static protocol write has no row to order against')
+  }
+  assertParticipantRow(db, key, rows[0]!)
+}
+
+/** The CLAIM of a verify-and-adopt attach, in the claim's transaction, right after the fence CAS and its
  * assertion: the row now names `instanceId`, and is NOT attached —
- * `projector_attached = false` until the attach's last transaction (B5,
- * `projectorService.ts`) sets it in the same fenced transaction as the
+ * `projector_attached = false` until the attach's last transaction sets it in the same fenced transaction as the
  * adopt row's binding. Between the two the status ladder reads `idle` (or
  * `failed`, which ranks above it, after a failed pass; never `healthy`:
  * `projectionStatusSql`), so `caughtUp` and `absenceProvable` are false,
@@ -865,7 +905,7 @@ export interface WorkspaceProjectionFreshness {
    * meta, registry shards, monolith and DiagramDocs are deliberately NOT
    * stamped there — their handlers record no watermark, so stamping them
    * once would turn any later write into a PERMANENT exact refusal; on the
-   * fallback they stay self-healing. Since T-SUM-2c the CONTROL documents
+   * fallback they stay self-healing. Since the arrival-watermark work the CONTROL documents
    * among them (root, ModelMeta, registry shards, monolith) can also be
    * LIFTED by their adopt certificate (`read_model_adopt_watermarks`), which
    * never refuses: a 0 or a value below the arrival falls to the timestamp.
@@ -875,7 +915,7 @@ export interface WorkspaceProjectionFreshness {
    * timestamp to decide until the next pass (logged after 30 s by
    * `noteAbsenceProof`): a preparation or stamp transaction that fails
    * (stamped or left 0, no retry), an adopting attach that inherits rows and
-   * stamps nothing until a pass. On the STATIC plane (T-SUM-2) every
+   * stamps nothing until a pass. On the STATIC plane every
    * document a pass projects is stamped by that pass, in the transaction that
    * publishes or acknowledges it (`StaticDeltaProjector.recordPassWatermark`),
    * and the allow-list is marked once on entry (`markStaticEntryWatermarks`);
@@ -891,7 +931,7 @@ export interface WorkspaceProjectionFreshness {
    * domain); the single-process heads argument is documented in
    * arrivalWatermark.ts. */
   absenceProvable: boolean
-  /** T-SUM-2c: the admitted documents the arrival clause refuses, by branch
+  /** the admitted documents the arrival clause refuses, by branch
    * (`DOCUMENT_ARRIVAL_BRANCH_SQL`: `zero`, `exact` for a certificate below the
    * arrival, `fallback` for the timestamp), and at most five of them as
    * `documentId:branch:newestArrival`. Whatever `caughtUp` says. */
@@ -910,7 +950,7 @@ export interface WorkspaceProjectionFreshness {
  *  - an explicit refusal (0) wins even for legacy/absent content whose
  *    arrival sequence is NULL — a timestamp cannot certify it;
  *  - EXACT when both sides of the order exist;
- *  - T-SUM-2c: a document with NO certificate row is covered when its ADOPT
+ *  - a document with NO certificate row is covered when its ADOPT
  *    certificate (`aw`, `read_model_adopt_watermarks`) is positive and at or
  *    above its newest arrival. That row is written only for the ordinary
  *    plane's CONTROL documents (root, ModelMeta, registry shards, a monolith
@@ -921,7 +961,7 @@ export interface WorkspaceProjectionFreshness {
  *    and its live heads — the shard certificate's rule (`adoptState.ts`,
  *    `recordAdoptWatermarks`). Its 0 is NOT a refusal here (every pass writes
  *    one until its deferred stamp runs): it falls through to the timestamp,
- *    as before. Measured, T-SUM-2c: on the ordinary plane, the Repo's save of
+ *    as before. Measured, the arrival-watermark work: on the ordinary plane, the Repo's save of
  *    the ModelMeta revision a metadata pass had just projected landed 1–3 ms
  *    after that pass's `last_projected_at`, so the timestamp below refused it
  *    until the next pass of any kind — 91 s and more on a quiet workspace
@@ -929,8 +969,8 @@ export interface WorkspaceProjectionFreshness {
  *  - otherwise the timestamp FALLBACK: the newest write predates the last
  *    completed projection. It is WEAKER than it reads: any later publish of
  *    ANY document of the workspace moves `last_projected_at` past an arrival
- *    nothing projected (measured, T-SUM-2: a raw chunk in a summary head was
- *    "proven absent" 555 ms after an unrelated connection edit). Hence T-SUM-2
+ *    nothing projected (measured, the arrival-watermark work: a raw chunk in a summary head was
+ *    "proven absent" 555 ms after an unrelated connection edit). Hence the arrival-watermark work
  *    moves the static plane's documents onto the exact branch.
  *
  * Expects `aw` bound to the document's `read_model_adopt_watermarks` row (or
@@ -938,7 +978,7 @@ export interface WorkspaceProjectionFreshness {
  *
  * ONE CASE names the branch a document takes ({@link DOCUMENT_ARRIVAL_BRANCH_SQL});
  * coverage, certification and the refusal kind are all read off that name, so
- * the three cannot drift (T-SUM-2c).
+ * the three cannot drift.
  */
 export const DOCUMENT_ARRIVAL_BRANCH_SQL = `CASE
                   WHEN wm.projected_watermark = 0 THEN 'zero'
@@ -959,7 +999,7 @@ export const DOCUMENT_ARRIVAL_COVERED_SQL = `((${DOCUMENT_ARRIVAL_BRANCH_SQL}) I
  * The one-workspace freshness read behind the durability-witness endpoint.
  * Same status ladder as the org view and the fleet rollup (`projectionStatusSql`)
  * — a third private copy would drift invisibly. NOT the same INPUT since
- * T-SUM-2c (nor before it: they count sync-state chunks): the newest write the
+ * the arrival-watermark work (nor before it: they count sync-state chunks): the newest write the
  * `stale` rung reads leaves out documents a certificate covers, so the org
  * view and `/metrics` can report `stale` for a workspace this reads healthy
  * (a known gap, not covered by a test). The grace-window residual the
@@ -1005,18 +1045,18 @@ export async function getWorkspaceProjectionFreshness(
        -- (the document certificate, the adopt certificate).
        SELECT count(dw.document_id) AS admitted_count,
               -- The stale detector's input, WITHOUT the documents whose newest
-              -- arrival a certificate covers (T-SUM-2c): such a write is
+              -- arrival a certificate covers: such a write is
               -- projected content saved after the pass (measured 1-3 ms after
               -- it on ModelMeta), not a write the projector missed. Left in, it
               -- turns a quiet workspace stale once the grace has passed:
               -- measured with a 200 ms grace (projectorWatermark.races.test.ts,
-              -- T-SUM-2c case); at the default 60 s, by the same rule, NOT
+              -- the arrival-watermark work case); at the default 60 s, by the same rule, NOT
               -- measured on a stack. ONLY HERE: the org view and the fleet
               -- rollup keep the raw newest write (and sync-state chunks too),
               -- so they can still read stale where this reads healthy.
               max(newest.newest_at) FILTER (WHERE branch.name NOT IN ('exact_ok', 'adopt_ok')) AS newest_durable_write_at,
               bool_and(branch.name IN ${COVERING_BRANCHES}) AS arrival_covered,
-              -- T-SUM-2c: WHICH documents refuse, by branch, so a refused
+              -- WHICH documents refuse, by branch, so a refused
               -- proof can say what it waits on (noteAbsenceProof).
               count(*) FILTER (WHERE branch.name = 'zero') AS refused_zero,
               count(*) FILTER (WHERE branch.name = 'exact_low') AS refused_exact,
@@ -1071,7 +1111,7 @@ export async function getWorkspaceProjectionFreshness(
 }
 
 /**
- * T-SUM-2c: A REFUSED PROOF SAYS WHAT IT WAITS ON. Before it, a workspace
+ * A REFUSED PROOF SAYS WHAT IT WAITS ON. Before it, a workspace
  * whose projection was caught up could answer `absenceProvable: false` for
  * minutes — measured, 91 s and more after a compaction — and nothing anywhere
  * said so: the replay that asked deferred its intent and asked again later.

@@ -22,6 +22,9 @@ const STATUS_MAP: Record<DraftStatus, { variant: BadgeProps['variant']; labelKey
   merged: { variant: 'success', labelKey: 'drafts.status.merged' },
   discarded: { variant: 'error', labelKey: 'drafts.status.discarded' },
   archived: { variant: 'info', labelKey: 'drafts.status.archived' },
+  // a deep draft of a summary workspace, prepared asynchronously.
+  preparing: { variant: 'info', labelKey: 'drafts.status.preparing' },
+  'copy-failed': { variant: 'error', labelKey: 'drafts.status.copyFailed' },
 }
 
 export function DraftStatusBadge({ status }: { status: DraftStatus }) {

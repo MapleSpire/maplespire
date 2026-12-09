@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-0b: an object rename on a workspace that has just ENTERED the static
+ * an object rename on a workspace that has just ENTERED the static
  * plane (promoted, or performance-seeded) reached no `ro_objects` row.
  *
  * Measured on a stack: at the
@@ -88,7 +88,7 @@ describe.skipIf(!CONNECTION)('T-SUM-0b — a workspace entering the static plane
     projector = new StaticDeltaProjector(repo, database.pool)
     for (const table of [
       'ro_objects', 'ro_connections', 'read_model_static_documents', 'read_model_static_document_queue',
-      'read_model_overlay_segments', 'read_model_overlay_rotations', 'read_model_static_entity_deltas',
+      'read_model_overlay_segments', 'read_model_overlay_rotations',
       'ro_workspace_stats', 'automerge_document_workspace',
     ]) {
       await database.pool.query(`DELETE FROM ${table} WHERE landscape_id = $1 AND version_id = $2`, [WS.landscapeId, WS.versionId])
@@ -180,7 +180,7 @@ describe.skipIf(!CONNECTION)('T-SUM-0b — a workspace entering the static plane
   }
 
   // THE MUTANT this file exists to kill: "a retired head without a segment
-  // ⇒ `!ready`" — the code before T-SUM-0b. On it, `o1` stays "Before", the
+  // ⇒ `!ready`" — the code before the summary-workspace boot work. On it, `o1` stays "Before", the
   // new head's queue row stays at 0, and nothing is logged.
   it('a rename written in the head the startup rotation published reaches ro_objects, the old head having no snapshot', async () => {
     const { oldHead, newHead } = await enterTheStaticPlane({ oldHeadSnapshotRecorded: false })
@@ -201,7 +201,7 @@ describe.skipIf(!CONNECTION)('T-SUM-0b — a workspace entering the static plane
     expect(projector.notReadyOverlaySnapshot().heads, 'nothing is reported blocked').toBe(0)
   }, 30_000)
 
-  // CONTROL (green on the code before T-SUM-0b too): the same sequence with
+  // CONTROL (green on the code before the summary-workspace boot work too): the same sequence with
   // the old head's snapshot recorded. The oracle can say "projected", and the
   // only difference with the case above is the snapshot.
   it('control: with the old head\'s snapshot recorded, the same rename reaches ro_objects', async () => {

@@ -59,9 +59,15 @@ x-sync-environment: &sync-environment
   BACKUP_DIRECTORY: /var/lib/maplespire/backups
   ORG_SEED: "on"
   # The server seeds the demo into an empty database on first boot (3e13b8ce);
-  # the G4-7 calibration requires an empty read model before its timer.
+  # the capacity bench calibration requires an empty read model before its timer.
   DEMO_SEED: "off"
   EMAIL_PROVIDER: local
+  # The local provider writes every mail (an org invite, for one) under
+  # OUTBOX_DIR, by default `/app/.outbox`, which the runtime image's uid 1000
+  # cannot create: every invite answered 500 `EACCES` (the enterprise summary scenario, measured
+  # 2026-12-07). `/tmp` is writable and dies with the container, as a bench's
+  # mail should.
+  OUTBOX_DIR: /tmp/maplespire-outbox
   READ_MODEL: "on"
   AM_SELECTIVE_SYNC: "on"
   # Persisted protocol progress is invalidated after the last connection for a
@@ -476,8 +482,17 @@ services:
     depends_on:
       router:
         condition: service_started
+    # `nocopy`: the web image holds this directory as root. Mounted first on
+    # an EMPTY volume, Docker copied that owner into it and the cells (uid
+    # 1000) then refused to start — measured 2026-12-07, after a
+    # chown made just before `up` was undone this way.
     volumes:
-      - technology_assets:/var/lib/maplespire/assets/technologies:ro
+      - type: volume
+        source: technology_assets
+        target: /var/lib/maplespire/assets/technologies
+        read_only: true
+        volume:
+          nocopy: true
 
 volumes:
   postgres_data:

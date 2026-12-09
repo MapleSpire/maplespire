@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { decodeChange, getChangesSince, hasHeads, type Doc, type Heads } from '@automerge/automerge'
@@ -22,6 +23,7 @@ import {
   beginReadModelProjection,
   completeReadModelProjection,
   failReadModelProjection,
+  holdProjectionStateRowForStaticProtocolWrite,
   markReadModelProjectorAttached,
   markReadModelProjectorDetached,
   type ProjectionKind,
@@ -36,22 +38,42 @@ import { invalidateWorkspaceCoverage } from '../rbac/claimCoverage.js'
 import { appendReadModelChange, type ReadModelChangePayload } from './changeFeed.js'
 import { objectChangeWithCacheNeighbours } from './objectExplorer.js'
 import { withReadModelProjectionTransaction } from './projectionTransaction.js'
+import { IdSetDeltaRecorder, withIdSetDeltaRecorder } from './contentDigest.js'
+import {
+  carryContentDigestsInTransaction,
+  hasIntegrityToStamp,
+  invalidateContentDigests,
+  kindsChangedWithoutStamp,
+  stampProjectionIntegrity,
+  withRecordedDeltas,
+  type ProjectionIntegrity,
+} from './projectionIntegrity.js'
 import { repairWorkspaceC4ParentIds } from './schema.js'
 import {
   assertReadModelPlane, isProjectionMutexTimeout, isReadModelAuthorityLoss,
-  STATIC_PLANE_LOCK_WAIT_MS,
+  ReadModelPlaneError, STATIC_PLANE_LOCK_WAIT_MS,
 } from './projectionAuthority.js'
+import {
+  forwardRetiredHead,
+  forwardsLateWrites,
+  readOrdinaryHeadRetirement,
+  type RetiredHeadForwardPlan,
+} from './ordinaryHeadForwarding.js'
+import {
+  entityValuesAtHeads,
+  entityValuesOf,
+  refineRetiredHeadPlan as refineSharedRetiredHeadPlan,
+} from './retiredHeadPlanRefinement.js'
 import {
   deleteConnections,
   deleteDiagrams,
-  deleteGroups,
   deleteObjects,
   dropDiagramFlowIndex,
   lastOccurrenceById,
   replaceDiagramFlowIndex,
+  syncGroups,
   upsertConnections,
   upsertDiagrams,
-  upsertGroups,
   upsertObjects,
   type DroppedDuplicateId,
   type WorkspaceKey,
@@ -66,7 +88,6 @@ import type {
 } from './types.js'
 import type { MetricSample } from '../runtime/metrics.js'
 import {
-  recordStaticEntityDeltas,
   recordStaticMembershipSnapshot,
   type StaticMembershipValue,
 } from './staticDeltaStore.js'
@@ -359,6 +380,36 @@ interface StaticDiagramLike extends DiagramInput {
   flows?: Record<string, FlowInput>
 }
 
+/** one DiagramDoc handed to {@link StaticDeltaProjector.catchUpDiagramDocs}. */
+export interface StaticDiagramCatchUpEntry {
+  diagramId: string
+  documentId: string
+  /** A plain copy of the document as durable storage held it; `null` when it
+   * could not be read (counted, never written). */
+  doc: Record<string, unknown> | null
+  /** The document's `read_model_static_document_queue.revision`, read BEFORE
+   * `doc` was read from storage; `null` when it had no queue row. */
+  revision: number | null
+}
+
+/** What one catch-up batch did. `applied: false` decided nothing: the caller
+ * keeps its cursor. */
+export interface StaticDiagramCatchUpBatch {
+  applied: boolean
+  reason?: string
+  /** Rows the document was merged over. */
+  written: number
+  /** Rows the merge would leave byte-for-byte as they are. */
+  unchanged: number
+  /** The document was saved (or re-opened) since it was read: its own pass owns it. */
+  moved: number
+  /** No row, a row naming another document, or a verdict other than `live`. */
+  notLive: number
+  /** Not an allow-listed DiagramDoc of this diagram on this workspace. */
+  unknownDocument: number
+  unreadable: number
+}
+
 /** What the registry says of a DiagramDoc pass (`diagramDocVerdict`). */
 type DiagramDocVerdict =
   | { kind: 'live' }
@@ -382,18 +433,44 @@ export function mergeDiagramDocOverRow(
   return merged
 }
 
+/** The composition arrays: on this plane the DiagramDoc's, once a row holds them. */
+const DOC_OWNED_COMPOSITION = ['objectIds', 'connectionIds', 'groupIds'] as const
+
 /** The `ro_diagrams.data` a REGISTRY-SHARD projection writes: the meta over the
- * row, EXCEPT `objectScopes`, which on this plane belongs to the DiagramDoc
+ * row, EXCEPT `objectScopes` and the composition (`objectIds`,
+ * `connectionIds`, `groupIds`), which on this plane belong to the DiagramDoc
  * projection above. A summary workspace's client never rewrites the meta of an
  * existing diagram, so a meta copy (e.g. one an AI tool mirrored) can be older
  * than the doc; letting it win would resurrect a cleared override, or drop a
- * newer one, whenever any sibling in the shard is re-projected. */
+ * newer one, whenever any sibling in the shard is re-projected.
+ *
+ * the registry-head composition fix, measured: the client writes a diagram's meta into its inbox only
+ * while the diagram is its own session's creation (`writeSummaryLocalRegistry`),
+ * so a system placed after a reload reaches the DiagramDoc and nothing else, and
+ * the head's next pass (the fold of ANOTHER diagram) wrote the creation's
+ * composition over the row — every cold client stopped drawing the system
+ *. The
+ * meta still SEEDS a composition field the row does not hold — a new diagram
+ * is listed with its systems before its document is projected — and the doc
+ * pass that follows takes it over. That is the order the cold build already
+ * produced (`staticColdBuild.ts`: the registry pass, then the DiagramDocs over
+ * it), so a restore and the live path now agree. */
 export function mergeRegistryMetaOverRow(
   row: Record<string, unknown> | undefined,
   meta: DiagramInput,
 ): DiagramInput {
   const { objectScopes: _metaScopes, ...rest } = meta
   const merged: DiagramInput = { ...(row ?? {}), ...rest, id: meta.id }
+  // A stub naming no document has no other owner of its composition: the cold
+  // build takes such a diagram's membership from the meta alone
+  // (`staticColdBuild.ts`, the branch without a DiagramDoc), so the meta keeps
+  // it moving here too.
+  const hasDoc = typeof meta.docUrl === 'string' && meta.docUrl.length > 0
+  if (row && hasDoc) {
+    for (const field of DOC_OWNED_COMPOSITION) {
+      if (Array.isArray(row[field])) (merged as unknown as Record<string, unknown>)[field] = row[field]
+    }
+  }
   return merged
 }
 
@@ -402,11 +479,11 @@ export function mergeRegistryMetaOverRow(
 interface StaticRootLike {
   registryWriteUrl?: string
   shardUrls?: string[]
-  /** T-SUM-1: only a summary root has a server-owned registry head. */
+  /** only a summary root has a server-owned registry head. */
   registrySummaryOnly?: boolean
 }
 
-/** T-SUM-1: the projection queue row that makes a NEW static document part of
+/** the projection queue row that makes a NEW static document part of
  * the recovery path. A document registered after its last save has no row
  * (the storage CTE enqueues on save only), so the recovery tick would never
  * project it after a restart. Inserted explicitly, never left to a later save
@@ -421,7 +498,7 @@ async function enrolInStaticQueue(tx: Queryable, key: WorkspaceKey, documentId: 
   )
 }
 
-/** T-SUM-1 (3): the cross-cell arbiter. FIRST CLAIM WINS: of two cells
+/** the server-owned registry (3): the cross-cell arbiter. FIRST CLAIM WINS: of two cells
  * placing one diagram id during a takeover, the second INSERT is a no-op and
  * that cell then reads — and writes into — the winner's head. A last-writer
  * update here would let the two cells write the id into two heads. */
@@ -577,7 +654,16 @@ const keyOf = (key: WorkspaceKey) => `${key.landscapeId}\u0000${key.versionId}`
 const documentIdOf = (url: string) => url.replace(/^automerge:/, '').split('?')[0]
 const unique = (ids: readonly (string | undefined)[]) => [...new Set(ids.filter((id): id is string => Boolean(id)))]
 
-// G4-16f: the static plane's list writes, IN PLACE (`rewriteListInPlace`).
+/** the static transaction that commits a retired ordinary head's
+ * `forwarded_heads` refused quietly (`transactionOnly` returned false). */
+class StaticRetiredHeadForwardNotCommitted extends Error {
+  constructor(documentId: string) {
+    super(`the forward of retired ordinary head ${documentId} was not committed on the static plane`)
+    this.name = 'StaticRetiredHeadForwardNotCommitted'
+  }
+}
+
+// the static plane's list writes, IN PLACE (`rewriteListInPlace`).
 // Each used to assign a fresh array, re-creating every element (each a text
 // object) in the document's history on every call. Synchronous: call them
 // inside the document's `change`. Exported for their tests.
@@ -631,7 +717,7 @@ export const UNPROJECTED_REOPEN_INTERVAL_MS = 10 * 60_000
 
 /**
  * The descriptor memo, with an index of each workspace's ModelMeta
- * descriptor (T-DIAGDEF): `durableDeletedDiagramIds` is asked on
+ * descriptor: `durableDeletedDiagramIds` is asked on
  * every DiagramDoc pass whose row is absent, and a linear `find` over every
  * descriptor of every workspace there was O(all descriptors) per pass. The
  * index keeps the FIRST ModelMeta registered for a workspace (the `find`'s
@@ -773,18 +859,18 @@ const OVERLAY_ROTATION_MAX_DELAY_MS = Math.max(
   envNumber('AM_OVERLAY_ROTATION_MAX_DELAY_MS', { fallback: 30_000, minimum: 1, maximum: 3_600_000 }),
 )
 const OVERLAY_KINDS = ['object', 'connection'] as const
-/** T-ZEROWM (B): how long `stop()` waits for in-flight passes, rotations and
+/** the zero-watermark fixes (B): how long `stop()` waits for in-flight passes, rotations and
  * folds before releasing leases. Below index.ts's 30 s forced exit, which
  * still has to drain transports and end pools after it. */
 const STATIC_STOP_DRAIN_CEILING_MS = 10_000
-/** T-ZEROWM-4: the age past which a pass's withdrawal watch
+/** the age past which a pass's withdrawal watch
  * (`passWithdrawals`) is logged (`read_model.static_pass_watch_overdue`, once
  * per watch) and counted. Above every pass measured here (a first ModelMeta
  * build, 26–35 s), at the capped retry backoff (5 min). */
 const STATIC_PASS_WATCH_CEILING_MS = 300_000
-/** T-RELOAD-TAIL (1): how long one step of a reload (`hydrateControlDocuments`,
+/** the reload-tail fix (1): how long one step of a reload (`hydrateControlDocuments`,
  * `recoverChangedDocuments`) waits for the workspace tails before going on
- * without them. Until T-RELOAD-TAIL that wait had no bound, and a tail that
+ * without them. Until the reload-tail fix that wait had no bound, and a tail that
  * never settles (a zombie publication) parked the serial reload chain — every
  * descriptor reload and every recovery of the instance — for good (measured:
  * the chain parked in `hydrateControlDocuments`). Past it the workspace is skipped by every later
@@ -801,30 +887,30 @@ const STATIC_PASS_WATCH_CEILING_MS = 300_000
  * five-minute delay instead of the permanent one it replaces. */
 const STATIC_RELOAD_TAIL_WAIT_CEILING_MS = STATIC_PASS_WATCH_CEILING_MS
 
-/** T-ZEROWM (A): orphan-zero sweep bounds — rows read per tick, relaunches
- * per document logged one by one (past them: T-ZEROWM-3, the capped backoff
+/** the zero-watermark fixes (A): orphan-zero sweep bounds — rows read per tick, relaunches
+ * per document logged one by one (past them: the zero-watermark fixes, the capped backoff
  * below, logged once per step), first backoff (doubles). */
 const ZERO_SWEEP_BATCH = 32
 const ZERO_SWEEP_MAX_ATTEMPTS = 5
 const ZERO_SWEEP_FIRST_BACKOFF_MS = 30_000
 const ZERO_SWEEP_TRACKED = 1_024
-/** T-ZEROWM-2 (1): consecutive re-openings of one document by a withdrawn
- * pass retried at the next reload tick. T-ZEROWM-3 (2): BEYOND them (from the
+/** the zero-watermark fixes (1): consecutive re-openings of one document by a withdrawn
+ * pass retried at the next reload tick. the zero-watermark fixes (2): BEYOND them (from the
  * 6th failure, as the sweep backs off past its 5 logged relaunches) the
  * re-opening is retried after a doubling backoff instead (never abandoned),
  * logged once per backoff step. */
 const WITHDRAWN_REOPEN_LIMIT = 5
-/** T-ZEROWM-3 (2): the backoff of a static recovery that keeps failing — the
+/** the zero-watermark fixes (2): the backoff of a static recovery that keeps failing — the
  * withdrawn re-opening past {@link WITHDRAWN_REOPEN_LIMIT}, the orphan-zero
  * relaunch at every attempt — doubles from 30 s and is CAPPED at 5 min: once
  * the cause is gone a document is certified within 5 min plus one reload
  * tick, and at the cap a document that never heals costs 12 passes an hour.
  * Neither is ever abandoned (the static plane has no cold build to fall back
- * on until T-SUM-3). */
+ * on until the static cold build). */
 const STATIC_RETRY_FIRST_BACKOFF_MS = 30_000
 const STATIC_RETRY_BACKOFF_CAP_MS = 300_000
 
-/** T-ZEROWM-3 (2): the delay before the retry `step` steps past a limit
+/** the zero-watermark fixes (2): the delay before the retry `step` steps past a limit
  * (0 = the first backed-off retry): `firstMs · 2^step`, capped at `capMs`.
  * The exponent is clamped, so `firstMs = 0` gives 0 rather than NaN. */
 export function staticRetryBackoffMs(step: number, firstMs: number, capMs: number): number {
@@ -832,7 +918,7 @@ export function staticRetryBackoffMs(step: number, firstMs: number, capMs: numbe
 }
 
 /**
- * T-ZEROWM-3 (2): the next retry of a static recovery that just failed, for
+ * the zero-watermark fixes (2): the next retry of a static recovery that just failed, for
  * both paths. `known`: the failures counted so far (undefined: none in the
  * book). Failure `count` waits `staticRetryBackoffMs(count − backoffFrom)`
  * from `count = backoffFrom` on (0 before), and is BACKING OFF — counted and
@@ -859,7 +945,7 @@ export function staticRetryDecision(
 }
 
 /**
- * T-ZEROWM-3 (2): per-document retry bookkeeping in BOUNDED process memory
+ * the zero-watermark fixes (2): per-document retry bookkeeping in BOUNDED process memory
  * (`bound` entries; an entry is refreshed to the young end at every failure;
  * past the bound the oldest entry NOT backing off goes first). Dropping an
  * entry resets that document's count, which would restart a document backing
@@ -909,13 +995,62 @@ export class StaticRetryBook<T extends { backingOff: boolean }> {
   }
 }
 
-/** T-ZEROWM-3 (2): retries scheduled PAST a limit, per path, since the
+/** the zero-watermark fixes (2): retries scheduled PAST a limit, per path, since the
  * process started (a counter: it survives a projector's stop). */
 const staticRecoveryBackoffRetries = { withdrawn_reopen: 0, zero_sweep: 0 }
-/** T-ZEROWM-4: pass watches seen past `STATIC_PASS_WATCH_CEILING_MS`,
+/** pass watches seen past `STATIC_PASS_WATCH_CEILING_MS`,
  * since the process started (each counted once). */
 let staticPassWatchesOverdue = 0
-/** T-ZEROWM (B): how many times `publishAdmittedRotation` re-flushes and
+/** passes refused a write by their document's epoch barrier,
+ * since the process started (each pass counted once, at its first refusal). */
+let staticPassesFenced = 0
+
+/**
+ * a write of a static pass refused because its document was
+ * evicted (or released) since the pass began — the pass's epoch is no longer
+ * its document's. Thrown synchronously before a `COMMIT` (the transaction
+ * rolls back) or before an Automerge change; it ends the pass, quietly
+ * (`trigger`), and leaves the document as it was: owed in the queue when a
+ * save moved it, for the pass that runs on the reloaded handle.
+ */
+export class StaleStaticPassError extends Error {
+  constructor(readonly documentId: string, readonly epoch: number, readonly currentEpoch: number) {
+    super(`static pass of ${documentId} fenced: its epoch ${epoch} is not its document's (${currentEpoch})`)
+    this.name = 'StaleStaticPassError'
+  }
+}
+
+/** the epoch a pass captured — its document's when the pass
+ * began (`project`, synchronously, as its watch is set) — carried through the
+ * pass's async context (`StaticDeltaProjector.passScope`), so a transaction or
+ * an Automerge change the pass reaches can be checked against it without a
+ * parameter threaded through every function in between. `settledFenced` is
+ * its verdict frozen when the pass ends: work the pass spawned (a tail task, a
+ * timer — they inherit the context) is judged by what the pass was, not by an
+ * eviction that comes after it, once the document's epoch entry is gone. */
+type PassFence = {
+  documentId: string
+  epoch: number
+  settledFenced?: boolean
+  /** Logged and counted once. */
+  reported?: boolean
+  /** Its withdrawal counted (`noteWithdrawnCertificate`), once. */
+  withdrawalCounted?: boolean
+  /** The queue revision it read (`projectWatched`), if it got that far. */
+  sampledRevision?: number
+  /** Pending while the pass holds an in-memory overlay delta not yet settled
+   * (`holdOverlayMemory`): the workspace's shared segments and `effective`
+   * moved to its sample ahead of its publish. A later pass of the document
+   * waits for THIS, fenced or not — it diffs against that shared state, and
+   * a fenced pass's revert would otherwise undo keys under it (correctness
+   * lens, B1). */
+  memoryHeld?: Promise<void>
+  releaseMemory?: () => void
+  /** Its workspace-tail tasks running now (`publish`, `transactionNow`): a
+   * fenced pass stuck there still blocks its workspace — alerted on. */
+  tailHeld?: number
+}
+/** the zero-watermark fixes (B): how many times `publishAdmittedRotation` re-flushes and
  * re-reads the durable ModelMeta before leaving the rotation `admitted` for
  * the recovery tick. */
 const ROTATION_DURABILITY_ATTEMPTS = 3
@@ -974,7 +1109,7 @@ export function staticOverlayDeferralMetricSamples(
 }
 
 /**
- * T-ZEROWM-3 (2): the static recoveries retried past their limit — a
+ * the zero-watermark fixes (2): the static recoveries retried past their limit — a
  * withdrawn re-opening (`withdrawn_reopen`) or an orphan-zero relaunch
  * (`zero_sweep`) — as a counter of retries scheduled under the capped backoff
  * and a gauge of the documents backing off now (summed over the live
@@ -1013,7 +1148,7 @@ export function staticRecoveryBackoffMetricSamples(
 }
 
 /**
- * T-ZEROWM-4: passes in flight past `STATIC_PASS_WATCH_CEILING_MS` — a
+ * passes in flight past `STATIC_PASS_WATCH_CEILING_MS` — a
  * counter of the watches that crossed it, and a gauge of those still in
  * flight (summed over the live projectors). Such a pass — typically an
  * evicted one that never ends — keeps the durable recovery and the
@@ -1021,27 +1156,39 @@ export function staticRecoveryBackoffMetricSamples(
  * line `read_model.static_pass_watch_overdue`.
  */
 export function staticPassWatchMetricSamples(
-  snapshots: ReadonlyArray<{ overdueWatchesInFlight: number; overdueReloadTails?: number }>
+  snapshots: ReadonlyArray<{ overdueWatchesInFlight: number; overdueReloadTails?: number; overdueFencedHoldingTail?: number }>
     = [...liveStaticProjectors].map((projector) => projector.passWatchSnapshot()),
 ): MetricSample[] {
   return [
     {
       name: 'maplespire_read_model_static_pass_watch_overdue_total',
-      help: 'Static projection passes seen in flight past their ceiling (5 min by default). The durable recovery and the orphan-zero sweep wait for such a pass, so its document is not re-projected while it lives. See read_model.static_pass_watch_overdue.',
+      help: 'Static projection passes seen in flight past their ceiling (5 min by default), each counted once — fenced ones included (an evicted pass: its document is projected again without it, the static-pass epoch fence). See read_model.static_pass_watch_overdue.',
       type: 'counter',
       values: [{ value: staticPassWatchesOverdue }],
     },
     {
       name: 'maplespire_read_model_static_pass_watches_overdue',
-      help: 'Static projection passes in flight now past their ceiling (5 min by default), not counting the passes of the same documents queued behind them. A pass of the document waits for it, so its document is not projected while it lives: read read_model.static_pass_watch_overdue; the pass ending, or a restart of the instance, ends it.',
+      help: 'Static projection passes in flight now past their ceiling (5 min by default) that still hold their document back: not fenced (an evicted pass is, the static-pass epoch fence, and nothing waits for it), not counting the passes queued behind them. A pass of the document waits for it, so its document is not projected while it lives: read read_model.static_pass_watch_overdue; the pass ending, an eviction of its document, or a restart of the instance, ends it.',
       type: 'gauge',
       values: [{ value: snapshots.reduce((sum, snapshot) => sum + snapshot.overdueWatchesInFlight, 0) }],
     },
     {
       name: 'maplespire_read_model_static_reload_tails_overdue',
-      help: 'Static workspaces whose publication tail a reload step saw still pending past its ceiling (5 min by default) and that has not settled since (T-RELOAD-TAIL). The reload chain no longer waits for them, and the durable recovery and the orphan-zero sweep leave their documents owed until that tail settles: read read_model.static_reload_tail_wait_overdue; the tail settling, or a restart of the instance, ends it.',
+      help: 'Static workspaces whose publication tail a reload step saw still pending past its ceiling (5 min by default) and that has not settled since. The reload chain no longer waits for them, and the durable recovery and the orphan-zero sweep leave their documents owed until that tail settles: read read_model.static_reload_tail_wait_overdue; the tail settling, or a restart of the instance, ends it.',
       type: 'gauge',
       values: [{ value: snapshots.reduce((sum, snapshot) => sum + (snapshot.overdueReloadTails ?? 0), 0) }],
+    },
+    {
+      name: 'maplespire_read_model_static_passes_fenced_total',
+      help: 'Static projection passes refused a write by their document\'s epoch barrier: the document was evicted or released under the pass, whose transaction rolled back before COMMIT, or whose Automerge change was not made. Expected now and then (an idle eviction under a pass); the pass on the reloaded handle projects the document. See read_model.static_pass_fenced.',
+      type: 'counter',
+      values: [{ value: staticPassesFenced }],
+    },
+    {
+      name: 'maplespire_read_model_static_fenced_passes_holding_tail',
+      help: 'Static projection passes FENCED (their document evicted or released under them, the static-pass epoch fence) but still running a task on their workspace\'s publication tail past their ceiling (5 min by default): stuck inside a statement, they hold their pooled client, the projection mutex and the tail, so every other publication of that workspace queues behind them, and an eviction does not free them. They will roll back when they move; until then only a restart of the instance does. See read_model.static_pass_watch_overdue (fenced: true).',
+      type: 'gauge',
+      values: [{ value: snapshots.reduce((sum, snapshot) => sum + (snapshot.overdueFencedHoldingTail ?? 0), 0) }],
     },
   ]
 }
@@ -1052,10 +1199,10 @@ const STATIC_OVERLAY_NOT_READY_WARN_AFTER_MS = 30_000
 const STATIC_OVERLAY_NOT_READY_WARN_INTERVAL_MS = 60_000
 
 /**
- * T-SUM-0b: current overlay write heads whose projection is blocked at
+ * current overlay write heads whose projection is blocked at
  * `!ready` (a segment of the chain has no snapshot in memory and could not be
  * read from its document), summed over the live projectors, and the age of
- * the oldest. Until T-SUM-0b that return was SILENT: measured on a stack, a
+ * the oldest. Until the summary-workspace boot work that return was SILENT: measured on a stack, a
  * summary workspace's object head was blocked on every pass, retried every
  * reload tick, and nothing anywhere said so. NaN age when nothing is blocked,
  * so "none" cannot read as "blocked for 0 s".
@@ -1082,8 +1229,43 @@ export function staticOverlayNotReadyMetricSamples(
   ]
 }
 
+/** registry write heads found claimed by ANOTHER workspace at a
+ * root pass (`read_model.static_write_head_foreign`), since the process
+ * started. Each root pass of the afflicted root counts again. */
+let staticWriteHeadForeignCount = 0
+
+/**
+ * the static plane's chain and foreign-head signals, from the live
+ * projectors — the longest overlay chain each collection holds among the
+ * workspaces they own (`overlayChainSnapshot`), and the foreign-head counter.
+ * Per CELL: a rule takes `max()` of the chain, `increase()` of the counter.
+ */
+export function staticOverlayChainMetricSamples(
+  snapshots: ReadonlyArray<{ object: number; connection: number }>
+    = [...liveStaticProjectors].map((projector) => projector.overlayChainSnapshot()),
+  foreignHeads: number = staticWriteHeadForeignCount,
+): MetricSample[] {
+  return [
+    {
+      name: 'maplespire_read_model_static_overlay_chain_max',
+      help: 'Longest static overlay chain (ModelMeta edits*ShardUrls) among the summary workspaces this cell projects, per collection; 0 when none. The fold keeps it under 4 x AM_OVERLAY_CHAIN_FOLD_MIN (fsck overlay-chain-bounded); growth past that means the fold is not running.',
+      type: 'gauge',
+      values: (['object', 'connection'] as const).map((collection) => ({
+        labels: { collection },
+        value: Math.max(0, ...snapshots.map((snapshot) => snapshot[collection])),
+      })),
+    },
+    {
+      name: 'maplespire_read_model_static_write_head_foreign_total',
+      help: 'Root passes that found the registry write head already registered to ANOTHER workspace (read_model.static_write_head_foreign): the shared-root disease; the head stays registered to the other workspace and is never registered to this one. See fsck shared-root.',
+      type: 'counter',
+      values: [{ value: foreignHeads }],
+    },
+  ]
+}
+
 /** A historical overlay segment read from its DOCUMENT because no projected
- * snapshot of it existed (T-SUM-0b), with the queue revision it was read at. */
+ * snapshot of it existed, with the queue revision it was read at. */
 interface MaterialisedOverlaySegment {
   documentId: string
   revision: number
@@ -1266,7 +1448,7 @@ export function updateStaticOverlaySegment<T extends { id: string }>(
   documentId: string,
   nextSegment: Record<string, T>,
   tombstones: ReadonlySet<string>,
-  /** T-SUM-0b: diff EVERY key — of every segment, of the replaced segment and
+  /** diff EVERY key — of every segment, of the replaced segment and
    * of `effective` — against `effective`, even when the set was already
    * complete. For a pass that added segments `effective` has never seen
    * (read from their documents): an incremental diff would touch this
@@ -1401,9 +1583,9 @@ export function appendFreshStaticOverlayHead<T extends { id: string }>(
  * DiagramDocs. A small durable descriptor table maps those handles to their
  * workspace and diagram identity.
  */
-/** T-ZEROWM-2 (1): one pass's withdrawal watch — set when the residency
+/** the zero-watermark fixes (1): one pass's withdrawal watch — set when the residency
  * announces its document's eviction under it — and the projector run it
- * started in (`StaticDeltaProjector.life`). T-ZEROWM-4: whether it still
+ * started in (`StaticDeltaProjector.life`). the zero-watermark fixes: whether it still
  * waits for an earlier pass of its document (`project`), when it stopped
  * waiting and started its own work (`startedAt`), whether it was already
  * reported past its ceiling, and the pass's end (`done`, never rejects),
@@ -1415,14 +1597,17 @@ type PassWatch = {
   startedAt: number
   overdue?: boolean
   done: Promise<void>
-  /** T-ZEROWM-4: ends the wait of a pass a later pass of its document
-   * supersedes (see `project`). */
+  /** the zero-watermark fixes (m-2): ends the wait of a pass. the static-pass epoch fence: called by the
+   * document's epoch bump (`fencePassesOf`) on every pass still waiting — it
+   * is fenced, and ends without reading anything. */
   supersede: () => void
   superseded?: boolean
+  /** the epoch this pass captured. */
+  fence: PassFence
 }
 /** The two recoveries that re-project a document nothing else leases: the
- * orphan-zero sweep (T-ZEROWM-2 (3)) and the durable recovery
- * `recoverChangedDocuments` (T-ZEROWM-3 (1)). */
+ * orphan-zero sweep (the zero-watermark fixes (3)) and the durable recovery
+ * `recoverChangedDocuments` (the zero-watermark fixes (1)). */
 type RecoveryLeaseKind = 'zero-sweep' | 'recovery'
 /** The transient (relinquishing) recovery first, wherever both are dropped —
  * by safety only: the residency's eviction intent makes the order moot. */
@@ -1438,7 +1623,7 @@ export class StaticDeltaProjector {
     pending: boolean
     timer?: NodeJS.Timeout
     firstQueuedAt?: number
-    /** T-ZEROWM-4: the handle of the pass running (or of the one the timer
+    /** the handle of the pass running (or of the one the timer
      * will start), and the running pass itself (never rejects). */
     handle?: DocHandle<unknown>
     run?: Promise<void>
@@ -1468,10 +1653,10 @@ export class StaticDeltaProjector {
   /** {@link UNPROJECTED_REOPEN_INTERVAL_MS}; a field so a
    * test can pass the interval. */
   private unprojectedReopenIntervalMs = UNPROJECTED_REOPEN_INTERVAL_MS
-  /** T-SUM-2: the arrival certificate the CURRENT pass of a document may
+  /** the arrival certificate the CURRENT pass of a document may
    * write, keyed by document id (`project()` sets it before the dispatch and
    * deletes it in its `finally`; ONE pass per document at a time — `trigger`,
-   * and T-ZEROWM-4, across a `detach`, `project` itself). Consumed ONLY where
+   * and the zero-watermark fixes, across a `detach`, `project` itself). Consumed ONLY where
    * a transaction moves that document's queue row to `revision` — the
    * publication or acknowledgement of exactly this pass — so a rotation, a
    * fold or a repair that publishes for the same document (always with source
@@ -1482,11 +1667,11 @@ export class StaticDeltaProjector {
     sampledHeads: readonly string[] | null
     readCurrentHeads: () => readonly string[] | null
     prepared: PreparedDocumentWatermarks
-    /** T-ZEROWM-2 (1): the sampled handle was evicted under the pass, or
+    /** the zero-watermark fixes (1): the sampled handle was evicted under the pass, or
      * `stop()` released its leases — no 0 for the handle it lost. */
     headWithdrawn: () => boolean
   }>()
-  /** T-ZEROWM (A): a write head the current pointer has just LEFT while a pass
+  /** the zero-watermark fixes (A): a write head the current pointer has just LEFT while a pass
    * of it is running, pending or scheduled, held resident under its own
    * residency owner (`static-retiring:<workspace>:<documentId>`, the value)
    * until that pass settles. Without it the rotation's lease release evicts
@@ -1497,23 +1682,23 @@ export class StaticDeltaProjector {
    * pending (`trigger`), on `detach`, on `release` and on `stop`. */
   private readonly retiringLeases = new Map<string, { owner: string; workspace: string }>()
   /** Every pass `trigger` started and that has not settled: `stop()` drains
-   * them BEFORE it releases a lease (T-ZEROWM (B)). */
+   * them BEFORE it releases a lease (the zero-watermark fixes (B)). */
   private readonly inFlightRuns = new Set<Promise<void>>()
-  /** T-ZEROWM-2 (1): per document, the pass in flight's WITHDRAWAL flag, from
+  /** the zero-watermark fixes (1): per document, the pass in flight's WITHDRAWAL flag, from
    * the moment it samples its handle to its end: set when the residency
    * announces the document's eviction (`onBeforeEvict`) under it. Its
    * certificate then writes no 0 for the handle it lost
    * (`recordSampledDocumentWatermark`, `headWithdrawn`). */
   private readonly passWithdrawals = new Map<string, Set<PassWatch>>()
-  /** T-ZEROWM-2 (1): this run of the projector (one per `start()`), whose
+  /** the zero-watermark fixes (1): this run of the projector (one per `start()`), whose
    * `leasesReleased` `stop()` sets as it releases its leases — after its
    * drain, or past its ceiling with passes still in flight. From then on no
    * pass OF THAT RUN certifies 0 for a handle it lost (the eviction listener
    * is gone, so its watch would not hear of it); a pass captures the run it
    * started in, so a later `start()` cannot take that back. */
   private life = { leasesReleased: false }
-  /** T-ZEROWM-2 (3): documents the orphan-zero sweep relaunched
-   * (`zero-sweep`) and, T-ZEROWM-3 (1), documents the durable recovery
+  /** the zero-watermark fixes (3): documents the orphan-zero sweep relaunched
+   * (`zero-sweep`) and, the zero-watermark fixes (1), documents the durable recovery
    * (`recoverChangedDocuments`, at boot and every reload tick) re-projects
    * (`recovery`), held resident until that pass settles, valued by their
    * residency owner (`static-<kind>:<workspace>:<documentId>:<n>`, one per
@@ -1522,18 +1707,18 @@ export class StaticDeltaProjector {
     'zero-sweep': new Map(), recovery: new Map(),
   }
   private passLeaseSeq = 0
-  /** T-ZEROWM (B): the ceiling of `stop()`'s drain of in-flight work before it
+  /** the zero-watermark fixes (B): the ceiling of `stop()`'s drain of in-flight work before it
    * releases leases. Past it `stop()` logs `read_model.static_stop_drain_overdue`
    * and proceeds (index.ts's forced exit is at 30 s). Writable for tests. */
   stopDrainCeilingMs = STATIC_STOP_DRAIN_CEILING_MS
-  /** T-ZEROWM (A): orphan-zero sweep bookkeeping, per document: attempts and
+  /** the zero-watermark fixes (A): orphan-zero sweep bookkeeping, per document: attempts and
    * the earliest time of the next one. Process memory, bounded. */
-  /** T-ZEROWM-3 (2): `backingOff` once past `zeroSweepMaxAttempts`;
+  /** the zero-watermark fixes (2): `backingOff` once past `zeroSweepMaxAttempts`;
    * `loggedBackoffMs`, the backoff step last logged. */
   private readonly zeroSweepAttempts = new StaticRetryBook<{
     attempts: number; nextAt: number; backingOff: boolean; loggedBackoffMs?: number; workspace: string
   }>(ZERO_SWEEP_TRACKED)
-  /** T-ZEROWM-3 (2): the book updates a projection
+  /** the zero-watermark fixes (2): the book updates a projection
    * transaction decides, applied only once THAT transaction committed (a
    * rolled-back pass must neither reset a count nor hold back a revision it
    * never wrote). Keyed by the transaction's client — a POOLED client, lent
@@ -1543,17 +1728,17 @@ export class StaticDeltaProjector {
    * is over, committed or not (`forgetBookTx`, only if the entry is still its
    * own), and runs its OWN list — never the map's — once committed. */
   private readonly afterCommit = new WeakMap<Queryable, Array<() => void>>()
-  /** `backedOff` (T-ZEROWM-3 (2)): relaunches past `zeroSweepMaxAttempts`. */
+  /** `backedOff` (the zero-watermark fixes (2)): relaunches past `zeroSweepMaxAttempts`. */
   private readonly zeroSweepCounts = { relaunched: 0, legitimate: 0, backedOff: 0 }
-  /** T-ZEROWM-2 (1): certificates a withdrawn head left owed (decisions,
+  /** the zero-watermark fixes (1): certificates a withdrawn head left owed (decisions,
    * counted in the transaction; a rolled-back one counts too). */
   private withdrawnCertificates = 0
-  /** T-ZEROWM-3 (2): withdrawn re-openings scheduled under the backoff. */
+  /** the zero-watermark fixes (2): withdrawn re-openings scheduled under the backoff. */
   private withdrawnBackedOff = 0
-  /** T-ZEROWM-3 (B1): retiring leases taken on a head under recovery. */
+  /** retiring leases taken on a head under recovery. */
   private retiringUnderRecovery = 0
-  /** T-ZEROWM-2 (1): per document, consecutive re-openings by a withdrawn
-   * pass (reset by a pass that is not withdrawn). T-ZEROWM-3 (2): with the
+  /** the zero-watermark fixes (1): per document, consecutive re-openings by a withdrawn
+   * pass (reset by a pass that is not withdrawn). the zero-watermark fixes (2): with the
    * time before which `recoverChangedDocuments` leaves it (`nextAt`), the
    * queue revision the re-opening wrote (`revision`: a newer save is not held
    * back), whether it backs off, and the step last logged. Bounded. */
@@ -1564,7 +1749,7 @@ export class StaticDeltaProjector {
    * (`updated_at` as text) they were reached on. Bounded. */
   private readonly zeroSweepLegitimate = new Map<string, string>()
   /** Writable for tests: the sweep's first backoff and relaunch count before
-   * T-ZEROWM-3's logged backoff; the withdrawn re-opening's limit and first
+   * the zero-watermark fixes's logged backoff; the withdrawn re-opening's limit and first
    * backoff; the cap of both backoffs. */
   zeroSweepFirstBackoffMs = ZERO_SWEEP_FIRST_BACKOFF_MS
   zeroSweepMaxAttempts = ZERO_SWEEP_MAX_ATTEMPTS
@@ -1572,26 +1757,49 @@ export class StaticDeltaProjector {
   withdrawnFirstBackoffMs = STATIC_RETRY_FIRST_BACKOFF_MS
   recoveryBackoffCapMs = STATIC_RETRY_BACKOFF_CAP_MS
   /**
-   * T-ZEROWM-4: {@link STATIC_PASS_WATCH_CEILING_MS}; writable for tests.
+   * {@link STATIC_PASS_WATCH_CEILING_MS}; writable for tests.
    *
-   * A pass evicted under it and that never ends keeps its watch
-   * (`passWithdrawals`, kept across `detach`): the durable recovery and the
-   * orphan-zero sweep wait for that watch, and a later pass
-   * of the document waits for that pass to end (`project`). Past this
-   * ceiling the watch is LOGGED AND COUNTED — and still waited for. Dropping
-   * it would hand the document to a second pass while the first may wake and
-   * write: nothing fences a pass's publications (no per-pass token reaches
-   * `publish`), so a publication that the zombie queues AFTER the second pass
-   * committed puts back the rows of its older snapshot (a DiagramDoc's, for
-   * one: `upsertDiagrams` is unconditional) and its refusal 0, under a queue
-   * already acknowledged at the newer revision (`GREATEST`) — and nothing
-   * re-projects them: the "(overlap)" case, measured before the fix. Waiting
-   * costs liveness on ONE document, said by the log, the counter and the
-   * gauge; the pass ending, or a restart, ends it. Dropping costs
-   * correctness, silently.
+   * Past this ceiling a pass watch is LOGGED AND COUNTED, nothing more: the
+   * ceiling decides nothing. What lets the document go is its EPOCH
+   *: a pass evicted under it (or
+   * whose workspace was released) is fenced — every transaction it opens
+   * through `publish`/`transactionOnly`/`transactionNow` is checked
+   * synchronously before its COMMIT and rolls back; the Automerge changes it
+   * makes from ITS sample (historical forwarding, the batch prune, the
+   * registry fold, the fenced forward) are refused by a synchronous check
+   * with no await before them; and the durable recovery, the orphan-zero
+   * sweep and a later pass of the document stop waiting for it (unless it
+   * still holds an in-memory overlay move, `holdOverlayMemory`). NOT behind
+   * the barrier: the rotations a pass may reach (overlay and registry head
+   * rotations, their own BEGIN/COMMIT clients and the root/meta changes they
+   * make) — they read fresh state, not the pass's sample.
+   * Until the static-pass epoch fence they waited for good, because nothing fenced a
+   * pass's publications: a publication the zombie queued AFTER a second pass
+   * committed put back the rows of its older snapshot and its refusal 0
+   * under a queue already acknowledged at the newer revision — the
+   * "(overlap)" case, measured on e6196887.
+   *
+   * A pass that is NOT evicted and never ends still holds its document back
+   * (`passWatchSnapshot`'s gauge): it is not fenced on its age, because a
+   * pass slower than the ceiling every time would then never commit.
    */
   passWatchCeilingMs = STATIC_PASS_WATCH_CEILING_MS
   private passWatchesOverdue = 0
+  /** per document, its epoch — bumped by every `detach` (an
+   * eviction, a release, a dropped descriptor) while a pass of the document
+   * is in flight; a pass captures it as it begins (`project`) and is FENCED
+   * once it moved ({@link isFenced}). Only documents with a pass in flight
+   * have an entry (absent reads 0): a bump with no pass in flight fences
+   * nothing, and the entry goes with the last pass of the document — a pass
+   * that ended keeps its verdict on its fence (`settledFenced`), so a later
+   * pass may start again from 0 without reviving an older one. */
+  private readonly documentEpochs = new Map<string, number>()
+  /** the fence of the pass whose async context runs (see
+   * {@link PassFence}). Per projector, not per module: two projectors in one
+   * process never read each other's passes. */
+  private readonly passScope = new AsyncLocalStorage<PassFence>()
+  /** passes of THIS projector refused a write (each once). */
+  private passesFenced = 0
   private readonly overlayState = new Map<string, StaticOverlayState>()
   /** Per workspace, the overlay documents whose pass found no `overlayState`
    * while the workspace HAS a ModelMeta, and so deferred (left pending) rather
@@ -1602,12 +1810,12 @@ export class StaticDeltaProjector {
   private readonly overlaysAwaitingMeta = new Map<string, Map<string, number>>()
   /** Per workspace, when `read_model.static_overlay_deferred` last logged. */
   private readonly overlayDeferredWarnedAt = new Map<string, number>()
-  /** T-SUM-0b: per `workspace NUL kind`, the CURRENT overlay head whose last
+  /** per `workspace NUL kind`, the CURRENT overlay head whose last
    * pass stopped at `!ready` — a segment of its chain has no snapshot in
    * memory — with the missing segments and the time it FIRST stopped (kept
    * across passes). Cleared by the first pass of that head that is ready.
    * Read by the `/metrics` gauge and the `read_model.static_overlay_not_ready`
-   * warn (`noteOverlayNotReady`): until T-SUM-0b that return was silent, and
+   * warn (`noteOverlayNotReady`): until the summary-workspace boot work that return was silent, and
    * a stack measured it taken on every pass for ever while the badge said
    * "Synced". */
   private readonly overlayHeadsNotReady = new Map<string, {
@@ -1643,7 +1851,7 @@ export class StaticDeltaProjector {
     kind: 'object' | 'connection'
   }>()
   private scanTimer: NodeJS.Timeout | null = null
-  /** T-ZEROWM-4: the overdue-watch check, armed at
+  /** the overdue-watch check, armed at
    * the very start of `start()` — before its awaits, which a zombie of the
    * boot can park (the scan is armed only at their end) — and on no chain. */
   private watchTimer: NodeJS.Timeout | null = null
@@ -1651,37 +1859,39 @@ export class StaticDeltaProjector {
   passWatchCheckMs = 1_000
   private reloadTimer: NodeJS.Timeout | null = null
   private reloadTail: Promise<void> = Promise.resolve()
-  /** T-RELOAD-TAIL (2): reload executions in flight — ticks queued on
+  /** the reload-tail fix (2): reload executions in flight — ticks queued on
    * `reloadTail` and `start()` bodies — so a `start()` knows, without an
    * await, whether a previous one is still running (a `stop()` whose drain
    * passed its ceiling returns without waiting for its tick, and no `stop()`
    * waits for a `start()`). */
   private reloadRunsInFlight = 0
-  /** T-RELOAD-TAIL (2): the body of the last `start()` (its reload
+  /** the reload-tail fix (2): the body of the last `start()` (its reload
    * steps), never rejecting. Not on `reloadTail` — `stop()`'s drain never
    * waited for a `start()` and still does not — but counted in
    * {@link reloadRunsInFlight}: a `stop()` landing INSIDE a start's steps,
    * then a `start()`, must not run the two bodies side by side either. */
   private startBody: Promise<void> = Promise.resolve()
-  /** T-RELOAD-TAIL (2): bumped by every `stop()`, even one that finds the
+  /** the reload-tail fix (2): bumped by every `stop()`, even one that finds the
    * projector already stopped. A `start()` waiting for a previous run reads
    * it after the wait: changed, it was stopped meanwhile and starts nothing.
    * A counter rather than a ticket slot, so concurrent waiting starts are
    * all cancelled. */
   private stopGeneration = 0
-  /** T-RELOAD-TAIL (1): {@link STATIC_RELOAD_TAIL_WAIT_CEILING_MS}; writable
+  /** the reload-tail fix (1): {@link STATIC_RELOAD_TAIL_WAIT_CEILING_MS}; writable
    * for tests. */
   reloadTailWaitCeilingMs = STATIC_RELOAD_TAIL_WAIT_CEILING_MS
-  /** T-RELOAD-TAIL (1): per workspace, its tail that a reload step's wait saw
+  /** the reload-tail fix (1): per workspace, its tail that a reload step's wait saw
    * pass the ceiling, until that tail settles. Every later tail of the
    * workspace is queued behind it (`previous.then`, the only way a tail is
    * installed), so it cannot settle first: later waits skip the workspace
    * instead of paying the ceiling again; the two paged sweeps leave the
    * workspace's rows out meanwhile. Bounded by the workspaces. An entry goes
    * only when THAT promise settles: anything that ever releases a zombie by
-   * giving a workspace a fresh tail instead of settling the old one (an
-   * epoch barrier, T-STATIC-EPOCH) must delete the workspace's entry here, or
-   * the workspace stays skipped for good. */
+   * giving a workspace a fresh tail instead of settling the old one must
+   * delete the workspace's entry here, or the workspace stays skipped for
+   * good. (it fences a pass's commits and
+   * leaves the tails as they are — a zombie held INSIDE a transaction still
+   * holds its workspace's tail and projection mutex until it ends.) */
   private readonly overdueTails = new Map<string, Promise<void>>()
 
   /** {@link overdueTails}' workspaces as two parallel arrays, for SQL. */
@@ -1695,7 +1905,7 @@ export class StaticDeltaProjector {
     }
     return [landscapes, versions]
   }
-  /** T-RELOAD-TAIL (1): the reload steps waiting for the tails NOW, woken by
+  /** the reload-tail fix (1): the reload steps waiting for the tails NOW, woken by
    * `stop()` so they stop waiting at once (they then meet `stopped`). A set
    * of the waits in flight (each removes itself), not one promise per run:
    * a reaction per wait on a promise that lives as long as the run would
@@ -1739,7 +1949,7 @@ export class StaticDeltaProjector {
       this.watchTimer = setInterval(() => this.notePassWatchesOverdue(), this.passWatchCheckMs)
       this.watchTimer.unref()
     }
-    // T-RELOAD-TAIL (2): a `stop()` whose drain passed its ceiling returned
+    // the reload-tail fix (2): a `stop()` whose drain passed its ceiling returned
     // without waiting for the reload tick in flight, and no `stop()` waits for
     // a `start()` whose steps it landed in. Starting now would run this
     // method's reload steps BESIDE that execution — two
@@ -1750,7 +1960,7 @@ export class StaticDeltaProjector {
     // flight first, with `stopped` still true: each meets its next guard and
     // ends. A loop: a concurrent `start()` that woke first may have begun its
     // own body, which this one then waits for in turn. Bounded by those
-    // executions' own steps (T-RELOAD-TAIL (1): no longer by a tail that never
+    // executions' own steps (the reload-tail fix (1): no longer by a tail that never
     // settles; what is left unbounded is a statement waiting on a RELATION
     // lock, `recoverAdmittedOverlayRotations`, which then holds this start
     // instead of overlapping it); logged past the drain ceiling. No await at
@@ -1798,7 +2008,7 @@ export class StaticDeltaProjector {
     // (the constructor's add is the only other one) puts it back.
     liveStaticProjectors.add(this)
     this.stopEvictionListener ??= this.residency?.onBeforeEvict((documentId) => {
-      // T-ZEROWM-2 (1): BEFORE `removeFromCache` (the residency announces
+      // the zero-watermark fixes (1): BEFORE `removeFromCache` (the residency announces
       // synchronously): a pass of this document that commits after it writes
       // no 0 for the handle it lost.
       for (const watch of this.passWithdrawals.get(documentId) ?? []) watch.withdrawn = true
@@ -1813,9 +2023,9 @@ export class StaticDeltaProjector {
     this.repo.on('document', this.onDocument)
     await this.hydrateControlDocuments()
     await this.recoverAdmittedOverlayRotations()
-    // T-SUM-1 milestone C (I5): schedules, on each workspace's tail.
+    // schedules, on each workspace's tail.
     await this.recoverAdmittedRegistryRotations()
-    // T-SUM-1 milestone D: fenced change sets recorded but not forwarded
+    // fenced change sets recorded but not forwarded
     // (a crash, a takeover). Schedules, on each workspace's tail.
     await this.recoverFencedForwards()
     await this.recoverChangedDocuments()
@@ -1836,7 +2046,7 @@ export class StaticDeltaProjector {
     if (this.reloadTimer) clearInterval(this.reloadTimer)
     this.scanTimer = setInterval(() => this.scanResidentHandles(), this.scanIntervalMs)
     this.reloadTimer = setInterval(() => {
-      // Every step below has its own `stopped` head guard (T-RELOAD-TAIL (2):
+      // Every step below has its own `stopped` head guard (the reload-tail fix (2):
       // `hydrateControlDocuments` and `recoverCurrentOverlayRotationObligations`
       // gained theirs), so a tick a `stop()` landed in — one a `start()` may be
       // waiting for — ends at its next step.
@@ -1856,7 +2066,7 @@ export class StaticDeltaProjector {
         await this.recoverFencedForwards()
         await this.recoverChangedDocuments()
         await this.relaunchOrphanZeroCertificates()
-        // T-DIAGDEF: rows an earlier resurrection left behind.
+        // rows an earlier resurrection left behind.
         // SCHEDULED on a chain of its own, never awaited
         // here: a slow repair must not hold this chain.
         this.scheduleRetiredDiagramRepairs()
@@ -1959,8 +2169,12 @@ export class StaticDeltaProjector {
         // SIGTERM in that wait must not then start a pass `stop()` has to
         // drain inside the 30 s forced-exit window. `ran` stays false.
         if (this.stopped) return
-        const repaired = await repairWorkspaceC4ParentIds(tx, attached)
-        if (repaired.length) await this.publishC4ParentRepair(tx, attached, repaired)
+        // the repair changes no id; its generation advance carries
+        // the seals (`withCarriedSeals`) rather than un-dating them.
+        await withCarriedSeals(tx, attached, async () => {
+          const repaired = await repairWorkspaceC4ParentIds(tx, attached)
+          if (repaired.length) await this.publishC4ParentRepair(tx, attached, repaired)
+        })
         ran = true
       })
     } catch (error) {
@@ -2019,13 +2233,13 @@ export class StaticDeltaProjector {
   }
 
   async stop(): Promise<void> {
-    // T-RELOAD-TAIL (2): every `start()` still waiting for a previous
+    // the reload-tail fix (2): every `start()` still waiting for a previous
     // execution has started nothing (`stopped` is still true): it sees this
     // and returns, its watch timer with it.
     this.stopGeneration += 1
     if (this.stopped) return
     this.stopped = true
-    // T-RELOAD-TAIL (1): a reload step waiting for the workspace tails stops
+    // the reload-tail fix (1): a reload step waiting for the workspace tails stops
     // waiting now; the drain below waits for those tails itself.
     for (const wake of [...this.tailWaitWakers]) wake()
     if (this.scanTimer) clearInterval(this.scanTimer)
@@ -2039,7 +2253,7 @@ export class StaticDeltaProjector {
     this.scanTimer = null
     this.reloadTimer = null
     this.repo.off('document', this.onDocument)
-    // T-ZEROWM (B): the in-flight work FIRST, the leases after. A rotation in
+    // the zero-watermark fixes (B): the in-flight work FIRST, the leases after. A rotation in
     // flight holds the ModelMeta handle it resolved before its lock; releasing
     // the leases evicts that handle, and the rotation's change then lands on a
     // handle no persistence listener follows (`repo.flush` finds nothing
@@ -2048,10 +2262,17 @@ export class StaticDeltaProjector {
     // past the ceiling the leases go anyway, and the publication's own
     // durability check keeps such a rotation `admitted` for the next boot.
     const drained = await this.drainInFlightWork()
-    // T-ZEROWM-2 (1): BEFORE the first release below, and before the eviction
+    // the zero-watermark fixes (1): BEFORE the first release below, and before the eviction
     // listener goes: a pass still in flight past the ceiling (or one the
     // drain did not see) certifies no 0 for a head these releases evict.
     this.life.leasesReleased = true
+    // and every pass still in flight past the drain is FENCED
+    // here, as an eviction would: these releases may evict its document, and
+    // its caller is about to end the pools. A pass parked on a workspace tail
+    // (behind a zombie's transaction) wakes to a refusal before its first
+    // statement; one inside a transaction rolls back at its COMMIT. Its queue
+    // row stays owed for the next owner, or the next boot.
+    for (const documentId of [...this.passWithdrawals.keys()]) this.fencePassesOf(documentId)
     this.stopEvictionListener?.()
     this.stopEvictionListener = null
     for (const listener of this.listened.values()) listener.stop()
@@ -2060,7 +2281,7 @@ export class StaticDeltaProjector {
       ...this.attachedWorkspaces.keys(),
       ...this.currentOverlayDocumentIds.keys(),
     ])
-    // T-ZEROWM-3: the transient (recovery) leases FIRST, the evicting owners
+    // the transient (recovery) leases FIRST, the evicting owners
     // after — by safety only, the residency's eviction intent makes the order
     // moot.
     for (const kind of RECOVERY_LEASE_KINDS) {
@@ -2085,11 +2306,11 @@ export class StaticDeltaProjector {
     liveStaticProjectors.delete(this)
     // A descriptor refresh may already be inside a PostgreSQL query when the
     // interval is cleared. Drain it before the caller closes the shared pool.
-    // T-ZEROWM (B): already drained above, within the ceiling; when the
+    // the zero-watermark fixes (B): already drained above, within the ceiling; when the
     // ceiling passed, waiting for the same work again here would make the
     // ceiling a fiction — the overdue log has said what is still in flight,
     // and index.ts's forced exit bounds the rest. A `start()` in the same
-    // process waits for that tick before its own run (T-RELOAD-TAIL (2)).
+    // process waits for that tick before its own run (the reload-tail fix (2)).
     if (drained) {
       await this.reloadTail
       // Before the tails: a queued repair re-checks `stopped` and returns, and
@@ -2138,9 +2359,9 @@ export class StaticDeltaProjector {
       clearTimeout(pending.timer)
       this.pendingRotations.delete(rotationKey)
     }
-    // T-ZEROWM-2 (3): the sweep's leases of this workspace whose descriptor
+    // the zero-watermark fixes (3): the sweep's leases of this workspace whose descriptor
     // was already gone (the `detach` loop above did not reach them);
-    // T-ZEROWM-3 (1): and the durable recovery's — transient ones FIRST, the
+    // the zero-watermark fixes (1): and the durable recovery's — transient ones FIRST, the
     // evicting owners below after (by safety: the residency's eviction intent
     // makes the order moot).
     for (const kind of RECOVERY_LEASE_KINDS) {
@@ -2152,12 +2373,12 @@ export class StaticDeltaProjector {
     this.residency?.releaseOwner(`static-write-head:${workspace}:connection`)
     this.residency?.releaseOwner(`static-control:${workspace}:root`)
     this.residency?.releaseOwner(`static-control:${workspace}:model-meta`)
-    // T-ZEROWM (A): a retiring head of this workspace whose descriptor was
+    // the zero-watermark fixes (A): a retiring head of this workspace whose descriptor was
     // already gone (so the `detach` loop above did not reach it).
     for (const [documentId, lease] of [...this.retiringLeases]) {
       if (lease.workspace === workspace) this.releaseRetiringHead(documentId)
     }
-    // T-ZEROWM-3 (2): the retry books forget the workspace's documents
+    // the zero-watermark fixes (2): the retry books forget the workspace's documents
     // (a lost workspace backs off nothing here; left, they stay in the gauge
     // and fill the books). Its next owner judges them afresh.
     for (const book of [this.withdrawnReopens, this.zeroSweepAttempts]) {
@@ -2279,7 +2500,14 @@ export class StaticDeltaProjector {
         AND document.version_id = workspace.version_id
        LEFT JOIN read_model_projection_state state
          ON state.landscape_id = workspace.landscape_id
-        AND state.version_id = workspace.version_id`,
+        AND state.version_id = workspace.version_id
+       -- a summary copy is not served while its job builds it
+       -- (\`versionCopy.ts\`); it joins the plane at its publication.
+       WHERE NOT EXISTS (
+         SELECT 1 FROM read_model_version_copies copy
+          WHERE copy.landscape_id = workspace.landscape_id
+            AND copy.version_id = workspace.version_id
+            AND copy.state <> 'published')`,
     )
     const servedDocuments = new Set<string>()
     const servedWorkspaces = new Set<string>()
@@ -2377,7 +2605,7 @@ export class StaticDeltaProjector {
       if (servedDocuments.has(documentId)) continue
       this.descriptors.delete(documentId)
       this.detach(documentId)
-      // T-ZEROWM-3 (2): nothing projects it any more, so
+      // the zero-watermark fixes (2): nothing projects it any more, so
       // it backs off nothing (not in `detach`, which an eviction — a failure
       // the backoff counts — also reaches).
       this.withdrawnReopens.delete(documentId)
@@ -2441,7 +2669,7 @@ export class StaticDeltaProjector {
    * also backfills every plural overlay segment into the durable allow-list.
    * Base shards and the 30k DiagramDocs remain unopened. */
   private async hydrateControlDocuments(): Promise<void> {
-    // T-RELOAD-TAIL: a HEAD and a per-row guard, like the steps
+    // a HEAD and a per-row guard, like the steps
     // after it. `stop()` empties `listened`, so a tick (or a `start()`) a
     // stop landed in would otherwise load every control document again —
     // five tries each — against a pool the caller is ending, and hold a
@@ -2467,12 +2695,12 @@ export class StaticDeltaProjector {
   }
 
   /**
-   * T-RELOAD-TAIL (1): wait for the workspace tails — the publications and
+   * the reload-tail fix (1): wait for the workspace tails — the publications and
    * transactions queued so far — BOUNDED, for the reload steps
    * (`hydrateControlDocuments`, `recoverChangedDocuments`, at `start()` and
    * on every tick).
    *
-   * Until T-RELOAD-TAIL this was `await Promise.allSettled(tails)`: a tail
+   * Until the reload-tail fix this was `await Promise.allSettled(tails)`: a tail
    * that never settles — a zombie publication, or one behind it — parked the
    * reload chain for good, and with it every descriptor reload and every
    * recovery of every OTHER workspace of the instance (the chain is serial,
@@ -2540,7 +2768,7 @@ export class StaticDeltaProjector {
     }))
   }
 
-  /** T-RELOAD-TAIL (1): reload-step waits that passed their ceiling. */
+  /** the reload-tail fix (1): reload-step waits that passed their ceiling. */
   private reloadTailWaitsOverdue = 0
 
   /** Rotation eligibility is derived from the bounded current document, not
@@ -2548,7 +2776,7 @@ export class StaticDeltaProjector {
    * reconciliation so a failover between projection and the deferred timer
    * cannot strand an overfull write head indefinitely. */
   private async recoverCurrentOverlayRotationObligations(): Promise<void> {
-    // T-RELOAD-TAIL: `stop()` clears the map only after
+    // `stop()` clears the map only after
     // its drain; a `start()` a stop landed in reaches this during that drain.
     for (const [workspace, current] of this.currentOverlayDocumentIds) {
       for (const kind of ['object', 'connection'] as const) {
@@ -2576,12 +2804,12 @@ export class StaticDeltaProjector {
     // Shutdown check: otherwise the queue join can be issued after `stop()`
     // has already returned.
     if (this.stopped) return
-    // T-ZEROWM-4: the acknowledgements committed during this run
+    // the acknowledgements committed during this run
     // (from BEFORE its SELECT), for `acknowledgedSinceSelect`. One run at a
     // time: the reload chain is serial, and `start()` runs it before the chain
     // — after a `stop()` whose drain passed its ceiling too (it does not wait
     // for `reloadTail`): the next `start()` waits for that tick before its own
-    // run (T-RELOAD-TAIL (2)). Were two runs ever to overlap, they would share
+    // run (the reload-tail fix (2)). Were two runs ever to overlap, they would share
     // or lose this Map, which only costs the optimisation (redundant passes
     // come back): every acknowledgement noted here is still later than each
     // run's SELECT, so no due row is skipped.
@@ -2618,7 +2846,7 @@ export class StaticDeltaProjector {
    * not resolve) rests, doubling from 1 s to 5 min, instead of resolving
    * everything again on every tick. A successful fold clears it. */
   private readonly registryFoldRest = new Map<string, { until: number; delayMs: number }>()
-  /** T-SUM-1 milestone D: fenced documents with a forward queued on their
+  /** fenced documents with a forward queued on their
    * workspace's tail (`workspace\0documentId`), and the rest of one that could
    * not finish (1 s doubling to 5 min, the fold's rule). */
   private readonly fencedForwardsPending = new Set<string>()
@@ -2636,14 +2864,14 @@ export class StaticDeltaProjector {
   }
 
   private async recoverChangedDocumentsNow(): Promise<void> {
-    // T-ZEROWM-3 (2): a document a withdrawn pass re-opened and that backs
+    // the zero-watermark fixes (2): a document a withdrawn pass re-opened and that backs
     // off is NOT read before its time — excluded in SQL, so documents backing
     // off cannot fill the page — and only for the very revision that
     // re-opening wrote: a newer save (a higher queue revision) is read at once.
     const now = Date.now()
     const resting = [...this.withdrawnReopens]
       .filter(([, tracked]) => tracked.revision !== null && now < tracked.nextAt)
-    // T-RELOAD-TAIL: nor the workspaces whose tail is overdue
+    // nor the workspaces whose tail is overdue
     // (`overdueTails`) — excluded in SQL, so their owed rows cannot fill the
     // page every other workspace is read from; a pass of theirs would only
     // park behind the zombie, its handle loaded and leased. Read again once
@@ -2670,7 +2898,7 @@ export class StaticDeltaProjector {
         stuckLandscapes, stuckVersions,
       ],
     )
-    // T-SUM-1 milestone C (I4): a registry INBOX is enrolled from its pointer,
+    // a registry INBOX is enrolled from its pointer,
     // before its document reaches this server (its first save enqueues it
     // again). Until then it is not resolved at all — five tries, 250 ms apart,
     // on every tick, for a document that is not here, was the cost.
@@ -2686,7 +2914,7 @@ export class StaticDeltaProjector {
       if (!descriptor || !this.ownsWorkspace(descriptor)) continue
       // …and per row, for a tail found overdue since the SELECT.
       if (this.overdueTails.has(keyOf(descriptor))) continue
-      // T-DIAGDEF: NOT a document whose pass is running (or already
+      // NOT a document whose pass is running (or already
       // re-requested, or scheduled). `trigger` would mark it `pending`, and the
       // running pass's `finally` re-runs it AT ONCE — after that pass was
       // withdrawn and its backoff set: the re-run left 33–41 ms later, past a
@@ -2703,13 +2931,13 @@ export class StaticDeltaProjector {
       // concurrent with the first and under its backoff. A pass in flight is
       // also known by its watch (`passWithdrawals`, from the pass's start to
       // its end, kept across `detach`): `recoveryMustWait`.
-      // T-ZEROWM-4: nor one backing off — the SELECT above read the book
+      // nor one backing off — the SELECT above read the book
       // BEFORE this loop's awaits (the resolves and passes of the rows before
       // this one), and a pass that is not the recovery's (a change event's)
       // can be withdrawn and set the backoff meanwhile. Read here, before the
       // resolve (which would LOAD it — and a load's change event starts a
       // pass), and again below, after it.
-      // T-ZEROWM-4: nor one a pass acknowledged since the SELECT.
+      // nor one a pass acknowledged since the SELECT.
       if (this.recoveryMustWait(row.document_id) || this.withdrawnBackingOff(row) || this.acknowledgedSinceSelect(row)) continue
       try {
         const handle = await resolveHandleWithRetry(
@@ -2718,13 +2946,13 @@ export class StaticDeltaProjector {
         )
         if (this.stopped) return
         // …nor one whose pass is in flight on ANOTHER handle (an evicted pass,
-        // watched, its `docRuns` entry gone with the `detach`; T-ZEROWM-4,
+        // watched, its `docRuns` entry gone with the `detach`; the zero-watermark fixes,
         // or one running on a dead handle). A pass that started DURING the
         // resolve, on THIS handle, is another matter: see
         // `adoptOrRunUnderRecoveryLease`. Skipped or not, a pass the load's change event armed on this handle runs —
         // under the lease, as the hydration's does (`leasePassStartedOn`).
         if (this.recoveryMustWaitOn(row.document_id, handle)) { this.leasePassStartedOn(handle); continue }
-        // T-ZEROWM-3 (1): the handle resolved above must still be the Repo's
+        // the zero-watermark fixes (1): the handle resolved above must still be the Repo's
         // (an idle eviction inside the resolve's awaits would hand the pass a
         // dead handle: withdrawn at its sample); left owed otherwise, for the
         // next tick — and checked BEFORE `attach`, which would
@@ -2733,7 +2961,7 @@ export class StaticDeltaProjector {
         const held = this.repo.synchronizer.docSynchronizers[row.document_id as DocumentId]?.query.peek()
         if (held?.state !== 'ready' || held.handle !== handle) continue
         this.attach(handle)
-        // T-ZEROWM-4: read again, synchronously before a pass
+        // read again, synchronously before a pass
         // starts. A resolve that RETRIES (its find failed: 250 ms) leaves room
         // for a change-event pass on the handle resident at the start to be
         // evicted and commit its withdrawal; the retry then returns a fresh
@@ -2744,7 +2972,7 @@ export class StaticDeltaProjector {
           this.leasePassStartedOn(handle)
           continue
         }
-        // T-DIAGDEF (seen in CI, `--static`): a pass running NOW on this
+        // the diagram-definition fixes (seen in CI, `--static`): a pass running NOW on this
         // handle started during the resolve — the 4 Hz scan
         // (`scanResidentHandles`) attached the change listener to the handle
         // this resolve was loading, and the load's own change event started
@@ -2753,8 +2981,8 @@ export class StaticDeltaProjector {
         // recovery's: it takes the recovery lease — it used to run
         // unleased (measured: no `static-recovery:` owner at its
         // acknowledgement, 2 runs in 30 of `zeroWatermarkRecovery` under load)
-        // — and it is NOT asked again (the busy-document skip above). T-ZEROWM-4:
-        // ON THIS HANDLE, checked. Until T-ZEROWM-4 this comment said a busy
+        // — and it is NOT asked again (the busy-document skip above). the zero-watermark fixes:
+        // ON THIS HANDLE, checked. Until the zero-watermark fixes this comment said a busy
         // pass could only run on this handle; `trigger`'s `finally` re-ran a
         // pass on the dead handle of a detached entry, busy too — it no longer
         // does, and one on another handle is waited for above all the same.
@@ -2773,7 +3001,7 @@ export class StaticDeltaProjector {
     await this.settleWorkspaceTails('recover-changed-documents')
   }
 
-  /** T-ZEROWM-4: during one run of `recoverChangedDocuments`, per
+  /** during one run of `recoverChangedDocuments`, per
    * document, the highest queue revision an acknowledgement COMMITTED since
    * that run began (`recordPassWatermark`, after COMMIT; every transaction
    * that moves a static queue row's `projected_revision` records there). The
@@ -2799,8 +3027,8 @@ export class StaticDeltaProjector {
     return known !== undefined && BigInt(row.revision) <= known
   }
 
-  /** T-ZEROWM-4: `row`'s document backs off a withdrawn re-opening NOW —
-   * the rule the recovery's SELECT applies (T-ZEROWM-3 (2)), read again:
+  /** `row`'s document backs off a withdrawn re-opening NOW —
+   * the rule the recovery's SELECT applies (the zero-watermark fixes (2)), read again:
    * resting until `nextAt`, and only while the queue revision `row` read is
    * not newer than the one that re-opening wrote (a newer save is read at
    * once). A revision read BEFORE a re-opening is older than the one it
@@ -2812,7 +3040,7 @@ export class StaticDeltaProjector {
   }
 
   /**
-   * T-ZEROWM (A), defence in depth: re-run the pass of a document whose
+   * the zero-watermark fixes (A), defence in depth: re-run the pass of a document whose
    * certificate is an ORPHAN refusal — `projected_watermark = 0` while nothing
    * will ever project it again, so the absence proof of its workspace refuses
    * (`zero`) for good.
@@ -2835,14 +3063,14 @@ export class StaticDeltaProjector {
    * backoff (doubling, capped at {@link STATIC_RETRY_BACKOFF_CAP_MS}). Each of
    * the first {@link ZERO_SWEEP_MAX_ATTEMPTS} relaunches logs
    * `read_model.static_zero_certificate_relaunched`; past them the document is
-   * NOT given up (T-ZEROWM-3 (2)): it keeps being relaunched at the capped
+   * NOT given up (the zero-watermark fixes (2)): it keeps being relaunched at the capped
    * backoff, counted, and `read_model.static_zero_certificate_backoff` logs
    * once per backoff step. The counts are in
    * {@link zeroCertificateSweepSnapshot}. Never throws.
    */
   private async relaunchOrphanZeroCertificates(): Promise<void> {
     if (this.stopped || this.attachedWorkspaces.size === 0) return
-    // T-RELOAD-TAIL: not the workspaces whose tail is overdue —
+    // not the workspaces whose tail is overdue —
     // their relaunches would only park behind the zombie, and 32 such rows
     // fill this sweep's page for every other workspace.
     const workspaces = [...this.attachedWorkspaces]
@@ -2896,12 +3124,12 @@ export class StaticDeltaProjector {
     for (const row of rows) {
       if (this.stopped) return
       const descriptor = this.descriptors.get(row.document_id)
-      // T-ZEROWM-4 (2): the recovery's rule — not only a pass
+      // the zero-watermark fixes (2): the recovery's rule — not only a pass
       // `trigger` knows of, but one still in flight after a `detach` (its
       // watch): an evicted relaunch runs on to its withdrawal while its 0 is
       // still on an acknowledged row, past a short backoff.
       if (!descriptor || !this.ownsWorkspace(descriptor) || this.recoveryMustWait(row.document_id)) continue
-      // T-RELOAD-TAIL: a tail found overdue since the SELECT.
+      // a tail found overdue since the SELECT.
       if (this.overdueTails.has(keyOf(descriptor))) continue
       let durable: readonly string[] | undefined
       try {
@@ -2920,7 +3148,7 @@ export class StaticDeltaProjector {
           this.zeroSweepLegitimate.delete(this.zeroSweepLegitimate.keys().next().value!)
         }
         this.zeroSweepCounts.legitimate += 1
-        // T-ZEROWM-3 (2): a legitimate refusal is not a relaunch backing off.
+        // the zero-watermark fixes (2): a legitimate refusal is not a relaunch backing off.
         this.zeroSweepAttempts.delete(row.document_id)
         continue
       }
@@ -2937,7 +3165,7 @@ export class StaticDeltaProjector {
       } catch {
         continue
       }
-      // T-ZEROWM-4 (2): a pass that started DURING the resolve, on this handle
+      // the zero-watermark fixes (2): a pass that started DURING the resolve, on this handle
       // — the 4 Hz scan's listener hearing the change event of the sweep's own
       // load — is NOT a reason to skip: skipped (as it once was), it ran with
       // no sweep lease, outside the book. It is the relaunch, below. A pass on
@@ -2945,7 +3173,7 @@ export class StaticDeltaProjector {
       if (this.stopped) continue
       // (m-1: an armed pass of this handle, skipped here, runs under a lease.)
       if (this.recoveryMustWaitOn(row.document_id, handle)) { this.leasePassStartedOn(handle); continue }
-      // T-ZEROWM-2 (3): the handle resolved above must still be the Repo's —
+      // the zero-watermark fixes (3): the handle resolved above must still be the Repo's —
       // an idle eviction inside the resolve's awaits would leave the pass a
       // dead handle — and it is LEASED, synchronously from this check to the
       // pass's start, until that pass settles: an idle eviction (a retired
@@ -2953,12 +3181,12 @@ export class StaticDeltaProjector {
       // under the relaunch.
       const held = this.repo.synchronizer.docSynchronizers[row.document_id as DocumentId]?.query.peek()
       if (held?.state !== 'ready' || held.handle !== handle) continue
-      // T-ZEROWM-3 (2): never given up. A document the book does not know
+      // the zero-watermark fixes (2): never given up. A document the book does not know
       // while it is saturated may be one it dropped while backing off: it
       // enters at the cap (`staticRetryDecision`). Its entry leaves the book
       // when a pass CERTIFIES it (`recordPassWatermark`), or with its
       // workspace (`release`).
-      // T-ZEROWM-3: the descriptor may have gone during the
+      // the descriptor may have gone during the
       // awaits above — no book entry for a document this projector no longer
       // projects (`stillProjects`).
       if (!this.stillProjects(descriptor)) continue
@@ -2992,10 +3220,10 @@ export class StaticDeltaProjector {
         capped: backoffMs >= this.recoveryBackoffCapMs,
         assumedFromSaturation: entering,
       }))
-      // T-ZEROWM-3 (6): the sweep's release evicts only a
+      // the zero-watermark fixes (6): the sweep's release evicts only a
       // document its own relaunch loaded; one that was already resident is
       // relinquished (someone else may be using it unleased).
-      // T-ZEROWM-4 (2): a pass running on this handle (started during the
+      // the zero-watermark fixes (2): a pass running on this handle (started during the
       // resolve) is ADOPTED as the relaunch — leased, booked above, counted
       // below, not asked again; otherwise the relaunch starts its pass.
       const run = this.adoptOrRunUnderRecoveryLease('zero-sweep', descriptor, handle, !wasResident)
@@ -3012,8 +3240,8 @@ export class StaticDeltaProjector {
     }
   }
 
-  /** T-ZEROWM-2 (3): the sweep's relaunch of one document (`zero-sweep`) —
-   * and, T-ZEROWM-3 (1), the durable recovery's re-projection of one
+  /** the zero-watermark fixes (3): the sweep's relaunch of one document (`zero-sweep`) —
+   * and, the zero-watermark fixes (1), the durable recovery's re-projection of one
    * (`recovery`) — under its own residency owner
    * (`static-<kind>:<workspace>:<documentId>:<n>`, one per relaunch), taken
    * SYNCHRONOUSLY after the caller checked the handle is the Repo's, before
@@ -3065,8 +3293,8 @@ export class StaticDeltaProjector {
   /** Idempotent: drops the `kind` lease of `documentId` — only `owner`'s when
    * given (a later relaunch's is its own). A lease taken by a relaunch that
    * loaded the document itself (the sweep's, `evictOnRelease`) is RELEASED,
-   * which evicts a document no other owner holds (T-ZEROWM-2 (3): a retired
-   * head). Every other one is RELINQUISHED (T-ZEROWM-3): before the lease, a
+   * which evicts a document no other owner holds (the zero-watermark fixes (3): a retired
+   * head). Every other one is RELINQUISHED: before the lease, a
    * recovered document stayed resident until the idle sweep found it idle,
    * and it still does — the recovery re-projects every owed document, diagrams
    * an in-process caller may hold unleased included. A relinquish carries out
@@ -3082,7 +3310,7 @@ export class StaticDeltaProjector {
     else this.residency?.relinquish(documentId as DocumentId, lease.owner)
   }
 
-  /** T-ZEROWM-3: this projector still projects `descriptor`'s document in its
+  /** this projector still projects `descriptor`'s document in its
    * workspace (a reload rebuilds descriptor OBJECTS every tick, so not an
    * identity check). Guards book entries decided across awaits. */
   private stillProjects(descriptor: StaticDocumentDescriptor): boolean {
@@ -3095,7 +3323,7 @@ export class StaticDeltaProjector {
     for (const kind of RECOVERY_LEASE_KINDS) this.releaseRecoveryLease(kind, documentId)
   }
 
-  /** T-ZEROWM-3 (2): documents backing off now, per path (`/metrics`). An
+  /** the zero-watermark fixes (2): documents backing off now, per path (`/metrics`). An
    * entry that entered a saturated book (`assumedFromSaturation`) IS backing
    * off — it waits the cap before its next retry — so it counts; an entry
    * still in its fast retries does not. */
@@ -3107,15 +3335,16 @@ export class StaticDeltaProjector {
     return { withdrawnBackingOff, zeroSweepBackingOff }
   }
 
-  /** T-ZEROWM (A): the orphan-zero sweep's counts since this projector was built. */
+  /** the zero-watermark fixes (A): the orphan-zero sweep's counts since this projector was built. */
   zeroCertificateSweepSnapshot(): {
     relaunched: number; legitimate: number; backedOff: number; withdrawn: number; withdrawnBackedOff: number
     retiringLeases: number; sweepLeases: number; recoveryLeases: number; retiringUnderRecovery: number
-    overdueWatches: number
+    overdueWatches: number; fencedPasses: number
   } {
     return {
       ...this.zeroSweepCounts, withdrawn: this.withdrawnCertificates, withdrawnBackedOff: this.withdrawnBackedOff,
       retiringUnderRecovery: this.retiringUnderRecovery, overdueWatches: this.passWatchesOverdue,
+      fencedPasses: this.passesFenced,
       retiringLeases: this.retiringLeases.size,
       sweepLeases: this.passLeases['zero-sweep'].size, recoveryLeases: this.passLeases.recovery.size,
     }
@@ -3197,6 +3426,9 @@ export class StaticDeltaProjector {
   }
 
   private detach(documentId: string): void {
+    // first, synchronously — the passes in flight lose their
+    // handle (an eviction) or their workspace (a release) here.
+    this.fencePassesOf(documentId)
     const listener = this.listened.get(documentId)
     listener?.stop()
     this.listened.delete(documentId)
@@ -3212,31 +3444,132 @@ export class StaticDeltaProjector {
     this.releaseRetiringHead(documentId)
   }
 
-  /** T-DIAGDEF: the durable recovery — and, T-ZEROWM-4, the
+  /** the durable recovery — and, the zero-watermark fixes, the
    * orphan-zero sweep — waits for a pass of `documentId` scheduled, running,
    * or still in flight after a `detach` (its watch outlives the `docRuns`
    * entry). Read BEFORE their resolve. */
   private recoveryMustWait(documentId: string): boolean {
-    return this.passBusy(documentId) || this.passWithdrawals.has(documentId)
+    return this.passBusy(documentId) || this.unfencedPassInFlight(documentId)
   }
 
-  /** T-ZEROWM-4: the same question AFTER their resolve returned `handle` (the
+  /** bump `documentId`'s epoch when a pass of it is in
+   * flight — every one of them is then fenced — and end the wait of those
+   * still waiting (they have read nothing). Synchronous. */
+  private fencePassesOf(documentId: string): void {
+    const watches = this.passWithdrawals.get(documentId)
+    if (!watches?.size) return
+    this.documentEpochs.set(documentId, (this.documentEpochs.get(documentId) ?? 0) + 1)
+    for (const watch of watches) if (watch.waiting) watch.supersede()
+  }
+
+  /** the pass of `fence` may no longer write. */
+  private isFenced(fence: PassFence): boolean {
+    return fence.settledFenced ?? (this.documentEpochs.get(fence.documentId) ?? 0) !== fence.epoch
+  }
+
+  /** a pass of `documentId` is in flight and NOT fenced — one
+   * a recovery or a later pass must still wait for. A fenced one (evicted,
+   * released) can write nothing any more. */
+  private unfencedPassInFlight(documentId: string): boolean {
+    for (const watch of this.passWithdrawals.get(documentId) ?? []) if (!this.isFenced(watch.fence)) return true
+    return false
+  }
+
+  /** throws {@link StaleStaticPassError} when the pass whose
+   * async context runs (or `pass`, captured earlier by the caller) is
+   * fenced; nothing outside a pass is. Synchronous: the barrier placed right
+   * before a `COMMIT` (`withReadModelProjectionTransaction`'s `beforeCommit`)
+   * or an Automerge change, with no await between it and the act. Logged and
+   * counted once per pass. */
+  private assertPassCurrent(pass: PassFence | undefined = this.passScope.getStore()): void {
+    if (!pass || !this.isFenced(pass)) return
+    const currentEpoch = this.documentEpochs.get(pass.documentId) ?? 0
+    if (!pass.reported) {
+      pass.reported = true
+      this.passesFenced += 1
+      staticPassesFenced += 1
+      const descriptor = this.descriptors.get(pass.documentId)
+      console.warn(JSON.stringify({
+        event: 'read_model.static_pass_fenced',
+        workspace: descriptor ? `${descriptor.landscapeId}/${descriptor.versionId}` : null,
+        documentId: pass.documentId,
+        kind: descriptor?.kind ?? null,
+        epoch: pass.epoch,
+        currentEpoch,
+      }))
+    }
+    throw new StaleStaticPassError(pass.documentId, pass.epoch, currentEpoch)
+  }
+
+  /** the pass in whose context this
+   * runs is about to move the workspace's SHARED in-memory overlay state
+   * (segments, `effective`) ahead of its publish. Checks its fence first —
+   * synchronously, so a pass fenced before this point never mutates — then
+   * marks it as holding that state until the returned release runs (once its
+   * publish applied or was undone; idempotent; `project`'s `finally` is the
+   * backstop). A later pass of the document waits for that release, fenced
+   * or not (`project`'s `earlier`). Outside a pass: a no-op. */
+  private holdOverlayMemory(): () => void {
+    this.assertPassCurrent()
+    const pass = this.passScope.getStore()
+    if (!pass) return () => {}
+    if (!pass.releaseMemory) {
+      let resolve!: () => void
+      pass.memoryHeld = new Promise<void>((done) => { resolve = done })
+      pass.releaseMemory = () => {
+        pass.memoryHeld = undefined
+        pass.releaseMemory = undefined
+        resolve()
+      }
+    }
+    const release = pass.releaseMemory
+    return () => { if (pass.releaseMemory === release) release() }
+  }
+
+  /** marks one of the pass's workspace-tail tasks as running
+   * (`tailHeld`) until the returned exit runs (idempotent), for the gauge of
+   * fenced passes still blocking their workspace (architect lens). */
+  private enterTail(pass: PassFence | undefined): () => void {
+    if (!pass) return () => {}
+    pass.tailHeld = (pass.tailHeld ?? 0) + 1
+    let exited = false
+    return () => {
+      if (exited) return
+      exited = true
+      pass.tailHeld = (pass.tailHeld ?? 1) - 1
+    }
+  }
+
+  /** {@link assertPassCurrent} as a predicate, for a guard
+   * that answers "may I write" rather than throws (`forwardRetiredHead`'s
+   * `mayWrite`). Same log and count. */
+  private passMayWrite(): boolean {
+    try {
+      this.assertPassCurrent()
+      return true
+    } catch (error) {
+      if (error instanceof StaleStaticPassError) return false
+      throw error
+    }
+  }
+
+  /** the same question AFTER their resolve returned `handle` (the
    * Repo's): a pass that started during the resolve is not a reason to wait
    * when it runs on `handle` — the caller takes it as its own
    * ({@link adoptOrRunUnderRecoveryLease}). It still waits for a pass in
    * flight on ANOTHER handle: one evicted since (watched, its `docRuns` entry
    * gone with the `detach`), or one RUNNING on another handle — a dead one:
-   * until T-ZEROWM-4 `trigger`'s `finally` re-ran a pass on the handle it had
+   * until the zero-watermark fixes `trigger`'s `finally` re-ran a pass on the handle it had
    * after a `detach`; it no longer does, and the handle is checked all the
    * same (one comparison; adopting such a pass would lease a handle it does
    * not read). */
   private recoveryMustWaitOn(documentId: string, handle: DocHandle<unknown>): boolean {
     const run = this.docRuns.get(documentId)
     if (run?.running) return run.handle !== handle
-    return this.passWithdrawals.has(documentId)
+    return this.unfencedPassInFlight(documentId)
   }
 
-  /** T-ZEROWM-4: the pass of `handle`'s document for a recovery (`kind`) that
+  /** the pass of `handle`'s document for a recovery (`kind`) that
    * has just resolved `handle`, checked it is the Repo's, and must not wait
    * ({@link recoveryMustWaitOn}) — under the recovery's lease, taken
    * synchronously (no await since the caller's check). A pass RUNNING on
@@ -3262,7 +3595,7 @@ export class StaticDeltaProjector {
     return this.runUnderRecoveryLease(kind, descriptor, handle, evictOnRelease)
   }
 
-  /** T-ZEROWM-4: the Repo holds `handle` for its document now — ready or
+  /** the Repo holds `handle` for its document now — ready or
    * still loading (`query.handle`; `peek()` names a handle only once it is
    * ready). A handle it dropped (an eviction, a removal without
    * announcement) is dead: changes on it are saved by nobody, and a pass on
@@ -3271,7 +3604,7 @@ export class StaticDeltaProjector {
     return this.repo.synchronizer.docSynchronizers[handle.documentId]?.query.handle === handle
   }
 
-  /** T-ZEROWM-4 (1): the recovery lease for a pass of `handle`'s document
+  /** the zero-watermark fixes (1): the recovery lease for a pass of `handle`'s document
    * running on `handle`, or armed to run on it (a coalescing timer) — none
    * started here. */
   private leasePassStartedOn(handle: DocHandle<unknown>): void {
@@ -3281,14 +3614,14 @@ export class StaticDeltaProjector {
     this.takeRecoveryLease('recovery', descriptor, handle, false)
   }
 
-  /** T-ZEROWM (A): a pass of `documentId` is running, re-requested, or
+  /** the zero-watermark fixes (A): a pass of `documentId` is running, re-requested, or
    * scheduled (`trigger`'s three states). */
   private passBusy(documentId: string): boolean {
     const run = this.docRuns.get(documentId)
     return Boolean(run && (run.running || run.pending || run.timer))
   }
 
-  /** T-ZEROWM-4: every pass watch past `passWatchCeilingMs` — not one
+  /** every pass watch past `passWatchCeilingMs` — not one
    * still waiting for an earlier pass of its document — logged
    * (`read_model.static_pass_watch_overdue`) and counted ONCE each. Read by
    * its own timer (`watchTimer`, every `passWatchCheckMs`), armed at the
@@ -3316,23 +3649,37 @@ export class StaticDeltaProjector {
           // knows of a pass of the document (a `detach` forgets it).
           withdrawn: watch.withdrawn,
           tracked: Boolean(run?.running),
+          // fenced — it can write nothing, and nothing waits
+          // for it (the document is projected without it); what it still holds
+          // (a pooled client inside a transaction, a workspace tail) is said
+          // by `read_model.static_reload_tail_wait_overdue` when it matters.
+          fenced: this.isFenced(watch.fence),
         }))
       }
     }
   }
 
-  /** T-ZEROWM-4: the watches in flight past their ceiling (`/metrics`). */
-  passWatchSnapshot(now = Date.now()): { overdueWatchesInFlight: number; overdueReloadTails: number } {
+  /** the zero-watermark fixes (m3): the watches in flight past their ceiling (`/metrics`). */
+  passWatchSnapshot(now = Date.now()): { overdueWatchesInFlight: number; overdueReloadTails: number; overdueFencedHoldingTail: number } {
     let overdueWatchesInFlight = 0
+    let overdueFencedHoldingTail = 0
     for (const watches of this.passWithdrawals.values()) {
-      for (const watch of watches) if (!watch.waiting && now - watch.startedAt >= this.passWatchCeilingMs) overdueWatchesInFlight += 1
+      for (const watch of watches) {
+        if (watch.waiting || now - watch.startedAt < this.passWatchCeilingMs) continue
+        // only a pass that still holds its document back...
+        if (!this.isFenced(watch.fence)) overdueWatchesInFlight += 1
+        // ...or, fenced, still holds its WORKSPACE's publication tail (stuck
+        // inside a statement): every other publication of that workspace
+        // queues behind it, and an eviction does not free it (architect lens).
+        else if ((watch.fence.tailHeld ?? 0) > 0) overdueFencedHoldingTail += 1
+      }
     }
-    // T-RELOAD-TAIL: a stuck tail that is not a pass (a
+    // a stuck tail that is not a pass (a
     // rotation, a fold, a repair) has no watch; this says it is there.
-    return { overdueWatchesInFlight, overdueReloadTails: this.overdueTails.size }
+    return { overdueWatchesInFlight, overdueReloadTails: this.overdueTails.size, overdueFencedHoldingTail }
   }
 
-  /** T-ZEROWM (A): keep a head the pointer has just left resident while a pass
+  /** the zero-watermark fixes (A): keep a head the pointer has just left resident while a pass
    * of it is in flight, under its own residency owner — acquired BEFORE the
    * caller releases or replaces the write-head owner, so the residency never
    * sees the head unleased. Synchronous: no await between the acquisition and
@@ -3354,7 +3701,7 @@ export class StaticDeltaProjector {
     const owner = `static-retiring:${workspace}:${documentId}`
     this.residency.acquire(handle as DocHandle<unknown>, owner, `${descriptor.landscapeId}/${descriptor.versionId}`)
     this.retiringLeases.set(documentId, { owner, workspace })
-    // T-ZEROWM-3 (B1): how often a rotation retires a head
+    // how often a rotation retires a head
     // while the durable recovery re-projects it — the case whose eviction the
     // residency's eviction intent now carries out. Measured, not gated.
     const sweepLease = this.passLeases['zero-sweep'].get(documentId)
@@ -3377,7 +3724,7 @@ export class StaticDeltaProjector {
     this.residency?.release(documentId as DocumentId, lease.owner)
   }
 
-  /** T-ZEROWM (B): wait — at most `stopDrainCeilingMs` — for every pass,
+  /** the zero-watermark fixes (B): wait — at most `stopDrainCeilingMs` — for every pass,
    * rotation, fold, repair and reload this projector has in flight. Loops,
    * because a settling task can queue another on a workspace tail (a pass's
    * publication behind a rotation); terminates because `stopped` is set and
@@ -3453,7 +3800,7 @@ export class StaticDeltaProjector {
       if (previous[collection] === next[collection]) continue
       const owner = `static-write-head:${workspace}:${collection}`
       const nextId = next[collection]
-      // T-ZEROWM (A): BEFORE the owner moves (released here, or replaced by
+      // the zero-watermark fixes (A): BEFORE the owner moves (released here, or replaced by
       // `leaseCurrentWriteHead` below): a head with a pass in flight stays
       // resident until that pass settles, so its certificate is decided
       // against the handle it sampled.
@@ -3484,7 +3831,7 @@ export class StaticDeltaProjector {
     handle: DocHandle<unknown>,
     immediate = false,
   ): Promise<void> | undefined {
-    // T-ZEROWM-4: never on a handle the
+    // never on a handle the
     // Repo no longer holds — evicted (`detach` then forgets its entry), or
     // dropped without an announcement. A pass on it samples a stale in-memory
     // document and can acknowledge the durable revision with a refusal 0.
@@ -3528,6 +3875,9 @@ export class StaticDeltaProjector {
         // final fenced flush may still reject while the lease handoff races;
         // that is an expected cancellation, not a broken projector.
         if (error instanceof StaleSyncCellWriteError || !this.ownsWorkspace(descriptor)) return
+        // a fenced pass — an expected end, logged once
+        // (`read_model.static_pass_fenced`) where it was refused.
+        if (error instanceof StaleStaticPassError) return
         console.error(`[read-model] static delta ${descriptor.kind} failed`, error)
       } finally {
         state.running = false
@@ -3539,7 +3889,7 @@ export class StaticDeltaProjector {
         // check then refuses. Reachable on every reconciliation.
         // A CONDITION, never a `return` — a `return` inside `finally` discards
         // whatever exception is propagating (eslint `no-unsafe-finally`).
-        // T-ZEROWM-4: only while `state` IS the document's entry, and on
+        // only while `state` IS the document's entry, and on
         // the handle listened NOW, when the Repo holds it — not on this pass's
         // own `handle` when that one is dead. A `detach` (an eviction) deleted
         // the entry; an `attach` of a new handle without one (a handle dropped
@@ -3567,10 +3917,10 @@ export class StaticDeltaProjector {
         } else if (ours) {
           state.pending = false
         }
-        // T-ZEROWM (A): no pass of this document left (none re-triggered,
+        // the zero-watermark fixes (A): no pass of this document left (none re-triggered,
         // none scheduled) ⇒ a retiring lease taken for it goes, whatever this
         // pass's outcome — `finally`, so a throw cannot leak it.
-        // T-ZEROWM-2 (3): the sweep's lease, by the same rule; T-ZEROWM-3
+        // the zero-watermark fixes (3): the sweep's lease, by the same rule; the zero-watermark fixes
         // (1): and the durable recovery's.
         if (!this.passBusy(descriptor.documentId)) {
           this.releaseRecoveryLeases(descriptor.documentId)
@@ -3615,13 +3965,13 @@ export class StaticDeltaProjector {
    * after the first committed and returns at `metaSourceAlreadyProjected`,
    * publishing nothing: one ModelMeta change is ONE change event.
    *
-   * Measured (G4-16f, real Postgres, a restarted projector with the
+   * Measured (the model-epoch design, real Postgres, a restarted projector with the
    * ModelMeta attached): three changes through the listener, three events,
    * one generation each. The "two events per change" a manual probe saw (2 and 3,
    * then 4 and 5) is reproduced only by calling `project()` directly WHILE the
    * attached listener runs its own pass of the same revision: two concurrent
    * passes, both past `metaSourceAlreadyProjected` before either commits, two
-   * publishes (T-ZEROWM-4: no longer — that direct call now waits for the
+   * publishes (no longer — that direct call now waits for the
    * pass in flight, see the watch below). A harness shape, not a production
    * one; pinned by staticDeltaProjector.unappliedPublish.integration 'a restart with N
    * APPLIED tombstones ...', which counts the events of a listener-driven
@@ -3646,20 +3996,25 @@ export class StaticDeltaProjector {
     // in-transaction assert, which is the only one that is atomic against the
     // other writer. Three lookups on a primary key, on a path that already
     // issues several queries and opens a transaction.
-    // T-ZEROWM-2 (1): watched from the pass's first await to its end, so an
+    // the zero-watermark fixes (1): watched from the pass's first await to its end, so an
     // eviction in ANY of its awaits is heard — this plane check's included —
     // under this run of the projector (`life`). A SET per document: `detach` drops the `docRuns` entry, so a
     // second pass of the same document can start while the first still runs.
     let settle!: () => void
     let wake!: () => void
     const superseded = new Promise<void>((resolve) => { wake = resolve })
+    // the epoch of this pass, captured with its watch — no
+    // await since `trigger`'s check that the Repo holds `handle` — so an
+    // eviction from here on fences it.
+    const fence: PassFence = { documentId: handle.documentId, epoch: this.documentEpochs.get(handle.documentId) ?? 0 }
     const watch: PassWatch = {
       withdrawn: false, life: this.life, waiting: false, startedAt: Date.now(),
       done: new Promise<void>((resolve) => { settle = resolve }),
       supersede: () => { watch.superseded = true; wake() },
+      fence,
     }
     const watches = this.passWithdrawals.get(handle.documentId) ?? new Set<PassWatch>()
-    // T-ZEROWM-4: ONE pass of a document at a time ACROSS a `detach` as well.
+    // ONE pass of a document at a time ACROSS a `detach` as well.
     // `detach` drops the `docRuns` entry while an evicted pass still runs, so
     // a change event on a reloaded handle starts a second pass beside it; the
     // evicted one, holding an OLDER sample, could then commit AFTER it — its
@@ -3671,19 +4026,26 @@ export class StaticDeltaProjector {
     // `passStamps` with it — an acknowledgement could read the other pass's
     // stamp and record nothing. So a pass waits for the passes of its document
     // still in flight before its first read; its own watch is set first, so an
-    // eviction meanwhile is heard, and a later pass waits for it in turn. A
-    // pass that never ends keeps the next one waiting: see `passWatchCeilingMs`.
-    const earlier = [...watches].map((inFlight) => inFlight.done)
-    // BOUNDED: a pass still waiting whose handle was
-    // evicted meanwhile (withdrawn) is superseded by this one — it ends
-    // without reading anything, and lets its handle go. Safe: this pass, on
-    // a handle the Repo holds, waits for everything in flight just as it did
-    // and does after them what the superseded one would have (certifies, or
-    // is withdrawn and re-opens the queue). So behind a zombie there is at
-    // most one pass waiting on a live handle (later changes on that handle
-    // fold into its entry's `pending`) plus, transiently, the evicted ones
-    // until the next pass supersedes them.
-    for (const inFlight of watches) if (inFlight.waiting && inFlight.withdrawn) inFlight.supersede()
+    // eviction meanwhile is heard, and a later pass waits for it in turn.
+    //
+    // NOT for a FENCED pass. The eviction (or release) that
+    // detached the document bumped its epoch: every pass then in flight is
+    // fenced — it can commit nothing and change no document (see
+    // `assertPassCurrent`) — so it is no reason to wait. This pass, which
+    // captured the new epoch, starts at once beside it; `passStamps` is safe
+    // beside it too (a fenced pass sets no stamp, `projectWatched`). Until
+    // then a pass that never ended kept the next one waiting for good. A pass
+    // still waiting when its document is detached is fenced too and ends at
+    // once (`fencePassesOf` supersedes it): nothing waits on a dead handle.
+    // One exception: a fenced pass that moved the
+    // workspace's in-memory overlay state ahead of its publish and has not yet
+    // settled it is waited for UNTIL it does (`memoryHeld`) — this pass diffs
+    // against that state, and the fenced one's revert would undo keys under
+    // it. That hold starts only at the mutation, synchronously after a fence
+    // check, so a zombie stuck in a flush or a read holds nothing.
+    const earlier = [...watches].flatMap((inFlight) => (
+      !this.isFenced(inFlight.fence) ? [inFlight.done] : inFlight.fence.memoryHeld ? [inFlight.fence.memoryHeld] : []
+    ))
     watches.add(watch)
     this.passWithdrawals.set(handle.documentId, watches)
     try {
@@ -3691,6 +4053,7 @@ export class StaticDeltaProjector {
         watch.waiting = true
         await Promise.race([Promise.all(earlier), superseded])
         watch.waiting = false
+        // Fenced while it waited (`fencePassesOf`): it read nothing.
         if (watch.superseded) return
         // Its own age from here: a pass waiting behind a zombie is not a
         // second zombie — the gauge and the log name the one in front.
@@ -3704,20 +4067,77 @@ export class StaticDeltaProjector {
         // `stop()` returned). What started it is owed in the queue; the next
         // owner, or the next boot, takes it.
         if (watch.life.leasesReleased || this.stopped || !this.stillProjects(descriptor)) return
-        // Evicted while it waited, it still runs — withdrawn from its sample
-        // on, and its withdrawal re-opens the queue (one failure on the book).
-        // NOT skipped (weighed): the pass in front, evicted
-        // too, may have read its revision after a later save and acknowledged
-        // it with a refusal 0; this pass's re-opening is then what leaves the
-        // document owed for the recovery.
+        // (Evicted while it waited, it ended above: the static-pass epoch fence. Until
+        // then it ran, withdrawn, and re-opened the queue — because the pass
+        // in front, evicted too, could still commit a refusal 0 after a later
+        // save; a fenced pass in front commits nothing.)
       }
-      if (!(await this.holdsStaticPlane(descriptor))) return
-      await this.projectWatched(descriptor, handle, watch)
+      // the rest of the pass runs in its fence's context, so
+      // every transaction and Automerge change it reaches checks the epoch.
+      try {
+        await this.passScope.run(fence, async () => {
+          if (!(await this.holdsStaticPlane(descriptor))) return
+          await this.projectWatched(descriptor, handle, watch)
+        })
+      } catch (error) {
+        // Its own fence only (a pass's context is its own fence).
+        if (!(error instanceof StaleStaticPassError && error.documentId === fence.documentId)) throw error
+      }
+      // Fenced — refused at a barrier, or ended at a resumption check: what
+      // it would have committed is rolled back; its WITHDRAWAL is not lost.
+      if (this.isFenced(fence)) await this.withdrawFencedPass(descriptor, watch)
     } finally {
+      // its verdict, frozen before its document's epoch entry
+      // may go (below): what it spawned is judged by it from now on.
+      fence.settledFenced = this.isFenced(fence)
+      // Backstop: a throw between the overlay mutation and its settling
+      // must not leave the next pass waiting for good.
+      fence.releaseMemory?.()
       watches.delete(watch)
-      if (!watches.size && this.passWithdrawals.get(handle.documentId) === watches) this.passWithdrawals.delete(handle.documentId)
+      if (!watches.size && this.passWithdrawals.get(handle.documentId) === watches) {
+        this.passWithdrawals.delete(handle.documentId)
+        // No pass of the document in flight: no epoch to keep.
+        this.documentEpochs.delete(handle.documentId)
+      }
       settle()
     }
+  }
+
+  /**
+   * the WITHDRAWAL of a fenced pass, which writes nothing.
+   *
+   * A withdrawn pass that could commit (the zero-watermark fixes (1)) acknowledged its
+   * revision and re-opened the queue past it, and its withdrawal fed the book
+   * whose capped backoff the owner decided (the zero-watermark fixes (2), 2026-11-24). A
+   * fenced pass committed nothing: its queue row is as the save that started
+   * it left it — owed at the revision it read, unless a later pass
+   * acknowledged that revision since. So there is nothing to re-open; only
+   * the book is fed, with that revision as the one held back (a newer save is
+   * read at once), so the durable recovery re-projects a document evicted
+   * under every pass under the backoff — not at every tick.
+   *
+   * Nothing when: it read no revision (fenced before `sourceRevision`, or
+   * superseded while it waited — counted as nothing, as before); a later
+   * pass acknowledged that revision (the work is done; the book is the
+   * certifying pass's); the projector began to stop, or no longer projects
+   * the document; the document has no queue row (a root: `stampRootPass`).
+   * One read, on the pool, outside the pass's context.
+   */
+  private async withdrawFencedPass(descriptor: StaticDocumentDescriptor, watch: PassWatch): Promise<void> {
+    const sampled = watch.fence.sampledRevision
+    if (sampled === undefined || watch.superseded) return
+    if (watch.life.leasesReleased || this.stopped || !this.stillProjects(descriptor)) return
+    const { rows } = await this.db.query<{ revision: string; projected: string }>(
+      `SELECT revision::text AS revision, projected_revision::text AS projected
+         FROM read_model_static_document_queue
+        WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+      [descriptor.landscapeId, descriptor.versionId, descriptor.documentId],
+    )
+    const row = rows[0]
+    if (!row || BigInt(row.projected) >= BigInt(sampled)) return
+    if (watch.life.leasesReleased || this.stopped) return
+    if (!watch.fence.withdrawalCounted) this.noteWithdrawnCertificate(descriptor, 'withdrawn')
+    this.recordWithdrawalOnBook(descriptor, BigInt(row.revision) <= BigInt(sampled) ? String(sampled) : null)
   }
 
   private async projectWatched(
@@ -3732,7 +4152,7 @@ export class StaticDeltaProjector {
     // acknowledgement. A takeover must never observe an acknowledged read-model
     // value whose Automerge source still existed only in the former owner's RAM.
     let phaseStartedAt = performance.now()
-    // T-ZEROWM-2 (1): a handle the Repo no longer holds when the pass samples
+    // the zero-watermark fixes (1): a handle the Repo no longer holds when the pass samples
     // it was taken away BEFORE the sample (an eviction between `trigger` and
     // here): withdrawn from the start — its certificate leaves the document
     // owed rather than refusing it with 0.
@@ -3741,18 +4161,20 @@ export class StaticDeltaProjector {
     const liveDoc = handle.doc() as Record<string, unknown> | undefined
     const snapshot = plain<Record<string, unknown>>(liveDoc)
     timings.snapshotMs = performance.now() - phaseStartedAt
-    if (!this.ownsWorkspace(descriptor)) return Promise.resolve()
+    if (!this.ownsWorkspace(descriptor) || !this.passMayWrite()) return Promise.resolve()
     phaseStartedAt = performance.now()
     await this.repo.flush([handle.documentId])
     timings.flushMs = performance.now() - phaseStartedAt
-    if (!this.ownsWorkspace(descriptor)) return Promise.resolve()
+    if (!this.ownsWorkspace(descriptor) || !this.passMayWrite()) return Promise.resolve()
     // A save racing after the captured snapshot increments a newer revision and
     // remains pending; it cannot be hidden by publication of this older snapshot.
     phaseStartedAt = performance.now()
     const sourceRevision = await this.sourceRevision(descriptor)
+    // what its withdrawal holds back if it is fenced from here.
+    watch.fence.sampledRevision = sourceRevision
     timings.sourceRevisionMs = performance.now() - phaseStartedAt
-    if (!this.ownsWorkspace(descriptor)) return Promise.resolve()
-    // T-SUM-2: the durable witness of THIS sample, prepared OUTSIDE every
+    if (!this.ownsWorkspace(descriptor) || !this.passMayWrite()) return Promise.resolve()
+    // the durable witness of THIS sample, prepared OUTSIDE every
     // projection transaction (`arrivalWatermark.ts`, the ordinary protocol:
     // capture wPost, drain in-flight saves, read and decode the durable
     // chunks). Its certificate is written only inside the transaction that
@@ -3781,7 +4203,7 @@ export class StaticDeltaProjector {
       }))
     }
     timings.watermarkProofMs = performance.now() - phaseStartedAt
-    if (!this.ownsWorkspace(descriptor)) return Promise.resolve()
+    if (!this.ownsWorkspace(descriptor) || !this.passMayWrite()) return Promise.resolve()
     const stamp = prepared ? {
       revision: sourceRevision,
       sampledHeads: automergeHeadsOrNull(liveDoc),
@@ -3846,7 +4268,7 @@ export class StaticDeltaProjector {
       )
     } else if (descriptor.kind === 'model-meta') {
       // The URL fields as their ruling values, plain strings.
-      // T-SUM-1 (5): the inboxes it declares are enrolled after the meta pass
+      // the server-owned registry (5): the inboxes it declares are enrolled after the meta pass
       // (a failure there must not hold the overlays back; the next pass of
       // this ModelMeta retries it).
       result = this.projectMeta(descriptor, withMetaUrlView(snapshot) as StaticMetaLike, sourceRevision)
@@ -3858,7 +4280,7 @@ export class StaticDeltaProjector {
         .then(() => this.maybeScheduleRegistryHeadRotation(descriptor, snapshot as RegistryShardLike))
     } else if (descriptor.kind === 'registry-inbox') {
       // With the SAMPLED heads: the fold compares them with the last recorded
-      // fold of this inbox (B3). `getHeads` of the sampled doc is its own even
+      // fold of this inbox. `getHeads` of the sampled doc is its own even
       // once outdated (`sampleCoversFold`).
       result = this.projectRegistryInbox(
         descriptor, snapshot as RegistryShardLike, sourceRevision, automergeHeadsOrNull(liveDoc),
@@ -3883,7 +4305,7 @@ export class StaticDeltaProjector {
     descriptor: StaticDocumentDescriptor,
     revision: number,
   ): Promise<void> {
-    // T-ZEROWM-4: this transaction acknowledges `revision` — said,
+    // this transaction acknowledges `revision` — said,
     // once committed, to the recovery tick in progress (`acknowledgedThisTick`).
     this.onCommit(tx, () => this.noteAcknowledged(descriptor.documentId, revision))
     const stamp = this.passStamps.get(descriptor.documentId)
@@ -3898,7 +4320,7 @@ export class StaticDeltaProjector {
       this.onCommit(tx, () => {
         const healed = this.withdrawnReopens.get(documentId)
         this.withdrawnReopens.delete(documentId)
-        // T-ZEROWM-3 (2): a pass that CERTIFIES the document heals the orphan-zero sweep's entry too
+        // the zero-watermark fixes (2): a pass that CERTIFIES the document heals the orphan-zero sweep's entry too
         // (left there, it kept a healed document in the gauge for good, kept
         // the book saturated, and made a later orphan skip its first steps).
         const swept = outcome === 'certified' ? this.zeroSweepAttempts.get(documentId) : undefined
@@ -3915,13 +4337,13 @@ export class StaticDeltaProjector {
       })
       return
     }
-    // NEVER ABANDONED (T-ZEROWM-3 (2), owner's decision of 2026-11-24; until
+    // NEVER ABANDONED (the zero-watermark fixes (2), owner's decision of 2026-11-24; until
     // then the document was left refused after WITHDRAWN_REOPEN_LIMIT
     // re-openings, until the next boot). The first `withdrawnReopenLimit`
     // re-openings are read at the next reload tick; beyond them,
     // `recoverChangedDocuments` leaves the re-opened revision alone for a
     // doubling backoff capped at `recoveryBackoffCapMs`, counted, and logged
-    // once per backoff step. Never a 0 instead (T-ZEROWM-2's invariant): the
+    // once per backoff step. Never a 0 instead: the
     // queue is re-opened below on EVERY withdrawal.
     //
     // ONLY `recoverChangedDocuments` honours that backoff:
@@ -3931,7 +4353,7 @@ export class StaticDeltaProjector {
     // real reasons to project, and a pass they run either certifies the
     // document (and heals the book) or is withdrawn and counted like any.
     this.noteWithdrawnCertificate(descriptor, outcome)
-    // T-ZEROWM-2 (1): the row is kept, and its watermark is below the arrival this pass projected
+    // the zero-watermark fixes (1): the row is kept, and its watermark is below the arrival this pass projected
     // (`exact_low`) — a refusal the orphan-zero sweep does not read (it reads
     // 0s), on a document nothing may write again (a retired head, an idle
     // diagram). So the document is left OWED, in this same transaction: its
@@ -3941,7 +4363,7 @@ export class StaticDeltaProjector {
     // already ahead (a newer save pending) is left as it is: it is owed.
     // `enqueued_at` moves with it: the backlog ages, fsck's
     // quiescence and the lag metrics read it.
-    // T-ZEROWM-3 (2): the revision it wrote is the one the backoff holds back
+    // the zero-watermark fixes (2): the revision it wrote is the one the backoff holds back
     // (none when the queue was already ahead: that newer save is read at once).
     const { rows: reopened } = await tx.query<{ revision: string }>(
       `UPDATE read_model_static_document_queue
@@ -3952,9 +4374,21 @@ export class StaticDeltaProjector {
       [descriptor.landscapeId, descriptor.versionId, descriptor.documentId],
     )
     const reopenedRevision = reopened[0]?.revision ?? null
-    // The book, the counts and the step log once this transaction COMMITTED:
-    // a rolled-back re-opening must not hold back a revision it never wrote — the next real save would take that very number.
-    this.onCommit(tx, () => {
+    // The book, the counts and the step log once this transaction COMMITTED
+    // (reviewer lens): a rolled-back re-opening must not hold back a revision
+    // it never wrote — the next real save would take that very number.
+    this.onCommit(tx, () => this.recordWithdrawalOnBook(descriptor, reopenedRevision))
+  }
+
+  /** The withdrawal book entry of `descriptor`'s document (the zero-watermark fixes (2)):
+   * `heldRevision`, the queue revision the recovery's backoff holds back
+   * (null: none — a newer save is read at once). By a withdrawn pass once
+   * its re-opening COMMITTED (above), and — the static-pass epoch fence — by a FENCED
+   * pass, which writes nothing ({@link withdrawFencedPass}). */
+  private recordWithdrawalOnBook(descriptor: StaticDocumentDescriptor, heldRevision: string | null): void {
+    const documentId = descriptor.documentId
+    const reopenedRevision = heldRevision
+    {
       // No entry for a document this projector stopped projecting meanwhile.
       if (!this.stillProjects(descriptor)) return
       const known = this.withdrawnReopens.get(documentId)
@@ -3987,10 +4421,10 @@ export class StaticDeltaProjector {
         capped: backoffMs >= this.recoveryBackoffCapMs,
         assumedFromSaturation: entering,
       }))
-    })
+    }
   }
 
-  /** T-ZEROWM-3 (2): run `update` once the transaction of `tx` committed
+  /** the zero-watermark fixes (2): run `update` once the transaction of `tx` committed
    * ({@link afterCommit}); dropped with it when it rolls back. A `tx` of no
    * registered transaction (none today) applies it at once. */
   private onCommit(tx: Queryable, update: () => void): void {
@@ -4017,11 +4451,16 @@ export class StaticDeltaProjector {
     }
   }
 
-  /** T-ZEROWM-2 (1): a certificate left as it was because the pass's head was
+  /** the zero-watermark fixes (1): a certificate left as it was because the pass's head was
    * withdrawn under it — counted and said (it commits with the pass, or rolls
    * back with it; the count is of decisions). */
   private noteWithdrawnCertificate(descriptor: StaticDocumentDescriptor, outcome: 'certified' | 'refused' | 'withdrawn'): void {
     if (outcome !== 'withdrawn') return
+    // a fenced pass that counted here, inside its
+    // rolled-back transaction, is not counted again by its withdrawal
+    // (`withdrawFencedPass`, which runs outside any pass).
+    const pass = this.passScope.getStore()
+    if (pass?.documentId === descriptor.documentId) pass.withdrawalCounted = true
     this.withdrawnCertificates += 1
     console.warn(JSON.stringify({
       event: 'read_model.static_certificate_withdrawn_head',
@@ -4042,7 +4481,7 @@ export class StaticDeltaProjector {
   private async stampRootPass(descriptor: StaticDocumentDescriptor): Promise<void> {
     const stamp = this.passStamps.get(descriptor.documentId)
     if (!stamp) return
-    // T-ZEROWM-2 (1): a WITHDRAWN root pass re-opens nothing (no queue row):
+    // the zero-watermark fixes (1): a WITHDRAWN root pass re-opens nothing (no queue row):
     // the root is leased while this projector lives, so only `stop()` can
     // withdraw it, and every next `attach` triggers a root pass that stamps.
     await this.transactionOnly(descriptor, async (tx) => this.noteWithdrawnCertificate(descriptor, await recordSampledDocumentWatermark(
@@ -4160,7 +4599,7 @@ export class StaticDeltaProjector {
       // zero rows and zero drift.
       //
       // `appliedDeletedObjectIds` / `appliedDeletedConnectionIds` above follow
-      // the same rule (G4-16f C7).
+      // the same rule.
       deletedDiagramIds: new Set(previousOverlayState?.deletedDiagramIds ?? []),
       // The OPPOSITE decision from the line above, on purpose.
       // This one carries no application semantics — nothing reads it to decide
@@ -4304,11 +4743,33 @@ export class StaticDeltaProjector {
         tx, descriptor, 'ro_connections', nextDeletedConnectionIds, previousOverlayState?.appliedDeletedConnectionIds,
       )
       const objectDeleteIds = [...newlyDeletedObjectIds, ...deletedGroupIds]
-      const hasObjectChanges = objectUpsertIds.length > 0 || objectDeleteIds.length > 0
+      // the static cold build (reviews B2, round 2): `syncGroups` moves the rows of the
+      // objects whose GROUP SET changes (their `effective_parent_id`, their
+      // old parents' child counts), so the event names exactly those — the
+      // symmetric difference of the (group, object) pairs before (read here,
+      // under the mutex, before the write) and after; never every member,
+      // which on a workspace with thousands of members turned every ADR edit
+      // into a `reset/all` (`changeFeed.ts`'s ceiling).
+      // `objectChangeWithCacheNeighbours` adds their parents.
+      const { rows: previousPairs } = await tx.query<{ group_id: string; object_id: string }>(
+        `SELECT group_id, object_id FROM ro_group_objects WHERE landscape_id = $1 AND version_id = $2`,
+        [descriptor.landscapeId, descriptor.versionId],
+      )
+      const pair = (groupId: string, objectId: string) => `${groupId}\u0000${objectId}`
+      const before = new Map(previousPairs.map((row) => [pair(row.group_id, row.object_id), row.object_id]))
+      const after = new Map(groups.flatMap((group) => unique(group.objectIds ?? [])
+        .filter((id) => !deletedObjectSet.has(id))
+        .map((id) => [pair(group.id, id), id] as const)))
+      const moved = [
+        ...[...before].filter(([key]) => !after.has(key)).map(([, id]) => id),
+        ...[...after].filter(([key]) => !before.has(key)).map(([, id]) => id),
+      ]
+      const upsertIds = unique([...objectUpsertIds, ...moved])
+      const hasObjectChanges = upsertIds.length > 0 || objectDeleteIds.length > 0
       return hasObjectChanges && newlyDeletedConnectionIds.length
         ? { kind: 'reset', scope: 'all' }
         : hasObjectChanges
-          ? { kind: 'objects', upsertIds: objectUpsertIds, deleteIds: objectDeleteIds }
+          ? { kind: 'objects', upsertIds, deleteIds: objectDeleteIds }
           : newlyDeletedConnectionIds.length
             ? { kind: 'connections', upsertIds: [], deleteIds: newlyDeletedConnectionIds }
             : { kind: 'reset', scope: 'groups' }
@@ -4347,8 +4808,30 @@ export class StaticDeltaProjector {
         objectIds: newlyDeletedObjectIds,
         connectionIds: newlyDeletedConnectionIds,
       })
-      await upsertGroups(tx, descriptor, descriptor.orgId, groups)
-      await deleteGroups(tx, descriptor, deletedGroupIds)
+      // a FULL sync of the groups, membership included. It was
+      // `upsertGroups` + `deleteGroups`, which write `ro_groups` and never
+      // `ro_group_objects`: a group created or edited on a summary workspace
+      // nested none of its objects (`effective_parent_id`, the child stats,
+      // the root count), found by the static cold build's first edited-base
+      // run (`staticColdBuild.integration.test.ts`). Groups live whole on the
+      // ModelMeta, so the full set is in hand here — the ordinary metadata
+      // pass's writer, with the same deletions `deletedGroupIds` named.
+      await syncGroups(tx, descriptor, descriptor.orgId, groups, { excludeMemberIds: deletedObjectSet })
+      // `deleteObjects`/`deleteConnections` rewrite the
+      // `objectIds`/`connectionIds` of every diagram holding a deleted id —
+      // a write of those diagram rows a deep draft captures first (its merge
+      // base), as every other writer of the row does. Deep arm only.
+      if (newlyDeletedObjectIds.length || newlyDeletedConnectionIds.length) {
+        const { rows: holding } = await tx.query<{ diagram_id: string }>(
+          `SELECT diagram_id FROM ro_diagram_objects
+            WHERE landscape_id = $1 AND version_id = $2 AND object_id = ANY($3::text[])
+           UNION
+           SELECT diagram_id FROM ro_diagram_connections
+            WHERE landscape_id = $1 AND version_id = $2 AND connection_id = ANY($4::text[])`,
+          [descriptor.landscapeId, descriptor.versionId, newlyDeletedObjectIds, newlyDeletedConnectionIds],
+        )
+        await captureSparseDraftEntityBases(tx, descriptor, 'diagram', holding.map((row) => row.diagram_id), { deepSelfOnly: true })
+      }
       await deleteObjects(tx, descriptor, newlyDeletedObjectIds)
       await deleteConnections(tx, descriptor, newlyDeletedConnectionIds)
       // Diagram tombstones: six tables (no ON DELETE CASCADE exists anywhere in this schema)
@@ -4356,7 +4839,7 @@ export class StaticDeltaProjector {
       // removed rather than by the size of the input.
       const removedDiagrams = await deleteDiagrams(tx, descriptor, newlyDeletedDiagramIds)
       await adjustWorkspaceCount(tx, descriptor, descriptor.orgId, 'diagram_count', -removedDiagrams)
-      // T-DIAGDEF: a LIFTED tombstone (a re-created id) re-opens
+      // a LIFTED tombstone (a re-created id) re-opens
       // its DiagramDoc — its passes were refused while the id was tombstoned,
       // and nothing else re-creates the row of a baseline diagram. Known only
       // against this process's previous fact (a lift across a restart waits
@@ -4374,11 +4857,6 @@ export class StaticDeltaProjector {
 
       await upsertDecisionRecords(tx, descriptor, descriptor.orgId, decisions)
       await deleteDecisionRecords(tx, descriptor, descriptor.orgId, deletedDecisionIds)
-      await recordStaticEntityDeltas(tx, descriptor, 'group', generation, groups, deletedGroupIds)
-      await recordStaticEntityDeltas(tx, descriptor, 'object', generation, [], newlyDeletedObjectIds)
-      await recordStaticEntityDeltas(tx, descriptor, 'connection', generation, [], newlyDeletedConnectionIds)
-      await recordStaticEntityDeltas(tx, descriptor, 'diagram', generation, [], newlyDeletedDiagramIds)
-      await recordStaticEntityDeltas(tx, descriptor, 'decision_record', generation, decisions, deletedDecisionIds)
     }, sourceRevision)
     if (metaApplied) {
       // Only a COMMITTED, owned publish projected the drops (`publish`).
@@ -4441,7 +4919,7 @@ export class StaticDeltaProjector {
           this.repo, `automerge:${document.documentId}` as AutomergeUrl,
           { tries: 5, delayMs: 250 },
         )
-        // T-ZEROWM-4 (1), the recovery's rule (T-ZEROWM-3 (1)): still the
+        // the zero-watermark fixes (1), the recovery's rule (the zero-watermark fixes (1)): still the
         // Repo's handle — an eviction inside the resolve's awaits leaves a
         // dead one, and `attach` would swap a live listener for its own.
         const held = this.repo.synchronizer.docSynchronizers[document.documentId as DocumentId]?.query.peek()
@@ -4506,7 +4984,7 @@ export class StaticDeltaProjector {
     if (currentDocumentId && currentDocumentId !== descriptor.documentId) {
       return this.forwardHistoricalOverlay(
         descriptor, kind, snapshot, sourceRevision, orderedIds, currentDocumentId, state,
-        sourceConflicts,
+        sourceConflicts, handle,
       )
     }
     // Nested same-field conflicts already converge deterministically in
@@ -4516,7 +4994,7 @@ export class StaticDeltaProjector {
     // without an explicit structural merge — and only THOSE entities are
     // written (`overlayConflictHealing.ts`, shared with the ordinary projector).
     //
-    // BEFORE the materialisation below (T-SUM-0b), so that no await separates
+    // BEFORE the materialisation below, so that no await separates
     // its state re-check from `updateStaticOverlaySegment`: the heal reads
     // only `effective`, and an await between the two would reopen the window
     // the re-check closes.
@@ -4529,7 +5007,7 @@ export class StaticDeltaProjector {
       // publish or acknowledge the lossy JSON winner.
       if (healed) return
     }
-    // T-SUM-0b: the OTHER segments of the chain with no snapshot in memory
+    // the OTHER segments of the chain with no snapshot in memory
     // are read from their documents, here, rather than waited for. Nothing
     // else ever fills them: a historical segment's own pass forwards and never
     // touches `objectSegments`, `attach` deliberately projects no data
@@ -4569,6 +5047,9 @@ export class StaticDeltaProjector {
         if (handle) this.trigger(descriptor, handle, true)
         return
       }
+      // the shared state moves from here; no await
+      // between this and `updateStaticOverlaySegment` below.
+      this.holdOverlayMemory()
       for (const segment of found) {
         if (segmentsBefore.has(segment.documentId)) continue
         segmentsBefore.set(segment.documentId, segment.snapshot)
@@ -4592,6 +5073,10 @@ export class StaticDeltaProjector {
       }
     }
     const fullPass = materialised.length > 0
+    // held (idempotent if the materialisation above took
+    // it) from here until this pass's in-memory move is settled — applied,
+    // undone, or a return that leaves nothing to undo.
+    const releaseMemory = this.holdOverlayMemory()
     if (kind === 'object') {
       const overlayStartedAt = performance.now()
       const documentSnapshot = (snapshot as ObjectOverlayLike).objects ?? {}
@@ -4621,10 +5106,13 @@ export class StaticDeltaProjector {
       if (!delta.ready) {
         this.noteOverlayNotReady(descriptor, 'object', orderedIds.filter((id) => !segments.has(id)))
         forgetMaterialised()
+        releaseMemory()
         return
       }
       this.overlayHeadsNotReady.delete(`${workspace}\u0000object`)
       if (!delta.upserts.length && !delta.deleteIds.length) {
+        // No row moves: nothing to undo, so nothing to wait for.
+        releaseMemory()
         await this.acknowledgeOnly(descriptor, sourceRevision, async (tx) => {
           await recordMaterialisedSegments(tx, descriptor, 'object', materialised)
           await recordOverlaySegmentProjection(
@@ -4648,7 +5136,7 @@ export class StaticDeltaProjector {
       // the batch prune and the rotation belong to the retry.
       // The materialised segments go back too (`forgetMaterialised`): left
       // in place, the retry would find them present and never RECORD them.
-      const objectsApplied = await appliedOrUndone(() => { segmentDelta.revert(); forgetMaterialised() }, () => this.publish(descriptor, 'object_shard', {
+      const objectsApplied = await appliedOrUndone(() => { segmentDelta.revert(); forgetMaterialised(); releaseMemory() }, () => this.publish(descriptor, 'object_shard', {
         kind: 'objects', upsertIds: delta.upserts.map((object) => object.id), deleteIds: delta.deleteIds,
       }, async (tx, generation) => {
         await recordMaterialisedSegments(tx, descriptor, 'object', materialised)
@@ -4671,8 +5159,9 @@ export class StaticDeltaProjector {
         })
         await upsertObjects(tx, descriptor, descriptor.orgId, delta.upserts)
         await deleteObjects(tx, descriptor, delta.deleteIds)
-        await recordStaticEntityDeltas(tx, descriptor, 'object', generation, delta.upserts, delta.deleteIds)
       }, sourceRevision))
+      // Applied: the shared state is what the rows now hold.
+      releaseMemory()
       if (!objectsApplied) return
       noteLiveDuplicateIds('object-shard', descriptor, `automerge:${descriptor.documentId}`, droppedObjects)
       const publishMs = performance.now() - publishStartedAt
@@ -4715,10 +5204,13 @@ export class StaticDeltaProjector {
     if (!delta.ready) {
       this.noteOverlayNotReady(descriptor, 'connection', orderedIds.filter((id) => !segments.has(id)))
       forgetMaterialised()
+      releaseMemory()
       return
     }
     this.overlayHeadsNotReady.delete(`${workspace}\u0000connection`)
     if (!delta.upserts.length && !delta.deleteIds.length) {
+      // No row moves: nothing to undo, so nothing to wait for.
+      releaseMemory()
       await this.acknowledgeOnly(descriptor, sourceRevision, async (tx) => {
         await recordMaterialisedSegments(tx, descriptor, 'connection', materialised)
         await recordOverlaySegmentProjection(
@@ -4736,7 +5228,7 @@ export class StaticDeltaProjector {
     const publishStartedAt = performance.now()
     // As the object branch: reverted unless the publish applied, the
     // materialised segments with it.
-    const connectionsApplied = await appliedOrUndone(() => { segmentDelta.revert(); forgetMaterialised() }, () => this.publish(descriptor, 'connection_shard', {
+    const connectionsApplied = await appliedOrUndone(() => { segmentDelta.revert(); forgetMaterialised(); releaseMemory() }, () => this.publish(descriptor, 'connection_shard', {
       kind: 'connections', upsertIds: delta.upserts.map((connection) => connection.id), deleteIds: delta.deleteIds,
     }, async (tx, generation) => {
       await recordMaterialisedSegments(tx, descriptor, 'connection', materialised)
@@ -4759,8 +5251,9 @@ export class StaticDeltaProjector {
       })
       await upsertConnections(tx, descriptor, descriptor.orgId, delta.upserts)
       await deleteConnections(tx, descriptor, delta.deleteIds)
-      await recordStaticEntityDeltas(tx, descriptor, 'connection', generation, delta.upserts, delta.deleteIds)
     }, sourceRevision))
+    // Applied: the shared state is what the rows now hold.
+    releaseMemory()
     if (!connectionsApplied) return
     noteLiveDuplicateIds('connection-shard', descriptor, `automerge:${descriptor.documentId}`, droppedConnections)
     const publishMs = performance.now() - publishStartedAt
@@ -4806,6 +5299,9 @@ export class StaticDeltaProjector {
       sampledHeads,
       current: (entityId) => effective.get(entityId)?.value,
       selected: (entityId) => selected[entityId] as ObjectInput | ConnectionInput | undefined,
+      // the static-pass epoch fence (QA lens): the heal's change comes after awaits (the
+      // bases, the ledger's COMMIT): a pass fenced meanwhile heals nothing.
+      mayWrite: () => this.passMayWrite(),
       // The ledger a user resolves from: same-field conflicts found INSIDE the
       // `$` branches of the entities this heal writes.
       recordConflicts: async (recorded) => {
@@ -4822,7 +5318,10 @@ export class StaticDeltaProjector {
    * while it was offline. Never publish that retired segment directly: merge
    * its delta from the last projected snapshot into the current head, persist
    * a non-terminal forwarding acknowledgement, then advance the old queue only
-   * after the forwarded Automerge documents are durable. */
+   * after the forwarded Automerge documents are durable.
+   *
+   * A head an ORDINARY rotation retired before the promotion is not
+   * forwarded from a snapshot: see {@link forwardOrdinaryRetiredHead}. */
   private async forwardHistoricalOverlay(
     descriptor: StaticDocumentDescriptor,
     kind: 'object' | 'connection',
@@ -4832,12 +5331,27 @@ export class StaticDeltaProjector {
     currentDocumentId: string,
     state: StaticOverlayState,
     sourceConflicts: AutomergeEntityConflicts,
+    handle?: DocHandle<unknown>,
   ): Promise<void> {
     // The plane, at ENTRY — see `rotateOverlayHead`. This path ends with
     // `currentHandle.change`, `metaHandle.change` and `repo.flush`, and only
     // THEN calls `acknowledgeOnly`, where the SQL gate lives; without this the
     // CRDT write would land and flush before the SQL was refused.
     if (!(await this.holdsStaticPlane(descriptor))) return
+    // the row, read fresh on every historical pass (a late write is
+    // rare; one SELECT per such pass is its whole cost on a workspace that
+    // was never rotated). `not-retired` from the forward — the row gone or
+    // no longer forwarding since this read — falls through to the snapshot
+    // path, as a head without a row always did.
+    const retirement = await readOrdinaryHeadRetirement(
+      this.db, { landscapeId: descriptor.landscapeId, versionId: descriptor.versionId }, kind, descriptor.documentId,
+    )
+    if (forwardsLateWrites(retirement)) {
+      const routed = await this.forwardOrdinaryRetiredHead(
+        descriptor, kind, sourceRevision, currentDocumentId, handle,
+      )
+      if (routed) return
+    }
     const collectionSnapshot = kind === 'object'
       ? plain<Record<string, ObjectInput>>((snapshot as ObjectOverlayLike).objects ?? {})
       : plain<Record<string, ConnectionInput>>((snapshot as ConnectionOverlayLike).connections ?? {})
@@ -4989,6 +5503,9 @@ export class StaticDeltaProjector {
     const currentHandle = await this.resolveDocumentHandle<ObjectOverlayLike | ConnectionOverlayLike>(
       currentDocumentId,
     )
+    // values merged from this pass's sample, written into the
+    // CURRENT head — not by a fenced pass (no await before the change).
+    this.assertPassCurrent()
     currentHandle.change((doc) => {
       const mutable = doc as ObjectOverlayLike & ConnectionOverlayLike
       // Assign, then RE-READ: `(mutable.objects ??= {})` yields the plain `{}`
@@ -5002,7 +5519,7 @@ export class StaticDeltaProjector {
       // Forwarded acknowledgements must reach the current projector, but they
       // are not new writes on this head. Counting them as local write batches
       // made every post-rotation forward immediately trigger another rotation.
-      // In place (G4-16f): the ids already there are not re-created.
+      // In place: the ids already there are not re-created.
       addForwardedBatchIdsInPlace(mutable, pendingBatchIds)
     })
 
@@ -5012,8 +5529,9 @@ export class StaticDeltaProjector {
     if (!metaDescriptor) throw new Error('Historical overlay forwarding requires ModelMeta')
     const metaHandle = await this.resolveDocumentHandle<StaticMetaLike>(metaDescriptor.documentId)
     if (upserts.size) {
+      this.assertPassCurrent()
       metaHandle.change((doc) => {
-        // In place (G4-16f): the tombstones that stay are not re-created.
+        // In place: the tombstones that stay are not re-created.
         removeTombstonesInPlace(doc, kind === 'object' ? 'deletedObjectIds' : 'deletedConnectionIds', upserts.keys())
       })
     }
@@ -5021,12 +5539,216 @@ export class StaticDeltaProjector {
     await this.acknowledgeOnly(descriptor, sourceRevision)
   }
 
+  /**
+   * the late writes of a head an ORDINARY rotation retired before the
+   * workspace was promoted, carried into this plane's current head by the
+   * ordinary forwarder itself ({@link forwardRetiredHead},
+   * `ordinaryHeadForwarding.ts`), with this plane's authority and order.
+   *
+   * WHY NOT THE SNAPSHOT PATH. Its base is the segment's projected snapshot,
+   * and a workspace entering the plane has none (the ModelMeta pass's
+   * bookkeeping `'{}'` stands in for it), so an existing entity reads as
+   * CREATED in the retired head and meets the whole entity a later head holds
+   * — the first write of an entity into a fresh ordinary head is a whole-
+   * entity put — as a whole-entity conflict, which the current value wins:
+   * the late field is dropped. A snapshot
+   * taken from the document after the write arrived is no base either. The
+   * row's `forwarded_heads ?? H_r` is: exactly what was already carried, in
+   * the retired document's own history.
+   *
+   * THE RULE, from the forwarder: an entity the current head holds is written
+   * LEAF BY LEAF (its whole entity never masks a late field, and no map is
+   * replaced under a peer writing into it); one it lacks is written whole,
+   * merged against what the other listed segments serve. A same-field
+   * divergence keeps the current head's value and is logged.
+   *
+   * ORDER: plan, write the current head, flush both documents, commit
+   * `forwarded_heads` (CAS) in a static transaction that takes the
+   * projection-state row first (the protocol tables' lock order), THEN
+   * acknowledge this head's queue row. The batch ids go to the current head's
+   * `forwardedBatchIds`; its own pass acknowledges them `projected`.
+   *
+   * Returns false only when the row turned out not to forward (`not-retired`):
+   * the caller takes the snapshot path. Every other outcome is handled here:
+   * `forwarded`, `superseded` and `nothing` acknowledge the queue row; a
+   * forward that did not happen (`not-owner`, a commit refused quietly, lost
+   * authority) leaves it owed, so the recovery re-runs the pass. So does
+   * `unknown-heads` — the row names heads the document lacks — which no rerun
+   * can fix: it is logged by the forwarder on every pass, and the head's late
+   * writes wait for an operator (as on the ordinary plane, where the shard is
+   * degraded instead).
+   */
+  private async forwardOrdinaryRetiredHead(
+    descriptor: StaticDocumentDescriptor,
+    kind: 'object' | 'connection',
+    sourceRevision: number,
+    currentDocumentId: string,
+    handle?: DocHandle<unknown>,
+  ): Promise<boolean> {
+    const key = { landscapeId: descriptor.landscapeId, versionId: descriptor.versionId }
+    const workspace = keyOf(descriptor)
+    const retired = handle ?? await this.resolveDocumentHandle<unknown>(descriptor.documentId)
+    let outcome: Awaited<ReturnType<typeof forwardRetiredHead>>
+    try {
+      outcome = await forwardRetiredHead({
+        db: this.db,
+        key,
+        collection: kind,
+        retired: { documentId: retired.documentId, doc: () => retired.doc() },
+        current: async () => {
+          const target = await this.resolveDocumentHandle<unknown>(currentDocumentId)
+          return {
+            documentId: target.documentId,
+            doc: () => target.doc(),
+            change: (callback) => { target.change((doc: unknown) => callback(doc)) },
+          }
+        },
+        servedElsewhere: (ids, atFrom) => this.servedOutsideStaticCurrentHead(descriptor, kind, currentDocumentId, retired, ids, atFrom),
+        tombstones: () => {
+          const state = this.overlayState.get(workspace)
+          return (kind === 'object' ? state?.deletedObjectIds : state?.deletedConnectionIds) ?? new Set<string>()
+        },
+        // Synchronous, and re-read with no await before the current head's
+        // change: a static rotation that moved the head meanwhile makes this
+        // false, and the pass runs again against the new one.
+        mayWrite: () => !this.stopped && this.ownsWorkspace(descriptor)
+          && this.currentOverlayDocumentIds.get(workspace)?.[kind] === currentDocumentId
+          // not a fenced pass.
+          && this.passMayWrite(),
+        assertAuthority: async () => {
+          if (!(await this.holdsStaticPlane(descriptor))) throw new ReadModelPlaneError(key, 'static')
+        },
+        flush: (documentIds) => this.repo.flush(documentIds),
+        commit: async (write) => {
+          const committed = await this.transactionOnly(descriptor, async (tx) => {
+            await holdProjectionStateRowForStaticProtocolWrite(tx, key)
+            await write(tx)
+          })
+          // A quiet refusal (ownership, mutex, authority) must not read as a
+          // settled forward: the CRDT write is durable and idempotent, so the
+          // pass is simply owed again.
+          if (!committed) throw new StaticRetiredHeadForwardNotCommitted(descriptor.documentId)
+        },
+        refinePlan: (plan, retiredDoc) => this.refineRetiredHeadPlan(descriptor, kind, retired.documentId, plan, retiredDoc),
+        log: (line) => {
+          try {
+            console.warn(JSON.stringify({ ...(JSON.parse(line) as Record<string, unknown>), plane: 'static' }))
+          } catch {
+            console.warn(line)
+          }
+        },
+      })
+    } catch (error) {
+      if (error instanceof StaticRetiredHeadForwardNotCommitted || isReadModelAuthorityLoss(error)) return true
+      throw error
+    }
+    if (outcome === 'not-retired') return false
+    if (outcome === 'unknown-heads') return true
+    if (outcome === 'not-owner') {
+      // The current head moved under the plan (a static rotation): run again
+      // at once against the new one. Not on a lost workspace or a stop.
+      if (!this.stopped && this.ownsWorkspace(descriptor) && handle) this.trigger(descriptor, handle, true)
+      return true
+    }
+    await this.acknowledgeOnly(descriptor, sourceRevision)
+    return true
+  }
+
+  /**
+   * the rotated-workspace promotion (review rounds 2 and 3): the plan of a retired head's forward,
+   * refined for a losing `$` branch and an entity absent at the forwarding
+   * point — the rule and its measurements are in `retiredHeadPlanRefinement.ts`
+   * (`refineRetiredHeadPlan`), shared with the ordinary plane since the large-workspace read-model work.
+   * This plane's chain: its overlay segments in ModelMeta order (the static
+   * base is not a listed segment), a cached segment's snapshot or its
+   * document, a head with a forwarding row read at its H_r.
+   */
+  private async refineRetiredHeadPlan(
+    descriptor: StaticDocumentDescriptor,
+    kind: 'object' | 'connection',
+    retiredDocumentId: string,
+    plan: RetiredHeadForwardPlan,
+    retiredDoc: unknown,
+  ): Promise<void> {
+    const key = { landscapeId: descriptor.landscapeId, versionId: descriptor.versionId }
+    const field = kind === 'object' ? 'objects' : 'connections'
+    const state = this.overlayState.get(keyOf(descriptor))
+    await refineSharedRetiredHeadPlan({
+      db: this.db,
+      key,
+      collection: kind,
+      retiredDocumentId,
+      plan,
+      retiredDoc,
+      tombstones: (kind === 'object' ? state?.deletedObjectIds : state?.deletedConnectionIds) ?? new Set<string>(),
+      chain: () => {
+        const current = this.overlayState.get(keyOf(descriptor))
+        const cached = kind === 'object' ? current?.objectSegments : current?.connectionSegments
+        return {
+          ordered: (kind === 'object' ? current?.objectDocumentIds : current?.connectionDocumentIds) ?? [],
+          values: async (documentId, ids, atHeads) => {
+            if (atHeads) {
+              const doc = (await this.resolveDocumentHandle<unknown>(documentId)).doc()
+              return entityValuesAtHeads(doc, kind, atHeads, ids)
+            }
+            return entityValuesOf((cached?.get(documentId) as Record<string, unknown> | undefined)
+              ?? ((await this.resolveDocumentHandle<unknown>(documentId)).doc() as Record<string, Record<string, unknown> | undefined> | undefined)?.[field], ids)
+          },
+        }
+      },
+    })
+  }
+
+  /** What the listed segments other than the current head serve for `ids`,
+   * ModelMeta order, later wins — the forward's `current` for an entity the
+   * current head lacks. The retired head's own value is its value at the
+   * forwarding point (`retiredAtFrom`), never its live one, which already
+   * holds the late write — read live, a late put that WON a `$` conflict
+   * became its own `current` and undid the other branch's published fields
+   *; it also answers for an id no
+   * listed segment holds (a head a fold has unlisted). */
+  private async servedOutsideStaticCurrentHead(
+    descriptor: StaticDocumentDescriptor,
+    kind: 'object' | 'connection',
+    currentDocumentId: string,
+    retired: DocHandle<unknown>,
+    ids: readonly string[],
+    retiredAtFrom: ReadonlyMap<string, Record<string, unknown>>,
+  ): Promise<Map<string, Record<string, unknown>>> {
+    const state = this.overlayState.get(keyOf(descriptor))
+    const ordered = (kind === 'object' ? state?.objectDocumentIds : state?.connectionDocumentIds) ?? []
+    const cached = kind === 'object' ? state?.objectSegments : state?.connectionSegments
+    const field = kind === 'object' ? 'objects' : 'connections'
+    const entitiesOf = (doc: unknown) => (doc as Record<string, Record<string, unknown> | undefined> | undefined)?.[field]
+    const served = new Map<string, Record<string, unknown>>()
+    const take = (entities: Record<string, unknown> | undefined) => {
+      for (const id of ids) {
+        const value = entities?.[id]
+        if (value && typeof value === 'object' && !Array.isArray(value)) served.set(id, plain(value))
+      }
+    }
+    for (const documentId of ordered) {
+      if (documentId === currentDocumentId) continue
+      if (documentId === retired.documentId) {
+        take(Object.fromEntries(retiredAtFrom))
+        continue
+      }
+      take(cached?.get(documentId) as Record<string, unknown> | undefined
+        ?? entitiesOf((await this.resolveDocumentHandle<unknown>(documentId)).doc()))
+    }
+    for (const id of ids) {
+      const value = retiredAtFrom.get(id)
+      if (!served.has(id) && value && typeof value === 'object' && !Array.isArray(value)) served.set(id, plain(value))
+    }
+    return served
+  }
+
   private async resolveDocumentHandle<T>(
     documentId: string,
     signal?: AbortSignal,
   ): Promise<DocHandle<T>> {
     const resident = this.listened.get(documentId)?.handle
-    // T-ZEROWM (B): the listened handle only while the Repo still holds IT —
+    // the zero-watermark fixes (B): the listened handle only while the Repo still holds IT —
     // an evicted handle stays `ready`, and a change made on it is saved by
     // nobody.
     const held = this.repo.synchronizer.docSynchronizers[documentId as DocumentId]?.query.peek()
@@ -5047,8 +5769,10 @@ export class StaticDeltaProjector {
   ): Promise<void> {
     const acknowledged = new Set(unique(snapshot.forwardedBatchIds ?? []))
     if (!handle || !acknowledged.size) return
+    // not from a fenced pass's sample.
+    this.assertPassCurrent()
     handle.change((doc: unknown) => {
-      // In place while ids remain; the key goes once none does (G4-16f).
+      // In place while ids remain; the key goes once none does.
       pruneForwardedBatchIdsInPlace(doc as ObjectOverlayLike & ConnectionOverlayLike, acknowledged)
     })
     await this.repo.flush([handle.documentId])
@@ -5298,7 +6022,7 @@ export class StaticDeltaProjector {
       await client.query('COMMIT')
       inTransaction = false
 
-      // Activated only once PUBLISHED (T-ZEROWM (B)): a publication left
+      // Activated only once PUBLISHED (the zero-watermark fixes (B)): a publication left
       // `admitted` for lack of a durable ModelMeta is activated by nobody
       // here — the recovery tick publishes it, and the ModelMeta pass its
       // change triggers installs the head.
@@ -5484,7 +6208,7 @@ export class StaticDeltaProjector {
         await this.repo.flush([metaHandle.documentId])
       }
 
-      // T-ZEROWM (B): `published` means the DURABLE ModelMeta names the new
+      // the zero-watermark fixes (B): `published` means the DURABLE ModelMeta names the new
       // head, not this handle. Measured (`rotationShutdown.integration.test.ts`):
       // a handle evicted while the rotation held it (stop(), any lease release)
       // takes the change in memory only — `repo.flush` saves nothing for it —
@@ -5558,7 +6282,7 @@ export class StaticDeltaProjector {
     }
   }
 
-  /** T-ZEROWM (B): every change in `requiredHeads` (the ModelMeta's heads
+  /** the zero-watermark fixes (B): every change in `requiredHeads` (the ModelMeta's heads
    * right after the rotation's change — or, when the change was already made,
    * when this publication read it) is in the DURABLE ModelMeta. Durable heads
    * are strictly decoded from storage; the inclusion is read off the live
@@ -6348,11 +7072,15 @@ export class StaticDeltaProjector {
       // A head claimed by ANOTHER workspace is the `shared-root` disease, which
       // fsck reports; silently re-pointing the admission row here would move
       // the damage instead of surfacing it.
-      if (keyOf(known) !== keyOf(descriptor)) console.warn(JSON.stringify({
-        event: 'read_model.static_write_head_foreign',
-        documentId,
-        workspace: `${descriptor.landscapeId}/${descriptor.versionId}`,
-      }))
+      if (keyOf(known) !== keyOf(descriptor)) {
+        // counted, so `ReadModelStaticWriteHeadForeign` can fire.
+        staticWriteHeadForeignCount += 1
+        console.warn(JSON.stringify({
+          event: 'read_model.static_write_head_foreign',
+          documentId,
+          workspace: `${descriptor.landscapeId}/${descriptor.versionId}`,
+        }))
+      }
       // Otherwise: ALREADY REGISTERED, and this branch does not get to change
       // its kind. A static workspace that is NOT summary can have its
       // `root.registryWriteUrl` registered as `registry`, i.e. an immutable
@@ -6411,7 +7139,7 @@ export class StaticDeltaProjector {
     this.trigger(shardDescriptor, handle, true)
   }
 
-  // ── T-SUM-1: client inboxes, the fold, and the server-owned head rotation ──
+  // ── the server-owned registry: client inboxes, the fold, and the server-owned head rotation ──
 
   /** Run `work` in this workspace's tail slot WITHOUT a transaction, so it can
    * open several bounded transactions and flush documents in between. Inside
@@ -6573,7 +7301,7 @@ export class StaticDeltaProjector {
     descriptor: StaticDocumentDescriptor,
     doc: RegistryShardLike,
     sourceRevision: number,
-    /** The heads `doc` was sampled at (B3). Null: unknown — then a fold that
+    /** The heads `doc` was sampled at. Null: unknown — then a fold that
      * other passes already recorded cannot be proven covered, and abstains. */
     sampledHeads: readonly string[] | null,
   ): Promise<boolean> {
@@ -6602,7 +7330,7 @@ export class StaticDeltaProjector {
       return false
     }
     const ceiling = registryHeadCeiling()
-    /** B3: a sample older than the last recorded fold of this inbox plans
+    /** a sample older than the last recorded fold of this inbox plans
      * nothing. Checked against THIS cell's current copy of the inbox. */
     const staleSnapshot = async (foldedHeads: readonly string[] | null): Promise<boolean> => {
       if (!foldedHeads?.length) return false
@@ -6705,7 +7433,7 @@ export class StaticDeltaProjector {
     // won a claim: its head is the one written).
     if (this.stopped || !(await this.holdsStaticPlane(descriptor))) return false
     const { ledger, contributed, foldedHeads } = await readFoldState(this.db, descriptor, ids, descriptor.documentId)
-    // B3: re-checked on the state the plan is made from — another cell may
+    // re-checked on the state the plan is made from — another cell may
     // have folded (and recorded) a newer copy of this inbox since phase 1.
     if (await staleSnapshot(foldedHeads)) return false
     const headHandles = new Map<string, DocHandle<RegistryShardLike>>()
@@ -6730,7 +7458,7 @@ export class StaticDeltaProjector {
     const touched = new Set<string>()
     for (const write of plan.writes) touched.add(write.headDocumentId)
     for (const removal of plan.deletes) touched.add(removal.headDocumentId)
-    // B3: the head is a document every client of the workspace syncs. A cell
+    // the head is a document every client of the workspace syncs. A cell
     // that lost the workspace must not change it at all, so ownership and the
     // plane are asserted in a FENCED transaction right before the change —
     // committed first, never held across the flush (the lock-inversion rule).
@@ -6738,7 +7466,10 @@ export class StaticDeltaProjector {
     // cell's plan never reaches the document it would serve.
     if (touched.size) {
       const fenced = await this.transactionNow(descriptor, async () => undefined)
-      if (!fenced || this.stopped) return false
+      // the static-pass epoch fence (architect lens): that COMMIT's round trip is an await;
+      // an eviction there fences the pass AFTER its barrier. Re-checked here,
+      // synchronously before the changes, with no await in between.
+      if (!fenced || this.stopped || !this.passMayWrite()) return false
     }
     for (const headId of touched) {
       const writes = plan.writes.filter((write) => write.headDocumentId === headId)
@@ -6828,7 +7559,7 @@ export class StaticDeltaProjector {
   }
 
   /**
-   * T-SUM-1 exit (4), milestone D: a fenced baseline document has recorded
+   * a fenced baseline document has recorded
    * changes (`fencedForward.ts`). Schedules ONE forward of it on the
    * workspace's tail (a second note while one is pending is absorbed: the
    * pending pass reads every stored change). Called by the sync path's
@@ -7005,6 +7736,13 @@ export class StaticDeltaProjector {
       // check and the change.
       const currentHandle = await this.resolveDocumentHandle<ObjectOverlayLike & ConnectionOverlayLike>(currentId)
       const allowed = await this.transactionNow(descriptor, async () => undefined)
+      // no epoch check here, deliberately. This forward is a
+      // workspace-tail task, not a pass: its callers (the sync forwarder,
+      // `recoverFencedForwards` from `start()` and the reload tick) run outside
+      // `passScope`, the only context that carries a fence — `passMayWrite()`
+      // would be true on every path (code reading, 2026-12-07; mutant M31,
+      // that check removed, survived the battery). Its
+      // writes are fenced by ownership: `allowed`, and `stopped`.
       if (!allowed || this.stopped) return false
       const flushed: string[] = []
       if (plan.upserts.size) {
@@ -7418,10 +8156,13 @@ export class StaticDeltaProjector {
    *
    * The MEMBERSHIP TABLES (`ro_diagram_objects` and its siblings) are not
    * written here: the DiagramDoc owns them, and registering that document below
-   * is what lets `projectDiagram` take it. (`ro_diagrams.data` DOES receive
-   * `objectIds`/`connectionIds`/`groupIds` from the shard meta; both writers of
-   * that column derive it from the same client-side composition, so they
-   * agree.)
+   * is what lets `projectDiagram` take it. The composition in `ro_diagrams`
+   * (`objectIds`/`connectionIds`/`groupIds`, and the `object_ids` column) is
+   * the DiagramDoc's too, once a row holds it: the shard meta only seeds it
+   * (`mergeRegistryMetaOverRow`). This paragraph used to say both writers
+   * "agree"; they do not — a summary client stops writing a diagram's meta
+   * after the session that created it, and the enterprise summary scenario measured the stale stub
+   * reverting a placement.
    *
    * SPARSE DRAFTS reach this branch too, intentionally: `draft/sparse.ts`
    * registers the draft's registry as `registry-shard`, so materialising a
@@ -7432,7 +8173,7 @@ export class StaticDeltaProjector {
    *
    * COST: two reads here are O(N) in the head's size (the membership snapshot
    * and the `ro_diagrams` SELECT); everything that WRITES is O(changed). Since
-   * T-SUM-1 N is bounded by `registryHeadCeiling()`: the fold fills a head to
+   * the server-owned registry N is bounded by `registryHeadCeiling()`: the fold fills a head to
    * the ceiling and the server rotates it (`rotateRegistryHead`), and a head an
    * older build overfills schedules a rotation from its own pass.
    */
@@ -7503,6 +8244,13 @@ export class StaticDeltaProjector {
       })
 
       if (changed.length) {
+        // Before the upsert, as before the delete above: a deep
+        // draft's own registry pass is where a diagram it CREATED first gets
+        // a row, so without this its capture would first see the row the
+        // DiagramDoc pass finds already written — "existed" — and its merge
+        // would read a creation as an update. The deep arm ONLY: a sparse
+        // child never captured here (`captureSparseDraftEntityBases`).
+        await captureSparseDraftEntityBases(tx, descriptor, 'diagram', changed.map((meta) => meta.id), { deepSelfOnly: true })
         const merged = changed.map((meta) => mergeRegistryMetaOverRow(currentById.get(meta.id)?.data, meta))
         await upsertDiagrams(tx, descriptor, orgId, merged)
       }
@@ -7525,7 +8273,7 @@ export class StaticDeltaProjector {
         .map((meta) => ({ documentId: documentIdOf(meta.docUrl!), kind: 'diagram', entityId: meta.id }))
         .filter((entry) => entry.documentId.length > 0)
       if (documents.length) await registerStaticReadModelDocuments(tx, descriptor, documents)
-      // T-DIAGDEF: an id whose row this pass (re)creates — back
+      // an id whose row this pass (re)creates — back
       // in the head after an undo, or new — or whose document it repoints,
       // has its DiagramDoc re-opened: a pass of it refused while the id was
       // retired (or superseded) is projected again without a new save, and
@@ -7548,8 +8296,6 @@ export class StaticDeltaProjector {
         tx, descriptor, 'registry_shard_diagram', descriptor.documentId, generation,
         previous, [...nextIds].map((entityId) => ({ entityId })),
       )
-      // No `recordStaticEntityDeltas` here on purpose: that journal has no
-      // reader.
     }, sourceRevision)
   }
 
@@ -7561,7 +8307,7 @@ export class StaticDeltaProjector {
    * set) after its diagram left: nothing unregisters it. So its next save — the
    * editor's last debounced flush, a reload's sync — reaches this pass AFTER
    * the registry pass removed the row, and an unconditional upsert RESURRECTED
-   * it (T-DIAGDEF (3), the create-then-delete race a manual test found). Resurrected for
+   * it (the diagram-definition fixes (3), the create-then-delete race a manual test found). Resurrected for
    * ever: an in-session deletion writes no ModelMeta tombstone and the head no
    * longer lists the id, so no later pass would ever delete it again.
    *
@@ -7578,7 +8324,7 @@ export class StaticDeltaProjector {
    * projects normally. Under the per-workspace projection mutex no registry
    * pass commits between this read and the transaction's write.
    *
-   * T-DIAGDEF:
+   * the diagram-definition fixes:
    *  - The ModelMeta tombstones are consulted ONLY when the row is absent:
    *    only an INSERT resurrects, an UPDATE of a present row cannot. A row
    *    present for a tombstoned id is the ModelMeta pass's to delete (it
@@ -7593,7 +8339,7 @@ export class StaticDeltaProjector {
    *    repoint — is `superseded`: it must not overwrite the current one.
    */
   /**
-   * T-DIAGDEF: the DURABLE repair of `ro_diagrams` rows an earlier
+   * the DURABLE repair of `ro_diagrams` rows an earlier
    * resurrection left (before the `projectDiagram` guard, or written by an
    * older cell), without waiting for a save of their DiagramDoc — which may
    * never come. A row is an ORPHAN when its id is
@@ -7862,13 +8608,17 @@ export class StaticDeltaProjector {
    * C4 repair's rule: a pass that removes nothing leaves no generation). */
   private async removeRetiredDiagramRows(tx: Queryable, key: StaticDocumentDescriptor, ids: string[]): Promise<number> {
     await captureSparseDraftEntityBases(tx, key, 'diagram', ids)
-    const removed = await deleteDiagrams(tx, key, ids)
-    if (!removed) return 0
-    await adjustWorkspaceCount(tx, key, key.orgId, 'diagram_count', -removed)
-    const token = await advanceReadModelGenerationWithinTransaction(tx, key, key.orgId)
-    await bumpDiagramRenderGenerations(tx, key, token.generation, { diagramIds: ids })
-    await appendReadModelChange(tx, key, token, { kind: 'reset', scope: 'diagrams' })
-    return removed
+    // the removed diagram ids are recorded and carried into the
+    // diagram seal with the generation this transaction allocates.
+    return withCarriedSeals(tx, key, async () => {
+      const removed = await deleteDiagrams(tx, key, ids)
+      if (!removed) return 0
+      await adjustWorkspaceCount(tx, key, key.orgId, 'diagram_count', -removed)
+      const token = await advanceReadModelGenerationWithinTransaction(tx, key, key.orgId)
+      await bumpDiagramRenderGenerations(tx, key, token.generation, { diagramIds: ids })
+      await appendReadModelChange(tx, key, token, { kind: 'reset', scope: 'diagrams' })
+      return removed
+    })
   }
 
   /**
@@ -8028,37 +8778,210 @@ export class StaticDeltaProjector {
       const late = await this.diagramDocVerdict(tx, descriptor, diagramId, this.knownDiagramTombstones(descriptor) ?? tombstones)
       if (late.kind !== 'live') return
       await captureSparseDraftEntityBases(tx, descriptor, 'diagram', [diagramId])
-      await bumpDiagramRenderGenerations(tx, descriptor, generation, { diagramIds: [diagramId] })
       const current = await tx.query<{ data: Record<string, unknown>; org_id: string | null }>(
         `SELECT data, org_id FROM ro_diagrams
          WHERE landscape_id = $1 AND version_id = $2 AND id = $3`,
         [descriptor.landscapeId, descriptor.versionId, diagramId],
       )
-      const merged = mergeDiagramDocOverRow(current.rows[0]?.data, doc, diagramId)
-      await upsertDiagrams(tx, descriptor, descriptor.orgId ?? current.rows[0]?.org_id ?? null, [merged])
-
-      const previousObjects = await membershipValues(tx, 'ro_diagram_objects', 'object_id', descriptor, diagramId)
-      const previousGroups = await membershipValues(tx, 'ro_diagram_groups', 'group_id', descriptor, diagramId)
-      const previousConnections = await membershipValues(tx, 'ro_diagram_connections', 'connection_id', descriptor, diagramId)
-      const previousFlows = await flowMembershipValues(tx, descriptor, diagramId)
-      const objectIds = unique(doc.objectIds ?? [])
-      const groupIds = unique(doc.groupIds ?? [])
-      const connectionIds = unique(doc.connectionIds ?? [])
-      const flows = Object.values(doc.flows ?? {})
-      const flowRows = flows.flatMap((flow) => unique((flow.steps ?? []).map((step) => step.connectionId))
-        .map((connectionId) => ({ entityId: connectionId, auxiliaryId: flow.id })))
-      // Only a document that CARRIES a flows map may certify its flow set; one
-      // without (treated as empty just above, as it always was) leaves the
-      // diagram uncovered rather than covered-and-empty.
-      const flowIndex = doc.flows && typeof doc.flows === 'object' && !Array.isArray(doc.flows) ? flows : null
-
-      await replaceDiagramMembership(tx, descriptor, descriptor.orgId, diagramId, objectIds, groupIds, connectionIds, flowRows, flowIndex)
-      await recordStaticEntityDeltas(tx, descriptor, 'diagram', generation, [merged])
-      await recordStaticMembershipSnapshot(tx, descriptor, 'diagram_object', diagramId, generation, previousObjects, objectIds.map((entityId) => ({ entityId })))
-      await recordStaticMembershipSnapshot(tx, descriptor, 'diagram_group', diagramId, generation, previousGroups, groupIds.map((entityId) => ({ entityId })))
-      await recordStaticMembershipSnapshot(tx, descriptor, 'diagram_connection', diagramId, generation, previousConnections, connectionIds.map((entityId) => ({ entityId })))
-      await recordStaticMembershipSnapshot(tx, descriptor, 'connection_flow', diagramId, generation, previousFlows, flowRows)
+      await this.writeDiagramDocProjection(tx, descriptor, diagramId, doc, current.rows[0], generation)
     }, sourceRevision, gate)
+  }
+
+  /**
+   * One DiagramDoc projected over its row: the doc merged over `current`
+   * (`mergeDiagramDocOverRow`), its render generation bumped, its membership
+   * and flows replaced from the document, and every change recorded. The body
+   * of {@link projectLiveDiagram} and of {@link catchUpDiagramDocs} — ONE
+   * writer of a DiagramDoc's projection, so the catch-up cannot write a row
+   * the document's own pass would write differently. The caller owns the
+   * verdict and the sparse-draft capture.
+   */
+  private async writeDiagramDocProjection(
+    tx: Queryable,
+    descriptor: StaticDocumentDescriptor,
+    diagramId: string,
+    doc: StaticDiagramLike,
+    current: { data: Record<string, unknown>; org_id: string | null } | undefined,
+    generation: number,
+  ): Promise<void> {
+    await bumpDiagramRenderGenerations(tx, descriptor, generation, { diagramIds: [diagramId] })
+    const merged = mergeDiagramDocOverRow(current?.data, doc, diagramId)
+    await upsertDiagrams(tx, descriptor, descriptor.orgId ?? current?.org_id ?? null, [merged])
+
+    const previousObjects = await membershipValues(tx, 'ro_diagram_objects', 'object_id', descriptor, diagramId)
+    const previousGroups = await membershipValues(tx, 'ro_diagram_groups', 'group_id', descriptor, diagramId)
+    const previousConnections = await membershipValues(tx, 'ro_diagram_connections', 'connection_id', descriptor, diagramId)
+    const previousFlows = await flowMembershipValues(tx, descriptor, diagramId)
+    const objectIds = unique(doc.objectIds ?? [])
+    const groupIds = unique(doc.groupIds ?? [])
+    const connectionIds = unique(doc.connectionIds ?? [])
+    const flows = Object.values(doc.flows ?? {})
+    const flowRows = flows.flatMap((flow) => unique((flow.steps ?? []).map((step) => step.connectionId))
+      .map((connectionId) => ({ entityId: connectionId, auxiliaryId: flow.id })))
+    // Only a document that CARRIES a flows map may certify its flow set; one
+    // without (treated as empty just above, as it always was) leaves the
+    // diagram uncovered rather than covered-and-empty.
+    const flowIndex = doc.flows && typeof doc.flows === 'object' && !Array.isArray(doc.flows) ? flows : null
+
+    await replaceDiagramMembership(tx, descriptor, descriptor.orgId, diagramId, objectIds, groupIds, connectionIds, flowRows, flowIndex)
+    await recordStaticMembershipSnapshot(tx, descriptor, 'diagram_object', diagramId, generation, previousObjects, objectIds.map((entityId) => ({ entityId })))
+    await recordStaticMembershipSnapshot(tx, descriptor, 'diagram_group', diagramId, generation, previousGroups, groupIds.map((entityId) => ({ entityId })))
+    await recordStaticMembershipSnapshot(tx, descriptor, 'diagram_connection', diagramId, generation, previousConnections, connectionIds.map((entityId) => ({ entityId })))
+    await recordStaticMembershipSnapshot(tx, descriptor, 'connection_flow', diagramId, generation, previousFlows, flowRows)
+  }
+
+  /**
+   * the static diagram catch-up — THE PROMOTED-WORKSPACE CATCH-UP: one bounded batch of
+   * DiagramDocs, read from durable storage by the caller
+   * (`staticDiagramCatchUp.ts`), projected over their `ro_diagrams` rows.
+   *
+   * WHY. A promotion hands `ro_*` to this plane with the rows the ORDINARY
+   * projector wrote, and its `ro_diagrams.data` is the registry stub
+   * (`syncDiagrams`): no `layouts`, `comments`, `flows`, `checkpoints`. This
+   * plane merges a DiagramDoc over its row only on that document's next save,
+   * so a diagram nobody edits after the promotion kept serving the stub — to
+   * the first-paint and editor views and to the sparse-draft fork, which
+   * clones it.
+   *
+   * ON THIS WORKSPACE'S TAIL, through `publish`: serialised with every static
+   * writer of the workspace (no pass of this projector commits between the
+   * plan and the write), fenced, under the projection mutex, with a projection
+   * token, a `reset`/`diagrams` change and the integrity stamp — the same
+   * transaction shape as a DiagramDoc pass, and the same row writer
+   * ({@link writeDiagramDocProjection}). A batch with nothing to write takes
+   * no token: the gate records `progress` in a token-less transaction.
+   *
+   * WHAT IT WRITES, per entry, re-judged under the mutex:
+   *  - nothing when the document's queue revision moved since the caller read
+   *    the document (`revision` — read BEFORE the storage read): a save landed
+   *    in between, its own pass projects content at least as new;
+   *  - nothing while the document has a saved revision its own pass has not
+   *    projected (`revision > projected_revision`): that pass captures the
+   *    sparse-draft base and then projects;
+   *  - nothing unless the row exists, still names this document, and the
+   *    verdict a DiagramDoc pass takes is `live` (`diagramDocVerdict`);
+   *  - nothing when the merge changes no byte of the row (content
+   *    fingerprint), so a re-run is idempotent and takes no generation;
+   *  - otherwise the document merged over the row, membership and flows from
+   *    the document — WITHOUT a sparse-draft capture: this corrects a
+   *    projection, it does not change the diagram, and capturing the stub as
+   *    a draft's base is precisely the data loss this repairs.
+   * `progress` (the caller's cursor) runs in the SAME transaction, so the
+   * cursor never moves past a batch that did not commit.
+   *
+   * Returns `applied: false` with a reason when nothing could be decided here
+   * (stopped, workspace not attached or not owned, plane lost, mutex yielded):
+   * the caller leaves its cursor and tries again later.
+   */
+  /** `null` when {@link catchUpDiagramDocs} can take a page of
+   * `workspace` now, else why not — asked by the runner BEFORE it reads a
+   * page from storage, so a workspace this projector cannot take costs no
+   * read (locks review N2/N5). */
+  catchUpReadiness(workspace: WorkspaceKey): string | null {
+    if (this.stopped) return 'stopped'
+    const meta = this.descriptors.modelMetaOf(workspace)
+    if (!meta) return 'workspace-not-attached'
+    if (!this.ownsWorkspace(meta)) return 'not-owned'
+    return null
+  }
+
+  async catchUpDiagramDocs(
+    workspace: WorkspaceKey,
+    entries: readonly StaticDiagramCatchUpEntry[],
+    progress?: (tx: Queryable) => Promise<void>,
+  ): Promise<StaticDiagramCatchUpBatch> {
+    const batch: StaticDiagramCatchUpBatch = {
+      applied: false, written: 0, unchanged: 0, moved: 0, notLive: 0, unknownDocument: 0, unreadable: 0,
+    }
+    if (this.stopped) return { ...batch, reason: 'stopped' }
+    const meta = this.descriptors.modelMetaOf(workspace)
+    if (!meta) return { ...batch, reason: 'workspace-not-attached' }
+    if (!this.ownsWorkspace(meta)) return { ...batch, reason: 'not-owned' }
+    const workspaceKey = keyOf(workspace)
+    const descriptorOf = (entry: StaticDiagramCatchUpEntry): StaticDocumentDescriptor | null => {
+      const descriptor = this.descriptors.get(entry.documentId)
+      return descriptor && descriptor.kind === 'diagram' && descriptor.entityId === entry.diagramId
+        && keyOf(descriptor) === workspaceKey ? descriptor : null
+    }
+    // The transaction's anchor: the ModelMeta, whose content this page does not
+    // move. `publish` stamps its `read_model_static_document_state` row; a
+    // DiagramDoc anchor would be stamped projected whether or not the page
+    // wrote it (correctness review N1).
+    const anchor = meta
+    type Planned = { entry: StaticDiagramCatchUpEntry; descriptor: StaticDocumentDescriptor; current: { data: Record<string, unknown>; org_id: string | null } }
+    /** Which entries would be written, judged on `db`; tallies the rest. */
+    const plan = async (db: Queryable, tally: StaticDiagramCatchUpBatch): Promise<Planned[]> => {
+      const readable = entries.filter((entry) => entry.doc !== null)
+      tally.unreadable = entries.length - readable.length
+      const { rows: queue } = await db.query<{ document_id: string; revision: string; owed: boolean }>(
+        `SELECT document_id, revision::text AS revision, revision > projected_revision AS owed
+           FROM read_model_static_document_queue
+          WHERE landscape_id = $1 AND version_id = $2 AND document_id = ANY($3::text[])`,
+        [workspace.landscapeId, workspace.versionId, readable.map((entry) => entry.documentId)],
+      )
+      const revisionNow = new Map(queue.map((row) => [row.document_id, Number(row.revision)]))
+      const owed = new Set(queue.filter((row) => row.owed).map((row) => row.document_id))
+      const { rows: current } = await db.query<{ id: string; data: Record<string, unknown>; org_id: string | null }>(
+        `SELECT id, data, org_id FROM ro_diagrams
+          WHERE landscape_id = $1 AND version_id = $2 AND id = ANY($3::text[])`,
+        [workspace.landscapeId, workspace.versionId, readable.map((entry) => entry.diagramId)],
+      )
+      const rowOf = new Map(current.map((row) => [row.id, row]))
+      const tombstones = this.knownDiagramTombstones(workspace)
+      const planned: Planned[] = []
+      for (const entry of readable) {
+        const descriptor = descriptorOf(entry)
+        if (!descriptor) { tally.unknownDocument += 1; continue }
+        if ((revisionNow.get(entry.documentId) ?? null) !== entry.revision) { tally.moved += 1; continue }
+        // A saved revision its own pass has not projected yet is THAT pass's
+        // (correctness review B1): written here with no capture, the pass
+        // would then capture the post-save row as an active sparse draft's
+        // base — a parent edit made after the fork, read as the base.
+        if (owed.has(entry.documentId)) { tally.moved += 1; continue }
+        const row = rowOf.get(entry.diagramId)
+        const rowDocUrl = row?.data.docUrl
+        if (!row || typeof rowDocUrl !== 'string' || documentIdOf(rowDocUrl) !== entry.documentId) {
+          tally.notLive += 1
+          continue
+        }
+        const verdict = await this.diagramDocVerdict(db, descriptor, entry.diagramId, tombstones)
+        if (verdict.kind !== 'live') { tally.notLive += 1; continue }
+        const merged = mergeDiagramDocOverRow(row.data, entry.doc as StaticDiagramLike, entry.diagramId)
+        if (diagramRowFingerprint(merged) === diagramRowFingerprint(row.data)) { tally.unchanged += 1; continue }
+        planned.push({ entry, descriptor, current: { data: row.data, org_id: row.org_id } })
+      }
+      return planned
+    }
+    let gated: StaticDiagramCatchUpBatch | null = null
+    let recordedWithoutToken = false
+    const gate = async (): Promise<boolean> => {
+      // In the tail's slot: no static writer of this workspace commits
+      // between here and the publish's transaction (`publish`, M-2).
+      const tally = { ...batch }
+      const planned = await plan(this.db, tally)
+      gated = tally
+      if (planned.length) return true
+      // Nothing to write: the cursor moves in a transaction that takes no
+      // token, publishes no change and allocates no generation.
+      recordedWithoutToken = await this.transactionNow(anchor, async (tx) => { await progress?.(tx) })
+      return false
+    }
+    let written: StaticDiagramCatchUpBatch | null = null
+    const committed = await this.publish(anchor, 'registry', { kind: 'reset', scope: 'diagrams' }, async (tx, generation) => {
+      // Re-judged under the mutex: the storage CTE bumps a queue revision
+      // outside this tail, at any time.
+      const tally = { ...batch }
+      const planned = await plan(tx, tally)
+      for (const { entry, descriptor, current } of planned) {
+        await this.writeDiagramDocProjection(tx, descriptor, entry.diagramId, entry.doc as StaticDiagramLike, current, generation)
+        tally.written += 1
+      }
+      await progress?.(tx)
+      written = tally
+    }, 0, gate)
+    if (committed && written) return { ...(written as StaticDiagramCatchUpBatch), applied: true }
+    if (recordedWithoutToken && gated) return { ...(gated as StaticDiagramCatchUpBatch), applied: true }
+    return { ...batch, reason: gated ? 'not-committed' : 'not-run' }
   }
 
   /** Resolves `true` only once `action`'s transaction COMMITTED; `false` when
@@ -8084,8 +9007,18 @@ export class StaticDeltaProjector {
     gate?: () => Promise<boolean>,
   ): Promise<boolean> {
     const workspace = keyOf(descriptor)
+    // the pass this publication belongs to (none outside a
+    // pass), captured as it is queued.
+    const pass = this.passScope.getStore()
+    let exitTail = () => {}
     const previous = this.workspaceTails.get(workspace) ?? Promise.resolve()
     const task = previous.then(async (): Promise<boolean> => {
+      // a pass fenced while this waited on the tail issues
+      // not one statement (its projector may be ending the pools).
+      this.assertPassCurrent(pass)
+      // From here this pass holds its workspace's tail (the gauge of fenced
+      // passes still blocking their workspace reads it).
+      exitTail = this.enterTail(pass)
       if (gate && !(await gate())) return false
       if (!this.ownsWorkspace(descriptor)) return false
       const expectedFence = this.ownership?.enabled
@@ -8102,12 +9035,16 @@ export class StaticDeltaProjector {
       // `runTracked` carries the same shape for the write fence, for the same
       // reason and with the same "this is not the gate" caveat.
       if (!(await this.holdsStaticPlane(descriptor))) return false
+      // not the barrier — `beforeCommit` below is — but a
+      // fenced pass takes no projection token: its pool-side generation bump
+      // would survive the rollback that follows (the plane pre-check's reason).
+      this.assertPassCurrent(pass)
       const token = await beginReadModelProjection(this.db, descriptor, descriptor.orgId, kind)
       const committed: Array<() => void> = []
       let bookTx: Queryable | undefined
       try {
         await withReadModelProjectionTransaction(this.db, descriptor, 'static', async (tx) => {
-          // T-ZEROWM-3: THIS transaction's book updates, in a list of its own
+          // THIS transaction's book updates, in a list of its own
           // (a rolled-back one's are dropped with its list), unregistered from
           // the pooled client once the transaction is over (`forgetBookTx`).
           this.afterCommit.set(tx, committed)
@@ -8122,7 +9059,12 @@ export class StaticDeltaProjector {
           const published = planned.kind === 'objects'
             ? await objectChangeWithCacheNeighbours(tx, descriptor, planned)
             : planned
-          await action(tx, token.generation)
+          // every id this action adds to or removes from the four
+          // sealed tables, through whichever writer, is recorded here and
+          // carried into the seals below — the static plane's integrity, which
+          // until then read `not-verifiable` from its first delta onward.
+          const recorder = new IdSetDeltaRecorder()
+          await withIdSetDeltaRecorder(tx, recorder, () => action(tx, token.generation))
           await appendReadModelChange(tx, descriptor, token, published)
           await tx.query(
             `INSERT INTO read_model_static_document_state (
@@ -8155,14 +9097,27 @@ export class StaticDeltaProjector {
             )
             await this.recordPassWatermark(tx, descriptor, sourceRevision)
           }
+          // The stamp IMMEDIATELY before the completion, and not after the
+          // action: both write the workspace's `read_model_projection_state`
+          // row, so the row lock this transaction takes there must be taken
+          // where the completion always took it — last. Stamped right after
+          // the action, the lock was held across the queue acknowledgement
+          // and the watermark, and a `stop()` (detach) waiting on that row
+          // behind a held pass wedged (`zeroWatermarkRecovery`, (a) stop()).
+          await stampStaticPublishIntegrity(tx, descriptor, token.generation, kind, recorder)
           await completeReadModelProjection(tx, descriptor, token)
           await this.assertPlaneAndOwnership(tx, descriptor, expectedFence)
-        })
+        // THE barrier, synchronous and right before COMMIT.
+        }, { beforeCommit: () => this.assertPassCurrent(pass) })
         this.forgetBookTx(bookTx, committed)
         this.runAfterCommit(committed)
         return true
       } catch (error) {
         this.forgetBookTx(bookTx, committed)
+        // rolled back, and NOT a failed projection — like a
+        // lost plane, no `consecutive_failures` for an expected fence. Thrown
+        // on: the pass ends here, its later steps never run.
+        if (error instanceof StaleStaticPassError) throw error
         if (isProjectionMutexTimeout(error)) {
           // Another writer holds the mutex; it clears when they commit. Not
           // persisted (the row is theirs while they write) and not fatal — the
@@ -8192,7 +9147,7 @@ export class StaticDeltaProjector {
         throw error
       }
     })
-    this.workspaceTails.set(workspace, task.then(() => undefined, () => undefined))
+    this.workspaceTails.set(workspace, task.then(() => { exitTail() }, () => { exitTail() }))
     return task
   }
 
@@ -8308,7 +9263,7 @@ export class StaticDeltaProjector {
   }
 
   /**
-   * T-SUM-0b: read the listed historical segments of a chain from their
+   * read the listed historical segments of a chain from their
    * DOCUMENTS, for the segments that have no snapshot in memory.
    *
    * Only a segment whose queue shows nothing pending is read. Its content is
@@ -8377,7 +9332,7 @@ export class StaticDeltaProjector {
     return settled
   }
 
-  /** T-SUM-0b: a pass of a CURRENT head stopped at `!ready`. Recorded for the
+  /** a pass of a CURRENT head stopped at `!ready`. Recorded for the
    * gauge at once, logged once the head has been blocked for
    * `STATIC_OVERLAY_NOT_READY_WARN_AFTER_MS`, at most once per
    * `STATIC_OVERLAY_NOT_READY_WARN_INTERVAL_MS`. Re-blocks are the passes
@@ -8437,6 +9392,22 @@ export class StaticDeltaProjector {
     return { heads, oldestAgeMs: oldest === null ? null : Math.max(0, now - oldest) }
   }
 
+  /** the longest overlay chain (ModelMeta `edits*ShardUrls`, as the
+   * fold scheduler reads it) among the workspaces this projector owns, per
+   * collection — the same in-memory list `scheduleOverlayChainFolds` judges,
+   * so a fold that stops running is what makes it grow. */
+  overlayChainSnapshot(): { object: number; connection: number } {
+    const longest = { object: 0, connection: 0 }
+    for (const metaDescriptor of this.descriptors.values()) {
+      if (metaDescriptor.kind !== 'model-meta' || !this.ownsWorkspace(metaDescriptor)) continue
+      const state = this.overlayState.get(keyOf(metaDescriptor))
+      if (!state) continue
+      longest.object = Math.max(longest.object, state.objectDocumentIds.length)
+      longest.connection = Math.max(longest.connection, state.connectionDocumentIds.length)
+    }
+    return longest
+  }
+
   /** What `/metrics` publishes about the deferrals: how many overlay
    * documents wait for their ModelMeta state, and the age of the oldest. */
   deferredOverlaySnapshot(now = Date.now()): { overlays: number; oldestAgeMs: number | null } {
@@ -8467,7 +9438,7 @@ export class StaticDeltaProjector {
       const descriptor = this.descriptors.get(documentId)
       const handle = this.listened.get(documentId)?.handle
       if (!descriptor || !handle) continue
-      // T-ZEROWM-3 (1): a deferred pass is re-run from the
+      // the zero-watermark fixes (1): a deferred pass is re-run from the
       // ModelMeta pass (at boot or a tick) — a recovery like the others, so
       // under the same lease, on a handle the Repo still holds (a dead one is
       // left owed for `recoverChangedDocuments`).
@@ -8517,20 +9488,30 @@ export class StaticDeltaProjector {
     action: (tx: Queryable) => Promise<void>,
   ): Promise<boolean> {
     const workspace = keyOf(descriptor)
+    // the pass it belongs to, captured as it is queued.
+    const pass = this.passScope.getStore()
     const previous = this.workspaceTails.get(workspace) ?? Promise.resolve()
-    const task = previous.then(() => this.transactionNow(descriptor, action))
+    const task = previous.then(() => this.transactionNow(descriptor, action, pass))
     this.workspaceTails.set(workspace, task.then(() => undefined, () => undefined))
     return task
   }
 
   /** {@link transactionOnly}'s body, WITHOUT queueing on the workspace's tail:
-   * only for a caller already running in that tail's slot (`publish`'s
-   * gate) — queueing there would wait for itself. */
+   * only for a caller already running in that tail's slot (`publish`'s gate,
+   * second review M-2) — queueing there would wait for itself.
+   * `pass`, the pass it belongs to — by default the one whose
+   * async context calls it. A fenced pass's transaction rolls back, and
+   * {@link StaleStaticPassError} propagates (not a quiet `false`: the pass
+   * must not go on to its next step as if this one had merely been refused). */
   private async transactionNow(
     descriptor: StaticDocumentDescriptor,
     action: (tx: Queryable) => Promise<void>,
+    pass: PassFence | undefined = this.passScope.getStore(),
   ): Promise<boolean> {
-    {
+    // not one statement for a fenced pass (see `publish`).
+    this.assertPassCurrent(pass)
+    const exitTail = this.enterTail(pass)
+    try {
       if (!this.ownsWorkspace(descriptor)) return false
       const expectedFence = this.ownership?.enabled
         ? this.ownership.fencingToken(descriptor)
@@ -8544,7 +9525,7 @@ export class StaticDeltaProjector {
       let bookTx: Queryable | undefined
       try {
         await withReadModelProjectionTransaction(this.db, descriptor, 'static', async (tx) => {
-          // T-ZEROWM-3: THIS transaction's book updates, in a list of its own
+          // THIS transaction's book updates, in a list of its own
           // (a rolled-back one's are dropped with its list), unregistered from
           // the pooled client once the transaction is over (`forgetBookTx`).
           this.afterCommit.set(tx, committed)
@@ -8552,7 +9533,8 @@ export class StaticDeltaProjector {
           await this.assertPlaneAndOwnership(tx, descriptor, expectedFence)
           await action(tx)
           await this.assertPlaneAndOwnership(tx, descriptor, expectedFence)
-        })
+        // THE barrier, synchronous and right before COMMIT.
+        }, { beforeCommit: () => this.assertPassCurrent(pass) })
         this.forgetBookTx(bookTx, committed)
         this.runAfterCommit(committed)
         return true
@@ -8569,6 +9551,8 @@ export class StaticDeltaProjector {
         this.notePlaneLost(descriptor)
         return false
       }
+    } finally {
+      exitTail()
     }
   }
 
@@ -8755,6 +9739,102 @@ export class StaticDeltaProjector {
       throw new Error('Static read-model projection fencing rejected a stale owner')
     }
   }
+}
+
+/**
+ * what a static publish of `kind` says about the four seals.
+ *
+ * MAINTAINED, the kinds whose rows the action writes: their seal is carried
+ * with the recorder's delta (`IdSetDeltaRecorder`, bound to the publish's
+ * transaction). UNCHANGED, the others: carried as they are — and with a
+ * delta too if a writer recorded one anyway, the recorder being the truth.
+ * Every id change of the static plane goes through the recording writers
+ * (`upsertObjects`, `deleteObjects`, `upsertConnections`,
+ * `deleteConnections`, `upsertGroups`, `deleteGroups`, `upsertDiagrams`,
+ * `deleteDiagrams`); a write that bypassed them would leave a seal that
+ * MISMATCHES the table, never one that matches rows it does not describe.
+ *
+ * No `digests` and no `defects`: a publish reads one document. Only the cold
+ * build (`staticColdBuild.ts`), a full extraction, seals.
+ */
+export function staticPublishIntegrity(kind: ProjectionKind): ProjectionIntegrity | undefined {
+  switch (kind) {
+    case 'object_shard':
+      return { unchanged: ['connection', 'group', 'diagram'], maintained: ['object'] }
+    case 'connection_shard':
+      return { unchanged: ['object', 'group', 'diagram'], maintained: ['connection'] }
+    case 'metadata':
+      // Groups upserted and deleted, tombstoned objects, connections and
+      // diagrams deleted.
+      return { maintained: ['object', 'connection', 'group', 'diagram'] }
+    case 'registry':
+      return { unchanged: ['object', 'connection', 'group'], maintained: ['diagram'] }
+    default:
+      // A kind this table does not know is invalidated, not carried.
+      return undefined
+  }
+}
+
+/** The stamp of one static publish, in its transaction, BEFORE
+ * `completeReadModelProjection` (the pre-state `stampProjectionIntegrity`'s
+ * generation rule needs), under a SAVEPOINT so bookkeeping never rolls back
+ * the projection — the ordinary runner's shape (`projectorService.ts`). */
+async function stampStaticPublishIntegrity(
+  tx: Queryable,
+  key: WorkspaceKey,
+  generation: number,
+  kind: ProjectionKind,
+  recorder: IdSetDeltaRecorder,
+): Promise<void> {
+  const sealed = withRecordedDeltas(staticPublishIntegrity(kind), recorder)
+  if (!hasIntegrityToStamp(sealed)) {
+    // Nothing declared: every kind the publish may have moved stops being
+    // comparable at once (a stale `g` would do it too; this says it).
+    await invalidateContentDigests(tx, key, kindsChangedWithoutStamp(sealed, recorder.touched()))
+    return
+  }
+  await tx.query('SAVEPOINT read_model_integrity')
+  try {
+    await stampProjectionIntegrity(tx, key, generation, sealed!)
+  } catch (error) {
+    await tx.query('ROLLBACK TO SAVEPOINT read_model_integrity')
+    console.error('[read-model] static integrity stamp failed; projection kept', error)
+  }
+  await tx.query('RELEASE SAVEPOINT read_model_integrity')
+}
+
+/** run `write` — which moves the generation INSIDE `tx`
+ * (`advanceReadModelGenerationWithinTransaction`) — with the id-set recorder
+ * bound, then carry the seals from the generation the row held before it
+ * (`carryContentDigestsInTransaction`). For the two static writes that are
+ * not publishes: the C4-parent repair and the retired-diagram removal. */
+async function withCarriedSeals<T>(
+  tx: Queryable,
+  key: WorkspaceKey,
+  write: () => Promise<T>,
+): Promise<T> {
+  const { rows } = await tx.query<{ projected_generation: string; observed_generation: string }>(
+    `SELECT projected_generation::text AS projected_generation, observed_generation::text AS observed_generation
+       FROM read_model_projection_state
+      WHERE landscape_id = $1 AND version_id = $2`,
+    [key.landscapeId, key.versionId],
+  )
+  const observedBefore = rows[0]?.observed_generation
+  const recorder = new IdSetDeltaRecorder()
+  const result = await withIdSetDeltaRecorder(tx, recorder, write)
+  const from = rows[0]?.projected_generation
+  if (from === undefined) return result
+  // Nothing recorded and no generation allocated (a consistent workspace's
+  // repair, every attach): nothing to carry, so no UPDATE of the state row
+  // (reviews N7/N9 — the repair stays the read-only pass it is documented as).
+  const { rows: after } = await tx.query<{ observed_generation: string }>(
+    `SELECT observed_generation::text AS observed_generation FROM read_model_projection_state
+      WHERE landscape_id = $1 AND version_id = $2`,
+    [key.landscapeId, key.versionId],
+  )
+  if (!recorder.touched().length && after[0]?.observed_generation === observedBefore) return result
+  await carryContentDigestsInTransaction(tx, key, Number(from), recorder.deltasByKind())
+  return result
 }
 
 /** The diagram ids THIS registry shard carried at its last projection.

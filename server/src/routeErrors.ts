@@ -30,6 +30,7 @@ import {
   DocumentTemporarilyUnavailableError,
 } from './readModel/documentResolution.js'
 import { ReadModelCursorError } from './readModel/cursor.js'
+import { WorkspacePreparingError } from './readModel/staticWorkspace.js'
 import { dependencyOutageResponse } from './runtime/dependencyOutageResponse.js'
 
 export interface RouteErrorResponse {
@@ -50,6 +51,17 @@ export function routeErrorResponse(err: unknown): RouteErrorResponse {
       status: 503,
       headers: { 'Retry-After': '2' },
       body: { error: 'document not available yet', retryable: true },
+    }
+  }
+  if (err instanceof WorkspacePreparingError) {
+    // a summary copy still being prepared. Not a fault and not gone:
+    // the version exists, its rows are being built, the client waits. A copy
+    // that FAILED is not retryable — the user deletes it.
+    const preparing = err.state === 'preparing'
+    return {
+      status: 409,
+      ...(preparing ? { headers: { 'Retry-After': '5' } } : {}),
+      body: { error: 'workspace is being prepared', preparing, copyState: err.state, retryable: preparing },
     }
   }
   if (err instanceof DocumentPermanentlyUnavailableError) {

@@ -72,6 +72,7 @@ import { observeAutomergeBackgroundSaveErrors } from './automergeBackgroundSave.
 import { drainAutomergeResources, runShutdownSteps } from './automergeDrain.js'
 import { automergeShutdownSteps, residencyStorageProbe, syncServerStorageAdapterOptions } from './automergeStorageWiring.js'
 import { FairInboundQueue, inboundFrameBatchSize } from './fairInboundQueue.js'
+import { summaryBirthPending } from './maintenance/summaryBirthSchema.js'
 import {
   createDiagramPresenceGate,
   normalizePresenceIdentity,
@@ -155,7 +156,7 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
   /** Told the sender and document of every sync/request message AFTER every
    * gate let it through, at the moment it is handed to the Repo — so a frame a
    * gate drops is never reported. Without sync cells this is how residency
-   * follows the live workspace (`buildAcceptedFrameResidency`; T-ORD-UNATTACHED).
+   * follows the live workspace (`buildAcceptedFrameResidency`; the unattached-head fix).
    * Must be synchronous and cheap; a throw is logged and never stops the frame. */
   acceptedDocumentMessage: ((peerId: string, documentId: string) => void) | null = null
   private acceptedHookFailureLoggedAt = -Infinity
@@ -238,7 +239,7 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
     this.transportTelemetry?.observeBuffered(socket.bufferedAmount || 0)
   }
 
-  /** T-SUM-1 milestone D: make one peer start a NEW sync session.
+  /** make one peer start a NEW sync session.
    * Used when a fenced change set could not be recorded: the fence
    * acknowledged nothing, the peer's sync state counts those changes as sent,
    * and only a new session resends them. 1013 is "try again later" — the
@@ -491,7 +492,7 @@ export async function createEmptyRoot(
   // in its shard-url list). `writeBatchIds` from birth: the client's first push
   // created it lazily, so two people's first edits on a new landscape each
   // created a list and Automerge kept one — the other batch id vanished
-  // (`server/qa/loadUsersCore.mjs` records the fresh head's shape, T-G1c; the
+  // (`server/qa/loadUsersCore.mjs` records the fresh head's shape, an earlier change; the
   // one-list-survives merge is measured in modelMeta.test.ts).
   const objectShard = create({ objects: {}, writeBatchIds: [] as string[] })
   await objectShard.whenReady()
@@ -886,7 +887,7 @@ export function buildOwnershipWriteCheck(deps: {
 }
 
 /**
- * RESIDENCY FOLLOWS THE LIVE WORKSPACE, WITHOUT SYNC CELLS (T-ORD-UNATTACHED).
+ * RESIDENCY FOLLOWS THE LIVE WORKSPACE, WITHOUT SYNC CELLS.
  *
  * The ownership gate above tells the residency of every frame on an owned
  * workspace, but it only exists when sync cells are on. Without cells the
@@ -962,7 +963,7 @@ export async function startAutomergeSync(
      * ownership gate, for owned workspaces only; without cells, by
      * `buildAcceptedFrameResidency`, for every frame the gates accepted — a
      * full-model client never reads, so "reads already ensure" did not hold
-     * (T-ORD-UNATTACHED). */
+     *. */
     readModelResidency?: LiveWorkspaceResidency
   } = {},
 ): Promise<{
@@ -973,7 +974,7 @@ export async function startAutomergeSync(
   storageFenceSnapshot: () => StorageFenceSnapshot
   storageFenceRejectionCount: () => number
   /** The Repo's adapter's on-demand snapshot compaction of one document
-   * (G4-16f diagnosis F1/F2), for the compaction pass's base shards. */
+   *, for the compaction pass's base shards. */
   compactDocumentStorage: (documentId: string, doc: Automerge.Doc<unknown>) => Promise<SnapshotCompactionOutcome>
   /** Null when no doc index is configured — which no boot does since
    * 2026-10-16 (the index is built at every stage); kept nullable for callers. */
@@ -981,7 +982,7 @@ export async function startAutomergeSync(
   residency: AutomergeResidencyLeases
   setPinnedCoreDocument: (owner: string, documentId?: string) => void
   forgetDocumentRequests: (documentId: string) => void
-  /** T-SUM-1 exit (4): start (or, with null, stop) forwarding the change sets
+  /** start (or, with null, stop) forwarding the change sets
    * the baseline fence drops — recorded in SQL, then `onRecorded` schedules
    * the forward (`StaticDeltaProjector.noteFencedChanges`). */
   setFencedChangeForwarding: (onRecorded: ((key: WorkspaceKey, documentId: string) => void) | null) => void
@@ -1083,7 +1084,7 @@ export async function startAutomergeSync(
   // seam test (like `installDenyLedgerReleaseGuard`) is used instead of another
   // ref, because no test boots this function and a ref's wiring lines would be
   // pinned by nothing.
-  // Saves and removals on their own tagged, bounded pool (G4-16d,
+  // Saves and removals on their own tagged, bounded pool (the large-workspace read-model work,
   // `storageWritePoolConfig`); reads stay on the primary pool.
   const storageAdapter = new PostgresStorageAdapter(syncServerStorageAdapterOptions({
     writeDb: storageWritePool,
@@ -1414,7 +1415,7 @@ export async function startAutomergeSync(
     adapter.baselineWriteFence = createSyncWriteGate({
       stage: () => 'on',
       canWrite: buildBaselineWriteFence(pool, { onFault: reportFenceFault }),
-      // T-SUM-1 exit (4): the dropped change set goes to the server-side
+      // the dropped change set goes to the server-side
       // forwarder (`readModel/fencedForward.ts`) once the read-model
       // projector exists (`setFencedChangeForwarding`); until then it is
       // dropped as before, and the writer resends it on its next session.
@@ -1596,6 +1597,27 @@ export async function startAutomergeSync(
               return
             }
             console.warn(JSON.stringify({ event: 'sync.cell.route_dual_miss' }))
+          }
+        }
+        // a born-summary workspace whose promotion is still owed
+        // is not served yet (its root is refused too). A socket bound to it
+        // could know none of its documents, but the promotion's peer census
+        // counts it, and a tab deep-linked there would hold the birth up for
+        // as long as it stays open (measured on the two-cell bench,
+        // an internal measurement record). 409, like the root; the client's
+        // reconnect retries it. FAIL OPEN: an unreadable answer serves the
+        // socket as before — the census still protects the promotion.
+        if (workspace) {
+          let pending = false
+          try {
+            pending = await summaryBirthPending(pool, workspace)
+          } catch (error) {
+            console.warn('[automerge] born-summary check failed on an upgrade (served as before):', error)
+          }
+          if (pending) {
+            console.warn(JSON.stringify({ event: 'sync.cell.route_rejected', reason: 'workspace-preparing' }))
+            rejectUpgrade(upgradeSocket, 409)
+            return
           }
         }
         const accessCompletedAt = performance.now()
@@ -1784,7 +1806,7 @@ export async function startAutomergeSync(
   // it) re-walks its workspace: see `WorkspaceDocIndex.noteDocumentMessage`.
   if (docIndex) adapter.documentMessage = (documentId) => docIndex.noteDocumentMessage(documentId)
   // Without cells, every workspace is this process's: residency follows every
-  // accepted frame (T-ORD-UNATTACHED). With cells the ownership gate does it,
+  // accepted frame. With cells the ownership gate does it,
   // for owned workspaces only — installing this too would ask the fleet for
   // workspaces this cell does not own (refused, but each refusal releases
   // the key and counts the frame twice).

@@ -9,6 +9,8 @@
       "loadError": "Impossible de charger les objets du modèle.",
       "retry": "Réessayer",
       "partialOffline": "Hors connexion, les résultats sont limités au working set présent sur cet appareil.",
+      "completeOffline": "Hors connexion — copie complète de cette version à la génération {{generation}}, prise le {{date}}. Les modifications faites depuis par d'autres n'y figurent pas.",
+      "completeOfflineUndated": "Hors connexion — copie complète de cette version à la génération {{generation}}. Les modifications faites depuis par d'autres n'y figurent pas.",
       "expand": "Développer {{name}}",
       "collapse": "Réduire {{name}}",
       "inDiagram": "déjà dans le diagramme",

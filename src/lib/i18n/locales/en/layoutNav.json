@@ -51,7 +51,18 @@
       "versionHoverHint": "Hover a version to rename, duplicate, set default, or delete.",
       "confirmDeleteLandscape": "Delete landscape “{{name}}”?\n\nThis permanently removes the landscape and ALL its versions.",
       "confirmDeleteVersion": "Delete version “{{label}}”?\n\nThis can't be undone.",
-      "copySuffix": "{{label}} copy"
+      "copySuffix": "{{label}} copy",
+      "preparingBadge": "Preparing…",
+      "preparingHint": "This copy is being prepared. It can be opened once it is ready.",
+      "preparingNotice": "“{{label}}” is being prepared. It will be ready to open here in a few minutes — you can keep working.",
+      "copyFailedBadge": "Copy failed",
+      "copyFailedHint": "This copy could not be prepared. Delete it and try again.",
+      "enterpriseWorkspace": "Enterprise workspace (summary)",
+      "enterpriseWorkspaceHint": "For a large landscape: the server owns the registry and serves the lists. An operator decision; a demotion can undo it.",
+      "enterprisePreparing": "“{{name}}” is being prepared as an enterprise workspace by the server. It opens here by itself once ready — you can keep working.",
+      "enterprisePreparingHint": "This enterprise workspace is being prepared. It can be opened once it is ready.",
+      "enterpriseRefused": "“{{name}}” was created as an ORDINARY workspace: its promotion to the enterprise regime was refused ({{reason}}). An operator can promote it later.",
+      "enterpriseFailed": "“{{name}}” was created as an ORDINARY workspace: its promotion to the enterprise regime failed ({{reason}}). An operator can promote it later."
     },
     "shell": {
       "showNavigation": "Show navigation",
@@ -196,7 +207,6 @@
       "existsInDiagrams_one": "Exists in {{count}} diagram",
       "existsInDiagrams_other": "Exists in {{count}} diagrams",
       "multipleSelected": "Multiple selected ({{count}})",
-      "noTechnologies": "No technologies",
       "removeTechnologyFrom_one": "Remove {{technology}} from {{count}} shape",
       "removeTechnologyFrom_other": "Remove {{technology}} from {{count}} shapes",
       "removeTechnologyIconConflict_one": "{{technology}} supplies the icon explicitly chosen for {{count}} of the selected shapes. Remove it there too and clear that icon?",

@@ -47,6 +47,43 @@ describe('mergeRegistryMetaOverRow (static registry-shard projection)', () => {
     expect(mergeRegistryMetaOverRow(afterDocClear, staleMeta)).not.toHaveProperty('objectScopes')
   })
 
+  it('the registry-head composition fix: never lets a stale stub revert a composition the doc projection wrote', () => {
+    // The creation's stub, then a placement made after a reload: only the doc moved.
+    const afterDoc = mergeDiagramDocOverRow(
+      { id: 'd1', name: 'D', docUrl: 'automerge:abc', objectIds: ['a'], connectionIds: [], groupIds: [] },
+      { id: 'd1', name: 'D', objectIds: ['a', 'b'], connectionIds: ['c'], groupIds: ['g'] }, 'd1',
+    )
+    const staleStub = { id: 'd1', name: 'D', docUrl: 'automerge:abc', objectIds: ['a'], connectionIds: [], groupIds: [] }
+    expect(mergeRegistryMetaOverRow(afterDoc, staleStub)).toMatchObject({
+      objectIds: ['a', 'b'], connectionIds: ['c'], groupIds: ['g'],
+    })
+  })
+
+  it('the registry-head composition fix: an EMPTY composition the doc wrote is kept too (QA mutant m08)', () => {
+    const row = { id: 'd1', docUrl: 'automerge:abc', objectIds: [], connectionIds: [], groupIds: [] }
+    expect(mergeRegistryMetaOverRow(row, { id: 'd1', docUrl: 'automerge:abc', objectIds: ['a'], connectionIds: ['c'], groupIds: ['g'] }))
+      .toMatchObject({ objectIds: [], connectionIds: [], groupIds: [] })
+  })
+
+  it('the registry-head composition fix: a brand-new row takes the stub composition (nothing else holds it yet)', () => {
+    expect(mergeRegistryMetaOverRow(undefined, { id: 'd1', objectIds: ['a'], connectionIds: ['c'], groupIds: ['g'] }))
+      .toMatchObject({ objectIds: ['a'], connectionIds: ['c'], groupIds: ['g'] })
+  })
+
+  it('the registry-head composition fix: a row with no composition key at all takes the stub one, per field', () => {
+    const merged = mergeRegistryMetaOverRow({ id: 'd1', name: 'base', objectIds: ['a'], connectionIds: null },
+      { id: 'd1', docUrl: 'automerge:abc', objectIds: ['x'], connectionIds: ['c'], groupIds: ['g'] })
+    expect(merged).toMatchObject({ objectIds: ['a'], connectionIds: ['c'], groupIds: ['g'] })
+  })
+
+  it('the registry-head composition fix: a stub naming no document keeps owning its composition (the cold build reads it alone)', () => {
+    const row = { id: 'd1', name: 'D', objectIds: ['a'], connectionIds: [], groupIds: [] }
+    for (const docUrl of [undefined, '']) {
+      expect(mergeRegistryMetaOverRow(row, { id: 'd1', name: 'D', docUrl, objectIds: ['a', 'b'], connectionIds: ['c'], groupIds: ['g'] }))
+        .toMatchObject({ objectIds: ['a', 'b'], connectionIds: ['c'], groupIds: ['g'] })
+    }
+  })
+
   it('keeps the doc-projected overrides and still takes every other meta field', () => {
     const row = { id: 'd1', name: 'Old', objectScopes: { web: 'internal' } }
     const merged = mergeRegistryMetaOverRow(row, { id: 'd1', name: 'Renamed', objectScopes: { web: 'external' } })

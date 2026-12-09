@@ -48,7 +48,7 @@ import {
   type PlacementLayoutSpace,
 } from '../lib/automerge/placementIntents'
 import { currentWorkspaceRef, subscribeWorkspaceRef, workspaceRefKey } from '../lib/automerge/workspace'
-import { workspaceKvStore } from '../lib/modelQuery/kvStore'
+import { durabilityKvStore } from '../lib/automerge/durabilityNamespace'
 import { executePlan, planApply, selectionOnDiagram, type Direction } from '../lib/history/applyDiff'
 import type { ModelDiff } from '../lib/history/modelDiff'
 import { undoHistory, type ApplyOutcome } from '../lib/history/undoHistory'
@@ -1040,7 +1040,7 @@ interface ModelState {
   /** Diagram ids currently tombstoned in `ModelMeta.deletedDiagramIds`, as the
    *  bridge last read them (local intents included), PLUS the session-created
    *  diagrams whose removal the bridge expressed in the summary write head —
-   *  a durable deletion that is deliberately not a tombstone (T-DIAGDEF (1)).
+   *  a durable deletion that is deliberately not a tombstone (the diagram-definition fixes (1)).
    *  Read it as "deleted, durably", not as "in ModelMeta". The diagram list is served
    *  by the SERVER under a summary registry, so a module-level memo would
    *  re-render nothing — this has to be reactive store state. Written only
@@ -1072,7 +1072,7 @@ interface ModelState {
     connections?: ConnectionBatchUpdate[]
   }) => void
   addConnection: (conn: Omit<Connection, 'id'>) => string
-  /** G4-16f: re-create entities ANOTHER user deleted, under their own
+  /** re-create entities ANOTHER user deleted, under their own
    * ids (the batch re-apply's "re-create deleted object"). An id already
    * present is skipped; a connection whose endpoint is absent is skipped. */
   restoreDeletedEntities: (entities: { objects?: C4Object[]; connections?: Connection[]; groups?: Group[] }) => void
@@ -1301,8 +1301,8 @@ function recordPlacementIntent(
     // Leading edge for a key not yet journaled (phase B): the first record of
     // a drag used to live only in tab memory for up to the debounce window,
     // and a hard kill fires no pagehide. Re-records still coalesce.
-    if (newKeys) persistPlacementIntentsNow(workspaceKvStore(), workspaceKey)
-    else schedulePersistPlacementIntents(workspaceKvStore(), workspaceKey)
+    if (newKeys) persistPlacementIntentsNow(durabilityKvStore(), workspaceKey)
+    else schedulePersistPlacementIntents(durabilityKvStore(), workspaceKey)
   }
   return revision
 }

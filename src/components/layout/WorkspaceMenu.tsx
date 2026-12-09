@@ -19,8 +19,10 @@ import {
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../lib/utils'
 import { CURRENT_VERSION_ID } from '../../lib/automerge/workspace'
-import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { bornLandscapeVersion, useWorkspaceStore } from '../../stores/workspaceStore'
 import { useModelStore } from '../../stores/modelStore'
+import { useAuthStore } from '../../stores/authStore'
+import { versionUnavailable } from '../../lib/landscapes/versionStatus'
 
 /**
  * Workspace context for the top header mega-menu: switch between
@@ -47,12 +49,18 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
   // its controls once they switch into it.
   const workspaceReadOnly = useModelStore((s) => s.workspaceReadOnly)
   const canManage = !workspaceReadOnly
+  // « espace entreprise » at creation is an OPERATOR decision — offered to a platform admin only; the server refuses anyone else.
+  const canChooseSummary = useAuthStore((s) => s.user?.isPlatformAdmin === true)
+  const [newLsSummary, setNewLsSummary] = useState(false)
 
   const ref = useWorkspaceStore((s) => s.ref)
   const landscapes = useWorkspaceStore((s) => s.landscapes)
   const loading = useWorkspaceStore((s) => s.loading)
   const busy = useWorkspaceStore((s) => s.busy)
   const error = useWorkspaceStore((s) => s.error)
+  const preparingNotice = useWorkspaceStore((s) => s.preparingNotice)
+  const bornPending = useWorkspaceStore((s) => s.bornPending)
+  const bornRefused = useWorkspaceStore((s) => s.bornRefused)
   const load = useWorkspaceStore((s) => s.load)
   const switchTo = useWorkspaceStore((s) => s.switchTo)
   const newLandscape = useWorkspaceStore((s) => s.newLandscape)
@@ -93,8 +101,13 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
     const n = newLsName.trim()
     if (!n) return
     setNewLsName('')
-    await newLandscape(n)
-    onClose()
+    const summary = canChooseSummary && newLsSummary
+    const landed = await newLandscape(n, summary ? { summary: true } : undefined)
+    // The choice is one creation's: never carried over to the next one.
+    setNewLsSummary(false)
+    // an enterprise workspace being prepared (or refused) keeps the
+    // menu open on its « En préparation… » notice (or its message).
+    if (landed || !summary) onClose()
   }
   const addVersion = async () => {
     const l = newVerLabel.trim()
@@ -104,8 +117,10 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
     onClose()
   }
   const duplicateVersion = async (versionId: string, label: string) => {
-    await newVersion(ref.landscapeId, t('layoutNav.workspaceMenu.copySuffix', { label }), versionId)
-    onClose()
+    const landed = await newVersion(ref.landscapeId, t('layoutNav.workspaceMenu.copySuffix', { label }), versionId)
+    // the copy of a summary workspace is PREPARED asynchronously —
+    // nothing was switched, and the menu stays open on its "preparing" row.
+    if (landed || useWorkspaceStore.getState().error) onClose()
   }
   const doMakeDefault = async (versionId: string) => {
     await makeDefault(ref.landscapeId, versionId)
@@ -174,6 +189,9 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
           {landscapes.map((l) => {
             const isRenaming = renaming?.type === 'landscape' && renaming.id === l.id
             const isActive = l.id === ref.landscapeId
+            // an « espace entreprise » its owner cell is still
+            // promoting — listed, labelled, not openable.
+            const landscapePreparing = bornLandscapeVersion(landscapes, l.id)?.status === 'preparing'
             return (
               <div key={l.id} data-testid={`landscape-row-${l.id}`} className={cn('group flex items-center gap-1 px-3 py-1.5 rounded-md hover:bg-surface-50', isActive && !isRenaming && 'bg-accent-subtle')}>
                 {isRenaming ? renameInput : (
@@ -182,10 +200,17 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
                       data-testid="landscape-switch"
                       data-landscape-id={l.id}
                       onClick={() => void doSwitchLandscape(l.id)}
-                      disabled={busy}
-                      className={cn('flex items-center gap-2 min-w-0 flex-1 text-left text-[12px]', isActive ? 'text-accent' : 'text-fg-secondary')}
+                      disabled={busy || landscapePreparing}
+                      title={landscapePreparing ? t('layoutNav.workspaceMenu.enterprisePreparingHint') : undefined}
+                      className={cn('flex items-center gap-2 min-w-0 flex-1 text-left text-[12px] disabled:cursor-not-allowed', isActive ? 'text-accent' : 'text-fg-secondary', landscapePreparing && 'text-fg-subtle')}
                     >
                       <span className="truncate">{l.name}</span>
+                      {landscapePreparing && (
+                        <span data-testid={`landscape-preparing-${l.id}`} className="flex items-center gap-1 text-[10px] text-fg-subtle shrink-0">
+                          <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                          {t('layoutNav.workspaceMenu.preparingBadge')}
+                        </span>
+                      )}
                       {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
                     </button>
                     {canManage && (
@@ -230,6 +255,38 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
               </button>
             </div>
           )}
+          {canManage && canChooseSummary && (
+            <label className="flex items-start gap-2 px-3 pt-1.5 text-[11px] text-fg-secondary cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="new-landscape-summary"
+                checked={newLsSummary}
+                onChange={(e) => setNewLsSummary(e.target.checked)}
+                disabled={busy}
+                className="mt-0.5"
+              />
+              <span>
+                <span className="font-medium">{t('layoutNav.workspaceMenu.enterpriseWorkspace')}</span>
+                <span className="block text-[10px] text-fg-subtle">{t('layoutNav.workspaceMenu.enterpriseWorkspaceHint')}</span>
+              </span>
+            </label>
+          )}
+          {bornPending && (
+            <p data-testid="new-landscape-summary-preparing" role="status" className="flex items-center gap-1.5 px-3 pt-1.5 text-[11px] text-fg-secondary">
+              <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+              {t('layoutNav.workspaceMenu.enterprisePreparing', { name: bornPending.name })}
+            </p>
+          )}
+          {bornRefused && (
+            <p data-testid="new-landscape-summary-refused" role="alert" className="px-3 pt-1.5 text-[11px] text-error-text">
+              {t(bornRefused.failed ? 'layoutNav.workspaceMenu.enterpriseFailed' : 'layoutNav.workspaceMenu.enterpriseRefused', {
+                name: bornRefused.name, reason: bornRefused.reason,
+              })}
+            </p>
+          )}
+          {error && error !== 'version-preparing' && error !== 'version-copy-failed' && (
+            <p data-testid="new-landscape-error" className="px-3 pt-1.5 text-[11px] text-error-text">{error}</p>
+          )}
         </div>
       )}
 
@@ -268,6 +325,9 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
             const isActive = !followingDefault && v.id === ref.versionId
             const isDefault = v.id === activeLandscape?.defaultVersionId
             const isRenaming = renaming?.type === 'version' && renaming.id === v.id
+            // a summary copy being prepared, or whose copy failed —
+            // listed, honestly labelled, and not openable.
+            const unavailable = versionUnavailable(v)
             return (
               <div key={v.id} data-testid={`version-row-${v.id}`} data-default={isDefault ? 'true' : 'false'} data-active={isActive ? 'true' : 'false'} className={cn('group flex items-center gap-1 px-3 py-1.5 rounded-md hover:bg-surface-50', isActive && !isRenaming && 'bg-accent-subtle')}>
                 {isRenaming ? renameInput : (
@@ -275,11 +335,24 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
                     <button
                       data-testid="version-switch"
                       onClick={() => void doSwitchVersion(v.id)}
-                      disabled={busy}
-                      className={cn('flex items-center gap-2 min-w-0 flex-1 text-left text-[12px]', isActive ? 'text-accent' : 'text-fg-secondary')}
+                      disabled={busy || Boolean(unavailable)}
+                      title={unavailable === 'preparing' ? t('layoutNav.workspaceMenu.preparingHint')
+                        : unavailable === 'copy-failed' ? t('layoutNav.workspaceMenu.copyFailedHint') : undefined}
+                      className={cn('flex items-center gap-2 min-w-0 flex-1 text-left text-[12px] disabled:cursor-not-allowed', isActive ? 'text-accent' : 'text-fg-secondary', unavailable && 'text-fg-subtle')}
                     >
                       <span className="truncate">{v.label}</span>
                       {isDefault && <span className="text-[10px] text-fg-subtle shrink-0">{t('layoutNav.workspaceMenu.defaultBadge')}</span>}
+                      {unavailable === 'preparing' && (
+                        <span data-testid={`version-preparing-${v.id}`} className="flex items-center gap-1 text-[10px] text-fg-subtle shrink-0">
+                          <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                          {t('layoutNav.workspaceMenu.preparingBadge')}
+                        </span>
+                      )}
+                      {unavailable === 'copy-failed' && (
+                        <span data-testid={`version-copy-failed-${v.id}`} className="text-[10px] text-error-text shrink-0">
+                          {t('layoutNav.workspaceMenu.copyFailedBadge')}
+                        </span>
+                      )}
                       {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
                     </button>
                     {canManage && (
@@ -287,13 +360,13 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
                         <button onClick={() => startRename('version', v.id, v.label)} disabled={busy} title={t('layoutNav.workspaceMenu.renameVersion')} className={iconBtn}>
                           <Pencil className="w-3 h-3" />
                         </button>
-                        <button data-testid="version-duplicate" onClick={() => void duplicateVersion(v.id, v.label)} disabled={busy} title={t('layoutNav.workspaceMenu.duplicateVersion')} className={iconBtn}>
+                        <button data-testid="version-duplicate" onClick={() => void duplicateVersion(v.id, v.label)} disabled={busy || Boolean(unavailable)} title={t('layoutNav.workspaceMenu.duplicateVersion')} className={iconBtn}>
                           <Copy className="w-3 h-3" />
                         </button>
                         <button
                           data-testid={`version-make-default-${v.id}`}
                           onClick={() => void doMakeDefault(v.id)}
-                          disabled={busy || isDefault}
+                          disabled={busy || isDefault || Boolean(unavailable)}
                           title={isDefault ? t('layoutNav.workspaceMenu.isDefaultVersion') : t('layoutNav.workspaceMenu.makeDefault')}
                           className={cn('p-1 rounded hover:bg-surface-100 shrink-0 disabled:opacity-40', isDefault ? 'text-accent' : 'text-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity')}
                         >
@@ -342,7 +415,17 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
             </>
           )}
 
-          {error && <p data-testid="workspace-error" className="px-3 pt-1.5 text-[11px] text-error-text">{error}</p>}
+          {preparingNotice && (
+            <p data-testid="version-preparing-notice" role="status" className="px-3 pt-1.5 text-[11px] text-fg-secondary">
+              {t('layoutNav.workspaceMenu.preparingNotice', { label: preparingNotice })}
+            </p>
+          )}
+          {error && (
+            <p data-testid="workspace-error" className="px-3 pt-1.5 text-[11px] text-error-text">
+              {error === 'version-preparing' ? t('layoutNav.workspaceMenu.preparingHint')
+                : error === 'version-copy-failed' ? t('layoutNav.workspaceMenu.copyFailedHint') : error}
+            </p>
+          )}
         </div>
       )}
     </div>

@@ -4,7 +4,9 @@
       "active": "In progress",
       "merged": "Merged",
       "discarded": "Deleted",
-      "archived": "Archived"
+      "archived": "Archived",
+      "preparing": "Preparing…",
+      "copyFailed": "Copy failed"
     },
     "collection": {
       "object": "Object",
@@ -72,7 +74,10 @@
       "colStatus": "Status",
       "colCreated": "Created",
       "loading": "Loading drafts…",
-      "empty": "No drafts yet — create one to explore future changes in isolation."
+      "empty": "No drafts yet — create one to explore future changes in isolation.",
+      "deepDraft": "Full copy (deep draft)",
+      "deepDraftHint": "Independent of later edits to the live version. Prepared in the background: it opens once ready.",
+      "preparingNotice": "“{{label}}” is being prepared. It will open from this list once ready — you can keep working."
     },
     "merge": {
       "title": "Merge changes",

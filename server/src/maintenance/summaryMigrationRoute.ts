@@ -168,3 +168,88 @@ export const UNATTRIBUTED_ACTOR = 'system:unattributed'
 export function summaryMigrationAuditActor(userId: string | undefined | null): string {
   return userId ?? UNATTRIBUTED_ACTOR
 }
+
+/**
+ * the actor of an OPERATOR SCRIPT run (`npm run promote-summary`,
+ * `demote-summary`, `repair-summary-flag`). Those scripts run with database
+ * credentials and no session, so the only "who" they can name is the account
+ * that ran them. Prefixed so it can never collide with a user id, and never
+ * empty: a missing name is still an attributed script run, not a user.
+ */
+export const OPERATOR_SCRIPT_ACTOR_PREFIX = 'operator-script:'
+
+export function operatorScriptAuditActor(osUser: string | undefined | null): string {
+  const name = typeof osUser === 'string' ? osUser.trim() : ''
+  return `${OPERATOR_SCRIPT_ACTOR_PREFIX}${name || 'unknown'}`
+}
+
+/** The three doors and the audit action each writes. */
+export const SUMMARY_MIGRATION_AUDIT_ACTIONS = {
+  promote: 'platform.promote-summary',
+  demote: 'platform.demote-summary',
+  repair: 'platform.repair-summary-flag',
+} as const
+
+export type SummaryMigrationDoor = keyof typeof SUMMARY_MIGRATION_AUDIT_ACTIONS
+
+/** What each door's APPLIED report carries into its audit line. Structural on
+ * purpose (this module imports no primitive), and the fields are the ones the
+ * routes recorded before the born-summary workspace — unchanged, so an existing audit reader
+ * keeps reading them. */
+export type SummaryMigrationAppliedFacts =
+  | { door: 'promote'; applied: { writeHeadUrl: string; allowListSize: number; diagramCount: number; fenceWaitMs: number }; overridden: { code: string }[] }
+  | { door: 'demote'; applied: { staticRowsDeleted: number }; overridden: { code: string }[] }
+  | { door: 'repair'; applied: { writeHeadUrl: string; adoptedFromAllowList: boolean; diagramCount: number } }
+
+/**
+ * ONE audit line per APPLIED promotion, demotion or flag repair, whichever
+ * door it came through (the HTTP route or the operator script): who
+ * (`actorUserId`), when (`audit_log.at`, the row's `DEFAULT now()`), which
+ * workspace (`targetId`), and `via`. Before the born-summary workspace only the routes wrote
+ * one; a script apply — the only apply a stage-'off' stack has — left none.
+ */
+export function summaryMigrationAuditEvent(args: {
+  actorUserId: string
+  workspace: SummaryMigrationTarget
+  via: 'route' | 'operator-script'
+  facts: SummaryMigrationAppliedFacts
+}): {
+  actorUserId: string
+  action: string
+  targetKind: 'workspace'
+  targetId: string
+  detail: Record<string, unknown>
+} {
+  const { facts } = args
+  let detail: Record<string, unknown>
+  if (facts.door === 'promote') {
+    detail = {
+      writeHeadUrl: facts.applied.writeHeadUrl,
+      allowListSize: facts.applied.allowListSize,
+      diagramCount: facts.applied.diagramCount,
+      fenceWaitMs: facts.applied.fenceWaitMs,
+      // An overridden quiesce is part of the record of what was done.
+      overridden: facts.overridden.map((blocker) => blocker.code),
+    }
+  } else if (facts.door === 'demote') {
+    detail = {
+      staticRowsDeleted: facts.applied.staticRowsDeleted,
+      overridden: facts.overridden.map((blocker) => blocker.code),
+    }
+  } else {
+    detail = {
+      writeHeadUrl: facts.applied.writeHeadUrl,
+      // Which half was missing: an ADOPTED head means this was a crashed
+      // promotion, not a stripped flag.
+      adoptedFromAllowList: facts.applied.adoptedFromAllowList,
+      diagramCount: facts.applied.diagramCount,
+    }
+  }
+  return {
+    actorUserId: args.actorUserId,
+    action: SUMMARY_MIGRATION_AUDIT_ACTIONS[facts.door],
+    targetKind: 'workspace',
+    targetId: `${args.workspace.landscapeId}/${args.workspace.versionId}`,
+    detail: { ...detail, via: args.via },
+  }
+}

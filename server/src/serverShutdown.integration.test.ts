@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ZEROWM-2 (2) — THE SHUTDOWN ORDER, MEASURED on `index.ts`'s own sequence
+ * the zero-watermark fixes (2) — THE SHUTDOWN ORDER, MEASURED on `index.ts`'s own sequence
  * (`runGracefulShutdown`, `serverShutdown.ts`) over real resources: a Repo on
  * the real `PostgresStorageAdapter`, the real `AutomergeResidencyLeases`, a
  * started `StaticDeltaProjector` with a pass in flight, the real durable-heads
@@ -90,7 +90,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-2 (2) — the shutdown order, measured (r
   beforeEach(async () => {
     for (const table of [
       'ro_objects', 'ro_connections', 'read_model_static_documents', 'read_model_static_document_queue',
-      'read_model_static_entity_deltas', 'read_model_overlay_segments', 'read_model_overlay_rotations',
+      'read_model_overlay_segments', 'read_model_overlay_rotations',
       'read_model_overlay_batch_acks', 'ro_workspace_stats', 'automerge_document_workspace',
       'read_model_document_watermarks', 'read_model_projection_state', 'read_model_static_document_state',
     ]) {
@@ -350,16 +350,20 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-2 (2) — the shutdown order, measured (r
     const at = (ev: string) => run.events.find((entry) => entry.ev === ev)?.t ?? Number.NaN
     expect(at('static projector stop end'), 'control: the stop returned at its ceiling, before the pass was released').toBeLessThan(at('static pass released'))
     expect(at('pool end end'), 'measured: the pool\'s end waited for the open transaction').toBeGreaterThan(at('static pass released'))
-    expect(run.heldCommitted, 'control: the held pass committed, after the Repo shut down').toBe(true)
-    // Whatever ran on a client once the end began was that transaction, to
-    // its COMMIT (on a slow host it may have committed before: then nothing).
-    if (run.lateTransactionStatements.length) expect(run.lateTransactionStatements.at(-1)).toBe('COMMIT')
+    // `stop()` bumps the epoch of every document with a pass
+    // in flight, so the held pass is fenced at its `beforeCommit` and its
+    // transaction ROLLS BACK (on c163ba56 it committed, after the Repo shut
+    // down). Whatever ran on a client once the end began was that
+    // transaction, to its ROLLBACK (on a slow host it may have ended before:
+    // then nothing).
+    expect(run.heldCommitted, 'the held pass, fenced by the stop, committed nothing').toBe(false)
+    if (run.lateTransactionStatements.length) expect(run.lateTransactionStatements.at(-1)).toBe('ROLLBACK')
     expect(run.evictionsRunningAtRepoShutdown, 'I1').toEqual([])
     expect(run.evictionsAfterRepoShutdown, 'I1').toEqual([])
     expect(run.lateSaves, 'I4').toEqual([])
     expect(run.lateStatements, `I2: no NEW statement or checkout reaches the ended pool (${JSON.stringify(run.events)})`).toEqual([])
     expect(run.lateDecodes, 'I3').toEqual([])
-    // T-ZEROWM-2 through the real sequence. Before the fix this read '0'.
+    // the zero-watermark fixes through the real sequence. Before the fix this read '0'.
     expect(run.heldCertificate, 'control: the head has a certificate row (its first pass)').not.toBeNull()
     expect(run.heldCertificate, 'the overdue pass wrote no refusal 0 for the head the stop evicted').not.toBe('0')
     expect(run.heldOwed, 'it left the head owed, for the next boot').toBe(true)

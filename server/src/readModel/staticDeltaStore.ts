@@ -15,7 +15,6 @@
 import type { WorkspaceKey } from './projector.js'
 import type { Queryable } from './types.js'
 
-export type StaticEntityKind = 'object' | 'connection' | 'group' | 'diagram' | 'decision_record'
 export type StaticMembershipKind =
   | 'diagram_object'
   | 'diagram_group'
@@ -30,62 +29,6 @@ export type StaticMembershipKind =
 export interface StaticMembershipValue {
   entityId: string
   auxiliaryId?: string
-}
-
-/** Persist the compact effective delta in the SAME transaction as the ro_*
- * projection. Upserts replace a prior tombstone; deletes replace prior data.
- * There is never one row per event, so edit history cannot grow the query path. */
-export async function recordStaticEntityDeltas(
-  db: Queryable,
-  key: WorkspaceKey,
-  kind: StaticEntityKind,
-  generation: number,
-  upserts: readonly Record<string, unknown>[],
-  deleteIds: readonly string[] = [],
-): Promise<void> {
-  const byId = new Map<string, Record<string, unknown>>()
-  for (const value of upserts) {
-    if (typeof value.id === 'string' && value.id) byId.set(value.id, value)
-  }
-  const deleted = [...new Set(deleteIds.filter(Boolean))].filter((id) => !byId.has(id))
-  if (byId.size) {
-    await db.query(
-      `INSERT INTO read_model_static_entity_deltas (
-         landscape_id, version_id, entity_kind, entity_id, data,
-         tombstone, generation, updated_at
-       )
-       SELECT $2, $3, $4, item.id, item.data, false, $5, now()
-       FROM jsonb_to_recordset($1::jsonb) AS item(id text, data jsonb)
-       ON CONFLICT (landscape_id, version_id, entity_kind, entity_id) DO UPDATE SET
-         data = EXCLUDED.data,
-         tombstone = false,
-         generation = EXCLUDED.generation,
-         updated_at = now()`,
-      [
-        JSON.stringify([...byId].map(([id, data]) => ({ id, data }))),
-        key.landscapeId,
-        key.versionId,
-        kind,
-        generation,
-      ],
-    )
-  }
-  if (deleted.length) {
-    await db.query(
-      `INSERT INTO read_model_static_entity_deltas (
-         landscape_id, version_id, entity_kind, entity_id, data,
-         tombstone, generation, updated_at
-       )
-       SELECT $1, $2, $3, id, NULL, true, $5, now()
-       FROM unnest($4::text[]) AS id
-       ON CONFLICT (landscape_id, version_id, entity_kind, entity_id) DO UPDATE SET
-         data = NULL,
-         tombstone = true,
-         generation = EXCLUDED.generation,
-         updated_at = now()`,
-      [key.landscapeId, key.versionId, kind, deleted, generation],
-    )
-  }
 }
 
 /** Replace one owner's compact membership delta. Values missing from the new

@@ -76,11 +76,11 @@ export function remapModelMeta(
   // under text authority.
   meta = withMetaUrlView(meta)
   const out = plain(meta)
-  // The fork is NOT an epoch of its source. Carried, the hints would name the
-  // source version's predecessor meta (`epochPredecessorRef`, which JSON turns
-  // into `{ val }`) — and a tab of the fork would follow that predecessor
-  // chain and resume into it a shard pointer held on the SOURCE version — and
-  // its epoch number. The fork's own first roll writes its own.
+  // Round-3 AC-H: the fork is NOT an epoch of its source. Carried, the hints
+  // name the source version's predecessor meta (`epochPredecessorRef`, which
+  // JSON turns into `{ val }`) — and a tab of the fork would resume into it a
+  // shard pointer held on the SOURCE version — and its epoch
+  // number. The fork's own first roll writes its own.
   for (const field of EPOCH_META_HINT_FIELDS) delete out[field]
   out.objectShardUrls = newObjectShardUrls
   out.connectionShardUrls = newConnectionShardUrls

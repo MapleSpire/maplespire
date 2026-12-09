@@ -93,6 +93,10 @@ export interface ModelCacheWorkspaceMeta {
   accountedBytes: Record<string, number>
   generationStats: Record<string, ModelCacheGenerationStats>
   offlineDownload?: ModelCacheOfflineDownload
+  /** when the ACTIVE complete copy was promoted (epoch ms) — the
+   * date the offline banner states beside the generation. Absent on a copy
+   * promoted before this field existed, and on a working set. */
+  completedAt?: number
 }
 
 export interface CachedModelEntityInput {
@@ -142,6 +146,18 @@ export interface CachedDiagramManifestInput {
   objectIds: string[]
   connectionIds: string[]
   groupIds: string[]
+  /**
+   * the diagram's list metadata, as `ro_diagrams` served it. A
+   * manifest written by an older client (or server) has no `name`, and a copy
+   * holding such a manifest cannot answer the Diagrams page: the list query
+   * then reports the copy as not listable rather than show nameless cards.
+   */
+  name?: string
+  type?: string
+  domainId?: string
+  parentObjectId?: string
+  /** The DiagramDoc's Automerge URL, which an offline open resolves. */
+  docUrl?: string
 }
 
 export interface CachedDiagramManifestRecord extends CachedDiagramManifestInput {

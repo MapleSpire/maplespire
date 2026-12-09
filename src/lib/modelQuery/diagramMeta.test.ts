@@ -13,7 +13,13 @@
 // GNU Affero General Public License for more details.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { __setDiagramMetaFetchForTest, fetchDiagramMeta } from './diagramMeta'
+import {
+  __setDiagramManifestCopyForTest,
+  __setDiagramMetaFetchForTest,
+  diagramBootstrapFromOfflineCopy,
+  fetchDiagramMeta,
+  isDiagramMetaServerUnreachable,
+} from './diagramMeta'
 
 afterEach(() => __setDiagramMetaFetchForTest(null))
 
@@ -45,5 +51,57 @@ describe('fetchDiagramMeta', () => {
   it('returns undefined for an unknown diagram', async () => {
     __setDiagramMetaFetchForTest(async () => new Response('{}', { status: 404 }))
     await expect(fetchDiagramMeta('missing')).resolves.toBeUndefined()
+  })
+})
+
+describe('the complete offline copy exit (3): opening a diagram outside the window from the complete copy', () => {
+  afterEach(() => __setDiagramManifestCopyForTest(null))
+
+  it('"the server does not respond" is no answer, or a gateway 502/503/504 — never the server speaking', async () => {
+    expect(isDiagramMetaServerUnreachable(new TypeError('Failed to fetch'))).toBe(true)
+    for (const status of [502, 503, 504]) {
+      __setDiagramMetaFetchForTest(async () => new Response('', { status }))
+      const error = await fetchDiagramMeta('d1').catch((caught: unknown) => caught)
+      expect(isDiagramMetaServerUnreachable(error)).toBe(true)
+    }
+    for (const [status, headers] of [[500, {}], [403, {}], [503, { 'Retry-After': '1' }]] as const) {
+      __setDiagramMetaFetchForTest(async () => new Response('', { status, headers }))
+      const error = await fetchDiagramMeta('d1').catch((caught: unknown) => caught)
+      expect(isDiagramMetaServerUnreachable(error)).toBe(false)
+    }
+    expect(isDiagramMetaServerUnreachable(new DOMException('Aborted', 'AbortError'))).toBe(false)
+  })
+
+  it('builds the stub from the copy’s manifest; layouts come from the DiagramDoc, never invented', async () => {
+    __setDiagramManifestCopyForTest({
+      getDiagramManifest: async () => ({
+        coverage: 'full', generation: 3,
+        manifest: {
+          diagramId: 'd9', name: 'Off-window', type: 'component', docUrl: 'automerge:doc9',
+          objectIds: ['o1', 'o2'], connectionIds: ['c1'], groupIds: ['g1'], domainId: 'dom', parentObjectId: 'sys',
+        },
+      }),
+    })
+    const bootstrap = await diagramBootstrapFromOfflineCopy('d9')
+    expect(bootstrap?.meta).toEqual({
+      id: 'd9', name: 'Off-window', type: 'component', docUrl: 'automerge:doc9',
+      objectIds: ['o1', 'o2'], connectionIds: ['c1'], groupIds: ['g1'], parentObjectId: 'sys',
+    })
+    expect(bootstrap?.diagram).toMatchObject({ id: 'd9', name: 'Off-window', type: 'component', domainId: 'dom', layouts: {} })
+    expect(bootstrap?.comments).toEqual([])
+    expect(bootstrap?.flows).toEqual([])
+  })
+
+  it('nothing from a working set, an absent diagram, or a manifest from before the complete offline copy', async () => {
+    const answers = [
+      { coverage: 'working-set' as const, generation: 3, manifest: { diagramId: 'd', name: 'x', docUrl: 'automerge:d', objectIds: [], connectionIds: [], groupIds: [] } },
+      { coverage: 'full' as const, generation: 3, manifest: null },
+      { coverage: 'full' as const, generation: 3, manifest: { diagramId: 'd', objectIds: [], connectionIds: [], groupIds: [] } },
+      { coverage: 'full' as const, generation: 3, manifest: { diagramId: 'd', name: 'no url', objectIds: [], connectionIds: [], groupIds: [] } },
+    ]
+    for (const answer of answers) {
+      __setDiagramManifestCopyForTest({ getDiagramManifest: async () => answer })
+      await expect(diagramBootstrapFromOfflineCopy('d')).resolves.toBeUndefined()
+    }
   })
 })

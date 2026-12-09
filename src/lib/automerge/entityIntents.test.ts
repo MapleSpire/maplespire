@@ -350,6 +350,42 @@ describe('PendingEntityIntents — the SENT stage', () => {
     expect(journal.sentCount(WS)).toBe(2)
   })
 
+  it('the static-plane reaper: requeueSentCarriedBy puts back exactly the SENT intents a REAPED document carries, carried, fresh revision, its batch stamp KEPT', () => {
+    const journal = new PendingEntityIntents()
+    const reapedHead = { documentId: 'reaped-head', heads: ['h1'] }
+    const liveHead = { documentId: 'live-head', heads: ['h2'] }
+    journal.recordUpsert(WS, 'object', 'o1', obj('o1', 'offline at N-4'))
+    journal.markWritten(WS, 'object', ['o1'], journal.revisionNow, 'batch-in-the-reaped-head')
+    journal.recordUpsert(WS, 'object', 'o2', obj('o2', 'in the live head'))
+    journal.recordUpsert(WS, 'object', 'o3', obj('o3', 'both'))
+    journal.recordDelete(WS, 'connection', 'c1')
+    const through = journal.revisionNow
+    journal.markSent(WS, 'object', ['o1'], through, { workspace: V1, carriers: [reapedHead] })
+    journal.markSent(WS, 'object', ['o2'], through, { workspace: V1, carriers: [liveHead] })
+    journal.markSent(WS, 'object', ['o3'], through, { workspace: V1, carriers: [liveHead, reapedHead] })
+    journal.markSent(WS, 'connection', ['c1'], through, { workspace: V1, carriers: [reapedHead] })
+    const before = journal.revisionNow
+
+    expect(journal.requeueSentCarriedBy(WS, new Set())).toEqual([])
+    expect(journal.requeueSentCarriedBy(WS, new Set(['reaped-head'])).sort())
+      .toEqual(['connection:c1', 'object:o1', 'object:o3'])
+    const pending = journal.pending(WS)
+    expect(pending.map((intent) => intent.id).sort()).toEqual(['c1', 'o1', 'o3'])
+    expect(pending.find((intent) => intent.id === 'o1')?.writtenInBatchId,
+      'the batch of THIS workspace is the replay\'s landed witness').toBe('batch-in-the-reaped-head')
+    for (const intent of pending) {
+      expect(intent.sent).toBeUndefined()
+      expect(intent.carried, 'replayed conflict-averse: a later edit of another user wins (D71 (1))').toBe(true)
+      expect(intent.revision).toBeGreaterThan(before)
+    }
+    expect(pending.find((intent) => intent.id === 'c1')?.op, 'a deletion stays a deletion').toBe('delete')
+    // The intent the live head carries stays SENT, waiting for its proof.
+    expect(journal.sentCount(WS)).toBe(1)
+    expect(journal.sentCarriers(WS, V1)).toEqual([liveHead])
+    // Another workspace's journal is untouched.
+    expect(journal.requeueSentCarriedBy('another-workspace', new Set(['reaped-head']))).toEqual([])
+  })
+
   it('hydration keeps a key in one stage, newest wins, and a malformed mark falls back to PENDING', () => {
     const journal = new PendingEntityIntents()
     const base = { workspaceKey: WS, kind: 'object' as const, op: 'upsert' as const }
@@ -592,7 +628,7 @@ describe('planEntityIntentReplay — the boot decision', () => {
   })
 })
 
-describe('planEntityIntentReplay — T-SUM-2b: absence provable, the batch out of sight', () => {
+describe('planEntityIntentReplay — the arrival-watermark work: absence provable, the batch out of sight', () => {
   // The defect, as measured on a stack: Marie's stamped rename
   // landed, its segment left the loaded head (rotation, fold, compaction),
   // Paul deleted the entity; with the absence provable the planner replayed

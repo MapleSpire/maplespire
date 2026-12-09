@@ -34,8 +34,10 @@ interface DraftsStoreState {
   changesFor: string | null
   /** Load a landscape's drafts. */
   load: (landscapeId: string) => Promise<void>
-  /** Create a draft off the landscape's default version and OPEN it. */
-  create: (landscapeId: string, label: string) => Promise<api.DraftInfo | null>
+  /** Create a draft off the landscape's default version and OPEN it — unless it
+   * is a deep draft of a summary workspace, prepared asynchronously:
+   * then it is listed `preparing` and the list is refreshed until it is ready. */
+  create: (landscapeId: string, label: string, options?: { deep?: boolean }) => Promise<api.DraftInfo | null>
   /** Open (switch into) an existing draft. */
   open: (draft: api.DraftInfo) => Promise<void>
   /** Leave the active draft for the landscape's live version. */
@@ -59,6 +61,10 @@ interface DraftsStoreState {
   activeDraftId: () => string | null
 }
 
+/** How often the list is re-read while a deep draft is being prepared. */
+export const DRAFT_PREPARING_POLL_MS = 4_000
+let draftPreparingTimer: ReturnType<typeof setTimeout> | null = null
+
 // Monotonic token so the LATEST-issued changes request wins even if an earlier one
 // resolves later (fast draft switches, or the dropdown's open-load racing the debounced load).
 let changesReqSeq = 0
@@ -74,18 +80,31 @@ export const useDraftsStore = create<DraftsStoreState>((set, get) => ({
   load: async (landscapeId) => {
     set({ loading: true, error: null })
     try {
-      set({ drafts: await api.listDrafts(landscapeId), loading: false })
+      const drafts = await api.listDrafts(landscapeId)
+      set({ drafts, loading: false })
+      if (drafts.some((draft) => draft.status === 'preparing') && !draftPreparingTimer) {
+        draftPreparingTimer = setTimeout(() => {
+          draftPreparingTimer = null
+          void get().load(landscapeId)
+        }, DRAFT_PREPARING_POLL_MS)
+      }
     } catch (err) {
       set({ loading: false, error: (err as Error).message })
     }
   },
 
-  create: async (landscapeId, label) => {
+  create: async (landscapeId, label, options) => {
     if (!label.trim() || get().busy) return null
     set({ busy: true, error: null })
     try {
-      const draft = await api.createDraft(landscapeId, label)
+      const draft = options?.deep ? await api.createDraft(landscapeId, label, options) : await api.createDraft(landscapeId, label)
       await get().load(landscapeId)
+      if (draft.status === 'preparing') {
+        // nothing to open yet — stay where we are (`load` keeps
+        // refreshing the list while it reads `preparing`).
+        set({ busy: false })
+        return draft
+      }
       // Open it: switch the live workspace into the draft's version root, staying on
       // the diagram the user was viewing.
       await useWorkspaceStore.getState().switchTo(landscapeId, draft.id, undefined, { stayOnDiagram: true })
@@ -99,6 +118,7 @@ export const useDraftsStore = create<DraftsStoreState>((set, get) => ({
 
   open: async (draft) => {
     if (get().busy) return
+    if (draft.status === 'preparing' || draft.status === 'copy-failed') return
     set({ busy: true, error: null })
     try {
       await useWorkspaceStore.getState().switchTo(draft.landscapeId, draft.id, undefined, { stayOnDiagram: true })

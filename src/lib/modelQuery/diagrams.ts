@@ -103,6 +103,33 @@ export function diagramListItemFromDiagram(diagram: Diagram): DiagramListItem {
   return normalizeDiagramListItem(diagram)
 }
 
+export class DiagramListHttpError extends Error {
+  readonly status: number
+  readonly retryable: boolean
+
+  constructor(status: number, retryable: boolean) {
+    super(`diagram-list API returned HTTP ${status}`)
+    this.name = 'DiagramListHttpError'
+    this.status = status
+    this.retryable = retryable
+  }
+}
+
+/**
+ * "The server does not respond" — the only condition under which the Diagrams
+ * page may answer from the local copy: no answer at all (a `TypeError` from
+ * `fetch`), or a gateway's 502/503/504 for a dead backend (the server's own
+ * refusals carry `Retry-After`). A cancellation, an access refusal or any
+ * other answer is the server SPEAKING, and a local copy must never overrule
+ * it (`stopsFallback` in paged.ts, same rule).
+ */
+export function isDiagramListServerUnreachable(error: unknown): boolean {
+  if (error instanceof DOMException && error.name === 'AbortError') return false
+  if (error instanceof TypeError) return true
+  return error instanceof DiagramListHttpError && !error.retryable
+    && (error.status === 502 || error.status === 503 || error.status === 504)
+}
+
 export async function fetchDiagramListPage(
   options: DiagramListPageOptions = {},
   signal?: AbortSignal,
@@ -116,7 +143,7 @@ export async function fetchDiagramListPage(
   if (options.type) params.set('type', options.type)
   if (options.domainId) params.set('domainId', options.domainId)
   const res = await fetcher(`${API_BASE}/api/model/diagrams/page?${params}`, { signal })
-  if (!res.ok) throw new Error(`diagram-list API returned HTTP ${res.status}`)
+  if (!res.ok) throw new DiagramListHttpError(res.status, res.headers.get('Retry-After') !== null)
   const raw = await res.json() as RawDiagramListPage
   if (!raw || !Array.isArray(raw.items) || !Number.isSafeInteger(raw.total)) {
     throw new Error('diagram-list API returned an invalid page')

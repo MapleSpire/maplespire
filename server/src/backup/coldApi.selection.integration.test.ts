@@ -177,11 +177,20 @@ describe.skipIf(!TEST_DATABASE_URL)('cold API selection with physical projection
       }
     }
   }
-  function expectRealPages(responses: Array<{ path: string; status: number; body: string }>, version: string, prefix: string): void {
+  /** `times`: how often each page is asked for `version` — twice when that
+   * workspace is both the busiest one and the summary one. Every
+   * successful hit of the page must be for `version` or `others`. */
+  function expectRealPages(
+    responses: Array<{ path: string; status: number; body: string }>, version: string, prefix: string,
+    times = 1, others: string[] = [],
+  ): void {
     for (const path of ['/api/model/page-objects', '/api/model/connections/page', '/api/model/dependencies/page', '/api/model/diagrams/page']) {
-      const hits = responses.filter((response) => response.path.startsWith(`${path}?`) && response.status === 200)
-      expect(hits, `${path} must have been requested successfully`).toHaveLength(1)
-      expect(new URL(hits[0]!.path, 'http://fixture.invalid').searchParams.get('versionId')).toBe(version)
+      const all = responses.filter((response) => response.path.startsWith(`${path}?`) && response.status === 200)
+      const versionOf = (hit: { path: string }) => new URL(hit.path, 'http://fixture.invalid').searchParams.get('versionId')
+      expect(all.map(versionOf).filter((seen) => seen !== version && !others.includes(seen ?? ''))).toEqual([])
+      const hits = all.filter((hit) => versionOf(hit) === version)
+      expect(hits, `${path} must have been requested successfully`).toHaveLength(times)
+      expect(versionOf(hits[0]!)).toBe(version)
       const body = hits[0]!.body
       if (path.endsWith('page-objects')) expect(JSON.parse(body).objects.map((object: { id: string }) => object.id)).toContain(`${prefix}-o1`)
       else if (path.includes('connections')) expect(body).toContain(`${prefix}-c1`)
@@ -207,7 +216,9 @@ describe.skipIf(!TEST_DATABASE_URL)('cold API selection with physical projection
     ])
     const { outcome, responses } = await exercise('ordinary-with-exclusions', expectation)
     expect(outcome.outcome).toBe('passed')
-    expect(outcome.checks).toHaveLength(7)
+    // Seven, plus the static-plane backup fingerprint's summary-workspace check (no static plane row here).
+    expect(outcome.checks).toHaveLength(8)
+    expect(outcome.checks.at(-1)).toMatchObject({ name: 'summary-workspace', ok: true, detail: 'no summary workspace in the restore' })
     expect(outcome.checks.every((check) => check.ok)).toBe(true)
     expect(outcome.selection).toEqual(expectation!.selection)
     expectRealPages(responses, 'qa-good-main', 'good')
@@ -257,9 +268,54 @@ describe.skipIf(!TEST_DATABASE_URL)('cold API selection with physical projection
     expect(expectation!.selection.excluded).toEqual(expect.arrayContaining([expect.objectContaining({ versionId: 'qa-static-a', reason: 'redirected_projection' })]))
     const { outcome, responses } = await exercise('static-one-hop', expectation)
     expect(outcome.outcome).toBe('passed')
-    expectRealPages(responses, 'qa-static-a', 'base')
+    // The busiest workspace IS the summary one here: asked twice.
+    expect(expectation?.summary).toMatchObject({
+      staticWorkspaces: 3, candidates: 2,
+      workspace: { versionId: 'qa-static-a', queryVersionId: 'qa-static-base', objects: 5 },
+    })
+    expectRealPages(responses, 'qa-static-a', 'base', 2)
     expect(await snapshotExcluded()).toEqual(before)
   }, 240_000)
+
+  it('the static-plane backup fingerprint: also asks a summary workspace that is NOT the busiest one, and gets its own content', async () => {
+    const root = await durableOrdinary()
+    await identity('qa-sum', 'qa-sum-main', root)
+    await projection('qa-sum', 'qa-sum-main', 2, 'sum')
+    await rebuildReadModelDerivedStats(pool, { landscapeId: 'qa-sum', versionId: 'qa-sum-main' }, null)
+    await markStaticReadModelWorkspace(pool, { landscapeId: 'qa-sum', versionId: 'qa-sum-main' }, 'cold-selection-fixture', [])
+    const expectation = await deriveColdApiExpectation(pool)
+    expect(expectation?.workspace).toMatchObject({ landscapeId: 'qa-good', objects: 3 })
+    expect(expectation?.summary).toMatchObject({
+      staticWorkspaces: 1, candidates: 1,
+      workspace: { landscapeId: 'qa-sum', versionId: 'qa-sum-main', queryVersionId: 'qa-sum-main', objects: 2, dependencyFocusId: 'sum-o1' },
+    })
+    const { outcome, responses } = await exercise('summary-distinct', expectation)
+    expect(outcome.outcome).toBe('passed')
+    expect(outcome.checks.filter((check) => check.name.startsWith('summary-')).map((check) => [check.name, check.ok])).toEqual([
+      ['summary-workspace', true], ['summary-model-objects', true], ['summary-model-connections', true],
+      ['summary-dependencies', true], ['summary-diagram-list', true],
+    ])
+    expectRealPages(responses, 'qa-good-main', 'good', 1, ['qa-sum-main'])
+    expectRealPages(responses, 'qa-sum-main', 'sum', 1, ['qa-good-main'])
+  }, 240_000)
+
+  it('the static-plane backup fingerprint: picks the BUSIEST active summary workspace, and an inactive one is not a candidate', async () => {
+    const root = await durableOrdinary()
+    await identity('qa-sum', 'qa-sum-empty', root)
+    await identity('qa-sum', 'qa-sum-full', root)
+    await identity('qa-sum', 'qa-sum-archived', '', 'archived')
+    await projection('qa-sum', 'qa-sum-full', 2, 'full')
+    await projection('qa-sum', 'qa-sum-archived', 9, 'archived')
+    for (const versionId of ['qa-sum-empty', 'qa-sum-full', 'qa-sum-archived']) {
+      await markStaticReadModelWorkspace(pool, { landscapeId: 'qa-sum', versionId }, 'cold-selection-fixture', [])
+    }
+    // (A static row whose landscape is gone cannot be built here: `versions`
+    // has a foreign key to `landscapes`, so the landscape join is belt only.)
+    const expectation = await deriveColdApiExpectation(pool)
+    expect(expectation?.summary).toMatchObject({
+      staticWorkspaces: 3, candidates: 2, workspace: { versionId: 'qa-sum-full', objects: 2 },
+    })
+  })
 
   it('audits all excluded groups and fails instead of passing or skipping on healthy infrastructure', async () => {
     await projection('qa-deleted-land', 'qa-deleted-main', 17, 'orphan')

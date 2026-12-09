@@ -97,6 +97,34 @@ deferred or left INVALID is retried hourly in the background
 `maplespire_read_model_redundant_trigram_index{index,state}`).
 (`idx_ro_objects_search_trgm` is not dropped: it is kept.)
 
+## A database that ran `0007-ro-objects-drop-search-trgm`
+
+`0007` dropped `idx_ro_objects_search_trgm`; it existed only on the branch
+`g4-16f-cold-attach` before that decision withdrew it, so only bench and QA databases
+that ran that branch can have it. On such a database, **before** booting a
+build of this tree:
+
+1. **The index is gone** (`SELECT 1 FROM pg_indexes WHERE indexname =
+   'idx_ro_objects_search_trgm'` returns nothing): otherwise the baseline's
+   plain `CREATE INDEX IF NOT EXISTS` rebuilds it at boot under a SHARE lock
+   on `ro_objects`, every workspace's read-model writes waiting for the whole
+   build (4.7-30 s at 119 000-228 000 rows, `reviewFixes.M2`). Create it
+   first, outside any transaction:
+   `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ro_objects_search_trgm ON
+   ro_objects USING gin (search_document public.gin_trgm_ops);`
+2. **The index is INVALID** (a 0007 drop cut off by its lock bound:
+   `SELECT indisvalid, indisready FROM pg_index WHERE indexrelid =
+   'idx_ro_objects_search_trgm'::regclass` shows a `false`): `IF NOT EXISTS`
+   looks at the name only and keeps it, and no plan uses it. Rebuild it:
+   `REINDEX INDEX CONCURRENTLY idx_ro_objects_search_trgm;`. Every boot logs
+   `{"event":"read_model.search_index_invalid",...}` on stderr while it stays
+   INVALID (`warnIfSearchIndexInvalid`, readModel/schema.ts); the backup drill
+   also lists it among the source's invalid indexes.
+3. The ledger keeps its `0007-ro-objects-drop-search-trgm` row, which this
+   build reports under `unknownToThisBuild` at every boot. Harmless; delete
+   the row (`DELETE FROM schema_migrations WHERE id =
+   '0007-ro-objects-drop-search-trgm'`) to quiet it.
+
 ## One behaviour change
 
 The read-model schema is now created unconditionally, where boot gated it on

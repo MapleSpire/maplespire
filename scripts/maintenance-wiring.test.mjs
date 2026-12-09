@@ -57,7 +57,107 @@ const WIRED = [
     // event loop open with a destructive job on it.
     stop: 'clearInterval(compactionQueueTimer)',
   },
+  {
+    // the repair of a promoted workspace's stub diagram rows. ON by
+    // default, so a deployment that loses this tick silently keeps serving
+    // registry stubs — and forking drafts that lose their layouts.
+    job: 'promoted-workspace DiagramDoc catch-up (T-SUM-3b)',
+    tick: 'staticDiagramCatchUpQueue.tick()',
+    scheduler: 'setInterval',
+    stop: 'clearInterval(staticDiagramCatchUpTimer)',
+  },
+  {
+    // the static plane reaper. REPORT by default; nothing else ever
+    // takes a folded static overlay segment out of the GC's static manifest.
+    job: 'static plane reaper (T-SUM-7)',
+    tick: 'staticPlaneReaperQueue.tick()',
+    scheduler: 'setInterval',
+    stop: 'clearInterval(staticPlaneReaperTimer)',
+  },
+  {
+    // the asynchronous summary copy. ON by default: a deployment that
+    // loses this tick leaves every requested copy "preparing" for ever.
+    job: 'asynchronous summary copy (T-SUM-9)',
+    tick: 'versionCopyQueue.tick()',
+    scheduler: 'setInterval',
+    stop: 'clearInterval(versionCopyTimer)',
+  },
 ]
+
+/** The trimmed lines between `start` (exactly once in index.ts) and the next `end`. */
+function linesOf(start, end) {
+  const at = source.indexOf(start)
+  assert.ok(at >= 0 && source.indexOf(start, at + 1) < 0, `index.ts must contain \`${start}\` exactly once`)
+  const stop = source.indexOf(end, at)
+  assert.ok(stop > at, `\`${end}\` must follow \`${start}\``)
+  return source.slice(at, stop).split('\n').map((line) => line.trim())
+}
+
+// the static diagram catch-up. EXACT LINES inside the catch-up's own construction and timer, not
+// substrings anywhere in index.ts: a QA lens measured the substring form green
+// with the tick never fired, the switch forced off, `apply` handed an empty
+// page (the catch-up recorded complete over every stub), the readiness gone
+// and a shared adapter.
+test('the DiagramDoc catch-up is built with the switch, a fresh adapter, the readiness and the static projector', () => {
+  const lines = linesOf('const staticDiagramCatchUpQueue = createStaticDiagramCatchUpQueue({', 'const staticDiagramCatchUpTimer')
+  for (const line of [
+    // ON by default, consulted as is: no extra condition may ride on it.
+    'killSwitch: () => staticDiagramCatchUpEnabled(),',
+    // A fresh adapter per run: its chunk ledger is never pruned on reads.
+    'storage: new PostgresStorageAdapter({ db: pool }),',
+    'ready: () => projector.catchUpReadiness(workspace),',
+    // THIS cell's static projector writes each page, with the page it was given.
+    'apply: (key, entries, progress) => projector.catchUpDiagramDocs(key, entries, progress),',
+  ]) assert.ok(lines.includes(line), `the catch-up queue's construction lost the line \`${line}\``)
+})
+
+test('the DiagramDoc catch-up timer calls its tick unconditionally', () => {
+  const lines = linesOf('const staticDiagramCatchUpTimer = setInterval(() => {', '}, staticDiagramCatchUpTickMs)')
+  assert.equal(lines[1], 'void staticDiagramCatchUpQueue.tick().then((tick) => {',
+    'the first statement of the timer must be the tick itself')
+})
+
+// the static-plane reaper. Exact lines inside the reaper's construction: the mode read on
+// every claim (never a boot-time constant), the FENCED run (every page
+// re-asserts the token), the fence and the static cold build cold build handed to the
+// run as its witness.
+test('the static plane reaper is built with its mode, a fenced run, the fence and the cold build witness', () => {
+  const lines = linesOf('const staticPlaneReaperQueue = createStaticPlaneReaperQueue({', 'const staticPlaneReaperTimer')
+  for (const line of [
+    'mode: () => staticPlaneReaperMode(),',
+    // The run applies only in the mode the queue hands it: report by default.
+    'run: async (workspace, apply) => {',
+    'apply,',
+    'const outcome = await maintenanceCoordinator!.runFenced(',
+    'STATIC_PLANE_REAPER_JOB,',
+    'fence,',
+    'coldBuild: () => runStaticColdBuild({ db: pool, storage: new PostgresStorageAdapter({ db: pool }), workspace }),',
+  ]) assert.ok(lines.includes(line), `the reaper queue's construction lost the line \`${line}\``)
+})
+
+test('the static plane reaper timer calls its tick unconditionally', () => {
+  const lines = linesOf('const staticPlaneReaperTimer = setInterval(() => {', '}, staticPlaneReaperTickMs)')
+  assert.equal(lines[1], 'void staticPlaneReaperQueue.tick().then((tick) => {',
+    'the first statement of the timer must be the tick itself')
+})
+
+// exact lines of the copy queue's construction — the switch as is,
+// the run under the coordinator keyed by the copy, a fresh adapter.
+test('the summary copy queue is built with the switch, the coordinator keyed by the copy and a fresh adapter', () => {
+  const lines = linesOf('const versionCopyQueue = createVersionCopyQueue({', 'const versionCopyTimer')
+  for (const line of [
+    'killSwitch: () => versionCopyQueueEnabled(),',
+    'const outcome = await maintenanceCoordinator!.run(VERSION_COPY_JOB, () => runVersionCopy({',
+    'db: pool, storage: new PostgresStorageAdapter({ db: pool }), workspace,',
+    '}), { workspace })',
+  ]) assert.ok(lines.includes(line), `the copy queue's construction lost the line \`${line}\``)
+})
+
+test('the summary copy timer calls its tick unconditionally', () => {
+  const lines = linesOf('const versionCopyTimer = setInterval(() => {', '}, versionCopyTickMs)')
+  assert.equal(lines[1], 'void versionCopyQueue.tick().then((tick) => {',
+    'the first statement of the timer must be the tick itself')
+})
 
 const KNOWN_UNWIRED = [
   {
@@ -112,7 +212,7 @@ test('the compaction queue is wired OFF by default, at two independent switches'
   )
 })
 
-test('the compaction re-attach retry is wired through wireCompactionReattach, with the objects it is tested with, and its hooks reach the pass (G4-16f)', () => {
+test('the compaction re-attach retry is wired through wireCompactionReattach, with the objects it is tested with, and its hooks reach the pass', () => {
   // What each object is USED for is decided and tested in
   // `readModel/compactionReattachWiring.test.ts` (the slot, the shutdown
   // flag, the ownership, the stops, the fleet's resident listener). What is

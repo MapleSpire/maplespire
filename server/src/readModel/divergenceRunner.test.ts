@@ -175,4 +175,31 @@ describe('the kinds the first version could not see', () => {
     expect(result.counts.flow).toEqual({ crdt: 1, readModel: 1 })
     expect(result.counts.group).toEqual({ crdt: 0, readModel: 0 })
   })
+
+  it('the static-plane checks and alerts: a kind the inventory SKIPPED is not compared, and the result names it', async () => {
+    // A summary root: the diagrams agree, the flows were not inventoried.
+    // Compared with [], every ro_connection_flows row would read as
+    // missing-in-crdt — the false positive this removes.
+    const result = await runDivergenceCheck({
+      pool: fakePool({ diagrams: ['d1'], flows: ['d1:f1', 'd1:f2'], generations: [1, 1] }),
+      workspace,
+      loadCrdtEntities: async () => ({ ...inv({ diagrams: ['d1'] }), skipped: { flows: 'summary root' } }),
+      sleep: noSleep,
+    })
+    expect(result.outcome).toBe('clean')
+    expect(result.skipped).toEqual({ flow: 'summary root' })
+    expect(result.counts.flow).toBeUndefined()
+    expect(result.counts.diagram).toEqual({ crdt: 1, readModel: 1 })
+  })
+
+  it('the static-plane checks and alerts: skipping one kind does not mute another — a missing diagram still diverges', async () => {
+    const result = await runDivergenceCheck({
+      pool: fakePool({ diagrams: ['d1', 'd-stray'], flows: ['d1:f1'], generations: [1, 1] }),
+      workspace,
+      loadCrdtEntities: async () => ({ ...inv({ diagrams: ['d1'] }), skipped: { flows: 'summary root' } }),
+      sleep: noSleep,
+    })
+    expect(result.outcome).toBe('diverged')
+    expect(result.confirmed).toEqual([{ kind: 'missing-in-crdt', entity: 'diagram', id: 'd-stray' }])
+  })
 })

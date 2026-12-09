@@ -840,15 +840,25 @@ groups:
             waits for. A segment that does not resolve keeps it blocked.
           runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md#runbook-readmodelstaticoverlayheadnotready
 
-      # A static projection pass in flight past its ceiling
-      # (5 min): typically one evicted under it that never ends. Every later
-      # pass of its document waits for it — the durable recovery, the
-      # orphan-zero sweep and the change-event passes alike — so the document's
-      # ro_* rows stay as they were while clients show "Synced". The gauge
-      # counts only the pass in front (not those queued behind it), so it is
-      # already 5 minutes old when it reads 1; five more before the ticket.
+      # the zero-watermark fixes (m3), narrowed by the static-pass epoch fence. A static projection pass
+      # in flight past its ceiling (5 min) that can STILL WRITE: one never
+      # evicted (an eviction bumps its document's epoch and fences it — it is
+      # refused before its COMMIT, nothing waits for it, and the gauge no
+      # longer counts it). Every later pass of its document waits for it — the
+      # durable recovery, the orphan-zero sweep and the change-event passes
+      # alike — so the document's ro_* rows stay as they were while clients
+      # show "Synced". The gauge counts only the pass in front (not those
+      # queued behind it), so it is already 5 minutes old when it reads 1;
+      # five more before the ticket.
+      # the static-pass epoch fence, architect lens: OR a FENCED pass past its ceiling that
+      # still runs a task on its workspace's publication tail — stuck inside a
+      # statement, it holds the tail and the mutex, so every publication of the
+      # WORKSPACE waits, and an eviction does not free it (its own gauge, which
+      # stays 0 for a fenced pass stuck anywhere else).
       - alert: ReadModelStaticPassOverdue
-        expr: max by (instance) (maplespire_read_model_static_pass_watches_overdue{job="maplespire-api"}) > 0
+        expr: >-
+          max by (instance) (maplespire_read_model_static_pass_watches_overdue{job="maplespire-api"}) > 0
+          or max by (instance) (maplespire_read_model_static_fenced_passes_holding_tail{job="maplespire-api"}) > 0
         for: 5m
         labels:
           severity: ticket
@@ -857,23 +867,28 @@ groups:
           description: >-
             A static document is not projected while that pass lives. Read the
             read_model.static_pass_watch_overdue log line on
-            {{ $labels.instance }}: it names the document, its age and whether
-            it was evicted under it (withdrawn). The pass ending, or a restart
-            of the instance, ends it.
+            {{ $labels.instance }}: it names the document, its age, whether
+            it was evicted under it (withdrawn) and whether it is fenced (a
+            fenced pass is not counted here). The pass ending, an eviction of
+            its document (which fences it), or a restart of the instance, ends it.
           runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md#runbook-readmodelstaticpassoverdue
 
       # The same pass still in flight half
       # an hour on. A PAGE, not a ticket: such a pass no longer ends on its own
       # (none measured past a first ModelMeta build, 26-35 s), its document's
-      # live edits reach no ro_* row while clients show "Synced", and the only
-      # remedy is a person restarting the instance — the timing of
+      # live edits reach no ro_* row while clients show "Synced", and the
+      # remedy is a person restarting the instance (an EVICTED pass is fenced
+      # since the static-pass epoch fence and no longer counted; a resident one held by a
+      # lease is not evicted, so a restart remains its remedy) — the timing of
       # ReadModelCompactionReattachOutage (ticket at 5 minutes, page at 30).
       # Unlike that age gauge, this one reads 0 or 1, so a `for: 30m` on the
       # bare gauge would restart from zero at one missed scrape of a loaded
       # instance; max_over_time over 10 minutes rides over such gaps (the page
       # may linger up to 10 minutes after the pass ends).
       - alert: ReadModelStaticPassOverdueOutage
-        expr: max by (instance) (max_over_time(maplespire_read_model_static_pass_watches_overdue{job="maplespire-api"}[10m])) > 0
+        expr: >-
+          max by (instance) (max_over_time(maplespire_read_model_static_pass_watches_overdue{job="maplespire-api"}[10m])) > 0
+          or max by (instance) (max_over_time(maplespire_read_model_static_fenced_passes_holding_tail{job="maplespire-api"}[10m])) > 0
         for: 30m
         labels:
           severity: page
@@ -884,9 +899,84 @@ groups:
             (see the runbook link: Runbook: ReadModelStaticPassOverdue).
           runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md#runbook-readmodelstaticpassoverdue
 
-      # A compaction pass detached a workspace's projector, folded, and its
-      # re-attach FAILED (measured on a 3-year bench: a storage permit refused
-      # on slow storage). The cell retries it on its own (1, 2,
+      # the static-plane checks and alerts. A CURRENT static registry write head above
+      # AM_REGISTRY_HEAD_CEILING: the server rotates a head from its
+      # own pass once it reaches the ceiling, so one still above it half an
+      # hour on means the rotation is not running (or is refused), and every
+      # diagram creation re-reads a head that grows again. A fleet fact read
+      # from SQL: every cell reports it, so `max()`.
+      - alert: ReadModelStaticRegistryHeadOverCeiling
+        expr: max(maplespire_read_model_static_registry_heads_over_ceiling{job="maplespire-api"}) > 0
+        for: 30m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $value }} static registry write head(s) above the rotation ceiling for 30 minutes"
+          description: >-
+            The server-side registry head rotation is not running for them.
+            Run `npm run fsck` (registry-head-bounded names the head) and read
+            the "[read-model] registry head rotation failed" lines. See
+            "Runbook: static plane alerts".
+          runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md#runbook-readmodelstaticregistryheadoverceiling
+
+      # the static-plane checks and alerts. A static overlay chain past 4 x AM_OVERLAY_CHAIN_FOLD_MIN
+      # (256 by default, fsck's OVERLAY_CHAIN_CEILING): the fold keeps a
+      # healthy chain well under it, so growth past it means the fold is not
+      # running, and every attach and cold build pays one document per
+      # segment. Per cell (each reports the workspaces it projects); `max()`.
+      - alert: ReadModelStaticOverlayChainUnbounded
+        expr: max(maplespire_read_model_static_overlay_chain_max{job="maplespire-api"}) > 256
+        for: 30m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A static overlay chain is {{ $value }} segments long, past the fold's bound"
+          description: >-
+            The static overlay chain fold is not keeping the chain short. Read
+            the read_model.overlay_chain_folded log lines (skippedReason) and
+            run `npm run fsck` (overlay-chain-bounded names the workspace). See
+            "Runbook: static plane alerts".
+          runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md#runbook-readmodelstaticoverlaychainunbounded
+
+      # the static-plane checks and alerts. A static document saved more than 15 minutes ago and still
+      # not projected: its edits are on no ro_* row while clients show
+      # "Synced". `enqueued_at` is restamped by every write, so a document
+      # written continuously reads young (the blind spot, named). NaN when
+      # nothing is pending, which compares false. Fleet fact: `max()`.
+      - alert: ReadModelStaticProjectionSlow
+        expr: max(maplespire_read_model_static_queue_oldest_pending_seconds{job="maplespire-api"}) > 900
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A static document has waited {{ $value }} s for its projection"
+          description: >-
+            The static projector is not draining read_model_static_document_queue.
+            Look for read_model.static_pass_watch_overdue and
+            read_model.static_overlay_not_ready, then at which cell owns the
+            workspace. See "Runbook: static plane alerts".
+          runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md#runbook-readmodelstaticprojectionslow
+
+      # the static-plane checks and alerts. A root pass found its registry write head registered to
+      # ANOTHER workspace (read_model.static_write_head_foreign): the
+      # shared-root disease, which the projector refuses to paper over. Per
+      # cell, on the counter's increase.
+      - alert: ReadModelStaticWriteHeadForeign
+        expr: sum by (instance) (increase(maplespire_read_model_static_write_head_foreign_total{job="maplespire-api"}[30m])) > 0
+        for: 1m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.instance }}: a static registry write head belongs to another workspace"
+          description: >-
+            Read read_model.static_write_head_foreign for the document and the
+            workspace, and run `npm run fsck` (the shared-root park check). See
+            "Runbook: static plane alerts".
+          runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md#runbook-readmodelstaticwriteheadforeign
+
+      # the model-epoch design (3-year bench). A compaction pass detached a workspace's
+      # projector, folded, and its re-attach FAILED (measured: a storage
+      # permit refused on slow storage). The cell retries it on its own (1, 2,
       # 5, 10, 30 s, then 60, 120, 300 s, never sooner than 3x the last
       # attempt of any workspace), so a workspace still detached after 5
       # minutes has failed several retries: its reads answer 503 and its
@@ -1182,8 +1272,9 @@ groups:
       # RECORD-ONLY, not `page`: the detector false-positives on flows (it
       # compares a flow registry against ro_connection_flows, a flow->connection
       # posting table, so a flow with no message steps produces zero rows BY
-      # DESIGN) and on registrySummaryOnly roots. Restore `page` once those two
-      # are fixed.
+      # DESIGN). Restore `page` once that is fixed. (registrySummaryOnly roots
+      # no longer false-positive since the static-plane checks and alerts: their diagrams are compared
+      # with the union of the listed registries, their flows skipped by name.)
       - alert: ReadModelDiverged
         expr: maplespire_read_model_divergence_state{state="diverged"} == 1
         for: 5m

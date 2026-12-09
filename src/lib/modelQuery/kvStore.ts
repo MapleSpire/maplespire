@@ -195,12 +195,18 @@ const perWorkspaceStore = new Map<string, KvStore>()
  * no IndexedDB) via `__setWorkspaceKvBaseForTest`. */
 let baseStore: KvStore = idbKvStore
 
-export function workspaceKvStore(): KvStore {
-  const key = workspaceRefKey(currentWorkspaceRef())
-  let s = perWorkspaceStore.get(key)
+/**
+ * `namespace` names another namespace than the active workspace's: the
+ * durability journals name theirs through `durabilityNamespace.ts` — a
+ * `current` session keeps them under the concrete version it resolved to
+ *, not under the text of its ref. ONE entry point on purpose:
+ * a test that replaces this function replaces every namespace with it.
+ */
+export function workspaceKvStore(namespace: string = workspaceRefKey(currentWorkspaceRef())): KvStore {
+  let s = perWorkspaceStore.get(namespace)
   if (!s) {
-    s = namespacedKvStore(baseStore, key)
-    perWorkspaceStore.set(key, s)
+    s = namespacedKvStore(baseStore, namespace)
+    perWorkspaceStore.set(namespace, s)
   }
   return s
 }

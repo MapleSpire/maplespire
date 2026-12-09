@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ZEROWM (B) — a rotation is `published` in SQL only once the ModelMeta that
+ * the zero-watermark fixes (B) — a rotation is `published` in SQL only once the ModelMeta that
  * names its new head is DURABLE.
  *
  * The defect, measured in three red runs of a manual test on a stack: a
@@ -123,7 +123,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (B) — a rotation is published only once
   beforeEach(async () => {
     for (const table of [
       'ro_objects', 'ro_connections', 'read_model_static_documents', 'read_model_static_document_queue',
-      'read_model_static_entity_deltas', 'read_model_overlay_segments', 'read_model_overlay_rotations',
+      'read_model_overlay_segments', 'read_model_overlay_rotations',
       'read_model_overlay_batch_acks', 'ro_workspace_stats', 'automerge_document_workspace',
       'read_model_document_watermarks', 'read_model_projection_state', 'read_model_static_document_state',
     ]) {
@@ -303,7 +303,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (B) — a rotation is published only once
     const overdue = warn.mock.calls.map((call) => String(call[0])).find((line) => line.includes('read_model.static_stop_drain_overdue'))
     releaseRotation.resolve()
     await stopping
-    // T-ZEROWM-2: the overdue rotation outlives the stop; let it end here, or
+    // the overdue rotation outlives the stop; let it end here, or
     // it holds the workspace's rotation lock into the next case.
     const overdueTails = (projector as unknown as { workspaceTails: Map<string, Promise<unknown>> }).workspaceTails
     for (let round = 0; round < 3; round += 1) await Promise.allSettled([...overdueTails.values()])
@@ -312,7 +312,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (B) — a rotation is published only once
     expect(overdue, 'the overdue drain was logged').toBeDefined()
   }, 60_000)
 
-  it('5. (T-ZEROWM-2) a rotation still in flight past the stop ceiling, its ModelMeta evicted, is never `published` ahead of the durable ModelMeta — and the NEXT BOOT (a fresh Repo and projector) publishes that same rotation, durably', async () => {
+  it('5. a rotation still in flight past the stop ceiling, its ModelMeta evicted, is never `published` ahead of the durable ModelMeta — and the NEXT BOOT (a fresh Repo and projector) publishes that same rotation, durably', async () => {
     const { connectionHead, meta, releaseRotation } = await startWithHeldRotation(5_000)
     const first = projector! as unknown as { stopDrainCeilingMs: number; workspaceTails: Map<string, Promise<unknown>>; stop(): Promise<void> }
     first.stopDrainCeilingMs = 200

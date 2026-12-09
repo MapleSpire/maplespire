@@ -41,6 +41,9 @@ import { modelCacheSearchMode } from '../lib/modelQuery/modelCacheSearchMode'
 import type {
   ModelCacheConnectionPage,
   ModelCacheDependencyPage,
+  ModelCacheDiagramListItem,
+  ModelCacheDiagramListPage,
+  ModelCacheDiagramManifest,
   ModelCacheViewerLevel,
   ModelCachePage,
   ModelCacheEntities,
@@ -83,6 +86,12 @@ interface DependencyPageCursor {
 
 const scope = globalThis as unknown as WorkerScope
 const cancelled = new Set<number>()
+/** Operations that write neither manifests nor the workspace meta. */
+const DIAGRAM_LIST_READ_ONLY_OPS: ReadonlySet<string> = new Set([
+  'queryChildren', 'searchObjects', 'queryConnections', 'queryDependencyPeers', 'queryViewerLevel',
+  'queryDiagramList', 'getDiagramManifest', 'listDiagramManifestIds', 'getDiagramRender', 'buildDiagramRender', 'putDiagramRender',
+  'getEntities', 'storageStatus',
+])
 const OFFLINE_DOWNLOAD_LEASE_MS = 30_000
 
 class WorkerOperationError extends Error {
@@ -280,6 +289,9 @@ async function activateGeneration(request: Extract<ModelReadCacheRequest, { op: 
   if (!keepCompleteGeneration) {
     meta.activeGeneration = request.generation
     meta.coverage = request.coverage
+    // A completion date describes the complete copy it was stamped on, never
+    // the generation that replaced it.
+    delete meta.completedAt
     meta.objectCount = stats.objectCount
     meta.connectionCount = stats.connectionCount
     meta.accountedBytes = { ...stats.accountedBytes }
@@ -458,8 +470,11 @@ async function upsertDiagramManifests(
   request: Extract<ModelReadCacheRequest, { op: 'upsertDiagramManifests' }>,
 ): Promise<OperationResult<{ count: number }>> {
   const records: CachedDiagramManifestRecord[] = request.items.map((item: CachedDiagramManifestInput) => {
+    // A DiagramDoc travelling beside its manifest (`include=docs`) is written
+    // to the Automerge store by the caller, never into this record.
+    const { doc: _doc, ...manifest } = item as CachedDiagramManifestInput & { doc?: unknown }
     const base = {
-      ...item,
+      ...manifest,
       workspaceKey: request.workspaceKey,
       generation: request.generation,
       entityId: '__manifest__' as const,
@@ -1633,6 +1648,204 @@ async function readDiagramManifest(
   return record ?? null
 }
 
+/** One sorted, list-ready row per manifest of a complete generation. */
+interface DiagramListRow extends ModelCacheDiagramListItem {
+  normalizedName: string
+}
+
+/**
+ * the sorted list of one generation's manifests, kept between pages
+ * (a 10 000-diagram copy is one scan, not one scan per "load more").
+ *
+ * The key is read from the workspace meta on EVERY query, so a write by
+ * ANOTHER tab's worker (the change feed, a new download) cannot leave this
+ * one serving a stale list: the generation, the committed server generation
+ * and the manifest bytes all move with any manifest write. This worker's own
+ * writes also clear it (`execute`).
+ */
+let diagramListCache: { workspaceKey: string; key: string; listable: boolean; rows: DiagramListRow[] } | null = null
+
+function diagramListCacheKey(meta: ModelCacheWorkspaceMeta): string {
+  const stats = meta.generationStats[String(meta.activeGeneration)]
+  return [
+    meta.activeGeneration, meta.serverGeneration, meta.coverage, meta.completedAt ?? '',
+    stats?.accountedBytes[MODEL_CACHE_STORES.diagramMembership] ?? 0,
+  ].join(':')
+}
+
+/** The order of the server's Diagrams page (`roDiagramListPage`: normalized
+ * name, then id, byte order). */
+function compareDiagramListRows(a: { normalizedName: string; id: string }, b: { normalizedName: string; id: string }): number {
+  if (a.normalizedName !== b.normalizedName) return a.normalizedName < b.normalizedName ? -1 : 1
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
+async function loadDiagramListRows(
+  meta: ModelCacheWorkspaceMeta,
+  requestId: number,
+): Promise<{ listable: boolean; rows: DiagramListRow[]; rowsRead: number }> {
+  const key = diagramListCacheKey(meta)
+  if (diagramListCache && diagramListCache.workspaceKey === meta.workspaceKey && diagramListCache.key === key) {
+    return { listable: diagramListCache.listable, rows: diagramListCache.rows, rowsRead: 0 }
+  }
+  const db = await openModelReadCache()
+  const tx = db.transaction(MODEL_CACHE_STORES.diagramMembership, 'readonly')
+  const store = tx.objectStore(MODEL_CACHE_STORES.diagramMembership)
+  const scanned = await new Promise<{ listable: boolean; rows: DiagramListRow[]; rowsRead: number }>((resolve, reject) => {
+    const rows: DiagramListRow[] = []
+    let listable = true
+    let rowsRead = 0
+    const cursorRequest = store.openCursor(IDBKeyRange.bound(
+      [meta.workspaceKey, meta.activeGeneration],
+      [meta.workspaceKey, meta.activeGeneration, []],
+    ))
+    cursorRequest.onerror = () => reject(cursorRequest.error ?? new Error('IndexedDB manifest scan failed'))
+    cursorRequest.onsuccess = () => {
+      const cursor = cursorRequest.result
+      if (!cursor) {
+        resolve({ listable, rows, rowsRead })
+        return
+      }
+      if (cancelled.has(requestId)) {
+        reject(new DOMException('Aborted', 'AbortError'))
+        return
+      }
+      rowsRead += 1
+      const record = cursor.value as CachedDiagramManifestRecord
+      if (record.entityId === '__manifest__') {
+        // A manifest without its name was written before the complete offline copy: the copy
+        // cannot name that card, so it cannot claim to list the model.
+        if (typeof record.name !== 'string') listable = false
+        const name = typeof record.name === 'string' ? record.name : ''
+        rows.push({
+          id: record.diagramId,
+          name,
+          normalizedName: name.toLowerCase(),
+          type: record.type === 'container' || record.type === 'component' ? record.type : 'context',
+          ...(record.domainId ? { domainId: record.domainId } : {}),
+          ...(record.parentObjectId ? { parentObjectId: record.parentObjectId } : {}),
+          objectCount: record.objectIds.length,
+          connectionCount: record.connectionIds.length,
+          groupCount: record.groupIds.length,
+          previewObjectIds: record.objectIds.slice(0, 3),
+          previewObjectTypes: [],
+        })
+      }
+      cursor.continue()
+    }
+  })
+  await transactionDone(tx)
+  scanned.rows.sort(compareDiagramListRows)
+  diagramListCache = { workspaceKey: meta.workspaceKey, key, listable: scanned.listable, rows: scanned.rows }
+  return scanned
+}
+
+function encodeDiagramListCursor(row: { normalizedName: string; id: string }): string {
+  return `offline-copy:${encodeURIComponent(JSON.stringify({ n: row.normalizedName, i: row.id }))}`
+}
+
+function decodeDiagramListCursor(value: string | null | undefined): { normalizedName: string; id: string } | null {
+  if (!value) return null
+  if (!value.startsWith('offline-copy:')) throw new WorkerOperationError('invalid_cursor', 'Not an offline-copy diagram cursor')
+  try {
+    const parsed = JSON.parse(decodeURIComponent(value.slice('offline-copy:'.length))) as { n?: unknown; i?: unknown }
+    if (typeof parsed.n === 'string' && typeof parsed.i === 'string') return { normalizedName: parsed.n, id: parsed.i }
+  } catch {
+    // Reported below.
+  }
+  throw new WorkerOperationError('invalid_cursor', 'Malformed offline-copy diagram cursor')
+}
+
+/**
+ * the Diagrams page from the complete copy — the server's order,
+ * search (a substring of the lower-cased name, like `roDiagramListPage`'s
+ * LIKE), type and domain filters, keyset paging. Only a COMPLETE copy whose
+ * every manifest carries its name answers (`listable`); anything else answers
+ * nothing, so the caller keeps its honest "partial" fallback.
+ */
+async function queryDiagramList(
+  request: Extract<ModelReadCacheRequest, { op: 'queryDiagramList' }>,
+): Promise<OperationResult<ModelCacheDiagramListPage>> {
+  const meta = await getMeta(request.workspaceKey)
+  const base = {
+    nextCursor: null,
+    generation: meta.activeGeneration,
+    coverage: meta.coverage,
+    probePresent: [] as string[],
+    ...(meta.coverage === 'full' && meta.completedAt !== undefined ? { completedAt: meta.completedAt } : {}),
+  }
+  if (meta.coverage !== 'full') return { result: { ...base, listable: false, items: [], total: 0 }, rowsRead: 1 }
+  const loaded = await loadDiagramListRows(meta, request.id)
+  if (!loaded.listable) return { result: { ...base, listable: false, items: [], total: 0 }, rowsRead: 1 + loaded.rowsRead }
+  if (request.probeIds?.length) {
+    const wanted = new Set(request.probeIds.slice(0, 1_000))
+    base.probePresent = loaded.rows.filter((row) => wanted.has(row.id)).map((row) => row.id)
+  }
+  const query = (request.query ?? '').trim().toLowerCase().slice(0, 256)
+  const matching = loaded.rows.filter((row) => (!query || row.normalizedName.includes(query))
+    && (!request.type || row.type === request.type)
+    && (!request.domainId || row.domainId === request.domainId))
+  const after = decodeDiagramListCursor(request.after)
+  const start = after ? matching.findIndex((row) => compareDiagramListRows(row, after) > 0) : 0
+  const limit = Math.max(1, Math.min(200, Math.floor(request.limit)))
+  const page = start < 0 ? [] : matching.slice(start, start + limit)
+  const hasMore = start >= 0 && start + limit < matching.length
+  // The card thumbnails' hues: the first objects' C4 types, from the copy.
+  const previewIds = [...new Set(page.flatMap((row) => row.previewObjectIds))]
+  const entities = previewIds.length
+    ? await readCachedEntityRecords(request.workspaceKey, meta.activeGeneration, previewIds)
+    : new Map<string, CachedModelEntityRecord>()
+  const items = page.map(({ normalizedName: _normalizedName, ...row }) => ({
+    ...row,
+    previewObjectIds: [...row.previewObjectIds],
+    previewObjectTypes: row.previewObjectIds.map((id) => entities.get(id)?.type ?? ''),
+  }))
+  return {
+    result: {
+      ...base,
+      listable: true,
+      items,
+      total: matching.length,
+      nextCursor: hasMore && page.length > 0 ? encodeDiagramListCursor(page[page.length - 1]) : null,
+    },
+    rowsRead: 1 + loaded.rowsRead + entities.size,
+  }
+}
+
+/** one diagram's manifest from the ACTIVE complete copy (an offline
+ * open of a diagram outside the session's window). Null unless complete. */
+async function getDiagramManifest(
+  request: Extract<ModelReadCacheRequest, { op: 'getDiagramManifest' }>,
+): Promise<OperationResult<ModelCacheDiagramManifest>> {
+  const meta = await getMeta(request.workspaceKey)
+  if (meta.coverage !== 'full') {
+    return { result: { coverage: meta.coverage, generation: meta.activeGeneration, manifest: null }, rowsRead: 1 }
+  }
+  const record = await readDiagramManifest(request.workspaceKey, meta.activeGeneration, request.diagramId)
+  const manifest = record
+    ? (({ workspaceKey: _w, generation: _g, entityId: _e, accountedBytes: _b, ...rest }) => rest)(record)
+    : null
+  return { result: { coverage: meta.coverage, generation: meta.activeGeneration, manifest }, rowsRead: 2 }
+}
+
+/** The ACTIVE generation's manifest ids, keys only (no record is read). */
+async function listDiagramManifestIds(
+  request: Extract<ModelReadCacheRequest, { op: 'listDiagramManifestIds' }>,
+): Promise<OperationResult<{ generation: number; ids: string[] }>> {
+  const meta = await getMeta(request.workspaceKey)
+  const db = await openModelReadCache()
+  const tx = db.transaction(MODEL_CACHE_STORES.diagramMembership, 'readonly')
+  const keys = await requestResult(tx.objectStore(MODEL_CACHE_STORES.diagramMembership).getAllKeys(IDBKeyRange.bound(
+    [request.workspaceKey, meta.activeGeneration],
+    [request.workspaceKey, meta.activeGeneration, []],
+  )) as IDBRequest<IDBValidKey[]>)
+  await transactionDone(tx)
+  const ids = keys
+    .filter((key): key is [string, number, string, string] => Array.isArray(key) && key[3] === '__manifest__')
+    .map((key) => key[2])
+  return { result: { generation: meta.activeGeneration, ids }, rowsRead: 1 + ids.length }
+}
+
 async function readCachedEntityRecords(
   workspaceKey: string,
   generation: number,
@@ -1969,6 +2182,8 @@ async function completeOfflineDownload(
   meta.connectionCount = stats.connectionCount
   meta.accountedBytes = { ...stats.accountedBytes }
   meta.lastAccessAt = updatedAt
+  // the date the offline banner states beside the generation.
+  meta.completedAt = updatedAt
   delete meta.offlineDownload
   metaStore.put(meta)
   tx.objectStore(MODEL_CACHE_STORES.syncState).put({
@@ -2256,6 +2471,9 @@ async function execute(request: Exclude<ModelReadCacheRequest, { op: 'cancel' }>
     case 'queryConnections': return queryConnections(request)
     case 'queryDependencyPeers': return queryDependencyPeers(request)
     case 'queryViewerLevel': return queryViewerLevel(request)
+    case 'queryDiagramList': return queryDiagramList(request)
+    case 'getDiagramManifest': return getDiagramManifest(request)
+    case 'listDiagramManifestIds': return listDiagramManifestIds(request)
     case 'deleteEntities': return deleteEntities(request)
     case 'commitServerGeneration': return commitServerGeneration(request)
     case 'putDiagramRender': return putDiagramRender(request)
@@ -2279,6 +2497,9 @@ scope.onmessage = (event) => {
     return
   }
   const started = now()
+  // Any operation that may write manifests or the meta drops the sorted
+  // Diagrams-page list (the meta-derived key catches other tabs' writes).
+  if (!DIAGRAM_LIST_READ_ONLY_OPS.has(request.op)) diagramListCache = null
   void execute(request).then(
     ({ result, rowsRead = 0 }) => {
       if (!cancelled.delete(request.id)) {

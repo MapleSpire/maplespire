@@ -17,7 +17,8 @@ import { ensureAuthSchema } from '../auth/schema.js'
 import { ensureBackupSchema } from '../backup/schema.js'
 import { ensureMaintenanceSchema } from '../maintenance/schema.js'
 import {
-  backfillC4ParentIds, dropRedundantObjectTrigramIndexes, ensureReadModelSchema, reportStaticMembershipHeadIndex,
+  backfillC4ParentIds, dropRedundantObjectTrigramIndexes, dropStaticEntityDeltas, ensureReadModelSchema,
+  reportStaticMembershipHeadIndex,
 } from '../readModel/schema.js'
 import { ensureSyncCellOwnershipSchema } from '../syncCells/ownership.js'
 import { ensureSyncTopologyContractSchema } from '../syncCells/topologyMirror.js'
@@ -135,7 +136,7 @@ export function schemaMigrations(pool: Pool): Migration[] {
       },
     },
     {
-      // T-DIAGDEF: every DiagramDoc pass of the static plane asks
+      // every DiagramDoc pass of the static plane asks
       // the write-head membership of ONE diagram (`diagramDocVerdict`), and the
       // retired-row sweep its head memberships — by `entity_id`, which the
       // primary key (… membership_kind, owner_id, entity_id …) cannot serve
@@ -164,6 +165,18 @@ export function schemaMigrations(pool: Pool): Migration[] {
       transactional: false,
       run: async (client) => {
         await reportStaticMembershipHeadIndex(client)
+      },
+    },
+    {
+      // `read_model_static_entity_deltas` had no reader
+      // (T6.6); its writes are gone and so is the table. REPEATABLE, like 0006:
+      // a rollback build recreates it, and the drop converges again; a lock it
+      // cannot get within its bound DEFERS the drop to the next boot.
+      id: '0009-drop-static-entity-deltas',
+      repeatable: true,
+      transactional: false,
+      run: async (client) => {
+        await dropStaticEntityDeltas(client)
       },
     },
   ]

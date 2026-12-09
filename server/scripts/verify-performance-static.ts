@@ -78,10 +78,12 @@ async function main(): Promise<void> {
     key,
   )
   const buckets = await pool.query<{ shape_count: number; diagrams: string }>(
-    `SELECT (data->>'shapeCount')::integer AS shape_count, count(*) AS diagrams
+    // By the diagram's object count: since the static cold build the seeded row is composed
+    // from the documents the seed writes, and `shapeCount` is in none of them.
+    `SELECT cardinality(object_ids) AS shape_count, count(*) AS diagrams
      FROM ro_diagrams
      WHERE landscape_id=$1 AND version_id=$2
-     GROUP BY (data->>'shapeCount')::integer
+     GROUP BY cardinality(object_ids)
      ORDER BY shape_count`,
     key,
   )

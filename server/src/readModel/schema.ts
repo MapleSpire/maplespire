@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { ensureVersionCopySchema } from './versionCopySchema.js'
 import type { PoolClient } from 'pg'
 import type { Queryable } from './types.js'
 import { PROTOCOL_FENCE_ROWS_SETTING } from './health.js'
@@ -23,6 +24,7 @@ import {
 } from './protocolParticipant.js'
 import { ensureSpotlightSchema } from './spotlightSql.js'
 import { ensureModelEpochSchema } from './modelEpochStore.js'
+import { readModelQueueKindSqlList } from './staticQueueKinds.js'
 
 /**
  * Create the read-model tables + indexes (idempotent). Full entity in `data`
@@ -138,7 +140,7 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
       PRIMARY KEY (landscape_id, version_id, document_id)
     )
   `)
-  // G4-16f C6b: the heads of the revision the row's projection SAMPLED,
+  // the model-epoch design C6b: the heads of the revision the row's projection SAMPLED,
   // written in the statement that writes the watermark (`arrivalWatermark.ts`,
   // `replaceProjectedWatermarks`); NULL when the writer has none, and on
   // every row written before the column. An adopter seeds a shard from the
@@ -380,6 +382,119 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
   await db.query(`ALTER TABLE read_model_static_workspaces
     ADD COLUMN IF NOT EXISTS base_version_id TEXT`)
 
+  // the LAST static cold build of each summary workspace
+  // (`staticColdBuild.ts`) — current state, not history, like
+  // `workspace_fsck_finding`. Cascades with the workspace's static row, so a
+  // demotion or a re-seed forgets a verdict about rows that no longer exist.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_static_cold_builds (
+      landscape_id     TEXT NOT NULL,
+      version_id       TEXT NOT NULL,
+      outcome          TEXT NOT NULL CHECK (outcome IN ('equal', 'differs', 'inconclusive', 'not-applicable')),
+      reason           TEXT,
+      generation       BIGINT,
+      sealed           BOOLEAN NOT NULL DEFAULT false,
+      rows_out_of_step BIGINT NOT NULL DEFAULT 0 CHECK (rows_out_of_step >= 0),
+      report           JSONB NOT NULL,
+      duration_ms      INTEGER NOT NULL CHECK (duration_ms >= 0),
+      peak_rss_bytes   BIGINT,
+      started_at       TIMESTAMPTZ NOT NULL,
+      finished_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (landscape_id, version_id),
+      FOREIGN KEY (landscape_id, version_id)
+        REFERENCES read_model_static_workspaces (landscape_id, version_id) ON DELETE CASCADE
+    )
+  `)
+  // WHEN the content digest was last sealed. The row holds the LAST
+  // run, and an inconclusive run (`sealed = false`) overwrites a sealed one,
+  // so `finished_at` dates the run, never the seal. `sealed_at` is set by a
+  // sealing run and carried by every other one (`recordRun`); fsck's
+  // `static-seal-dated` reads its age. NULL on a row written before the
+  // column: readers fall back to `finished_at` when that row says `sealed`.
+  // GUARDED like `projected_heads` above: an unguarded ALTER queues for
+  // ACCESS EXCLUSIVE at every boot even when the column exists.
+  if (!(await currentSchemaHasColumn(db, 'read_model_static_cold_builds', 'sealed_at'))) {
+    await db.query(`ALTER TABLE read_model_static_cold_builds
+      ADD COLUMN IF NOT EXISTS sealed_at TIMESTAMPTZ`)
+  }
+  // the promoted-workspace DiagramDoc catch-up
+  // (`staticDiagramCatchUp.ts`) — its resumable cursor (the last diagram id
+  // whose batch COMMITTED, written in that batch's transaction) and its
+  // completion. Cascades with the static row: a demotion lets the ordinary
+  // projector write registry stubs again, so a re-promotion owes a new pass.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_static_diagram_catchups (
+      landscape_id     TEXT NOT NULL,
+      version_id       TEXT NOT NULL,
+      after_diagram_id TEXT,
+      diagrams_seen    BIGINT NOT NULL DEFAULT 0 CHECK (diagrams_seen >= 0),
+      failed_diagram_ids TEXT[] NOT NULL DEFAULT '{}',
+      started_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+      completed_at     TIMESTAMPTZ,
+      report           JSONB,
+      PRIMARY KEY (landscape_id, version_id),
+      FOREIGN KEY (landscape_id, version_id)
+        REFERENCES read_model_static_workspaces (landscape_id, version_id) ON DELETE CASCADE
+    )
+  `)
+  // the static plane reaper (`staticPlaneReaper.ts`). One row per
+  // REAPED overlay segment, kept after GC has swept its storage — the id is
+  // what lets `acknowledgeDurableHeads` answer a returning client
+  // `overlayReaped` instead of a bare `durable: false` it would retry for
+  // ever. `released_at` NULL: the run's after-witness has not passed yet, and
+  // GC keeps the storage (`gc.ts`); `restore` holds the deleted rows until
+  // then, so a failed witness puts them back. `arrival_watermark`: the
+  // highest `automerge_storage.arrival_seq` of the document at the reap; a
+  // row above it is a write that reached a reaped document, which GC keeps
+  // and the reaper reports. NO foreign key to the workspace row: a demotion
+  // must not drop the unreleased rows GC reads as roots.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_static_reaped_documents (
+      landscape_id      TEXT NOT NULL,
+      version_id        TEXT NOT NULL,
+      document_id       TEXT NOT NULL,
+      collection        TEXT NOT NULL CHECK (collection IN ('object', 'connection')),
+      run_id            TEXT NOT NULL,
+      retired_at        TIMESTAMPTZ,
+      retain_until      TIMESTAMPTZ NOT NULL,
+      reaped_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+      arrival_watermark BIGINT,
+      released_at       TIMESTAMPTZ,
+      restore           JSONB,
+      PRIMARY KEY (landscape_id, version_id, document_id),
+      CHECK (released_at IS NULL OR restore IS NULL)
+    )
+  `)
+  await db.query(`CREATE INDEX IF NOT EXISTS idx_read_model_static_reaped_documents_document
+    ON read_model_static_reaped_documents (document_id)`)
+  await db.query(`CREATE INDEX IF NOT EXISTS idx_read_model_static_reaped_documents_unreleased
+    ON read_model_static_reaped_documents (landscape_id, version_id, run_id)
+    WHERE released_at IS NULL`)
+  await ensureReapedAdmissionGuard(db)
+  // The LAST reaper run of each summary workspace, like the cold build's row:
+  // current state, not history. Cascades with the workspace's static row.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_static_reaper_runs (
+      landscape_id     TEXT NOT NULL,
+      version_id       TEXT NOT NULL,
+      run_id           TEXT NOT NULL,
+      mode             TEXT NOT NULL CHECK (mode IN ('report', 'apply')),
+      outcome          TEXT NOT NULL,
+      reason           TEXT,
+      digest           TEXT,
+      candidates       INTEGER NOT NULL DEFAULT 0 CHECK (candidates >= 0),
+      reaped           INTEGER NOT NULL DEFAULT 0 CHECK (reaped >= 0),
+      max_page_hold_ms DOUBLE PRECISION,
+      report           JSONB NOT NULL,
+      started_at       TIMESTAMPTZ NOT NULL,
+      finished_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (landscape_id, version_id),
+      FOREIGN KEY (landscape_id, version_id)
+        REFERENCES read_model_static_workspaces (landscape_id, version_id) ON DELETE CASCADE
+    )
+  `)
+
   // Sparse static drafts capture a parent entity only when the parent is about
   // to change. If no row exists, the parent's current value is still the exact
   // fork-point value. This is copy-on-write at relational scale: draft creation
@@ -403,28 +518,16 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
     ON draft_sparse_base_entities (landscape_id, draft_version_id, entity_kind)`)
 
   // Static performance workspaces keep their generated Automerge baseline
-  // immutable. These compact last-write-wins tables retain only the currently
-  // effective override/tombstone for a touched entity or membership. The ro_*
-  // tables remain the transactionally materialized query plane, so interactive
-  // reads never union a 200k/300k baseline with an unbounded event history.
-  await db.query(`
-    CREATE TABLE IF NOT EXISTS read_model_static_entity_deltas (
-      landscape_id TEXT NOT NULL,
-      version_id   TEXT NOT NULL,
-      entity_kind  TEXT NOT NULL CHECK (entity_kind IN (
-        'object', 'connection', 'group', 'diagram', 'decision_record'
-      )),
-      entity_id    TEXT NOT NULL,
-      data         JSONB,
-      tombstone    BOOLEAN NOT NULL DEFAULT false,
-      generation   BIGINT NOT NULL CHECK (generation >= 0),
-      updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-      PRIMARY KEY (landscape_id, version_id, entity_kind, entity_id),
-      CHECK ((tombstone AND data IS NULL) OR (NOT tombstone AND data IS NOT NULL))
-    )
-  `)
-  await db.query(`CREATE INDEX IF NOT EXISTS idx_read_model_static_entity_deltas_generation
-    ON read_model_static_entity_deltas (landscape_id, version_id, generation)`)
+  // immutable. This compact last-write-wins table retains only the currently
+  // effective membership of a touched owner (the registry pass reads it to
+  // compute what left a shard). The ro_* tables remain the transactionally
+  // materialized query plane, so interactive reads never union a 200k/300k
+  // baseline with an unbounded event history.
+  //
+  // Its sibling `read_model_static_entity_deltas` is GONE (the static-plane reaper exit (3)):
+  // written in every static publish, read by nothing (T6.6), and the static cold build
+  // cold build rebuilds from Automerge, not from it. The table is dropped by
+  // migration 0009 (`dropStaticEntityDeltas`), never created here.
   await db.query(`
     CREATE TABLE IF NOT EXISTS read_model_static_membership_deltas (
       landscape_id   TEXT NOT NULL,
@@ -464,7 +567,7 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
   `)
   await db.query(`CREATE INDEX IF NOT EXISTS idx_read_model_static_membership_deltas_generation
     ON read_model_static_membership_deltas (landscape_id, version_id, generation)`)
-  // T-DIAGDEF: the write-head partial index, PLAIN here
+  // the write-head partial index, PLAIN here
   // only on an empty table; migration 0008 builds it CONCURRENTLY elsewhere.
   await ensureStaticMembershipHeadIndexOnEmptyTable(db)
   await db.query(`
@@ -553,7 +656,7 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
   await db.query(`CREATE INDEX IF NOT EXISTS idx_read_model_overlay_rotations_recovery
     ON read_model_overlay_rotations (status, created_at)
     WHERE status = 'admitted'`)
-  // T-SUM-1: the server-owned registry.
+  // the server-owned registry.
   // The fold LEDGER: the one registry head a diagram id lives in, and the
   // source (a client inbox, or a head that already held it) that put it there.
   // One row per id is what makes the fold idempotent and deduplicated across
@@ -621,7 +724,7 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
       PRIMARY KEY (landscape_id, version_id, new_document_id)
     )
   `)
-  // T-SUM-1 exit (4), milestone D (`fencedForward.ts`): the change sets the
+  // the change sets the
   // baseline write fence DROPS, kept so the server can forward them into the
   // overlay head / registry fold. The baseline document itself is never
   // changed. One row per (document, change hash): a re-sent change is a no-op.
@@ -766,7 +869,7 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
       CHECK (status <> 'retired' OR retirement_heads IS NOT NULL)
     )
   `)
-  // G4-16b phase 4: a retired head merged into a fold product
+  // a retired head merged into a fold product
   // (`ordinaryChainFold.ts`) is `folded`. It keeps H_r and `forwarded_heads`
   // and keeps forwarding late writes; `folded_into` names the product and
   // `retain_until` how long its document must outlive its last listing.
@@ -833,7 +936,7 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
   await db.query(`CREATE INDEX IF NOT EXISTS idx_read_model_ordinary_chain_folds_latest
     ON read_model_ordinary_chain_folds (landscape_id, version_id, collection, created_at DESC)`)
   await ensureModelEpochSchema(db)
-  // G4-16k: where the compaction's rematerialization scan of each overlay
+  // where the compaction's rematerialization scan of each overlay
   // segment stopped (`overlayClearRematerialize.ts`). Durable state, like the
   // protocol tables (not dropped with the read model): losing a row makes the
   // next pass read that segment's whole history again, and a field a
@@ -857,7 +960,7 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
   // The late changes of a parked segment a pass already
   // dealt with — the segment parks for one entry, not for all of them.
   await db.query(`ALTER TABLE read_model_overlay_clear_scans ADD COLUMN IF NOT EXISTS done_changes TEXT[] NOT NULL DEFAULT '{}'`)
-  // G4-16e: what WROTE a retirement row — `rotation` (the rotator,
+  // what WROTE a retirement row — `rotation` (the rotator,
   // `ordinaryHeadRotator.ts`) or `fold-product` (the fold record gives every
   // product a `retired` row so it can be folded again, `ordinaryChainFold.ts`).
   // The durable rotation rate counts the first only. GUARDED like the CHECKs
@@ -872,7 +975,7 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
       WHERE row.origin IS NULL AND row.landscape_id = fold.landscape_id AND row.version_id = fold.version_id
         AND row.collection = fold.collection AND row.document_id = fold.product_document_id`)
   }
-  // G4-16f, the ADOPT plane: what a later attach could check instead of
+  // the model-epoch design, the ADOPT plane: what a later attach could check instead of
   // rebuilding. Written by the ordinary projector's fenced transactions only
   // (`adoptState.ts`). Separate from `read_model_document_watermarks` on
   // purpose: root, ModelMeta, registry shards and the monolith must never
@@ -908,7 +1011,7 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
   // out here: nothing reads this column yet, and a refusal keyed on it
   // should refuse on both).
   //
-  // ADOPT PLANE v2 (G4-16f C6b, `ADOPT_STATE_VERSION` in `adoptState.ts`):
+  // ADOPT PLANE v2:
   // the fence binding, the topology as id lists (text[], order and
   // duplicates kept), the seal and the posture. All nullable with no
   // default: every row written before them reads NULL, which an adopter
@@ -929,7 +1032,7 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
       ADD COLUMN IF NOT EXISTS posture TEXT`)
   }
   await ensureAdoptProtocolTriggers(db)
-  // G4-16f: a DERIVED, rebuildable cache of sealed fold products' entity maps
+  // a DERIVED, rebuildable cache of sealed fold products' entity maps
   // (`sealedProductCache.ts`). A header names the exact durable row versions
   // its entities were decoded from (`rows_digest`); a reader serves it only
   // while the current rows have that digest. The cold build's DELETE does NOT
@@ -976,13 +1079,19 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
   `)
   await db.query(`CREATE INDEX IF NOT EXISTS idx_read_model_sealed_product_entities_entity
     ON read_model_sealed_product_entities (landscape_id, version_id, collection, entity_id)`)
+  // Every boot: drop the queue rows of kinds the projection queue does not
+  // carry — the immutable baselines (`registry`, `*-base`, `model-legacy`),
+  // and the root, which is projected outside the queue. The list is the adapter's own enqueue list, never a copy:
+  // the large-workspace read-model work, a literal frozen at e2002b10's four kinds erased the owed passes of
+  // the registry head and inboxes at every restart
+  // (`staticQueueBootCleanup.integration.test.ts`).
   await db.query(`
     DELETE FROM read_model_static_document_queue queue
     USING read_model_static_documents document
     WHERE document.landscape_id = queue.landscape_id
       AND document.version_id = queue.version_id
       AND document.document_id = queue.document_id
-      AND document.kind NOT IN ('model-meta', 'object-overlay', 'connection-overlay', 'diagram')
+      AND document.kind NOT IN ${readModelQueueKindSqlList()}
   `)
   await db.query(`
     CREATE TABLE IF NOT EXISTS ro_decision_records (
@@ -1551,6 +1660,9 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
   // stored, folded `spot_*` columns over the tables above. After the tables
   // and the ledger it records its fingerprint in; a no-op once built.
   await ensureSpotlightSchema(db)
+  // the asynchronous summary copy's tables and its copy-on-delete
+  // trigger (`versionCopySchema.ts`).
+  await ensureVersionCopySchema(db)
   const migration = await db.query<{ applied: boolean }>(
     `SELECT EXISTS (
        SELECT 1 FROM read_model_schema_migrations WHERE name = $1
@@ -1714,7 +1826,152 @@ export async function dropRedundantObjectTrigramIndexes(
 }
 
 /**
- * The write-head membership index (T-DIAGDEF):
+ * the static-plane reaper (correctness review B1): a REAPED document is never admitted again.
+ *
+ * Every admission path (`docScope.claimDocument` on the sync gate, notably for
+ * a bootstrap-minted id whose route verifies it as `bound`;
+ * `claimWorkspaceDocuments`; the static registrations) INSERTs into
+ * `automerge_document_workspace`. Re-admitted, a reaped segment would be
+ * stored, answered `durable: true` and never projected (it is off the
+ * allow-list): edits lost in silence, and a GC root again. A BEFORE INSERT
+ * trigger skips the row when a tombstone names the document, whichever caller
+ * it is; the callers already read "no row inserted" as a refusal.
+ *
+ * And an AFTER INSERT trigger that FAILS the claim (round-2 review M1): a
+ * BEFORE trigger runs before `ON CONFLICT` waits, so a claim that started
+ * while a reap page held the admission row passed it, waited, and inserted
+ * once the page committed. The AFTER trigger runs after that wait, and its
+ * query takes a fresh snapshot (READ COMMITTED), so it sees the committed
+ * tombstone and aborts the claim; the sync gate reads the error as a fault
+ * and retries, and the retry meets the BEFORE trigger.
+ * `restoreRun` deletes the tombstone in the same transaction before it puts
+ * the admission back, so the trigger never blocks a restore.
+ *
+ * Installed only where `automerge_document_workspace` exists (an isolated test
+ * schema may create it later; the reaper re-runs this before its first page).
+ * The guard and the action name the table by the SAME rule — bare, through
+ * `search_path` — and the function reads the tombstones in the trigger's own
+ * schema. `duplicate_object` is swallowed: this runs on every projector attach.
+ */
+export async function ensureReapedAdmissionGuard(db: Queryable): Promise<void> {
+  await db.query(`
+    DO $$
+    BEGIN
+      IF to_regclass('automerge_document_workspace') IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+         WHERE tgrelid = to_regclass('automerge_document_workspace')
+           AND tgname = 'automerge_document_workspace_refuse_reaped'
+      ) THEN
+        CREATE OR REPLACE FUNCTION refuse_reaped_document_admission() RETURNS trigger
+        LANGUAGE plpgsql AS $fn$
+        DECLARE
+          reaped boolean;
+        BEGIN
+          IF to_regclass(quote_ident(TG_TABLE_SCHEMA) || '.read_model_static_reaped_documents') IS NULL THEN
+            RETURN NEW;
+          END IF;
+          EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.read_model_static_reaped_documents WHERE document_id = $1)',
+                         TG_TABLE_SCHEMA)
+            INTO reaped USING NEW.document_id;
+          IF reaped THEN
+            RETURN NULL;
+          END IF;
+          RETURN NEW;
+        END
+        $fn$;
+        CREATE TRIGGER automerge_document_workspace_refuse_reaped
+          BEFORE INSERT ON automerge_document_workspace
+          FOR EACH ROW EXECUTE FUNCTION refuse_reaped_document_admission();
+      END IF;
+      IF to_regclass('automerge_document_workspace') IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+         WHERE tgrelid = to_regclass('automerge_document_workspace')
+           AND tgname = 'automerge_document_workspace_reaped_after'
+      ) THEN
+        CREATE OR REPLACE FUNCTION fail_reaped_document_admission() RETURNS trigger
+        LANGUAGE plpgsql AS $fn$
+        DECLARE
+          reaped boolean;
+        BEGIN
+          IF to_regclass(quote_ident(TG_TABLE_SCHEMA) || '.read_model_static_reaped_documents') IS NULL THEN
+            RETURN NULL;
+          END IF;
+          EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.read_model_static_reaped_documents WHERE document_id = $1)',
+                         TG_TABLE_SCHEMA)
+            INTO reaped USING NEW.document_id;
+          IF reaped THEN
+            RAISE EXCEPTION 'document % was reaped by the static plane reaper and cannot be admitted again', NEW.document_id
+              USING ERRCODE = 'P0001';
+          END IF;
+          RETURN NULL;
+        END
+        $fn$;
+        CREATE TRIGGER automerge_document_workspace_reaped_after
+          AFTER INSERT ON automerge_document_workspace
+          FOR EACH ROW EXECUTE FUNCTION fail_reaped_document_admission();
+      END IF;
+    EXCEPTION
+      WHEN duplicate_object OR unique_violation THEN NULL;
+    END $$;
+  `)
+}
+
+/**
+ * drop `read_model_static_entity_deltas` and its index —
+ * a journal every static publish wrote and nothing ever read (T6.6).
+ *
+ * Built like {@link dropRedundantObjectTrigramIndexes}: each lock wait bounded
+ * below `deadlock_timeout`, retried, then DEFERRED to the next boot (logged),
+ * never failing it. A replica still on the previous build writes the table in
+ * its static publish transaction; once the table is gone that transaction
+ * fails (42P01) and is retried from the durable queue (`projected_revision`
+ * advances only with the publish), so a mixed fleet delays that replica's
+ * static projection until it is replaced, and loses nothing. A rollback build
+ * recreates the table (`CREATE TABLE IF NOT EXISTS`), and the next boot of
+ * this one drops it again: REPEATABLE for that reason.
+ */
+export async function dropStaticEntityDeltas(
+  client: PoolClient,
+  options: { attempts?: number; retryMs?: number; log?: (line: string) => void } = {},
+): Promise<{ deferred: boolean }> {
+  const attempts = options.attempts ?? REDUNDANT_TRIGRAM_DROP_ATTEMPTS
+  const retryMs = options.retryMs ?? REDUNDANT_TRIGRAM_DROP_RETRY_MS
+  const log = options.log ?? ((line: string) => console.warn(line))
+  const { rows } = await client.query<{ lock_timeout: string; deadlock_ms: string }>(
+    `SELECT current_setting('lock_timeout') AS lock_timeout,
+            (SELECT setting FROM pg_settings WHERE name = 'deadlock_timeout') AS deadlock_ms`,
+  )
+  const prior = rows[0]!.lock_timeout
+  const waitMs = Math.max(1, Math.min(REDUNDANT_TRIGRAM_DROP_LOCK_WAIT_MS, Math.floor(Number(rows[0]!.deadlock_ms) / 2)))
+  let failed = false
+  try {
+    await client.query(`SELECT set_config('lock_timeout', $1, false)`, [`${waitMs}ms`])
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await client.query('DROP TABLE IF EXISTS read_model_static_entity_deltas')
+        return { deferred: false }
+      } catch (error) {
+        const code = (error as { code?: string }).code
+        if (!code || !DEFERRABLE_DROP_FAILURES.has(code)) throw error
+        if (attempt >= attempts) {
+          log(JSON.stringify({ event: 'read_model.static_entity_deltas_drop_deferred', sqlstate: code, attempts, lockWaitMs: waitMs }))
+          return { deferred: true }
+        }
+        await new Promise((resolve) => setTimeout(resolve, retryMs))
+      }
+    }
+  } catch (error) {
+    failed = true
+    throw error
+  } finally {
+    await client.query(`SELECT set_config('lock_timeout', $1, false)`, [prior]).catch((restoreError: unknown) => {
+      if (!failed) throw restoreError
+    })
+  }
+}
+
+/**
+ * The write-head membership index:
  * PARTIAL — `(landscape_id, version_id, entity_id) WHERE membership_kind =
  * 'registry_shard_diagram'` — so it covers only the write-head rows (bounded
  * by the diagrams ever created in heads), not every diagram membership of the
@@ -2573,8 +2830,7 @@ async function ensureAdoptProtocolTrigger(
 }
 
 /**
- * THE ADOPT PROTOCOL DIGESTS, maintained by the database (G4-16f,
- * `adoptState.ts`): after every statement that changes a retirement or fold
+ * THE ADOPT PROTOCOL DIGESTS, maintained by the database: after every statement that changes a retirement or fold
  * row, in that statement's transaction, the adopt row of every workspace it
  * touched gets the digests of the tables as they now stand. One trigger per
  * table and event because PostgreSQL refuses transition tables on a trigger
@@ -2653,7 +2909,7 @@ async function ensureAdoptProtocolTrigger(
  *    the same advisory-lock key (`maplespire:read-model-protocol-functions`,
  *    re-reading the tag under it), as `ensureFunction` does; the tag is read
  *    anchored (exactly `maplespire-protocol=<digits>`). Operators must never
- *    `COMMENT ON` these functions. Earlier, unreleased G4-16f builds replaced
+ *    `COMMENT ON` these functions. Earlier, unreleased the model-epoch design builds replaced
  *    the bodies without re-tagging them; this version treats what they left
  *    as older and replaces it.
  */

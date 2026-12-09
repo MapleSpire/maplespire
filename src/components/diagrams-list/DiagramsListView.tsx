@@ -42,11 +42,16 @@ import {
   fetchDiagramListPage,
   type DiagramListItem,
 } from '../../lib/modelQuery/diagrams'
+import {
+  fetchDiagramListPageOrOfflineCopy,
+  type OfflineCopyStamp,
+} from '../../lib/modelQuery/diagramListOffline'
 import { mergeUniquePageItems } from '../../lib/modelQuery/pageMerge'
 import { isRegistrySummaryOnlyActive, sessionLocalDiagramIds } from '../../lib/automerge/bridge'
 import { shouldUseServerPagedDiagrams } from './diagramListMode'
 import { loadDiagramDuplicateSource } from '../../lib/diagrams/duplicateSource'
 import { VirtualGrid } from '../common/VirtualGrid'
+import { OfflineCopyBanner } from '../common/OfflineCopyBanner'
 import {
   WorkspaceShell,
   WorkspacePill,
@@ -83,6 +88,12 @@ const EMPTY_DIAGRAMS: Diagram[] = []
 /** Stable identity for "nothing to mask" (latency mask), so the memo below does not mint
  * a new array on every render and invalidate everything keyed on it. */
 const EMPTY_LIST_ITEMS: DiagramListItem[] = []
+/** The summary window's diagram ids, read from the store at request time. */
+function windowDiagramIds(summaryWindowed: boolean): string[] {
+  return summaryWindowed ? useModelStore.getState().diagrams.map((diagram) => diagram.id) : []
+}
+/** How often a page standing on the offline copy asks the server again. */
+const SERVER_RETRY_MS = 15_000
 
 function DiagramThumb({ diagram, large }: { diagram: DiagramListItem; large?: boolean }) {
   const nodeVars = useMemo(() => {
@@ -286,9 +297,23 @@ export function DiagramsListView() {
   const [serverNextOffset, setServerNextOffset] = useState<number | null>(null)
   const [serverLoading, setServerLoading] = useState(false)
   const [serverError, setServerError] = useState(false)
+  /** set while the pages come from the COMPLETE offline copy. */
+  const [offlineCopy, setOfflineCopy] = useState<OfflineCopyStamp | null>(null)
+  /** Bumped when the server answers again, to refetch from it. */
+  const [reconnectKey, setReconnectKey] = useState(0)
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null)
   const [duplicateError, setDuplicateError] = useState<string | null>(null)
   const diagramScrollRef = useRef<HTMLDivElement>(null)
+  /** The window's ids, read from the store when a page is requested (never an
+   * effect dependency: a store tick must not refetch the list). */
+  const windowIds = (): string[] => windowDiagramIds(summaryWindowed)
+  /** Of the window's ids, those the offline copy holds (`probePresent`). */
+  const [copyKnownIds, setCopyKnownIds] = useState<ReadonlySet<string>>(() => new Set<string>())
+  const noteCopyPage = (page: { source: string; offlineCopy?: OfflineCopyStamp; probePresent?: string[] }, reset: boolean) => {
+    setOfflineCopy(page.source === 'offline-copy' ? page.offlineCopy ?? null : null)
+    const present = page.source === 'offline-copy' ? page.probePresent ?? [] : []
+    setCopyKnownIds((current) => (reset ? new Set(present) : new Set([...current, ...present])))
+  }
   const menuAnchorRef = useRef<HTMLElement | null>(null)
 
   // Clear canvas selection when entering this view.
@@ -303,44 +328,80 @@ export function DiagramsListView() {
     const timer = window.setTimeout(() => {
       setServerLoading(true)
       setServerError(false)
-      void fetchDiagramListPage({
+      void fetchDiagramListPageOrOfflineCopy({
         offset: 0,
         limit: 60,
         query: searchQuery,
         type: typeFilter,
         domainId: domainFilter,
+        probeIds: windowDiagramIds(summaryWindowed),
       }, controller.signal).then((page) => {
         setServerDiagrams(page.items)
         setServerTotal(page.total)
         setServerNextCursor(page.nextCursor)
         setServerNextOffset(page.nextOffset)
+        noteCopyPage(page, true)
       }).catch((error) => {
-        if ((error as { name?: string }).name !== 'AbortError') setServerError(true)
+        if ((error as { name?: string }).name !== 'AbortError') {
+          setServerError(true)
+          setOfflineCopy(null)
+        }
       }).finally(() => setServerLoading(false))
     }, 150)
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [serverPaged, searchQuery, typeFilter, domainFilter])
+  }, [serverPaged, summaryWindowed, searchQuery, typeFilter, domainFilter, reconnectKey])
+
+  // while the page stands on the offline copy (or the partial
+  // window), ask the SERVER alone every so often; the first answer it gives
+  // puts the page back on the server. Never a copy-to-copy refresh, which
+  // would fold the pages the user already loaded back to the first one.
+  const offlineStanding = serverPaged && (offlineCopy !== null || serverError)
+  useEffect(() => {
+    if (!offlineStanding) return
+    let stopped = false
+    const controller = new AbortController()
+    let timer: number | undefined
+    // A CHAIN, not an interval: the next probe is armed only once the previous
+    // one settled, so a hung server never accumulates probes (review N5).
+    const arm = () => {
+      timer = window.setTimeout(() => {
+        void fetchDiagramListPage({ offset: 0, limit: 1 }, controller.signal).then(() => {
+          if (!stopped) setReconnectKey((key) => key + 1)
+        }, () => {
+          if (!stopped) arm() // still unreachable: keep the copy, ask again later
+        })
+      }, SERVER_RETRY_MS)
+    }
+    arm()
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [offlineStanding])
 
   const loadMoreServerDiagrams = async () => {
     if (!serverPaged || (!serverNextCursor && serverNextOffset === null) || serverLoading) return
     setServerLoading(true)
     setServerError(false)
     try {
-      const page = await fetchDiagramListPage({
+      const page = await fetchDiagramListPageOrOfflineCopy({
         after: serverNextCursor,
         ...(!serverNextCursor && serverNextOffset !== null ? { offset: serverNextOffset } : {}),
         limit: 60,
         query: searchQuery,
         type: typeFilter,
         domainId: domainFilter,
+        probeIds: windowIds(),
       })
       setServerDiagrams((current) => mergeUniquePageItems(current, page.items))
       setServerTotal(page.total)
       setServerNextCursor(page.nextCursor)
       setServerNextOffset(page.nextOffset)
+      noteCopyPage(page, false)
     } catch {
       setServerError(true)
     } finally {
@@ -427,9 +488,13 @@ export function DiagramsListView() {
         (item) => pendingLocalIds.has(item.id) && sessionLocal.has(item.id),
       )
     })()
+  // on the COMPLETE offline copy, the session's own window is
+  // layered on top exactly like the partial fallback — a diagram created or
+  // renamed here since the copy shows as this session has it.
+  const onOfflineCopy = serverPaged && offlineCopy !== null
   const rawDiagrams = !serverPaged
     ? residentDiagramItems
-    : localWindowFallback
+    : localWindowFallback || onOfflineCopy
       ? mergeUniquePageItems(serverDiagrams, residentDiagramItems)
       : pendingLocalItems.length === 0
         // Identity matters: `serverDiagrams` is the stable reference the
@@ -473,7 +538,9 @@ export function DiagramsListView() {
 
   // Filtering is the server's job while it answers; on the offline window it is
   // ours again, otherwise the search box would silently stop narrowing.
-  const filterLocally = !serverPaged || localWindowFallback
+  // On the offline copy the copy has filtered its own pages; the window layered
+  // on top has not, so the same filter runs over both (idempotent on the copy).
+  const filterLocally = !serverPaged || localWindowFallback || onOfflineCopy
   const filtered = useMemo(() => {
     let result = [...diagrams]
     if (filterLocally && searchQuery.trim()) {
@@ -485,6 +552,15 @@ export function DiagramsListView() {
     result.sort((a, b) => a.name.localeCompare(b.name))
     return result
   }, [diagrams, searchQuery, domainFilter, typeFilter, filterLocally])
+
+  // The cards this session has that the COPY does not hold at all — not merely
+  // "not loaded yet": a window diagram on page 40 of the copy is known present
+  // (`copyKnownIds`), so it is never counted twice.
+  const offlineOnlyCards = useMemo(() => {
+    if (!onOfflineCopy) return 0
+    const fromCopy = new Set(serverDiagrams.map((item) => item.id))
+    return filtered.filter((item) => !fromCopy.has(item.id) && !copyKnownIds.has(item.id)).length
+  }, [onOfflineCopy, serverDiagrams, filtered, copyKnownIds])
 
   const selected = diagrams.find((d) => d.id === currentDiagramId) ?? null
   const activeFilters = (domainFilter ? 1 : 0) + (typeFilter ? 1 : 0)
@@ -696,11 +772,14 @@ export function DiagramsListView() {
       right={rightPanel || undefined}
       footer={[{
         label: t('dataViewsB.diagrams.footer.diagrams'),
+        testId: 'diagram-list-total',
         // On the offline window `serverTotal` is the SERVER's count — 0 when the
         // first page never arrived — so it would contradict the cards on screen.
         // Count what is rendered instead.
+        // On the offline COPY, the copy's own total plus the cards this
+        // session has that the copy does not (created since it was taken).
         value: serverPaged && !localWindowFallback
-          ? Math.max(0, serverTotal - hiddenServerRows)
+          ? Math.max(0, serverTotal + (onOfflineCopy ? offlineOnlyCards : 0) - hiddenServerRows)
           : filtered.length,
       }]}
     >
@@ -726,7 +805,15 @@ export function DiagramsListView() {
           </button>
         </div>
       )}
-      <div ref={diagramScrollRef} className="flex-1 overflow-auto">
+      <div
+        ref={diagramScrollRef}
+        className="flex-1 overflow-auto"
+        // Countable without selecting on translated copy (the cards are
+        // virtualised): what the list holds and where it came from.
+        data-testid="diagram-list-scroll"
+        data-loaded-count={filtered.length}
+        data-list-source={onOfflineCopy ? 'offline-copy' : localWindowFallback ? 'partial-window' : serverPaged ? 'server' : 'resident'}
+      >
         <div style={{ padding: '20px var(--pad-r) 28px var(--pad-l)' }}>
           {localWindowFallback && (
             // The honest half of the fallback: partial, and it says so. Rendered
@@ -740,6 +827,15 @@ export function DiagramsListView() {
             >
               {t('dataViewsB.diagrams.partialOffline')}
             </p>
+          )}
+          {onOfflineCopy && offlineCopy && (
+            // COMPLETE, and since when — never "partial"
+            // over a copy that is the whole model at a known generation.
+            <OfflineCopyBanner
+              stamp={offlineCopy}
+              testId="diagram-list-complete-offline"
+              className="mb-3 justify-center"
+            />
           )}
           {filtered.length === 0 ? (
             <p className="py-16 text-center text-[13px] text-fg-subtle">
@@ -938,6 +1034,7 @@ export function DiagramsListView() {
                 <div className="flex justify-center pt-6">
                   <button
                     type="button"
+                    data-testid="diagram-list-load-more"
                     onClick={() => void loadMoreServerDiagrams()}
                     disabled={serverLoading}
                     className="rounded-lg border border-line bg-surface-100 px-4 py-2 text-[12px] font-medium text-fg-secondary hover:bg-surface-50 disabled:opacity-50"

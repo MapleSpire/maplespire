@@ -49,6 +49,7 @@ import {
   promoteSummaryWorkspace,
   type SummaryPromotionReport,
 } from '../src/maintenance/promoteSummaryWorkspace.js'
+import { auditScriptOutcome } from '../src/maintenance/summaryScriptAudit.js'
 
 function flag(args: string[], ...names: string[]): string | undefined {
   for (const name of names) {
@@ -140,12 +141,18 @@ async function main(): Promise<void> {
     allowConnectedPeers: args.includes('--allow-connected-peers'),
     onProgress: args.includes('--json') ? undefined : (message) => console.log(`… ${message}`),
   })
-  await repo.shutdown()
 
   if (args.includes('--json')) console.log(JSON.stringify(report, null, 2))
   else print(report)
 
   if (report.blockers.length > 0) process.exitCode = 1
+  // every applied promotion writes an audit line, the script's too.
+  await auditScriptOutcome({
+    db: pool, tag: 'promote-summary', workspace,
+    facts: report.applied ? { door: 'promote', applied: report.applied, overridden: report.overridden } : null,
+  })
+  // After the audit: a shutdown that throws must not cost the line.
+  await repo.shutdown()
 }
 
 main()

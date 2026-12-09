@@ -16,6 +16,8 @@ import type {
   ModelCachePage,
   ModelCacheConnectionPage,
   ModelCacheDependencyPage,
+  ModelCacheDiagramListPage,
+  ModelCacheDiagramManifest,
   ModelCacheViewerLevel,
   ModelCacheEntities,
   ModelCacheSearchItem,
@@ -154,6 +156,18 @@ export class ModelReadCacheWorkerClient implements ModelReadCacheApi {
 
   queryViewerLevel(input: Parameters<ModelReadCacheApi['queryViewerLevel']>[0], signal?: AbortSignal): Promise<ModelCacheViewerLevel> {
     return this.send({ op: 'queryViewerLevel', ...input }, signal)
+  }
+
+  queryDiagramList(input: Parameters<ModelReadCacheApi['queryDiagramList']>[0], signal?: AbortSignal): Promise<ModelCacheDiagramListPage> {
+    return this.send({ op: 'queryDiagramList', ...input }, signal)
+  }
+
+  getDiagramManifest(input: Parameters<ModelReadCacheApi['getDiagramManifest']>[0], signal?: AbortSignal): Promise<ModelCacheDiagramManifest> {
+    return this.send({ op: 'getDiagramManifest', ...input }, signal)
+  }
+
+  listDiagramManifestIds(input: Parameters<ModelReadCacheApi['listDiagramManifestIds']>[0], signal?: AbortSignal): Promise<{ generation: number; ids: string[] }> {
+    return this.send({ op: 'listDiagramManifestIds', ...input }, signal)
   }
 
   deleteEntities(input: Parameters<ModelReadCacheApi['deleteEntities']>[0], signal?: AbortSignal): Promise<{ objectsDeleted: number; connectionsDeleted: number; diagramsDeleted: number }> {

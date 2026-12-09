@@ -34,6 +34,7 @@ import {
   evaluatePromotionPreconditions,
   PROMOTED_STATIC_SOURCE,
   mergePreservedOverlayEntries,
+  type OrdinaryRetirementFacts,
   type PromotionFacts,
 } from './promoteSummaryWorkspace.js'
 import { isBaselineDocumentKind } from '../rbac/docScope.js'
@@ -228,10 +229,14 @@ function promotableFacts(overrides: Partial<PromotionFacts> = {}): PromotionFact
     crdtDiagrams: diagrams,
     readModelDiagrams: new Map(diagrams),
     unresolvedRegistryShards: [],
-    ordinaryHeadRetirements: 0,
+    ordinaryHeadRetirements: retirementFacts(),
     modelEpochBlockers: 0,
     ...overrides,
   }
+}
+
+function retirementFacts(overrides: Partial<OrdinaryRetirementFacts> = {}): OrdinaryRetirementFacts {
+  return { rows: 0, identity: [], folded: [], unlisted: [], unresolved: [], current: [], pending: [], forwarding: [], ...overrides }
 }
 
 const codes = (facts: PromotionFacts) => evaluatePromotionPreconditions(facts).map((blocker) => blocker.code)
@@ -355,17 +360,28 @@ describe('evaluatePromotionPreconditions', () => {
     expect(hybrid.detail).toContain('HYBRID')
   })
 
-  it('refuses a workspace whose ordinary write heads were rotated, and one whose rows could not be counted', () => {
-    // The static plane projects every overlay segment directly and knows
-    // nothing of the ordinary forwarder's rows (ordinaryHeadForwarding.ts).
-    expect(codes(promotableFacts({ ordinaryHeadRetirements: 0 }))).toEqual([])
-    const rotated = evaluatePromotionPreconditions(promotableFacts({ ordinaryHeadRetirements: 1 }))
-    expect(rotated.map((blocker) => blocker.code)).toEqual(['ordinary-head-retirements'])
-    expect(rotated[0]!.detail).toContain('AM_ORDINARY_HEAD_ROTATION')
+  it('the rotated-workspace promotion: promotes a rotated workspace whose rows are settled; refuses the row states the static plane cannot carry, and unreadable rows', () => {
+    // The static plane forwards from the rows since the rotated-workspace promotion
+    // (`staticDeltaProjector.ts`, `forwardOrdinaryRetiredHead`): rows alone
+    // are no longer a reason to refuse.
+    expect(codes(promotableFacts({ ordinaryHeadRetirements: retirementFacts() }))).toEqual([])
+    expect(codes(promotableFacts({ ordinaryHeadRetirements: retirementFacts({ rows: 5, forwarding: ['h1', 'h2'] }) })),
+      'five settled retired heads').toEqual([])
+    for (const [field, hint] of [
+      ['folded', 'FOLDED'], ['unlisted', 'not listed in ModelMeta'],
+      ['unresolved', 'did not resolve'], ['current', 'CURRENT'], ['pending', 'not carried yet'],
+    ] as const) {
+      const refused = evaluatePromotionPreconditions(promotableFacts({
+        ordinaryHeadRetirements: retirementFacts({ rows: 2, [field]: ['object:head-1'] }),
+      }))
+      expect(refused.map((blocker) => blocker.code), field).toEqual(['ordinary-head-retirements'])
+      expect(refused[0]!.detail, field).toContain(hint)
+      expect(refused[0]!.detail, field).toContain('object:head-1')
+    }
     expect(codes(promotableFacts({ ordinaryHeadRetirements: null }))).toEqual(['ordinary-head-retirements'])
   })
 
-  it('G4-16f: refuses while an epoch roll is in flight or a superseded epoch is not retired, and when unknown', () => {
+  it('the model-epoch design: refuses while an epoch roll is in flight or a superseded epoch is not retired, and when unknown', () => {
     // The epoch forwarder carries a superseded epoch's late writes; the static
     // plane runs no forwarder and fences the base shards they land in.
     expect(codes(promotableFacts({ modelEpochBlockers: 0 }))).toEqual([])
@@ -501,7 +517,7 @@ describe('evaluateDemotionPreconditions', () => {
     expect(evaluateDemotionPreconditions({ ...demotable, diagramTombstones: 0 })).toEqual([])
   })
 
-  it('T-SUM-1: refuses while a client registry inbox is not folded (its creations would be lost)', () => {
+  it('the server-owned registry: refuses while a client registry inbox is not folded (its creations would be lost)', () => {
     expect(evaluateDemotionPreconditions({ ...demotable, unfoldedRegistryInboxes: 2 }).map((b) => b.code))
       .toEqual(['registry-inbox-unfolded'])
     expect(evaluateDemotionPreconditions({ ...demotable, unfoldedRegistryInboxes: 0 })).toEqual([])
@@ -544,7 +560,7 @@ describe('evaluateDemotionPreconditions', () => {
  * allow-list from those lists would silently de-admit the folded segments. On a
  * static workspace that is a PERMANENT sync deny with no lever to lift it.
  */
-describe('mergePreservedOverlayEntries (D3)', () => {
+describe('mergePreservedOverlayEntries', () => {
   const entry = (id: string, kind = 'object-overlay') => ({ documentId: id, kind })
 
   it('carries an admitted overlay the rebuilt list no longer names', () => {

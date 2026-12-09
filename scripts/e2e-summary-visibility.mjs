@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-0: "Paul's diagram" END TO END, on a stack of its own — a named
+ * "Paul's diagram" END TO END, on a stack of its own — a named
  * harness of `npm run ci:local` and of `ci.yml` (`npm run e2e:summary-visibility`).
  *
  * `e2e/boot/summary-workspace-diagram-visible.spec.ts` skips without
@@ -47,7 +47,7 @@
  *     HMR, so no page reload a spec did not ask for — `e2e-epochs.mjs`).
  *  5. Per arm: Paul (cold profile) creates a diagram and finds its card; Marie
  *     (a SECOND cold profile, another user) finds the same card through the
- *     server-answered search and opens it. Then (T-SUM-0b) Paul renames an
+ *     server-answered search and opens it. Then Paul renames an
  *     object and Marie must see the new name in the Model Objects page; the
  *     post-check judges the `ro_objects` row against the overlay heads read
  *     from storage (`judgeObjectFacts`).
@@ -59,21 +59,21 @@
  *
  * Ports (overridable, none a dev stack's): server 3587, clients 5587 (+1).
  *
- * `--suite=replay` (NOT in CI either — T-SUM-2) runs
+ * `--suite=replay` (NOT in CI either — the arrival-watermark work) runs
  * `summary-replay-after-crash.spec.ts` on the fixture arm, with the server
  * rotating its overlay heads after eight batches (`AM_OVERLAY_SEGMENT_SIZE=8`,
  * a 500 ms quiet window) so a crashed writer's batch leaves its sight. A
- * qualification: it is green without the T-SUM-2 fix too (the spec's header
+ * qualification: it is green without the arrival-watermark work fix too (the spec's header
  * says why).
  *
- * `--suite=resurrection` (NOT in CI — T-SUM-2b) runs
+ * `--suite=resurrection` (NOT in CI — the arrival-watermark work) runs
  * `replay-resurrection.spec.ts` on TWO workspaces: the summary fixture and an
  * ordinary org-demo landscape, the server restarted after the seed with that
  * landscape alone in `COMPACTION_WORKSPACE_ALLOWLIST` (the spec folds its
  * overlay through the operator route) and the same rotation settings as
  * `replay` for the summary plane.
  *
- * `--suite=switch-down` (NOT in CI — T-DIAGDEF-2)
+ * `--suite=switch-down` (NOT in CI — the diagram-definition fixes)
  * runs `workspace-switch-server-down.spec.ts` on the summary fixture and an
  * ordinary org-demo landscape. The spec STOPS and RESTARTS this stack's server
  * (one SIGTERM to its process group, then the same command and environment —
@@ -82,7 +82,7 @@
  * (`SUMMARY_E2E_CONTROL_PORT`, default 3589): `POST /server/stop`,
  * `POST /server/start`.
  *
- * `--suite=registry-concurrency` (NOT in CI — T-SUM-1 exit (6)) runs
+ * `--suite=registry-concurrency` (NOT in CI — the server-owned registry exit (6)) runs
  * `summary-registry-concurrency.spec.ts` on the summary fixture AND an
  * ordinary org-demo landscape the spec promotes: Paul and Marie create 50
  * diagrams each, 10 of them with this stack's server STOPPED (the same
@@ -90,20 +90,82 @@
  * ceiling is 25 (`AM_REGISTRY_HEAD_CEILING`), so the head rotates while they
  * write; a cold profile must then see exactly the 100 cards.
  *
- * `--suite=ordinary-concurrency` (NOT in CI — T-ORD-CREATE-LOSS) runs `ordinary-registry-concurrency.spec.ts`
+ * `--suite=ordinary-concurrency` (NOT in CI — the concurrent-creation fix) runs `ordinary-registry-concurrency.spec.ts`
  * on an ordinary org-demo landscape that stays ORDINARY: Paul and Marie each
  * create and rename 20 diagrams concurrently, and every one must reach both
  * writers' stores, the registry the workspace root names, `ro_diagrams`, and
  * a cold profile.
  *
- * `--suite=doc-fields-concurrency` (NOT in CI — T-ORD-DOC-FIELDS) runs `doc-fields-concurrency.spec.ts` on an
+ * `--suite=doc-fields-concurrency` (NOT in CI — the DiagramDoc field-level writes) runs `doc-fields-concurrency.spec.ts` on an
  * ordinary org-demo landscape AND the summary fixture: Paul and Marie edit the
  * same open diagram at once (comments, replies, flow steps, composition,
  * layouts, view settings), and every edit must reach the stored DiagramDoc,
  * both writers' stores and a cold profile.
  *
+ * `--suite=rotated-ordinary` runs
+ * the same spec and seed with no promotion: Paul's late write is carried by
+ * the ORDINARY plane's forwarder.
+ *
+ * `--suite=rotated-promotion`
+ * runs `summary-rotated-promotion.spec.ts` on TWO ordinary org-demo
+ * landscapes, the server restarted after the seed with ordinary write-head
+ * ROTATION on for those two (`AM_ORDINARY_HEAD_ROTATION=on`, a change
+ * threshold of `ROTATION_MAX_CHANGES`): Paul edits an object offline, Marie
+ * makes the head rotate five times, the spec promotes, Paul comes back, and
+ * the edit must be in `ro_objects` and on Marie's cold profile. After the
+ * spec, the static cold build (`server/scripts/static-cold-build-witness.ts`)
+ * of each workspace must be conclusive with no difference on `ro_objects` or
+ * `ro_connections`: the entity rows the plane serves are the ones durable
+ * Automerge composes (every table's diff is recorded).
+ *
+ * `--suite=version-copy` runs
+ * `summary-version-copy.spec.ts` on the summary fixture: Paul duplicates the
+ * version (answered `preparing` at once, no switch), renames an object of the
+ * source meanwhile, waits for the copy to be published by the queued job,
+ * opens it (the object as it was at the request, a diagram on the canvas),
+ * then makes a DEEP draft from the Drafts page and opens it once prepared.
+ *
+ * `--suite=deep-draft-merge`
+ * runs `summary-deep-draft-merge.spec.ts` on the summary fixture: Marie makes
+ * 500+ changes in a deep draft, Paul renames the same object in the parent,
+ * Marie resolves the conflict in the merge dialog and merges while Paul keeps
+ * editing; a cold profile sees the merge, the pre-merge snapshot opens. The
+ * harness then judges the server half (`judgeDeepMerge`): the parent's rows,
+ * the draft merged, the snapshot active, and the parent's BASELINE documents
+ * byte-identical across the run.
+ *
+ * `--suite=born` runs
+ * `summary-born-workspace.spec.ts` on two ordinary org-demo landscapes: a
+ * HOME Paul starts from, and a BIG one whose `ro_workspace_stats` row this
+ * harness sets past both recommendation thresholds (12 000 objects, 3 000
+ * diagrams — the dashboard's input, set because seeding 12 000 objects
+ * measures nothing the recommendation needs). Paul, the operator, creates an
+ * « espace entreprise » from the workspace menu and works in it online and
+ * offline; Marie, a cold profile, sees his work; Marie (org admin) is not
+ * offered the choice and the server refuses her; the dashboard recommends
+ * BIG and applies nothing. The harness then judges the server half
+ * (`judgeBornFacts`): the static row, exactly one audit line by Paul, the
+ * writes in `ro_*`, nothing left by Marie's refusal, BIG still ordinary.
+ *
+ * `--suite=offline-copy` runs
+ * `summary-offline-copy.spec.ts` on a summary fixture of exactly 10 000
+ * diagrams (`seed:performance --profile offline`): Marie makes it available
+ * offline, the spec STOPS this stack's server (the same control endpoint as
+ * `switch-down`), and she must see the 10 000 cards under a "complete"
+ * banner, open five diagrams outside her window drawn and editable, read
+ * Model Objects and Model Connections, create a diagram and reload; Paul,
+ * without a copy, must see "partial"; once the server is back, Paul on a cold
+ * profile must find her creation.
+ *
+ * `--suite=ledger-ref`
+ * runs `ledger-ref-namespace.spec.ts` on two ordinary landscapes, with the
+ * same server control as `switch-down`: a diagram created while the server
+ * is stopped, in a session entered by a deep link (the concrete version) or
+ * from the menu (`current`), must reach the server once it is back from a
+ * session entered the OTHER way, and the badge must not say Synced before.
+ *
  * Usage:
- *   node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down|registry-concurrency|ordinary-concurrency|doc-fields-concurrency] [--arm=fixture|promoted|both] [--stack-only] [-- <playwright args>]
+ *   node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down|registry-concurrency|ordinary-concurrency|doc-fields-concurrency|rotated-promotion|rotated-ordinary|version-copy|deep-draft-merge|born|offline-copy|ledger-ref] [--arm=fixture|promoted|both] [--stack-only] [-- <playwright args>]
  *
  * Exit: 0 GREEN, 1 RED (a test failed, or a report is not what a full run
  * produces), 2 VOID (no database to run against, or bad arguments).
@@ -111,7 +173,7 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { createWriteStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, createWriteStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -125,7 +187,7 @@ const PORTS = {
   vite: process.env.SUMMARY_E2E_VITE_PORT ?? '5587',
   control: process.env.SUMMARY_E2E_CONTROL_PORT ?? '3589',
 }
-const SUITES = ['visibility', 'offline', 'replay', 'resurrection', 'switch-down', 'registry-concurrency', 'ordinary-concurrency', 'doc-fields-concurrency']
+const SUITES = ['visibility', 'offline', 'replay', 'resurrection', 'switch-down', 'registry-concurrency', 'ordinary-concurrency', 'doc-fields-concurrency', 'rotated-promotion', 'rotated-ordinary', 'version-copy', 'deep-draft-merge', 'born', 'offline-copy', 'ledger-ref']
 const DB_NAME = 'maplespire_summary_e2e'
 const PAUL = 'paul@summary.e2e.test'
 const MARIE = 'marie@summary.e2e.test'
@@ -134,7 +196,7 @@ const SERVER = `http://localhost:${PORTS.server}`
 const OFFLINE_CELLS = 4
 
 export const USAGE = `Usage:
-  node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down|registry-concurrency|ordinary-concurrency|doc-fields-concurrency] [--arm=fixture|promoted|both] [--client=bfs|classic|both] [--stack-only] [-- <playwright args>]`
+  node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down|registry-concurrency|ordinary-concurrency|doc-fields-concurrency|rotated-promotion|rotated-ordinary|version-copy|deep-draft-merge|born|offline-copy|ledger-ref] [--arm=fixture|promoted|both] [--client=bfs|classic|both] [--stack-only] [-- <playwright args>]`
 
 export function parseArgs(argv) {
   const dash = argv.indexOf('--')
@@ -288,7 +350,7 @@ export function judgeServerFacts(facts, created, expectedOrgId, { clockSlackMs =
 }
 
 /**
- * T-SUM-0b: every fact `judgeObjectFacts` needs about Paul's object rename.
+ * every fact `judgeObjectFacts` needs about Paul's object rename.
  * The witnesses the projector does not write are the object-overlay
  * documents admitted for the workspace, read straight from
  * `automerge_storage`: the one that holds the new name is the head the
@@ -336,7 +398,7 @@ export async function gatherObjectFacts(db, automerge, target, renamed) {
  * `ro_objects` row, Paul's org, carrying the NEW name (column and JSON), the
  * new name durable in exactly one admitted overlay head (else the write never
  * reached the server, which is another defect), and that head's queue row
- * projected after the rename started — the row the T-SUM-0 stack left at
+ * projected after the rename started — the row the summary-workspace boot work stack left at
  * `projected_revision 0`.
  */
 export function judgeObjectFacts(facts, renamed, expectedOrgId, { clockSlackMs = 5_000 } = {}) {
@@ -380,6 +442,167 @@ export function judgeObjectFacts(facts, renamed, expectedOrgId, { clockSlackMs =
 
 const children = new Set()
 
+/**
+ * every CONTENT chunk of `target`'s baseline documents — its base
+ * object/connection/decision shards and every registry shard it allow-lists —
+ * as `key=md5`. A merge that wrote into the baseline changes this set.
+ */
+export async function baselineChunks(db, target) {
+  const { rows } = await db.query(
+    `SELECT document.document_id, document.kind, stored.key, md5(stored.data) AS digest
+       FROM read_model_static_documents document
+       JOIN automerge_storage stored ON split_part(stored.key, '/', 1) = document.document_id
+      WHERE document.landscape_id = $1 AND document.version_id = $2
+        AND document.kind IN ('object-base', 'connection-base', 'decision-record-base', 'registry-shard')
+        AND split_part(stored.key, '/', 2) IN ('snapshot', 'incremental')
+      ORDER BY stored.key`,
+    [target.landscapeId, target.versionId],
+  )
+  const documents = {}
+  for (const row of rows) documents[row.kind] = (documents[row.kind] ?? 0) + 1
+  return { chunks: rows.map((row) => ({ documentId: row.document_id, kind: row.kind, chunk: `${row.key}=${row.digest}` })), documents }
+}
+
+/** The server facts the deep-draft merge's exit (3) is judged on. */
+export async function gatherDeepMergeFacts(db, target, result) {
+  const names = async (versionId, ids) => {
+    if (!ids.length) return {}
+    const { rows } = await db.query(
+      'SELECT id, name FROM ro_objects WHERE landscape_id = $1 AND version_id = $2 AND id = ANY($3::text[])',
+      [target.landscapeId, versionId, ids])
+    return Object.fromEntries(rows.map((row) => [row.id, row.name]))
+  }
+  const status = async (versionId) => (await db.query('SELECT kind, status, parent_version_id FROM versions WHERE id = $1', [versionId])).rows[0] ?? null
+  const { rows: heads } = await db.query(
+    'SELECT DISTINCT head_document_id FROM read_model_registry_folds WHERE landscape_id = $1 AND version_id = $2',
+    [target.landscapeId, target.versionId])
+  const { rows: diagram } = await db.query(
+    `SELECT diagram.data->>'docUrl' AS doc_url, claim.version_id AS owner
+       FROM ro_diagrams diagram
+       LEFT JOIN automerge_document_workspace claim ON claim.document_id = split_part(diagram.data->>'docUrl', ':', 2)
+      WHERE diagram.landscape_id = $1 AND diagram.version_id = $2 AND diagram.id = $3`,
+    [target.landscapeId, target.versionId, result.marieDiagramId])
+  return {
+    parentNames: await names(target.versionId, [
+      result.conflict.id, ...Object.keys(result.marieRenames), ...result.marieCreated, ...Object.keys(result.paulFinals),
+    ]),
+    snapshotNames: await names(result.snapshotId, [result.conflict.id, ...result.marieCreated.slice(0, 5)]),
+    draft: await status(result.draftId),
+    snapshot: await status(result.snapshotId),
+    foldHeads: heads.map((row) => row.head_document_id),
+    diagram: diagram[0] ?? null,
+  }
+}
+
+/** Pure: the verdict on those facts and on the baseline before/after. */
+export function judgeDeepMerge(facts, result, before, after) {
+  const fail = (reason) => ({ ok: false, reason })
+  if (facts.draft?.status !== 'merged') return fail(`the draft is ${facts.draft?.status ?? 'missing'}, not merged`)
+  if (facts.snapshot?.kind !== 'version' || facts.snapshot?.status !== 'active') return fail(`the snapshot is ${JSON.stringify(facts.snapshot)}`)
+  if (facts.parentNames[result.conflict.id] !== result.conflict.marie) return fail('the conflict does not carry Marie\'s choice')
+  for (const [id, name] of Object.entries(result.marieRenames)) {
+    if (facts.parentNames[id] !== name) return fail(`Marie's rename of ${id} is not in the parent`)
+  }
+  const missing = result.marieCreated.filter((id) => !facts.parentNames[id])
+  if (missing.length) return fail(`${missing.length} of Marie's ${result.marieCreated.length} objects are not in the parent`)
+  const lost = Object.entries(result.paulFinals).filter(([id, name]) => facts.parentNames[id] !== name)
+  if (lost.length) return fail(`${lost.length} of Paul's edits were lost (first: ${lost[0][0]})`)
+  if (!Object.keys(result.paulFinals).length) return fail('Paul edited nothing during the merge')
+  if (facts.snapshotNames[result.conflict.id] !== result.conflict.paul) return fail('the snapshot does not hold Paul\'s pre-merge name')
+  if (Object.keys(facts.snapshotNames).some((id) => result.marieCreated.includes(id))) return fail('the snapshot holds Marie\'s merged objects')
+  if (!facts.diagram || facts.diagram.owner !== result.parentVersionId) return fail(`Marie's diagram is not the parent's (${JSON.stringify(facts.diagram)})`)
+  if (!before.chunks.some((chunk) => chunk.kind.endsWith('-base'))) return fail('the fixture has no base shard: the baseline check would prove nothing')
+  const afterSet = new Set(after.chunks.map((chunk) => chunk.chunk))
+  const heads = new Set(facts.foldHeads)
+  const moved = before.chunks.filter((chunk) => !afterSet.has(chunk.chunk))
+  const baselineMoved = moved.filter((chunk) => chunk.kind.endsWith('-base') || !heads.has(chunk.documentId))
+  if (baselineMoved.length) return fail(`${baselineMoved.length} baseline chunk(s) changed (first: ${baselineMoved[0].kind} ${baselineMoved[0].chunk})`)
+  return {
+    ok: true,
+    reason: `merged; ${result.marieCreated.length} created + ${Object.keys(result.marieRenames).length} renamed in the parent; `
+      + `${Object.keys(result.paulFinals).length} of Paul's concurrent edits kept; snapshot pre-merge; `
+      + `${before.chunks.length} baseline chunk(s), ${moved.length} moved (fold heads only)`,
+  }
+}
+
+/** the server facts a born-summary run is judged on — read from the
+ * tables the creation route writes (`read_model_static_workspaces`,
+ * `audit_log`), never from what the spec saw. */
+export async function gatherBornFacts(db, result, paulUserId) {
+  const born = result.born
+  const { rows: staticRows } = await db.query(
+    'SELECT source FROM read_model_static_workspaces WHERE landscape_id = $1 AND version_id = $2', [born.landscapeId, born.versionId])
+  const { rows: births } = await db.query(
+    `SELECT actor_user_id, target_id, detail, at FROM audit_log
+      WHERE action = 'platform.create-summary-workspace' ORDER BY id`)
+  const { rows: doors } = await db.query(
+    `SELECT action, actor_user_id, detail FROM audit_log
+      WHERE action IN ('platform.promote-summary', 'platform.demote-summary', 'platform.repair-summary-flag')
+        AND target_id = $1 ORDER BY id`,
+    [`${born.landscapeId}/${born.versionId}`])
+  const { rows: refusedLandscapes } = await db.query('SELECT id FROM landscapes WHERE name = $1', [result.refusedName])
+  // the owed promotion's row, finished by the owner's queue.
+  const { rows: birthRequests } = await db.query(
+    'SELECT state, runs FROM summary_birth_requests WHERE landscape_id = $1 AND version_id = $2', [born.landscapeId, born.versionId])
+  const { rows: bigStatic } = await db.query(
+    'SELECT source FROM read_model_static_workspaces WHERE landscape_id = $1 AND version_id = $2', [result.big.landscapeId, result.big.versionId])
+  const { rows: diagrams } = await db.query(
+    'SELECT id FROM ro_diagrams WHERE landscape_id = $1 AND version_id = $2 AND id = ANY($3::text[])',
+    [born.landscapeId, born.versionId, result.diagramIds])
+  const { rows: objects } = await db.query(
+    'SELECT id, name FROM ro_objects WHERE landscape_id = $1 AND version_id = $2 AND id = ANY($3::text[])',
+    [born.landscapeId, born.versionId, Object.keys(result.objects)])
+  return {
+    staticSource: staticRows[0]?.source ?? null,
+    births: births.map((row) => ({ actor: row.actor_user_id, target: row.target_id, detail: row.detail, at: row.at })),
+    doors: doors.map((row) => ({ action: row.action, actor: row.actor_user_id, via: row.detail?.via ?? null })),
+    paulUserId,
+    refusedLandscapes: refusedLandscapes.length,
+    birthRequest: birthRequests[0] ? { state: birthRequests[0].state, runs: Number(birthRequests[0].runs) } : null,
+    bigStaticSource: bigStatic[0]?.source ?? null,
+    diagramIds: diagrams.map((row) => row.id),
+    objectNames: Object.fromEntries(objects.map((row) => [row.id, row.name])),
+  }
+}
+
+/** Pure: the verdict on {@link gatherBornFacts}. */
+export function judgeBornFacts(facts, result) {
+  const fail = (reason) => ({ ok: false, reason })
+  const target = `${result.born.landscapeId}/${result.born.versionId}`
+  if (facts.staticSource !== 'promoted') return fail(`the born workspace has static source ${facts.staticSource ?? 'none'}, not promoted`)
+  const lines = facts.births.filter((row) => row.target === target)
+  if (lines.length !== 1) return fail(`${lines.length} audit line(s) for the birth of ${target}, exactly 1 expected`)
+  const [line] = lines
+  if (!facts.paulUserId || line.actor !== facts.paulUserId) return fail(`the birth is attributed to ${line.actor}, not Paul (${facts.paulUserId})`)
+  if (line.detail?.outcome !== 'applied') return fail(`the audit line says ${line.detail?.outcome ?? 'nothing'}, not applied`)
+  // written by the owner's queue when it finished the row, once.
+  if (line.detail?.queued !== true) return fail('the audit line was not written by the queued (owner) promotion')
+  if (facts.birthRequest?.state !== 'applied') return fail(`the birth request is ${facts.birthRequest?.state ?? 'missing'}, not applied`)
+  if (!line.at) return fail('the audit line has no time')
+  if (facts.births.length !== 1) return fail(`${facts.births.length} birth audit lines in all: Marie's refused request must write none (it is refused before anything exists)`)
+  if (facts.refusedLandscapes !== 0) return fail(`Marie's refused request created ${facts.refusedLandscapes} landscape(s)`)
+  if (facts.bigStaticSource !== null) return fail(`the RECOMMENDED workspace became summary (${facts.bigStaticSource}): a recommendation was applied`)
+  const missingDiagrams = result.diagramIds.filter((id) => !facts.diagramIds.includes(id))
+  if (missingDiagrams.length) return fail(`${missingDiagrams.length} diagram(s) Paul created are not in ro_diagrams (first ${missingDiagrams[0]})`)
+  const wrongObjects = Object.entries(result.objects).filter(([id, name]) => facts.objectNames[id] !== name)
+  if (wrongObjects.length) return fail(`${wrongObjects.length} object(s) not in ro_objects under Paul's name (first ${wrongObjects[0][0]})`)
+  if (!Object.keys(result.objects).length || !result.diagramIds.length) return fail('the spec recorded no write to judge')
+  // The doors of test 4: exactly a demotion then a promotion, through the
+  // ROUTE, by Paul — and nothing for the report in between.
+  const doors = (facts.doors ?? []).map((row) => `${row.action}|${row.actor}|${row.via}`)
+  const expectedDoors = [`platform.demote-summary|${facts.paulUserId}|route`, `platform.promote-summary|${facts.paulUserId}|route`]
+  if (JSON.stringify(doors) !== JSON.stringify(expectedDoors)) {
+    return fail(`the operator doors left ${JSON.stringify(doors)}, expected ${JSON.stringify(expectedDoors)}`)
+  }
+  return {
+    ok: true,
+    reason: `born promoted by the owner's queue; one audit line by Paul (${line.detail.runs} run(s), ${line.detail.elapsedMs} ms from the request); `
+      + `${result.diagramIds.length} diagram(s) and ${Object.keys(result.objects).length} object(s) in the read model; `
+      + 'Marie\'s refusal left nothing; the recommended workspace is still ordinary; '
+      + 'demotion and re-promotion audited through the route, the report left no line',
+  }
+}
+
 function startChild(name, command, args, { cwd, env, logDir }) {
   const log = createWriteStream(path.join(logDir, `${name}.log`), { flags: 'a' })
   // Its own process group, so teardown reaches tsx's children too.
@@ -403,6 +626,20 @@ function spawnAndWait(command, args, options) {
   })
 }
 
+/** {@link spawnAndWait}, with the child's stdout and stderr collected. */
+function spawnAndCapture(command, args, options) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+    children.add(child)
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (chunk) => { stdout += chunk })
+    child.stderr.on('data', (chunk) => { stderr += chunk })
+    child.on('error', () => { children.delete(child); resolve({ status: null, stdout, stderr }) })
+    child.on('close', (code) => { children.delete(child); resolve({ status: code, stdout, stderr }) })
+  })
+}
+
 function stopChild(child) {
   if (child.exitCode !== null || child.signalCode !== null) return
   try { process.kill(-child.pid, 'SIGTERM') } catch { /* already gone */ }
@@ -422,17 +659,26 @@ const httpOk = (url) => async () => (await fetch(url)).ok
 
 /** The tests `workspace-switch-server-down.spec.ts` declares (judged exactly). */
 const SWITCH_DOWN_TESTS = 4
+/** deep link → menu, menu → deep link. */
+const LEDGER_REF_TESTS = 2
 /** The tests `summary-registry-concurrency.spec.ts` declares: one per arm. */
 const REGISTRY_CONCURRENCY_TESTS = 2
 /** The registry head ceiling of that suite's server: its 100 creations fill
  * exactly four heads, so the last one's own pass rotates to an EMPTY head —
  * the one head only the rotation's enrolment puts in the projection queue. */
 const REGISTRY_CONCURRENCY_CEILING = '25'
+/** the rotated-promotion suite's cells (one fresh workspace each),
+ * and the change count that makes an ordinary object head due — a handful of
+ * Marie's edits per rotation instead of the default 512. */
+const ROTATED_PROMOTION_CELLS = 2
+const ROTATION_MAX_CHANGES = '6'
+/** The tests `summary-born-workspace.spec.ts` declares. */
+const BORN_TESTS = 4
 /** The switch-down suite's server control (`startServerControl`), closed at teardown. */
 let control = null
 
 /**
- * T-DIAGDEF-2: `POST /server/stop` and `POST /server/start` on 127.0.0.1 only,
+ * `POST /server/stop` and `POST /server/start` on 127.0.0.1 only,
  * one at a time (a request while another runs is refused with 409). Each
  * answers JSON: `{ ok, ms, ... }`, or `{ ok: false, error }` with 500.
  */
@@ -602,7 +848,7 @@ async function main() {
       ...(args.suite === 'replay' || args.suite === 'resurrection'
         ? { AM_OVERLAY_SEGMENT_SIZE: '8', AM_OVERLAY_ROTATION_QUIET_MS: '500' }
         : {}),
-      // T-SUM-1 exit (6): a REGISTRY head the server rotates within the run
+      // a REGISTRY head the server rotates within the run
       // (100 creations against a ceiling of 25).
       ...(args.suite === 'registry-concurrency' ? { AM_REGISTRY_HEAD_CEILING: REGISTRY_CONCURRENCY_CEILING } : {}),
     }
@@ -651,11 +897,13 @@ async function main() {
       await db.query(`INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, 'admin') ON CONFLICT DO NOTHING`, [paulOrg, marie.body.user.id])
       await db.query('UPDATE users SET last_org_id = $1 WHERE id = $2', [paulOrg, marie.body.user.id])
 
-      if ((args.suite === 'visibility' && args.arm !== 'promoted') || args.suite === 'replay' || args.suite === 'resurrection' || args.suite === 'switch-down' || args.suite === 'registry-concurrency' || args.suite === 'doc-fields-concurrency') {
+      if ((args.suite === 'visibility' && args.arm !== 'promoted') || args.suite === 'replay' || args.suite === 'resurrection' || args.suite === 'switch-down' || args.suite === 'registry-concurrency' || args.suite === 'doc-fields-concurrency' || args.suite === 'version-copy' || args.suite === 'deep-draft-merge' || args.suite === 'offline-copy') {
         // The seeder refuses a live server (storage-fence races), so it runs
-        // between two boots.
+        // between two boots. the complete offline copy: the offline-copy suite needs the
+        // 10 000-diagram profile.
         await stopAndWait(server, 'server')
-        const seed = spawnSync(process.execPath, [tsx, 'scripts/seed-performance.ts', '--profile', 'smoke', '--org-id', paulOrg, '--name', FIXTURE_NAME], {
+        const profileName = args.suite === 'offline-copy' ? 'offline' : 'smoke'
+        const seed = spawnSync(process.execPath, [tsx, 'scripts/seed-performance.ts', '--profile', profileName, '--org-id', paulOrg, '--name', FIXTURE_NAME], {
           cwd: SERVER_DIR, env: { ...process.env, DATABASE_URL, PERFORMANCE_SEED: 'on' }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
         })
         writeFileSync(path.join(logDir, 'seed-performance.log'), `${seed.stdout}\n${seed.stderr}`)
@@ -666,7 +914,7 @@ async function main() {
         server = startServer()
         await waitFor('server (after seed)', httpOk(`${SERVER}/api/ready`), 180_000, server)
       }
-      if ((args.suite === 'visibility' && args.arm !== 'fixture') || args.suite === 'switch-down' || args.suite === 'registry-concurrency' || args.suite === 'ordinary-concurrency' || args.suite === 'doc-fields-concurrency') ordinary = await seedOrdinaryLandscape(db, paul)
+      if ((args.suite === 'visibility' && args.arm !== 'fixture') || args.suite === 'switch-down' || args.suite === 'registry-concurrency' || args.suite === 'ordinary-concurrency' || args.suite === 'doc-fields-concurrency' || args.suite === 'version-copy') ordinary = await seedOrdinaryLandscape(db, paul)
       if (args.suite === 'resurrection') {
         ordinary = await seedOrdinaryLandscape(db, paul)
         // The compaction allow-list is read at boot: restart with this
@@ -677,6 +925,39 @@ async function main() {
         Object.assign(serverEnv, { COMPACTION_WORKSPACE_ALLOWLIST: `${ordinary.landscapeId}/${ordinary.versionId}` })
         server = startServer()
         await waitFor('server (compaction allow-list)', httpOk(`${SERVER}/api/ready`), 180_000, server)
+      }
+      if (args.suite === 'rotated-promotion' || args.suite === 'rotated-ordinary') {
+        const rotated = []
+        for (let cell = 0; cell < ROTATED_PROMOTION_CELLS; cell += 1) rotated.push(await seedOrdinaryLandscape(db, paul))
+        offlineWorkspaces.rotated = rotated
+        // Rotation's allow-list and thresholds are read at boot: restart with
+        // these landscapes named.
+        await stopAndWait(server, 'server')
+        Object.assign(serverEnv, {
+          AM_ORDINARY_HEAD_ROTATION: 'on',
+          AM_ORDINARY_HEAD_ROTATION_WORKSPACE_ALLOWLIST: rotated.map((ws) => `${ws.landscapeId}/${ws.versionId}`).join(','),
+          AM_ORDINARY_HEAD_ROTATION_MAX_CHANGES: ROTATION_MAX_CHANGES,
+        })
+        server = startServer()
+        await waitFor('server (ordinary head rotation on)', httpOk(`${SERVER}/api/ready`), 180_000, server)
+      }
+      if (args.suite === 'ledger-ref') {
+        // the landscape the debt is left in, and the one a
+        // menu session is switched FROM.
+        offlineWorkspaces.target = await seedOrdinaryLandscape(db, paul)
+        offlineWorkspaces.other = await seedOrdinaryLandscape(db, paul)
+      }
+      if (args.suite === 'born') {
+        offlineWorkspaces.home = await seedOrdinaryLandscape(db, paul)
+        offlineWorkspaces.big = await seedOrdinaryLandscape(db, paul)
+        // The dashboard's INPUT, past both thresholds (see the header). Never
+        // opened, so no projector rewrites the row before the spec reads it.
+        await db.query(
+          `INSERT INTO ro_workspace_stats (landscape_id, version_id, org_id, object_count, diagram_count)
+           VALUES ($1, $2, $3, 12000, 3000)
+           ON CONFLICT (landscape_id, version_id) DO UPDATE SET object_count = 12000, diagram_count = 3000, updated_at = now()`,
+          [offlineWorkspaces.big.landscapeId, offlineWorkspaces.big.versionId, paul.body.orgId],
+        )
       }
       if (args.suite === 'offline') {
         for (const [name] of clientSpecs) {
@@ -701,9 +982,9 @@ async function main() {
     timings.clientMs = Date.now() - phase
     console.log(`[summary-e2e] stack up; logs in ${path.relative(ROOT, logDir)}/`)
 
-    // T-DIAGDEF-2: the switch-down suite stops and restarts THIS server.
+    // the switch-down suite stops and restarts THIS server.
     let controlUrl = null
-    if (args.suite === 'switch-down' || args.suite === 'registry-concurrency') {
+    if (args.suite === 'switch-down' || args.suite === 'registry-concurrency' || args.suite === 'version-copy' || args.suite === 'offline-copy' || args.suite === 'ledger-ref') {
       const running = () => server.exitCode === null && server.signalCode === null
       control = await startServerControl(PORTS.control, {
         // Idempotent both ways: a stop of a stopped server, or a start of a
@@ -744,7 +1025,7 @@ async function main() {
 
     const playwright = path.join(ROOT, 'node_modules', '@playwright', 'test', 'cli.js')
     const VISIBILITY_SPEC = 'summary-workspace-diagram-visible.spec.ts'
-    // ASYNC, not `spawnSync` (T-SUM-2c): a synchronous child blocks this
+    // ASYNC, not `spawnSync`: a synchronous child blocks this
     // process's event loop for the whole spec, so the server's and vite's
     // output pipes are not drained into their logs while it runs — measured,
     // `server.log` of a resurrection run held only the boot lines, nothing the
@@ -824,7 +1105,7 @@ async function main() {
           await new Promise((resolve) => setTimeout(resolve, 1_000))
         }
         console.log(`[summary-e2e] ${label} post-check: ${verdict.ok ? 'GREEN' : 'RED'} — ${verdict.reason}`)
-        // T-SUM-0b: the object rename, judged on its own, whatever the
+        // the object rename, judged on its own, whatever the
         // diagram's verdict was.
         let objectVerdict = { ok: false, reason: 'the spec never wrote the renamed object' }
         for (let attempt = 0; created.object && attempt < 30; attempt += 1) {
@@ -918,6 +1199,142 @@ async function main() {
         DATABASE_URL,
         E2E_DOCFIELDS_OBSERVATIONS: path.join(logDir, 'doc-fields-concurrency-observations.jsonl'),
       }, 2))
+    } else if (args.suite === 'rotated-ordinary') {
+      // the same spec, no promotion: the ordinary forwarder carries
+      // Paul's late write. No static cold build witness (nothing was promoted).
+      verdicts.push(await runSpec('rotated-ordinary', {
+        E2E_BOOT_URL: bfsUrl,
+        E2E_SUMMARY_SPEC: 'summary-rotated-promotion.spec.ts',
+        E2E_ROTATED_WORKSPACES: JSON.stringify(offlineWorkspaces.rotated),
+        E2E_ROTATED_PLANE: 'ordinary',
+        DATABASE_URL,
+        E2E_ROTATED_OBSERVATIONS: path.join(logDir, 'rotated-ordinary-observations.jsonl'),
+      }, ROTATED_PROMOTION_CELLS))
+    } else if (args.suite === 'rotated-promotion') {
+      const workspaces = offlineWorkspaces.rotated
+      verdicts.push(await runSpec('rotated-promotion', {
+        E2E_BOOT_URL: bfsUrl,
+        E2E_SUMMARY_SPEC: 'summary-rotated-promotion.spec.ts',
+        E2E_ROTATED_WORKSPACES: JSON.stringify(workspaces),
+        DATABASE_URL,
+        E2E_ROTATED_OBSERVATIONS: path.join(logDir, 'rotated-promotion-observations.jsonl'),
+      }, ROTATED_PROMOTION_CELLS))
+      // The independent witness: the static cold build of each workspace.
+      for (const ws of workspaces) {
+        const witness = await spawnAndCapture(process.execPath, [tsx, 'scripts/static-cold-build-witness.ts', ws.landscapeId, ws.versionId, '--tables=ro_objects,ro_connections'], {
+          cwd: SERVER_DIR, env: { ...process.env, DATABASE_URL },
+        })
+        const line = witness.stdout.trim().split('\n').at(-1) ?? ''
+        appendFileSync(path.join(logDir, 'rotated-promotion-cold-build.jsonl'), `${line || JSON.stringify({ workspace: ws, stderr: witness.stderr })}\n`)
+        console.log(`[summary-e2e] rotated-promotion cold build ${ws.landscapeId}: ${witness.status === 0 ? 'GREEN' : 'RED'} — ${line.slice(0, 400)}`)
+        verdicts.push(witness.status === 0)
+      }
+    } else if (args.suite === 'version-copy') {
+      const createdFile = path.join(logDir, 'version-copy-promoted.json')
+      verdicts.push(await runSpec('version-copy', {
+        E2E_BOOT_URL: bfsUrl,
+        E2E_SUMMARY_SPEC: 'summary-version-copy.spec.ts',
+        E2E_SUMMARY_LANDSCAPE: fixture.landscapeId,
+        E2E_SUMMARY_VERSION: fixture.versionId,
+        E2E_DEV_EMAIL: PAUL,
+        E2E_SERVER_CONTROL: controlUrl,
+        E2E_VERSION_COPY_PROMOTED: JSON.stringify(ordinary),
+        E2E_VERSION_COPY_CREATED_FILE: createdFile,
+        E2E_VERSION_COPY_OBSERVATIONS: path.join(logDir, 'version-copy-observations.json'),
+      }, 3))
+      // fsck of the PROMOTED source and of its COPY, by the operator's own
+      // script: both must be `clean` (exit 0).
+      let created = null
+      try { created = JSON.parse(readFileSync(createdFile, 'utf8')) } catch { /* judged below */ }
+      if (!created?.copy) {
+        console.log('[summary-e2e] version-copy fsck: RED — the spec never wrote the promoted copy')
+        verdicts.push(false)
+      } else {
+        for (const [label, ws] of [['promoted source', created.source], ['promoted copy', created.copy]]) {
+          const fsck = await spawnAndCapture(process.execPath, [tsx, 'scripts/fsck-workspaces.ts', '--landscape-id', ws.landscapeId, '--version-id', ws.versionId, '--json'], {
+            cwd: SERVER_DIR, env: { ...process.env, DATABASE_URL },
+          })
+          appendFileSync(path.join(logDir, 'version-copy-fsck.jsonl'), `${JSON.stringify({ label, workspace: ws, status: fsck.status, stdout: fsck.stdout.slice(-20_000), stderr: fsck.stderr.slice(-4_000) })}\n`)
+          console.log(`[summary-e2e] version-copy fsck ${label}: ${fsck.status === 0 ? 'GREEN (clean)' : 'RED'} — exit ${fsck.status}`)
+          verdicts.push(fsck.status === 0)
+        }
+      }
+    } else if (args.suite === 'deep-draft-merge') {
+      const check = new pg.Client({ connectionString: DATABASE_URL })
+      await check.connect()
+      try {
+        const before = await baselineChunks(check, fixture)
+        const resultFile = path.join(logDir, 'deep-draft-merge-result.json')
+        verdicts.push(await runSpec('deep-draft-merge', {
+          E2E_BOOT_URL: bfsUrl,
+          E2E_SUMMARY_SPEC: 'summary-deep-draft-merge.spec.ts',
+          E2E_SUMMARY_LANDSCAPE: fixture.landscapeId,
+          E2E_SUMMARY_VERSION: fixture.versionId,
+          E2E_DEV_EMAIL: PAUL,
+          E2E_COLD_EMAIL: MARIE,
+          E2E_DEEP_MERGE_RESULT_FILE: resultFile,
+          E2E_DEEP_MERGE_OBSERVATIONS: path.join(logDir, 'deep-draft-merge-observations.json'),
+        }, 1))
+        let result = null
+        try { result = JSON.parse(readFileSync(resultFile, 'utf8')) } catch { /* judged below */ }
+        const after = await baselineChunks(check, fixture)
+        const verdict = result
+          ? judgeDeepMerge(await gatherDeepMergeFacts(check, fixture, result), result, before, after)
+          : { ok: false, reason: 'the spec never wrote its result' }
+        writeFileSync(path.join(logDir, 'deep-draft-merge-server.json'), `${JSON.stringify({ verdict, baselineDocuments: before.documents, baselineChunks: before.chunks.length }, null, 2)}\n`)
+        console.log(`[summary-e2e] deep-draft-merge server check: ${verdict.ok ? 'GREEN' : 'RED'} — ${verdict.reason}`)
+        verdicts.push(verdict.ok)
+      } finally {
+        await check.end()
+      }
+    } else if (args.suite === 'born') {
+      const resultFile = path.join(logDir, 'born-result.json')
+      verdicts.push(await runSpec('born', {
+        E2E_BOOT_URL: bfsUrl,
+        E2E_SUMMARY_SPEC: 'summary-born-workspace.spec.ts',
+        E2E_BORN_HOME: JSON.stringify(offlineWorkspaces.home),
+        E2E_BORN_BIG: JSON.stringify(offlineWorkspaces.big),
+        E2E_BORN_RESULT_FILE: resultFile,
+      }, BORN_TESTS))
+      let result = null
+      try { result = JSON.parse(readFileSync(resultFile, 'utf8')) } catch { /* judged below */ }
+      const check = new pg.Client({ connectionString: DATABASE_URL })
+      await check.connect()
+      try {
+        const verdict = result?.born && result?.big && result?.refusedName
+          ? judgeBornFacts(await gatherBornFacts(check, result, paul.body.user.id), result)
+          : { ok: false, reason: `the spec never wrote a complete result (${JSON.stringify(result)})` }
+        writeFileSync(path.join(logDir, 'born-server.json'), `${JSON.stringify({ verdict, result }, null, 2)}\n`)
+        console.log(`[summary-e2e] born server check: ${verdict.ok ? 'GREEN' : 'RED'} — ${verdict.reason}`)
+        verdicts.push(verdict.ok)
+      } finally {
+        await check.end()
+      }
+    } else if (args.suite === 'offline-copy') {
+      // The complete offline copy. The browser half is the whole verdict here: every
+      // server fact the spec relies on (the fixture's 10 000 rows, the
+      // creation reaching `ro_diagrams`) is read by the spec from this
+      // stack's database, and a spec that skipped is RED (`judgeReport`).
+      verdicts.push(await runSpec('offline-copy', {
+        E2E_BOOT_URL: bfsUrl,
+        E2E_SUMMARY_SPEC: 'summary-offline-copy.spec.ts',
+        E2E_SUMMARY_LANDSCAPE: fixture.landscapeId,
+        E2E_SUMMARY_VERSION: fixture.versionId,
+        E2E_DEV_EMAIL: PAUL,
+        E2E_COLD_EMAIL: MARIE,
+        E2E_SERVER_CONTROL: controlUrl,
+        DATABASE_URL,
+        E2E_OFFLINE_COPY_OBSERVATIONS: path.join(logDir, 'offline-copy-observations.jsonl'),
+      }, 1))
+    } else if (args.suite === 'ledger-ref') {
+      verdicts.push(await runSpec('ledger-ref', {
+        E2E_BOOT_URL: bfsUrl,
+        E2E_SUMMARY_SPEC: 'ledger-ref-namespace.spec.ts',
+        E2E_LEDGER_REF_WORKSPACES: JSON.stringify({ target: offlineWorkspaces.target, other: offlineWorkspaces.other }),
+        E2E_SERVER_CONTROL: controlUrl,
+        DATABASE_URL,
+        E2E_LEDGER_REF_OBSERVATIONS: path.join(logDir, 'ledger-ref-observations.jsonl'),
+      }, LEDGER_REF_TESTS))
     } else if (args.suite === 'resurrection') {
       verdicts.push(await runSpec('resurrection', {
         E2E_BOOT_URL: bfsUrl,

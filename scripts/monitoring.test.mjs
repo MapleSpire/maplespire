@@ -451,9 +451,35 @@ test('the ordinary chain alert keeps its severity, window, max() and both fixtur
   assert.match(fixtureSource, new RegExp(`alertname: ${name}\\n[ \\t]+exp_alerts: \\[\\]`), `${name} must be proven silent`)
 })
 
-test('the compaction re-attach alerts keep their severity, window, per-cell max and both fixture directions', () => {
-  // The windows are pinned here AND by fixtures one evaluation either side
-  // of each `for`; `max by (instance)` keeps the cell.
+test('the static-plane checks and alerts static plane alerts keep their expression, severity, window and both fixture directions', () => {
+  // The expressions are pinned WHOLE: the thresholds (0, 256, 900) and the
+  // aggregations are the decisions, and a fixture only proves the rule it
+  // is run against — `> 900` relaxed to `> 9000` keeps a fixture green if the
+  // series happens to reach it.
+  const rules = [
+    ['ReadModelStaticRegistryHeadOverCeiling', '30m',
+      'max(maplespire_read_model_static_registry_heads_over_ceiling{job="maplespire-api"}) > 0'],
+    ['ReadModelStaticOverlayChainUnbounded', '30m',
+      'max(maplespire_read_model_static_overlay_chain_max{job="maplespire-api"}) > 256'],
+    ['ReadModelStaticProjectionSlow', '10m',
+      'max(maplespire_read_model_static_queue_oldest_pending_seconds{job="maplespire-api"}) > 900'],
+    ['ReadModelStaticWriteHeadForeign', '1m',
+      'sum by (instance) (increase(maplespire_read_model_static_write_head_foreign_total{job="maplespire-api"}[30m])) > 0'],
+  ]
+  for (const [name, window, expr] of rules) {
+    const block = alertsSource.split(`- alert: ${name}\n`)[1]?.split('- alert:')[0] ?? ''
+    assert.ok(block.includes(`expr: ${expr}\n`), `${name} must keep its expression: ${expr}`)
+    assert.match(block, /severity: ticket[ \t]*$/m)
+    assert.match(block, new RegExp(`for: ${window}[ \\t]*$`, 'm'))
+    assert.match(block, runbookIn(`runbook-${name.toLowerCase()}`))
+    assert.ok(fixtureSource.includes(`alertname="${name}", alertstate="firing"`), `${name} must be proven to fire`)
+    assert.match(fixtureSource, new RegExp(`alertname: ${name}\\n[ \\t]+exp_alerts: \\[\\]`), `${name} must be proven silent`)
+  }
+})
+
+test('the model-epoch design compaction re-attach alerts keep their severity, window, per-cell max and both fixture directions', () => {
+  // Review C4: the windows are pinned here AND by fixtures one evaluation
+  // either side of each `for`; review N11: `max by (instance)` keeps the cell.
   for (const [name, severity, window, expr] of [
     // On the outage's AGE, so a flapping lease cannot restart them.
     ['ReadModelCompactionReattachPending', 'ticket', '1m',
@@ -784,7 +810,10 @@ test('every alert rule BEHAVES — the rules run against fixture series', async 
     'ReadModelStaticOverlayHeadNotReady',
     // A static projection pass in flight past its ceiling.
     'ReadModelStaticPassOverdue', 'ReadModelStaticPassOverdueOutage',
-    // A read plane a compaction left detached, and its retry.
+    // the static plane's head size, chain, backlog and foreign head.
+    'ReadModelStaticRegistryHeadOverCeiling', 'ReadModelStaticOverlayChainUnbounded',
+    'ReadModelStaticProjectionSlow', 'ReadModelStaticWriteHeadForeign',
+    // a read plane a compaction left detached, and its retry.
     'ReadModelCompactionReattachPending', 'ReadModelCompactionReattachOutage',
     'ReadModelCompactionReattachNoRoot', 'ReadModelCompactionReattachSlotStarving',
     'ReadModelCompactionReattachStuck',

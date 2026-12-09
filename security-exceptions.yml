@@ -1,4 +1,4 @@
-# Security exceptions that EXPIRE (V0-12). Validated by scripts/security-exceptions.mjs,
+# Security exceptions that EXPIRE. Validated by scripts/security-exceptions.mjs,
 # which FAILS on a malformed entry and on an expired one.
 #
 # Fields (all required except `path`): id, tool, justification, owner, expires (ISO date,

@@ -648,4 +648,78 @@ describe('the summary boot contract is read from the ROOT, never from the build 
       expect(await bootSummaryParked('made-in-the-draft', false, ['server-first'])).toBe('made-in-the-draft')
     })
   })
+
+  /**
+   * with the server down, a diagram OUTSIDE the session's
+   * window opens from the COMPLETE offline copy — its stub from the copy's
+   * manifest, its DiagramDoc from the local store (where the copy put it) —
+   * and is editable. Only when the server does not respond.
+   */
+  describe('an off-window diagram, server down', () => {
+    const WINDOW_URL = generateAutomergeUrl()
+    const OFF_URL = generateAutomergeUrl()
+
+    async function bootThenOpen(metaFailure: unknown, copy: 'complete' | 'none') {
+      const { root, meta } = summaryRoot(usableMeta())
+      vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(root)
+      vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(meta)
+      vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([])
+      vi.mocked(fetchDiagramListPage).mockResolvedValue({ items: [{ id: 'window-1' }], nextCursor: null, total: 1 } as any)
+      vi.spyOn(diagramMetaModule, 'fetchDiagramMeta').mockImplementation(async (id: string) => {
+        if (id === 'off-1') throw metaFailure
+        const stub = { ...diagramMeta(id, id), docUrl: WINDOW_URL }
+        return { meta: stub, diagram: stub, comments: [], flows: [] } as any
+      })
+      const fromCopy = vi.spyOn(diagramMetaModule, 'diagramBootstrapFromOfflineCopy').mockImplementation(async (id: string) => {
+        if (copy === 'none' || id !== 'off-1') return undefined
+        const stub = { id, name: 'Off-window diagram', type: 'context' as const, docUrl: OFF_URL, objectIds: ['o1'], connectionIds: [], groupIds: [] }
+        return { meta: stub, diagram: { ...stub, layouts: {} } as any, comments: [], flows: [] }
+      })
+      const finds = vi.spyOn(repoModule, 'findDiagramHandle').mockImplementation(async (url: string) => fakeHandle(
+        url.replace('automerge:', ''),
+        url === OFF_URL
+          ? {
+            name: 'Off-window diagram', type: 'context', objectIds: ['o1'], connectionIds: [], groupIds: [],
+            layouts: { o1: { position: { x: 40, y: 60 }, size: { width: 160, height: 100 } } }, comments: {}, flows: {},
+          }
+          : { name: 'window-1', type: 'context', objectIds: [], connectionIds: [], groupIds: [], layouts: {}, comments: {}, flows: {} },
+      ))
+      const { startBridge } = await import('./bridge')
+      await startBridge(DEFAULT_WORKSPACE_REF)
+      await vi.waitFor(() => expect(useModelStore.getState().currentDiagramId).toBe('window-1'))
+      await vi.waitFor(() => expect(useAutomergeStatus.getState().editReady).toBe(true))
+      useModelStore.setState({ currentDiagramId: 'off-1' })
+      return { fromCopy, finds }
+    }
+
+    it('opens from the copy: the stub is in the store, the DiagramDoc it names is found, layouts included, and the editor unlocks', async () => {
+      // Mutant: drop the copy rung in switchActiveDiagram → the open throws on
+      // the failed diagram-meta and the diagram never reaches the store.
+      const { fromCopy, finds } = await bootThenOpen(new TypeError('Failed to fetch'), 'complete')
+      await vi.waitFor(() => expect(useAutomergeStatus.getState().editReady).toBe(true), { timeout: 5_000 })
+      await vi.waitFor(() => {
+        const diagram = useModelStore.getState().diagrams.find((d) => d.id === 'off-1')
+        expect(diagram?.name).toBe('Off-window diagram')
+        expect(diagram?.layouts?.o1).toEqual({ position: { x: 40, y: 60 }, size: { width: 160, height: 100 } })
+      }, { timeout: 5_000 })
+      expect(fromCopy).toHaveBeenCalledWith('off-1')
+      expect(finds.mock.calls.map(([url]) => url)).toContain(OFF_URL)
+    })
+
+    it('the server ANSWERED (a 500): the copy is never consulted', async () => {
+      const { fromCopy, finds } = await bootThenOpen(new diagramMetaModule.DiagramMetaHttpError(500, false), 'complete')
+      await settleWrites()
+      expect(fromCopy).not.toHaveBeenCalled()
+      expect(finds.mock.calls.map(([url]) => url)).not.toContain(OFF_URL)
+      expect(useModelStore.getState().diagrams.some((d) => d.id === 'off-1')).toBe(false)
+    })
+
+    it('no complete copy: the open fails as before, nothing is invented', async () => {
+      const { fromCopy, finds } = await bootThenOpen(new TypeError('Failed to fetch'), 'none')
+      await vi.waitFor(() => expect(fromCopy).toHaveBeenCalledWith('off-1'))
+      await settleWrites()
+      expect(finds.mock.calls.map(([url]) => url)).not.toContain(OFF_URL)
+      expect(useModelStore.getState().diagrams.some((d) => d.id === 'off-1')).toBe(false)
+    })
+  })
 })

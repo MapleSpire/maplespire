@@ -86,6 +86,48 @@ export interface ModelCacheViewerLevel {
   coverage: OfflineCoverage
 }
 
+/** one card of the Diagrams page, answered by the complete copy. */
+export interface ModelCacheDiagramListItem {
+  id: string
+  name: string
+  type: string
+  domainId?: string
+  parentObjectId?: string
+  objectCount: number
+  connectionCount: number
+  groupCount: number
+  previewObjectIds: string[]
+  previewObjectTypes: string[]
+}
+
+/**
+ * a page of the Diagrams page from the complete offline copy.
+ * `listable` is the whole claim: the active generation is a COMPLETE copy
+ * (`coverage 'full'`) whose every manifest carries its list metadata. When it
+ * is false the page is empty and says nothing about the model — the caller
+ * falls back to its partial window.
+ */
+export interface ModelCacheDiagramListPage {
+  listable: boolean
+  items: ModelCacheDiagramListItem[]
+  nextCursor: string | null
+  total: number
+  generation: number
+  coverage: OfflineCoverage
+  /** When the copy was promoted (epoch ms), if known. */
+  completedAt?: number
+  /** Of the request's `probeIds`, those the copy holds (whatever the filter):
+   * lets the page count the cards it has that the copy does not. */
+  probePresent: string[]
+}
+
+/** one diagram's manifest from the complete copy (an offline open). */
+export interface ModelCacheDiagramManifest {
+  coverage: OfflineCoverage
+  generation: number
+  manifest: CachedDiagramManifestInput | null
+}
+
 export type ModelReadCacheRequest =
   | { id: number; op: 'activateGeneration'; workspaceKey: string; generation: number; serverGeneration: number; coverage: OfflineCoverage; pinned?: boolean; preserveFull?: boolean }
   | { id: number; op: 'beginOfflineDownload'; workspaceKey: string; generation: number; serverGeneration: number; pinned: boolean; ownerId: string }
@@ -97,6 +139,9 @@ export type ModelReadCacheRequest =
   | { id: number; op: 'queryConnections'; workspaceKey: string; query?: string; domainId?: string | null; sortBy?: 'name' | 'sender' | 'receiver' | 'diagrams' | 'flows'; sortAsc?: boolean; limit: number; after?: string | null }
   | { id: number; op: 'queryDependencyPeers'; workspaceKey: string; focusId: string; direction: 'incoming' | 'outgoing'; search?: string; globalSearch?: string; domainId?: string | null; limit: number; after?: string | null }
   | { id: number; op: 'queryViewerLevel'; workspaceKey: string; parentId?: string | null; query?: string; domainIds?: string[]; limit: number; connectionLimit: number; after?: string | null }
+  | { id: number; op: 'queryDiagramList'; workspaceKey: string; query?: string; type?: string | null; domainId?: string | null; limit: number; after?: string | null; probeIds?: string[] }
+  | { id: number; op: 'getDiagramManifest'; workspaceKey: string; diagramId: string }
+  | { id: number; op: 'listDiagramManifestIds'; workspaceKey: string }
   | { id: number; op: 'deleteEntities'; workspaceKey: string; generation?: number; objectIds?: string[]; connectionIds?: string[]; diagramIds?: string[]; dropRenders?: boolean }
   | { id: number; op: 'commitServerGeneration'; workspaceKey: string; serverGeneration: number }
   | { id: number; op: 'putDiagramRender'; record: CachedDiagramRenderRecord }
@@ -134,6 +179,11 @@ export interface ModelReadCacheApi {
   queryConnections(input: Omit<Extract<ModelReadCacheCommand, { op: 'queryConnections' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<ModelCacheConnectionPage>
   queryDependencyPeers(input: Omit<Extract<ModelReadCacheCommand, { op: 'queryDependencyPeers' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<ModelCacheDependencyPage>
   queryViewerLevel(input: Omit<Extract<ModelReadCacheCommand, { op: 'queryViewerLevel' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<ModelCacheViewerLevel>
+  queryDiagramList(input: Omit<Extract<ModelReadCacheCommand, { op: 'queryDiagramList' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<ModelCacheDiagramListPage>
+  getDiagramManifest(input: Omit<Extract<ModelReadCacheCommand, { op: 'getDiagramManifest' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<ModelCacheDiagramManifest>
+  /** The diagram ids of the ACTIVE generation's manifests (a static-plane
+   * `reset scope 'diagrams'` refresh diffs against them). */
+  listDiagramManifestIds(input: Omit<Extract<ModelReadCacheCommand, { op: 'listDiagramManifestIds' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<{ generation: number; ids: string[] }>
   deleteEntities(input: Omit<Extract<ModelReadCacheCommand, { op: 'deleteEntities' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<{ objectsDeleted: number; connectionsDeleted: number; diagramsDeleted: number }>
   commitServerGeneration(input: Omit<Extract<ModelReadCacheCommand, { op: 'commitServerGeneration' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<ModelCacheWorkspaceMeta>
   putDiagramRender(input: Omit<Extract<ModelReadCacheCommand, { op: 'putDiagramRender' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<{ stored: true }>

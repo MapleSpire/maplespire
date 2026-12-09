@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16f C7: the STATIC projector with a duplicate id â€” one
+ * the model-epoch design C7: the STATIC projector with a duplicate id â€” one
  * inner id under two map keys of one overlay segment (or of ModelMeta's
  * groups). `updateStaticOverlaySegment` keys its effective view by MAP KEY,
  * so both copies reached `upsertObjects` / `upsertConnections` in one
@@ -468,11 +468,12 @@ describe.skipIf(!CONNECTION)('static projector with a duplicate id (Automerge â†
     expect(await rowCount('ro_groups'), 'control: the transaction rolled back').toBe(0)
   }, 30_000)
 
-  it('G4-16f C6a: a static overlay publish leaves the object seal NOT comparable, never a stale match', async () => {
-    // The static plane does not maintain the object/connection seals (no
-    // recorder is bound to its transaction and it stamps nothing). That is
-    // only safe because its publish ADVANCES `projected_generation`, which
-    // un-dates any seal: this pins that half.
+  it('the static cold build: a static overlay publish MAINTAINS the object seal â€” the new id XORed in, dated at the new generation', async () => {
+    // Until the static cold build the static plane bound no recorder and stamped nothing,
+    // and this case pinned the consequence (the seal un-dated,
+    // `not-verifiable`). It now carries the seal with the recorded delta
+    // (`staticPublishIntegrity`), so the seal matches the rows at the
+    // generation the publish committed.
     type Head = { objects: Record<string, Named>; writeHeadVersion: number; writeBatchIds: string[] }
     const head = loadedWithTwin<Head>(
       { objects: { o1: { id: 'o1', name: 'A' } }, writeHeadVersion: 1, writeBatchIds: [] },
@@ -497,7 +498,9 @@ describe.skipIf(!CONNECTION)('static projector with a duplicate id (Automerge â†
     const after = await verifyWorkspaceIntegrity(database.pool, WS)
     const object = after.verdicts.find((v) => v.kind === 'object')
     expect(after.projectedGeneration).toBeGreaterThan(sealed.projectedGeneration!)
-    expect(object?.outcome).toBe('not-verifiable')
-    expect(object?.expected?.g).toBe(sealed.projectedGeneration)
+    expect(object?.outcome, object?.reason).toBe('match')
+    expect(object?.expected?.g).toBe(after.projectedGeneration)
+    expect(object?.expected?.n, 'the entered id is counted').toBe(3)
+    expect(object?.expected?.x).toBe(digestOfIds(['o1', 'o2', 'o3']).x)
   }, 30_000)
 })
