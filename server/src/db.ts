@@ -23,6 +23,7 @@ import {
 } from './dbConfig.js'
 import { guardIdleClientErrors } from './db/poolErrorGuard.js'
 import { currentProcessBootId } from './processIdentity.js'
+import { ensureSummaryBirthSchema } from './maintenance/summaryBirthSchema.js'
 import { checkStorageWriteConnection } from './db/storageWriteTag.js'
 
 export const pool = guardIdleClientErrors(new Pool(databasePoolConfig()), 'primary')
@@ -66,7 +67,7 @@ export const storageWriteApplication = storageWriteApplicationName(currentProces
  * The sync server's storage WRITE pool: tagged with `storageWriteApplication`
  * and bounded by its own statement, lock and idle-in-transaction ceilings, so
  * a new workspace owner can wait for an old owner's in-flight saves, and only
- * for them (G4-16d). The why and the sizing are on `storageWritePoolConfig`.
+ * for them. The why and the sizing are on `storageWritePoolConfig`.
  */
 const storageWriteConfig = storageWritePoolConfig(storageWriteApplication)
 export const storageWritePool = guardIdleClientErrors(
@@ -293,6 +294,9 @@ export async function initSchema(): Promise<void> {
     await client.query(`ALTER TABLE versions ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active'`)
     await client.query(`ALTER TABLE versions ADD COLUMN IF NOT EXISTS base_manifest JSONB`)
     await client.query(`CREATE INDEX IF NOT EXISTS idx_versions_landscape ON versions(landscape_id, created_at)`)
+    // the born-summary promotions owed by a creation (after
+    // `versions`, which it references).
+    await ensureSummaryBirthSchema(client)
     // Automerge document storage. The repo persists each doc as binary chunks
     // (snapshots + incremental changes) keyed by a path-like StorageKey. We store
     // the key as a '/'-joined string (key segments never contain '/') and the

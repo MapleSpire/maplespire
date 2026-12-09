@@ -60,6 +60,13 @@ describe('classifying why a cell is not serving a workspace', () => {
     }
   })
 
+  it('a summary copy being PREPARED is coming, not gone: 409, retryable; a FAILED copy is permanent', async () => {
+    expect(await classifyWorkspaceRefusal(db([{ status: 'preparing' }]), key)).toEqual({
+      kind: 'preparing', status: 409, retryable: true,
+    })
+    expect((await classifyWorkspaceRefusal(db([{ status: 'copy-failed' }]), key)).kind).toBe('not-servable')
+  })
+
   it('FAILS TOWARD RETRYABLE when the status cannot be read', async () => {
     // A wrong permanent refusal is unrecoverable in a way a wrong temporary one
     // is not: it tells a client to discard a workspace that may be alive. So a
@@ -115,9 +122,14 @@ describe('classifying why a cell is not serving a workspace', () => {
     const at = source.indexOf('const refusal = await classifyWorkspaceRefusal(pool, key)')
     expect(at, 'ensureWorkspace no longer classifies the refusal').toBeGreaterThan(-1)
 
-    // The permanent branch, and everything up to the temporary one.
-    const branch = source.slice(at, source.indexOf("res.setHeader('Retry-After', '1')", at))
+    // The permanent branch, up to its return. (the summary version copy added a `preparing`
+    // branch before it, which DOES set Retry-After: a copy being built is
+    // coming, not gone.)
+    const permanent = source.indexOf("refusal.kind === 'not-servable'", at)
+    expect(permanent).toBeGreaterThan(at)
+    const branch = source.slice(permanent - 'if ('.length, source.indexOf('return undefined', permanent))
     expect(branch).toMatch(/kind === 'not-servable'/)
+    expect(source.indexOf("res.setHeader('Retry-After', '1')", permanent), 'the temporary branch follows').toBeGreaterThan(permanent)
     expect(branch).toMatch(/retryable: false/)
     expect(branch, 'the permanent refusal sets Retry-After — it must not')
       .not.toMatch(/Retry-After/)

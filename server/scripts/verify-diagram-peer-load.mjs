@@ -66,6 +66,8 @@ import {
   summarizeHistogram,
 } from '../qa/diagramPeersCore.mjs'
 import { assignTargets, buildDiagramMeta, buildGoalDiagramDoc } from '../qa/diagramSeed.mjs'
+import { envNumber } from '../src/envNumber.ts'
+import { seededDiagramName } from '../qa/capacityMixCore.mjs'
 
 const API = (process.env.DIAGRAM_PEER_API ?? 'http://localhost:3021').replace(/\/$/, '')
 const PEERS = Math.max(1, Number(process.env.DIAGRAM_PEERS ?? 10))
@@ -86,8 +88,20 @@ const CONTENTION = process.env.DIAGRAM_PEER_CONTENTION ?? 'shared'
 const SHARED_WIDTH = Number(process.env.DIAGRAM_PEER_SHARED_WIDTH ?? 10)
 const SEED = process.env.DIAGRAM_PEER_SEED === '1'
 const SEED_NAME = process.env.DIAGRAM_PEER_SEED_NAME ?? 't1-bench'
+// with a count, the seed mints `<name>-0 .. <name>-(n-1)` instead of
+// `<name>`. Unset keeps the single seed. Anything but a positive integer throws.
+const SEED_COUNT = (() => {
+  const raw = process.env.DIAGRAM_PEER_SEED_COUNT
+  if (raw === undefined) return null
+  if (!/^[1-9][0-9]*$/.test(raw)) throw new Error(`DIAGRAM_PEER_SEED_COUNT must be a positive integer, got ${JSON.stringify(raw)}`)
+  return envNumber('DIAGRAM_PEER_SEED_COUNT', { fallback: 1, minimum: 1, maximum: 100_000, integer: true })
+})()
 const SEED_SHAPES = Number(process.env.DIAGRAM_PEER_SEED_SHAPES ?? 500)
 const SEED_CONNECTIONS = Number(process.env.DIAGRAM_PEER_SEED_CONNECTIONS ?? 800)
+// the capacity bench S6: comments and flows seeded into each minted diagram.
+const SEED_COMMENTS = envNumber('DIAGRAM_PEER_SEED_COMMENTS', { fallback: 0, minimum: 0, maximum: 100_000, integer: true })
+const SEED_FLOWS = envNumber('DIAGRAM_PEER_SEED_FLOWS', { fallback: 0, minimum: 0, maximum: 10_000, integer: true })
+const SEED_FLOW_STEPS = envNumber('DIAGRAM_PEER_SEED_FLOW_STEPS', { fallback: 20, minimum: 1, maximum: 1_000, integer: true })
 const SEED_DURABLE_TIMEOUT_MS = Number(process.env.DIAGRAM_PEER_SEED_DURABLE_TIMEOUT_MS ?? 45_000)
 // A per-RUN seed publishes what it minted, so the sweep can assert that no
 // two runs shared a document instead of trusting that it generated fresh names.
@@ -313,28 +327,28 @@ async function loadRegistry(repo, workspace, cookie) {
   return { shardHandles, shards, unresolvedShards }
 }
 
-async function seedDiagram(workspace, cookie) {
+async function seedDiagram(workspace, cookie, name = SEED_NAME, { release = false } = {}) {
   const repo = makePeer(workspace, cookie)
   const { shardHandles, shards } = await loadRegistry(repo, workspace, cookie)
-  const existing = collectDiagramMetas(shards).find((m) => m.id === SEED_NAME)
+  const existing = collectDiagramMetas(shards).find((m) => m.id === name)
   if (existing) {
     if (SEED_FRESH_REQUIRED) {
       // A campaign asked for a document nobody has edited yet and was handed one
       // that already exists. Silently reusing it is precisely the confound a
       // fresh seed exists to remove, so this is an error, not a convenience.
       throw new Error(
-        `${SEED_NAME} already exists (${existing.docUrl}) and DIAGRAM_PEER_SEED_FRESH=1 was requested: ` +
+        `${name} already exists (${existing.docUrl}) and DIAGRAM_PEER_SEED_FRESH=1 was requested: ` +
         'a run that reuses a diagram measures the journal every previous run left in it',
       )
     }
-    console.log(`[seed] ${SEED_NAME} already exists (${existing.docUrl}) — reusing`)
+    console.log(`[seed] ${name} already exists (${existing.docUrl}) — reusing`)
     return { ...existing, documentId: existing.docUrl.replace(/^automerge:/, ''), seedChanges: null, seedOps: null, minted: false }
   }
 
-  const doc = buildGoalDiagramDoc({ name: SEED_NAME, shapes: SEED_SHAPES, connections: SEED_CONNECTIONS })
+  const doc = buildGoalDiagramDoc({ name: name, shapes: SEED_SHAPES, connections: SEED_CONNECTIONS, comments: SEED_COMMENTS, flows: SEED_FLOWS, flowSteps: SEED_FLOW_STEPS })
   const handle = repo.create(doc)
   const docUrl = `automerge:${handle.documentId}`
-  const meta = buildDiagramMeta(SEED_NAME, docUrl, doc)
+  const meta = buildDiagramMeta(name, docUrl, doc)
 
   // NOTE: `Repo.flush` exists, but THIS repo has only a network adapter and no
   // storage, so there is nothing local to flush — the call cannot make the
@@ -351,7 +365,7 @@ async function seedDiagram(workspace, cookie) {
   // it. The registry entry is what makes it reachable.
   const target = shardHandles[shardHandles.length - 1]
   if (!target) throw new Error('no registry shard handle to write into')
-  target.change((shard) => { shard.diagrams[SEED_NAME] = meta })
+  target.change((shard) => { shard.diagrams[name] = meta })
 
   // Registering INDEXES the document (a row lands in automerge_document_workspace
   // via the reference walk) but does NOT make its bytes durable: the server only
@@ -382,7 +396,7 @@ async function seedDiagram(workspace, cookie) {
   }
   if (!durable) {
     throw new Error(
-      `${SEED_NAME} was registered but the server never reported ${docUrl} durable within ` +
+      `${name} was registered but the server never reported ${docUrl} durable within ` +
       `${SEED_DURABLE_TIMEOUT_MS} ms. Do NOT reuse this diagram: the registry now advertises a ` +
       'document whose bytes the server does not hold.',
     )
@@ -392,8 +406,15 @@ async function seedDiagram(workspace, cookie) {
   // document's journal is when NOBODY has edited it. `A.stats` is O(1) — walking
   // the journal to count it would make the witness part of what it measures.
   const seedStats = stats(handle.doc())
-  console.log(`[seed] created ${SEED_NAME} ${docUrl} — ${SEED_SHAPES} shapes / ${SEED_CONNECTIONS} connections, ` +
+  console.log(`[seed] created ${name} ${docUrl} — ${SEED_SHAPES} shapes / ${SEED_CONNECTIONS} connections, ` +
     `journal ${seedStats.numChanges} change(s) / ${seedStats.numOps} op(s), durability confirmed by the server (durable-heads)`)
+  // Durability is proven above, so the creator is no longer the only holder
+  // of the bytes and its Repo can go.
+  if (release) {
+    const at = openRepos.indexOf(repo)
+    if (at >= 0) openRepos.splice(at, 1)
+    await repo.shutdown?.()
+  }
   return {
     ...meta,
     documentId: handle.documentId,
@@ -409,6 +430,40 @@ async function main() {
   const workspace = await selectWorkspace(cookie)
   console.log(`[peers] workspace ${workspace.landscapeId}/${workspace.versionId}`)
 
+  if (SEED && SEED_COUNT !== null) {
+    // a SET of fresh diagrams for a mixed run, named the way
+    // `DIAGRAM_PEER_DIAGRAMS=<count>` reads them. Each is proved durable by the
+    // same probe as a single seed; the report lists every one, so a campaign
+    // can assert that no two runs shared a diagram.
+    const minted = []
+    for (let index = 0; index < SEED_COUNT; index += 1) {
+      // `release`: each seeding Repo holds its registry shards and a full
+      // diagram. Kept open, they pile up — measured 2026-12-08: a 50-diagram set
+      // (500 shapes / 800 connections each) hit the 4 GB heap limit after 33.
+      const seeded = await seedDiagram(workspace, cookie, seededDiagramName(SEED_NAME, index), { release: true })
+      minted.push({ diagramId: seeded.id, docUrl: seeded.docUrl, documentId: seeded.documentId, minted: seeded.minted, seedChanges: seeded.seedChanges, seedOps: seeded.seedOps })
+    }
+    if (SEED_REPORT_PATH) {
+      writeFileSync(SEED_REPORT_PATH, JSON.stringify({
+        prefix: SEED_NAME,
+        count: SEED_COUNT,
+        diagrams: minted,
+        // The single-seed fields, from the set, so a reader of either shape
+        // finds the subject: every document id, and the LONGEST seed journal.
+        documentId: minted.map((entry) => entry.documentId).join(','),
+        minted: minted.every((entry) => entry.minted),
+        seedChanges: Math.max(...minted.map((entry) => entry.seedChanges ?? Number.POSITIVE_INFINITY)),
+        shapes: SEED_SHAPES,
+        connections: SEED_CONNECTIONS,
+        comments: SEED_COMMENTS,
+        flows: SEED_FLOWS,
+        flowSteps: SEED_FLOW_STEPS,
+        workspace,
+        createdAt: new Date().toISOString(),
+      }, null, 2), 'utf8')
+    }
+    return 0
+  }
   if (SEED) {
     const seeded = await seedDiagram(workspace, cookie)
     if (SEED_REPORT_PATH) {
@@ -421,6 +476,9 @@ async function main() {
         seedOps: seeded.seedOps,
         shapes: SEED_SHAPES,
         connections: SEED_CONNECTIONS,
+        comments: SEED_COMMENTS,
+        flows: SEED_FLOWS,
+        flowSteps: SEED_FLOW_STEPS,
         workspace,
         createdAt: new Date().toISOString(),
       }, null, 2), 'utf8')

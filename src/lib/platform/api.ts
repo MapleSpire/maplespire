@@ -489,3 +489,52 @@ export function repairReferenceIntegrity(body: {
     body: JSON.stringify(body),
   })
 }
+
+// ── the born-summary workspace — Workspace regimes and the promotion RECOMMENDATION ───────
+// Read-only: the server serves a GET and nothing on the page promotes.
+
+export interface RegimeThreshold {
+  value: number
+  observed: string
+  source: string
+}
+
+export interface RegimeReason {
+  metric: 'diagrams' | 'objects'
+  count: number
+  threshold: number
+  observed: string
+  source: string
+  reserve?: string
+}
+
+export type RegimeRecommendation =
+  | { kind: 'already-summary' }
+  | { kind: 'unmeasured' }
+  | { kind: 'none' }
+  | { kind: 'recommend-promotion'; reasons: RegimeReason[] }
+
+export interface WorkspaceRegimeRow {
+  landscapeId: string
+  versionId: string
+  landscapeName: string
+  versionLabel: string
+  orgId: string | null
+  regime: 'ordinary' | 'summary'
+  staticSource: string | null
+  diagramCount: number | null
+  objectCount: number | null
+  connectionCount: number | null
+  statsUpdatedAt: string | null
+  recommendation: RegimeRecommendation
+}
+
+export interface WorkspaceRegimes {
+  thresholds: { diagrams: RegimeThreshold; objects: RegimeThreshold }
+  workspaces: WorkspaceRegimeRow[]
+  truncated: boolean
+}
+
+export function getWorkspaceRegimes(): Promise<WorkspaceRegimes> {
+  return request<WorkspaceRegimes>('/api/platform/workspaces/regime')
+}

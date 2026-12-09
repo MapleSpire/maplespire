@@ -174,6 +174,10 @@ export interface WholeEntityHealArgs<T> extends Omit<WholeEntityHealInputs<T>, '
   sampledHeads: readonly string[] | null
   /** The static projector's conflict ledger; the ordinary projector keeps none. */
   recordConflicts?: (recorded: OverlayConflictInput[]) => Promise<void>
+  /** asked synchronously right before the change, with no
+   * await in between; false ends the heal as `stale` (the static projector's
+   * fenced pass: its document was evicted under it). */
+  mayWrite?: () => boolean
 }
 
 /** The heads of an Automerge document, or null for anything that is not one. */
@@ -212,6 +216,7 @@ export async function healWholeEntityConflicts<T extends Record<string, unknown>
   // change itself will fail on such a value anyway.
   const liveHeads = automergeHeadsOrNull(args.handle.doc())
   if (args.sampledHeads && liveHeads && !headsEqual(args.sampledHeads, liveHeads)) return 'stale'
+  if (args.mayWrite && !args.mayWrite()) return 'stale'
   const field = args.collection === 'object' ? 'objects' : 'connections'
   args.handle.change((doc: unknown) => {
     const mutable = doc as Record<string, Record<string, T> | undefined>

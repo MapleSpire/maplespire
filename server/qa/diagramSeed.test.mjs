@@ -86,3 +86,17 @@ test('assignTargets returns nothing when there is nothing to move', () => {
   assert.deepEqual(assignTargets([], 3), [])
   assert.deepEqual(assignTargets(['a'], 0), [])
 })
+
+test("the capacity bench S6: comments and flows are seeded into the document, and a bad count is refused", () => {
+  const plain = buildGoalDiagramDoc({ name: "d", shapes: 2, connections: 1 })
+  assert.deepEqual(plain.comments, {})
+  assert.deepEqual(plain.flows, {})
+  const doc = buildGoalDiagramDoc({ name: "d", shapes: 2, connections: 1, comments: 3, flows: 2, flowSteps: 20 })
+  assert.equal(Object.keys(doc.comments).length, 3)
+  assert.equal(Object.values(doc.comments).every((c) => c.diagramId === "d" && c.replies.length === 1), true)
+  assert.equal(Object.keys(doc.flows).length, 2)
+  assert.equal(Object.values(doc.flows).every((f) => f.diagramId === "d" && f.steps.length === 20), true)
+  assert.deepEqual(doc.flows["seed-f1"].steps.map((step) => step.order), Array.from({ length: 20 }, (_, i) => i))
+  assert.throws(() => buildGoalDiagramDoc({ comments: -1 }), /comments must be a non-negative integer/)
+  assert.throws(() => buildGoalDiagramDoc({ flows: 1.5 }), /flows must be a non-negative integer/)
+})

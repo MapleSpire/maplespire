@@ -27,8 +27,20 @@ export interface VersionInfo {
   label: string
   rootUrl: string
   parentVersionId: string | null
+  /** `version` (or `draft`, never listed here). Older servers omit it. */
+  kind?: string
+  /** `active`, or — for the copy of a summary workspace —
+   * `preparing` until its asynchronous copy is published, `copy-failed` if it
+   * could not be. Older servers omit it: read absent as `active`. */
+  status?: string
+  /** present on a version created as an « espace entreprise ».
+   * `pending` while the owner cell promotes it (the version is then listed
+   * `preparing`); how it ended otherwise — `refused` / `failed` leave an
+   * ORDINARY workspace, `reason` says why. */
+  summaryBirth?: { state: 'pending' | 'applied' | 'refused' | 'failed'; reason?: string }
   createdAt: string
 }
+
 
 export interface LandscapeInfo {
   id: string
@@ -44,17 +56,27 @@ export async function listLandscapes(): Promise<LandscapeInfo[]> {
   return ((await res.json()) as { landscapes: LandscapeInfo[] }).landscapes
 }
 
-export async function createLandscape(name: string): Promise<LandscapeInfo> {
+/**
+ * Create a landscape. `summary: true` asks for an « espace
+ * entreprise » — born under the summary contract. Only a platform admin may
+ * ask (the server answers 403 otherwise). Since the born-summary promotion the answer is
+ * immediate (202): the landscape exists and its default version is listed
+ * `preparing` while the cell that owns it promotes it; the list says when it
+ * is ready (`summaryBirth`).
+ */
+export async function createLandscape(name: string, opts?: { summary?: boolean }): Promise<LandscapeInfo> {
   const res = await apiFetch(`${API_BASE}/api/landscapes`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(opts?.summary ? { name, summary: true } : { name }),
   })
   if (!res.ok) throw new Error(await errorMessage(res, 'create landscape'))
   return ((await res.json()) as { landscape: LandscapeInfo }).landscape
 }
 
-/** Create a version: empty by default, or a deep copy of `forkFromVersionId`. */
+/** Create a version: empty by default, or a deep copy of `forkFromVersionId`.
+ * The copy of a summary workspace comes back `status: 'preparing'`:
+ * it is published asynchronously and cannot be opened before. */
 export async function createVersion(
   landscapeId: string,
   label: string,

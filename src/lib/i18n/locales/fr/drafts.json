@@ -4,7 +4,9 @@
       "active": "En cours",
       "merged": "Fusionné",
       "discarded": "Supprimé",
-      "archived": "Archivé"
+      "archived": "Archivé",
+      "preparing": "En préparation…",
+      "copyFailed": "Échec de la copie"
     },
     "collection": {
       "object": "Objet",
@@ -72,7 +74,10 @@
       "colStatus": "Statut",
       "colCreated": "Créé le",
       "loading": "Chargement des brouillons…",
-      "empty": "Aucun brouillon pour l'instant — créez-en un pour explorer de futurs changements en isolation."
+      "empty": "Aucun brouillon pour l'instant — créez-en un pour explorer de futurs changements en isolation.",
+      "deepDraft": "Copie complète (brouillon profond)",
+      "deepDraftHint": "Indépendant des modifications ultérieures de la version en cours. Préparé en arrière-plan : il s’ouvre une fois prêt.",
+      "preparingNotice": "« {{label}} » est en préparation. Il s’ouvrira depuis cette liste une fois prêt — vous pouvez continuer à travailler."
     },
     "merge": {
       "title": "Fusionner les changements",

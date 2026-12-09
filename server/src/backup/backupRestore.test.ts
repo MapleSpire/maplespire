@@ -18,6 +18,9 @@ import {
   assertEmptyRestoreDatabase,
   assertSafeRestoreTarget,
   compareBackupState,
+  compareStaticPlane,
+  manifestFingerprintVersion,
+  type StaticPlaneFingerprint,
   databaseUrlWithName,
   DockerPgTools,
   parseDatabaseUrl,
@@ -159,6 +162,73 @@ describe('backup and restore safety', () => {
         violationsTruncated: 0,
       },
     })).toEqual([])
+  })
+
+  describe('the static-plane backup fingerprint: the static plane, per workspace', () => {
+    const census = {
+      status: 'complete' as const, mapped: 1, withChunks: 1, syncStateOnly: 0, noRows: 0,
+      otherChunkKinds: {}, unretiredViolations: 0, violationSample: [], violationsTruncated: 0,
+    }
+    const fingerprint = (rows: number, sha256: string) => ({ rows, sha256 })
+    const plane = (): StaticPlaneFingerprint => ({
+      tables: ['read_model_static_documents', 'ro_objects'],
+      workspaces: [{
+        landscapeId: 'l', versionId: 'v', roles: ['allow-list', 'static'],
+        tables: { read_model_static_documents: fingerprint(5, 'allow'), ro_objects: fingerprint(30, 'objects') },
+      }],
+    })
+    const actual = (staticPlane: StaticPlaneFingerprint | null) => ({
+      schemaSha256: manifest.schemaSha256,
+      tables: manifest.tables,
+      automergeStorage: manifest.automergeStorage,
+      authoritativeTables: manifest.authoritativeTables,
+      documentProbes: manifest.documentProbes,
+      documentCensus: census,
+      staticPlane,
+    })
+    const v2: BackupManifest = { ...manifest, fingerprintVersion: 2, staticPlane: plane() }
+
+    it('passes an identical plane', () => {
+      expect(compareBackupState(v2, actual(plane()))).toEqual([])
+    })
+
+    it('names the workspace, the table and the kind of difference', () => {
+      const copy = plane()
+      copy.workspaces[0]!.tables.ro_objects = fingerprint(30, 'objects-corrupted')
+      copy.workspaces[0]!.tables.read_model_static_documents = fingerprint(4, 'allow-short')
+      expect(compareBackupState(v2, actual(copy))).toEqual([
+        'static workspace l/v: read_model_static_documents rows differ: expected 5, got 4',
+        'static workspace l/v: ro_objects content differs',
+      ])
+    })
+
+    it('reports a lost role, a workspace never fingerprinted, an extra one and a changed table set', () => {
+      const copy = plane()
+      copy.workspaces[0]!.roles = ['allow-list']
+      expect(compareBackupState(v2, actual(copy))).toEqual(['static workspace l/v: roles differ: expected allow-list,static, got allow-list'])
+      expect(compareStaticPlane(plane(), { ...plane(), workspaces: [] }))
+        .toEqual(['static workspace l/v was not fingerprinted in the restored copy'])
+      const extra = plane()
+      extra.workspaces.push({ landscapeId: 'l', versionId: 'w', roles: ['static'], tables: extra.workspaces[0]!.tables })
+      expect(compareStaticPlane(plane(), extra)).toEqual(['static workspace l/w is in the restored plane but not in the manifest'])
+      expect(compareStaticPlane(plane(), { ...plane(), tables: ['ro_objects'] })).toEqual(['static plane table set differs'])
+      const missingTable = plane()
+      delete missingTable.workspaces[0]!.tables.ro_objects
+      expect(compareStaticPlane(plane(), missingTable)).toEqual(['static workspace l/v: ro_objects has no fingerprint on one side'])
+    })
+
+    it('fails a version-2 manifest that lost its section, and a copy that was never fingerprinted', () => {
+      const { staticPlane: _lost, ...withoutPlane } = v2
+      expect(compareBackupState(withoutPlane, actual(plane())))
+        .toEqual(['the manifest (fingerprint version 2) carries no static plane section'])
+      expect(compareBackupState(v2, actual(null)))
+        .toEqual(['the static plane of the restored copy was not fingerprinted'])
+    })
+
+    it('compares nothing of the plane for a manifest written before it existed', () => {
+      expect(manifestFingerprintVersion(manifest)).toBe(1)
+      expect(compareBackupState(manifest, actual(null))).toEqual([])
+    })
   })
 
   it('rejects unsafe Docker container names before invoking Docker', () => {

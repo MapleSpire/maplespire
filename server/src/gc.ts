@@ -28,6 +28,7 @@ import { enumerateMaintainableWorkspaces } from './maintenance/maintainableWorks
 import { foldedArrivalPendingSql } from './readModel/ordinaryFoldedArrivals.js'
 import { readMetaUrlsUnion } from './modelMetaUrls.js'
 import { modelEpochGcRoots } from './readModel/modelEpochStore.js'
+import { reapedLateWriteSql, storageHasArrivalSeq } from './readModel/staticPlaneReaper.js'
 
 /**
  * Mark-and-sweep GC of ORPHANED Automerge documents.
@@ -54,7 +55,7 @@ interface MetaLike {
   editsObjectShardUrls?: string[]
   editsConnectionShardUrl?: string
   editsConnectionShardUrls?: string[]
-  /** T-SUM-1: the clients' registry inboxes of a summary workspace. */
+  /** the clients' registry inboxes of a summary workspace. */
   registryInboxUrls?: unknown
 }
 interface ShardLike { diagrams?: Record<string, { docUrl?: string }> }
@@ -74,8 +75,11 @@ export interface GcResult {
   deferredYoung: number
   /** Folded ordinary heads past `retain_until`, kept only because storage
    * holds a late write above their `arrival_watermark` that no poll has
-   * carried yet (G4-16c). Should fall back to 0 within a poll period or two. */
+   * carried yet. Should fall back to 0 within a poll period or two. */
   foldedKeptPending: number
+  /** Reaped static overlay segments kept because a write reached their
+   * storage after the reap. Should be 0; the reaper names them. */
+  reapedKeptLateWrite: number
   /** Old, unreachable documents that an apply run would delete. */
   proposedDeletions: number
   /** Stable fingerprint over sorted proposed document ids. */
@@ -200,7 +204,7 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
     for (const u of readMetaUrlsUnion(m, 'editsConnectionShardUrl') ?? []) add(u)
     for (const u of readMetaUrlsUnion(m, 'editsObjectShardUrls') ?? []) add(u)
     for (const u of readMetaUrlsUnion(m, 'editsConnectionShardUrls') ?? []) add(u)
-    // T-SUM-1 milestone C (I6): the clients' registry INBOXES, which fsck's
+    // the clients' registry INBOXES, which fsck's
     // `collectReferencedUrls` already counts as referenced — and the
     // DiagramDocs their entries name, which nothing else names while those
     // entries are unfolded (after a demotion the static manifest that used to
@@ -233,6 +237,10 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
   const { rows: staticSchema } = await db.query<{ present: boolean }>(
     `SELECT to_regclass(current_schema() || '.read_model_static_workspaces') IS NOT NULL AS present`,
   )
+  const reapedSchemaPresent = (await db.query<{ present: boolean }>(
+    `SELECT to_regclass(current_schema() || '.read_model_static_reaped_documents') IS NOT NULL AS present`,
+  )).rows[0]?.present === true
+  const arrivalSeqPresent = reapedSchemaPresent && await storageHasArrivalSeq(db)
   if (staticSchema[0]?.present) {
     const { rows } = await db.query<{
       root_url: string
@@ -273,9 +281,20 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
          UNION
          SELECT document_id
          FROM read_model_static_documents
-         WHERE landscape_id = $1 AND version_id = $2`,
+         WHERE landscape_id = $1 AND version_id = $2
+         ${reapedSchemaPresent ? `UNION
+         SELECT reaped.document_id
+         FROM read_model_static_reaped_documents reaped
+         WHERE reaped.landscape_id = $1 AND reaped.version_id = $2
+           AND (reaped.released_at IS NULL${arrivalSeqPresent ? ` OR ${reapedLateWriteSql('reaped')}` : ''})` : ''}`,
         [staticWorkspace.landscapeId, staticWorkspace.versionId],
       )
+      // ↑ the static-plane reaper, ONE statement (durability review B1): the static reaper's
+      // page and its restore each swap admission/allow-list rows for a
+      // tombstone (or back) in one transaction, so one snapshot sees the
+      // document in one set or the other. Read in two statements, a restore
+      // committed between them made a document the witness had just declared
+      // needed unreachable in both.
       if (!rows.length) {
         complete = false
         incompleteReasons.push({ kind: 'empty-static-manifest', url: rootUrl })
@@ -332,7 +351,7 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
     for (const d of row.manifest?.docs ?? []) add(d.url)
   }
 
-  // MODEL EPOCHS (G4-16f).
+  // MODEL EPOCHS.
   // A previous epoch's ModelMeta and base shards are no longer named by the
   // root, but a client that was offline across the roll still holds them and
   // writes into them, and the epoch forwarder reads them to carry those late
@@ -400,7 +419,7 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
     for (const row of retainedOverlays) add(`automerge:${row.document_id}`)
   }
 
-  // FOLDED ORDINARY HEADS, retained for offline clients (G4-16b phase 4).
+  // FOLDED ORDINARY HEADS, retained for offline clients.
   //
   // An ordinary chain fold (`readModel/ordinaryChainFoldWriter.ts`) removes
   // its sources from ModelMeta, so the walk above no longer reaches them. A
@@ -414,7 +433,7 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
   // `folded_check`); the predicate does not rely on that and keeps it.
   //
   // AND PAST `retain_until`, while storage holds an arrival above the row's
-  // `arrival_watermark` (G4-16c): a write that landed shortly before the
+  // `arrival_watermark`: a write that landed shortly before the
   // retention ended and that no poll has carried yet — its forward on its
   // backoff (up to ten minutes), or no projector attached. Swept, it would go
   // with its head and its claim, silently. In production the age grace
@@ -466,6 +485,35 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
     }
   }
 
+  // REAPED STATIC OVERLAY SEGMENTS.
+  // The reaper takes a segment out of the static manifest above, so GC sweeps
+  // it — except while its run's after-witness has not passed (`released_at`
+  // NULL: a failed witness puts the rows back, and needs the document), and
+  // except when its storage holds an arrival above the watermark recorded at
+  // the reap: a write that reached a reaped document (a stale route cache, a
+  // write racing the reap's page). That one is KEPT and counted, never swept
+  // in silence; the reaper's report names it (`lateWrites`). Joined to
+  // `versions`, like every root here. For a STATIC workspace the same rows are
+  // already read inside its manifest statement above (one snapshot); this
+  // statement covers a workspace that left the static plane, and counts.
+  let reapedKeptLateWrite = 0
+  if (reapedSchemaPresent) {
+    const { rows: keptReaped } = await db.query<{ document_id: string; late_write: boolean }>(
+      `SELECT reaped.document_id, (reaped.released_at IS NOT NULL) AS late_write
+         FROM read_model_static_reaped_documents reaped
+         JOIN versions version
+           ON version.landscape_id = reaped.landscape_id
+          AND version.id = reaped.version_id
+        WHERE reaped.released_at IS NULL
+           ${arrivalSeqPresent ? `OR ${reapedLateWriteSql('reaped')}` : ''}`,
+    )
+    for (const row of keptReaped) add(`automerge:${row.document_id}`)
+    reapedKeptLateWrite = keptReaped.filter((row) => row.late_write).length
+    if (reapedKeptLateWrite > 0) {
+      console.warn(JSON.stringify({ event: 'gc.static_reaped_late_write', count: reapedKeptLateWrite }))
+    }
+  }
+
   // RECORDED FOLD PRODUCTS (phase 4 step 5). A product recorded but not
   // listed here may still be listed by a client that received the splice
   // before its owner flushed it; the writer keeps the record `retainMs`
@@ -511,6 +559,7 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
       skippedInMemory: 0,
       deferredYoung: 0,
       foldedKeptPending,
+      reapedKeptLateWrite,
       proposedDeletions: 0,
       candidateDigest: null,
       incompleteReasons,
@@ -574,7 +623,7 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
         `DELETE FROM read_model_document_watermarks WHERE document_id = ANY($1::text[])`,
         [batch],
       )
-      // And for their G4-16f siblings: an adopt watermark, and a cached
+      // And for their the model-epoch design siblings: an adopt watermark, and a cached
       // sealed-product extract (its entity rows go with it, ON DELETE
       // CASCADE), describe a document that no longer exists.
       await client.query(
@@ -603,6 +652,7 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
     skippedInMemory,
     deferredYoung,
     foldedKeptPending,
+    reapedKeptLateWrite,
     proposedDeletions: candidates.length,
     candidateDigest,
     ...(options.includeCandidateDocumentIds ? { candidateDocumentIds: candidates } : {}),

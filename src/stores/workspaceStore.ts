@@ -18,6 +18,7 @@ import { switchWorkspace, reloadWorkspace } from '../lib/automerge/switchWorkspa
 import { navigateToWorkspaceRef } from '../lib/appNavigate'
 import { useModelStore } from './modelStore'
 import * as api from '../lib/landscapes/api'
+import { versionUnavailable } from '../lib/landscapes/versionStatus'
 
 /** A brand-new (non-forked) workspace starts with ZERO diagrams, but the editor
  * lands the user on the canvas — which looks editable while every drop silently
@@ -59,6 +60,19 @@ interface WorkspaceStoreState {
   loading: boolean
   busy: boolean
   error: string | null
+  /** the label of the copy just requested, while it is prepared
+   * (asynchronous copy of a summary workspace). Cleared when the list shows it
+   * ready (or failed). */
+  preparingNotice: string | null
+  /** the « espace entreprise » this client just asked for, while
+   * the cell that owns it promotes it (its default version is listed
+   * `preparing`). When the list shows it ready the client enters it — if the
+   * user is still where they asked from; a refusal becomes `error`. */
+  bornPending: { landscapeId: string; name: string; fromRef: WorkspaceRef } | null
+  /** the last « espace entreprise » this client asked for ended
+   * ORDINARY (its promotion was refused or failed). Kept until the next
+   * creation — `error` is cleared by every list re-read. */
+  bornRefused: BornRefusal | null
   /** Load the landscape/version registry. */
   load: () => Promise<void>
   /** Switch the live workspace to a landscape + version ('current' follows default).
@@ -78,7 +92,7 @@ interface WorkspaceStoreState {
    * ref it landed on, or null when nothing was created (blank name, busy, or a failure —
    * `error` then carries why). Callers that write into the new workspace must gate on
    * THIS ref, never on a global readiness flag. */
-  newLandscape: (name: string) => Promise<WorkspaceRef | null>
+  newLandscape: (name: string, opts?: { summary?: boolean }) => Promise<WorkspaceRef | null>
   /** Add a version to a landscape and switch into it. Pass forkFromVersionId to
    * duplicate that version instead of starting empty. Resolves with the ref (see
    * newLandscape) or null. */
@@ -95,7 +109,84 @@ interface WorkspaceStoreState {
   removeVersion: (landscapeId: string, versionId: string) => Promise<void>
 }
 
-export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
+/** How often the list is re-read while a copy is being prepared. */
+export const PREPARING_POLL_MS = 4_000
+let preparingTimer: ReturnType<typeof setTimeout> | null = null
+
+/** while any listed version is `preparing`, re-read the list on a
+ * timer (one at a time) so the row turns ready — or failed — without a reload. */
+function watchPreparingCopies(landscapes: api.LandscapeInfo[], reload: () => void): void {
+  const preparing = landscapes.some((l) => l.versions.some((v) => v.status === 'preparing'))
+  if (!preparing || preparingTimer) return
+  preparingTimer = setTimeout(() => {
+    preparingTimer = null
+    reload()
+  }, PREPARING_POLL_MS)
+}
+
+/** how an « espace entreprise » ended ORDINARY, for its creator. */
+export interface BornRefusal { name: string; failed: boolean; reason: string }
+
+/** The refusal a listed version carries, or null (applied, pending, never born summary). */
+export function bornRefusalOf(name: string, version: api.VersionInfo): BornRefusal | null {
+  const birth = version.summaryBirth
+  if (!birth || (birth.state !== 'refused' && birth.state !== 'failed')) return null
+  return { name, failed: birth.state === 'failed', reason: birth.reason ?? '' }
+}
+
+/** what a born-summary landscape's DEFAULT version says in a list. */
+export function bornLandscapeVersion(landscapes: api.LandscapeInfo[], landscapeId: string): api.VersionInfo | null {
+  const landscape = landscapes.find((l) => l.id === landscapeId)
+  return landscape?.versions.find((v) => v.id === landscape.defaultVersionId) ?? null
+}
+
+export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
+  /** Enter a brand-new landscape on its default version, give it its starter
+   * diagram and move the URL — the tail of a creation. `busy` must be held. */
+  const enterNewLandscape = async (landscapeId: string): Promise<WorkspaceRef> => {
+    await switchWorkspace({ landscapeId, versionId: CURRENT_VERSION_ID })
+    seedStarterDiagram()
+    const ref: WorkspaceRef = { landscapeId, versionId: CURRENT_VERSION_ID }
+    // Move the address bar BEFORE releasing `busy` — see switchTo.
+    await navigateToWorkspaceRef(ref).catch(() => undefined)
+    return ref
+  }
+
+  /** the born-summary landscape this client waits for is no longer
+   * `preparing` — enter it (applied) or say why it is ordinary (refused). */
+  const settleBornPending = async (landscapes: api.LandscapeInfo[]): Promise<void> => {
+    const pending = get().bornPending
+    if (!pending) return
+    const version = bornLandscapeVersion(landscapes, pending.landscapeId)
+    if (!version) { set({ bornPending: null }); return }
+    if (version.status === 'preparing') return
+    const refused = bornRefusalOf(pending.name, version)
+    if (refused) {
+      set({ bornPending: null, bornRefused: refused })
+      return
+    }
+    // Ready. Entered only if the user is still where they asked from — never
+    // yanked out of work they moved on to.
+    if (!workspaceRefEquals(currentWorkspaceRef(), pending.fromRef)) {
+      set({ bornPending: null })
+      return
+    }
+    // Something else is switching: kept, and looked at again shortly (the
+    // list is no longer re-read on its own once nothing is preparing).
+    if (get().busy) {
+      setTimeout(() => void get().load(), PREPARING_POLL_MS)
+      return
+    }
+    set({ bornPending: null, busy: true, error: null })
+    try {
+      const ref = await enterNewLandscape(pending.landscapeId)
+      set({ busy: false, ref })
+    } catch (err) {
+      set({ busy: false, error: (err as Error).message })
+    }
+  }
+
+  return {
   ref: currentWorkspaceRef(),
   bootResolved: false,
   bridgeBooted: false,
@@ -103,18 +194,42 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
   loading: false,
   busy: false,
   error: null,
+  preparingNotice: null,
+  bornPending: null,
+  bornRefused: null,
 
   load: async () => {
     set({ loading: true, error: null })
     try {
-      set({ landscapes: await api.listLandscapes(), loading: false })
+      const landscapes = await api.listLandscapes()
+      set({ landscapes, loading: false })
+      watchPreparingCopies(landscapes, () => void get().load())
+      if (!landscapes.some((l) => l.versions.some((v) => v.status === 'preparing'))) set({ preparingNotice: null })
+      await settleBornPending(landscapes)
     } catch (err) {
       set({ loading: false, error: (err as Error).message })
+      // a failed re-read (the server restarting, a cell being
+      // replaced) must not stop the watch on what is still being prepared —
+      // the last list known says what that is.
+      watchPreparingCopies(get().landscapes, () => void get().load())
     }
   },
 
   switchTo: async (landscapeId, versionId, openDiagramId, opts) => {
     if (get().busy) return
+    // a copy still being prepared (or one that failed) has no root to
+    // boot yet — refuse here rather than tearing the live workspace down for a
+    // switch the server answers 409. `current` is the landscape's DEFAULT
+    // version: a born-summary landscape being prepared is refused the same way
+    //.
+    const landscape = get().landscapes.find((l) => l.id === landscapeId)
+    const concreteVersionId = versionId === CURRENT_VERSION_ID ? landscape?.defaultVersionId : versionId
+    const target = landscape?.versions.find((v) => v.id === concreteVersionId)
+    const unavailable = versionUnavailable(target)
+    if (unavailable) {
+      set({ error: unavailable === 'preparing' ? 'version-preparing' : 'version-copy-failed' })
+      return
+    }
     const before = currentWorkspaceRef()
     set({ busy: true, error: null })
     try {
@@ -146,18 +261,31 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
     }
   },
 
-  newLandscape: async (name) => {
+  newLandscape: async (name, opts) => {
     if (!name.trim() || get().busy) return null
-    set({ busy: true, error: null })
+    set({ busy: true, error: null, bornRefused: null })
     try {
-      const ls = await api.createLandscape(name)
+      const ls = await api.createLandscape(name, opts?.summary ? { summary: true } : undefined)
+      const born = opts?.summary ? bornLandscapeVersion([ls], ls.id) : null
+      if (born?.status === 'preparing') {
+        // the owner cell promotes it; the list shows it
+        // « En préparation… » and is re-read until it is ready, then
+        // `settleBornPending` enters it. Nothing was switched.
+        set({ bornPending: { landscapeId: ls.id, name: ls.name, fromRef: currentWorkspaceRef() } })
+        set({ busy: false })
+        await get().load()
+        return null
+      }
+      const refused = born ? bornRefusalOf(ls.name, born) : null
+      if (refused) {
+        // Already ended ordinary: said, not entered as if it were summary.
+        set({ busy: false, bornRefused: refused })
+        await get().load()
+        return null
+      }
       await get().load()
       // Enter the new landscape on its default version.
-      await switchWorkspace({ landscapeId: ls.id, versionId: CURRENT_VERSION_ID })
-      seedStarterDiagram()
-      const ref: WorkspaceRef = { landscapeId: ls.id, versionId: CURRENT_VERSION_ID }
-      // Move the address bar BEFORE releasing `busy` — see switchTo.
-      await navigateToWorkspaceRef(ref).catch(() => undefined)
+      const ref = await enterNewLandscape(ls.id)
       set({ busy: false, ref })
       return ref
     } catch (err) {
@@ -171,6 +299,15 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
     set({ busy: true, error: null })
     try {
       const version = await api.createVersion(landscapeId, label, forkFromVersionId)
+      if (version.status === 'preparing') {
+        // the copy of a summary workspace is prepared asynchronously.
+        // Stay where we are; the list shows it "preparing" and is refreshed
+        // until it is published (`watchPreparingCopies`).
+        set({ preparingNotice: version.label })
+        await get().load()
+        set({ busy: false })
+        return null
+      }
       await get().load()
       // Open the brand-new version to work in it.
       await switchWorkspace({ landscapeId, versionId: version.id })
@@ -271,4 +408,5 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => ({
       set({ busy: false, error: (err as Error).message })
     }
   },
-}))
+  }
+})

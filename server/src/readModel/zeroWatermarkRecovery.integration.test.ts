@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ZEROWM-3 — the durable recovery of a static document (`recoverChangedDocuments`,
+ * the zero-watermark fixes — the durable recovery of a static document (`recoverChangedDocuments`,
  * at boot and every reload tick: the pass that re-certifies a document a
  * withdrawn pass re-opened) runs under its own residency lease, and a
  * document whose re-openings keep failing is never abandoned: it is retried
@@ -45,15 +45,17 @@ const WS = { landscapeId: 'ls-zero-watermark-recovery', versionId: 'v1' }
 type Snapshot = {
   relaunched: number; withdrawn: number; withdrawnBackedOff?: number
   recoveryLeases?: number; sweepLeases?: number; retiringLeases: number
-  /** T-ZEROWM-4: pass watches seen past their ceiling. */
+  /** pass watches seen past their ceiling. */
   overdueWatches?: number
+  /** passes refused for an eviction (epoch bumped under them). */
+  fencedPasses?: number
 }
 type Tunable = {
   withdrawnReopenLimit: number; withdrawnFirstBackoffMs: number; recoveryBackoffCapMs: number
   stopDrainCeilingMs: number; inFlightRuns: Set<Promise<void>>
-  /** T-ZEROWM-4: the age past which a pass watch is logged and counted. */
+  /** the age past which a pass watch is logged and counted. */
   passWatchCeilingMs?: number
-  /** T-ZEROWM-4: the period of the overdue-watch check. */
+  /** the period of the overdue-watch check. */
   passWatchCheckMs?: number
   zeroCertificateSweepSnapshot(): Snapshot
   recoveryBackoffSnapshot(): { withdrawnBackingOff: number; zeroSweepBackingOff: number }
@@ -148,7 +150,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
   beforeEach(async () => {
     for (const table of [
       'ro_objects', 'ro_connections', 'read_model_static_documents', 'read_model_static_document_queue',
-      'read_model_static_entity_deltas', 'read_model_overlay_segments', 'read_model_overlay_rotations',
+      'read_model_overlay_segments', 'read_model_overlay_rotations',
       'read_model_overlay_batch_acks', 'ro_workspace_stats', 'automerge_document_workspace',
       'read_model_document_watermarks', 'read_model_projection_state', 'read_model_static_document_state',
     ]) {
@@ -223,7 +225,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     (repo.synchronizer as unknown as { docSynchronizers: Record<string, unknown> }).docSynchronizers[documentId],
   )
   const tunable = () => projector as unknown as Tunable
-  /** T-DIAGDEF: when each reload tick's durable recovery STARTED,
+  /** when each reload tick's durable recovery STARTED,
    * and when each PASS started (`project`, whatever started it). */
   const observeTicksAndPasses = (tuned: Tunable, ticks: number[], starts: Array<{ at: number; documentId: string }>) => {
     const observed = tuned as unknown as {
@@ -402,7 +404,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     expect(await zeroWrites(recovery.id), 'no 0 written').toBe(0)
   }, 60_000)
 
-  // T-DIAGDEF — an intermittent CI red of `--static`: "(a) detach …:
+  // the diagram-definition fixes — an intermittent CI red of `--static`: "(a) detach …:
   // control: leased by the recovery: expected [] to have a length of 1" (2 in
   // 30 runs of this file under load, on the `reloadMs: 5_000` cases). The
   // recovery's resolve loads the evicted
@@ -413,7 +415,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
   // case). Made certain
   // here: the recovery's `repo.find`, once the document is loaded, runs the
   // scan, replays a change event, and returns only once that pass started.
-  it('T-DIAGDEF: a pass started during the recovery\'s own resolve (the scan\'s listener hearing the load) runs under the recovery lease, and is not asked again', async () => {
+  it('the diagram-definition fixes: a pass started during the recovery\'s own resolve (the scan\'s listener hearing the load) runs under the recovery lease, and is not asked again', async () => {
     const ticks: number[] = []
     const starts: Array<{ at: number; documentId: string }> = []
     const gate = { reached: deferred(), release: deferred() }
@@ -496,7 +498,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     const attempts: number[] = []
     let withdrawing = true
     const zeroSeen: string[] = []
-    // T-DIAGDEF: when each reload tick's durable recovery STARTED —
+    // when each reload tick's durable recovery STARTED —
     // "the next tick" is counted in ticks, not in milliseconds (under load a
     // tick of the 100 ms interval came 340 ms after the previous one).
     const recoveryTicks: number[] = []
@@ -608,7 +610,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     }
   }, 90_000)
 
-  it('T-DIAGDEF: reload ticks during a RUNNING recovery pass do not re-run it past its backoff once it is withdrawn', async () => {
+  it('the diagram-definition fixes: reload ticks during a RUNNING recovery pass do not re-run it past its backoff once it is withdrawn', async () => {
     // The intermittent red of the case above (`ci:local --static`:
     // "attempt 7 … 41 ms … ≥ 300"), made deterministic: the first pass that
     // backs off (failure 6) is held at its acknowledgement for five reload
@@ -662,59 +664,64 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     }
   }, 60_000)
 
-  it('T-DIAGDEF: a tick between the eviction of a pass and the commit of its withdrawal starts no second pass', async () => {
-    // `detach` empties `docRuns` at the eviction's announcement, while the
-    // evicted pass runs on to its withdrawal; the re-opening (and its
-    // backoff) exists only once that transaction commits. The window, held
-    // open: pass 6 is evicted at its source-revision read — after its sample,
-    // BEFORE its workspace-tail work (the reload chain awaits the tails, so an
-    // eviction under the acknowledgement leaves no tick to race) — and held
-    // there 500 ms (five reload ticks); it then runs on to its withdrawal.
-    // Measured before the fix: a tick started a second pass on a fresh
-    // handle inside the window.
-    const FIRST = 300
-    const attempts: number[] = []
+  it('the static-pass epoch fence (was the diagram-definition fixes review 9 (I-1)): a tick between the eviction of a pass and its end starts the next pass AT ONCE — the evicted pass, fenced, writes nothing after its eviction; certified, no 0', async () => {
+    // The window, held open: the recovery pass is evicted at its
+    // source-revision read — after its sample, before any transaction — and
+    // held there 1 s (ten reload ticks). Until the static-pass epoch fence the recovery
+    // waited for it (its watch), and nothing projected the document until it
+    // ended: measured on 05b40524, no pass in the window. Now the eviction
+    // bumped the document's epoch: the held pass is fenced, the next tick
+    // projects the document on a fresh handle beside it, and the held pass,
+    // released, ends at its next check — not one statement on the document.
+    const HOLD_MS = 1_000
     let evictedAt = 0
     let heldUntil = 0
-    let withdrawing = true
+    let released = false
+    let heldPass: unknown
+    const afterRelease: string[] = []
     const recoveryTicks: number[] = []
     const passStarts: Array<{ at: number; documentId: string }> = []
-    try {
-      const { id } = await owedDiagram({
-        reloadMs: 100,
-        tune: (tuned) => {
-          tuned.withdrawnReopenLimit = 5; tuned.withdrawnFirstBackoffMs = FIRST; tuned.recoveryBackoffCapMs = 1_500
-          observeTicksAndPasses(tuned, recoveryTicks, passStarts)
-        },
-        hook: async (sql, values, documentId) => {
-          if (attempts.length === 5 && heldUntil === 0 && sql.includes('SELECT revision FROM read_model_static_document_queue')
-            && Array.isArray(values) && values[2] === documentId) {
-            heldUntil = -1
-            await forcedEviction(documentId)
-            evictedAt = Date.now()
-            await new Promise((resolve) => setTimeout(resolve, 500))
-            heldUntil = Date.now()
-            return
-          }
-          if (!isAck(sql, values, documentId)) return
-          attempts.push(Date.now())
-          if (withdrawing) await forcedEviction(documentId)
-        },
-      })
-      await until('the attempt after the held one', () => attempts.length >= 7, 20_000)
-      withdrawing = false
-      expect(heldUntil, 'control: pass 6 was held').toBeGreaterThan(0)
-      expect(recoveryTicks.filter((at) => at >= evictedAt && at <= heldUntil).length, 'control: recovery ticks started in the window').toBeGreaterThanOrEqual(1)
-      const inWindow = passStarts.filter((start) => start.documentId === id && start.at > evictedAt && start.at < heldUntil)
-      expect(inWindow.map((start) => start.at - evictedAt), 'no second pass while the evicted one has not ended').toEqual([])
-      expect(attempts[6]! - heldUntil, `attempt 7 waited the backoff of failure 6 (${FIRST} ms after the held pass ended)`).toBeGreaterThanOrEqual(FIRST)
-      await until('certified once the cause is gone', () => certifiedExactly(id), 20_000)
-    } finally {
-      withdrawing = false
-    }
+    const store = () => (tunable() as unknown as { passScope: { getStore(): unknown } }).passScope.getStore()
+    const { id } = await owedDiagram({
+      reloadMs: 100,
+      tune: (tuned) => observeTicksAndPasses(tuned, recoveryTicks, passStarts),
+      hook: async (sql, values, documentId) => {
+        // Attributed by the held pass's own async context: the reload tick's
+        // repairs (`reloadDescriptors`' entity_id backfill) write too, and
+        // are no pass's.
+        if (released && heldPass && store() === heldPass && /^\s*(INSERT|UPDATE|DELETE|BEGIN)/i.test(sql)) afterRelease.push(sql.trim().slice(0, 80))
+        if (heldUntil === 0 && sourceRevisionRead(sql, values, documentId)) {
+          heldUntil = -1
+          heldPass = store()
+          await forcedEviction(documentId)
+          evictedAt = Date.now()
+          await new Promise((resolve) => setTimeout(resolve, HOLD_MS))
+          heldUntil = Date.now()
+          released = true
+        }
+      },
+    })
+    await until('the held pass reached its hold', () => heldUntil !== 0, 20_000)
+    // On the tip the fresh pass certifies DURING the hold; on the base nothing
+    // projects the document until the held pass ends, so this wait times out
+    // only after the hold — the check below is what goes red.
+    await until('certified, the held pass still held or not', () => certifiedExactly(id), 20_000)
+    const certifiedAt = Date.now()
+    await until('the held pass was released', () => heldUntil > 0, 20_000)
+    await until('every pass settled', () => tunable().inFlightRuns.size === 0, 20_000)
+    expect(heldPass, 'control: the held pass\'s context was captured').toBeTruthy()
+    expect(recoveryTicks.filter((at) => at >= evictedAt && at <= heldUntil).length, 'control: recovery ticks started in the window').toBeGreaterThanOrEqual(1)
+    const inWindow = passStarts.filter((start) => start.documentId === id && start.at > evictedAt && start.at < heldUntil)
+    // Measured on 05b40524: [] — the recovery waited for the dead pass.
+    expect(inWindow.length, 'the next pass started while the evicted one was held').toBeGreaterThanOrEqual(1)
+    expect(certifiedAt, 'certified before the held pass was released').toBeLessThan(heldUntil)
+    expect(await certifiedExactly(id), 'still certified after the held pass ended').toBe(true)
+    expect(tunable().zeroCertificateSweepSnapshot().fencedPasses, 'the held pass was fenced').toBeGreaterThanOrEqual(1)
+    expect(await zeroWrites(id)).toBe(0)
+    expect(afterRelease, 'nothing written by the held pass after its release').toEqual([])
   }, 60_000)
 
-  it('T-DIAGDEF: the recovery of an owed ModelMeta runs ONE pass — not the one `attach` starts plus a pending re-run', async () => {
+  it('the diagram-definition fixes: the recovery of an owed ModelMeta runs ONE pass — not the one `attach` starts plus a pending re-run', async () => {
     // `attach` itself starts the pass of a ModelMeta (and of a root); were the
     // recovery to ask for it again, `trigger` would mark it pending and its
     // `finally` re-run it at once. A GUARD, green before the fix too
@@ -733,7 +740,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     observeTicksAndPasses(tunable(), recoveryTicks, passStarts)
     await projector.start()
     await until('control: the boot passes settled', () => tunable().inFlightRuns.size === 0)
-    // T-ZEROWM-4: nothing of THIS projector loads the ModelMeta
+    // nothing of THIS projector loads the ModelMeta
     // while the other writer writes. Each tick's control-document hydration
     // re-attaches an evicted ModelMeta — and `attach` runs its pass — so
     // without this hold the re-attach could land INSIDE the write: a first
@@ -899,7 +906,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
           if (!failing.has(documentId) || !isAck(sql, values, documentId)) return
           attempts.set(documentId, [...(attempts.get(documentId) ?? []), Date.now()])
           if (failOnce.delete(documentId)) failing.delete(documentId)
-          // T-ZEROWM-4: B keeps failing until A's next failure — HERE,
+          // B keeps failing until A's next failure — HERE,
           // inside A's transaction, which holds the workspace's tail: B's
           // healing pass cannot commit before A's withdrawal does. With B
           // failing ONCE, its healing pass of the same tick could commit first
@@ -999,7 +1006,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
       // The document leaves the plane's allow-list; the reload drops it.
       await database.pool.query('DELETE FROM read_model_static_documents WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3',
         [WS.landscapeId, WS.versionId, id])
-      // T-ZEROWM-4: the reload's OWN step, called here — not a wait for the
+      // the reload's OWN step, called here — not a wait for the
       // reload chain. The held acknowledgement sits on the workspace's tail,
       // and every tick awaits the tails (`hydrateControlDocuments`,
       // `recoverChangedDocuments`): a tick whose descriptor SELECT ran before
@@ -1076,7 +1083,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     expect(tunable().zeroCertificateSweepSnapshot().withdrawn, 'and none was withdrawn').toBe(0)
   }, 60_000)
 
-  // ------------------------------------------------------------------ T-ZEROWM-4
+  // ------------------------------------------------------------------ the zero-watermark fixes
 
   /** A registered diagram saved once, certified by its first pass (boot), its
    * pass settled — on a projector with no reload tick of its own (60 s) and,
@@ -1101,7 +1108,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     sql.includes('FROM unnest($1::text[]) AS documents(document_id)') && Array.isArray(values)
     && Array.isArray(values[0]) && (values[0] as unknown[]).includes(documentId)
 
-  it('T-ZEROWM-4: the recovery re-reads the backoff before it triggers — a withdrawal committed after its SELECT, before its turn, is not re-run past its backoff', async () => {
+  it('the zero-watermark fixes: the recovery re-reads the backoff before it triggers — a withdrawal committed after its SELECT, before its turn, is not re-run past its backoff', async () => {
     // The tick's SELECT reads X and Y owed. While the loop resolves X (held),
     // a pass of Y that is NOT the recovery's — a change event's — is withdrawn
     // and commits its re-opening with a 60 s backoff. Measured before the fix: the
@@ -1167,7 +1174,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     expect(await zeroWrites(y.id)).toBe(0)
   }, 60_000)
 
-  it('T-ZEROWM-4: a row the tick\'s SELECT read owed and that a pass acknowledged since is not re-run (no redundant pass)', async () => {
+  it('the zero-watermark fixes: a row the tick\'s SELECT read owed and that a pass acknowledged since is not re-run (no redundant pass)', async () => {
     // The tick's SELECT reads X and Y owed; while the loop resolves X (held),
     // Y's change-event pass — held at its acknowledgement — commits. Measured
     // before the fix (and behind the owed-ModelMeta case above, 1 run in 60
@@ -1224,7 +1231,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     expect(starts.filter((start) => start.documentId === y.id && start.at >= ackedAt).map((start) => start.at - ackedAt), 'no redundant pass of Y').toEqual([])
   }, 60_000)
 
-  it('T-ZEROWM-4 (after the resolve): a withdrawal committed DURING the recovery\'s resolve (a retried find) is not re-run past its backoff either', async () => {
+  it('the zero-watermark fixes (after the resolve): a withdrawal committed DURING the recovery\'s resolve (a retried find) is not re-run past its backoff either', async () => {
     // Lenses: the read before the resolve is not enough. The recovery's find
     // of Y loads H0; a change-event pass of Y on H0 is evicted and commits its
     // withdrawal (a 60 s backoff); the find then returns a fresh handle, as a
@@ -1289,7 +1296,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     expect(await zeroWrites(id)).toBe(0)
   }, 60_000)
 
-  it('T-ZEROWM-4 (a listener swapped under the same entry): a re-requested pass re-runs on the handle listened NOW, not on its own dead one', async () => {
+  it('the zero-watermark fixes (a listener swapped under the same entry): a re-requested pass re-runs on the handle listened NOW, not on its own dead one', async () => {
     // P1 runs on H1 (held); a change re-requests it; H1 is
     // dropped from the Repo with no announcement (no `detach`: the `docRuns`
     // entry stays), H2 is loaded and attached — the scan swaps the listener —
@@ -1346,51 +1353,184 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     expect(await certifiedExactly(id), `certified at the newest arrival (${JSON.stringify(await certificate(id))}, queue ${JSON.stringify(await queueRow(id))})`).toBe(true)
   }, 60_000)
 
-  it('T-ZEROWM-4: stop() during a zombie — held INSIDE its transaction, a pass queued behind it — returns within its drain ceiling, and the queued pass starts nothing after it', async () => {
+  it('the static-pass epoch fence: stop() during a zombie held INSIDE its transaction, a live pass parked on the workspace tail behind it — stop() returns within its drain ceiling; released afterwards, the zombie does NOT commit and the parked pass issues not one statement', async () => {
     // The shutdown's bound (serverShutdown.ts): a forced exit at 30 s, and the
-    // static projector's stop step must return well before it so the rest of
-    // the sequence (late-write flush, ownership release, pools) still runs.
-    // The zombie: the recovery pass of a diagram, evicted, held at its
-    // acknowledgement — a pooled client with an OPEN transaction, for good.
-    // Behind it, a change-event pass of the same document on a reloaded handle
-    // waits (`project`). The default ceiling (10 s), as in production.
-    const recovery = await heldRecovery('hold', 60_000)
+    // static projector's stop step must return well before it. The zombie:
+    // the recovery pass, evicted, held at its acknowledgement — a pooled
+    // client with an OPEN transaction. Until the static-pass epoch fence the live pass of
+    // the reloaded handle waited for the zombie at its watch; it no longer
+    // does (the zombie is fenced), so it runs and parks on the workspace tail
+    // behind the zombie's transaction. Both are fenced by stop(): once the
+    // zombie is let go, its transaction rolls back at its pre-COMMIT barrier
+    // and the parked pass refuses at the first line of its turn.
+    const gate = { reached: deferred(), release: deferred() }
+    let fired = false
+    let afterRelease = false
+    const issued: string[] = []
+    const { id } = await owedDiagram({
+      reloadMs: 60_000,
+      hook: async (sql, values, documentId) => {
+        if (afterRelease) issued.push(sql.trim().replace(/\s+/g, ' ').slice(0, 90))
+        if (fired || !isAck(sql, values, documentId)) return
+        fired = true
+        gate.reached.resolve()
+        await gate.release.promise
+      },
+    })
+    await gate.reached.promise
+    const certificateHeld = await certificate(id)
+    const failures = async () => (await database.pool.query<{ n: string }>(
+      `SELECT consecutive_failures::text AS n FROM read_model_projection_state WHERE landscape_id = $1 AND version_id = $2`,
+      [WS.landscapeId, WS.versionId])).rows[0]?.n ?? null
+    const failuresHeld = await failures()
+    expect(failuresHeld, 'control: the workspace has a health row to read').not.toBeNull()
     const tuned = tunable()
     const stopping = projector!
-    const reads: number[] = []
+    const sourceReads: number[] = []
+    const observed = tuned as unknown as { sourceRevision(d: { documentId: string }): Promise<number> }
+    const sourceRevision = observed.sourceRevision.bind(tuned)
+    observed.sourceRevision = (d) => { if (d.documentId === id) sourceReads.push(Date.now()); return sourceRevision(d) }
     try {
-      await forcedEviction(recovery.id)
-      const fresh = await repo.find<Record<string, unknown>>(`automerge:${recovery.id}` as DocHandle<unknown>['url'])
+      await forcedEviction(id)
+      const fresh = await repo.find<Record<string, unknown>>(`automerge:${id}` as DocHandle<unknown>['url'])
       tuned.scanResidentHandles()
-      const watches = () => [...((tuned as unknown as { passWithdrawals: Map<string, Set<{ waiting?: boolean }>> }).passWithdrawals.get(recovery.id) ?? [])]
       fresh.change((doc) => { doc.name = 'third' })
       await repo.flush([fresh.documentId])
-      await until('control: a pass waits behind the zombie', () => watches().some((watch) => watch.waiting === true))
-      // From here, every source-revision read of the document (the queued pass's first).
-      const observed = tuned as unknown as { sourceRevision(d: { documentId: string }): Promise<number> }
-      const sourceRevision = observed.sourceRevision.bind(tuned)
-      observed.sourceRevision = (d) => { if (d.documentId === recovery.id) reads.push(Date.now()); return sourceRevision(d) }
+      // Measured on 05b40524: the live pass waits at its watch and reads nothing.
+      await until('the live pass ran beside the zombie (its revision read)', () => sourceReads.length >= 1, 10_000)
+      await until('control: two passes in flight (the zombie, the parked one)', () => tuned.inFlightRuns.size === 2, 10_000)
+      await sleep(300)
+      expect(tuned.inFlightRuns.size, 'control: the live pass is parked, not ended').toBe(2)
+      // the static-pass epoch fence (architect lens): the fenced zombie still holds the
+      // workspace's publication tail — no longer in the writable-pass gauge,
+      // it is in its own, which the ReadModelStaticPassOverdue rules read.
+      tuned.passWatchCeilingMs = 50
+      await sleep(120)
+      const snapshot = (tuned as unknown as { passWatchSnapshot(): { overdueWatchesInFlight: number; overdueFencedHoldingTail?: number } }).passWatchSnapshot()
+      expect(snapshot.overdueFencedHoldingTail, 'the fenced zombie holding the tail is counted').toBe(1)
+      // (The writable gauge reads the live pass parked behind it: 1, not the zombie.)
+      expect(snapshot.overdueWatchesInFlight, 'the parked live pass, not the zombie').toBe(1)
+      tuned.passWatchCeilingMs = 5 * 60_000
       expect(tuned.stopDrainCeilingMs, 'control: the production ceiling').toBe(10_000)
       const startedAt = Date.now()
       await stopping.stop()
       projector = undefined
       const took = Date.now() - startedAt
-      // Past its ceiling (the zombie never drains), then the leases, the
-      // detach marks: nothing waits for the zombie's transaction.
       expect(took, `stop() returned in ${took} ms`).toBeGreaterThanOrEqual(10_000)
       expect(took, `stop() returned in ${took} ms, far below the 30 s forced exit`).toBeLessThan(13_000)
     } finally {
-      recovery.release()
+      afterRelease = true
+      gate.release.resolve()
     }
-    // The zombie ends after the stop; the pass queued behind it then wakes —
-    // and, its projector stopped past its drain, starts nothing.
-    await until('the zombie and the queued pass settled', () => tuned.inFlightRuns.size === 0, 20_000)
-    // Measured before the fix: the queued pass read its revision after the stop.
-    expect(reads, 'no read by the queued pass after stop()').toEqual([])
-    expect(await zeroWrites(recovery.id)).toBe(0)
+    await until('the zombie and the parked pass settled', () => tuned.inFlightRuns.size === 0, 20_000)
+    // What reached COMMIT after the release, transaction by transaction: the
+    // zombie's (its writes) must end in ROLLBACK. Measured on this tree: one
+    // EMPTY transaction does commit — the workspace's C4-parent repair queued
+    // on the tail at attach, outside any pass, whose action sees `stopped` and
+    // returns (pre-existing, it writes nothing) — so the check is "no write
+    // committed", not "no COMMIT".
+    const committedWrites: string[] = []
+    let current: string[] = []
+    for (const statement of issued) {
+      if (/^BEGIN/i.test(statement)) current = []
+      else if (/^COMMIT/i.test(statement)) { committedWrites.push(...current.filter((s) => /^(INSERT|UPDATE|DELETE)/i.test(s))); current = [] }
+      else if (/^ROLLBACK/i.test(statement)) current = []
+      else current.push(statement)
+    }
+    expect(issued.some((statement) => /^ROLLBACK/i.test(statement)), 'control: the zombie\'s transaction ended in ROLLBACK').toBe(true)
+    expect(committedWrites, `no write committed once the zombie was let go (issued: ${JSON.stringify(issued)})`).toEqual([])
+    expect(tuned.zeroCertificateSweepSnapshot().fencedPasses, 'both the zombie and the parked pass were fenced').toBeGreaterThanOrEqual(2)
+    // A fence is an expected end, not a failed projection: no step on the
+    // workspace's failure ladder (mutant: the fenced publish falls through to
+    // `failReadModelProjection`).
+    expect(await failures(), 'consecutive_failures unchanged by the fenced publish').toBe(failuresHeld)
+    expect(await certificate(id), 'the certificate is the one before the zombie').toEqual(certificateHeld)
+    const row = await queueRow(id)
+    expect(row && row.projected !== row.revision, `still owed for the next owner (${JSON.stringify(row)})`).toBe(true)
+    expect(await zeroWrites(id)).toBe(0)
   }, 90_000)
 
-  it('T-ZEROWM-4: an evicted pass that never ends — its watch past the ceiling is logged and counted ONCE; the recovery still waits for it', async () => {
+  it('the static-pass epoch fence: a pass evicted during its publish\'s plane pre-check takes no projection token — no pool-side generation bump (which no rollback undoes) in its name', async () => {
+    // `beginReadModelProjection` runs on the POOL, before the transaction: its
+    // `observed_generation` bump survives the rollback the barrier forces. So
+    // a pass fenced while its publish awaited the plane pre-check must not
+    // reach it. Attributed by the pass's own async context (`passScope`), so
+    // the live pass the recovery starts beside it does not blur the count.
+    type Scoped = { passScope: { getStore(): unknown }; holdsStaticPlane(d: { documentId: string }): Promise<boolean> }
+    let armedFor = ''
+    let fenced: unknown
+    const tokensOfFenced: string[] = []
+    let scoped: Scoped | undefined
+    const { id } = await owedDiagram({
+      reloadMs: 100,
+      tune: (tuned) => {
+        scoped = tuned as unknown as Scoped
+        const original = scoped.holdsStaticPlane.bind(tuned)
+        scoped.holdsStaticPlane = async (d) => {
+          const held = await original(d)
+          if (armedFor && d.documentId === armedFor && fenced === undefined) {
+            fenced = scoped!.passScope.getStore() ?? null
+            await forcedEviction(d.documentId)
+          }
+          return held
+        }
+      },
+      hook: (sql, values, documentId) => {
+        if (!armedFor && sourceRevisionRead(sql, values, documentId)) armedFor = documentId
+        if (fenced && sql.includes('INSERT INTO read_model_projection_state') && scoped!.passScope.getStore() === fenced) {
+          tokensOfFenced.push(sql.trim().slice(0, 60))
+        }
+      },
+    })
+    await until('control: the publish\'s pre-check was reached and the pass evicted there', () => fenced !== undefined, 20_000)
+    expect(fenced, 'control: inside a pass').toBeTruthy()
+    await until('certified by the next pass', () => certifiedExactly(id), 20_000)
+    await until('every pass settled', () => tunable().inFlightRuns.size === 0, 20_000)
+    expect(tokensOfFenced, 'no projection token taken by the fenced pass').toEqual([])
+    expect(tunable().zeroCertificateSweepSnapshot().fencedPasses).toBeGreaterThanOrEqual(1)
+    expect(await zeroWrites(id)).toBe(0)
+  }, 60_000)
+
+  it('the static-pass epoch fence (QA lens, Q3): a pass evicted during its FIRST await — its opening plane check — is fenced: on its dead handle it writes nothing, and the next pass certifies', async () => {
+    // The epoch is captured with the watch, before any await. A capture taken
+    // after that first await (the QA lens's mutant) leaves a pass evicted
+    // inside it unfenced: on its dead handle, beside the next pass — the
+    // "(overlap)" defect again.
+    type Scoped = { passScope: { getStore(): unknown }; holdsStaticPlane(d: { documentId: string }): Promise<boolean> }
+    let armedFor = ''
+    let evicted: unknown
+    const writesOfEvicted: string[] = []
+    let scoped: Scoped | undefined
+    const { id } = await owedDiagram({
+      reloadMs: 100,
+      tune: (tuned) => {
+        scoped = tuned as unknown as Scoped
+        const original = scoped.holdsStaticPlane.bind(tuned)
+        scoped.holdsStaticPlane = async (d) => {
+          const arm = armedFor && d.documentId === armedFor && evicted === undefined
+          if (arm) evicted = scoped!.passScope.getStore() ?? null
+          const held = await original(d)
+          if (arm) await forcedEviction(d.documentId)
+          return held
+        }
+      },
+      beforeOwed: (documentId) => { armedFor = documentId },
+      hook: (sql) => {
+        if (evicted && scoped!.passScope.getStore() === evicted && /^\s*(INSERT|UPDATE|DELETE|BEGIN)/i.test(sql)) {
+          writesOfEvicted.push(sql.trim().slice(0, 60))
+        }
+      },
+    })
+    await until('control: a pass was evicted in its opening plane check', () => evicted !== undefined, 20_000)
+    expect(evicted, 'control: inside a pass').toBeTruthy()
+    await until('certified by the next pass', () => certifiedExactly(id), 20_000)
+    await until('every pass settled', () => tunable().inFlightRuns.size === 0, 20_000)
+    expect(writesOfEvicted, 'the evicted pass wrote nothing').toEqual([])
+    expect(tunable().zeroCertificateSweepSnapshot().fencedPasses, 'it was fenced').toBeGreaterThanOrEqual(1)
+    expect(await zeroWrites(id)).toBe(0)
+  }, 60_000)
+
+  it('the zero-watermark fixes (m3) under the static-pass epoch fence: an evicted pass that never ends — its watch past the ceiling is logged ONCE as fenced; the gauge does not count it; the recovery certifies the document WHILE it is still held', async () => {
     const lines: string[] = []
     const realWarn = console.warn.bind(console)
     const warn = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { lines.push(String(args[0])); realWarn(...args) })
@@ -1427,27 +1567,31 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
         const overdue = lines.filter((line) => line.includes('read_model.static_pass_watch_overdue') && line.includes(id))
         // Measured before the fix: no line, no count.
         expect(overdue, 'logged once').toHaveLength(1)
-        const logged = JSON.parse(overdue[0]!) as { ageMs: number; ceilingMs: number; withdrawn: boolean }
+        const logged = JSON.parse(overdue[0]!) as { ageMs: number; ceilingMs: number; withdrawn: boolean; fenced?: boolean }
         expect(logged.ceilingMs).toBe(300)
         expect(logged.ageMs).toBeGreaterThanOrEqual(300)
         expect(logged.withdrawn, 'the zombie is the evicted pass').toBe(true)
         expect(tunable().zeroCertificateSweepSnapshot().overdueWatches, 'counted once').toBe(1)
         expect(counter() - counterBefore, 'the process counter (`/metrics`)').toBe(1)
-        expect(gauge(), 'the gauge: one pass in flight past its ceiling').toBe(1)
-        expect(starts.filter((start) => start.documentId === id && start.at > heldAt), 'the recovery still waits: no second pass').toEqual([])
+        // A fenced pass holds no document: the gauge (what pages) counts only
+        // passes that can still write. Measured on 05b40524: 1.
+        expect(gauge(), 'the gauge: no WRITABLE pass past its ceiling').toBe(0)
+        expect(logged.fenced, 'and it is logged as fenced: it can no longer write').toBe(true)
+        expect(starts.filter((start) => start.documentId === id && start.at > heldAt).length, 'the recovery ran beside it').toBeGreaterThanOrEqual(1)
+        // Measured on 05b40524: owed until the zombie is released.
+        await until('certified while the zombie is still held', () => certifiedExactly(id), 10_000)
       } finally {
         hold.release.resolve()
       }
-      await until('the gauge falls back once the zombie ended', () => gauge() === 0)
-      await until('the zombie ended, withdrawn', () => tunable().zeroCertificateSweepSnapshot().withdrawn === 1)
-      await until('then the recovery certifies it', () => certifiedExactly(id))
+      await until('the zombie ended', () => tunable().inFlightRuns.size === 0)
+      expect(await certifiedExactly(id), 'the zombie, released, undid nothing').toBe(true)
       expect(await zeroWrites(id)).toBe(0)
     } finally {
       warn.mockRestore()
     }
   }, 60_000)
 
-  it('T-ZEROWM-4: `trigger`\'s `finally` does not re-run a pass on the DEAD handle of a detached entry — the document is left owed and the recovery certifies it on a live handle', async () => {
+  it('the zero-watermark fixes: `trigger`\'s `finally` does not re-run a pass on the DEAD handle of a detached entry — the document is left owed and the recovery certifies it on a live handle', async () => {
     // P1 runs on H1 and is held; a change re-requests it (`pending`); H1 is
     // evicted (`detach`) and another writer moves the durable document on.
     // Measured before the fix: P1's `finally` re-ran the document on H1 — its
@@ -1503,12 +1647,15 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     expect(rows[0]?.name, 'the durable content projected').toBe('fourth')
   }, 60_000)
 
-  it('T-ZEROWM-4: behind a zombie, a waiting pass evicted meanwhile is superseded by the next one — at most one waits on a live handle — and the last one certifies once the zombie ends', async () => {
+  it('the static-pass epoch fence: behind a fenced zombie NOTHING waits — each eviction/reload cycle projects and certifies its content while the zombie is still held, and the zombie, released, undoes nothing', async () => {
     // A: a change event's pass, held after its source-revision read, evicted
-    // there (the zombie). B: a pass on a reloaded handle, waiting behind A —
-    // then evicted too. C: a pass on a third handle. Measured before the fix: B
-    // kept waiting with its dead handle (one more per eviction/reload cycle).
+    // there (the zombie, fenced). B: a pass on a reloaded handle; then
+    // evicted too, and C on a third handle. Until the static-pass epoch fence B and C
+    // waited for A (and B, evicted while waiting, had to be superseded —
+    // measured on 90410b35, one more dead waiter per cycle).
     let holdA = false
+    const rowName = async () => (await database.pool.query<{ name: string }>(
+      `SELECT data->>'name' AS name FROM ro_diagrams WHERE landscape_id = $1 AND version_id = $2 AND id = 'd1'`, [WS.landscapeId, WS.versionId])).rows[0]?.name
     const aHeld = { reached: deferred(), release: deferred() }
     let id = ''
     const reads: Array<{ at: number }> = []
@@ -1541,26 +1688,26 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
       await aHeld.reached.promise
       await forcedEviction(id)
       await reload('third')
-      await until('control: B waits behind A', () => watches().some((watch) => watch.waiting === true))
-      const readsBefore = reads.length
+      // Measured on 05b40524: B waits behind A; nothing is projected.
+      await until('B projected "third" while A is held', async () => await rowName() === 'third' && await certifiedExactly(id), 10_000)
+      expect(watches().filter((watch) => watch.waiting === true), 'no pass waits behind the fenced zombie').toEqual([])
       await forcedEviction(id)
-      expect(watches().some((watch) => watch.waiting === true && watch.withdrawn), 'control: B evicted while it waits').toBe(true)
       await reload('fourth')
-      // Measured before the fix: three watches — A, B (dead), C.
-      await until('B superseded: A and C left', () => watches().length === 2, 5_000)
-      expect(watches().filter((watch) => watch.waiting === true).length, 'one pass waiting, on the live handle').toBe(1)
-      expect(reads.length - readsBefore, 'B read nothing').toBe(0)
+      await until('C projected "fourth" while A is held', async () => await rowName() === 'fourth' && await certifiedExactly(id), 10_000)
+      expect(watches().filter((watch) => watch.waiting === true), 'still none waiting after a second cycle').toEqual([])
+      await until('only A is left in flight', () => tuned.inFlightRuns.size === 1, 10_000)
+      expect(watches().length, 'only A\'s watch is left').toBe(1)
+      expect(reads.length, 'control: B and C each read their revision').toBeGreaterThanOrEqual(2)
     } finally {
       aHeld.release.resolve()
     }
     await until('every pass settled', () => tuned.inFlightRuns.size === 0)
-    const { rows } = await database.pool.query<{ name: string }>(
-      `SELECT data->>'name' AS name FROM ro_diagrams WHERE landscape_id = $1 AND version_id = $2 AND id = 'd1'`, [WS.landscapeId, WS.versionId])
-    expect(rows[0]?.name, 'the newest content projected').toBe('fourth')
+    expect(await rowName(), 'the newest content stays: A, released, wrote nothing').toBe('fourth')
     expect(await certifiedExactly(id), 'certified at the newest arrival').toBe(true)
+    expect(tuned.zeroCertificateSweepSnapshot().fencedPasses, 'A was fenced').toBeGreaterThanOrEqual(1)
   }, 60_000)
 
-  it('T-ZEROWM-4: stop() while a SLOW pass (4 s) runs with a pass queued behind it — both drained inside the ceiling', async () => {
+  it('the zero-watermark fixes: stop() while a SLOW pass (4 s) runs with a pass queued behind it — both drained inside the ceiling', async () => {
     // The serialization makes a queued pass's drain time add to the slow
     // one's. Measured here: what `stop()` takes, against its 10 s ceiling.
     let holdA = false
@@ -1588,12 +1735,12 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     tuned.scanResidentHandles()
     fresh.change((doc) => { doc.name = 'third' })
     await repo.flush([fresh.documentId])
-    const watches = () => [...((tuned as unknown as { passWithdrawals: Map<string, Set<{ waiting?: boolean }>> }).passWithdrawals.get(id) ?? [])]
-    await until('control: B queued behind A', () => watches().some((watch) => watch.waiting === true))
-    const observed = tuned as unknown as { sourceRevision(d: { documentId: string }): Promise<number> }
-    const sourceRevision = observed.sourceRevision.bind(tuned)
-    const reads: number[] = []
-    observed.sourceRevision = (d) => { if (d.documentId === id) reads.push(Date.now()); return sourceRevision(d) }
+    // A, evicted, is fenced — B no longer queues behind it;
+    // it projects "third" during A's 4 s. Measured on 05b40524: B waited.
+    const rowName = async () => (await database.pool.query<{ name: string }>(
+      `SELECT data->>'name' AS name FROM ro_diagrams WHERE landscape_id = $1 AND version_id = $2 AND id = 'd1'`, [WS.landscapeId, WS.versionId])).rows[0]?.name
+    await until('B certified "third" beside the slow A', async () => await rowName() === 'third' && await certifiedExactly(id), 3_500)
+    expect(Date.now() - aHeldAt, 'control: A is still in its 4 s').toBeLessThan(4_000)
     const stopping = projector!
     const startedAt = Date.now()
     await stopping.stop()
@@ -1603,14 +1750,11 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     process.stderr.write(`${JSON.stringify({ event: 'measure.stop_with_slow_pass', tookMs: took, slowPassLeftMs: 4_000 - (startedAt - aHeldAt) })}\n`)
     expect(took, `stop() took ${took} ms: A's remainder, inside the ceiling`).toBeLessThan(tuned.stopDrainCeilingMs)
     expect(tuned.inFlightRuns.size, 'both drained').toBe(0)
-    // B, queued when `stop()` began, woke during its drain and started
-    // nothing — not one query; the queue says it is owed.
-    expect(reads, 'B read nothing once stop() began').toEqual([])
-    const row = await queueRow(id)
-    expect(Number(row?.revision), `left owed for the next owner (${JSON.stringify(row)})`).toBeGreaterThan(Number(row?.projected))
+    expect(await rowName(), 'A, fenced, wrote nothing over B').toBe('third')
+    expect(await certifiedExactly(id), 'B\'s certificate stands').toBe(true)
   }, 60_000)
 
-  it('T-ZEROWM-4: release(workspace) while a pass waits behind another — once it wakes it starts nothing, not one query', async () => {
+  it('the zero-watermark fixes: release(workspace) while a pass waits behind another — once it wakes it starts nothing, not one query', async () => {
     let holdA = false
     let id = ''
     const aHeld = { reached: deferred(), release: deferred() }
@@ -1637,14 +1781,20 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
       made.diagram.change((doc) => { doc.name = 'second' })
       await repo.flush([made.diagram.documentId])
       await aHeld.reached.promise
-      await forcedEviction(id)
-      const fresh = await repo.find<Record<string, unknown>>(made.diagram.url)
-      tuned.scanResidentHandles()
-      fresh.change((doc) => { doc.name = 'third' })
-      await repo.flush([fresh.documentId])
+      // an evicted A no longer makes B wait (it is fenced), so
+      // the wait is produced on the SAME live handle — a second pass of A's
+      // document, A not evicted: the case where waiting is still right.
+      const descriptor = tuned.descriptors.get(id)
+      expect(descriptor, 'control: the descriptor').toBeTruthy()
+      const second = (tuned as unknown as { project(d: unknown, h: DocHandle<unknown>): Promise<void> }).project(descriptor, made.diagram as DocHandle<unknown>).catch(() => undefined)
+      tuned.inFlightRuns.add(second)
+      void second.finally(() => tuned.inFlightRuns.delete(second))
       await until('control: B waits behind A', () => watches().some((watch) => watch.waiting === true))
       projector!.release(WS, 'test: ownership lost')
       watching = true
+      // the release fenced the document, which drops its
+      // waiter AT ONCE — A still held. (Mutant: B waits for A to end.)
+      await until('B dropped while A is still held', () => watches().length === 1 && !watches().some((watch) => watch.waiting === true), 2_000)
     } finally {
       aHeld.release.resolve()
     }
@@ -1655,7 +1805,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     expect(queries, 'B read nothing once the workspace was released').toEqual([])
   }, 60_000)
 
-  it('T-ZEROWM-4: a re-request the `finally` refuses (its handle dropped, no live one listened yet) is CLEARED — the document is not left busy for good, and the recovery certifies it', async () => {
+  it('the zero-watermark fixes: a re-request the `finally` refuses (its handle dropped, no live one listened yet) is CLEARED — the document is not left busy for good, and the recovery certifies it', async () => {
     // P1 runs on H1 (held); a change re-requests it; H1 is dropped from the
     // Repo with no announcement (no `detach`: the entry stays) and P1 ends
     // BEFORE anything attaches a live handle (no scan here). Measured before
@@ -1700,7 +1850,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     expect(recoveryOwners(id), 'no lease left behind').toEqual([])
   }, 60_000)
 
-  it('T-ZEROWM-4: `trigger` on a DEAD handle starts nothing — not even from inside the recovery\'s resolve — and the recovery certifies on the live one', async () => {
+  it('the zero-watermark fixes: `trigger` on a DEAD handle starts nothing — not even from inside the recovery\'s resolve — and the recovery certifies on the live one', async () => {
     // Every caller that hands `trigger` a handle held from before an await —
     // a pass asking itself to run again, a write head's registration, a commit
     // hook, a deferral, a dropped handle's listener — may hand it a dead one.
@@ -1748,7 +1898,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     }
   }, 60_000)
 
-  it('T-ZEROWM-4: the recovery\'s OWN `attach` starts the pass of the ModelMeta it loads (no scan running): that pass is leased by the recovery and runs ONCE', async () => {
+  it('the zero-watermark fixes: the recovery\'s OWN `attach` starts the pass of the ModelMeta it loads (no scan running): that pass is leased by the recovery and runs ONCE', async () => {
     // Kills the mutant "the check after `attach` removed" (it survived the
     // owed-ModelMeta case above, where the 4 Hz scan may attach first). No scan
     // here, no tick: the recovery is run by hand on a ModelMeta that is owed,
@@ -1795,7 +1945,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     expect(recoveryOwners(id), 'its lease went with it').toEqual([])
   }, 60_000)
 
-  it('T-ZEROWM-4 (overlap): a live pass started beside an evicted pass of the same document waits for it — the document ends with the NEWER rows and certificate, not the evicted pass\'s', async () => {
+  it('the zero-watermark fixes (overlap) under the static-pass epoch fence: a live pass started beside an evicted pass of the same document runs and certifies at once — the evicted pass, fenced, writes nothing: the document ends with the NEWER rows and certificate', async () => {
     // A: a change event's pass, held after its source-revision read (before
     // its stamp), and evicted there — `detach` drops its `docRuns` entry. B: a
     // change event on a reloaded handle, of a newer save, starts a second pass
@@ -1840,24 +1990,16 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
       fresh.change((doc) => { doc.name = 'third' })
       await repo.flush([fresh.documentId])
       await until('control: B started', () => starts.filter((start) => start.documentId === id).length >= 2)
-      // A positive witness, not a sleep: B either read its revision (it did
-      // not wait) or is seen waiting behind A.
-      const watches = () => [...((tuned as unknown as { passWithdrawals: Map<string, Set<{ waiting?: boolean }>> }).passWithdrawals.get(id) ?? [])]
-      await until('control: B read without waiting, or waits behind A', () => reads.length > readsBefore || watches().some((watch) => watch.waiting === true))
-      // Measured before the fix: B read its revision (and ran to its end) while A was held.
-      expect.soft(reads.length - readsBefore, 'B has not read anything while A is in flight').toBe(0)
-      // Where B did not wait (the defect), it is let run to its end before A
-      // goes on — the order that leaves the document stale; the checks below
-      // then say so.
-      if (reads.length > readsBefore) await until('B ran to its end beside A', () => tuned.inFlightRuns.size === 1)
-      else {
-        // B waiting behind A is not a second overdue pass. Both
-        // older than a 50 ms ceiling here: the gauge names A alone.
-        tuned.passWatchCeilingMs = 50
-        await sleep(120)
-        expect((tuned as unknown as { passWatchSnapshot(): { overdueWatchesInFlight: number } }).passWatchSnapshot().overdueWatchesInFlight,
-          'one pass in flight past its ceiling: A, not B queued behind it').toBe(1)
-      }
+      // A is fenced, so B does not wait — it runs to its end
+      // beside A. Until the static-pass epoch fence B waited at its watch (05b40524): it is
+      // the epoch barrier, not the wait, that now keeps A's older rows out.
+      await until('B ran to its end beside A', () => reads.length > readsBefore && tuned.inFlightRuns.size === 1, 10_000)
+      expect(await certifiedExactly(id), 'B certified while A is held').toBe(true)
+      // m3, lenses: a fenced A is no pass in flight past its ceiling for the gauge.
+      tuned.passWatchCeilingMs = 50
+      await sleep(120)
+      expect((tuned as unknown as { passWatchSnapshot(): { overdueWatchesInFlight: number } }).passWatchSnapshot().overdueWatchesInFlight,
+        'no WRITABLE pass in flight past its ceiling').toBe(0)
     } finally {
       releasedAt = Date.now()
       aHeld.release.resolve()
@@ -1865,8 +2007,10 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     await until('both passes settled', () => tuned.inFlightRuns.size === 0)
     const { rows } = await database.pool.query<{ name: string }>(
       `SELECT data->>'name' AS name FROM ro_diagrams WHERE landscape_id = $1 AND version_id = $2 AND id = 'd1'`, [WS.landscapeId, WS.versionId])
-    expect.soft(rows[0]?.name, 'the rows are the newer pass\'s').toBe('third')
-    expect.soft(await certifiedExactly(id), `certified at the newest arrival (${JSON.stringify(await certificate(id))}, newest ${await newestArrival(id)}, queue ${JSON.stringify(await queueRow(id))})`).toBe(true)
-    expect(reads.filter((read) => read.at >= releasedAt).length, 'control: B read its revision once A was released').toBeGreaterThanOrEqual(1)
+    // Measured on e6196887: A, released after B, wrote 'second' and a 0.
+    expect(rows[0]?.name, 'the rows are the newer pass\'s').toBe('third')
+    expect(await certifiedExactly(id), `certified at the newest arrival (${JSON.stringify(await certificate(id))}, newest ${await newestArrival(id)}, queue ${JSON.stringify(await queueRow(id))})`).toBe(true)
+    expect(reads.filter((read) => read.at >= releasedAt), 'nothing re-read after A was released').toEqual([])
+    expect(await zeroWrites(id)).toBe(0)
   }, 60_000)
 })

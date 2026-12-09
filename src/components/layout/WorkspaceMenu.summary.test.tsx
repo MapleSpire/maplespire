@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Olivier Albertini
+//
+// This file is part of MapleSpire.
+// MapleSpire is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published
+// by the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// MapleSpire is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU Affero General Public License for more details.
+
+// @vitest-environment jsdom
+/**
+ * « espace entreprise » is offered at creation to a PLATFORM ADMIN
+ * only (operator decision, D57/D79), and it is asked for only when the human
+ * ticked it. The real gesture runs in `e2e/boot/summary-born-workspace.spec.ts`.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { WorkspaceMenu } from './WorkspaceMenu'
+import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { useAuthStore } from '../../stores/authStore'
+import { useModelStore } from '../../stores/modelStore'
+
+const newLandscape = vi.fn(async () => ({ landscapeId: 'new', versionId: 'current' }))
+
+function signIn(isPlatformAdmin: boolean) {
+  useAuthStore.setState({
+    user: { id: 'u', email: 'u@x', name: 'U', isPlatformAdmin } as never,
+  })
+}
+
+beforeEach(() => {
+  useModelStore.setState({ workspaceReadOnly: false })
+  useWorkspaceStore.setState({
+    landscapes: [], busy: false, error: null, loading: false, bornPending: null, bornRefused: null,
+    load: vi.fn(async () => undefined),
+    newLandscape,
+  } as never)
+})
+afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+function openLandscapes() {
+  render(<WorkspaceMenu onClose={() => undefined} />)
+  fireEvent.click(screen.getByTestId('workspace-landscapes'))
+}
+
+describe('WorkspaceMenu — enterprise workspace at creation', () => {
+  it('is not offered to a user who is not a platform admin (an org admin included)', () => {
+    signIn(false)
+    openLandscapes()
+    expect(screen.getByTestId('new-landscape-name')).toBeTruthy()
+    expect(screen.queryByTestId('new-landscape-summary')).toBeNull()
+  })
+
+  it('is offered to a platform admin, unticked by default', async () => {
+    signIn(true)
+    openLandscapes()
+    const box = screen.getByTestId('new-landscape-summary') as HTMLInputElement
+    expect(box.checked).toBe(false)
+    fireEvent.change(screen.getByTestId('new-landscape-name'), { target: { value: 'Plain' } })
+    fireEvent.click(screen.getByTestId('new-landscape-add'))
+    await waitFor(() => expect(newLandscape).toHaveBeenCalledWith('Plain', undefined))
+  })
+
+  it('asks for summary only when ticked', async () => {
+    signIn(true)
+    openLandscapes()
+    fireEvent.click(screen.getByTestId('new-landscape-summary'))
+    fireEvent.change(screen.getByTestId('new-landscape-name'), { target: { value: 'Entreprise' } })
+    fireEvent.click(screen.getByTestId('new-landscape-add'))
+    await waitFor(() => expect(newLandscape).toHaveBeenCalledWith('Entreprise', { summary: true }))
+  })
+
+  it('the born-summary promotion: a landscape whose promotion is owed is listed « Preparing… » and cannot be opened', () => {
+    signIn(true)
+    const switchTo = vi.fn(async () => undefined)
+    useWorkspaceStore.setState({
+      switchTo,
+      bornPending: { landscapeId: 'ent', name: 'Entreprise', fromRef: { landscapeId: 'home', versionId: 'current' } },
+      landscapes: [
+        { id: 'home', name: 'Home', defaultVersionId: 'hv', createdAt: '', versions: [{ id: 'hv', landscapeId: 'home', label: 'Main', rootUrl: 'a', parentVersionId: null, status: 'active', createdAt: '' }] },
+        { id: 'ent', name: 'Entreprise', defaultVersionId: 'ev', createdAt: '', versions: [{ id: 'ev', landscapeId: 'ent', label: 'Main', rootUrl: '', parentVersionId: null, status: 'preparing', summaryBirth: { state: 'pending' }, createdAt: '' }] },
+      ],
+    } as never)
+    openLandscapes()
+    expect(screen.getByTestId('landscape-preparing-ent').textContent).toContain('Preparing')
+    expect(screen.queryByTestId('landscape-preparing-home')).toBeNull()
+    const row = screen.getByTestId('landscape-row-ent').querySelector('[data-testid="landscape-switch"]') as HTMLButtonElement
+    expect(row.disabled).toBe(true)
+    fireEvent.click(row)
+    expect(switchTo).not.toHaveBeenCalled()
+    expect(screen.getByTestId('new-landscape-summary-preparing').textContent).toContain('Entreprise')
+  })
+
+  it('the born-summary promotion: says when an enterprise workspace ended ordinary, with the reason', () => {
+    signIn(true)
+    useWorkspaceStore.setState({ bornRefused: { name: 'Entreprise', failed: false, reason: 'refused: fsck-not-clean' } } as never)
+    openLandscapes()
+    const text = screen.getByTestId('new-landscape-summary-refused').textContent ?? ''
+    expect(text).toContain('ORDINARY')
+    expect(text).toContain('fsck-not-clean')
+    expect(text).toContain('refused')
+  })
+
+  it('the born-summary promotion: the enterprise choice is not carried over to the next creation', async () => {
+    signIn(true)
+    newLandscape.mockResolvedValueOnce(null as never)
+    openLandscapes()
+    fireEvent.click(screen.getByTestId('new-landscape-summary'))
+    fireEvent.change(screen.getByTestId('new-landscape-name'), { target: { value: 'Entreprise' } })
+    fireEvent.click(screen.getByTestId('new-landscape-add'))
+    await waitFor(() => expect((screen.getByTestId('new-landscape-summary') as HTMLInputElement).checked).toBe(false))
+  })
+
+  it('keeps the server\'s refusal on screen', () => {
+    signIn(true)
+    useWorkspaceStore.setState({ error: 'created as an ORDINARY workspace' })
+    openLandscapes()
+    expect(screen.getByTestId('new-landscape-error').textContent).toContain('ORDINARY')
+  })
+})

@@ -36,6 +36,20 @@ export const MAINTENANCE_JOBS = {
   default_compaction: 3,
   technology_asset_gc: 4,
   minted_orphan_reaper: 5,
+  // the static cold build (`readModel/staticColdBuild.ts`), one
+  // summary workspace per run, driven by `staticColdBuildQueue.ts`.
+  static_cold_build: 6,
+  // the promoted-workspace DiagramDoc catch-up
+  // (`readModel/staticDiagramCatchUp.ts`), one workspace per run, driven by
+  // `staticDiagramCatchUpQueue.ts`.
+  static_diagram_catchup: 7,
+  // the static plane reaper (`readModel/staticPlaneReaper.ts`), one
+  // summary workspace per run, driven by `staticPlaneReaperQueue.ts`.
+  static_plane_reaper: 8,
+  // the asynchronous copy of a summary workspace
+  // (`readModel/versionCopy.ts`), one copy per run, keyed by the COPY,
+  // driven by `versionCopyQueue.ts`.
+  version_copy: 9,
 } as const
 
 /**
@@ -66,6 +80,21 @@ export const WORKSPACE_KEYABLE_JOBS: Readonly<Record<MaintenanceJobName, boolean
   // orphan by definition HAS no workspace to key on, so the key would be
   // meaningless. One job-name lease, one run at a time.
   minted_orphan_reaper: false,
+  // Keyable: a run reads ONE workspace's documents and writes that
+  // workspace's shadow, seal and report row — nothing another workspace's
+  // run could make incomplete.
+  static_cold_build: true,
+  // Keyable: a run reads ONE workspace's DiagramDocs and writes that
+  // workspace's `ro_diagrams` rows and catch-up row, through its static
+  // projector's tail.
+  static_diagram_catchup: true,
+  // Keyable: a run removes ONE workspace's retired segment rows; the storage
+  // they named is freed by the global GC, under its own job-name lock.
+  static_plane_reaper: true,
+  // Keyable: a run writes ONE copy's documents (ids minted for it), its
+  // ledger rows and its `ro_*` rows; it reads its source's pinned chunks,
+  // which no other run writes.
+  version_copy: true,
 }
 
 /**

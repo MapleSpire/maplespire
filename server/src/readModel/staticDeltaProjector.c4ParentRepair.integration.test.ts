@@ -20,6 +20,8 @@ import { beginReadModelProjection, completeReadModelProjection, getWorkspaceProj
 import { appendReadModelChange, roReadModelChanges } from './changeFeed.js'
 import { StaticDeltaProjector } from './staticDeltaProjector.js'
 import { guardIdleClientErrors } from '../db/poolErrorGuard.js'
+import { digestOfIds } from './contentDigest.js'
+import { verifyWorkspaceIntegrity } from './projectionIntegrity.js'
 import type { WorkspaceKey } from './projector.js'
 
 /**
@@ -309,6 +311,25 @@ suite('static projector: c4_parent_id repaired once per attach (old-writer drift
     expect(Number(events[0].generation)).toBe(8)
     expect(await generations(WS)).toEqual([{ observed_generation: '8', projected_generation: '8' }])
     for (const key of UNSERVED) expect(await feed(key)).toEqual([])
+  })
+
+  it('the static cold build: the repair\'s in-transaction generation CARRIES the seals — the workspace still reads verified', async () => {
+    await db.query(
+      `INSERT INTO read_model_projection_state (landscape_id, version_id, observed_generation, projected_generation, content_digest)
+       VALUES ($1, $2, 7, 7, $3::jsonb)`,
+      [WS.landscapeId, WS.versionId, JSON.stringify({
+        object: { ...digestOfIds(['sys', 'app', 'orphan', 'moved', 'regrouped']), g: 7 },
+        connection: { ...digestOfIds([]), g: 7 },
+        group: { ...digestOfIds([]), g: 7 },
+        diagram: { ...digestOfIds([]), g: 7 },
+      })],
+    )
+    expect((await verifyWorkspaceIntegrity(db, WS)).outcome, 'control: sealed at 7').toBe('verified')
+    await repairOnce()
+    expect(await generations(WS)).toEqual([{ observed_generation: '8', projected_generation: '8' }])
+    const after = await verifyWorkspaceIntegrity(db, WS)
+    expect(after.outcome, after.summary).toBe('verified')
+    expect(after.verdicts.map((verdict) => verdict.expected?.g)).toEqual([8, 8, 8, 8])
   })
 
   // One KIND of drift alone — a workspace that only saw old-code inserts, or

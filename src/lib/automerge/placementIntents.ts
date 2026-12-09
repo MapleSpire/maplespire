@@ -24,6 +24,7 @@ import {
   type SentMark,
 } from './entityIntents'
 import { adoptSingleKeyLegacyJournal, adoptTabJournalNamespace } from './tabJournalAdoption'
+import { PINNED_WORKSPACE_FIELD, isStaleDurabilityStore, rekeyJournalEntries } from './durabilityNamespace'
 import type { DiagramDoc } from './types'
 
 export type PlacementLayoutSpace = '2d' | '3d'
@@ -204,6 +205,10 @@ const STORAGE_PREFIX = 'pending-placement-intents:v2'
 const REGISTRY_KEY = `${STORAGE_PREFIX}:tabs`
 const tabStorageKey = (tabId: string) => `${STORAGE_PREFIX}:tab:${tabId}`
 const LEGACY_V1_KEY = 'pending-placement-intents:v1'
+
+/** What a namespace move (`durabilityJournalMove.ts`) must carry. */
+export const PLACEMENT_INTENT_JOURNAL_LAYOUT = { registryKey: REGISTRY_KEY, keyOfTab: tabStorageKey } as const
+export const PLACEMENT_INTENT_LEGACY_KEY = LEGACY_V1_KEY
 const PERSIST_MAX_WAIT_MS = 500
 const persistTimers = new Map<string, {
   store: KvStore
@@ -638,6 +643,23 @@ export class PendingPlacementIntents {
     }
   }
 
+  /** drop from memory the records a `current` session adopted
+   * from a deep link of a version other than `workspace` (pinned): their copy
+   * stays in that version's namespace, and holding them would carry them into
+   * `workspace`. Returns how many. */
+  forgetPinnedElsewhere(workspaceKey: string, workspace: string): number {
+    let dropped = 0
+    const records = this.byWorkspace.get(workspaceKey)
+    for (const [key, record] of [...(records ?? [])]) {
+      if (pinnedElsewhere(record, workspace)) { records!.delete(key); dropped++ }
+    }
+    if (records?.size === 0) this.byWorkspace.delete(workspaceKey)
+    for (const [key, record] of [...(this.sentByWorkspace.get(workspaceKey) ?? [])]) {
+      if (pinnedElsewhere(record, workspace)) { this.forgetSent(workspaceKey, key); dropped++ }
+    }
+    return dropped
+  }
+
   private recordsFor(workspaceKey: string, diagramId: string): SerializedPlacementIntent[] {
     const records = this.byWorkspace.get(workspaceKey)
     return records ? [...records.values()].filter((record) => record.diagramId === diagramId) : []
@@ -658,6 +680,11 @@ export class PendingPlacementIntents {
     if (!records?.delete(key)) return
     if (records.size === 0) this.sentByWorkspace.delete(workspaceKey)
   }
+}
+
+function pinnedElsewhere(record: unknown, workspace: string): boolean {
+  const pin = (record as Record<string, unknown> | null)?.[PINNED_WORKSPACE_FIELD]
+  return typeof pin === 'string' && pin !== workspace
 }
 
 function sentKey(workspaceKey: string, key: string): string {
@@ -683,14 +710,14 @@ export async function hydratePlacementIntents(
     keyOfTab: tabStorageKey,
     ownTabId: entityIntentTabId,
     includeSelf: true,
-    hydrate: (entries) => pendingPlacementIntents.hydrate(workspaceKey, entries),
+    hydrate: (entries) => pendingPlacementIntents.hydrate(workspaceKey, rekeyJournalEntries(entries, workspaceKey, store.namespace)),
     rehome: () => persistPlacementIntents(store, workspaceKey),
     contentEquals: deepEqualPlain,
   })
   await adoptSingleKeyLegacyJournal<SerializedPlacementIntent>({
     store,
     legacyKey: LEGACY_V1_KEY,
-    hydrate: (entries) => pendingPlacementIntents.hydrate(workspaceKey, entries),
+    hydrate: (entries) => pendingPlacementIntents.hydrate(workspaceKey, rekeyJournalEntries(entries, workspaceKey, store.namespace)),
     rehome: () => persistPlacementIntents(store, workspaceKey),
     contentEquals: deepEqualPlain,
   })
@@ -700,6 +727,9 @@ export async function persistPlacementIntents(
   store: KvStore,
   workspaceKey: string,
 ): Promise<void> {
+  // the durability-journal namespace fix (architect R3-1): a write armed by an earlier session of the
+  // active ref, into a namespace it is no longer bound to, is dropped.
+  if (isStaleDurabilityStore(store, workspaceKey)) return
   const serialized = pendingPlacementIntents.serialize(workspaceKey)
   // Own tab key only, registry mutations atomic — with one shared key and a
   // plain set/del of THIS tab's serialization, a clean sibling tab would erase

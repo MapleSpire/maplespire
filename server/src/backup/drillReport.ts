@@ -122,11 +122,23 @@ export type ColdApiSelection = {
   selected: { landscapeId: string; versionId: string; queryVersionId: string; objects: number } | null
 }
 
+/** the summary (static) workspace the drill ALSO exercises. */
+export type ColdApiSummarySelection = {
+  /** Rows of `read_model_static_workspaces` in the restore. */
+  staticWorkspaces: number
+  /** Of them, active versions of an existing landscape — what a user can open. */
+  candidates: number
+  selected: { landscapeId: string; versionId: string; queryVersionId: string; objects: number } | null
+}
+
 export type ColdApiOutcome = {
   outcome: 'passed' | 'failed' | 'skipped'
   checks: Array<{ name: string; ok: boolean; detail: string }>
   /** Absent in older reports; null when ro_objects itself was absent. */
   selection?: ColdApiSelection | null
+  /** Absent in reports written before the static-plane backup fingerprint; null when the restore has no
+   * static plane table at all. */
+  summary?: ColdApiSummarySelection | null
 }
 
 export type SignedDrillReport = {

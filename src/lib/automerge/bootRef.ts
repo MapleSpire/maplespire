@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import * as landscapesApi from '../landscapes/api'
+import { versionUnavailable } from '../landscapes/versionStatus'
 import { checkWorkspaceReadAccess, myOrgs } from '../auth/api'
 import {
   CURRENT_VERSION_ID,
@@ -99,7 +100,10 @@ export async function resolveBootWorkspaceRef(
   const stillExists = (ref: WorkspaceRef): boolean => {
     const l = landscapes.find((x) => x.id === ref.landscapeId)
     if (!l) return false
-    return ref.versionId === CURRENT_VERSION_ID || l.versions.some((v) => v.id === ref.versionId)
+    // a copy still being prepared (or failed) is listed but not
+    // bootable — its root does not exist yet.
+    return ref.versionId === CURRENT_VERSION_ID
+      || l.versions.some((v) => v.id === ref.versionId && !versionUnavailable(v))
   }
   // A deep-linked URL ref wins over the persisted one when it's accessible in this org.
   if (preferredRef && stillExists(preferredRef)) {

@@ -81,7 +81,7 @@ jobs:
       - name: Harness self-tests
         run: npm run test:harness-suites
 
-  # V0-12. SCA (npm audit on both lockfiles), SAST (Semgrep), secrets
+  # the security hardening. SCA (npm audit on both lockfiles), SAST (Semgrep), secrets
   # (gitleaks over history) and IaC (trivy config). High/critical block, the
   # rest warn; waivers live in security-exceptions.yml and EXPIRE (an expired or
   # malformed entry fails the job before any scanner runs). A missing scanner
@@ -131,10 +131,35 @@ jobs:
       - name: Security scan
         run: npm run security:scan
 
+  # The test job, SHARDED. In one job it ran 49-55 min on this private repo's
+  # runner and hit the 45-min limit (runs #33, #35): a private-repo
+  # `ubuntu-latest` has 2 vCPUs (the public MapleSpire/maplespire one has 4,
+  # where the same job took 21 min), and both vitest configs set
+  # `maxWorkers = availableParallelism() - 1`, i.e. ONE worker here. Measured
+  # on run #35: harness (database half) 12 min, frontend 9 min, server 27 min
+  # (438 files, 1 448 s of test time in 1 604 s of wall: serial).
+  #
+  # Every matrix entry gets its own Postgres and Redis, so the shards share no
+  # database. The skip gate cannot run per shard (an allowlist entry is "stale"
+  # only when it is in NO report), so each shard uploads its report and the
+  # `Tests (Postgres + Redis)` job below reads them all at once.
   test:
-    name: Tests (Postgres + Redis)
+    name: Tests (${{ matrix.label }})
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suite: harness, label: 'harness, database half' }
+          - { suite: frontend, shard: '1/2', key: frontend-1, label: 'frontend 1/2' }
+          - { suite: frontend, shard: '2/2', key: frontend-2, label: 'frontend 2/2' }
+          - { suite: server, shard: '1/4', key: server-1, label: 'server 1/4' }
+          - { suite: server, shard: '2/4', key: server-2, label: 'server 2/4' }
+          - { suite: server, shard: '3/4', key: server-3, label: 'server 3/4' }
+          - { suite: server, shard: '4/4', key: server-4, label: 'server 4/4' }
+          - { suite: fire-drill, label: 'eviction fire drill' }
+          - { suite: summary-e2e, label: 'summary visibility e2e' }
 
     services:
       postgres:
@@ -215,39 +240,33 @@ jobs:
           echo "BACKUP_RESTORE_TEST_PG_CONTAINER=$names" >> "$GITHUB_ENV"
           echo "BACKUP_RESTORE_TEST_DATABASE_URL=$DATABASE_URL" >> "$GITHUB_ENV"
 
+
       # The DB-needing half of the harness CHECKS list. The other half runs in
       # the `static` job, which has no `services:` — so a check that needs a
       # database is DEFERRED there and executed here, and the runner prints
       # which of the two it did on every run. Split rather than duplicated: one
       # CHECKS list, two callers, each selecting explicitly.
       - name: Harness self-tests (database half)
+        if: matrix.suite == 'harness'
         run: npm run test:harness-suites -- --with-database
 
       # `--reporter=junit` alongside the JSON one: the JSON report records a
       # file-level failure but leaves `message` empty whenever the throwing hook
       # sits in a nested `describe`. The JUnit reporter surfaces
       # beforeAll/afterAll errors with the message and the line.
-      - name: Frontend tests
-        run: npx vitest run --reporter=default --reporter=json --outputFile.json=reports/vitest-frontend.json --reporter=junit --outputFile.junit=reports/vitest-frontend.junit.xml
+      #
+      # `--shard` splits the FILE list; every file runs in exactly one shard.
+      - name: Frontend tests (shard ${{ matrix.shard }})
+        if: matrix.suite == 'frontend'
+        run: npx vitest run --shard=${{ matrix.shard }} --reporter=default --reporter=json --outputFile.json=reports/vitest-${{ matrix.key }}.json --reporter=junit --outputFile.junit=reports/vitest-${{ matrix.key }}.junit.xml
 
       # `working-directory`, not `npm --prefix`: --prefix moves package
       # resolution, not the process cwd, and vitest resolves its config and its
       # `src/**/*.test.ts` include from the cwd.
-      #
-      # `if: always()`: without it a red frontend step SKIPS this one, no server
-      # report is ever written, and the skip check below — which does run always
-      # — dies on a missing file, replacing the real cause with an ENOENT.
-      - name: Server tests
-        if: always()
+      - name: Server tests (shard ${{ matrix.shard }})
+        if: matrix.suite == 'server'
         working-directory: server
-        run: npx vitest run --reporter=default --reporter=json --outputFile.json=../reports/vitest-server.json --reporter=junit --outputFile.junit=../reports/vitest-server.junit.xml
-
-      # Both reports together, once: an allowlist entry is "stale" only if it
-      # appears in NO report, so checking per-job would flag every frontend entry
-      # while looking at the server run.
-      - name: Every skip is declared
-        if: always()
-        run: node scripts/check-test-skips.mjs --report reports/vitest-frontend.json --report reports/vitest-server.json
+        run: npx vitest run --shard=${{ matrix.shard }} --reporter=default --reporter=json --outputFile.json=../reports/vitest-${{ matrix.key }}.json --reporter=junit --outputFile.junit=../reports/vitest-${{ matrix.key }}.junit.xml
 
       # The only step that runs a `qa/` GATE rather than a gate's oracle.
       #
@@ -267,27 +286,29 @@ jobs:
       # `TEST_DATABASE_URL` is the job's Postgres service — a throwaway
       # database, which is what the drill requires and refuses to run without.
       - name: Eviction gate fire drill (two arms, real servers)
-        if: always()
+        if: matrix.suite == 'fire-drill'
         working-directory: server
         run: npm run qa:eviction-fire-drill
 
-      # T-SUM-0. The one BROWSER suite CI runs: a diagram created on a summary
+      # the summary-workspace boot work. The one BROWSER suite CI runs: a diagram created on a summary
       # workspace must be visible to another user's cold profile, on a seeded
       # performance fixture AND on an ordinary workspace promoted through the
-      # route. The harness owns its stack (its own database on this job's
-      # Postgres service, server 3587, client 5587) and judges Playwright's JSON
-      # report itself: a skip or a retry is RED. `ci-local-parity.test.mjs`
-      # requires this step because `ci:local` runs it.
+      # route. Until this step, `summary-workspace-diagram-visible.spec.ts`
+      # skipped everywhere (no `E2E_SUMMARY_LANDSCAPE`) and the #41 fix was
+      # guarded by nothing that ran. The harness owns its stack (its own
+      # database on this job's Postgres service, server 3587, client 5587) and
+      # judges Playwright's JSON report itself: a skip or a retry is RED.
+      # `ci-local-parity.test.mjs` requires this step because `ci:local` runs it.
       - name: Install Chromium for the summary e2e
-        if: always()
+        if: matrix.suite == 'summary-e2e'
         run: npx playwright install --with-deps chromium
 
       - name: Summary visibility e2e (Playwright, two arms, real server)
-        if: always()
+        if: matrix.suite == 'summary-e2e'
         run: npm run e2e:summary-visibility
 
       - name: Keep the summary e2e logs
-        if: always()
+        if: always() && matrix.suite == 'summary-e2e'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: summary-e2e-logs
@@ -297,10 +318,66 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      # `if-no-files-found: error`: a vitest shard that wrote no report is a
+      # failure here, by name, not an ENOENT three jobs later.
       - name: Upload test reports
-        if: always()
+        if: always() && (matrix.suite == 'frontend' || matrix.suite == 'server')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: vitest-reports
+          name: vitest-reports-${{ matrix.key }}
           path: reports/
+          if-no-files-found: error
           retention-days: 14
+
+  # Keeps the check name the single job had. It fails when any shard failed or
+  # was cancelled, and it runs the skip gate over ALL the shard reports at once.
+  tests:
+    name: Tests (Postgres + Redis)
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    # `check-test-skips` decides "this suite was required to run" from
+    # `requiresEnv` and THIS process's environment, so it is given the
+    # environment the shards ran with: the job-level URLs above, and the
+    # BACKUP_RESTORE_TEST_DATABASE_URL that the discovery step exports
+    # (always $DATABASE_URL, or the step fails). Set here, an allowlisted
+    # suite that skipped in a shard fails this gate instead of passing it.
+    env:
+      TEST_DATABASE_URL: postgres://maplespire:maplespire@localhost:5432/maplespire_ci
+      TEST_REDIS_URL: redis://localhost:6379
+      BACKUP_RESTORE_TEST_DATABASE_URL: postgres://maplespire:maplespire@localhost:5432/maplespire_ci
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Download the shard reports
+        if: always()
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: vitest-reports-*
+          path: reports/
+          merge-multiple: true
+
+      # Every report named explicitly: a shard whose report is missing is an
+      # unreadable report, which the gate fails on by path.
+      - name: Every skip is declared
+        if: always()
+        run: >-
+          node scripts/check-test-skips.mjs
+          --report reports/vitest-frontend-1.json --report reports/vitest-frontend-2.json
+          --report reports/vitest-server-1.json --report reports/vitest-server-2.json
+          --report reports/vitest-server-3.json --report reports/vitest-server-4.json
+
+      - name: Every test shard passed
+        if: always()
+        env:
+          RESULT: ${{ needs.test.result }}
+        run: |
+          echo "test shards: $RESULT"
+          [ "$RESULT" = "success" ]

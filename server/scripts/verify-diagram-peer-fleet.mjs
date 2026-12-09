@@ -45,6 +45,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { evaluateHybridCampaign } from '../qa/diagramBrowserCore.mjs'
+import { evaluateMixFleet, OP_TYPE_READING, parseDiagramSet, parseObservers } from '../qa/capacityMixCore.mjs'
+import { envNumber } from '../src/envNumber.ts'
 import {
   evaluateFleetRunScope,
   evaluateGlobalHeadConvergence,
@@ -60,7 +62,14 @@ import {
 } from '../qa/diagramPeersCore.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const RUNNER = join(HERE, 'verify-diagram-peer-load.mjs')
+// a set of diagrams or an operation mix selects the MIXED worker
+// (`verify-diagram-peer-mix.mjs`); neither keeps the single-diagram runner,
+// byte for byte the bench it was.
+const MIX_MODE = process.env.DIAGRAM_PEER_DIAGRAMS !== undefined || process.env.DIAGRAM_PEER_OPS !== undefined
+const MIX_DIAGRAM_SET = MIX_MODE
+  ? parseDiagramSet(process.env.DIAGRAM_PEER_DIAGRAMS ?? '1', { prefix: process.env.DIAGRAM_PEER_SEED_NAME ?? 't1-bench' })
+  : null
+const RUNNER = join(HERE, MIX_MODE ? 'verify-diagram-peer-mix.mjs' : 'verify-diagram-peer-load.mjs')
 const BROWSER_ARM = join(HERE, 'verify-diagram-peer-browser.mjs')
 
 const API = (process.env.DIAGRAM_PEER_API ?? 'http://localhost:3021').replace(/\/$/, '')
@@ -96,6 +105,10 @@ const MAX_CPU_RATIO = Number(process.env.DIAGRAM_FLEET_MAX_CPU_RATIO ?? 0.7)
 // the two numbers apart (`peersOnDocument` vs `loadGeneratingPeers`) precisely so
 // "100 peers" can never quietly become "100 browsers".
 const BROWSER_OBSERVERS = Math.max(0, Number(process.env.DIAGRAM_FLEET_BROWSER_OBSERVERS ?? 0))
+// the load warm-up the workers run at the campaign's own rate before
+// the MEASURED window. The server window, the CPU sampler and the convergence
+// barrier all move by it, so none of them averages the warm-up in.
+const LOAD_WARMUP_MS = envNumber('DIAGRAM_PEER_LOAD_WARMUP_MS', { fallback: 0, minimum: 0, maximum: 3_600_000 })
 
 /** Aggregate busy ratio across every logical CPU since the previous call. */
 function makeCpuSampler() {
@@ -131,9 +144,9 @@ async function login() {
   return cookie
 }
 
-async function captureServerLoop(cookie, edge) {
+async function captureServerLoop(cookie, edge, { consume = true } = {}) {
   try {
-    const response = await fetch(`${API}/api/automerge/stats?eventLoopWindow=consume`, {
+    const response = await fetch(`${API}/api/automerge/stats${consume ? '?eventLoopWindow=consume' : ''}`, {
       headers: { Cookie: cookie },
       signal: AbortSignal.timeout(20_000),
     })
@@ -247,6 +260,8 @@ async function main() {
   // The browsers are peers on the document, so they come OUT of the total.
   const nodePeers = TOTAL - BROWSER_OBSERVERS
   if (nodePeers < 1) throw new Error(`DIAGRAM_FLEET_BROWSER_OBSERVERS=${BROWSER_OBSERVERS} leaves no Node peer of DIAGRAM_FLEET_PEERS=${TOTAL}`)
+  if (!MIX_MODE && LOAD_WARMUP_MS > 0) throw new Error('DIAGRAM_PEER_LOAD_WARMUP_MS is a mixed-worker knob: the single-diagram runner has no warm-up phase')
+  if (MIX_MODE && BROWSER_OBSERVERS > 0) throw new Error("a mixed run has no browser arm: the observers hold one diagram and would read as missing samples")
   const workers = Math.min(WORKERS, nodePeers)
   const perWorker = Math.floor(nodePeers / workers)
   if (perWorker < 1) throw new Error(`DIAGRAM_FLEET_WORKERS=${WORKERS} exceeds the ${nodePeers} Node peer(s)`)
@@ -266,12 +281,14 @@ async function main() {
   // Every worker stops emitting at `startAt + DURATION_MS`; the settle margin is
   // what lets the last change reach every other process before anybody freezes
   // its head set.
-  const convergeAt = startAt + Math.max(0, DURATION_MS) + CONVERGE_SETTLE_MS
+  const measuredAt = startAt + LOAD_WARMUP_MS
+  const convergeAt = measuredAt + Math.max(0, DURATION_MS) + CONVERGE_SETTLE_MS
 
   let results
   let browserReport = null
   let serverLoopOpen = null
   let serverLoopClose = null
+  let serverLoadEnd = null
   const cpuSamples = []
   let cpuTimer = null
   try {
@@ -289,11 +306,11 @@ async function main() {
       : Promise.resolve(null)
     // Open the server's window AT the barrier, not at spawn: the interval before
     // it is peer connection, which is not the campaign.
-    if (cookie) {
-      const untilBarrier = startAt - Date.now()
-      if (untilBarrier > 0) await new Promise((resolve) => setTimeout(resolve, untilBarrier))
-      serverLoopOpen = await captureServerLoop(cookie, 'open')
-    }
+    // (The wait is unconditional: the CPU sampler below starts at the measured
+    // window too, admin session or not.)
+    const untilBarrier = measuredAt - Date.now()
+    if (untilBarrier > 0) await new Promise((resolve) => setTimeout(resolve, untilBarrier))
+    if (cookie) serverLoopOpen = await captureServerLoop(cookie, 'open')
     // Machine CPU, sampled only across the campaign — sampling the connection
     // phase too would average the quiet warm-up into the busy window and hide
     // exactly the saturation this is here to catch.
@@ -303,7 +320,15 @@ async function main() {
       if (sample) cpuSamples.push(sample)
     }, CPU_SAMPLE_MS)
     cpuTimer.unref?.()
-    results = await Promise.all(pending)
+    // The sync-CPU snapshot at the END of the load, before the settle: rho is
+    // work over the load window, never over load + settle (§5undecies).
+    const settled = Promise.all(pending)
+    if (cookie) {
+      const untilLoadEnd = measuredAt + Math.max(0, DURATION_MS) - Date.now()
+      if (untilLoadEnd > 0) await new Promise((resolve) => setTimeout(resolve, untilLoadEnd))
+      serverLoadEnd = await captureServerLoop(cookie, 'load-end', { consume: false })
+    }
+    results = await settled
     browserReport = await browserPending
     clearInterval(cpuTimer)
     cpuTimer = null
@@ -366,26 +391,47 @@ async function main() {
   const expectedJournal = process.env.DIAGRAM_PEER_EXPECTED_JOURNAL !== undefined
     ? Number(process.env.DIAGRAM_PEER_EXPECTED_JOURNAL)
     : null
-  const seedFreshness = evaluateSeedFreshness(
-    reports.map((r) => ({
-      worker: r.workerIndex,
-      documentId: r.seedFreshness?.documentId,
-      // The worker's EARLIEST attach, for the reason spelled out in
-      // `evaluateSeedFreshness`: a peer arriving after the barrier sees the
-      // campaign's own changes, and that is not a stale document.
-      changesAtAttach: r.seedFreshness?.changesAtAttach?.min,
-      opsAtAttach: r.seedFreshness?.opsAtAttach?.min,
-    })),
-    { expectedChanges: expectedJournal },
-  )
-  if (!seedFreshness.ok) voids.push(seedFreshness.reason)
+  // a MIXED run is judged on several documents and ten operation
+  // types, by `evaluateMixFleet`; the single-document freshness, pool and
+  // head-set checks below are its one-document special case and do not apply.
+  const mix = MIX_MODE
+    ? evaluateMixFleet(reports, {
+      totalPeers: nodePeers,
+      observers: parseObservers(process.env.DIAGRAM_PEER_OBSERVERS, nodePeers),
+      diagramIds: MIX_DIAGRAM_SET.ids,
+      expectedChanges: expectedJournal,
+      mergeLatencyHistograms,
+      summarizeHistogram,
+    })
+    : null
+  if (mix) {
+    voids.push(...mix.voids)
+    failures.push(...mix.failures)
+  }
+  const seedFreshness = mix
+    ? { ...mix.freshness, documentId: `${MIX_DIAGRAM_SET.ids.length} diagram(s)` }
+    : evaluateSeedFreshness(
+      reports.map((r) => ({
+        worker: r.workerIndex,
+        documentId: r.seedFreshness?.documentId,
+        // The worker's EARLIEST attach, for the reason spelled out in
+        // `evaluateSeedFreshness`: a peer arriving after the barrier sees the
+        // campaign's own changes, and that is not a stale document.
+        changesAtAttach: r.seedFreshness?.changesAtAttach?.min,
+        opsAtAttach: r.seedFreshness?.opsAtAttach?.min,
+      })),
+      { expectedChanges: expectedJournal },
+    )
+  if (!mix && !seedFreshness.ok) voids.push(seedFreshness.reason)
 
   // The pool is over HISTOGRAMS the workers actually publish. A sample from
   // a peer in worker A to a peer in worker B is cross-process by construction,
   // which is why one shared campaign id is what makes the number mean 100 peers.
   const scope = evaluateFleetRunScope(reports, RUN_ID)
   if (!scope.ok) voids.push(scope.reason)
-  const pool = poolWorkerLatency(reports)
+  const pool = mix
+    ? { pooled: mix.pooled, workersPooled: reports.length, workersMissing: [], reason: mix.pooled ? null : 'VOID: the mix pooled no latency sample' }
+    : poolWorkerLatency(reports)
   if (pool.reason) voids.push(pool.reason)
   const perWorkerLatency = reports.map((r) => r.convergenceLatencyMs).filter(Boolean)
 
@@ -393,8 +439,10 @@ async function main() {
   // exists to support and it is the one thing a per-worker check structurally
   // cannot make: W workers can each agree with themselves on W different states
   // and every one of them reports success.
-  const headConvergence = evaluateGlobalHeadConvergence(reports)
-  if (!headConvergence.ok) {
+  const headConvergence = mix
+    ? { ...mix.convergence, distinctHeadSets: mix.convergence.diverged.length > 0 ? 2 : 1, groups: [] }
+    : evaluateGlobalHeadConvergence(reports)
+  if (!mix && !headConvergence.ok) {
     if (headConvergence.verdict === 'diverged') failures.push(headConvergence.reason)
     else voids.push(headConvergence.reason)
   }
@@ -483,6 +531,24 @@ async function main() {
       : null)),
     workerInstrumentCost: reports.map((r) => r.instrumentCost ?? null),
     pooledLatency: pool.pooled,
+    // per operation type, when the run was a mix. Null otherwise.
+    mix: mix
+      ? {
+        diagramSet: MIX_DIAGRAM_SET,
+        opTypeReading: OP_TYPE_READING,
+        planned: mix.planned,
+        offered: mix.offered,
+        offeredVerdict: mix.offeredVerdict,
+        expectedSamples: mix.expected,
+        observedSamples: mix.observed,
+        sampleLoss: mix.loss,
+        convergence: mix.convergence,
+        freshness: mix.freshness,
+        opLatencyMs: mix.opLatencyMs,
+        opSteps: reports.map((r) => r.opSteps ?? null),
+        writeHeadLedgers: reports.map((r) => r.writeHeadLedger ?? null),
+      }
+      : null,
     // Leg [A] — the emitting CLIENTS' own cost, pooled. Beside the end-to-end
     // number, never inside it: a slow emitter and a slow server are two
     // different findings and one of them is not about the server at all.
@@ -523,7 +589,17 @@ async function main() {
         }
         : null,
       joinedConnections: serverLoopClose?.joinedConnections ?? null,
+      // sync CPU over the LOAD window only (open -> load end), and
+      // that window's length, which is what rho divides by.
+      syncCpuLoadDelta: serverLoopOpen?.syncCpu && serverLoadEnd?.captured && serverLoadEnd.syncCpu
+        ? {
+          receiveTotalMs: Number((serverLoadEnd.syncCpu.receiveTotalMs - serverLoopOpen.syncCpu.receiveTotalMs).toFixed(2)),
+          generateTotalMs: Number((serverLoadEnd.syncCpu.generateTotalMs - serverLoopOpen.syncCpu.generateTotalMs).toFixed(2)),
+        }
+        : null,
+      loadWindowMs: serverLoopOpen?.at && serverLoadEnd?.captured ? Date.parse(serverLoadEnd.at) - Date.parse(serverLoopOpen.at) : null,
     },
+    loadWarmupMs: LOAD_WARMUP_MS,
     outcome: voids.length > 0 ? 'void' : (failures.length > 0 ? 'failed' : 'passed'),
     failures,
     voids,

@@ -42,6 +42,7 @@ import {
   ShellFieldRow,
   ShellSection,
 } from '../layout/WorkspaceShell'
+import { isWorkspaceSummaryActive } from '../../lib/modelQuery/summaryTier'
 
 const ROW_GRID = 'minmax(150px, 1.6fr) 110px 130px'
 
@@ -78,6 +79,11 @@ export function DraftsTable() {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
   const [newOpen, setNewOpen] = useState(false)
   const [newName, setNewName] = useState('')
+  // on a summary workspace, a draft may be DEEP (a full copy,
+  // prepared asynchronously) instead of light (sparse).
+  const [deep, setDeep] = useState(false)
+  const summaryWorkspace = isWorkspaceSummaryActive()
+  const [preparingLabel, setPreparingLabel] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // The SELECTED draft's changes (page-local — the drafts store's `changes`
   // belongs to the ACTIVE draft and guards against exactly this kind of reuse).
@@ -130,16 +136,20 @@ export function DraftsTable() {
   const handleCreate = async () => {
     const name = newName.trim()
     if (!name || busy) return
-    const draft = await create(landscapeId, name)
+    const draft = summaryWorkspace && deep ? await create(landscapeId, name, { deep: true }) : await create(landscapeId, name)
     if (draft) {
       setNewName('')
       setNewOpen(false)
-      goToCanvas()
+      setDeep(false)
+      if (draft.status === 'preparing') setPreparingLabel(draft.label)
+      else goToCanvas()
     }
   }
 
   const handleOpen = async (d: DraftInfo) => {
     setOpenMenuId(null)
+    // a deep draft being prepared (or failed) cannot be opened.
+    if (d.status === 'preparing' || d.status === 'copy-failed') return
     await open(d)
     goToCanvas()
   }
@@ -175,6 +185,21 @@ export function DraftsTable() {
           autoFocus
           className="w-full rounded border border-line bg-surface-50 px-2 py-1.5 text-[12px] focus:outline-none focus:ring-2 focus:ring-accent"
         />
+        {summaryWorkspace && (
+          <label className="mt-2 flex items-start gap-2 text-[11px] leading-4 text-fg-secondary">
+            <input
+              type="checkbox"
+              data-testid="create-draft-deep"
+              checked={deep}
+              onChange={(e) => setDeep(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              <span className="font-semibold">{t('drafts.table.deepDraft')}</span>
+              <span className="block text-fg-subtle">{t('drafts.table.deepDraftHint')}</span>
+            </span>
+          </label>
+        )}
         <button
           data-testid="create-draft-confirm"
           onClick={() => void handleCreate()}
@@ -297,6 +322,11 @@ export function DraftsTable() {
     >
       <div className="flex-1 overflow-auto">
         <div style={{ padding: '20px var(--pad-r) 28px var(--pad-l)' }}>
+          {preparingLabel && drafts.some((d) => d.label === preparingLabel && d.status === 'preparing') && (
+            <p data-testid="draft-preparing-notice" role="status" className="mb-3 rounded-md bg-surface-50 px-3 py-2 text-[12px] text-fg-secondary">
+              {t('drafts.table.preparingNotice', { label: preparingLabel })}
+            </p>
+          )}
           <PageColumnHeader
             gridTemplate={ROW_GRID}
             cols={[{ label: t('drafts.table.colDraft') }, { label: t('drafts.table.colStatus') }, { label: t('drafts.table.colCreated') }]}

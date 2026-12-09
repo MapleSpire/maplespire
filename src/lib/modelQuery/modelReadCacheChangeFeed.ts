@@ -24,6 +24,7 @@ import type {
   CachedConnectionInput, CachedDiagramManifestInput, CachedModelEntityInput, ModelCacheWorkspaceMeta,
 } from './idbSchema'
 import { downloadWorkspaceForOffline } from './modelReadCacheBootstrap'
+import { storeCopiedDiagramDocs, type CopiedDiagramDoc } from '../offline/copiedDiagramDocs'
 import { isServerReadModelEnabled } from './tierFlag'
 import { getModelReadCacheWorker } from './workerClient'
 import { subscribeCurrentWorkspaceInvalidations } from './workspaceInvalidation'
@@ -208,7 +209,7 @@ async function fetchChangedConnections(
 
 interface DiagramByIdsPage {
   projectionGeneration: number
-  items: CachedDiagramManifestInput[]
+  items: Array<CachedDiagramManifestInput & CopiedDiagramDoc & { docDeferred?: true }>
 }
 
 async function fetchChangedDiagrams(
@@ -221,11 +222,94 @@ async function fetchChangedDiagrams(
   for (const batch of chunks(ids, ID_BATCH)) {
     const params = workspaceParams(workspace)
     params.set('ids', batch.join(','))
+    // a diagram the copy gains comes with its DiagramDoc,
+    // like the ones the download brought.
+    params.set('include', 'docs')
     const page = await getJson<DiagramByIdsPage>('/api/model/cache/diagrams/by-ids', params, signal)
     requireGeneration(page.projectionGeneration, expectedGeneration)
-    result.push(...page.items)
+    await storeFeedDiagramDocs(workspace, page.items, signal)
+    result.push(...page.items.map(({ doc: _doc, docDeferred: _deferred, ...manifest }) => manifest))
   }
   return result
+}
+
+/**
+ * The DiagramDocs a feed page brought — and, one by one, those the server
+ * DEFERRED past its byte budget (`docDeferred`: never a deletion).
+ *
+ * A failure to write them is LOUD (`console.error`) but does not stop the
+ * page: the manifests and the entity rows still land, so the copy keeps
+ * answering the list, and only that diagram stays not-editable offline
+ *. A cancellation still stops everything.
+ */
+async function storeFeedDiagramDocs(
+  workspace: WorkspaceRef,
+  items: ReadonlyArray<CachedDiagramManifestInput & CopiedDiagramDoc & { docDeferred?: true }>,
+  signal?: AbortSignal,
+): Promise<void> {
+  try {
+    await storeCopiedDiagramDocs(items)
+    for (const item of items) {
+      if (!item.docDeferred) continue
+      throwIfAborted(signal)
+      const params = workspaceParams(workspace)
+      params.set('ids', item.diagramId)
+      params.set('include', 'docs')
+      const alone = await getJson<DiagramByIdsPage>('/api/model/cache/diagrams/by-ids', params, signal)
+      await storeCopiedDiagramDocs(alone.items.filter((one) => one.diagramId === item.diagramId))
+    }
+  } catch (error) {
+    if (signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error
+    console.error('[model-read-cache] the DiagramDocs of a feed page were not stored; those diagrams are not editable offline', error)
+  }
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
+}
+
+/**
+ * the STATIC plane (summary workspaces) announces a
+ * registry change as `reset scope 'diagrams'` with no id list, which the
+ * exact-id path cannot apply — and the copy then claimed "complete at G"
+ * while missing every diagram created, renamed or deleted since. This
+ * re-reads every manifest (references and list metadata, no documents),
+ * upserts them, deletes those the server no longer serves, and fetches the
+ * DiagramDocs of the diagrams the copy did not have.
+ */
+async function refreshAllDiagramManifests(
+  workspace: WorkspaceRef,
+  workspaceKey: string,
+  expectedGeneration: number,
+  signal?: AbortSignal,
+): Promise<{ upserted: CachedDiagramManifestInput[]; deleted: string[] }> {
+  const worker = getModelReadCacheWorker()
+  const before = new Set((await worker.listDiagramManifestIds({ workspaceKey }, signal)).ids)
+  const upserted: CachedDiagramManifestInput[] = []
+  let after: string | null = null
+  for (let pageIndex = 0; pageIndex < 100_000; pageIndex += 1) {
+    throwIfAborted(signal)
+    const params = workspaceParams(workspace)
+    params.set('limit', String(UPSERT_BATCH))
+    if (after) params.set('after', after)
+    const page: DiagramCachePageResponse = await getJson<DiagramCachePageResponse>('/api/model/cache/diagrams', params, signal)
+    requireGeneration(page.projectionGeneration, expectedGeneration)
+    upserted.push(...page.items)
+    after = page.nextCursor
+    if (!after) break
+  }
+  const seen = new Set(upserted.map((item) => item.diagramId))
+  const gained = upserted.filter((item) => !before.has(item.diagramId)).map((item) => item.diagramId)
+  // Only the documents the copy lacks: a known diagram's document is already
+  // in the local store (layout drift after the copy is a known limit).
+  if (gained.length) await fetchChangedDiagrams(workspace, gained, expectedGeneration, signal)
+  return { upserted, deleted: [...before].filter((id) => !seen.has(id)) }
+}
+
+interface DiagramCachePageResponse {
+  projectionGeneration: number
+  items: CachedDiagramManifestInput[]
+  nextCursor: string | null
 }
 
 async function fetchAdjacentConnections(
@@ -293,12 +377,19 @@ async function applyChangePage(
   const connectionUpsertIds = [...connectionActions].filter(([, action]) => action === 'upsert').map(([id]) => id)
   const diagramUpsertIds = [...diagramActions].filter(([, action]) => action === 'upsert').map(([id]) => id)
 
-  const [objects, changedConnections, adjacentConnections, diagrams] = await Promise.all([
+  // The static plane's registry announcement carries no ids: re-read every
+  // manifest instead of the exact path (`refreshAllDiagramManifests`).
+  const diagramsReset = page.events.some((event) => isRealReset(event) && event.kind === 'reset' && event.scope === 'diagrams')
+  const [objects, changedConnections, adjacentConnections, exactDiagrams, refreshed] = await Promise.all([
     fetchChangedObjects(workspace, objectUpsertIds, page.nextGeneration, signal),
     fetchChangedConnections(workspace, connectionUpsertIds, page.nextGeneration, signal),
     fetchAdjacentConnections(workspace, [...objectActions.keys()], page.nextGeneration, signal),
-    fetchChangedDiagrams(workspace, diagramUpsertIds, page.nextGeneration, signal),
+    diagramsReset ? Promise.resolve([]) : fetchChangedDiagrams(workspace, diagramUpsertIds, page.nextGeneration, signal),
+    diagramsReset
+      ? refreshAllDiagramManifests(workspace, workspaceKey, page.nextGeneration, signal)
+      : Promise.resolve(null),
   ])
+  const diagrams = refreshed ? refreshed.upserted : exactDiagrams
 
   const returnedObjectIds = new Set(objects.map((item) => item.id))
   const returnedConnectionIds = new Set(changedConnections.map((item) => item.connection.id))
@@ -316,7 +407,8 @@ async function applyChangePage(
   const diagramDeletes = new Set(
     [...diagramActions].filter(([, action]) => action === 'delete').map(([id]) => id),
   )
-  for (const id of diagramUpsertIds) if (!returnedDiagramIds.has(id)) diagramDeletes.add(id)
+  if (!refreshed) for (const id of diagramUpsertIds) if (!returnedDiagramIds.has(id)) diagramDeletes.add(id)
+  for (const id of refreshed?.deleted ?? []) diagramDeletes.add(id)
 
   const connectionById = new Map<string, CachedConnectionInput>()
   for (const item of adjacentConnections) connectionById.set(item.connection.id, item)

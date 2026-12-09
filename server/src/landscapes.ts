@@ -14,10 +14,12 @@
 
 import { randomBytes } from 'node:crypto'
 import type { Repo } from '@automerge/automerge-repo'
+import type { PoolClient } from 'pg'
 import { pool } from './db.js'
 import { createEmptyRoot } from './automergeServer.js'
 import { openBootstrapScope, type BootstrapAuthorityRequest } from './bootstrapScope.js'
 import { assertForkableSourceRoot, forkRoot } from './forkRoot.js'
+import { isVersionCopySource, requestVersionCopy } from './readModel/versionCopyRequest.js'
 import { captureRootManifest } from './draft/manifest.js'
 import { canCreateSparseDraft, createSparseDraftRoot } from './draft/sparse.js'
 import { markStaticReadModelWorkspace } from './readModel/staticWorkspace.js'
@@ -436,7 +438,15 @@ export async function getLandscape(id: string): Promise<LandscapeWithVersions | 
 /** Create a new landscape with a fresh, empty 'Main' version (its own root),
  * owned by `orgId` (callers resolve it from the session; null only on legacy
  * AUTH=off paths, where it backfills to the Default Org on next boot). */
-export async function createLandscape(repo: Repo, name: string, orgId?: string | null): Promise<LandscapeWithVersions> {
+export async function createLandscape(
+  repo: Repo,
+  name: string,
+  orgId?: string | null,
+  /** run in the SAME transaction as the landscape and version rows
+   * — a born-summary creation writes the row that owes its promotion there,
+   * so the landscape never exists, on any process, without it. */
+  opts?: { inCreation?: (tx: PoolClient, key: { landscapeId: string; versionId: string }) => Promise<void> },
+): Promise<LandscapeWithVersions> {
   // `createEmptyRoot` always builds the sharded skeleton. Under boot-from-server
   // the edit overlay shards are the ONLY durable home for objects and
   // connections: a root created without them yields `editsObjectShardUrl: null`,
@@ -455,14 +465,37 @@ export async function createLandscape(repo: Repo, name: string, orgId?: string |
   // `maplespire_bootstrap_scopes_unfenced_total{reason="no-forker"}`.
   const scope = openBootstrapScope({ landscapeId, versionId }, { kind: 'unfenced', reason: 'no-forker' })
   const { rootUrl, documentIds } = await createEmptyRoot(repo, scope)
-  await pool.query(
-    `INSERT INTO landscapes (id, name, default_version_id, org_id) VALUES ($1, $2, $3, $4)`,
-    [landscapeId, name.trim() || 'Untitled landscape', versionId, orgId ?? null]
-  )
-  await pool.query(
-    `INSERT INTO versions (id, landscape_id, label, root_url) VALUES ($1, $2, $3, $4)`,
-    [versionId, landscapeId, 'Main', rootUrl]
-  )
+  const insertRows = async (db: Pick<PoolClient, 'query'>) => {
+    await db.query(
+      `INSERT INTO landscapes (id, name, default_version_id, org_id) VALUES ($1, $2, $3, $4)`,
+      [landscapeId, name.trim() || 'Untitled landscape', versionId, orgId ?? null]
+    )
+    await db.query(
+      `INSERT INTO versions (id, landscape_id, label, root_url) VALUES ($1, $2, $3, $4)`,
+      [versionId, landscapeId, 'Main', rootUrl]
+    )
+  }
+  const inCreation = opts?.inCreation
+  if (!inCreation) {
+    await insertRows(pool)
+  } else {
+    // CLAUDE.md rule 3: one client, one transaction, released WITH the failure
+    // (a client handed back inside an open transaction would carry its locks).
+    const client = await pool.connect()
+    let failure: Error | undefined
+    try {
+      await client.query('BEGIN')
+      await insertRows(client)
+      await inCreation(client, { landscapeId, versionId })
+      await client.query('COMMIT')
+    } catch (error) {
+      failure = error instanceof Error ? error : new Error(String(error))
+      await client.query('ROLLBACK').catch(() => undefined)
+      throw error
+    } finally {
+      client.release(failure)
+    }
+  }
   // Ordering: versions row above → claims → marker → notify (inside
   // registerWorkspaceScope), whose registration then skips the priming walk.
   await claimAndCoverNewWorkspace(landscapeId, versionId, rootUrl, documentIds)
@@ -488,6 +521,13 @@ export async function createVersion(
   )
   if (rows.length === 0) return null
   const orgId = rows[0].org_id
+
+  // a summary source is copied ASYNCHRONOUSLY, copy-on-write
+  // (`readModel/versionCopy.ts`): the version comes back `preparing` at once,
+  // and the queued job publishes it. Nothing is created on the live repo here.
+  if (forkFromVersionId && await isVersionCopySource(pool, landscapeId, forkFromVersionId)) {
+    return requestSummaryCopy(orgId, landscapeId, forkFromVersionId, label, 'version')
+  }
 
   // The new version's id BEFORE its documents exist — they are named for it.
   const versionId = newId()
@@ -565,6 +605,43 @@ export async function createVersion(
   }
 }
 
+/** the asynchronous summary copy's request, and its RBAC scope —
+ * registered now, so its requester sees it `preparing` in the list. The doc
+ * index learns its root when the copy is published (the root does not exist
+ * before). Null when the source stopped being a copy source in between.
+ *
+ * Exported for the deep-draft merge: a deep draft's merge snapshots its summary parent
+ * through it (`draft/deepDraft.ts`) under an id it recorded beforehand
+ * (`versionId`), so a retried merge finds the snapshot it already asked for. */
+export async function requestSummaryCopy(
+  orgId: string | null,
+  landscapeId: string,
+  sourceVersionId: string,
+  label: string,
+  mode: 'version' | 'draft',
+  versionId?: string,
+): Promise<VersionRow | null> {
+  const requested = await requestVersionCopy(pool, { landscapeId, sourceVersionId, label, mode, versionId })
+  if (!requested) return null
+  try {
+    const owner = orgId ?? (await ensureDefaultOrg(pool))
+    await upsertVersionScope(pool, owner, landscapeId, requested.versionId)
+    invalidateAllowedWorkspaceKeysCache()
+  } catch (err) {
+    console.warn('[landscapes] failed to register RBAC scope for the copy', landscapeId, requested.versionId, err)
+  }
+  return {
+    id: requested.versionId,
+    landscapeId,
+    label: requested.label,
+    rootUrl: requested.rootUrl,
+    parentVersionId: requested.parentVersionId,
+    kind: requested.kind,
+    status: requested.status,
+    createdAt: requested.createdAt,
+  }
+}
+
 /**
  * Create a DRAFT: a fork of the landscape's DEFAULT version, edited in isolation.
  * Captures the parent's per-doc heads as `base_manifest` (the 3-way-merge base)
@@ -574,7 +651,8 @@ export async function createVersion(
 export async function createDraft(
   repo: Repo,
   landscapeId: string,
-  label: string
+  label: string,
+  options: { deep?: boolean } = {},
 ): Promise<VersionRow | null> {
   const { rows: lrows } = await pool.query<{ default_version_id: string | null; org_id: string | null }>(
     'SELECT default_version_id, org_id FROM landscapes WHERE id = $1',
@@ -590,6 +668,13 @@ export async function createDraft(
   )
   if (prows.length === 0) return null
   const parentRootUrl = prows[0].root_url
+
+  // a DEEP draft of a summary parent is its asynchronous copy with
+  // the draft flag — independent of the parent's later edits. Without
+  // `deep`, a summary parent keeps the sparse draft below.
+  if (options.deep && await isVersionCopySource(pool, landscapeId, parentVersionId)) {
+    return requestSummaryCopy(orgId, landscapeId, parentVersionId, label, 'draft')
+  }
 
   // Summary-only static workspaces use a bounded copy-on-write fork. Walking
   // their 30k DiagramDocs would turn a single UI action into multi-GB residency
@@ -707,7 +792,10 @@ export async function setDefaultVersion(landscapeId: string, versionId: string):
        SELECT l.default_version_id FROM landscapes l WHERE l.id = $1
      )
      UPDATE landscapes SET default_version_id = $2
-     WHERE id = $1 AND EXISTS (SELECT 1 FROM versions WHERE id = $2 AND landscape_id = $1)
+     WHERE id = $1 AND EXISTS (SELECT 1 FROM versions WHERE id = $2 AND landscape_id = $1
+                                 -- a copy being prepared, or failed, has no root
+                                 -- to boot: never the default.
+                                 AND status NOT IN ('preparing', 'copy-failed'))
      RETURNING (SELECT default_version_id FROM previous) AS previous_version_id`,
     [landscapeId, versionId]
   )
@@ -810,7 +898,7 @@ export async function deleteLandscape(id: string): Promise<DeleteResult> {
   // run it first so the DELETE below never meets a DB that has not grown the
   // column yet.
   await ensureShareSchema(pool)
-  // One transaction: the landscape row, its share links (V0-03 — a share must
+  // One transaction: the landscape row, its share links (the security hardening — a share must
   // not outlive its landscape and keep serving its snapshot publicly) and the
   // org's default repoint commit or roll back together.
   const client = await pool.connect()
@@ -823,7 +911,7 @@ export async function deleteLandscape(id: string): Promise<DeleteResult> {
       return { ok: false, reason: 'Landscape not found.' }
     }
     await client.query('DELETE FROM shared_links WHERE landscape_id = $1', [id])
-    // G4-16f: the epoch rows carrying user content (discard exports, override
+    // the epoch rows carrying user content (discard exports, override
     // rows, forward writes and journals) go with their versions.
     await deleteEpochUserRowsOfWorkspace(client, id)
     if (orgId) {
@@ -866,12 +954,32 @@ export async function deleteVersion(landscapeId: string, versionId: string): Pro
   )
   if ((crows[0]?.n ?? 0) <= 1) return { ok: false, reason: 'Cannot delete the only version.' }
   // One transaction: the version row and its epoch rows carrying user content
-  // (G4-16f — discard exports, override rows, forward writes and journals
+  // (the model-epoch design — discard exports, override rows, forward writes and journals
   // must not outlive their version).
   const client = await pool.connect()
   let releaseErr: Error | undefined
   try {
     await client.query('BEGIN')
+    // a copy's ledger FIRST — before its version — so this takes the
+    // copy row then the version row, the order every copy transaction takes
+    // them in (the job's fenced transactions lock the copy row, then write
+    // claims and `versions`): the other order deadlocked (review, locks lens
+    // I3). Its documents and pins cascade; its kept chunks have no foreign key
+    // (`versionCopySchema.ts`) and are deleted here. A job still running is
+    // fenced off by the row's absence at its next write.
+    const { rows: copyTable } = await client.query<{ present: boolean }>(
+      `SELECT to_regclass('read_model_version_copies') IS NOT NULL AS present`
+    )
+    if (copyTable[0]?.present) {
+      await client.query(
+        'DELETE FROM read_model_version_copies WHERE landscape_id = $1 AND version_id = $2',
+        [landscapeId, versionId]
+      )
+      await client.query(
+        'DELETE FROM read_model_version_copy_chunks WHERE landscape_id = $1 AND version_id = $2',
+        [landscapeId, versionId]
+      )
+    }
     const { rowCount } = await client.query(
       'DELETE FROM versions WHERE id = $1 AND landscape_id = $2',
       [versionId, landscapeId]

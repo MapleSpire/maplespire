@@ -47,6 +47,7 @@ import type { ModelMeta, RegistryShard, RootDoc } from './types'
 import { setActiveWorkspaceRef, type WorkspaceRef } from './workspace'
 import { __resetResolvedWorkspacesForTest, rememberResolvedWorkspace } from './workspaceBinding'
 import { createMemoryKvStore, workspaceKvStore, __setWorkspaceKvBaseForTest } from '../modelQuery/kvStore'
+import { __resetDurabilityNamespacesForTest, durabilityNamespaceFor } from './durabilityNamespace'
 import { useModelStore } from '../../stores/modelStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { apiFetch } from '../api/http'
@@ -132,14 +133,17 @@ async function settleWrites(): Promise<void> {
   for (const ms of [300, 0, 0, 100, 0, 0]) await new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function persistedLedgerIds(): Promise<string[]> {
-  const entries = await workspaceKvStore().get<Array<{ documentId: string }>>(LEDGER_KEY)
+/** the ledger lives under the version the session's `current`
+ * resolved to, not under `default/current` — the last session's namespace by
+ * default. */
+async function persistedLedgerIds(namespace = durabilityNamespaceFor(REF)): Promise<string[]> {
+  const entries = await workspaceKvStore(namespace).get<Array<{ documentId: string }>>(LEDGER_KEY)
   return (entries ?? []).map((entry) => entry.documentId)
 }
 
 /** documentId → the workspace tag the persisted ledger carries for it. */
-async function persistedLedgerTags(): Promise<Record<string, string | null | undefined>> {
-  const entries = await workspaceKvStore().get<Array<{ documentId: string; workspace?: string | null }>>(LEDGER_KEY)
+async function persistedLedgerTags(namespace = durabilityNamespaceFor(REF)): Promise<Record<string, string | null | undefined>> {
+  const entries = await workspaceKvStore(namespace).get<Array<{ documentId: string; workspace?: string | null }>>(LEDGER_KEY)
   return Object.fromEntries((entries ?? []).map((entry) => [entry.documentId, entry.workspace]))
 }
 
@@ -206,6 +210,7 @@ describe('a repoint carries unsynced work into the version `current` now names',
     stopBridge()
     __resetResolvedWorkspacesForTest()
     __setWorkspaceKvBaseForTest(null)
+    __resetDurabilityNamespacesForTest()
     localStorage.clear()
     vi.restoreAllMocks()
   })
@@ -247,10 +252,15 @@ describe('a repoint carries unsynced work into the version `current` now names',
     const { __bridgeDurableHeadDocumentIdsForTest } = await import('./bridge')
     expect(__bridgeDurableHeadDocumentIdsForTest()).not.toContain(v1.shard.documentId)
     expect(__bridgeDurableHeadDocumentIdsForTest()).not.toContain(oldDocId)
-    await vi.waitFor(async () => expect(await persistedLedgerTags()).toEqual(expect.objectContaining({
+    // in V1's own namespace, where a session of V1 reads them;
+    // the V2 session's namespace never receives them.
+    await vi.waitFor(async () => expect(await persistedLedgerTags('default/V1')).toEqual(expect.objectContaining({
       [v1.shard.documentId]: 'default/V1',
       [oldDocId]: 'default/V1',
     })), { timeout: 5_000 })
+    expect(durabilityNamespaceFor(REF)).toBe('default/V2')
+    expect(await persistedLedgerIds('default/V2')).not.toContain(v1.shard.documentId)
+    expect(await persistedLedgerIds('default/V2')).not.toContain(oldDocId)
 
     // A LATER page load still keeps them off the socket — the server
     // announces its root's registry shards to every peer. (A fresh page has no
@@ -294,6 +304,15 @@ describe('a repoint carries unsynced work into the version `current` now names',
     const { pendingEntityIntents } = await import('./entityIntents')
     expect(pendingEntityIntents.pending('default/current').map((intent) => intent.id)).not.toContain(diagramId)
     expect(pendingEntityIntents.sentCount('default/current'), 'the records V1 holds were released').toBe(0)
+    // the durability-journal namespace fix (QA lens M26): the release is persisted where this session
+    // is bound — V2, where the move put those records — or the next page load
+    // would carry them again.
+    const { ENTITY_INTENT_JOURNAL_LAYOUTS, entityIntentTabId } = await import('./entityIntents')
+    const key = ENTITY_INTENT_JOURNAL_LAYOUTS[0]!.keyOfTab(entityIntentTabId)
+    await vi.waitFor(async () => {
+      const records = (await workspaceKvStore('default/V2').get<Array<{ id: string }>>(key)) ?? []
+      expect(records.map((record) => record.id), 'the released record is still journaled in V2').not.toContain(diagramId)
+    }, { timeout: 3_000 })
   })
 
   it('work the old version answers it does NOT hold is carried', async () => {

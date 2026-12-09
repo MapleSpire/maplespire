@@ -216,7 +216,7 @@ describe('StaticDeltaProjector', () => {
   it('appends an overlay route without recreating the existing Automerge list', () => {
     const existing = Array.from({ length: 200 }, (_, index) => `automerge:segment-${index}`)
     let before = Automerge.from<Record<string, unknown>>({ editsObjectShardUrls: existing })
-    // G4-16f: in this suite's second run the document is scalar-ruled
+    // in this suite's second run the document is scalar-ruled
     // from its start (as an epoch meta is born), so the cost measured is the
     // steady state's.
     if (scalarRerun()) before = Automerge.change(before, (meta) => adoptScalarMetaUrls(meta))
@@ -916,8 +916,10 @@ describe('StaticDeltaProjector', () => {
     await projector.start()
 
     await expect.poll(() => query.mock.calls.some(([sql]) =>
-      String(sql).includes('read_model_static_entity_deltas'))).toBe(true)
-    expect(query.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO ro_objects'))).toBe(true)
+      String(sql).includes('INSERT INTO ro_objects'))).toBe(true)
+    // the delta journal had no reader (T6.6) and is gone —
+    // a projection writes no row of it.
+    expect(query.mock.calls.some(([sql]) => String(sql).includes('read_model_static_entity_deltas'))).toBe(false)
     expect(query.mock.calls.some(([sql]) => String(sql).includes('read_model_change_events'))).toBe(true)
     expect(query.mock.calls.some(([sql]) => String(sql).includes('projected_generation = GREATEST'))).toBe(true)
     expect(query.mock.calls.some(([sql]) => String(sql).includes('projected_revision = GREATEST'))).toBe(true)
@@ -2330,7 +2332,7 @@ describe('StaticDeltaProjector — les tombstones de diagramme (T6)', () => {
   })
 })
 
-describe('staticOverlayDeferralMetricSamples (G4-16f)', () => {
+describe('staticOverlayDeferralMetricSamples', () => {
   const values = (samples: ReturnType<typeof staticOverlayDeferralMetricSamples>, name: string) =>
     samples.find((sample) => sample.name === name)?.values
   it('sums the deferred overlays and publishes the OLDEST age, in seconds', () => {

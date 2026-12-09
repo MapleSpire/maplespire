@@ -59,7 +59,7 @@ import type { CrdtInventory } from './crdtInventory.js'
 
 /** The five kinds and the ro_ table each is compared against. Adding a kind is
  * one row here plus one in the inventory. */
-const KINDS: ReadonlyArray<{ kind: EntityKind; field: keyof CrdtInventory; sql: string }> = [
+const KINDS: ReadonlyArray<{ kind: EntityKind; field: Exclude<keyof CrdtInventory, 'skipped'>; sql: string }> = [
   { kind: 'object', field: 'objects', sql: 'SELECT id FROM ro_objects WHERE landscape_id = $1 AND version_id = $2' },
   { kind: 'connection', field: 'connections', sql: 'SELECT id FROM ro_connections WHERE landscape_id = $1 AND version_id = $2' },
   { kind: 'group', field: 'groups', sql: 'SELECT id FROM ro_groups WHERE landscape_id = $1 AND version_id = $2' },
@@ -78,7 +78,11 @@ export interface DivergenceRunResult {
   confirmed: DivergenceItem[]
   healed: number
   reason?: string
-  counts: DivergencePass['counts']
+  /** Per-kind counts of the kinds COMPARED; a skipped kind is absent here. */
+  counts: Partial<DivergencePass['counts']>
+  /** Kinds the CRDT inventory did not take, with its named reason (
+   * the flows of a registry-summary-only root). Never compared with []. */
+  skipped?: Partial<Record<EntityKind, string>>
   durationMs: number
 }
 
@@ -125,11 +129,20 @@ export async function runDivergenceCheck(options: DivergenceRunOptions): Promise
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const startedAt = Date.now()
 
+  let skipped: Partial<Record<EntityKind, string>> | undefined
   const onePass = async (): Promise<DivergencePass> => {
     const [crdt, ro] = await Promise.all([loadCrdtEntities(), readModelEntities(pool, workspace)])
     const counts = {} as DivergencePass['counts']
     const items: DivergenceItem[] = []
+    skipped = undefined
     for (const { kind, field } of KINDS) {
+      // A kind the inventory did not take is NOT compared: its empty list
+      // would read as "the CRDT holds none" and every row as missing-in-crdt.
+      const reason = crdt.skipped?.[field]
+      if (reason) {
+        skipped = { ...(skipped ?? {}), [kind]: reason }
+        continue
+      }
       const left: ComparableEntity[] = (crdt[field] ?? []).map((id) => ({ id, fields: {} }))
       const right = ro[kind] ?? []
       counts[kind] = { crdt: left.length, readModel: right.length }
@@ -154,6 +167,7 @@ export async function runDivergenceCheck(options: DivergenceRunOptions): Promise
       healed: verdict.healed,
       reason: verdict.reason,
       counts: second.counts,
+      ...(skipped ? { skipped } : {}),
       durationMs: Date.now() - startedAt,
     }
     if (verdict.outcome === 'diverged') {

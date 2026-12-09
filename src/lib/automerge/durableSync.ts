@@ -20,7 +20,7 @@ import { withWorkspaceParams } from '../modelQuery/workspaceParams'
 
 import { API_BASE } from '../api/base'
 
-/** `before`: the document's heads BEFORE the change (T-SUM-1 C —
+/** `before`: the document's heads BEFORE the change (
  * the frontier a ledger entry the change OPENS starts from). */
 type LocalDocumentChangeListener = (handle: DocHandle<unknown>, before: string[]) => void
 let localDocumentChangeListener: LocalDocumentChangeListener | null = null
@@ -29,7 +29,7 @@ export function setLocalDocumentChangeListener(listener: LocalDocumentChangeList
   localDocumentChangeListener = listener
 }
 
-/** The message every change made inside `withChangeMessage` carries (G4-16f:
+/** The message every change made inside `withChangeMessage` carries (
  * a batch re-apply's `{reapplyBatch: <id>}`, found again by message
  * after a crash, never by value). */
 let changeMessage: string | null = null
@@ -73,7 +73,7 @@ export interface DurableHeadSnapshot {
    * written under more than `DURABLE_ENTRY_ACTORS_MAX` actors), and then
    * nothing may be filtered by actor for it. Never sent to the server. */
   actors?: string[]
-  /** T-SUM-1 C: the frontier the server held when the entry
+  /** the server-owned registry C: the frontier the server held when the entry
    * OPENED — the heads before the change that opened it, advanced by every
    * durable acknowledgement of an older frontier. The changes beyond it are
    * everything this browser still owes the server; the ones before it the
@@ -225,7 +225,7 @@ export class DurableHeadLedger {
         const theirs = actorsOf(entry)
         const joined = mine && theirs ? new Set([...theirs, ...mine]) : null
         this.writers.set(entry.documentId, joined && joined.size <= DURABLE_ENTRY_ACTORS_MAX ? joined : null)
-        // The earlier session's base is the older one (T-SUM-1 C, B2).
+        // The earlier session's base is the older one.
         this.bases.set(entry.documentId, joinedSince(sinceOf(entry), this.bases.get(entry.documentId) ?? null, true))
         continue
       }
@@ -337,7 +337,7 @@ export class DurableHeadLedger {
         this.bases.delete(item.documentId)
         this.dormant.delete(item.documentId)
       } else if (durable.has(item.documentId) && current) {
-        // …but it does move the BASE (T-SUM-1 C, B2): the server holds the
+        // …but it does move the BASE: the server holds the
         // older frontier, so the changes up to it are no longer pending work.
         this.bases.set(item.documentId, [...item.heads].sort())
       }
@@ -345,11 +345,16 @@ export class DurableHeadLedger {
   }
 
   /**
-   * Stop owing the server these documents. ONE caller, and only one is
-   * sound: the epoch hop's RETIRED path (G4-16f). A retired epoch
-   * document is answered `durable: false` for good — it was swept — so its
-   * entry would keep the badge on "Saving…" forever; what it held that the
-   * server lacks has just been collected into the `epoch-retired` export.
+   * Stop owing the server these documents. TWO callers, each sound for the
+   * same reason — the server answered that the document can never be durable
+   * again, and what it held that the server lacks has just been put somewhere
+   * else first:
+   *  - the epoch hop's RETIRED path: a retired epoch
+   *    document was swept, and its differences are in the `epoch-retired`
+   *    export;
+   *  - `rerouteReapedOverlays`: an overlay segment the static reaper
+   *    removed, whose unconfirmed intents were requeued as carried.
+   * Either entry would otherwise keep the badge on "Saving…" forever.
    */
   forget(documentIds: Iterable<DocumentId>): void {
     for (const documentId of documentIds) {
@@ -422,7 +427,7 @@ export async function acknowledgeDurableDocumentHeads(
      * version the documents came from whether it already holds them. */
     workspace?: { landscapeId: string; versionId: string }
     signal?: AbortSignal
-    /** G4-16f: a hopping tab's latch asks (`latch=1`) — the server
+    /** a hopping tab's latch asks (`latch=1`) — the server
      * starts its next forward pass without the rest. */
     latch?: boolean
   } = {},
@@ -452,7 +457,7 @@ export async function acknowledgeDurableDocumentHeads(
   return body.documents
 }
 
-/** G4-16f: the server says, on every acknowledgement, whether
+/** the server says, on every acknowledgement, whether
  * the workspace has model epochs, with the request's workspace parameters
  * (`withWorkspaceParams('')` for the session's own). The bridge keeps it. */
 export type EpochCapabilityListener = (epochs: boolean, workspaceParams: string) => void

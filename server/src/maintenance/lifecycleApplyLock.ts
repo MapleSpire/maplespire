@@ -13,9 +13,9 @@
 // GNU Affero General Public License for more details.
 
 /**
- * THE WORKSPACE LIFECYCLE APPLY LOCK — one key, five doors ON IT.
+ * THE WORKSPACE LIFECYCLE APPLY LOCK — one key, six doors ON IT.
  *
- * "Five doors on it", not "five doors exist": this is not a closed
+ * "Six doors on it", not "six doors exist": this is not a closed
  * enumeration of every writer.
  *
  *  1–3. promote / demote / repair-summary-flag, in `promoteSummaryWorkspace.ts`.
@@ -28,8 +28,12 @@
  *     (`workspaceRootGuard.ts`), but the hot path is
  *     `isStructurallyHealthyRoot`, which returns before it on every healthy
  *     workspace; the lock wraps the rare rotation only.
+ *  6. `migrateSummaryRegistryHeads` (`summaryRegistryMigration.ts`, the registry-head migration),
+ *     which declares orphan registry heads as inboxes in ModelMeta and
+ *     re-attaches a retired head to the root — taken so a demotion cannot run
+ *     between its plan and its writes.
  *
- * WHETHER A SIXTH EXISTS IS NOT KNOWN. `lifecycleApplyLockCallers.test.ts`
+ * WHETHER A SEVENTH EXISTS IS NOT KNOWN. `lifecycleApplyLockCallers.test.ts`
  * bounds who may take the key unsafely; nothing enumerates who WRITES this
  * workspace's state without it.
  *

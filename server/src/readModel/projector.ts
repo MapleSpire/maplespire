@@ -545,7 +545,7 @@ async function analyzeObjectsForReparent(tx: Queryable, key: WorkspaceKey): Prom
 
 /**
  * The ids an upsert is about to write, split by whether a row is already
- * there (G4-16f C6a). Replaces `countExistingIds` on the two maintained
+ * there. Replaces `countExistingIds` on the two maintained
  * tables — one statement, the same `= ANY` lookup — so the count the
  * workspace counter is adjusted by and the ids the digest recorder is given
  * come from ONE read.
@@ -566,7 +566,7 @@ async function analyzeObjectsForReparent(tx: Queryable, key: WorkspaceKey): Prom
 async function splitUpsertIds(
   tx: Queryable,
   key: WorkspaceKey,
-  table: 'ro_objects' | 'ro_connections',
+  table: 'ro_objects' | 'ro_connections' | 'ro_groups' | 'ro_diagrams',
   inputIds: readonly string[],
 ): Promise<{ existingCount: number; entered: string[] }> {
   const ids = [...new Set(inputIds.map((id) => (typeof id === 'string' ? id : String(id))))]
@@ -956,8 +956,12 @@ export async function upsertGroups(db: Queryable, key: WorkspaceKey, orgId: stri
   if (!groups.length) return
   await withPoolTransaction(db, async (tx) => {
     const ids = groups.map((group) => group.id)
-    const existing = await countExistingIds(tx, key, 'ro_groups', 'id', ids)
+    // one lookup for the counter AND the group seal's recorder, as
+    // `upsertObjects` does for objects (`splitUpsertIds`).
+    const split = await splitUpsertIds(tx, key, 'ro_groups', ids)
+    const existing = split.existingCount
     await bulkUpsert(tx, 'ro_groups', GROUP_COLS, groups.map((g) => groupValues(key, orgId, g)))
+    recordIdSetDelta(tx, 'group', split.entered, [])
     await replaceGroupTechnologyPostingsInTransaction(tx, key, orgId, groups)
     await replaceGroupTagPostingsInTransaction(tx, key, orgId, groups)
     await refreshConnectionStatsForEndpoints(tx, key, ids)
@@ -991,10 +995,12 @@ export async function deleteGroups(db: Queryable, key: WorkspaceKey, ids: string
          WHERE landscape_id = $1 AND version_id = $2 AND group_id = ANY($3::text[])`,
         [key.landscapeId, key.versionId, ids]
       )
-      await tx.query(
-        `DELETE FROM ro_groups WHERE landscape_id = $1 AND version_id = $2 AND id = ANY($3::text[])`,
+      // RETURNING: the ids that actually LEFT.
+      const removed = await tx.query<{ id: string }>(
+        `DELETE FROM ro_groups WHERE landscape_id = $1 AND version_id = $2 AND id = ANY($3::text[]) RETURNING id`,
         [key.landscapeId, key.versionId, ids]
       )
+      recordIdSetDelta(tx, 'group', [], removed.rows.map((row) => row.id))
       await refreshEffectiveParents(tx, key, 'membership', objectIds)
       const newParentIds = await effectiveParentIdsForTouched(tx, key, objectIds)
       const newRootCount = await rootCountForTouched(tx, key, objectIds)
@@ -1009,7 +1015,19 @@ export async function deleteGroups(db: Queryable, key: WorkspaceKey, ids: string
 /** Sync the FULL group set (groups aren't sharded — they're inline on ModelMeta):
  * upsert all + delete any row (within this workspace) whose id is no longer
  * present. Idempotent. */
-export async function syncGroups(db: Queryable, key: WorkspaceKey, orgId: string | null, groups: GroupInput[]): Promise<void> {
+export async function syncGroups(
+  db: Queryable,
+  key: WorkspaceKey,
+  orgId: string | null,
+  groups: GroupInput[],
+  /** member ids written to NO `ro_group_objects` row — the static
+   * ModelMeta pass's tombstoned objects. The ordinary pass removes them by
+   * re-running `deleteObjects` over every tombstone after this; the static
+   * pass deletes only tombstones it has not applied yet, so a member already
+   * tombstoned would otherwise be re-inserted on every group change and never
+   * removed. `ro_groups.data` keeps the ModelMeta's list as is. */
+  options: { excludeMemberIds?: ReadonlySet<string> } = {},
+): Promise<void> {
   await withPoolTransaction(db, async (tx) => {
     const previousMembership = await tx.query<{ object_id: string }>(
       `SELECT DISTINCT object_id FROM ro_group_objects
@@ -1038,7 +1056,8 @@ export async function syncGroups(db: Queryable, key: WorkspaceKey, orgId: string
        RETURNING id`,
       [key.landscapeId, key.versionId, ids]
     )
-    await replaceGroupMembership(tx, key, orgId, groups)
+    recordIdSetDelta(tx, 'group', [], deleted.rows.map((row) => row.id))
+    await replaceGroupMembership(tx, key, orgId, groups, options.excludeMemberIds)
     const deletedIds = deleted.rows.map((row) => row.id)
     const newParentIds = await effectiveParentIdsForTouched(tx, key, affectedObjectIds)
     const newRootCount = await rootCountForTouched(tx, key, affectedObjectIds)
@@ -1106,10 +1125,12 @@ export async function deleteDiagrams(db: Queryable, key: WorkspaceKey, ids: read
     for (const table of DIAGRAM_FLOW_INDEX_TABLES) {
       await tx.query(`DELETE FROM ${table} WHERE landscape_id = $1 AND version_id = $2 AND diagram_id = ANY($3::text[])`, params)
     }
-    const deleted = await tx.query(
-      `DELETE FROM ro_diagrams WHERE landscape_id = $1 AND version_id = $2 AND id = ANY($3::text[])`,
+    // RETURNING: the ids that actually LEFT.
+    const deleted = await tx.query<{ id: string }>(
+      `DELETE FROM ro_diagrams WHERE landscape_id = $1 AND version_id = $2 AND id = ANY($3::text[]) RETURNING id`,
       params,
     )
+    recordIdSetDelta(tx, 'diagram', [], deleted.rows.map((row) => row.id))
     removed = deleted.rowCount ?? 0
     // Bounded to these ids: the summaries pass drops the rows whose diagram no
     // longer exists, and re-inserting nothing for them is the whole point.
@@ -1123,8 +1144,10 @@ export async function upsertDiagrams(db: Queryable, key: WorkspaceKey, orgId: st
   if (!diagrams.length) return
   await withPoolTransaction(db, async (tx) => {
     const ids = diagrams.map((diagram) => diagram.id)
-    const existing = await countExistingIds(tx, key, 'ro_diagrams', 'id', ids)
+    const split = await splitUpsertIds(tx, key, 'ro_diagrams', ids)
+    const existing = split.existingCount
     await bulkUpsert(tx, 'ro_diagrams', DIAGRAM_COLS, diagrams.map((d) => diagramValues(key, orgId, d)))
+    recordIdSetDelta(tx, 'diagram', split.entered, [])
     await refreshDiagramSummaries(tx, key, ids)
     await adjustWorkspaceCount(tx, key, orgId, 'diagram_count', diagrams.length - existing)
   })
@@ -1135,11 +1158,12 @@ export async function upsertDiagrams(db: Queryable, key: WorkspaceKey, orgId: st
 export async function syncDiagrams(db: Queryable, key: WorkspaceKey, orgId: string | null, diagrams: DiagramInput[]): Promise<void> {
   await withPoolTransaction(db, async (tx) => {
     await upsertDiagrams(tx, key, orgId, diagrams)
-    const deleted = await tx.query(
+    const deleted = await tx.query<{ id: string }>(
       `DELETE FROM ro_diagrams WHERE landscape_id = $1 AND version_id = $2 AND id <> ALL($3::text[])
        RETURNING id`,
       [key.landscapeId, key.versionId, diagrams.map((d) => d.id)]
     )
+    recordIdSetDelta(tx, 'diagram', [], deleted.rows.map((row) => row.id))
     await tx.query(
       `DELETE FROM ro_connection_flows WHERE landscape_id = $1 AND version_id = $2 AND diagram_id <> ALL($3::text[])`,
       [key.landscapeId, key.versionId, diagrams.map((d) => d.id)]
@@ -1162,6 +1186,7 @@ async function replaceGroupMembership(
   key: WorkspaceKey,
   orgId: string | null,
   groups: GroupInput[],
+  excludeMemberIds?: ReadonlySet<string>,
 ): Promise<void> {
   const previous = await db.query<{ object_id: string }>(
     `SELECT DISTINCT object_id FROM ro_group_objects
@@ -1169,7 +1194,9 @@ async function replaceGroupMembership(
     [key.landscapeId, key.versionId],
   )
   await db.query(`DELETE FROM ro_group_objects WHERE landscape_id = $1 AND version_id = $2`, [key.landscapeId, key.versionId])
-  const rows = groups.flatMap((group) => [...new Set(group.objectIds ?? [])].map((objectId) => [group.id, objectId] as const))
+  const rows = groups.flatMap((group) => [...new Set(group.objectIds ?? [])]
+    .filter((objectId) => !excludeMemberIds?.has(objectId))
+    .map((objectId) => [group.id, objectId] as const))
   for (let offset = 0; offset < rows.length; offset += CHUNK) {
     const params: unknown[] = []
     const values = rows.slice(offset, offset + CHUNK).map(([groupId, objectId]) => {
@@ -1753,7 +1780,7 @@ async function insertObjectValueRows(
  * re-running with the same input yields identical rows for this workspace, and
  * never touches another workspace's rows.
  *
- * SET-BASED (G4-16f C7). INVARIANT: every `ro_*` row this writes — the
+ * SET-BASED. INVARIANT: every `ro_*` row this writes — the
  * derived stats included, `ro_workspace_stats.updated_at` aside (the
  * transaction's `now()`) — is byte-identical to what `coldBuildReadModelByDeltas`
  * (the composition of the delta paths this replaced) writes for the same
@@ -1910,7 +1937,7 @@ async function writeGroupRows(
 }
 
 /**
- * The GIN pending-list limit of a cold build's transaction (G4-16f, P3p).
+ * The GIN pending-list limit of a cold build's transaction.
  * With the
  * server's default (4 MB), every 4 MB of new trigram entries a cold build
  * inserts is merged into the index there and then, in the foreground: on the
@@ -2013,7 +2040,7 @@ const analyzeOptionsOf = (options: ColdBuildOptions) => ({
 
 /**
  * THE REFERENCE the bulk `coldBuildReadModel` is tested against — the cold
- * build as it was before G4-16f C7: delete, then every entity through its
+ * build as it was before the model-epoch design C7: delete, then every entity through its
  * delta path (`upsertObjects` with its per-touched incremental stats, the
  * upserts, the membership replaces), then `rebuildReadModelDerivedStats`.
  * Not called in production; kept so the equivalence property can be checked

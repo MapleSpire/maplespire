@@ -39,6 +39,9 @@ import type { WorkspaceKey } from './rbac/docScope.js'
 import { provisionalPlacementFor } from './rbac/provisionalPlacementSource.js'
 import { bootstrapPlacementFor, placementForFence } from './rbac/serverCreationPlacement.js'
 import type { SyncCellOwnership } from './syncCells/ownership.js'
+import { forkLazyCopyDocument, type LazyForkOutcome } from './readModel/versionCopyFork.js'
+import type { Queryable } from './readModel/types.js'
+import { READ_MODEL_QUEUE_DOCUMENT_KINDS, readModelQueueKindSqlList } from './readModel/staticQueueKinds.js'
 import { durableHeadsMemo as processDurableHeadsMemo, durableHeadsScopeSql, type DurableHeadsMemo, type ScopedRowVersion } from './readModel/durableHeadsMemo.js'
 import * as A from '@automerge/automerge'
 import {
@@ -143,29 +146,16 @@ const DOCUMENT_CHUNK_TYPES = new Set(['snapshot', 'incremental', 'sync-state'])
 export { DOCUMENT_CONTENT_CHUNK_TYPES, documentContentChunkFilter } from './documentContent.js'
 
 /**
- * Which document kinds a write enqueues for the static read-model projector.
- *
- * ONE constant, shared by the CTE form and the standalone form: duplicated, a
- * fix to one copy leaves the other silently dropping writes, and nothing
- * reports it — a kind missing here means writes to that document increment no
- * revision, the catch-up paths never see it, and (for `registry-shard`) a
- * brand-new diagram reaches no server table at all.
- *
- * `registry-shard` belongs here because it is the ONE registry document an
- * interactive summary client writes through. The immutable baseline `registry`
- * shards do NOT: nothing ever writes them, so enqueuing them would only add
- * work.
+ * Which document kinds a write enqueues for the static read-model projector:
+ * `READ_MODEL_QUEUE_DOCUMENT_KINDS`, in a leaf module because the boot cleanup
+ * in `ensureReadModelSchema` reads the same list (a private copy
+ * there drifted and erased the registry head's and inboxes' owed passes at
+ * every restart). Shared too by the CTE form and the standalone form below.
  */
-const READ_MODEL_QUEUE_DOCUMENT_KINDS = [
-  'model-meta', 'object-overlay', 'connection-overlay', 'diagram', 'registry-shard',
-  // T-SUM-1: a client's registry inbox, folded into the head by the server.
-  'registry-inbox',
-] as const
+export { READ_MODEL_QUEUE_DOCUMENT_KINDS }
 
 /** The kind filter as a SQL fragment, shared by both statements that enqueue. */
-const readModelQueueKindFilter = (): string => (
-  `document.kind IN (${READ_MODEL_QUEUE_DOCUMENT_KINDS.map((kind) => `'${kind}'`).join(', ')})`
-)
+const readModelQueueKindFilter = (): string => `document.kind IN ${readModelQueueKindSqlList()}`
 
 function documentIdFromKey(key: StorageKey, allowDocumentPrefix = false): string | null {
   if (key.length === 1 && !allowDocumentPrefix) return null
@@ -321,6 +311,11 @@ interface PostgresStorageAdapterOptions {
   /** Enqueue static read-model work atomically with durable Automerge writes.
    * Enabled only after ensureReadModelSchema has created the queue. */
   trackStaticReadModel?: boolean
+  /** fork a summary copy's lazy DiagramDoc when a content load finds
+   * no row of it (`readModel/versionCopyFork.ts`). The SYNC SERVER's adapter
+   * only (`syncServerStorageAdapterOptions`): a witness or a maintenance
+   * reader must never write. */
+  forkLazyCopyDocuments?: boolean
   /**
    * TEST SEAM ONLY — production leaves this unset.
    *
@@ -485,6 +480,7 @@ export class PostgresStorageAdapter implements StorageAdapterInterface {
   private readonly fencedTransactionIdleTimeoutMs: number
   private readonly afterFenceLocked: (() => Promise<void>) | undefined
   private readonly trackStaticReadModel: boolean
+  private readonly forkLazyCopyDocuments: boolean
   private readonly provisionalPlacement: (documentId: string) => WorkspaceKey | null
   private readonly bootstrapPlacement: (documentId: string) => WorkspaceKey | null
   private provisionallyFencedMutationCount = 0
@@ -569,6 +565,7 @@ export class PostgresStorageAdapter implements StorageAdapterInterface {
     )
     this.afterFenceLocked = options.afterFenceLocked
     this.trackStaticReadModel = options.trackStaticReadModel ?? false
+    this.forkLazyCopyDocuments = options.forkLazyCopyDocuments ?? false
     // THREE SOURCES. `provisionalPlacementFor` answers
     // for documents a route gate admitted; `placementForFence` answers for the
     // ones this process MINTED through `createClaimedDocument`; and the third,
@@ -1158,6 +1155,53 @@ export class PostgresStorageAdapter implements StorageAdapterInterface {
   }
 
   async loadRange(keyPrefix: StorageKey): Promise<Chunk[]> {
+    const chunks = await this.loadRangeOnce(keyPrefix)
+    if (chunks.length || !this.forkLazyCopyDocuments) return chunks
+    // a SNAPSHOT load (or a whole-document one) that found NOTHING
+    // may be a summary copy's lazy DiagramDoc — forked here, for whichever
+    // reader asked first (`readModel/versionCopyFork.ts`), then read like any
+    // document. The snapshot load only (review round 3): a compacted document
+    // has no incremental, and probing its empty incremental load put a query
+    // on nearly every load. `StorageSubsystem.loadDocData` awaits the snapshot
+    // load BEFORE it asks for the incrementals, and the fork writes every
+    // pinned kind in one commit. One window remains (review round 3b, LENS-A-1):
+    // THIS reader's fork fails while ANOTHER reader's commits between its two
+    // loads — it then holds incrementals without their snapshot, which
+    // automerge-repo cannot load: the document reads `unavailable` in that
+    // repo (never a wrong document) until `diagram-meta`'s heal evicts it.
+    const documentId = documentIdFromKey(keyPrefix, true)
+    if (!documentId || !(keyPrefix.length === 1 || keyPrefix[1] === 'snapshot')) return chunks
+    let outcome: LazyForkOutcome
+    try {
+      // The probe on the READ pool, through `withClient` (its borrow ceiling
+      // and transient retry, like `loadRangeOnce`); the fork's transaction
+      // through the bounded write path (permit gate, one transient retry) like
+      // every mutation of this adapter.
+      const probe: Queryable = {
+        query: (text, params) => this.withClient('probe-lazy-copy-document', (client) => client.query(text, params)),
+      }
+      outcome = await forkLazyCopyDocument(probe, documentId,
+        (work) => this.withBoundedClient('fork-lazy-copy-document', work))
+    } catch (error) {
+      // NEVER a rejection out of a load: automerge-repo's storage source does
+      // not catch it, and the document would stay pending in that repo for
+      // good (review round 3). It reads empty — unavailable — and says why;
+      // the next load (another reader, `diagram-meta`'s heal) forks again.
+      console.error(JSON.stringify({
+        event: 'automerge.storage.lazy_copy_fork_failed', documentId,
+        error: error instanceof Error ? error.message : String(error),
+      }))
+      return chunks
+    }
+    if (outcome === 'lost') {
+      // A pin resolving nowhere: never a partial document. fsck
+      // (`document-present`) and the backup census name it too.
+      console.error(JSON.stringify({ event: 'automerge.storage.lazy_copy_fork_lost', documentId }))
+    }
+    return outcome === 'forked' ? this.loadRangeOnce(keyPrefix) : chunks
+  }
+
+  private async loadRangeOnce(keyPrefix: StorageKey): Promise<Chunk[]> {
     return this.withClient('loadRange', async (client) => {
       const prefix = keyToText(keyPrefix)
       // Match the prefix exactly OR any deeper key under it. `LIKE` needs the
@@ -1217,7 +1261,7 @@ export class PostgresStorageAdapter implements StorageAdapterInterface {
 
   /**
    * Replace the stored rows of `documentId` that `doc` covers by ONE snapshot
-   * row, `A.save(doc)`, in ONE fenced statement (G4-16f; the coverage rule
+   * row, `A.save(doc)`, in ONE fenced statement (the coverage rule
    * and its argument: `storageSnapshotCompaction.ts`).
    *
    * Crash safety: the snapshot's upsert and the deletes are data-modifying

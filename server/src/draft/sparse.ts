@@ -228,17 +228,37 @@ const ENTITY_TABLE = {
 
 export type SparseEntityKind = keyof typeof ENTITY_TABLE
 
-/** Called inside the parent's projection transaction immediately before an
- * upsert/delete. Every active sparse child captures the old value once. */
+/** Called inside a workspace's projection transaction immediately before an
+ * upsert/delete of `ids`. Every active sparse child of `parent` captures the
+ * old value once.
+ *
+ * so does `parent` ITSELF when it is an active DEEP draft
+ * (`base_manifest.mode = 'deep-static'`, its asynchronous summary copy). A
+ * deep draft's rows at its publication ARE its parent's at the copy's request
+ * (`readModel/versionCopy.ts`), so the value its own first write replaces is
+ * the merge base of that entity, and the set of entities it captured is the
+ * set its edits touched (`deepDraft.ts`). Only once `active`: the copy job's
+ * cold-build writers fill a `preparing` draft without capturing.
+ *
+ * `deepSelfOnly`: capture for the deep-draft arm only — a call site the deep-draft merge
+ * added (the registry pass's upserts), whose effect on SPARSE children was
+ * never part of their contract: a sparse child capturing a diagram its parent
+ * created after the fork as `existed = false` would hide that diagram from the
+ * child (`ensureSparseDraftDiagram`) while the parent's read model still lists
+ * it. */
 export async function captureSparseDraftEntityBases(
   db: Queryable,
   parent: WorkspaceKey,
   kind: SparseEntityKind,
   ids: readonly string[],
+  options: { deepSelfOnly?: boolean } = {},
 ): Promise<void> {
   const uniqueIds = [...new Set(ids.filter(Boolean))]
   if (!uniqueIds.length) return
   const table = ENTITY_TABLE[kind]
+  const sparseArm = options.deepSelfOnly
+    ? 'false'
+    : `(draft.parent_version_id = $2 AND draft.base_manifest->>'mode' = 'sparse-static')`
   await db.query(
     `INSERT INTO draft_sparse_base_entities (
        landscape_id, draft_version_id, entity_kind, entity_id, data, existed
@@ -251,10 +271,10 @@ export async function captureSparseDraftEntityBases(
       AND current.version_id = $2
       AND current.id = entity.id
      WHERE draft.landscape_id = $1
-       AND draft.parent_version_id = $2
        AND draft.kind = 'draft'
        AND draft.status = 'active'
-       AND draft.base_manifest->>'mode' = 'sparse-static'
+       AND (${sparseArm}
+         OR (draft.id = $2 AND draft.base_manifest->>'mode' = 'deep-static'))
      ON CONFLICT (landscape_id, draft_version_id, entity_kind, entity_id) DO NOTHING`,
     [parent.landscapeId, parent.versionId, kind, uniqueIds],
   )
@@ -402,7 +422,7 @@ export async function ensureSparseDraftDiagram(
     }
 
     const root = (await find<SparseRootLike>(repo, row.root_url)).doc()
-    // T-SUM-1: the CURRENT head, which the server rotates; `shardUrls[0]` is
+    // the CURRENT head, which the server rotates; `shardUrls[0]` is
     // a retired head once a rotation has run, and nothing bounds it.
     const registryUrl = root?.registryWriteUrl ?? root?.shardUrls?.[0]
     if (!registryUrl) throw new Error('sparse draft registry unavailable')
@@ -446,7 +466,7 @@ export async function ensureSparseDraftDiagram(
   }
 }
 
-function emptyModel(): FullModel {
+export function emptyModel(): FullModel {
   return { ...emptyMonolithModel(), diagrams: {}, missing: [] }
 }
 
@@ -464,14 +484,14 @@ function splitDiagram(doc: Json): DiagramDetail {
   }
 }
 
-function fullDiagram(id: string, projection: Json | undefined): FullDiagram | undefined {
+export function fullDiagram(id: string, projection: Json | undefined): FullDiagram | undefined {
   if (!projection) return undefined
   const docUrl = String(projection.docUrl ?? '')
   const doc = diagramProjectionToDoc(projection)
   return { id, meta: diagramMetaFromDoc(id, docUrl, doc), detail: splitDiagram(doc) }
 }
 
-async function currentEntities(
+export async function currentEntities(
   db: Queryable,
   key: WorkspaceKey,
   table: string,

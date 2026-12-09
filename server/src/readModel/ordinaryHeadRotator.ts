@@ -75,7 +75,9 @@ import { readMetaUrl } from '../modelMetaUrls.js'
  *     current (`isForwardedHead`), so this one keeps being projected; the
  *     compaction check skips the current head; the next rotation's upsert
  *     overwrites the row's H_r with the then-published heads and resets
- *     `forwarded_heads`. Promotion refuses while it exists (conservative).
+ *     `forwarded_heads`. Promotion refuses while it exists: once promoted,
+ *     nothing would rewrite that H_r, and the static plane's forward from it
+ *     would undo later reverts.
  *  8. ownership and "still current" re-checked SYNCHRONOUSLY, then ONE
  *     ModelMeta change — repoint the head, append to both URL lists — with no
  *     await between the check and the change. A crash before the meta is
@@ -95,18 +97,19 @@ import { readMetaUrl } from '../modelMetaUrls.js'
  *      (`src/lib/automerge/bridge.ts`), so two ONLINE clients editing
  *      different fields of X right after a repoint produce a `$` conflict —
  *      healed against the SERVED value captured from `ro_objects`, so no edit
- *      is lost for objects (refuted 2026-11-06, G4-16g,
+ *      is lost for objects (refuted 2026-11-06, the large-workspace read-model work,
  *      `ordinaryHeadFirstWriteConflict.integration.test.ts`); connections are
  *      not exercised by that test;
  *  (b) the segment chain is bounded by the fold and retired heads are parked
- *      (phase 4); sealed products still grow with cumulative edits (G4-16f);
+ *      (phase 4); sealed products still grow with cumulative edits;
  *  (c) POOL: this holds its lock client for the whole rotation while
  *      `createChild` claims through a SECOND pool client (`docScope.ts`), so
  *      as many concurrent rotations as the pool has clients starve each other;
  *  (d) no ceiling on the row transaction's round trips (its `lock_timeout`
  *      bounds waits, not work) nor on the three flushes, all under the lock;
- *  (e) a rotated workspace can never be promoted: any row refuses it
- *      (`promoteSummaryWorkspace.ts`), and nothing removes rows;
+ *  (e) promotion of a rotated workspace is refused only for rows the static
+ *      plane cannot carry — `folded`, unlisted, a crashed rotation's row on
+ *      the current head, late writes not forwarded yet; nothing removes rows;
  *  (f) the bench seeds NEW objects into each rotated head, so its rotation-on
  *      arm never forwards an existing entity: an A/B of the arms measures
  *      neither forwarding nor (a).
@@ -154,7 +157,7 @@ const UNPUBLISHED_CHILD = Symbol('ordinaryHeadRotator.unpublishedChild')
 /** Carried by an error a rotation threw after its child existed and before
  * ModelMeta named it (the retired head's flush, BEGIN, the row, COMMIT): that
  * child's document id, so the caller gives its residency lease back — the
- * same contract as the fold's `unrecordedFoldProductOf` (G4-16f). */
+ * same contract as the fold's `unrecordedFoldProductOf`. */
 function markUnpublishedRotationChild(error: unknown, documentId: DocumentId): void {
   if (!error || typeof error !== 'object') return
   try {
@@ -183,7 +186,7 @@ export async function commitOrdinaryHeadRetirement(
   documentId: string,
   retirementHeads: readonly string[],
 ): Promise<void> {
-  // Never over a `folded` row (G4-16b phase 4): folding is one-way, and
+  // Never over a `folded` row: folding is one-way, and
   // readers of the fold record rely on it. A head that is folded and current
   // again can only come from a ModelMeta write pointing back at it; refused
   // loudly, the rotation fails and is retried, nothing moves.
@@ -195,7 +198,7 @@ export async function commitOrdinaryHeadRetirement(
      SET retirement_heads = EXCLUDED.retirement_heads,
          forwarded_heads = NULL,
          status = 'retired',
-         -- G4-16e: the row now records THIS rotation (a product is never the
+         -- the row now records THIS rotation (a product is never the
          -- current head, so this never relabels a fold product).
          origin = 'rotation',
          updated_at = now()

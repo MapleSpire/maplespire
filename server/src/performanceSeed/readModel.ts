@@ -26,7 +26,12 @@ import { markStaticReadModelWorkspace } from '../readModel/staticWorkspace.js'
 import { markStaticEntryWatermarks } from '../readModel/arrivalWatermark.js'
 import { rebuildReadModelDerivedStats, upsertDecisionRecords } from '../readModel/derivedStats.js'
 import type { PerformanceSeedPlan } from './generator.js'
-import type { PerformanceWorkspaceResult } from './workspace.js'
+import {
+  performanceDiagramDocument,
+  performanceRegistryMeta,
+  type PerformanceWorkspaceResult,
+} from './workspace.js'
+import { mergeDiagramDocOverRow, mergeRegistryMetaOverRow } from '../readModel/staticDeltaProjector.js'
 
 const ENTITY_BATCH = 1_000
 const DIAGRAM_BATCH = 100
@@ -193,12 +198,23 @@ async function insertMembershipRows(
   }
 }
 
+/**
+ * The `ro_diagrams.data` of one seeded diagram: what the static plane's own
+ * passes compose from the documents the seed writes — the registry entry
+ * merged over nothing (`mergeRegistryMetaOverRow`), the DiagramDoc merged over
+ * that (`mergeDiagramDocOverRow`). the static cold build: it used to be the PLAN's record
+ * plus `docUrl`, which carried `shapeCount` (in no document) and lacked the
+ * document's `checkpoints`, so every seeded diagram's row was one the static
+ * cold build could not rebuild from Automerge.
+ */
 export function performanceDiagramRecord(plan: PerformanceSeedPlan, index: number, docUrl: string): DiagramInput {
   const diagram = plan.diagramAt(index)
-  return {
-    ...diagram,
-    docUrl,
-  }
+  const fromRegistry = mergeRegistryMetaOverRow(undefined, performanceRegistryMeta(diagram, docUrl) as DiagramInput)
+  return mergeDiagramDocOverRow(
+    fromRegistry as unknown as Record<string, unknown>,
+    performanceDiagramDocument(diagram) as unknown as DiagramInput,
+    diagram.id,
+  )
 }
 
 export async function materializePerformanceDecisionRecords(
@@ -384,7 +400,7 @@ export async function materializePerformanceReadModel(
        projector_instance_id = NULL,
        -- The seed rewrote the rows and reset the generation to 1, so a seal
        -- left by an earlier projection could read as current over rows it
-       -- never described. The seed seals nothing: not comparable (G4-16f C6a).
+       -- never described. The seed seals nothing: not comparable.
        content_digest = NULL,
        last_projection_kind = 'cold_build',
        updated_at = now()`,
@@ -400,11 +416,11 @@ export async function materializePerformanceReadModel(
       diagramDocumentUrls.map((_, index) => plan.diagramAt(index).id),
     ),
   )
-  // T-SUM-2, MARK ONCE: the seed wrote these documents AND their rows, with
+  // the arrival-watermark work, MARK ONCE: the seed wrote these documents AND their rows, with
   // the server stopped (`seed-performance.ts` refuses a live one), so the
   // allow-listed documents take their exact certificate here — after the
   // projection state above, whose `last_projected_at` is what covers them.
   // No DB test drives this call; it was measured on a running stack instead
-  // (T-SUM-2).
+  //.
   await markStaticEntryWatermarks(db, key)
 }

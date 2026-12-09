@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-2 — the static plane's arrival certificate, against a REAL Repo on a
+ * the arrival-watermark work — the static plane's arrival certificate, against a REAL Repo on a
  * REAL `PostgresStorageAdapter` (so every chunk carries a minted
  * `arrival_seq` and every write enqueues its queue revision), and the
  * product's own verdict, `getWorkspaceProjectionFreshness().absenceProvable`,
@@ -116,7 +116,7 @@ describe.skipIf(!CONNECTION)('T-SUM-2 — the static plane writes its arrival ce
   beforeEach(async () => {
     for (const table of [
       'ro_diagrams', 'ro_diagram_summaries', 'read_model_static_documents', 'read_model_static_document_queue',
-      'read_model_static_membership_deltas', 'read_model_static_entity_deltas', 'ro_workspace_stats',
+      'read_model_static_membership_deltas', 'ro_workspace_stats',
       'automerge_document_workspace', 'read_model_document_watermarks', 'read_model_projection_state',
     ]) {
       await database.pool.query(`DELETE FROM ${table} WHERE landscape_id = $1 AND version_id = $2`, [WS.landscapeId, WS.versionId])

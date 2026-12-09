@@ -9,6 +9,8 @@
       "loadError": "Model objects could not be loaded.",
       "retry": "Retry",
       "partialOffline": "Offline results are limited to this device's current working set.",
+      "completeOffline": "Offline — complete copy of this version at generation {{generation}}, taken {{date}}. Changes made since then by others are not shown.",
+      "completeOfflineUndated": "Offline — complete copy of this version at generation {{generation}}. Changes made since then by others are not shown.",
       "expand": "Expand {{name}}",
       "collapse": "Collapse {{name}}",
       "inDiagram": "in diagram",

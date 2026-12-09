@@ -51,7 +51,18 @@
       "versionHoverHint": "Survolez une version pour la renommer, la dupliquer, la définir par défaut ou la supprimer.",
       "confirmDeleteLandscape": "Supprimer le paysage « {{name}} » ?\n\nCela supprime définitivement le paysage et TOUTES ses versions.",
       "confirmDeleteVersion": "Supprimer la version « {{label}} » ?\n\nCette action est irréversible.",
-      "copySuffix": "{{label}} copie"
+      "copySuffix": "{{label}} copie",
+      "preparingBadge": "En préparation…",
+      "preparingHint": "Cette copie est en préparation. Elle pourra être ouverte une fois prête.",
+      "preparingNotice": "« {{label}} » est en préparation. Elle sera prête à ouvrir ici dans quelques minutes — vous pouvez continuer à travailler.",
+      "copyFailedBadge": "Échec de la copie",
+      "copyFailedHint": "Cette copie n’a pas pu être préparée. Supprimez-la et réessayez.",
+      "enterpriseWorkspace": "Espace entreprise (summary)",
+      "enterpriseWorkspaceHint": "Pour un grand paysage : le serveur tient le registre et sert les listes. Décision de l’opérateur ; une dépromotion peut la défaire.",
+      "enterprisePreparing": "« {{name}} » est en préparation comme espace entreprise par le serveur. Il s’ouvrira ici tout seul une fois prêt — vous pouvez continuer à travailler.",
+      "enterprisePreparingHint": "Cet espace entreprise est en préparation. Il pourra être ouvert une fois prêt.",
+      "enterpriseRefused": "« {{name}} » a été créé comme espace ORDINAIRE : sa promotion en espace entreprise a été refusée ({{reason}}). Un opérateur pourra le promouvoir plus tard.",
+      "enterpriseFailed": "« {{name}} » a été créé comme espace ORDINAIRE : sa promotion en espace entreprise a échoué ({{reason}}). Un opérateur pourra le promouvoir plus tard."
     },
     "shell": {
       "showNavigation": "Afficher la navigation",
@@ -196,7 +207,6 @@
       "existsInDiagrams_one": "Présent dans {{count}} diagramme",
       "existsInDiagrams_other": "Présent dans {{count}} diagrammes",
       "multipleSelected": "Sélection multiple ({{count}})",
-      "noTechnologies": "Aucune technologie",
       "removeTechnologyFrom_one": "Retirer {{technology}} de {{count}} forme",
       "removeTechnologyFrom_other": "Retirer {{technology}} de {{count}} formes",
       "removeTechnologyIconConflict_one": "{{technology}} fournit l’icône choisie explicitement pour {{count}} des formes sélectionnées. La retirer aussi de celle-ci et effacer cette icône ?",

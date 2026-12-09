@@ -33,7 +33,8 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
-import { Repo, type StorageAdapterInterface } from '@automerge/automerge-repo'
+import { getHeads } from '@automerge/automerge'
+import { Repo, generateAutomergeUrl, type StorageAdapterInterface } from '@automerge/automerge-repo'
 import { createEmptyRoot } from '../automergeServer.js'
 import { PostgresStorageAdapter } from '../automergeStorage.js'
 import { cachedHandles, findReadyDocument } from '../automergeRepoCompat.js'
@@ -46,6 +47,8 @@ import { digestOfIds } from '../readModel/contentDigest.js'
 import { assertReadModelPlane } from '../readModel/projectionAuthority.js'
 import { assertReadModelWriteFence } from '../readModel/health.js'
 import { commitOrdinaryHeadRetirement } from '../readModel/ordinaryHeadRotator.js'
+import { appendMetaUrl, readMetaUrl, writeMetaUrl } from '../modelMetaUrls.js'
+import { OVERLAY_WRITE_HEAD_VERSION } from '../modelMeta.js'
 import { fsckWorkspace } from './workspaceFsck.js'
 import { repairReferenceIntegrity, type ReferenceRepairPlan } from './referenceIntegrityRepair.js'
 import { asLegacyStaticOrphan } from '../testing/legacyStaticOrphan.js'
@@ -414,7 +417,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     expect(after.status).toBe('clean')
   })
 
-  it('G4-16f, the applyRootShape guard: a ModelMeta repoint that lands AFTER the promotion read its root is NOT reverted by the flip', async () => {
+  it('the model-epoch design, the applyRootShape guard: a ModelMeta repoint that lands AFTER the promotion read its root is NOT reverted by the flip', async () => {
     const L = 'L-promote-repoint'
     const { rootUrl } = await provision(L, 'V1')
     const before = await readRoot(rootUrl)
@@ -910,10 +913,93 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     expect(diverged.report.applied).toBeNull()
   })
 
-  it('refuses a workspace with an ordinary write-head retirement row (a rotated workspace), and writes nothing', async () => {
-    // The static plane would project the retired head directly; its late
-    // writes are carried only by the ordinary forwarder this detaches.
+  /**
+   * One ordinary rotation of the object write head, in the rotator's order
+   * (`ordinaryHeadRotator.ts`): the child created, flushed and claimed; the
+   * `retired` row with H_r = the retired head's heads committed; then ONE
+   * ModelMeta change repointing the head and appending the child to both
+   * lists. Returns the retired head's handle.
+   */
+  async function rotateObjectHead(landscapeId: string, versionId: string, rootUrl: string) {
+    const root = await readRoot(rootUrl)
+    const meta = await findReadyDocument<Record<string, unknown>>(repo, root.modelMetaUrl!)
+    const retiredUrl = readMetaUrl(meta.doc(), 'editsObjectShardUrl')!
+    const retired = await findReadyDocument<Record<string, unknown>>(repo, retiredUrl)
+    const child = repo.create<Record<string, unknown>>({
+      objects: {}, writeHeadVersion: OVERLAY_WRITE_HEAD_VERSION, writeBatchIds: [],
+    })
+    await repo.flush([child.documentId, retired.documentId])
+    await db.pool.query(
+      `INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) VALUES ($1, $2, $3)`,
+      [child.documentId, landscapeId, versionId],
+    )
+    await protocolFixtureQuery(db.pool,
+      `INSERT INTO read_model_ordinary_head_retirements
+         (landscape_id, version_id, collection, document_id, retirement_heads, status)
+       VALUES ($1, $2, 'object', $3, $4::text[], 'retired')`,
+      [landscapeId, versionId, retired.documentId, getHeads(retired.doc()!)],
+    )
+    meta.change((doc) => {
+      writeMetaUrl(doc, 'editsObjectShardUrl', child.url)
+      appendMetaUrl(doc, 'editsObjectShardUrls', child.url)
+      appendMetaUrl(doc, 'objectShardUrls', child.url)
+    })
+    await repo.flush([meta.documentId])
+    return { retired, child }
+  }
+
+  it('the rotated-workspace promotion: promotes a workspace rotated five times whose retired heads are settled, and lists every head', async () => {
+    // Before the rotated-workspace promotion any row refused (`ordinary-head-retirements`, "not
+    // supported"): the static plane could not carry a retired head's late
+    // writes. It forwards them from the rows now
+    // (`staticDeltaProjector.ordinaryRetiredHead.integration.test.ts`).
     const L = 'L-rotated'
+    const { rootUrl } = await provision(L, 'V1')
+    const retiredIds: string[] = []
+    for (let rotation = 0; rotation < 5; rotation += 1) {
+      retiredIds.push(String((await rotateObjectHead(L, 'V1', rootUrl)).retired.documentId))
+    }
+    const { report } = await promote(L, 'V1', { apply: true })
+    expect(report.blockers).toEqual([])
+    expect(report.applied).not.toBeNull()
+    expect(await staticRow(L, 'V1')).toEqual({ source: PROMOTED_STATIC_SOURCE })
+    const listed = new Map((await allowListRows(L, 'V1')).map((row) => [row.document_id, row.kind]))
+    for (const id of retiredIds) expect(listed.get(id), `retired head ${id} is allow-listed WRITABLE`).toBe('object-overlay')
+    expect((await readRoot(rootUrl)).registrySummaryOnly).toBe(true)
+  })
+
+  it('the rotated-workspace promotion: refuses a retired head holding late writes the ordinary forwarder has not carried, and writes nothing', async () => {
+    // The static plane forwards a head on that head's NEXT change: a write
+    // already there at the promotion would wait, masked, for one.
+    const L = 'L-rotated-pending'
+    const { rootUrl } = await provision(L, 'V1')
+    const { retired } = await rotateObjectHead(L, 'V1', rootUrl)
+    await rotateObjectHead(L, 'V1', rootUrl)
+    retired.change((doc) => {
+      const objects = (doc.objects ?? {}) as Record<string, Record<string, unknown>>
+      if (!doc.objects) doc.objects = objects
+      ;(doc.objects as Record<string, unknown>).late = { id: 'late', name: 'offline edit' }
+    })
+    await repo.flush([retired.documentId])
+    const { report } = await promote(L, 'V1', { apply: true })
+    expect(report.blockers.map((blocker) => blocker.code)).toEqual(['ordinary-head-retirements'])
+    expect(report.blockers[0]!.detail).toContain(`object:${retired.documentId}`)
+    expect(report.blockers[0]!.detail).toContain('not carried yet')
+    expect(report.applied).toBeNull()
+    expect(await staticRow(L, 'V1')).toBeNull()
+    // Settled — the forwarder carried it — the same workspace promotes.
+    await protocolFixtureQuery(db.pool,
+      `UPDATE read_model_ordinary_head_retirements SET forwarded_heads = $4::text[]
+        WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+      [L, 'V1', retired.documentId, [...getHeads(retired.doc()!)].sort()],
+    )
+    const settled = await promote(L, 'V1', { apply: true })
+    expect(settled.report.blockers).toEqual([])
+    expect(settled.report.applied).not.toBeNull()
+  })
+
+  it('the rotated-workspace promotion: refuses a forwarding row for a head ModelMeta does not list, and a FOLDED row', async () => {
+    const L = 'L-rotated-unlisted'
     const { rootUrl } = await provision(L, 'V1')
     const { report: dry } = await promote(L, 'V1')
     expect(dry.blockers).toEqual([]) // anti-void: promotable without the row
@@ -925,9 +1011,171 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     )
     const { report } = await promote(L, 'V1', { apply: true })
     expect(report.blockers.map((blocker) => blocker.code)).toEqual(['ordinary-head-retirements'])
+    expect(report.blockers[0]!.detail).toContain('not listed in ModelMeta')
     expect(report.applied).toBeNull()
     expect(await staticRow(L, 'V1')).toBeNull()
     expect((await readRoot(rootUrl)).registrySummaryOnly).toBeUndefined()
+
+    const F = 'L-rotated-folded'
+    await provision(F, 'V1')
+    await protocolFixtureQuery(db.pool,
+      `INSERT INTO read_model_ordinary_head_retirements
+         (landscape_id, version_id, collection, document_id, retirement_heads, status, folded_into, retain_until)
+       VALUES ($1, $2, 'object', 'folded-head', ARRAY['h'], 'folded', 'product', now() + interval '1 day')`,
+      [F, 'V1'],
+    )
+    const folded = await promote(F, 'V1', { apply: true })
+    expect(folded.report.blockers.map((blocker) => blocker.code)).toEqual(['ordinary-head-retirements'])
+    expect(folded.report.blockers[0]!.detail).toContain('FOLDED')
+    expect(await staticRow(F, 'V1')).toBeNull()
+  })
+
+  /** The static queue rows of a workspace, by document. */
+  const queueRows = async (landscapeId: string, versionId: string) => new Map((await db.pool.query<{
+    document_id: string; revision: string; projected_revision: string
+  }>(
+    `SELECT document_id, revision::text, projected_revision::text FROM read_model_static_document_queue
+      WHERE landscape_id = $1 AND version_id = $2`,
+    [landscapeId, versionId],
+  )).rows.map((row) => [row.document_id, [Number(row.revision), Number(row.projected_revision)]]))
+
+  it('the rotated-workspace promotion (review): a promoted rotated workspace OWES one static pass per retired head; the current head owes none from the promotion', async () => {
+    const L = 'L-rotated-enrolled'
+    const { rootUrl } = await provision(L, 'V1')
+    const retired = [(await rotateObjectHead(L, 'V1', rootUrl)).retired, (await rotateObjectHead(L, 'V1', rootUrl)).retired]
+    const { report } = await promote(L, 'V1', { apply: true })
+    expect(report.blockers).toEqual([])
+    const queue = await queueRows(L, 'V1')
+    for (const head of retired) expect(queue.get(String(head.documentId)), `retired head ${head.documentId}`).toEqual([1, 0])
+  })
+
+  it('the rotated-workspace promotion (review round 2): a retired head carrying a SETTLED queue row from an earlier static period is owed again', async () => {
+    // The queue outlives a demotion: promote, demote, rotate, re-promote
+    // leaves a head that was a static segment with `revision = projected`.
+    const L = 'L-rotated-repromoted'
+    const { rootUrl } = await provision(L, 'V1')
+    const { retired } = await rotateObjectHead(L, 'V1', rootUrl)
+    await rotateObjectHead(L, 'V1', rootUrl)
+    await db.pool.query(
+      `INSERT INTO read_model_static_document_queue (landscape_id, version_id, document_id, revision, projected_revision)
+       VALUES ($1, $2, $3, 4, 4)`,
+      [L, 'V1', retired.documentId],
+    )
+    const { report } = await promote(L, 'V1', { apply: true })
+    expect(report.blockers).toEqual([])
+    expect((await queueRows(L, 'V1')).get(String(retired.documentId)), 'owed past what it projected').toEqual([5, 4])
+  })
+
+  it('the rotated-workspace promotion (review, QA F1): a late write landing in a retired head AFTER the verdict is still carried — the head is owed a static pass', async () => {
+    // The verdict found the rows settled. The write lands after it (here, once
+    // the write head is minted): the ordinary forwarder is fenced off at step
+    // 3, and the storage enqueue cannot see a document before the static rows
+    // commit. Only the step-3 enrolment owes the static pass that carries it.
+    const L = 'L-rotated-late'
+    const { rootUrl } = await provision(L, 'V1')
+    const { retired } = await rotateObjectHead(L, 'V1', rootUrl)
+    await rotateObjectHead(L, 'V1', rootUrl)
+    const { report } = await promote(L, 'V1', {
+      apply: true,
+      hooks: {
+        onStep: async (step) => {
+          if (step !== 'write-head-durable') return
+          retired.change((doc) => {
+            if (!doc.objects) doc.objects = {}
+            ;(doc.objects as Record<string, unknown>).late = { id: 'late', name: 'after the verdict' }
+          })
+          await repo.flush([retired.documentId])
+        },
+      },
+    })
+    expect(report.blockers).toEqual([])
+    expect(report.applied).not.toBeNull()
+    expect((await queueRows(L, 'V1')).get(String(retired.documentId)), 'owed: the static plane will forward it').toEqual([1, 0])
+  })
+
+  it('the rotated-workspace promotion (review): refuses a forwarding row naming the CURRENT head (a crashed rotation\'s stale H_r)', async () => {
+    // All three lenses: once the static plane retires that head, a forward
+    // from the stale H_r replays every write it took while current, and the
+    // three-way merge undoes a later revert. Promotion refuses until the
+    // ordinary rotator rewrites the row.
+    const L = 'L-rotated-crashed'
+    const { rootUrl } = await provision(L, 'V1')
+    const root = await readRoot(rootUrl)
+    const meta = await findReadyDocument<Record<string, unknown>>(repo, root.modelMetaUrl!)
+    const current = await findReadyDocument<Record<string, unknown>>(repo, readMetaUrl(meta.doc(), 'editsObjectShardUrl')!)
+    await protocolFixtureQuery(db.pool,
+      `INSERT INTO read_model_ordinary_head_retirements
+         (landscape_id, version_id, collection, document_id, retirement_heads, status)
+       VALUES ($1, $2, 'object', $3, $4::text[], 'retired')`,
+      [L, 'V1', current.documentId, getHeads(current.doc()!)],
+    )
+    const { report } = await promote(L, 'V1', { apply: true })
+    expect(report.blockers.map((blocker) => blocker.code)).toEqual(['ordinary-head-retirements'])
+    expect(report.blockers[0]!.detail).toContain('CURRENT')
+    expect(report.blockers[0]!.detail).toContain(`object:${current.documentId}`)
+    expect(await staticRow(L, 'V1')).toBeNull()
+  })
+
+  it('the rotated-workspace promotion (review, QA L22): refuses a listed forwarding head that does not resolve', async () => {
+    const L = 'L-rotated-unresolved'
+    const { rootUrl } = await provision(L, 'V1')
+    const root = await readRoot(rootUrl)
+    const meta = await findReadyDocument<Record<string, unknown>>(repo, root.modelMetaUrl!)
+    // A listed head with no document anywhere: fsck refuses it too; the
+    // retirement check must say so on its own.
+    const ghost = generateAutomergeUrl()
+    meta.change((doc) => { appendMetaUrl(doc, 'editsObjectShardUrls', ghost) })
+    await repo.flush([meta.documentId])
+    await protocolFixtureQuery(db.pool,
+      `INSERT INTO read_model_ordinary_head_retirements
+         (landscape_id, version_id, collection, document_id, retirement_heads, status)
+       VALUES ($1, $2, 'object', $3, ARRAY['h'], 'retired')`,
+      [L, 'V1', idOf(ghost)],
+    )
+    const { report } = await promote(L, 'V1', { apply: true, resolveTimeoutMs: 500 })
+    const retirement = report.blockers.find((blocker) => blocker.code === 'ordinary-head-retirements')
+    expect(retirement?.detail).toContain('did not resolve')
+    expect(retirement?.detail).toContain(`object:${idOf(ghost)}`)
+    expect(report.applied).toBeNull()
+  }, 60_000)
+
+  it('the rotated-workspace promotion (review, QA L23/L24): a row whose H_r MOVES while the evidence is gathered (same row count) is caught by the witness re-read', async () => {
+    // A crashed rotation's row rewritten by the next rotation keeps the row
+    // count and moves H_r — and publishes a child the planned allow-list lacks.
+    const L = 'L-rot-hr-moved'
+    const { rootUrl } = await provision(L, 'V1')
+    const { retired } = await rotateObjectHead(L, 'V1', rootUrl)
+    let reads = 0
+    const racing = new Proxy(db.pool, {
+      get(target, property) {
+        if (property === 'query') {
+          return async (sql: unknown, values?: unknown[]) => {
+            const result = await (target.query as (s: unknown, v?: unknown[]) => Promise<unknown>).call(target, sql, values)
+            if (typeof sql === 'string' && sql.includes('retirement_heads, forwarded_heads, status, folded_into, created_at, origin')) {
+              reads += 1
+              if (reads === 1) {
+                await protocolFixtureQuery(target,
+                  `UPDATE read_model_ordinary_head_retirements SET retirement_heads = ARRAY['moved']
+                    WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+                  [L, 'V1', retired.documentId],
+                )
+              }
+            }
+            return result
+          }
+        }
+        const value = Reflect.get(target, property, target)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    const steps: string[] = []
+    const { report } = await promote(L, 'V1', {
+      apply: true, db: racing as never, hooks: { onStep: (step) => { steps.push(step) } },
+    })
+    expect(reads, 'witness: read before the move').toBeGreaterThan(0)
+    expect(report.blockers.map((blocker) => blocker.code)).toEqual(['witness-moved'])
+    expect(steps).not.toContain('write-head-durable')
+    expect(await staticRow(L, 'V1')).toBeNull()
   })
 
   /** The ordinary rotator's row transaction, verbatim in shape
@@ -1027,7 +1275,12 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
   }, 30_000)
 
   // ── QA lens (mutants PR3, PR4, PR5) ──
-  it('an ADMITTED retirement row blocks promotion too (any status)', async () => {
+  it('the rotated-workspace promotion: an ADMITTED retirement row does not block — it forwards nothing on either plane', async () => {
+    // Before the rotated-workspace promotion any row refused, whatever its status (QA mutant PR3).
+    // An `admitted` row has no H_r: the ordinary projector projects its head
+    // directly (`isForwardedHead`), the static plane takes the snapshot path
+    // (`forwardsLateWrites` is false) — the same treatment on both sides of
+    // the promotion. No production writer writes one.
     const L = 'L-rot-admitted'
     const { rootUrl } = await provision(L, 'V1')
     await protocolFixtureQuery(db.pool,
@@ -1037,13 +1290,12 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
       [L, 'V1'],
     )
     const { report } = await promote(L, 'V1', { apply: true })
-    expect(report.blockers.map((blocker) => blocker.code)).toEqual(['ordinary-head-retirements'])
-    expect(report.applied).toBeNull()
-    expect(await staticRow(L, 'V1')).toBeNull()
-    expect((await readRoot(rootUrl)).registrySummaryOnly).toBeUndefined()
+    expect(report.blockers).toEqual([])
+    expect(report.applied).not.toBeNull()
+    expect((await readRoot(rootUrl)).registrySummaryOnly).toBe(true)
   })
 
-  it('retirement rows that cannot be COUNTED block promotion — unreadable is not zero', async () => {
+  it('retirement rows that cannot be READ block promotion — unreadable is not none', async () => {
     const L = 'L-rot-uncountable'
     await provision(L, 'V1')
     let refused = 0
@@ -1078,7 +1330,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
         if (property === 'query') {
           return async (sql: unknown, values?: unknown[]) => {
             const result = await (target.query as (s: unknown, v?: unknown[]) => Promise<unknown>).call(target, sql, values)
-            if (typeof sql === 'string' && sql.includes('SELECT count(*)::text AS count FROM read_model_ordinary_head_retirements')) {
+            if (typeof sql === 'string' && sql.includes('FROM read_model_ordinary_head_retirements')) {
               counts += 1
               // A rotation commits its row right after the facts were counted.
               if (counts === 1) {
@@ -1101,7 +1353,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     const { report } = await promote(L, 'V1', {
       apply: true, db: racing as never, hooks: { onStep: (step) => { steps.push(step) } },
     })
-    expect(counts, 'witness: the facts were counted before the row landed').toBeGreaterThan(0)
+    expect(counts, 'witness: the facts were read before the row landed').toBeGreaterThan(0)
     expect(report.blockers.map((blocker) => blocker.code)).toEqual(['witness-moved'])
     expect(steps).not.toContain('write-head-durable')
     expect(report.applied).toBeNull()
@@ -1270,9 +1522,9 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     expect(fsck.status).toBe('clean')
   })
 
-  // ── T-SUM-2: arrival certificates across the two doors ───────────────────
+  // ── the arrival-watermark work: arrival certificates across the two doors ───────────────────
 
-  it('T-SUM-2: the promotion marks the covered allow-list once, exactly; the demotion drops the certificates the ordinary plane never re-stamps', async () => {
+  it('the arrival-watermark work: the promotion marks the covered allow-list once, exactly; the demotion drops the certificates the ordinary plane never re-stamps', async () => {
     const L = 'L-tsum2-marks'
     await provision(L, 'V1')
     const { report } = await promote(L, 'V1', { apply: true })
@@ -1608,7 +1860,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     expect(forced.applied).not.toBeNull()
   })
 
-  // ── T-SUM-1 milestone C: the unfolded-inbox witness ──────────────────────
+  // ── the server-owned registry milestone C: the unfolded-inbox witness ──────────────────────
   /** A client inbox of `L/V1`: allow-listed `registry-inbox`, with a queue row
    * owed (`revision > projected_revision`); STORED unless `arrived` is false. */
   async function unfoldedInbox(L: string, arrived = true): Promise<string> {
@@ -1630,7 +1882,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     return documentId
   }
 
-  it('T-SUM-1 I4: an inbox whose document never ARRIVED does not block the demotion (nothing of it is here to lose)', async () => {
+  it('the server-owned registry I4: an inbox whose document never ARRIVED does not block the demotion (nothing of it is here to lose)', async () => {
     const L = 'L-demote-inbox-ghost'
     await provision(L, 'V1')
     expect((await promote(L, 'V1', { apply: true })).report.applied).not.toBeNull()
@@ -1639,7 +1891,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     expect(report.blockers.map((blocker) => blocker.code)).not.toContain('registry-inbox-unfolded')
   })
 
-  it('T-SUM-1 I4: an inbox with only a SYNC-STATE row has not arrived either, and does not block', async () => {
+  it('the server-owned registry I4: an inbox with only a SYNC-STATE row has not arrived either, and does not block', async () => {
     const L = 'L-demote-inbox-syncstate'
     await provision(L, 'V1')
     expect((await promote(L, 'V1', { apply: true })).report.applied).not.toBeNull()
@@ -1651,7 +1903,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     expect(report.blockers.map((blocker) => blocker.code)).not.toContain('registry-inbox-unfolded')
   })
 
-  it('T-SUM-1 I4: a stored, unfolded inbox blocks; its OWN operator flag lifts it, and nothing else does', async () => {
+  it('the server-owned registry I4: a stored, unfolded inbox blocks; its OWN operator flag lifts it, and nothing else does', async () => {
     const L = 'L-demote-inbox-unfolded'
     await provision(L, 'V1')
     expect((await promote(L, 'V1', { apply: true })).report.applied).not.toBeNull()
@@ -1667,7 +1919,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     expect(forced.overridden.map((blocker) => blocker.code)).toEqual(['registry-inbox-unfolded'])
   })
 
-  it('T-SUM-1 I3: an inbox revision that lands between the verdict and the apply lock is caught UNDER the lock', async () => {
+  it('the server-owned registry I3: an inbox revision that lands between the verdict and the apply lock is caught UNDER the lock', async () => {
     const L = 'L-demote-inbox-late'
     await provision(L, 'V1')
     expect((await promote(L, 'V1', { apply: true })).report.applied).not.toBeNull()
@@ -1804,7 +2056,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     expect((await allowListRows(L, 'V1')).length).toBeGreaterThan(0)
   })
 
-  it('a reference-integrity APPLY inside the promotion is REFUSED — the FOURTH door (T-34)', async () => {
+  it('a reference-integrity APPLY inside the promotion is REFUSED — the FOURTH door', async () => {
     // The three summary doors live in `promoteSummaryWorkspace.ts`. This one
     // lives in `referenceIntegrityRepair.ts`, is reached from
     // `POST /api/platform/reference-integrity/repair`, and deletes registry
@@ -1861,7 +2113,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     expect((await allowListRows(L, 'V1')).length).toBeGreaterThan(0)
   })
 
-  it('the BLAST RADIUS, measured: an unlocked apply deletes a LIVE object from the CRDT (T-34)', async () => {
+  it('the BLAST RADIUS, measured: an unlocked apply deletes a LIVE object from the CRDT', async () => {
     // The arm above proves the two doors share one key; this one shows what
     // the refusal is WORTH. (There, the only actionable finding is a
     // `strip-composition` on an id no DiagramDoc lists, so an unlocked apply

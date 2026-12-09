@@ -18,7 +18,7 @@ export type PerformanceObjectType = 'actor' | 'system' | 'app' | 'store' | 'comp
 export type PerformanceDiagramType = 'context' | 'container' | 'component'
 
 export interface PerformanceSeedScale {
-  name: 'full' | 'smoke' | 'test'
+  name: 'full' | 'smoke' | 'test' | 'offline' | 'tier'
   objects: number
   connections: number
   decisionRecords: number
@@ -61,6 +61,27 @@ export const SMOKE_PERFORMANCE_SEED_SCALE = {
     { shapes: 50, count: 12 },
     { shapes: 100, count: 8 },
     { shapes: 500, count: 4 },
+  ],
+} as const satisfies PerformanceSeedScale
+
+/**
+ * a workspace of exactly 10 000 diagrams for the complete
+ * offline copy on a real stack (`e2e-summary-visibility.mjs --suite=offline-copy`).
+ * Small diagrams over a modest model: the measured cost is the DIAGRAM count
+ * (cards, manifests, DiagramDocs), not the model's size. No 500-shape dense
+ * diagram (`denseDiagramConnections: 0`).
+ */
+export const OFFLINE_COPY_PERFORMANCE_SEED_SCALE = {
+  name: 'offline',
+  objects: 2_000,
+  connections: 4_000,
+  decisionRecords: 50,
+  users: 40,
+  teams: 6,
+  denseDiagramConnections: 0,
+  diagramBuckets: [
+    { shapes: 10, count: 9_990 },
+    { shapes: 50, count: 10 },
   ],
 } as const satisfies PerformanceSeedScale
 

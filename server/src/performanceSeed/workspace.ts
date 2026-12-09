@@ -217,6 +217,40 @@ async function writeModelDocuments(
   }
 }
 
+type PlannedDiagram = ReturnType<PerformanceSeedPlan['diagramAt']>
+
+/** The DiagramDoc the seed writes for one planned diagram. Exported so the
+ * seed's read model is composed from exactly this. `shapeCount` is a plan detail, not document
+ * content. */
+export function performanceDiagramDocument(diagram: PlannedDiagram): Record<string, unknown> {
+  const { id: _id, shapeCount: _shapeCount, comments, flows, ...diagramDocument } = diagram
+  return { ...diagramDocument, comments, flows, checkpoints: [] }
+}
+
+/** The registry entry the seed writes for one planned diagram (exported for
+ * the same reason). */
+export function performanceRegistryMeta(diagram: PlannedDiagram, docUrl: string): {
+  id: string
+  name: string
+  type: string
+  docUrl: string
+  parentObjectId?: string
+  objectIds: string[]
+  connectionIds: string[]
+  groupIds: string[]
+} {
+  return {
+    id: diagram.id,
+    name: diagram.name,
+    type: diagram.type,
+    docUrl,
+    ...(diagram.parentObjectId ? { parentObjectId: diagram.parentObjectId } : {}),
+    objectIds: diagram.objectIds,
+    connectionIds: diagram.connectionIds,
+    groupIds: diagram.groupIds,
+  }
+}
+
 async function writeDiagramDocuments(
   storage: StorageAdapterInterface,
   plan: PerformanceSeedPlan,
@@ -248,28 +282,10 @@ async function writeDiagramDocuments(
       const documentBatchEnd = Math.min(batchEnd, documentBatchStart + documentsPerRepo)
       for (let index = documentBatchStart; index < documentBatchEnd; index++) {
         const diagram = plan.diagramAt(index)
-        const {
-          id, shapeCount: _shapeCount, comments, flows,
-          ...diagramDocument
-        } = diagram
-        const handle = repo.create({
-          ...diagramDocument,
-          comments,
-          flows,
-          checkpoints: [],
-        })
+        const handle = repo.create(performanceDiagramDocument(diagram))
         documentIds.push(handle.documentId)
         diagramDocumentUrls.push(handle.url)
-        metas.push({
-          id,
-          name: diagram.name,
-          type: diagram.type,
-          docUrl: handle.url,
-          ...(diagram.parentObjectId ? { parentObjectId: diagram.parentObjectId } : {}),
-          objectIds: diagram.objectIds,
-          connectionIds: diagram.connectionIds,
-          groupIds: diagram.groupIds,
-        })
+        metas.push(performanceRegistryMeta(diagram, handle.url))
       }
       await flushAndClose(repo, documentIds)
       onProgress?.({

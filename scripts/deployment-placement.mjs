@@ -36,7 +36,7 @@ const NON_DEPLOYMENT_YAML = new Set([
   'infra/monitoring/grafana/provisioning/dashboards/maplespire.yml',
   'infra/monitoring/grafana/provisioning/datasources/prometheus.yml', 'infra/monitoring/prometheus.yml',
   'scripts/fixtures/promtool-must-fail.yml', 'scripts/fixtures/promtool-testrules-must-fail.yml',
-  // V0-12 security tooling: Semgrep rules and the expiring waivers.
+  // the security hardening security tooling: Semgrep rules and the expiring waivers.
   '.semgrep.yml', 'security-exceptions.yml',
 ])
 /** A finite structural boundary for the technical YAML files. This is

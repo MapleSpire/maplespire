@@ -23,8 +23,9 @@ import {
   type AutomergeUrl,
   type DocumentId,
   type PeerId,
+  type StorageAdapterInterface,
 } from '@automerge/automerge-repo'
-import { from as automergeFrom, save as automergeSave } from '@automerge/automerge'
+import { from as automergeFrom, load as automergeLoad, save as automergeSave } from '@automerge/automerge'
 import { IndexedDBStorageAdapter } from '@automerge/automerge-repo-storage-indexeddb'
 import type {
   RootDoc,
@@ -84,15 +85,86 @@ const WS_URL = import.meta.env.VITE_AUTOMERGE_URL || (typeof window === 'undefin
  */
 export const activeDocumentShare = new ActiveDocumentShare()
 
+const localDocumentStorage = typeof indexedDB !== 'undefined'
+  ? new IndexedDBStorageAdapter(accountDatabaseName('maplespire-automerge'))
+  : undefined
+
 export const repo = new Repo({
   // Network is attached lazily by getRootHandle(), once the target workspace
   // is known. IndexedDB remains available immediately for offline boot.
   network: [],
-  ...(typeof indexedDB !== 'undefined'
-    ? { storage: new IndexedDBStorageAdapter(accountDatabaseName('maplespire-automerge')) }
-    : {}),
+  ...(localDocumentStorage ? { storage: localDocumentStorage } : {}),
   shareConfig: activeDocumentShare.shareConfig,
 })
+
+/**
+ * put a DiagramDoc a complete offline copy downloaded into
+ * this browser's Automerge store, so an OFFLINE open of a diagram never
+ * visited here finds it locally (`repo.find` → the storage source) and edits
+ * it like any document, its changes syncing when the server is back.
+ *
+ * Written as ONE MORE CHUNK beside whatever the store already holds for the
+ * document, keyed by its content hash: the storage source MERGES every chunk
+ * it finds (`StorageSubsystem.loadDocData`), so this can add history but
+ * never replace any — an edit this browser made offline survives, and
+ * writing the same bytes twice writes one key. Deliberately not
+ * `repo.import`, which builds a handle from these bytes ALONE and skips the
+ * stored chunks for the rest of the session.
+ *
+ * The bytes must decode as an Automerge document before they are stored: a
+ * chunk that does not load would make the document unloadable in this
+ * browser for good, online too. Returns false (stores nothing) for bytes that
+ * do not decode, or when there is no local store.
+ */
+export async function storeCopiedDocumentBytes(documentId: string, bytes: Uint8Array): Promise<boolean> {
+  return localDocumentStorage ? storeDocumentChunkIn(localDocumentStorage, documentId, bytes) : false
+}
+
+/** `storeCopiedDocumentBytes` against a given store (the test seam). */
+export async function storeDocumentChunkIn(
+  storage: Pick<StorageAdapterInterface, 'save'>,
+  documentId: string,
+  bytes: Uint8Array,
+): Promise<boolean> {
+  if (bytes.byteLength === 0) return false
+  try {
+    automergeLoad(bytes)
+  } catch {
+    return false
+  }
+  // ONE key per document, overwritten by every later copy: the copy's chunk
+  // never accumulates (a rename re-sent by the change feed used to add a whole
+  // history each time — review B5), and it is still a chunk BESIDE the local
+  // ones, merged on load, never replacing them.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      storage.save([documentId, 'incremental', COPIED_DOCUMENT_CHUNK], bytes),
+      // The IndexedDB adapter's save listens for `error` and `complete` only:
+      // a transaction ABORTED at commit (a quota failure) settles neither, and
+      // the download would wait for ever holding its lock.
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new CopiedDocumentWriteStalledError(documentId)), COPIED_DOCUMENT_WRITE_CEILING_MS)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+  return true
+}
+
+/** The key segment of the copy's chunk (`[documentId, 'incremental', this]`). */
+export const COPIED_DOCUMENT_CHUNK = 'offline-copy'
+/** How long one copied document's local write may take before it counts as
+ * failed (a stalled write never settles on its own; see above). */
+export const COPIED_DOCUMENT_WRITE_CEILING_MS = 30_000
+
+export class CopiedDocumentWriteStalledError extends Error {
+  constructor(documentId: string) {
+    super(`the local write of copied document ${documentId} did not settle (storage full?)`)
+    this.name = 'QuotaExceededError'
+  }
+}
 serializeAutomergeDocumentMessages(repo.synchronizer)
 activeDocumentShare.bindLeaseChanged((documentIds) => {
   type TargetSynchronizer = {
@@ -420,6 +492,31 @@ function rememberMaterializedRootWorkspace(ref: WorkspaceRef, url: AutomergeUrl)
   }
 }
 
+/**
+ * `landscapeId/versionId` the cached root of a `current` ref was
+ * resolved to, read without the network — the version a boot of that ref
+ * will most likely resolve to again, so the bridge can read that version's
+ * durability journals BEFORE the root resolution (`durabilityNamespace.ts`).
+ * Null for a concrete ref, with no record, or with one beside another url than
+ * the cached one (the two are written one after the other, not atomically).
+ * A guess, never evidence: the root resolution confirms it, and the bridge
+ * moves the journals when it does not.
+ */
+export function cachedRootWorkspaceKey(ref: WorkspaceRef): string | null {
+  if (ref.versionId !== CURRENT_VERSION_ID) return null
+  const url = readCachedRootUrl(ref)
+  if (!url) return null
+  try {
+    const raw = localStorage.getItem(rootWorkspaceCacheKey(ref))
+    const record = raw ? (JSON.parse(raw) as Partial<CachedRootWorkspace>) : null
+    if (!record || record.rootUrl !== url || record.landscapeId !== ref.landscapeId) return null
+    if (typeof record.versionId !== 'string' || !record.versionId || record.versionId === CURRENT_VERSION_ID) return null
+    return `${record.landscapeId}/${record.versionId}`
+  } catch {
+    return null
+  }
+}
+
 /** Restore the basis a cached root was stored with, when the record names that
  * very url and the ref's own landscape. Anything else leaves the basis alone
  * (and so does a concrete ref: `rememberResolvedWorkspace` ignores one). */
@@ -525,14 +622,14 @@ async function fetchRootUrl(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Promise<
       // nothing to compose (use AbortSignal.any if one ever does).
       const res = await rootUrlFetch(endpoint, { signal: AbortSignal.timeout(BOOT_HTTP_TIMEOUT_MS) })
         .catch((error: unknown) => {
-          // T-DIAGDEF-2: the REQUEST failed, with no answer. Typed here,
+          // the REQUEST failed, with no answer. Typed here,
           // at the fetch, so nothing the response handling below throws is
           // mistaken for an unreachable server.
           throw isRequestTransportFailure(error) ? new WorkspaceRootUnreachableError(error) : error
         })
       if (!res.ok) {
         const refused = await workspaceRootHttpError(res)
-        // T-DIAGDEF-2: behind the same-origin proxy a dead backend
+        // behind the same-origin proxy a dead backend
         // is no transport failure but a fast UNMARKED 502/503/504 — the
         // proxy's answer, not the server's (`isTransientRootFetchError`).
         throw isGatewayFailure(refused) ? new WorkspaceRootUnreachableError(refused) : refused

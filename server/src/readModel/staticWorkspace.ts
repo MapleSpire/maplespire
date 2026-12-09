@@ -94,6 +94,17 @@ export async function staticReadModelWorkspaceEpoch(
   return rows[0]?.baseline_epoch
 }
 
+/** the workspace is a summary copy still in preparation (or one
+ * that failed). The read routes answer 409 with `preparing: true`. */
+export class WorkspacePreparingError extends Error {
+  readonly status = 409
+  constructor(readonly workspace: WorkspaceKey, readonly state: string) {
+    super(`workspace ${workspace.landscapeId}/${workspace.versionId} is a copy still ${state === 'preparing' ? 'being prepared' : state}`
+      + ` (preparing)`)
+    this.name = 'WorkspacePreparingError'
+  }
+}
+
 /** A sparse draft reads the parent's pre-materialized baseline and overlays its
  * own bounded Automerge changes client-side. Ordinary static workspaces return
  * themselves. */
@@ -106,16 +117,22 @@ export async function staticReadModelQueryWorkspaceIfPresent(
   const cached = cache.get(cacheKey)
   if (cached && cached.expiresAt > Date.now()) return cached.queryKey
   if (cached) cache.delete(cacheKey)
-  const { rows } = await db.query<{ base_version_id: string | null }>(
-    `SELECT base_version_id
-     FROM read_model_static_workspaces
-     WHERE landscape_id = $1 AND version_id = $2`,
+  const { rows } = await db.query<{ base_version_id: string | null; copy_state: string | null }>(
+    `SELECT workspace.base_version_id,
+            (SELECT copy.state FROM read_model_version_copies copy
+              WHERE copy.landscape_id = workspace.landscape_id AND copy.version_id = workspace.version_id
+                AND copy.state <> 'published') AS copy_state
+     FROM read_model_static_workspaces workspace
+     WHERE workspace.landscape_id = $1 AND workspace.version_id = $2`,
     [key.landscapeId, key.versionId],
   )
   // Cache only positive identities. A new seed or draft therefore becomes
   // visible immediately; the immutable/static mapping itself is refreshed on
   // a short TTL to bound staleness after an external maintenance process.
   if (!rows.length) return undefined
+  // a copy still being built (or failed) is never served — its rows
+  // are the job's work in progress. Never cached: it is published once.
+  if (rows[0].copy_state) throw new WorkspacePreparingError(key, rows[0].copy_state)
   const baseVersionId = rows[0].base_version_id
   const queryKey = baseVersionId ? { landscapeId: key.landscapeId, versionId: baseVersionId } : key
   if (STATIC_QUERY_CACHE_TTL_MS > 0) {
@@ -184,7 +201,7 @@ async function markStaticReadModelWorkspaceInTransaction(
          created_at = now()`,
     [key.landscapeId, key.versionId, source, baseVersionId],
   )
-  // T-SUM-1: a (re-)marked workspace has a NEW baseline — the heads the fold
+  // a (re-)marked workspace has a NEW baseline — the heads the fold
   // ledger names may now be frozen `registry` shards, so the LEDGER restarts
   // with it (no fold writes into a frozen shard).
   //
@@ -199,7 +216,7 @@ async function markStaticReadModelWorkspaceInTransaction(
     `DELETE FROM read_model_registry_folds WHERE landscape_id = $1 AND version_id = $2`,
     [key.landscapeId, key.versionId],
   )
-  // T-SUM-1 milestone D: the FENCED change sets of the previous
+  // the FENCED change sets of the previous
   // baseline go with it. They are a cache of what the classic writers still
   // hold (the fence never acknowledged them, so each writer resends them on
   // its next session), and their contributions are merge bases of an older

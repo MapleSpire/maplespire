@@ -1,4 +1,4 @@
-# gitleaks configuration (V0-12).
+# gitleaks configuration.
 #
 # `useDefault` keeps the whole upstream ruleset. Allowlists below are
 # NARROW: each one excuses one specific, documented fake value, so a real
@@ -64,3 +64,9 @@ regexes = ['''^d/(incremental|snapshot)/[A-Za-z0-9]+$''']
 [[allowlists]]
 description = "Icon catalog JSON key read as a LinkedIn client id"
 regexes = ['''^compatibleWith$''']
+
+# A localStorage key NAME in src/lib/automerge/mintedIdReserve.ts
+# (`CURSOR_KEY = 'mintedIds/cursor'`), read as a generic API key.
+[[allowlists]]
+description = "Minted-id reserve storage key name"
+regexes = ['''^mintedIds/cursor$''']

@@ -46,6 +46,8 @@ import { useObjectExplorer, type ExplorerVisualRow } from '../diagram/useObjectE
 import { defaultShapeSize } from '../../lib/shapeDefaults'
 import { showsExternalUsage } from './externalUsage'
 import { OverrideRowMarker } from '../layout/EpochOverrideMarkers'
+import { OfflineCopyBanner } from '../common/OfflineCopyBanner'
+import { useOfflineCopyStamp } from '../../lib/offline/useOfflineCopyStamp'
 
 const typeIcons: Record<string, React.ElementType> = {
   actor: User,
@@ -187,6 +189,8 @@ export function ModelObjectsTable({
     () => explorerRowsToTableRows(explorer.rows, explorer.searchMode),
     [explorer.rows, explorer.searchMode],
   )
+  const pageCoverage = explorer.searchMode ? explorer.searchPage.coverage : explorer.treeRoot?.coverage
+  const offlineCopyStamp = useOfflineCopyStamp(pageCoverage)
   const explorerTotal = explorer.searchMode ? explorer.searchPage.total : explorer.treeRoot?.total
   const explorerRefreshing = rows.length > 0 && (
     explorer.searchMode
@@ -344,11 +348,18 @@ export function ModelObjectsTable({
         }}
         onDragEnd={finishDrag}
       >
-        {(explorer.searchMode ? explorer.searchPage.coverage : explorer.treeRoot?.coverage) === 'working-set' && (
+        {pageCoverage === 'working-set' && (
           <div className="sticky top-0 z-20 mx-auto mt-2 flex w-fit items-center gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-[11px] text-warning-text">
             <WifiOff className="h-3.5 w-3.5" />
             {t('diagramChrome.addShape.partialOffline')}
           </div>
+        )}
+        {offlineCopyStamp && (
+          <OfflineCopyBanner
+            stamp={offlineCopyStamp}
+            testId="model-objects-complete-offline"
+            className="sticky top-0 z-20 mx-auto mt-2 w-fit text-[11px]"
+          />
         )}
         {(explorer.searchMode ? explorer.searchPage.loading : explorer.treeRoot?.loading) && rows.length === 0 && (
           <div className="absolute inset-0 z-20 flex items-center justify-center gap-2 bg-surface-50/80 text-[12px] text-fg-subtle">

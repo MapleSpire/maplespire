@@ -851,6 +851,270 @@ describe.skipIf(!TEST_DATABASE_URL)('workspace fsck (live Postgres + real storag
     expect(twin).toBeDefined()
     expect(twin!.workspaces.map((w) => w.landscapeId).sort()).toEqual(['L-twin-a', 'L-twin-b'])
   })
+
+  describe('the static-plane checks and alerts: the static plane, through fsckWorkspace, on FAULTY corpora', () => {
+    /** A provisioned workspace on the static plane, every admitted document
+     * allow-listed (the root as `root`, the rest with `kindOf`), the static
+     * row backdated so the seal is OWED. */
+    async function staticWorkspace(landscapeId: string, kindOf: (documentId: string) => string = () => 'registry') {
+      const key = { landscapeId, versionId: 'V1' }
+      const rootUrl = await provision(landscapeId, 'V1')
+      const root = await findReadyDocument<Record<string, unknown>>(repo, rootUrl)
+      root.change((doc) => { doc.registrySummaryOnly = true })
+      await repo.flush([root.documentId])
+      await db.pool.query(
+        `INSERT INTO read_model_static_workspaces (landscape_id, version_id, source, created_at)
+         VALUES ($1, $2, 'promoted', now() - interval '10 days')`,
+        [landscapeId, 'V1'],
+      )
+      await db.pool.query(
+        `INSERT INTO read_model_static_documents (landscape_id, version_id, document_id, kind)
+         SELECT landscape_id, version_id, document_id,
+                CASE WHEN document_id = $3 THEN 'root' ELSE 'registry' END
+           FROM automerge_document_workspace WHERE landscape_id = $1 AND version_id = $2`,
+        [landscapeId, 'V1', documentIdOf(rootUrl)],
+      )
+      const metaId = documentIdOf(root.doc()!.modelMetaUrl as string)
+      await db.pool.query(
+        `UPDATE read_model_static_documents SET kind = $4 WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+        [landscapeId, 'V1', metaId, kindOf(metaId)],
+      )
+      return { key, rootUrl, metaId }
+    }
+    const fsckFindings = async (key: { landscapeId: string; versionId: string }, rootUrl: string, check: string) => {
+      const report = await fsckWorkspace(db.pool, repo, key, rootUrl)
+      expect(report.checksRun, `${check} must RUN`).toContain(check)
+      return { report, findings: report.findings.filter((f) => f.check === check) }
+    }
+
+    it('static-watermark-coverage: a PROJECTED allow-listed document with no certificate row is reported; certified, pending or contentless ones are not', async () => {
+      const { key, rootUrl, metaId } = await staticWorkspace('L-wm', () => 'model-meta')
+      // Projected (revision 2 of 2), content in storage, no watermark row.
+      await db.pool.query(
+        `INSERT INTO read_model_static_document_queue (landscape_id, version_id, document_id, revision, projected_revision)
+         VALUES ($1, $2, $3, 2, 2)`, [key.landscapeId, key.versionId, metaId])
+      // Projected but with NO content (GC took it): not owed a certificate.
+      await db.pool.query(
+        `INSERT INTO read_model_static_documents (landscape_id, version_id, document_id, kind) VALUES ($1, $2, 'gone-doc', 'diagram')`,
+        [key.landscapeId, key.versionId])
+      await db.pool.query(
+        `INSERT INTO read_model_static_document_queue (landscape_id, version_id, document_id, revision, projected_revision)
+         VALUES ($1, $2, 'gone-doc', 1, 1)`, [key.landscapeId, key.versionId])
+
+      const faulty = await fsckFindings(key, rootUrl, 'static-watermark-coverage')
+      expect(faulty.findings).toHaveLength(1)
+      expect(faulty.findings[0].detail).toContain(metaId)
+      expect(faulty.findings[0].detail).not.toContain('gone-doc')
+
+      // A revision PENDING is in flight, not uncovered.
+      await db.pool.query(
+        `UPDATE read_model_static_document_queue SET revision = 3 WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+        [key.landscapeId, key.versionId, metaId])
+      expect((await fsckFindings(key, rootUrl, 'static-watermark-coverage')).findings).toEqual([])
+      // Projected again, and CERTIFIED — even a refusal 0 is a certificate row.
+      await db.pool.query(
+        `UPDATE read_model_static_document_queue SET projected_revision = 3 WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+        [key.landscapeId, key.versionId, metaId])
+      expect((await fsckFindings(key, rootUrl, 'static-watermark-coverage')).findings).toHaveLength(1)
+      await db.pool.query(
+        `INSERT INTO read_model_document_watermarks (landscape_id, version_id, document_id, projected_watermark) VALUES ($1, $2, $3, 0)`,
+        [key.landscapeId, key.versionId, metaId])
+      expect((await fsckFindings(key, rootUrl, 'static-watermark-coverage')).findings).toEqual([])
+    })
+
+    it('static-seal-dated: never built, stale, and DIFFERS are reported with the queue on; a fresh seal is clean and dated in the headline', async () => {
+      const previous = process.env.STATIC_COLD_BUILD_QUEUE
+      process.env.STATIC_COLD_BUILD_QUEUE = 'on'
+      try {
+        const { key, rootUrl } = await staticWorkspace('L-seal')
+        const never = await fsckFindings(key, rootUrl, 'static-seal-dated')
+        expect(never.findings.map((f) => f.detail).join('\n')).toContain('no static cold build has run')
+        expect(never.report.staticSealAgeMs).toBeNull()
+
+        const recordRun = (outcome: string, sealedAgo: string | null) => db.pool.query(
+          `INSERT INTO read_model_static_cold_builds
+             (landscape_id, version_id, outcome, sealed, report, duration_ms, started_at, finished_at, sealed_at)
+           VALUES ($1, $2, $3, $4, '{}'::jsonb, 1, now(), now() - $5::interval, now() - $5::interval)
+           ON CONFLICT (landscape_id, version_id) DO UPDATE SET
+             outcome = EXCLUDED.outcome, sealed = EXCLUDED.sealed, sealed_at = EXCLUDED.sealed_at,
+             finished_at = EXCLUDED.finished_at`,
+          [key.landscapeId, key.versionId, outcome, sealedAgo !== null, sealedAgo ?? '0 seconds'],
+        ).then(async () => {
+          if (sealedAgo === null) {
+            await db.pool.query(`UPDATE read_model_static_cold_builds SET sealed_at = NULL WHERE landscape_id = $1`, [key.landscapeId])
+          }
+        })
+
+        await recordRun('equal', '4 days')
+        const stale = await fsckFindings(key, rootUrl, 'static-seal-dated')
+        expect(stale.findings).toHaveLength(1)
+        expect(stale.findings[0].detail).toContain('96 h old')
+
+        await recordRun('inconclusive', null)
+        expect((await fsckFindings(key, rootUrl, 'static-seal-dated')).findings[0]?.detail).toContain('ever SEALED')
+
+        await recordRun('equal', '1 hour')
+        const fresh = await fsckFindings(key, rootUrl, 'static-seal-dated')
+        expect(fresh.findings).toEqual([])
+        expect(fresh.report.staticSealAgeMs).toBeGreaterThanOrEqual(3_600_000)
+        expect(fresh.report.staticSealAgeMs).toBeLessThan(3_700_000)
+
+        // A content-only `differs` that SEALED (ids equal) is healthy data; one
+        // that could not seal (ids apart) is reported.
+        await recordRun('differs', '1 hour')
+        expect((await fsckFindings(key, rootUrl, 'static-seal-dated')).findings).toEqual([])
+        await recordRun('differs', null)
+        await db.pool.query(`UPDATE read_model_static_cold_builds SET sealed_at = now() - interval '1 hour' WHERE landscape_id = $1`, [key.landscapeId])
+        expect((await fsckFindings(key, rootUrl, 'static-seal-dated')).findings[0]?.detail).toContain('ids DIFFER')
+
+        // A sealed row written BEFORE the column (sealed_at NULL) is dated by
+        // its finished_at; an older build that sealed after the column dates
+        // it by the newer of the two (GREATEST).
+        await db.pool.query(
+          `UPDATE read_model_static_cold_builds SET outcome = 'equal', sealed = true, sealed_at = NULL,
+                  finished_at = now() - interval '4 days' WHERE landscape_id = $1`, [key.landscapeId])
+        const legacy = await fsckFindings(key, rootUrl, 'static-seal-dated')
+        expect(legacy.findings[0]?.detail).toContain('96 h old')
+        await db.pool.query(
+          `UPDATE read_model_static_cold_builds SET sealed_at = now() - interval '5 days', finished_at = now() - interval '1 hour'
+            WHERE landscape_id = $1`, [key.landscapeId])
+        const mixed = await fsckFindings(key, rootUrl, 'static-seal-dated')
+        expect(mixed.findings).toEqual([])
+        expect(mixed.report.staticSealAgeMs).toBeLessThan(3_700_000)
+
+        // SCOPED to this version: another version's fresh seal of the same
+        // landscape does not date this one (QA lens Q24b).
+        await db.pool.query(
+          `UPDATE read_model_static_cold_builds SET sealed_at = now() - interval '5 days', finished_at = now() - interval '5 days'
+            WHERE landscape_id = $1`, [key.landscapeId])
+        await db.pool.query(
+          `INSERT INTO read_model_static_workspaces (landscape_id, version_id, source) VALUES ($1, 'V2', 'promoted')`, [key.landscapeId])
+        await db.pool.query(
+          `INSERT INTO read_model_static_cold_builds (landscape_id, version_id, outcome, sealed, report, duration_ms, started_at, sealed_at)
+           VALUES ($1, 'V2', 'equal', true, '{}'::jsonb, 1, now(), now())`, [key.landscapeId])
+        expect((await fsckFindings(key, rootUrl, 'static-seal-dated')).findings[0]?.detail).toContain('120 h old')
+      } finally {
+        if (previous === undefined) delete process.env.STATIC_COLD_BUILD_QUEUE
+        else process.env.STATIC_COLD_BUILD_QUEUE = previous
+      }
+    })
+
+    it('static-seal-dated: with the queue off and no build ever, a does-not-apply skip — the run is not made incomplete', async () => {
+      const previous = process.env.STATIC_COLD_BUILD_QUEUE
+      delete process.env.STATIC_COLD_BUILD_QUEUE
+      try {
+        const { key, rootUrl } = await staticWorkspace('L-seal-off')
+        const report = await fsckWorkspace(db.pool, repo, key, rootUrl)
+        expect(report.checksSkipped.find((entry) => entry.check === 'static-seal-dated')?.reason).toMatch(/^cold build queue off/)
+        expect(report.status).not.toBe('incomplete')
+      } finally {
+        if (previous !== undefined) process.env.STATIC_COLD_BUILD_QUEUE = previous
+      }
+    })
+
+    it('static-seal-dated WIRING: a workspace younger than the bound is not owed a seal, and a sparse draft is a does-not-apply skip (QA lens Q18/Q19)', async () => {
+      const previous = process.env.STATIC_COLD_BUILD_QUEUE
+      process.env.STATIC_COLD_BUILD_QUEUE = 'on'
+      try {
+        const young = await staticWorkspace('L-seal-young')
+        await db.pool.query(`UPDATE read_model_static_workspaces SET created_at = now() - interval '1 hour' WHERE landscape_id = 'L-seal-young'`)
+        expect((await fsckFindings(young.key, young.rootUrl, 'static-seal-dated')).findings).toEqual([])
+
+        const draft = await staticWorkspace('L-seal-draft')
+        await db.pool.query(`UPDATE read_model_static_workspaces SET base_version_id = 'V0' WHERE landscape_id = 'L-seal-draft'`)
+        const report = await fsckWorkspace(db.pool, repo, draft.key, draft.rootUrl)
+        expect(report.checksSkipped.find((entry) => entry.check === 'static-seal-dated')?.reason).toMatch(/^sparse draft workspace/)
+        expect(report.findings.filter((f) => f.check === 'static-seal-dated')).toEqual([])
+      } finally {
+        if (previous === undefined) delete process.env.STATIC_COLD_BUILD_QUEUE
+        else process.env.STATIC_COLD_BUILD_QUEUE = previous
+      }
+    })
+
+    it('static-watermark-coverage and static-allow-list-growth are SCOPED: per document, per version, and by CONTENT (QA lens Q14/Q23/Q24)', async () => {
+      const { key, rootUrl, metaId } = await staticWorkspace('L-scope', () => 'model-meta')
+      // Two projected documents; only the root carries a certificate. The
+      // ModelMeta must still be reported (a certificate covers its own document).
+      const rootId = documentIdOf(rootUrl)
+      await db.pool.query(
+        `INSERT INTO read_model_static_document_queue (landscape_id, version_id, document_id, revision, projected_revision)
+         VALUES ($1, $2, $3, 1, 1), ($1, $2, $4, 1, 1)`, [key.landscapeId, key.versionId, metaId, rootId])
+      await db.pool.query(
+        `INSERT INTO read_model_document_watermarks (landscape_id, version_id, document_id, projected_watermark) VALUES ($1, $2, $3, 7)`,
+        [key.landscapeId, key.versionId, rootId])
+      const covered = await fsckFindings(key, rootUrl, 'static-watermark-coverage')
+      expect(covered.findings).toHaveLength(1)
+      expect(covered.findings[0].detail).toContain(metaId)
+      expect(covered.findings[0].detail).not.toContain(rootId)
+
+      // A document whose ONLY storage row is a sync-state marker has no
+      // content: dead for the growth check, not owed a certificate.
+      await db.pool.query(`INSERT INTO automerge_storage (key, data) VALUES ('ghost-doc/sync-state/peer-1', '\\x00'::bytea)`)
+      await db.pool.query(
+        `INSERT INTO read_model_static_documents (landscape_id, version_id, document_id, kind)
+         SELECT $1, $2, 'ghost-doc', 'diagram' UNION ALL
+         SELECT $1, $2, 'dead-' || n, 'diagram' FROM generate_series(1, 64) AS n`, [key.landscapeId, key.versionId])
+      await db.pool.query(
+        `INSERT INTO read_model_static_document_queue (landscape_id, version_id, document_id, revision, projected_revision)
+         VALUES ($1, $2, 'ghost-doc', 1, 1)`, [key.landscapeId, key.versionId])
+      const ghost = await fsckFindings(key, rootUrl, 'static-allow-list-growth')
+      expect(ghost.findings[0]?.detail).toMatch(/^65 of /)
+      expect((await fsckFindings(key, rootUrl, 'static-watermark-coverage')).findings[0]?.detail).not.toContain('ghost-doc')
+      await db.pool.query(`DELETE FROM read_model_static_documents WHERE landscape_id = $1 AND document_id = 'ghost-doc'`, [key.landscapeId])
+      expect((await fsckFindings(key, rootUrl, 'static-allow-list-growth')).findings).toEqual([])
+
+      // ANOTHER VERSION of the same landscape with 65 dead rows: not this one's.
+      await db.pool.query(`INSERT INTO read_model_static_workspaces (landscape_id, version_id, source) VALUES ($1, 'V2', 'promoted')`, [key.landscapeId])
+      await db.pool.query(
+        `INSERT INTO read_model_static_documents (landscape_id, version_id, document_id, kind)
+         SELECT $1, 'V2', 'v2-dead-' || n, 'diagram' FROM generate_series(1, 65) AS n`, [key.landscapeId])
+      expect((await fsckFindings(key, rootUrl, 'static-allow-list-growth')).findings).toEqual([])
+    })
+
+    it('static-allow-list-growth: 65 dead allow-list rows against a handful of live documents are reported; removed, the check is clean', async () => {
+      const { key, rootUrl } = await staticWorkspace('L-growth', () => 'model-meta')
+      const clean = await fsckFindings(key, rootUrl, 'static-allow-list-growth')
+      expect(clean.findings).toEqual([])
+      await db.pool.query(
+        `INSERT INTO read_model_static_documents (landscape_id, version_id, document_id, kind)
+         SELECT $1, $2, 'dead-' || n, 'diagram' FROM generate_series(1, 65) AS n`,
+        [key.landscapeId, key.versionId])
+      const grown = await fsckFindings(key, rootUrl, 'static-allow-list-growth')
+      expect(grown.findings).toHaveLength(1)
+      expect(grown.findings[0].detail).toMatch(/^65 of \d+ read_model_static_documents rows are dead/)
+      expect(grown.findings[0].detail).toContain('diagram 65')
+      await db.pool.query(
+        `DELETE FROM read_model_static_documents WHERE landscape_id = $1 AND version_id = $2 AND document_id LIKE 'dead-%'`,
+        [key.landscapeId, key.versionId])
+      expect((await fsckFindings(key, rootUrl, 'static-allow-list-growth')).findings).toEqual([])
+    })
+
+    it('registry-head-bounded: a current registry write head above the ceiling, read from the REAL document', async () => {
+      const previous = process.env.AM_REGISTRY_HEAD_CEILING
+      process.env.AM_REGISTRY_HEAD_CEILING = '2'
+      try {
+        const { key, rootUrl } = await staticWorkspace('L-headsize')
+        const rootHandle = await findReadyDocument<{ shardUrls?: string[]; registryWriteUrl?: string }>(repo, rootUrl)
+        const head = repo.create<{ diagrams: Record<string, { id: string }> }>({
+          diagrams: { a: { id: 'a' }, b: { id: 'b' }, c: { id: 'c' } },
+        })
+        await repo.flush([head.documentId])
+        rootHandle.change((doc) => {
+          doc.shardUrls = [...(doc.shardUrls ?? []), head.url]
+          doc.registryWriteUrl = head.url
+        })
+        await repo.flush([rootHandle.documentId])
+        const over = await fsckFindings(key, rootUrl, 'registry-head-bounded')
+        expect(over.findings).toHaveLength(1)
+        expect(over.findings[0].detail).toContain('3 diagrams')
+        process.env.AM_REGISTRY_HEAD_CEILING = '3'
+        expect((await fsckFindings(key, rootUrl, 'registry-head-bounded')).findings).toEqual([])
+      } finally {
+        if (previous === undefined) delete process.env.AM_REGISTRY_HEAD_CEILING
+        else process.env.AM_REGISTRY_HEAD_CEILING = previous
+      }
+    })
+  })
 })
 
 /**
@@ -1178,7 +1442,7 @@ describe.skipIf(!TEST_DATABASE_URL)('durability witness freshness (live Postgres
     expect((payload.connections.c1 as { toId: string }).toId).toBe('o2')
   })
 
-  it('T-SUM-2b: the payload names exactly the asked batches the server acknowledged, in THIS workspace, any status', async () => {
+  it('the arrival-watermark work: the payload names exactly the asked batches the server acknowledged, in THIS workspace, any status', async () => {
     // The replay's proof that a stamped write LANDED once its segment is out
     // of sight. A row of another workspace must never answer, and an id no
     // row names must be absent — the client reads absence of an id as "never

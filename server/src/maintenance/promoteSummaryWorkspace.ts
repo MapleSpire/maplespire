@@ -92,6 +92,7 @@
  * a deleted shard is a repair that becomes impossible later.
  */
 
+import { getHeads } from '@automerge/automerge'
 import {
   Repo,
   generateAutomergeUrl,
@@ -118,7 +119,12 @@ import {
   releaseLifecycleApplyLock,
 } from './lifecycleApplyLock.js'
 import type { WorkspaceKey } from '../readModel/projector.js'
-import { countOrdinaryHeadRetirements } from '../readModel/ordinaryHeadForwarding.js'
+import {
+  forwardsLateWrites,
+  loadOrdinaryHeadRetirements,
+  retiredHeadLateWritesPending,
+  type OrdinaryHeadRetirement,
+} from '../readModel/ordinaryHeadForwarding.js'
 import { countModelEpochBlockers } from '../readModel/modelEpochStore.js'
 import type { Queryable } from '../readModel/types.js'
 import { collectReferencedUrls, fsckWorkspace, type WorkspaceFsckReport } from './workspaceFsck.js'
@@ -173,12 +179,16 @@ export type PromotionBlockerCode =
    * evidence-gathering and the transaction. The verdict is stale by
    * construction, so it is discarded rather than acted on. */
   | 'witness-moved'
-  /** The workspace has ordinary write-head retirement rows
-   * (`ordinaryHeadForwarding.ts`): its retired heads' late writes are carried
-   * by the ORDINARY projector's forwarder, which promotion detaches for good,
-   * and the static plane projects every segment directly. */
+  /** The workspace's ordinary write-head retirement rows
+   * (`ordinaryHeadForwarding.ts`) are in a state the static plane cannot carry
+   * — unreadable, a `folded` row, a retired head ModelMeta no longer lists,
+   * one that did not resolve, one whose late writes are not forwarded yet —
+   * or the row set MOVED while the promotion ran (a rotation). A rotated
+   * workspace whose rows are settled is promotable since the rotated-workspace promotion: the static
+   * plane forwards from the rows (`staticDeltaProjector.ts`,
+   * `forwardOrdinaryRetiredHead`). */
   | 'ordinary-head-retirements'
-  /** G4-16f: an epoch roll is in flight, or a superseded epoch's documents
+  /** an epoch roll is in flight, or a superseded epoch's documents
    * are still live (their late writes are carried by the epoch forwarder,
    * which the static plane does not run). */
   | 'model-epoch-late-writes'
@@ -457,7 +467,7 @@ export function buildPromotionAllowList(input: AllowListInput): {
   if (legacy) put(legacy, 'model-legacy')
   const metaUrl = oneUrl(root.modelMetaUrl)
   if (metaUrl) put(metaUrl, 'model-meta')
-  // T-SUM-1: client registry inboxes (a re-promotion after a demotion finds
+  // client registry inboxes (a re-promotion after a demotion finds
   // them claimed). WRITABLE, never baseline: their clients keep writing them.
   for (const url of urlList(modelMetaRaw?.registryInboxUrls)) put(url, 'registry-inbox')
 
@@ -500,6 +510,146 @@ export function assertWriteHeadIsWritable(entries: readonly AllowListEntry[], wr
 }
 
 // ============================================================================
+// Ordinary write-head retirements
+// ============================================================================
+
+/**
+ * What the promotion needs to know about the workspace's ordinary write-head
+ * retirement rows (`ordinaryHeadForwarding.ts`). Each list names rows as
+ * `collection:documentId`.
+ *
+ * Since the rotated-workspace promotion the static plane carries the late writes of a head with a
+ * forwarding row (`retired`, with H_r) from `forwarded_heads ?? H_r`. What it
+ * cannot carry is refused:
+ *
+ *  - `folded`: a head the ordinary chain fold merged into a product. ModelMeta
+ *    no longer lists it, so the allow-list built from ModelMeta would not
+ *    cover it and the static plane would never watch it, while its late
+ *    writes are still to be forwarded (and the product's marker means
+ *    nothing to the static plane);
+ *  - `unlisted`: a forwarding head ModelMeta does not list — the same hole;
+ *  - `unresolved`: a forwarding head whose document did not resolve, so the
+ *    next check could not run;
+ *  - `current`: a forwarding row naming the CURRENT head — a rotation that
+ *    crashed between its row and its repoint (`ordinaryHeadRotator.ts` step
+ *    7). Harmless on the ordinary plane, where the next rotation's upsert
+ *    rewrites H_r; the static plane never rewrites it, and once its own
+ *    rotation retires that head the row path would forward from the STALE
+ *    H_r: every write the head took while current reads as late, and the
+ *    three-way merge undoes a later revert of any such field. The remedy is the
+ *    ordinary rotator finishing a rotation of that head (it stays due);
+ *  - `pending`: a listed, non-current forwarding head whose live heads differ
+ *    from `forwarded_heads ?? H_r` — late writes the ordinary forwarder has
+ *    not carried yet. Refused so that the operator sees them; not the only
+ *    guard any more: step 3 enrols every listed forwarding head in the static
+ *    queue (`forwarding`), so the static plane runs one pass of each at
+ *    attach and carries what any of them still holds — including a write
+ *    that lands after this verdict and before the commit, which neither the
+ *    ordinary forwarder (fenced off) nor a storage enqueue (the static rows
+ *    are not visible yet) would carry.
+ *
+ * An `admitted` row forwards nothing on either plane (no production writer
+ * writes one).
+ *
+ * `identity` is one string per row (collection, document, status, H_r),
+ * sorted: what the re-reads under the lock and inside step 3 compare. A
+ * rotation that commits meanwhile adds a row, or moves the H_r of the row a
+ * crashed rotation left — either way the allow-list built from the earlier
+ * ModelMeta misses the head it published.
+ */
+export interface OrdinaryRetirementFacts {
+  rows: number
+  identity: string[]
+  folded: string[]
+  unlisted: string[]
+  unresolved: string[]
+  current: string[]
+  pending: string[]
+  /** Document ids of the listed, non-current forwarding heads: what step 3
+   * enrols in the static queue. */
+  forwarding: string[]
+}
+
+/** The comparable identity of a set of retirement rows (see
+ * {@link OrdinaryRetirementFacts}). */
+export function ordinaryRetirementIdentity(rows: Iterable<OrdinaryHeadRetirement>): string[] {
+  return [...rows]
+    .map((row) => `${row.collection}:${row.documentId}:${row.status}:${[...(row.retirementHeads ?? [])].sort().join(',')}`)
+    .sort()
+}
+
+async function gatherOrdinaryRetirementFacts(args: {
+  db: Queryable
+  repo: Repo
+  workspace: WorkspaceKey
+  modelMeta: Record<string, unknown> | undefined
+  resolveTimeoutMs: number
+}): Promise<OrdinaryRetirementFacts> {
+  const rows = await loadOrdinaryHeadRetirements(args.db, args.workspace)
+  const facts: OrdinaryRetirementFacts = {
+    rows: rows.size,
+    identity: ordinaryRetirementIdentity(rows.values()),
+    folded: [],
+    unlisted: [],
+    unresolved: [],
+    current: [],
+    pending: [],
+    forwarding: [],
+  }
+  if (!rows.size) return facts
+  const meta = args.modelMeta ? withMetaUrlView(args.modelMeta) : undefined
+  const listed = {
+    object: new Set(urlList(meta?.editsObjectShardUrls).map(documentIdOf)),
+    connection: new Set(urlList(meta?.editsConnectionShardUrls).map(documentIdOf)),
+  }
+  const current = {
+    object: oneUrl(meta?.editsObjectShardUrl) ? documentIdOf(oneUrl(meta?.editsObjectShardUrl)!) : null,
+    connection: oneUrl(meta?.editsConnectionShardUrl) ? documentIdOf(oneUrl(meta?.editsConnectionShardUrl)!) : null,
+  }
+  for (const row of rows.values()) {
+    const name = `${row.collection}:${row.documentId}`
+    if (row.status === 'folded') { facts.folded.push(name); continue }
+    if (!forwardsLateWrites(row)) continue
+    if (!listed[row.collection].has(row.documentId)) { facts.unlisted.push(name); continue }
+    if (current[row.collection] === row.documentId) { facts.current.push(name); continue }
+    facts.forwarding.push(row.documentId)
+    const handle = await findReadyDocument<unknown>(
+      args.repo, `automerge:${row.documentId}`, args.resolveTimeoutMs,
+    ).catch(() => null)
+    const doc = handle?.doc()
+    if (!doc) { facts.unresolved.push(name); continue }
+    if (retiredHeadLateWritesPending(row, getHeads(doc as never))) facts.pending.push(name)
+  }
+  return facts
+}
+
+/** Owe one static pass for each of `documentIds`: the
+ * queue row the storage enqueue would have written, at revision 1. A row
+ * already there is moved PAST what it projected, never left as it is: the
+ * queue has no foreign key and a demotion keeps it, so a head that was a
+ * static segment in an earlier static period carries a SETTLED row into a
+ * re-promotion, and "do nothing" would owe it nothing (locks/QA lens, round
+ * 2, measured). The shape of `reopenDiagramDocuments`. */
+async function enrolForwardingHeads(db: Queryable, key: WorkspaceKey, documentIds: readonly string[]): Promise<void> {
+  if (!documentIds.length) return
+  await db.query(
+    `INSERT INTO read_model_static_document_queue (
+       landscape_id, version_id, document_id, revision, projected_revision, enqueued_at
+     )
+     SELECT $1, $2, document_id, 1, 0, now() FROM unnest($3::text[]) AS document_id
+     ON CONFLICT (landscape_id, version_id, document_id) DO UPDATE SET
+       revision = GREATEST(read_model_static_document_queue.revision,
+                           read_model_static_document_queue.projected_revision) + 1,
+       enqueued_at = now()`,
+    [key.landscapeId, key.versionId, [...documentIds]],
+  )
+}
+
+const sameIdentity = (left: readonly string[], right: readonly string[]): boolean => (
+  left.length === right.length && left.every((entry, index) => entry === right[index])
+)
+
+// ============================================================================
 // Preconditions — PURE
 // ============================================================================
 
@@ -525,10 +675,11 @@ export interface PromotionFacts {
   /** `id -> docUrl` read from `ro_diagrams`. */
   readModelDiagrams: ReadonlyMap<string, string> | null
   unresolvedRegistryShards: readonly string[]
-  /** Rows in `read_model_ordinary_head_retirements` for this workspace, any
-   * status; `null` when they could not be counted — never read as zero. */
-  ordinaryHeadRetirements: number | null
-  /** G4-16f: an epoch roll in flight plus the superseded epoch documents
+  /** The workspace's `read_model_ordinary_head_retirements` rows, as the
+   * static plane will meet them; `null` when they could not be read — never
+   * read as none. */
+  ordinaryHeadRetirements: OrdinaryRetirementFacts | null
+  /** an epoch roll in flight plus the superseded epoch documents
    * still live (late-write sources); `null` when they could not be counted. */
   modelEpochBlockers: number | null
 }
@@ -700,22 +851,46 @@ export function evaluatePromotionPreconditions(facts: PromotionFacts): Promotion
 
   // ── ordinary writer-head rotation ─────────────────────────────────────────
   // A rotated ordinary workspace keeps its retired heads listed, and a client
-  // offline across the rotation keeps writing into one. The ordinary
-  // projector forwards those writes into the current head
-  // (`ordinaryHeadForwarding.ts`); the static plane knows nothing of the rows
-  // and would project the retired head directly, where a whole entity in the
-  // current head hides the late field edit. Refused until the static plane
-  // learns the rows — not a state this promotion can repair.
-  if (facts.ordinaryHeadRetirements === null) {
+  // offline across the rotation keeps writing into one. Since the rotated-workspace promotion the
+  // static plane reads the rows and forwards those writes into its current
+  // head from `forwarded_heads ?? H_r` (`staticDeltaProjector.ts`,
+  // `forwardOrdinaryRetiredHead`), so a rotated workspace is promotable. Only
+  // the row states it cannot carry are refused (see
+  // {@link OrdinaryRetirementFacts}).
+  const retirements = facts.ordinaryHeadRetirements
+  if (retirements === null) {
     block('ordinary-head-retirements', 'read_model_ordinary_head_retirements could not be read, so it is not known '
-      + 'whether a retired write head still depends on the ordinary forwarder')
-  } else if (facts.ordinaryHeadRetirements > 0) {
-    block('ordinary-head-retirements', `${facts.ordinaryHeadRetirements} ordinary write head(s) were retired by `
-      + 'rotation (AM_ORDINARY_HEAD_ROTATION): their late writes are forwarded by the ordinary projector, which '
-      + 'promotion detaches, and the static plane would project them directly. Promotion of a rotated '
-      + 'workspace is not supported.')
+      + 'whether a retired write head still has late writes the static plane could not carry')
+  } else {
+    if (retirements.folded.length) {
+      block('ordinary-head-retirements', `${retirements.folded.length} retired ordinary write head(s) were FOLDED by `
+        + `the ordinary chain fold (${sample(retirements.folded)}): ModelMeta no longer lists them, so the `
+        + 'allow-list would not cover them and the static plane would never carry their late writes. '
+        + 'Promotion of a workspace with an ordinary chain fold is not supported.')
+    }
+    if (retirements.unlisted.length) {
+      block('ordinary-head-retirements', `${retirements.unlisted.length} retired ordinary write head(s) still forward `
+        + `late writes but are not listed in ModelMeta (${sample(retirements.unlisted)}): the allow-list would not `
+        + 'cover them and the static plane would never watch them.')
+    }
+    if (retirements.unresolved.length) {
+      block('ordinary-head-retirements', `${retirements.unresolved.length} retired ordinary write head(s) did not `
+        + `resolve (${sample(retirements.unresolved)}), so it is not known whether `
+        + 'they hold late writes not forwarded yet.')
+    }
+    if (retirements.current.length) {
+      block('ordinary-head-retirements', `${retirements.current.length} forwarding retirement row(s) name the CURRENT `
+        + `write head (${sample(retirements.current)}): a rotation crashed between its row and its repoint. The static `
+        + 'plane would forward from that stale H_r once it retires the head, and undo later reverts. Let the ordinary '
+        + 'rotator finish a rotation of that head (it stays due while AM_ORDINARY_HEAD_ROTATION is on), then re-run.')
+    }
+    if (retirements.pending.length) {
+      block('ordinary-head-retirements', `${retirements.pending.length} retired ordinary write head(s) hold late `
+        + `writes the ordinary forwarder has not carried yet (${sample(retirements.pending)}). Let the ordinary `
+        + 'projector forward them (its next pass of each head), so the promotion hands over settled rows, then re-run.')
+    }
   }
-  // G4-16f epochs: a superseded epoch's documents still receive
+  // the model-epoch design epochs: a superseded epoch's documents still receive
   // late writes that only the epoch forwarder carries, into base shards the
   // static plane would then fence; and a roll in flight is about to rewrite
   // the root. Refused until the workspace's superseded epochs have retired.
@@ -977,7 +1152,7 @@ function applyRootShape(handle: DocHandle<Record<string, unknown>>, next: Worksp
   const fields = next as unknown as Record<string, unknown>
   handle.change((doc) => {
     for (const field of ROOT_SHAPE_FIELDS) {
-      // G4-16f epochs (the second guard): the shape was built
+      // the model-epoch design epochs (the second guard): the shape was built
       // from a view read EARLIER, and the ModelMeta pointer is what an epoch
       // roll moves. A root that already names a ModelMeta keeps the one it
       // names NOW — re-assigning it from the earlier view would revert a
@@ -999,9 +1174,9 @@ function applyRootShape(handle: DocHandle<Record<string, unknown>>, next: Worksp
  * the write fence: an ordinary rotation committed between the evidence and the
  * fence. Rolled back and reported as the `ordinary-head-retirements` blocker. */
 class RotatedDuringPromotionError extends Error {
-  constructor(readonly retirements: number) {
-    super(`${retirements} ordinary write-head retirement row(s) committed while this promotion was applying `
-      + '(a rotation ran after the evidence was gathered). The step-3 transaction was rolled back: no static '
+  constructor(readonly before: number, readonly after: number) {
+    super(`the ordinary write-head retirement rows changed while this promotion was applying (${before} → ${after} `
+      + 'row(s): a rotation ran after the evidence was gathered). The step-3 transaction was rolled back: no static '
       + 'row, no allow-list, no fence. The minted write head is unclaimed and named by nothing.')
     this.name = 'RotatedDuringPromotionError'
   }
@@ -1034,16 +1209,19 @@ async function volatileWitnessesMoved(args: {
     staticSource: string | null
     freshness: { status: string; caughtUp: boolean; absenceProvable: boolean } | null
     registrySummaryOnly: boolean
+    /** {@link OrdinaryRetirementFacts.identity} at the verdict. */
+    retirementIdentity: readonly string[]
   }
   connectedPeers?: () => number | null | Promise<number | null>
 }): Promise<string | null> {
   const { db, workspace, rootHandle, before } = args
 
-  // A rotation committing its first row while the evidence was gathered.
-  const retirements = await countOrdinaryHeadRetirements(db, workspace)
-  if (retirements > 0) {
-    return `${retirements} ordinary write-head retirement row(s) appeared while this promotion was gathering `
-      + 'its evidence (a rotation ran). Nothing was written.'
+  // A rotation committing its row while the evidence was gathered: the
+  // allow-list was planned from a ModelMeta that does not list its child.
+  const retirements = ordinaryRetirementIdentity((await loadOrdinaryHeadRetirements(db, workspace)).values())
+  if (!sameIdentity(retirements, before.retirementIdentity)) {
+    return `the ordinary write-head retirement rows changed while this promotion was gathering its evidence `
+      + `(${before.retirementIdentity.length} → ${retirements.length} row(s): a rotation ran). Nothing was written.`
   }
 
   const staticSource = await readStaticSource(db, workspace)
@@ -1242,6 +1420,9 @@ async function runSummaryPromotion(
     },
   }
 
+  const retirementFacts = await gatherOrdinaryRetirementFacts({
+    db, repo, workspace, modelMeta, resolveTimeoutMs,
+  }).catch(() => null)
   report.blockers = evaluatePromotionPreconditions({
     rootUrl,
     root,
@@ -1257,7 +1438,7 @@ async function runSummaryPromotion(
     crdtDiagrams: materialized.diagrams,
     readModelDiagrams,
     unresolvedRegistryShards: materialized.unresolved,
-    ordinaryHeadRetirements: await countOrdinaryHeadRetirements(db, workspace).catch(() => null),
+    ordinaryHeadRetirements: retirementFacts,
     modelEpochBlockers: await countModelEpochBlockers(db, workspace).catch(() => null),
   })
   if (materialized.duplicateIds.length) {
@@ -1395,6 +1576,8 @@ async function runSummaryPromotion(
         staticSource,
         freshness: report.witnesses.freshness,
         registrySummaryOnly: root!.registrySummaryOnly === true,
+        // Non-null: a null verdict fact is a blocker, and blockers return above.
+        retirementIdentity: retirementFacts!.identity,
       },
       // A census that moved is only a reason to abort when the operator did not
       // already accept live peers.
@@ -1511,7 +1694,7 @@ async function runSummaryPromotion(
         client, workspace, PROMOTED_STATIC_SOURCE,
         mergePreservedOverlayEntries(built.entries, admittedOverlays), null,
       )
-      // T-SUM-2, MARK ONCE: every allow-listed document without a certificate
+      // the arrival-watermark work, MARK ONCE: every allow-listed document without a certificate
       // leaves the timestamp fallback for an exact one, from this statement's
       // snapshot and only where the `absenceProvable` clause covers it NOW
       // (`markStaticEntryWatermarks`). On this client, so it commits with the
@@ -1526,6 +1709,17 @@ async function runSummaryPromotion(
       // terminal (see WHY LAST below). Pinned by no test: moving it after
       // the fence stays green.
       await markStaticEntryWatermarks(client, workspace)
+      // every listed, non-current forwarding head is OWED one static
+      // pass, so the static plane forwards whatever it holds past
+      // `forwarded_heads ?? H_r` at attach. Not left to the head's next
+      // change: a late write saved between the verdict and this commit is
+      // carried by neither plane otherwise — the ordinary forwarder's commit
+      // is fenced off below, and the storage enqueue only sees a document
+      // once the static rows are visible. A pass that finds nothing
+      // acknowledges (`forwardOrdinaryRetiredHead`). Here, with the other
+      // static-plane rows, before the state row: the queue's writers take it
+      // before the state row too (`acknowledgeOnly`).
+      await enrolForwardingHeads(client, workspace, retirementFacts!.forwarding)
       // THE WRITE FENCE, LAST — and both halves of that are load-bearing.
       //
       // WHY AT ALL. Everything above hands the `ro_*` plane to the static
@@ -1559,13 +1753,15 @@ async function runSummaryPromotion(
       // it reads the sentinel as its own `expectedPrevious` and its CAS then
       // succeeds.
       await claimLifecycleWriteFence(client, workspace)
-      // THE RETIREMENT ROWS, RE-COUNTED HERE — after the fence, on this client.
+      // THE RETIREMENT ROWS, RE-READ HERE — after the fence, on this client,
+      // and compared with the verdict's (the rotated-workspace promotion: a settled rotated workspace
+      // is promotable, so "any row" is no longer the test; "the same rows"
+      // is).
       //
-      // The verdict and `volatileWitnessesMoved` counted them OUTSIDE this
+      // The verdict and `volatileWitnessesMoved` read them OUTSIDE this
       // transaction, so an ordinary rotation committing its row (and then
       // repointing ModelMeta) after those reads would be promoted: its child
-      // absent from the allow-list just built, its retired head projected
-      // directly by the static plane (phase-3 review, both lenses).
+      // absent from the allow-list just built (phase-3 review, both lenses).
       //
       // AFTER the fence, because the fence is what serializes the two: the
       // rotator's row transaction takes `read_model_projection_state` FOR
@@ -1576,8 +1772,10 @@ async function runSummaryPromotion(
       // lifecycle fence and throws. Counted before the fence, the first case
       // slips through. Both interleavings are pinned in
       // `promoteSummaryWorkspace.integration.test.ts`.
-      const lateRetirements = await countOrdinaryHeadRetirements(client, workspace)
-      if (lateRetirements > 0) throw new RotatedDuringPromotionError(lateRetirements)
+      const lateRetirements = ordinaryRetirementIdentity((await loadOrdinaryHeadRetirements(client, workspace)).values())
+      if (!sameIdentity(lateRetirements, retirementFacts!.identity)) {
+        throw new RotatedDuringPromotionError(retirementFacts!.identity.length, lateRetirements.length)
+      }
       await client.query('COMMIT')
     } catch (error) {
       // Release WITH the failure. This transaction holds FOUR row-lock sets by
@@ -1706,7 +1904,7 @@ export type DemotionBlockerCode =
   | 'peers-connected'
   | 'quiesce-unproven'
   | 'diagram-tombstones-outstanding'
-  /** T-SUM-1: a client registry inbox is not folded yet. */
+  /** a client registry inbox is not folded yet. */
   | 'registry-inbox-unfolded'
   /** Another lifecycle door holds the workspace's apply lock. */
   | 'lifecycle-in-flight'
@@ -1747,21 +1945,21 @@ export const DEMOTION_OVERRIDABLE_BLOCKERS: ReadonlySet<DemotionBlockerCode> = n
  */
 export const DEMOTION_RESURRECTION_BLOCKER: DemotionBlockerCode = 'diagram-tombstones-outstanding'
 
-/** T-SUM-1 milestone C (I4): overridable by its own flag
+/** overridable by its own flag
  * (`allowUnfoldedRegistryInboxes`) and nothing else — not the quiesce
  * checkbox, not the resurrection one: it is a third promise (unfolded
  * creations stay behind). */
 export const DEMOTION_UNFOLDED_INBOX_BLOCKER: DemotionBlockerCode = 'registry-inbox-unfolded'
 
 /**
- * T-SUM-1: what the registry fold still owes a workspace — client inboxes
+ * what the registry fold still owes a workspace — client inboxes
  * with an unacknowledged revision WHOSE DOCUMENT IS STORED here, plus head
  * rotations admitted and not published.
  *
  * Milestone C (I4): an inbox enrolled from its pointer whose document never
  * reached this server is NOT counted. "Reached" is a CONTENT chunk (snapshot
  * or incremental): a lone sync-state row (a peer that only announced it)
- * holds nothing (T-SUM-1 milestone C). Nothing of it is here to lose (its
+ * holds nothing. Nothing of it is here to lose (its
  * content lives in the browser that holds it), and counting it made one
  * synced pointer without its document block every demotion for ever.
  */
@@ -1836,7 +2034,7 @@ export interface DemotionFacts {
    * never zero.
    */
   diagramTombstones?: number | null
-  /** T-SUM-1: registry inboxes with a revision the fold has not acknowledged. */
+  /** registry inboxes with a revision the fold has not acknowledged. */
   unfoldedRegistryInboxes?: number
 }
 
@@ -1953,7 +2151,7 @@ export interface DemoteSummaryOptions {
   /** Accept that every tombstoned diagram comes back. Deliberately its own
    * flag: this is not the same promise as overriding a quiesce. */
   allowDiagramResurrection?: boolean
-  /** T-SUM-1 milestone C (I4): the operator's escape from
+  /** the operator's escape from
    * `registry-inbox-unfolded` — a fold that can never finish (a head the
    * ledger names lost for good) would otherwise block the demotion for ever.
    * Its own flag: it accepts that the diagram creations still unfolded in
@@ -2044,7 +2242,7 @@ export async function demoteSummaryWorkspace(options: DemoteSummaryOptions): Pro
     diagramTombstones = metaHandle ? new Set(deleted ?? []).size : null
   }
 
-  // T-SUM-1: client inboxes whose last revision the fold has not acknowledged,
+  // client inboxes whose last revision the fold has not acknowledged,
   // and registry head rotations not published yet. After the demotion no
   // ordinary reader looks at an inbox, nor at a head the root does not list.
   const unfoldedRegistryWork = await readUnfoldedRegistryWork(db, workspace)
@@ -2116,7 +2314,7 @@ export async function demoteSummaryWorkspace(options: DemoteSummaryOptions): Pro
     const currentSparseChildren = await readActiveSparseChildren(db, workspace)
     const sparseChildrenMoved = currentSparseChildren.length !== activeSparseChildren.length
       || currentSparseChildren.some((child, index) => child !== activeSparseChildren[index])
-    // T-SUM-1 milestone C (I3): the unfolded-registry witness too. A client
+    // the unfolded-registry witness too. A client
     // inbox revision saved between the verdict and the lock (an offline
     // session reconnecting) would otherwise be demoted away unfolded.
     const currentUnfoldedRegistryWork = await readUnfoldedRegistryWork(db, workspace)
@@ -2258,7 +2456,7 @@ export async function demoteSummaryWorkspace(options: DemoteSummaryOptions): Pro
         'DELETE FROM read_model_static_documents WHERE landscape_id = $1 AND version_id = $2',
         [workspace.landscapeId, workspace.versionId],
       )
-      // T-SUM-2: the certificates the STATIC plane wrote for documents the
+      // the certificates the STATIC plane wrote for documents the
       // ORDINARY plane never stamps (root, ModelMeta, registry, DiagramDocs,
       // the frozen non-shard baseline). Left behind, the first write to any
       // of them after the demotion would be an exact refusal no ordinary

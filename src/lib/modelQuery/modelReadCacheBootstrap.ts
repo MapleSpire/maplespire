@@ -24,6 +24,11 @@ import type {
   OfflineDownloadStatus,
 } from './idbSchema'
 import { getModelReadCacheWorker, ModelReadCacheWorkerError } from './workerClient'
+import {
+  storeCopiedDiagramDocs,
+  type CopiedDiagramDoc,
+  type CopiedDiagramDocsOutcome,
+} from '../offline/copiedDiagramDocs'
 
 import { API_BASE } from '../api/base'
 const PAGE_SIZE = 500
@@ -44,7 +49,7 @@ interface ConnectionCachePage {
 
 interface DiagramCachePage {
   projectionGeneration: number
-  items: CachedDiagramManifestInput[]
+  items: Array<CachedDiagramManifestInput & CopiedDiagramDoc>
   nextCursor: string | null
   total?: number
 }
@@ -272,14 +277,23 @@ async function buildSnapshot(
   }
   if (job.phase === 'connections') throw new Error('Connection cache page limit exceeded')
 
+  const docs: CopiedDiagramDocsOutcome = { stored: 0, missing: 0, rejected: 0 }
   for (let pageIndex = 0; job.phase === 'diagrams' && pageIndex < 100_000; pageIndex += 1) {
     throwIfAborted(signal)
     const params = workspaceParams(landscapeId, versionId)
     if (job.nextCursor) params.set('after', job.nextCursor)
+    // each diagram's DiagramDoc travels with its manifest.
+    params.set('include', 'docs')
     const page = await getPage<DiagramCachePage>('/api/model/cache/diagrams', params, signal)
     if (page.projectionGeneration !== generation) {
       throw new ProjectionChangedError('projection changed during diagram cache build')
     }
+    // BEFORE the checkpoint below: a page whose documents did not all land is
+    // fetched again on resume (the writes are idempotent, by content hash).
+    const stored = await storeCopiedDiagramDocs(page.items)
+    docs.stored += stored.stored
+    docs.missing += stored.missing
+    docs.rejected += stored.rejected
     const diagramCount = job.diagramCount + page.items.length
     const checkpoint = checkpointFor(job, {
       phase: page.nextCursor ? 'diagrams' : 'verifying',
@@ -294,7 +308,8 @@ async function buildSnapshot(
     await worker.upsertDiagramManifests({
       workspaceKey,
       generation,
-      items: page.items,
+      // The documents are in the Automerge store now; the manifest keeps none.
+      items: page.items.map(({ doc: _doc, ...manifest }) => manifest),
       downloadCheckpoint: checkpoint,
     })
     job = advanceJob(job, checkpoint)
@@ -303,6 +318,10 @@ async function buildSnapshot(
     })
   }
   if (job.phase === 'diagrams') throw new Error('Diagram cache page limit exceeded')
+  // Said, never silent: a diagram whose document did not come (a version
+  // copy's DiagramDoc not yet forked on the server) opens offline drawn from
+  // the copy but cannot be edited there.
+  console.info(JSON.stringify({ event: 'offline_copy.diagram_docs', workspaceKey, generation, ...docs }))
 
   throwIfAborted(signal)
   onProgress?.(progressForJob(job))

@@ -106,6 +106,14 @@ export type BackupManifest = {
   }
   tables: Record<string, TableInventory>
   authoritativeTables: Record<string, TableFingerprint>
+  /** The rule `authoritativeTables` and `staticPlane` were written under —
+   * see {@link FINGERPRINT_VERSION}. Absent in bundles written before the static-plane backup fingerprint,
+   * which are verified by the rule they were written under. */
+  fingerprintVersion?: number
+  /** The summary workspaces' read-model plane, per workspace. REQUIRED from
+   * fingerprint version 2: a version-2 manifest without it fails verification
+   * rather than verifying the plane as empty. */
+  staticPlane?: StaticPlaneFingerprint
   documentProbes: DocumentProbe[]
   /** Probes that did NOT load. Present, and durable, because a backup that
    * records only its successes reports on how far it got. Absent in bundles
@@ -265,6 +273,11 @@ export type RestoreVerification = {
   /** Non-null only when the caller asked for the blobs to be materialized. */
   assetsRestoredTo: string | null
   retiredWorkspaces: number
+  /** Workspaces of the static plane whose read-model rows were compared with
+   * the manifest's per-workspace fingerprints. NULL — not 0 — for a bundle
+   * written before those fingerprints existed: nothing was compared, and 0
+   * would read as "there was no summary workspace". */
+  staticWorkspaces: number | null
   /**
    * The instant this target was proved to hold no public table.
    *
@@ -355,15 +368,32 @@ export const POOL_CONNECT_TIMEOUT_MS = 30_000
  *  (`createTemporaryRestoreDatabase`'s admin pool, which stays checked out
  *  across the whole restore and cold-API phase) would be indistinguishable in a
  *  log from the four that do not. */
-function databasePool(databaseUrl: string, max: number, label: string): Pool {
+function databasePool(databaseUrl: string, max: number, label: string, sessionOptions?: string): Pool {
   const connection = parseDatabaseUrl(databaseUrl)
   return guardIdleClientErrors(new Pool({
     connectionString: databaseUrl,
     max,
     connectionTimeoutMillis: POOL_CONNECT_TIMEOUT_MS,
     ssl: connection.sslMode === 'disable' ? false : { rejectUnauthorized: true },
+    ...(sessionOptions ? { options: sessionOptions } : {}),
   }), label)
 }
+
+/** The session settings `row_to_json` text depends on, pinned for every
+ * fingerprint taken under rule 2 (the backup's snapshot transaction, and the
+ * verifier's pool for a rule-2 manifest). A rule-1 bundle is verified unpinned,
+ * as it was written. Not pinned, deliberately: `DateStyle` (JSON spells dates
+ * and timestamps in ISO whatever it says) and `lc_monetary` (no `money`
+ * column). The verifier pins through the `options` startup parameter, which a
+ * transaction-mode pgbouncer refuses — a restore target is reached directly. */
+const FINGERPRINT_SESSION_SETTINGS: ReadonlyArray<readonly [string, string]> = [
+  ['TimeZone', 'UTC'],
+  ['bytea_output', 'hex'],
+  ['IntervalStyle', 'postgres'],
+  ['extra_float_digits', '1'],
+]
+const FINGERPRINT_SESSION_OPTIONS = FINGERPRINT_SESSION_SETTINGS
+  .map(([setting, value]) => `-c ${setting}=${value}`).join(' ')
 
 /**
  * A pool onto a restore TARGET, for a post-verification step (the routing
@@ -1099,8 +1129,55 @@ export async function collectAutomergeStorageFingerprint(db: Queryable): Promise
   }
 }
 
-function isDerivedTable(table: string): boolean {
-  return table.startsWith('ro_') || table.startsWith('read_model_')
+/**
+ * The manifest's fingerprint rule. A bundle is verified by the rule it was
+ * WRITTEN under, so a bundle taken before a reclassification still restores:
+ * comparing an old manifest against today's wider table set would fail every
+ * disaster-recovery restore of a bundle older than the deploy.
+ *
+ *  - 1 (absent from the manifest): every `ro_*` and `read_model_*` table is
+ *    derived — schema and row count only.
+ *  - 2: only `ro_*` is derived at table level — see
+ *    {@link isDerivedTable} — and every summary workspace's read-model rows
+ *    are fingerprinted per workspace (`staticPlane`).
+ */
+export const FINGERPRINT_VERSION = 2
+
+/**
+ * Derived = checked by schema and row count only. Under rule 2 that is `ro_*`
+ * and NOTHING else.
+ *
+ * Every `read_model_*` table is hashed. Most of them are durable protocol
+ * state no rebuild restores — the static plane authority and its allow-list,
+ * overlay segments and rotations, registry folds, fenced changes (whose
+ * `change` bytes exist nowhere else), head retirements, chain folds, model
+ * epochs — and the prefix rule this replaced verified all of them by row count
+ * alone. The rest LOOK rebuildable and are not safely so: the sealed-product
+ * cache is served by the cold build without checking its values
+ * (`readModel/sealedProductCache.ts`, "never the values"), so a restore that
+ * rewrote one entity, count unchanged, would rebuild `ro_*` from it; the adopt
+ * plane is what `READ_MODEL_ADOPT` trusts instead of a rebuild; the projection
+ * state carries the seals. A first draft of this rule called seven of them
+ * derived because `dropReadModelSchema` drops them — but that function runs
+ * only on a legacy pre-workspace schema, never after a restore, and the
+ * durability lens found the cache case. A wrong "derived" passes a corrupt
+ * restore; a wrong "authoritative" costs a hash: a restored copy is compared
+ * before any server boots on it, so exact equality is always the right
+ * expectation.
+ *
+ * `ro_*` stays derived at table level: an ORDINARY workspace's rows are rebuilt
+ * by its projector's cold build on attach. A
+ * SUMMARY workspace's are not, which is what `collectStaticPlaneFingerprint`
+ * is for.
+ */
+function isDerivedTable(table: string, fingerprintVersion: number): boolean {
+  if (fingerprintVersion < 2) return table.startsWith('ro_') || table.startsWith('read_model_')
+  return table.startsWith('ro_')
+}
+
+/** The manifest's rule, defaulting to the one that predates the field. */
+export function manifestFingerprintVersion(manifest: Pick<BackupManifest, 'fingerprintVersion'>): number {
+  return manifest.fingerprintVersion ?? 1
 }
 
 /** Exact logical fingerprints for authoritative relational state. Derived read
@@ -1109,10 +1186,11 @@ function isDerivedTable(table: string): boolean {
 export async function collectAuthoritativeTableFingerprints(
   db: Queryable,
   tables: Record<string, TableInventory>,
+  fingerprintVersion: number = FINGERPRINT_VERSION,
 ): Promise<Record<string, TableFingerprint>> {
   const fingerprints: Record<string, TableFingerprint> = {}
   for (const tableName of Object.keys(tables).sort()) {
-    if (tableName === 'automerge_storage' || isDerivedTable(tableName)) continue
+    if (tableName === 'automerge_storage' || isDerivedTable(tableName, fingerprintVersion)) continue
     const table = quoteIdentifier(tableName)
     const { rows } = await db.query<{ content_hash: string }>(
       `SELECT encode(
@@ -1127,6 +1205,223 @@ export async function collectAuthoritativeTableFingerprints(
     fingerprints[tableName] = { rows: rows.length, sha256: hash.digest('hex') }
   }
   return fingerprints
+}
+
+type WorkspaceKeyText = { landscapeId: string; versionId: string }
+
+/** Why a workspace is in the static plane. `static`: it has the plane
+ * authority row (`read_model_static_workspaces`). `base`: a static workspace
+ * reads its rows one hop away (`base_version_id`), so those rows are what that
+ * workspace serves. `allow-list`: it has allow-list rows
+ * (`read_model_static_documents`) — alone, a legacy orphan the NOT VALID
+ * foreign key let survive (`readModel/schema.ts`). */
+export type StaticPlaneRole = 'static' | 'base' | 'allow-list'
+
+export type StaticPlaneWorkspace = WorkspaceKeyText & {
+  roles: StaticPlaneRole[]
+  /** Every table of {@link StaticPlaneFingerprint.tables}, zero-row ones
+   * included: a count of 0 here was TAKEN, it is not a placeholder. */
+  tables: Record<string, TableFingerprint>
+}
+
+/**
+ * The summary workspaces' read-model plane, fingerprinted per workspace.
+ *
+ * WHY EVERY READ-MODEL TABLE, `ro_*` INCLUDED. For an ordinary workspace `ro_*`
+ * is derived: its projector rebuilds the rows on attach. For a summary workspace
+ * nothing does — the static cold build cold build (`readModel/staticColdBuild.ts`)
+ * rebuilds them into a session-local SHADOW, compares, and never writes the live
+ * rows. A corrupted restore of these rows would be served for ever, so here they
+ * are authoritative, and so is every other `read_model_*` row keyed to the
+ * workspace (the generation counters and seals the static projector resumes
+ * from included): a restored copy is compared with its source before any server
+ * touches it, so exact equality is the only correct expectation.
+ *
+ * WHY A RAW HASH AND NOT THE COLD BUILD AS THE WITNESS for `ro_*`. Measured in
+ * an internal measurement record: 317 s, 1.6 GiB of RSS and 2.3 GiB
+ * of PostgreSQL temp files per 100 000-object workspace, inside the drill's
+ * advisory-lock window. And it answers a different question — whether the
+ * SOURCE's rows agree with the SOURCE's Automerge — which can legitimately read
+ * `differs` (the order dependencies in that record's notCovered); gating the
+ * copy's fidelity on it would let a source finding fail the copy.
+ * The hash asks the
+ * drill's own question: is the copy the source. The cold build's last verdict
+ * travels inside the hashed `read_model_static_cold_builds` rows.
+ *
+ * ORDER-FREE AND CONSTANT-MEMORY: each row's `row_to_json` is sha256-hashed,
+ * and per (table, workspace) the four 64-bit slices of those hashes are summed
+ * exactly (`numeric`), with the row count — an additive multiset hash. The
+ * physical order a restore writes cannot change it, and no value grows with
+ * the row count. The first draft concatenated the hashes in hash order into one
+ * `bytea`, which hit PostgreSQL's 1 GiB value limit at ~33.5 million rows and
+ * would then have aborted the backup itself — a check on the source vetoing
+ * the copy; the durability lens found it. What the sum does NOT give is
+ * resistance to a forger who can choose rows (a multiset sum hash is not
+ * collision-resistant against an adversary); the manifest is not signed
+ * either, so the bar is accidental and operational corruption, which a single
+ * changed byte meets with probability 1 - 2^-64 per slice. Measured cost:
+ * an internal measurement record.
+ *
+ * `keys`: fingerprint THESE workspaces as well as the ones the database itself
+ * names. The verifier passes the manifest's list, so a workspace whose plane
+ * authority row is gone from the copy is still fingerprinted — and differs —
+ * rather than silently leaving the comparison.
+ */
+export type StaticPlaneFingerprint = {
+  /** The read-model tables (`ro_*`, `read_model_*`) carrying
+   * `landscape_id` and `version_id`, discovered from the catalog. */
+  tables: string[]
+  workspaces: StaticPlaneWorkspace[]
+}
+
+function compareWorkspaceKeys(left: WorkspaceKeyText, right: WorkspaceKeyText): number {
+  if (left.landscapeId !== right.landscapeId) return left.landscapeId < right.landscapeId ? -1 : 1
+  if (left.versionId !== right.versionId) return left.versionId < right.versionId ? -1 : 1
+  return 0
+}
+
+function workspaceLabel(key: WorkspaceKeyText): string {
+  return `${key.landscapeId}/${key.versionId}`
+}
+
+export async function collectStaticPlaneFingerprint(
+  db: Queryable,
+  tables: Record<string, TableInventory>,
+  keys: readonly WorkspaceKeyText[] = [],
+  signal?: AbortSignal,
+): Promise<StaticPlaneFingerprint> {
+  const planeTables = (await db.query<{ table_name: string }>(
+    `SELECT table_name::text AS table_name FROM information_schema.columns
+     WHERE table_schema = 'public' AND column_name IN ('landscape_id', 'version_id')
+       AND (table_name LIKE 'ro\\_%' OR table_name LIKE 'read\\_model\\_%')
+     GROUP BY table_name HAVING count(*) = 2`,
+  )).rows.map((row) => row.table_name).filter((table) => table in tables).sort()
+
+  const roles = new Map<string, { key: WorkspaceKeyText; roles: Set<StaticPlaneRole> }>()
+  const note = (key: WorkspaceKeyText, role: StaticPlaneRole | null) => {
+    const label = workspaceLabel(key)
+    const entry = roles.get(label) ?? { key: { landscapeId: key.landscapeId, versionId: key.versionId }, roles: new Set() }
+    if (role) entry.roles.add(role)
+    roles.set(label, entry)
+  }
+  for (const key of keys) note(key, null)
+  // Keyed on the catalog, not on `relationExists`: a table of that name
+  // without the workspace columns (an older or foreign schema) names no
+  // workspace, and a query that assumed them would abort the backup.
+  if (planeTables.includes('read_model_static_workspaces')) {
+    const { rows: baseColumn } = await db.query<{ present: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'read_model_static_workspaces'
+           AND column_name = 'base_version_id'
+       ) AS present`,
+    )
+    const { rows } = await db.query<{ landscape_id: string; version_id: string; base_version_id: string | null }>(
+      `SELECT landscape_id::text AS landscape_id, version_id::text AS version_id,
+              ${baseColumn[0]?.present === true ? 'base_version_id::text' : 'NULL::text'} AS base_version_id
+       FROM read_model_static_workspaces`,
+    )
+    for (const row of rows) {
+      note({ landscapeId: row.landscape_id, versionId: row.version_id }, 'static')
+      if (row.base_version_id) note({ landscapeId: row.landscape_id, versionId: row.base_version_id }, 'base')
+    }
+  }
+  if (planeTables.includes('read_model_static_documents')) {
+    const { rows } = await db.query<{ landscape_id: string; version_id: string }>(
+      `SELECT DISTINCT landscape_id::text AS landscape_id, version_id::text AS version_id
+       FROM read_model_static_documents`,
+    )
+    for (const row of rows) note({ landscapeId: row.landscape_id, versionId: row.version_id }, 'allow-list')
+  }
+  const workspaces: StaticPlaneWorkspace[] = [...roles.values()]
+    .map(({ key, roles: set }) => ({ ...key, roles: [...set].sort(), tables: {} as Record<string, TableFingerprint> }))
+    .sort(compareWorkspaceKeys)
+  if (workspaces.length === 0) return { tables: planeTables, workspaces }
+
+  const landscapeIds = workspaces.map((workspace) => workspace.landscapeId)
+  const versionIds = workspaces.map((workspace) => workspace.versionId)
+  const byLabel = new Map(workspaces.map((workspace) => [workspaceLabel(workspace), workspace]))
+  // One 64-bit slice of a row hash, as a signed bigint: summed exactly (numeric).
+  const slice = (from: number) =>
+    `COALESCE(sum(('x' || encode(substring(rows_hashed.row_hash from ${from} for 8), 'hex'))::bit(64)::bigint), 0)::text`
+  for (const tableName of planeTables) {
+    signal?.throwIfAborted()
+    const table = quoteIdentifier(tableName)
+    // LATERAL per workspace, so each key is an equality on the table's
+    // leading (landscape_id, version_id) columns — an index lookup where one
+    // exists, never a pass over every ordinary workspace's rows.
+    const { rows } = await db.query<{
+      landscape_id: string; version_id: string; rows: string; s1: string; s2: string; s3: string; s4: string
+    }>(
+      `SELECT key.landscape_id, key.version_id, hashed.rows, hashed.s1, hashed.s2, hashed.s3, hashed.s4
+       FROM unnest($1::text[], $2::text[]) AS key(landscape_id, version_id)
+       CROSS JOIN LATERAL (
+         SELECT count(*)::text AS rows, ${slice(1)} AS s1, ${slice(9)} AS s2, ${slice(17)} AS s3, ${slice(25)} AS s4
+         FROM (
+           SELECT sha256(convert_to(row_to_json(row_value)::text, 'UTF8')) AS row_hash
+           FROM ${table} AS row_value
+           WHERE row_value.landscape_id::text = key.landscape_id AND row_value.version_id::text = key.version_id
+           -- OFFSET 0 keeps this subquery from being flattened into the four
+           -- sums, which would compute row_to_json + sha256 once PER SLICE:
+           -- measured on the 100 000-object workspace's ro_diagram_connections
+           -- (2.67M rows), 9.9 s flattened, 3.7 s with it.
+           OFFSET 0
+         ) rows_hashed
+       ) hashed`,
+      [landscapeIds, versionIds],
+    )
+    for (const row of rows) {
+      const workspace = byLabel.get(workspaceLabel({ landscapeId: row.landscape_id, versionId: row.version_id }))
+      if (!workspace) continue
+      const hash = createHash('sha256')
+      for (const part of [row.rows, row.s1, row.s2, row.s3, row.s4]) hashFrame(hash, part)
+      workspace.tables[tableName] = { rows: Number(row.rows), sha256: hash.digest('hex') }
+    }
+  }
+  return { tables: planeTables, workspaces }
+}
+
+/**
+ * The restored plane against the manifest's, workspace by workspace.
+ * `actual` must have been collected with the manifest's keys (see
+ * {@link collectStaticPlaneFingerprint}), so every expected workspace has an
+ * actual entry; one that does not is reported, never skipped.
+ */
+export function compareStaticPlane(
+  expected: StaticPlaneFingerprint,
+  actual: StaticPlaneFingerprint,
+): string[] {
+  const errors: string[] = []
+  if (stableJson(expected.tables) !== stableJson(actual.tables)) errors.push('static plane table set differs')
+  const restored = new Map(actual.workspaces.map((workspace) => [workspaceLabel(workspace), workspace]))
+  const expectedLabels = new Set(expected.workspaces.map(workspaceLabel))
+  for (const workspace of expected.workspaces) {
+    const label = workspaceLabel(workspace)
+    const copy = restored.get(label)
+    if (!copy) {
+      errors.push(`static workspace ${label} was not fingerprinted in the restored copy`)
+      continue
+    }
+    if (stableJson(copy.roles) !== stableJson(workspace.roles)) {
+      errors.push(`static workspace ${label}: roles differ: expected ${workspace.roles.join(',') || '-'}, got ${copy.roles.join(',') || '-'}`)
+    }
+    for (const table of expected.tables) {
+      const want = workspace.tables[table]
+      const got = copy.tables[table]
+      if (!want || !got) {
+        errors.push(`static workspace ${label}: ${table} has no fingerprint on one side`)
+      } else if (want.rows !== got.rows) {
+        errors.push(`static workspace ${label}: ${table} rows differ: expected ${want.rows}, got ${got.rows}`)
+      } else if (want.sha256 !== got.sha256) {
+        errors.push(`static workspace ${label}: ${table} content differs`)
+      }
+    }
+  }
+  for (const workspace of actual.workspaces) {
+    const label = workspaceLabel(workspace)
+    if (!expectedLabels.has(label)) errors.push(`static workspace ${label} is in the restored plane but not in the manifest`)
+  }
+  return errors
 }
 
 type DocumentCandidate = {
@@ -1184,6 +1479,9 @@ async function candidateDocumentUrls(
     }>(
       `SELECT root_url, kind, status, landscape_id, id FROM versions
        WHERE root_url LIKE 'automerge:%'
+         -- a summary copy being prepared has no root YET (its job
+         -- writes it last) and a failed one never will — not a root to load.
+         AND status NOT IN ('preparing', 'copy-failed')
        ${retirementFilter}
        ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, landscape_id, id
        LIMIT $1`,
@@ -1452,6 +1750,24 @@ export async function collectDocumentCensus(db: Queryable): Promise<DocumentCens
     const retiredFilter = await relationExists(db, 'backup_retired_documents')
       ? `AND NOT EXISTS (SELECT 1 FROM backup_retired_documents r WHERE r.document_id = m.document_id)`
       : ''
+    // a summary copy's DiagramDoc not opened yet holds no chunk of
+    // its own BY DESIGN — it reads as its source's chunks pinned at the copy's
+    // request until its first open forks them. It is not a violation exactly
+    // when every pin still resolves: the rule fsck's \`document-present\`
+    // applies (\`workspaceFsck.ts\`); a lazy document with a lost pin stays one.
+    const lazyFilter = await relationExists(db, 'read_model_version_copy_documents')
+      ? `AND NOT EXISTS (
+           SELECT 1 FROM read_model_version_copy_documents lazy
+            WHERE lazy.copy_document_id = m.document_id AND lazy.state = 'lazy'
+              AND NOT EXISTS (
+                SELECT 1 FROM read_model_version_copy_pins pin
+                 WHERE pin.landscape_id = lazy.landscape_id AND pin.version_id = lazy.version_id
+                   AND pin.source_document_id = lazy.source_document_id
+                   AND NOT EXISTS (SELECT 1 FROM automerge_storage stored WHERE stored.key = pin.key)
+                   AND NOT EXISTS (SELECT 1 FROM read_model_version_copy_chunks kept
+                                    WHERE kept.landscape_id = pin.landscape_id AND kept.version_id = pin.version_id
+                                      AND kept.key = pin.key)))`
+      : ''
     const kinds = await db.query<{ chunk_kind: string; count: string }>(
       `SELECT split_part(key, '/', 2) AS chunk_kind, count(*)::text AS count
        FROM automerge_storage
@@ -1485,7 +1801,7 @@ export async function collectDocumentCensus(db: Queryable): Promise<DocumentCens
                 -- row at all has none. The two shapes are the predicate's two
                 -- opposite error directions and must stay distinguishable.
                 p.document_id IS NULL AS no_rows,
-                CASE WHEN TRUE ${retiredFilter} THEN TRUE ELSE FALSE END AS unretired
+                CASE WHEN TRUE ${retiredFilter} ${lazyFilter} THEN TRUE ELSE FALSE END AS unretired
          FROM automerge_document_workspace m
          LEFT JOIN per_document p ON p.document_id = m.document_id
        )
@@ -1614,6 +1930,13 @@ export async function createDatabaseBackup(options: BackupCreationOptions): Prom
     await holdMigrationExclusion(client, options.signal)
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
     transactionOpen = true
+    // Fingerprint rule 2 hashes `row_to_json` text, whose timestamptz, bytea,
+    // interval and float spellings follow session settings. Pinned here and on
+    // the verifier's pool (FINGERPRINT_SESSION_OPTIONS), so a restore onto a
+    // cluster or database with another TimeZone cannot fail a faithful copy.
+    for (const [setting, value] of FINGERPRINT_SESSION_SETTINGS) {
+      await client.query('SELECT set_config($1, $2, true)', [setting, value])
+    }
     const snapshot = await client.query<{ snapshot_id: string }>('SELECT pg_export_snapshot() AS snapshot_id')
     const source = await client.query<{
       postgres_version: string
@@ -1633,6 +1956,9 @@ export async function createDatabaseBackup(options: BackupCreationOptions): Prom
     const invalidIndexes = await collectInvalidIndexes(client)
     const automergeStorage = await collectAutomergeStorageFingerprint(client)
     const authoritativeTables = await collectAuthoritativeTableFingerprints(client, tables)
+    // In the same snapshot as the dump, like every fingerprint above: the rows
+    // hashed are the rows dumped.
+    const staticPlane = await collectStaticPlaneFingerprint(client, tables, [], options.signal)
     // Neither of these may abort the copy. They describe the SOURCE's health,
     // and a source-health finding that deletes the backup leaves the operator
     // with no copy AND the same broken source -- strictly worse on every axis.
@@ -1685,6 +2011,8 @@ export async function createDatabaseBackup(options: BackupCreationOptions): Prom
       automergeStorage,
       tables,
       authoritativeTables,
+      fingerprintVersion: FINGERPRINT_VERSION,
+      staticPlane,
       documentProbes: probeReport.probes,
       documentProbeFailures: probeReport.failures,
       probeCoverage: probeReport.coverage,
@@ -1740,6 +2068,19 @@ export async function readBackupManifest(bundleDirectory: string): Promise<Backu
   if (manifest.format !== BACKUP_FORMAT || manifest.dump?.file !== DATABASE_DUMP_FILE) {
     throw new Error('Unsupported or invalid backup manifest')
   }
+  // A rule this build does not know cannot be verified by the one it does:
+  // refuse a NEWER bundle rather than compare it by an older classification.
+  // An older rule is verified by its own (`isDerivedTable`), so a future bump
+  // keeps every rule-2 bundle restorable.
+  const version = manifest.fingerprintVersion
+  if (version !== undefined && (!Number.isInteger(version) || version < 2 || version > FINGERPRINT_VERSION)) {
+    throw new Error(`Unsupported backup fingerprint version ${String(version)}`)
+  }
+  // A plane section with no rule is a downgraded rule-2 manifest: verifying it
+  // by rule 1 would compare nothing of the plane it carries.
+  if (version === undefined && manifest.staticPlane !== undefined) {
+    throw new Error('Backup manifest carries a static plane section but no fingerprint version')
+  }
   return manifest as BackupManifest
 }
 
@@ -1755,9 +2096,21 @@ export function compareBackupState(
      * first caller then omitted it and compared clean -- an optional witness is
      * one the compiler lets you forget exactly where forgetting it is silent. */
     documentCensus: DocumentCensus
+    /** Required for the same reason; NULL only when the manifest's rule
+     * predates it (`fingerprintVersion` < 2), where nothing is compared. */
+    staticPlane: StaticPlaneFingerprint | null
   },
 ): string[] {
   const errors: string[] = []
+  if (manifestFingerprintVersion(manifest) >= 2) {
+    if (!manifest.staticPlane) {
+      errors.push(`the manifest (fingerprint version ${manifestFingerprintVersion(manifest)}) carries no static plane section`)
+    } else if (!actual.staticPlane) {
+      errors.push('the static plane of the restored copy was not fingerprinted')
+    } else {
+      errors.push(...compareStaticPlane(manifest.staticPlane, actual.staticPlane))
+    }
+  }
   if (actual.schemaSha256 !== manifest.schemaSha256) errors.push('schema fingerprint differs')
   const expectedTables = Object.keys(manifest.tables).sort()
   const actualTables = Object.keys(actual.tables).sort()
@@ -1934,7 +2287,11 @@ export async function restoreAndVerifyDatabase(options: {
     await pool.end().catch(() => undefined)
     throw error
   }
-  const verificationPool = databasePool(options.targetDatabaseUrl, 2, 'restore-verification')
+  const fingerprintVersion = manifestFingerprintVersion(manifest)
+  const verificationPool = databasePool(
+    options.targetDatabaseUrl, 2, 'restore-verification',
+    fingerprintVersion >= 2 ? FINGERPRINT_SESSION_OPTIONS : undefined,
+  )
   try {
     const tables = await collectTableInventory(verificationPool)
     // The manifest's OWN urls, never a re-derived candidate list. Selection is
@@ -1949,11 +2306,17 @@ export async function restoreAndVerifyDatabase(options: {
       collectDocumentCensus(verificationPool),
     ])
     const documentProbes = probeReport.probes
-    const authoritativeTables = await collectAuthoritativeTableFingerprints(verificationPool, tables)
+    const authoritativeTables = await collectAuthoritativeTableFingerprints(verificationPool, tables, fingerprintVersion)
+    // The MANIFEST's workspaces, plus whatever the copy itself names: a summary
+    // workspace whose plane authority row the restore lost is still hashed —
+    // and differs — instead of leaving the comparison with its row.
+    const staticPlane = fingerprintVersion >= 2
+      ? await collectStaticPlaneFingerprint(verificationPool, tables, manifest.staticPlane?.workspaces ?? [], options.signal)
+      : null
     const assets = manifest.assets
     const errors = [
       ...compareBackupState(manifest, {
-        tables, schemaSha256, automergeStorage, authoritativeTables, documentProbes, documentCensus,
+        tables, schemaSha256, automergeStorage, authoritativeTables, documentProbes, documentCensus, staticPlane,
       }),
       // A probe that loaded at backup time and NOT after the restore is a
       // fidelity failure, which is the one class that must fail closed. It is
@@ -1992,6 +2355,7 @@ export async function restoreAndVerifyDatabase(options: {
         ? options.assetTargetDirectory
         : null,
       retiredWorkspaces: manifest.retiredWorkspaces?.length ?? 0,
+      staticWorkspaces: staticPlane ? staticPlane.workspaces.length : null,
       emptyAt,
     }
   } finally {

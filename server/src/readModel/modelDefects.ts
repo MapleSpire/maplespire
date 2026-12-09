@@ -66,6 +66,10 @@ export type ModelDefectSource =
   | 'object-shard'
   | 'connection-shard'
   | 'registry-shard'
+  /** the static cold build, the static cold build: a frozen decision-record shard, and a
+   * DiagramDoc (the registry pass reads only registry shards). */
+  | 'decision-record-shard'
+  | 'diagram'
 
 export interface ModelDefect {
   kind: ModelDefectKind

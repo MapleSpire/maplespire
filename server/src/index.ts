@@ -25,7 +25,7 @@ import {
 import type { Request, Response } from 'express'
 import cors from 'cors'
 import compression from 'compression'
-import type { Repo } from '@automerge/automerge-repo'
+import type { DocumentId, Repo } from '@automerge/automerge-repo'
 import { lifecycleApplyPool, pool, readModelPool, storageWritePool, syncCellPool } from './db.js'
 import { envNumber } from './envNumber.js'
 import { runMigrations, withMigrationLock } from './db/migrations.js'
@@ -56,6 +56,7 @@ import {
   workspaceAccessForRequest, workspaceAccessEnforced,
 } from './rbac/workspaceGate.js'
 import { computeDraftChanges } from './draft/changes.js'
+import { DeepDraftNotMergeableError } from './draft/manifest.js'
 import { applyMerge } from './draft/applyMerge.js'
 import { startAutomergeSync, syncStateLookupMetrics } from './automergeServer.js'
 import { LiveWorkspaceResidency } from './readModel/liveWorkspaceResidency.js'
@@ -120,6 +121,27 @@ import {
   createCompactionQueue,
   dueWorkSeam,
 } from './maintenance/compactionQueue.js'
+import {
+  STATIC_COLD_BUILD_JOB,
+  createStaticColdBuildQueue,
+  staticColdBuildDueWorkSeam,
+  staticColdBuildQueueEnabled,
+} from './maintenance/staticColdBuildQueue.js'
+import { runStaticColdBuild, summarizeStaticColdBuild } from './readModel/staticColdBuild.js'
+import {
+  STATIC_DIAGRAM_CATCHUP_JOB,
+  createStaticDiagramCatchUpQueue,
+  staticDiagramCatchUpDueWorkSeam,
+  staticDiagramCatchUpEnabled,
+} from './maintenance/staticDiagramCatchUpQueue.js'
+import { runStaticDiagramCatchUp, summarizeStaticDiagramCatchUp } from './readModel/staticDiagramCatchUp.js'
+import {
+  STATIC_PLANE_REAPER_JOB,
+  createStaticPlaneReaperQueue,
+  staticPlaneReaperDueWorkSeam,
+  staticPlaneReaperMode,
+} from './maintenance/staticPlaneReaperQueue.js'
+import { runStaticPlaneReaper, summarizeStaticPlaneReaper } from './readModel/staticPlaneReaper.js'
 import { scheduleDailyAt } from './scheduler.js'
 import { gcOrphanedDocs } from './gc.js'
 import {
@@ -136,7 +158,7 @@ import {
 } from './readModel/diagramRenderGeneration.js'
 import { DiagramRenderCache, diagramRenderCacheConfig } from './readModel/diagramRenderCache.js'
 import { RedisDiagramRenderCache, redisDiagramRenderCacheConfig } from './readModel/diagramRenderRedisCache.js'
-import { roDiagramCacheByIds, roDiagramCachePage } from './readModel/diagramOffline.js'
+import { concatDocumentChunks, roDiagramCacheByIds, roDiagramCachePage, withoutDocumentUrls, type DiagramDocSource } from './readModel/diagramOffline.js'
 import { roObjectCacheByIds, roObjectCachePage, roObjectSearchPage, roObjectTreeChildren } from './readModel/objectExplorer.js'
 import { roConnectionExplorerPage } from './readModel/connectionExplorer.js'
 import {
@@ -151,6 +173,20 @@ import { roDependencyPeerPage } from './readModel/dependencyExplorer.js'
 import { roViewerLevel } from './readModel/viewerLevel.js'
 import { staticReadModelQueryWorkspaceIfPresent } from './readModel/staticWorkspace.js'
 import { ensureSparseDraftDiagram } from './draft/sparse.js'
+import {
+  ensureVersionCopyDiagram,
+  markVersionCopyFailed,
+  runVersionCopy,
+  summarizeVersionCopy,
+  VersionCopyBusyError,
+  VersionCopyDefectError,
+  VersionCopyFencedError,
+  versionCopyPending,
+  VERSION_COPY_JOB,
+} from './readModel/versionCopy.js'
+import { VersionCopyLostChunkError } from './readModel/versionCopyStorage.js'
+import { coverWorkspace } from './rbac/claimCoverage.js'
+import { createVersionCopyQueue, versionCopyDueWorkSeam, versionCopyQueueEnabled } from './maintenance/versionCopyQueue.js'
 import { resolveHandleWithRetry } from './readModel/projectorService.js'
 import { compactionFleet, divergenceEligible, ensureServedForReadiness, readRouteServes } from './readModel/fleetServing.js'
 import { ensureDefaultProjectorAtBoot } from './readModel/defaultProjectorBoot.js'
@@ -179,8 +215,9 @@ import { DOCUMENT_CHECKED_KINDS, scanDocumentReferences } from './maintenance/re
 import { appendAudit } from './auth/audit.js'
 import {
   StaticDeltaProjector, staticOverlayDeferralMetricSamples, staticOverlayNotReadyMetricSamples, staticPassWatchMetricSamples,
-  staticRecoveryBackoffMetricSamples,
+  staticRecoveryBackoffMetricSamples, staticOverlayChainMetricSamples,
 } from './readModel/staticDeltaProjector.js'
+import { gatherStaticPlaneFleetFacts, staticPlaneFleetMetricSamples } from './readModel/staticPlaneMetrics.js'
 import { ServerTimingTrace } from './observability/serverTiming.js'
 import { gzipSerializedBody } from './observability/serializedGzipCache.js'
 import { AsyncSingleFlight } from './performance/asyncSingleFlight.js'
@@ -203,10 +240,26 @@ import {
   authorizeSummaryMigration,
   summaryMigrationApplies,
   summaryMigrationAuditActor,
+  summaryMigrationAuditEvent,
   summaryMigrationHttpStatus,
   summaryMigrationTarget,
   type SummaryMigrationCaller,
 } from './maintenance/summaryMigrationRoute.js'
+import {
+  authorizeSummaryBirth,
+  summaryBirthRequested,
+  withSummaryBirths,
+} from './maintenance/summaryBirth.js'
+import {
+  createSummaryBirthQueue,
+  enqueueSummaryBirth,
+  summaryBirthPending,
+  summaryBirthPgStore,
+  summaryBirthQueueEnabled,
+  summaryBirthStatuses,
+  SummaryBirthNotReadyError,
+} from './maintenance/summaryBirthQueue.js'
+import { listWorkspaceRegimes } from './maintenance/regimeRecommendation.js'
 import { registerOrgAdminRoutes } from './rbac/orgRoutes.js'
 import { registerOrgTenantRoutes } from './auth/orgTenantRoutes.js'
 import { registerPlatformRoutes } from './auth/platformRoutes.js'
@@ -317,7 +370,7 @@ assertProductionGuardrails(process.env)
 
 const READ_MODEL_ENABLED = process.env.READ_MODEL === 'on'
 const readModelChangeHub = new ReadModelChangeNotificationHub(pool)
-/** The static write-head index's background build (T-DIAGDEF): started once
+/** The static write-head index's background build: started once
  * the pod is ready, tried again hourly until valid,
  * stopped — its statement cancelled — by the shutdown. The PRIMARY pool, not
  * the read-model one: a build holds a connection for its whole duration, and
@@ -355,11 +408,11 @@ if (ordinaryHeadRotation.mode !== 'off') {
     + `${ordinaryHeadRotation.allowlist === 'all' ? 'every' : ordinaryHeadRotation.allowlist.size} workspace(s), `
     + `maxActors=${ordinaryHeadRotation.maxActors} maxChanges=${ordinaryHeadRotation.maxChanges}`)
 }
-// G4-16e: rotation on with the fold off is the configuration under which
+// rotation on with the fold off is the configuration under which
 // nothing bounds the chain — said at boot, and as a gauge on /metrics.
 const ordinaryChainUnboundedWarning = ordinaryChainUnboundedBootWarning(ordinaryHeadRotation)
 if (ordinaryChainUnboundedWarning) console.warn(ordinaryChainUnboundedWarning)
-// G4-16f C6-1/C6-2a: `READ_MODEL_ADOPT`, parsed here for the same reason as
+// the model-epoch design C6-1/C6-2a: `READ_MODEL_ADOPT`, parsed here for the same reason as
 // the rotation above — an invalid value refuses to boot. `shadow` makes every
 // ordinary attach log a verify-and-adopt verdict before its cold build
 // (`adoptVerify.ts`); nothing is adopted. `on` adopts the kept read model
@@ -367,7 +420,7 @@ if (ordinaryChainUnboundedWarning) console.warn(ordinaryChainUnboundedWarning)
 // compaction's re-attach never adopts.
 const readModelAdopt = readModelAdoptMode()
 if (readModelAdopt !== 'off') console.log(`[read-model] verify-and-adopt: ${readModelAdopt}`)
-// G4-16f: ModelMeta and base-shard epochs. Parsed at module load for
+// ModelMeta and base-shard epochs. Parsed at module load for
 // the same reason: a retention below the retention floor of 3 (or any malformed knob)
 // refuses to boot instead of being clamped (`modelEpochConfig.ts`). Nothing
 // rolls an epoch yet; the parse exists so the floor holds from the first
@@ -376,7 +429,7 @@ const modelEpochs = modelEpochConfig()
 if (modelEpochs.enabled) {
   console.log(`[read-model] model epochs: on, retain=${modelEpochs.retain}, period=${modelEpochs.periodDays} d`)
 }
-// G4-16f: the kill switch of the base shards' storage
+// the kill switch of the base shards' storage
 // compaction after the fold. ON by default; a malformed value refuses to
 // boot (`baseShardStorageCompactionConfig.ts`).
 const baseShardStorageCompaction = baseShardStorageCompactionMode()
@@ -727,28 +780,32 @@ app.get('/metrics', route(async (req, res) => {
   metrics.push(...mintedOrphanReaperMetricSamples())
   // The overlay rotation key.
   metrics.push(...overlayRotationLockMetricSamples())
-  // G4-16j: the epoch hop as this cell sees it — latch asks, their hold,
+  // the epoch hop as this cell sees it — latch asks, their hold,
   // durable-heads epoch answers, and the metas whose hop loops.
   metrics.push(...epochHopMetricSamples())
   // …and the roll rows stuck `repointing`, read from the database on a timer.
   metrics.push(...epochStuckRowsMetricSamples())
-  // G4-16f: a compaction re-attach that failed, retried until it attaches.
+  // a compaction re-attach that failed, retried until it attaches.
   metrics.push(...compactionReattachMetricSamples(compactionReattach))
-  // G4-16f: a deferred or INVALID 0006 trigram index.
+  // a deferred or INVALID 0006 trigram index.
   metrics.push(...redundantIndexRetryMetricSamples(redundantIndexRetry))
-  // G4-16 M3: documents the projector had to load from storage, by path.
+  // the large-workspace read-model work M3: documents the projector had to load from storage, by path.
   metrics.push(...documentLoadMetricSamples())
-  // G4-16f: static overlay passes waiting for their ModelMeta state.
+  // static overlay passes waiting for their ModelMeta state.
   metrics.push(...staticOverlayDeferralMetricSamples())
-  // T-SUM-0b: current static overlay heads blocked at `!ready`.
+  // current static overlay heads blocked at `!ready`.
   metrics.push(...staticOverlayNotReadyMetricSamples())
-  // T-ZEROWM-3: static recoveries retried past their limit (capped backoff).
+  // static recoveries retried past their limit (capped backoff).
   metrics.push(...staticRecoveryBackoffMetricSamples())
-  // T-ZEROWM-4: static passes in flight past their ceiling.
+  // static passes in flight past their ceiling.
   metrics.push(...staticPassWatchMetricSamples())
-  // T-SUM-2c: absence proofs refused on a caught-up workspace, and the stuck ones.
+  // the static overlay chain and the foreign registry head (per
+  // cell), the registry head size and the projection backlog (fleet, SQL).
+  metrics.push(...staticOverlayChainMetricSamples())
+  metrics.push(...staticPlaneFleetMetricSamples(await gatherStaticPlaneFleetFacts(pool)))
+  // absence proofs refused on a caught-up workspace, and the stuck ones.
   metrics.push(...absenceProofMetricSamples())
-  // G4-16e: the ordinary chain, its fold-off alert and the rotation counter
+  // the ordinary chain, its fold-off alert and the rotation counter
   // (no workspace label; the stats body says which).
   metrics.push(...ordinaryRotationMetricSamples(ordinaryHeadRotation))
   // The two restore detectors (fence divergence, world mismatch).
@@ -780,13 +837,13 @@ app.get('/metrics', route(async (req, res) => {
   })
   metrics.push({
     name: 'maplespire_read_model_handover_recheck_barrier_timeouts_total',
-    help: 'Handover re-checks that ran after the barrier\'s maximum wait, with an old owner\'s storage write possibly still open (G4-16d). Each one schedules one follow-up re-check. Non-zero: look for storage-write backends of a dead cell in pg_stat_activity.',
+    help: 'Handover re-checks that ran after the barrier\'s maximum wait, with an old owner\'s storage write possibly still open. Each one schedules one follow-up re-check. Non-zero: look for storage-write backends of a dead cell in pg_stat_activity.',
     type: 'counter',
     values: [{ value: handoverBarrierTimeoutCount() }],
   })
   metrics.push({
     name: 'maplespire_read_model_handover_recheck_abandoned_total',
-    help: 'Retired heads owed a handover re-check that were given up after repeated failures (G4-16d). Each one may hide a late write of a previous owner; the log line read_model.ordinary_handover_recheck_abandoned names the document.',
+    help: 'Retired heads owed a handover re-check that were given up after repeated failures. Each one may hide a late write of a previous owner; the log line read_model.ordinary_handover_recheck_abandoned names the document.',
     type: 'counter',
     values: [{ value: handoverRecheckAbandonedCount() }],
   })
@@ -1158,17 +1215,17 @@ const boundedIdsParam = (v: unknown, max: number): string[] =>
  * so a client polling /api/model/* during boot can arrive while this is still
  * null — ensureWorkspace answers 503 (retryable) for that window. */
 let readModelFleet: ProjectorFleet | null = null
-/** G4-16f (3-year bench): retries a compaction re-attach that failed
+/** the model-epoch design (3-year bench): retries a compaction re-attach that failed
  * (`readModel/compactionReattach.ts`). Built with the compaction wiring in
  * main(); null before it, and with READ_MODEL off (its metrics read zero). */
 let compactionReattach: CompactionReattachSupervisor | null = null
-/** G4-16f: the background retry of the 0006 trigram drop
+/** the background retry of the 0006 trigram drop
  * (`readModel/redundantIndexDropRetry.ts`); null before main() starts it. */
 let redundantIndexRetry: RedundantIndexDropRetry | null = null
 /** Residency follows the live workspace: the ownership gate of the
  * sync server tells this of every document frame on a workspace this cell
  * owns — and, without cells, the adapter tells it of every frame its gates
- * accepted (`buildAcceptedFrameResidency`, T-ORD-UNATTACHED) — and it makes
+ * accepted (`buildAcceptedFrameResidency`, the unattached-head fix) — and it makes
  * the fleet's projector resident without waiting for a read.
  * The fleet is handed LAZILY: `startAutomergeSync` runs before the fleet
  * exists (`readModelFleet` is assigned in the read-model bring-up below), and a
@@ -1195,7 +1252,7 @@ let automergeRepo: Repo | null = null
  * the summary-migration routes (registered at module scope) can drain a
  * workspace's sockets after a contract change without threading it through. */
 let automergeConnectionRegistry: ConnectionRegistry | null = null
-/** G4-16f: the EVENT-DRIVEN forward pass, set where the epoch
+/** the EVENT-DRIVEN forward pass, set where the epoch
  * sweep is wired (it runs the same pass), read by the durable-heads route. */
 let modelEpochForwardTrigger: ForwardTrigger | null = null
 /** How long the durable-heads route waits for a pass it triggered before it
@@ -1286,6 +1343,11 @@ async function ensureWorkspace(req: express.Request, res: express.Response): Pro
     // own it, so a retryable 503 is a refusal that never lifts, retried for
     // ever, wearing the shape of ordinary contention.
     const refusal = await classifyWorkspaceRefusal(pool, key)
+    if (refusal.kind === 'preparing') {
+      res.setHeader('Retry-After', '5')
+      res.status(409).json({ error: 'workspace is being prepared', preparing: true, retryable: true })
+      return undefined
+    }
     if (refusal.kind === 'not-servable') {
       res.status(refusal.status).json({
         error: 'workspace is no longer served',
@@ -1307,7 +1369,7 @@ async function ensureWorkspace(req: express.Request, res: express.Response): Pro
   // baseline must not start an O(500k) cold build merely to attach every shard.
   const staticQueryKey = await staticReadModelQueryWorkspaceIfPresent(pool, key)
   if (staticQueryKey) return staticQueryKey
-  // SERVED, not resident (G4-16f C6-2b, `fleetServing.ts`): an adopting
+  // SERVED, not resident: an adopting
   // start serves the kept rows from its claim on, under a status that refuses
   // freshness (`idle`) until its background attach is done; the durability
   // witness carries that status. A served read is also the LRU's use (`touch`).
@@ -1522,7 +1584,7 @@ if (READ_MODEL_ENABLED) {
       // `alreadyResident` stays flat is a fleet that keeps evicting what the
       // sockets keep re-warming — the cap is too small for the live set.
       liveResidency: liveResidency.snapshot(),
-      // G4-16f: workspaces a compaction left DETACHED (its re-attach failed)
+      // workspaces a compaction left DETACHED (its re-attach failed)
       // and the retry's attempts — counts and an age, no workspace key (the
       // read_model.compaction_reattach_* log lines name it).
       compactionReattach: compactionReattach?.snapshot() ?? null,
@@ -1680,18 +1742,67 @@ if (READ_MODEL_ENABLED) {
     if (!key) return
     res.json(await roObjectCacheByIds(pool, key, boundedIdsParam(req.query.ids, 500)))
   }))
+  /**
+   * the DiagramDocs of a complete offline copy.
+   *
+   * - Only a document CLAIMED by the served workspace (`automerge_document_
+   *   workspace`, the sync gate's rule) is read: the `docUrl` in `ro_diagrams`
+   *   was copied from a client-written registry, so it is not trusted alone.
+   * - A FRESH read adapter per request, like the cold build's: never the sync
+   *   server's fenced one, and without `forkLazyCopyDocuments` — a read never
+   *   forks a version copy's DiagramDoc (that diagram comes without document).
+   * - Loads are bounded by the page's byte budget, a per-request window and
+   *   the process-wide `diagramDocLoadGate`, and stop when the client goes.
+   */
+  const diagramDocSource = (res: express.Response, key: WorkspaceKey): DiagramDocSource => {
+    const storage = new PostgresStorageAdapter({ db: pool })
+    let gone = false
+    res.on('close', () => { if (!res.writableFinished) gone = true })
+    return {
+      claimed: async (documentIds) => {
+        if (documentIds.length === 0) return new Set<string>()
+        const { rows } = await pool.query<{ document_id: string }>(
+          `SELECT document_id FROM automerge_document_workspace
+            WHERE document_id = ANY($1::text[]) AND landscape_id = $2 AND version_id = $3`,
+          [[...documentIds], key.landscapeId, key.versionId],
+        )
+        return new Set(rows.map((row) => row.document_id))
+      },
+      load: async (documentId) => concatDocumentChunks(await storage.loadRange([documentId])),
+      aborted: () => gone,
+    }
+  }
+  /**
+   * A sparse DRAFT is answered from its base's rows (`ensureWorkspace` returns
+   * the base's query key): those name the LIVE model's DiagramDocs, which
+   * `/api/model/diagram-meta` never hands a draft without forking first
+   * (`ensureSparseDraftDiagram`). Its copy therefore carries neither URLs nor
+   * documents — the list stays complete, an offline open of an off-window
+   * diagram is refused — so an offline edit can never land in the live model
+   *.
+   */
+  const diagramDocsServable = async (req: express.Request, key: WorkspaceKey): Promise<boolean> => {
+    const requested = await canonicalWorkspaceKey(pool, workspaceFromReq(req))
+    return Boolean(requested && requested.landscapeId === key.landscapeId && requested.versionId === key.versionId)
+  }
   app.get('/api/model/cache/diagrams/by-ids', route(async (req, res) => {
     const key = await ensureWorkspace(req, res)
     if (!key) return
-    res.json(await roDiagramCacheByIds(pool, key, boundedIdsParam(req.query.ids, 500)))
+    const servable = await diagramDocsServable(req, key)
+    const page = await roDiagramCacheByIds(pool, key, boundedIdsParam(req.query.ids, 500),
+      servable && req.query.include === 'docs' ? diagramDocSource(res, key) : undefined)
+    res.json(servable ? page : { ...page, items: withoutDocumentUrls(page.items) })
   }))
   app.get('/api/model/cache/diagrams', route(async (req, res) => {
     const key = await ensureWorkspace(req, res)
     if (!key) return
-    res.json(await roDiagramCachePage(pool, key, {
+    const servable = await diagramDocsServable(req, key)
+    const page = await roDiagramCachePage(pool, key, {
       after: typeof req.query.after === 'string' ? req.query.after : null,
       limit: intParam(req.query.limit, 500),
-    }))
+      ...(servable && req.query.include === 'docs' ? { docs: diagramDocSource(res, key) } : {}),
+    })
+    res.json(servable ? page : { ...page, items: withoutDocumentUrls(page.items) })
   }))
   app.get('/api/model/connections/page', route(async (req, res) => {
     const timing = new ServerTimingTrace()
@@ -1857,7 +1968,7 @@ if (READ_MODEL_ENABLED) {
     const body = (req.body ?? {}) as { objects?: unknown; connections?: unknown; batches?: unknown }
     const objectIds = boundedIdsBody(body.objects)
     const connectionIds = boundedIdsBody(body.connections)
-    // T-SUM-2b: the overlay batch ids of stamped intents the client cannot
+    // the overlay batch ids of stamped intents the client cannot
     // find in its loaded segments; the answer names those the server received.
     const batchIds = boundedIdsBody(body.batches)
     // The whole contract (freshness-then-entities ordering, resolved-workspace
@@ -1901,6 +2012,11 @@ if (READ_MODEL_ENABLED) {
         diagram,
       )
       if (!diagram) { res.status(404).json({ error: 'not found in draft base' }); return }
+    }
+    // a summary copy's DiagramDoc is forked on first open — before
+    // its url is handed to an editor, its pinned chunks become its own.
+    if (automergeRepo && typeof diagram.docUrl === 'string') {
+      await ensureVersionCopyDiagram(automergeRepo, pool, key, diagram.docUrl)
     }
     const view = req.query.view
     res.json({ diagram: view === 'first-paint'
@@ -2195,6 +2311,19 @@ app.get('/api/platform/maintenance', route(async (req, res) => {
  * Platform admin only, like every other route in this block: the report names
  * entity ids across every workspace in the deployment.
  */
+// the regime of every workspace and the promotion the
+// dashboard RECOMMENDS past observed, cited thresholds — a GET, never an apply
+//. The thresholds and their sources: `maintenance/regimeRecommendation.ts`.
+app.get('/api/platform/workspaces/regime', route(async (req, res) => {
+  if (!requirePlatformAdminAtStageOn(req, res)) return
+  if (!READ_MODEL_ENABLED) {
+    res.status(503).json({ error: 'read model is disabled; the workspace sizes come from ro_workspace_stats' })
+    return
+  }
+  res.setHeader('Cache-Control', 'private, no-store')
+  res.json(await listWorkspaceRegimes(pool))
+}))
+
 app.get('/api/platform/reference-integrity', route(async (req, res) => {
   if (!requirePlatformAdminAtStageOn(req, res)) return
   if (!READ_MODEL_ENABLED) {
@@ -2390,42 +2519,54 @@ function beginSummaryMigration(
   return { apply, repo: automergeRepo, residency: automergeResidency }
 }
 
-app.post('/api/platform/workspace/promote-summary', route(async (req, res) => {
-  const mode = beginSummaryMigration(req, res)
-  if (!mode) return
-  const target = summaryMigrationTarget(req.body)
-  if (!target) {
-    res.status(400).json({ error: 'landscapeId and versionId are required — promotion is never fleet-wide' })
-    return
-  }
-  const workspace = await canonicalWorkspaceKey(pool, target)
-  if (!workspace) {
-    res.status(404).json({ error: 'workspace not found' })
-    return
-  }
-  const apply = mode.apply
+/** starts this process's born-summary runner at once (set where
+ * the runner is wired; null before, and without the read model). */
+let summaryBirthQueueNudge: (() => void) | null = null
+/** resolves when the runner's tick in flight has ended (shutdown). */
+let summaryBirthQueueDrain: (() => Promise<void>) | null = null
+
+/** the listing with every born-summary version's state — still
+ * owed reads `preparing` (`maintenance/summaryBirth.ts`, `withSummaryBirths`). */
+async function listedWithSummaryBirths<L extends { versions: { id: string; status: string }[] }>(landscapes: L[]): Promise<L[]> {
+  const births = await summaryBirthStatuses(pool, landscapes.flatMap((landscape) => landscape.versions.map((version) => version.id)))
+  return withSummaryBirths(landscapes, births)
+}
+
+/**
+ * The promotion primitive as THIS process runs it — the one wiring shared by
+ * the operator route and a born-summary promotion, so the two can
+ * never measure the quiesce, name the projector or announce the write head
+ * differently.
+ */
+async function promoteInProcess(args: {
+  repo: Repo
+  residency: AutomergeResidencyLeases
+  workspace: WorkspaceKey
+  apply: boolean
+  allowConnectedPeers: boolean
+  logTag: string
+}): ReturnType<typeof promoteSummaryWorkspace> {
+  const { workspace } = args
   // A FRESH read adapter for the one-shard-at-a-time materialisation, not the
   // sync server's fenced one: the pass is read-only and short-lived, and
   // borrowing the production adapter would fold its ephemeral repos into the
   // residency and fence accounting the live sync path depends on.
-  const report = await promoteSummaryWorkspace({
+  // `return await`, not `return`: `lifecycleApplyLockCallers.test.ts` finds
+  // the production doors by their awaited call, and checks each one's lockDb.
+  return await promoteSummaryWorkspace({
     db: pool, lockDb: lifecycleApplyPool,
-    repo: mode.repo,
-    residency: mode.residency,
+    repo: args.repo,
+    residency: args.residency,
     storage: new PostgresStorageAdapter({ db: pool }),
     workspace,
-    apply,
+    apply: args.apply,
     // MEASURED, in this process. `null` (no registry yet) stays null — the
     // primitive refuses an unproven quiesce rather than reading it as zero.
     connectedPeers: () => {
       const census = workspacePeerCensus(workspace)
       return census === null ? null : census.boundToWorkspace + census.unrouted
     },
-    // The ONE overridable precondition, and it must be asked for by name.
-    // What it costs is spelled out in the primitive: a live CLASSIC tab's
-    // in-flight ENTITY writes (its DiagramDoc writes survive). The override is
-    // recorded in `report.overridden` and in the audit entry, never silent.
-    allowConnectedPeers: (req.body as { allowConnectedPeers?: unknown })?.allowConnectedPeers === true,
+    allowConnectedPeers: args.allowConnectedPeers,
     // The resident projector's OWN instance id, so the
     // `projector-instance-mismatch` precondition has something to compare
     // against. Passing `null` (as this route did) made the check inert in
@@ -2444,27 +2585,47 @@ app.post('/api/platform/workspace/promote-summary', route(async (req, res) => {
       },
       drainPeers: (key, reason) => { automergeConnectionRegistry?.drainWorkspace(key, reason) },
     },
-    onProgress: (message) => console.log(`[promote-summary] ${message}`),
+    onProgress: (message) => console.log(`[${args.logTag}] ${message}`),
+  })
+}
+
+app.post('/api/platform/workspace/promote-summary', route(async (req, res) => {
+  const mode = beginSummaryMigration(req, res)
+  if (!mode) return
+  const target = summaryMigrationTarget(req.body)
+  if (!target) {
+    res.status(400).json({ error: 'landscapeId and versionId are required — promotion is never fleet-wide' })
+    return
+  }
+  const workspace = await canonicalWorkspaceKey(pool, target)
+  if (!workspace) {
+    res.status(404).json({ error: 'workspace not found' })
+    return
+  }
+  const apply = mode.apply
+  const report = await promoteInProcess({
+    repo: mode.repo,
+    residency: mode.residency,
+    workspace,
+    apply,
+    // The ONE overridable precondition, and it must be asked for by name.
+    // What it costs is spelled out in the primitive: a live CLASSIC tab's
+    // in-flight ENTITY writes (its DiagramDoc writes survive). The override is
+    // recorded in `report.overridden` and in the audit entry, never silent.
+    allowConnectedPeers: (req.body as { allowConnectedPeers?: unknown })?.allowConnectedPeers === true,
+    logTag: 'promote-summary',
   })
   // Audited whenever something was APPLIED — never conditioned on there being
   // an actor. The gate above already requires an identified platform admin for
   // an apply, so the sentinel is unreachable today; an audit trail that skips
   // the runs it cannot attribute is worse than one that says "unattributed".
   if (report.applied) {
-    await appendAudit(pool, {
+    await appendAudit(pool, summaryMigrationAuditEvent({
       actorUserId: summaryMigrationAuditActor(req.auth?.userId),
-      action: 'platform.promote-summary',
-      targetKind: 'workspace',
-      targetId: `${workspace.landscapeId}/${workspace.versionId}`,
-      detail: {
-        writeHeadUrl: report.applied.writeHeadUrl,
-        allowListSize: report.applied.allowListSize,
-        diagramCount: report.applied.diagramCount,
-        fenceWaitMs: report.applied.fenceWaitMs,
-        // An overridden quiesce is part of the record of what was done.
-        overridden: report.overridden.map((blocker) => blocker.code),
-      },
-    })
+      workspace,
+      via: 'route',
+      facts: { door: 'promote', applied: report.applied, overridden: report.overridden },
+    }))
   }
   // A refused promotion is a 409, not a 200 with a sad payload: an e2e (or an
   // operator's `curl`) that treats HTTP status as the verdict must not read
@@ -2504,7 +2665,7 @@ app.post('/api/platform/workspace/demote-summary', route(async (req, res) => {
     // anyone deleted since the promotion.
     allowDiagramResurrection:
       (req.body as { allowDiagramResurrection?: unknown })?.allowDiagramResurrection === true,
-    // T-SUM-1 milestone C (I4): the escape from a fold that can never finish.
+    // the escape from a fold that can never finish.
     allowUnfoldedRegistryInboxes:
       (req.body as { allowUnfoldedRegistryInboxes?: unknown })?.allowUnfoldedRegistryInboxes === true,
     hooks: {
@@ -2523,19 +2684,14 @@ app.post('/api/platform/workspace/demote-summary', route(async (req, res) => {
     onProgress: (message) => console.log(`[demote-summary] ${message}`),
   })
   if (report.applied) {
-    await appendAudit(pool, {
+    // Symmetrical with the promotion: a de-promotion run over a live session
+    // is part of the record of what was done (`overridden`).
+    await appendAudit(pool, summaryMigrationAuditEvent({
       actorUserId: summaryMigrationAuditActor(req.auth?.userId),
-      action: 'platform.demote-summary',
-      targetKind: 'workspace',
-      targetId: `${workspace.landscapeId}/${workspace.versionId}`,
-      detail: {
-        staticRowsDeleted: report.applied.staticRowsDeleted,
-        // Symmetrical with the promotion: a de-promotion run over a live
-        // session is part of the record of what was done, and the demotion's
-        // override costs the same kind of thing the promotion's does.
-        overridden: report.overridden.map((blocker) => blocker.code),
-      },
-    })
+      workspace,
+      via: 'route',
+      facts: { door: 'demote', applied: report.applied, overridden: report.overridden },
+    }))
   }
   res.status(summaryMigrationHttpStatus({
     apply: mode.apply, blockers: report.blockers.length, applied: report.applied !== null,
@@ -2576,19 +2732,12 @@ app.post('/api/platform/workspace/repair-summary-flag', route(async (req, res) =
     onProgress: (message) => console.log(`[repair-summary-flag] ${message}`),
   })
   if (report.applied) {
-    await appendAudit(pool, {
+    await appendAudit(pool, summaryMigrationAuditEvent({
       actorUserId: summaryMigrationAuditActor(req.auth?.userId),
-      action: 'platform.repair-summary-flag',
-      targetKind: 'workspace',
-      targetId: `${workspace.landscapeId}/${workspace.versionId}`,
-      detail: {
-        writeHeadUrl: report.applied.writeHeadUrl,
-        // Which half was missing: an ADOPTED head means this was a crashed
-        // promotion, not a stripped flag.
-        adoptedFromAllowList: report.applied.adoptedFromAllowList,
-        diagramCount: report.applied.diagramCount,
-      },
-    })
+      workspace,
+      via: 'route',
+      facts: { door: 'repair', applied: report.applied },
+    }))
   }
   res.status(summaryMigrationHttpStatus({
     apply: mode.apply, blockers: report.blockers.length, applied: report.applied !== null,
@@ -2618,7 +2767,7 @@ function setRestrictedEmbedHeaders(res: express.Response): void {
  * version id) so the RBAC gates — which are keyed by real version ids — match. Falls
  * back to the raw key when the landscape can't be resolved; the share routes then
  * call requireVersionWrite with `missingLandscape: 'deny'`, which 404s a share whose
- * landscape is gone instead of letting it through (V0-03). A registry read that
+ * landscape is gone instead of letting it through. A registry read that
  * FAILS throws (`WorkspaceRegistryUnavailableError`) rather than falling back. */
 async function shareWorkspaceKey(landscapeId: string | null, versionId: string | null): Promise<WorkspaceKey> {
   const raw: WorkspaceKey = {
@@ -2664,7 +2813,7 @@ app.post('/api/shares', async (req, res) => {
     // action, so it requires WRITE on that workspace (a View-only grant must NOT be
     // able to publish a link). requireVersionWrite writes the 403 itself and is
     // permissive below stage 'on' (byte-identical pre-auth behavior). A share of a
-    // landscape that does not exist is refused (404) from stage 'dual' (V0-03).
+    // landscape that does not exist is refused (404) from stage 'dual'.
     const createKey = await shareWorkspaceKey(
       typeof req.body?.landscapeId === 'string' ? req.body.landscapeId : null,
       typeof req.body?.versionId === 'string' ? req.body.versionId : null
@@ -2768,7 +2917,7 @@ app.delete('/api/shares/:token', async (req, res) => {
     if (!existing.exists) { res.json({ success: false }); return }
     const key = await shareWorkspaceKey(existing.landscapeId, existing.versionId)
     // Deliberately NOT `missingLandscape: 'deny'`: revoking an orphan share (its
-    // landscape deleted before V0-03's cleanup) only REMOVES exposure, and denying
+    // landscape deleted before the security hardening's cleanup) only REMOVES exposure, and denying
     // it would leave the orphan's snapshot publicly resolvable with no way out
     // short of a platform admin.
     if (!(await requireVersionWrite(pool, req, res, key.landscapeId, key.versionId))) return
@@ -2938,7 +3087,7 @@ async function main() {
   // that are not `active`) is logged on every boot, healthy ones included, so an
   // operator sees the gap rather than inferring it from silence.
   await assertWorkspaceSetParity(pool)
-  // G4-16f: a trigram drop the 0006 migration deferred
+  // a trigram drop the 0006 migration deferred
   // (or left INVALID) is retried hourly, not only at the next boot.
   redundantIndexRetry = new RedundantIndexDropRetry(pool)
   redundantIndexRetry.start()
@@ -3061,7 +3210,7 @@ async function main() {
   readStorageFenceSnapshot = storageFenceSnapshot
   readStorageFenceRejectionCount = storageFenceRejectionCount
   readDenyLedgerSnapshot = denyLedgerSnapshot
-  // G4-16f: no cell acquires a workspace while `epoch:resolve-repointing`
+  // no cell acquires a workspace while `epoch:resolve-repointing`
   // holds its fence (its Repo writes the root without a fencing token). FIRST,
   // so a refused acquisition never reaches the cache refresh below.
   stopEpochResolveAcquisitionGuard = syncCellOwnership.onOwnershipAcquired(epochResolveAcquisitionGuard(pool))
@@ -3171,7 +3320,7 @@ async function main() {
   let shutdownStarted: Promise<void> | null = null
   const shutdown = (signal: string): Promise<void> => {
     if (shutdownStarted) return shutdownStarted
-    // T-ZEROWM-2 (2): the sequence and its order live in `serverShutdown.ts`
+    // the zero-watermark fixes (2): the sequence and its order live in `serverShutdown.ts`
     // (measured by `serverShutdown.integration.test.ts`); here, its resources.
     shutdownStarted = runGracefulShutdown(signal, {
       stopIntake: () => {
@@ -3197,13 +3346,20 @@ async function main() {
         maintenanceCoordinator?.stopAccepting()
         for (const stopSchedule of maintenanceScheduleStops) stopSchedule()
       },
-      drainMaintenance: async () => { await maintenanceCoordinator?.drain() },
+      drainMaintenance: async () => {
+        await maintenanceCoordinator?.drain()
+        // a born-summary promotion runs outside the coordinator;
+        // its claims stopped with the intake (the kill switch reads
+        // `shuttingDown`), the one in flight is awaited here, before the
+        // lease and the repo go.
+        await summaryBirthQueueDrain?.()
+      },
       closeDurableHeadsDecoder: () => durableHeadsDecoder.close(),
       drainAutomerge: () => drainAutomerge(),
       stopChangeHub: () => readModelChangeHub.stop(),
       // NOT a bare `server.close`: an open SSE stream never ends, so its
       // callback never fired and every browser left open held the process to
-      // the 30 s forced exit (T-DIAGDEF (4), `httpShutdown.ts`).
+      // the 30 s forced exit (the diagram-definition fixes (4), `httpShutdown.ts`).
       closeHttp: async (signalAt) => {
         // Rejects while a handler still runs at its deadline — ABSOLUTE,
         // signal + 20 s (the budget is written in `httpShutdown.ts`): the
@@ -3279,6 +3435,10 @@ async function main() {
     // "this call rotated" from "the url came back different".
     observe?: { onRotated?: () => void },
   ): Promise<string> => {
+    // a summary copy still being prepared has no root document YET
+    // (its job writes it last). It is not a degenerate root to repair: a
+    // "repair" would mint a root the job then never matches. Left as it is.
+    if (await versionCopyPending(pool, key)) return url
     const healthyUrl = await ensureHealthyWorkspaceRoot(pool, repo, key, url, {
       onRotated: (rotation) => {
         observe?.onRotated?.()
@@ -3339,6 +3499,28 @@ async function main() {
       const { url, key: reportedKey } = answer
       if (!url) {
         res.status(404).json({ error: `unknown workspace ${landscapeId ?? 'default'}/${versionId ?? 'current'}` })
+        return
+      }
+      // a summary copy being prepared has no root document yet (the
+      // job writes it last) — never "repair" it, never hand its url out.
+      const copyState = reportedKey ? await versionCopyPending(pool, reportedKey) : null
+      if (copyState) {
+        if (copyState === 'preparing') res.setHeader('Retry-After', '5')
+        res.status(409).json({
+          error: 'workspace is being prepared', preparing: copyState === 'preparing', copyState,
+          retryable: copyState === 'preparing',
+        })
+        return
+      }
+      // a born-summary workspace whose promotion is still owed. Its
+      // root exists, but a session bound to it would break the quiesce the
+      // promotion requires (`peers-connected`) and boot the ordinary contract
+      // it is about to leave — never handed out until the owner finishes.
+      if (reportedKey && await summaryBirthPending(pool, reportedKey)) {
+        res.setHeader('Retry-After', '5')
+        res.status(409).json({
+          error: 'workspace is being prepared', preparing: true, copyState: 'preparing', summaryBirth: 'pending', retryable: true,
+        })
         return
       }
       // Repaired as the workspace it was resolved FROM, or not at all: the
@@ -3472,7 +3654,7 @@ async function main() {
     }
   })
 
-  // G4-16f: GET /api/model/epoch-overrides and
+  // GET /api/model/epoch-overrides and
   // POST /api/model/epoch-overrides/resolve (`modelEpochOverrideRoutes.ts`).
   registerModelEpochOverrideRoutes(app, { pool, workspaceOf: workspaceFromReq, route })
 
@@ -3492,7 +3674,7 @@ async function main() {
       res.status(400).json({ error: 'invalid durable head request' })
       return
     }
-    // G4-16j: a hopping tab's latch ask, counted per cell (`epochHopTelemetry.ts`).
+    // a hopping tab's latch ask, counted per cell (`epochHopTelemetry.ts`).
     const latchAsk = req.query.latch === '1'
     const askedAt = Date.now()
     try {
@@ -3510,7 +3692,7 @@ async function main() {
       let acknowledged = await acknowledgeDurableHeads(repo, pool, canonical, documents)
       const firstAckMs = Date.now() - routeStartedAt
       const firstAck = lastAcknowledgementTiming
-      // G4-16f: a live superseded source durable past its
+      // a live superseded source durable past its
       // forward cursor is forwarded NOW (single flight per workspace), and the
       // answer is computed again once that pass ends — bounded, so a hopping
       // tab's 2 s latch still holds.
@@ -3550,7 +3732,7 @@ async function main() {
       const epochs = await modelEpochCapability.get(canonical)
       const heldMs = Date.now() - askedAt
       res.json({ documents: acknowledged, ...(epochs === undefined ? {} : { epochs }) })
-      // G4-16j: after the answer, so the meta lookup never sits in a latch.
+      // after the answer, so the meta lookup never sits in a latch.
       void recordDurableHeadsTelemetry({
         acknowledged, workspace: canonical,
         latch: latchAsk ? { outcome: latchOutcome(waited, acknowledged), heldMs } : null,
@@ -3654,10 +3836,10 @@ async function main() {
       // converted client and must exercise the org-scoped shape before 'on'.
       const claims = req.auth
       if (authStage() !== 'off' && claims) {
-        res.json({ landscapes: claims.orgId ? await listLandscapes(claims.orgId) : [] })
+        res.json({ landscapes: await listedWithSummaryBirths(claims.orgId ? await listLandscapes(claims.orgId) : []) })
         return
       }
-      res.json({ landscapes: await listLandscapes() })
+      res.json({ landscapes: await listedWithSummaryBirths(await listLandscapes()) })
     } catch (err) {
       console.error('List landscapes error:', err)
       res.status(500).json({ error: 'Failed to list landscapes' })
@@ -3689,6 +3871,37 @@ async function main() {
     try {
       const name = typeof req.body?.name === 'string' ? req.body.name : ''
       if (!name.trim()) { res.status(400).json({ error: 'name required' }); return }
+      // « espace entreprise » chosen at birth — an OPERATOR decision
+      //, refused BEFORE anything is created. The read model is a
+      // precondition of the promotion that makes it summary (every one of its
+      // witnesses is a read-model one); the live repo and projector are the
+      // OWNER's business, not this process's.
+      const bornSummary = summaryBirthRequested(req.body)
+      if (bornSummary) {
+        const verdict = authorizeSummaryBirth({
+          stage: authStage(), isPlatformAdmin: req.auth?.isPlatformAdmin === true, authenticated: Boolean(req.auth),
+        })
+        if (!verdict.allowed) { res.status(verdict.status).json({ error: verdict.error }); return }
+        if (!READ_MODEL_ENABLED) {
+          res.status(503).json({
+            error: 'an enterprise (summary) workspace needs the read model (READ_MODEL=on), and this server has it '
+              + 'off — nothing was created',
+            retryable: false,
+          })
+          return
+        }
+        // A degraded process (its read-model block failed to start, or the
+        // queue is switched off) must not accept a birth it may be the only
+        // one to run: the workspace would stay « En préparation… » for ever.
+        if (!summaryBirthQueueNudge || !summaryBirthQueueEnabled()) {
+          res.status(503).json({
+            error: 'the enterprise (summary) promotion queue is not running on this server (warming up, degraded, '
+              + `or ${'SUMMARY_BIRTH_QUEUE'}=off) — nothing was created`,
+            retryable: true,
+          })
+          return
+        }
+      }
       // Creating a landscape shapes the whole org (new scope rows every team
       // sees) — org admins only once auth enforces. Not scope-write-gated:
       // there IS no scope yet to hold a grant on.
@@ -3698,7 +3911,34 @@ async function main() {
       // nobody's registry.
       const orgId = await sessionOrgId(pool, req)
       if (!orgId) { res.status(403).json({ error: 'no_org' }); return }
-      res.json({ landscape: await createLandscape(repo, name, orgId) })
+      // a born-summary creation writes the row that owes its
+      // promotion IN THE SAME TRANSACTION as the landscape and its version, and
+      // answers at once. The cell that owns the workspace runs the promotion
+      // (`maintenance/summaryBirthQueue.ts`); until it is done the workspace is
+      // listed `preparing` and its root is refused to every client, on every
+      // process.
+      const landscape = await createLandscape(repo, name, orgId, bornSummary
+        ? {
+          inCreation: (tx, key) => enqueueSummaryBirth(tx, {
+            workspace: key,
+            name: name.trim() || 'Untitled landscape',
+            orgId,
+            requestedBy: summaryMigrationAuditActor(req.auth?.userId),
+          }),
+        }
+        : undefined)
+      if (!bornSummary) {
+        res.json({ landscape })
+        return
+      }
+      // Built without a second read: the landscape is committed, its birth is
+      // pending by construction, and a failed read here would answer 500 for
+      // a landscape that exists.
+      const [listed] = withSummaryBirths([landscape], new Map([[landscape.defaultVersionId!, { state: 'pending', reason: null }]]))
+      res.status(202).json({ landscape: listed, summary: { state: 'pending' } })
+      // Nudge this process's runner: when it owns the workspace (always, without
+      // cells) the promotion starts now instead of at the next tick.
+      summaryBirthQueueNudge?.()
     } catch (err) {
       // `createLandscape` publishes a root through `repo.flush()`
       // (`createEmptyRoot` in `automergeServer.ts`), so the sync-cell write fence can refuse it.
@@ -3839,7 +4079,10 @@ async function main() {
       if (!(await requireLandscapeWrite(pool, req, res, req.params.landscapeId))) return
       const label = typeof req.body?.label === 'string' ? req.body.label : ''
       if (!label.trim()) { res.status(400).json({ error: 'label required' }); return }
-      const draft = await createDraft(repo, req.params.landscapeId, label)
+      // `deep: true` asks a summary parent for a DEEP draft (its
+      // asynchronous copy, `preparing` until published) instead of the sparse one.
+      const deep = req.body?.deep === true
+      const draft = await createDraft(repo, req.params.landscapeId, label, { deep })
       if (!draft) { res.status(404).json({ error: 'Landscape or default version not found' }); return }
       res.json({ draft })
     } catch (err) {
@@ -3878,6 +4121,13 @@ async function main() {
     try {
       if (!(await requireLandscapeInOrg(pool, req, res, req.params.landscapeId))) return
       const draftKey = { landscapeId: req.params.landscapeId, versionId: req.params.draftId }
+      // a deep draft being prepared has no root yet — never
+      // "repaired" here — and no review.
+      if (await versionCopyPending(pool, draftKey)) {
+        res.setHeader('Retry-After', '5')
+        res.status(409).json({ error: 'workspace is being prepared', preparing: true, retryable: true })
+        return
+      }
       const draftRoot = await resolveRootUrl(draftKey.landscapeId, draftKey.versionId, '')
       if (draftRoot) await ensureCanonicalWorkspaceRoot(draftKey, draftRoot)
       const result = await computeDraftChanges(repo, req.params.landscapeId, req.params.draftId)
@@ -3893,6 +4143,10 @@ async function main() {
       if (err instanceof LifecycleApplyRefusedError) {
         res.setHeader('Retry-After', '5')
         res.status(503).json({ error: err.message, code: err.code, retryable: true })
+        return
+      }
+      if (err instanceof DeepDraftNotMergeableError) {
+        res.status(err.status).json({ error: err.message, deepDraft: true })
         return
       }
       // `ensureCanonicalWorkspaceRoot` above can rotate a root through the
@@ -4005,7 +4259,7 @@ async function main() {
   })
   // Privacy-minimized process telemetry: no peer, user, organization or
   // document identifier, and no workspace identifier EXCEPT the workspaces
-  // this cell rotates (G4-16e, named by an operator in the rotation
+  // this cell rotates (the large-workspace read-model work, named by an operator in the rotation
   // allow-list). The body is assembled, and its rules documented, in
   // `automergeStatsBody.ts`.
   app.get('/api/automerge/stats', (req, res) => {
@@ -4038,7 +4292,7 @@ async function main() {
           ? '[gc] aborted — reachable set incomplete (a root/shard failed to load); nothing deleted'
           : `[gc] deleted ${r.deleted} orphan doc(s) — roots=${r.roots} reachable=${r.reachable} stored=${r.stored}`
             + ` skippedInMemory=${r.skippedInMemory} deferredYoung=${r.deferredYoung}`
-            + ` foldedKeptPending=${r.foldedKeptPending}`
+            + ` foldedKeptPending=${r.foldedKeptPending} reapedKeptLateWrite=${r.reapedKeptLateWrite}`
       )
       return r
     }))
@@ -4087,7 +4341,7 @@ async function main() {
     process.once('SIGTERM', stopGrowthSampler)
     process.once('SIGINT', stopGrowthSampler)
     console.log(`[metrics] document-growth sampler every ${growthIntervalMs} ms`)
-    // G4-16j: epoch rows stuck `repointing`, on the same
+    // epoch rows stuck `repointing`, on the same
     // cadence and lifecycle. Whatever AM_MODEL_EPOCHS says: rows an earlier
     // `on` left behind still strand tabs (`epochStuckRows.ts`).
     const stopStuckRowsSampler = startEpochStuckRowsSampler(pool, growthIntervalMs,
@@ -4250,7 +4504,7 @@ async function main() {
       if (syncCellOwnership!.owns(defaultWorkspaceKey)) {
         const fleet = readModelFleet
         const outcome = await ensureDefaultProjectorAtBoot({
-          // Until SERVED (G4-16f C6-2b): an adopting start resolves at its
+          // Until SERVED: an adopting start resolves at its
           // claim, its background attach still running (`fleetServing.ts`),
           // so `resident` below reads "served" for an adopted start.
           ensure: () => ensureServedForReadiness(fleet, defaultWorkspaceKey),
@@ -4270,7 +4524,7 @@ async function main() {
       if (readiness.shuttingDown) return
       // The frames that reached the sync server before the fleet existed
       // (`fleetUnavailable`): a tab reconnecting the instant the port rebinds
-      // can say everything it has to say in that window (T-ORD-UNATTACHED).
+      // can say everything it has to say in that window.
       // After the default's first attempt, so a replayed workspace
       // never queues ahead of the default's cold build.
       liveResidency.fleetAvailable()
@@ -4291,7 +4545,7 @@ async function main() {
         forgetDocumentRequests,
       )
       await staticDeltaProjector.start()
-      // T-SUM-1 exit (4): the change sets the baseline fence drops are
+      // the change sets the baseline fence drops are
       // recorded and forwarded into the overlay head / registry fold by the
       // static projector (`readModel/fencedForward.ts`). Read through the
       // variable, so a stopped projector (set to null) forwards nothing; the
@@ -4301,22 +4555,22 @@ async function main() {
       // descriptor/control-document hydration is still consuming the same DB,
       // Repo and event loop as user reads. The first post-ready request must see
       // the fully attached read plane, not compete with startup work.
-      // T-RELOAD-TAIL: `start()` waits for the workspace tails up to a ceiling
+      // `start()` waits for the workspace tails up to a ceiling
       // (`STATIC_RELOAD_TAIL_WAIT_CEILING_MS`, 5 min), no longer for ever — a
       // tail that never settles (a zombie) no longer keeps the pod unready;
       // `ReadModelStaticPassOverdue` and the `static_reload_tail_wait_overdue`
       // log say so instead.
       //
-      // EXCEPT an ADOPTED default workspace (READ_MODEL_ADOPT=on, G4-16f
+      // EXCEPT an ADOPTED default workspace (READ_MODEL_ADOPT=on, the model-epoch design
       // C6-2b): the pod is ready right after the verify and the claim,
-      // its background attach (B1-B5) still running and competing — the read
+      // its background attach still running and competing — the read
       // plane served, freshness refused (`idle`) until B5.
       bringUpComplete = true
       if (!defaultProjectorPending) readiness.readModel = true
       console.log(
         'Read-model projector fleet + static delta projector ready (READ_MODEL=on); only locally-owned workspaces may attach listeners'
       )
-      // T-DIAGDEF: the static write-head index, built in the BACKGROUND
+      // the static write-head index, built in the BACKGROUND
       // once the pod is ready — outside the migration key, one build across
       // the cluster, never awaited by the boot. Its readers are correct
       // without it (it is only their cost). Retried until valid, stopped by
@@ -4348,13 +4602,13 @@ async function main() {
       // A's counts — the same confusion of workspaces this route is being fixed
       // to end, moved one layer down. Bounded by the allow-list: only the default
       // workspace and explicitly named ones can ever create an entry.
-      // G4-16f: compaction and the epoch sweep each
+      // compaction and the epoch sweep each
       // hold ~5 primary-pool connections; together they fill DB_POOL_MAX=10
       // and HTTP routes then 500. ONE of them at a time in this process:
       // compaction waits for a running sweep (seconds), the sweep and the
       // meta-only epoch job skip while compaction runs.
       const poolHeavyPasses = createProcessExclusion()
-      // G4-16f: the epoch sweep's dependencies, shared by the event-driven
+      // the epoch sweep's dependencies, shared by the event-driven
       // pass, its maintenance follow-up and the periodic loop below.
       // Diagnostics (MODEL_EPOCH_TRACE_FILE only): the event-driven pass's
       // dependencies timed from outside the forwarder (modelEpochTraceDeps.ts).
@@ -4393,7 +4647,7 @@ async function main() {
         periodicWaitMs: PERIODIC_SWEEP_EXCLUSION_WAIT_MS,
       })
       const unyieldingHolds = epochPasses.holds
-      // G4-16f (3-year bench): a re-attach the pass could not do is retried
+      // the model-epoch design (3-year bench): a re-attach the pass could not do is retried
       // under the same slot as every compaction pass — never during one — as
       // the pass's own `{ adopt: false }` cold build. What each object below
       // is used for is decided, and tested, in
@@ -4474,13 +4728,13 @@ async function main() {
               rootUrl: workspaceRoot,
               db: pool,
               // Two clients for the write half: the `overlay-rotation:` keys
-              // (G4-16i), session-scoped, and the settle committed on them.
+              //, session-scoped, and the settle committed on them.
               connect: () => pool.connect(),
               // Resident means ATTACHED (`fleetServing.ts`, C6-2b).
               fleet: compactionFleet(readModelFleet!),
               ownership: { owns: (key) => syncCellOwnership!.owns(key) },
               isShuttingDown: () => readiness.shuttingDown,
-              // G4-16f: the epoch step, a no-op unless AM_MODEL_EPOCHS=on. The
+              // the epoch step, a no-op unless AM_MODEL_EPOCHS=on. The
               // lifecycle lock is held for the whole roll, so
               // promote, demote and the repair doors cannot rewrite the root
               // under it.
@@ -4492,7 +4746,7 @@ async function main() {
                   return locked.granted ? { granted: true, value: locked.value } : { granted: false }
                 },
               },
-              // G4-16f: the base shards' storage back to one
+              // the base shards' storage back to one
               // snapshot each after the fold, epochs on or off, unless
               // AM_BASE_SHARD_STORAGE_COMPACTION=off.
               compactDocumentStorage,
@@ -4526,7 +4780,7 @@ async function main() {
       }))
       console.log(`[compaction] scheduled daily at 00:00 ${tz}`)
 
-      // G4-16f: THE EPOCH SWEEP between two compaction passes
+      // THE EPOCH SWEEP between two compaction passes
       // (`readModel/modelEpochSweep.ts`): late writes on a superseded epoch
       // document are forwarded within minutes, not at the next nightly pass,
       // and retired documents are walked to `retired`. Whatever
@@ -4854,6 +5108,293 @@ async function main() {
         + `${COMPACTION_QUEUE_ENV}=${compactionQueueEnabled() ? 'on' : 'off'}, `
         + `${COMPACTION_ALLOWLIST_ENV} names ${parseCompactionAllowlist().size} workspace(s)`,
       )
+
+      // ── The static cold build queue ─────────────────────────────
+      //
+      // OFF BY DEFAULT (`STATIC_COLD_BUILD_QUEUE=on`), read on every claim.
+      // A queued maintenance job, never on the takeover or recovery path
+      //: the due-work row excludes a second cell, the
+      // coordinator's advisory lock covers the run. It writes no live
+      // `ro_*` row — a shadow of temporary tables, one seal under the
+      // projection mutex, one report row (`readModel/staticColdBuild.ts`).
+      // A FRESH read adapter, as the promotion's materialisation uses: the
+      // run is read-only on Automerge and must not fold its ephemeral repos
+      // into the live sync path's residency and fence accounting.
+      // 3 600 000 ms = 1 h, 86 400 000 = 24 h (plain literals: `envNumber.test.ts`).
+      const staticColdBuildTickMs = envNumber('STATIC_COLD_BUILD_QUEUE_TICK_MS', {
+        fallback: 3_600_000,
+        minimum: 60_000,
+        maximum: 86_400_000,
+      })
+      const staticColdBuildStorage = new PostgresStorageAdapter({ db: pool })
+      const staticColdBuildQueue = createStaticColdBuildQueue({
+        queue: staticColdBuildDueWorkSeam(pool, syncCellOwnershipConfig().cellId),
+        killSwitch: () => staticColdBuildQueueEnabled(),
+        owns: (workspace) => !syncCellOwnership?.enabled || syncCellOwnership.owns(workspace),
+        run: async (workspace) => {
+          const outcome = await maintenanceCoordinator!.run(
+            STATIC_COLD_BUILD_JOB,
+            () => runStaticColdBuild({ db: pool, storage: staticColdBuildStorage, workspace }),
+            { workspace },
+          )
+          if (outcome.status !== 'completed') return { ran: false, reason: outcome.status }
+          return { ran: true, outcome: outcome.value.outcome, summary: summarizeStaticColdBuild(outcome.value) }
+        },
+      })
+      const staticColdBuildTimer = setInterval(() => {
+        void staticColdBuildQueue.tick().then((tick) => {
+          if (!tick.ran || tick.claimed === 0) return
+          const line = `[static-cold-build-queue] window: claimed ${tick.claimed}, built ${tick.built} `
+            + `(differs ${tick.differs}, inconclusive ${tick.inconclusive}), skipped ${tick.skipped}, failed ${tick.failed}`
+          if (tick.differs > 0 || tick.failed > 0) console.error(line)
+          else console.log(line)
+        }, (error: unknown) => {
+          console.error(`[static-cold-build-queue] window failed: ${String(error)}`)
+        })
+      }, staticColdBuildTickMs)
+      maintenanceScheduleStops.push(() => clearInterval(staticColdBuildTimer))
+
+      // ── The promoted-workspace DiagramDoc catch-up ─────────────
+      //
+      // ON BY DEFAULT (`STATIC_DIAGRAM_CATCHUP=off` stops it), read on every
+      // claim. Once per promotion, every DiagramDoc of a promoted workspace is
+      // projected into its `ro_diagrams.data`, which the ordinary projector
+      // left as the registry stub. A queued job, never on the takeover or
+      // recovery path: the due-work row excludes a second cell,
+      // the coordinator's advisory lock covers the run, and every page is
+      // written by THIS cell's static projector on the workspace's tail
+      // (`StaticDeltaProjector.catchUpDiagramDocs`). Its documents are read
+      // from durable storage by ephemeral repos through a fresh adapter whose
+      // writes are refused (`readModel/staticDiagramCatchUp.ts`).
+      // 60 000 ms = 1 min (plain literals: `envNumber.test.ts`).
+      const staticDiagramCatchUpTickMs = envNumber('STATIC_DIAGRAM_CATCHUP_TICK_MS', {
+        fallback: 60_000,
+        minimum: 1_000,
+        maximum: 3_600_000,
+      })
+      const staticDiagramCatchUpQueue = createStaticDiagramCatchUpQueue({
+        queue: staticDiagramCatchUpDueWorkSeam(pool, syncCellOwnershipConfig().cellId),
+        killSwitch: () => staticDiagramCatchUpEnabled(),
+        owns: (workspace) => !syncCellOwnership?.enabled || syncCellOwnership.owns(workspace),
+        run: async (workspace) => {
+          const projector = staticDeltaProjector
+          if (!projector) return { ran: false, reason: 'static projector not running' }
+          const outcome = await maintenanceCoordinator!.run(
+            STATIC_DIAGRAM_CATCHUP_JOB,
+            () => runStaticDiagramCatchUp({
+              db: pool,
+              // A FRESH adapter per run: the adapter records every chunk it
+              // loads (`loadedChunkBytes`) and a read-only one never prunes
+              // (correctness review N6).
+              storage: new PostgresStorageAdapter({ db: pool }),
+              ready: () => projector.catchUpReadiness(workspace),
+              workspace,
+              apply: (key, entries, progress) => projector.catchUpDiagramDocs(key, entries, progress),
+            }),
+            { workspace },
+          )
+          if (outcome.status !== 'completed') return { ran: false, reason: outcome.status }
+          return { ran: true, outcome: outcome.value.outcome, summary: summarizeStaticDiagramCatchUp(outcome.value) }
+        },
+      })
+      const staticDiagramCatchUpTimer = setInterval(() => {
+        void staticDiagramCatchUpQueue.tick().then((tick) => {
+          if (!tick.ran || tick.claimed === 0) return
+          const line = `[static-diagram-catchup-queue] window: claimed ${tick.claimed}, completed ${tick.completed}, `
+            + `yielded ${tick.yielded}, skipped ${tick.skipped}, failed ${tick.failed}`
+          if (tick.failed > 0) console.error(line)
+          else console.log(line)
+        }, (error: unknown) => {
+          console.error(`[static-diagram-catchup-queue] window failed: ${String(error)}`)
+        })
+      }, staticDiagramCatchUpTickMs)
+      maintenanceScheduleStops.push(() => clearInterval(staticDiagramCatchUpTimer))
+
+      // ── The static plane reaper ─────────────────────────────────
+      //
+      // REPORT BY DEFAULT (`STATIC_PLANE_REAPER=report`; `apply` to remove,
+      // `off` to stop), read on every claim. Once a day per summary workspace:
+      // the retired overlay segments past `retain_until` AND the retention
+      // floor, named by no root, are taken out of the static manifest, so the
+      // global GC frees their shards (`readModel/staticPlaneReaper.ts`). A
+      // queued job, never on the takeover or recovery path:
+      // the due-work row excludes a second cell, the coordinator's FENCED
+      // advisory lock covers the run, every page re-asserts the fence. An
+      // apply runs the static cold build cold build before and after (the witness), on
+      // a FRESH read adapter like the cold build queue's.
+      // 3 600 000 ms = 1 h (plain literals: `envNumber.test.ts`).
+      const staticPlaneReaperTickMs = envNumber('STATIC_PLANE_REAPER_TICK_MS', {
+        fallback: 3_600_000,
+        minimum: 60_000,
+        maximum: 86_400_000,
+      })
+      const staticPlaneReaperQueue = createStaticPlaneReaperQueue({
+        queue: staticPlaneReaperDueWorkSeam(pool, syncCellOwnershipConfig().cellId),
+        mode: () => staticPlaneReaperMode(),
+        owns: (workspace) => !syncCellOwnership?.enabled || syncCellOwnership.owns(workspace),
+        run: async (workspace, apply) => {
+          const storage = new PostgresStorageAdapter({ db: pool })
+          const outcome = await maintenanceCoordinator!.runFenced(
+            STATIC_PLANE_REAPER_JOB,
+            (fence) => runStaticPlaneReaper({
+              db: pool,
+              storage,
+              workspace,
+              apply,
+              fence,
+              coldBuild: () => runStaticColdBuild({ db: pool, storage: new PostgresStorageAdapter({ db: pool }), workspace }),
+            }),
+            { workspace },
+          )
+          if (outcome.status !== 'completed') return { ran: false, reason: outcome.status }
+          const report = outcome.value
+          return {
+            ran: true,
+            outcome: report.outcome,
+            summary: summarizeStaticPlaneReaper(report),
+            // A refusal by the witness or an unreadable root is retried in the
+            // same slot; a report or an apply that ran is done for the day.
+            retry: report.outcome === 'inconclusive' || report.outcome === 'refused' || report.outcome === 'witness-failed',
+          }
+        },
+      })
+      const staticPlaneReaperTimer = setInterval(() => {
+        void staticPlaneReaperQueue.tick().then((tick) => {
+          if (!tick.ran || tick.claimed === 0) return
+          const line = `[static-plane-reaper-queue] window: claimed ${tick.claimed}, completed ${tick.completed}, `
+            + `skipped ${tick.skipped}, failed ${tick.failed}`
+          if (tick.failed > 0) console.error(line)
+          else console.log(line)
+        }, (error: unknown) => {
+          console.error(`[static-plane-reaper-queue] window failed: ${String(error)}`)
+        })
+      }, staticPlaneReaperTickMs)
+      maintenanceScheduleStops.push(() => clearInterval(staticPlaneReaperTimer))
+
+      // the asynchronous summary copy (`readModel/versionCopy.ts`),
+      // queued maintenance under the per-workspace exclusion of the COPY: any cell runs it — it writes ids minted for the copy through
+      // SQL and reads its source's pinned chunks, no live repo.
+      const versionCopyTickMs = envNumber('VERSION_COPY_TICK_MS', { fallback: 5_000, minimum: 500, maximum: 600_000 })
+      const versionCopyQueue = createVersionCopyQueue({
+        queue: versionCopyDueWorkSeam(pool, syncCellOwnershipConfig().cellId,
+          (workspace, error) => markVersionCopyFailed(pool, workspace, error)),
+        killSwitch: () => versionCopyQueueEnabled(),
+        classify: (error) => error instanceof VersionCopyFencedError ? 'fenced'
+          : error instanceof VersionCopyBusyError ? 'busy'
+          : error instanceof VersionCopyDefectError || error instanceof VersionCopyLostChunkError ? 'defect'
+            : 'transient',
+        run: async (workspace) => {
+          const outcome = await maintenanceCoordinator!.run(VERSION_COPY_JOB, () => runVersionCopy({
+            db: pool, storage: new PostgresStorageAdapter({ db: pool }), workspace,
+            log: (message) => console.log(message),
+          }), { workspace })
+          if (outcome.status !== 'completed') return { ran: false, reason: outcome.status }
+          // Still taking its cut: run later, not an attempt.
+          if (outcome.value.outcome === 'deferred') return { ran: false, reason: 'cutting' }
+          if (outcome.value.outcome === 'published') {
+            // The doc index learns the root it now has; the coverage marker
+            // says every claim is recorded. Both best-effort, as at creation.
+            try {
+              const { rows } = await pool.query<{ root_url: string }>(
+                'SELECT root_url FROM versions WHERE landscape_id = $1 AND id = $2', [workspace.landscapeId, workspace.versionId])
+              if (rows[0]) notifyWorkspaceCreated({ ...workspace, rootUrl: rows[0].root_url })
+              await coverWorkspace(pool, workspace, '0')
+            } catch (error) {
+              console.warn(`[version-copy-queue] post-publication registration failed: ${String(error)}`)
+            }
+          }
+          return { ran: true, outcome: outcome.value.outcome as 'published' | 'not-applicable', summary: summarizeVersionCopy(outcome.value) }
+        },
+      })
+      const versionCopyTimer = setInterval(() => {
+        void versionCopyQueue.tick().then((tick) => {
+          if (!tick.ran || tick.claimed === 0) return
+          const line = `[version-copy-queue] window: claimed ${tick.claimed}, published ${tick.published}, failed ${tick.failed}`
+          if (tick.failed > 0) console.error(line)
+          else console.log(line)
+        }, (error: unknown) => {
+          console.error(`[version-copy-queue] window failed: ${String(error)}`)
+        })
+      }, versionCopyTickMs)
+      maintenanceScheduleStops.push(() => clearInterval(versionCopyTimer))
+
+      // the born-summary promotions, run by the cell that OWNS the
+      // workspace (`maintenance/summaryBirthQueue.ts`) — it needs that cell's
+      // live repo, projector and peer census. Without cells this process owns
+      // everything. Resumes on boot what this cell id held before it restarted.
+      const summaryBirthCellId = syncCellOwnershipConfig().cellId
+      const summaryBirthQueue = createSummaryBirthQueue({
+        store: summaryBirthPgStore(pool, summaryBirthCellId),
+        owns: (workspace) => !syncCellOwnership?.enabled || syncCellOwnership.owns(workspace),
+        killSwitch: () => summaryBirthQueueEnabled() && !readiness.shuttingDown,
+        cellId: summaryBirthCellId,
+        confirmDurable: async (key) => {
+          const repo = automergeRepo
+          if (!repo) throw new SummaryBirthNotReadyError('automerge repo warming up')
+          // The root and its ModelMeta, flushed from the live handles the
+          // repair door read. A handle not cached was read from storage.
+          const { rows } = await pool.query<{ root_url: string }>(
+            'SELECT root_url FROM versions WHERE landscape_id = $1 AND id = $2', [key.landscapeId, key.versionId])
+          const rootUrl = rows[0]?.root_url
+          if (!rootUrl) throw new Error('the workspace has no root row')
+          const rootId = rootUrl.replace(/^automerge:/, '').split('?')[0] as DocumentId
+          const ids: DocumentId[] = [rootId]
+          const rootHandle = cachedHandles(repo)[rootId]
+          const metaUrl = (rootHandle?.doc() as { modelMetaUrl?: unknown } | undefined)?.modelMetaUrl
+          if (typeof metaUrl === 'string') ids.push(metaUrl.replace(/^automerge:/, '').split('?')[0] as DocumentId)
+          await repo.flush(ids)
+        },
+        isOwnershipError: (error) => error instanceof ProjectorOwnershipError,
+        prepare: async (key) => {
+          const fleet = readModelFleet
+          if (!fleet || readiness.shuttingDown) throw new SummaryBirthNotReadyError('the read-model fleet is not running here')
+          if (!(await fleet.ensure(key, { until: 'attached' }))) throw new Error('the new workspace has no root to project')
+        },
+        promote: async (key, options) => {
+          if (!automergeRepo || !automergeResidency) throw new SummaryBirthNotReadyError('automerge repo warming up')
+          return promoteInProcess({
+            repo: automergeRepo, residency: automergeResidency, workspace: key, apply: true,
+            // The queue's to set, typed `false`: a birth never overrides the quiesce.
+            allowConnectedPeers: options.allowConnectedPeers, logTag: 'create-summary',
+          })
+        },
+        repair: async (key) => {
+          if (!automergeRepo) throw new SummaryBirthNotReadyError('automerge repo warming up')
+          // `return await`: `lifecycleApplyLockCallers.test.ts` finds the
+          // production doors by their awaited call, and checks each one's lockDb.
+          return await repairSummaryFlag({
+            db: pool, lockDb: lifecycleApplyPool,
+            repo: automergeRepo,
+            workspace: key,
+            apply: true,
+            hooks: {
+              drainPeers: (workspace, reason) => { automergeConnectionRegistry?.drainWorkspace(workspace, reason) },
+            },
+            onProgress: (message) => console.log(`[create-summary:repair] ${message}`),
+          })
+        },
+      })
+      const summaryBirthTickMs = envNumber('SUMMARY_BIRTH_TICK_MS', { fallback: 2_000, minimum: 250, maximum: 600_000 })
+      const runSummaryBirthTick = () => {
+        void summaryBirthQueue.tick().then((tick) => {
+          for (const unit of tick.units) {
+            if (unit.result === 'retry') console.log(`[summary-birth-queue] ${unit.workspace.landscapeId}/${unit.workspace.versionId}: retry (${unit.reason})`)
+          }
+        }, (error: unknown) => {
+          console.error(`[summary-birth-queue] window failed: ${String(error)}`)
+        })
+      }
+      await summaryBirthQueue.resume().catch((error: unknown) => {
+        // The lease returns the rows anyway; a failed boot release only delays.
+        console.error(`[summary-birth-queue] boot resume failed (the claim leases return the rows): ${String(error)}`)
+      })
+      const summaryBirthTimer = setInterval(runSummaryBirthTick, summaryBirthTickMs)
+      summaryBirthQueueNudge = runSummaryBirthTick
+      summaryBirthQueueDrain = () => summaryBirthQueue.drain()
+      maintenanceScheduleStops.push(() => {
+        clearInterval(summaryBirthTimer)
+        summaryBirthQueueNudge = null
+      })
     } catch (err) {
       console.error('Read-model projector failed to start (sync peer unaffected):', err)
     }

@@ -227,6 +227,12 @@ import {
   retirementKey,
   type OrdinaryHeadRetirement,
 } from './ordinaryHeadForwarding.js'
+import {
+  entityValuesAtHeads,
+  entityValuesOf,
+  refineRetiredHeadPlan as refineSharedRetiredHeadPlan,
+  type RetiredHeadPlanChain,
+} from './retiredHeadPlanRefinement.js'
 import { withMetaUrlView } from '../modelMetaUrls.js'
 
 /**
@@ -253,7 +259,7 @@ interface RootLike { modelUrl?: string; modelMetaUrl?: string; shardUrls?: strin
 // No `RegistryShardLike` structural type, deliberately: registry shards are
 // read through `readEntityMap`, which takes `unknown` and reports what it found
 // rather than letting an optional `diagrams?:` field quietly be absent.
-/** ModelMeta as its RULING URL values, plain strings (G4-16f: the
+/** ModelMeta as its RULING URL values, plain strings (the
  * text fields, or their scalar copies once the document's marker says so).
  * Every read of a ModelMeta in this file goes through it; a change callback
  * writes through `modelMetaUrls.ts` instead. A materialized document only. */
@@ -628,7 +634,7 @@ async function readDiagrams(
  * would be worse. The shortfall is reported instead of invisible.
  */
 /**
- * How a STREAMING extraction reads one object or connection shard (G4-16f):
+ * How a STREAMING extraction reads one object or connection shard:
  * either the document, kept resident and read as today, or — for a sealed
  * fold product the caller parks — its entity map, already copied out of a
  * document the caller has given back before this resolves. A shard read
@@ -748,7 +754,7 @@ async function readModelEntities(
     // Each read is MERGED AS IT ARRIVES (reads come in list order, one at a
     // time) and then dropped: a sealed product's copied map is garbage once
     // merged, so the cold build never holds every product's copy at once
-    // (G4-16f). The same result as merging after the last read: a document a
+    //. The same result as merging after the last read: a document a
     // resolver returns is an immutable revision, read here or later alike.
     const readShards = async (
       urls: readonly string[],
@@ -770,7 +776,7 @@ async function readModelEntities(
     const objectShardHeadsByUrl = new Map<string, readonly string[] | null>()
     await readShards(objectShardUrls, 'object', (read, url) => {
       // A sealed product streamed and given back: merged in its slot, no
-      // per-shard entry (G4-16f).
+      // per-shard entry.
       if ('sealed' in read) {
         Object.assign(objMap, read.sealed as Record<string, ObjectInput>)
         return
@@ -805,7 +811,7 @@ async function readModelEntities(
     for (const id of meta.deletedObjectIds ?? []) delete objMap[id]
     for (const id of meta.deletedConnectionIds ?? []) delete connMap[id]
     // A streamed sealed read may carry `undefined` placeholders (the cold
-    // build's first-insert slots, G4-16f C5), each overwritten later in the
+    // build's first-insert slots, the model-epoch design C5), each overwritten later in the
     // same merge by its winner. One still here is a defect of that contract:
     // fail the extraction loudly rather than project a hole.
     for (const [kind, map] of [['object', objMap], ['connection', connMap]] as const) {
@@ -922,13 +928,13 @@ async function resolveOrgId(db: Queryable, key: WorkspaceKey): Promise<string | 
  */
 const initialDiagramProbes = new Map<string, Promise<void>>()
 
-/** The sealed-product cache writer of each attached workspace (G4-16f), so
+/** The sealed-product cache writer of each attached workspace, so
  * a caller (a test, a bench) can wait for the background writes; nothing in
  * production waits on it. */
 const sealedProductCacheWriters = new Map<string, SealedProductCacheWriter>()
 
 /** The number of sealed-product values each attached workspace's projector
- * holds in memory (G4-16f C5), for tests and benches; nothing in production
+ * holds in memory, for tests and benches; nothing in production
  * reads it. */
 const sealedValueCounters = new Map<string, (url?: string) => number>()
 
@@ -1027,7 +1033,7 @@ export interface ReadModelProjectorAttachOptions {
    * callers. `shadow` runs the verify-and-adopt checks before the cold
    * build, logs `read_model.adopt_verdict` and then cold-builds exactly as
    * `off` does. `on` (C6-2a) claims what the checks accept and attaches to
-   * the kept rows (B1-B5) instead of cold-building; a refusal cold-builds in
+   * the kept rows instead of cold-building; a refusal cold-builds in
    * the same call. */
   adopt?: ReadModelAdoptMode
   /** Aborts an ADOPTING attach (`on`, B1-B5): checked with `stillOwned`
@@ -1035,7 +1041,7 @@ export interface ReadModelProjectorAttachOptions {
    * resolutions. The fleet aborts it on `release` and `stopAll`. A cold
    * build ignores it (it is not cancellable; `stillOwned` covers it). */
   signal?: AbortSignal
-  /** EARLY SERVING (G4-16f C6-2b, the owner's decision 1 of 2026-11-07):
+  /** EARLY SERVING:
    * fired SYNCHRONOUSLY, once, the moment an adopting claim (S6) has
    * COMMITTED — the fence is this instance's and the row says not attached,
    * so `caughtUp` and `absenceProvable` are false until B5. Never fired by a
@@ -1044,12 +1050,12 @@ export interface ReadModelProjectorAttachOptions {
   onServing?: () => void
   /** Awaited once, after the claim decided (claimed, refused, or not tried)
    * and before the first document is resolved: the caller's build
-   * admission (G4-16f C6-2b — the fleet runs the claim outside its cold-build
+   * admission (the fleet runs the claim outside its cold-build
    * slots and takes one here, so a takeover's claim never queues behind
    * another workspace's B1-B5). A throw fails the attach (an adopting one as
    * `B1`, `aborted` when it was being torn down). */
   admitBuild?: () => Promise<void>
-  /** G4-16f epochs (design R4-d): fired at most once, when the ROOT's
+  /** the model-epoch design epochs (design R4-d): fired at most once, when the ROOT's
    * `modelMetaUrl` no longer names the ModelMeta this projector attached to —
    * an epoch roll, the slim script, a repair, an operator. This projector
    * watches the superseded ModelMeta and its shards, so it can never serve
@@ -1171,7 +1177,7 @@ async function attachReadModelProjector(
    * generation bump that could invalidate the RETRY build mid-flight. */
   let bootComplete = false
   let fenceLostReported = false
-  /** An ADOPTING attach's cancellation (G4-16f C6-2a): aborted by the
+  /** An ADOPTING attach's cancellation: aborted by the
    * caller's `signal` (the fleet's `release`/`stopAll`) and by a fence lost
    * while the attach runs (`reportFenceLost`). The background attach checks
    * it, with `stopped` and `stillOwned`, after every await
@@ -1367,7 +1373,7 @@ async function attachReadModelProjector(
     let active: Promise<void> = Promise.resolve()
     /** Did the LAST run end on an error (logged here, swallowed)? An
      * adopting attach's B4 reads it after `idle()`: a boot gap pass that
-     * failed must fail the attach, not be certified by B5 (G4-16f C6-2a). */
+     * failed must fail the attach, not be certified by B5. */
     let lastRunFailed = false
     const kick = () => {
       if (running || disposed) { pending = !disposed; return }
@@ -1409,7 +1415,7 @@ async function attachReadModelProjector(
   let attachDone = false
   const attachLoads = { loads: 0, ms: 0 }
   /**
-   * A NON-RESIDENT load (G4-16, M3, `documentLoadTelemetry.ts`): the document
+   * A NON-RESIDENT load: the document
    * was not in the Repo's cache, so `repo.find` read every chunk from storage
    * and `Automerge.load`ed it in ONE synchronous wasm call — 30–70 ms for a
    * fleet-shaped retired head, on the owner cell's event loop. Counted by
@@ -1485,7 +1491,7 @@ async function attachReadModelProjector(
     snapshot: Record<string, unknown>
   }>()
   /**
-   * PARKED SEALED FOLD PRODUCTS (G4-16f; chain fold ON). A product holding at
+   * PARKED SEALED FOLD PRODUCTS. A product holding at
    * least the fold's seal ceiling is never folded again and never projected
    * (`ordinaryChainFold.ts`): its content is fixed for this projector's life,
    * a change degrades it (`ORDINARY_FOLD_PRODUCT_CHANGED`, the watcher's
@@ -1502,7 +1508,7 @@ async function attachReadModelProjector(
    * leased (evicted); the ids it wins in `sealedIndex` — each entity once,
    * the latest sealed product holding it in ModelMeta order — and their
    * values either PINNED there (read from its document, until its extract
-   * is committed) or in its extract (G4-16f C5, `parkedSealedValues`).
+   * is committed) or in its extract.
    * Readers ask the index (`resolve` here, `servedOutsideCurrentHead`); the fold writer skips
    * it unresolved (`parked`). Its late writes are found in storage by the
    * arrival poll, against the arrival read BEFORE its content was
@@ -1514,7 +1520,7 @@ async function attachReadModelProjector(
    */
   const sealedParking = Boolean(headRotation.rotates && ordinaryHeadRotation.chainFold)
     && Boolean(residency) && ordinaryFoldArrivalPollMs() > 0
-  /** The sealed-product extract cache (G4-16f, `sealedProductCache.ts`):
+  /** The sealed-product extract cache:
    * written in the background after the cold build commits and after each
    * mid-session park. Only with parking (nothing else reads a product once)
    * and a pool (it opens its own transactions). Nothing is queued before the
@@ -1561,10 +1567,10 @@ async function attachReadModelProjector(
     heads: readonly string[]
     /** Degraded already: the poll does not report it again. */
     changed: boolean
-    /** Served from the extract cache by the cold build (G4-16f C4): its
+    /** Served from the extract cache by the cold build: its
      * extract exists, nothing to write back. */
     cached?: boolean
-    /** The rows digest of the extract its values are read from (G4-16f C5):
+    /** The rows digest of the extract its values are read from:
      * the hit's, for a product the cold build served from the cache; the
      * writer's (`onSealedExtractWritten`), once the extract of a product read
      * from its document is committed at these `heads`. Unset while its
@@ -1599,7 +1605,7 @@ async function attachReadModelProjector(
     return sealedRankIn((kind === 'object' ? meta?.objectShardUrls : meta?.connectionShardUrls) ?? [])
   }
   /** Copy a sealed product's entity map out of its document (plain JS: the
-   * document goes) and index it, its values PINNED (G4-16f C5: held until
+   * document goes) and index it, its values PINNED (held until
    * its extract is committed, `onSealedExtractWritten`). Synchronous. */
   const indexSealedProduct = (
     kind: 'object' | 'connection',
@@ -1612,7 +1618,7 @@ async function attachReadModelProjector(
     return entities
   }
   /**
-   * PARK THE CACHE HITS a winners statement served (G4-16f C5): each
+   * PARK THE CACHE HITS a winners statement served: each
    * accepted hit indexed with the ids it wins among the hits (no value; its
    * values are read from its extract, `parkedSealedValues`), its inner-id
    * anomalies, its heads remembered against S in the durable-heads memo, and
@@ -1648,7 +1654,7 @@ async function attachReadModelProjector(
     }
   }
   /**
-   * The writer committed `task`'s extract (G4-16f C5, `onWritten`): every
+   * The writer committed `task`'s extract: every
    * parked product of that document and kind parked at the SAME heads (the
    * writer wrote it only because the decode of S gave exactly those) now
    * reads its values from that extract — recorded against the digest the
@@ -1688,7 +1694,7 @@ async function attachReadModelProjector(
   // does use them, runs before anything is parked.
   //
   // A parked SEALED product answers with the ids it wins and no value
-  // (G4-16f C5): `{ id }` stubs carrying each entity's inner id as the
+  //: `{ id }` stubs carrying each entity's inner id as the
   // duplicate-id rule reads it (`innerIdOf`). The one extraction that reaches
   // a parked product through here is the registry pass, which keeps the
   // diagrams and the defect list; its duplicate-id defects are computed over
@@ -1728,7 +1734,7 @@ async function attachReadModelProjector(
     return state?.state === 'ready' && state.handle === handle ? tryGetAutomergeHeads(handle.doc()) : null
   }
   /** The adopt stamps' own proof preparation, NEVER fatal: a 0 only withholds
-   * a lift (the durability witness then falls to the timestamp, T-SUM-2c;
+   * a lift (the durability witness then falls to the timestamp, the arrival-watermark work;
    * a future adopt refuses), so a preparation that fails (a
    * durable chunk the strict decoder refuses, a drain that rejects) must not
    * fail the projection it rides on — it returns an empty preparation, and
@@ -1753,7 +1759,7 @@ async function attachReadModelProjector(
     if (!previous || !heads || !watermarkHeadsEqual(previous, heads)) into.set(url, null)
   }
   /**
-   * THE DELTA PASSES' ADOPT STAMPS, OFF THEIR CRITICAL PATH (G4-16f). A
+   * THE DELTA PASSES' ADOPT STAMPS, OFF THEIR CRITICAL PATH. A
    * metadata or registry pass used to flush its control documents and run a
    * strict durable proof of them BEFORE its transaction — +3 ms a pass on a
    * small workspace (median 9.9 -> 12.8 ms metadata, 12.5 -> 15.5 ms
@@ -1771,7 +1777,7 @@ async function attachReadModelProjector(
    *    the certificate and a verifier comparing them refuses (safe); while
    *    it is not — and for ever if the owner dies before saving it — the
    *    certificate equals the durable state the rows have moved past. Since
-   *    T-SUM-2c the durability witness reads it (`health.ts`, the adopt
+   *    the arrival-watermark work the durability witness reads it (`health.ts`, the adopt
    *    branch): in that state it lifts the proof for arrivals up to the old
    *    durable state only, which the timestamp branch lifts too (the rows'
    *    pass postdates those saves) — no lift the witness did not already
@@ -1955,7 +1961,7 @@ async function attachReadModelProjector(
   let metaHandle!: DocHandle<unknown> | null
   let model!: Awaited<ReturnType<typeof extractModelEntities>>
   /**
-   * T-DIAGDEF-2 (A): the heads the COLD BUILD's extraction read of each
+   * the diagram-definition fixes (A): the heads the COLD BUILD's extraction read of each
    * CONTROL document — the root, and by url ModelMeta (or a monolith model)
    * and every registry shard. Their watchers are plain `change` listeners
    * attached long after that read, so a change that lands in between fires
@@ -1997,7 +2003,7 @@ async function attachReadModelProjector(
   /** The products whose current rows carry a remembered cache refusal
    * (`readSealedProductCacheHits`): not handed to the writer again. */
   let coldCacheRefused: { object: ReadonlySet<string>; connection: ReadonlySet<string> } | null | undefined
-  // VERIFY-AND-ADOPT IN SHADOW (G4-16f C6-1, `adoptVerify.ts`): the claim's
+  // VERIFY-AND-ADOPT IN SHADOW: the claim's
   // checks, under the projection mutex and the fence and adopt row locks,
   // then rolled back — nothing claimed, nothing written. Observation only:
   // `verifyAdoptShadow` never throws (a failure is the verdict `error`), and
@@ -2026,7 +2032,7 @@ async function attachReadModelProjector(
       console.error('[read-model] could not log the adopt verdict', error)
     }
   }
-  // VERIFY-AND-ADOPT, `on` (G4-16f C6-2a, `adoptVerify.ts`): the same checks,
+  // VERIFY-AND-ADOPT, `on`: the same checks,
   // and on an adoptable verdict the CLAIM (S6) in the same transaction — the
   // fence CAS from `fenceObservedAtStart` to this instance, the row marked
   // NOT attached. A refusal or an error before S6 cold-builds below, in this
@@ -2034,7 +2040,7 @@ async function attachReadModelProjector(
   // the checks: `stillClaiming`) or a commit whose outcome is unknown THROWS,
   // before anything is acquired: the attach fails as a cold build's lost
   // claim does.
-  /** The claimed verdict: this attach ADOPTS (B1-B5) instead of cold-building. */
+  /** The claimed verdict: this attach ADOPTS instead of cold-building. */
   let adoptClaim: AdoptVerdict | null = null
   const adoptStartedAt = performance.now()
   if (adoptMode === 'on') {
@@ -2120,7 +2126,7 @@ async function attachReadModelProjector(
    * `stage` (`aborted` when the attach was being torn down, `error`
    * otherwise), its cause kept. On a cold build (no claim) it only runs. */
   /** The abort an ADOPTING attach's watcher resolutions take while it runs
-   * (B3: a `new` shard's resolution can wait ~219 s); none otherwise — a
+   * (a `new` shard's resolution can wait ~219 s); none otherwise — a
    * cold build's and every later resolution keep their own patience. */
   const adoptWatchSignal = (): AbortSignal | undefined => (adoptClaim && !bootComplete ? adoptAbort.signal : undefined)
   let adoptStageNow: AdoptAttachStage = 'B1'
@@ -2137,13 +2143,13 @@ async function attachReadModelProjector(
     }
   }
   /**
-   * B1-B3's reads, IN PLACE OF the cold build (G4-16f C6-2a). Writes no row:
+   * B1-B3's reads, IN PLACE OF the cold build. Writes no row:
    * the rows are the kept ones. Assigns what the post-build sequence needs —
    * `rootHandle`, `rootDoc`, `metaHandle`, `model` (with each watched shard's
    * SEED as its baseline), `retirements` — and parks the sealed products.
    * Every await is followed by `assertAdoptLive`; a throw anywhere is the
    * try's below (`releaseOwner`) and `attachFailed`'s:
-   *  - B1: the root, ModelMeta (both leased), the topology against the kept
+   *  - the root, ModelMeta (both leased), the topology against the kept
    *    row's (a shard listed or a head moved while no owner ran fails:
    *    `topology-moved`), the registry shards (`readDiagrams`, leased; a
    *    defect fails), the retirement rows (pointer first, as the cold build);
@@ -2323,8 +2329,7 @@ async function attachReadModelProjector(
       throw new ReadModelAdoptAttachError('B1', 'admission', { cause: error })
     }
   }
-  /** Where the cold build's time went (G4-16f, the aged bench: a 61 s cold
-   * attach). Logged once, `read_model.cold_build_phases`. Wall times; the
+  /** Where the cold build's time went. Logged once, `read_model.cold_build_phases`. Wall times; the
    * shard reads include their storage reads and synchronous loads. */
   const coldBuildPhases = {
     startedAt: performance.now(),
@@ -2338,7 +2343,7 @@ async function attachReadModelProjector(
     /** From the last shard read to the row writes (proof, flush, watermarks). */
     afterShardsMs: 0,
     rowWritesMs: 0,
-    /** `rowWritesMs` by phase (`rowWriteTimings.ts`, G4-16f C7); the
+    /** `rowWritesMs` by phase (`rowWriteTimings.ts`, the model-epoch design C7); the
      * phases sum to at most `rowWritesMs` (the remainder is JS between
      * them). */
     rowWritesBreakdown: {} as RowWriteTimings,
@@ -2346,7 +2351,7 @@ async function attachReadModelProjector(
     analyzeSkippedTables: [] as string[],
     proofMemoHits: 0,
     proofMemoMisses: 0,
-    /** Sealed products served from the extract cache (G4-16f C4), and those
+    /** Sealed products served from the extract cache, and those
      * read from their document (a header that missed, or none); the cache's
      * own SQL time (the header read and each hit's entity read). */
     cacheHits: 0,
@@ -2381,7 +2386,7 @@ async function attachReadModelProjector(
     // resolver used by later callbacks. Keep the exact handles sampled.
     const extractionHandles = new Map<string, DocHandle<unknown>>()
     /**
-     * THE STREAMING COLD BUILD (G4-16f). Shards are read one at a time; a
+     * THE STREAMING COLD BUILD. Shards are read one at a time; a
      * SEALED fold product is read, indexed, parked and given back before the
      * next shard is resolved, so at most one is resident at any moment (the
      * cold build used to resolve every shard before reading any). Every await
@@ -2401,7 +2406,7 @@ async function attachReadModelProjector(
      * Unsealed shards, and every shard with parking off, are read as before:
      * resident, their handle kept for the proof below.
      */
-    // THE EXTRACT CACHE (G4-16f C4, `sealedProductCache.ts`): ONE statement
+    // THE EXTRACT CACHE: ONE statement
     // before the stream, the cached headers of the products ModelMeta lists
     // now, each against its product's current row versions. A product listed
     // only by the revision the extraction reads later simply misses.
@@ -2435,7 +2440,7 @@ async function attachReadModelProjector(
      * proof below certifies it without decoding. Null: the document path.
      */
     //
-    // THE WINNERS FROM SQL (G4-16f C5, `sealedWinners.ts`): on the first
+    // THE WINNERS FROM SQL: on the first
     // shard read of a kind, ONE statement over every hit the list it merges
     // names computes which hit wins each id, with the winners' values, and
     // the slot where the merge first inserts each id. The hits are decided
@@ -2599,7 +2604,7 @@ async function attachReadModelProjector(
       const documentId = documentIdOfUrl(sample.url) as DocumentId
       const sealed = parkedSealedProducts.get(sample.url)
       if (sealed) {
-        // Streamed and given back (G4-16f): no handle to re-check. The proof
+        // Streamed and given back: no handle to re-check. The proof
         // is its heads captured at the read, against the durable heads — and
         // against the live document should something have loaded it again
         // since (a peer's sync): a change through this Repo shows there; one
@@ -2624,7 +2629,7 @@ async function attachReadModelProjector(
         readCurrentHeads: () => tryGetAutomergeHeads(currentHandle().doc()) }
     })
     for (const sample of sampledShards) sample.currentHandle()
-    // The adopt stamps (G4-16f, `adoptState.ts`): root, ModelMeta, registry
+    // The adopt stamps: root, ModelMeta, registry
     // shards, a monolith model — exact or 0, through the same proof as the
     // shards. A control document whose read defected certifies nothing.
     const controlUrls = [
@@ -2713,7 +2718,7 @@ async function attachReadModelProjector(
     }, { kind: 'reset', scope: 'all' }, fullExtractionIntegrity(model))
     // Committed: what the build certified is the baseline of the deferred
     // stamps (`runAdoptStamps`). A control document it could NOT certify is
-    // scheduled (T-SUM-2c): its adopt certificate now lifts the absence proof
+    // scheduled: its adopt certificate now lifts the absence proof
     // (`DOCUMENT_ARRIVAL_BRANCH_SQL`), and a compaction's re-attach is a cold
     // build, so a 0 left here would otherwise wait for the next pass.
     noteAdoptProjected(adoptSamples, [], coldAdoptCertified,
@@ -2733,7 +2738,7 @@ async function attachReadModelProjector(
   /** The initial diagram probe THIS attach registered (below), so a failed
    * attach removes its own entry and never a successor's. */
   const ownDiagramProbe: { promise?: Promise<void> } = {}
-  // F4 (G4-16f C6-1): an attach that throws from here on — right after the
+  // F4: an attach that throws from here on — right after the
   // cold build's own catch, which only covers its try — returns no stop(),
   // so nothing else would ever run what it registered: every watcher,
   // listener, coalescer, retry, poll and timer pushed onto `cleanups`, and
@@ -2804,7 +2809,7 @@ async function attachReadModelProjector(
   )
   // Written: the merged lists are never read again, and with sealed products
   // streamed they are the only holder of the values those products lose
-  // (G4-16f). The per-shard maps stay — the boot watchers seed from them.
+  //. The per-shard maps stay — the boot watchers seed from them.
   model.objects = []
   model.connections = []
   const roundMs = (ms: number) => Math.round(ms * 10) / 10
@@ -2838,7 +2843,7 @@ async function attachReadModelProjector(
       products: parkedSealedProducts.size,
       indexedObjects: sealedIndex.object.entities,
       indexedConnections: sealedIndex.connection.entities,
-      // G4-16f C5: values held in memory (the products read from their
+      // the model-epoch design C5: values held in memory (the products read from their
       // document, until their extract is committed).
       pinnedValues: sealedValuesHeld(),
     }))
@@ -3347,7 +3352,7 @@ async function attachReadModelProjector(
     })
     diagramUrlByDocumentId.set(String(handle.documentId), docUrl)
     lastKnownDiagram.set(docUrl, diagram)
-    /** T-DIAGDEF-2: the heads the attach's own projection read.
+    /** the heads the attach's own projection read.
      * `project()` reads the document, then awaits a whole transaction, and
      * only then is the watcher attached — a change in between (a flow added
      * right after the diagram's creation, a peer syncing during a cold build)
@@ -3476,7 +3481,7 @@ async function attachReadModelProjector(
         diagram,
         stop: () => { coalescer.dispose(); handle.off('change', onChange) },
       })
-      // T-DIAGDEF-2: watched now; a move since `project()` read
+      // watched now; a move since `project()` read
       // the document is the gap — its pass, as if the change had just come.
       // Unknown on one side = moved; on both = no evidence.
       const liveHeads = tryGetAutomergeHeads(handle.doc())
@@ -3670,7 +3675,7 @@ async function attachReadModelProjector(
     )
     if (outcome === 'withdrawn') await withdrawShardCertificate(tx, key, handle.documentId)
   }
-  /** T-ZEROWM-2 (4): `stop()` (and a failed attach's cleanup) release this
+  /** the zero-watermark fixes (4): `stop()` (and a failed attach's cleanup) release this
    * owner's leases WITHOUT draining the passes in flight — the residency then
    * evicts a shard under its pass, whose certificate would be 0. With
    * `READ_MODEL_ADOPT=on` the next attach could adopt that row: it seeded the
@@ -3769,7 +3774,7 @@ async function attachReadModelProjector(
   const forwardedBatchIdsOf = (doc: ObjShardLike | ConnShardLike | undefined): string[] =>
     retirements.size ? doc?.forwardedBatchIds ?? [] : []
   /**
-   * THE VALUES PARKED SEALED PRODUCTS SERVE (G4-16f C5): for each of `urls`
+   * THE VALUES PARKED SEALED PRODUCTS SERVE: for each of `urls`
    * (parked sealed products), the value of each of `ids` it WINS — exactly
    * what the index held when it kept every value, or a throw; never an
    * omission. From memory for a PINNED product; otherwise ONE statement per
@@ -3879,7 +3884,7 @@ async function attachReadModelProjector(
   /** Reloads in flight, by url (two forwards asking at once share one). */
   const sealedValueReloads = new Map<string, Promise<void>>()
   /**
-   * A parked sealed product's values, from its DOCUMENT (G4-16f C5, I5.2):
+   * A parked sealed product's values, from its DOCUMENT:
    * the extract they were read from is gone or no longer answers. The
    * content at the heads it was parked with (`view`: the index serves what
    * was read then, even should the document have moved since — a change
@@ -3964,25 +3969,36 @@ async function attachReadModelProjector(
     return running
   }
   /** What the segments OTHER than the current head serve for `ids`, ModelMeta
-   * order, later wins — the cold build's `Object.assign` minus its last term. */
+   * order, later wins — the cold build's `Object.assign` minus its last term.
+   * The retired head being forwarded, when given, contributes its value at
+   * the forwarding point (`retired.atFrom`), never its live one, which
+   * already holds the late write (`ForwardRetiredHeadArgs.servedElsewhere`). */
   const servedOutsideCurrentHead = async (
     collection: 'object' | 'connection',
     currentUrl: string,
     ids: readonly string[],
+    retired?: { documentId: string; atFrom: ReadonlyMap<string, Record<string, unknown>> },
   ): Promise<Map<string, Record<string, unknown>>> => {
     const meta = metaView(metaHandle?.doc())
     const urls = (collection === 'object' ? meta?.objectShardUrls : meta?.connectionShardUrls) ?? []
     const field = collection === 'object' ? 'objects' : 'connections'
     const served = new Map<string, Record<string, unknown>>()
-    // Every parked sealed product of the list at once (G4-16f C5): ONE value
+    // Every parked sealed product of the list at once: ONE value
     // read for the ids they win, before the walk. A product parked during
     // the walk is asked on its own when reached.
     const sealedUrls = urls.filter((url) => url !== currentUrl && parkedSealedProducts.has(url))
     const sealedValues = await parkedSealedValues(sealedUrls, ids)
     for (const url of urls) {
       if (url === currentUrl) continue
+      if (retired && metaDocumentIdOf(url) === retired.documentId) {
+        for (const id of ids) {
+          const value = retired.atFrom.get(id)
+          if (value) served.set(id, JSON.parse(JSON.stringify(value)))
+        }
+        continue
+      }
       // A parked sealed product: the ids it wins, from memory or from its
-      // extract — never a whole-product copy per forward (G4-16f).
+      // extract — never a whole-product copy per forward.
       if (parkedSealedProducts.has(url)) {
         const values = sealedValues.get(url) ?? (await parkedSealedValues([url], ids)).get(url) ?? new Map<string, unknown>()
         for (const id of ids) {
@@ -3999,6 +4015,106 @@ async function attachReadModelProjector(
     }
     return served
   }
+  /**
+   * the chain a retired head's forward refinement takes its bases
+   * from (`retiredHeadPlanRefinement.ts`, `chainEntityBases`) — ModelMeta's
+   * read order, base shards included (the cold build's `Object.assign`
+   * order, the list `servedOutsideCurrentHead` walks), by document id. An
+   * older segment serves what `servedOutsideCurrentHead` reads for it: a
+   * parked sealed product its won values, a parked retired head its
+   * snapshot, any other its document. A head with a forwarding row is read AT
+   * its H_r, from its document: loaded when it is parked and its snapshot
+   * (its LIVE entity map) holds one of the ids asked — so that a refinement
+   * does not load every parked head of a long chain. Not exact: a key the
+   * client removed from the head after H_r (`deleteObjectFromOverlaySegments`
+   * in `bridge.ts`, a deletion, then a resurrection and a late put) is
+   * skipped when parked, read when watched. A `folded` head, unlisted, takes its fold
+   * product's place (`unlistedAnchor`). Such a load leaves the head leased,
+   * and the arrival poll's next pass gives the lease back (`pollParkedRetiredHeads`,
+   * its no-arrival branch, as for a release that failed) — never released
+   * here, where the poll may be holding the same lease across its own forward.
+   */
+  const retiredHeadChain = (collection: 'object' | 'connection'): RetiredHeadPlanChain => {
+    const meta = metaView(metaHandle?.doc())
+    const urls = (collection === 'object' ? meta?.objectShardUrls : meta?.connectionShardUrls) ?? []
+    const field = collection === 'object' ? 'objects' : 'connections'
+    const urlOf = new Map<string, string>()
+    const ordered: string[] = []
+    for (const url of urls) {
+      const documentId = metaDocumentIdOf(url)
+      if (!documentId) continue
+      ordered.push(documentId)
+      if (!urlOf.has(documentId)) urlOf.set(documentId, url)
+    }
+    return {
+      ordered,
+      // Base shards are listed and keep a deleted entity (the deletion is a
+      // ModelMeta tombstone, the overlay keys are removed): a re-create after
+      // an undone deletion must not be merged against them (review round 4).
+      detectsDeletion: true,
+      // A `folded` head (unlisted by the chain fold, still forwarded): its
+      // place is its fold product's, followed through products folded again,
+      // and the heads folded BEFORE it into each product (the fold record's
+      // sources, in chain order: `read_model_ordinary_chain_folds`) are its
+      // nearest older segments. Bounded by the rows (no head followed twice).
+      unlistedAnchor: async (retiredDocumentId, rows) => {
+        const seen = new Set<string>()
+        let older: string[] = []
+        let documentId: string | null = retiredDocumentId
+        while (documentId && !seen.has(documentId)) {
+          seen.add(documentId)
+          const at = ordered.indexOf(documentId)
+          if (at >= 0) return { anchor: at, older }
+          const product: string | null = rows.get(retirementKey(collection, documentId))?.foldedInto ?? null
+          if (product) {
+            const sources = (await readOrdinaryChainFold(db, key, collection, product))?.sourceDocumentIds ?? []
+            const at: number = sources.indexOf(documentId)
+            // Outer folds' earlier sources are older than everything inside.
+            if (at > 0) older = [...sources.slice(0, at), ...older]
+          }
+          documentId = product
+        }
+        return { anchor: null, older }
+      },
+      values: async (documentId, ids, atHeads) => {
+        const url = urlOf.get(documentId)
+        if (!url) {
+          // An unlisted head folded before the retired one (`unlistedAnchor`).
+          // Loaded for this read only: a lease this read took is given back
+          // at once — nothing else holds an unlisted folded source but the
+          // folded-arrival poll, which runs this refinement inside its own
+          // loop, one head at a time, and tracks its own lease the same way.
+          const leasedBefore = leasedDocumentIds.has(documentId)
+          const handle = await resolveHandle(stringifyAutomergeUrl({ documentId: documentId as DocumentId }), 'other')
+          try {
+            return atHeads
+              ? entityValuesAtHeads(handle.doc(), collection, atHeads, ids)
+              : entityValuesOf((handle.doc() as Record<string, Record<string, unknown> | undefined> | undefined)?.[field], ids)
+          } finally {
+            if ((!leasedBefore || stopped) && residency && leasedDocumentIds.delete(handle.documentId)) {
+              residency.release(handle.documentId, residencyOwner)
+            }
+          }
+        }
+        if (parkedSealedProducts.has(url)) {
+          const won = (await parkedSealedValues([url], ids)).get(url) ?? new Map<string, unknown>()
+          return entityValuesOf(Object.fromEntries(won), ids)
+        }
+        if (atHeads) {
+          const parked = parkedRetiredHeads.get(url)
+          const snapshot = parked?.snapshot[field] as Record<string, unknown> | undefined
+          if (parked && !entityValuesOf(snapshot, ids).size) return new Map()
+          const handle = await resolveHandle(url, 'other')
+          // A stop during that load: its `releaseOwner` has run, and a lease
+          // taken now would be nobody's to give back — whatever `parked` said
+          // before the await (a park may have run meanwhile: QA lens, round 2).
+          if (stopped) dropLease(handle.documentId)
+          return entityValuesAtHeads(handle.doc(), collection, atHeads, ids)
+        }
+        return entityValuesOf(((await resolve(url)) as Record<string, Record<string, unknown> | undefined> | undefined)?.[field], ids)
+      },
+    }
+  }
   /** documentId -> the projection trigger of its shard watcher, so one head's
    * work can ask another head's projection to run: a rotation asks the
    * retired head to forward what arrived after H_r, a forward asks its target
@@ -4010,7 +4126,7 @@ async function attachReadModelProjector(
    * ran early is not run twice. */
   const shardStops = new Map<string, {
     documentId: DocumentId; stop: () => void; idle: () => Promise<void>
-    /** The watcher's last projection ended on an error (B4 reads it). */
+    /** The watcher's last projection ended on an error. */
     failed: () => boolean
   }>()
   /** Fold sources whose detach has begun and not finished: neither watched
@@ -4252,7 +4368,7 @@ async function attachReadModelProjector(
       outcome = await forwardRetiredHead({
         db, key, collection, retired,
         current: () => resolveHandle(currentUrl, 'rotation-current'),
-        servedElsewhere: (ids) => servedOutsideCurrentHead(collection, currentUrl, ids),
+        servedElsewhere: (ids, atFrom) => servedOutsideCurrentHead(collection, currentUrl, ids, { documentId: retired.documentId, atFrom }),
         tombstones: () => {
           const latest = metaView(metaHandle?.doc())
           return new Set(collection === 'object' ? latest?.deletedObjectIds ?? [] : latest?.deletedConnectionIds ?? [])
@@ -4264,6 +4380,18 @@ async function attachReadModelProjector(
           if (await isStaticReadModelWorkspace(db, key)) throw new ReadModelPlaneError(key, 'ordinary')
         },
         flush: (documentIds) => repo.flush(documentIds),
+        // a late put that loses a `$` in the retired head, or one of
+        // an entity absent at the forwarding point, refined as on the static
+        // plane (`retiredHeadPlanRefinement.ts`). In memory only: nothing is
+        // ever written into the retired head.
+        refinePlan: (plan, retiredDoc) => refineSharedRetiredHeadPlan({
+          db, key, collection, retiredDocumentId: retired.documentId, plan, retiredDoc,
+          tombstones: (() => {
+            const latest = metaView(metaHandle?.doc())
+            return new Set(collection === 'object' ? latest?.deletedObjectIds ?? [] : latest?.deletedConnectionIds ?? [])
+          })(),
+          chain: () => retiredHeadChain(collection),
+        }),
         commit: (write) => {
           // The fence row FIRST, before the retirement row the write
           // updates: every protocol writer takes it before its first row
@@ -4331,7 +4459,7 @@ async function attachReadModelProjector(
    * current, or no longer this cell's, stops: there is nothing left to retry.
    */
   const ROTATION_RETRY_DELAYS_MS = [1_000, 5_000, 30_000, 60_000]
-  /** ModelMeta's two lists for a kind, from the resident handle (G4-16e):
+  /** ModelMeta's two lists for a kind, from the resident handle:
    * the read order and the overlay list, as the fold's pass line names them. */
   const listedChain = (kind: OrdinaryHeadKind): { shards: number | null; overlay: number | null } => {
     const doc = metaView(metaHandle?.doc()) as Record<string, unknown> | undefined
@@ -4340,7 +4468,7 @@ async function attachReadModelProjector(
       ? { shards: length('objectShardUrls'), overlay: length('editsObjectShardUrls') }
       : { shards: length('connectionShardUrls'), overlay: length('editsConnectionShardUrls') }
   }
-  /** The fold-off chain alert (G4-16e step 3): logs once on the crossing.
+  /** The fold-off chain alert: logs once on the crossing.
    * Never throws: it runs on the rotation's success path. */
   const observeChainLength = (kind: OrdinaryHeadKind): void => {
     try {
@@ -4451,7 +4579,7 @@ async function attachReadModelProjector(
     rotationDeferrals.set(kind, armed)
   }
   /**
-   * G4-16f epochs: is `metaUrl` still the ModelMeta the ROOT
+   * the model-epoch design epochs: is `metaUrl` still the ModelMeta the ROOT
    * names? The rotator and the fold writer hold a ModelMeta handle across
    * awaits; after an epoch roll (or any repoint) they must stop writing the
    * superseded one. A write that slipped past this check would land after the
@@ -4517,7 +4645,7 @@ async function attachReadModelProjector(
           return { url: child.url, documentId: child.documentId }
         } catch (error) {
           // Created and leased, then its flush or claim threw: the rotator
-          // never learns its id, so its lease goes here (G4-16f).
+          // never learns its id, so its lease goes here.
           if (built) releaseRotationChild(built)
           throw error
         }
@@ -4544,7 +4672,7 @@ async function attachReadModelProjector(
       }
       // A child nothing names (ModelMeta moved, or ownership went, after it
       // existed): a claimed orphan GC sweeps, whose lease would otherwise stay
-      // for the projector's life — one per superseded attempt (G4-16f).
+      // for the projector's life — one per superseded attempt.
       if (result.outcome === 'superseded' && isValidAutomergeUrl(result.childUrl)) {
         releaseRotationChild(parseAutomergeUrl(result.childUrl).documentId)
       }
@@ -4587,7 +4715,7 @@ async function attachReadModelProjector(
    * writer waits for it before taking the decoder or a client
    * (`SealedProductCacheWriter`, `foregroundBusy`). */
   const foregroundBusy = (): boolean => tailChained !== tailSettledAt || foldsInFlight.size > 0 || rotationsInFlight.size > 0
-  /** Kinds a SWEEP asked a pass of while one was in flight (G4-16d): that
+  /** Kinds a SWEEP asked a pass of while one was in flight: that
    * pass may have read the hold, or the owed set, before they changed, and
    * `requestFold` drops a request made during a pass — so one more pass runs
    * when it ends (`requestSweepPass`). */
@@ -4637,7 +4765,7 @@ async function attachReadModelProjector(
     }
     let again = false
     const passStartedAt = Date.now()
-    /** One line per pass, for the bench (G4-16b phase 4). `passMs` is the
+    /** One line per pass, for the bench. `passMs` is the
      * whole pass (authority reads, the pool wait, the lock and after), so a
      * loose upper bound; the writer's `ordinary_chain_fold_lock_held` is the
      * lock itself. `chain` and `overlay` are ModelMeta's lists, what clients
@@ -4678,9 +4806,9 @@ async function attachReadModelProjector(
       ...(chainFold.windowEntities !== undefined ? { windowEntities: chainFold.windowEntities } : {}),
       mayWrite: () => !stopped && stillOwned() && metaIsCurrent(meta.url),
       watched: (url) => (kind === 'object' ? model.objectShardUrls : model.connectionShardUrls).includes(url),
-      // G4-16f: sealed and given back — skipped, never resolved.
+      // sealed and given back — skipped, never resolved.
       parked: (url) => parkedSealedProducts.has(url),
-      // G4-16d: no fold row of a head owed a handover re-check goes — nor any,
+      // no fold row of a head owed a handover re-check goes — nor any,
       // before the re-check has run (`handoverSweepHold`).
       sweepKeep: () => {
         const announce = handoverSweepHold && !handoverSweepHoldLogged
@@ -4749,7 +4877,7 @@ async function attachReadModelProjector(
         return
       }
       // Both retried on the backoff: a fold whose sources settle, and one an
-      // open epoch forward journal holds back (G4-16f, R4-a) — it lives seconds.
+      // open epoch forward journal holds back — it lives seconds.
       if (result.outcome === 'skipped' && result.reason !== 'sources-not-settled' && result.reason !== 'epoch-forward-pending') {
         foldRetries.delete(kind)
         return
@@ -4845,7 +4973,7 @@ async function attachReadModelProjector(
     return task
   }
   /**
-   * THE DETACH SETS THE WATERMARK (G4-16, M3). A folded row is recorded with
+   * THE DETACH SETS THE WATERMARK. A folded row is recorded with
    * a NULL `arrival_watermark`, and every content chunk is above NULL: the
    * first poll after the detach used to LOAD every source it had just
    * evicted — a full `Automerge.load` from storage per source, one
@@ -4951,12 +5079,12 @@ async function attachReadModelProjector(
   /** The poll's cost (the query and the forwards it ran), logged every
    * FOLDED_ARRIVAL_SUMMARY_POLLS polls that ran (about five minutes at the
    * default period; a poll skipped while one is in flight is not counted),
-   * and the remainder at stop, for the bench (G4-16b phase 4). `rows` is what
+   * and the remainder at stop, for the bench. `rows` is what
    * the query returned; `loaded` the heads it then loaded to forward.
    * `expiredRows` the rows among them past `retain_until` (GC keeps such a
    * head only for its uncarried arrival, `gc.ts`), `expiredCarried` those
-   * whose watermark this projector then advanced (G4-16c). `recheckRows`
-   * the rows listed only for the handover re-check (G4-16d), included in
+   * whose watermark this projector then advanced. `recheckRows`
+   * the rows listed only for the handover re-check, included in
    * `rows`, not in `expiredRows`. */
   const FOLDED_ARRIVAL_SUMMARY_POLLS = 60
   const emptyFoldedArrivalCost = () => ({ polls: 0, totalMs: 0, maxMs: 0, rows: 0, loaded: 0, expiredRows: 0, expiredCarried: 0, recheckRows: 0 })
@@ -4974,7 +5102,7 @@ async function attachReadModelProjector(
   cleanups.push(logFoldedArrivalCost)
 
   /**
-   * THE HANDOVER RE-CHECK (G4-16d; the why, the invariants and the rejected
+   * THE HANDOVER RE-CHECK (the why, the invariants and the rejected
    * alternatives are in `ordinaryFoldedArrivals.ts`, THE HANDOVER RESIDUAL).
    * `handoverRecheckMs` (plus jitter) after attach, and once THE BARRIER is
    * clear, every retired head of the workspace and both current write heads
@@ -5521,7 +5649,7 @@ async function attachReadModelProjector(
     void refuseFoldProductChange(url, entry.kind === 'object' ? 'object_shard' : 'connection_shard')()
   }
   /**
-   * Park one ATTACHED sealed fold product (G4-16f, `parkedSealedProducts`).
+   * Park one ATTACHED sealed fold product.
    * Every await between deciding and handing it to the poll, and what a throw
    * or a stop there leaves:
    *   1. `resolveHandle` — the watcher's resident handle, already leased:
@@ -5702,7 +5830,7 @@ async function attachReadModelProjector(
       // Owed the handover re-check: an old owner's save may be in storage and
       // not in this handle. Merged while watched, its watcher carries it; a
       // park meanwhile would stop that watcher and evict the handle under the
-      // merge (G4-16 M3 review). Parked on a later sweep, once re-checked.
+      // merge. Parked on a later sweep, once re-checked.
       && !handoverRecheck.has(documentId)
     if (waitForStamp(kind, documentId) || !owesNothing()) return false
     retiredHeadsParking.add(url)
@@ -5801,7 +5929,7 @@ async function attachReadModelProjector(
       }))
     }
     if (chainFold && foldedArrivalPollMs <= 0) {
-      // Said once, at attach (G4-16c): no poll ever sets a folded head's
+      // Said once, at attach: no poll ever sets a folded head's
       // watermark, so nothing carries its late writes, and GC — which counts
       // a NULL watermark as a pending arrival — keeps every folded head for
       // good (`foldedArrivalPendingSql`). Safe, and unbounded.
@@ -6237,7 +6365,7 @@ async function attachReadModelProjector(
           'object_shard',
           async (tx) => {
             // LOAD-BEARING for two online first writes into a fresh head after a
-            // rotation (G4-16g): this captures the SERVED value as the heal base
+            // rotation: this captures the SERVED value as the heal base
             // before the first client's put is projected. Without it, a second
             // client's concurrent put heals against the first client's value
             // and the first edit is lost with no signal — the mutant that drops
@@ -6514,12 +6642,12 @@ async function attachReadModelProjector(
   // would do six identical full passes (measured: 102 finds where 17 suffice).
   /** The registry pass's SQL half: the extraction and the diagram sync
    * (`registryProjectLatest` then reconciles the diagram documents). An
-   * adopting attach runs it alone, in B4 (G4-16f C6-2a): the registry may
+   * adopting attach runs it alone, in B4: the registry may
    * have moved while no owner ran, and the diagram documents are the
    * initial probe's business, after B5, as for a cold build. Returns the
    * diagrams it synced. */
   const registrySync = async (): Promise<DiagramInput[]> => {
-    // The adopt stamps of what this pass projects (G4-16f): the root it read
+    // The adopt stamps of what this pass projects: the root it read
     // and each registry shard, at the revisions read; the topology too.
     const root = rootHandle.doc() as RootLike
     const sampledHeads = new Map<string, readonly string[] | null>()
@@ -6586,7 +6714,7 @@ async function attachReadModelProjector(
   cleanups.push(() => registryCoalescer.dispose())
 
   /**
-   * T-DIAGDEF-2 (A): did this control document move since the cold build's
+   * the diagram-definition fixes (A): did this control document move since the cold build's
    * extraction read it (`coldBuildControlHeads`)? Asked ONCE, by a watcher
    * just attached: from then on its `change` listener sees every arrival, so
    * a move found here is exactly the gap, and its pass is run as if the
@@ -6619,10 +6747,10 @@ async function attachReadModelProjector(
   // arrival of the ]extraction, attach[ gap forever. `?? {}`
   // covers a shard whose read defected: the cold build projected nothing for
   // it, so an empty baseline makes the first delta emit its whole content.
-  // A sealed product the cold build parked is not watched (G4-16f): the
+  // A sealed product the cold build parked is not watched: the
   // arrival poll answers for it.
   //
-  // ADOPTING (B3, G4-16f C6-2a): the baseline is the SEED — the content at
+  // ADOPTING: the baseline is the SEED — the content at
   // the heads the kept rows were projected at (`adoptBuild`) — so the
   // watcher's gap projection, which fires whenever the live heads differ
   // from the seed's (and always for a forwarded head), emits exactly what
@@ -6687,7 +6815,7 @@ async function attachReadModelProjector(
   const watchListedRegistryShards = async (): Promise<void> => {
     const root = rootHandle.doc() as RootLike
     for (const url of root.shardUrls ?? []) {
-      // In flight elsewhere too (B4 and a root pass may overlap now): one
+      // In flight elsewhere too: one
       // listener per shard.
       if (watchedRegistryShards.has(url) || watchingRegistryShards.has(url)) continue
       watchingRegistryShards.add(url)
@@ -6711,7 +6839,7 @@ async function attachReadModelProjector(
   /** Registry shards whose watch is being set up (`watchListedRegistryShards`). */
   const watchingRegistryShards = new Set<string>()
   const rootProjectLatest = async () => {
-    // G4-16f (design R4-d): a REPOINT of the root's ModelMeta, whoever made it.
+    // the model-epoch design (design R4-d): a REPOINT of the root's ModelMeta, whoever made it.
     // This projector watches the ModelMeta it attached to and that epoch's
     // shards; it cannot follow a new one in place, so it asks to be recycled.
     const pointer = (rootHandle.doc() as RootLike | undefined)?.modelMetaUrl
@@ -6768,7 +6896,7 @@ async function attachReadModelProjector(
   const onRootChange = rootCoalescer.trigger
   rootHandle.on('change', onRootChange)
   cleanups.push(() => { rootCoalescer.dispose(); rootHandle.off('change', onRootChange) })
-  // T-DIAGDEF-2 (A): the root and every boot registry shard are watched now.
+  // the diagram-definition fixes (A): the root and every boot registry shard are watched now.
   // One of them moved in the extraction gap → the root pass (it watches a
   // shard appended in the gap, then runs the registry pass, a full sync).
   if (controlGapSince(coldBuildControlHeads?.root, rootHandle)
@@ -6791,7 +6919,7 @@ async function attachReadModelProjector(
     const onChange = coalescer.trigger
     modelHandle.on('change', onChange)
     cleanups.push(() => { coalescer.dispose(); modelHandle.off('change', onChange) })
-    // T-DIAGDEF-2 (A): the extraction gap (see `controlGapSince`).
+    // the diagram-definition fixes (A): the extraction gap (see `controlGapSince`).
     if (controlGapSince(coldBuildControlHeads?.byUrl.get(rootDoc.modelUrl), modelHandle)) coalescer.trigger()
   } else if (rootDoc.modelMetaUrl) {
     // Groups (+ new shard urls) live on the meta doc.
@@ -6834,7 +6962,7 @@ async function attachReadModelProjector(
       // connections, and the diagram manifests that listed a tombstone.
       const tombstonedObjectIds = meta.deletedObjectIds ?? []
       const tombstonedConnectionIds = meta.deletedConnectionIds ?? []
-      // ModelMeta's adopt stamp (G4-16f): 0 in the pass where its revision
+      // ModelMeta's adopt stamp: 0 in the pass where its revision
       // moved, the exact value after it (`runAdoptStamps`).
       const metaAdoptSamples: AdoptSample[] = [{ documentId: metaHandle.documentId, sampledHeads: tryGetAutomergeHeads(metaDoc),
         readCurrentHeads: adoptLiveHeads(metaHandle.documentId, metaHandle) }]
@@ -7078,7 +7206,7 @@ async function attachReadModelProjector(
         idled = true
         for (const { url, entry } of detaching) clearState(url, entry)
         // Still resident and leased: the watermark set here spares the poll a
-        // full reload of heads this detach is about to evict (G4-16, M3).
+        // full reload of heads this detach is about to evict.
         watermarked = true
         watermarks = await watermarkDetachedFoldSources(kind,
           detaching.flatMap(({ entry }) => (entry ? [entry.documentId] : [])))
@@ -7195,7 +7323,7 @@ async function attachReadModelProjector(
           model.objectShardUrls, 'object')
         await detachFoldSources(foldSourcesToDetach(model.connectionShardUrls, latest?.connectionShardUrls ?? [], foldSourcesByProduct),
           model.connectionShardUrls, 'connection')
-        // G4-16f: a sealed product is parked once attached and its sources
+        // a sealed product is parked once attached and its sources
         // detached (it is never a source itself). Every product still
         // watched is asked — this pass's, and one whose park failed or was
         // refused earlier; an unsealed one costs a resident lookup. A failure
@@ -7244,7 +7372,7 @@ async function attachReadModelProjector(
     const onChange = coalescer.trigger
     metaHandle.on('change', onChange)
     cleanups.push(() => { coalescer.dispose(); metaHandle.off('change', onChange) })
-    // T-DIAGDEF-2 (A): the extraction gap (see `controlGapSince`) — a
+    // the diagram-definition fixes (A): the extraction gap (see `controlGapSince`) — a
     // tombstone, a group, a new shard url that arrived in it.
     if (controlGapSince(coldBuildControlHeads?.byUrl.get(rootDoc.modelMetaUrl), metaHandle)) coalescer.trigger()
   }
@@ -7421,7 +7549,7 @@ async function attachReadModelProjector(
   // `stillOwned`, which is process-local and does not depend on any write
   // succeeding, so this call is telemetry only.
   //
-  // NOT for an ADOPTING attach (G4-16f C6-2a), where `projector_attached` is
+  // NOT for an ADOPTING attach, where `projector_attached` is
   // the freshness gate: false from the claim to B5, so the status reads
   // `idle` (no `caughtUp`, no `absenceProvable`, no compaction, no
   // promotion) while the kept rows are caught up. B4 first, then B5 sets it
@@ -7434,7 +7562,7 @@ async function attachReadModelProjector(
     // the row may say attached. Each await checked.
     const b4At = performance.now()
     await adoptStep('B4', async () => {
-      // A sealed product changed while no owner ran (B2): degraded, once,
+      // A sealed product changed while no owner ran: degraded, once,
       // as its watcher or the poll would have — only a cold build lifts it.
       for (const url of adoptChangedProducts) {
         const entry = parkedSealedProducts.get(url)
@@ -7443,7 +7571,7 @@ async function attachReadModelProjector(
       if (!adoptMetaPass) throw new ReadModelAdoptAttachError('B4', 'no-meta-pass')
       await adoptMetaPass()
       assertAdoptLive('B4')
-      // T-DIAGDEF-2: B1 read the root, and its watcher is
+      // B1 read the root, and its watcher is
       // attached only after B3: a registry shard appended in between reached
       // the rows through the registry pass below (it reads the live root) but
       // was never WATCHED, so its later edits were never projected. Watched
@@ -7549,7 +7677,7 @@ async function attachReadModelProjector(
   if (parkedSealedProducts.size) startFoldedArrivalPoll()
   // Fold off: retired heads are parked once settled (`parkRetiredHead`).
   startRetiredHeadParkSweep()
-  // G4-16e: what this projector already holds, published by the stats route
+  // what this projector already holds, published by the stats route
   // and /metrics (`ordinaryRotationTelemetry.ts`). Rotating workspaces only,
   // and only while this cell still owns it: a build that finished after its
   // ownership moved must neither publish the workspace nor log its chain
@@ -7571,7 +7699,7 @@ async function attachReadModelProjector(
           if (row.status === 'retired') retired += 1
           else if (row.status === 'folded') folded += 1
           else continue
-          // A fold PRODUCT's row is no rotation (G4-16e); NULL (older rows)
+          // A fold PRODUCT's row is no rotation; NULL (older rows)
           // counts as one — see the backfill in `schema.ts`.
           if (row.createdAtMs !== undefined && row.origin !== 'fold-product') createdAtMs.push(row.createdAtMs)
         }
@@ -7586,13 +7714,13 @@ async function attachReadModelProjector(
     observeChainLength('connection')
   }
   // A previous owner's save may still commit below a watermark this
-  // projector moves (G4-16d): every retired head is re-checked from storage
+  // projector moves: every retired head is re-checked from storage
   // once, `handoverRecheckMs` from now.
   armHandoverRecheck()
   attachDone = true
   // The attach is complete: the cache writer may run (it was HELD).
   sealedCache?.start()
-  // One line for the attach's own loads (G4-16 M3, `documentLoadTelemetry.ts`).
+  // One line for the attach's own loads.
   // `ms` is the SUM of each load's wall time (storage read included); loads
   // run concurrently during an attach, so it overstates the time they took.
   console.log(JSON.stringify({
@@ -7645,8 +7773,8 @@ interface FleetEntry {
   pinned?: boolean
 }
 
-/** One start in flight (G4-16f C6-2b). `attached` settles when the attach
- * does (B5, or the cold build's end — a fallback cold build's included).
+/** One start in flight. `attached` settles when the attach
+ * does (a fallback cold build's included).
  * `serving` settles first on an adopting start: true at its claim
  * (`onServing`); on a cold build it IS `attached`. `served` stays true once
  * `serving` resolved, so a start whose serving was REVOKED (released, or its
@@ -7656,13 +7784,13 @@ interface StartInFlight {
   serving: Promise<boolean>
   attached: Promise<boolean>
   served: boolean
-  /** The compaction window this start was made in (T-VANISH), if any: only
+  /** The compaction window this start was made in, if any: only
    * a start of the CURRENT window may be joined by the compaction's own
    * re-attach — one begun before it read documents the fold then rewrote. */
   window?: number
 }
 
-/** The claim's own admission (G4-16f C6-2b, design risk 1): an adopting
+/** The claim's own admission: an adopting
  * start's static check, root resolution and claim (S1-S6) run under it and
  * NOT in a cold-build slot, so a third workspace taken over at once claims
  * (and serves) without waiting for two others' B1-B5; its background attach
@@ -7754,7 +7882,7 @@ export interface ProjectorFleetOptions {
    * a fleet built without it still follows the environment. `ensure(key,
    * { adopt: false })` overrides it to `off` for one start (compaction). */
   adopt?: ReadModelAdoptMode
-  /** T-VANISH: the longest a compaction window may refuse starts
+  /** the longest a compaction window may refuse starts
    * (`openCompactionWindow`), default {@link COMPACTION_WINDOW_MAX_MS}. */
   compactionWindowMaxMs?: number
   /** The clock of the compaction window. Tests only. */
@@ -7762,7 +7890,7 @@ export interface ProjectorFleetOptions {
 }
 
 /**
- * T-VANISH: 10 min. Measured on the e2e stack: the 13 windows that logged
+ * 10 min. Measured on the e2e stack: the 13 windows that logged
  * their age (`read_model.compaction_window_refused`) lasted 103–151 ms, fold
  * and re-attach included; the slowest re-attach this tree
  * documents is a 45–90 s cold build on slow storage and a 169 s row-lock
@@ -7804,7 +7932,7 @@ export class ProjectorOwnershipError extends Error {
 
 /**
  * A start refused because a compaction is folding this workspace right now
- * (T-VANISH).
+ *.
  *
  * Between `release(key, 'compaction')` and the end of that pass
  * (`endCompactionWindow`), the documents are being rewritten under a
@@ -7886,7 +8014,7 @@ export class ProjectorStaticWorkspaceError extends Error {
  * `startReadModelProjector` resolves), so an in-flight build always finishes
  * before it could be picked as the eviction victim.
  *
- * EARLY SERVING (G4-16f C6-2b, the owner's decision 1 of 2026-11-07): with
+ * EARLY SERVING: with
  * `READ_MODEL_ADOPT=on`, a start whose claim commits is SERVING (`serving`,
  * `isServing`) while its attach runs in the background; it is RESIDENT
  * (`byKey`, `isResident`) only once that attach is done. The read route and
@@ -7920,12 +8048,12 @@ export class ProjectorFleet {
   /** Claimed and attaching in the background (C6-2b): the kept rows are
    * served, freshness is refused (`idle`) until the attach is done. */
   private readonly serving = new Map<string, { start: StartInFlight }>()
-  /** The abort of each start in flight (G4-16f C6-2a; `start`). */
+  /** The abort of each start in flight. */
   private readonly attaching = new Map<string, AbortController>()
   /** Workspaces a compaction has detached and not re-attached: every start
-   * of them is `off` (G4-16f C6-2a; `release`, `ensure`). */
+   * of them is `off`. */
   private readonly compactionDetached = new Set<string>()
-  /** Workspaces a compaction is folding NOW (T-VANISH): opened by
+  /** Workspaces a compaction is folding NOW: opened by
    * `release(key, 'compaction')`, closed by `endCompactionWindow`, which the
    * pass calls on every way out of its detached span. The value is the
    * window's number, so a start can tell which window it belongs to. Only
@@ -7942,7 +8070,7 @@ export class ProjectorFleet {
   private ownershipRejectedStarts = 0
   private ownershipEvictions = 0
   private writeFenceAborts = 0
-  /** Told when a workspace becomes RESIDENT, whoever started it (G4-16f:
+  /** Told when a workspace becomes RESIDENT, whoever started it (
    * the compaction re-attach supervisor learns at once that a read's cold
    * build ended an outage). */
   private readonly residentListeners = new Set<(key: WorkspaceKey) => void>()
@@ -8003,7 +8131,7 @@ export class ProjectorFleet {
    * `attached`. */
   async ensure(
     key: WorkspaceKey,
-    /** `adopt: false` (G4-16f C6-2a): this start never adopts, whatever
+    /** `adopt: false`: this start never adopts, whatever
      * `READ_MODEL_ADOPT` says — compaction's re-attach and its instance
      * refresh, which need a cold build's rows and acknowledgement — and it
      * resolves at full attach (C6-2b), so a start already in flight (the
@@ -8023,7 +8151,7 @@ export class ProjectorFleet {
       existing.lastUsed = ++this.clock
       return true
     }
-    // T-VANISH: inside a compaction's window only its own `{ adopt: false }`
+    // inside a compaction's window only its own `{ adopt: false }`
     // re-attach starts (`ProjectorCompactionInProgressError`). And that
     // re-attach never JOINS a start of another window (or of none): such a
     // start extracted documents the fold has rewritten since. It waits for
@@ -8117,7 +8245,7 @@ export class ProjectorFleet {
     adopt: ReadModelAdoptMode = this.adopt,
     serve?: { record: StartInFlight; markServing: () => void },
   ): Promise<boolean> {
-    // One per start (G4-16f C6-2a): `release` and `stopAll` abort it, so an
+    // One per start: `release` and `stopAll` abort it, so an
     // ADOPTING attach stops at its next check (and its resolutions give up)
     // rather than run to B5 for a workspace this fleet no longer serves; and
     // (C6-2b) a wait for an admission slot gives up.
@@ -8246,7 +8374,7 @@ export class ProjectorFleet {
       this.serving.set(k, { start: serve.record })
       serve.markServing()
     }
-    // G4-16f (design R4-d): the root's ModelMeta was repointed under this
+    // the model-epoch design (design R4-d): the root's ModelMeta was repointed under this
     // projector (an epoch roll, a repair, the slim script). Recycled the way a
     // lost fence is — deferred, generation-checked — so the next `ensure`
     // cold-builds on the new ModelMeta.
@@ -8450,7 +8578,7 @@ export class ProjectorFleet {
 
   /**
    * Close the compaction window `release(key, 'compaction')` opened
-   * (T-VANISH). `runWorkspaceCompaction` calls it on EVERY way out of its
+   *. `runWorkspaceCompaction` calls it on EVERY way out of its
    * detached span — re-attached, re-attach failed or skipped, the fold
    * thrown — in a `finally` of its own; idempotent. After it, any start is
    * admitted again: the pass has returned, so a cold build reads the
@@ -8485,7 +8613,7 @@ export class ProjectorFleet {
    * (`read_model.compaction_window_overdue`): nothing in a fold has a
    * deadline (a `flush` on a saturated pool, a statement with no timeout), and
    * an open window refuses every read of the workspace. Past the ceiling the
-   * fleet goes back to the behaviour before T-VANISH — a start may read the
+   * fleet goes back to the behaviour before the vanished-objects fix — a start may read the
    * documents mid-fold — rather than to an outage of unbounded length; the
    * warning names the workspace so the stalled pass can be found.
    */
@@ -8519,7 +8647,7 @@ export class ProjectorFleet {
    * what the cap will have to hold once every start in flight lands. The live
    * residency checks this, not `size()` — a burst of frames on N > cap
    * workspaces after a restart would otherwise see `size() ≈ 1` for each and
-   * queue N cold builds whose completions evict one another (T-ORD-UNATTACHED).
+   * queue N cold builds whose completions evict one another.
    * `inFlight.set` runs synchronously inside `ensure()`, so a start
    * is counted from the very call that began it. */
   occupancy(): number {
@@ -8562,10 +8690,10 @@ export class ProjectorFleet {
     this.attaching.get(k)?.abort()
     // Compaction detaches (`compaction`, `compaction-instance-refresh`) and
     // then rewrites the documents the kept rows describe: a read's ensure in
-    // that window must not ADOPT those rows (G4-16f C6-2a). Lifted by
+    // that window must not ADOPT those rows. Lifted by
     // compaction's own `{ adopt: false }` re-attach once it has built.
     if (reason.startsWith('compaction')) this.compactionDetached.add(k)
-    // T-VANISH: the FOLD's detach opens the window (`ensure`); the instance
+    // the FOLD's detach opens the window (`ensure`); the instance
     // refresh (`compaction-instance-refresh`) rewrites no document and does
     // not. Closed by the pass itself (`endCompactionWindow`).
     if (reason === 'compaction') this.compactionWindows.set(k, { id: ++this.windowCounter, refused: 0, openedAt: this.now() })

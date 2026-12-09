@@ -13,7 +13,9 @@
 // GNU Affero General Public License for more details.
 
 import { isValidAutomergeUrl } from '@automerge/automerge-repo'
-import type { Flow, C4Object, Connection } from '../../types'
+import type { Flow, C4Object, Connection, Group } from '../../types'
+import { getModelQuery, isServerReadModelEnabled, serverModelQuery } from '../modelQuery'
+import type { ModelQuery } from '../modelQuery/types'
 import type { DiagramDoc } from '../automerge/types'
 import { previewAt } from '../automerge/history'
 import { diagramDocToDiagram, diagramDocFlows, rootModelToSlice, mergeShards, type ModelSlice } from '../automerge/projection'
@@ -88,6 +90,86 @@ async function fullModelForShare(limitToDiagram: boolean): Promise<ModelSlice> {
   }
 }
 
+/** Ids per `/api/model/lookup` request: they travel in the query string. */
+const LOOKUP_BATCH = 100
+
+/**
+ * Every object, group and connection a shared diagram REFERENCES, taken from
+ * `model` and, for those it lacks, from the model query (the server read model
+ * on a server-backed workspace).
+ *
+ * The slice drops what the model does not hold, and the snapshot is PERSISTED:
+ * the viewer then draws a diagram without those shapes. The resident store can
+ * lag the diagram document — the enterprise summary scenario measured it on 2026-12-07
+ *: a single-diagram link made
+ * right after opening a summary diagram stored one of its two systems, while
+ * the document listed both and the server held both. The link was republished
+ * complete 13 s later by the watcher, but a viewer that opened it meanwhile
+ * kept the truncated one, and a PINNED link is never republished.
+ *
+ * An id the query does not know either stays out, as before (a dangling
+ * placement). A failed lookup throws, and the caller does not persist the link.
+ * That holds because, with the server read model on, the lookup goes to
+ * `serverModelQuery` itself: `pagedModelQuery` — what `getModelQuery()` picks
+ * there — catches a server error and answers from the local floor, which is
+ * the very store that lagged (review of 2026-12-07; covered by the
+ * "server read model on" tests in `snapshot.complete.test.ts`).
+ */
+export async function completeReferencedEntities(
+  diagrams: ShareDiagram[],
+  model: ModelSlice,
+  query: Pick<ModelQuery, 'lookupMany' | 'connectionsMany'> = shareLookupQuery(),
+): Promise<ModelSlice> {
+  const heldObjects = new Set(model.objects.map((o) => o.id))
+  const heldGroups = new Set(model.groups.map((g) => g.id))
+  const heldConnections = new Set(model.connections.map((c) => c.id))
+  const missingObjects = new Set<string>()
+  const missingGroups = new Set<string>()
+  const missingConnections = new Set<string>()
+  for (const d of diagrams) {
+    for (const id of d.objectIds) if (!heldObjects.has(id)) missingObjects.add(id)
+    for (const id of d.groupIds) if (!heldGroups.has(id)) missingGroups.add(id)
+    for (const id of d.connectionIds) if (!heldConnections.has(id)) missingConnections.add(id)
+  }
+  if (missingObjects.size === 0 && missingGroups.size === 0 && missingConnections.size === 0) return model
+
+  // Every lookup names the active workspace at request time; one taken across
+  // a workspace switch would splice two landscapes into one persisted link.
+  const workspace = workspaceSearchParams().toString()
+  const objects = [...model.objects]
+  const groups = [...model.groups]
+  const connections = [...model.connections]
+  const entityIds = [...missingObjects, ...missingGroups]
+  for (let i = 0; i < entityIds.length; i += LOOKUP_BATCH) {
+    const batch = entityIds.slice(i, i + LOOKUP_BATCH)
+    const found = await query.lookupMany(batch)
+    for (const id of batch) {
+      const entity = found.get(id)
+      if (!entity) continue
+      // Placed by the diagram's own list, not guessed from the entity's shape.
+      if (missingObjects.has(id)) objects.push(entity as C4Object)
+      else groups.push(entity as Group)
+    }
+  }
+  if (missingConnections.size > 0) {
+    const found = await query.connectionsMany([...missingConnections])
+    for (const id of missingConnections) {
+      const connection = found.get(id)
+      if (connection) connections.push(connection)
+    }
+  }
+  if (workspaceSearchParams().toString() !== workspace) {
+    throw new Error('The workspace changed while the share was being built')
+  }
+  return { ...model, objects, groups, connections }
+}
+
+/** The query the completion asks: the server itself when its read model is
+ * on, so a failure throws instead of falling back to the lagging store. */
+function shareLookupQuery(): Pick<ModelQuery, 'lookupMany' | 'connectionsMany'> {
+  return isServerReadModelEnabled() ? serverModelQuery : getModelQuery()
+}
+
 export interface BuildSnapshotOptions {
   /** The diagram the link lands on (the active diagram). */
   rootDiagramId: string
@@ -144,7 +226,7 @@ export async function buildShareSnapshot(opts: BuildSnapshotOptions): Promise<Sh
     })
   }
 
-  const fullModel = await fullModelForShare(opts.limitToDiagram)
+  const fullModel = await completeReferencedEntities(diagrams, await fullModelForShare(opts.limitToDiagram))
   bakeShareScopes(diagrams, fullModel.objects)
   const model = sliceModelForShare(diagrams, {
     objects: fullModel.objects,

@@ -241,12 +241,13 @@ describe('the lifecycle apply lock primitives are not reachable by accident', ()
         .map((match) => ({ rel: file.rel, door: match[1], body: match[2] }))
     ))
 
-    // CONTROL FIRST. Six production call sites: three HTTP doors in `index.ts`
-    // and their three CLI forms in `server/scripts/`. Without this, the rule
+    // CONTROL FIRST. Seven production call sites: three HTTP doors in `index.ts`,
+    // their three CLI forms in `server/scripts/`, and the born-summary queue's
+    // repair door in `index.ts`. Without this, the rule
     // below would pass on an empty list.
-    expect(constructions.length).toBe(6)
+    expect(constructions.length).toBe(7)
 
-    // AND EVERY CALL IS ONE OF THOSE SIX. The pattern above only matches an
+    // AND EVERY CALL IS ONE OF THOSE SEVEN. The pattern above only matches an
     // inline object literal after `await`; a call written as
     // `await promoteSummaryWorkspace(options)` or `return promoteSummaryWorkspace({…})`
     // would be invisible to it. Counting every call in any shape and requiring

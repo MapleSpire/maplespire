@@ -37,7 +37,7 @@
 // knows every diagram and `metadata` knows every group, so those stamp one kind
 // each. A per-shard delta knows only its own shard's ids, so it cannot re-seal.
 //
-// G4-16f C6a — WHAT THE DELTA PATHS DO INSTEAD: they MAINTAIN the object and
+// the model-epoch design C6a — WHAT THE DELTA PATHS DO INSTEAD: they MAINTAIN the object and
 // connection seals. Not per shard (the client's "edits" overlay shard holds
 // copies of ids that also live in their original shard, so a per-shard XOR
 // would double-count every edited id), but per TABLE: the four writers
@@ -70,20 +70,23 @@
 // inserting already was. C6's verify-and-adopt check is this "no write
 // bypassed the projector since the seal" property.
 //
-// THE STATIC PLANE binds no recorder and stamps nothing. Its publishes advance
-// `projected_generation` (begin/complete), which un-dates any seal. Its one
-// generation move that can stay put — `advanceReadModelGenerationWithinTransaction`
-// on a workspace that is behind, used by the C4-parent repair — changes no id
-// (an UPDATE of `c4_parent_id`).
-//
-// SCOPE LIMIT: `staticDeltaProjector.ts` is the OTHER
-// production caller of `beginReadModelProjection` / `completeReadModelProjection`
-// and passes no integrity at all. Every projection it makes therefore advances
-// the generation past whatever was sealed, so a static-baseline workspace reads
-// `not-verifiable` from its first delta onward — and since that projector has its
-// own extractor and never calls `extractModelEntities`, its `defect_count` stays
-// NULL and it is counted in `maplespire_read_model_workspaces_never_examined`
-// forever.
+// THE STATIC PLANE. Until the static cold build it bound no recorder and stamped
+// nothing, so a summary workspace read `not-verifiable` from its first delta
+// onward and, having no full extraction, stayed in
+// `maplespire_read_model_workspaces_never_examined` for ever. Now:
+//  - every static publish binds the recorder and stamps
+//    (`staticPublishIntegrity`, `staticDeltaProjector.ts`): the four seals are
+//    MAINTAINED, never re-sealed, because a publish reads one document;
+//  - its two writes that move the generation inside their own transaction —
+//    the C4-parent repair and the retired-diagram removal — carry the seals
+//    with their recorded delta (`carryContentDigestsInTransaction`);
+//  - the SEAL itself, and `defect_count`, come from the static cold build
+//    (`staticColdBuild.ts`), a queued maintenance job that rebuilds the rows
+//    from Automerge into a shadow, compares, and seals the shadow's id sets
+//    at the generation it compared against (`sealContentDigestsAtGeneration`)
+//    only if no projection began or committed meanwhile. Before a workspace's
+//    first cold build it still reads `not-verifiable`: there is nothing to
+//    carry.
 
 import type { Queryable } from './types.js'
 import { isPool } from './queryableShape.js'
@@ -132,7 +135,7 @@ export interface ProjectionIntegrity {
    * Kinds this projection changed ONLY through the recording writers
    * (`upsertObjects` / `deleteObjects` / `upsertConnections` /
    * `deleteConnections`, see `IdSetDeltaRecorder`), so the seal is carried
-   * forward with `deltas[kind]` XORed in (G4-16f C6a). Declared by the call
+   * forward with `deltas[kind]` XORed in. Declared by the call
    * site — the shard deltas and the metadata pass's tombstones — because only
    * it knows that nothing else in its action wrote the table.
    *
@@ -356,6 +359,132 @@ export async function stampProjectionIntegrity(
       kindsChangedWithoutStamp(integrity, Object.keys(deltas) as MaintainedDigestKind[]))
   }
   return wrote
+}
+
+/**
+ * carry every seal still dated at `fromGeneration` to the row's
+ * CURRENT `projected_generation`, with `deltas` XORed in.
+ *
+ * For a write that moves the generation INSIDE its own transaction
+ * (`advanceReadModelGenerationWithinTransaction`: the static plane's C4-parent
+ * repair and its retired-diagram removal), where `stampProjectionIntegrity`'s
+ * `projected_generation < generation` pre-state does not exist. The caller
+ * reads `fromGeneration` in the SAME transaction, under the projection mutex,
+ * BEFORE the advance — so a seal dated there described the rows this
+ * transaction then changed by exactly the recorded `deltas`. A seal dated
+ * anywhere else was already stale and stays stale (the C6a rule).
+ *
+ * Both cases of the advance are right: caught up, the row moves to a new
+ * generation and the seal with it; behind (a publish begun on the pool and
+ * not committed), the row keeps its generation and the seal keeps its date
+ * with the delta applied — the publish's own stamp then carries it forward.
+ *
+ * Under a SAVEPOINT and never throwing, like the stamp: a failure leaves the
+ * old seal, which reads `not-verifiable` (generation moved) or `mismatch`
+ * (ids moved), never a false match.
+ */
+export async function carryContentDigestsInTransaction(
+  tx: Queryable,
+  key: WorkspaceKey,
+  fromGeneration: number,
+  deltas: Partial<Record<MaintainedDigestKind, DigestDelta>> = {},
+): Promise<boolean> {
+  const update = () => tx.query(
+    `UPDATE read_model_projection_state SET
+       content_digest = (
+         SELECT jsonb_object_agg(key, CASE
+           WHEN jsonb_typeof(value) = 'object'
+            AND value->>'g' = $3::text
+            AND ($4::jsonb -> key) IS NULL
+             THEN value || jsonb_build_object('g', projected_generation)
+           WHEN jsonb_typeof(value) = 'object'
+            AND value->>'g' = $3::text
+            AND jsonb_typeof(value->'n') = 'number'
+            AND (value->>'n') ~ '^-?[0-9]{1,18}$'
+            AND (value->>'x') ~ '^[0-9a-f]{16}$'
+             THEN value || jsonb_build_object(
+               'n', (value->>'n')::bigint + ($4::jsonb -> key ->> 'n')::bigint,
+               'x', lpad(to_hex((('x' || (value->>'x'))::bit(64)
+                       # ('x' || ($4::jsonb -> key ->> 'x'))::bit(64))::bigint), 16, '0'),
+               'g', projected_generation)
+           ELSE value END)
+         FROM jsonb_each(content_digest)
+       ),
+       updated_at = now()
+     WHERE landscape_id = $1 AND version_id = $2
+       AND content_digest IS NOT NULL AND content_digest <> '{}'::jsonb`,
+    [key.landscapeId, key.versionId, fromGeneration, JSON.stringify(deltas)],
+  )
+  if (isPool(tx)) {
+    try {
+      await update()
+      return true
+    } catch (error) {
+      console.error('[read-model] content digest carry failed', error)
+      return false
+    }
+  }
+  await tx.query('SAVEPOINT read_model_integrity_carry')
+  try {
+    await update()
+    await tx.query('RELEASE SAVEPOINT read_model_integrity_carry')
+    return true
+  } catch (error) {
+    await tx.query('ROLLBACK TO SAVEPOINT read_model_integrity_carry')
+    await tx.query('RELEASE SAVEPOINT read_model_integrity_carry')
+    console.error('[read-model] content digest carry failed; write kept', error)
+    return false
+  }
+}
+
+/**
+ * seal `digests` (and, when given, the full extraction's `defects`)
+ * at `generation` — ONLY while the row is still exactly at that generation
+ * (`observed_generation = projected_generation = generation`).
+ *
+ * The static cold build's seal (`staticColdBuild.ts`). It projects nothing
+ * and allocates no generation: it compared a shadow built from Automerge with
+ * the rows as they stood at `generation`, and the predicate is what proves
+ * nothing was begun or committed since — every publish bumps
+ * `observed_generation` before it writes, every in-transaction advance does
+ * too. A row that moved writes nothing and the caller reports the run
+ * inconclusive. MUST run under the workspace's projection mutex
+ * (`withReadModelProjectionTransaction`), so no publish can commit between
+ * this check and its own commit.
+ */
+export async function sealContentDigestsAtGeneration(
+  tx: Queryable,
+  key: WorkspaceKey,
+  generation: number,
+  digests: Partial<Record<DigestKind, ContentDigest>>,
+  defects?: readonly ModelDefect[],
+): Promise<boolean> {
+  const stamped: Record<string, StampedDigest> = {}
+  for (const [kind, digest] of Object.entries(digests)) {
+    if (digest) stamped[kind] = { ...digest, g: generation }
+  }
+  const result = await tx.query(
+    `UPDATE read_model_projection_state SET
+       content_digest = COALESCE(content_digest, '{}'::jsonb) || $3::jsonb,
+       defect_count = CASE WHEN $4::integer IS NULL THEN defect_count ELSE $4::integer END,
+       duplicate_id_count = CASE WHEN $4::integer IS NULL THEN duplicate_id_count ELSE $6::integer END,
+       defect_summary = CASE WHEN $4::integer IS NULL THEN defect_summary ELSE $5 END,
+       defects_observed_at = CASE WHEN $4::integer IS NULL THEN defects_observed_at ELSE now() END,
+       duplicate_ids_observed_at = CASE WHEN $4::integer IS NULL THEN duplicate_ids_observed_at ELSE now() END,
+       updated_at = now()
+     WHERE landscape_id = $1 AND version_id = $2
+       AND projected_generation = $7 AND observed_generation = $7`,
+    [
+      key.landscapeId,
+      key.versionId,
+      JSON.stringify(stamped),
+      defects === undefined ? null : defects.length,
+      defects === undefined ? null : summarizeModelDefects(defects),
+      defects === undefined ? null : duplicateIdDefectCount(defects),
+      generation,
+    ],
+  )
+  return (result.rowCount ?? 0) > 0
 }
 
 export interface WorkspaceIntegrity {

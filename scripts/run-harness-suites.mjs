@@ -77,6 +77,7 @@ const SUITES = [
   // catalog edits and candidate ranking (scripts/tech-icons/).
   { cwd: ROOT, script: 'test:tech-icons' },
   { cwd: path.join(ROOT, 'server'), script: 'test:diagram-peer-harness' },
+  { cwd: path.join(ROOT, 'server'), script: 'test:capacity-harness' },
   // The verdict logic of LIVE `qa/` scripts. The scripts themselves need a
   // server, a database and short eviction timers; their verdicts do not, and
   // this is the half that can be gated.

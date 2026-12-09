@@ -18,22 +18,24 @@ import type { Pool } from 'pg'
 import { automergeShutdownSteps, residencyStorageProbe, syncServerStorageAdapterOptions } from './automergeStorageWiring.js'
 
 /**
- * G4-16d: the sync server's storage wiring, which no test boots
+ * the sync server's storage wiring, which no test boots
  * (`automergeServer.ts`): the write pool passed, the residency probe's
  * unsaved-write hooks wired, the adapter's retries stopped before the pools
  * end.
  */
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
-describe('sync server storage wiring (G4-16d)', () => {
+describe('sync server storage wiring', () => {
   it('the adapter options carry the write pool; ownership only when enabled; a bad idle timeout falls back', () => {
     const writeDb = {} as Pool
     const ownership = { enabled: true, fencingToken: () => '1' }
     expect(syncServerStorageAdapterOptions({ writeDb, ownership, fencedTransactionIdleTimeoutMs: 700, trackStaticReadModel: true }))
-      .toEqual({ writeDb, ownership, fencedTransactionIdleTimeoutMs: 700, trackStaticReadModel: true })
+      .toEqual({ writeDb, ownership, fencedTransactionIdleTimeoutMs: 700, trackStaticReadModel: true, forkLazyCopyDocuments: true })
     expect(syncServerStorageAdapterOptions({
       writeDb, ownership: { ...ownership, enabled: false }, fencedTransactionIdleTimeoutMs: Number.NaN, trackStaticReadModel: false,
-    })).toEqual({ writeDb, ownership: undefined, fencedTransactionIdleTimeoutMs: 1_000, trackStaticReadModel: false })
+    })).toEqual({ writeDb, ownership: undefined, fencedTransactionIdleTimeoutMs: 1_000, trackStaticReadModel: false, forkLazyCopyDocuments: false })
+    // the sync server's adapter forks a copy's lazy DiagramDoc on
+    // load (with the read model, where copies live); nothing else does.
   })
 
   it('automergeServer.ts passes THE storage write pool, the probe and the shutdown steps', () => {
@@ -74,7 +76,7 @@ describe('sync server storage wiring (G4-16d)', () => {
     expect(steps.map((step) => step.name)).toEqual(['drain', 'repo shutdown', 'storage retries', 'background save observer'])
     for (const step of steps) await step.run()
     expect(order).toEqual(['drain', 'repo', 'close', 'observer'])
-    // T-ZEROWM-2: the order lives in serverShutdown.ts (Automerge shutdown,
+    // the order lives in serverShutdown.ts (Automerge shutdown,
     // then the pools); index.ts puts the write pool among the pools.
     const index = source('./index.ts')
     const sequence = source('./serverShutdown.ts')

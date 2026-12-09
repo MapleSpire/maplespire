@@ -208,6 +208,15 @@ export const workflowTools: AiToolDef[] = [
     execute: async (ctx, input) => {
       const version = await createVersion(bootstrapRepo(ctx), ctx.workspace.landscapeId, input.label, input.forkFromVersionId)
       if (!version) throw new AiToolError('landscape or source version not found', 404)
+      // a copy of a summary workspace is prepared asynchronously; it
+      // cannot be entered before it is published, so no switch is offered.
+      if (version.status === 'preparing') {
+        return {
+          version: { id: version.id, label: version.label, createdAt: version.createdAt, status: version.status },
+          message: `Version "${input.label}" is being prepared from a copy of a large workspace; `
+            + 'it can be opened once its status reads active.',
+        }
+      }
       return {
         version: { id: version.id, label: version.label, createdAt: version.createdAt },
         switch: switchPayload(

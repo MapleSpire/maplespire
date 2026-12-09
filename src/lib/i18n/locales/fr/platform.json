@@ -23,7 +23,8 @@
         "access": "Accès",
         "audit": "Audit",
         "accessDebug": "Débogage des accès",
-        "referenceIntegrity": "Intégrité des références"
+        "referenceIntegrity": "Intégrité des références",
+        "workspaceRegimes": "Régimes des espaces"
       },
       "forbidden": {
         "title": "Un accès administrateur plateforme est requis",
@@ -370,6 +371,39 @@
         "applied": "{{count}} cas réparé(s).",
         "declinedNoReason": "refusé par le serveur"
       }
+    },
+    "workspaceRegimes": {
+      "title": "Régimes des espaces",
+      "description": "Le régime de chaque espace (ordinaire ou entreprise/summary) et sa taille d’après le modèle de lecture. Au-delà d’une taille où le régime ordinaire a été mesuré au-dessus de sa cible, la promotion summary est RECOMMANDÉE ici — avec la mesure sur laquelle elle s’appuie.",
+      "thresholdsTitle": "Seuils de recommandation (observés, cités)",
+      "neverApplied": "Une recommandation n’est jamais appliquée : promouvoir un espace change le contrat de démarrage de ses clients et reste la décision de l’opérateur. La commande affichée produit un rapport ; ajouter --apply pour promouvoir.",
+      "loadFailed": "Impossible de charger les régimes des espaces",
+      "empty": "Aucun espace",
+      "recommendedCount_one": "{{count}} espace au-delà d’un seuil",
+      "recommendedCount_other": "{{count}} espaces au-delà d’un seuil",
+      "truncated": "La liste est tronquée aux plus grands espaces.",
+      "columns": {
+        "workspace": "Espace",
+        "regime": "Régime",
+        "diagrams": "Diagrammes",
+        "objects": "Objets",
+        "recommendation": "Recommandation"
+      },
+      "regime": {
+        "ordinary": "Ordinaire",
+        "summary": "Entreprise (summary)"
+      },
+      "metric": {
+        "diagrams": "diagrammes",
+        "objects": "objets"
+      },
+      "kind": {
+        "already-summary": "Déjà entreprise",
+        "unmeasured": "Pas encore mesuré (aucune statistique du modèle de lecture)",
+        "none": "Aucune — sous tous les seuils",
+        "recommend-promotion": "Promotion recommandée"
+      },
+      "reason": "{{value}} {{metric}} ≥ {{threshold}}"
     }
   }
 }

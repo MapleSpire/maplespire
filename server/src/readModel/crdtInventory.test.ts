@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { collectCrdtInventory } from './crdtInventory.js'
+import { SUMMARY_FLOWS_SKIPPED_REASON, collectCrdtInventory } from './crdtInventory.js'
 
 const docs = (map: Record<string, unknown>) => async (url: string) => {
   if (!(url in map)) throw new Error(`unavailable: ${url}`)
@@ -103,13 +103,37 @@ describe('collectCrdtInventory', () => {
     expect(inv.groups).toEqual(['g'])
   })
 
-  it('skips the diagram walk on a registrySummaryOnly root rather than failing', async () => {
+  it('the static-plane checks and alerts: a registrySummaryOnly root inventories the UNION of the frozen baseline and the heads, less the tombstones, and SKIPS flows by name', async () => {
+    // Before the static-plane checks and alerts this branch returned NO diagram, so every ro_diagrams
+    // row of a summary workspace read as missing-in-crdt.
     const inv = await collectCrdtInventory(
+      // `head` named outside `shardUrls`, as an older root can.
+      { modelMetaUrl: 'meta', registrySummaryOnly: true, shardUrls: ['base0', 'base1', 'rotated'], registryWriteUrl: 'head' },
+      docs({
+        meta: { objectShardUrls: [], deletedDiagramIds: ['d-deleted'] },
+        base0: { diagrams: { d1: { docUrl: 'never-read' }, 'd-deleted': {} } },
+        base1: { diagrams: { d2: {} } },
+        rotated: { diagrams: { d3: {}, d1: {} } },
+        head: { diagrams: { d4: {} } },
+      }),
+    )
+    expect(inv.diagrams.sort()).toEqual(['d1', 'd2', 'd3', 'd4'])
+    // No DiagramDoc is resolved (`never-read` is not in the map), and the
+    // kind says so instead of reading as "no flows".
+    expect(inv.flows).toEqual([])
+    expect(inv.skipped).toEqual({ flows: SUMMARY_FLOWS_SKIPPED_REASON })
+  })
+
+  it('the static-plane checks and alerts: an unreadable registry shard of a summary root THROWS, like any other', async () => {
+    await expect(collectCrdtInventory(
       { modelMetaUrl: 'meta', registrySummaryOnly: true, shardUrls: ['unreadable'] },
       docs({ meta: { objectShardUrls: [] } }),
-    )
-    expect(inv.diagrams).toEqual([])
-    expect(inv.flows).toEqual([])
+    )).rejects.toThrow(/registry shard unreadable could not be resolved/)
+  })
+
+  it('an ordinary root skips nothing', async () => {
+    const inv = await collectCrdtInventory(shardedRoot, docs({ meta: {}, reg0: { diagrams: {} } }))
+    expect(inv.skipped).toBeUndefined()
   })
 
   it('THROWS when the root carries no model reference at all', async () => {

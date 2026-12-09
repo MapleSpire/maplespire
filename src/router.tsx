@@ -65,6 +65,7 @@ import { PlatformDebug } from './components/platform/PlatformDebug'
 import { PlatformTechnologies } from './components/platform/PlatformTechnologies'
 import { PlatformSettings } from './components/platform/PlatformSettings'
 import { PlatformReferenceIntegrity } from './components/platform/PlatformReferenceIntegrity'
+import { PlatformWorkspaceRegimes } from './components/platform/PlatformWorkspaceRegimes'
 import { ImpersonationBanner } from './components/platform/ImpersonationBanner'
 import { SessionEndedBanner } from './components/auth/SessionEndedBanner'
 import { createSessionWatch, sessionWatchApplies } from './lib/auth/sessionWatch'
@@ -623,6 +624,12 @@ const platformReferenceIntegrityRoute = createRoute({
   component: PlatformReferenceIntegrity,
 })
 
+const platformWorkspaceRegimesRoute = createRoute({
+  getParentRoute: () => platformRoute,
+  path: 'workspaces',
+  component: PlatformWorkspaceRegimes,
+})
+
 const platformAuditRoute = createRoute({
   getParentRoute: () => platformRoute,
   path: 'audit',
@@ -685,6 +692,7 @@ const routeTree = rootRoute.addChildren([
     platformSettingsRoute,
     platformAccessRoute,
     platformReferenceIntegrityRoute,
+    platformWorkspaceRegimesRoute,
     platformAuditRoute,
     platformDebugRoute,
   ]),

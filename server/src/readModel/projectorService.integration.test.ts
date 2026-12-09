@@ -374,8 +374,13 @@ suite('read-model projector wiring (in-process Automerge → Postgres)', () => {
       // carrying the exact lists a current one applies.
       expect(await eventsOf(() => registry.change((d: Registry) => { d.diagrams.d1.connectionIds.push('c1') })))
         .toEqual([{ kind: 'reset', payload: { scope: 'all', exact: { diagrams: ids(['d1']), connections: ids(['c1']) } } }])
-      // The registry, a rename: a manifest is references only — nothing served moved.
+      // The registry, a rename: since the complete offline copy a manifest carries the list
+      // metadata (a complete offline copy answers the Diagrams page with it),
+      // so the rename names d1 — and d1 only.
       expect(await eventsOf(() => registry.change((d: Registry) => { d.diagrams.d1.name = 'D2' })))
+        .toEqual([{ kind: 'reset', payload: { scope: 'all', exact: { diagrams: ids(['d1']) } } }])
+      // A field the manifest does not carry (the description) moves nothing served.
+      expect(await eventsOf(() => registry.change((d: Registry) => { (d.diagrams.d1 as Record<string, unknown>).description = 'about D' })))
         .toEqual([{ kind: 'objects', payload: ids([]) }])
 
       // Tombstones, both families at once: b's row goes (and g1's count with
@@ -491,12 +496,12 @@ suite('read-model projector wiring (in-process Automerge → Postgres)', () => {
       )).rows[0]!.n, (n) => n === 4, 8000)
       await settle()
 
-      // D9: a connection deleted from its shard.
+      // a connection deleted from its shard.
       expect(await eventsOf(() => cs0.change((d: { connections: Record<string, unknown> }) => {
         delete d.connections.c7
       }))).toEqual([{ kind: 'connections', payload: ids([], ['c7']) }])
 
-      // D8: a flow removed — only the BEFORE side names c0.
+      // a flow removed — only the BEFORE side names c0.
       expect(await eventsOf(() => doc1.change((d: Doc) => { delete d.flows.f1 })))
         .toEqual([{ kind: 'connections', payload: ids(['c0']) }])
 
@@ -504,11 +509,11 @@ suite('read-model projector wiring (in-process Automerge → Postgres)', () => {
       expect(await eventsOf(() => meta.change((d: Meta) => { d.groups.g1.objectIds.splice(1, 1) })))
         .toEqual([{ kind: 'objects', payload: ids(['b', 'g1']) }])
 
-      // D5: a tombstoned object in no group, with no parent, no children.
+      // a tombstoned object in no group, with no parent, no children.
       expect(await eventsOf(() => meta.change((d: Meta) => { d.deletedObjectIds = ['x'] })))
         .toEqual([{ kind: 'objects', payload: ids([], ['x']) }])
 
-      // D7: a NEW empty group — only the current groups name it.
+      // a NEW empty group — only the current groups name it.
       expect(await eventsOf(() => meta.change((d: Meta) => { d.groups.g2 = { id: 'g2', name: 'G2', objectIds: [] } })))
         .toEqual([{ kind: 'objects', payload: ids(['g2']) }])
 
@@ -516,28 +521,34 @@ suite('read-model projector wiring (in-process Automerge → Postgres)', () => {
       expect(await eventsOf(() => meta.change((d: Meta) => { delete d.groups.g2 })))
         .toEqual([{ kind: 'objects', payload: ids([], ['g2']) }])
 
-      // D1 + D3: a diagram removed from the registry: its manifest goes, and
+      // a diagram removed from the registry: its manifest goes, and
       // c5's flow_count (its only moving column) drops.
       expect(await eventsOf(() => registry.change((d: Registry) => { delete d.diagrams.dX })))
         .toEqual([{ kind: 'reset', payload: { scope: 'all', exact: { diagrams: ids([], ['dX']), connections: ids(['c5']) } } }])
 
-      // D2: a diagram ADDED to the registry.
+      // a diagram ADDED to the registry.
       expect(await eventsOf(() => registry.change((d: Registry) => {
         d.diagrams.d3 = { id: 'd3', name: 'D3', objectIds: ['a'], connectionIds: ['c0'] }
       }))).toEqual([{ kind: 'reset', payload: { scope: 'all', exact: { diagrams: ids(['d3']), connections: ids(['c0']) } } }])
 
-      // D13: a manifest's groupIds move.
+      // a manifest's groupIds move.
       expect(await eventsOf(() => registry.change((d: Registry) => { d.diagrams.d1.groupIds = ['g1'] })))
         .toEqual([{ kind: 'reset', payload: { scope: 'all', exact: { diagrams: ids(['d1']) } } }])
 
-      // D14: the by-ids endpoint serves what the digest digested.
+      // a RENAME is a manifest change now (the copy's list carries
+      // names), and it names the renamed diagram only.
+      expect(await eventsOf(() => registry.change((d: Registry) => { d.diagrams.d3.name = 'D3 renamed' })))
+        .toEqual([{ kind: 'reset', payload: { scope: 'all', exact: { diagrams: ids(['d3']) } } }])
+
+      // the by-ids endpoint serves what the digest digested.
       const served = await roDiagramCacheByIds(pool!, WS, ['d1', 'd3', 'dX'])
       expect(served.items).toEqual([
-        { diagramId: 'd1', objectIds: ['a', 'b'], connectionIds: ['c0', 'c1'], groupIds: ['g1'] },
-        { diagramId: 'd3', objectIds: ['a'], connectionIds: ['c0'], groupIds: [] },
+        // a manifest carries the list metadata too.
+        { diagramId: 'd1', objectIds: ['a', 'b'], connectionIds: ['c0', 'c1'], groupIds: ['g1'], name: 'D', docUrl: doc1.url },
+        { diagramId: 'd3', objectIds: ['a'], connectionIds: ['c0'], groupIds: [], name: 'D3 renamed' },
       ])
 
-      // D10: a connection shard ATTACHED: the metadata pass (nothing served
+      // a connection shard ATTACHED: the metadata pass (nothing served
       // moved), then the attach naming its new connection.
       const cs1 = repo.create({ connections: { c9: { id: 'c9', fromId: 'a', toId: 'b', label: 'Z' } } })
       await cs1.whenReady()
@@ -583,7 +594,7 @@ suite('read-model projector wiring (in-process Automerge → Postgres)', () => {
       expect(objectVerdict?.actual?.n).toBe(1)
 
       // And once the projector advances, the seal is MAINTAINED through the
-      // delta (G4-16f C6a): o9 is XORed into the g=N seal and stamped at
+      // delta: o9 is XORed into the g=N seal and stamped at
       // N+1 — so the row removed behind its back is STILL detected, at the new
       // generation. Before C6a the delta left the seal un-comparable and the
       // loss went invisible after the first edit; that is precisely the window

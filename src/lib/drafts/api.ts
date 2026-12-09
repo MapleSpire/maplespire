@@ -22,7 +22,9 @@ import { apiFetch } from '../api/http'
 
 import { API_BASE } from '../api/base'
 
-export type DraftStatus = 'active' | 'merged' | 'discarded' | 'archived'
+/** `preparing` / `copy-failed`: a DEEP draft of a summary workspace, prepared
+ * asynchronously — it cannot be opened before it is `active`. */
+export type DraftStatus = 'active' | 'merged' | 'discarded' | 'archived' | 'preparing' | 'copy-failed'
 
 export interface DraftInfo {
   id: string
@@ -40,11 +42,14 @@ export async function listDrafts(landscapeId: string): Promise<DraftInfo[]> {
   return ((await res.json()) as { drafts: DraftInfo[] }).drafts
 }
 
-export async function createDraft(landscapeId: string, label: string): Promise<DraftInfo> {
+/** `deep`: on a summary workspace, a DEEP draft — a full copy independent of
+ * the parent's later edits, prepared asynchronously (status `preparing`).
+ * Without it a summary workspace gives a light (sparse) draft. */
+export async function createDraft(landscapeId: string, label: string, options: { deep?: boolean } = {}): Promise<DraftInfo> {
   const res = await apiFetch(`${API_BASE}/api/landscapes/${encodeURIComponent(landscapeId)}/drafts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ label }),
+    body: JSON.stringify(options.deep ? { label, deep: true } : { label }),
   })
   if (!res.ok) throw new Error(await errorMessage(res, 'create draft'))
   return ((await res.json()) as { draft: DraftInfo }).draft

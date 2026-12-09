@@ -141,6 +141,32 @@ describe('store-led workspace switches hold `busy` until the address bar moves',
   })
 })
 
+describe('the born-summary workspace — an enterprise (summary) landscape is asked for by name', () => {
+  it('passes `summary: true` only when the human chose it', async () => {
+    const api = await import('../lib/landscapes/api')
+    vi.mocked(api.createLandscape).mockClear()
+    await useWorkspaceStore.getState().newLandscape('Ordinary')
+    useWorkspaceStore.setState({ busy: false })
+    await useWorkspaceStore.getState().newLandscape('Entreprise', { summary: true })
+    expect(vi.mocked(api.createLandscape).mock.calls).toEqual([
+      ['Ordinary', undefined],
+      ['Entreprise', { summary: true }],
+    ])
+  })
+
+  it('a creation the server refused (403: not an operator) keeps the server\'s error and enters nothing', async () => {
+    // the server refuses BEFORE anything exists (403/503) or
+    // answers 202 with the landscape `preparing` — a refused PROMOTION is
+    // learnt from the list later (workspaceStore.bornSummary.test.ts).
+    const api = await import('../lib/landscapes/api')
+    vi.mocked(api.createLandscape).mockRejectedValueOnce(new Error('forbidden: creating an enterprise (summary) workspace is an operator decision'))
+    const ref = await useWorkspaceStore.getState().newLandscape('Refused', { summary: true })
+    expect(ref).toBeNull()
+    expect(useWorkspaceStore.getState().error).toContain('operator decision')
+    expect(useWorkspaceStore.getState().busy).toBe(false)
+  })
+})
+
 describe('import into a NEW landscape lands in that landscape', () => {
   /**
    * Stand-in for WorkspaceRoute's URL→store effect (router.tsx). The real guard is

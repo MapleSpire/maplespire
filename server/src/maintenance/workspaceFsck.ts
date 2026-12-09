@@ -73,6 +73,8 @@ import { modelEpochConfig } from '../readModel/modelEpochConfig.js'
 import { storageDurableHeads } from '../readModel/modelEpochStep.js'
 import { MODEL_EPOCH_FSCK_CHECKS, checkModelEpochs, gatherModelEpochFacts } from './modelEpochFsck.js'
 import { registryHeadCeiling } from '../readModel/registryFold.js'
+import { overlaySegmentFloorSql, staticReaperFloor } from '../readModel/staticPlaneReaper.js'
+import { staticColdBuildQueueEnabled } from './staticColdBuildQueue.js'
 
 export type FsckSeverity =
   /** A user edit is accepted by the UI and never reaches durable storage. */
@@ -99,15 +101,19 @@ export const FSCK_CHECKS = {
   'claim-coverage': 'A coverage-marked workspace has no reachable document missing its claim.',
   'diagram-tombstone-honoured': 'Every id in ModelMeta.deletedDiagramIds is absent from ro_diagrams.',
   'registry-head-projected': 'Every diagram in the registry write head has a ro_diagrams row.',
-  'registry-head-bounded': 'The current registry write head holds at most the rotation ceiling (T-SUM-1).',
-  'overlay-chain-bounded': 'The overlay segment chains are short enough that the D3 folder is running.',
+  'registry-head-bounded': 'The current registry write head holds at most the rotation ceiling.',
+  'overlay-chain-bounded': 'The overlay segment chains are short enough that the chain folder is running.',
   'overlay-head-bounded': 'The current overlay write heads are small enough that the rotation is running.',
   'ordinary-head-actors-bounded': 'With ordinary head rotation on, the current write heads stay near their actor/change thresholds.',
   'overlay-segment-bounded': 'No LISTED overlay segment has grown past the size the fold bounds it to.',
   'overlay-segment-retained': 'Every overlay segment still inside its retention window exists in storage.',
   'write-head-writable': 'The registry write head is listed with a WRITABLE kind, never a baseline kind.',
   'diagram-doc-url': 'Every diagram in a registry shard names a valid DiagramDoc url.',
-  // G4-16f model epochs (`modelEpochFsck.ts`).
+  // the static plane's watermarks, seal and allow-list.
+  'static-watermark-coverage': 'Every allow-listed document a static pass projected carries an arrival-watermark certificate.',
+  'static-seal-dated': 'A summary workspace\'s last static cold build found no difference, and its seal is younger than the age bound.',
+  'static-allow-list-growth': 'The static allow-list (the GC retention set) holds no more dead rows than live documents.',
+  // the model-epoch design, design §7.4 (`modelEpochFsck.ts`).
   ...MODEL_EPOCH_FSCK_CHECKS,
 } as const
 
@@ -218,7 +224,7 @@ export interface WorkspaceFsckReport {
    * How many entries the registry WRITE HEAD carries, or null when there is no
    * write head (a monolith workspace).
    *
-   * Since T-SUM-1 the SERVER rotates the head past `registryHeadCeiling()`
+   * Since the server-owned registry the SERVER rotates the head past `registryHeadCeiling()`
    * (clients write their own inboxes, the fold fills the head to the ceiling
    * and rotates), so growth past the ceiling is now a defect and the
    * `registry-head-bounded` check reports it. This number stays in the
@@ -293,6 +299,12 @@ export interface WorkspaceFsckReport {
    */
   overlaySegmentSize: number
   overlayHeadCeiling: number
+  /**
+   * how old the static seal is (`read_model_static_cold_builds.sealed_at`),
+   * null on an ordinary workspace, a never-sealed one, or when it could not be
+   * read. The DATE of the seal, which `static-seal-dated` judges.
+   */
+  staticSealAgeMs: number | null
 }
 
 type PlainDoc = Record<string, unknown> | undefined
@@ -304,6 +316,10 @@ const urlList = (value: unknown): string[] => (
 const url = (value: unknown): string | null => (
   typeof value === 'string' && isValidAutomergeUrl(value) ? value : null
 )
+
+/** the model base shards (`object-base`, `connection-base`,
+ * `decision-record-base`) — `isBaselineDocumentKind` without `registry`. */
+const isBaseShardKind = (kind: string): boolean => isBaselineDocumentKind(kind) && kind !== 'registry'
 
 export const documentIdOf = (value: string): string => value.replace(/^automerge:/, '').split('?')[0]
 
@@ -353,7 +369,7 @@ export function collectReferencedUrls(
     'editsObjectShardUrls', 'editsConnectionShardUrls', 'editsObjectShardUrl', 'editsConnectionShardUrl'] as const) {
     for (const shard of urlList(readMetaUrlsUnion(modelMeta, key))) out.add(shard)
   }
-  // T-SUM-1: the clients' registry inboxes are referenced by ModelMeta and
+  // the clients' registry inboxes are referenced by ModelMeta and
   // claimed by the server's enrolment; without this every inbox would read as
   // `document-orphaned` on a healthy summary workspace.
   for (const inbox of urlList(modelMeta?.registryInboxUrls)) out.add(inbox)
@@ -569,7 +585,87 @@ export interface StructureCheckInput {
    * process environment unless told otherwise.
    */
   ordinaryHeadRotation?: { rotates: boolean; maxActors: number; maxChanges: number }
+  /**
+   * the static-plane checks and alerts — the static plane's own facts, all answered by SQL in
+   * `fsckWorkspace`. Each is optional ONLY so the partial test inputs keep
+   * compiling: `undefined` is "not gathered" and its check SKIPS with a reason
+   * `fsckStatusOf` counts as incomplete, never a silent pass; `null` is
+   * "could not look" (a table the database predates), likewise a skip.
+   *
+   * `staticBaseVersionId`: `read_model_static_workspaces.base_version_id` — a
+   * sparse draft reads its base version's baseline and has no cold build of
+   * its own (`staticColdBuildDueWorkSeam` enumerates `base_version_id IS NULL`).
+   */
+  staticBaseVersionId?: string | null
+  /**
+   * Allow-listed documents of this workspace that a static pass PROJECTED
+   * (queue row `projected_revision > 0`, nothing pending), that still have
+   * content in storage, and that carry NO `read_model_document_watermarks`
+   * row. Every one of the four writers of `projected_revision` stamps the
+   * certificate in the same transaction (`recordPassWatermark`), so such a
+   * document is one whose pass could not prepare its proof, or whose
+   * certificate a demotion deleted while keeping its settled queue row — it falls back to
+   * the timestamp clause, which can prove an arrival absent that nothing
+   * projected.
+   */
+  staticUncoveredWatermarkIds?: readonly string[] | null
+  /**
+   * The LAST static cold build (`read_model_static_cold_builds`), `lastRun`
+   * null when the workspace has none; the whole field null when the table
+   * could not be read. `sealedAgeMs`: `now() - sealed_at` (falling back to
+   * `finished_at` on a sealed row written before the column), null when no
+   * run ever sealed.
+   */
+  staticColdBuild?: {
+    /** `now() - read_model_static_workspaces.created_at`: a workspace younger
+     * than the seal bound has not yet had the slots a seal is owed in. */
+    workspaceAgeMs: number
+    /** `sealed`: whether that LAST run sealed — a `differs` run that sealed
+     * found the id sets equal, one that did not found them apart. */
+    lastRun: { outcome: string; reason: string | null; sealed?: boolean; sealedAgeMs: number | null } | null
+  } | null
+  /** `STATIC_COLD_BUILD_QUEUE` as THIS process reads it — the same
+   * cross-process caveat as `registryHeadCeiling()`. */
+  staticColdBuildQueueOn?: boolean
+  /**
+   * Every allow-list row of this workspace with its kind and whether its
+   * document has content in storage. `static-allow-list-growth` sets it
+   * against the documents the workspace still holds.
+   *
+   * Second consumer: `document-orphaned` holds a row of a BASE
+   * SHARD kind (`*-base`; `static-allow-list-growth` holds every baseline
+   * kind, `registry` included). A performance fixture's base shards are allow-listed and
+   * claimed by its seed (`provision.ts`) but deliberately absent from its
+   * control ModelMeta (`toPerformanceControlMeta`: the baseline is
+   * authoritative in PostgreSQL), so every fixture reported each of them
+   * orphaned as created. Absent or null:
+   * no exemption, the findings stand.
+   */
+  staticAllowList?: readonly { documentId: string; kind: string; present: boolean }[] | null
 }
+
+/**
+ * How old the last static seal may be. The cold build queue
+ * enqueues one unit per workspace per 24 h slot (`createStaticColdBuildQueue`'s
+ * default interval, which `index.ts` does not override), with three attempts
+ * per slot; three slots — 72 h — tolerate two slots in a row that could not
+ * seal (a read model that never held still is `inconclusive`, by design)
+ * before the age is reported. THROUGHPUT IS NOT PER WORKSPACE: a cell claims
+ * `DEFAULT_WINDOW_CAP` (1) unit per tick, and the tick is 1 h by default
+ * (`STATIC_COLD_BUILD_QUEUE_TICK_MS`), so past about 24 summary workspaces per
+ * cell — fewer with inconclusive retries — a healthy workspace's seal ages
+ * past this bound and is REPORTED; that report is then about the queue's
+ * capacity, which is a true statement (correctness lens N2, not measured on a
+ * fleet). A LITERAL: deriving it from the queue's constant would make the
+ * test agree with any value that constant is given.
+ */
+export const STATIC_SEAL_MAX_AGE_MS = 259_200_000
+
+/**
+ * The dead-row floor of `static-allow-list-growth`. A POLICY number, not a
+ * measurement: below it a workspace is too small for a ratio to mean anything.
+ */
+export const STATIC_ALLOW_LIST_DEAD_FLOOR = 64
 
 /**
  * How long an overlay chain may get before the length stops being growth
@@ -1171,6 +1267,13 @@ export function checkWorkspaceStructure(input: StructureCheckInput): {
     // this exemption one fold pass converts a clean workspace into up to
     // `budget` findings per collection, and this check gets muted.
     for (const segment of input.retainedOverlaySegments ?? []) reachable.add(segment.documentId)
+    // a BASE SHARD the static manifest retains on purpose (see
+    // `staticAllowList`). Only on a static workspace, only `*-base` kinds: a
+    // frozen `registry` shard is named by `root.shardUrls`, so an unreachable
+    // one IS an orphan (the migration refuses it), and stays reported.
+    if (input.staticSource !== null) {
+      for (const row of input.staticAllowList ?? []) if (isBaseShardKind(row.kind)) reachable.add(row.documentId)
+    }
     for (const id of input.admittedIds) {
       // Repo bookkeeping is not a document, so "unreachable from the root" says
       // nothing about it. Filtered here, in the deciding code, rather than in
@@ -1251,7 +1354,7 @@ export function checkWorkspaceStructure(input: StructureCheckInput): {
           check: 'overlay-chain-bounded',
           severity: 'degraded',
           detail: `${field} lists ${chain} segments, past the ${OVERLAY_CHAIN_CEILING} ceiling — `
-            + 'the D3 chain folder is not running for this workspace (no projector attached, '
+            + 'the chain folder is not running for this workspace (no projector attached, '
             + 'ownership never acquired, or every pass refusing); each segment is one Automerge '
             + 'document plus three Postgres rows, and every cold boot materializes the whole list',
           documentUrl: url(input.root.modelMetaUrl) ?? undefined,
@@ -1495,7 +1598,7 @@ export function checkWorkspaceStructure(input: StructureCheckInput): {
         check: 'overlay-segment-bounded',
         severity: 'degraded',
         detail: `${segment.field} carries a segment of ${Math.round(segment.bytes / 1024)} kB, past `
-          + `the ${Math.round(OVERLAY_SEGMENT_BYTE_CEILING / 1024)} kB ceiling that the D3 fold `
+          + `the ${Math.round(OVERLAY_SEGMENT_BYTE_CEILING / 1024)} kB ceiling that the chain fold `
           + `bounds a segment to (${OVERLAY_SEGMENT_ENTITY_CEILING} entities). Two causes, and `
           + 'both cost the same: an over-full head retired WHOLE by a rotation that creates an '
           + 'empty successor rather than splitting it, or a fold that merged its window into one '
@@ -1702,7 +1805,7 @@ export function checkWorkspaceStructure(input: StructureCheckInput): {
     }
   }
 
-  // ── registry-head-bounded (T-SUM-1 exit 2) ───────────────────────────────
+  // ── registry-head-bounded ───────────────────────────────
   // The server now rotates the head past `registryHeadCeiling()` (the fold
   // places at most that many ids, and a head pass over the ceiling schedules a
   // rotation), so a CURRENT head above it means the rotation is not running —
@@ -1731,7 +1834,152 @@ export function checkWorkspaceStructure(input: StructureCheckInput): {
     }
   }
 
-  // ── the model epoch checks (G4-16f) ───────────────────────────────────────
+  // ── static-watermark-coverage ─────────────────────────────────
+  // the arrival-watermark work's promise, made runnable: a static pass that moves a document's
+  // queue row stamps its certificate in the SAME transaction
+  // (`recordPassWatermark`, the only caller of the four `projected_revision`
+  // writers). A projected document with no certificate row therefore had its
+  // proof refused — or lost it to a demotion that kept the settled queue row
+  // (`promoteSummaryWorkspace.ts`, correctness lens N1) — and it now answers
+  // on the timestamp fallback — the clause
+  // that proved absent an arrival nothing had projected. A row at `0` is an
+  // honest refusal and covered; only an ABSENT row is a finding.
+  if (input.staticSource === null) {
+    skip('static-watermark-coverage', 'ordinary workspace: no static pass stamps a certificate here')
+  } else if (input.staticUncoveredWatermarkIds === undefined) {
+    skip('static-watermark-coverage', 'the static watermark coverage was not gathered')
+  } else if (input.staticUncoveredWatermarkIds === null) {
+    skip('static-watermark-coverage', 'the static queue or the watermark table could not be read')
+  } else {
+    ran('static-watermark-coverage')
+    const uncovered = input.staticUncoveredWatermarkIds
+    if (uncovered.length > 0) {
+      findings.push({
+        check: 'static-watermark-coverage',
+        severity: 'degraded',
+        detail: `${uncovered.length} allow-listed document(s) a static pass projected carry no `
+          + `read_model_document_watermarks row (${uncovered.slice(0, 5).join(', ')}`
+          + `${uncovered.length > 5 ? ', …' : ''}): each answers the durability witness on the timestamp `
+          + 'fallback, which can prove absent an arrival no pass projected. Two known causes: a pass that '
+          + 'could not prepare its proof (read_model.static_watermark_proof_failed), or a demotion that '
+          + 'deleted the certificates and kept the settled queue rows, followed by a re-promotion (or rows '
+          + 'projected before the arrival-watermark work). The next tracked write of each re-stamps it; an idle document is '
+          + 'not re-stamped by anything',
+        documentUrl: `automerge:${uncovered[0]}`,
+      })
+    }
+  }
+
+  // ── static-seal-dated ────────────────────────────────
+  // The seal is the independent witness the reaper and the version
+  // copy lean on. Its DATE is `sealed_at`, carried across the
+  // inconclusive runs that overwrite the row (`recordRun`).
+  const coldBuild = input.staticColdBuild
+  if (input.staticSource === null) {
+    skip('static-seal-dated', 'ordinary workspace: there is no static cold build')
+  } else if (input.staticBaseVersionId === undefined || coldBuild === undefined) {
+    skip('static-seal-dated', 'the static cold build record was not gathered')
+  } else if (input.staticBaseVersionId !== null) {
+    skip('static-seal-dated', 'sparse draft workspace: it reads its base version\'s baseline and has no cold build of its own')
+  } else if (coldBuild === null) {
+    skip('static-seal-dated', 'the static cold build record could not be read')
+  } else if (coldBuild.lastRun === null && input.staticColdBuildQueueOn !== true) {
+    skip('static-seal-dated', 'cold build queue off: STATIC_COLD_BUILD_QUEUE is not on and no cold build ever ran here')
+  } else {
+    ran('static-seal-dated')
+    const run = coldBuild.lastRun
+    const owed = input.staticColdBuildQueueOn === true && coldBuild.workspaceAgeMs > STATIC_SEAL_MAX_AGE_MS
+    const hours = (ms: number) => `${Math.round(ms / 3_600_000)} h`
+    // ONLY a `differs` that did NOT seal: the id sets disagree. A `differs`
+    // that sealed is a content-only difference with equal ids, which the
+    // live plane produces on healthy data (a promoted workspace before its
+    // DiagramDoc catch-up, fixtures seeded before the static cold build, the documented
+    // order dependencies — an internal measurement record, notCovered); reporting it
+    // would fail `npm run fsck` on those workspaces.
+    if (run?.outcome === 'differs' && run.sealed !== true) {
+      findings.push({
+        check: 'static-seal-dated',
+        severity: 'degraded',
+        detail: 'the last static cold build found the read model\'s ids DIFFER from the rows rebuilt from Automerge, '
+          + `and could not seal${run.reason ? ` (${run.reason})` : ''}: read the report in read_model_static_cold_builds before `
+          + 'trusting the summary read model, the reaper or a version copy',
+        documentUrl: input.rootUrl,
+      })
+    }
+    if (owed && run === null) {
+      findings.push({
+        check: 'static-seal-dated',
+        severity: 'degraded',
+        detail: `no static cold build has run on this summary workspace in ${hours(coldBuild.workspaceAgeMs)} `
+          + 'with STATIC_COLD_BUILD_QUEUE on: the queue is not reaching it, so nothing has ever sealed its rows',
+        documentUrl: input.rootUrl,
+      })
+    } else if (owed && run !== null && run.sealedAgeMs === null) {
+      findings.push({
+        check: 'static-seal-dated',
+        severity: 'degraded',
+        detail: `no static cold build has ever SEALED this workspace (last run: ${run.outcome}`
+          + `${run.reason ? `, ${run.reason}` : ''}): its content digest is not verifiable`,
+        documentUrl: input.rootUrl,
+      })
+    } else if (owed && run !== null && run.sealedAgeMs !== null && run.sealedAgeMs > STATIC_SEAL_MAX_AGE_MS) {
+      findings.push({
+        check: 'static-seal-dated',
+        severity: 'degraded',
+        detail: `the static seal is ${hours(run.sealedAgeMs)} old, past the ${hours(STATIC_SEAL_MAX_AGE_MS)} bound `
+          + `(last run: ${run.outcome}${run.reason ? `, ${run.reason}` : ''}): the cold build queue is not `
+          + 'sealing it, so the witness the reaper and the version copy read is stale',
+        documentUrl: input.rootUrl,
+      })
+    }
+  }
+
+  // ── static-allow-list-growth ──────────────────────────────────
+  // `read_model_static_documents` only grows (the reaper is its one pruner,
+  // segments only), and GC marks the WHOLE list as reachable on a static
+  // workspace (`gc.ts`). So a row whose document is gone, or that nothing the
+  // workspace holds still references, is storage kept for ever. Live: has
+  // content AND is the root, referenced by the graph walked above, a retained
+  // overlay segment, or a frozen baseline document (kept by design). A policy
+  // ratio, not a derived bound: dead rows outnumbering live documents means
+  // the retention set has more than doubled past what the workspace holds.
+  const namesMetaForGrowth = url(input.root?.modelMetaUrl) !== null
+  if (input.staticSource === null) {
+    skip('static-allow-list-growth', 'ordinary workspace: there is no static allow-list')
+  } else if (!input.root) {
+    skip('static-allow-list-growth', 'the root document did not resolve')
+  } else if (namesMetaForGrowth && (input.modelMetaUnresolved || !input.modelMeta)) {
+    skip('static-allow-list-growth', 'the ModelMeta did not resolve, so the live segments are unknown')
+  } else if ((input.unresolvedRegistries?.length ?? 0) > 0) {
+    skip('static-allow-list-growth', `${input.unresolvedRegistries!.length} registry shard(s) did not resolve, so the live DiagramDocs are unknown`)
+  } else if (input.staticAllowList === undefined) {
+    skip('static-allow-list-growth', 'the static allow-list was not gathered')
+  } else if (input.staticAllowList === null || input.retainedOverlaySegments === null) {
+    skip('static-allow-list-growth', 'the static allow-list or the overlay segments could not be read')
+  } else {
+    ran('static-allow-list-growth')
+    const held = new Set([documentIdOf(input.rootUrl), ...input.referenced.map(documentIdOf),
+      ...input.retainedOverlaySegments.map((segment) => segment.documentId)])
+    const dead = input.staticAllowList.filter((row) => !row.present
+      || !(held.has(row.documentId) || isBaselineDocumentKind(row.kind)))
+    const live = input.staticAllowList.length - dead.length
+    if (dead.length > Math.max(STATIC_ALLOW_LIST_DEAD_FLOOR, live)) {
+      const byKind = new Map<string, number>()
+      for (const row of dead) byKind.set(row.kind, (byKind.get(row.kind) ?? 0) + 1)
+      findings.push({
+        check: 'static-allow-list-growth',
+        severity: 'degraded',
+        detail: `${dead.length} of ${input.staticAllowList.length} read_model_static_documents rows are dead `
+          + `(no content, or held by nothing the workspace references) against ${live} live, `
+          + `by kind: ${[...byKind].map(([kind, n]) => `${kind} ${n}`).join(', ')}. GC keeps every allow-listed `
+          + 'document of a static workspace, so this is storage retained for ever; overlay segments are the '
+          + 'static reaper\'s (STATIC_PLANE_REAPER=apply), any other kind has no pruner',
+        documentUrl: input.rootUrl,
+      })
+    }
+  }
+
+  // ── the model epoch checks ─────────────────────────────────
   // Their facts are SQL, gathered by `fsckWorkspace`, which replaces this
   // accounting with the real answer; the structure input alone carries none.
   for (const check of Object.keys(MODEL_EPOCH_FSCK_CHECKS) as Array<keyof typeof MODEL_EPOCH_FSCK_CHECKS>) {
@@ -1782,9 +2030,15 @@ export function fsckStatusOf(
     // `ordinary workspace` above: that check's reader is the ORDINARY projector,
     // so on a workspace the static plane serves it does not apply.
     && !entry.reason.startsWith('static workspace')
-    // `no model epochs` — G4-16f: a workspace that never rolled (or whose
+    // `no model epochs` — the model-epoch design: a workspace that never rolled (or whose
     // published epoch is the legacy one) has nothing those checks look at.
     && !entry.reason.startsWith('no model epochs')
+    // a sparse draft has no cold build of its own, and with the
+    // queue off (its default) a workspace no build ever ran on has no seal to
+    // date — both ANSWERS. `the static cold build record was not gathered` /
+    // `could not be read` are not, and stay incomplete.
+    && !entry.reason.startsWith('sparse draft workspace')
+    && !entry.reason.startsWith('cold build queue off')
   ))
     ? 'incomplete'
     : findings.length > 0 ? 'violations' : 'clean'
@@ -2025,9 +2279,88 @@ export interface WorkspaceFsckOptions {
   /** `AM_ORDINARY_HEAD_ROTATION` and its knobs; read from the process
    * environment when omitted, so no caller has to remember it. */
   ordinaryHeadRotation?: OrdinaryHeadRotationConfig
-  /** G4-16f: `AM_MODEL_EPOCH_RETAIN` / `_PERIOD_DAYS` for the epoch checks;
+  /** `AM_MODEL_EPOCH_RETAIN` / `_PERIOD_DAYS` for the epoch checks;
    * read from the process environment when omitted. */
   modelEpochs?: { retain: number; periodDays: number }
+}
+
+/** the static plane's facts for one static workspace — three
+ * bounded SQL reads, no document resolved. Each answer that cannot be taken
+ * (a table the database predates, 42P01) is `null`, never an empty answer. */
+export async function gatherStaticPlaneFacts(
+  db: Queryable,
+  key: WorkspaceKey,
+  options: { workspaceAgeMs: number },
+): Promise<{
+  uncoveredWatermarkIds: string[] | null
+  coldBuild: NonNullable<StructureCheckInput['staticColdBuild']> | null
+  allowList: { documentId: string; kind: string; present: boolean }[] | null
+}> {
+  const tolerateMissing = async <T>(read: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await read()
+    } catch (error) {
+      if ((error as { code?: string }).code !== '42P01' && (error as { code?: string }).code !== '42703') throw error
+      return null
+    }
+  }
+  // Presence by the SAME content filter as `document-present`: a document
+  // whose only rows are `sync-state/<peer>` has no content.
+  const allowList = await tolerateMissing(async () => (await db.query<{ document_id: string; kind: string; present: boolean }>(
+    `SELECT allow.document_id, allow.kind,
+            EXISTS (SELECT 1 FROM automerge_storage stored
+                     WHERE split_part(stored.key, '/', 1) = allow.document_id
+                       AND ${documentContentChunkFilter('stored.key')}) AS present
+       FROM read_model_static_documents allow
+      WHERE allow.landscape_id = $1 AND allow.version_id = $2
+      ORDER BY allow.document_id`,
+    [key.landscapeId, key.versionId],
+  )).rows.map((row) => ({ documentId: row.document_id, kind: row.kind, present: row.present === true })))
+  // Projected (`projected_revision > 0`, nothing pending) and no certificate
+  // row. A document with no content is left out: GC took it, and a
+  // certificate about nothing is not owed.
+  const projectedUncovered = await tolerateMissing(async () => (await db.query<{ document_id: string }>(
+    `SELECT allow.document_id
+       FROM read_model_static_documents allow
+       JOIN read_model_static_document_queue queue
+         ON queue.landscape_id = allow.landscape_id AND queue.version_id = allow.version_id
+        AND queue.document_id = allow.document_id
+       LEFT JOIN read_model_document_watermarks watermark
+         ON watermark.landscape_id = allow.landscape_id AND watermark.version_id = allow.version_id
+        AND watermark.document_id = allow.document_id
+      WHERE allow.landscape_id = $1 AND allow.version_id = $2
+        AND queue.projected_revision > 0 AND queue.revision <= queue.projected_revision
+        AND watermark.document_id IS NULL
+      ORDER BY allow.document_id`,
+    [key.landscapeId, key.versionId],
+  )).rows.map((row) => row.document_id))
+  const presentIds = new Set((allowList ?? []).filter((row) => row.present).map((row) => row.documentId))
+  const uncoveredWatermarkIds = projectedUncovered === null || allowList === null
+    ? null
+    : projectedUncovered.filter((documentId) => presentIds.has(documentId))
+  const lastRun = await tolerateMissing(async () => (await db.query<{
+    outcome: string; reason: string | null; sealed: boolean; sealed_age_ms: string | number | null
+  }>(
+    // GREATEST, not COALESCE (durability lens N5): an older build's sealing
+    // run sets `sealed` and `finished_at` and leaves `sealed_at` behind, so
+    // the newer of the two dates is the seal's. GREATEST ignores a NULL.
+    `SELECT outcome, reason, sealed,
+            EXTRACT(EPOCH FROM (now() - GREATEST(sealed_at, CASE WHEN sealed THEN finished_at END))) * 1000
+              AS sealed_age_ms
+       FROM read_model_static_cold_builds
+      WHERE landscape_id = $1 AND version_id = $2`,
+    [key.landscapeId, key.versionId],
+  )).rows[0])
+  const coldBuild = lastRun === null ? null : {
+    workspaceAgeMs: options.workspaceAgeMs,
+    lastRun: lastRun === undefined ? null : {
+      outcome: lastRun.outcome,
+      reason: lastRun.reason,
+      sealed: lastRun.sealed === true,
+      sealedAgeMs: lastRun.sealed_age_ms === null ? null : Math.max(0, Number(lastRun.sealed_age_ms)),
+    },
+  }
+  return { uncoveredWatermarkIds, coldBuild, allowList }
 }
 
 /**
@@ -2038,6 +2371,20 @@ export interface WorkspaceFsckOptions {
  * them would make the checker cost what it is checking. It also keeps the run
  * away from `repo.find()` for anything but the four control documents.
  */
+async function versionCopyPendingState(db: Queryable, key: WorkspaceKey): Promise<string | null> {
+  const { rows } = await db.query<{ state: string }>(
+    `SELECT state FROM read_model_version_copies
+      WHERE landscape_id = $1 AND version_id = $2 AND state <> 'published'`,
+    [key.landscapeId, key.versionId],
+  ).catch((error: unknown) => {
+    // A database without the read-model schema (a bare fsck harness) has no
+    // copies: `42P01` is "no such table", anything else is a real failure.
+    if ((error as { code?: string }).code === '42P01') return { rows: [] as Array<{ state: string }> }
+    throw error
+  })
+  return rows[0]?.state ?? null
+}
+
 export async function fsckWorkspace(
   db: Queryable,
   repo: Repo,
@@ -2047,6 +2394,20 @@ export async function fsckWorkspace(
 ): Promise<WorkspaceFsckReport> {
   const timeoutMs = options.resolveTimeoutMs ?? 8_000
   const rotation = options.ordinaryHeadRotation ?? ordinaryHeadRotationConfig()
+  // a summary copy still being built has no root yet (it is written
+  // last, `versionCopy.ts`) and rows in progress. Not checked, and SAID so:
+  // `incomplete`, never `clean`.
+  const pendingCopy = await versionCopyPendingState(db, key)
+  if (pendingCopy) {
+    return {
+      workspace: key, rootUrl, status: 'incomplete', findings: [], checksRun: [],
+      checksSkipped: [{ check: 'summary-static-coherence', reason: `summary copy ${pendingCopy}: its job is building it` }],
+      reachableDocuments: 0, diagramTombstoneCount: 0, registryWriteHeadDiagramCount: null,
+      bootCriticalBytes: 0, largestBootDocumentBytes: 0, overlayWriteHeadBytes: null,
+      overlaySegmentSize: OVERLAY_SEGMENT_SIZE, overlayHeadCeiling: OVERLAY_HEAD_CEILING,
+      staticSealAgeMs: null,
+    }
+  }
   const root = await tryResolve(repo, rootUrl, timeoutMs)
 
   const metaUrl = url(root?.modelMetaUrl)
@@ -2151,8 +2512,9 @@ export async function fsckWorkspace(
   )
   for (const row of mappedRows) admitted.add(row.document_id)
 
-  const { rows: staticRows } = await db.query<{ source: string }>(
-    `SELECT source FROM read_model_static_workspaces
+  const { rows: staticRows } = await db.query<{ source: string; base_version_id: string | null; age_ms: string | number }>(
+    `SELECT source, base_version_id, EXTRACT(EPOCH FROM (now() - created_at)) * 1000 AS age_ms
+       FROM read_model_static_workspaces
       WHERE landscape_id = $1 AND version_id = $2`,
     [key.landscapeId, key.versionId],
   )
@@ -2229,11 +2591,15 @@ export async function fsckWorkspace(
   // GC reachability root, so the two can never disagree about what is retained.
   let retainedOverlaySegments: { documentId: string; collection: string }[] | null
   try {
+    // AND the segments the static reaper's retention FLOOR keeps past
+    // their window (`staticPlaneReaper.ts`) — kept on purpose, like the
+    // retained ones, so not orphans either.
     const { rows: overlayRows } = await db.query<{ document_id: string; collection: string }>(
-      `SELECT document_id, collection FROM read_model_overlay_segments
+      `SELECT document_id, collection FROM read_model_overlay_segments segment
         WHERE landscape_id = $1 AND version_id = $2
-          AND (is_current OR retain_until IS NULL OR retain_until > now())`,
-      [key.landscapeId, key.versionId],
+          AND (is_current OR retain_until IS NULL OR retain_until > now()
+               OR ${overlaySegmentFloorSql('segment', '$3')})`,
+      [key.landscapeId, key.versionId, staticReaperFloor()],
     )
     retainedOverlaySegments = overlayRows.map((row) => ({
       documentId: row.document_id, collection: row.collection,
@@ -2281,6 +2647,36 @@ export async function fsckWorkspace(
       [presenceIds],
     )
     for (const row of storedRows) present.add(row.document_id)
+    // a summary copy's DiagramDoc not opened yet has no chunk of its
+    // own — it reads as its source's chunks pinned at the copy's request
+    // (`readModel/versionCopyStorage.ts`). It is PRESENT exactly when every
+    // one of those pins still resolves (storage, or the copy-on-delete
+    // table); a pin that resolves nowhere leaves it absent, and reported.
+    const lazy = presenceIds.filter((id) => !present.has(id))
+    if (lazy.length) {
+      const { rows: lazyRows } = await db.query<{ document_id: string }>(
+        `SELECT document.copy_document_id AS document_id
+           FROM read_model_version_copy_documents document
+          WHERE document.landscape_id = $1 AND document.version_id = $2
+            AND document.state = 'lazy' AND document.copy_document_id = ANY($3::text[])
+            AND EXISTS (SELECT 1 FROM read_model_version_copy_pins pin
+                         WHERE pin.landscape_id = document.landscape_id AND pin.version_id = document.version_id
+                           AND pin.source_document_id = document.source_document_id)
+            AND NOT EXISTS (
+              SELECT 1 FROM read_model_version_copy_pins pin
+               WHERE pin.landscape_id = document.landscape_id AND pin.version_id = document.version_id
+                 AND pin.source_document_id = document.source_document_id
+                 AND NOT EXISTS (SELECT 1 FROM automerge_storage stored WHERE stored.key = pin.key)
+                 AND NOT EXISTS (SELECT 1 FROM read_model_version_copy_chunks kept
+                                  WHERE kept.landscape_id = pin.landscape_id AND kept.version_id = pin.version_id
+                                    AND kept.key = pin.key))`,
+        [key.landscapeId, key.versionId, lazy],
+      ).catch((error: unknown) => {
+        if ((error as { code?: string }).code === '42P01') return { rows: [] as Array<{ document_id: string }> }
+        throw error
+      })
+      for (const row of lazyRows) present.add(row.document_id)
+    }
   }
 
   // The weight of the BOOT-CRITICAL set, answered by SQL for the same reason
@@ -2389,6 +2785,10 @@ export async function fsckWorkspace(
     }
   }
 
+  const staticPlane = staticSource === null ? undefined : await gatherStaticPlaneFacts(db, key, {
+    workspaceAgeMs: Math.max(0, Number(staticRows[0]!.age_ms)),
+  })
+
   const { findings, checksRun, checksSkipped } = checkWorkspaceStructure({
     rootUrl,
     root,
@@ -2417,9 +2817,14 @@ export async function fsckWorkspace(
       maxActors: rotation.maxActors,
       maxChanges: rotation.maxChanges,
     },
+    staticBaseVersionId: staticRows[0]?.base_version_id ?? null,
+    staticUncoveredWatermarkIds: staticPlane?.uncoveredWatermarkIds ?? null,
+    staticColdBuild: staticPlane?.coldBuild ?? null,
+    staticColdBuildQueueOn: staticColdBuildQueueEnabled(),
+    staticAllowList: staticPlane?.allowList ?? null,
   })
 
-  // G4-16f: the model epoch checks.
+  // the model epoch checks.
   const epochConfig = options.modelEpochs ?? modelEpochConfig()
   const epochFacts = await gatherModelEpochFacts(db, key, {
     durableHeads: (documentId) => storageDurableHeads(db, documentId),
@@ -2463,6 +2868,7 @@ export async function fsckWorkspace(
     overlayWriteHeadBytes: overlayWriteHeadBytesTotal(overlayWriteHeads),
     overlaySegmentSize: OVERLAY_SEGMENT_SIZE,
     overlayHeadCeiling: OVERLAY_HEAD_CEILING,
+    staticSealAgeMs: staticPlane?.coldBuild?.lastRun?.sealedAgeMs ?? null,
   }
 }
 

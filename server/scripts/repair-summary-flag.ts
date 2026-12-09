@@ -51,6 +51,7 @@ import { Repo } from '@automerge/automerge-repo'
 import { PostgresStorageAdapter } from '../src/automergeStorage.js'
 import { lifecycleApplyPool, pool } from '../src/db.js'
 import { canonicalWorkspaceKey } from '../src/rbac/workspaceGate.js'
+import { auditScriptOutcome } from '../src/maintenance/summaryScriptAudit.js'
 import {
   repairSummaryFlag,
   type SummaryFlagRepairReport,
@@ -122,12 +123,18 @@ async function main(): Promise<void> {
     apply: args.includes('--apply'),
     onProgress: args.includes('--json') ? undefined : (message) => console.log(`… ${message}`),
   })
-  await repo.shutdown()
 
   if (args.includes('--json')) console.log(JSON.stringify(report, null, 2))
   else print(report)
 
   if (report.blockers.length > 0) process.exitCode = 1
+  // every applied flag repair writes an audit line, the script's too.
+  await auditScriptOutcome({
+    db: pool, tag: 'repair-summary-flag', workspace,
+    facts: report.applied ? { door: 'repair', applied: report.applied } : null,
+  })
+  // After the audit: a shutdown that throws must not cost the line.
+  await repo.shutdown()
 }
 
 main()

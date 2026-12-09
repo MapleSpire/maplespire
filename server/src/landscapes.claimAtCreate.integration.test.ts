@@ -243,6 +243,31 @@ describe.skipIf(!TEST_DATABASE_URL)('É4-F — claim-at-create bootstrap publish
     expect(docScope.docScopeWalkStats().total).toBe(walkBefore)
   })
 
+  it('the born-summary promotion: what `inCreation` writes is atomic with the landscape and version rows', async () => {
+    // Committed together: the hook sees the version row in its transaction.
+    const seen: string[] = []
+    const landscape = await landscapes.createLandscape(repo, 'born with its row', orgId, {
+      inCreation: async (tx, key) => {
+        const { rows } = await tx.query<{ id: string }>('SELECT id FROM versions WHERE id = $1 AND landscape_id = $2', [key.versionId, key.landscapeId])
+        seen.push(...rows.map((row) => row.id))
+      },
+    })
+    expect(seen).toEqual([landscape.defaultVersionId])
+    // A hook that fails rolls the landscape back: it never exists without it.
+    await expect(landscapes.createLandscape(repo, 'never without its row', orgId, {
+      inCreation: async () => { throw new Error('the owed promotion could not be written') },
+    })).rejects.toThrow('could not be written')
+    const { rows } = await realPool.query("SELECT id FROM landscapes WHERE name = 'never without its row'")
+    expect(rows).toHaveLength(0)
+    // And no client went back to THIS pool inside the failed transaction: one
+    // that had would answer "current transaction is aborted" to the next
+    // borrower. Every client of the pool (max 5) is borrowed at once. (Not a
+    // pg_stat_activity count: the database is shared with parallel suites.)
+    const answers = await Promise.all(Array.from({ length: 5 }, () => realPool.query<{ tx: string | null }>(
+      'SELECT txid_current_if_assigned()::text AS tx')))
+    expect(answers.map((answer) => answer.rows[0].tx)).toEqual([null, null, null, null, null])
+  })
+
   it('the marker is written LAST: an injected claims failure leaves the workspace uncovered', async () => {
     failClaims = true
     let creationError: unknown
@@ -645,7 +670,7 @@ describe.skipIf(!TEST_DATABASE_URL)('É4-F — claim-at-create bootstrap publish
       uninstall?.()
       install((w) => w.versionId === draft!.id)
       const openedBefore = bootstrapScopeModule.bootstrapScopeSnapshot().opened
-      // T-SUM-1: after a server-side rotation the draft's CURRENT head is
+      // after a server-side rotation the draft's CURRENT head is
       // `registryWriteUrl`, no longer `shardUrls[0]`; the clone's meta must
       // land in the current head (a retired one is unbounded).
       const draftRootHandle = await findReadyDocument<{ registryWriteUrl?: string; shardUrls: string[] }>(repo, draft!.rootUrl)
@@ -791,6 +816,40 @@ describe.skipIf(!TEST_DATABASE_URL)('É4-F — claim-at-create bootstrap publish
         ['L-summary-fork'],
       )
       expect(rows.map((row) => row.id)).toEqual(['V-summary-main'])
+    })
+
+    // a summary source ON ITS STATIC PLANE is no longer refused: it
+    // is copied asynchronously. RED on develop (the 409 above, for this same
+    // shape plus its static row); the copy itself is
+    // `readModel/versionCopy.integration.test.ts`.
+    it('the summary version copy: createVersion(fork) of a summary version on its static plane answers a PREPARING version at once', async () => {
+      const root = await summaryParent('L-summary-copy', 'V-copy-main', true)
+      const { markStaticReadModelWorkspace } = await import('./readModel/staticWorkspace.js')
+      const { ensureMaintenanceSchema } = await import('./maintenance/schema.js')
+      await ensureMaintenanceSchema(realPool)
+      // This suite's repo keeps its documents in memory; the request pins
+      // chunk keys in `automerge_storage`, which it reads (none here).
+      await realPool.query(`CREATE TABLE IF NOT EXISTS automerge_storage (key TEXT PRIMARY KEY, data BYTEA NOT NULL)`)
+      await markStaticReadModelWorkspace(realPool, { landscapeId: 'L-summary-copy', versionId: 'V-copy-main' }, 'promoted',
+        [{ documentId: root.documentId, kind: 'root' }])
+      const started = performance.now()
+      const version = await landscapes.createVersion(repo, 'L-summary-copy', 'Async twin', 'V-copy-main')
+      expect(performance.now() - started).toBeLessThan(2_000)
+      expect(version).toMatchObject({ label: 'Async twin', status: 'preparing', kind: 'version', parentVersionId: 'V-copy-main' })
+      const draft = await landscapes.createDraft(repo, 'L-summary-copy', 'Deep draft', { deep: true })
+      expect(draft).toMatchObject({ status: 'preparing', kind: 'draft', parentVersionId: 'V-copy-main' })
+      // Without `deep`, the same parent keeps its sparse draft.
+      const sparse = await landscapes.createDraft(repo, 'L-summary-copy', 'Sparse draft')
+      expect(sparse).toMatchObject({ status: 'active', kind: 'draft' })
+      // The job is owed, durably, with the request.
+      const { rows: owed } = await realPool.query<{ version_id: string }>(
+        `SELECT version_id FROM maintenance_due_work WHERE job_name = 'version_copy' ORDER BY version_id`)
+      expect(owed.map((row) => row.version_id).sort()).toEqual([version!.id, draft!.id].sort())
+      // Deleting a copy in preparation takes its ledger with it.
+      expect(await landscapes.deleteVersion('L-summary-copy', version!.id)).toEqual({ ok: true })
+      const { rows: ledger } = await realPool.query<{ version_id: string }>(
+        `SELECT version_id FROM read_model_version_copies WHERE landscape_id = 'L-summary-copy'`)
+      expect(ledger.map((row) => row.version_id)).toEqual([draft!.id])
     })
 
     it('createDraft on a summary parent that CANNOT sparse-fork (no staticBaseline) is refused, never deep-forked', async () => {

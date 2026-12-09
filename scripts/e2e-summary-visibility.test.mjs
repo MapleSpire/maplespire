@@ -14,7 +14,7 @@
 
 /**
  * The verdict logic of `scripts/e2e-summary-visibility.mjs` — the part of the
- * T-SUM-0 harness that decides GREEN without a browser. The harness exists
+ * the summary-workspace boot work harness that decides GREEN without a browser. The harness exists
  * because its spec SKIPPED everywhere for three months; the one thing it must
  * never do is call a skipped, empty or retried run green.
  */
@@ -24,10 +24,81 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it } from 'node:test'
 
-import { isProvisioningBootRefusal, judgeObjectFacts, judgeReport, judgeServerFacts, parseArgs } from './e2e-summary-visibility.mjs'
+import { isProvisioningBootRefusal, judgeBornFacts, judgeDeepMerge, judgeObjectFacts, judgeReport, judgeServerFacts, parseArgs, USAGE } from './e2e-summary-visibility.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const stats = (over) => ({ stats: { expected: 1, skipped: 0, unexpected: 0, flaky: 0, ...over } })
+
+describe('judgeDeepMerge', () => {
+  const result = {
+    parentVersionId: 'parent', draftId: 'draft', snapshotId: 'snap',
+    conflict: { id: 'c', marie: 'M', paul: 'P' },
+    marieRenames: { r: 'R by Marie' }, marieCreated: ['n1', 'n2'], marieDiagramId: 'd',
+    paulFinals: { p: 'P last' },
+  }
+  const facts = () => ({
+    parentNames: { c: 'M', r: 'R by Marie', n1: 'x', n2: 'y', p: 'P last' },
+    snapshotNames: { c: 'P' },
+    draft: { kind: 'draft', status: 'merged' },
+    snapshot: { kind: 'version', status: 'active' },
+    foldHeads: ['head'],
+    diagram: { doc_url: 'automerge:x', owner: 'parent' },
+  })
+  const chunks = (extra = []) => ({
+    chunks: [
+      { documentId: 'base', kind: 'object-base', chunk: 'base/snapshot/1=a' },
+      { documentId: 'frozen', kind: 'registry-shard', chunk: 'frozen/snapshot/1=b' },
+      { documentId: 'head', kind: 'registry-shard', chunk: 'head/snapshot/1=c' },
+      ...extra,
+    ],
+    documents: {},
+  })
+  it('passes the merged state with the baseline untouched (a fold head may move)', () => {
+    const after = chunks()
+    after.chunks[2] = { documentId: 'head', kind: 'registry-shard', chunk: 'head/snapshot/2=d' }
+    assert.equal(judgeDeepMerge(facts(), result, chunks(), after).ok, true)
+  })
+  it('a moved base shard or frozen registry shard is RED', () => {
+    for (const index of [0, 1]) {
+      const after = chunks()
+      after.chunks[index] = { ...after.chunks[index], chunk: `${after.chunks[index].documentId}/snapshot/9=z` }
+      const verdict = judgeDeepMerge(facts(), result, chunks(), after)
+      assert.equal(verdict.ok, false)
+      assert.match(verdict.reason, /baseline chunk/)
+    }
+  })
+  it('a lost edit of Paul, a missing object of Marie, the wrong conflict choice are RED', () => {
+    const lostPaul = facts(); lostPaul.parentNames.p = 'P earlier'
+    assert.match(judgeDeepMerge(lostPaul, result, chunks(), chunks()).reason, /Paul's edits were lost/)
+    const missing = facts(); delete missing.parentNames.n2
+    assert.match(judgeDeepMerge(missing, result, chunks(), chunks()).reason, /objects are not in the parent/)
+    const wrong = facts(); wrong.parentNames.c = 'P'
+    assert.match(judgeDeepMerge(wrong, result, chunks(), chunks()).reason, /Marie's choice/)
+  })
+  it('a snapshot not published, a snapshot holding the merge, a draft not merged are RED', () => {
+    const pending = facts(); pending.snapshot.status = 'preparing'
+    assert.equal(judgeDeepMerge(pending, result, chunks(), chunks()).ok, false)
+    const postMerge = facts(); postMerge.snapshotNames = { c: 'M' }
+    assert.equal(judgeDeepMerge(postMerge, result, chunks(), chunks()).ok, false)
+    const leaked = facts(); leaked.snapshotNames = { c: 'P', n1: 'x' }
+    assert.equal(judgeDeepMerge(leaked, result, chunks(), chunks()).ok, false)
+    const active = facts(); active.draft.status = 'active'
+    assert.equal(judgeDeepMerge(active, result, chunks(), chunks()).ok, false)
+  })
+  it('Marie diagram not the parent\'s, no edit of Paul, a lost rename, a snapshot that is not a version are RED', () => {
+    const foreign = facts(); foreign.diagram = { doc_url: 'automerge:x', owner: 'draft' }
+    assert.match(judgeDeepMerge(foreign, result, chunks(), chunks()).reason, /not the parent's/)
+    assert.match(judgeDeepMerge(facts(), { ...result, paulFinals: {} }, chunks(), chunks()).reason, /Paul edited nothing/)
+    const lostRename = facts(); lostRename.parentNames.r = 'old'
+    assert.match(judgeDeepMerge(lostRename, result, chunks(), chunks()).reason, /rename of r/)
+    const draftKind = facts(); draftKind.snapshot.kind = 'draft'
+    assert.match(judgeDeepMerge(draftKind, result, chunks(), chunks()).reason, /the snapshot is/)
+  })
+  it('an empty baseline proves nothing and is RED', () => {
+    const none = { chunks: [], documents: {} }
+    assert.match(judgeDeepMerge(facts(), result, none, none).reason, /no base shard/)
+  })
+})
 
 describe('judgeReport', () => {
   it('passes exactly the declared number of passed tests, nothing else', () => {
@@ -117,7 +188,7 @@ describe('judgeServerFacts — the row CONTENT, against witnesses the projector 
   })
 })
 
-describe('judgeObjectFacts — T-SUM-0b: Paul\'s rename, judged on the row\'s CONTENT', () => {
+describe('judgeObjectFacts — the summary-workspace boot work: Paul\'s rename, judged on the row\'s CONTENT', () => {
   const renamed = { id: 'o1', previousName: 'Carrier API', name: 'T-SUM-0b renamed 1', renameStartedAt: '2026-11-22T10:00:00.000Z' }
   const good = () => ({
     rows: [{ org_id: 'org-paul', name: 'T-SUM-0b renamed 1', data_name: 'T-SUM-0b renamed 1' }],
@@ -216,9 +287,140 @@ describe('the harness is wired where it claims to be', () => {
     assert.match(harness, /const serverOk = await postCheck\(label, target, env\.E2E_SUMMARY_CREATED_FILE\)/)
     assert.match(harness, /return browserOk && serverOk/)
   })
-  it('the post-check judges the object rename too, and needs both verdicts (T-SUM-0b)', () => {
+  it('the deep-draft-merge suite judges the server half and counts it', () => {
+    const harness = readFileSync(path.join(ROOT, 'scripts', 'e2e-summary-visibility.mjs'), 'utf8')
+    assert.match(harness, /judgeDeepMerge\(await gatherDeepMergeFacts\(check, fixture, result\), result, before, after\)/)
+    assert.match(harness, /verdicts\.push\(verdict\.ok\)/)
+  })
+  it('the post-check judges the object rename too, and needs both verdicts', () => {
     const harness = readFileSync(path.join(ROOT, 'scripts', 'e2e-summary-visibility.mjs'), 'utf8')
     assert.match(harness, /objectVerdict = judgeObjectFacts\(facts, created\.object, paulOrgId\)/)
     assert.match(harness, /return verdict\.ok && objectVerdict\.ok/)
+  })
+})
+
+describe('judgeBornFacts', () => {
+  const result = {
+    born: { landscapeId: 'B', versionId: 'BV' },
+    big: { landscapeId: 'G', versionId: 'GV' },
+    refusedName: 'refused',
+    diagramIds: ['d1', 'd2'],
+    objects: { o1: 'Online', o2: 'Offline' },
+  }
+  const facts = (over = {}) => ({
+    staticSource: 'promoted',
+    births: [{ actor: 'paul', target: 'B/BV', detail: { outcome: 'applied', queued: true, runs: 1, elapsedMs: 15_000 }, at: new Date() }],
+    birthRequest: { state: 'applied', runs: 1 },
+    doors: [
+      { action: 'platform.demote-summary', actor: 'paul', via: 'route' },
+      { action: 'platform.promote-summary', actor: 'paul', via: 'route' },
+    ],
+    paulUserId: 'paul',
+    refusedLandscapes: 0,
+    bigStaticSource: null,
+    diagramIds: ['d1', 'd2'],
+    objectNames: { o1: 'Online', o2: 'Offline' },
+    ...over,
+  })
+  it('is green on the facts of a correct run', () => {
+    assert.equal(judgeBornFacts(facts(), result).ok, true)
+  })
+  it('is red on every way the run can be wrong', () => {
+    const red = (over, pattern) => {
+      const verdict = judgeBornFacts(facts(over), result)
+      assert.equal(verdict.ok, false, JSON.stringify(over))
+      assert.match(verdict.reason, pattern)
+    }
+    red({ staticSource: null }, /not promoted/)
+    red({ births: [] }, /0 audit line/)
+    red({ births: [{ actor: 'marie', target: 'B/BV', detail: { outcome: 'applied' }, at: new Date() }] }, /not Paul/)
+    red({ paulUserId: null }, /not Paul/)
+    red({ births: [{ actor: 'paul', target: 'B/BV', detail: { outcome: 'refused' }, at: new Date() }] }, /not applied/)
+    red({ births: [{ actor: 'paul', target: 'B/BV', detail: { outcome: 'applied', queued: true }, at: null }] }, /no time/)
+    red({ births: [{ actor: 'paul', target: 'B/BV', detail: { outcome: 'applied' }, at: new Date() }] }, /queued/)
+    red({ birthRequest: null }, /birth request is missing/)
+    red({ birthRequest: { state: 'pending', runs: 1 } }, /birth request is pending/)
+    red({ births: [...facts().births, { actor: 'marie', target: 'X/Y', detail: { outcome: 'refused' }, at: new Date() }] }, /must write none/)
+    red({ refusedLandscapes: 1 }, /created 1 landscape/)
+    red({ bigStaticSource: 'promoted' }, /recommendation was applied/)
+    red({ diagramIds: ['d1'] }, /not in ro_diagrams/)
+    red({ objectNames: { o1: 'Online', o2: 'stale' } }, /not in ro_objects/)
+    red({ doors: [] }, /operator doors/)
+    red({ doors: [{ action: 'platform.demote-summary', actor: 'paul', via: 'route' }] }, /operator doors/)
+    red({ doors: [{ action: 'platform.demote-summary', actor: 'paul', via: 'route' }, { action: 'platform.promote-summary', actor: 'paul', via: 'operator-script' }] }, /operator doors/)
+    red({ doors: [{ action: 'platform.demote-summary', actor: 'paul', via: 'route' }, { action: 'platform.promote-summary', actor: 'paul', via: 'route' }, { action: 'platform.promote-summary', actor: 'paul', via: 'route' }] }, /operator doors/)
+  })
+  it('refuses a run that recorded no write', () => {
+    const empty = { ...result, diagramIds: [], objects: {} }
+    assert.equal(judgeBornFacts(facts({ diagramIds: [], objectNames: {} }), empty).ok, false)
+  })
+  it('accepts --suite=born and is wired with its post-check', () => {
+    assert.equal(parseArgs(['--suite=born']).suite, 'born')
+    const harness = readFileSync(path.join(ROOT, 'scripts', 'e2e-summary-visibility.mjs'), 'utf8')
+    assert.match(harness, /judgeBornFacts\(await gatherBornFacts\(check, result, paul\.body\.user\.id\), result\)/)
+    assert.match(harness, /E2E_SUMMARY_SPEC: 'summary-born-workspace\.spec\.ts'/)
+    // The born server verdict is what is counted, not a constant.
+    const bornCheck = harness.indexOf('born server check')
+    assert.ok(bornCheck > 0, 'the born branch logs its server check')
+    assert.match(harness.slice(bornCheck, bornCheck + 200), /\n\s*verdicts\.push\(verdict\.ok\)/)
+    assert.match(harness, /const BORN_TESTS = 4\n/)
+  })
+})
+
+describe('the offline-copy suite (the complete offline copy exit (3))', () => {
+  const harness = readFileSync(path.join(ROOT, 'scripts', 'e2e-summary-visibility.mjs'), 'utf8')
+  it('is accepted and runs its own spec, with the server control', () => {
+    assert.equal(parseArgs(['--suite=offline-copy']).suite, 'offline-copy')
+    assert.match(USAGE, /\|born\|offline-copy\|/)
+    assert.match(harness, /E2E_SUMMARY_SPEC: 'summary-offline-copy\.spec\.ts'/)
+    const branch = harness.slice(harness.indexOf("args.suite === 'offline-copy') {\n      // The complete offline copy"))
+    assert.match(branch.slice(0, 1_200), /E2E_SERVER_CONTROL: controlUrl/)
+    assert.match(branch.slice(0, 1_200), /\}, 1\)\)/)
+  })
+  it('seeds the 10 000-diagram profile, never the 40-diagram smoke one', () => {
+    assert.match(harness, /const profileName = args\.suite === 'offline-copy' \? 'offline' : 'smoke'/)
+    assert.match(harness, /'--profile', profileName,/)
+    // The seed branch itself must be entered for this suite (QA lens E1).
+    const seedCall = harness.indexOf("'scripts/seed-performance.ts'")
+    const seedIf = harness.lastIndexOf('if (', harness.lastIndexOf("stopAndWait(server, 'server')", seedCall))
+    assert.match(harness.slice(seedIf, harness.indexOf('\n', seedIf)), /args\.suite === 'offline-copy'/)
+  })
+  it('hands the spec the fixture and the database it judges the server half with (QA lens E2)', () => {
+    const start = harness.indexOf("args.suite === 'offline-copy') {\n      // The complete offline copy")
+    const branch = harness.slice(start, harness.indexOf('} else if', start + 10))
+    for (const env of ['E2E_SUMMARY_LANDSCAPE: fixture.landscapeId', 'E2E_SUMMARY_VERSION: fixture.versionId', 'DATABASE_URL,', 'E2E_SERVER_CONTROL: controlUrl', 'E2E_DEV_EMAIL: PAUL', 'E2E_COLD_EMAIL: MARIE']) {
+      assert.ok(branch.includes(env), `the offline-copy branch does not pass ${env}`)
+    }
+  })
+  it('opens the control endpoint the spec stops the server through', () => {
+    assert.match(harness, /args\.suite === 'version-copy' \|\| args\.suite === 'offline-copy' \|\| args\.suite === 'ledger-ref'\) \{\n\s*const running/)
+  })
+})
+
+describe('the ledger-ref suite (the durability-journal namespace fix exit (2))', () => {
+  const harness = readFileSync(path.join(ROOT, 'scripts', 'e2e-summary-visibility.mjs'), 'utf8')
+  it('is accepted, listed last in the usage, and runs its own spec with its two cases counted', () => {
+    assert.equal(parseArgs(['--suite=ledger-ref']).suite, 'ledger-ref')
+    assert.match(USAGE, /\|offline-copy\|ledger-ref\]/)
+    assert.match(harness, /const LEDGER_REF_TESTS = 2\n/)
+    const start = harness.indexOf("} else if (args.suite === 'ledger-ref') {")
+    assert.ok(start > 0, 'the ledger-ref branch runs no spec')
+    const branch = harness.slice(start, harness.indexOf('} else if', start + 10))
+    for (const env of [
+      "E2E_SUMMARY_SPEC: 'ledger-ref-namespace.spec.ts'",
+      'E2E_LEDGER_REF_WORKSPACES: JSON.stringify({ target: offlineWorkspaces.target, other: offlineWorkspaces.other })',
+      'E2E_SERVER_CONTROL: controlUrl',
+      'DATABASE_URL,',
+      '}, LEDGER_REF_TESTS))',
+    ]) {
+      assert.ok(branch.includes(env), `the ledger-ref branch does not pass ${env}`)
+    }
+  })
+  it('seeds the two ordinary landscapes the spec enters the debt through', () => {
+    const seed = harness.indexOf("if (args.suite === 'ledger-ref') {")
+    assert.ok(seed > 0, 'the ledger-ref suite seeds nothing')
+    const body = harness.slice(seed, harness.indexOf('\n      }\n', seed))
+    assert.match(body, /offlineWorkspaces\.target = await seedOrdinaryLandscape\(db, paul\)/)
+    assert.match(body, /offlineWorkspaces\.other = await seedOrdinaryLandscape\(db, paul\)/)
   })
 })

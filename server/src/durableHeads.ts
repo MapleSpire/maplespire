@@ -98,6 +98,10 @@ export interface DurableHeadResult {
   forwarded?: boolean
   /** Superseded epoch documents only: retired, swept. */
   epochRetired?: true
+  /** a static overlay segment of this workspace the reaper removed
+   * (`readModel/staticPlaneReaper.ts`). Never durable again; the client
+   * reroutes what it still owes into the current head. */
+  overlayReaped?: true
   /** A live superseded source durable past its forward cursor: a forward
    * pass is owed (the route triggers one). Also a
    * `retiring`/`pinned` one written past its cursor: the pass revives it
@@ -160,10 +164,19 @@ export async function acknowledgeDurableHeads(
     [workspace.landscapeId, workspace.versionId, requestedIds],
   )
   const permitted = new Set(rows.map(({ document_id }) => document_id))
+  // a document this workspace's static plane REAPED is admitted
+  // nowhere any more, so it answers `durable: false` for ever; the tombstone
+  // turns that into an explicit `overlayReaped`, which the client reroutes
+  // (`bridge.ts`, `rerouteReapedOverlays`) instead of retrying. Asked for
+  // EVERY id, ahead of the admission (correctness review B1): a stale route
+  // cache can still store what a returning client sends, and that must never
+  // read `durable: true` — it is never projected. RELEASED tombstones only:
+  // an unreleased one may still be put back by its run's witness.
+  const reaped = await reapedOverlayDocuments(db, workspace, requestedIds)
   const satisfied = new Map<string, DocHandle<unknown>>()
 
   await Promise.all(requested.map(async ({ documentId, heads }) => {
-    if (!permitted.has(documentId)) return
+    if (!permitted.has(documentId) || reaped.has(documentId)) return
     const url = `automerge:${documentId}`
     if (!isValidAutomergeUrl(url)) return
     try {
@@ -196,6 +209,7 @@ export async function acknowledgeDurableHeads(
   const results = requested.map(({ documentId, heads }): DurableHeadResult => {
     const handle = satisfied.get(documentId)
     const durable = handle !== undefined && syncedHandle(repo, documentId) === handle
+    if (reaped.has(documentId)) return { documentId, durable: false, overlayReaped: true }
     const epoch = epochs.get(documentId)
     // Not an epoch source: the answer is unchanged, and an absent `forwarded`
     // means "nothing to forward" to the client.
@@ -243,8 +257,29 @@ export async function acknowledgeDurableHeads(
   return results
 }
 
-/** The stages of the last acknowledgement, for the route's trace
- * (MODEL_EPOCH_TRACE_FILE). Diagnostics only. */
+/** The documents among `documentIds` the static reaper removed from THIS
+ * workspace. Empty when the table does not exist (a database
+ * before the reaper) or nothing is asked. */
+async function reapedOverlayDocuments(
+  db: Queryable,
+  workspace: WorkspaceKey,
+  documentIds: readonly string[],
+): Promise<Set<string>> {
+  if (!documentIds.length) return new Set()
+  const { rows: present } = await db.query<{ present: boolean }>(
+    `SELECT to_regclass(current_schema() || '.read_model_static_reaped_documents') IS NOT NULL AS present`, [])
+  if (!present[0]?.present) return new Set()
+  const { rows } = await db.query<{ document_id: string }>(
+    `SELECT document_id FROM read_model_static_reaped_documents
+      WHERE landscape_id = $1 AND version_id = $2 AND document_id = ANY($3::text[])
+        AND released_at IS NOT NULL`,
+    [workspace.landscapeId, workspace.versionId, [...documentIds]],
+  )
+  return new Set(rows.map((row) => row.document_id))
+}
+
+/** Pre-flag pass 6 (QA11 D-3d-bis): the stages of the last acknowledgement,
+ * for the route's trace (MODEL_EPOCH_TRACE_FILE). Diagnostics only. */
 export let lastAcknowledgementTiming: { findMs: number; flushMs: number; statesMs: number; targetsMs: number } | null = null
 
 /** At most this many forward hashes per target in one answer
@@ -302,7 +337,7 @@ export async function currentEpochForwardTargets(db: Queryable, workspace: Works
 }
 
 /**
- * G4-16f, the server half of the epoch hop's wait: the `forwarded`
+ * the model-epoch design, the server half of the epoch hop's wait: the `forwarded`
  * bit. A tab hopping to a new epoch waits for `durable && forwarded` on the
  * heads of the OLD documents it holds. For a superseded epoch document still
  * forwarded (`live`), forwarded means its forward cursor covers those heads —

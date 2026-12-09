@@ -67,12 +67,24 @@ import type { Queryable } from './types.js'
  * and leaves `lock_timeout` at 0, and `pg_advisory_xact_lock` is released by
  * its own implicit commit. That is the caller's obligation; this function
  * cannot check it.
+ *
+ * `beforeCommit`: a SYNCHRONOUS check, called after `run`
+ * returned and in the same synchronous segment as the `COMMIT` it guards — no
+ * await, so no microtask, between the two. A throw rolls the transaction back
+ * and is the error this function rejects with. It is the static projector's
+ * per-document epoch barrier: an eviction that lands anywhere before the
+ * check is seen by it, and one that lands after it finds the `COMMIT` already
+ * issued on this client, holding the workspace's projection mutex until it
+ * lands — so a later writer of the workspace commits after it. Only on the
+ * pool path: a borrowed client's `COMMIT` is its caller's, and a check this
+ * function cannot place next to it would be decoration, so it is refused.
  */
 export async function withReadModelProjectionTransaction<T>(
   db: Queryable,
   key: WorkspaceKey,
   plane: ReadModelPlane,
   run: (tx: Queryable) => Promise<T>,
+  options: { beforeCommit?: () => void } = {},
 ): Promise<T> {
   const open = async (tx: Queryable): Promise<T> => {
     await tx.query(`SET LOCAL lock_timeout = '${PROJECTION_MUTEX_WAIT_MS}ms'`)
@@ -94,7 +106,10 @@ export async function withReadModelProjectionTransaction<T>(
     await tx.query('SET LOCAL lock_timeout = 0')
     return run(tx)
   }
-  if (!isPool(db)) return open(db)
+  if (!isPool(db)) {
+    if (options.beforeCommit) throw new Error('withReadModelProjectionTransaction: beforeCommit needs a pool (a borrowed client\'s COMMIT is its caller\'s)')
+    return open(db)
+  }
   const client = await db.connect()
   // A ROLLBACK that FAILS is the one outcome this function must not hand back
   // to the pool. The connection is then still inside the transaction and still
@@ -110,6 +125,8 @@ export async function withReadModelProjectionTransaction<T>(
   try {
     await client.query('BEGIN')
     const result = await open(client)
+    // Nothing between these two lines may await (see `beforeCommit`).
+    options.beforeCommit?.()
     await client.query('COMMIT')
     return result
   } catch (error) {

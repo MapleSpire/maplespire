@@ -18,7 +18,7 @@ import type { AutomergeResidencyStorageProbe } from './automergeResidency.js'
 import type { SyncCellOwnership } from './syncCells/ownership.js'
 
 /**
- * How the sync server wires its storage adapter (G4-16d), apart from
+ * How the sync server wires its storage adapter, apart from
  * `automergeServer.ts` so that what the wiring PASSES is testable: no test
  * boots that function (`automergeStorageWiring.test.ts`).
  */
@@ -39,6 +39,10 @@ export function syncServerStorageAdapterOptions(args: {
       ? args.fencedTransactionIdleTimeoutMs
       : 1_000,
     trackStaticReadModel: args.trackStaticReadModel,
+    // a summary copy's lazy DiagramDoc is forked by whichever reader
+    // loads it first (`readModel/versionCopyFork.ts`); copies exist only on
+    // the static plane, so with the read model.
+    forkLazyCopyDocuments: args.trackStaticReadModel,
   }
 }
 

@@ -591,7 +591,14 @@ describe('resolveReadyHandleWithRetry wall-clock budget', () => {
     // `find` is called 500 times instead of once.
     const { repo, find } = neverSettlingRepo()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    const startedAt = Date.now()
+    // Measured on the clock the budget itself reads (`performance.now()`), and
+    // the lower bound is 300 minus `SPENT_BUDGET_EPSILON_MS` (2): the code ends
+    // the call once less than 2 ms is left, because the clamped window's timer
+    // can fire up to 1.354 ms early (measured, see that constant). A `Date.now()`
+    // delta against `>= 300` contradicted that tolerance and failed on a
+    // 2-vCPU runner with "expected 299 to be greater than or equal to 300"
+    // (OlivierAlbertini/dag CI run 42744369929, frontend step).
+    const startedAt = performance.now()
     try {
       const error = await resolveReadyHandleWithRetry(repo, url, {
         budgetMs: 300, findTimeoutMs: 1_000, delayMs: 10, tries: 500,
@@ -599,8 +606,8 @@ describe('resolveReadyHandleWithRetry wall-clock budget', () => {
 
       expect(error).toBeInstanceOf(DocumentTemporarilyUnavailableError)
       expect((error as DocumentTemporarilyUnavailableError).retryable).toBe(true)
-      const elapsed = Date.now() - startedAt
-      expect(elapsed).toBeGreaterThanOrEqual(300)
+      const elapsed = performance.now() - startedAt
+      expect(elapsed).toBeGreaterThanOrEqual(300 - 2)
       expect(elapsed).toBeLessThan(700)
       expect(find).toHaveBeenCalledTimes(1)
     } finally {

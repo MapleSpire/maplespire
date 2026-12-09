@@ -16,8 +16,13 @@ import type { SealedRepo } from '../rbac/sealedRepo.js'
 import { pool } from '../db.js'
 import { materializeFullModel, type HeadsMap, type FullModel } from './materialize.js'
 import { diffModels, type DiffResult, type DraftChange } from './merge.js'
-import { isSparseDraftManifest, type DraftBaseManifest, type RootManifest } from './manifest.js'
+import { isSparseDraftManifest, type DraftBaseManifest, type RootManifest, DeepDraftNotMergeableError, isDeepStaticDraftManifest } from './manifest.js'
 import { materializeSparseDraftModels } from './sparse.js'
+import { awaitStaticProjection, materializeDeepDraftModels } from './deepDraft.js'
+
+/** How long a deep draft's REVIEW waits for its own saved revisions to be
+ * projected before showing what is projected. */
+const DEEP_DRAFT_REVIEW_WAIT_MS = 5_000
 import { DRAFT_MODEL_COLLECTION_NAMES } from '../modelCollections.js'
 
 /** The draft collections counted as MODEL changes (`modelCollections.ts`). */
@@ -103,6 +108,21 @@ export async function computeDraftChanges(
   )
   const parentRootUrl = prow[0]?.root_url
   if (!parentRootUrl) return null
+
+  // a deep draft's manifest names no per-document heads (it is a
+  // copy-on-write copy, consistent at its request): its base is what its
+  // own projector captured (`deepDraft.ts`). One published before that
+  // capture existed has no base — refused, typed, never guessed.
+  if (isDeepStaticDraftManifest(baseManifest)) {
+    if (!baseManifest.baseInline) throw new DeepDraftNotMergeableError()
+    // Best effort for a DISPLAY: what was saved before this read is shown
+    // once projected; the merge itself waits, bounded, and re-diffs.
+    await awaitStaticProjection(pool, { landscapeId, versionId: draftId }, DEEP_DRAFT_REVIEW_WAIT_MS)
+    const { base, ours, theirs } = await materializeDeepDraftModels(repo, pool, {
+      landscapeId, draftId, draftRootUrl, parentVersionId, parentRootUrl, manifest: baseManifest,
+    })
+    return presentForDisplay(diffModels(base, ours, theirs), theirs, ours)
+  }
 
   if (isSparseDraftManifest(baseManifest)) {
     const { base, ours, theirs } = await materializeSparseDraftModels(
