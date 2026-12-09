@@ -218,7 +218,7 @@ describe.skipIf(!TEST_DATABASE_URL)('bearer token revocation + default expiry (l
       try {
         await ensureAuthSchema(legacy.pool)
         await ensureAiSchema(legacy.pool)
-        // Recreate the pre-security hardening table shape and a legacy token minted under it.
+        // Recreate the pre-hardening table shape and a legacy token minted under it.
         await legacy.pool.query(
           `ALTER TABLE ai_api_tokens DROP COLUMN pin_org_epoch, DROP COLUMN pin_user_epoch, DROP COLUMN pin_global_epoch`
         )

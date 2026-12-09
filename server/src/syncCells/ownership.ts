@@ -2244,7 +2244,7 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
         cellId: this.config.cellId,
         statementTimeout: this.effectiveCeilings.statementTimeout,
         lockTimeout: this.effectiveCeilings.lockTimeout,
-        consequence: 'one blocked statement freezes every later reconciliation; see task an earlier change',
+        consequence: 'one blocked statement freezes every later reconciliation',
       }))
     }
   }

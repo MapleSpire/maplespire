@@ -29,7 +29,7 @@ describe.skipIf(!TEST_DATABASE_URL)('fenced global Automerge GC', () => {
     db = await createIsolatedSchemaDb(TEST_DATABASE_URL!, 'global_gc_worker')
     await db.pool.query(`
       -- PRODUCTION SHAPE, not just the column this suite happens to read. It
-      -- declared root_url alone, and task an earlier change broke it: routing every
+      -- declared root_url alone, and an earlier change broke it: routing every
       -- maintenance sweep through one enumerator means the query also selects
       -- landscape_id and id, and this fixture answered
       -- 'column "landscape_id" does not exist'.

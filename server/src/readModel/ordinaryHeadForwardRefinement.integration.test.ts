@@ -257,7 +257,7 @@ async function finish(run: Run, restoreLogs: () => void) {
   for (const r of run.repos) await r.shutdown()
 }
 
-suite('G4-16n — a late write into a retired head on the ORDINARY plane, after a real rotation', () => {
+suite('a late write into a retired head on the ORDINARY plane, after a real rotation', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'ordinary_head_forward_refinement')
     await ensureReadModelSchema(db.pool)
@@ -707,7 +707,7 @@ suite('G4-16n — a late write into a retired head on the ORDINARY plane, after 
   // base shard keeps it — the deletion is a tombstone, since lifted by an
   // undo), h1 rotates, and Paul, offline holding h1, re-creates o1 as he
   // last saw it (Marie's edit), renamed or not. The chain base is h0 at its
-  // H_r (D-marie) while the base shard still serves Owner decision: merged against the
+  // H_r (D-marie) while the base shard still serves D0: merged against the
   // chain base, Marie's description was reverted. A deletion seen in the
   // chain makes the re-create override what is served.
   for (const name of ['Restored', 'Before']) {

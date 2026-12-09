@@ -66,7 +66,7 @@ export const OP_TYPES = Object.freeze([
 
 export const OP_TYPE_NAMES = Object.freeze(OP_TYPES.map((entry) => entry.type))
 
-export const OP_TYPE_READING = 'G4-18 §(1) names fourteen verbs; G4-18a counts ten types: a verb writing a different field or document is its own type, and the successive steps of one object\'s life (diagram create/rename/delete, comment/reply, flow/step edit) are one type cycling through them'
+export const OP_TYPE_READING = 'The capacity plan names fourteen verbs; this harness counts ten types: a verb writing a different field or document is its own type, and the successive steps of one object\'s life (diagram create/rename/delete, comment/reply, flow/step edit) are one type cycling through them'
 
 export const MIN_OFFERED_RATIO = 0.9
 

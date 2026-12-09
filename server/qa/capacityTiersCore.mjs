@@ -47,9 +47,9 @@ import { classifyDimension } from './capacityKnee.mjs'
  *  proposed ones are not pre-engaged by the capacity harness — the capacity bench (0) does that — so the
  *  table is published with every verdict rather than trusted. */
 export const CAPACITY_BUDGETS = Object.freeze({
-  'editLatency.p50': { budget: 250, latency: true, status: 'proposed (G4-18 (0))' },
-  'editLatency.p99': { budget: 1_000, latency: true, status: 'proposed (G4-18 (0)); 3 000 ms stays the hard ceiling' },
-  // the owner decision's THRESHOLD, not the owner decision's statistic: D60 reads a p99 of per-500 ms-window
+  'editLatency.p50': { budget: 250, latency: true, status: 'proposed' },
+  'editLatency.p99': { budget: 1_000, latency: true, status: 'proposed; 3 000 ms stays the hard ceiling' },
+  // the owner's THRESHOLD, not the owner's statistic: that decision reads a p99 of per-500 ms-window
   // p99s per cell; this is the p99 of the server's whole measured window. The
   // two are not interchangeable, so no parity is claimed.
   'serverLoop.p99': { budget: 100, latency: false, status: 'D60 threshold (100 ms), not D60 statistic: full-window p99, not a p99 of 500 ms-window p99s' },
@@ -57,7 +57,7 @@ export const CAPACITY_BUDGETS = Object.freeze({
 
 /** Per operation type: `op.<type>.p99` under the same 1 000 ms as the pooled
  *  p99, so a slow type cannot hide inside a fast pool. Proposed, like it. */
-export const OP_P99_BUDGET = Object.freeze({ budget: 1_000, latency: true, status: 'proposed (G4-18a): editLatency.p99 budget applied per operation type' })
+export const OP_P99_BUDGET = Object.freeze({ budget: 1_000, latency: true, status: 'proposed: editLatency.p99 budget applied per operation type' })
 
 /** The budgets of one sweep: the fixed three plus one per operation type any
  *  sample measured. A type measured in one sample and absent from another is
@@ -119,7 +119,7 @@ export const CAPACITY_SCENARIOS = Object.freeze({
     // assumption). The SEED exists (seed-performance --objects); the
     // instrument does not, and the orchestrator says so instead of measuring
     // something else under the S2 name.
-    limits: 'no instrument drives edits on a summary workspace: the diagram fleet needs a writable registry shard and load-soak excludes summary (G4-18 assumption)',
+    limits: 'no instrument drives edits on a summary workspace: the diagram fleet needs a writable registry shard and load-soak excludes summary (capacity plan assumption)',
   },
   S3: {
     // The template holds `tier` resident versions; the fleet edits ONE of them.
@@ -170,7 +170,7 @@ export const CAPACITY_SCENARIOS = Object.freeze({
     tiers: [100, 200, 400, 600, 800, 1_000], reference: 200,
     knobs: (tier) => ({ SYNC_LOAD_USERS_PER_WORKSPACE: String(tier / 2) }),
     base: { SYNC_LOAD_PROFILE: 'fleet' },
-    limits: 'load-soak caps a workspace at 500 users and runs exactly two (G4-18 assumption); D49 forbids quoting a tier other than 200 connections as a G4 qualification',
+    limits: 'load-soak caps a workspace at 500 users and runs exactly two (capacity plan assumption); a tier other than 200 connections is never quoted as a capacity qualification',
   },
   S8: {
     title: 'editors in ONE diagram',

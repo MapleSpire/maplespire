@@ -134,7 +134,7 @@ export async function ensureAuthSchema(pool: Pool): Promise<void> {
     // the security hardening (security finding S1) — Microsoft Entra tenant policy per org.
     // The public `microsoft` provider is multi-tenant (`/common`), so the org
     // decides which Entra tenants (`tid` claim) may join or use it: one row per
-    // allowed tenant; NO rows = no restriction (pre-security hardening behaviour, surfaced as
+    // allowed tenant; NO rows = no restriction (pre-hardening behaviour, surfaced as
     // a warning in the org admin). The personal-accounts tenant is never listed:
     // under a non-empty list it is admitted only by
     // `microsoft_personal_accounts_allowed`. Enforced in tenantPolicy.ts.

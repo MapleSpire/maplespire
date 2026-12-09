@@ -95,7 +95,7 @@ async function tableContent(db: pg.Pool, table: string, key: WorkspaceKey): Prom
   return rows.map((row) => row.row)
 }
 
-describe.skipIf(!CONNECTION)('T-SUM-9 — the asynchronous copy of a summary workspace (Postgres)', () => {
+describe.skipIf(!CONNECTION)('the asynchronous copy of a summary workspace (Postgres)', () => {
   let database: IsolatedSchemaDb
   let storage: PostgresStorageAdapter
   let plan: PerformanceSeedPlan

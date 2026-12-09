@@ -184,7 +184,7 @@ test.describe('the born-summary workspace — espace entreprise dès la créatio
       await expect(marie.page.getByTestId('new-landscape-summary')).toHaveCount(0)
       await marie.page.screenshot({ path: test.info().outputPath('marie-menu-no-enterprise-choice.png') })
 
-      const refusedName = `T-SUM-12 refused ${STAMP}`
+      const refusedName = `born-summary refused ${STAMP}`
       record({ refusedName })
       const response = await marie.context.request.post(`${API_BASE}/api/landscapes`, {
         data: { name: refusedName, summary: true }, timeout: 60_000,

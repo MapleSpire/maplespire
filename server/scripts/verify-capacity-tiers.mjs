@@ -308,7 +308,7 @@ async function main() {
     kind: 'plan', commitSha, title: definition.title, regime: definition.regime, subject: definition.subject,
     tiers, runs: RUNS, workers, calibrationTier: CALIBRATION ? calibrationTier : null, durationMs: DURATION_MS, loadWarmupMs: LOAD_WARMUP_MS,
     order: plan.map((entry) => entry.label), budgets: CAPACITY_BUDGETS, opBudget: OP_P99_BUDGET, limits: definition.limits ?? null,
-    harnessOnly: 'harness measurement, not a capacity claim (G4-18a)',
+    harnessOnly: 'harness measurement, not a capacity claim',
     environment: { host: hostname(), logicalCpus: cpus().length, totalMemoryBytes: totalmem() },
   })
   console.log(`[capacity] ${SCENARIO}${VARIANT ? `/${VARIANT}` : ''} at ${RATE_NAME}: tiers ${tiers.join(', ')} x ${RUNS} run(s), ${workers} worker(s) at every tier` +

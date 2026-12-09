@@ -1101,7 +1101,7 @@ suite('the epoch forwarder (G4-16f)', () => {
     } finally { f.release(); projector.stop() }
   })
 
-  it('Owner decision: a source whose heads ARE its cursor is UNCHANGED — no cursor write; the written one is still forwarded', async () => {
+  it('D2: a source whose heads ARE its cursor is UNCHANGED — no cursor write; the written one is still forwarded', async () => {
     const ws = await workspace(storageRepo())
     const { projector, currentBase } = await rolled(ws)
     const client = await db.pool.connect()
@@ -1139,7 +1139,7 @@ suite('the epoch forwarder (G4-16f)', () => {
     } finally { client.release(); projector.stop() }
   })
 
-  it('Owner decision: an UNCHANGED source with a journal open is not skipped — the journal is replayed and closed', async () => {
+  it('D2: an UNCHANGED source with a journal open is not skipped — the journal is replayed and closed', async () => {
     const ws = await workspace(storageRepo())
     const { projector } = await rolled(ws)
     const f = await forwarder(ws, projector.instance())
@@ -1160,7 +1160,7 @@ suite('the epoch forwarder (G4-16f)', () => {
     } finally { f.release(); projector.stop() }
   })
 
-  it('Owner decision: a QUARANTINED journal on a source at its cursor is still a journal — reported `quarantined`, kept, never `unchanged`', async () => {
+  it('D2: a QUARANTINED journal on a source at its cursor is still a journal — reported `quarantined`, kept, never `unchanged`', async () => {
     const ws = await workspace(storageRepo())
     const { projector } = await rolled(ws)
     const f = await forwarder(ws, projector.instance())

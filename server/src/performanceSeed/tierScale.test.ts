@@ -28,7 +28,7 @@ function planFor(objects: number) {
 }
 
 describe('performance seed at a capacity tier (the capacity harness (1))', () => {
-  it('builds a valid plan at every the capacity bench S2 tier, connections = 1.6 x objects', () => {
+  it('builds a valid plan at every capacity-bench S2 tier, connections = 1.6 x objects', () => {
     for (const objects of [12_500, 25_000, 50_000, 100_000, 200_000]) {
       const declaration = performanceTierScale({ objects })
       expect(declaration.scale.objects).toBe(objects)

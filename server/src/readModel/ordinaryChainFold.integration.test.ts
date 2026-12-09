@@ -714,7 +714,7 @@ suite('ordinary chain fold, projector side (G4-16b phase 4 step 1) — projector
     }
   })
 
-  it('QA Owner decision: a source is detached ONCE — a later ModelMeta change does not detach it again', async () => {
+  it('QA D2: a source is detached ONCE — a later ModelMeta change does not detach it again', async () => {
     const ws = await workspace()
     const log = detachLog()
     const stop = await start(ws)
@@ -735,7 +735,7 @@ suite('ordinary chain fold, projector side (G4-16b phase 4 step 1) — projector
     }
   })
 
-  it('QA L1/L2/Owner decision: a detached NON-forwarded source listed again (a stale ModelMeta write) is never re-attached over newer rows', async () => {
+  it('QA L1/L2/D11: a detached NON-forwarded source listed again (a stale ModelMeta write) is never re-attached over newer rows', async () => {
     const ws = await workspace()
     const log = detachLog()
     const stop = await start(ws)

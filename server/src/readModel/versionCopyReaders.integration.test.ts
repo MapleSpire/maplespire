@@ -97,7 +97,7 @@ class LinkedAdapter extends NetworkAdapter {
   }
 }
 
-describe.skipIf(!CONNECTION)('T-SUM-9 — every reader of a copy\'s unopened DiagramDoc forks it (Postgres)', () => {
+describe.skipIf(!CONNECTION)('every reader of a copy\'s unopened DiagramDoc forks it (Postgres)', () => {
   let database: IsolatedSchemaDb
   let seedStorage: PostgresStorageAdapter
   let plan: PerformanceSeedPlan

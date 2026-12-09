@@ -80,7 +80,7 @@ interface Internal {
   descriptors: Map<string, Record<string, unknown>>
 }
 
-describe.skipIf(!CONNECTION)('T-SUM-7 — the static plane reaper (Postgres + Automerge)', () => {
+describe.skipIf(!CONNECTION)('the static plane reaper (Postgres + Automerge)', () => {
   let database: IsolatedSchemaDb
   let storage: PostgresStorageAdapter
   let plan: PerformanceSeedPlan

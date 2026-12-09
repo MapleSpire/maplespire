@@ -54,7 +54,7 @@ const tags = (): PerformanceTagSnapshot[] => Array.from({ length: 6 }, (_, index
   groupId: `group-${index % 2}`, groupName: `Group ${index % 2}`, catalogRevision: 1,
 }))
 
-describe.skipIf(!CONNECTION)('T-SUM-9b — merging a deep draft into its summary parent (Postgres)', () => {
+describe.skipIf(!CONNECTION)('merging a deep draft into its summary parent (Postgres)', () => {
   let database: IsolatedSchemaDb
   let pool: pg.Pool
   let storageModule: typeof import('../automergeStorage.js')

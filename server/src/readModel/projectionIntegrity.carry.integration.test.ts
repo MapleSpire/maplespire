@@ -47,7 +47,7 @@ import type { Queryable } from './types.js'
 const CONNECTION = process.env.TEST_DATABASE_URL
 const WS: WorkspaceKey = { landscapeId: 'ls-carry', versionId: 'v1' }
 
-describe.skipIf(!CONNECTION)('T-SUM-3 — seals carried through in-transaction advances, and the cold build seal (Postgres)', () => {
+describe.skipIf(!CONNECTION)('seals carried through in-transaction advances, and the cold build seal (Postgres)', () => {
   let database: IsolatedSchemaDb
 
   beforeAll(async () => {

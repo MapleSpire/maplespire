@@ -67,7 +67,7 @@ describe('reconcile — N-1 compatibility', () => {
     expect(draft).toEqual({ name: 'a', fragment: 'f' })
   })
 
-  it('EXACT keeps the pre-security hardening semantics: every absent key is deleted', () => {
+  it('EXACT keeps the pre-hardening semantics: every absent key is deleted', () => {
     const draft: Record<string, unknown> = { name: 'a', fragment: 'f' }
     reconcile(draft, { name: 'a' }, EXACT)
     expect(draft).toEqual({ name: 'a' })
@@ -484,7 +484,7 @@ describe('two repos — N and N-1 clients converge without losing v2 fields', ()
     expect(A.getHeads(nHandle.doc() as A.Doc<unknown>)).toEqual(A.getHeads(n1Handle.doc() as A.Doc<unknown>))
   })
 
-  it('control: the same N-1 write under EXACT (pre-security hardening semantics) deletes the v2 field on both peers', async () => {
+  it('control: the same N-1 write under EXACT (pre-hardening semantics) deletes the v2 field on both peers', async () => {
     const [nRepo, n1Repo] = linkedRepos()
     const object = { id: 'o1', type: 'app', name: 'O', criticalityV2: 'high' } as unknown as C4Object & Record<string, unknown>
     const nHandle = nRepo.create<Shard>({ objects: { o1: clone(object) } })
