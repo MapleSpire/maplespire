@@ -16,7 +16,7 @@ import { acknowledgeDurableDocumentHeads, type DurableHeadAcknowledgement, type 
 import type { WorkspaceRef } from './workspace'
 
 /**
- * A WORKSPACE SWITCH DRAINS THE OUTGOING TRANSPORT FIRST (T-DIAGDEF).
+ * A WORKSPACE SWITCH DRAINS THE OUTGOING TRANSPORT FIRST.
  *
  * The socket is per workspace (`networkRoute.ts`): a switch removes the old
  * transport before the new one may announce anything. But the old session's

@@ -22,7 +22,7 @@ import {
 import type { WorkspaceKey } from './projector.js'
 
 /**
- * G4-16e: how fast an allow-listed ordinary workspace rotates, and how long
+ * how fast an allow-listed ordinary workspace rotates, and how long
  * its chain has become — published by the owner cell in `/api/automerge/stats`
  * (per workspace and collection, `automergeStatsBody.ts`) and, without any
  * workspace label, in `/metrics` (`ordinaryRotationMetricSamples`, alerted by
@@ -55,7 +55,7 @@ import type { WorkspaceKey } from './projector.js'
  *  - `rotations` and `rotationsByTrigger` are counted by THIS process since it
  *    booted (`processBootId` tells a restart from a fall), for every projector
  *    it ran for the workspace. Kept for the trigger — which threshold made the
- *    head due first, the open question of G4-16e (does rotation follow
+ *    head due first, the open question of the large-workspace read-model work (does rotation follow
  *    sessions, the actors threshold, or edit volume, the changes one?) — and
  *    for `maplespire_read_model_ordinary_head_rotations_total`, whose `rate()`
  *    Prometheus takes across restarts itself.
@@ -65,7 +65,7 @@ import type { WorkspaceKey } from './projector.js'
  * alert does not flap with residency: with the fold off the chain only grows.
  * `parkedHeads` and `currentHead` are facts of a live projector and are null.
  *
- * THE ALERT (G4-16e step 3). With rotation `on` and the fold `off`, nothing
+ * THE ALERT. With rotation `on` and the fold `off`, nothing
  * ever shortens the chain (known limit 2 in
  * https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md#known-limits). When the overlay list ModelMeta names for a kind is longer
  * than `AM_ORDINARY_CHAIN_ALERT_LENGTH` (0 disables), the entry carries
@@ -343,7 +343,7 @@ export class OrdinaryRotationTelemetry {
 export const ordinaryRotationTelemetry = new OrdinaryRotationTelemetry()
 
 /**
- * The `/metrics` samples (G4-16e step 3). NO WORKSPACE LABELS, as for
+ * The `/metrics` samples. NO WORKSPACE LABELS, as for
  * `overlayRotationLockMetricSamples`: the stats body and the log line say
  * which workspace; these say whether any. Per CELL, not fleet facts: each cell
  * reports the workspaces it rotated, and a cell that lost one keeps its last
@@ -367,7 +367,7 @@ export function ordinaryRotationMetricSamples(
     },
     {
       name: 'maplespire_read_model_ordinary_overlay_chain_max',
-      help: 'Longest overlay chain (edits*ShardUrls) among the workspaces this cell rotates, per collection; 0 when none. An attach costs ~24 ms per listed segment (G4-16e).',
+      help: 'Longest overlay chain (edits*ShardUrls) among the workspaces this cell rotates, per collection; 0 when none. An attach costs ~24 ms per listed segment.',
       type: 'gauge',
       values: KINDS.map((collection) => ({ labels: { collection }, value: longest(collection) })),
     },

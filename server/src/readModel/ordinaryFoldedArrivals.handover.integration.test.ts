@@ -32,7 +32,7 @@ import { handoverBarrierTimeoutCount, handoverRecheckAbandonedCount } from './or
 import { storageWriteApplication } from '../db.js'
 
 /**
- * G4-16d: a late write to a retired head (folded, parked, watched) across an
+ * a late write to a retired head (folded, parked, watched) across an
  * OWNERSHIP HANDOVER, and the handover re-check that carries it.
  *
  * Two cells on one storage: the OLD cell (its Repo, its projector) and the NEW
@@ -758,7 +758,7 @@ suite('G4-16d late write across an ownership handover — two cells, one storage
       .filter((line) => line.documentId === retired)).toHaveLength(1)
   }, 180_000)
 
-  // ---- G4-16 M3 review: a fold (or a park) of a head the re-check owes ----
+  // ---- the large-workspace read-model work M3 review: a fold (or a park) of a head the re-check owes ----
 
   /** Old cell, fold ON: one rotation, so one retired head the fold cannot
    * take yet (MIN 2). */

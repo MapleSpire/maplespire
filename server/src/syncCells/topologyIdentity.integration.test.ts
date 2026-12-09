@@ -334,7 +334,7 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('topology identity at boo
     expect(coordinator.snapshot().topologyKeyCreatedAtBoot).toBe(true)
   })
 
-  it('a ROUTER reads the very contract a cell wrote — both sides of one string (B0a-3)', async () => {
+  it('a ROUTER reads the very contract a cell wrote — both sides of one string', async () => {
     // THE ONE PROPERTY NO UNIT TEST CAN SHOW. `verifyTopology` compares a string
     // it builds against a string `ensureTopology`'s Lua wrote, and the unit arms
     // build the expected value THEMSELVES — so a drift on one side only (a
@@ -376,7 +376,7 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('topology identity at boo
 
   })
 
-  it('the ROUTER reports an absent contract beside RELEASED ownership rows (B0a-3)', async () => {
+  it('the ROUTER reports an absent contract beside RELEASED ownership rows', async () => {
     // THE ARM A FAKE CANNOT BE: the unit fake returns whatever count it is
     // asked for and ignores the SQL entirely, so a `WHERE released_at IS NULL`
     // added to the router's survey would leave every unit arm green.

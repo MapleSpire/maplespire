@@ -23,7 +23,7 @@ test.afterEach(() => {
 })
 
 /**
- * G4-16f — the hop on an AGED stack. A manual test found that after ~17
+ * the model-epoch design — the hop on an AGED stack. A manual test found that after ~17
  * rolls (113 live superseded documents: retention never ran on a stack that
  * rolls every few seconds) a continuous writer never hopped: every
  * event-driven pass re-read and re-wrote the cursor of every live source

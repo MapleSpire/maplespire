@@ -29,7 +29,7 @@ import {
 } from './modelEpochForwardDedupe.js'
 
 /**
- * G4-16f: a forward's change landing TWICE on a target (synced before flush
+ * a forward's change landing TWICE on a target (synced before flush
  * then a crash; the journal lease window) is compensated — its sequence
  * inserts deleted, its counter increments reverted — and only those, and
  * only while the canonical copy is

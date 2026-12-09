@@ -23,7 +23,7 @@ import { planShardAssignment, partitionByShard, routeFromShardContents } from '.
 const ids = (n: number, prefix = 'o') => Array.from({ length: n }, (_, i) => prefix + i)
 
 describe('planShardAssignment', () => {
-  it('G4-16f: a CLOSED shard keeps the ids routed to it but takes no new one', () => {
+  it('the model-epoch design: a CLOSED shard keeps the ids routed to it but takes no new one', () => {
     const prev = new Map<string, number>([['o0', 1]])
     const plan = planShardAssignment(['o0', 'n1', 'n2'], prev, 2, 4, new Set([0, 1]))
     expect(plan.route.get('o0')).toBe(1)

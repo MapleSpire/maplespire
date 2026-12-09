@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEpochHop, EPOCH_HOP_QUIET_MAX_WAIT_MS, EPOCH_HOP_QUIET_MS, EPOCH_HOP_SLOW_ASK_MS, EPOCH_HOP_S7_PROOF_MAX_ATTEMPTS, EPOCH_HOP_STARVED_AFTER, EPOCH_HOP_STARVED_BACKOFF_MS, verdictOf, type EpochHopPorts, type HopAcknowledgement, type HopDocumentHeads } from './epochHop'
 
 /**
- * G4-16f — the live epoch hop's STATE MACHINE, with
+ * the model-epoch design — the live epoch hop's STATE MACHINE, with
  * every effect a recorded port and the clock faked: the order of effects,
  * the 2 s latch bound (the flush included), no release-and-loop, the
  * backoff, the cancel on a second repoint, the retained old sets (which

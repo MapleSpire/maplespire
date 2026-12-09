@@ -35,7 +35,7 @@ import {
 import { projectionInboundEdges, projectionLockOrderViolations, unknownAdvisoryKeys } from './lockEdgeScan.js'
 
 /**
- * G4-16f — the roll's STATE MACHINE, DB-free: a real in-memory
+ * the model-epoch design — the roll's STATE MACHINE, DB-free: a real in-memory
  * Repo, and an in-memory row store that enforces the two partial unique
  * indexes of `read_model_model_epochs` the way PostgreSQL does. The SQL of
  * `sqlEpochRowStore` is pinned separately against a real database

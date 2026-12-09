@@ -382,7 +382,7 @@ describe('OrdinaryHeadRotationObserver — due (phase 3)', () => {
     expect(subject.observe('object', 'automerge:plain', { objects: {} })).toBe(false)
   })
 
-  it('lastObserved (G4-16e): the counts of the last pass, for that head only', () => {
+  it('lastObserved: the counts of the last pass, for that head only', () => {
     const { subject } = observer(shadow({ maxActors: 3, maxChanges: 1_000 }))
     expect(subject.lastObserved('object', 'automerge:h')).toBeNull()
     subject.observe('object', 'automerge:h', headWithActors(2))
@@ -404,7 +404,7 @@ describe('OrdinaryHeadRotationObserver — due (phase 3)', () => {
     expect(off.lastObserved('object', 'automerge:h')).toBeNull()
   })
 
-  it('trigger (G4-16e): the threshold the FIRST due pass crossed, kept once set', () => {
+  it('trigger: the threshold the FIRST due pass crossed, kept once set', () => {
     const { subject } = observer(shadow({ maxActors: 3, maxChanges: 6 }))
     subject.observe('object', 'automerge:a', headWithActors(2))
     expect(subject.trigger('automerge:a')).toBeNull()

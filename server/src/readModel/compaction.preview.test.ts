@@ -120,7 +120,7 @@ const FIXTURE = {
   deleted: ['o2'],
 }
 
-describe('compactOverlay — preview mode (T-28b)', () => {
+describe('compactOverlay — preview mode', () => {
   it('DETECTOR 1 — preview issues zero changes', async () => {
     const b = await build(FIXTURE.base, FIXTURE.overlay, FIXTURE.deleted)
     const spy = countChanges(b.repo, b.handles)

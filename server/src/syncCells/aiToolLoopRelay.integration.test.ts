@@ -618,7 +618,7 @@ describe.skipIf(!TEST_DATABASE_URL)('B2-10b — a bootstrap tool decided in the 
     expect(relayLines()).toEqual([])
   }, 30_000)
 
-  it('THE READ HOP, MEASURED (B2-10d3): a twenty-read conversation on the RELAY makes ZERO hops, and the same on the owner too', async () => {
+  it('THE READ HOP, MEASURED: a twenty-read conversation on the RELAY makes ZERO hops, and the same on the owner too', async () => {
     // WHY THIS ARM EXISTS. The door places EVERY tool name, and the loop asks
     // the same extractor — so without a filter a conversation would hop once
     // per tool call, reads included. `executeAiTool` therefore asks the relay

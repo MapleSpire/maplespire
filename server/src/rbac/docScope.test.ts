@@ -99,7 +99,7 @@ describe('WorkspaceDocIndex — doc graph walk (in-memory Repo, no DB)', () => {
     await expect(expectResolves(String(monolith.documentId))).resolves.toEqual({ landscapeId: 'L1', versionId: 'V1' })
   })
 
-  // G4-16f: under the scalar marker the walk indexes what the SCALAR
+  // under the scalar marker the walk indexes what the SCALAR
   // copies name (heads and lists) and what the FROZEN text copies name — each
   // document below is named by one copy of one field only.
   it('indexes the documents a scalar-ruled ModelMeta names, in either copy', async () => {
@@ -1615,7 +1615,7 @@ describe('WorkspaceDocIndex — doc graph walk (in-memory Repo, no DB)', () => {
     expect(await index.resolveDocWorkspace(String(diagram.documentId))).toBeNull()
   })
 
-  it('T-SUM-1 (5): a summary workspace admits the registry INBOX its ModelMeta declares, even under a random id', async () => {
+  it('the server-owned registry (5): a summary workspace admits the registry INBOX its ModelMeta declares, even under a random id', async () => {
     const repo = new Repo({})
     const overlay = repo.create({ objects: {} })
     const inbox = repo.create({ diagrams: {}, registryInbox: 1 })

@@ -69,7 +69,7 @@ export async function verifyBearerIdentity(db: Queryable, token: string): Promis
   const verified = await verifyAiToken(db, token)
   if (!verified) return null
   // Same refusals as a session: inactive/missing owner, suspended org, stale
-  // epochs, and an org whose Entra tenant allowlist refuses the owner (V0-02).
+  // epochs, and an org whose Entra tenant allowlist refuses the owner.
   const user = await loadLiveTokenOwner(db, verified)
   if (!user) return null
   return {

@@ -976,7 +976,7 @@ export function CanvasView() {
     syncEngineFromStore()
   }, [objects, connections, groups, diagrams, activeDiagramLayouts, flows, tags, currentDiagramId, inlineExpansions, expandedContentsVersion, setZoom, syncEngineFromStore])
 
-  // G4-16f: the overridden-edit outline, view-only, while the override
+  // the overridden-edit outline, view-only, while the override
   // review's highlight layer is on ("Show in diagram").
   const overrideHighlight = useEpochOverridesStore((s) => s.highlight)
   const overrideRows = useEpochOverridesStore((s) => s.rows)
@@ -1404,7 +1404,7 @@ export function CanvasView() {
             {t('canvasViewChrome.bootFailed.title')}
           </div>
           <div className="mt-1.5 text-[13px] leading-5 text-fg-secondary">
-            {/* T-DIAGDEF-2 (B): "still syncing" is wrong when nothing answered
+            {/* the diagram-definition fixes (B): "still syncing" is wrong when nothing answered
                 and this device has no copy of the workspace to open instead. */}
             {bridgeErrorCause === 'server-unreachable'
               ? t('canvasViewChrome.bootFailed.unreachableBody')

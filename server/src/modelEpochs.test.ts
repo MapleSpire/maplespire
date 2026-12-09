@@ -79,7 +79,7 @@ function richSource(): { doc: Doc; heads: A.Heads } {
   return { doc, heads: A.getHeads(doc) }
 }
 
-describe('buildEpochShard (G4-16f)', () => {
+describe('buildEpochShard', () => {
   it('equals the source at the cut, datatype by datatype, in ONE change, with no history', () => {
     const { doc, heads } = richSource()
     const epoch = buildEpochShard<Record<string, unknown>>(doc, heads, 'aa'.repeat(16))
@@ -226,7 +226,7 @@ function randomShard(seed: number): Doc {
   return doc
 }
 
-describe('the literal builder equals the proxy-write builder (G4-16f, roll step S3)', () => {
+describe('the literal builder equals the proxy-write builder', () => {
   it('on the rich source, datatype by datatype, in one change', () => {
     const { doc, heads } = richSource()
     // `rootScalar` is a root ImmutableString: both paths put it as a scalar.
@@ -270,7 +270,7 @@ describe('the literal builder equals the proxy-write builder (G4-16f, roll step 
   })
 })
 
-describe('buildEpochMeta (G4-16f, born scalar-native)', () => {
+describe('buildEpochMeta', () => {
   const S = (n: string) => `automerge:${n}`
 
   function textMeta(): { doc: Doc; heads: A.Heads } {

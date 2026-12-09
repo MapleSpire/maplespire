@@ -16,7 +16,7 @@
  * TEST-ONLY: is this suite running a second time over SCALAR-ruled ModelMetas
  * (`modelMetaUrls.scalarAuthority.test.ts`)? A suite whose fixtures build a
  * ModelMeta asks this and, when true, builds it scalar-ruled — the shape an
- * epoch meta is BORN with (G4-16f, `modelEpochs.ts` `buildEpochMeta`).
+ * epoch meta is BORN with.
  *
  * This replaces the retired `AM_META_URL_SCALAR` switch, under which the code
  * under test cut each document over IN PLACE on its first write — a path

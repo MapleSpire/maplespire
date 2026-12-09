@@ -219,7 +219,7 @@ export interface WorkspaceAccess {
 }
 
 /** How long a READER of the access probe waits for its answer
- * (T-DIAGDEF-2). The probe is a single small read a live server answers in
+ *. The probe is a single small read a live server answers in
  * milliseconds; a workspace switch runs it BESIDE its outgoing drain
  * (`switchWorkspace.ts`), whose own bound is the same 3 s, so on that path
  * it costs nothing more when the server is gone. Without a bound, a server
@@ -234,7 +234,7 @@ export const WORKSPACE_ACCESS_TIMEOUT_MS = 3_000
  * good unlocked it for the whole session). */
 export const WORKSPACE_ACCESS_LATE_MS = 30_000
 
-/** How long a SETTLED probe answers for its workspace again (T-DIAGDEF-2).
+/** How long a SETTLED probe answers for its workspace again.
  * A store-led switch asks twice within seconds: `switchWorkspace` before the
  * bridge starts, then the route guard once the URL names the workspace — at
  * the END of the switch, up to the root request's 10 s bound later. Asked
@@ -360,7 +360,7 @@ export type WorkspaceReadAccess = 'granted' | 'forbidden' | 'unknown'
  *   - a network error → 'unknown' (the caller treats unknown as allow, so an
  *     offline deep-link still opens from local cache — offline-first).
  *   - no answer within `WORKSPACE_ACCESS_TIMEOUT_MS` → 'unknown' as well
- *     (T-DIAGDEF-2 B): the route guard shows a spinner until this settles,
+ *    : the route guard shows a spinner until this settles,
  *     so a server that accepts and never answers held every switched-to
  *     workspace behind it, the bridge's own error screen included. A probe
  *     of the same workspace settled within `WORKSPACE_ACCESS_REUSE_MS`

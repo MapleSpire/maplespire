@@ -27,7 +27,7 @@
  * and the callers' usual case (target = list + an append, or list minus some
  * elements) is already minimal.
  *
- * WHY (G4-16f, the aged bench): assigning a fresh array to a ModelMeta field
+ * WHY: assigning a fresh array to a ModelMeta field
  * (`meta.x = [...]`) re-creates EVERY element in the document's history — and
  * each string element of the list is itself a text object, one operation per
  * character. Done once per rotation on a list that grows by one per rotation,

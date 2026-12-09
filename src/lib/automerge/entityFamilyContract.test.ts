@@ -54,7 +54,7 @@ import type { DiagramDoc, ModelMeta, RegistryShard, RootModel } from './types'
 import { resetWorkspaceProjection } from './workspaceProjection'
 
 /**
- * The CLIENT half of the entity-family contract (V0-10): every client point a
+ * The CLIENT half of the entity-family contract: every client point a
  * family must be registered at either derives from `entityFamilies.ts` or is
  * compared against it here. Type-level points are compared by `tsc -b` (this
  * file is in `tsconfig.app.json`'s `src`): the `TYPE_CONTRACT` block below does
@@ -122,7 +122,7 @@ describe('entity-family registry', () => {
   })
 })
 
-describe('entity-family contract — known keys (V0-08)', () => {
+describe('entity-family contract — known keys', () => {
   it('ENTITY_SCHEMAS and COLLECTION_SCHEMAS carry exactly the registered families', () => {
     expect(Object.keys(ENTITY_SCHEMAS)).toEqual(Object.keys(ENTITY_FAMILIES))
     expect(Object.keys(COLLECTION_SCHEMAS)).toEqual(Object.keys(ENTITY_FAMILIES))

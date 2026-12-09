@@ -21,7 +21,7 @@ import { compactionFleet, divergenceEligible, ensureServedForReadiness, readRout
 import type { WorkspaceKey } from './projector.js'
 
 /**
- * G4-16f C6-2b, the fleet's SERVING state with a scripted projector (no
+ * the model-epoch design C6-2b, the fleet's SERVING state with a scripted projector (no
  * database): an adopting start calls `onServing` (its claim committed), then
  * `admitBuild`, then waits for the test to finish or fail its attach.
  * The real projector and PostgreSQL are `adoptTakeover.integration.test.ts`
@@ -39,7 +39,7 @@ interface Start {
   key: string
   mode: string
   options: Options
-  /** Resolves the attach (B5 done). */
+  /** Resolves the attach. */
   finish: () => void
   /** Fails the attach. */
   fail: (error: unknown) => void
@@ -561,7 +561,7 @@ describe('C6-2b: the cases the first tests left uncovered', () => {
     fleets.push(h.fleet)
     const adapter = compactionFleet(h.fleet)
     adapter.release(K, 'compaction')
-    // T-VANISH: inside the fold's window a plain start is refused, and the
+    // inside the fold's window a plain start is refused, and the
     // adapter passes the window's close through.
     await expect(h.fleet.ensure(K)).rejects.toBeInstanceOf(ProjectorCompactionInProgressError)
     adapter.endCompactionWindow(K)

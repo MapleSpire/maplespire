@@ -214,7 +214,7 @@ describe('view-settings edit of a session-local diagram under a summary registry
     expect(marksAfterEdit).toBe(0)
   })
 
-  // T-ORD-CREATE-LOSS: step 3's rule —
+  // step 3's rule —
   // keep from the DiagramDoc what this session did not edit — must not run
   // under a summary registry, where nothing is noted as edited.
   it('a composition and name edit of the OPEN diagram reaches its DiagramDoc', async () => {

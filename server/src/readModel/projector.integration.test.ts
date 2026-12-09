@@ -378,7 +378,7 @@ suite('read-model projector (Postgres integration, txn-isolated)', () => {
   })
 
   it('the BULK cold build never reparents by UPDATE, and its one ANALYZE is bounded and allowed to fail', async () => {
-    // G4-16f C7: the derived parents are computed before the insert, so no
+    // the model-epoch design C7: the derived parents are computed before the insert, so no
     // `UPDATE ro_objects` and no ANALYZE before one; the derived-stats
     // ANALYZE (eight tables, every workspace's rows: a cross-workspace lock
     // inside the projection mutex) is bounded like the reparent's was.

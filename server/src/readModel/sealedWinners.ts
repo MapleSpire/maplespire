@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * SEALED WINNERS FROM SQL (G4-16f C5). The winners of the sealed products a
+ * SEALED WINNERS FROM SQL. The winners of the sealed products a
  * cold build serves from the extract cache, computed by ONE statement over
  * the cached entities, instead of one entity read per product; and the
  * values of chosen winners, read on demand, instead of kept in memory.

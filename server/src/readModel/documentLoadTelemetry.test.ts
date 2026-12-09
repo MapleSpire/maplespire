@@ -23,7 +23,7 @@ import {
   documentLoadMetricSamples,
 } from './documentLoadTelemetry.js'
 
-describe('documentLoadTelemetry (G4-16 M3)', () => {
+describe('documentLoadTelemetry', () => {
   it('counts by phase and caller, zero-fills every series, and renders as one counter', () => {
     const before = documentLoadCount('steady', 'folded-arrival')
     const other = documentLoadCount('attach', 'folded-arrival')

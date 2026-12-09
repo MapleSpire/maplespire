@@ -16,7 +16,7 @@ import type { StructSchema } from './reconcile'
 import { ENTITY_SCHEMAS, type EntityCollection } from './knownKeys'
 
 /**
- * The declarative registry of Automerge ENTITY FAMILIES (V0-10).
+ * The declarative registry of Automerge ENTITY FAMILIES.
  *
  * A family is one id-keyed collection of entities stored in an Automerge
  * document. Adding one means registering it at every point listed in
@@ -100,7 +100,7 @@ export interface EntityFamily<C extends EntityCollection = EntityCollection> {
    * or null when drafts do not diff the family. */
   readonly draftCollection: string | null
   readonly projection: EntityFamilyProjection | null
-  /** The known-keys schema (V0-08): the reconcile contract of one entity. */
+  /** The known-keys schema: the reconcile contract of one entity. */
   readonly schema: StructSchema
 }
 

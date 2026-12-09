@@ -179,7 +179,7 @@ describe('summarizeDigestVerdicts', () => {
   })
 })
 
-describe('xorDelta / applyDigestDelta (G4-16f C6a)', () => {
+describe('xorDelta / applyDigestDelta', () => {
   /** A small seeded PRNG, so a failure names a reproducible sequence. */
   const prng = (seed: number) => () => {
     seed = (seed + 0x6d2b79f5) | 0

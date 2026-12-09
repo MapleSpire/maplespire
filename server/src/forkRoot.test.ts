@@ -184,7 +184,7 @@ describe('forkRoot — forking a SHARDED source', () => {
   })
 })
 
-describe('forkRoot — forking a SUMMARY root (D1)', () => {
+describe('forkRoot — forking a SUMMARY root', () => {
   // NOTE: publishing the twin's static row + `read_model_static_documents`
   // allow-list needs a summary fork publisher that does not exist yet, so what
   // is pinned HERE is what `forkRoot` delivers: the summary contract fields
@@ -559,7 +559,7 @@ describe('forkRoot — a failed fork takes its documents back with it', () => {
   })
 })
 
-describe('forkRoot — every document is NAMED for the target (B2-5h)', () => {
+describe('forkRoot — every document is NAMED for the target', () => {
   it('with a mint key and a documents registration, every created id verifies BOUND to the target and to nothing else', async () => {
     const savedSecret = process.env.AUTH_SECRET
     process.env.AUTH_SECRET = 'forkRoot-named-test-secret'
@@ -618,7 +618,7 @@ describe('forkRoot — every document is NAMED for the target (B2-5h)', () => {
  * fence refuses is torn down without a durable pass, and a failed fork's
  * notes are RETIRED, never purged.
  */
-describe('forkRoot — under a fenced scope (B2-5d)', () => {
+describe('forkRoot — under a fenced scope', () => {
   const FORKER = { landscapeId: 'L-fenced', versionId: 'V-parent' }
   const TARGET = { landscapeId: 'L-fenced', versionId: 'V-child' }
   let uninstall: (() => void) | null = null

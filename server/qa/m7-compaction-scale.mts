@@ -414,7 +414,7 @@ async function timedPass(
   const decorated: WorkspaceCompactionDeps['fleet'] = {
     isResident: (k) => fleet.isResident(k),
     residentProjectorInstanceId: (k) => fleet.residentProjectorInstanceId(k),
-    // T-VANISH: closes the window the fold's `release` opened.
+    // closes the window the fold's `release` opened.
     endCompactionWindow: (k) => fleet.endCompactionWindow(k),
     release: (k, reason) => {
       if (reason === 'compaction-instance-refresh') refreshReleases += 1
@@ -427,7 +427,7 @@ async function timedPass(
       }
     },
     // The options pass through: the pass re-attaches `{ adopt: false }`, the
-    // only start a compaction window admits (T-VANISH).
+    // only start a compaction window admits.
     ensure: async (k, options) => {
       const startedAt = performance.now()
       const value = await fleet.ensure(k as WorkspaceKey, options)

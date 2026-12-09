@@ -35,7 +35,7 @@ import { markReadModelProjectorAdopting } from './health.js'
 import type { Queryable } from './types.js'
 
 /**
- * G4-16f C6-1 without a database: the flag, the S5 classifier and its seed
+ * the model-epoch design C6-1 without a database: the flag, the S5 classifier and its seed
  * rule. The claim's SQL steps are `adoptTakeover.integration.test.ts`'s.
  */
 
@@ -189,7 +189,7 @@ describe('the flag reaches the projector through the fleet', () => {
       expect(options.adopt, String(given)).toBe(expected)
       expect(options.signal).toBeInstanceOf(AbortSignal)
       // C6-2b: an ADOPTING start also gets the serving and admission hooks.
-      // G4-16f (R4-d): every start gets the repoint hook.
+      // the model-epoch design (R4-d): every start gets the repoint hook.
       expect(Object.keys(options).sort()).toEqual(expected === 'on'
         ? ['admitBuild', 'adopt', 'onModelMetaRepointed', 'onServing', 'signal']
         : ['adopt', 'onModelMetaRepointed', 'signal'])
@@ -407,7 +407,7 @@ describe('the fleet around compaction and disownment (C6-2a)', () => {
     const fleet = r.fleet()
     try {
       fleet.release(K, 'compaction')
-      // T-VANISH: during the fold itself a read's start is REFUSED, not run.
+      // during the fold itself a read's start is REFUSED, not run.
       await expect(fleet.ensure(K)).rejects.toBeInstanceOf(ProjectorCompactionInProgressError)
       fleet.endCompactionWindow(K)                     // the pass returned, left detached
       expect(await fleet.ensure(K)).toBe(true)        // a read after the fold: off

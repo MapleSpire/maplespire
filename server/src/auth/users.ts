@@ -131,7 +131,7 @@ export type IdentityKey = { id: string; issuer: string; subject: string }
 
 /**
  * The identities the operator named for the first platform admin. NEVER an
- * email claim (V0-02 / finding S1: the public Microsoft provider's email is
+ * email claim (the public Microsoft provider's email is
  * not proof of anything, so an email match let any Entra tenant claim the
  * bootstrap address):
  *   - `PLATFORM_ADMIN_BOOTSTRAP_ISSUER` + `PLATFORM_ADMIN_BOOTSTRAP_SUBJECT`

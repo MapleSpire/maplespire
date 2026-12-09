@@ -22,7 +22,7 @@ import { gatherModelEpochFacts } from '../maintenance/modelEpochFsck.js'
 import type { WorkspaceKey } from './projector.js'
 
 /**
- * G4-16f — RETIREMENT against a real schema: the
+ * the model-epoch design — RETIREMENT against a real schema: the
  * age, the quiet test, `live → retiring → retired`, `pinned` and back, the
  * epoch row retired with its last document, GC no longer marking a retiring
  * document, promotion no longer blocked, and the deferral alert past 2N.

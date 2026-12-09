@@ -18,7 +18,7 @@ import { holdsHeads } from './automergeHeads.js'
 import { viewAt } from './modelEpochForward.js'
 
 /**
- * G4-16f: the forward's cheap primitives
+ * the forward's cheap primitives
  * agree with Automerge's own — `holdsHeads` with `A.hasHeads`, `viewAt` with
  * `A.view` — on every case the forward meets.
  */

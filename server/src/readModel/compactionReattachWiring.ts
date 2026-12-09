@@ -18,7 +18,7 @@ import type { WorkspaceKey } from './projector.js'
 import type { WorkspaceCompactionDeps } from './workspaceCompaction.js'
 
 /**
- * THE COMPACTION RE-ATTACH SUPERVISOR, WIRED AS `index.ts` WIRES IT (G4-16f).
+ * THE COMPACTION RE-ATTACH SUPERVISOR, WIRED AS `index.ts` WIRES IT.
  *
  * Extracted from `main()` so the wiring is a tested fact rather than lines in
  * a file no test boots: `index.ts` hands over the objects it owns (the fleet,

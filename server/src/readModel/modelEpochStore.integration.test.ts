@@ -19,7 +19,7 @@ import { listLateWriteSources, modelEpochGcRoots, sqlEpochRowStore } from './mod
 import { EpochRollContended } from './modelEpochRoll.js'
 
 /**
- * G4-16f epochs — the SQL predicates of `modelEpochStore.ts` against a real
+ * the model-epoch design epochs — the SQL predicates of `modelEpochStore.ts` against a real
  * PostgreSQL (`gc.test.ts` drives GC through a fake that answers what these
  * queries select; this file pins what they DO select):
  *

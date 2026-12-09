@@ -17,7 +17,7 @@ import { holdsHeads } from './automergeHeads.js'
 import { copyTypedValue, fullValueAt, objectIdAt } from './modelEpochs.js'
 
 /**
- * EPOCH LATE-WRITE FORWARDING — the pure PLANNER and APPLIER (G4-16f).
+ * EPOCH LATE-WRITE FORWARDING — the pure PLANNER and APPLIER.
  * No Repo, no SQL here — the forwarder service (`modelEpochForwarder.ts`)
  * drives these against live handles and the journal.
  *

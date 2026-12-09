@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { createProcessExclusion } from './processExclusion.js'
 
-/** G4-16f: compaction (waits) and the sweep (skips) never overlap. */
+/** compaction (waits) and the sweep (skips) never overlap. */
 describe('the pool-heavy-pass exclusion', () => {
   const deferred = () => {
     let resolve!: () => void

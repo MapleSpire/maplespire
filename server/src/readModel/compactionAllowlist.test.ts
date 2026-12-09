@@ -28,7 +28,7 @@ import {
 const DEFAULT = { landscapeId: 'default', versionId: 'v-current' }
 const NAMED = { landscapeId: 'land-b', versionId: 'ver-7' }
 
-describe('compaction allow-list (T-28e)', () => {
+describe('compaction allow-list', () => {
   it('is EMPTY by default, so an unset deployment cannot reach the path', () => {
     // The whole safety argument rests on this. `compactOverlay` rewrites base
     // shards in place; an allow-list that defaulted to anything would put that

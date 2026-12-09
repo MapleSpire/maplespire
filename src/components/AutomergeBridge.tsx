@@ -82,7 +82,7 @@ export function AutomergeBridge() {
       // the server's sync/REST write gates are the actual authority, so the
       // fail-open default inside workspaceAccess() is safe.
       const access = user ? await workspaceAccess(ref.landscapeId, ref.versionId, {
-        // T-DIAGDEF-2 (B): failed open for want of an answer, a late one
+        // the diagram-definition fixes (B): failed open for want of an answer, a late one
         // still locks the editor while this boot's workspace is the live one.
         onLateAnswer: (late) => {
           if (!cancelled && workspaceRefEquals(currentWorkspaceRef(), ref)) {

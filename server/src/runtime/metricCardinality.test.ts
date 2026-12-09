@@ -224,7 +224,7 @@ describe('D13 — every metric label is bounded', () => {
     expect(isBoundedCellIdentity({ ...site, file: 'index.ts' })).toBe(false)
     expect(isBoundedCellIdentity({ ...site, shorthand: true })).toBe(false)
   })
-  it('G4-16j: the stuck-roll gauges carry NO label — the workspace they are about goes in the log line', async () => {
+  it('the large-workspace read-model work: the stuck-roll gauges carry NO label — the workspace they are about goes in the log line', async () => {
     const source = await readFile(path.join(SRC, 'readModel', 'epochStuckRows.ts'), 'utf8')
     expect(source).toContain("name: 'maplespire_model_epoch_rows_stuck_repointing'")
     expect(source).not.toMatch(/labels\s*:/)

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ORD-DOC-FIELDS: a colleague's concurrent change to the DiagramDoc open
+ * a colleague's concurrent change to the DiagramDoc open
  * here (layouts, view settings, comments, flows, composition…) must survive
  * this client's write passes, which run from a store that boot-from-server
  * does not re-project while its user edits (2.5 s quiet rule, and never in
@@ -161,7 +161,7 @@ type Arm = 'ordinary' | 'summary' | 'classic'
 const ARMS: Arm[] = ['ordinary', 'summary', 'classic']
 const OPEN: Record<Arm, string> = { ordinary: 'dg-open', summary: 'dg-mine', classic: 'dg-open' }
 
-describe('T-ORD-DOC-FIELDS: a colleague\'s change to the open DiagramDoc survives this client\'s passes', () => {
+describe('the DiagramDoc field-level writes: a colleague\'s change to the open DiagramDoc survives this client\'s passes', () => {
   beforeEach(async () => {
     kv.clear()
     const { __resetBootCachedRootFallbackForTest } = await import('./bridge')
@@ -628,7 +628,7 @@ describe('T-ORD-DOC-FIELDS: a colleague\'s change to the open DiagramDoc survive
     expect({ ...(meta().objectScopes ?? {}) }).toEqual({ 'o-a': 'internal', 'o-b': 'external' })
   })
 
-  // ── T-DOC-ATOMIC-ORDER: atomic structs and the step order key ──
+  // ── the atomic-struct and step-order work: atomic structs and the step order key ──
   //
   // "Concurrent" cases fork the open document for Marie (her own actor), let
   // this client write, then merge her fork in: neither writer saw the other.

@@ -91,7 +91,7 @@ describe('AutomergeResidencyLeases', () => {
     expect(repo.handles[kept.documentId]).toBe(kept)
   })
 
-  // T-ZEROWM-3: the eviction intent of a releasing
+  // the eviction intent of a releasing
   // owner survives an owner that only relinquishes — whatever the order.
   describe('relinquish and the eviction intent', () => {
     it('a lone relinquish leaves the document resident and unleased', async () => {

@@ -18,7 +18,7 @@ import { describe, expect, it } from 'vitest'
 import { MODEL_EPOCH_FSCK_BOUND_MS, MODEL_EPOCH_FSCK_CHECKS, checkModelEpochs, type ModelEpochFacts, type ModelEpochFsckInput } from './modelEpochFsck.js'
 
 /**
- * G4-16f — the epoch checks of fsck. Each check is shown CLEAN
+ * the model-epoch design — the epoch checks of fsck. Each check is shown CLEAN
  * on a healthy epoch and FIRING on the one state it exists for (a check
  * nobody saw fire is not a check).
  */

@@ -27,7 +27,7 @@ const B = 'b'.repeat(40)
 const C = 'c'.repeat(40)
 const D = 'd'.repeat(40)
 
-test('the build defaults to the V0-08 merge, and every flag parses', () => {
+test('the build defaults to the security hardening merge, and every flag parses', () => {
   assert.deepEqual(parseBuildArgs([]), { ref: 'v0-08', force: false, out: DEFAULT_OUT, help: false })
   assert.equal(parseBuildArgs(['--ref', 'pre-v0-08']).ref, 'pre-v0-08')
   assert.equal(parseBuildArgs(['--ref=abc123']).ref, 'abc123')

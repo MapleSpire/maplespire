@@ -19,7 +19,7 @@ import type { WorkspaceKey } from './projector.js'
 import type { Queryable } from './types.js'
 
 /**
- * ORDINARY CHAIN FOLD (G4-16b phase 4): the projector's side of it.
+ * ORDINARY CHAIN FOLD: the projector's side of it.
  *
  * Rotation appends one segment per rotation and nothing removes one
  * (`ordinaryHeadRotator.ts`). A fold merges a contiguous run of RETIRED heads
@@ -46,7 +46,7 @@ import type { Queryable } from './types.js'
  *    `deleteConnectionFromOverlaySegments`, `src/lib/automerge/bridge.ts`;
  *    deletion's channel is ModelMeta's tombstones), and a compaction's clear
  *    and tombstone deletes, which then record the product's post-clear heads
- *    as its `forwarded_heads` before ModelMeta moves (G4-16i,
+ *    as its `forwarded_heads` before ModelMeta moves (the large-workspace read-model work,
  *    `settleCompactedOrdinarySegments`, `workspaceCompaction.ts`) — so the
  *    product reads as settled again and can be folded.
  *    "Publishes nothing" is right only if every value in it was already
@@ -424,11 +424,11 @@ export const ORDINARY_FOLD_ROW_SWEEP_PRODUCT_GRACE = '10 minutes'
  *    of a source whose product is still `retired` stays, however old:
  *    without it every attach of that product would be refused
  *    (`ordinary-fold-mismatch`). Nor does a row whose head holds an arrival
- *    above its `arrival_watermark` (`foldedArrivalPendingSql`, G4-16c): the
+ *    above its `arrival_watermark` (`foldedArrivalPendingSql`, the large-workspace read-model work): the
  *    row is what the poll carries that late write from and what GC keeps the
  *    head for, so deleting it would lose the write with the head; it goes on
  *    a later pass, once the watermark has moved. Nor does a row named in
- *    `keep`: the heads owed a handover re-check (G4-16d). An old owner's late
+ *    `keep`: the heads owed a handover re-check. An old owner's late
  *    save sits BELOW the watermark, where the pending probe above cannot see
  *    it, and only the re-check finds it — from this row;
  *  - then a fold record whose product is `folded` or has no row any more (its

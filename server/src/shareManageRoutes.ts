@@ -45,7 +45,7 @@ export function sharePatchHandler(deps: ShareManageDeps): RequestHandler {
       // share's workspace — a View-only grant (or another org) must not touch it.
       // requireVersionWrite writes the 403; a missing grant only refuses at stage 'on'.
       // `missingLandscape: 'deny'`: a share whose landscape is gone (an orphan
-      // row) is refused with a 404 rather than passing the gate (V0-03).
+      // row) is refused with a 404 rather than passing the gate.
       const existing = await getShareGateInfo(token)
       if (!existing.exists) { res.status(404).json({ error: 'Share not found' }); return }
       const key = await deps.workspaceKey(existing.landscapeId, existing.versionId)

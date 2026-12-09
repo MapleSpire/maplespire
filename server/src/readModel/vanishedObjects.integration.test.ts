@@ -28,7 +28,7 @@ import { acquireOverlayRotationLock, overlayRotationLockKey, releaseOverlayRotat
 import type { WorkspaceKey } from './projector.js'
 
 /**
- * T-VANISH: objects must never leave `ro_objects` while
+ * objects must never leave `ro_objects` while
  * a shard ModelMeta lists still holds them.
  *
  * The defect, as this file reproduced it before the fix:
@@ -94,7 +94,7 @@ interface Workspace {
   connHead: DocHandle<ConnShard>
 }
 
-/** T-SUM-2c nn-a, reduced: a system `s` with a child app `a`, a system `p`,
+/** the arrival-watermark work nn-a, reduced: a system `s` with a child app `a`, a system `p`,
  * `x`, the object a colleague deletes, and one connection `c1` (s → p) in a
  * connection base shard. */
 async function workspace(repo: Repo): Promise<Workspace> {
@@ -394,7 +394,7 @@ suite('T-VANISH — real storage, ProjectorFleet, PostgreSQL', () => {
   }, 180_000)
 
   it('WHY THERE IS NO "absence is not deletion" DEFENCE: a user deletion drops the overlay copy BEFORE its tombstone lands, and the row goes at once', async () => {
-    // T-VANISH tried a second layer — a shard delta keeps an id another
+    // the vanished-objects fix tried a second layer — a shard delta keeps an id another
     // listed shard still holds — and dropped it:
     // the bridge's delete removes the overlay copy (`captureExplicitDeletes`
     // → `deleteObjectFromOverlaySegments`) before the flush writes the

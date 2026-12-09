@@ -16,7 +16,7 @@ import { create } from 'zustand'
 import type { OverrideRow, RowStatus } from '../lib/automerge/epochOverrides'
 
 /**
- * The batch re-apply's UI state (G4-16f). The rows are the
+ * The batch re-apply's UI state. The rows are the
  * server's PENDING override rows for this tab's own actors; `checked` is the
  * panel's selection, kept while Marie moves between the panel and the
  * diagram ("the checkboxes persist in the panel's state"); `pulled` are the

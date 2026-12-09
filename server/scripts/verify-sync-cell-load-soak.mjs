@@ -237,11 +237,11 @@ export const LOAD_PROFILES = {
     objects: 10,
     objectAssignment: 'per-writer',
     clientsPerProcess: 25,
-    // D61: a writer keeps one actor for the whole pass, as an editor staying in
+    // a writer keeps one actor for the whole pass, as an editor staying in
     // session does; its Repo and connection are still cold every cycle. A fresh
     // actor per writer per cycle put ~10 new actors a cycle on one uncompacted
     // head, and cold-load cost is superlinear in actors x history
-    // (`qa/soak-history-growth-probe.mjs`, mesures/G4-4.json).
+    //.
     writerActors: 'persistent',
   },
 }
@@ -263,7 +263,7 @@ export function parseFollowWriteHead(raw) {
 }
 
 /**
- * The G4-16b A/B ARM: the `AM_ORDINARY_HEAD_ROTATION` the bench runner put on
+ * The large-workspace read-model work A/B ARM: the `AM_ORDINARY_HEAD_ROTATION` the bench runner put on
  * the cells (`sync-cell-bench.mjs --ordinary-head-rotation`). A harness knob,
  * like the one above. Missing or blank is NO ARM: nothing below inspects,
  * counts or voids anything, and the config and the report are those of a run
@@ -282,7 +282,7 @@ export function parseOrdinaryHeadRotationArm(raw) {
 }
 
 /**
- * The chain fold the bench ASKED for (G4-16b phase 4), set by
+ * The chain fold the bench ASKED for, set by
  * `sync-cell-bench.mjs` on an armed run only. Missing and blank name no
  * request and check nothing; off and on are compared with the fold the cells
  * parsed, and a mismatch VOIDs the arm (`ordinaryHeadRotationConfigVoids`);
@@ -460,7 +460,7 @@ export function summarizeOrdinaryHeadEvents(logsByService, workspaces) {
   }
 }
 
-/** The chain fold's account (G4-16b phase 4), as the cells log it
+/** The chain fold's account, as the cells log it
  * (`ordinaryChainFoldWriter.ts`, `projectorService.ts`, and the shared
  * overlay-rotation lock's refusals in `overlayRotationLock.ts`). */
 export const ORDINARY_CHAIN_FOLD_EVENTS = Object.freeze([
@@ -700,7 +700,7 @@ export const RESIDENCY_TREND_COLUMNS = Object.freeze([
  * A cell's memory over the WHOLE run, one point per `bucketMs` (the last
  * sample of each bucket), beside the documents resident and the peers bound
  * to them. `rssByService` keeps four maxima; this keeps the series, because
- * the question G4-16b-defer2h left open is what grows WITH the RSS, and the
+ * the question the large-workspace read-model work-defer2h left open is what grows WITH the RSS, and the
  * compose-log tail the bench keeps covers only the last 20–60 minutes.
  * Minutes are counted from the service's first sample.
  */
@@ -728,12 +728,12 @@ export function summarizeResidencyTrend(samplesByService, bucketMs = 60_000) {
 }
 
 /**
- * G4-16e: one sampled point of the rotation counters a cell publishes for the
+ * one sampled point of the rotation counters a cell publishes for the
  * workspaces it ROTATES (`ordinaryHeadRotation.entries` in the same
  * `/api/automerge/stats` body, `server/src/readModel/ordinaryRotationTelemetry.ts`),
  * keyed `landscapeId/versionId/collection` — so the evidence file carries
  * those workspace ids. Null when the body carries no such block (a cell image
- * older than G4-16e), so a missing series is not read as "no rotation". A
+ * older than the large-workspace read-model work), so a missing series is not read as "no rotation". A
  * field the entry lacks is null, never 0 or false. `bootId` is the body's
  * `processBootId`: `rotations` and the trigger counts are the process's own
  * since boot, and a restart must read as a reset, not a fall. Pure.
@@ -1175,7 +1175,7 @@ export function parseLoadSoakConfig(env = process.env, argv = process.argv.slice
     // Present only when asked for, like the arm: a local run parses to the
     // object it parsed before remote load existed.
     ...(remoteLoad ? { remoteLoad } : {}),
-    // G4-16h: present only when asked for, like the arm above.
+    // present only when asked for, like the arm above.
     ...(promotedTakeover ? { promotedTakeover } : {}),
     workspaceSelectors,
     usersPerWorkspace,
@@ -1481,7 +1481,7 @@ export function loadProcessesReadyForFailure(processes, snapshots, telemetryGuar
   return telemetryGuard ? telemetryGuard(snapshots) : true
 }
 
-// B5.16c: SYNC_BENCH_RUNTIME=kubernetes runs the same verbs against the
+// SYNC_BENCH_RUNTIME=kubernetes runs the same verbs against the
 // kubernetes-runtime module on a local cluster (sync-bench-runtime.mjs).
 const runtime = benchRuntime()
 
@@ -1565,7 +1565,7 @@ async function seedRehearsalWorkspace(config, selection, targetUrl, cookie, tota
       })
       if (!isFreshWitness(response, selection.workspace, expectedObjects)) return null
       const inventory = await rehearsalInventory(config, selection.workspace)
-      // Every seed is ORDINARY when it is seeded, the G4-16h promoted arm
+      // Every seed is ORDINARY when it is seeded, the large-workspace read-model work promoted arm
       // included (it is promoted afterwards): the rule is never relaxed here.
       if (inventory.staticWorkspaces !== expectedStaticWorkspaces('ordinary', config)) throw new Error('rehearsal workspace acquired a static read model')
       return inventory.objects === totalObjects && inventory.projectorInstanceId ? inventory : null
@@ -1631,12 +1631,12 @@ async function readRehearsalFreshness(config, cookie, seed, takeover, replacemen
 }
 
 /**
- * G4-16h: the promoted arm's workspace. A fresh landscape on PARTITION ZERO
+ * the promoted arm's workspace. A fresh landscape on PARTITION ZERO
  * (the partition the takeover moves, where the ordinary 12 000-object arm
  * already is), seeded to 12 000 objects by the same seeder as the ordinary
  * arm, then promoted through the operator route — report-only until the
  * preconditions hold, then ONE apply, whose report is the verdict. Refused:
- * the pass is VOID (`G4-16h VOID`). Before the takeover the arm must be
+ * the pass is VOID (`the large-workspace read-model work VOID`). Before the takeover the arm must be
  * served by the owner's STATIC plane (inventory static, a projector instance
  * other than the ordinary seed's), so the instance comparison after the
  * takeover has a baseline.
@@ -1834,7 +1834,7 @@ async function promotedTimeline(config, workspace, headUrl) {
   return { gateBefore, gateAfter: Date.now(), headDocumentId: documentId, ...JSON.parse(stdout.trim()) }
 }
 
-/** G4-16h: the promoted arm's freshness after the takeover, from the same
+/** the promoted arm's freshness after the takeover, from the same
  * `completedAt` as the ordinary arm (`readRehearsalFreshness`). */
 async function readPromotedFreshness(config, cookie, arm, takeover, replacement, before) {
   const workspace = arm.selection.workspace
@@ -2006,7 +2006,7 @@ function cells(config) {
 }
 
 async function login(config, cell) {
-  // B5.16c: the module refuses AUTH_DEV_LOGIN in production; a Kubernetes run
+  // the module refuses AUTH_DEV_LOGIN in production; a Kubernetes run
   // is handed a session established by the ordinary sign-up and login.
   const sessionFile = benchSessionFile(runtime)
   if (sessionFile) {
@@ -2781,7 +2781,7 @@ export class MetricsAccumulator {
         const samples = this.rssSamplesByService[snapshot.service]
         if (samples.length < RSS_SAMPLES_PER_SERVICE_CAP) samples.push(residencySample(Date.now(), rss, snapshot.stats))
       }
-      // G4-16e: the rotation counters, from the same body; only a cell that
+      // the rotation counters, from the same body; only a cell that
       // publishes them gets a series.
       const rotation = rotationSample(Date.now(), snapshot.stats)
       if (rotation) {
@@ -3789,7 +3789,7 @@ export function evaluateLoadSoakEvidence(evidence, config) {
   for (const result of failover) {
     if (!result.fullyConverged || result.missingFields || result.staleFields || result.hotDiverged) failures.push('a failover workspace diverged')
   }
-  // D60: the G4 rehearsal gates convergence and loop on population p99s in
+  // the G4 rehearsal gates convergence and loop on population p99s in
   // RehearsalObservations.finish; only that caller sets populationGated. The
   // single failover episode stays gated here as well: it is not a population.
   // An unmeasurable convergence (Infinity) is never a population member: it
@@ -3987,11 +3987,11 @@ export function evaluateLoadSoakEvidence(evidence, config) {
 }
 
 /** The older evaluator's supplementary transport/fencing guards, for the
- * G4-7 rehearsal. The arm is judged by `judgeRehearsalRotationArm`, not here:
+ * the capacity bench rehearsal. The arm is judged by `judgeRehearsalRotationArm`, not here:
  * the rehearsal's evidence carries no `ordinaryHeadRotation`, so an armed
  * config reaching this evaluator would return a VOID verdict instead of
  * throwing, and every failure it exists to report would be dropped.
- * D60: the rehearsal is the one caller gated on population p99s (loop and
+ * the rehearsal is the one caller gated on population p99s (loop and
  * steady convergence are judged in RehearsalObservations.finish), so this is
  * the one place `populationGated` is set. */
 export function rehearsalSupplementaryFailures(evidence, config) {
@@ -4003,7 +4003,7 @@ export function rehearsalSupplementaryFailures(evidence, config) {
   }
 }
 
-/** The G4-16b arm in the G4-7 rehearsal: judged by the same rules as `run()`
+/** The large-workspace read-model work arm in the capacity bench rehearsal: judged by the same rules as `run()`
  * and VOIDed through `observations.refuse`. Null when no arm was requested.
  * An arm requested without inspection evidence is refused, not skipped. The
  * one call in `runLocalRehearsal` is the remaining wire: no test boots that
@@ -4024,7 +4024,7 @@ export async function judgeRehearsalRotationArm({ config, rotationEvidence, writ
   return arm
 }
 
-/** G4-16h: best effort, logged, never thrown — whether the landscape API
+/** best effort, logged, never thrown — whether the landscape API
  * deletes a promoted landscape is not what the arm measures, and a refusal
  * must not replace the verdict. The bench tears the whole project down with
  * its volumes (`down -v`) after the gate either way. */
@@ -4039,7 +4039,7 @@ async function deletePromotedLandscapes(config, cookie, landscapeIds) {
 async function runLocalRehearsal(config, allCells, selections, targets, cookie, rotationEvidence = null, createdLandscapeIds = [],
   promotedLandscapeIds = []) {
   const seed = await seedRehearsalWorkspace(config, selections.get(0), targets.get(0), cookie, config.seedObjectCount)
-  // G4-16h: the second partition-zero workspace, promoted before the takeover.
+  // the second partition-zero workspace, promoted before the takeover.
   const promotedArm = config.promotedTakeover === 'on'
     ? await preparePromotedArm(config, allCells, cookie, createdLandscapeIds, promotedLandscapeIds) : null
   const initial = await Promise.all(allCells.map(cell => cellSnapshot(cell, cookie)))
@@ -4152,7 +4152,7 @@ async function runLocalRehearsal(config, allCells, selections, targets, cookie, 
     })
     if (!takeover) throw new Error('failover never ran after fleet admission')
     if (promotedArm) {
-      // G4-16h ends here: the measurement is the takeover, not the soak. The
+      // the large-workspace read-model work ends here: the measurement is the takeover, not the soak. The
       // rotation arm is not judged (it needs soak cycles) and nothing here is
       // a G4 qualification.
       const verdict = judgePromotedTakeover({ promotion: promotedArm.promotion, ordinary: freshness.ordinary,

@@ -26,7 +26,7 @@ import type { ModelEpochKind } from './modelEpochStore.js'
 
 /**
  * THE ROLL — one new epoch of a workspace's ModelMeta (and, for a `full`
- * epoch, of its base shards). G4-16f. The steps S0-S9 below run in that
+ * epoch, of its base shards). the model-epoch design. The steps S0-S9 below run in that
  * order.
  *
  * Called from the compaction pass (`modelEpochStep.ts`), which already holds

@@ -33,7 +33,7 @@ import {
 } from './modelEpochResolveGuard.js'
 
 /**
- * G4-16f — `epoch:resolve-repointing` refuses
+ * the model-epoch design — `epoch:resolve-repointing` refuses
  * while anything can serve the workspace, WHATEVER
  * `EPOCH_RESOLVE_OFFLINE_CONFIRMED` says, and writes under a fence of its
  * own, never the live projector's. Isolated schema, TEST_DATABASE_URL.

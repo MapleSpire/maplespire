@@ -75,7 +75,7 @@ const journal = () => (kv.get(JOURNAL) ?? {}) as Record<string, { batchId: strin
 const { EpochOverridesPanel } = await import('./EpochOverridesPanel')
 const controller = await import('../../lib/automerge/epochOverridesController')
 
-/** G4-16f: the review panel, rendered — all checked by
+/** the review panel, rendered — all checked by
  * default, uncheckable, changed-since pulled out, undo reverting the rows. */
 const row = (id: string, entity: string, field: string, late: string, current: string): OverrideRow => ({
   id, entityKind: 'object', entityId: entity, path: ['objects', entity, field], reason: 'leaf', lateValue: late,

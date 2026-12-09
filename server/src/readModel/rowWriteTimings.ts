@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * Where the cold build's row writes spend their time (G4-16f C7): wall
+ * Where the cold build's row writes spend their time: wall
  * milliseconds by phase, accumulated, logged as `rowWritesBreakdown` of
  * `read_model.cold_build_phases`. Observability only — no behaviour reads it,
  * and a phase that throws is still counted up to the throw.

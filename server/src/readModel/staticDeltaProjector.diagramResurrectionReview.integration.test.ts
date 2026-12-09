@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF, the `projectDiagram` guard hardened (each case labelled below):
+ * the diagram-definition fixes, the `projectDiagram` guard hardened (each case labelled below):
  *
  *  - I4  a row an EARLIER resurrection left is repaired — by the next pass of
  *        its DiagramDoc, and durably by the reload tick's sweep, which needs

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * Review probe (T-ORD-DOC-FIELDS): a map this session's STORE lacked and then
+ * Review probe: a map this session's STORE lacked and then
  * created (`layouts3d` at the first 3D move — `ensureFork3d`; `lowerRouting`
  * at the first lower route) is recorded as a leaf, so the write puts the
  * store's whole map over the document's — a colleague's entries in it are

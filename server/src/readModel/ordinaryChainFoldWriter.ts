@@ -49,7 +49,7 @@ import { readMetaUrl, readMetaUrls, writeMetaUrls, type MetaUrlListField } from 
 import { modelEpochForwardPending } from './modelEpochStore.js'
 
 /**
- * Ordinary CHAIN FOLD, the writer (G4-16b phase 4, step 3).
+ * Ordinary CHAIN FOLD, the writer.
  *
  * Rotation (`ordinaryHeadRotator.ts`) appends one segment per rotation and
  * nothing removes one. This merges the OLDEST contiguous run of foldable
@@ -102,7 +102,7 @@ import { modelEpochForwardPending } from './modelEpochStore.js'
  *  4. the product: its marker in its creating change, its entities (the run
  *     merged in read order, last wins) in bounded changes after it, one
  *     timer tick apart (`createClaimedOverlaySegment`; one change of a whole
- *     fleet product was one 45–96 ms block of the event loop, G4-16 M3),
+ *     fleet product was one 45–96 ms block of the event loop, the large-workspace read-model work M3),
  *     all of them before it is flushed, then claimed (`createProduct`).
  *     Nothing names it until step 7. A crash leaves an orphan no row names:
  *     GC.
@@ -149,7 +149,7 @@ export type OrdinaryChainFoldSkip =
    * attaching (a product just published, say) are watched. Worth retrying,
    * unlike the two above, which wait for the next rotation. */
   | 'sources-not-settled'
-  /** G4-16f (design R4-a): a model epoch forward journal is open. */
+  /** the model-epoch design (design R4-a): a model epoch forward journal is open. */
   | 'epoch-forward-pending'
 
 export interface OrdinaryChainFoldPlanInput {
@@ -211,7 +211,7 @@ export function planOrdinaryChainFold(input: OrdinaryChainFoldPlanInput): Ordina
 /** `list` deduplicated, the FIRST occurrence kept — how every reader orders
  * a list that holds a url twice (`overlaySegmentUrls`, the canonical read).
  * Two writers rewriting a list in place at once can leave a duplicate
- * (G4-16f): read raw, one inside a run made the fold refuse it until the next
+ *: read raw, one inside a run made the fold refuse it until the next
  * publish normalised the list. Pure. */
 const firstOccurrences = (list: readonly string[]): string[] => [...new Set(list)]
 
@@ -324,7 +324,7 @@ export interface FoldOrdinaryChainArgs {
   mayWrite: () => boolean
   /** Is this listed segment ATTACHED by the projector (watched)? */
   watched: (url: string) => boolean
-  /** A listed segment the projector PARKED as a sealed product (G4-16f):
+  /** A listed segment the projector PARKED as a sealed product:
    * sealed, so never foldable, and not resident — the plan skips it without
    * resolving it (resolving would load it back, one storage read and one
    * synchronous wasm load per parked product, on every pass, only to count
@@ -346,7 +346,7 @@ export interface FoldOrdinaryChainArgs {
     Promise<{ url: string; documentId: DocumentId; doc(): unknown } | null>
   flush: (documentIds: DocumentId[]) => Promise<unknown>
   log?: (line: string) => void
-  /** What the row sweep must leave (G4-16d): `hold` skips it altogether
+  /** What the row sweep must leave: `hold` skips it altogether
    * (the projector's handover re-check has not run yet, so the heads it
    * will owe are not known), `documentIds` are the heads it owes now.
    * `announce: false` keeps the held line out of the log (the projector
@@ -431,7 +431,7 @@ export async function foldOrdinaryChain(args: FoldOrdinaryChainArgs): Promise<Fo
       return { outcome: 'lock-refused', state: lock }
     }
     if (!args.mayWrite()) return { outcome: 'not-owner' }
-    // G4-16f (design R4-a): an OPEN model epoch forward journal may name a
+    // the model-epoch design (design R4-a): an OPEN model epoch forward journal may name a
     // head this fold would supersede; it lives seconds, so the next pass folds.
     if (await modelEpochForwardPending(client, args.key)) return { outcome: 'skipped', reason: 'epoch-forward-pending' }
 

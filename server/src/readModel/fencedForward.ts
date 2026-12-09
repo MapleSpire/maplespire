@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-1 exit (4), the object half: SERVER-SIDE FORWARDING of the change sets
+ * SERVER-SIDE FORWARDING of the change sets
  * the baseline write fence drops.
  *
  * The fence (`isBaselineDocumentKind`, rbac/docScope.ts) refuses every inbound

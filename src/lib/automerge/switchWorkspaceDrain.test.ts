@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF — a delete made just before a WORKSPACE SWITCH
+ * the diagram-definition fixes — a delete made just before a WORKSPACE SWITCH
  * reaches the server without waiting for the user to come back.
  *
  * As found by hand: ordinary workspace, a diagram deleted (not open), the workspace
@@ -119,7 +119,7 @@ function ordinaryFixture() {
 
 type Ask = { at: number; landscapeId: string | null; documents: Array<{ documentId: string; heads: string[] }> }
 
-describe('T-DIAGDEF — a delete before a workspace switch leaves on the OUTGOING socket', () => {
+describe('the diagram-definition fixes — a delete before a workspace switch leaves on the OUTGOING socket', () => {
   let events: Array<{ at: number; route?: string; ask?: Ask }>
   let durable: (documentId: string) => boolean
   let connectedPeer = true

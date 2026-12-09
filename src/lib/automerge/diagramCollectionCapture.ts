@@ -131,7 +131,7 @@ export class DiagramCollectionCapture {
         const pendingOp = journal.pendingOp(workspaceKey, kind, key)
         if (pendingOp === null) outcome.newIntentKey = true
         else if (pendingOp === 'delete') outcome.persistImmediately = true
-        // T-ORD-DOC-FIELDS: the baseline is kept even while this entity's
+        // the baseline is kept even while this entity's
         // creation is unacknowledged (pending or SENT). Dropped, as it was,
         // every edit of a comment or flow created in this session wrote the
         // snapshot WHOLE: the value-checked ack read the document's merged
@@ -222,7 +222,7 @@ export function planDiagramCollectionAck(
         ? stripUndefined(intent.baseline) as unknown as Record<string, unknown>
         : undefined
       const writtenValue = stripUndefined(value) as Record<string, unknown>
-      // Deep, as the replay merges (T-ORD-DOC-FIELDS: `mergeEntityThreeWay`).
+      // Deep, as the replay merges (`mergeEntityThreeWay`).
       expressed = deepEqualPlain(mergeEntityThreeWay(snapshot, baseline, writtenValue), writtenValue)
     }
     if (expressed) plan.ackByKind[kind].push(intent.id)

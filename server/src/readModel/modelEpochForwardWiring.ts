@@ -18,7 +18,7 @@ import type { UnyieldingPhase } from './modelEpochForwarder.js'
 
 /**
  * The decisions the server entry point makes around the event-driven forward
- * (G4-16f), kept out of `index.ts`
+ *, kept out of `index.ts`
  * so each is tested.
  */
 
@@ -48,7 +48,7 @@ export function triggeredSweepOptions(urgency: { priority?: boolean; reset?: boo
   budgetMs: number; forwardOnly: true; exclusionWaitMs?: number; yieldGraceMs?: number; maintenance?: false
 } {
   if (urgency.reset) return { ...TRIGGERED_SWEEP, exclusionWaitMs: RESET_EXCLUSION_WAIT_MS, yieldGraceMs: URGENT_YIELD_GRACE_MS }
-  // D2: a pass a REQUEST asked for (a latch's or an ordinary one) forwards,
+  // a pass a REQUEST asked for (a latch's or an ordinary one) forwards,
   // and does nothing else — the dedupe sweep and the text mirror are the
   // periodic sweep's, S9's and compaction's (`ForwarderDeps.maintenance`).
   if (urgency.priority) return { ...TRIGGERED_SWEEP, exclusionWaitMs: LATCH_EXCLUSION_WAIT_MS, yieldGraceMs: URGENT_YIELD_GRACE_MS, maintenance: false }
@@ -475,7 +475,7 @@ export interface ForwardWaitTrigger {
   latchReady?(key: WorkspaceKey): boolean
   /** D2 (`ForwardTrigger.runningPass`). Absent: never asked. */
   runningPass?(key: WorkspaceKey): Promise<void> | null
-  /** G4-16j (`ForwardTrigger.latchGranted`). Absent: always granted. */
+  /** the large-workspace read-model work (`ForwardTrigger.latchGranted`). Absent: always granted. */
   latchGranted?(key: WorkspaceKey): boolean
 }
 
@@ -505,11 +505,11 @@ export async function awaitTriggeredForward<T extends { forwardPending?: true; f
   }
   const startedAt = now()
   const request = { priority }
-  // G4-16j: whether the trigger keeps this latch's priority — read before
+  // whether the trigger keeps this latch's priority — read before
   // `request`, which applies the same predicate. Telemetry only.
   const granted = priority && (input.trigger.latchGranted?.(input.key) ?? true)
   const startsInMs = input.trigger.startsInMs(input.key, request)
-  // D2: the pass RUNNING when the request is made (taken before it, so never
+  // the pass RUNNING when the request is made (taken before it, so never
   // the one it starts) may already carry these heads — it reads each source
   // when it reaches it, and the tab flushed before asking. When it ends the
   // answer is computed again, and kept if nothing is pending any more: a
@@ -543,7 +543,7 @@ export async function awaitTriggeredForward<T extends { forwardPending?: true; f
     }
   }
   if (ended === 'pass') answered = await input.reacknowledge()
-  // D2: a source still pending while a latch could not be served at once is
+  // a source still pending while a latch could not be served at once is
   // marked `forwardBusy` — a draining tab waits instead of blocking input
   // for a latch bound to time out (S9 first, a compaction holding the slot,
   // another latch of the workspace just served).

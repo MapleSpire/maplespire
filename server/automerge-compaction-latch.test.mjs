@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 import { patchStorageSubsystemCompactionLatchSource, unpatchStorageSubsystemCompactionLatchSource } from './patch-automerge-compaction-latch.mjs'
 
-// G4-16d round 3: a failed `#saveTotal` must not leave automerge-repo's
+// a failed `#saveTotal` must not leave automerge-repo's
 // Repo-wide `#compacting` flag set (see the patch module).
 //
 // The behaviour is exercised on a COPY of the installed automerge-repo `dist`,

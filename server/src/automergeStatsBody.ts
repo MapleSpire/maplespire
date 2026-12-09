@@ -29,7 +29,7 @@ import {
  * on each request; this only assembles it.
  *
  * Privacy-minimized: no peer, user, organization or document identifier. ONE
- * exception, since G4-16e: `ordinaryHeadRotation` names the workspaces this
+ * exception, since the large-workspace read-model work: `ordinaryHeadRotation` names the workspaces this
  * cell ROTATES (`landscapeId/versionId`), each one named by an operator in
  * `AM_ORDINARY_HEAD_ROTATION_WORKSPACE_ALLOWLIST` (`on` refuses `*`). The
  * load-soak bench copies them into its evidence (`rotationByService`).
@@ -74,7 +74,7 @@ export function automergeStatsBody(input: AutomergeStatsBodyInput) {
       retiredDocuments: input.synchronizer.retirementMetrics?.() ?? null,
     },
     transport: input.transport,
-    // G4-16e. Read from what the projectors hold; no document load, no SQL.
+    // the large-workspace read-model work. Read from what the projectors hold; no document load, no SQL.
     ordinaryHeadRotation: telemetry.snapshot(input.ordinaryHeadRotation.config),
   }
 }

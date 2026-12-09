@@ -42,7 +42,7 @@
  * ids), every key under `EXACT`, and only the declared fields of a `struct`.
  * An undeclared struct field is kept: it was written by a newer client whose
  * schema this build does not know, and a target built by this build cannot
- * carry it (V0-08 — an N-1 client used to wipe every field it did not know).
+ * carry it (an N-1 client used to wipe every field it did not know).
  * The registry of known fields per collection is `knownKeys.ts`.
  */
 
@@ -142,7 +142,7 @@ export function structOf<T = never>(fields: NoInfer<StructFieldsArg<T>>): Struct
  * document's order of writes like any scalar: every replica ends with ONE
  * writer's whole value, never his pack with her seed, never his x with her y.
  * A field of the stored struct this build does not declare (a newer client's)
- * is carried into the new value (V0-08). The declared list is
+ * is carried into the new value. The declared list is
  * `ATOMIC_STRUCT_PATHS` in knownKeys.ts.
  */
 export function atomicStructOf<T = never>(fields: NoInfer<StructFieldsArg<T>>): StructSchema<T> {
@@ -187,7 +187,7 @@ export function listOf<E extends ReconcileSchema>(element: E): ListSchema<E> {
 
 /** Schema of the value held at `key` of a container described by `schema`.
  * An undeclared struct field (present in the target, so this build's writer
- * carried it through) is reconciled EXACT, as before V0-08. */
+ * carried it through) is reconciled EXACT, as before the security hardening. */
 function childSchema(schema: ReconcileSchema, key: string): ReconcileSchema {
   if (schema.kind === 'map') return schema.value
   if (schema.kind === 'struct') return Object.hasOwn(schema.fields, key) ? schema.fields[key] : EXACT
@@ -214,7 +214,7 @@ function absentMeansDelete(schema: ReconcileSchema, key: string): boolean {
  * sides are provably the same entity; otherwise the index walk is writing a
  * DIFFERENT entity into this slot, keeping the old element's unknown fields
  * would attach them to the wrong entity, and the element is reconciled EXACT
- * (the unknown fields are lost, as before V0-08, rather than misattributed).
+ * (the unknown fields are lost, as before the security hardening, rather than misattributed).
  *
  *  - both carry an `id`: the same id.
  *  - neither does: the index is NOT an identity — `Connection.waypoints`,

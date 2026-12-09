@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-/** T-SUM-1 (3): the pure fold planner. The effects are covered against a real
+/** the server-owned registry (3): the pure fold planner. The effects are covered against a real
  * PostgreSQL and Automerge repo in `registryInboxFold.integration.test.ts`. */
 
 import { describe, expect, it } from 'vitest'

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16f — the POST-HOC VOID check of an aged corpus, from its files alone.
+ * the model-epoch design — the POST-HOC VOID check of an aged corpus, from its files alone.
  *
  *   cd server
  *   npx tsx qa/g416f-void-check.mts <dir> <label> [--events <path>] [--out <path>]
@@ -160,7 +160,7 @@ for (const line of days) {
     const real = line.compaction
     if (!real) differ(`day ${line.day}: P1 day without a compaction record`)
     else if (real.skippedReason) {
-      // Since G4-16i the model never refuses at quiescence.
+      // Since the large-workspace read-model work the model never refuses at quiescence.
       differ(`day ${line.day}: compaction refused ${String(real.skippedReason)}, model ran`)
     } else if (expected.folded !== Number(real.objectsFolded)) {
       differ(`day ${line.day}: compaction folded ${String(real.objectsFolded)} objects, model ${expected.folded}`)

@@ -243,7 +243,7 @@ describe('connecting two shapes through the real bridge (sharded classic workspa
     expect(registry.spy).not.toHaveBeenCalled()
   })
 
-  it('a registry meta carrying a newer client\'s field, and nothing edited about it, opens no registry change (V0-08 pre-diff)', async () => {
+  it('a registry meta carrying a newer client\'s field, and nothing edited about it, opens no registry change', async () => {
     const ws = await boot()
     // The stub projection drops the unknown field, so the store's desired meta
     // lacks it: under EXACT the pre-diff would flag d4 and draft the shard.
@@ -268,17 +268,17 @@ describe('connecting two shapes through the real bridge (sharded classic workspa
 
   // This file used to pin "a key the desired meta lacks is removed from a
   // NON-active meta" with a peer-written `legacyField` — i.e. the N-1 data loss
-  // V0-08 removes. The pre-diff's half of that (an extra KNOWN key in the
+  // the security hardening removes. The pre-diff's half of that (an extra KNOWN key in the
   // current meta reads as "would write") is pinned in reconcile.test.ts; a
   // known field written by a peer cannot exercise it here, because it is
   // projected into the store and becomes authoritative (measured: the store's
   // d5 read the peer's value after the flush).
-  // V0-08 through the real flush. A newer client's field is written into a
+  // the security hardening through the real flush. A newer client's field is written into a
   // document as a peer would; the projection hands it to the store (it
   // spreads entities), so the N-1 store is then made to REBUILD the entity
   // from its own type — what an N-1 editor that constructs a fresh object
   // does — and the next flush must still leave the field in the document.
-  it('the active DiagramDoc write keeps a newer client\'s root and nested fields (V0-08)', async () => {
+  it('the active DiagramDoc write keeps a newer client\'s root and nested fields', async () => {
     const ws = await boot()
     ws.docs.d1.change((d: any) => {
       d.annotationsV2 = { a1: 'kept' }
@@ -358,7 +358,7 @@ describe('connecting two shapes through the real bridge (sharded classic workspa
     expect(stored.x1.v2Field).toBe('kept')
   })
 
-  it('the model-shard write keeps a newer client\'s connection field (V0-08)', async () => {
+  it('the model-shard write keeps a newer client\'s connection field', async () => {
     const ws = await boot()
     ws.connectionShard.change((d: any) => { d.connections.c0.criticalityV2 = 'high' })
     await vi.waitFor(() => expect((useModelStore.getState().connections[0] as any).criticalityV2).toBe('high'))
@@ -374,7 +374,7 @@ describe('connecting two shapes through the real bridge (sharded classic workspa
     expect(read(ws.connectionShard).connections.c0.criticalityV2).toBe('high')
   })
 
-  it('a field this build does not know is KEPT on a meta it rewrites (V0-08, N-1 compatibility)', async () => {
+  it('a field this build does not know is KEPT on a meta it rewrites', async () => {
     const ws = await boot()
     // A newer client's field on d4's meta; this build's DiagramMeta lacks it.
     ws.shard.change((doc: any) => { doc.diagrams.d4.thumbnailV2 = 'kept' })

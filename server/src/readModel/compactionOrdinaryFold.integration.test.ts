@@ -42,12 +42,12 @@ import {
 import type { WorkspaceKey } from './projector.js'
 
 /**
- * G4-16i: COMPACTION on a workspace whose ordinary write heads ROTATE and
+ * COMPACTION on a workspace whose ordinary write heads ROTATE and
  * whose chain FOLDS — real rotations and folds by the projector, real
  * compactions (`runWorkspaceCompaction`), over the real PostgreSQL storage
  * adapter and schema.
  *
- * The defects this pins, measured on the G4-16f aged bench (5 compactions,
+ * The defects this pins, measured on the model-epoch design aged bench (5 compactions,
  * then 5 refusals naming the same product):
  *  - W1: a compaction clears a fold PRODUCT, whose row nothing forwards, so it
  *    stays unsettled for ever: the fold stops (`sources-not-settled`) and every
@@ -220,7 +220,7 @@ async function fillAndRotate(ws: Workspace, tag: string, latest?: Map<string, st
  * does (`ordinaryHeadRotator.integration.test.ts`, the compaction refusal). */
 function projectorFleet(ws: Workspace, minChain: number, opts: {
   pool?: IsolatedSchemaDb['pool']
-  /** G4-16f: residency leases (sealed products are parked only with them). */
+  /** residency leases (sealed products are parked only with them). */
   residency?: AutomergeResidencyLeases
   config?: OrdinaryHeadRotationConfig
 } = {}) {
@@ -402,7 +402,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
     }
   }, 300_000)
 
-  it('A16 (G4-16f C6-2a): under READ_MODEL_ADOPT=on, the compaction re-attach through the REAL fleet is a cold build — no adopt verdict, no claim — and it is acknowledged and attached when ensure returns', async () => {
+  it('A16: under READ_MODEL_ADOPT=on, the compaction re-attach through the REAL fleet is a cold build — no adopt verdict, no claim — and it is acknowledged and attached when ensure returns', async () => {
     const ws = await workspace(storageRepo())
     const log = logLines()
     const fleet = new ProjectorFleet(ws.repo, async () => ws.rootUrl, {
@@ -1077,7 +1077,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
     expect(unknownAdvisoryKeys(calls.map((call) => ({ sql: call.sql, params: call.params })))).toEqual([])
   }, 180_000)
 
-  it('G4-16f: a compaction over PARKED sealed products — the projector detached first, the products cleared (no longer sealed), the re-attach cold-builds them resident — serves the latest values, raises no product change, and a cold restart agrees', async () => {
+  it('the model-epoch design: a compaction over PARKED sealed products — the projector detached first, the products cleared (no longer sealed), the re-attach cold-builds them resident — serves the latest values, raises no product change, and a cold restart agrees', async () => {
     process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)

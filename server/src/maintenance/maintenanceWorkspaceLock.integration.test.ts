@@ -358,7 +358,7 @@ describe.skipIf(!TEST_DATABASE_URL)('per-workspace maintenance lock (T-25)', () 
       .rejects.toThrow(/not workspace-keyable/)
   })
 
-  it('reports a live workspace-keyed run as HELD, not orphaned (T-25b)', async () => {
+  it('reports a live workspace-keyed run as HELD, not orphaned', async () => {
     // `orphaned` is a paging alert, and the contract is that a `running` row
     // with no lock is exposed as `orphaned`, never as an active run. The
     // snapshot's `pg_locks` predicate must cover the 1-argument hashed key
@@ -401,7 +401,7 @@ describe.skipIf(!TEST_DATABASE_URL)('per-workspace maintenance lock (T-25)', () 
     expect(ghost?.lockHeld).toBe(false)
   })
 
-  it('records a FAILURE on one workspace while another runs concurrently (T-25b)', async () => {
+  it('records a FAILURE on one workspace while another runs concurrently', async () => {
     // If two workspaces running one job shared a status row (a key of
     // `job_name` alone), the second run's upsert would overwrite `runner_id`
     // and the first run's terminal UPDATE — `WHERE job_name = $1 AND
@@ -454,7 +454,7 @@ describe.skipIf(!TEST_DATABASE_URL)('per-workspace maintenance lock (T-25)', () 
     expect(Number(b1?.failure_count)).toBe(0)
   })
 
-  it('a failure on one workspace does not mark another run by the SAME replica (T-25b)', async () => {
+  it('a failure on one workspace does not mark another run by the SAME replica', async () => {
     // Separating the ROWS is not sufficient on its own. The terminal UPDATE also
     // matches on `runner_id`, and ONE replica compacting two workspaces
     // concurrently uses the SAME runner id for both — so without the workspace in
@@ -492,7 +492,7 @@ describe.skipIf(!TEST_DATABASE_URL)('per-workspace maintenance lock (T-25)', () 
     expect(Number(rows[1].failure_count), "B's failure_count was incremented by A's failure").toBe(0)
   })
 
-  it('two workspaces get INDEPENDENT fencing tokens (T-25b)', async () => {
+  it('two workspaces get INDEPENDENT fencing tokens', async () => {
     // With a fence keyed by `job_name` alone, a second workspace's acquisition
     // would bump the shared token and the first run's next
     // `assertMaintenanceFence` would throw on a workspace it had nothing to do

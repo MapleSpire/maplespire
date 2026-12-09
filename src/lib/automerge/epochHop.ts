@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * THE LIVE EPOCH HOP (G4-16f) — the
+ * THE LIVE EPOCH HOP — the
  * STATE MACHINE, pure: every effect is a port, so the order of effects is
  * what the unit tests pin. The bridge supplies the ports (`bridge.ts`,
  * "THE LIVE EPOCH HOP: the ports").

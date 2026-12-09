@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * The G4-16f EPOCH end-to-end harness: a stack of its own with
+ * The model-epoch design EPOCH end-to-end harness: a stack of its own with
  * `AM_MODEL_EPOCHS=on`, then `playwright test -c playwright.epochs.config.ts`,
  * then teardown. The shape is `scripts/compat-n-1.mjs`'s:
  *

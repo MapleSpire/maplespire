@@ -36,7 +36,7 @@ const seed = {
 const plan = promotedEditPlan(seed, 'run-1')
 const shippedSoak = { benchPosture: 'shipped', mode: 'soak', seedObjectCount: 12_000, freshWorkspaces: true, partitionCount: 2, promotedTakeover: 'on' }
 
-test('G4-16h the setting parses to on or nothing, and refuses anything else', () => {
+test('the large-workspace read-model work the setting parses to on or nothing, and refuses anything else', () => {
   assert.equal(parsePromotedTakeover(undefined), null)
   assert.equal(parsePromotedTakeover(''), null)
   assert.equal(parsePromotedTakeover('off'), null)
@@ -45,7 +45,7 @@ test('G4-16h the setting parses to on or nothing, and refuses anything else', ()
   assert.equal(PROMOTED_TAKEOVER_FLAG, 'SYNC_LOAD_PROMOTED_TAKEOVER')
 })
 
-test('G4-16h the arm runs only inside the 12 000-object posture soak rehearsal', () => {
+test('the large-workspace read-model work the arm runs only inside the 12 000-object posture soak rehearsal', () => {
   assert.doesNotThrow(() => assertPromotedTakeoverConfig(shippedSoak))
   assert.doesNotThrow(() => assertPromotedTakeoverConfig({ mode: 'smoke' }), 'absent: nothing to refuse')
   assert.throws(() => assertPromotedTakeoverConfig({ ...shippedSoak, benchPosture: null }), /SYNC_BENCH_POSTURE/)
@@ -55,14 +55,14 @@ test('G4-16h the arm runs only inside the 12 000-object posture soak rehearsal',
   assert.throws(() => assertPromotedTakeoverConfig({ ...shippedSoak, partitionCount: 1 }), /two-partition/)
 })
 
-test('G4-16h the gate config carries the setting only when asked, and refuses it outside the rehearsal', () => {
+test('the large-workspace read-model work the gate config carries the setting only when asked, and refuses it outside the rehearsal', () => {
   const base = { SYNC_LOAD_PROFILE: 'fleet' }
   assert.equal(Object.hasOwn(parseLoadSoakConfig(base, ['--mode=smoke']), 'promotedTakeover'), false)
   assert.equal(Object.hasOwn(parseLoadSoakConfig({ ...base, SYNC_LOAD_PROMOTED_TAKEOVER: 'off' }, ['--mode=smoke']), 'promotedTakeover'), false)
   assert.throws(() => parseLoadSoakConfig({ ...base, SYNC_LOAD_PROMOTED_TAKEOVER: 'on' }, ['--mode=smoke']), /SYNC_LOAD_PROMOTED_TAKEOVER=on refused/)
 })
 
-test('G4-16h the staticWorkspaces rule is relaxed for the promoted arm only', () => {
+test('the large-workspace read-model work the staticWorkspaces rule is relaxed for the promoted arm only', () => {
   assert.equal(expectedStaticWorkspaces('ordinary', {}), 0)
   assert.equal(expectedStaticWorkspaces('ordinary', { promotedTakeover: 'on' }), 0, 'the control keeps the rule with the setting on')
   assert.equal(expectedStaticWorkspaces('promoted', { promotedTakeover: 'on' }), 1)
@@ -73,7 +73,7 @@ test('G4-16h the staticWorkspaces rule is relaxed for the promoted arm only', ()
 const appliedReport = (over = {}) => ({ status: 200, body: { mode: 'apply', workspace, blockers: [], overridden: [], exclusionProven: true,
   applied: { writeHeadUrl: 'automerge:head', staticSource: 'promoted', allowListSize: 40, fenceWaitMs: 2_000, diagramCount: 1 }, ...over } })
 
-test('G4-16h a promotion counts only when the route applied it, unblocked and unoverridden', () => {
+test('the large-workspace read-model work a promotion counts only when the route applied it, unblocked and unoverridden', () => {
   assert.deepEqual(promotionVerdict(appliedReport(), workspace).accepted, true)
   const blocked = promotionVerdict({ status: 409, body: { ...appliedReport().body, applied: null, blockers: [{ code: 'ordinary-head-retirements', detail: 'x' }] } }, workspace)
   assert.equal(blocked.accepted, false)
@@ -93,14 +93,14 @@ test('G4-16h a promotion counts only when the route applied it, unblocked and un
   assert.equal(promotionVerdict(null, workspace).accepted, false)
 })
 
-test('G4-16h the origin is completedAt on the monotonic clock, never the pause or the start', () => {
+test('the large-workspace read-model work the origin is completedAt on the monotonic clock, never the pause or the start', () => {
   const takeover = { pauseRequestedAt: 1, startedAt: 2, completedAt: 3, completedMonotonicMs: 10_000 }
   assert.equal(sinceCompleted(takeover, 10_750), 750)
   assert.throws(() => sinceCompleted({ completedAt: 3 }, 10_750), /completedMonotonicMs/)
   assert.throws(() => sinceCompleted(takeover, Number.NaN), /monotonic/)
 })
 
-test('G4-16h the edit targets a base witness and keeps the other witness unedited', () => {
+test('the large-workspace read-model work the edit targets a base witness and keeps the other witness unedited', () => {
   assert.equal(plan.objectId, 'bg-11989')
   assert.deepEqual(plan.expectedObjects, { 'head-0': { name: 'QA G4-7 head-0' }, 'bg-11989': { name: 'G4-16h takeover edit run-1' } })
   assert.notEqual(plan.name, seed.expectedObjects['bg-11989'].name)
@@ -129,7 +129,7 @@ const response = ({ status = 200, route = 'owner', absenceProvable = true, names
 const kept = { 'head-0': 'QA G4-7 head-0', 'bg-11989': 'QA G4-7 bg-11989' }
 const edited = { 'head-0': 'QA G4-7 head-0', 'bg-11989': 'G4-16h takeover edit run-1' }
 
-test('G4-16h the promoted measurement is the first FRESH response that shows the edit, from completedAt', async () => {
+test('the large-workspace read-model work the promoted measurement is the first FRESH response that shows the edit, from completedAt', async () => {
   const clock = fakeClock()
   const takeover = { completedAt: 1, completedMonotonicMs: clock.now() }
   // In order: the served (kept rows) read, then the edited reads.
@@ -159,7 +159,7 @@ test('G4-16h the promoted measurement is the first FRESH response that shows the
   assert.ok(measured.edit.appliedAfterMs > 0 && measured.edit.appliedAfterMs < measured.freshAfterTakeoverMs)
 })
 
-test('G4-16h the edit counts as visible only in an owner answer', async () => {
+test('the large-workspace read-model work the edit counts as visible only in an owner answer', async () => {
   const clock = fakeClock()
   const takeover = { completedAt: 1, completedMonotonicMs: clock.now() }
   const answers = [response({ names: kept }), response({ route: 'proxied', absenceProvable: false, names: edited }),
@@ -170,7 +170,7 @@ test('G4-16h the edit counts as visible only in an owner answer', async () => {
   assert.equal(measured.editVisibleAfterMs, measured.requests[1].receivedAfterMs, 'the proxied answer is not the visibility time')
 })
 
-test('G4-16h a failed edit ends the probe at once, and a missing edit times it out with the requests kept', async () => {
+test('the large-workspace read-model work a failed edit ends the probe at once, and a missing edit times it out with the requests kept', async () => {
   const clock = fakeClock()
   const takeover = { completedAt: 1, completedMonotonicMs: clock.now() }
   let reads = 0
@@ -213,7 +213,7 @@ const valid = () => ({
   measured: { freshAfterTakeoverMs: 4_200, edit: { appliedAfterMs: 180, rootSummaryOnly: true } },
 })
 
-test('G4-16h a promoted answer is valid only if the replacement produced it', () => {
+test('the large-workspace read-model work a promoted answer is valid only if the replacement produced it', () => {
   assert.deepEqual(promotedFreshnessValidity(valid()), { valid: true, reasons: [] })
   const broken = (mutate, pattern) => {
     const input = valid()
@@ -252,7 +252,7 @@ const arms = (ordinaryMs, promotedMs, over = {}) => ({
   ...over,
 })
 
-test('G4-16h the verdict: threshold strict, control must discriminate, refusals VOID', () => {
+test('the large-workspace read-model work the verdict: threshold strict, control must discriminate, refusals VOID', () => {
   const met = judgePromotedTakeover(arms(3_950, 999))
   assert.equal(met.status, 'MEASURED')
   assert.equal(met.remedy, 'proven')
@@ -305,7 +305,7 @@ test('G4-16h the verdict: threshold strict, control must discriminate, refusals 
   assert.equal(underFloor.promotedEditVisibleAfterMs, 880)
 })
 
-test('G4-16h the bench owns the setting: blank by default, on only for the posture soak load-soak leg', () => {
+test('the large-workspace read-model work the bench owns the setting: blank by default, on only for the posture soak load-soak leg', () => {
   const probe = spawnSync(process.execPath, [
     '--input-type=module',
     '-e',

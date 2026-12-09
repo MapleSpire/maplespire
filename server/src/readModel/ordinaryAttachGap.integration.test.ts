@@ -21,7 +21,7 @@ import type { WorkspaceKey } from './projector.js'
 import { guardIdleClientErrors } from '../db/poolErrorGuard.js'
 
 /**
- * T-DIAGDEF-2 (A): a CONTROL document change that lands between the cold
+ * the diagram-definition fixes (A): a CONTROL document change that lands between the cold
  * build's extraction and the attach of its watcher, on the ORDINARY plane.
  *
  * The manual test's case: a diagram deleted just before a SIGTERM reaches the server

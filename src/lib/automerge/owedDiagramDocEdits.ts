@@ -15,7 +15,7 @@
 import type { Diagram } from '../../types'
 
 /**
- * T-SUM-1c: the SCALAR diagram fields (name, description, domain, view
+ * the SCALAR diagram fields (name, description, domain, view
  * settings…) a local edit changed and that the diagram's DiagramDoc does not
  * hold yet.
  *

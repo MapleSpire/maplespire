@@ -13,10 +13,10 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ORD-CREATE-LOSS, the independent review's probes of the first version
+ * the concurrent-creation fix, the independent review's probes of the first version
  * of the fix, each red on it and green since, kept as regression tests:
- * a journaled rename/delete replayed after a crash (B1), a removal owed to a
- * second, unresolved shard (B2), the active meta re-mirrored from its
+ * a journaled rename/delete replayed after a crash, a removal owed to a
+ * second, unresolved shard, the active meta re-mirrored from its
  * DiagramDoc outside boot-from-server (I1). Plus the fields the first round
  * left unpinned (I2, m1) and the session reset (m4).
  *
@@ -145,7 +145,7 @@ function resetStore() {
 let landscapeCounter = 0
 let landscape = 'ordinary-review-0'
 
-describe('T-ORD-CREATE-LOSS review probes', () => {
+describe('the concurrent-creation fix review probes', () => {
   beforeEach(async () => {
     landscape = `ordinary-review-${++landscapeCounter}`
     kv.clear()

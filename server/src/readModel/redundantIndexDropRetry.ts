@@ -19,7 +19,7 @@ import { dropRedundantObjectTrigramIndexes, REDUNDANT_OBJECT_TRIGRAM_INDEXES } f
 
 /**
  * The trigram indexes the 0006 migration drops, retried IN THE BACKGROUND
- * (G4-16f). Not `idx_ro_objects_search_trgm`: it is kept.
+ *. Not `idx_ro_objects_search_trgm`: it is kept.
  *
  * The migration bounds each lock wait of its `DROP INDEX CONCURRENTLY` and
  * defers on a timeout (`dropRedundantObjectTrigramIndexes`), so a boot that

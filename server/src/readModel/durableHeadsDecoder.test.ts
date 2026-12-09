@@ -423,7 +423,7 @@ describe('DurableHeadsDecoder ownership and transport', () => {
   })
 })
 
-describe('DurableHeadsDecoder priorities and error kinds (G4-16f)', () => {
+describe('DurableHeadsDecoder priorities and error kinds', () => {
   it('serves a waiting FOREGROUND decode before an earlier BACKGROUND one, never interrupting the decode in flight', async () => {
     const worker = fake()
     const value = decoder(() => asWorker(worker))

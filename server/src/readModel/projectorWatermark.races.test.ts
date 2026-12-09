@@ -748,7 +748,7 @@ suite('ordinary projector arrival watermark races (real PostgreSQL and Repo)', (
   }
 
   /**
-   * T-SUM-2c, the defect as measured on a stack: on
+   * the arrival-watermark work, the defect as measured on a stack: on
    * the ordinary plane, the Repo's save of the ModelMeta revision a metadata
    * pass had just projected landed 1-3 ms AFTER that pass's
    * `last_projected_at`. ModelMeta has no `read_model_document_watermarks`
@@ -760,7 +760,7 @@ suite('ordinary projector arrival watermark races (real PostgreSQL and Repo)', (
    * and no further pass. The stale detector reads the same input, so its
    * grace is shortened to show it is not the next thing to refuse.
    */
-  it('T-SUM-2c: a ModelMeta revision saved after the pass that projected it is provable without a future edit, and an arrival no pass projected is not', async () => {
+  it('the arrival-watermark work: a ModelMeta revision saved after the pass that projected it is provable without a future edit, and an arrival no pass projected is not', async () => {
     const db = await database('control_saved_after_pass')
     const saveGate = deferred(), saveEntered = deferred()
     let blockedDocument: string | null = null
@@ -851,7 +851,7 @@ suite('ordinary projector arrival watermark races (real PostgreSQL and Repo)', (
   })
 
   /**
-   * T-SUM-2c, the COLD BUILD half (the scheduling after a cold build had no
+   * the arrival-watermark work, the COLD BUILD half (the scheduling after a cold build had no
    * test). A compaction's re-attach is a cold build. Built here: a
    * ModelMeta revision whose save is still held when the cold build samples
    * it, and the cold build's adopt preparation failing (its flush throws
@@ -860,7 +860,7 @@ suite('ordinary projector arrival watermark races (real PostgreSQL and Repo)', (
    * pass follows (the change fired before any watcher existed). Only the
    * deferred stamp the cold build schedules can certify that revision.
    */
-  it('T-SUM-2c: a control document the cold build could not certify is certified by the stamp it schedules, with no pass', async () => {
+  it('the arrival-watermark work: a control document the cold build could not certify is certified by the stamp it schedules, with no pass', async () => {
     const db = await database('control_cold_build_uncertified')
     const saveGate = deferred(), saveEntered = deferred()
     let blockedDocument: string | null = null
@@ -945,7 +945,7 @@ suite('ordinary projector arrival watermark races (real PostgreSQL and Repo)', (
     }
   })
 
-  it('T-SUM-2c: the adopt branch never lifts an explicit refusal or an exact certificate below the arrival, and reads an adopt 0 as no evidence', async () => {
+  it('the arrival-watermark work: the adopt branch never lifts an explicit refusal or an exact certificate below the arrival, and reads an adopt 0 as no evidence', async () => {
     const db = await database('control_adopt_branch_order')
     try {
       await db.pool.query(`INSERT INTO read_model_projection_state

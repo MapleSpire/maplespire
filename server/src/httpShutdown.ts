@@ -15,7 +15,7 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 
 /**
- * THE `http` STEP OF THE GRACEFUL SHUTDOWN (T-DIAGDEF (4)).
+ * THE `http` STEP OF THE GRACEFUL SHUTDOWN (the diagram-definition fixes (4)).
  *
  * `server.close(cb)` only stops accepting: its callback fires once EVERY
  * connection has ended. Node 22 closes the connections that are idle at that

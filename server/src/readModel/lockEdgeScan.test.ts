@@ -24,11 +24,11 @@ import {
 } from './lockEdgeScan.js'
 
 /**
- * G5 (task T-G5, decisions D8 and D16) — the inbound edge, not the global order.
+ * G5 — the inbound edge, not the global order.
  *
  * THE REWRITE THIS GATE IS. The subsystem's documented rule is "one global lock
  * order: `read-model-projection:` before `overlay-rotation:`", encoded by gate A8
- * as "never take the projection xact lock while holding any session lock". D8's
+ * as "never take the projection xact lock while holding any session lock". the owner decision's
  * arbitration measured that this encoding is STRONGER than the invariant: the
  * maintenance lock it introduces is taken outside any projection transaction, so
  * a maintenance job that then projects takes the mutex while holding it — a
@@ -172,7 +172,7 @@ describe('G5 — the inbound edge into the projection mutex', () => {
   })
 })
 
-describe('G4-16f — the overlay-rotation ↔ lifecycle edge', () => {
+describe('the model-epoch design — the overlay-rotation ↔ lifecycle edge', () => {
   const rotation = 'overlay-rotation:l:v:objects'
   const takeRotation = (scope: 'session' | 'xact'): LockEdgeCall => ({
     sql: scope === 'xact'
@@ -213,7 +213,7 @@ describe('G4-16f — the overlay-rotation ↔ lifecycle edge', () => {
   })
 })
 
-describe('G4-16f — the overlay-rotation → model-epoch edge', () => {
+describe('the model-epoch design — the overlay-rotation → model-epoch edge', () => {
   const take = (key: string, form: 'try' | 'blocking' = 'try'): LockEdgeCall => ({
     sql: form === 'try' ? 'SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked' : 'SELECT pg_advisory_lock(hashtextextended($1, 0))',
     params: [key],

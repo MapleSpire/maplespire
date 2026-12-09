@@ -14,7 +14,7 @@
 
 import { defineConfig, devices } from '@playwright/test'
 
-// The N-1 <-> N compatibility harness (V0-09). It needs the stack that
+// The N-1 <-> N compatibility harness. It needs the stack that
 // `node scripts/compat-n-1.mjs` stands up (server, Vite dev server for N, a
 // built `.n-minus-1/`) and the COMPAT_* variables it exports; run it through
 // that script, or `node scripts/compat-n-1.mjs --stack-only` plus this config.

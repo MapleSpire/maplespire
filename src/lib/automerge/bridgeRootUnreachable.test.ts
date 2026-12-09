@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF-2 (B) — a boot whose root request got NO answer, for a workspace
+ * the diagram-definition fixes (B) — a boot whose root request got NO answer, for a workspace
  * this browser has no copy of, ends in an error that says so — and asks the
  * server nothing more.
  *
@@ -66,7 +66,7 @@ async function bootWithin(ms: number): Promise<'ended' | 'still running'> {
   ])
 }
 
-describe('T-DIAGDEF-2 (B) — the root unreachable, no local copy', () => {
+describe('the diagram-definition fixes (B) — the root unreachable, no local copy', () => {
   beforeEach(async () => {
     kv.clear()
     localStorage.clear()

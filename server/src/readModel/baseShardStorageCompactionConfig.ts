@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * The kill switch of the base-shard storage compaction (G4-16f):
+ * The kill switch of the base-shard storage compaction:
  * `AM_BASE_SHARD_STORAGE_COMPACTION`.
  *
  * ON BY DEFAULT, unlike the read model's activation flags: missing, blank

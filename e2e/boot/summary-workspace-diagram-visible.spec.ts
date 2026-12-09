@@ -40,7 +40,7 @@
  *      assertion that does not depend on how the mask happens to be scoped.
  *
  *      ⚠ "a cold profile can only have got it from the server" was FALSE, and
- *      it was measured during T-SUM-0: the cold client syncs the registry
+ *      it was measured during the summary-workspace boot work: the cold client syncs the registry
  *      write head over Automerge, so it HOLDS the diagram locally. With the
  *      `registry-shard` projection neutralised AND the list forced onto its
  *      local-window fallback, both arms stayed green with zero `ro_diagrams`
@@ -55,20 +55,20 @@
  *
  * NO STORE ORACLES. Every assertion below is a card on screen.
  *
- * TWO USERS (T-SUM-0). `E2E_COLD_EMAIL` names the user of the cold profile
+ * TWO USERS. `E2E_COLD_EMAIL` names the user of the cold profile
  * (Marie); Paul (`E2E_DEV_EMAIL`) creates. Without it the cold profile is
  * Paul again — still a cold client, but not "another user sees it".
  *
- * THE OBJECT RENAME (T-SUM-0b), oracle (c). After oracle (a), Paul renames the
+ * THE OBJECT RENAME, oracle (c). After oracle (a), Paul renames the
  * first object row of the Model Objects page; Marie, in the same cold profile,
  * searches the Model Objects page for the NEW name and must see it in that
  * object's row, carried by a `/api/model/objects/search` response. Until
- * T-SUM-0b no rename on a summary workspace reached `ro_objects`: the object
+ * the summary-workspace boot work no rename on a summary workspace reached `ro_objects`: the object
  * write head published by the rotation at the entry into the static plane was
  * never projected. The harness judges the row's
  * content against the overlay heads read from storage (`judgeObjectFacts`).
  *
- * PROMOTED ARM (T-SUM-0). With `E2E_SUMMARY_PROMOTE=1` the declared workspace
+ * PROMOTED ARM. With `E2E_SUMMARY_PROMOTE=1` the declared workspace
  * is an ORDINARY one, and the test first opens it in a throw-away profile (so
  * it is sharded and projected as a user's workspace is), closes that profile
  * (no connected peer), then promotes it through
@@ -270,7 +270,7 @@ async function findDiagramCard(page: Page, diagramId: string, name: string): Pro
 type RenamedObject = { id: string; previousName: string; name: string; renameStartedAt: string }
 
 /**
- * T-SUM-0b: rename the first OBJECT row of the Model Objects page (a group
+ * rename the first OBJECT row of the Model Objects page (a group
  * row is a ModelMeta write, not an overlay one, so it is excluded: only an
  * object row is draggable), through the details panel, as a user does.
  */
@@ -298,7 +298,7 @@ async function renameFirstObject(page: Page): Promise<RenamedObject> {
 /**
  * Marie's half of the rename: the Model Objects page, searched by the NEW
  * name. The ROW alone is not the oracle — a row exists under the OLD name
- * whatever happened (measured by T-SUM-0: the search did not narrow a
+ * whatever happened (measured by the summary-workspace boot work: the search did not narrow a
  * 1 000-object table, and the row was on screen under its old name). The
  * NAME shown in that row is, and a `/api/model/objects/search` response the
  * page received must carry the id with the new name, so the row is a server
@@ -428,10 +428,10 @@ test.describe('#41 — un diagramme créé sur un espace summary apparaît dans 
     // ── ORACLE (a) — same tab, in-app navigation ────────────────────────────
     await findDiagramCard(page, createdId!, name)
 
-    // ── the OBJECT rename (T-SUM-0b) ────────────────────────────────────────
+    // ── the OBJECT rename ────────────────────────────────────────
     // Done after the diagram's oracle (a), so the server has long rotated the
     // object write head it found at the workspace's entry into the static
-    // plane: the defect T-SUM-0b fixes lived in the head AFTER that rotation.
+    // plane: the defect the summary-workspace boot work fixes lived in the head AFTER that rotation.
     // The harness reports whether the rotation did precede the rename.
     const renamed = await renameFirstObject(page)
     if (CREATED_FILE) {
@@ -478,7 +478,7 @@ test.describe('#41 — un diagramme créé sur un espace summary apparaît dans 
         'the cold client opened the diagram on no canvas',
       ).toBeVisible({ timeout: 60_000 })
 
-      // ── ORACLE (c) — Paul's OBJECT rename, seen by Marie (T-SUM-0b) ────────
+      // ── ORACLE (c) — Paul's OBJECT rename, seen by Marie ────────
       await findRenamedObject(cold.page, renamed)
     } finally {
       await cold.context.close()

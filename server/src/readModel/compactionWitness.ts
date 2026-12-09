@@ -59,7 +59,7 @@ export interface ContentWitness {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** A ModelMeta base-shard list as the document RULES it (G4-16f): under
+/** A ModelMeta base-shard list as the document RULES it: under
  * `metaUrlFormat: 2` the `…Refs` list of `ImmutableString`s (`.val`). Read
  * from the document's shape, not through `modelMetaUrls.ts`, for the reason
  * the header gives: a witness must not share the code under test. */

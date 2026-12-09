@@ -60,7 +60,7 @@ const cells = [
   { service: 'sync-cell-b', baseUrl: `http://127.0.0.1:${cellBPort}` },
 ]
 
-// B5.16c: SYNC_BENCH_RUNTIME=kubernetes runs the same verbs against the
+// SYNC_BENCH_RUNTIME=kubernetes runs the same verbs against the
 // kubernetes-runtime module on a local cluster (sync-bench-runtime.mjs).
 const runtime = benchRuntime()
 
@@ -204,7 +204,7 @@ function expectRejectedWorkspace(workspace, { cookie, expectedStatus, label }) {
   })
 }
 
-/** B5.16c: the module refuses AUTH_DEV_LOGIN in production, so a Kubernetes
+/** the module refuses AUTH_DEV_LOGIN in production, so a Kubernetes
  *  run is handed a session established by the ordinary sign-up and login. */
 async function sessionFromFile(cell, file) {
   const { cookie } = JSON.parse(readFileSync(file, 'utf8'))

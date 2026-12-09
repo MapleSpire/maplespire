@@ -20,7 +20,7 @@ import { randomBytes, createHash } from 'node:crypto'
 import type { IsolatedSchemaDb } from '../testing/isolatedSchema.js'
 
 /**
- * V0-02 against real Postgres: the `org_allowed_idp_tenants` table and the
+ * the security hardening against real Postgres: the `org_allowed_idp_tenants` table and the
  * `orgs.microsoft_personal_accounts_allowed` / `users.idp_tenant_id` /
  * `users.email_verified` columns as `ensureAuthSchema` (the repeatable
  * baseline migration) creates them; the `tenantAllowedSql` predicate as
@@ -212,7 +212,7 @@ describe.skipIf(!TEST_DATABASE_URL)('org Entra tenant policy (live Postgres)', (
       expect(await mint(msa, org)).toBe('ok')
     })
 
-    it('an empty list keeps the pre-V0-02 behaviour; an unknown (NULL) tid is refused only by a list', async () => {
+    it('an empty list keeps the pre-security hardening behaviour; an unknown (NULL) tid is refused only by a list', async () => {
       const open = await makeOrg()
       const restricted = await makeOrg({ tenants: [CORP] })
       const msa = await makeUser({ tid: PERSONAL })

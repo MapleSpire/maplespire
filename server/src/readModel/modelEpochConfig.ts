@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * ModelMeta and base-shard EPOCHS (G4-16f) — the CONFIG.
+ * ModelMeta and base-shard EPOCHS — the CONFIG.
  *
  * An epoch is a fresh ModelMeta (and, for a full epoch, fresh base shards)
  * built from the previous generation's state at recorded cut heads, with no

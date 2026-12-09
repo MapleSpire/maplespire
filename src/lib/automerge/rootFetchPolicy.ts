@@ -32,7 +32,7 @@ export class WorkspaceRootHttpError extends Error {
 }
 
 /**
- * T-DIAGDEF-2 (B): the root request got NO HTTP answer — the connection was
+ * the diagram-definition fixes (B): the root request got NO HTTP answer — the connection was
  * refused, or nothing answered within the boot read bound. Raised only for a
  * rejection of the request itself (never for what reading its response
  * threw), so a `TypeError` from a defect in the code is never read as an
@@ -57,7 +57,7 @@ export function isRequestTransportFailure(error: unknown): boolean {
 /** A gateway's answer for a backend it could not reach: 502/503/504 that the
  * SERVER did not mark retryable (every refusal of the server's own sets the
  * mark; a proxy in front of a dead backend sets none). Same meaning, for the
- * boot, as a request that got no answer at all (T-DIAGDEF-2 B). */
+ * boot, as a request that got no answer at all. */
 export function isGatewayFailure(error: WorkspaceRootHttpError): boolean {
   return !error.retryable && (error.status === 502 || error.status === 503 || error.status === 504)
 }

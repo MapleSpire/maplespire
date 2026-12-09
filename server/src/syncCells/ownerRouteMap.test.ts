@@ -26,7 +26,7 @@ function deferred<T>() {
 }
 afterEach(() => { vi.useRealTimers() })
 
-describe('T-12b owner routing from a timer sample', () => {
+describe('an earlier change owner routing from a timer sample', () => {
   it('defaults to one second refresh and three second maximum age; only off rolls back', () => {
     expect(ownerRouteMapConfig({})).toEqual({ enabled: true, refreshMs: 1000, maxAgeMs: 3000 })
     expect(ownerRouteMapConfig({ SYNC_CELL_ROUTE_MAP: 'off' }).enabled).toBe(false)

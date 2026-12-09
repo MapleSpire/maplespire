@@ -122,7 +122,7 @@ test('the audit flags a wrong size and an invisible dark variant', () => {
   assert.ok(flagsFor(ok, ok).includes('low-contrast-dark'), 'black ink on #1E1E24')
 })
 
-// D1 / D2 / D3: "Uber ranks last" was vacuous, Uber had the lowest raw score anyway.
+// "Uber ranks last" was vacuous, Uber had the lowest raw score anyway.
 test('ranking: no tech signal and a possible match each cost rank; aliases exclude', () => {
   const record = (source, name, extra = {}) => ({ source, name, aliases: [], tags: [], light: 'x', ...extra })
   const ranked = rankCandidates([

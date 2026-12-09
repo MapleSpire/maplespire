@@ -46,7 +46,7 @@ import { ordinaryRotationTelemetry } from './ordinaryRotationTelemetry.js'
  * Nothing here plays the rotator by hand: every rotation is the projector's
  * own, triggered by a head crossing its threshold, and every test carries a
  * witness that it ran — the meta repointed, the rotator's log line, the row
- * (D33). The steps between the rotator's awaits are pinned with fakes in
+ *. The steps between the rotator's awaits are pinned with fakes in
  * `ordinaryHeadRotator.test.ts`.
  *
  * Isolated schema, TEST_DATABASE_URL; skips without a database.
@@ -671,7 +671,7 @@ suite('ordinary head rotation (phase 3) — real storage, real projector, real P
     const lockKey = overlayRotationLockKey(WS.landscapeId, WS.versionId, 'object')
     await holder.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [lockKey])
     const threshold = A.stats(ws.head.doc() as A.Doc<unknown>).numChanges + 1
-    // G4-16e: a refused rotation is not a rotation in the stats either.
+    // a refused rotation is not a rotation in the stats either.
     ordinaryRotationTelemetry.resetForTest()
     const counted = () => ordinaryRotationTelemetry.snapshot(on(threshold)).entries
       .find((entry) => entry.workspace === LISTED && entry.collection === 'object')

@@ -24,7 +24,7 @@ import { storageWriteCeilingCounts } from './automergeStorageCeiling.js'
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from './testing/isolatedSchema.js'
 
 /**
- * G4-16d round 3: a content save stopped by a ceiling of the storage write
+ * a content save stopped by a ceiling of the storage write
  * pool is COUNTED, LOGGED with its document, RETRIED by the adapter with the
  * same bytes until durable — without any new edit — and the document is not
  * evicted while its delta is only in memory. The ceiling is a REAL one:

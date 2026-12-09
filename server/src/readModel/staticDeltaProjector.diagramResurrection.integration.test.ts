@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF (3) — a DiagramDoc projected AFTER its diagram left the registry
+ * the diagram-definition fixes (3) — a DiagramDoc projected AFTER its diagram left the registry
  * must not bring the `ro_diagrams` row back.
  *
  * The race a manual test found (summary workspace, ~2 runs in 6): create a diagram, delete it

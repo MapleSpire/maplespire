@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16f — the SHARED half of the aged-corpus harness: the calibration
+ * the model-epoch design — the SHARED half of the aged-corpus harness: the calibration
  * hypotheses, the synthetic edit stream, and a pure model of the ordinary
  * chain that is driven by the PRODUCTION planner and merger.
  *
@@ -43,7 +43,7 @@
  * QUIESCENCE — after the last fold pass of a step reported a final skip — at
  * which point every retired head and product is attached and settled.
  *
- * COMPACTION (P1), as the tree writes it since G4-16i (`compaction.ts`
+ * COMPACTION (P1), as the tree writes it since the large-workspace read-model work (`compaction.ts`
  * `applyFold` and its `settleRewrittenSegments` hook,
  * `workspaceCompaction.ts` `settleCompactedOrdinarySegments`): every listed
  * segment is cleared; the head the pass replaces gets a `retired` row at its
@@ -229,7 +229,7 @@ interface ModelSegment {
    * per candidate per pass, and recounting a 1 024-entity product each time
    * made the 3-year high arm minutes long. */
   size: number
-  /** A `retired` row: rotated heads, fold products, and (since G4-16i) the
+  /** A `retired` row: rotated heads, fold products, and the
    * head a compaction replaced. The current head is never a candidate. */
   retiredRow: boolean
 }
@@ -372,7 +372,7 @@ export class ChainModel {
 
   /**
    * One `compactOverlay(apply)` at quiescence, as `compaction.ts` writes it
-   * since G4-16i: every overlay entry folded into the base and CLEARED from
+   * since the large-workspace read-model work: every overlay entry folded into the base and CLEARED from
    * its segment (the conditional clear deletes an entry equal to its
    * snapshot, and at quiescence every entry is); created ids placed in base
    * shards with room, then in new shards of 512; and, when there was
@@ -386,7 +386,7 @@ export class ChainModel {
    * then make, and the replaced head (bound by the post-hoc checker to the
    * real document the `compaction_segments_settled` line names as retired).
    *
-   * HISTORY, dated: before G4-16i (measured 2026-11-06, a P1 smoke run of
+   * HISTORY, dated: before the large-workspace read-model work (measured 2026-11-06, a P1 smoke run of
    * this harness) a cleared product kept
    * `forwarded_heads` NULL, stayed unsettled for good, and made every later
    * compaction refuse `retired_head_forward_pending` (5 of 5 after the first

@@ -383,7 +383,7 @@ describe('compactOverlay', () => {
     expect(current.doc()?.objects).toEqual({})
   })
 
-  // ---- G4-16i: `settleRewrittenSegments` ----
+  // ---- the large-workspace read-model work: `settleRewrittenSegments` ----
   async function twoSegments() {
     const repo = new Repo({})
     const base = repo.create<ObjShard>({ objects: { o0: { id: 'o0', name: 'base' } } })
@@ -669,7 +669,7 @@ describe('compaction acknowledgement gate', () => {
   })
 })
 
-describe('compactOverlay hands its base shards to the storage compaction (G4-16f diagnosis F1)', () => {
+describe('compactOverlay hands its base shards to the storage compaction', () => {
   const build2 = () => build([{ o0: { id: 'o0', name: 'A' } }, { o1: { id: 'o1', name: 'B' } }], { o1: { id: 'o1', name: 'B2' } })
 
   it('after an applied pass: every base shard, AFTER the clear and the ModelMeta change', async () => {
@@ -714,7 +714,7 @@ describe('compactOverlay hands its base shards to the storage compaction (G4-16f
   })
 })
 
-describe('compactOverlay resolves base shards a few at a time (G4-16f diagnosis q1)', () => {
+describe('compactOverlay resolves base shards a few at a time', () => {
   it('never has more than COMPACTION_RESOLVE_CONCURRENCY base finds in flight, each with its own deadline', async () => {
     const base = Array.from({ length: 10 }, (_, i) => ({ [`o${i}`]: { id: `o${i}`, name: `N${i}` } }))
     const b = await build(base, { o3: { id: 'o3', name: 'edited' } })

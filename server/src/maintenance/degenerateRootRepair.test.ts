@@ -66,7 +66,7 @@ describe('degenerate root repair planning', () => {
     })
   })
 
-  it('T-SUM-1: a client registry INBOX is never rebuilt into the root as a registry shard', () => {
+  it('the server-owned registry: a client registry INBOX is never rebuilt into the root as a registry shard', () => {
     const root = url('TZmtdi8zC33kWVUGNMqhBXS3A1o')
     const model = url('2NfEPRV1awVEULnJRWDBSPaxZd4e')
     const meta = url('4PEGVNPywgd47har7UezSo36zco1')
@@ -196,7 +196,7 @@ describe('degenerate root repair planning', () => {
   })
 })
 
-describe('publishRotatedRoot — summary contract fields (D2)', () => {
+describe('publishRotatedRoot — summary contract fields', () => {
   const baseAudit = (over: Partial<DegenerateRootAudit>): DegenerateRootAudit => ({
     rootUrl: url('TZmtdi8zC33kWVUGNMqhBXS3A1o'),
     modelUrl: '',
@@ -285,7 +285,7 @@ describe('publishRotatedRoot — summary contract fields (D2)', () => {
   })
 })
 
-describe('repairDegenerateRoots — apply mode plumbs the static row into the rotated root (D2)', () => {
+describe('repairDegenerateRoots — apply mode plumbs the static row into the rotated root', () => {
   it('rotates a degenerate PERFORMANCE root back to a summary root with its own diagram count', async () => {
     const repo = new Repo({ network: [] })
     const model = repo.create<Record<string, unknown>>({
@@ -494,7 +494,7 @@ describe.skipIf(!TEST_DATABASE_URL)('repairDegenerateRoots — sparse-draft rota
     expect(rows[0].root_url).toBe(result.rotations[0].newRootUrl)
   })
 
-  it('REFUSES a rotation while a neighbour holds the workspace key — the FIFTH door (T-34)', async () => {
+  it('REFUSES a rotation while a neighbour holds the workspace key — the FIFTH door', async () => {
     // `repairDegenerateRoots` is the ONLY writer of `versions.root_url`, and is
     // reached from an ordinary request: without the lock, a rotation landing
     // between the reference-integrity re-read and its writes reproduces the

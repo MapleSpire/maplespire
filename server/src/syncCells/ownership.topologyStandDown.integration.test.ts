@@ -102,7 +102,7 @@ const STAND_DOWN_PASSES = 2
  * below model command results, not Lua/PG semantics, TTLs or a Worker. Empty
  * workspace tables isolate the partition handoff; the DB suite below covers
  * workspace release and durable fencing with real services. */
-describe('T-13d reserved successor options (pure)', () => {
+describe('an earlier change reserved successor options (pure)', () => {
   function fixture() {
     const prefix = 'reserved-successor-unit'
     const topologyKey = `${prefix}:sync-cell:topology`

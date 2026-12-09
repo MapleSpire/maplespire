@@ -23,7 +23,7 @@ test.afterEach(() => {
 })
 
 /**
- * G4-16f "batch re-apply of overridden offline edits", end to end on the
+ * the model-epoch design "batch re-apply of overridden offline edits", end to end on the
  * epoch stack. Marie (A) edits Y, W and U
  * offline; Paul (B) edits the same three fields on the new epoch; Paul's
  * values win. Marie reviews: all three checked; she unchecks W, looks at the

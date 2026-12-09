@@ -17,7 +17,7 @@ import { Repo } from '@automerge/automerge-repo'
 import { AutomergeResidencyLeases } from './automergeResidency.js'
 
 /**
- * G4-16d: an eviction refused for an unsaved document asks for a flush — at
+ * an eviction refused for an unsaved document asks for a flush — at
  * once, then no more often than 30 s doubling to 10 min — reading the save
  * cursor BEFORE the flush and reporting it once the flush resolves. Only
  * `Date` is faked: the Repo's own timers run for real.

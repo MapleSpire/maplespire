@@ -13,10 +13,10 @@
 // GNU Affero General Public License for more details.
 
 /**
- * THE ADOPT PLANE (G4-16f): the facts a later attach would need to keep the
+ * THE ADOPT PLANE: the facts a later attach would need to keep the
  * read model a previous owner left instead of rebuilding it. Since C6-1 the
  * verifier (`adoptVerify.ts`) reads these rows, in SHADOW mode only: it logs
- * a verdict and the attach cold-builds regardless. BUT since T-SUM-2c the
+ * a verdict and the attach cold-builds regardless. BUT since the arrival-watermark work the
  * DURABILITY WITNESS reads `adopt_watermark` (`health.ts`,
  * `DOCUMENT_ARRIVAL_BRANCH_SQL`): a positive value at or above a control
  * document's newest arrival LIFTS `absenceProvable` for it, which the
@@ -38,7 +38,7 @@
  *    A separate table so these documents never REFUSE through the exact
  *    freshness branch of `read_model_document_watermarks` (their handlers do
  *    not re-stamp every write, so a refusal there could be permanent); since
- *    T-SUM-2c the witness's adopt branch reads it, and only ever LIFTS.
+ *    the arrival-watermark work the witness's adopt branch reads it, and only ever LIFTS.
  *  - `read_model_adopt_state`: one row per workspace — the projection
  *    format, the org, the TOPOLOGY digest, the PROTOCOL digests and the
  *    defect count of the cold build; since C6b also the fence binding, the
@@ -179,7 +179,7 @@ import { readMetaUrlView } from '../modelMetaUrls.js'
 export const PROJECTION_FORMAT_VERSION = 1
 
 /**
- * THE ADOPT PLANE'S OWN VERSION (G4-16f C6b), apart from
+ * THE ADOPT PLANE'S OWN VERSION, apart from
  * {@link PROJECTION_FORMAT_VERSION} on purpose: the sealed-product extract
  * cache is keyed by the projection version (`sealedProductCache.ts`), so
  * bumping that one to retire adopt rows would also throw away every cached
@@ -224,7 +224,7 @@ export const ADOPT_STATE_VERSION = 2
  * SAVEPOINT, so a failure among them (a constraint, a table the digest
  * cannot read) rolls back THEM and never the projection they ride on — the
  * same rule as the integrity stamp in `runTracked`. A missing or rolled-back
- * row refuses a future adopt and, to the durability witness (T-SUM-2c),
+ * row refuses a future adopt and, to the durability witness,
  * leaves the timestamp to decide — never a wrong lift. The protocol triggers'
  * work is NOT under it (it rides on the protocol write, header: A TRIGGER
  * FAILURE ABORTS THE PROTOCOL WRITE IT RIDES ON).

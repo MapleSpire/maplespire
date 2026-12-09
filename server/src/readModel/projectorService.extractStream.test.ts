@@ -17,7 +17,7 @@ import { extractModelEntities, type ModelShardRead } from './projectorService.js
 import { SealedWinnerIndex, sealedRankIn } from './sealedWinnerIndex.js'
 
 /**
- * G4-16f: the STREAMING extraction (`extractModelEntities`' third
+ * the STREAMING extraction (`extractModelEntities`' third
  * argument). Pure — fake resolver, fake stream, no database.
  *  - a sealed product is ranked by the list the extraction MERGES, never by
  *    ModelMeta's live one (a takeover's concurrent rewrite moved it);
@@ -33,7 +33,7 @@ const sealedContent: Record<string, Record<string, { id: string; v: string }>> =
   S2: { a: { id: 'a', v: 'S2' } },
 }
 
-describe('extractModelEntities streaming (G4-16f)', () => {
+describe('extractModelEntities streaming', () => {
   it('hands the stream the list being merged, and ranks by it even when the live list moved under the build', async () => {
     const index = new SealedWinnerIndex<unknown>()
     // ModelMeta's LIVE list, rewritten during the build: S1 unlisted, S2 moved first.

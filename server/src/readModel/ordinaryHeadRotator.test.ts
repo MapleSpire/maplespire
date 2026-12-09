@@ -239,7 +239,7 @@ describe('rotateOrdinaryHead — the refusals under the lock', () => {
   })
 })
 
-// G4-16f: a throw after the child exists loses it unless the error says
+// a throw after the child exists loses it unless the error says
 // which it was — the projector gives that child's lease back from the mark.
 describe('rotateOrdinaryHead — the child a failed rotation leaves (unpublishedRotationChildOf)', () => {
   const failingAt = async (failOn: RegExp | null, flushFails?: (ids: readonly string[]) => boolean) => {

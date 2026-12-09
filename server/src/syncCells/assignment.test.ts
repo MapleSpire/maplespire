@@ -23,7 +23,7 @@ import {
 } from './assignment.js'
 
 describe('syncCellPartitionConfig', () => {
-  it('T-13d: reads, trims and sorts the fleet reservation without changing either generation', () => {
+  it('an earlier change: reads, trims and sorts the fleet reservation without changing either generation', () => {
     const env = { SYNC_CELL_PARTITION_COUNT: '8', SYNC_CELL_MULTI_PARTITION: 'on' }
     const baseline = syncCellPartitionConfig(env)
     for (const raw of [undefined, '', '   ']) {
@@ -44,7 +44,7 @@ describe('syncCellPartitionConfig', () => {
     })).toThrow()
   })
 
-  it('T-13d: permits the full reserved set, including N=1, without inventing a pool slot', () => {
+  it('an earlier change: permits the full reserved set, including N=1, without inventing a pool slot', () => {
     for (const count of [1, 1024]) {
       const all = Array.from({ length: count }, (_, index) => index)
       const config = syncCellPartitionConfig({
@@ -166,7 +166,7 @@ const GOLDEN_PROBE_ORDERS = [
   { cellId: 'cell-reserve', count: 17, order: [7, 16, 2, 13, 10, 15, 3, 6, 5, 14, 1, 0, 12, 11, 8, 4, 9] },
 ] as const
 
-describe('T-13d reserved partition probe order', () => {
+describe('an earlier change reserved partition probe order', () => {
   it.each(GOLDEN_PROBE_ORDERS)('pins the empty pool bytes for $cellId at N=$count', ({ cellId, count, order }) => {
     expect(JSON.stringify(partitionProbeOrder(cellId, count, [], 'pool'))).toBe(JSON.stringify(order))
     expect(partitionProbeOrder(cellId, count)).toEqual(order)

@@ -1,4 +1,4 @@
-# Entity-family contract (V0-10)
+# Entity-family contract
 
 An **entity family** is one id-keyed collection of entities stored in an
 Automerge document: `objects`, `connections`, `groups`, `domains`,
@@ -12,7 +12,7 @@ The registry of record is [`src/lib/automerge/entityFamilies.ts`](../src/lib/aut
 Each family declares its name, collection key, home (model shard / ModelMeta /
 DiagramDoc / registry shard), id field, store slice, journal carrier, shard
 fields, draft collection, read-model projection, and its known-keys schema
-(`knownKeys.ts`, V0-08). Every point either **derives** from it or is
+(`knownKeys.ts`, the security hardening). Every point either **derives** from it or is
 **compared** against it by an executable test:
 
 - client: [`src/lib/automerge/entityFamilyContract.test.ts`](../src/lib/automerge/entityFamilyContract.test.ts)
@@ -33,7 +33,7 @@ contract test compares it against the registry.
 
 1. Add its type and its `structOf` schema in `knownKeys.ts` (`ENTITY_SCHEMAS`,
    `COLLECTION_SCHEMAS`, and the home document's schema). The compiler forces
-   the field list (V0-08).
+   the field list.
 2. Add its entry to `ENTITY_FAMILIES`. Order is iteration order of every
    derived list.
 3. Run both contract tests. Every point that still lacks the family fails,

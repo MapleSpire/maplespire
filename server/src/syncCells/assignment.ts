@@ -82,7 +82,7 @@ export function syncCellPartitionConfig(
       + 'The B3d2 topology contract rejects different mapping fingerprints through the effective '
       + 'generation; B3i compares its durable mirror before Redis creation. Set the flag on every '
       + 'cell and router and use the coordinated topology-change recipe in '
-      + 'maplespire-sponsor-kit/docs/operations/sync-cell-ownership.md (T-B3).',
+      + 'maplespire-sponsor-kit/docs/operations/sync-cell-ownership.md.',
     )
   }
   const configuredGeneration = env.SYNC_CELL_TOPOLOGY_GENERATION?.trim().toLowerCase() || 'v1'

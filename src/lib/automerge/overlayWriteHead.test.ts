@@ -41,7 +41,7 @@ describe('bounded overlay write heads', () => {
     })
   })
 
-  it('counts a segment listed twice once (two concurrent in-place rewrites can duplicate it, G4-16f)', () => {
+  it('counts a segment listed twice once (two concurrent in-place rewrites can duplicate it, the model-epoch design)', () => {
     const plan = planOverlayWriteHeads({
       editsOverlayWriteHeadVersion: OVERLAY_WRITE_HEAD_VERSION,
       editsObjectShardUrls: ['automerge:old-a', 'automerge:old-b', 'automerge:old-a', 'automerge:object-head', 'automerge:old-b'],

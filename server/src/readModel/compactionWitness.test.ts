@@ -50,7 +50,7 @@ function docs(entries: Record<string, unknown>) {
 
 const ROOT = { modelMetaUrl: 'meta' }
 
-describe('compaction witness — the value half (T-28e)', () => {
+describe('compaction witness — the value half', () => {
   it('resolves overlay-LAST-wins, the way a reader does', async () => {
     // The overlay segment is kept last in `objectShardUrls`, so it shadows the
     // base. A witness that walked in the other order would report the pre-edit

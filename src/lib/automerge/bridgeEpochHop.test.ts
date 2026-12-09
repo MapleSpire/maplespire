@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16f: the bridge's wiring of the live epoch hop and the capability,
+ * the bridge's wiring of the live epoch hop and the capability,
  * driven through the REAL bridge on a sharded resident workspace (the
  * bridgeModelShardOverflow.test.ts pattern): the root repoints to a new
  * ModelMeta, the spied server answers. Among others:
@@ -122,7 +122,7 @@ async function boot(ws: Workspace, more: {
   diagramGate?: Promise<void>
   /** The registry shards are given only once this resolves. */
   registryGate?: Promise<void>
-  /** G4-16l: the boot is expected to end on `error` (resolved, not rejected). */
+  /** the boot is expected to end on `error` (resolved, not rejected). */
   allowError?: boolean
 } = {}): Promise<void> {
   const known: DocHandle<any>[] = [ws.objectShard, ws.connectionShard, ws.nextShard, ws.repairShard, ...(more.extra ?? [])]
@@ -517,10 +517,10 @@ describe('the live epoch hop, through the bridge', () => {
     }
   })
 
-  // ── G4-16l: the resident debt driver, owned by the session ────────────────
-  // G4-16l tests 1-7; test 8 is in `residentDebtDriver.test.ts`.
+  // ── the large-workspace read-model work: the resident debt driver, owned by the session ────────────────
+  // the large-workspace read-model work tests 1-7; test 8 is in `residentDebtDriver.test.ts`.
 
-  it('G4-16l: the test seams are inert by default — no fault armed, writes not paused, a plain edit written', async () => {
+  it('the large-workspace read-model work: the test seams are inert by default — no fault armed, writes not paused, a plain edit written', async () => {
     const bridge = await import('./bridge')
     expect(bridge.__armedFaultsForTest()).toEqual([])
     const ws = workspace()
@@ -539,7 +539,7 @@ describe('the live epoch hop, through the bridge', () => {
     await expect.poll(() => shardObject(ws, 'o1')?.name, POLL).toBe('Not thrown again')
   })
 
-  it('G4-16l test 1 (case 1, the store not the projection at the failure; mutant: the window\'s close stops the attempt again): the failed boot\'s debt is written once a shard change re-projects', async () => {
+  it('the large-workspace read-model work test 1 (case 1, the store not the projection at the failure; mutant: the window\'s close stops the attempt again): the failed boot\'s debt is written once a shard change re-projects', async () => {
     const bridge = await import('./bridge')
     const ws = workspace()
     await boot(ws)
@@ -584,7 +584,7 @@ describe('the live epoch hop, through the bridge', () => {
     await expect.poll(async () => (await probe()).residentPendingWrites, POLL).toBe(0)
   })
 
-  it('G4-16l test 2 (case 1, writes paused by a latch at the failure, then pagehide; mutant: the catch removes the driver\'s listener): the page hidden after the failure writes the edit', async () => {
+  it('the large-workspace read-model work test 2 (case 1, writes paused by a latch at the failure, then pagehide; mutant: the catch removes the driver\'s listener): the page hidden after the failure writes the edit', async () => {
     const bridge = await import('./bridge')
     const ws = workspace()
     let fail!: () => void
@@ -607,7 +607,7 @@ describe('the live epoch hop, through the bridge', () => {
     expect(shardObject(ws, 'o1')?.name).toBe('Edited under a latch, then the boot failed')
   })
 
-  it('G4-16l test 3 (case 2 at the boot; mutant: the finally removed): a throw in the subscription\'s replay after the note — the edit is still written, with no further edit', async () => {
+  it('the large-workspace read-model work test 3 (case 2 at the boot; mutant: the finally removed): a throw in the subscription\'s replay after the note — the edit is still written, with no further edit', async () => {
     const bridge = await import('./bridge')
     const ws = workspace()
     let release!: () => void
@@ -632,7 +632,7 @@ describe('the live epoch hop, through the bridge', () => {
     await expect.poll(async () => (await probe()).residentPendingWrites, POLL).toBe(0)
   })
 
-  it('G4-16l test 4 (case 2 in the steady state; mutant: the finally removed): a throw in onStoreChange after the note, on an ordinary edit — written with no further edit, and the throw is not masked', async () => {
+  it('the large-workspace read-model work test 4 (case 2 in the steady state; mutant: the finally removed): a throw in onStoreChange after the note, on an ordinary edit — written with no further edit, and the throw is not masked', async () => {
     const bridge = await import('./bridge')
     const ws = workspace()
     await boot(ws)
@@ -649,10 +649,10 @@ describe('the live epoch hop, through the bridge', () => {
   // The status this pins is the one the CATCH ends on. It does not stay
   // `error`: the session goes on (its listeners, its driver), and the next
   // durable acknowledgement sets `ready` — a known behaviour, older than
-  // G4-16l and not changed by it, and not covered here. The catch's
+  // the large-workspace read-model work and not changed by it, and not covered here. The catch's
   // `arm()` is not pinned either: the window's note already armed the
   // driver, so a mutant that removes it survives today.
-  it('G4-16l test 5 (case 3; mutant: the try removed): the catch\'s write throws — the catch still reaches its end and `error`, no window watch is left, and the driver writes the edit after the fault', async () => {
+  it('the large-workspace read-model work test 5 (case 3; mutant: the try removed): the catch\'s write throws — the catch still reaches its end and `error`, no window watch is left, and the driver writes the edit after the fault', async () => {
     const bridge = await import('./bridge')
     const ws = workspace()
     let fail!: () => void
@@ -681,7 +681,7 @@ describe('the live epoch hop, through the bridge', () => {
     await expect.poll(async () => (await probe()).residentPendingWrites, POLL).toBe(0)
   })
 
-  it('G4-16l: a throw out of the stop\'s lifecycle flush no longer aborts the stop — the driver is stopped and the next boot runs', async () => {
+  it('the large-workspace read-model work: a throw out of the stop\'s lifecycle flush no longer aborts the stop — the driver is stopped and the next boot runs', async () => {
     const bridge = await import('./bridge')
     const ws = workspace()
     await boot(ws)
@@ -701,7 +701,7 @@ describe('the live epoch hop, through the bridge', () => {
     await expect.poll(() => shardObject(ws, 'o1')?.name, POLL).toBe('Written by the next session')
   })
 
-  it('G4-16l: a boot failed inside its window does not write its debt into base shards once the root says the server owns the registry', async () => {
+  it('the large-workspace read-model work: a boot failed inside its window does not write its debt into base shards once the root says the server owns the registry', async () => {
     const bridge = await import('./bridge')
     const ws = workspace()
     let fail!: () => void
@@ -722,7 +722,7 @@ describe('the live epoch hop, through the bridge', () => {
     expect(shardObject(ws, 'o1')?.name).toBe('Container o1')
   })
 
-  it('G4-16l test 7 (a superseded session; mutants: the stop removed from stopBridge, with and without the token guard): the old session\'s driver is stopped at the stop and never attempts in the next session', async () => {
+  it('the large-workspace read-model work test 7 (a superseded session; mutants: the stop removed from stopBridge, with and without the token guard): the old session\'s driver is stopped at the stop and never attempts in the next session', async () => {
     const bridge = await import('./bridge')
     const ws = workspace()
     let release1!: () => void

@@ -15,13 +15,13 @@
 import { createHash } from 'node:crypto'
 import * as A from '@automerge/automerge'
 
-/** D61: the actor a load writer keeps for as long as its root lives. */
+/** the actor a load writer keeps for as long as its root lives. */
 export function persistentWriterActor(root, writer) {
   return createHash('sha256').update(`maplespire-load-writer:${root}:${writer}`).digest('hex').slice(0, 32)
 }
 
 /**
- * D61: a cold Repo adopts its writer's persistent actor once the document is
+ * a cold Repo adopts its writer's persistent actor once the document is
  * ready. The clone keeps the full history, so the actor's next change continues
  * its sequence.
  *

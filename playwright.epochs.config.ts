@@ -14,7 +14,7 @@
 
 import { defineConfig, devices } from '@playwright/test'
 
-// The G4-16f epoch suite: the live epoch hop and the batch
+// The model-epoch design epoch suite: the live epoch hop and the batch
 // re-apply of overridden offline edits, against the stack that
 // `node scripts/e2e-epochs.mjs` stands up (AM_MODEL_EPOCHS=on, its own
 // Postgres container, the E2E_EPOCHS_* variables). Run it through that

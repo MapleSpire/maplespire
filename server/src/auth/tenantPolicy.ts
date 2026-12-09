@@ -15,7 +15,7 @@
 import type { Pool } from 'pg'
 
 /**
- * V0-02 (security finding S1): per-org Microsoft Entra tenant allowlist, and
+ * the security hardening (security finding S1): per-org Microsoft Entra tenant allowlist, and
  * the "never trust an unverified Microsoft email" rule.
  *
  * The public `microsoft` provider signs in through `/common`, so ANY Entra
@@ -24,7 +24,7 @@ import type { Pool } from 'pg'
  * when its `tid` (stored as `users.idp_tenant_id`, refreshed on every login)
  * is listed; the personal-accounts tenant is admitted under a non-empty list
  * only when `orgs.microsoft_personal_accounts_allowed` is set. An org with NO
- * rows keeps the pre-V0-02 behaviour (every tenant, personal accounts
+ * rows keeps the pre-security hardening behaviour (every tenant, personal accounts
  * included) — the org admin shows a warning for it.
  *
  * Only Entra identities (issuer under login.microsoftonline.com — the public
@@ -61,7 +61,7 @@ export function isEntraIssuer(issuer: string | null | undefined): boolean {
  * A SQL boolean expression (never NULL): may the user row aliased `u`
  * (needs `issuer`, `idp_tenant_id`) use the org row aliased `o` (needs `id`,
  * `microsoft_personal_accounts_allowed`)? An Entra identity whose tenant is
- * unknown (NULL — not signed in since V0-02) is refused by a non-empty list.
+ * unknown (NULL — not signed in since the security hardening) is refused by a non-empty list.
  * The aliases are trusted identifiers chosen by the caller, never input.
  */
 export function tenantAllowedSql(u: string, o: string): string {
@@ -109,7 +109,7 @@ export async function orgRoleIfAdmitted(
  * email match, `domain` share audience)? A Microsoft identity's email counts
  * only when the IdP vouched for it at the last sign-in (`email_verified` or
  * `xms_edov` true → `users.email_verified = true`); NULL (unknown) is refused.
- * Other issuers keep their pre-V0-02 treatment: Google is refused at sign-in
+ * Other issuers keep their pre-security hardening treatment: Google is refused at sign-in
  * without `email_verified`, password accounts cannot sign in unverified, and
  * dev-login is a test-only surface.
  */

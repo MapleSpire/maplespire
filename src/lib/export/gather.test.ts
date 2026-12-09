@@ -279,7 +279,7 @@ describe('gatherExportBundle — landscape scope', () => {
     expect(bundle.model?.source).toBe('read-model')
   })
 
-  it('REFUSES the gather when a later page is refused, rather than exporting a truncated model (T-MC)', async () => {
+  it('REFUSES the gather when a later page is refused, rather than exporting a truncated model', async () => {
     // The arm above is this one's control: identical setup, complete paging,
     // 30 objects and `source: 'read-model'`. Here page 2 of objects is refused.
     //

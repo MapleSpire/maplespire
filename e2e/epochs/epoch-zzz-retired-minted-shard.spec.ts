@@ -23,7 +23,7 @@ test.afterEach(() => {
 })
 
 /**
- * G4-16f — AUTH ON, retention applied, the mint reserve WORKING
+ * the model-epoch design — AUTH ON, retention applied, the mint reserve WORKING
  * (`epoch-zz-retired-offline-shard.spec.ts` refuses it, so its shard has a
  * random id).
  * Marie, offline, adds objects: they fill shards she already holds, then a

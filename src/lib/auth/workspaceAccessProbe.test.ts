@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF-2: the workspace-access probe is BOUNDED, and a store-led
+ * the workspace-access probe is BOUNDED, and a store-led
  * switch's two readers of it (`switchWorkspace`, then the route guard once
  * the URL names the workspace) share one probe. Measured on the stack behind
  * a server that accepts and never answers: the switch held for good on the
@@ -56,7 +56,7 @@ afterEach(() => {
 
 const json = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-describe('T-DIAGDEF-2 — the access probe', () => {
+describe('the diagram-definition fixes — the access probe', () => {
   it('fails open at its bound when nothing answers', async () => {
     const startedAt = Date.now()
     expect(await workspaceAccess('L', 'v', { timeoutMs: 50 })).toEqual({ canRead: true, canWrite: true, enforced: false })

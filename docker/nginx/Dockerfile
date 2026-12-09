@@ -61,7 +61,7 @@ FROM nginx:alpine
 # The four defaults below are independent literal values. A single-cell
 # manifest overriding BACKEND_* must also set SYNC_WS_* to that API endpoint.
 # A manifest running an owner-aware router sets SYNC_WS_* to that router
-# instead (task B0a-4); changing BACKEND_* does not update SYNC_WS_*.
+# instead; changing BACKEND_* does not update SYNC_WS_*.
 ENV BACKEND_HOST=backend \
     BACKEND_PORT=3001 \
     SYNC_WS_HOST=backend \

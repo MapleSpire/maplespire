@@ -24,7 +24,7 @@ import type { ReleasableQueryable } from './queryableShape.js'
 import type { Queryable } from './types.js'
 
 /**
- * The compaction pass's EPOCH STEP (G4-16f): after a
+ * The compaction pass's EPOCH STEP: after a
  * successful `compactOverlay`, with both `overlay-rotation:` keys still held
  * and the projector still detached, roll an epoch when one is due.
  *

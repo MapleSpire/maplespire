@@ -67,7 +67,7 @@ function fixture() {
   return { coordinator, internals, clock, workspace, key, lease, partition, query, send }
 }
 
-describe('independent T-12b ownership lifetime controls', () => {
+describe('independent an earlier change ownership lifetime controls', () => {
   it('D26 reads keep frozen Worker-backed leases byte-equivalent before and after expiry', async () => {
     const f = fixture()
     f.clock.value = 500

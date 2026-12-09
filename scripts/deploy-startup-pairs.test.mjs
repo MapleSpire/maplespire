@@ -458,7 +458,7 @@ describe('G6 — the delivered compose can start and can serve', () => {
     })
   })
 
-  describe('T-B3: an explicitly opted-in two-partition MapleSpire deployment', () => {
+  describe('an earlier change: an explicitly opted-in two-partition MapleSpire deployment', () => {
     const raised = () => {
       // A real Compose overlay exercises the shipped anchors and router block.
       // config performs no deployment and binds no ports.

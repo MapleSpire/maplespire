@@ -101,7 +101,7 @@ export interface DeferredReference {
   /** Boots that could not load the document locally (`noteResumeFailure`). */
   resumeFailures?: number
   /**
-   * G4-16f: a RANDOM-id model shard, whose pointer
+   * a RANDOM-id model shard, whose pointer
    * was written at once (the server claims such a document only through
    * it) and is ALSO journaled here until the server acknowledges the shard.
    * Created offline, then a roll, then a reload: the pointer sits in a meta

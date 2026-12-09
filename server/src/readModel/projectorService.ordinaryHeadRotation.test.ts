@@ -330,10 +330,10 @@ describe('ordinary writer-head rotation — shadow wiring on the projector', () 
   }, 30_000)
 })
 
-/** G4-16e: which projectors put their workspace into the stats body. The
+/** which projectors put their workspace into the stats body. The
  * body names workspaces, so this is a privacy gate as well as a cost one: only
  * a ROTATING (`on`), allow-listed, still-owned workspace is registered. */
-describe('ordinary rotation telemetry (G4-16e) — who registers', () => {
+describe('ordinary rotation telemetry — who registers', () => {
   const entries = (config: OrdinaryHeadRotationConfig) => ordinaryRotationTelemetry.snapshot(config).entries
     .filter((entry) => entry.workspace === 'ls-rot/v1')
   let threw = false

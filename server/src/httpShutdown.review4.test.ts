@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF, over a real express app and real sockets:
+ * the diagram-definition fixes, over a real express app and real sockets:
  * the census is SEALED when the HTTP step resolves, and a handler that begins
  * after it — its `requireAuth` still awaiting when the step resolved — does
  * not run its work; it answers 503, retryable.

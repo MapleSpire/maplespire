@@ -22,7 +22,7 @@
  * silently "reverts". `stripUndefined` returns a deep copy with every undefined-valued
  * key dropped (recursing through arrays + nested objects). A dropped key is then
  * ABSENT from the reconcile target, and `reconcile` deletes an absent field only
- * when its schema declares it (`knownKeys.ts`, V0-08) — so clearing a field the
+ * when its schema declares it (`knownKeys.ts`, the security hardening) — so clearing a field the
  * user removed (e.g. an icon) works for every field the registry lists, and a
  * field written by a newer client is kept.
  */

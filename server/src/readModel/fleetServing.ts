@@ -18,7 +18,7 @@ import { ColdBuildAdmissionStoppedError } from './coldBuildAdmission.js'
 import type { WorkspaceCompactionDeps } from './workspaceCompaction.js'
 
 /**
- * WHICH QUESTION EACH CALLER OF THE FLEET ASKS (G4-16f C6-2b).
+ * WHICH QUESTION EACH CALLER OF THE FLEET ASKS.
  *
  * With `READ_MODEL_ADOPT=on` a workspace can be SERVING — an adopting start
  * has claimed it and serves the kept rows, under a status that refuses

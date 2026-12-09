@@ -17,7 +17,7 @@ import { useModelStore } from './modelStore'
 import type { C4Object, Connection, Group } from '../types'
 
 /**
- * G4-16f: the batch re-apply re-creates entities the current epoch
+ * the batch re-apply re-creates entities the current epoch
  * deleted. An id that exists is never duplicated nor overwritten; a
  * connection may end on a GROUP and is restored with it.
  */

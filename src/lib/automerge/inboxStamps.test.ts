@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-/** T-SUM-1 milestone C: the inbox edit stamps. */
+/** the inbox edit stamps. */
 
 import { describe, expect, it } from 'vitest'
 import * as A from '@automerge/automerge'

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * THE RETIRED-EPOCH EXPORT (G4-16f, the hop's retired path): the held epoch's
+ * THE RETIRED-EPOCH EXPORT: the held epoch's
  * documents are past retention, so nothing will forward what this tab wrote
  * into them. Before the swap, the hop collects every entity the LOCAL copies
  * of the retired documents hold that differs from the new epoch's value

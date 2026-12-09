@@ -72,13 +72,13 @@ describe('durable sync ledger', () => {
     ledger.acknowledge(sent, [{ documentId: 'doc-1', durable: true }])
 
     // The older frontier's durable answer does not close the entry — but the
-    // server holds it, so it becomes the entry's base (T-SUM-1 C).
+    // server holds it, so it becomes the entry's base.
     expect(ledger.snapshot()).toEqual([
       { documentId: 'doc-1', heads: ['b'.repeat(64)], since: ['a'.repeat(64)] },
     ])
   })
 
-  it('T-SUM-1 C: an entry records the frontier it OPENED from, keeps it across later marks, persists and merges the OLDER one, unknown on either side is unknown', () => {
+  it('the server-owned registry C: an entry records the frontier it OPENED from, keeps it across later marks, persists and merges the OLDER one, unknown on either side is unknown', () => {
     const head = (c: string) => [c.repeat(64)]
     const ledger = new DurableHeadLedger()
     ledger.mark('doc-1' as never, head('b'), undefined, 'aa11', head('a'))
@@ -216,7 +216,7 @@ describe('durable sync ledger', () => {
     expect(listener).not.toHaveBeenCalled()
     const before = getHeads(handle.doc() as never)
     changeWithDurabilityTracking(handle, (doc) => { doc.value = 2 })
-    // With the heads BEFORE the change (T-SUM-1 C).
+    // With the heads BEFORE the change.
     expect(listener).toHaveBeenCalledWith(handle, before)
   })
 

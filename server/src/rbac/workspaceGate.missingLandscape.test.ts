@@ -18,7 +18,7 @@ import type { Request, Response } from 'express'
 import { requireVersionWrite } from './workspaceGate.js'
 
 /**
- * V0-03 (S2), DB-free: the write gate's behaviour when the target landscape row
+ * the security hardening (S2), DB-free: the write gate's behaviour when the target landscape row
  * does NOT exist. Share-link manage routes ask for `missingLandscape: 'deny'`
  * and must be refused (404) — a deleted landscape has no owner to check write
  * against. Every other caller keeps the historical "missing passes, the

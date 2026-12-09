@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-1 exit (4), milestone D — THE SYNC-LOOP TEST: a classic tab writes a
+ * a classic tab writes a
  * summary workspace's FROZEN baseline over a real WebSocket, the real
  * baseline write fence (real SQL) drops the write, and the server forwards it
  * (`fencedForward.ts`) into the summary write paths: the object overlay head

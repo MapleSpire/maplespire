@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16f — consumer suites of the ModelMeta URL writers, run a SECOND
+ * the model-epoch design — consumer suites of the ModelMeta URL writers, run a SECOND
  * time over SCALAR-ruled ModelMetas, inside the ordinary server run (no second
  * vitest invocation, so `ci:local` and `ci.yml` need no new step).
  *

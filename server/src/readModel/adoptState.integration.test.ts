@@ -72,7 +72,7 @@ import { durableHeadsMemo } from './durableHeadsMemo.js'
 import type { WorkspaceKey } from './projector.js'
 
 /**
- * G4-16f C2: the ADOPT plane's writers — the cold build, the metadata pass
+ * the model-epoch design C2: the ADOPT plane's writers — the cold build, the metadata pass
  * and the registry pass — with the real projector, a real Repo over the
  * PostgreSQL storage adapter and the real schema; and the PROTOCOL DIGESTS,
  * which the database keeps (`adoptState.ts`): after every protocol writer
@@ -1816,7 +1816,7 @@ suite('G4-16f — the adopt protocol triggers: statement shapes, the schema life
     posture: { rotation: true, fold: true, parking: true, extractCache: false }, afterStep,
   })
 
-  it('LOCK ORDER 5 (G4-16f C6-1): the shadow verify takes the fence row FIRST — at S1 the fence row is held and the adopt row free, from S2 both are held (with the projection mutex), and nothing is held after its rollback', async () => {
+  it('LOCK ORDER 5: the shadow verify takes the fence row FIRST — at S1 the fence row is held and the adopt row free, from S2 both are held (with the projection mutex), and nothing is held after its rollback', async () => {
     await adoptableToS4(A)
     // A second connection asks for each row FOR UPDATE NOWAIT: 55P03 means
     // the verify holds it. (An uncontended row lock lives in the tuple, not
@@ -1852,7 +1852,7 @@ suite('G4-16f — the adopt protocol triggers: statement shapes, the schema life
       .toEqual({ fence: 'free', adopt: 'free' })
   })
 
-  it('LOCK ORDER 5b (G4-16f C6-2a): the CLAIM (adopt on) takes the same order — at S1 the fence row held and the adopt row free, from S2 both — and holds nothing after a refusal', async () => {
+  it('LOCK ORDER 5b: the CLAIM (adopt on) takes the same order — at S1 the fence row held and the adopt row free, from S2 both — and holds nothing after a refusal', async () => {
     await adoptableToS4(A)
     const probe = async (table: string): Promise<'held' | 'free'> => {
       const c = await tdb.pool.connect()
@@ -1886,7 +1886,7 @@ suite('G4-16f — the adopt protocol triggers: statement shapes, the schema life
     // writer released at once), through the environment.
     const ITERATIONS = envNumber('G416F_X12_ITERATIONS', { fallback: 25, minimum: 1, maximum: 100_000, integer: true })
     const JITTER_MS = envNumber('G416F_X12_JITTER_MS', { fallback: 6, minimum: 0, maximum: 1_000 })
-    // G4-16f C6-1: the shadow verify joins them (fence row, then adopt row,
+    // the model-epoch design C6-1: the shadow verify joins them (fence row, then adopt row,
     // under the mutex), so A must get past its precheck.
     await adoptableToS4(A)
     const shadowStages: string[] = []
@@ -1993,14 +1993,14 @@ suite('G4-16f — the adopt protocol triggers: statement shapes, the schema life
           await withAdoptSavepoint(tx, A, () => updateAdoptTopology(tx, A, fixtureTopology(`d${i}`)))
           await assertReadModelWriteFence(tx, A, FENCE)
         }) })().catch(record('delta')),
-        // G4-16f C6-1: a shadow verify-and-adopt (rolled back). Its own
+        // the model-epoch design C6-1: a shadow verify-and-adopt (rolled back). Its own
         // failures are verdicts, not throws: an `error` verdict (40P01,
         // 55P03, anything) is recorded as an error here.
         (async () => { await jitter(); const v = await verifyAdoptShadow(tdb.pool, A, shadowInput())
           shadowStages.push(v.stage)
           if (v.verdict === 'error') errors.push({ op: 'shadow', code: v.reason ?? undefined, message: String(v.detail) })
         })(),
-        // G4-16f C6-2a (A8): the CLAIM (`claimAdopt`, adopt on) — the same
+        // the model-epoch design C6-2a (A8): the CLAIM (`claimAdopt`, adopt on) — the same
         // S1-S5 path, refused at S4 on this unsealed fixture, every lock of
         // the verify taken under contention; an `error` verdict is an error.
         (async () => { await jitter(); const v = await claimAdopt(tdb.pool, A, { ...shadowInput(), instanceId: FENCE, stillClaiming: () => true })
@@ -2499,7 +2499,7 @@ suite('G4-16f — the fence mark the lock-order check reads: tokens, savepoints,
   })
 })
 
-describe('G4-16f C6b — adopt plane v2 without a database', () => {
+describe('the model-epoch design C6b — adopt plane v2 without a database', () => {
   it('adoptPostureText maps each flag to its own label, over all 16 combinations', () => {
     const seen = new Set<string>()
     for (let bits = 0; bits < 16; bits += 1) {
@@ -2527,7 +2527,7 @@ describe('G4-16f C6b — adopt plane v2 without a database', () => {
   })
 })
 
-describe('G4-16f C2 — adopt bookkeeping without a database', () => {
+describe('the model-epoch design C2 — adopt bookkeeping without a database', () => {
   it('recordAdoptWatermarks certifies only when EVERY sample equals both the current and the durable heads', async () => {
     const calls: unknown[][] = []
     const tx = { query: async (_text: string, params: unknown[]) => { calls.push(params); return { rows: [], rowCount: 0 } } }

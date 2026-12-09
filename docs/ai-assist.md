@@ -232,7 +232,7 @@ stage. "Read" means `GET`/`HEAD`; every other method is a write.
 | `model:write` | writes on `/api/ai/*` (`chat`, `run`, the tool door for model-write tools, deleting a conversation); `POST /api/landscapes/:id/versions`, `PUT …/default-version`, `POST …/drafts/:draftId/merge` |
 | `drafts:write` | `POST /api/landscapes/:id/drafts`, `PATCH …/drafts/:draftId`; the tool door for `create_draft`, and for model-write tools **when the call's workspace is a draft** |
 | `comments:write` | the tool door for `reply_to_comment` and `resolve_comment` |
-| `mcp` | alias: the four scopes above, bounded to `/api/ai/*` — exactly the V0-01 reach (every method on `/api/ai/*`, nothing else) |
+| `mcp` | alias: the four scopes above, bounded to `/api/ai/*` — exactly the security hardening reach (every method on `/api/ai/*`, nothing else) |
 
 Scopes are orthogonal: `model:write` does not include reading, so mint
 `["model:read", "model:write"]` for a read-write integration. **Tools are
@@ -248,7 +248,7 @@ holds for the tool door, every tool call inside `chat`/`run`, and `/mcp`
 one answers **400** `unknown_scope` with the `unknown` list; a non-array or an
 empty list answers 400). Without `scopes` the token carries `["mcp"]`, as
 before, and OAuth grants always carry `["mcp"]`. Stored scopes are kept as
-given (an alias is not expanded at rest). Before V0-07 the code minted only
+given (an alias is not expanded at rest). Before the security hardening the code minted only
 `mcp` (also the column default), which the alias covers, so no data
 migration is needed; a row carrying any other value grants only the catalog
 scopes it names and nothing for the rest (deny-by-default).
@@ -272,7 +272,7 @@ revoked the old pair mints a new one, a concurrent reuse gets
 endpoint for revoking another user's token exists yet (deactivating the user
 or bumping an epoch still ends their tokens, see below).
 
-**Lifetime and revocation (V0-06).** A new PAT **expires after 90 days** by
+**Lifetime and revocation.** A new PAT **expires after 90 days** by
 default. An org admin can change that with the org setting
 `aiTokenMaxDays` (`PATCH /api/orgs/:orgId` with `{ "settings": { "aiTokenMaxDays": 30 } }`,
 integer 1–365, clamped; unset = 90). That value is both the default lifetime
@@ -280,7 +280,7 @@ and the **ceiling**: `POST /api/me/ai-tokens` accepts `expiresInDays` only up
 to it (a shorter expiry is fine; a longer one answers **400**
 `expires_too_long` with `maxDays`; `0`/negative no longer mean "never
 expires"). Changing the setting never alters tokens already minted. Tokens
-minted before V0-06 keep their stored expiry, which may be none.
+minted before the security hardening keep their stored expiry, which may be none.
 
 Bearer tokens follow the session rules on **every** request (the bridge and
 `/mcp` both go through `verifyBearerIdentity`): the token is refused (401) when
@@ -339,7 +339,7 @@ Zero business logic — proxies `GET /api/ai/tools?format=mcp` and
 - Bearer tokens are scope-limited, deny-by-default (see "Adapters for AI
   agents"); `bearerAuth.scopes.test.ts` pins it, including dot-segment,
   encoded-separator and case variants; `tokenScopes.test.ts` pins the catalog
-  (and `mcp` = the V0-01 reach), `bearerAuth.fineScopes.test.ts` the tool
+  (and `mcp` = the security hardening reach), `bearerAuth.fineScopes.test.ts` the tool
   gate end to end.
 - `executeAiTool` enforces the write gate centrally; `resolveAiToolCtx` applies
   the same canonical-workspace read gates as `/api/model/*`. Below `AUTH=on`

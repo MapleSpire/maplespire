@@ -20,7 +20,7 @@ import type { WorkspaceKey } from './projector.js'
 import type { Queryable } from './types.js'
 
 /**
- * LATE WRITES TO A FOLDED HEAD (G4-16b phase 4, step 4).
+ * LATE WRITES TO A FOLDED HEAD.
  *
  * A folded head is no longer listed, so the projector does not watch it
  * (`ordinaryChainFold.ts` detaches it) and a cold build never attaches it. A
@@ -47,7 +47,7 @@ import type { Queryable } from './types.js'
  * a change is in that Repo's handle before its chunk is saved. So the head
  * loaded (or already resident) holds every arrival up to the one read.
  *
- * THE HANDOVER RESIDUAL (G4-16d) and its re-check. During an ownership
+ * THE HANDOVER RESIDUAL and its re-check. During an ownership
  * handover the OLD owner's fenced save is a second writer: its statement
  * snapshot can predate the new fence (`automergeStorage.ts` deliberately does
  * not lock the ownership row), so it draws its sequence x, and COMMITS, after
@@ -85,7 +85,7 @@ import type { Queryable } from './types.js'
  *      whose backend goes on — `pg_stat_activity` shows it with that `xact_start`, on a
  *      connection of the old process's storage-write pool. Exact on two
  *      conditions: the old owner runs a version that tags that pool (a cell
- *      from before G4-16d writes untagged, and for that one handover only the
+ *      from before the large-workspace read-model work writes untagged, and for that one handover only the
  *      delay guards), and it connects as the SAME role (or this role holds
  *      `pg_read_all_stats`): another role's `xact_start` reads NULL and is not
  *      counted. A save starting after the fence is refused (2);
@@ -165,7 +165,7 @@ import type { Queryable } from './types.js'
  * moves.
  *
  * PAST `retain_until` the row is still polled while it holds an arrival above
- * its watermark (G4-16c). A write that lands shortly before the retention
+ * its watermark. A write that lands shortly before the retention
  * ends, while its forward is on its backoff or no projector is attached, is
  * otherwise never carried — and GC, which keeps exactly such a head
  * (`foldedArrivalPendingSql`), would keep it for ever. Once carried, the
@@ -198,8 +198,7 @@ export function ordinaryFoldArrivalPollMs(env: Readonly<Record<string, string | 
 }
 
 /** Delay of the handover re-check after attach,
- * `AM_ORDINARY_FOLD_HANDOVER_RECHECK_MS`; 0 disables it (the G4-16d residual
- * is then open again). See THE HANDOVER RESIDUAL above. */
+ * `AM_ORDINARY_FOLD_HANDOVER_RECHECK_MS`; 0 disables it. See THE HANDOVER RESIDUAL above. */
 export function ordinaryHandoverRecheckMs(env: Readonly<Record<string, string | undefined>> = process.env): number {
   return envNumber('AM_ORDINARY_FOLD_HANDOVER_RECHECK_MS', {
     fallback: 120_000, minimum: 0, maximum: 3_600_000, integer: true,

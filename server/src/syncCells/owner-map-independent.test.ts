@@ -28,7 +28,7 @@ function held<T>() {
 }
 afterEach(() => vi.useRealTimers())
 
-describe('independent T-12b map controls', () => {
+describe('independent an earlier change map controls', () => {
   it('the real default monotonic age includes 3050 ms awaiting the initial response', async () => {
     const reply = held<ReadonlyMap<number, SyncCellOwnerRoute>>(), entered = held<void>()
     const config = ownerRouteMapConfig({})

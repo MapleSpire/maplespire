@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * Security exceptions that EXPIRE (V0-12).
+ * Security exceptions that EXPIRE.
  *
  * `security-exceptions.yml` is the only place a scanner finding may be waived.
  * Each entry names the tool, the finding id, why, who owns it and the last day

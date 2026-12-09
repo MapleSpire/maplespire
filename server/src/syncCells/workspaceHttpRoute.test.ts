@@ -417,7 +417,7 @@ describe('the admission gate is a SUPERSET of what Express routes', () => {
     }
   })
 
-  it('Express serves the AI tool door with the NAME decoded and case-PRESERVED — the premise of its predicate (B2-10a)', async () => {
+  it('Express serves the AI tool door with the NAME decoded and case-PRESERVED — the premise of its predicate', async () => {
     // The door's parameter is the tool name, and the registry looks it up in a
     // `Map`. So the gate has to claim every spelling that reaches the handler
     // AS `create_draft` and none that reaches it as something else. What
@@ -488,7 +488,7 @@ describe('the admission gate is a SUPERSET of what Express routes', () => {
  * on a NON-CANONICAL spelling, which is the only kind that exercises the
  * disagreement.
  */
-describe('the write families reach the owner WITH their body (B2-5)', () => {
+describe('the write families reach the owner WITH their body', () => {
   const servers: Server[] = []
   afterEach(async () => {
     while (servers.length) {
@@ -693,7 +693,7 @@ describe('the write families reach the owner WITH their body (B2-5)', () => {
     await expect(aiDoor.json()).resolves.toEqual({ servedBy: 'owner' })
   }, 30_000)
 
-  it('the two CREATION doors are placed on the landscape DEFAULT the lookup returns (B2-5d)', async () => {
+  it('the two CREATION doors are placed on the landscape DEFAULT the lookup returns', async () => {
     for (const pathname of ['/api/landscapes/L-1/drafts', '/API/landscapes/L-1/versions/']) {
       const cell = await landingCellFor({
         resolveLandscapeDefault: async (_db, landscapeId) => {
@@ -722,7 +722,7 @@ describe('the write families reach the owner WITH their body (B2-5)', () => {
     expect(cell.received).toEqual([])
   })
 
-  it('the three AI tool doors are placed on the key their BODY names and reach the owner WITH that body (B2-10a)', async () => {
+  it('the three AI tool doors are placed on the key their BODY names and reach the owner WITH that body', async () => {
     // create_draft, on the encoded spelling only the predicate accepts, keyed
     // on the landscape DEFAULT — never on the merged draft the body names as
     // its workspace or its source.
@@ -780,7 +780,7 @@ describe('the write families reach the owner WITH their body (B2-5)', () => {
     expect(defaulted.received[0]!.body).toEqual({ input: { label: 'x' } })
   })
 
-  it('an ORDINARY tool reaches the owner on its BODY\'s key, with its body, and no fork lookup runs (B2-10d1)', async () => {
+  it('an ORDINARY tool reaches the owner on its BODY\'s key, with its body, and no fork lookup runs', async () => {
     // These four are placed on the owner; run on the landing cell,
     // `create_model_object` would answer 200 over a write the storage fence
     // then refused. The two lookups still throw if touched: the generic key is read from the
@@ -807,7 +807,7 @@ describe('the write families reach the owner WITH their body (B2-5)', () => {
     }
   })
 
-  it('THE BENCH BYPASS (B2-10c): armed, the header serves the tool door locally; unarmed, it is REFUSED 400', async () => {
+  it('THE BENCH BYPASS: armed, the header serves the tool door locally; unarmed, it is REFUSED 400', async () => {
     // A BUTTON THAT GOVERNS NOTHING IN PRODUCTION, and the three arms here are
     // the three constraints that make that true: the env var, the surface, and
     // — the one that matters most — that an unarmed cell REFUSES rather than

@@ -32,7 +32,7 @@ import { readOrdinaryHeadRetirement } from './readModel/ordinaryHeadForwarding.j
 import type { WorkspaceKey } from './readModel/projector.js'
 
 /**
- * G4-16c — what keeps a RETIRED ordinary write head alive through a real,
+ * the large-workspace read-model work — what keeps a RETIRED ordinary write head alive through a real,
  * DESTRUCTIVE GC pass, end to end, against a real PostgreSQL.
  *
  * `gc.test.ts` pins the folded-head root with a fake pool that models its
@@ -716,7 +716,7 @@ suite('G4-16c — a retired ordinary head through a real destructive GC pass (Po
     expect((await db.pool.query('SELECT 1 FROM read_model_document_watermarks WHERE document_id = $1', [doc])).rowCount).toBe(0)
   }, 60_000)
 
-  it('the sweep removes a swept document\'s adopt watermark and cached sealed-product extract (entities by cascade), and keeps a live document\'s (G4-16f)', async () => {
+  it('the sweep removes a swept document\'s adopt watermark and cached sealed-product extract (entities by cascade), and keeps a live document\'s', async () => {
     const ws = await workspace(res.repo(storageRepo()))
     const doc = await orphan(ws.repo)
     // The control: a document the sweep keeps (the workspace's root).

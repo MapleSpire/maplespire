@@ -185,7 +185,7 @@ export interface WriteGateOptions {
   /** What a MISSING landscape row means. 'allow' (default) keeps the historical
    * contract for `/api/landscapes/*` endpoints, whose own lookup 404s. 'deny' is
    * for callers that act on a row which merely REFERENCES a landscape — share
-   * links (V0-03): a share of a deleted landscape has no owner to check write
+   * links: a share of a deleted landscape has no owner to check write
    * against, so it is refused with a 404 instead of falling through. Applies
    * wherever the gate evaluates (stages 'dual' and 'on' with claims); stage
    * 'off', claim-less requests and platform admins return before the lookup. */
@@ -247,7 +247,7 @@ async function requireWorkspaceWrite(
       } else if (ownerOrgId) {
         // No scope row at all (pre-backfill edge): fail closed for members,
         // but an org admin of the owning org still writes.
-        // …if the org's Entra tenant policy admits them (V0-02).
+        // …if the org's Entra tenant policy admits them.
         canWrite = (await orgRoleIfAdmitted(pool, ownerOrgId, claims.userId)) === 'admin'
       }
     }

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * The T-SUM-0 harness's Playwright config: ONE spec, no retry, a JSON report
+ * The summary-workspace boot work harness's Playwright config: ONE spec, no retry, a JSON report
  * the harness judges (`scripts/e2e-summary-visibility.mjs`, `judgeReport`).
  *
  * Retries are 0 on purpose: a retry would turn a projection that is late on

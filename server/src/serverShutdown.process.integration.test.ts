@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF (4) — ONE SIGTERM to the REAL server (`src/index.ts`, its own
+ * the diagram-definition fixes (4) — ONE SIGTERM to the REAL server (`src/index.ts`, its own
  * process, a fresh database) while a "browser" holds what a page holds: the
  * Automerge WebSocket, the read-model SSE stream (`/api/model/cache/events`)
  * and an idle keep-alive connection. A manual test measured `outcome=forced-exit`

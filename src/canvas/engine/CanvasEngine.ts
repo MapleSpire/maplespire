@@ -1154,7 +1154,7 @@ export class CanvasEngine {
     this.scheduleRender()
   }
 
-  /** G4-16f "Show in diagram": the objects whose offline edit the
+  /** the model-epoch design "Show in diagram": the objects whose offline edit the
    * current epoch overrode get a view-only outline (no document change). */
   setOverrideHighlightIds(objectIds: ReadonlySet<string>) {
     if (
@@ -3540,7 +3540,7 @@ export class CanvasEngine {
 
     this.renderSmartGuides(ctx)
 
-    // G4-16f: the overridden-edit highlight, in its own pass above the
+    // the overridden-edit highlight, in its own pass above the
     // objects so focus / tag dimming never fades it.
     if (this.overrideHighlightIds.size > 0) {
       this.renderOverrideHighlights(ctx, visibleObjects, visibleConnections)
@@ -5549,7 +5549,7 @@ export class CanvasEngine {
   }
 
   /**
-   * The view-only highlight of the overridden offline edits (G4-16f): a
+   * The view-only highlight of the overridden offline edits: a
    * dashed outline 10 px around each object, a History
    * corner badge so it never relies on colour alone, and a dashed trace over
    * each affected connection. Full opacity; line width, dash and badge are

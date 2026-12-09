@@ -28,7 +28,7 @@ import type { WorkspaceKey } from './projector.js'
  *  4. `ProjectorStaticWorkspaceError`;
  *  5. `ColdBuildQueueFullError`;
  *  6. `ColdBuildAdmissionStoppedError`;
- *  7. `ProjectorCompactionInProgressError` (T-VANISH): a compaction is
+ *  7. `ProjectorCompactionInProgressError`: a compaction is
  *     folding the workspace and admits no start but its own re-attach.
  *
  * Cases 3-7 are deliberately not logged with a stack (that would be one warning
@@ -123,7 +123,7 @@ export type WarmupFailureClass = {
  * lands in the fallback below as `{expected: false}`, which restores one
  * `console.error` per request. Making that a compile error would need a shared
  * abstract base on the five classes. (The fifth, the compaction window of
- * T-VANISH, was added by hand: that is the limitation.) `isExpectedRefusal` (wired in `index.ts`)
+ * the vanished-objects fix, was added by hand: that is the limitation.) `isExpectedRefusal` (wired in `index.ts`)
  * derives from this function so the list exists once.
  */
 export function classifyWarmupFailure(error: unknown): WarmupFailureClass {

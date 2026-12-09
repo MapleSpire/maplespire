@@ -1076,7 +1076,7 @@ describe('SyncCellOwnershipCoordinator', () => {
     await coordinator.stop()
   })
 
-  it('G4-16f: renewal REFRESHES the observed expiry — once per interval, batched, never on every renewal', async () => {
+  it('the model-epoch design: renewal REFRESHES the observed expiry — once per interval, batched, never on every renewal', async () => {
     const redis = new FakeRedis()
     const pool = fakePool()
     const refreshes: Array<{ text: string; values: unknown[] }> = []
@@ -1531,7 +1531,7 @@ describe('SyncCellOwnershipCoordinator', () => {
     }
   })
 
-  it('T-12b withdraws forwarding readiness when MGET fails while Redis remains ready', async () => {
+  it('an earlier change withdraws forwarding readiness when MGET fails while Redis remains ready', async () => {
     vi.useFakeTimers()
     // Fake timers replace Date, not the perf_hooks clock used by the map.
     const monotonic = vi.spyOn(performance, 'now').mockImplementation(() => Date.now())
@@ -1571,7 +1571,7 @@ describe('SyncCellOwnershipCoordinator', () => {
     }
   })
 
-  it('T-12b renews an acquired partition while the first routing sample is suspended', async () => {
+  it('an earlier change renews an acquired partition while the first routing sample is suspended', async () => {
     vi.useFakeTimers({ now: 1000 })
     const redis = new FakeRedis()
     const entered = deferred()
@@ -1604,7 +1604,7 @@ describe('SyncCellOwnershipCoordinator', () => {
     }
   })
 
-  it('T-12b waits for a release begun after the prune before reacquiring a partition', async () => {
+  it('an earlier change waits for a release begun after the prune before reacquiring a partition', async () => {
     vi.useFakeTimers()
     const redis = new FakeRedis()
     const { coordinator, worker, internals } = withPartitionWorker(redis, fakePool(), () => 1000)
@@ -1676,7 +1676,7 @@ describe('SyncCellOwnershipCoordinator', () => {
     }
   })
 
-  it('T-12b joins a creation admission and its exact-token cleanup before stop returns', async () => {
+  it('an earlier change joins a creation admission and its exact-token cleanup before stop returns', async () => {
     vi.useFakeTimers()
     const entered = deferred()
     const resume = deferred()

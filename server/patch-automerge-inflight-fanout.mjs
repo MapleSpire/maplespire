@@ -48,7 +48,7 @@ const after = `                                if (!preparedHeads.every(head => 
 
 /** The native None/reset ordering is version-specific; upgrades need a review.
  * So is what `src/readModel/ordinaryHeadForwarding.ts` (the retired-head
- * forward plan, G4-16) relies on: `getChangeMetaByHash` null for a QUEUED
+ * forward plan, the large-workspace read-model work) relies on: `getChangeMetaByHash` null for a QUEUED
  * hash (as `hasHeads`), `getChangesMeta(heads)` listing exactly the changes
  * after `heads`, `diffPath` on an object id returning ABSOLUTE paths in
  * `A.diff`'s order for field edits, and `getWithType` / `materialize` at

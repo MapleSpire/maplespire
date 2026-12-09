@@ -204,7 +204,7 @@ describe('Automerge drain failure propagation', () => {
     // executable helper tests by checking that the boot-time consumer uses it.
     const server = readFileSync(new URL('./automergeServer.ts', import.meta.url), 'utf8')
     const index = readFileSync(new URL('./index.ts', import.meta.url), 'utf8')
-    // T-ZEROWM-2: the sequence lives in serverShutdown.ts; index.ts hands it
+    // the sequence lives in serverShutdown.ts; index.ts hands it
     // the resources (the ownership release among them).
     const sequence = readFileSync(new URL('./serverShutdown.ts', import.meta.url), 'utf8')
     expect(server).toContain('await drainAutomergeResources({')

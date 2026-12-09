@@ -55,7 +55,7 @@ afterEach(async () => {
   expect(timers).toBe(0)
 })
 
-describe('durable content activity witness (T-14b)', () => {
+describe('durable content activity witness', () => {
   it('has three typed verdicts and exposes facts only after narrowing away unknown', () => {
     expectTypeOf<ActivityVerdict['kind']>().toEqualTypeOf<'active' | 'idle' | 'unknown'>()
     expectTypeOf<ActivityVerdict>().extract<{ kind: 'unknown' }>().toHaveProperty('reason')

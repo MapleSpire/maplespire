@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-1 — the server-only FOLD of a client's registry inbox into the
+ * the server-owned registry — the server-only FOLD of a client's registry inbox into the
  * workspace's registry head chain.
  *
  * This module is the PURE half: given what an inbox holds, what this inbox

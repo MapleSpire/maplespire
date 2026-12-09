@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ZEROWM-2 (4) — the ORDINARY plane's `stop()` releases its residency
+ * the zero-watermark fixes (4) — the ORDINARY plane's `stop()` releases its residency
  * leases WITHOUT draining the passes in flight (`projectorService.ts`, the
  * returned stop). A shard pass held past the stop commits after its head was
  * evicted; its `readCurrentHeads` answers null and, before this fix, it wrote
@@ -21,7 +21,7 @@
  * `READ_MODEL_ADOPT=on` the next attach ADOPTS that row (`adoptRefusal`
  * reads no shard certificate), seeds the head at those heads, finds its live
  * heads equal, runs no pass — and the 0 refuses the absence proof for good on
- * a quiet workspace (T-ZEROWM-2).
+ * a quiet workspace.
  *
  * Real projector, real `AutomergeResidencyLeases`, real Repo on the real
  * `PostgresStorageAdapter`, real PostgreSQL. ONE pool hook holds the

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-VANISH: the window a compaction's fold opens in `ProjectorFleet`
+ * the window a compaction's fold opens in `ProjectorFleet`
  * (`release(key, 'compaction')` → `endCompactionWindow`), and what each
  * caller of `ensure` does with its refusal. DB-free: the fleet's build is a
  * double (`startProjector`), so what is counted is which starts RAN.
@@ -67,7 +67,7 @@ function fleetWith(startProjector: StartDouble, extra: { compactionWindowMaxMs?:
   })
 }
 
-describe('ProjectorFleet — the compaction window (T-VANISH)', () => {
+describe('ProjectorFleet — the compaction window', () => {
   it('refuses every start but the compaction\'s own { adopt: false } while the fold\'s window is open, and admits them again once it closes', async () => {
     const { startProjector } = builds()
     const fleet = fleetWith(startProjector)
@@ -196,7 +196,7 @@ describe('ProjectorFleet — the compaction window (T-VANISH)', () => {
   })
 })
 
-describe('LiveWorkspaceResidency — a frame inside the compaction window (T-VANISH)', () => {
+describe('LiveWorkspaceResidency — a frame inside the compaction window', () => {
   it('counts the refusal, does not throttle the next frame, and makes the workspace resident on the first frame after the window', async () => {
     const { startProjector } = builds()
     const fleet = fleetWith(startProjector)

@@ -16,7 +16,7 @@ import type { PoolClient } from 'pg'
 import type { MetricSample } from '../runtime/metrics.js'
 
 /**
- * G4-16j, owner decision of 19/11/2026 (option b): the DIRECT witness of a
+ * the large-workspace read-model work, owner decision of 19/11/2026 (option b): the DIRECT witness of a
  * roll stopped between S6b and S7 — its `read_model_model_epochs` row still
  * `repointing` — read from the database on a cadence, whether or not a tab
  * is open. The hop-cycle gauge (`epochHopTelemetry.ts`) needs three hop
@@ -55,7 +55,7 @@ import type { MetricSample } from '../runtime/metrics.js'
  * that owns the workspace (every cell when ownership is off), so it is not
  * repeated per cell.
  *
- * COST AND BOUNDS (G4-16j). One query per sample on the partial
+ * COST AND BOUNDS. One query per sample on the partial
  * unique index `idx_read_model_model_epochs_in_flight` (`state IN
  * ('preparing', 'prepared', 'repointing')`, at most one row per workspace),
  * pinned by the PostgreSQL integration test, plus the `versions` primary

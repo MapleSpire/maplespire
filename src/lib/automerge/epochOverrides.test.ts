@@ -18,7 +18,7 @@ import {
   type OverrideRow, type ReplicaView,
 } from './epochOverrides'
 
-/** G4-16f: the batch re-apply's pure half. */
+/** the batch re-apply's pure half. */
 const row = (id: string, path: Array<string | number>, late: unknown, current: unknown, reason = 'leaf'): OverrideRow => ({
   id, entityKind: String(path[0]).replace(/s$/, ''), entityId: typeof path[1] === 'string' ? path[1] : null, path, reason,
   lateValue: late, currentValueAtForward: current, currentHeadsAtForward: ['h'], targetDoc: 'T', state: 'pending', createdAt: '2026-11-14T00:00:00Z',

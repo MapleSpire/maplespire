@@ -198,7 +198,7 @@ proves each cell answers `/api/ready` on its published port before the gate runs
 — a container that is up and never listens is what a missing `target: runtime`
 looks like, and it cost a day once.
 
-### What the active-active leg asserts about a ROUTED WRITE (task B2-5)
+### What the active-active leg asserts about a ROUTED WRITE
 
 Every other assertion in that leg is a GET or a bodyless POST, and that gap is
 how a defect shipped: the admission gate normalised the pathname while the
@@ -269,7 +269,7 @@ through `/api/automerge/root`. That was the first attempt and it answers 403 for
 a few seconds, because `workspaceKeySets` caches the RBAC key set and a version
 minted moments ago is not in it yet. Real behaviour, unrelated to placement.
 
-### And the two CREATION doors, routed to the default version's owner (task B2-5d)
+### And the two CREATION doors, routed to the default version's owner
 
 `POST /api/landscapes/:id/drafts` and `POST /api/landscapes/:id/versions` fork
 the landscape's documents BEFORE the new version has a row — the bootstrap
@@ -277,7 +277,7 @@ family — and B2-5d fences every such write under the lease of the landscape's
 **default** version (the only lease-able key: the target has no row, and a
 source named in the body may be a merged draft no cell can ever lease). A
 request landing on the cell that does not hold that lease is therefore proxied
-to the one that does, never refused (D41). The leg POSTs both doors to the
+to the one that does, never refused. The leg POSTs both doors to the
 non-owner, requires `route: proxied` with a returned id, and reads the
 bench's own witness through `psql`: **six rows** in
 `automerge_document_workspace` for the returned version — the twin of an empty
@@ -308,14 +308,14 @@ on the same two-cell fixture). `/mcp` still executes where it lands.
 
 Only the `smoke` mode of the load gate is wired. Its `soak` (2 h minimum) and
 `endurance` (8 h) modes stay manual and are not a capacity qualification; those
-belong to T-G4, and `capacityCertified` stays false without them.
+belong to an earlier change, and `capacityCertified` stays false without them.
 
 **Three of the four legs were RED when this was wired** (2026-09-03), each
 measured red at both the head of the branch and its parent, so none of it was
 recent: `failover` reported `drainedSockets: 0` where the gate wants 1 (task
-T-G1a), `redis-failover` saw neither cell fail closed within 20 s of a total
-Redis outage (task T-G1b), and `load-soak` never projected its seeded overlay
-batch (task T-G1c). They are wired red on purpose. Nothing had run them, which
+an earlier change), `redis-failover` saw neither cell fail closed within 20 s of a total
+Redis outage, and `load-soak` never projected its seeded overlay
+batch. They are wired red on purpose. Nothing had run them, which
 is how all three got there — and a permanently red nightly is only better than
 an unrun one for as long as somebody is closing those three tasks. Check them
 before trusting this paragraph; nothing makes it go stale on its own.

@@ -13,13 +13,13 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-2 exit (2) — the measurement instrument, NOT a CI gate.
+ * the arrival-watermark work exit (2) — the measurement instrument, NOT a CI gate.
  *
  * Against ONE running server (the stack `scripts/e2e-summary-visibility.mjs
  * --stack-only` stands up), as the bootstrap platform admin:
  *
  *  1. create a landscape and seed it to OBJECTS objects with the rehearsal
- *     seeder (`publishRehearsalBases`, the G4-7 / G4-16h shape: base shards
+ *     seeder (`publishRehearsalBases`, the capacity bench / the large-workspace read-model work shape: base shards
  *     of 512 behind the original writer head), and wait until the ORDINARY
  *     projector answers the durability witness fresh with every object;
  *  2. promote it through `POST /api/platform/workspace/promote-summary`

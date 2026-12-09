@@ -29,7 +29,7 @@ const keys = (count: number): WorkspaceKey[] =>
     versionId: `version-${index % 5}`,
   }))
 
-describe('placement divergence gate (T-10a)', () => {
+describe('placement divergence gate', () => {
   it('counts a divergent placement at partitionCount=2', () => {
     // 24 keys, and the injected mapping agrees with the hash on 23 of them. The
     // one it disagrees about is chosen by INDEX rather than by value, so the

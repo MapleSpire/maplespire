@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * Security scan runner (V0-12): SCA, SAST, secrets, IaC.
+ * Security scan runner: SCA, SAST, secrets, IaC.
  *
  *   node scripts/security-scan.mjs                 # every scanner; a missing one FAILS
  *   node scripts/security-scan.mjs --allow-missing # laptop mode: missing = SKIPPED + INCOMPLETE

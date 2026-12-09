@@ -170,7 +170,7 @@ describe('checkShareAudienceAccess', () => {
     expect(await checkShareAudienceAccess(db, { ...share, allowedEmailDomain: null }, claims())).toBe('forbidden')
   })
 
-  it('domain: an unverified Microsoft email never satisfies the domain (V0-02 / nOAuth)', async () => {
+  it('domain: an unverified Microsoft email never satisfies the domain', async () => {
     const { checkShareAudienceAccess } = await import('./shares.js')
     const share = { audience: 'domain' as const, orgId: null, allowedEmailDomain: 'montreal.ca' }
     const entra = 'https://login.microsoftonline.com/common/v2.0'
@@ -178,7 +178,7 @@ describe('checkShareAudienceAccess', () => {
     // Any tenant can present this address: the IdP did not vouch for it.
     queryMock.mockResolvedValueOnce({ rows: [{ email: 'jean@montreal.ca', issuer: entra, email_verified: false }] })
     expect(await checkShareAudienceAccess(db, share, claims())).toBe('forbidden')
-    // Unknown (signed in before V0-02 recorded it) is refused too.
+    // Unknown (signed in before the security hardening recorded it) is refused too.
     queryMock.mockResolvedValueOnce({ rows: [{ email: 'jean@montreal.ca', issuer: entra, email_verified: null }] })
     expect(await checkShareAudienceAccess(db, share, claims())).toBe('forbidden')
     // Control: `xms_edov`/`email_verified` recorded true → the domain decides.
@@ -472,7 +472,7 @@ describe('checkShareRateLimit', () => {
   })
 })
 
-describe('parseShareUpdate (PATCH /api/shares/:token body, V0-03)', () => {
+describe('parseShareUpdate (PATCH /api/shares/:token body, the security hardening)', () => {
   it('accepts every field the client sends, and an empty body', async () => {
     const { parseShareUpdate } = await import('./shares.js')
     expect(parseShareUpdate({})).toEqual({ ok: true, value: {} })

@@ -270,7 +270,7 @@ const AI_WRITE_TOOLS: ReadonlyArray<readonly [string, ToolClassification, string
   ['remove_technology', 'body-key', 'model family (catalogTools)'],
 ]
 
-describe('T-B2 — every mutating route is classified', () => {
+describe('an earlier change — every mutating route is classified', () => {
   it('the scan finds the routes at all', async () => {
     // THE VACUITY CONTROL. A scan that matched nothing would make every
     // assertion below pass over an empty set.
@@ -420,7 +420,7 @@ describe('B2-10a — the AI tool door, tool by tool', () => {
     expect(forked).toEqual(['create_draft', 'create_version', 'merge_draft'])
   })
 
-  it('READS are placed too, and it is the LOOP that keeps them local (B2-10d1)', () => {
+  it('READS are placed too, and it is the LOOP that keeps them local', () => {
     // The generic entry places every name the door serves, reads included,
     // because filtering to `mode: 'write'` inside `syncCells/` would import the
     // AI registry and close a dependency cycle. A relayed read is a hop, not a

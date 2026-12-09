@@ -17,7 +17,7 @@ import { API_BASE } from '../api/base'
 import { withWorkspaceParams } from '../modelQuery/workspaceParams'
 
 /**
- * RE-APPLYING OVERRIDDEN OFFLINE EDITS (G4-16f) —
+ * RE-APPLYING OVERRIDDEN OFFLINE EDITS —
  * the browser half, pure where it can be.
  *
  * When the forwarder carries a late (offline) write into the current epoch

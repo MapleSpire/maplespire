@@ -17,7 +17,7 @@ import type { WorkspaceKey } from './projector.js'
 import type { Queryable } from './types.js'
 
 /**
- * OVERRIDE ROWS (G4-16f, the server half).
+ * OVERRIDE ROWS.
  *
  * The forwarder writes, in the SAME transaction that commits a forward, one
  * row per leaf where the current epoch won ("the current epoch wins"):

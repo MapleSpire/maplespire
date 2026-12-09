@@ -15,7 +15,7 @@
 import { plainOf } from '../../lib/automerge/epochOverrides'
 
 /** An overridden value as the review panel and the markers show it
- * (G4-16f): text as is, anything else as compact JSON, empty as a dash. */
+ *: text as is, anything else as compact JSON, empty as a dash. */
 export function displayValue(value: unknown): string {
   const plain = plainOf(value)
   if (plain === null || plain === undefined || plain === '') return '—'

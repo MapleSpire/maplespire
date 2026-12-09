@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ZEROWM-3 (2): the capped backoff of the static recoveries, and the
+ * the zero-watermark fixes (2): the capped backoff of the static recoveries, and the
  * bounded book of their per-document counts — dropping a document that backs
  * off must not let it restart with fast retries.
  */
@@ -24,7 +24,7 @@ import {
   StaticRetryBook, staticRetryBackoffMs, staticRetryDecision, staticRecoveryBackoffMetricSamples,
 } from './staticDeltaProjector.js'
 
-describe('T-ZEROWM-3 — staticRetryBackoffMs', () => {
+describe('the zero-watermark fixes — staticRetryBackoffMs', () => {
   it('doubles from the first backoff and is capped', () => {
     expect([0, 1, 2, 3, 4, 5, 6].map((step) => staticRetryBackoffMs(step, 30_000, 300_000)))
       .toEqual([30_000, 60_000, 120_000, 240_000, 300_000, 300_000, 300_000])
@@ -36,7 +36,7 @@ describe('T-ZEROWM-3 — staticRetryBackoffMs', () => {
   })
 })
 
-describe('T-ZEROWM-3 — staticRetryDecision', () => {
+describe('the zero-watermark fixes — staticRetryDecision', () => {
   // The projector's two policies (limits of 5: `withdrawnReopenLimit + 1`,
   // `zeroSweepMaxAttempts + 1`).
   const withdrawn = { backoffFrom: 6, loggedFrom: 6, firstMs: 30_000, capMs: 300_000 }
@@ -72,7 +72,7 @@ describe('T-ZEROWM-3 — staticRetryDecision', () => {
   })
 })
 
-describe('T-ZEROWM-3 — StaticRetryBook', () => {
+describe('the zero-watermark fixes — StaticRetryBook', () => {
   type Entry = { backingOff: boolean; n: number }
 
   it('is bounded, the oldest (least recently refreshed) dropped first', () => {
@@ -110,7 +110,7 @@ describe('T-ZEROWM-3 — StaticRetryBook', () => {
   })
 })
 
-describe('T-ZEROWM-3 — staticRecoveryBackoffMetricSamples', () => {
+describe('the zero-watermark fixes — staticRecoveryBackoffMetricSamples', () => {
   it('a counter per path and a gauge of the documents backing off, summed over projectors', () => {
     const [counter, gauge] = staticRecoveryBackoffMetricSamples([
       { withdrawnBackingOff: 1, zeroSweepBackingOff: 0 },

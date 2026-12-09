@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ORD-CREATE-LOSS — a colleague's diagram, created on an ORDINARY
+ * the concurrent-creation fix — a colleague's diagram, created on an ORDINARY
  * workspace, is deleted from the registry by THIS client's next write pass.
  *
  * Under boot-from-server an ordinary workspace's store is not re-projected
@@ -120,7 +120,7 @@ function fixture() {
 
 const registryIds = (shard: { doc: () => RegistryShard | undefined }) => Object.keys(shard.doc()?.diagrams ?? {}).sort()
 
-describe('T-ORD-CREATE-LOSS — a colleague\'s creation survives this client\'s write pass', () => {
+describe('the concurrent-creation fix — a colleague\'s creation survives this client\'s write pass', () => {
   beforeEach(async () => {
     kv.clear()
     const { __resetBootCachedRootFallbackForTest } = await import('./bridge')

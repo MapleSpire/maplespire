@@ -13,10 +13,10 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16h — the PROMOTED-TAKEOVER arm of the G4-7 rehearsal.
+ * the large-workspace read-model work — the PROMOTED-TAKEOVER arm of the capacity bench rehearsal.
  *
  * Operator summary promotion is the chosen remedy for the freshness cost of
- * a takeover (measured: 3 919–4 062 ms at 12 000 ordinary objects, G4-17).
+ * a takeover (measured: 3 919–4 062 ms at 12 000 ordinary objects, the capacity bench).
  * The rehearsal could not measure it: it refuses static workspaces. This arm
  * adds ONE promoted 12 000-object workspace to partition zero, next to the
  * ordinary 12 000-object hot workspace the rehearsal already seeds there, and
@@ -61,13 +61,13 @@ import { freshnessIdentityValid, isFreshWitness } from './sync-cell-rehearsal.mj
 
 /** The gate's variable; `sync-cell-bench.mjs --promoted-takeover=on` sets it. */
 export const PROMOTED_TAKEOVER_FLAG = 'SYNC_LOAD_PROMOTED_TAKEOVER'
-/** The control must be at least this slow, or it does not discriminate (G4-16h exit 3). */
+/** The control must be at least this slow, or it does not discriminate. */
 export const CONTROL_MIN_MS = 3_000
-/** The pre-committed threshold for the promoted arm, strict (G4-16h exit 4). */
+/** The pre-committed threshold for the promoted arm, strict. */
 export const PROMOTED_THRESHOLD_MS = 1_000
 /** `read_model_static_workspaces.source` written by the promotion primitive. */
 export const PROMOTED_STATIC_SOURCE = 'promoted'
-/** The object count both arms carry (G4-17). */
+/** The object count both arms carry. */
 export const ARM_OBJECTS = 12_000
 
 const finite = (value) => typeof value === 'number' && Number.isFinite(value)
@@ -80,7 +80,7 @@ export function parsePromotedTakeover(raw) {
   return 'on'
 }
 
-/** The arm lives inside the posture soak rehearsal (the G4-17 command) and
+/** The arm lives inside the posture soak rehearsal and
  * nowhere else: that is where the 12 000-object seed, the fresh workspaces and
  * the dedicated calibration exist. Refused before any I/O. */
 export function assertPromotedTakeoverConfig(config) {
@@ -110,7 +110,7 @@ export function expectedStaticWorkspaces(arm, config) {
 }
 
 /**
- * Was the promotion ACCEPTED? Anything else VOIDs the pass (G4-16h exit 1).
+ * Was the promotion ACCEPTED? Anything else VOIDs the pass.
  * Read from the route's own report (`POST /api/platform/workspace/promote-summary`):
  * HTTP 200, an apply, this workspace, no blocker, no OVERRIDDEN blocker (an
  * override is an operator waving a precondition through, not an accepted
@@ -334,7 +334,7 @@ export function judgePromotedTakeover({ promotion, ordinary, promoted, takeover 
   const promotedMs = promoted?.freshAfterTakeoverMs
   const censored = promoted?.censored === true
   if (!finite(ordinaryMs)) reasons.push('the control carries no freshAfterTakeoverMs')
-  // G4-16h measurement, 2026-11-21. A client edit issued after
+  // the large-workspace read-model work measurement, 2026-11-21. A client edit issued after
   // completedAt cannot be fresh before it is applied: an edit applied at or
   // after the threshold makes the threshold unreachable by construction, so
   // the instrument cannot judge it (measured: applied at 1 599–1 862 ms).

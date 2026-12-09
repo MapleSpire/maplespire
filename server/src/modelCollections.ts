@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * The server's ONE copy of the entity-family collection lists (V0-10).
+ * The server's ONE copy of the entity-family collection lists.
  *
  * The registry of record is the client's `src/lib/automerge/entityFamilies.ts`;
  * `server/` cannot import it (`rootDir: ./src`, see `modelMeta.ts`). Before

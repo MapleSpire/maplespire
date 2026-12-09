@@ -71,7 +71,7 @@ function world(over: Partial<CompactionReattachWiringDeps> = {}) {
   }
 }
 
-describe('wireCompactionReattach (G4-16f): what index.ts hands over, and what each piece is used for', () => {
+describe('wireCompactionReattach: what index.ts hands over, and what each piece is used for', () => {
   beforeEach(() => { vi.useFakeTimers({ now: 0 }) })
   afterEach(() => { vi.useRealTimers() })
 

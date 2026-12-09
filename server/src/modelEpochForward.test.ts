@@ -37,7 +37,7 @@ import {
 } from './modelEpochForward.js'
 
 /**
- * G4-16f — the epoch forward planner and applier, against real Automerge
+ * the model-epoch design — the epoch forward planner and applier, against real Automerge
  * 3.2.6, ported from the standalone probes that first measured it ("the
  * probe-2 matrix" and "probe 3" below). Every scenario runs with one FIXED
  * actor set and SEEDS random ones, so no result depends on an actor ordering.

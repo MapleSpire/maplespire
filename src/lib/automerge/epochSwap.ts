@@ -15,7 +15,7 @@
 import type { DocHandle } from '@automerge/automerge-repo'
 
 /**
- * The epoch hop's SWAP, made ATOMIC (G4-16f):
+ * The epoch hop's SWAP, made ATOMIC:
  * an ordered list of steps, each with its undo. When a step throws, the steps
  * that completed are undone in REVERSE order and the error is rethrown — so a
  * swap that fails after detaching the old listeners re-attaches the old

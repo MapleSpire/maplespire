@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * G4-16f P3p: a cold build merges the GIN pending lists ONCE, at its end,
+ * the model-epoch design P3p: a cold build merges the GIN pending lists ONCE, at its end,
  * inside its transaction, instead of every 4 MB (the server's
  * `gin_pending_list_limit`) as it inserts.
  *

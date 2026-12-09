@@ -81,7 +81,7 @@ export interface DecodeWait {
 }
 
 /** Who is waiting for the decoder. `background` (the sealed-product cache
- * writer, G4-16f) is served only when no `foreground` caller (a projection's
+ * writer, the model-epoch design) is served only when no `foreground` caller (a projection's
  * durable proof) is waiting: it yields at every reservation, never in the
  * middle of a decode. */
 export type DecodePriority = 'foreground' | 'background'
@@ -123,7 +123,7 @@ export class DurableHeadsDecoder {
   }
 
   /** The same strict decode, plus `field`'s value as JSON text, copied in
-   * the worker (G4-16f: a sealed product's entity map, `sealedProductCache`). */
+   * the worker (a sealed product's entity map, `sealedProductCache`). */
   async decodeField(
     documentId: string,
     chunks: readonly Uint8Array[],

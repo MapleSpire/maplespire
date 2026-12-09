@@ -26,7 +26,7 @@ import { publishOverlaySegment, type OverlayMetaLike } from './overlaySegments.j
 import { buildModelMeta } from './modelMeta.js'
 
 /**
- * G4-16f — MIXED VERSIONS on one ModelMeta, two real Repos over an
+ * the model-epoch design — MIXED VERSIONS on one ModelMeta, two real Repos over an
  * in-process link. The NEW writer is the server's real rotation write
  * (`publishOverlaySegment`, the rotator's one ModelMeta change). The OLD
  * build is represented by verbatim copies of its code before epochs, frozen
@@ -179,7 +179,7 @@ describe('mixed versions on one TEXT-ruled ModelMeta', () => {
     // On a text-ruled document the new writer writes the SAME text field the old one
     // did: one Automerge list, two concurrent edits, nothing else to reconcile.
     expect(merged.objectShardRefs).toBeUndefined()
-    // G4-16f: no later write cuts this document over in place (the in-place
+    // no later write cuts this document over in place (the in-place
     // cut-over is gone; an epoch builds a scalar-native successor instead):
     // it stays one text list, the old client's url in it.
     publishOverlaySegment(server, 'objects', repos[0]!.create({}).url)

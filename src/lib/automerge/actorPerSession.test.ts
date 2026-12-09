@@ -26,7 +26,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 /**
- * G4-16e step 1: WHICH client events make a new Automerge actor in a write
+ * WHICH client events make a new Automerge actor in a write
  * head? An ordinary head rotates at `AM_ORDINARY_HEAD_ROTATION_MAX_ACTORS`
  * (128) actors, so the answer decides whether rotation follows sessions or
  * edits.
@@ -160,7 +160,7 @@ async function serverHas(head: DocHandle<Head>, changes: number): Promise<void> 
   await vi.waitFor(() => expect(changesOf(head)).toBe(changes), { timeout: 10_000, interval: 10 })
 }
 
-describe('which client events make a new Automerge actor in a write head (G4-16e)', () => {
+describe('which client events make a new Automerge actor in a write head', () => {
   it('a page load is a new actor: N sessions writing one change each put N more actors in the head', async () => {
     const { repo: serverRepo, head } = await server()
     const storage = new MemoryStorage()

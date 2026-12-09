@@ -235,7 +235,7 @@ describe('a new registry shard is pointed at by the root only after the server h
     vi.restoreAllMocks()
   })
 
-  it('T-SUM-1 defect (a): a diagram created OFFLINE on an ordinary workspace promoted meanwhile reaches an inbox after the summary reload', async () => {
+  it('the server-owned registry defect (a): a diagram created OFFLINE on an ordinary workspace promoted meanwhile reaches an inbox after the summary reload', async () => {
     // Session 1, CLASSIC, offline: the creation lands in a classic registry
     // shard the server never receives (and, once promoted, would fence).
     const ws = workspace()
@@ -314,7 +314,7 @@ describe('a new registry shard is pointed at by the root only after the server h
     return { ws, baseline, id, startBridge }
   }
 
-  it('T-SUM-1 defect (a), journal ABSENT: an own entry of a fenced baseline shard is RE-HOMED into an inbox, and the ledger lets it go', async () => {
+  it('the server-owned registry defect (a), journal ABSENT: an own entry of a fenced baseline shard is RE-HOMED into an inbox, and the ledger lets it go', async () => {
     const { ws, baseline, id, startBridge } = await offlineCreationInBaselineShard()
     mocks.fetchDiagramMeta.mockResolvedValue(undefined)
     createdRegistryShards = []
@@ -328,7 +328,7 @@ describe('a new registry shard is pointed at by the root only after the server h
     expect(read(ws.root).registryWriteUrl).toBeUndefined()
   })
 
-  it('T-SUM-1 C: from a ledger an OLDER build persisted (no `since`), the offline creation is still re-homed', async () => {
+  it('the server-owned registry C: from a ledger an OLDER build persisted (no `since`), the offline creation is still re-homed', async () => {
     const { ws, id, startBridge } = await offlineCreationInBaselineShard()
     const store = await memoryStore()
     const persisted = ((await store.get(DURABLE_LEDGER_KEY)) ?? []) as Array<Record<string, unknown>>
@@ -347,7 +347,7 @@ describe('a new registry shard is pointed at by the root only after the server h
   // serves has reached it (ids are minted by their creating browser; an
   // earlier re-homing folded it) — it is re-expressed, not pending work, so
   // the ledger lets the document go instead of holding "saving" for ever.
-  it('T-SUM-1 defect (a): an own CREATION the server already SERVES is not re-homed again, and the ledger lets the document go', async () => {
+  it('the server-owned registry defect (a): an own CREATION the server already SERVES is not re-homed again, and the ledger lets the document go', async () => {
     const { baseline, id, startBridge } = await offlineCreationInBaselineShard()
     mocks.fetchDiagramMeta.mockImplementation(async (asked: string) => (asked === id ? { meta: diagramMeta(id, 'automerge:served') } as any : undefined))
     createdRegistryShards = []
@@ -360,7 +360,7 @@ describe('a new registry shard is pointed at by the root only after the server h
     expect(createdRegistryShards.some((h) => Boolean(read(h).diagrams?.[id]))).toBe(false)
   })
 
-  it('T-SUM-1 C (B2): an offline EDIT of a diagram the server SERVES is not re-homed, and the ledger keeps the document (honest "saving")', async () => {
+  it('the server-owned registry C: an offline EDIT of a diagram the server SERVES is not re-homed, and the ledger keeps the document (honest "saving")', async () => {
     const { ws, baseline, acked, startBridge } = await ackedThenOfflineWrite((draft, id) => {
       draft.diagrams[id].name = 'renamed offline'
     })
@@ -373,7 +373,7 @@ describe('a new registry shard is pointed at by the root only after the server h
     expect(inboxIdsOf(ws)).not.toContain(acked)
   })
 
-  it('T-SUM-1 C (M4): the ledger lets a fenced document go only once its re-homed entry is IN an inbox and that inbox is flushed', async () => {
+  it('the server-owned registry C (M4): the ledger lets a fenced document go only once its re-homed entry is IN an inbox and that inbox is flushed', async () => {
     const { baseline, id, startBridge } = await offlineCreationInBaselineShard()
     mocks.fetchDiagramMeta.mockResolvedValue(undefined)
     createdRegistryShards = []
@@ -410,7 +410,7 @@ describe('a new registry shard is pointed at by the root only after the server h
     expect(forgotTooEarly, 'the ledger let go before the entry was in an inbox').toBe(false)
   })
 
-  it('T-SUM-1 defect (a): when the server cannot be ASKED, nothing is adopted and the ledger keeps the document', async () => {
+  it('the server-owned registry defect (a): when the server cannot be ASKED, nothing is adopted and the ledger keeps the document', async () => {
     const { baseline, id, startBridge } = await offlineCreationInBaselineShard()
     mocks.fetchDiagramMeta.mockImplementation(async (asked: string) => { if (asked === id) throw new Error('offline'); return undefined })
     createdRegistryShards = []
@@ -480,7 +480,7 @@ describe('a new registry shard is pointed at by the root only after the server h
     return createdRegistryShards.filter((h) => inboxes.has(h.url)).flatMap((h) => Object.keys(read(h).diagrams ?? {}))
   }
 
-  it('T-SUM-1 C (B2): re-homing adopts only the entries written AFTER the last acknowledged frontier — an acked own entry another writer deleted stays deleted', async () => {
+  it('the server-owned registry C: re-homing adopts only the entries written AFTER the last acknowledged frontier — an acked own entry another writer deleted stays deleted', async () => {
     const offlineDoc = repoModule.repo.create<any>({
       name: 'Diagram dg-offline', type: 'container', objectIds: ['o1'], connectionIds: [], groupIds: [],
       layouts: {}, comments: {}, flows: {}, checkpoints: [],
@@ -496,7 +496,7 @@ describe('a new registry shard is pointed at by the root only after the server h
     expect(inboxIdsOf(ws)).not.toContain(acked)
   })
 
-  it('T-SUM-1 C (B2): an offline RENAME of an acked own entry another writer deleted is not re-homed (delete wins), and the ledger lets the document go', async () => {
+  it('the server-owned registry C: an offline RENAME of an acked own entry another writer deleted is not re-homed (delete wins), and the ledger lets the document go', async () => {
     const { ws, baseline, acked, startBridge } = await ackedThenOfflineWrite((draft, id) => {
       draft.diagrams[id].name = 'renamed offline'
     })
@@ -579,9 +579,9 @@ describe('a new registry shard is pointed at by the root only after the server h
     await expect.poll(async () => (await memoryStore()).get(DEFERRED_REFERENCES_KEY), POLL).toEqual([])
   })
 
-  // T-SUM-1 (1) replaced "a held WRITE-HEAD entry publishes both root fields in
+  // the server-owned registry (1) replaced "a held WRITE-HEAD entry publishes both root fields in
   // one write": that was the client minting the registry head.
-  it('T-SUM-1 (1): a held WRITE-HEAD entry is declared as an inbox in ModelMeta, never written into the root', async () => {
+  it('the server-owned registry (1): a held WRITE-HEAD entry is declared as an inbox in ModelMeta, never written into the root', async () => {
     const ws = workspace()
     const held = repoModule.repo.create<any>({ diagrams: {} })
     heldInBrowser.push(held)
@@ -914,7 +914,7 @@ describe('a summary workspace\'s new write head is published only after the serv
 
     await expect.poll(() => Object.keys(read(head).diagrams ?? {}), POLL).toEqual([id])
     expect(createdRegistryShards).toEqual([])
-    // T-SUM-1 (1): the held document an older build minted as a "write head"
+    // the server-owned registry (1): the held document an older build minted as a "write head"
     // is published as this client's INBOX (folded by the server), never into
     // the root it is not allowed to write.
     serverHolds.add(head.documentId)
@@ -922,10 +922,10 @@ describe('a summary workspace\'s new write head is published only after the serv
     expect(read(ws.root).registryWriteUrl).toBeUndefined()
   })
 
-  // T-SUM-1 exit (1). These two replace "holds shardUrls AND registryWriteUrl
+  // the server-owned registry exit (1). These two replace "holds shardUrls AND registryWriteUrl
   // until the acknowledgement, then writes both", which pinned the defect: the
   // CLIENT minted the registry head and repointed the root at it.
-  it('T-SUM-1 (1): with no head, a creation lands in the client INBOX, declared in ModelMeta; the root is never written', async () => {
+  it('the server-owned registry (1): with no head, a creation lands in the client INBOX, declared in ModelMeta; the root is never written', async () => {
     const ws = summaryWorkspace()
     vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
     vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
@@ -948,7 +948,7 @@ describe('a summary workspace\'s new write head is published only after the serv
     expect([...read(ws.root).shardUrls]).toEqual([ws.registryBase.url])
   })
 
-  it('T-SUM-1 (1): the inbox is RECORDED for the workspace and rolls over at SHARD_SIZE into a second declared inbox', async () => {
+  it('the server-owned registry (1): the inbox is RECORDED for the workspace and rolls over at SHARD_SIZE into a second declared inbox', async () => {
     const ws = summaryWorkspace()
     vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
     vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
@@ -975,7 +975,7 @@ describe('a summary workspace\'s new write head is published only after the serv
     expect(read(ws.root).registryWriteUrl).toBeUndefined()
   })
 
-  it('T-SUM-1 (1): a reload REUSES the recorded inbox instead of opening another', async () => {
+  it('the server-owned registry (1): a reload REUSES the recorded inbox instead of opening another', async () => {
     const ws = summaryWorkspace()
     const recorded = repoModule.repo.create<RegistryShard>({ diagrams: {}, registryInbox: 1 } as RegistryShard)
     const { REGISTRY_INBOX_KEY } = await import('./bridge')
@@ -997,7 +997,7 @@ describe('a summary workspace\'s new write head is published only after the serv
     expect(createdRegistryShards).toEqual([])
   })
 
-  it('T-SUM-1 C (I2): a recorded inbox ModelMeta does not list (installed before the ModelMeta resolves) is declared in THIS session', async () => {
+  it('the server-owned registry C (I2): a recorded inbox ModelMeta does not list (installed before the ModelMeta resolves) is declared in THIS session', async () => {
     const ws = summaryWorkspace()
     const recorded = repoModule.repo.create<RegistryShard>({ diagrams: {}, registryInbox: 1 } as RegistryShard)
     const { REGISTRY_INBOX_KEY } = await import('./bridge')
@@ -1016,7 +1016,7 @@ describe('a summary workspace\'s new write head is published only after the serv
     await expect.poll(() => [...(read(ws.meta).registryInboxUrls ?? [])], POLL).toEqual([recorded.url])
   })
 
-  it('T-SUM-1 C (I2): an inbox minted while its flush is in flight across a ModelMeta change is declared in the CURRENT ModelMeta', async () => {
+  it('the server-owned registry C (I2): an inbox minted while its flush is in flight across a ModelMeta change is declared in the CURRENT ModelMeta', async () => {
     const ws = summaryWorkspace()
     vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
     vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
@@ -1050,7 +1050,7 @@ describe('a summary workspace\'s new write head is published only after the serv
     await expect.poll(() => [...(read(nextMeta).registryInboxUrls ?? [])], POLL).toEqual([inbox.url])
   })
 
-  it('T-SUM-1 C (I2): an inbox flushed while the session has NO ModelMeta handle is declared by a later write pass once one is installed', async () => {
+  it('the server-owned registry C (I2): an inbox flushed while the session has NO ModelMeta handle is declared by a later write pass once one is installed', async () => {
     const ws = summaryWorkspace()
     vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
     vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
@@ -1081,7 +1081,7 @@ describe('a summary workspace\'s new write head is published only after the serv
     await expect.poll(() => [...(read(ws.meta).registryInboxUrls ?? [])], POLL).toEqual([inbox.url])
   })
 
-  it('T-SUM-1 C (I1): the inbox STAMPS each field it changes — every field at creation, only `name` on a rename, `$deleted` on a deletion', async () => {
+  it('the server-owned registry C (I1): the inbox STAMPS each field it changes — every field at creation, only `name` on a rename, `$deleted` on a deletion', async () => {
     const ws = summaryWorkspace()
     vi.spyOn(repoModule, 'getRootHandle').mockResolvedValue(ws.root as any)
     vi.spyOn(repoModule, 'findModelMetaHandle').mockResolvedValue(ws.meta as any)
@@ -1117,7 +1117,7 @@ describe('a summary workspace\'s new write head is published only after the serv
     expect(read(inbox).editedAt[id].name, 'the stamps are kept').toBe(renamed.name)
   })
 
-  it('T-SUM-1 C: a value the head witness already holds (another writer\'s) is NOT stamped when this client writes it', async () => {
+  it('the server-owned registry C: a value the head witness already holds (another writer\'s) is NOT stamped when this client writes it', async () => {
     const ws = summaryWorkspace()
     const head = repoModule.repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
     ws.root.change((root: any) => { root.registryWriteUrl = head.url })
@@ -1146,7 +1146,7 @@ describe('a summary workspace\'s new write head is published only after the serv
     expect(read(inbox).editedAt[id].name, 'an adopted value keeps its old stamp').toBe(at)
   })
 
-  it('T-SUM-1 C (M5): a head that installs LATE in the boot, after the recorded inbox, does not take an own entry\'s index away from the INBOX', async () => {
+  it('the server-owned registry C (M5): a head that installs LATE in the boot, after the recorded inbox, does not take an own entry\'s index away from the INBOX', async () => {
     const ws = summaryWorkspace()
     const head = repoModule.repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
     const own = diagramMeta('dg-own-folded', 'automerge:own')
@@ -1183,7 +1183,7 @@ describe('a summary workspace\'s new write head is published only after the serv
     expect(state.shardOf[own.id]).toBe(recorded.url)
   }, 15_000)
 
-  it('T-SUM-1 C (M5): after a LATE head lists an own diagram (the fold), deleting it still removes it from the INBOX', async () => {
+  it('the server-owned registry C (M5): after a LATE head lists an own diagram (the fold), deleting it still removes it from the INBOX', async () => {
     const ws = summaryWorkspace()
     const head = repoModule.repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
     ws.root.change((root: any) => { root.registryWriteUrl = head.url })
@@ -1217,7 +1217,7 @@ describe('a summary workspace\'s new write head is published only after the serv
     expect(read(head).diagrams[id], 'the client never writes the head').toBeTruthy()
   }, 15_000)
 
-  it('T-SUM-1 (1): the head the root names is never written by the client; creations go into the inbox', async () => {
+  it('the server-owned registry (1): the head the root names is never written by the client; creations go into the inbox', async () => {
     const ws = summaryWorkspace()
     const head = repoModule.repo.create<RegistryShard>({ diagrams: {} } as RegistryShard)
     ws.root.change((root: any) => { root.registryWriteUrl = head.url })

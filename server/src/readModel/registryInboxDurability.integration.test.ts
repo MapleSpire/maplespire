@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-1 milestone B: the DURABILITY
+ * the DURABILITY
  * ORDER of the fold and the rotation, on a repo with REAL storage, and the
  * PLANE and OWNERSHIP fences.
  *

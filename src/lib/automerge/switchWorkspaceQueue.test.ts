@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF — a switch asked DURING the drain of the previous
+ * the diagram-definition fixes — a switch asked DURING the drain of the previous
  * one. A load drains the outgoing transport (up to 3 s) before
  * it moves the active ref; `switchWorkspace` compared the new destination with
  * the active ref, which still named the workspace being left.
@@ -51,7 +51,7 @@ const B = { landscapeId: 'B', versionId: 'current' }
 const C = { landscapeId: 'C', versionId: 'current' }
 const D = { landscapeId: 'D', versionId: 'current' }
 
-describe('T-DIAGDEF — switches asked during a drain', () => {
+describe('the diagram-definition fixes — switches asked during a drain', () => {
   let release: () => void = () => undefined
   let held: Promise<void>
 

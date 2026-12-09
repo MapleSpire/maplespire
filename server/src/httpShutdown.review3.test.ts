@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF: the shutdown's census and grace cut, over real sockets:
+ * the shutdown's census and grace cut, over real sockets:
  *
  *  - a request whose client went away BEFORE its handler began (the POST
  *    fully received, `requireAuth` still awaiting) is counted again by the

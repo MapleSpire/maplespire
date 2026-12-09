@@ -35,7 +35,7 @@ import {
 } from './lockEdgeScan.js'
 
 /**
- * G4-16b phase 4 step 3, END TO END: real rotations by the projector (a low
+ * real rotations by the projector (a low
  * change threshold), then the projector's own chain folds, over the real
  * PostgreSQL storage adapter and schema. Every test carries a witness that
  * the fold ran: its log line, ModelMeta substituted, the rows `folded`.

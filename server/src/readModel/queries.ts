@@ -148,7 +148,7 @@ export interface DurabilityWitnessPayload {
    * and no code path deletes one, so membership is a positive fact that
    * outlives the fold and the compaction which drop the id from every listed
    * segment (`ordinaryChainFoldWriter.ts`, "the product carries no
-   * `writeBatchIds`"). T-SUM-2b: it is what tells the replay "your write
+   * `writeBatchIds`"). the arrival-watermark work: it is what tells the replay "your write
    * landed" once the segment that carried it is out of the client's sight. */
   batches: Record<string, string>
 }
@@ -170,7 +170,7 @@ export async function durabilityWitnessPayload(
   batchIds: string[] = [],
 ): Promise<DurabilityWitnessPayload> {
   const freshness = await getWorkspaceProjectionFreshness(db, key)
-  // T-SUM-2c: a refused proof on a caught-up workspace is counted, and logged
+  // a refused proof on a caught-up workspace is counted, and logged
   // once it stays the same for 30 s (`noteAbsenceProof`).
   noteAbsenceProof(key, freshness)
   const entities = await roDurabilityWitness(db, key, objectIds, connectionIds)

@@ -25,7 +25,7 @@ import {
 } from './automergeStorageCeiling.js'
 import { checkStorageWriteConnection, storageWriteConnectionProblems } from './db/storageWriteTag.js'
 
-describe('storage write ceilings (G4-16d round 3)', () => {
+describe('storage write ceilings', () => {
   it('classifies exactly the three ceilings the write pool sets, by SQLSTATE', () => {
     expect(storageWriteCeilingCode({ code: '57014' })).toBe('57014')
     expect(storageWriteCeilingCode({ code: '55P03' })).toBe('55P03')

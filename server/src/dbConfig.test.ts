@@ -22,7 +22,7 @@ import {
   storageWritePoolConfig,
 } from './dbConfig.js'
 
-describe('storageWritePoolConfig (G4-16d: the tagged, bounded storage write pool)', () => {
+describe('storageWritePoolConfig (the tagged, bounded storage write pool)', () => {
   const BOOT = '0f8e5b8a-3c1d-4e2b-9a7f-1b2c3d4e5f60'
   it('defaults: max 4, statement 120 s, lock 10 s, idle in transaction 30 s, the name it is given', () => {
     expect(storageWritePoolConfig('ms-storage:c:b', { DATABASE_URL: 'postgres://x/db' })).toMatchObject({
@@ -95,7 +95,7 @@ describe('databasePoolConfig', () => {
     })).toMatchObject({ max: 7 })
   })
 
-  describe('lifecycleApplyDatabasePoolConfig — the third bulkhead (task B2-5c)', () => {
+  describe('lifecycleApplyDatabasePoolConfig — the third bulkhead', () => {
     it('does not follow DB_POOL_MAX, because it exists to stop competing for it', () => {
       // The whole point: a promotion pins its lock client for tens of seconds,
       // and concurrent promotions plus the permanent LISTEN clients can exhaust

@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { createForwardTrigger, type ForwardTriggerOptions } from './modelEpochForwardTrigger.js'
 import { yieldToRefusedRotation } from './modelEpochForwardWiring.js'
 
-/** G4-16f: the event-driven forward pass —
+/** the event-driven forward pass —
  * single flight per workspace, one follow-up for every request made during a
  * pass or its rest, a rest at least as long as the pass, a backoff when a
  * pass moves nothing, never a throw. */

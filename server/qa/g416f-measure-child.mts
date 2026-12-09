@@ -17,7 +17,7 @@
 import '../src/wasmMemoryGauge.install.js'
 
 /**
- * G4-16f step 3 — measure ONE aged snapshot, in a FRESH process per sample.
+ * the model-epoch design step 3 — measure ONE aged snapshot, in a FRESH process per sample.
  *
  *   cd server
  *   G416F_PG_URL=postgres://user:pass@127.0.0.1:5491/admin_db \
@@ -29,7 +29,7 @@ import '../src/wasmMemoryGauge.install.js'
  *       [--boot-env 'K=V;K2=V2'] [--boot-analyze on|off]
  *   (C8b arms: adopt-shadow, adopted, adopted-after-edits, boot-adopted, boot-adopt-shadow)
  *
- * BOOT DIAGNOSTICS (the `boot*` arms only, G4-16f bootdiag): `--boot-log p`
+ * BOOT DIAGNOSTICS (the `boot*` arms only, the model-epoch design bootdiag): `--boot-log p`
  * writes EVERY line the timed server prints (stdout and stderr), prefixed
  * with its ms from spawn and its stream, to `p` with `.d<day>.s<sample>`
  * inserted before the extension — appended per chunk, so a killed child
@@ -136,7 +136,7 @@ import '../src/wasmMemoryGauge.install.js'
  *         names the new instance) and the cold-build log lines it printed are
  *         counted, so whether a takeover REBUILDS is data, not assumption.
  *    WHAT IT IS NOT: the bench's `takeoverMs` (verify-sync-cell-load-soak.mjs
- *    :4005-4026, G4-17 1.3-1.7 s) is the time until the spare cell's
+ *    :4005-4026, the capacity bench 1.3-1.7 s) is the time until the spare cell's
  *    `/api/platform/sync-cell` reports `ready` for the partition — lease
  *    expiry, Redis, the fencing-token round trip, the reconcile loop. None of
  *    that runs here: there is one process, no ownership coordinator, no Redis,
@@ -237,7 +237,7 @@ import '../src/wasmMemoryGauge.install.js'
  *    with its time, for whatever C6-2 logs at the claim or at serving),
  *    `servingMs` the projector's `onServing` (C6-2b: the moment the fleet
  *    would answer `serving`, i.e. the takeover's readiness; null when it never
- *    fired), `attachedMs` the attach's promise (B5), then wasm and heap after
+ *    fired), `attachedMs` the attach's promise, then wasm and heap after
  *    4 GCs. Witnesses: freshness
  *    (`getWorkspaceProjectionFreshness`) read once right after the claim is
  *    seen (must NOT prove absence while the attach is unresolved) and polled

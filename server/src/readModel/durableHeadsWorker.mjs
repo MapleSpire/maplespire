@@ -33,7 +33,7 @@ port.on('message', /** @param {{ id: number, documentId: string, bytes: Uint8Arr
         throw new Error(`incomplete durable document dependencies: ${request.documentId}`)
       }
       heads = [...Automerge.getHeads(durable)]
-      // G4-16f: the one top-level field asked for, as the projector copies a
+      // the one top-level field asked for, as the projector copies a
       // sealed product's entity map (`JSON.stringify` of the document's
       // value; `null` when absent). Same strict load, same heads.
       if (typeof request.field === 'string') {

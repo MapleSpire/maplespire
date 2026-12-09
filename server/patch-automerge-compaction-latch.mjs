@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-// THE COMPACTION LATCH (G4-16d round 3).
+// THE COMPACTION LATCH.
 //
 // automerge-repo's StorageSubsystem keeps ONE flag for the whole Repo,
 // `#compacting`, set at the top of `#saveTotal` and cleared at its END — with

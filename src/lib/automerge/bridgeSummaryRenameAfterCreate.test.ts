@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-SUM-1c: a rename typed right after a creation, on the summary contract,
+ * a rename typed right after a creation, on the summary contract,
  * must reach the new diagram's DiagramDoc — the document whose projection
  * (`mergeDiagramDocOverRow`, the document wins over the row) names the row a
  * colleague sees — even when the next creation follows at once.
@@ -139,7 +139,7 @@ async function diagramDocName(id: string): Promise<string | undefined> {
   return (handle.doc() as any)?.name
 }
 
-describe('a rename typed right after a creation, on the summary contract (T-SUM-1c)', () => {
+describe('a rename typed right after a creation, on the summary contract', () => {
   beforeEach(async () => {
     kv.clear()
     const { __resetBootCachedRootFallbackForTest } = await import('./bridge')

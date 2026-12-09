@@ -14,7 +14,7 @@
 
 /**
  * The ModelMeta's URL fields — base-shard lists, overlay segment lists and the
- * two current write heads — read and written through ONE module (G4-16f).
+ * two current write heads — read and written through ONE module.
  *
  * WHY. In Automerge 3 a JS string assigned into a document is collaborative
  * TEXT: one operation per character, so every URL written costs ~39
@@ -53,7 +53,7 @@
  *    writers write only them, and the old text fields are a FROZEN mirror.
  *    This is where the ModelMeta stops growing ~39 operations per URL.
  *
- * NO DOCUMENT IS EVER CUT OVER IN PLACE (G4-16f). A scalar-ruled
+ * NO DOCUMENT IS EVER CUT OVER IN PLACE. A scalar-ruled
  * ModelMeta is BORN so: an epoch roll builds a fresh document whose first
  * change carries the marker, all four scalar lists and the frozen text mirror
  * (`modelEpochs.ts` `buildEpochMeta`). The in-place cut-over that this module

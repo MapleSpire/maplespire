@@ -22,7 +22,7 @@ import type { AiIdentity } from '../core/identity.js'
 import type { AiToolCtx, ResolveCtxOpts } from '../core/toolContext.js'
 
 /**
- * V0-07: fine scopes, end to end through the bearer bridge AND the real tool
+ * fine scopes, end to end through the bearer bridge AND the real tool
  * door (`POST /api/ai/tools/:name`). The bridge decides routes; the tool
  * registry's `mode` decides tools, so a `model:read` token reaches the tool
  * door but only its read tools execute. The tool context is an in-memory

@@ -82,7 +82,7 @@ import { declinedOverrideWrites, overlayClearScanStore, rematerializeGraceMsFrom
  *       refusal no longer leaves the read plane down until the next pass.
  *
  * And, for a workspace whose ordinary write heads rotate and whose chain folds
- * (G4-16i), three more. (d) and the settle's transaction run on EVERY
+ *, three more. (d) and the settle's transaction run on EVERY
  * workspace — two pooled clients, two advisory keys, one flush of the
  * overlay segments and one transaction per collection that wrote; only the
  * ROWS are left unchanged on a workspace that has none:
@@ -144,7 +144,7 @@ export interface WorkspaceCompactionDeps {
      * Unreachable for the default workspace, whose resolution falls back to
      * `fallbackRootUrl`; reachable for every non-default workspace.
      *
-     * Every call here passes `{ adopt: false }` (G4-16f C6-2a): compaction
+     * Every call here passes `{ adopt: false }`: compaction
      * never ADOPTS. Its re-attach must re-derive the read model from the
      * documents it just rewrote, and the instance refresh needs the cold
      * build's acknowledgement the moment `ensure` returns — an adopting
@@ -154,12 +154,12 @@ export interface WorkspaceCompactionDeps {
      * `ProjectorFleet.release` with a `compaction…` reason makes every start
      * of the workspace `off` until this `{ adopt: false }` re-attach has
      * built, and with `compaction` itself (the fold's detach) REFUSES them
-     * outright until `endCompactionWindow` (T-VANISH).
+     * outright until `endCompactionWindow`.
      */
     ensure(key: WorkspaceKey, options?: { adopt?: boolean }): Promise<boolean>
     release(key: WorkspaceKey, reason: string): void
     /**
-     * T-VANISH: close the window `release(key, 'compaction')` opened. Called
+     * close the window `release(key, 'compaction')` opened. Called
      * once per detached pass, on every way out (`ProjectorFleet` ›
      * `endCompactionWindow`). REQUIRED: a fleet wrapper that
      * forgot it would compile and then refuse every start of the workspace
@@ -173,7 +173,7 @@ export interface WorkspaceCompactionDeps {
   readonly isShuttingDown: () => boolean
   readonly log?: (message: string) => void
   readonly warn?: (message: string) => void
-  /** G4-16f epochs (`modelEpochStep.ts`, `modelEpochForwarder.ts`). Absent:
+  /** the model-epoch design epochs (`modelEpochStep.ts`, `modelEpochForwarder.ts`). Absent:
    * no epoch statement at all — the behaviour before epochs, statement for
    * statement. Present: one probe per pass (`modelEpochRowsExist`); a
    * workspace with NO epoch row runs nothing else, whatever the flag. With
@@ -182,7 +182,7 @@ export interface WorkspaceCompactionDeps {
    * roll needs `config.enabled`. */
   readonly modelEpochs?: Pick<ModelEpochStepDeps, 'config' | 'instanceId' | 'withLifecycleLock' | 'now'>
   /**
-   * G4-16f diagnosis F1 + F2: compact one base shard's stored rows to one
+   * the model-epoch design diagnosis F1 + F2: compact one base shard's stored rows to one
    * snapshot (`PostgresStorageAdapter.compactToSnapshot`, the Repo's own
    * adapter). Run after a fold that applied, with the projector still
    * detached, under EVERY value of `AM_MODEL_EPOCHS` (it is storage
@@ -195,7 +195,7 @@ export interface WorkspaceCompactionDeps {
    * line says so. Absent: `on`. */
   readonly baseShardStorageCompaction?: BaseShardStorageCompactionMode
   /**
-   * G4-16f (3-year bench): the pass left the read plane DETACHED and this
+   * the model-epoch design (3-year bench): the pass left the read plane DETACHED and this
    * cell may put it back later. Called once per pass, after the attempt
    * (here or in guard (b)'s instance refresh), with `reason`:
    *  - `reattach_failed`: the re-attach threw (measured: a
@@ -214,7 +214,7 @@ export interface WorkspaceCompactionDeps {
    */
   readonly onReadPlaneLeftDetached?: (key: WorkspaceKey, cause: unknown, reason: 'reattach_failed' | 'no_root' | 'not_owned') => void
   /**
-   * G4-16f: the watchdog of each re-attach this pass runs. Called as
+   * the watchdog of each re-attach this pass runs. Called as
    * the `ensure` starts; the returned function as it settles. A cold build
    * waiting on a lock neither fails nor can be cancelled: this is how it is
    * seen (`..._running_seconds`, `read_model.compaction_reattach_slow`).
@@ -250,7 +250,7 @@ export type WorkspaceCompactionSkip =
    * workspace (a rotation or a fold, here or on another cell). Nothing was
    * written; the next window retries. */
   | 'overlay_rotation_lock_contended'
-  /** G4-16f, guard (g): a model epoch forward journal is open —
+  /** the model-epoch design, guard (g): a model epoch forward journal is open —
    * it names documents this pass would fold and clear. Nothing was detached
    * or written; the journal is finished by the next forwarder run. */
   | 'epoch_forward_pending'
@@ -342,7 +342,7 @@ function leftDetached(
  * so a detached workspace never goes unrecorded. A pass that never detached
  * (a contended key, a failed acquisition) has nothing to put back:
  * `not_detached`, and no cold build. Its caller closes the compaction window
- * after it, whatever it does (T-VANISH).
+ * after it, whatever it does.
  */
 async function reattachAfterFold(
   key: WorkspaceKey,
@@ -386,7 +386,7 @@ async function reattachAfterFold(
       `[compaction] read plane left DETACHED for ${key.landscapeId}/${key.versionId}: `
       + `re-attach threw: ${String(error)}`,
     )
-    // G4-16f (3-year bench): a TRANSIENT refusal here (a storage permit
+    // the model-epoch design (3-year bench): a TRANSIENT refusal here (a storage permit
     // not granted within 2 s on slow storage) used to be a PERMANENT
     // outage. The retry is the supervisor's, outside this pass, under its
     // exclusion (`compactionReattach.ts`).
@@ -407,10 +407,10 @@ export type WorkspaceCompactionResult =
 export interface WorkspaceCompactionOutcome {
   readonly result: WorkspaceCompactionResult
   readonly reattach: ReattachOutcome
-  /** G4-16f: what the epoch step did after a successful fold (absent when
+  /** what the epoch step did after a successful fold (absent when
    * the pass never reached it: a skip, a refusal, a throw). */
   readonly epoch?: ModelEpochStepOutcome | { outcome: 'failed'; error: string }
-  /** G4-16f: what the epoch forwarder did before the fold (absent when it
+  /** what the epoch forwarder did before the fold (absent when it
    * did not run). */
   readonly forwarded?: ForwarderReport
 }
@@ -421,7 +421,7 @@ const NOTHING = {
 } as const
 
 /**
- * F1 + F2 (G4-16f diagnosis): each base shard the pass resolved, compacted to
+ * F1 + F2: each base shard the pass resolved, compacted to
  * one stored snapshot, one at a time, while the projector is still detached
  * (so the re-attach's cold build reads one row per shard, and its proof hits
  * the memo entry F2 left). Stops at the first sign the cell may no longer
@@ -597,7 +597,7 @@ export async function runWorkspaceCompaction(
         )
         return { ...NOTHING, skippedReason: 'foreign_projector_instance' }
       }
-      // G4-16f: FORWARD FIRST, then refuse on what is still open. The epoch
+      // FORWARD FIRST, then refuse on what is still open. The epoch
       // forwarder carries late writes on superseded epoch documents into the
       // current base shards and head — which this pass is about to fold and
       // clear — so it runs before the fold, with the projector still
@@ -635,7 +635,7 @@ export async function runWorkspaceCompaction(
       // rewrites base shards.
       const folded = await compactOverlay(deps.repo, deps.rootUrl, {
         workspace: key, mode: 'apply', stillSafeToWrite: stillOwnedAndOrdinary,
-        // G4-16k: where each segment's rematerialization scan stopped.
+        // where each segment's rematerialization scan stopped.
         clearScans: overlayClearScanStore(deps.db, key),
         // A day for the browser's own rescue before the server writes back.
         rematerializeGraceMs: rematerializeGraceMsFromEnv(),
@@ -654,7 +654,7 @@ export async function runWorkspaceCompaction(
           ? { compactBaseShardStorage: (handles: ReadonlyArray<DocHandle<unknown>>) => compactBaseShardStorage(handles, deps, log, warn, stillOwnedAndOrdinary) }
           : {}),
       })
-      // G4-16f, THE EPOCH STEP: after a SUCCESSFUL fold, with
+      // the model-epoch design, THE EPOCH STEP: after a SUCCESSFUL fold, with
       // both rotation keys still held and the projector still detached, so
       // the re-attach below reads whatever root the step leaves. Off unless
       // `AM_MODEL_EPOCHS=on` for a NEW roll; with epoch rows, it runs under
@@ -683,7 +683,7 @@ export async function runWorkspaceCompaction(
     try {
       reattach = await reattachAfterFold(key, deps, warn, detached)
     } finally {
-      // T-VANISH: the window `release(key, 'compaction')` opened closes on
+      // the window `release(key, 'compaction')` opened closes on
       // EVERY way out of the detached span — re-attached, the re-attach
       // refused or thrown, shutting down, ownership lost, the fold thrown —
       // and only AFTER the re-attach, so no start of another window can be
@@ -719,7 +719,7 @@ export async function runWorkspaceCompaction(
     `[compaction] folded ${result.objectsFolded} object(s) + ${result.connectionsFolded} connection(s)`
     + (deleted ? `, deleted ${result.objectsDeleted} object(s) + ${result.connectionsDeleted} connection(s)` : '')
     + (keptN ? `, kept ${keptN} concurrently-edited` : '')
-    // Finding D1: "rebuilt" only when the re-attach's cold build ran and attached.
+    // Finding Owner decision: "rebuilt" only when the re-attach's cold build ran and attached.
     + (reattach === 'reattached' ? '; read model rebuilt' : `; read model NOT rebuilt: the read plane is detached (${reattach})`),
   )
   return { result, reattach, ...(epoch ? { epoch } : {}), ...(forwarded ? { forwarded } : {}) }
@@ -824,7 +824,7 @@ const sameHeads = (left: readonly string[], right: readonly string[]): boolean =
  *     build serves, and the settle then records its post-clear heads.
  *     Refusing it would refuse every pass for ever (a product moved by a
  *     settle that threw, an `ownership_lost_mid_fold` after the tombstone
- *     deletes, a client delete) — the defect G4-16i exists to remove.
+ *     deletes, a client delete) — the defect the large-workspace read-model work exists to remove.
  */
 export async function compactionSegmentRefusal(
   db: Queryable,
@@ -854,12 +854,12 @@ export interface SettledCompactedSegments {
   /** Fold products whose `forwarded_heads` moved to their post-clear heads. */
   forwarded: string[]
   /** Listed non-current heads that had no row (a compaction head from before
-   * G4-16i), given one: the fold's runs no longer split on them. */
+   * the large-workspace read-model work), given one: the fold's runs no longer split on them. */
   adopted: string[]
 }
 
 /**
- * G4-16i (f): record what a compaction did to the segments it rewrote, after
+ * the large-workspace read-model work (f): record what a compaction did to the segments it rewrote, after
  * its clear and BEFORE its ModelMeta change (`CompactionOptions.
  * settleRewrittenSegments`), on the client that holds this collection's
  * `overlay-rotation:` key, in a bare BEGIN — never the projection mutex,
@@ -993,7 +993,7 @@ export async function settleCompactedOrdinarySegments(
 }
 
 /**
- * THE META-ONLY EPOCH JOB (G4-16f): a workspace whose
+ * THE META-ONLY EPOCH JOB: a workspace whose
  * ordinary heads ROTATE but which the compaction does not admit still grows
  * its ModelMeta's history with every rotation, and no pass ever rolls it. This
  * job rolls a `meta` epoch for it — the base shards CARRIED, never rebuilt —

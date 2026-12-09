@@ -16,7 +16,7 @@ import { workspaceKvStore } from '../modelQuery/kvStore'
 import type { RetiredExport } from './epochRetiredDiff'
 
 /**
- * The `epoch-retired` export, PERSISTED (G4-16f). What a retired document's
+ * The `epoch-retired` export, PERSISTED. What a retired document's
  * local copy held that the new
  * epoch does not is offered in the banner; the copy itself is then never
  * read again (a retired document is never forwarded, an unlisted one leaves

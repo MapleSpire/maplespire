@@ -107,7 +107,7 @@ describe('LocalDiagramHold', () => {
     expect(hold.apply([dg('gone')], [])).toEqual([dg('gone')])
   })
 
-  describe('the delete half (T-DIAGDEF (2))', () => {
+  describe('the delete half (the diagram-definition fixes (2))', () => {
     it('drops a just-deleted diagram that the projection still carries', () => {
       // The defect: the registry meta is still there until the flush, so the
       // next diagram's first paint put the deleted one back in the store.

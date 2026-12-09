@@ -1,6 +1,6 @@
 # Visual tests (Playwright `visual` project)
 
-Ticket V0-15. Pixel and text baselines for the surfaces a reviewer sees first, so a change to
+Ticket the security hardening. Pixel and text baselines for the surfaces a reviewer sees first, so a change to
 canvas rendering, theme tokens or the SVG exporter shows up as a diff instead of as a surprise.
 
 ## Run

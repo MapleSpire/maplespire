@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF-2 (B): `fetchRootUrl` types a root request that got NO answer
+ * the diagram-definition fixes (B): `fetchRootUrl` types a root request that got NO answer
  * (`WorkspaceRootUnreachableError`), and only that — a `TypeError` thrown
  * while reading an answer is a defect of the code, not an unreachable server,
  * and must keep its own type. The cached root still answers first. The REAL
@@ -40,7 +40,7 @@ afterEach(() => {
   localStorage.clear()
 })
 
-describe('T-DIAGDEF-2 (B) — the root request got no answer', () => {
+describe('the diagram-definition fixes (B) — the root request got no answer', () => {
   for (const [shape, failure] of [
     ['refused', () => new TypeError('Failed to fetch')],
     ['timed out', () => new DOMException('The operation timed out.', 'TimeoutError')],

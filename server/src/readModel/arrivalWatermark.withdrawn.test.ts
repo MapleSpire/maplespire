@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-ZEROWM-2 (1): THE WITHDRAWN HEAD — the frontier of the one refusal a pass
+ * the zero-watermark fixes (1): THE WITHDRAWN HEAD — the frontier of the one refusal a pass
  * no longer writes. `recordSampledDocumentWatermark` skips its write ONLY when
  * the handle it sampled is gone (current heads null) while sampled and
  * durable heads agree, and the caller says the head was withdrawn under the
@@ -59,7 +59,7 @@ async function writesOf(o: {
   return { writes, outcome }
 }
 
-describe('T-ZEROWM-2 (1) — recordSampledDocumentWatermark: a withdrawn head writes no 0, and no legitimate 0 depends on it', () => {
+describe('the zero-watermark fixes (1) — recordSampledDocumentWatermark: a withdrawn head writes no 0, and no legitimate 0 depends on it', () => {
   it('the withdrawn head (sampled = durable, handle gone, withdrawn): nothing written', async () => {
     const { writes, outcome } = await writesOf({ sampled: SAMPLED, durable: SAMPLED, current: null, withdrawn: true })
     expect(writes, 'no certificate statement').toEqual([])

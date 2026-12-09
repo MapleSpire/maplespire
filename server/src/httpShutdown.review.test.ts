@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * T-DIAGDEF: the shutdown's `http` step, over REAL sockets:
+ * the shutdown's `http` step, over REAL sockets:
  *
  *  - an SSE stream RELAYED from the owning cell (`proxyWorkspaceHttpRequest`)
  *    is ended by the LANDING cell's shutdown at once, not at its grace

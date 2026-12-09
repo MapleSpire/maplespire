@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * The durable-heads memo (G4-16f): the heads of a STRICT decode of one
+ * The durable-heads memo: the heads of a STRICT decode of one
  * document's content rows, keyed by the table those rows were read from and
  * the exact row versions decoded.
  *
@@ -100,7 +100,7 @@
  * schemas or databases; an entry of a table no longer read stays only until
  * it is evicted. Sizing, NOT measured as heap: an entry is about 130 bytes of
  * JSON per row version, so the cap is roughly 26 MB of strings at worst. The
- * aged high corpus at 3 years (G4-16f: 455 listed shards, 1 190 product
+ * aged high corpus at 3 years (455 listed shards, 1 190 product
  * chunks, measured) needs under 2 000 row versions per
  * workspace, so the caps leave room for about a hundred such workspaces
  * before live traffic can evict a cold build's entries between its extraction

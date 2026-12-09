@@ -44,7 +44,7 @@ export interface ShardPlan {
  * kept and reused, like the registry). Returns a fresh route map + the possibly-
  * grown shard count; never mutates its inputs. O(ids) — cheap (no Automerge proxy).
  *
- * `closed` (G4-16f): shard indices that keep the ids already routed to
+ * `closed`: shard indices that keep the ids already routed to
  * them but take no NEW id — a shard shown while the server has not said
  * whether it already holds it (bridge.ts, `provisionalModelShardUrls`).
  */

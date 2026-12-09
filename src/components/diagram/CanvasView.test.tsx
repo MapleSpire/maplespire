@@ -129,7 +129,7 @@ describe('CanvasView boot failure', () => {
     expect(reloadWorkspace).toHaveBeenCalledTimes(1)
   })
 
-  it('T-DIAGDEF-2 (B): an unreachable server is said as such, not as "still syncing"', () => {
+  it('the diagram-definition fixes (B): an unreachable server is said as such, not as "still syncing"', () => {
     useAutomergeStatus.setState({
       status: 'error',
       error: 'The server could not be reached for the workspace root (Failed to fetch)',

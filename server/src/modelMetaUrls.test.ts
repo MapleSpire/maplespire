@@ -32,7 +32,7 @@ import { substituteOverlayPrefix } from './readModel/staticDeltaProjector.js'
 import { spliceFoldedRunInMeta } from './readModel/ordinaryChainFoldWriter.js'
 
 /**
- * G4-16f: the ModelMeta URL fields as scalars, with a dual-field
+ * the ModelMeta URL fields as scalars, with a dual-field
  * migration. Pure Automerge, no Repo, no database (the Repo-level
  * mixed-version tests are in `modelMetaUrls.mixed.test.ts`).
  */
@@ -171,7 +171,7 @@ describe('scalar authority (marker): only scalars written, the text field frozen
     expect(A.getHeads(twice)).toEqual(A.getHeads(once))
   })
 
-  // G4-16f: NO WRITE CUTS A DOCUMENT OVER IN PLACE — not even with the
+  // NO WRITE CUTS A DOCUMENT OVER IN PLACE — not even with the
   // retired switch set in the process. The cut-over's hazards lived in that
   // path; a scalar-ruled ModelMeta is born so (an epoch).
   it('no write ever cuts a TEXT document over, whatever the environment says', () => {

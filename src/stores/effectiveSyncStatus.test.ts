@@ -24,7 +24,7 @@ afterEach(() => {
   __resetRoutedRetriesForTest()
 })
 
-describe('effectiveSyncStatus — the badge may not claim Synced mid-retry (T-MA)', () => {
+describe('effectiveSyncStatus — the badge may not claim Synced mid-retry', () => {
   it('downgrades ready to saving while a routed read is being retried', () => {
     expect(effectiveSyncStatus('ready', 1)).toBe('saving')
     expect(effectiveSyncStatus('ready', 3)).toBe('saving')

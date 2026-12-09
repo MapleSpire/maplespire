@@ -17,7 +17,7 @@ import { fullValueAt, objectIdAt } from './modelEpochs.js'
 import { putToElementMap, renderValue, sameValue, type Heads, type Path } from './modelEpochForward.js'
 
 /**
- * DUPLICATE FORWARDS, and their compensation (G4-16f).
+ * DUPLICATE FORWARDS, and their compensation.
  *
  * A forward's change on a target is idempotent BY MESSAGE: a replay that finds
  * `forwardMessage(journal, target)` on the target does not write again. Two

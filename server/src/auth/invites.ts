@@ -121,7 +121,7 @@ function acceptUrlFor(token: string): string {
  * on the token, since role changes must take effect immediately. */
 async function canManageOrg(db: Pool, orgId: string, auth: { userId: string; isPlatformAdmin: boolean }): Promise<boolean> {
   if (auth.isPlatformAdmin) return true
-  // Admitted by the org's Entra tenant policy too (V0-02).
+  // Admitted by the org's Entra tenant policy too.
   return (await orgRoleIfAdmitted(db, orgId, auth.userId)) === 'admin'
 }
 

@@ -21,7 +21,7 @@ import * as browser from './modelMetaUrls'
 import { planBfsWriteMode, planOverlayWriteHeads } from './overlayWriteHead'
 
 /**
- * G4-16f: the browser's copy of `server/src/modelMetaUrls.ts` (the
+ * the browser's copy of `server/src/modelMetaUrls.ts` (the
  * server's `rootDir` forbids a shared import). Since the in-place cut-over was
  * removed (with model epochs) the two files
  * are IDENTICAL, byte for byte. Compared as TEXT, so any drift — a field
