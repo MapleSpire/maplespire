@@ -297,7 +297,7 @@ function record(cell: Cell, facts: Record<string, unknown>): void {
 
 test.describe('the rotated-workspace promotion — promotion d’un espace qui a tourné, écriture hors ligne pendant les rotations', () => {
   for (const [index, cell] of CELLS.entries()) {
-    test(PLANE === 'summary' ? cell : `${cell} (ordinary plane, no promotion — G4-16n)`, async ({ browser }) => {
+    test(PLANE === 'summary' ? cell : `${cell} (ordinary plane, no promotion)`, async ({ browser }) => {
       test.setTimeout(900_000)
       const ws = WORKSPACES[index]
       expect(ws, `E2E_ROTATED_WORKSPACES needs ${CELLS.length} fresh ordinary workspaces (got ${WORKSPACES.length})`).toBeTruthy()
@@ -323,7 +323,7 @@ test.describe('the rotated-workspace promotion — promotion d’un espace qui a
 
       // ── Paul OFFLINE, and his field edit ──────────────────────────────────
       await goOffline(page, { live: true })
-      const writtenName = `${PLANE === 'summary' ? 'T-SUM-5' : 'G4-16n'} ${cell} ${Date.now()}`
+      const writtenName = `${PLANE === 'summary' ? 'rotated-promotion' : 'ordinary-late-write'} ${cell} ${Date.now()}`
       await page.getByTestId('object-name').fill(writtenName)
       await page.getByTestId('object-name').blur()
       await expect(page.getByTestId('object-name')).toHaveValue(writtenName)

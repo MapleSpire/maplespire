@@ -80,7 +80,7 @@ const tags = (): PerformanceTagSnapshot[] => Array.from({ length: 6 }, (_, index
 
 type Json = Record<string, unknown>
 
-describe.skipIf(!CONNECTION)('T-SUM-3 — the static cold build rebuilds ro_* of a summary workspace from Automerge (Postgres)', () => {
+describe.skipIf(!CONNECTION)('the static cold build rebuilds ro_* of a summary workspace from Automerge (Postgres)', () => {
   let database: IsolatedSchemaDb
   let storage: PostgresStorageAdapter
   let plan: PerformanceSeedPlan

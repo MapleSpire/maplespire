@@ -847,8 +847,8 @@ export function runRemoteLoadSession({ host, port, secret, serverDir = SERVER_DI
     // or — rarely — a hello in flight or in fragments had not been parsed when
     // the timer fired. Retrying is right in every one of these cases, so this is
     // a connect error the agent retries (also under --once, bounded by
-    // --wait-ms). Observed on the Windows bench host on 2026-11-06 (the capacity bench
-    // passes 2 and 3, docs/plan-cellulaire/mesures/the capacity bench-native-x3.json): a
+    // --wait-ms). Observed on the Windows bench host on 2026-11-06 (capacity
+    // bench, passes 2 and 3): a
     // --once agent started during the bench's boot left on this timeout, and a
     // watcher outside the agent had to relaunch it up to four times before the
     // listener answered. WHICH case that was is not known: the reason was then

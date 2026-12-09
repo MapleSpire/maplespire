@@ -43,7 +43,7 @@ describe('readinessReport (pure)', () => {
     })
   })
 
-  it('Owner decision: a REQUIRED Redis that does not answer makes the cell not ready, and the body says which check', () => {
+  it('D48: a REQUIRED Redis that does not answer makes the cell not ready, and the body says which check', () => {
     const report = readinessReport({ ...healthy, redis: { configured: true, required: true, reachable: false } })
     expect(report.status).toBe(503)
     expect(report.body.status).toBe('not-ready')
@@ -202,7 +202,7 @@ describe('routerReadinessReport (pure) — the owner-aware router answers the pr
     expect(report.body).toEqual({ ready: true, checks: { redis: true }, role: 'owner-aware-ws-router', partitionCount: 2, configuredGeneration: 'gen-1', effectiveGeneration: 'gen-1.ce1461953e2b8ac2', topologyGeneration: 'gen-1.ce1461953e2b8ac2', topology: { state: 'pending' } })
   })
 
-  it('Owner decision: Redis unreachable → 503, whatever the topology says — a QA mutant that ignored the probe survived the source pin alone', () => {
+  it('D48: Redis unreachable → 503, whatever the topology says — a QA mutant that ignored the probe survived the source pin alone', () => {
     const report = routerReadinessReport({ ...inputs, reachable: false, topology: { state: 'confirmed' } })
     expect(report.status).toBe(503)
     expect(report.body.ready).toBe(false)

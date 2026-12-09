@@ -41,7 +41,7 @@ import {
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-describe.skipIf(!TEST_DATABASE_URL)('the born-summary queue on PostgreSQL (T-SUM-12b)', () => {
+describe.skipIf(!TEST_DATABASE_URL)('the born-summary queue on PostgreSQL', () => {
   let db: IsolatedSchemaDb
   let n = 0
   const nextKey = (): WorkspaceKey => { n += 1; return { landscapeId: `L${n}`, versionId: `V${n}` } }

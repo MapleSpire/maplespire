@@ -719,7 +719,7 @@ export async function runWorkspaceCompaction(
     `[compaction] folded ${result.objectsFolded} object(s) + ${result.connectionsFolded} connection(s)`
     + (deleted ? `, deleted ${result.objectsDeleted} object(s) + ${result.connectionsDeleted} connection(s)` : '')
     + (keptN ? `, kept ${keptN} concurrently-edited` : '')
-    // Finding Owner decision: "rebuilt" only when the re-attach's cold build ran and attached.
+    // Finding D1: "rebuilt" only when the re-attach's cold build ran and attached.
     + (reattach === 'reattached' ? '; read model rebuilt' : `; read model NOT rebuilt: the read plane is detached (${reattach})`),
   )
   return { result, reattach, ...(epoch ? { epoch } : {}), ...(forwarded ? { forwarded } : {}) }

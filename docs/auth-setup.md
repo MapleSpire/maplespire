@@ -155,7 +155,7 @@ org (`server/src/auth/tenantPolicy.ts`):
   `9188040d-6c67-4c5b-b112-36a304b66dad` is never a list entry: under a non-empty list it
   is admitted only when the org's `microsoft_personal_accounts_allowed` is on (default
   off).
-- An **empty list keeps the pre-security hardening behaviour** (every tenant and personal accounts)
+- An **empty list keeps the pre-hardening behaviour** (every tenant and personal accounts)
   and the admin page shows a warning.
 - A change revokes the sessions of the members it newly excludes (their per-user epoch
   is bumped in the same transaction), and a change that would exclude the acting org

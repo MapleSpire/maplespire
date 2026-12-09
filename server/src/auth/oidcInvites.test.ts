@@ -513,7 +513,7 @@ describe('GET /api/auth/callback/microsoft — org Entra tenant allowlist', () =
     expect(admitted.headers.get('location')).toBe('https://app.example.com/auth/complete')
   })
 
-  it('an empty list keeps the pre-security hardening behaviour: any tenant signs in', async () => {
+  it('an empty list keeps the pre-hardening behaviour: any tenant signs in', async () => {
     idTokenClaims = { sub: 'ms-sub', email: 'person@outlook.com', tid: PERSONAL_TID }
     database({ tenants: [], personalAllowed: false })
     const res = await signIn()

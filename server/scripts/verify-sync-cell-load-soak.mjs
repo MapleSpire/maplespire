@@ -700,7 +700,7 @@ export const RESIDENCY_TREND_COLUMNS = Object.freeze([
  * A cell's memory over the WHOLE run, one point per `bucketMs` (the last
  * sample of each bucket), beside the documents resident and the peers bound
  * to them. `rssByService` keeps four maxima; this keeps the series, because
- * the question the large-workspace read-model work-defer2h left open is what grows WITH the RSS, and the
+ * the question the earlier two-hour deferred soak left open is what grows WITH the RSS, and the
  * compose-log tail the bench keeps covers only the last 20–60 minutes.
  * Minutes are counted from the service's first sample.
  */

@@ -55,7 +55,7 @@ const UNPROJECTED_KINDS = ['object-base', 'connection-base', 'registry', 'model-
 
 const newDocumentId = (): string => generateAutomergeUrl().slice('automerge:'.length)
 
-describe.skipIf(!CONNECTION)('G4-16o — the boot cleanup keeps the projection a restart still owes', () => {
+describe.skipIf(!CONNECTION)('the boot cleanup keeps the projection a restart still owes', () => {
   let database: IsolatedSchemaDb
 
   beforeAll(async () => {

@@ -63,7 +63,7 @@ interface RootDoc {
 }
 type MetaDoc = { registryInboxUrls?: string[]; deletedDiagramIds?: string[] }
 
-describe.skipIf(!TEST_DATABASE_URL)('T-SUM-11 — migrating summary workspaces into the server-owned registry (real PG + storage)', () => {
+describe.skipIf(!TEST_DATABASE_URL)('migrating summary workspaces into the server-owned registry (real PG + storage)', () => {
   let db: import('../testing/isolatedSchema.js').IsolatedSchemaDb
   let storage: StorageAdapterInterface
   /** The "before" world: provisioning, promotion, and the older builds' writes. */

@@ -20,7 +20,7 @@
  *   TEST_DATABASE_URL=postgres://... TEST_REDIS_URL=redis://... \
  *     npx tsx qa/reconcile-wallclock-bench.mts ../reports/TB4q-raw.json
  *
- * THE ORDER IS THE TASK. an earlier change's exit criterion demands this measurement BEFORE
+ * THE ORDER IS THE TASK. Its exit criterion demands this measurement BEFORE
  * any remedy, because a remedy laid on a supposition is a remedy nobody can
  * falsify. So this file asserts nothing about what SHOULD happen; it reports
  * what does.

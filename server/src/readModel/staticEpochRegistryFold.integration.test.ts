@@ -69,7 +69,7 @@ type Internal = {
   inFlightRuns: Set<Promise<void>>
 }
 
-describe.skipIf(!CONNECTION)('T-STATIC-EPOCH — a registry-inbox pass fenced during its phase-2 fence transaction', () => {
+describe.skipIf(!CONNECTION)('a registry-inbox pass fenced during its phase-2 fence transaction', () => {
   let database: IsolatedSchemaDb
   let repo: Repo
   let projector: StaticDeltaProjector | undefined

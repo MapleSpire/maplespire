@@ -63,7 +63,7 @@ type ObjectHead = {
   forwardedBatchIds?: string[]
 }
 
-describe.skipIf(!CONNECTION)('T-SUM-5 — a late write into an ordinary-retired head on the static plane (Automerge → Postgres)', () => {
+describe.skipIf(!CONNECTION)('a late write into an ordinary-retired head on the static plane (Automerge → Postgres)', () => {
   let database: IsolatedSchemaDb
   let repo: Repo
   let projector: StaticDeltaProjector

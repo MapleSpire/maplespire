@@ -67,7 +67,7 @@ const ORPHAN = { landscapeId: 'ws-orphan', versionId: 'main' }
 
 type Database = Awaited<ReturnType<typeof createTemporaryRestoreDatabase>>
 
-describe.skipIf(!TEST_DATABASE_URL)('T-SUM-4: the static plane in the backup', () => {
+describe.skipIf(!TEST_DATABASE_URL)('the static plane in the backup', () => {
   let source: Database
   let sourcePool: Pool
   let tools: PgTools

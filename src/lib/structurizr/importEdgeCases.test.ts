@@ -44,12 +44,12 @@ const connOf = (r: ReturnType<typeof run>, step: MessageStep) => r.connections.f
 const nameOf = (r: ReturnType<typeof run>, id: string) => r.objects.find((o) => o.id === id)!.name
 
 describe('import edge cases — dynamic views', () => {
-  it('Owner decision: a step resolves to the parallel relationship whose description it repeats, even when it is not the first', () => {
+  it('D2: a step resolves to the parallel relationship whose description it repeats, even when it is not the first', () => {
     const r = run(`dynamic s "D" { u -> a "second" }`)
     expect(connOf(r, r.flows[0]!.steps[0] as MessageStep).label).toBe('second')
   })
 
-  it('Owner decision: two steps over the same implied pair share ONE minted connection', () => {
+  it('D12: two steps over the same implied pair share ONE minted connection', () => {
     const r = run(`dynamic * "D" { s -> t "one"\n s -> t "two" }`)
     const steps = r.flows[0]!.steps as MessageStep[]
     expect(steps).toHaveLength(2)
@@ -59,7 +59,7 @@ describe('import edge cases — dynamic views', () => {
     expect(r.connections.filter((c) => c.fromId === sId && c.toId === tId)).toHaveLength(1)
   })
 
-  it('Owner decision: a reply over an implied relationship walks it backwards', () => {
+  it('D5: a reply over an implied relationship walks it backwards', () => {
     const r = run(`dynamic * "D" { t -> s "reply" }`)
     const step = r.flows[0]!.steps[0] as MessageStep
     const c = connOf(r, step)
@@ -67,12 +67,12 @@ describe('import edge cases — dynamic views', () => {
     expect([nameOf(r, step.fromObjectId), nameOf(r, step.toObjectId)]).toEqual(['T', 'S'])
   })
 
-  it('Owner decision: steps without an order come after the ordered ones', () => {
+  it('D8: steps without an order come after the ordered ones', () => {
     const r = run(`dynamic s "D" { 2: u -> a "two"\n u -> a "unordered"\n 1: u -> a "one" }`)
     expect(titles(r)).toEqual(['one', 'two', 'unordered'])
   })
 
-  it('Owner decision: "1" sorts before "1.1"', () => {
+  it('D14: "1" sorts before "1.1"', () => {
     const r = run(`dynamic s "D" { 1.1: u -> a "sub"\n 1: u -> a "main" }`)
     expect(titles(r)).toEqual(['main', 'sub'])
   })

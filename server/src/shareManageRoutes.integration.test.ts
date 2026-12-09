@@ -218,7 +218,7 @@ describe.skipIf(!TEST_DATABASE_URL)('share links: deleted landscape + PATCH vali
     const o = await makeOrg()
     const live = await shares.createShare({ snapshot: { schema: 1, live: true }, landscapeId: o.landscapeId, versionId: o.versionId })
     const orphan = rid('orphan')
-    // Inserted directly: a pre-security hardening delete left this row behind.
+    // Inserted directly: a pre-hardening delete left this row behind.
     await pool.query(
       `INSERT INTO shared_links (token, snapshot, landscape_id, version_id, org_id) VALUES ($1, '{"schema":1}', $2, $3, $4)`,
       [orphan, rid('gone-landscape'), rid('gone-version'), o.orgId]

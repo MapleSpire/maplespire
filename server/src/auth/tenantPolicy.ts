@@ -24,7 +24,7 @@ import type { Pool } from 'pg'
  * when its `tid` (stored as `users.idp_tenant_id`, refreshed on every login)
  * is listed; the personal-accounts tenant is admitted under a non-empty list
  * only when `orgs.microsoft_personal_accounts_allowed` is set. An org with NO
- * rows keeps the pre-security hardening behaviour (every tenant, personal accounts
+ * rows keeps the pre-hardening behaviour (every tenant, personal accounts
  * included) — the org admin shows a warning for it.
  *
  * Only Entra identities (issuer under login.microsoftonline.com — the public
@@ -109,7 +109,7 @@ export async function orgRoleIfAdmitted(
  * email match, `domain` share audience)? A Microsoft identity's email counts
  * only when the IdP vouched for it at the last sign-in (`email_verified` or
  * `xms_edov` true → `users.email_verified = true`); NULL (unknown) is refused.
- * Other issuers keep their pre-security hardening treatment: Google is refused at sign-in
+ * Other issuers keep their pre-hardening treatment: Google is refused at sign-in
  * without `email_verified`, password accounts cannot sign in unverified, and
  * dev-login is a test-only surface.
  */

@@ -73,7 +73,7 @@ const ORG = 'org-catchup'
 
 type Json = Record<string, unknown>
 
-describe.skipIf(!CONNECTION)('T-SUM-3b — a promoted workspace\'s DiagramDocs projected into ro_diagrams.data (Postgres)', () => {
+describe.skipIf(!CONNECTION)('a promoted workspace\'s DiagramDocs projected into ro_diagrams.data (Postgres)', () => {
   let database: IsolatedSchemaDb
   let storage: PostgresStorageAdapter
   let repo: Repo

@@ -212,7 +212,7 @@ describe.skipIf(!TEST_DATABASE_URL)('org Entra tenant policy (live Postgres)', (
       expect(await mint(msa, org)).toBe('ok')
     })
 
-    it('an empty list keeps the pre-security hardening behaviour; an unknown (NULL) tid is refused only by a list', async () => {
+    it('an empty list keeps the pre-hardening behaviour; an unknown (NULL) tid is refused only by a list', async () => {
       const open = await makeOrg()
       const restricted = await makeOrg({ tenants: [CORP] })
       const msa = await makeUser({ tid: PERSONAL })

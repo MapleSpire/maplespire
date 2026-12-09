@@ -140,7 +140,7 @@ async function seedWorkspace(repo: Repo, plan: Plan, landscapeId: string, versio
       layouts[id] = { position: { x: (n % 10) * 220, y: Math.floor(n / 10) * 140 }, size: { width: 180, height: 100 } }
     })
     const doc = {
-      name: composition.name, type: 'container', description: 'G4-18a capacity tier diagram — synthetic',
+      name: composition.name, type: 'container', description: 'capacity tier diagram — synthetic',
       objectIds: composition.objectIds, connectionIds: composition.connectionIds, groupIds: [],
       layouts, comments: {}, flows: {}, checkpoints: [],
     }

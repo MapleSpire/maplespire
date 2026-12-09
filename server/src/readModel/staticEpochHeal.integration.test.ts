@@ -83,7 +83,7 @@ function makeMapPuts(doc: A.Doc<unknown>, id: string): number {
   return count
 }
 
-describe.skipIf(!CONNECTION)('T-STATIC-EPOCH — a fenced static overlay pass heals nothing', () => {
+describe.skipIf(!CONNECTION)('a fenced static overlay pass heals nothing', () => {
   let database: IsolatedSchemaDb
   let projector: StaticDeltaProjector | null = null
 

@@ -27,7 +27,7 @@
  *   { metrics: { <name>: number, ... }, rho: number, lostEdits: number, divergence: boolean }
  *
  * THE BUDGETS. `{ <name>: { budget, latency } }`. A metric HOLDS while its value
- * is strictly below its budget — every the capacity bench budget is written `< x` — so a
+ * is strictly below its budget — every capacity-bench budget is written `< x` — so a
  * value equal to the budget is red. `latency: true` marks the metrics whose
  * consecutive-tier ratio enters condition (i); a non-latency budget (a byte
  * count, a CPU share) still makes a knee, but a ratio of two of them says

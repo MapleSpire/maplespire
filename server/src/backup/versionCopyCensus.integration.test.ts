@@ -32,7 +32,7 @@ import { ensureVersionCopySchema } from '../readModel/versionCopySchema.js'
 
 const CONNECTION = process.env.TEST_DATABASE_URL
 
-describe.skipIf(!CONNECTION)('T-SUM-9 — the document census and a copy\'s lazy DiagramDocs', () => {
+describe.skipIf(!CONNECTION)('the document census and a copy\'s lazy DiagramDocs', () => {
   const name = `tsum9_census_${randomBytes(4).toString('hex')}`
   let admin: pg.Client
   let db: pg.Pool
