@@ -26,6 +26,7 @@
  *       repair tick).
  */
 
+import pg from 'pg'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Repo, type DocHandle } from '@automerge/automerge-repo'
 
@@ -45,8 +46,25 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF third hardening round — the static pla
   let repo: Repo
   let projector: StaticDeltaProjector
 
+  // Its OWN database, not only its own schema: `CREATE INDEX CONCURRENTLY`
+  // waits for every older snapshot in the DATABASE, so in the shared test
+  // database another file's open transaction defers I2's and M2's builds.
+  // Measured 2026-12-09: server shard 4/4 failed I2 on GitHub and I2 + M2
+  // locally (shared database), and the file alone passed 3 of 3 runs.
+  const ownDatabase = `diagram_review3_${process.pid}_${Date.now()}`
+  const serverQueryOn = async (connectionString: string, sql: string) => {
+    const server = new pg.Client({ connectionString })
+    await server.connect()
+    try { await server.query(sql) } finally { await server.end() }
+  }
+  const serverQuery = (sql: string) => serverQueryOn(CONNECTION!, sql)
+
   beforeAll(async () => {
-    database = await createIsolatedSchemaDb(CONNECTION!, 'diagram_review3')
+    await serverQuery(`CREATE DATABASE "${ownDatabase}" TEMPLATE template0`)
+    const url = new URL(CONNECTION!)
+    url.pathname = `/${ownDatabase}`
+    await serverQueryOn(url.toString(), 'CREATE EXTENSION IF NOT EXISTS pg_trgm')
+    database = await createIsolatedSchemaDb(url.toString(), 'diagram_review3')
     await ensureReadModelSchema(database.pool)
     await database.pool.query(`CREATE TABLE IF NOT EXISTS automerge_document_workspace (
       document_id TEXT PRIMARY KEY, landscape_id TEXT NOT NULL, version_id TEXT NOT NULL,
@@ -65,7 +83,10 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF third hardening round — the static pla
       `INSERT INTO versions (landscape_id, id, root_url) VALUES ($1, $2, 'automerge:root') ON CONFLICT DO NOTHING`, [LANDSCAPE, VERSION],
     )
   })
-  afterAll(async () => { await database?.teardown() })
+  afterAll(async () => {
+    await database?.teardown()
+    await serverQuery(`DROP DATABASE IF EXISTS "${ownDatabase}" WITH (FORCE)`).catch(() => undefined)
+  }, 60_000)
 
   beforeEach(async () => {
     repo = new Repo({ network: [] })
