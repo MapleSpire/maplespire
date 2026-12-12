@@ -18,7 +18,7 @@ import { forwardModelEpochLateWrites, purgeForwardWrites, type ForwarderReport, 
 import { modelEpochLock } from './modelEpochRoll.js'
 import { retireModelEpochDocs, reviveRequestedRetiring, type RetireConfig, type RetireReport } from './modelEpochRetire.js'
 import { fencedOn, storageDurableHeads } from './modelEpochStep.js'
-import { modelEpochRowsExist } from './modelEpochStore.js'
+import { modelEpochRowsExist, type FencedTransaction } from './modelEpochStore.js'
 import type { OverlayCollection } from './overlayHistoryProtocol.js'
 import type { OverlayRotationLockState } from './overlayRotationLock.js'
 import { withOverlayRotationKeys } from './workspaceCompaction.js'
@@ -37,7 +37,10 @@ import type { Queryable } from './types.js'
  *  2. the forwarder, under both `overlay-rotation:` keys (a try: skipped when
  *     busy) and then the `model-epoch:` key, its fenced transactions
  *     asserting the RESIDENT projector's write fence (so a cell that lost the
- *     workspace writes nothing);
+ *     workspace writes nothing) — or, on a STATIC workspace,
+ *     the static projector's plane and ownership check
+ *     (`StaticDeltaProjector.modelEpochFence`), the forwarder then routing
+ *     base entities into the static write head;
  *  3. retirement (`modelEpochRetire.ts`), still under the rotation keys, then
  *     the `model-epoch:` key; both fenced on the object key's client.
  * In a process, the whole sweep TRIES the pool-heavy-pass exclusion
@@ -78,6 +81,12 @@ export interface ModelEpochSweepDeps {
   connect: () => Promise<ReleasableQueryable>
   /** The resident projector instance of the workspace, or null. */
   residentProjectorInstanceId: (key: WorkspaceKey) => string | null
+  /** the STATIC plane's fence for a workspace this cell holds
+   * on that plane (`StaticDeltaProjector.modelEpochFence`), or null. Asked
+   * only when no ordinary projector is resident; the sweep then forwards
+   * with `plane: 'static'` (base entities into the write head). Absent: a
+   * static workspace stays `not_resident`, as before the summary-workspace work. */
+  staticFence?: (key: WorkspaceKey) => ((client: Queryable) => FencedTransaction) | null
   owns: (key: WorkspaceKey) => boolean
   isShuttingDown: () => boolean
   instanceId: string
@@ -143,7 +152,18 @@ export async function sweepModelEpochs(key: WorkspaceKey, deps: ModelEpochSweepD
   // the three latch passes a workspace may start in 2 s ended `not_resident`
   // in a few ms behind a compaction, the rest of the latch's asks waited for
   // nothing, and the tabs backed off together: no hop in 150 s, 1 run in 3.
-  if (!deps.residentProjectorInstanceId(key) && !deps.exclusion?.hold()) return { outcome: 'not_resident' }
+  // The STATIC fence is asked first (review lenses): it is non-null
+  // only while this cell's static projector holds the workspace, and an
+  // ordinary projector can stay resident (pinned) on a workspace promoted
+  // underneath it — its fence would then refuse every transaction
+  // (`assertReadModelPlane('ordinary')`) and nothing would ever be swept.
+  const fenceOf = (): SweepFence | null => {
+    const statik = deps.staticFence?.(key) ?? null
+    if (statik) return { plane: 'static', on: statik }
+    const holder = deps.residentProjectorInstanceId(key)
+    return holder ? { plane: 'ordinary', on: (client) => fencedOn(client, key, holder) } : null
+  }
+  if (!fenceOf() && !deps.exclusion?.hold()) return { outcome: 'not_resident' }
   // THE FENCE HOLDER IS READ UNDER THE SLOT:
   // an urgent pass (a latch, S9) or the periodic sweep that WAITED for the
   // slot behind a compaction must not use the projector instance it saw
@@ -154,9 +174,9 @@ export async function sweepModelEpochs(key: WorkspaceKey, deps: ModelEpochSweepD
   const underSlot = (): Promise<ModelEpochSweepOutcome> => {
     deps.onAcquired?.()
     if (!mayWrite()) return Promise.resolve({ outcome: 'not_owned' })
-    const fenceHolder = deps.residentProjectorInstanceId(key)
-    if (!fenceHolder) return Promise.resolve({ outcome: 'not_resident' })
-    return sweepUnderKeys(key, deps, mayWrite, fenceHolder)
+    const fence = fenceOf()
+    if (!fence) return Promise.resolve({ outcome: 'not_resident' })
+    return sweepUnderKeys(key, deps, mayWrite, fence)
   }
   if (!deps.exclusion) return underSlot()
   // ONE POOL-HEAVY PASS AT A TIME in this process:
@@ -183,7 +203,13 @@ export async function sweepModelEpochs(key: WorkspaceKey, deps: ModelEpochSweepD
   return { outcome: 'busy', ...(heldForMs !== undefined ? { heldForMs } : {}) }
 }
 
-async function sweepUnderKeys(key: WorkspaceKey, deps: ModelEpochSweepDeps, mayWrite: () => boolean, fenceHolder: string): Promise<ModelEpochSweepOutcome> {
+/** Which plane's fence the sweep's transactions assert, read under the slot. */
+interface SweepFence {
+  plane: 'ordinary' | 'static'
+  on: (client: Queryable) => FencedTransaction
+}
+
+async function sweepUnderKeys(key: WorkspaceKey, deps: ModelEpochSweepDeps, mayWrite: () => boolean, fence: SweepFence): Promise<ModelEpochSweepOutcome> {
   {
     // UNDER BOTH `overlay-rotation:` KEYS: the fold writer
     // and compaction check `modelEpochForwardPending` ONCE, then fold or
@@ -207,7 +233,7 @@ async function sweepUnderKeys(key: WorkspaceKey, deps: ModelEpochSweepDeps, mayW
         return { outcome: 'swept', forwarded: contended, retired: contended }
       },
       async (clients) => {
-        const fenced = fencedOn(clients.object, key, fenceHolder)
+        const fenced = fence.on(clients.object)
         const now = deps.now ?? Date.now
         const startedAt = now()
         const deadline = startedAt + (deps.budgetMs ?? MODEL_EPOCH_SWEEP_BUDGET_MS)
@@ -229,7 +255,7 @@ async function sweepUnderKeys(key: WorkspaceKey, deps: ModelEpochSweepDeps, mayW
         })
         const forwarded = await forwardModelEpochLateWrites({
           repo: deps.repo, key, db: deps.db, connect: deps.connect, fenced,
-          instanceId: deps.instanceId, mayWrite, log: deps.log, shouldYield,
+          instanceId: deps.instanceId, mayWrite, log: deps.log, shouldYield, plane: fence.plane,
           ...(deps.maintenance === false ? { maintenance: false } : {}),
           ...(deps.unyielding ? { unyielding: deps.unyielding } : {}),
         })

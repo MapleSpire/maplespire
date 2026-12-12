@@ -69,16 +69,30 @@ export type ModelEpochStepOutcome =
   | { outcome: 'first_roll_not_due'; slot: number }
   | { outcome: 'lifecycle_lock_contended' }
 
-/** A fenced transaction on `client` (no projection mutex). */
+/** A fenced transaction on `client` (no projection mutex), the ORDINARY
+ * plane's fence: the plane, then the resident projector's write fence. */
 export function fencedOn(client: Queryable, key: WorkspaceKey, fenceHolder: string | null): FencedTransaction {
+  return fencedTransactionOn(client, async () => {
+    await assertReadModelPlane(client, key, 'ordinary')
+    if (!fenceHolder) throw new Error('model epoch: no resident projector instance to assert the write fence for')
+    await assertReadModelWriteFence(client, key, fenceHolder)
+  })
+}
+
+/**
+ * The shape every epoch fence shares: `BEGIN` with the plane's lock ceiling,
+ * `assert` (the plane's own authority check, which throws to refuse), `fn`,
+ * `COMMIT`; a `ROLLBACK` on any throw. the summary-workspace work: the static plane passes its
+ * own check (`StaticDeltaProjector.modelEpochFence`), so the forwarder and
+ * retirement run unchanged on either plane.
+ */
+export function fencedTransactionOn(client: Queryable, assert: () => Promise<void>): FencedTransaction {
   return async (fn) => {
     let inTransaction = false
     try {
       await client.query(`BEGIN; SET LOCAL lock_timeout = '${STATIC_PLANE_LOCK_WAIT_MS}ms'`)
       inTransaction = true
-      await assertReadModelPlane(client, key, 'ordinary')
-      if (!fenceHolder) throw new Error('model epoch: no resident projector instance to assert the write fence for')
-      await assertReadModelWriteFence(client, key, fenceHolder)
+      await assert()
       const value = await fn(client)
       await client.query('COMMIT')
       inTransaction = false

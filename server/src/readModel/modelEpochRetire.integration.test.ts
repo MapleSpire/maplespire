@@ -254,7 +254,10 @@ suite('model epoch retirement (G4-16f)', () => {
     await db.pool.query(
       `INSERT INTO read_model_model_epochs (landscape_id, version_id, epoch_no, kind, state, predecessor_epoch, meta_url, published_at)
        VALUES ($1, $2, 4, 'full', 'published', 3, 'automerge:m4', now())`, [WS.landscapeId, WS.versionId])
-    expect(await countModelEpochBlockers(db.pool, WS)).toBeGreaterThan(0)
+    // live superseded documents no longer block a promotion
+    // (the static plane carries their late writes); only a roll in flight or
+    // an open journal does, and there is neither here.
+    expect(await countModelEpochBlockers(db.pool, WS)).toBe(0)
     report = await retireModelEpochDocs(deps(new Map()))
     expect(report.retiring.sort()).toEqual(['b0', 'm0']) // age 4 > 3
     expect((await state('m1'))!.state).toBe('live') // age 3
@@ -311,7 +314,8 @@ suite('model epoch retirement (G4-16f)', () => {
     expect(report.pinned.map((p) => p.documentId)).toEqual(['b0'])
     expect((await state('b0'))!.pinned_by).toMatch(/^manifest:/)
     expect((await modelEpochGcRoots(db.pool)).urls).toContain('automerge:b0') // a pinned document stays marked
-    expect(await countModelEpochBlockers(db.pool, WS)).toBe(6) // epochs 1-3's documents, not the pinned one
+    // superseded documents, pinned or live, block no promotion.
+    expect(await countModelEpochBlockers(db.pool, WS)).toBe(0)
     await db.pool.query('TRUNCATE landscape_versions')
     expect((await retireModelEpochDocs(deps(new Map()))).unpinned).toEqual(['b0'])
     expect((await state('b0'))!.state).toBe('retiring')

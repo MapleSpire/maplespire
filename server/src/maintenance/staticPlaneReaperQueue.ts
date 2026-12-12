@@ -87,6 +87,8 @@ export interface StaticPlaneReaperQueueSeam {
 
 export interface StaticPlaneReaperQueueDeps {
   readonly queue: StaticPlaneReaperQueueSeam
+  /** The log prefix; `staticBaselineCompactionQueue.ts` runs this loop too. */
+  readonly name?: string
   readonly mode: () => StaticPlaneReaperMode
   readonly owns?: (workspace: StaticPlaneReaperWorkspace) => boolean
   readonly run: (workspace: StaticPlaneReaperWorkspace, apply: boolean) => Promise<StaticPlaneReaperPassOutcome>
@@ -118,6 +120,7 @@ export function createStaticPlaneReaperQueue(deps: StaticPlaneReaperQueueDeps) {
   const maxAttempts = deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
   const retryAfterMs = deps.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS
   const owns = deps.owns ?? (() => true)
+  const name = deps.name ?? 'static-plane-reaper-queue'
   let tickInFlight = false
   const keyOf = (w: StaticPlaneReaperWorkspace) => `${w.landscapeId}\u0000${w.versionId}`
   const label = (w: StaticPlaneReaperWorkspace) => `${w.landscapeId}/${w.versionId}`
@@ -144,7 +147,7 @@ export function createStaticPlaneReaperQueue(deps: StaticPlaneReaperQueueDeps) {
     try {
       const mode = deps.mode()
       if (mode === 'off') {
-        await deps.queue.release(claim, 'static plane reaper switched off mid-window')
+        await deps.queue.release(claim, `${name} switched off mid-window`)
         settled = true
         return { status: 'skipped' }
       }
@@ -156,7 +159,7 @@ export function createStaticPlaneReaperQueue(deps: StaticPlaneReaperQueueDeps) {
       if (claim.attempts > maxAttempts) {
         await deps.queue.complete(claim)
         settled = true
-        warn(`[static-plane-reaper-queue] ${label(workspace)}: gave up for this slot after ${claim.attempts - 1} attempts`)
+        warn(`[${name}] ${label(workspace)}: gave up for this slot after ${claim.attempts - 1} attempts`)
         return { status: 'skipped' }
       }
       const pass = await deps.run(workspace, mode === 'apply')
@@ -171,15 +174,15 @@ export function createStaticPlaneReaperQueue(deps: StaticPlaneReaperQueueDeps) {
       // A refusal, a failed witness or an unreadable root is a WARNING, not a
       // log line (durability review M2): the witness just stopped a
       // destructive change, and the operator owes it a look.
-      if (pass.retry) warn(`[static-plane-reaper-queue] ${pass.summary}`)
-      else log(`[static-plane-reaper-queue] ${pass.summary}`)
+      if (pass.retry) warn(`[${name}] ${pass.summary}`)
+      else log(`[${name}] ${pass.summary}`)
       return { status: pass.retry ? 'skipped' : 'completed' }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      warn(`[static-plane-reaper-queue] ${label(workspace)}: failed: ${message}`)
+      warn(`[${name}] ${label(workspace)}: failed: ${message}`)
       if (!settled) {
         await deps.queue.release(claim, message, retryAfterMs).catch((releaseError: unknown) => {
-          warn(`[static-plane-reaper-queue] ${label(workspace)}: the release failed too (the lease returns the row): ${String(releaseError)}`)
+          warn(`[${name}] ${label(workspace)}: the release failed too (the lease returns the row): ${String(releaseError)}`)
         })
         settled = true
       }

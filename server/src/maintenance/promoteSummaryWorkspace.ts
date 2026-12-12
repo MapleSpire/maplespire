@@ -125,11 +125,13 @@ import {
   retiredHeadLateWritesPending,
   type OrdinaryHeadRetirement,
 } from '../readModel/ordinaryHeadForwarding.js'
-import { countModelEpochBlockers } from '../readModel/modelEpochStore.js'
+import { countModelEpochBlockers, listStaticEpochLateWriteSources } from '../readModel/modelEpochStore.js'
+import { modelEpochLock, type RollLock } from '../readModel/modelEpochRoll.js'
 import type { Queryable } from '../readModel/types.js'
 import { collectReferencedUrls, fsckWorkspace, type WorkspaceFsckReport } from './workspaceFsck.js'
 import { withMetaUrlView } from '../modelMetaUrls.js'
 import { documentContentChunkFilter } from '../documentContent.js'
+import { seedAfterMark, type SeedAfterMarkResult } from '../readModel/staticBaselineSeed.js'
 
 // ============================================================================
 // Shapes
@@ -140,6 +142,37 @@ import { documentContentChunkFilter } from '../documentContent.js'
  * a sparse draft, and the distinction is what makes de-promotion safe to refuse
  * for the other two. */
 export const PROMOTED_STATIC_SOURCE = 'promoted'
+
+/** Tries of one base document's flush before the baseline seed gives up. */
+const BASELINE_FLUSH_ATTEMPTS = 3
+/** Base documents flushed at once: the storage adapter's default permits. More
+ * would make the flush time itself out in the adapter's queue. */
+const BASELINE_FLUSH_CONCURRENCY = 4
+
+/**
+ * Make these documents durable, each retried on its OWN failure. One
+ * `repo.flush` of them all rejects on the first refusal while the others are
+ * still failing, and a retry joins those saves and fails with them.
+ */
+async function flushBaseDocuments(repo: Repo, documentIds: readonly DocumentId[]): Promise<void> {
+  const queue = [...documentIds]
+  const failures: unknown[] = []
+  await Promise.all(Array.from({ length: BASELINE_FLUSH_CONCURRENCY }, async () => {
+    for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          await repo.flush([id])
+          break
+        } catch (error) {
+          if (attempt < BASELINE_FLUSH_ATTEMPTS) continue
+          failures.push(error)
+          break
+        }
+      }
+    }
+  }))
+  if (failures.length) throw failures[0]
+}
 
 export type StaticDocumentKind =
   | 'root'
@@ -154,6 +187,13 @@ export type StaticDocumentKind =
   | 'registry-shard'
   | 'registry-inbox'
   | 'diagram'
+  /** a SUPERSEDED ModelMeta-epoch document (an old ModelMeta,
+   * an old base shard) a client offline since before a roll may still write.
+   * WRITABLE (not a baseline kind), and in no projection queue
+   * (`READ_MODEL_QUEUE_DOCUMENT_KINDS`): the epoch sweep carries its late
+   * writes, under the static fence, into the current ModelMeta and the
+   * static write head. */
+  | 'model-epoch-source'
 
 export interface AllowListEntry {
   documentId: string
@@ -332,6 +372,13 @@ export interface SummaryPromotionReport {
      * against the constant without reading this file. */
     fenceWaitMs: number
     diagramCount: number
+    /** the static baseline seed run between the fence wait and
+     * the flip. Anything but `seeded` is owed a check by the operator
+     * (docs/operations/summary-promotion.md): unseeded, or with `busy`
+     * possibly sealed by another run that read before the flush. */
+    baselineSeed: SeedAfterMarkResult
+    /** Flushing the base documents just before that seed, in milliseconds. */
+    baselineFlushMs: number
   } | null
 }
 
@@ -368,6 +415,11 @@ export interface AllowListInput {
    * derived from the READ MODEL because the read model is what the summary
    * world serves; precondition 3 has already proved it equals the CRDT. */
   diagramDocUrls: ReadonlyMap<string, string>
+  /** the superseded ModelMeta-epoch documents still writable
+   * (`listStaticEpochLateWriteSources`), as document ids. Listed FIRST, as
+   * `model-epoch-source`: a document the current topology also names keeps
+   * the kind that topology gives it. */
+  epochLateWriteSources?: readonly string[]
 }
 
 /**
@@ -433,6 +485,9 @@ export function buildPromotionAllowList(input: AllowListInput): {
     const id = documentIdOf(url)
     byId.set(id, entityId ? { documentId: id, kind, entityId } : { documentId: id, kind })
   }
+
+  // FIRST, so every kind below overwrites it.
+  for (const id of input.epochLateWriteSources ?? []) put(id, 'model-epoch-source')
 
   // Overlay heads first, so the base pass below can subtract them and the
   // overwrite order stays explicit rather than accidental.
@@ -890,17 +945,21 @@ export function evaluatePromotionPreconditions(facts: PromotionFacts): Promotion
         + 'projector forward them (its next pass of each head), so the promotion hands over settled rows, then re-run.')
     }
   }
-  // the model-epoch design epochs: a superseded epoch's documents still receive
-  // late writes that only the epoch forwarder carries, into base shards the
-  // static plane would then fence; and a roll in flight is about to rewrite
-  // the root. Refused until the workspace's superseded epochs have retired.
+  // the model-epoch design epochs: a roll in flight
+  // is about to rewrite the root, and a forward journal (open or
+  // quarantined) names targets routed for the ordinary plane. Both end —
+  // with their pass, or the operator's quarantine door — so the refusal is
+  // TRANSIENT; no duration is measured. Superseded
+  // documents still receiving late writes no longer refuse — the static plane
+  // runs the epoch sweep and the promotion allow-lists them.
   if (facts.modelEpochBlockers === null) {
     block('model-epoch-late-writes', 'the model epoch tables could not be read, so it is not known whether a '
-      + 'superseded epoch still depends on the epoch forwarder')
+      + 'roll or a forward journal is in flight')
   } else if (facts.modelEpochBlockers > 0) {
-    block('model-epoch-late-writes', `${facts.modelEpochBlockers} model epoch document(s) or roll(s) are not `
-      + 'retired: a superseded epoch still forwards late writes into base shards the static plane would fence. '
-      + 'Promote once they have retired.')
+    block('model-epoch-late-writes', `${facts.modelEpochBlockers} model epoch roll(s) or forward journal(s) are in `
+      + 'flight (a quarantined journal included): a roll is about to rewrite the root, a journal names targets '
+      + 'routed for the ordinary plane. Re-run once they end; a quarantined journal needs '
+      + '`repair-epoch-forward-quarantine` first.')
   }
 
   // ── 5. document-claim coverage marker present ─────────────────────────────
@@ -939,8 +998,10 @@ export function evaluatePromotionPreconditions(facts: PromotionFacts): Promotion
     block(
       'quiesce-unproven',
       'this process cannot see the workspace\'s live sockets, so the quiesce is unproven. '
-      + `${quiesceReason} Either promote through the server route (which measures the census) or stop the `
-      + 'sync server / confirm no session is open and re-run with --assume-quiesced.',
+      + `${quiesceReason} Either promote through the server route (which measures the census), or confirm no `
+      + 'session is open on this workspace and re-run with --assume-quiesced WITH THE SYNC SERVER RUNNING: a '
+      + 'stopped server leaves the projection `idle`, and read-model-not-caught-up refuses every time '
+      + '.',
     )
   }
 
@@ -1028,6 +1089,7 @@ export type PromotionStep =
   | 'static-committed'
   | 'projector-released'
   | 'fence-waited'
+  | 'baseline-seeded'
   | 'root-flipped'
 
 export interface PromotionHooks {
@@ -1441,6 +1503,17 @@ async function runSummaryPromotion(
     ordinaryHeadRetirements: retirementFacts,
     modelEpochBlockers: await countModelEpochBlockers(db, workspace).catch(() => null),
   })
+  // the superseded epoch documents the allow-list must carry. Read
+  // again under the `model-epoch:` key at apply (step 0d); unreadable here is
+  // a refusal, never an empty list (an omitted one could never sync again).
+  const epochLateWriteSources = await listStaticEpochLateWriteSources(db, workspace).catch(() => null)
+  if (epochLateWriteSources === null) {
+    report.blockers.push({
+      code: 'model-epoch-late-writes',
+      detail: 'the superseded model epoch documents could not be listed, so the allow-list would not be known to '
+        + 'carry them: a client still writing one could never deliver its late write',
+    })
+  }
   if (materialized.duplicateIds.length) {
     report.blockers.push({
       code: 'crdt-sql-divergence',
@@ -1486,6 +1559,7 @@ async function runSummaryPromotion(
       registries: materialized.slimRegistries,
       writeHeadUrl: plannedWriteHeadUrl,
       diagramDocUrls: readModelDiagrams,
+      epochLateWriteSources: epochLateWriteSources ?? [],
     })
     const admitted = await readAdmittedIds(db, workspace)
     const listed = new Set(entries.map((entry) => entry.documentId))
@@ -1562,6 +1636,12 @@ async function runSummaryPromotion(
     say('REFUSED: another promotion holds the apply lock')
     return report
   }
+  // 0d (below) — the `model-epoch:` key, held to the end of the apply.
+  // Declared here so the `finally` releases whatever `acquire` left: a
+  // connect that threw leaves no client (`release` is then a no-op), a
+  // try-lock that threw or was refused leaves one that `release` gives back.
+  let epochLock: RollLock | null = null
+  let epochLockState: 'acquired' | 'refused' | 'unknown' = 'unknown'
   try {
     // 0b — RE-READ the witnesses that can move, now that the lock makes the
     //      answer stable. The verdict above was computed against facts up to
@@ -1588,6 +1668,41 @@ async function runSummaryPromotion(
       say(`REFUSED: ${moved}`)
       return report
     }
+
+    // 0d — the summary-workspace work: THE `model-epoch:` KEY, to the end of the apply.
+    //      Every epoch forward pass and retirement walk holds it for its
+    //      whole length (`forwardModelEpochLateWrites`, `modelEpochSweep.ts`),
+    //      so under it no journal is being opened or replayed: one opened
+    //      before the plane flips would name ordinary targets (a base shard)
+    //      and its replay on the static plane would write into the frozen
+    //      baseline. A roll is excluded by the lifecycle lock already held.
+    //      Same order as the roll (lifecycle, then this key); a TRY-lock.
+    //      Under it: no roll or open journal (re-read), then the superseded
+    //      documents the allow-list must carry (re-read: retirement may have
+    //      moved one since the verdict).
+    epochLock = modelEpochLock(lockDb ?? db, workspace)
+    epochLockState = await epochLock.acquire().catch(() => 'unknown' as const)
+    if (epochLockState !== 'acquired') {
+      report.blockers.push({
+        code: 'model-epoch-late-writes',
+        detail: `the model-epoch key of the workspace is ${epochLockState === 'refused' ? 'held (an epoch forward pass or '
+          + 'retirement walk is running)' : 'unanswered (or the lifecycle pool is exhausted)'}. Nothing was written. Re-run.`,
+      })
+      say('REFUSED: the model-epoch key is busy')
+      return report
+    }
+    const epochInFlight = await countModelEpochBlockers(db, workspace).catch(() => null)
+    if (epochInFlight !== 0) {
+      report.blockers.push({
+        code: 'model-epoch-late-writes',
+        detail: epochInFlight === null
+          ? 'the model epoch tables could not be read under the model-epoch key. Nothing was written.'
+          : `${epochInFlight} model epoch roll(s) or forward journal(s) are in flight. Nothing was written. Re-run.`,
+      })
+      say('REFUSED: a model epoch roll or forward journal is in flight')
+      return report
+    }
+    const epochSourcesNow = await listStaticEpochLateWriteSources(db, workspace)
 
     // 0c — UNDER AN OVERRIDE, DRAIN FIRST. On the ordinary path there are no
     //      peers, so this is the post-flip belt at the bottom of the function
@@ -1622,6 +1737,7 @@ async function runSummaryPromotion(
       registries: materialized.slimRegistries,
       writeHeadUrl: writeHead.url,
       diagramDocUrls: readModelDiagrams,
+      epochLateWriteSources: epochSourcesNow,
     })
     if (built.unclassified.length) {
       throw new Error(`promotion allow-list left ${built.unclassified.length} reachable document(s) unclassified`)
@@ -1633,6 +1749,23 @@ async function runSummaryPromotion(
     //     write head's claim. One transaction so the `static_allowed` filter is
     //     never armed over a partial list — there is no holed window to fall into.
     say('3/6 committing the static row, the allow-list and the write-head claim')
+    // The `model-epoch:` key must still be HELD here (review lens M2): a
+    // session that died since 0d gave the key back, an ordinary forward pass
+    // could have opened a journal routed to a base shard, and this commit
+    // would arm the static plane over it. `alive()` is the lock client's
+    // CACHED `error`/`end` flag (`modelEpochLock`), not a round trip: a
+    // session dying after this line is not seen (recorded in
+    // an internal measurement record, notCovered). The registry head minted at step 1
+    // is then referenced by nothing, the minted-orphan reaper's case.
+    if (epochLock?.alive && !epochLock.alive()) {
+      report.blockers.push({
+        code: 'model-epoch-late-writes',
+        detail: 'the model-epoch key\'s session was lost before the commit (the key may have been taken since). '
+          + 'Nothing was committed. Re-run.',
+      })
+      say('REFUSED: the model-epoch key was lost before the commit')
+      return report
+    }
     const client: PoolClient = await db.connect()
     let rollbackFailure: Error | true | undefined
     let rotatedDuring: RotatedDuringPromotionError | undefined
@@ -1846,6 +1979,47 @@ async function runSummaryPromotion(
     }
     await hooks.onStep?.('fence-waited')
 
+    // 5b — the static-plane ageing work: SEED the complete static baseline from the base
+    //      documents. HERE, after the wait: only now is every server's fence
+    //      armed, so no classic write can still land in a base document and
+    //      the documents read are the frozen baseline of this mark. Before the
+    //      flip, so the summary world starts seeded. NOT a blocker: the static
+    //      row is committed, and an unseeded workspace keeps rows rather than
+    //      delete them (`withStaticBaselineFallback`); the outcome is reported
+    //      and a later seed completes it.
+    //      The seed reads DURABLE storage, so the base documents are flushed
+    //      first: a classic write acked inside the arming bound may still sit
+    //      behind the Repo's throttled save (architect lens N4). Through the
+    //      route, the workspace is owned by this server's cell and its writes
+    //      land in this Repo; `scripts/promote-summary.ts` has a Repo of its
+    //      own and cannot flush what a server still holds. `repo.flush` skips
+    //      a document it does not hold. Both durations sit
+    //      inside the quiesce and are reported (`applied.baselineFlushMs`,
+    //      `applied.baselineSeed.durationMs`; measured on a local stack).
+    say('5b/6 seeding the static baseline from the frozen base documents')
+    //      A refused save (the storage pool's permit timeout) is retried, then
+    //      reported as a failed seed: thrown here, it would leave the static
+    //      row committed and the root not flipped; ignored, the seed would
+    //      seal a baseline without the write it could not save. `reseed`: the
+    //      mark is 15 s old, and a seed by another door in that window read the
+    //      base documents before the fence and before this flush.
+    const baseDocumentIds = built.entries
+      .filter((entry) => entry.kind === 'object-base' || entry.kind === 'connection-base')
+      .map((entry) => entry.documentId as DocumentId)
+    let baselineFlushMs = 0
+    const baselineSeed = await seedAfterMark(db, storage, workspace, 'promotion', {
+      reseed: true,
+      prepare: async () => {
+        const flushStarted = performance.now()
+        try {
+          await flushBaseDocuments(repo, baseDocumentIds)
+        } finally {
+          baselineFlushMs = Math.round(performance.now() - flushStarted)
+        }
+      },
+    })
+    await hooks.onStep?.('baseline-seeded')
+
     // 6 — publish ModelMeta, then the root IN PLACE through the root-shape
     //     mapper. Every child is durable and admitted before the root names it.
     //     Await the explicit Meta flush before starting the explicit root save.
@@ -1880,6 +2054,8 @@ async function runSummaryPromotion(
       staticSource: PROMOTED_STATIC_SOURCE,
       fenceWaitMs: waited,
       diagramCount: readModelDiagrams.size,
+      baselineSeed,
+      baselineFlushMs,
     }
     say('promoted')
     return report
@@ -1887,6 +2063,14 @@ async function runSummaryPromotion(
     // Mutating the returned object from `finally` is intentional: `return
     // report` evaluates the REFERENCE before this block runs, so a field
     // written here reaches the caller from every return path.
+    // the `model-epoch:` key first (taken after the lifecycle lock).
+    // A release that throws must not skip the lifecycle release below.
+    if (epochLock) {
+      await epochLock.release(epochLockState).catch((error: unknown) => {
+        console.warn(`[promotion] releasing the model-epoch key of ${workspace.landscapeId}/${workspace.versionId} failed: `
+          + `${error instanceof Error ? error.message : String(error)}`)
+      })
+    }
     report.exclusionProven = await releaseLifecycleApplyLock(lockHolder, workspace)
   }
 }
@@ -2615,6 +2799,9 @@ export interface SummaryFlagRepairReport {
     registrySummaryOnly: boolean
     /** The write head the ROOT names, when it names one. */
     rootWriteHeadUrl: string | null
+    /** The allow-list kind of the ROOT's head; `registry` with a writable head
+     * elsewhere in the list is a head a demotion left behind. */
+    rootWriteHeadKind: string | null
     allowListSize: number
     admittedDocuments: number
     /** The allow-list kind of the write head this repair would use. */
@@ -2753,7 +2940,7 @@ export async function repairSummaryFlag(options: RepairSummaryFlagOptions): Prom
     mode: apply ? 'apply' : 'report',
     blockers,
     witnesses: {
-      staticSource: null, registrySummaryOnly: false, rootWriteHeadUrl: null,
+      staticSource: null, registrySummaryOnly: false, rootWriteHeadUrl: null, rootWriteHeadKind: null,
       allowListSize: 0, admittedDocuments: 0, writeHeadKind: null, diagramCount: 0,
     },
     plan: null,
@@ -2776,12 +2963,38 @@ export async function repairSummaryFlag(options: RepairSummaryFlagOptions): Prom
   const summaryOnly = root.registrySummaryOnly === true
   const rootWriteHeadUrl = oneUrl(root.registryWriteUrl)
 
-  // The write head: the root's, or — for the crash case, where the root names
-  // nothing — the unique `registry-shard` entry the committed allow-list already
-  // carries. Never a fresh one.
+  // The write head: the root's, or the unique `registry-shard` entry the
+  // committed allow-list already carries. Never a fresh one. The allow-list's
+  // head is ADOPTED in two cases:
+  //
+  //  - the root names none (a first promotion that crashed before its flip);
+  //  - the summary-workspace work, that decision: on a PROMOTED workspace (source
+  //    `PROMOTED_STATIC_SOURCE` — the supersession is about a re-promotion and no other
+  //    static producer), the root names a head that the committed list
+  //    carries as the baseline kind `registry`, AND that head is still in
+  //    `root.shardUrls`, AND the list carries at least one `registry-shard`.
+  //    That is the head an earlier DEMOTION left in the root
+  //    (`writeHeadKeptInShardUrls`): the re-promotion listed it baseline because
+  //    it sits in `shardUrls`, and minted the head it listed writable. The flip
+  //    below keeps the old head in `shardUrls`, so it stays reachable as frozen
+  //    baseline — the root a re-promotion that had not crashed would have
+  //    written. With NO `registry-shard` the root's head is kept and refused
+  //    below (`write-head-not-writable`: nothing durable to adopt); with
+  //    several, the adoption is ambiguous and refused too.
   const registryShardEntries = allowList.filter((entry) => entry.kind === 'registry-shard')
-  const writeHeadUrl = rootWriteHeadUrl
-    ?? (registryShardEntries.length === 1 ? `automerge:${registryShardEntries[0].documentId}` : null)
+  const rootWriteHeadId = rootWriteHeadUrl ? documentIdOf(rootWriteHeadUrl) : null
+  const rootWriteHeadKind = rootWriteHeadId
+    ? allowList.find((entry) => entry.documentId === rootWriteHeadId)?.kind ?? null
+    : null
+  const rootWriteHeadSuperseded = rootWriteHeadUrl !== null
+    && staticSource === PROMOTED_STATIC_SOURCE
+    && rootWriteHeadKind === 'registry'
+    && urlList(root.shardUrls).some((url) => documentIdOf(url) === rootWriteHeadId)
+    && registryShardEntries.length > 0
+  const adoptFromAllowList = rootWriteHeadUrl === null || rootWriteHeadSuperseded
+  const writeHeadUrl = !adoptFromAllowList
+    ? rootWriteHeadUrl
+    : registryShardEntries.length === 1 ? `automerge:${registryShardEntries[0].documentId}` : null
   const writeHeadId = writeHeadUrl ? documentIdOf(writeHeadUrl) : null
   const writeHeadEntry = writeHeadId ? allowList.find((entry) => entry.documentId === writeHeadId) : undefined
 
@@ -2789,6 +3002,7 @@ export async function repairSummaryFlag(options: RepairSummaryFlagOptions): Prom
     staticSource,
     registrySummaryOnly: summaryOnly,
     rootWriteHeadUrl,
+    rootWriteHeadKind,
     allowListSize: allowList.length,
     admittedDocuments: admitted.size,
     writeHeadKind: writeHeadEntry?.kind ?? null,
@@ -2818,20 +3032,23 @@ export async function repairSummaryFlag(options: RepairSummaryFlagOptions): Prom
     )
   }
 
-  if (!writeHeadUrl) {
+  if (adoptFromAllowList && registryShardEntries.length > 1) {
+    block(
+      'write-head-ambiguous',
+      `the allow-list carries ${registryShardEntries.length} documents of kind 'registry-shard' and the root `
+      + (rootWriteHeadSuperseded
+        ? `names ${rootWriteHeadUrl}, which the list carries as baseline 'registry'`
+        : 'names none')
+      + ', so the head to adopt cannot be determined. Picking one would strand every diagram '
+      + 'created into the others.',
+    )
+  } else if (!writeHeadUrl) {
     block(
       'write-head-missing',
       `neither the root (registryWriteUrl) nor the committed allow-list (${registryShardEntries.length} `
       + "entries of kind 'registry-shard') names a registry write head. A summary root without one leaves "
       + 'every client unable to create a diagram, and minting one here would risk a SECOND head next to a '
       + 'first this repair cannot see. Investigate with `npm run fsck` before doing anything else.',
-    )
-  } else if (!rootWriteHeadUrl && registryShardEntries.length > 1) {
-    block(
-      'write-head-ambiguous',
-      `the allow-list carries ${registryShardEntries.length} documents of kind 'registry-shard' and the root `
-      + 'names none, so the head to adopt cannot be determined. Picking one would strand every diagram '
-      + 'created into the others.',
     )
   }
   if (writeHeadId && !writeHeadEntry) {
@@ -2882,7 +3099,7 @@ export async function repairSummaryFlag(options: RepairSummaryFlagOptions): Prom
   if (writeHeadUrl) {
     report.plan = {
       writeHeadUrl,
-      adoptedFromAllowList: rootWriteHeadUrl === null,
+      adoptedFromAllowList: adoptFromAllowList,
       diagramCount,
     }
   }
@@ -2913,13 +3130,20 @@ export async function repairSummaryFlag(options: RepairSummaryFlagOptions): Prom
     // this door must not flip a second time.
     const currentRoot = rootHandle.doc()
     const currentStaticSource = await readStaticSource(db, workspace)
+    const currentRootWriteHeadUrl = oneUrl(currentRoot?.registryWriteUrl)
     const movedWitness = currentStaticSource !== staticSource
       ? `read_model_static_workspaces.source changed from ${staticSource ?? 'none'} to `
         + `${currentStaticSource ?? 'none'} between the plan and the apply lock`
       : currentRoot?.registrySummaryOnly === true
         ? 'the root became summary-only between the plan and the apply lock; the promotion that owned this '
           + 'half-open state finished it, and there is nothing left to repair'
-        : null
+        // the summary-workspace work (review): the plan chose its head FROM the root's head —
+        // kept it, or judged it superseded. A root head that moved since then
+        // voids that judgement, so the flip must not overwrite it.
+        : currentRoot && currentRootWriteHeadUrl !== rootWriteHeadUrl
+          ? `root.registryWriteUrl changed from ${rootWriteHeadUrl ?? 'none'} to `
+            + `${currentRootWriteHeadUrl ?? 'none'} between the plan and the apply lock`
+          : null
     if (movedWitness || !currentRoot) {
       block('witness-moved', movedWitness ?? 'the root document stopped resolving between the plan and the apply lock')
       say(`REFUSED: ${movedWitness ?? 'the root stopped resolving'}`)

@@ -75,6 +75,14 @@ const WIRED = [
     stop: 'clearInterval(staticPlaneReaperTimer)',
   },
   {
+    // the only report of what the static baseline could take from a
+    // chain that otherwise only grows.
+    job: 'static baseline compaction',
+    tick: 'staticBaselineCompactionQueue.tick()',
+    scheduler: 'setInterval',
+    stop: 'clearInterval(staticBaselineCompactionTimer)',
+  },
+  {
     // the asynchronous summary copy. ON by default: a deployment that
     // loses this tick leaves every requested copy "preparing" for ever.
     job: 'asynchronous summary copy (T-SUM-9)',
@@ -139,6 +147,25 @@ test('the static plane reaper timer calls its tick unconditionally', () => {
   const lines = linesOf('const staticPlaneReaperTimer = setInterval(() => {', '}, staticPlaneReaperTickMs)')
   assert.equal(lines[1], 'void staticPlaneReaperQueue.tick().then((tick) => {',
     'the first statement of the timer must be the tick itself')
+})
+
+test('the static baseline compaction is built with its mode, the coordinator and a fresh adapter, and its timer ticks unconditionally', () => {
+  const lines = linesOf('const staticBaselineCompactionQueue = createStaticBaselineCompactionQueue({', 'const staticBaselineCompactionTimer')
+  for (const line of [
+    'queue: staticBaselineCompactionDueWorkSeam(pool, syncCellOwnershipConfig().cellId),',
+    'mode: () => staticBaselineCompactionMode(),',
+    'owns: (workspace) => !syncCellOwnership?.enabled || syncCellOwnership.owns(workspace),',
+    'const outcome = await maintenanceCoordinator!.run(',
+    'STATIC_BASELINE_COMPACTION_JOB,',
+    // the apply pass first (recovery only in report mode),
+    // its lifecycle lock on its own pool, a fresh adapter each time.
+    'const applied = await applyStaticBaselineCompaction({',
+    'db: pool, lockDb: lifecycleApplyPool, storage: new PostgresStorageAdapter({ db: pool }), repo, workspace,',
+    'recoverOnly: !apply,',
+    'const report = await reportStaticBaselineCompaction({ db: pool, storage: new PostgresStorageAdapter({ db: pool }), workspace })',
+  ]) assert.ok(lines.includes(line), `the compaction queue's construction lost the line \`${line}\``)
+  const timer = linesOf('const staticBaselineCompactionTimer = setInterval(() => {', '}, staticBaselineCompactionTickMs)')
+  assert.equal(timer[1], 'void staticBaselineCompactionQueue.tick().then((tick) => {')
 })
 
 // exact lines of the copy queue's construction — the switch as is,

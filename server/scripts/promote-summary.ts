@@ -29,8 +29,15 @@
  * `--assume-quiesced` is REQUIRED for `--apply` from this script and is not a
  * formality: a standalone process has no WebSocket server, so it cannot see
  * whether a browser is connected, and the primitive refuses to fabricate a zero
- * (`quiesce-unproven`). Either stop the sync server first, or promote through
- * `POST /api/platform/workspace/promote-summary`, which MEASURES the census.
+ * (`quiesce-unproven`). Either promote through
+ * `POST /api/platform/workspace/promote-summary`, which MEASURES the census, or
+ * confirm no session is open on the workspace and pass `--assume-quiesced`.
+ *
+ * Run it with the sync server UP. Stopped, the ordinary projector is not
+ * attached, the projection reads `idle` (`readModel/health.ts`) and
+ * `read-model-not-caught-up` refuses every time — measured 2026-12-10, run 14 of
+ * an internal measurement record. (`demote-summary` is the one that
+ * passes with the server stopped.) the summary-workspace work.
  *
  * Deliberately `network: []`. With a network adapter attached and no peer
  * connected, `repo.find()` never settles for a missing document — which is one

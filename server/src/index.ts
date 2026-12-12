@@ -128,6 +128,7 @@ import {
   staticColdBuildQueueEnabled,
 } from './maintenance/staticColdBuildQueue.js'
 import { runStaticColdBuild, summarizeStaticColdBuild } from './readModel/staticColdBuild.js'
+import { maintainStaticBaseline } from './readModel/staticBaselineSeed.js'
 import {
   STATIC_DIAGRAM_CATCHUP_JOB,
   createStaticDiagramCatchUpQueue,
@@ -142,6 +143,14 @@ import {
   staticPlaneReaperMode,
 } from './maintenance/staticPlaneReaperQueue.js'
 import { runStaticPlaneReaper, summarizeStaticPlaneReaper } from './readModel/staticPlaneReaper.js'
+import {
+  STATIC_BASELINE_COMPACTION_JOB,
+  createStaticBaselineCompactionQueue,
+  staticBaselineCompactionDueWorkSeam,
+  staticBaselineCompactionMode,
+} from './maintenance/staticBaselineCompactionQueue.js'
+import { reportStaticBaselineCompaction, summarizeStaticCompaction } from './readModel/staticBaselineCompaction.js'
+import { applyStaticBaselineCompaction, summarizeStaticCompactionApply } from './readModel/staticBaselineCompactionApply.js'
 import { scheduleDailyAt } from './scheduler.js'
 import { gcOrphanedDocs } from './gc.js'
 import {
@@ -4621,6 +4630,9 @@ async function main() {
       const triggerConnect = traced ? timedConnect(() => pool.connect(), timings) : () => pool.connect()
       const epochSweepCommon = {
         residentProjectorInstanceId: (k: WorkspaceKey) => epochFleet.residentProjectorInstanceId(k),
+        // a workspace this cell holds on the STATIC plane is
+        // swept under the static projector's own fence.
+        staticFence: (k: WorkspaceKey) => staticDeltaProjector?.modelEpochFence(k) ?? null,
         owns: (k: WorkspaceKey) => syncCellOwnership!.owns(k),
         isShuttingDown: () => readiness.shuttingDown,
         instanceId: currentProcessBootId(),
@@ -5134,7 +5146,23 @@ async function main() {
         run: async (workspace) => {
           const outcome = await maintenanceCoordinator!.run(
             STATIC_COLD_BUILD_JOB,
-            () => runStaticColdBuild({ db: pool, storage: staticColdBuildStorage, workspace }),
+            async () => {
+              const report = await runStaticColdBuild({ db: pool, storage: staticColdBuildStorage, workspace })
+              // in the same slot, the static baseline — seeded
+              // when unseeded (the backfill of workspaces marked before it),
+              // then witnessed for fsck's `static-baseline-complete`. Its own
+              // failure is logged, never the cold build's.
+              try {
+                const baseline = await maintainStaticBaseline({ db: pool, storage: staticColdBuildStorage, workspace })
+                const line = `[static-baseline] ${workspace.landscapeId}/${workspace.versionId}: seed ${baseline.seed.outcome}, `
+                  + `check ${baseline.check.outcome ?? 'not-applicable'}${baseline.check.reason ? ` (${baseline.check.reason})` : ''}`
+                if (baseline.check.outcome === 'differs') console.error(line)
+                else console.log(line)
+              } catch (error) {
+                console.error(`[static-baseline] ${workspace.landscapeId}/${workspace.versionId}: failed: ${String(error)}`)
+              }
+              return report
+            },
             { workspace },
           )
           if (outcome.status !== 'completed') return { ran: false, reason: outcome.status }
@@ -5270,6 +5298,67 @@ async function main() {
         })
       }, staticPlaneReaperTickMs)
       maintenanceScheduleStops.push(() => clearInterval(staticPlaneReaperTimer))
+
+      // ── The static baseline compaction ──────────────────────────
+      //
+      // `STATIC_BASELINE_COMPACTION` = report (default) | apply | off, read on
+      // every claim. Once a day per summary workspace, one per tick: the sealed
+      // overlay products that leave the listed chain for the static baseline
+      // (`readModel/staticBaselineCompaction.ts`), folded into the base
+      // documents in `apply` (`staticBaselineCompactionApply.ts`). `report`
+      // also finishes a fold a crash left committed. Queued, never on the
+      // takeover or recovery path, on a FRESH read adapter.
+      const staticBaselineCompactionTickMs = envNumber('STATIC_BASELINE_COMPACTION_TICK_MS', {
+        fallback: 3_600_000,
+        minimum: 60_000,
+        maximum: 86_400_000,
+      })
+      const staticBaselineCompactionQueue = createStaticBaselineCompactionQueue({
+        queue: staticBaselineCompactionDueWorkSeam(pool, syncCellOwnershipConfig().cellId),
+        mode: () => staticBaselineCompactionMode(),
+        owns: (workspace) => !syncCellOwnership?.enabled || syncCellOwnership.owns(workspace),
+        run: async (workspace, apply) => {
+          const outcome = await maintenanceCoordinator!.run(
+            STATIC_BASELINE_COMPACTION_JOB,
+            async () => {
+              // `apply` folds; `report` only FINISHES a fold
+              // a crash left committed, then plans.
+              const applied = await applyStaticBaselineCompaction({
+                db: pool, lockDb: lifecycleApplyPool, storage: new PostgresStorageAdapter({ db: pool }), repo, workspace,
+                staticFence: () => staticDeltaProjector?.modelEpochFence(workspace) ?? null,
+                recoverOnly: !apply,
+                log: (line) => console.log(line),
+              })
+              if (apply) return { applied, report: null }
+              const report = await reportStaticBaselineCompaction({ db: pool, storage: new PostgresStorageAdapter({ db: pool }), workspace })
+              return { applied, report }
+            },
+            { workspace },
+          )
+          if (outcome.status !== 'completed') return { ran: false, reason: outcome.status }
+          const { applied, report } = outcome.value
+          if (!report) {
+            return {
+              ran: true, outcome: applied.outcome,
+              summary: summarizeStaticCompactionApply(applied),
+              retry: ['inconclusive', 'contended', 'plan-moved'].includes(applied.outcome),
+            }
+          }
+          const recovered = applied.outcome === 'recovered' ? `${summarizeStaticCompactionApply(applied)}; ` : ''
+          return {
+            ran: true, outcome: report.outcome, summary: `${recovered}${summarizeStaticCompaction(report)}`,
+            retry: report.outcome === 'inconclusive' || ['inconclusive', 'contended'].includes(applied.outcome),
+          }
+        },
+      })
+      const staticBaselineCompactionTimer = setInterval(() => {
+        void staticBaselineCompactionQueue.tick().then((tick) => {
+          if (tick.failed > 0) console.error(`[static-baseline-compaction-queue] window: failed ${tick.failed} of ${tick.claimed}`)
+        }, (error: unknown) => {
+          console.error(`[static-baseline-compaction-queue] window failed: ${String(error)}`)
+        })
+      }, staticBaselineCompactionTickMs)
+      maintenanceScheduleStops.push(() => clearInterval(staticBaselineCompactionTimer))
 
       // the asynchronous summary copy (`readModel/versionCopy.ts`),
       // queued maintenance under the per-workspace exclusion of the COPY: any cell runs it — it writes ids minted for the copy through

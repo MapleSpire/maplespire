@@ -79,6 +79,11 @@ import { DELETED_STAMP, metaFingerprint, type EntryStamps, type RegistryMeta } f
 export const FENCED_FORWARD_COLLECTIONS = {
   'object-base': 'objects',
   'connection-base': 'connections',
+  // A base document the static baseline compaction replaced. Still a
+  // baseline kind (`isBaselineDocumentKind`: it ends in `-base`), so still
+  // fenced, and forwarded like the base it was — against the SERVED value.
+  'superseded-object-base': 'objects',
+  'superseded-connection-base': 'connections',
   registry: 'diagrams',
 } as const
 export type ForwardableFencedKind = keyof typeof FENCED_FORWARD_COLLECTIONS

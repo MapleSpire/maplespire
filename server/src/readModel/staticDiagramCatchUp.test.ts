@@ -51,12 +51,18 @@ describe('the static diagram catch-up — the DiagramDoc catch-up is never on th
   it('the shared stored-document reader serves only the maintenance jobs', () => {
     // the static plane reaper's root witness reads the roots and
     // ModelMetas through it — a queued job too (`staticPlaneReaperQueue.ts`).
+    // the static baseline seed and its witness read the base
+    // documents through it — doors that mark a workspace and the queued job,
+    // never the projector (`staticColdBuild.test.ts` pins its importers).
+    // the compaction apply pass reads the retired segments
+    // through it, a queued job too (`staticBaselineCompactionQueue.ts`).
     expect(importersOf('storedDocuments')).toEqual([
+      'readModel/staticBaselineCompaction.ts', 'readModel/staticBaselineCompactionApply.ts', 'readModel/staticBaselineSeed.ts',
       'readModel/staticColdBuild.ts', 'readModel/staticDiagramCatchUp.ts', 'readModel/staticPlaneReaper.ts',
     ])
   })
 
-  it('the static-plane reaper: the static plane reaper queue is imported by the maintenance wiring (index.ts) and by nothing else', () => {
-    expect(importersOf('staticPlaneReaperQueue')).toEqual(['index.ts'])
+  it('the static-plane reaper: the static plane reaper queue is imported by the maintenance wiring (index.ts), and its loop by the compaction queue', () => {
+    expect(importersOf('staticPlaneReaperQueue')).toEqual(['index.ts', 'maintenance/staticBaselineCompactionQueue.ts'])
   })
 })

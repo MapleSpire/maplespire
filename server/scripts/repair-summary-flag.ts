@@ -28,11 +28,17 @@
  * the only remaining tool was a hand-written UPDATE against
  * `read_model_static_*`.
  *
- * It MINTS NOTHING. Where the root already names a registry write head it uses
- * that one; where it does not (the crash case) it ADOPTS the single
+ * It MINTS NOTHING. Where the root already names a writable registry write head
+ * it uses that one; where it does not (the crash case) it ADOPTS the single
  * `registry-shard` document the committed allow-list already carries — durable
  * and claimed, because the promotion's one transaction put it there. A second
  * write head is the one irreversible mistake available here.
+ *
+ * A crashed RE-promotion is the crash case too: the
+ * root still names the head of the EARLIER promotion, which the demotion kept in
+ * `shardUrls` and the re-promotion therefore listed as baseline `registry`. That
+ * head is not used: the allow-list's unique `registry-shard` is adopted, and the
+ * old head keeps its place in `shardUrls` as frozen baseline.
  *
  * fsck reports the state this repairs as `summary-static-coherence` /
  * `degraded`; a run of `npm run fsck` on the same workspace afterwards is the
@@ -73,14 +79,19 @@ function print(report: SummaryFlagRepairReport): void {
   console.log('witnesses:')
   console.log(`  static source     ${w.staticSource ?? '(none)'}`)
   console.log(`  root flag         registrySummaryOnly=${w.registrySummaryOnly}`)
-  console.log(`  root write head   ${w.rootWriteHeadUrl ?? '(none — would be adopted from the allow-list)'}`)
+  console.log(`  root write head   ${w.rootWriteHeadUrl ?? '(none — would be adopted from the allow-list)'}`
+    + (w.rootWriteHeadUrl ? `  listed as ${w.rootWriteHeadKind ?? '(not in the allow-list)'}` : ''))
   console.log(`  write head kind   ${w.writeHeadKind ?? '(not in the allow-list)'}`)
   console.log(`  allow-list        ${w.allowListSize} document(s) vs ${w.admittedDocuments} admitted`)
   console.log(`  diagrams          ${w.diagramCount} (ro_diagrams)`)
   if (report.plan) {
     console.log('plan:')
     console.log(`  write head        ${report.plan.writeHeadUrl}`
-      + `${report.plan.adoptedFromAllowList ? ' (ADOPTED from the allow-list — a crashed promotion)' : ''}`)
+      + `${report.plan.adoptedFromAllowList
+        ? (w.rootWriteHeadUrl
+          ? ' (ADOPTED from the allow-list — a crashed RE-promotion; the root\'s head is a demoted one, kept as baseline)'
+          : ' (ADOPTED from the allow-list — a crashed promotion)')
+        : ''}`)
     console.log(`  diagramCount      ${report.plan.diagramCount}`)
   }
   if (report.blockers.length === 0) console.log('blockers: none')

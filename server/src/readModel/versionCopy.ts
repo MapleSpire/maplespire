@@ -96,6 +96,7 @@ import type { WorkspaceKey } from './projector.js'
 import type { Queryable } from './types.js'
 import { materializePinnedDocument, versionCopyAwareStorage } from './versionCopyStorage.js'
 import { forkLazyCopyDocument } from './versionCopyFork.js'
+import { seedAfterMark, type SeedAfterMarkResult } from './staticBaselineSeed.js'
 import {
   mintCopyDocumentId,
   VERSION_COPY_FAILED_STATUS,
@@ -146,7 +147,11 @@ const LAZY_KINDS = new Set(['diagram'])
  *    ledger) — and an entry still unfolded at the request is not copied
  *   .
  */
-const NOT_COPIED_KINDS = new Set(['claimed', 'registry-inbox'])
+// a superseded ModelMeta-epoch document (`model-epoch-source`) is
+// a late-write SOURCE of this workspace only; the copy has no epoch rows and
+// no forwarder, and nothing in it names the document, so a clone would be
+// dead storage (architect lens).
+const NOT_COPIED_KINDS = new Set(['claimed', 'registry-inbox', 'model-epoch-source'])
 /** Kinds the cold build needs in the allow-list to find the base. */
 const BASE_ALLOW_KINDS = ['object-base', 'connection-base', 'decision-record-base'] as const
 /** Clone order: what names a document is written after it. */
@@ -205,6 +210,9 @@ export interface VersionCopyReport {
   digests: Partial<Record<DigestKind, ContentDigest>>
   rows: { objects: number; connections: number; diagrams: number }
   defects: number
+  /** the seed of the copy's static baseline, after its mark.
+   * Absent on an outcome that did not publish. */
+  baselineSeed?: SeedAfterMarkResult
   phasesMs: Record<string, number>
   peakRssBytes: number
   durationMs: number
@@ -916,6 +924,13 @@ export async function runVersionCopy(options: VersionCopyOptions): Promise<Versi
     return rows
   })
   await options.onPhase?.('published')
+  // the copy's complete static baseline, from ITS base
+  // documents (the copies `copyBase` wrote), after the publication's mark —
+  // a mark resets it. Reported, never thrown: the copy is published, and an
+  // unseeded workspace keeps rows rather than delete them.
+  const baselineSeed = await timed('baselineSeedMs', () => seedAfterMark(db, options.storage, key, 'version-copy', {
+    resolveTimeoutMs: options.resolveTimeoutMs,
+  }))
   context.sample()
   const lazy = documents.filter((document) => document.state === 'lazy').length
   log(`[version-copy] ${key.landscapeId}/${key.versionId}: published (attempt ${context.attempt}, `
@@ -934,6 +949,7 @@ export async function runVersionCopy(options: VersionCopyOptions): Promise<Versi
     digests,
     rows: publish.value,
     defects: build.defects.length,
+    baselineSeed,
     phasesMs,
     peakRssBytes: context.peakRss,
     durationMs: performance.now() - started,

@@ -230,6 +230,22 @@ async function markStaticReadModelWorkspaceInTransaction(
      DELETE FROM read_model_fenced_documents WHERE landscape_id = $1 AND version_id = $2`,
     [key.landscapeId, key.versionId],
   )
+  // the static-plane ageing work (QA lens): the static baseline's FOLDED values belong to the
+  // baseline a compaction folded them into. A re-marked workspace has a new
+  // one, and served over it they would resurrect values of an older epoch —
+  // the fenced changes' reason above. (A demotion clears them by cascade.)
+  await db.query(
+    `DELETE FROM read_model_static_baseline_entities WHERE landscape_id = $1 AND version_id = $2`,
+    [key.landscapeId, key.versionId],
+  )
+  // a new baseline is unseeded until a seed proves it
+  // complete (`staticBaselineSeed.ts`). The seed row names the mark it
+  // proved, which this mark just moved; deleted too, so two marks inside one
+  // transaction (one `now()`) cannot share an old proof.
+  await db.query(
+    `DELETE FROM read_model_static_baseline_seeds WHERE landscape_id = $1 AND version_id = $2`,
+    [key.landscapeId, key.versionId],
+  )
   if (!allowedDocuments.length) {
     await db.query(
       `DELETE FROM read_model_static_documents
@@ -291,7 +307,9 @@ export async function registerStaticReadModelDocuments(
   })
 }
 
-async function registerStaticReadModelDocumentsInTransaction(
+/** The same writes, inside a transaction the CALLER owns (the compaction pass
+ * that applies registers its documents in its one fenced transaction). */
+export async function registerStaticReadModelDocumentsInTransaction(
   db: Queryable,
   key: WorkspaceKey,
   documents: readonly StaticDocument[],

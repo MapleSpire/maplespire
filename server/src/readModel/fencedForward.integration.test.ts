@@ -46,6 +46,7 @@ import { createSyncWriteGate } from '../syncWriteGate.js'
 import { buildBaselineWriteFence } from '../rbac/docScope.js'
 import { ensureReadModelSchema } from './schema.js'
 import { markStaticReadModelWorkspace, registerStaticReadModelDocuments } from './staticWorkspace.js'
+import { adoptScalarMetaUrls, appendMetaUrl, writeMetaUrl } from '../modelMetaUrls.js'
 import { StaticDeltaProjector } from './staticDeltaProjector.js'
 import { FENCED_CHANGES_PER_DOCUMENT_CAP, buildFencedChangeForwarder, decodeFencedChanges, recordFencedChanges } from './fencedForward.js'
 
@@ -426,6 +427,116 @@ describe.skipIf(!CONNECTION)('T-SUM-1 (4) — a fenced baseline write is FORWARD
     expect(overlayHead.doc()?.objects?.o1?.name).toBe('Marie name')
   }, 40_000)
 
+  it('an edit landing in the head WHILE a first forward runs is kept, and the same-field clash is reported', async () => {
+    forwardingOn = false
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url)
+    paul.handle.change((doc) => { doc.objects.o1.name = 'Paul, offline' })
+    await until('the fenced change is recorded', async () => await fencedRows() > 0)
+    // The plan is made, then the fenced ownership check commits: Marie's
+    // rename lands in that round trip, the last await before the change.
+    const internal = projector as unknown as {
+      transactionNow(...args: unknown[]): Promise<boolean>
+      forwardFencedDocumentNow(key: unknown, id: string): Promise<boolean>
+    }
+    const real = internal.transactionNow.bind(projector)
+    let landed = 0
+    internal.transactionNow = async (...args) => {
+      const committed = await real(...args)
+      if (!landed) {
+        landed += 1
+        overlayHead.change((doc) => { doc.objects.o1 = { id: 'o1', name: 'Marie' } })
+      }
+      return committed
+    }
+    expect(await internal.forwardFencedDocumentNow(WS, base.documentId)).toBe(true)
+    expect(landed, 'anti-void: the rename landed inside the forward').toBe(1)
+    expect(overlayHead.doc()?.objects?.o1?.name).toBe('Marie')
+    const { rows } = await database.pool.query<{ conflict_paths: string[]; current_name: string }>(
+      `SELECT conflict_paths, current_value->>'name' AS current_name FROM read_model_overlay_conflicts
+        WHERE landscape_id = $1 AND version_id = $2 AND entity_id = 'o1'`,
+      [WS.landscapeId, WS.versionId],
+    )
+    expect(rows).toEqual([{ conflict_paths: ['name'], current_name: 'Marie' }])
+  }, 30_000)
+
+  it('a rotation WHILE a forward runs: nothing lands in the head it retired, the revision stays owed, the rerun reaches the new head', async () => {
+    forwardingOn = false
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url)
+    paul.handle.change((doc) => { doc.objects.o1.name = 'Paul' })
+    await until('the fenced change is recorded', async () => await fencedRows() > 0)
+    const next = serverRepo.create<ObjectDoc>({ objects: {}, writeHeadVersion: 2, writeBatchIds: [] })
+    const internal = projector as unknown as {
+      transactionNow(...args: unknown[]): Promise<boolean>
+      forwardFencedDocumentNow(key: unknown, id: string): Promise<boolean>
+    }
+    const real = internal.transactionNow.bind(projector)
+    let landed = 0
+    internal.transactionNow = async (...args) => {
+      const committed = await real(...args)
+      if (!landed) {
+        landed += 1
+        modelMeta.change((doc) => {
+          doc.editsObjectShardUrls.push(next.url)
+          doc.editsObjectShardUrl = next.url
+        })
+      }
+      return committed
+    }
+    expect(await internal.forwardFencedDocumentNow(WS, base.documentId), 'owed').toBe(false)
+    expect(landed, 'anti-void: the head moved inside the forward').toBe(1)
+    expect(overlayHead.doc()?.objects).toEqual({})
+    expect(await internal.forwardFencedDocumentNow(WS, base.documentId)).toBe(true)
+    expect(next.doc()?.objects?.o1?.name).toBe('Paul')
+    expect(overlayHead.doc()?.objects).toEqual({})
+  }, 30_000)
+
+  it('a deletion landing in ModelMeta WHILE a forward runs stands: the late rename is not written over it', async () => {
+    forwardingOn = false
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url)
+    paul.handle.change((doc) => { doc.objects.o1.name = 'Paul' })
+    await until('the fenced change is recorded', async () => await fencedRows() > 0)
+    const internal = projector as unknown as {
+      transactionNow(...args: unknown[]): Promise<boolean>
+      forwardFencedDocumentNow(key: unknown, id: string): Promise<boolean>
+    }
+    const real = internal.transactionNow.bind(projector)
+    let landed = 0
+    internal.transactionNow = async (...args) => {
+      const committed = await real(...args)
+      if (!landed) {
+        landed += 1
+        modelMeta.change((doc) => { doc.deletedObjectIds.push('o1') })
+      }
+      return committed
+    }
+    await internal.forwardFencedDocumentNow(WS, base.documentId)
+    expect(landed, 'anti-void: the deletion landed inside the forward').toBe(1)
+    expect(overlayHead.doc()?.objects).toEqual({})
+    expect(modelMeta.doc()?.deletedObjectIds).toEqual(['o1'])
+  }, 30_000)
+
+  it('a ModelMeta EPOCH rotated since its birth: the forward reaches the head its scalar fields name, not the frozen text mirror', async () => {
+    forwardingOn = false
+    // `middle` was the head for a while and holds Marie's rename of o2.
+    const middle = serverRepo.create<ObjectDoc>({ objects: { o2: { id: 'o2', name: 'Marie' } }, writeHeadVersion: 2, writeBatchIds: [] })
+    const next = serverRepo.create<ObjectDoc>({ objects: {}, writeHeadVersion: 2, writeBatchIds: [] })
+    modelMeta.change((doc) => {
+      adoptScalarMetaUrls(doc)
+      appendMetaUrl(doc, 'editsObjectShardUrls', middle.url)
+      appendMetaUrl(doc, 'editsObjectShardUrls', next.url)
+      writeMetaUrl(doc, 'editsObjectShardUrl', next.url)
+    })
+    expect(modelMeta.doc()?.editsObjectShardUrl, 'anti-void: the text mirror still names the old head').toBe(overlayHead.url)
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url)
+    paul.handle.change((doc) => { doc.objects.o1.name = 'Paul'; doc.objects.o2.description = 'Paul' })
+    await until('the fenced change is recorded', async () => await fencedRows() > 0)
+    const internal = projector as unknown as { forwardFencedDocumentNow(key: unknown, id: string): Promise<boolean> }
+    expect(await internal.forwardFencedDocumentNow(WS, base.documentId)).toBe(true)
+    expect(next.doc()?.objects?.o1?.name).toBe('Paul')
+    expect(next.doc()?.objects?.o2, 'merged over every listed head').toEqual({ id: 'o2', name: 'Marie', description: 'Paul' })
+    expect(overlayHead.doc()?.objects).toEqual({})
+  }, 30_000)
+
   it('a DELETION of a baseline entity is reported as a conflict and NOT forwarded (no tombstone, nothing removed)', async () => {
     const paul = await open<ObjectDoc>('paul-classic-tab', base.url)
     paul.handle.change((doc) => { delete doc.objects.o2 })
@@ -470,5 +581,19 @@ describe.skipIf(!CONNECTION)('T-SUM-1 (4) — a fenced baseline write is FORWARD
     expect(overlayHead.doc()?.objects?.o1, 'control: nothing forwarded without the note').toBeUndefined()
     await (projector as unknown as { recoverFencedForwards(): Promise<void> }).recoverFencedForwards()
     await until('the recovery pass forwarded it', () => overlayHead.doc()?.objects?.o1?.name === 'Recorded, not forwarded')
+  }, 30_000)
+
+  it('[QA-sf F10] the fenced forward writes leaf by leaf: a peer writing into the entity map meanwhile is not orphaned', async () => {
+    forwardingOn = false
+    overlayHead.change((doc) => { doc.objects.o1 = { id: 'o1', name: 'Marie' } })
+    const peer = serverRepo.clone(overlayHead)
+    peer.change((doc) => { doc.objects.o1.technology = 'Peer' })
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url)
+    paul.handle.change((doc) => { doc.objects.o1.description = 'Paul' })
+    await until('the fenced change is recorded', async () => await fencedRows() > 0)
+    const internal = projector as unknown as { forwardFencedDocumentNow(key: unknown, id: string): Promise<boolean> }
+    expect(await internal.forwardFencedDocumentNow(WS, base.documentId)).toBe(true)
+    overlayHead.merge(peer)
+    expect(overlayHead.doc()?.objects?.o1).toMatchObject({ name: 'Marie', description: 'Paul', technology: 'Peer' })
   }, 30_000)
 })

@@ -922,6 +922,51 @@ describe.skipIf(!TEST_DATABASE_URL)('workspace fsck (live Postgres + real storag
       expect((await fsckFindings(key, rootUrl, 'static-watermark-coverage')).findings).toEqual([])
     })
 
+    it('static-baseline-complete: unseeded and owed, then a DIFFERS witness, are reported; a complete one is clean; scoped to the version', async () => {
+      const previous = process.env.STATIC_COLD_BUILD_QUEUE
+      process.env.STATIC_COLD_BUILD_QUEUE = 'on'
+      try {
+        const { key, rootUrl } = await staticWorkspace('L-baseline')
+        const unseeded = await fsckFindings(key, rootUrl, 'static-baseline-complete')
+        expect(unseeded.findings.map((f) => f.detail).join('\n')).toContain('not seeded after')
+        const recordCheck = (landscapeId: string, versionId: string, outcome: string, missing: number, seedId = 'seed:test') => db.pool.query(
+          `INSERT INTO read_model_static_baseline_checks (landscape_id, version_id, outcome, seed_id, missing, checked_at, attempt_outcome)
+           VALUES ($1, $2, $3, $5, $4, now(), $3)
+           ON CONFLICT (landscape_id, version_id) DO UPDATE SET outcome = EXCLUDED.outcome, missing = EXCLUDED.missing,
+             seed_id = EXCLUDED.seed_id, attempt_outcome = EXCLUDED.attempt_outcome`,
+          [landscapeId, versionId, outcome, missing, seedId])
+        // Seeded 4 days ago, never witnessed: owed.
+        await db.pool.query(
+          `INSERT INTO read_model_static_baseline_seeds (landscape_id, version_id, mark, seed_id, seeded_at)
+         SELECT landscape_id, version_id, created_at, 'seed:test', now() - interval '4 days'
+           FROM read_model_static_workspaces WHERE landscape_id = $1 AND version_id = $2
+         ON CONFLICT (landscape_id, version_id) DO UPDATE
+           SET mark = EXCLUDED.mark, seed_id = EXCLUDED.seed_id, seeded_at = EXCLUDED.seeded_at`, [key.landscapeId, key.versionId])
+        expect((await fsckFindings(key, rootUrl, 'static-baseline-complete')).findings[0]?.detail)
+          .toContain('seeded 96 h ago and no witness of that seed has concluded')
+        await recordCheck(key.landscapeId, key.versionId, 'differs', 4)
+        const differs = await fsckFindings(key, rootUrl, 'static-baseline-complete')
+        expect(differs.findings).toHaveLength(1)
+        expect(differs.findings[0].detail).toContain('4 missing, 0 extra, 0 differing')
+        await recordCheck(key.landscapeId, key.versionId, 'complete', 0)
+        expect((await fsckFindings(key, rootUrl, 'static-baseline-complete')).findings).toEqual([])
+        // A COMPLETE verdict of ANOTHER seed (a previous mark's) does not
+        // speak for the current one.
+        await recordCheck(key.landscapeId, key.versionId, 'complete', 0, 'seed:previous-mark')
+        expect((await fsckFindings(key, rootUrl, 'static-baseline-complete')).findings[0]?.detail)
+          .toContain('no witness of that seed has concluded')
+        await recordCheck(key.landscapeId, key.versionId, 'complete', 0)
+        // Another version's DIFFERS does not judge this one.
+        await db.pool.query(
+          `INSERT INTO read_model_static_workspaces (landscape_id, version_id, source) VALUES ($1, 'V2', 'promoted')`, [key.landscapeId])
+        await recordCheck(key.landscapeId, 'V2', 'differs', 9)
+        expect((await fsckFindings(key, rootUrl, 'static-baseline-complete')).findings).toEqual([])
+      } finally {
+        if (previous === undefined) delete process.env.STATIC_COLD_BUILD_QUEUE
+        else process.env.STATIC_COLD_BUILD_QUEUE = previous
+      }
+    })
+
     it('static-seal-dated: never built, stale, and DIFFERS are reported with the queue on; a fresh seal is clean and dated in the headline', async () => {
       const previous = process.env.STATIC_COLD_BUILD_QUEUE
       process.env.STATIC_COLD_BUILD_QUEUE = 'on'

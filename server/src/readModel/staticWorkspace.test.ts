@@ -82,6 +82,9 @@ describe('static read-model workspaces', () => {
     // the fenced change sets of the previous
     // baseline are dropped with it, in the same transaction.
     if (sql.startsWith('WITH fenced_changes AS (')) return 'FENCED-RESET'
+    // the old baseline's folded values go with it, same transaction.
+    if (sql.includes('DELETE FROM read_model_static_baseline_entities')) return 'BASELINE-RESET'
+    if (sql.includes('DELETE FROM read_model_static_baseline_seeds')) return 'SEED-RESET'
     return sql
   })
 
@@ -101,7 +104,7 @@ describe('static read-model workspaces', () => {
     // `registerStaticReadModelDocuments`. With the documents first, those two
     // transactions would take the pair in opposite orders — ABBA on a
     // re-promotion, where they genuinely overlap and share no mutex.
-    expect(shape(statements)).toEqual(['BEGIN', 'WORKSPACE', 'FOLD-RESET', 'FENCED-RESET', 'ASSIGNMENTS', 'CLEAR', 'DOCUMENTS', 'COMMIT'])
+    expect(shape(statements)).toEqual(['BEGIN', 'WORKSPACE', 'FOLD-RESET', 'FENCED-RESET', 'BASELINE-RESET', 'SEED-RESET', 'ASSIGNMENTS', 'CLEAR', 'DOCUMENTS', 'COMMIT'])
     // On the CLIENT, never on the pool — statements issued on the pool are
     // outside the transaction and atomic with nothing.
     expect(poolQuery).not.toHaveBeenCalled()
@@ -117,7 +120,7 @@ describe('static read-model workspaces', () => {
     await expect(markStaticReadModelWorkspace(pool as never, key, 'performance-seed', [
       { documentId: 'root-doc', kind: 'root' },
     ])).rejects.toThrow('statement failed')
-    expect(shape(statements)).toEqual(['BEGIN', 'WORKSPACE', 'FOLD-RESET', 'FENCED-RESET', 'ASSIGNMENTS', 'CLEAR', 'DOCUMENTS', 'ROLLBACK'])
+    expect(shape(statements)).toEqual(['BEGIN', 'WORKSPACE', 'FOLD-RESET', 'FENCED-RESET', 'BASELINE-RESET', 'SEED-RESET', 'ASSIGNMENTS', 'CLEAR', 'DOCUMENTS', 'ROLLBACK'])
     expect(client.release).toHaveBeenCalledOnce()
   })
 
@@ -134,7 +137,7 @@ describe('static read-model workspaces', () => {
     await markStaticReadModelWorkspace({ query } as never, key, 'performance-seed', [
       { documentId: 'root-doc', kind: 'root' },
     ])
-    expect(shape(statements)).toEqual(['WORKSPACE', 'FOLD-RESET', 'FENCED-RESET', 'ASSIGNMENTS', 'CLEAR', 'DOCUMENTS'])
+    expect(shape(statements)).toEqual(['WORKSPACE', 'FOLD-RESET', 'FENCED-RESET', 'BASELINE-RESET', 'SEED-RESET', 'ASSIGNMENTS', 'CLEAR', 'DOCUMENTS'])
   })
 
   it('registers rotated documents atomically too — the row and its route together', async () => {
