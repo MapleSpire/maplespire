@@ -50,6 +50,10 @@ export const MAINTENANCE_JOBS = {
   // (`readModel/versionCopy.ts`), one copy per run, keyed by the COPY,
   // driven by `versionCopyQueue.ts`.
   version_copy: 9,
+  // the static baseline compaction
+  // (`readModel/staticBaselineCompaction.ts`), one summary workspace per run,
+  // driven by `staticBaselineCompactionQueue.ts`.
+  static_baseline_compaction: 10,
 } as const
 
 /**
@@ -95,6 +99,8 @@ export const WORKSPACE_KEYABLE_JOBS: Readonly<Record<MaintenanceJobName, boolean
   // ledger rows and its `ro_*` rows; it reads its source's pinned chunks,
   // which no other run writes.
   version_copy: true,
+  // Keyable: a run reads ONE workspace's chain and writes its report row.
+  static_baseline_compaction: true,
 }
 
 /**

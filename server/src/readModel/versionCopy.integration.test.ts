@@ -293,6 +293,14 @@ describe.skipIf(!CONNECTION)('the asynchronous copy of a summary workspace (Post
 
     const report = await job(copy)
     expect(report.outcome).toBe('published')
+    // the copy's static baseline is seeded from ITS base
+    // documents after the publication's mark — the base values, not Paul's
+    // overlay rename made after the request.
+    expect(report.baselineSeed).toMatchObject({ outcome: 'seeded', entities: { object: plan.scale.objects } })
+    expect((await database.pool.query(
+      `SELECT data->>'name' AS name FROM read_model_static_baseline_entities
+        WHERE landscape_id = $1 AND version_id = $2 AND collection = 'object' AND entity_id = $3`,
+      [copy.landscapeId, copy.versionId, plan.objectAt(3).id])).rows[0]).toEqual({ name: plan.objectAt(3).name })
     expect(report.documents.lazy).toBe(plan.diagramCount)
     expect((await database.pool.query(`SELECT status FROM versions WHERE id = $1`, [copy.versionId])).rows[0]).toEqual({ status: 'active' })
     expect(await versionCopyPending(database.pool, copy)).toBeNull()
@@ -756,6 +764,90 @@ describe.skipIf(!CONNECTION)('the asynchronous copy of a summary workspace (Post
     } finally {
       await reader.shutdown().catch(() => undefined)
     }
+  }, 240_000)
+
+  // the summary-workspace work (architect lens): a superseded ModelMeta-epoch document is a
+  // late-write source of the SOURCE workspace only. The copy has no epoch
+  // rows and no forwarder; a clone would be dead storage.
+  it('a superseded epoch document of the source (model-epoch-source) is not cloned into the copy', async () => {
+    const repo = new Repo({ storage, network: [], saveDebounceRate: 0 })
+    let sourceDocumentId: string
+    try {
+      const old = repo.create<Json>({ objects: { e: { id: 'e', name: 'E' } } })
+      await old.whenReady()
+      await repo.flush([old.documentId])
+      sourceDocumentId = String(old.documentId)
+      await database.pool.query(`INSERT INTO read_model_static_documents (landscape_id, version_id, document_id, kind)
+        VALUES ($1, $2, $3, 'model-epoch-source')`, [source.landscapeId, source.versionId, sourceDocumentId])
+    } finally {
+      await repo.shutdown().catch(() => undefined)
+    }
+    const requested = await request()
+    const copy = { landscapeId: LANDSCAPE, versionId: requested!.versionId }
+    expect((await job(copy)).outcome).toBe('published')
+    const { rows: planned } = await database.pool.query<{ copy_document_id: string | null }>(
+      `SELECT copy_document_id FROM read_model_version_copy_documents
+        WHERE landscape_id = $1 AND version_id = $2 AND source_document_id = $3`,
+      [copy.landscapeId, copy.versionId, sourceDocumentId])
+    expect(planned.length, 'anti-void: the ledger saw the source document').toBe(1)
+    expect(planned[0]!.copy_document_id, 'not cloned').toBeNull()
+    const { rows: listed } = await database.pool.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM read_model_static_documents WHERE landscape_id = $1 AND version_id = $2 AND kind = 'model-epoch-source'`,
+      [copy.landscapeId, copy.versionId])
+    expect(listed[0]!.n).toBe('0')
+  }, 240_000)
+
+  // a base the static baseline
+  // compaction replaced is cut as `claimed` — copied only where the cut's
+  // ModelMeta still names it.
+  async function supersededBase(name: string, namedByMeta: boolean): Promise<string> {
+    const repo = new Repo({ storage, network: [], saveDebounceRate: 0 })
+    try {
+      const old = repo.create<Json>({ objects: { [name]: { id: name, type: 'app', name: `From ${name}` } } })
+      await old.whenReady()
+      await repo.flush([old.documentId])
+      await database.pool.query(`INSERT INTO read_model_static_documents (landscape_id, version_id, document_id, kind)
+        VALUES ($1, $2, $3, 'superseded-object-base')`, [source.landscapeId, source.versionId, String(old.documentId)])
+      if (namedByMeta) {
+        const root = await repo.find<Json>(seeded.rootUrl as AutomergeUrl)
+        await root.whenReady()
+        const meta = await repo.find<Json>(String(root.doc()!.modelMetaUrl) as AutomergeUrl)
+        await meta.whenReady()
+        meta.change((doc) => {
+          if (!Array.isArray(doc.objectShardUrls)) doc.objectShardUrls = []
+          ;(doc.objectShardUrls as string[]).push(old.url)
+        })
+        await repo.flush()
+      }
+      return String(old.documentId)
+    } finally {
+      await repo.shutdown().catch(() => undefined)
+    }
+  }
+
+  it('a superseded base the ModelMeta no longer names is not cloned into the copy (N7)', async () => {
+    const sourceDocumentId = await supersededBase('superseded-unnamed', false)
+    const requested = await request()
+    const copy = { landscapeId: LANDSCAPE, versionId: requested!.versionId }
+    expect((await job(copy)).outcome).toBe('published')
+    const { rows: planned } = await database.pool.query<{ kind: string; copy_document_id: string | null }>(
+      `SELECT kind, copy_document_id FROM read_model_version_copy_documents
+        WHERE landscape_id = $1 AND version_id = $2 AND source_document_id = $3`,
+      [copy.landscapeId, copy.versionId, sourceDocumentId])
+    expect(planned, 'cut as claimed, not cloned').toEqual([{ kind: 'claimed', copy_document_id: null }])
+    expect((await database.pool.query(`SELECT 1 FROM ro_objects WHERE landscape_id = $1 AND version_id = $2 AND id = 'superseded-unnamed'`,
+      [copy.landscapeId, copy.versionId])).rows).toEqual([])
+  }, 240_000)
+
+  it('a superseded base the cut\'s ModelMeta still NAMES is copied as a base, and its entity served (N7, the fold window)', async () => {
+    const sourceDocumentId = await supersededBase('superseded-named', true)
+    const requested = await request()
+    const copy = { landscapeId: LANDSCAPE, versionId: requested!.versionId }
+    expect((await job(copy)).outcome).toBe('published')
+    expect((await database.pool.query(`SELECT kind FROM read_model_version_copy_documents WHERE version_id = $1 AND source_document_id = $2`,
+      [copy.versionId, sourceDocumentId])).rows).toEqual([{ kind: 'object-base' }])
+    expect((await database.pool.query(`SELECT name FROM ro_objects WHERE landscape_id = $1 AND version_id = $2 AND id = 'superseded-named'`,
+      [copy.landscapeId, copy.versionId])).rows).toEqual([{ name: 'From superseded-named' }])
   }, 240_000)
 
   it('nothing serves or witnesses a copy in preparation: static projector, cold-build queue, cold build (mutants M8, M9)', async () => {

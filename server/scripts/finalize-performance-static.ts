@@ -25,7 +25,7 @@ import { readMetaUrl } from '../src/modelMetaUrls.js'
 import { ensureAuthSchema } from '../src/auth/schema.js'
 import { ensureRbacSchema } from '../src/rbac/schema.js'
 import { ensureReadModelSchema } from '../src/readModel/schema.js'
-import { markStaticReadModelWorkspace } from '../src/readModel/staticWorkspace.js'
+import { finalizePerformanceStatic } from '../src/performanceSeed/finalizeStatic.js'
 import { ensureTagSchema } from '../src/tags/schema.js'
 import { ensureTechnologySchema } from '../src/technologies/schema.js'
 import { preparePerformanceCatalog } from '../src/performanceSeed/catalog.js'
@@ -127,10 +127,11 @@ async function main(): Promise<void> {
   }
   await materializePerformanceDecisionRecords(pool, key, orgId, plan, report)
   await materializePerformanceDiagramData(pool, key, orgId, plan, diagramDocumentUrls, report)
-  await markStaticReadModelWorkspace(
+  // Marks, then fills the static baseline; throws when it could not.
+  const baselineSeed = await finalizePerformanceStatic(
     pool,
+    new PostgresStorageAdapter({ db: pool }),
     key,
-    'performance-seed-editable',
     performanceEditableDocuments([
       { url: rootUrl, kind: 'root' },
       { url: modelMetaUrl, kind: 'model-meta' },
@@ -139,7 +140,7 @@ async function main(): Promise<void> {
     ], diagramDocumentUrls),
   )
   console.log(JSON.stringify({
-    status: 'complete', orgId, landscapeId, versionId,
+    status: 'complete', orgId, landscapeId, versionId, baselineSeed,
     decisionRecords: plan.scale.decisionRecords,
     diagrams: plan.diagramCount,
   }, null, 2))

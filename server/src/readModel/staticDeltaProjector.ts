@@ -92,6 +92,8 @@ import {
   type StaticMembershipValue,
 } from './staticDeltaStore.js'
 import { isStaticReadModelWorkspace, registerStaticReadModelDocuments } from './staticWorkspace.js'
+import { fencedTransactionOn } from './modelEpochStep.js'
+import type { FencedTransaction } from './modelEpochStore.js'
 import { noteLiveDuplicateIds, resolveHandleWithRetry } from './projectorService.js'
 import type { AutomergeResidencyLeases } from '../automergeResidency.js'
 import { StaleSyncCellWriteError, documentContentChunkFilter } from '../automergeStorage.js'
@@ -125,6 +127,7 @@ import { OVERLAY_SEGMENT_SIZE } from '../overlaySegments.js'
 import {
   changedEntryIds,
   mergeFieldsInto,
+  metaFingerprint,
   parseFieldStamps,
   planFoldApply,
   planFoldClaims,
@@ -177,6 +180,12 @@ import {
   OVERLAY_RETENTION_DAYS,
   type OverlayConflictInput,
 } from './overlayHistoryStore.js'
+import {
+  readStaticBaselineEntities,
+  readStaticBaselineMergeBases,
+  withStaticBaselineFallback,
+  type StaticBaselineRowWrites,
+} from './staticBaselineStore.js'
 
 interface StaticDocumentDescriptor extends WorkspaceKey {
   documentId: string
@@ -1284,6 +1293,12 @@ async function recordMaterialisedSegments(
   for (const segment of segments) {
     await recordOverlaySegmentProjection(tx, key, collection, segment.documentId, segment.revision, segment.snapshot)
   }
+}
+
+/** `value` with its keys in one order at every level, absence kept: two
+ * values that differ only in key order (a jsonb round trip) serialise alike. */
+function canonicalJson<T>(value: T): T {
+  return value === undefined ? value : JSON.parse(metaFingerprint(value)) as T
 }
 
 function plain<T>(value: unknown): T {
@@ -5136,8 +5151,20 @@ export class StaticDeltaProjector {
       // the batch prune and the rotation belong to the retry.
       // The materialised segments go back too (`forgetMaterialised`): left
       // in place, the retry would find them present and never RECORD them.
-      const objectsApplied = await appliedOrUndone(() => { segmentDelta.revert(); forgetMaterialised(); releaseMemory() }, () => this.publish(descriptor, 'object_shard', {
-        kind: 'objects', upsertIds: delta.upserts.map((object) => object.id), deleteIds: delta.deleteIds,
+      // an id losing its last listed holder is served from the
+      // static baseline when a compaction folded it there; planned under the
+      // publish's mutex, read by the action below.
+      let rowWrites: StaticBaselineRowWrites<ObjectInput> = { upserts: delta.upserts, deleteIds: delta.deleteIds }
+      const objectsApplied = await appliedOrUndone(() => { segmentDelta.revert(); forgetMaterialised(); releaseMemory() }, () => this.publish(descriptor, 'object_shard', async (tx) => {
+        rowWrites = await withStaticBaselineFallback(
+          tx, descriptor, 'object', delta.upserts, delta.deleteIds,
+          // Re-read under the mutex (architect lens N3): a ModelMeta pass that
+          // installed a new tombstone since this pass began is honoured.
+          this.overlayState.get(workspace)?.deletedObjectIds ?? state?.deletedObjectIds ?? new Set(),
+        )
+        return {
+          kind: 'objects', upsertIds: rowWrites.upserts.map((object) => object.id), deleteIds: rowWrites.deleteIds,
+        }
       }, async (tx, generation) => {
         await recordMaterialisedSegments(tx, descriptor, 'object', materialised)
         await recordOverlaySegmentProjection(
@@ -5157,8 +5184,8 @@ export class StaticDeltaProjector {
         await bumpDiagramRenderGenerations(tx, descriptor, generation, {
           objectIds: [...delta.upserts.map((object) => object.id), ...delta.deleteIds],
         })
-        await upsertObjects(tx, descriptor, descriptor.orgId, delta.upserts)
-        await deleteObjects(tx, descriptor, delta.deleteIds)
+        await upsertObjects(tx, descriptor, descriptor.orgId, rowWrites.upserts)
+        await deleteObjects(tx, descriptor, rowWrites.deleteIds)
       }, sourceRevision))
       // Applied: the shared state is what the rows now hold.
       releaseMemory()
@@ -5228,8 +5255,16 @@ export class StaticDeltaProjector {
     const publishStartedAt = performance.now()
     // As the object branch: reverted unless the publish applied, the
     // materialised segments with it.
-    const connectionsApplied = await appliedOrUndone(() => { segmentDelta.revert(); forgetMaterialised(); releaseMemory() }, () => this.publish(descriptor, 'connection_shard', {
-      kind: 'connections', upsertIds: delta.upserts.map((connection) => connection.id), deleteIds: delta.deleteIds,
+    // as the object branch.
+    let rowWrites: StaticBaselineRowWrites<ConnectionInput> = { upserts: delta.upserts, deleteIds: delta.deleteIds }
+    const connectionsApplied = await appliedOrUndone(() => { segmentDelta.revert(); forgetMaterialised(); releaseMemory() }, () => this.publish(descriptor, 'connection_shard', async (tx) => {
+      rowWrites = await withStaticBaselineFallback(
+        tx, descriptor, 'connection', delta.upserts, delta.deleteIds,
+        this.overlayState.get(workspace)?.deletedConnectionIds ?? state?.deletedConnectionIds ?? new Set(),
+      )
+      return {
+        kind: 'connections', upsertIds: rowWrites.upserts.map((connection) => connection.id), deleteIds: rowWrites.deleteIds,
+      }
     }, async (tx, generation) => {
       await recordMaterialisedSegments(tx, descriptor, 'connection', materialised)
       await recordOverlaySegmentProjection(
@@ -5249,8 +5284,8 @@ export class StaticDeltaProjector {
       await bumpDiagramRenderGenerations(tx, descriptor, generation, {
         connectionIds: [...delta.upserts.map((connection) => connection.id), ...delta.deleteIds],
       })
-      await upsertConnections(tx, descriptor, descriptor.orgId, delta.upserts)
-      await deleteConnections(tx, descriptor, delta.deleteIds)
+      await upsertConnections(tx, descriptor, descriptor.orgId, rowWrites.upserts)
+      await deleteConnections(tx, descriptor, rowWrites.deleteIds)
     }, sourceRevision))
     // Applied: the shared state is what the rows now hold.
     releaseMemory()
@@ -5319,6 +5354,17 @@ export class StaticDeltaProjector {
    * its delta from the last projected snapshot into the current head, persist
    * a non-terminal forwarding acknowledgement, then advance the old queue only
    * after the forwarded Automerge documents are durable.
+   *
+   * MERGED INTO THE LIVE HEAD, never into this projector's last projection of
+   * it. Passes are serialised per DOCUMENT (`docRuns`), not per
+   * workspace, and an overlay edit waits out its coalescing delay: the current
+   * head routinely holds an edit its own pass has not projected. Merged from
+   * the cached segment and written as a whole entity, a late write erased it,
+   * with no conflict recorded (`staticDeltaProjector.forwardLiveHead`). So the
+   * head's entities, ModelMeta's tombstones and which head is current are read
+   * in the same synchronous step as the change, and only the leaves the merge
+   * changed are written, as in {@link applyRetiredHeadForward}. An entity the
+   * head lacks is still merged over what the other listed segments last served.
    *
    * A head an ORDINARY rotation retired before the promotion is not
    * forwarded from a snapshot: see {@link forwardOrdinaryRetiredHead}. */
@@ -5416,33 +5462,21 @@ export class StaticDeltaProjector {
       return
     }
 
-    const segmentSnapshots = new Map<string, Record<string, ObjectInput | ConnectionInput>>()
+    // What the listed segments OTHER than the current head serve, ModelMeta
+    // order. The current head is read live, at the merge below.
+    const servedElsewhere = new Map<string, ObjectInput | ConnectionInput>()
     for (const documentId of orderedIds) {
-      if (documentId === descriptor.documentId) {
-        segmentSnapshots.set(documentId, base)
-        continue
+      if (documentId === currentDocumentId) continue
+      let segment: Record<string, ObjectInput | ConnectionInput> | undefined = documentId === descriptor.documentId
+        ? base
+        : (kind === 'object' ? state.objectSegments : state.connectionSegments).get(documentId)
+      if (!segment) {
+        const handle = await this.resolveDocumentHandle<ObjectOverlayLike | ConnectionOverlayLike>(documentId)
+        const doc = plain<ObjectOverlayLike & ConnectionOverlayLike>(handle.doc())
+        segment = (kind === 'object' ? doc.objects : doc.connections) ?? {}
       }
-      const cached = kind === 'object'
-        ? state.objectSegments.get(documentId)
-        : state.connectionSegments.get(documentId)
-      if (cached) {
-        segmentSnapshots.set(documentId, cached)
-        continue
-      }
-      const handle = await this.resolveDocumentHandle<ObjectOverlayLike | ConnectionOverlayLike>(documentId)
-      const doc = plain<ObjectOverlayLike | ConnectionOverlayLike>(handle.doc())
-      segmentSnapshots.set(documentId, kind === 'object'
-        ? plain<Record<string, ObjectInput>>((doc as ObjectOverlayLike).objects ?? {})
-        : plain<Record<string, ConnectionInput>>((doc as ConnectionOverlayLike).connections ?? {}))
+      for (const [entityId, value] of Object.entries(segment)) servedElsewhere.set(entityId, value)
     }
-    const currentEffective = new Map<string, ObjectInput | ConnectionInput>()
-    for (const documentId of orderedIds) {
-      for (const [entityId, value] of Object.entries(segmentSnapshots.get(documentId) ?? {})) {
-        currentEffective.set(entityId, value)
-      }
-    }
-    const tombstones = kind === 'object' ? state.deletedObjectIds : state.deletedConnectionIds
-    for (const entityId of tombstones) currentEffective.delete(entityId)
 
     // A retired overlay is an append/update journal, not the authoritative
     // deletion channel. A stale/degenerate peer can republish that historical
@@ -5452,90 +5486,177 @@ export class StaticDeltaProjector {
     // model tombstones. Explicit model deletes are already carried, merged and
     // projected through ModelMeta.deleted{Object,Connection}Ids, so historical
     // forwarding must consider only values that are actually present here.
-    const changedEntityIds = new Set(Object.keys(collectionSnapshot))
-    const upserts = new Map<string, ObjectInput | ConnectionInput>()
-    const conflicts: OverlayConflictInput[] = []
+    //
+    // Compared with KEY ORDER IGNORED (`canonicalJson`): the base comes back
+    // from a jsonb column, which orders keys by length then bytes. Compared as
+    // serialised, an entity whose keys are in another order read as changed and
+    // was forwarded, and an array of records (`tags`) that had not moved read
+    // as a conflict.
+    const changedEntityIds = Object.keys(collectionSnapshot).filter((entityId) => (
+      metaFingerprint(base[entityId]) !== metaFingerprint(collectionSnapshot[entityId])
+        || Object.keys(sourceConflicts.get(entityId) ?? {}).length > 0
+    ))
+    // an entity no listed segment holds may be served by the
+    // static BASELINE, where a baseline compaction folded it: that is its
+    // current value, the side of the merge a newer folded field lives on.
+    // Without it the late write merges against "absent" and the newer field
+    // is lost.
+    // The baseline is keyed by INNER id, as the rows are (the publish
+    // fallback looks it up by the inner ids `resolveStaticOverlayInnerIds`
+    // deletes); this map is keyed by MAP KEY. A misfiled key K holding
+    // `{id: I}` is therefore looked up by I and its value keeps `id: I` —
+    // looked up by K, the merge would see `current.id = K` and forward a
+    // rewritten identity (correctness lens, NB-2). Neither the head nor the
+    // tombstones are consulted here: both are read live at the merge, and the
+    // projected ones would skip an entity whose deletion was just undone.
+    const innerIdByKey = new Map<string, string>()
     for (const entityId of changedEntityIds) {
+      if (servedElsewhere.has(entityId)) continue
+      const innerId = (collectionSnapshot as Record<string, { id?: unknown }>)[entityId]?.id
+      innerIdByKey.set(entityId, typeof innerId === 'string' && innerId ? innerId : entityId)
+    }
+    const servedByBaseline = await readStaticBaselineEntities(this.db, descriptor, kind, innerIdByKey.values())
+    // the baseline is the OLDEST layer, so it is also
+    // the merge BASE of an entity this segment's snapshot lacks — the value a
+    // stale client copied before its first edit of a frozen base entity.
+    // Merged against "absent", that edit was a whole-entity `$` conflict the
+    // current value won. Only where the snapshot has no base of its own, and
+    // the current head does not hold the entity: a compaction may have folded
+    // a NEWER value there than the one the client copied, and taken as base it
+    // would let the stale copy overwrite the head with no conflict.
+    // the base is the SEED's value, not
+    // the served one — a compaction that applies rewrites the served value
+    // with P's newer fields, and the stale copy never saw them.
+    const mergeBases = await readStaticBaselineMergeBases(this.db, descriptor, kind, innerIdByKey.values())
+    const baselineBase = new Map<string, ObjectInput | ConnectionInput>()
+    for (const [entityId, innerId] of innerIdByKey) {
+      const value = servedByBaseline.get(innerId)
+      if (!value) continue
+      const served = { ...value, id: innerId } as unknown as ObjectInput | ConnectionInput
+      servedElsewhere.set(entityId, served)
+      const seeded = mergeBases.get(innerId)
+      if (base[entityId] === undefined && seeded) {
+        baselineBase.set(entityId, { ...seeded, id: innerId } as unknown as ObjectInput | ConnectionInput)
+      }
+    }
+    const metaDescriptor = [...this.descriptors.values()].find((candidate) => (
+      candidate.kind === 'model-meta' && keyOf(candidate) === keyOf(descriptor)
+    ))
+    if (!metaDescriptor) throw new Error('Historical overlay forwarding requires ModelMeta')
+    type Forward = { entityId: string; before: unknown; after: unknown }
+    /** Synchronous: the head's entities and the tombstones are read from the
+     * live documents, so its result holds until the next await. */
+    const mergeInto = (
+      head: (ObjectOverlayLike & ConnectionOverlayLike) | undefined,
+      meta: StaticMetaLike | undefined,
+    ): { writes: Forward[]; conflicts: OverlayConflictInput[] } => {
       // ModelMeta tombstones are the authoritative deletion channel. A
       // retired segment can still contain the deleted entity (and even retain
       // nested Automerge conflicts) after its deletion was projected. Those
       // stale values must not be attributed to an unrelated later batch that
       // happens to land while this head rotates. Replaying them would both
       // resurrect the deletion and turn the later batch into a false conflict.
-      if (tombstones.has(entityId)) continue
-      const baseValue = base[entityId]
-      const historicalValue = collectionSnapshot[entityId]
-      const automergeConflicts = sourceConflicts.get(entityId) ?? {}
-      const explicitConflictPaths = Object.keys(automergeConflicts)
-      if (JSON.stringify(baseValue) === JSON.stringify(historicalValue)
-        && !explicitConflictPaths.length) continue
-      const currentValue = currentEffective.get(entityId)
-      const merged = threeWayMergeOverlayEntity(baseValue, historicalValue, currentValue)
-      const conflictPaths = [...new Set([...merged.conflicts, ...explicitConflictPaths])]
-      const forwardedValue = preserveCurrentConflictPaths(
-        merged.value, currentValue, explicitConflictPaths,
-      )
-      const forwardedChanged = JSON.stringify(forwardedValue) !== JSON.stringify(currentValue)
-      if (forwardedValue !== undefined && forwardedChanged) upserts.set(entityId, forwardedValue)
-      if (conflictPaths.length) conflicts.push({
-        entityId,
-        conflictPaths,
-        baseValue,
-        historicalValue: explicitConflictPaths.length
-          ? { selected: historicalValue, automergeConflicts }
-          : historicalValue,
-        currentValue,
-        forwardedValue,
-      })
+      // Nothing tombstoned is written, so no tombstone is ever lifted here: a
+      // deletion not projected yet stands like any other.
+      const tombstones = new Set((kind === 'object' ? meta?.deletedObjectIds : meta?.deletedConnectionIds) ?? [])
+      const live = (kind === 'object' ? head?.objects : head?.connections) as
+        Record<string, ObjectInput | ConnectionInput> | undefined
+      const writes: Forward[] = []
+      const conflicts: OverlayConflictInput[] = []
+      for (const entityId of changedEntityIds) {
+        if (tombstones.has(entityId)) continue
+        const before = canonicalJson(live?.[entityId])
+        const baseValue = canonicalJson(base[entityId] ?? (before ? undefined : baselineBase.get(entityId)))
+        const historicalValue = canonicalJson(collectionSnapshot[entityId])
+        const automergeConflicts = sourceConflicts.get(entityId) ?? {}
+        const explicitConflictPaths = Object.keys(automergeConflicts)
+        if (JSON.stringify(baseValue) === JSON.stringify(historicalValue)
+          && !explicitConflictPaths.length) continue
+        const currentValue = before ?? canonicalJson(servedElsewhere.get(entityId))
+        const merged = threeWayMergeOverlayEntity(baseValue, historicalValue, currentValue)
+        const conflictPaths = [...new Set([...merged.conflicts, ...explicitConflictPaths])]
+        const forwardedValue = preserveCurrentConflictPaths(
+          merged.value, currentValue, explicitConflictPaths,
+        )
+        if (forwardedValue !== undefined && metaFingerprint(forwardedValue) !== metaFingerprint(currentValue)) {
+          writes.push({ entityId, before, after: forwardedValue })
+        }
+        if (conflictPaths.length) conflicts.push({
+          entityId,
+          conflictPaths,
+          baseValue,
+          historicalValue: explicitConflictPaths.length
+            ? { selected: historicalValue, automergeConflicts }
+            : historicalValue,
+          currentValue,
+          forwardedValue,
+        })
+      }
+      return { writes, conflicts }
     }
 
-    await this.transactionOnly(descriptor, async (tx) => {
-      await recordOverlayConflicts(
-        tx, descriptor, kind, descriptor.documentId, currentDocumentId,
-        pendingBatchIds, conflicts,
-      )
-      await acknowledgeOverlayBatches(
-        tx, descriptor, kind, currentDocumentId, pendingBatchIds,
-        conflicts.length ? 'forwarding_conflict' : 'forwarding', sourceRevision, 0,
-      )
-    })
-
-    const currentHandle = await this.resolveDocumentHandle<ObjectOverlayLike | ConnectionOverlayLike>(
-      currentDocumentId,
-    )
-    // values merged from this pass's sample, written into the
-    // CURRENT head — not by a fenced pass (no await before the change).
-    this.assertPassCurrent()
-    currentHandle.change((doc) => {
-      const mutable = doc as ObjectOverlayLike & ConnectionOverlayLike
-      // Assign, then RE-READ: `(mutable.objects ??= {})` yields the plain `{}`
-      // it assigned, not the document's map, and the forward would be lost
-      // while its batch is acknowledged below.
-      if (kind === 'object' && !mutable.objects) mutable.objects = {}
-      if (kind === 'connection' && !mutable.connections) mutable.connections = {}
-      const target = (kind === 'object' ? mutable.objects : mutable.connections) as
-        Record<string, ObjectInput | ConnectionInput>
-      for (const [entityId, value] of upserts) target[entityId] = plain(value)
-      // Forwarded acknowledgements must reach the current projector, but they
-      // are not new writes on this head. Counting them as local write batches
-      // made every post-rotation forward immediately trigger another rotation.
-      // In place: the ids already there are not re-created.
-      addForwardedBatchIdsInPlace(mutable, pendingBatchIds)
-    })
-
-    const metaDescriptor = [...this.descriptors.values()].find((candidate) => (
-      candidate.kind === 'model-meta' && keyOf(candidate) === keyOf(descriptor)
-    ))
-    if (!metaDescriptor) throw new Error('Historical overlay forwarding requires ModelMeta')
-    const metaHandle = await this.resolveDocumentHandle<StaticMetaLike>(metaDescriptor.documentId)
-    if (upserts.size) {
+    // The ledger is committed BEFORE the head changes: the head's own pass
+    // turns `forwarding` into `forwarded` and `forwarding_conflict` into
+    // `conflict`, and a conflict recorded after it would leave the batch
+    // reading `forwarded`. That commit is an await, so the merge is made AGAIN
+    // after it, and recorded again only when an edit that landed meanwhile made
+    // a conflict the ledger does not name. Each round names at least one more
+    // (entity, path), and the late write has finitely many: it ends.
+    const ledgered = new Set<string>()
+    for (let recorded = false; ;) {
+      const metaHandle = await this.resolveDocumentHandle<StaticMetaLike>(metaDescriptor.documentId)
+      const currentHandle = await this.resolveDocumentHandle<ObjectOverlayLike & ConnectionOverlayLike>(currentDocumentId)
+      // NO await from here to the change, or to the next ledger transaction.
+      // values of this pass's sample — not by a fenced pass.
       this.assertPassCurrent()
-      metaHandle.change((doc) => {
-        // In place: the tombstones that stay are not re-created.
-        removeTombstonesInPlace(doc, kind === 'object' ? 'deletedObjectIds' : 'deletedConnectionIds', upserts.keys())
+      // The head moved (a rotation) since this pass chose it: nothing is
+      // written into a head just retired, where this entity written whole would
+      // meet the new head's as two unrelated creations. The row stays owed and
+      // the pass runs again (pending until then: the trigger is coalesced).
+      const currentUrl = readMetaUrl(metaHandle.doc(), kind === 'object' ? 'editsObjectShardUrl' : 'editsConnectionShardUrl')
+      if (currentUrl && documentIdOf(currentUrl) !== currentDocumentId) {
+        if (handle) this.trigger(descriptor, handle)
+        return
+      }
+      const { writes, conflicts } = mergeInto(currentHandle.doc(), metaHandle.doc())
+      const paths = conflicts.flatMap(({ entityId, conflictPaths }) => conflictPaths.map((path) => `${entityId}\u0000${path}`))
+      if (!recorded || paths.some((path) => !ledgered.has(path))) {
+        const committed = await this.transactionOnly(descriptor, async (tx) => {
+          await recordOverlayConflicts(
+            tx, descriptor, kind, descriptor.documentId, currentDocumentId,
+            pendingBatchIds, conflicts,
+          )
+          await acknowledgeOverlayBatches(
+            tx, descriptor, kind, currentDocumentId, pendingBatchIds,
+            conflicts.length ? 'forwarding_conflict' : 'forwarding', sourceRevision, 0,
+          )
+        })
+        // A quiet refusal (ownership, mutex, authority): no document is
+        // changed without its ledger; the row stays owed.
+        if (!committed) return
+        recorded = true
+        for (const path of paths) ledgered.add(path)
+        continue
+      }
+      currentHandle.change((mutable) => {
+        // Assign, then RE-READ: `(mutable.objects ??= {})` yields the plain `{}`
+        // it assigned, not the document's map, and the forward would be lost
+        // while its batch is acknowledged below.
+        if (kind === 'object' && !mutable.objects) mutable.objects = {}
+        if (kind === 'connection' && !mutable.connections) mutable.connections = {}
+        const target = (kind === 'object' ? mutable.objects : mutable.connections) as unknown as Record<string, unknown>
+        // Leaf by leaf over the value just read: replacing the entity's map
+        // orphans a peer writing into it (`overlayConflictHealing.ts`).
+        for (const { entityId, before, after } of writes) applyEntityDelta(target, entityId, before, after)
+        // Forwarded acknowledgements must reach the current projector, but they
+        // are not new writes on this head. Counting them as local write batches
+        // made every post-rotation forward immediately trigger another rotation.
+        // In place: the ids already there are not re-created.
+        addForwardedBatchIdsInPlace(mutable, pendingBatchIds)
       })
+      await this.repo.flush([currentHandle.documentId])
+      break
     }
-    await this.repo.flush([currentHandle.documentId, metaHandle.documentId])
     await this.acknowledgeOnly(descriptor, sourceRevision)
   }
 
@@ -5697,6 +5818,33 @@ export class StaticDeltaProjector {
         }
       },
     })
+    // the static BASELINE is the chain's
+    // OLDEST layer, below every listed segment. Where no listed segment lent
+    // a base (an entity created in the retired head since the forwarding
+    // point), the table lends it: the frozen value a stale client copied
+    // before its first edit of a base entity. Merged against `{}`, every field
+    // that edit changed conflicted with the baseline `current` and was lost.
+    // An entity no base document holds has no row: unchanged, a creation.
+    // Looked up by INNER id (the table's key); tombstoned keys are skipped.
+    const tombstones = (kind === 'object' ? state?.deletedObjectIds : state?.deletedConnectionIds) ?? new Set<string>()
+    const lend = new Map<string, string>()
+    for (const [entityId, entry] of plan.entities) {
+      if (entry.base !== undefined || tombstones.has(entityId)) continue
+      const innerId = entry.historical?.id
+      lend.set(entityId, typeof innerId === 'string' && innerId ? innerId : entityId)
+    }
+    if (!lend.size) return
+    // The SEED's value: a compaction that applies
+    // rewrites the served value, which the stale copy never saw.
+    const baseline = await readStaticBaselineMergeBases(this.db, descriptor, kind, lend.values())
+    for (const [entityId, innerId] of lend) {
+      const value = baseline.get(innerId)
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue
+      const entry = plan.entities.get(entityId)!
+      // `atFrom` stays what the retired head itself held there: nothing.
+      if (!('atFrom' in entry)) entry.atFrom = undefined
+      entry.base = { ...plain(value), id: innerId }
+    }
   }
 
   /** What the listed segments other than the current head serve for `ids`,
@@ -5726,6 +5874,25 @@ export class StaticDeltaProjector {
         const value = entities?.[id]
         if (value && typeof value === 'object' && !Array.isArray(value)) served.set(id, plain(value))
       }
+    }
+    // the static BASELINE is the OLDEST
+    // layer — a compaction folds the oldest listed prefix into it, so every
+    // segment still listed is newer and overwrites it below. Without it, an
+    // entity folded away fell through to `retiredAtFrom` (this head's OWN old
+    // value) and the forward wrote it whole over a newer folded field.
+    // Looked up by INNER id (the table's key; `ids` are map keys).
+    // Tombstoned keys are not served from it.
+    const tombstones = (kind === 'object' ? state?.deletedObjectIds : state?.deletedConnectionIds) ?? new Set<string>()
+    const innerIdByKey = new Map<string, string>()
+    for (const id of ids) {
+      if (tombstones.has(id)) continue
+      const innerId = retiredAtFrom.get(id)?.id
+      innerIdByKey.set(id, typeof innerId === 'string' && innerId ? innerId : id)
+    }
+    const baseline = await readStaticBaselineEntities(this.db, descriptor, kind, innerIdByKey.values())
+    for (const [id, innerId] of innerIdByKey) {
+      const value = baseline.get(innerId)
+      if (value && typeof value === 'object' && !Array.isArray(value)) served.set(id, { ...plain(value), id: innerId })
     }
     for (const documentId of ordered) {
       if (documentId === currentDocumentId) continue
@@ -7154,6 +7321,33 @@ export class StaticDeltaProjector {
     return task
   }
 
+  /**
+   * the FENCE under
+   * which the epoch sweep (`modelEpochSweep.ts`) forwards and retires a
+   * static workspace's superseded ModelMeta epoch documents — this plane's own
+   * authority check, `assertPlaneAndOwnership`, inside each of the sweep's
+   * transactions. The ordinary plane's fence is its resident projector's
+   * write fence (`fencedOn`); a static workspace has no resident ordinary
+   * projector, so without this the sweep answered `not_resident` for ever and
+   * a late write on a superseded epoch document was carried by nothing.
+   *
+   * Null when this projector does not hold the workspace: stopped, no
+   * descriptor of its root or ModelMeta (not static here, or not loaded yet),
+   * or not owned. The token is read at EACH transaction, never captured: a
+   * takeover between two of the sweep's transactions fails the next one.
+   */
+  modelEpochFence(key: WorkspaceKey): ((client: Queryable) => FencedTransaction) | null {
+    if (this.stopped) return null
+    const descriptor = this.rootDescriptorOf(key) ?? [...this.descriptors.values()].find((candidate) => (
+      candidate.kind === 'model-meta' && keyOf(candidate) === keyOf(key)
+    ))
+    if (!descriptor || !this.ownsWorkspace(descriptor)) return null
+    return (client) => fencedTransactionOn(client, async () => {
+      if (this.stopped) throw new Error('Static read-model projector stopped')
+      await this.assertPlaneAndOwnership(client, descriptor, this.expectedOwnershipFence(descriptor))
+    })
+  }
+
   private rootDescriptorOf(key: WorkspaceKey): StaticDocumentDescriptor | undefined {
     for (const candidate of this.descriptors.values()) {
       if (candidate.kind === 'root' && keyOf(candidate) === keyOf(key)) return candidate
@@ -7686,7 +7880,7 @@ export class StaticDeltaProjector {
       return this.transactionNow(descriptor, (tx) => markFencedForwarded(tx, key, documentId, row.receivedRevision))
     }
 
-    const overlayKind = row.kind === 'object-base' ? 'object' : 'connection'
+    const overlayKind = collection === 'objects' ? 'object' : 'connection'
     const metaDescriptor = [...this.descriptors.values()].find((candidate) => (
       candidate.kind === 'model-meta' && keyOf(candidate) === keyOf(key)
     ))
@@ -7696,8 +7890,10 @@ export class StaticDeltaProjector {
     if (!meta) return false
     const currentField = overlayKind === 'object' ? 'editsObjectShardUrl' : 'editsConnectionShardUrl'
     const segmentsField = overlayKind === 'object' ? 'editsObjectShardUrls' : 'editsConnectionShardUrls'
-    const currentUrl = meta[currentField]
-    if (typeof currentUrl !== 'string' || !currentUrl) {
+    // By the rule ModelMeta follows: an epoch's text fields are a mirror frozen
+    // at its birth, and name a retired head after its next rotation.
+    const currentUrl = readMetaUrl(meta, currentField)
+    if (!currentUrl) {
       console.warn(JSON.stringify({
         event: 'read_model.fenced_forward_no_overlay_head',
         documentId,
@@ -7706,35 +7902,63 @@ export class StaticDeltaProjector {
       }))
       return false
     }
-    const chain = canonicalOverlayDocumentIds(unique(meta[segmentsField] ?? []), currentUrl).map(documentIdOf)
+    const chain = canonicalOverlayDocumentIds(unique(readMetaUrls(meta, segmentsField) ?? []), currentUrl).map(documentIdOf)
     const currentId = documentIdOf(currentUrl)
     const segments = new Map<string, Record<string, unknown>>()
+    const entitiesOf = (doc: (ObjectOverlayLike & ConnectionOverlayLike) | undefined) => (
+      plain((overlayKind === 'object' ? doc?.objects : doc?.connections) ?? {}) as Record<string, unknown>
+    )
     for (const segmentId of chain) {
       const handle = await this.resolveDocumentHandle<ObjectOverlayLike & ConnectionOverlayLike>(segmentId)
-      const doc = handle.doc()
-      segments.set(segmentId, plain((overlayKind === 'object' ? doc?.objects : doc?.connections) ?? {}) as Record<string, unknown>)
+      segments.set(segmentId, entitiesOf(handle.doc()))
     }
+    const currentHandle = await this.resolveDocumentHandle<ObjectOverlayLike & ConnectionOverlayLike>(currentId)
     const baselineEntities = plain<Record<string, unknown>>(baseline[collection] ?? {})
+    // below the listed chain the
+    // SERVED value is the static baseline table, not this document. Once a
+    // compaction folded a segment into the bases and unlisted it, this
+    // document — a superseded base, or a base that lost the entity to its
+    // winner — holds an OLDER value, and as `current` the forward wrote the
+    // writer's whole entity over the folded fields. The document's own value
+    // stays the fallback where the table has no row (a workspace not seeded).
+    // Looked up by INNER id, the table's key.
+    const innerIdOf = (entityId: string): string => {
+      const id = ((shadow.doc[collection] as Record<string, { id?: unknown }> | undefined)?.[entityId]?.id)
+        ?? (baselineEntities[entityId] as { id?: unknown } | undefined)?.id
+      return typeof id === 'string' && id ? id : entityId
+    }
+    const innerIds = new Map<string, string>()
+    for (const entityId of new Set([...Object.keys(baselineEntities), ...Object.keys((shadow.doc[collection] ?? {}) as object)])) {
+      innerIds.set(entityId, innerIdOf(entityId))
+    }
+    const servedByTable = await readStaticBaselineEntities(this.db, key, overlayKind, innerIds.values())
     const effective = (entityId: string): unknown => {
       for (let index = chain.length - 1; index >= 0; index -= 1) {
         const value = segments.get(chain[index])?.[entityId]
         if (value !== undefined) return value
       }
+      const innerId = innerIds.get(entityId) ?? entityId
+      const served = servedByTable.get(innerId)
+      if (served && typeof served === 'object' && !Array.isArray(served)) return { ...plain<Record<string, unknown>>(served), id: innerId }
       return baselineEntities[entityId]
     }
-    const tombstones = new Set(overlayKind === 'object' ? meta.deletedObjectIds ?? [] : meta.deletedConnectionIds ?? [])
     const contributed = await readFencedContributions<unknown>(this.db, key, documentId)
-    const plan = planFencedCollectionForward<unknown>({
-      baseline: baselineEntities,
-      shadow: plain<Record<string, unknown>>(shadow.doc[collection] ?? {}),
-      contributed,
-      current: effective,
-      tombstones,
-    })
+    const shadowEntities = plain<Record<string, unknown>>(shadow.doc[collection] ?? {})
+    /** Synchronous, over the LIVE head and ModelMeta: clients write both
+     * while this forward awaits, and a plan is only good until the next await. */
+    const planNow = () => {
+      segments.set(currentId, entitiesOf(currentHandle.doc()))
+      const metaNow = metaHandle.doc()
+      return planFencedCollectionForward<unknown>({
+        baseline: baselineEntities,
+        shadow: shadowEntities,
+        contributed,
+        current: effective,
+        tombstones: new Set((overlayKind === 'object' ? metaNow?.deletedObjectIds : metaNow?.deletedConnectionIds) ?? []),
+      })
+    }
+    let plan = planNow()
     if (plan.upserts.size || plan.deletions.length) {
-      // Resolved BEFORE the fenced check: nothing is awaited between the
-      // check and the change.
-      const currentHandle = await this.resolveDocumentHandle<ObjectOverlayLike & ConnectionOverlayLike>(currentId)
       const allowed = await this.transactionNow(descriptor, async () => undefined)
       // no epoch check here, deliberately. This forward is a
       // workspace-tail task, not a pass: its callers (the sync forwarder,
@@ -7744,6 +7968,16 @@ export class StaticDeltaProjector {
       // that check removed, survived the battery). Its
       // writes are fenced by ownership: `allowed`, and `stopped`.
       if (!allowed || this.stopped) return false
+      // The head moved (a rotation): written into the head just retired, with
+      // no batch id, the edit would be acknowledged there and never carried
+      // further. The revision stays owed and the recovery runs it again.
+      const urlNow = readMetaUrl(metaHandle.doc(), currentField)
+      if (urlNow && documentIdOf(urlNow) !== currentId) return false
+      // Planned AGAIN: the check above is an await. Field by field is not
+      // enough: a rename that landed meanwhile on a field this forward carries
+      // FOR THE FIRST TIME was overwritten, its conflict unrecorded (a later
+      // re-edit by this writer wins by design).
+      plan = planNow()
       const flushed: string[] = []
       if (plan.upserts.size) {
         currentHandle.change((doc) => {

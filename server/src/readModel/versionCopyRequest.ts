@@ -206,9 +206,18 @@ async function takeCut(client: PoolClient, copy: WorkspaceKey, sourceVersionId: 
   // The source's documents: its allow-list, and what it claims beyond it
   // (a DiagramDoc whose registry entry the projector has not registered yet
   // is claimed at creation, allow-listed one pass later).
+  // a base document the static baseline
+  // compaction replaced (`superseded-*-base`) is cut as `claimed`. The
+  // copy carries it only if the cut's ModelMeta still NAMES it (a promoted
+  // workspace cut between the fold's commit and its ModelMeta change:
+  // `promoteClaimedReferences` gives it the base kind), and otherwise not at
+  // all: nothing in the copy would read it.
   const { rowCount: documents } = await client.query(
     `INSERT INTO read_model_version_copy_documents (landscape_id, version_id, source_document_id, kind, entity_id)
-     SELECT $1, $3, document.document_id, document.kind, document.entity_id
+     SELECT $1, $3, document.document_id,
+            CASE WHEN document.kind IN ('superseded-object-base', 'superseded-connection-base') THEN 'claimed'
+                 ELSE document.kind END,
+            document.entity_id
        FROM read_model_static_documents document
       WHERE document.landscape_id = $1 AND document.version_id = $2
      UNION ALL

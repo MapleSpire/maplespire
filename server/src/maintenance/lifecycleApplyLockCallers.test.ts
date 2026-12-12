@@ -26,9 +26,11 @@
  * makes the wrapper mandatory for new callers.
  *
  * The only allowed importer is `promoteSummaryWorkspace.ts`, which holds the
- * three summary doors. Each of their `finally` blocks is exactly one statement
- * — `await releaseLifecycleApplyLock(lockHolder, workspace)` — so they are
- * already correct. Any other caller must take the wrapper; adding one to the
+ * three summary doors. Each of their `finally` blocks ends with
+ * `await releaseLifecycleApplyLock(lockHolder, workspace)`, and nothing before
+ * it can throw past it: demotion and flag repair have no other statement, and
+ * promotion first releases the `model-epoch:` key it took after the
+ * lifecycle key, under a `.catch` that only logs. Any other caller must take the wrapper; adding one to the
  * allow-list should be a deliberate, reviewed change.
  */
 import { readdir, readFile } from 'node:fs/promises'
@@ -302,6 +304,14 @@ describe('the lifecycle apply lock primitives are not reachable by accident', ()
       'these files bind the name `lifecycleApplyPool` to something other than the exported pool, '
       + 'so the call-site text above is satisfied by an alias of the primary pool',
     ).toEqual([])
+  })
+
+  it('QA5-W1 the static baseline compaction pass takes its lifecycle lock on the DEDICATED pool', async () => {
+    const index = await readFile(path.join(SRC, 'index.ts'), 'utf8')
+    const calls = [...index.matchAll(/await applyStaticBaselineCompaction\(\{([\s\S]{0,1500}?)\n\s*\}\)/g)].map((m) => m[1])
+    expect(calls.length, 'control: the wiring is found').toBeGreaterThan(0)
+    expect((index.match(/\bapplyStaticBaselineCompaction\s*\(/g) ?? []).length, 'every call is inspectable').toBe(calls.length)
+    for (const body of calls) expect(body).toMatch(/\blockDb:\s*lifecycleApplyPool\b/)
   })
 
   it('names the wrapper as the shape a new caller takes', async () => {

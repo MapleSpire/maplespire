@@ -86,11 +86,14 @@ resident store + server-side Postgres read model) and prove every CRUD action
    had gone unnoticed while the spec was never run — read its header. What is
    still missing is a stack that can actually promote: `E2E_PROMOTE_URL`, an
    `AUTH=on` session that is a PLATFORM ADMIN, and a workspace it is acceptable
-   to promote **irreversibly**. Without `E2E_PROMOTE_URL` it **fails explicitly**
-   — it never skips.
+   to promote. Without `E2E_PROMOTE_URL` it **fails explicitly** — it never
+   skips.
 
-   It also mutates a workspace's boot contract **irreversibly**, for every other
-   tab and every other spec pointed at that stack, so give it its OWN isolated
+   The promotion is not irreversible — `demote-summary` takes a promoted
+   workspace back (operator guide: `docs/operations/summary-promotion.md`,
+   "Revenir") — but the spec does not demote, and a promotion changes the
+   workspace's boot contract for every other tab and every other spec pointed at
+   that stack until someone does, so give it its OWN isolated
    stack (its own Vite port, server port and Postgres data dir — never
    3021/5197/5461, which belong to another worktree):
 

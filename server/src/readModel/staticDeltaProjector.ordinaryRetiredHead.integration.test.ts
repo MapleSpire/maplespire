@@ -51,6 +51,7 @@ import { StaticDeltaProjector } from './staticDeltaProjector.js'
 import { captureOverlayEntityBases, overlayBatchStatuses, recordOverlaySegmentProjection } from './overlayHistoryStore.js'
 import { readOrdinaryHeadRetirement, recordOrdinaryHeadRetirement } from './ordinaryHeadForwarding.js'
 import { upsertObjects } from './projector.js'
+import { writeStaticBaselineEntities } from './staticBaselineStore.js'
 import { roObject } from './queries.js'
 
 const CONNECTION = process.env.TEST_DATABASE_URL
@@ -776,5 +777,117 @@ describe.skipIf(!CONNECTION)('a late write into an ordinary-retired head on the 
     expect((await overlayBatchStatuses(database.pool, WS, ['b-plain'])).map((row) => [row.status, row.documentId]))
       .toEqual([['forwarding', s.documentId]])
     expect(await readOrdinaryHeadRetirement(database.pool, WS, 'object', plain.documentId)).toBeUndefined()
+  }, 30_000)
+
+  // `h0` and `h1` folded into the STATIC
+  // BASELINE by a compaction — no longer listed, their newest value (Marie's
+  // later description) only in `read_model_static_baseline_entities`. Built
+  // by hand: the compaction is a later step. Before the fix the forward's
+  // `current` fell through to h0's OWN value at the forwarding point and
+  // wrote o1 whole over the folded description.
+  // the static-plane ageing work step 2, architect lens B1. SEEDED, the table holds every
+  // frozen base entity, so the forward's `current` for a base entity no
+  // listed segment holds is its base value. A stale client's FIRST edit of
+  // that entity into the retired head (absent there at the forwarding point)
+  // merged against `{}`: every field it changed conflicted, the current value
+  // won, and the edit vanished. The baseline is the chain's oldest layer, so
+  // it LENDS the merge base when no listed segment does.
+  it('seeded: a stale FIRST edit of a base entity no segment holds is forwarded, merged over the baseline, no conflict', async () => {
+    const h0 = repo.create<ObjectHead>({ objects: {}, writeHeadVersion: 2, writeBatchIds: [] })
+    await recordOrdinaryHeadRetirement(protocolFixtureDb(database.pool), WS, {
+      collection: 'object', documentId: h0.documentId, retirementHeads: getHeads(h0.doc()!), status: 'retired',
+    })
+    const s = repo.create<ObjectHead>({ objects: {}, writeHeadVersion: 2, writeBatchIds: [] })
+    const meta = repo.create<Record<string, unknown>>({
+      groups: {}, editsObjectShardUrls: [s.url], editsObjectShardUrl: s.url,
+    })
+    for (const [handle, kind] of [[meta, 'model-meta'], [h0, 'object-overlay'], [s, 'object-overlay']] as const) {
+      await register(handle as DocHandle<unknown>, kind)
+    }
+    const frozen: Entity = { id: 'o1', name: 'Before', description: 'D0' }
+    await writeStaticBaselineEntities(database.pool, WS, 'object', 'seed:test', [{ entityId: 'o1', data: frozen }])
+    await upsertObjects(database.pool, WS, null, [frozen] as never)
+    await enqueue(meta as DocHandle<unknown>, 1)
+    await dispatch(meta as DocHandle<unknown>, 'model-meta')
+
+    // Paul's summary client writes the whole entity it holds (the frozen
+    // value) with his rename into the head he still thinks is current.
+    h0.change((doc) => {
+      doc.objects.o1 = { ...frozen, name: 'Paul offline' }
+      doc.writeBatchIds.push('b-paul')
+    })
+    await enqueue(h0 as DocHandle<unknown>, 5)
+    await dispatch(h0 as DocHandle<unknown>, 'object-overlay')
+
+    expect(s.doc()!.objects.o1, 'the rename forwarded over the frozen base value')
+      .toEqual({ id: 'o1', name: 'Paul offline', description: 'D0' })
+    await projectCurrent(s, 1)
+    expect(await served('o1')).toMatchObject({ name: 'Paul offline', description: 'D0' })
+  }, 30_000)
+
+  it('QA7-R2 after a compaction moved the served value, a stale FIRST edit merges over the SEED value (seed_data), not the folded one', async () => {
+    const h0 = repo.create<ObjectHead>({ objects: {}, writeHeadVersion: 2, writeBatchIds: [] })
+    await recordOrdinaryHeadRetirement(protocolFixtureDb(database.pool), WS, {
+      collection: 'object', documentId: h0.documentId, retirementHeads: getHeads(h0.doc()!), status: 'retired',
+    })
+    const s = repo.create<ObjectHead>({ objects: {}, writeHeadVersion: 2, writeBatchIds: [] })
+    const meta = repo.create<Record<string, unknown>>({
+      groups: {}, editsObjectShardUrls: [s.url], editsObjectShardUrl: s.url,
+    })
+    for (const [handle, kind] of [[meta, 'model-meta'], [h0, 'object-overlay'], [s, 'object-overlay']] as const) {
+      await register(handle as DocHandle<unknown>, kind)
+    }
+    const frozen: Entity = { id: 'o1', name: 'Before', description: 'D0' }
+    const folded: Entity = { ...frozen, description: 'Folded D1' }
+    await writeStaticBaselineEntities(database.pool, WS, 'object', 'seed:test', [{ entityId: 'o1', data: frozen }])
+    // What a fold leaves (staticBaselineCompactionApply step 6): the served
+    // value moved, the seed value kept as the merge base.
+    await database.pool.query(
+      `UPDATE read_model_static_baseline_entities SET seed_data = data, data = $4::jsonb
+        WHERE landscape_id = $1 AND version_id = $2 AND collection = 'object' AND entity_id = $3`,
+      [WS.landscapeId, WS.versionId, 'o1', JSON.stringify(folded)])
+    await upsertObjects(database.pool, WS, null, [folded] as never)
+    await enqueue(meta as DocHandle<unknown>, 1)
+    await dispatch(meta as DocHandle<unknown>, 'model-meta')
+
+    // Paul's client still holds the SEED value, and renames.
+    h0.change((doc) => {
+      doc.objects.o1 = { ...frozen, name: 'Paul offline' }
+      doc.writeBatchIds.push('b-paul')
+    })
+    await enqueue(h0 as DocHandle<unknown>, 5)
+    await dispatch(h0 as DocHandle<unknown>, 'object-overlay')
+    await projectCurrent(s, 1)
+    expect(await served('o1'), 'the rename forwarded; the folded description is not undone by the stale copy')
+      .toMatchObject({ name: 'Paul offline', description: 'Folded D1' })
+  }, 30_000)
+
+  it('an ordinary-retired head folded into the static baseline: the late field merges over the BASELINE value', async () => {
+    const base: Entity = { id: 'o1', name: 'Before', description: 'D0' }
+    const h0 = repo.create<ObjectHead>({ objects: { o1: { ...base } }, writeHeadVersion: 2, writeBatchIds: ['b0'] })
+    await recordOrdinaryHeadRetirement(protocolFixtureDb(database.pool), WS, {
+      collection: 'object', documentId: h0.documentId, retirementHeads: getHeads(h0.doc()!), status: 'retired',
+    })
+    const s = repo.create<ObjectHead>({ objects: {}, writeHeadVersion: 2, writeBatchIds: [] })
+    const meta = repo.create<Record<string, unknown>>({
+      groups: {}, editsObjectShardUrls: [s.url], editsObjectShardUrl: s.url,
+    })
+    for (const [handle, kind] of [[meta, 'model-meta'], [h0, 'object-overlay'], [s, 'object-overlay']] as const) {
+      await register(handle as DocHandle<unknown>, kind)
+    }
+    const folded: Entity = { ...base, description: 'Marie, folded', technology: 'Marie' }
+    await writeStaticBaselineEntities(database.pool, WS, 'object', 'c-test', [{ entityId: 'o1', data: folded }])
+    await upsertObjects(database.pool, WS, null, [folded] as never)
+    await enqueue(meta as DocHandle<unknown>, 1)
+    await dispatch(meta as DocHandle<unknown>, 'model-meta')
+
+    paulEdits(h0, { name: 'Paul offline' })
+    await enqueue(h0 as DocHandle<unknown>, 5)
+    await dispatch(h0 as DocHandle<unknown>, 'object-overlay')
+
+    expect(s.doc()!.objects.o1, 'the late field over the baseline value, the folded fields kept')
+      .toEqual({ id: 'o1', name: 'Paul offline', description: 'Marie, folded', technology: 'Marie' })
+    await projectCurrent(s, 1)
+    expect(await served('o1')).toMatchObject({ name: 'Paul offline', description: 'Marie, folded', technology: 'Marie' })
   }, 30_000)
 })

@@ -42,8 +42,10 @@ import { AutomergeResidencyLeases } from '../automergeResidency.js'
 import { protocolFixtureQuery } from '../testing/protocolFixture.js'
 import { evictWorkspaceDocumentCache } from '../syncCells/repoFreshness.js'
 import { coverWorkspace } from '../rbac/claimCoverage.js'
-import { BASELINE_FENCE_ARMING_BOUND_MS, BASELINE_FENCE_TTL_MS } from '../rbac/docScope.js'
+import { BASELINE_FENCE_ARMING_BOUND_MS, BASELINE_FENCE_TTL_MS, isBaselineDocumentKind } from '../rbac/docScope.js'
+import { modelEpochLock } from '../readModel/modelEpochRoll.js'
 import { digestOfIds } from '../readModel/contentDigest.js'
+import { seedStaticBaseline } from '../readModel/staticBaselineSeed.js'
 import { assertReadModelPlane } from '../readModel/projectionAuthority.js'
 import { assertReadModelWriteFence } from '../readModel/health.js'
 import { commitOrdinaryHeadRetirement } from '../readModel/ordinaryHeadRotator.js'
@@ -443,6 +445,257 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     const after = await readRoot(rootUrl)
     expect(after.registrySummaryOnly).toBe(true) // the flip happened…
     expect(after.modelMetaUrl).toBe(successor.url) // …and kept the pointer the root named NOW
+  })
+
+  it('the static-plane ageing work: the promotion SEEDS the complete static baseline from the frozen base shards, after the fence wait and before the flip', async () => {
+    const L = 'L-promote-baseline'
+    const { rootUrl } = await provision(L, 'V1')
+    const root = await readRoot(rootUrl)
+    const meta = await findReadyDocument<Record<string, unknown>>(repo, root.modelMetaUrl!)
+    // A base object shard DISTINCT from the overlay head (createEmptyRoot's
+    // object shard is both, so it is overlay, never base). One entry is held
+    // under a map key that is not its inner id: the table is keyed by inner id.
+    const base = repo.create<{ objects: Record<string, Record<string, unknown>> }>({
+      objects: {
+        'b-1': { id: 'b-1', type: 'system', name: 'Frozen' },
+        'k-2': { id: 'b-2', type: 'app', name: 'Keyed apart' },
+      },
+    })
+    await base.whenReady()
+    meta.change((doc) => { appendMetaUrl(doc, 'objectShardUrls', base.url) })
+    await repo.flush([base.documentId, meta.documentId])
+    await db.pool.query(
+      `INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) VALUES ($1, $2, 'V1')`,
+      [base.documentId, L],
+    )
+    // The read model as the ordinary projector left it, and its seal.
+    await db.pool.query(
+      `INSERT INTO ro_objects (landscape_id, version_id, id, data)
+       SELECT $1, 'V1', entry.id, entry.data FROM jsonb_to_recordset($2::jsonb) AS entry(id TEXT, data JSONB)`,
+      [L, JSON.stringify([
+        { id: 'b-1', data: { id: 'b-1', type: 'system', name: 'Frozen' } },
+        { id: 'b-2', data: { id: 'b-2', type: 'app', name: 'Keyed apart' } },
+      ])],
+    )
+    await db.pool.query(
+      `UPDATE read_model_projection_state
+          SET content_digest = jsonb_set(content_digest, '{object}', $3::jsonb)
+        WHERE landscape_id = $1 AND version_id = $2`,
+      [L, 'V1', JSON.stringify({ ...digestOfIds(['b-1', 'b-2']), g: 1 })],
+    )
+    const steps: PromotionStep[] = []
+    let seededAtFlip: string | null | undefined
+    let seededAtFence: string | null | undefined = 'not reached'
+    const { report } = await promote(L, 'V1', {
+      apply: true,
+      hooks: {
+        onStep: async (step) => {
+          steps.push(step)
+          if (step !== 'baseline-seeded' && step !== 'fence-waited') return
+          const at = (await db.pool.query<{ at: string | null }>(
+            `SELECT seeds.seeded_at::text AS at FROM read_model_static_workspaces workspace
+       JOIN read_model_static_baseline_seeds seeds ON seeds.landscape_id = workspace.landscape_id
+        AND seeds.version_id = workspace.version_id AND seeds.mark = workspace.created_at
+      WHERE workspace.landscape_id = $1 AND workspace.version_id = 'V1'`,
+            [L],
+          )).rows[0]?.at ?? null
+          if (step === 'fence-waited') seededAtFence = at
+          else seededAtFlip = at
+        },
+      },
+    })
+    // QA: the seed reads the base documents only once every fence is armed.
+    expect(seededAtFence).toBeNull()
+    expect(report.blockers).toEqual([])
+    expect(report.applied!.baselineSeed).toMatchObject({ outcome: 'seeded', entities: { object: 2, connection: 0 } })
+    expect(steps.indexOf('baseline-seeded')).toBeGreaterThan(steps.indexOf('fence-waited'))
+    expect(steps.indexOf('baseline-seeded')).toBeLessThan(steps.indexOf('root-flipped'))
+    expect(seededAtFlip).toBeTruthy() // seeded BEFORE the root names the summary world
+    const { rows } = await db.pool.query<{ entity_id: string; name: string }>(
+      `SELECT entity_id, data->>'name' AS name FROM read_model_static_baseline_entities
+        WHERE landscape_id = $1 AND version_id = 'V1' AND collection = 'object' ORDER BY entity_id`,
+      [L],
+    )
+    expect(rows).toEqual([{ entity_id: 'b-1', name: 'Frozen' }, { entity_id: 'b-2', name: 'Keyed apart' }])
+  })
+
+  // A refused save (the storage pool's permit timeout, seen on the bench at
+  // 85 000 objects) comes after the static commit and before the root flip:
+  // thrown, it would leave the workspace hybrid.
+  it.each([
+    { refusals: 0, outcome: 'seeded', rows: [{ name: 'Last word' }] },
+    { refusals: 2, outcome: 'seeded', rows: [{ name: 'Last word' }] },
+    { refusals: Infinity, outcome: 'failed', rows: [] },
+  ])('the static baseline seed: a base write still behind the Repo\'s debounced save when the fence arms is FLUSHED before the seed reads storage; $refusals refused save(s): $outcome, and the root is flipped', async ({ refusals, outcome, rows: expected }) => {
+    const L = `L-promote-baseline-flush-${refusals}`
+    const { rootUrl } = await provision(L, 'V1')
+    const root = await readRoot(rootUrl)
+    const meta = await findReadyDocument<Record<string, unknown>>(repo, root.modelMetaUrl!)
+    const base = repo.create<{ objects: Record<string, Record<string, unknown>> }>({
+      objects: { 'b-1': { id: 'b-1', type: 'system', name: 'Before' } },
+    })
+    await base.whenReady()
+    meta.change((doc) => { appendMetaUrl(doc, 'objectShardUrls', base.url) })
+    await repo.flush([base.documentId, meta.documentId])
+    await db.pool.query(
+      `INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) VALUES ($1, $2, 'V1')`,
+      [base.documentId, L],
+    )
+    await db.pool.query(
+      `INSERT INTO ro_objects (landscape_id, version_id, id, data) VALUES ($1, 'V1', 'b-1', $2::jsonb)`,
+      [L, JSON.stringify({ id: 'b-1', type: 'system', name: 'Before' })],
+    )
+    await db.pool.query(
+      `UPDATE read_model_projection_state
+          SET content_digest = jsonb_set(content_digest, '{object}', $2::jsonb)
+        WHERE landscape_id = $1 AND version_id = 'V1'`,
+      [L, JSON.stringify({ ...digestOfIds(['b-1']), g: 1 })],
+    )
+    // Production's Repo debounces its saves; this one never saves on its own
+    // within the test, so only an explicit flush makes a write durable.
+    let toRefuse = 0
+    let refused = 0
+    const refusing = new Proxy(storage, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop) as unknown
+        if (typeof value !== 'function') return value
+        return async (...args: unknown[]) => {
+          if ((prop === 'save' || prop === 'saveBatch') && toRefuse > 0 && JSON.stringify(args[0]).includes(base.documentId)) {
+            toRefuse -= 1
+            refused += 1
+            throw new Error('storage pool exhausted (test)')
+          }
+          return (value as (...a: unknown[]) => unknown).apply(target, args)
+        }
+      },
+    })
+    const slow = new Repo({ storage: refusing, network: [], saveDebounceRate: 3_600_000 })
+    const storedName = async (): Promise<unknown> => {
+      const reader = new Repo({ storage: new PostgresStorageAdapter({ db: db.pool }), network: [] })
+      try {
+        const handle = await findReadyDocument<{ objects: Record<string, { name: string }> }>(reader, base.url)
+        return handle.doc()!.objects['b-1']!.name
+      } finally {
+        await reader.shutdown()
+      }
+    }
+    let storedAtFence: unknown
+    try {
+      const { report } = await promote(L, 'V1', {
+        apply: true,
+        repo: slow,
+        hooks: {
+          onStep: async (step) => {
+            if (step !== 'static-committed' && step !== 'fence-waited') return
+            if (step === 'static-committed') {
+              // A classic tab's write, acked inside the arming bound.
+              const live = await findReadyDocument<{ objects: Record<string, { name: string }> }>(slow, base.url)
+              live.change((doc) => { doc.objects['b-1']!.name = 'Acked inside the bound' })
+              // The throttle's leading edge, if it has one, has fired.
+              await new Promise((resolve) => setTimeout(resolve, 50))
+              live.change((doc) => { doc.objects['b-1']!.name = 'Last word' })
+              return
+            }
+            storedAtFence = await storedName()
+            toRefuse = refusals
+          },
+        },
+      })
+      expect(report.blockers).toEqual([])
+      expect(report.applied!.baselineSeed).toMatchObject({
+        outcome, reason: outcome === 'failed' ? 'storage pool exhausted (test)' : null,
+      })
+      if (refusals) expect(refused, 'anti-void: the flush met the refusals').toBeGreaterThanOrEqual(Math.min(refusals, 3))
+      expect((await findReadyDocument<RootDoc>(slow, rootUrl)).doc()!.registrySummaryOnly, 'never left hybrid').toBe(true)
+    } finally {
+      toRefuse = 0
+      await slow.shutdown()
+    }
+    expect(storedAtFence, 'anti-void: the write was NOT durable when the fence armed').not.toBe('Last word')
+    const { rows } = await db.pool.query<{ name: string }>(
+      `SELECT data->>'name' AS name FROM read_model_static_baseline_entities
+        WHERE landscape_id = $1 AND version_id = 'V1' AND collection = 'object' AND entity_id = 'b-1'`,
+      [L],
+    )
+    expect(rows).toEqual(expected)
+  })
+
+  it('the static-plane ageing work: eight dirty base documents each refused ONCE, one after the other, are all saved; a baseline sealed before the flush is rebuilt', async () => {
+    const L = 'L-promote-baseline-many'
+    const { rootUrl } = await provision(L, 'V1')
+    const meta = await findReadyDocument<Record<string, unknown>>(repo, (await readRoot(rootUrl)).modelMetaUrl!)
+    const ids = Array.from({ length: 8 }, (_, index) => `m-${index}`)
+    type Base = { objects: Record<string, Record<string, unknown>> }
+    const bases = ids.map((id) => repo.create<Base>({ objects: { [id]: { id, type: 'system', name: 'Before' } } }))
+    for (const base of bases) meta.change((doc) => { appendMetaUrl(doc, 'objectShardUrls', base.url) })
+    await repo.flush([...bases.map((base) => base.documentId), meta.documentId])
+    await db.pool.query(
+      `INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) SELECT id, $2, 'V1' FROM unnest($1::text[]) id`,
+      [bases.map((base) => base.documentId), L],
+    )
+    await db.pool.query(
+      `INSERT INTO ro_objects (landscape_id, version_id, id, data)
+       SELECT $2, 'V1', id, jsonb_build_object('id', id, 'type', 'system', 'name', 'Before') FROM unnest($1::text[]) id`,
+      [ids, L],
+    )
+    await db.pool.query(
+      `UPDATE read_model_projection_state SET content_digest = jsonb_set(content_digest, '{object}', $2::jsonb)
+        WHERE landscape_id = $1 AND version_id = 'V1'`,
+      [L, JSON.stringify({ ...digestOfIds(ids), g: 1 })],
+    )
+    let armed = false
+    const refused = new Set<string>()
+    let saving = 0
+    let mostSaving = 0
+    const refusing = new Proxy(storage, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop) as unknown
+        if (typeof value !== 'function') return value
+        return async (...args: unknown[]) => {
+          const index = bases.findIndex((base) => JSON.stringify(args[0] ?? null).includes(base.documentId))
+          if ((prop === 'save' || prop === 'saveBatch') && armed && index >= 0 && !refused.has(ids[index]!)) {
+            refused.add(ids[index]!)
+            saving += 1
+            mostSaving = Math.max(mostSaving, saving)
+            await new Promise((resolve) => setTimeout(resolve, 20 * (index + 1)))
+            saving -= 1
+            throw new Error('storage pool exhausted (test)')
+          }
+          return (value as (...a: unknown[]) => unknown).apply(target, args)
+        }
+      },
+    })
+    const slow = new Repo({ storage: refusing, network: [], saveDebounceRate: 3_600_000 })
+    let early: unknown
+    try {
+      const { report } = await promote(L, 'V1', {
+        apply: true,
+        repo: slow,
+        hooks: {
+          onStep: async (step) => {
+            if (step === 'static-committed') {
+              // Another door fills the fresh mark before the fence is armed.
+              early = (await seedStaticBaseline({ db: db.pool, storage, workspace: { landscapeId: L, versionId: 'V1' } })).outcome
+              const live = await Promise.all(bases.map((base) => findReadyDocument<Base>(slow, base.url)))
+              live.forEach((handle, index) => handle.change((doc) => { doc.objects[ids[index]!]!.name = 'First' }))
+              await new Promise((resolve) => setTimeout(resolve, 50))
+              live.forEach((handle, index) => handle.change((doc) => { doc.objects[ids[index]!]!.name = 'Last word' }))
+            }
+            if (step === 'fence-waited') armed = true
+          },
+        },
+      })
+      expect(early, 'control: the early seed did seal').toBe('seeded')
+      expect(refused.size, 'anti-void: every base met one refusal').toBe(ids.length)
+      expect(mostSaving, 'no more saves at once than the adapter has permits').toBe(4)
+      expect(report.applied!.baselineSeed).toMatchObject({ outcome: 'seeded', reason: null })
+    } finally {
+      armed = false
+      await slow.shutdown()
+    }
+    const { rows } = await db.pool.query<{ name: string }>(
+      `SELECT DISTINCT data->>'name' AS name FROM read_model_static_baseline_entities WHERE landscape_id = $1 AND collection = 'object'`, [L])
+    expect(rows).toEqual([{ name: 'Last word' }])
   })
 
   it('a second promotion of the same workspace is REFUSED (it would mint a second write head)', async () => {
@@ -1137,6 +1390,137 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     expect(retirement?.detail).toContain('did not resolve')
     expect(retirement?.detail).toContain(`object:${idOf(ghost)}`)
     expect(report.applied).toBeNull()
+  }, 60_000)
+
+  /**
+   * superseded ModelMeta-epoch documents no longer refuse a
+   * promotion; the promotion ALLOW-LISTS the ones a client may still write
+   * (`resolveDurable` refuses an unlisted document of a static workspace), as
+   * the writable `model-epoch-source` kind. Read under the `model-epoch:` key:
+   * held by a forward pass, the apply is refused before anything is written,
+   * and passes once it is free.
+   */
+  it('the summary-workspace work: allow-lists the writable superseded epoch documents, and refuses while the model-epoch key is held', async () => {
+    const L = 'L-epoch-sources'
+    const { rootUrl } = await provision(L, 'V1')
+    const key = { landscapeId: L, versionId: 'V1' }
+    // Two REAL superseded documents, flushed and admitted as a roll leaves
+    // them: a live base (a source) and a retiring one (revivable). And a
+    // retired row in its post-GC shape: no storage, no admission, answered
+    // `epoch-retired`, so not listed. No epoch row: fsck's epoch checks have no
+    // published epoch to judge, so the verdict is the allow-list's alone.
+    const superseded: string[] = []
+    for (const name of ['live', 'retiring', 'pinned']) {
+      const handle = repo.create<{ objects: Record<string, unknown> }>({ objects: { [name]: { id: name, name } } })
+      await handle.whenReady()
+      await repo.flush([handle.documentId])
+      await db.pool.query(
+        `INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) VALUES ($1, $2, $3)`,
+        [String(handle.documentId), L, 'V1'])
+      superseded.push(String(handle.documentId))
+    }
+    const [liveId, retiringId, pinnedId] = superseded as [string, string, string]
+    for (const [id, state] of [[liveId, 'live'], [retiringId, 'retiring'], [pinnedId, 'pinned'], ['retired-doc', 'retired']] as const) {
+      await protocolFixtureQuery(db.pool,
+        `INSERT INTO read_model_model_epoch_docs (document_id, landscape_id, version_id, created_epoch, role, slot, superseded_epoch, state, pinned_by)
+         VALUES ($1, $2, $3, 0, 'base', 0, 1, $4, $5)`,
+        [id, L, 'V1', state, state === 'pinned' ? 'operator:under-test' : null])
+    }
+    const before = await fsckWorkspace(db.pool, repo, key, rootUrl)
+    expect(before.findings, 'fsck exempts the superseded late-write sources from document-orphaned').toEqual([])
+
+    // Who holds the `model-epoch:` key, asked of pg_locks — not by acquiring
+    // it from the pool, where a leaked holder's own pooled session would be
+    // ADMITTED (an advisory lock is counted per session).
+    const epochKeyHolders = async () => Number((await db.pool.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM pg_locks
+        WHERE locktype = 'advisory' AND granted
+          AND ((classid::bigint << 32) | objid::bigint) = hashtextextended($1, 0)`,
+      [`model-epoch:${L}:V1`])).rows[0]!.n)
+    const held = modelEpochLock(db.pool, key)
+    expect(await held.acquire(), 'anti-void: the test holds the key').toBe('acquired')
+    expect(await epochKeyHolders(), 'positive control: pg_locks sees the held key').toBe(1)
+    let refused: Awaited<ReturnType<typeof promote>>['report']
+    try {
+      refused = (await promote(L, 'V1', { apply: true })).report
+    } finally {
+      await held.release('acquired')
+    }
+    expect(await epochKeyHolders(), 'released').toBe(0)
+    expect(refused.blockers.map((blocker) => blocker.code)).toEqual(['model-epoch-late-writes'])
+    // Refused at step 0d for the HELD key (not later, as a lost session).
+    expect(refused.blockers[0]!.detail).toContain('the model-epoch key of the workspace is held')
+    expect(refused.applied).toBeNull()
+    expect(await staticRow(L, 'V1'), 'nothing was written').toBeNull()
+    expect((await readRoot(rootUrl)).registrySummaryOnly).not.toBe(true)
+
+    const { report } = await promote(L, 'V1', { apply: true })
+    expect(report.blockers).toEqual([])
+    expect(await epochKeyHolders(), 'the applied promotion gave the model-epoch key back').toBe(0)
+    const rows = await allowListRows(L, 'V1')
+    const kindOf = (id: string) => rows.find((row) => row.document_id === id)?.kind
+    expect(kindOf(liveId)).toBe('model-epoch-source')
+    expect(kindOf(retiringId)).toBe('model-epoch-source')
+    // QA lens (M15): a PINNED document (an operator hold) is a source too.
+    expect(kindOf(pinnedId)).toBe('model-epoch-source')
+    expect(kindOf('retired-doc'), 'a retired document is not listed').toBeUndefined()
+    expect(isBaselineDocumentKind('model-epoch-source'), 'writable: the baseline fence does not freeze it').toBe(false)
+    const after = await fsckWorkspace(db.pool, repo, key, rootUrl)
+    expect(after.findings).toEqual([])
+  }, 60_000)
+
+  // Review lens M2: the `model-epoch:` key's session dies between step 0d and
+  // the commit (Postgres frees the key with it). The promotion must refuse
+  // before arming the static plane, not commit on a key it no longer holds.
+  it('the summary-workspace work: a model-epoch key session lost before the commit refuses; nothing is committed', async () => {
+    const L = 'L-epoch-key-lost'
+    const { rootUrl } = await provision(L, 'V1')
+    let terminated = 0
+    const { report } = await promote(L, 'V1', {
+      apply: true,
+      hooks: {
+        onStep: async (step) => {
+          if (step !== 'allow-list-built') return
+          const { rows } = await db.pool.query<{ ok: boolean }>(
+            `SELECT pg_terminate_backend(pid) AS ok FROM pg_locks
+              WHERE locktype = 'advisory' AND granted
+                AND ((classid::bigint << 32) | objid::bigint) = hashtextextended($1, 0)`,
+            [`model-epoch:${L}:V1`])
+          terminated = rows.filter((row) => row.ok).length
+          // The lock client learns of it through its `error`/`end` events.
+          for (let i = 0; i < 50; i += 1) await new Promise((resolve) => setTimeout(resolve, 20))
+        },
+      },
+    })
+    expect(terminated, 'anti-void: the key was held, and its session killed').toBe(1)
+    expect(report.blockers.map((blocker) => blocker.code)).toEqual(['model-epoch-late-writes'])
+    expect(report.blockers[0]!.detail).toContain('lost before the commit')
+    expect(await staticRow(L, 'V1'), 'nothing committed').toBeNull()
+    expect((await readRoot(rootUrl)).registrySummaryOnly).not.toBe(true)
+  }, 60_000)
+
+  // Review lenses: a QUARANTINED journal refuses too — its targets were routed
+  // for the ordinary plane and the quarantine door asserts that plane, so
+  // carried across the flip it could be neither released nor discarded.
+  it('the summary-workspace work: a forward journal refuses, open or quarantined; once resolved, the promotion passes', async () => {
+    const L = 'L-epoch-journal'
+    await provision(L, 'V1')
+    await protocolFixtureQuery(db.pool,
+      `INSERT INTO read_model_model_epoch_forwards (id, landscape_id, version_id, source_document_id, from_heads, to_heads, owner_instance)
+       VALUES ('j-open', $1, $2, 'src-doc', ARRAY['a'], ARRAY['b'], 'cell-x')`, [L, 'V1'])
+    const open = await promote(L, 'V1', { apply: true })
+    expect(open.report.blockers.map((blocker) => blocker.code)).toEqual(['model-epoch-late-writes'])
+    expect(await staticRow(L, 'V1')).toBeNull()
+    await protocolFixtureQuery(db.pool,
+      `UPDATE read_model_model_epoch_forwards SET quarantined_at = now() WHERE id = 'j-open'`, [])
+    const quarantined = await promote(L, 'V1', { apply: true })
+    expect(quarantined.report.blockers.map((blocker) => blocker.code)).toEqual(['model-epoch-late-writes'])
+    expect(await staticRow(L, 'V1')).toBeNull()
+    // The operator's door resolved it (discarded): nothing left to refuse on.
+    await protocolFixtureQuery(db.pool, `DELETE FROM read_model_model_epoch_forwards WHERE id = 'j-open'`, [])
+    const resolved = await promote(L, 'V1', { apply: true })
+    expect(resolved.report.blockers).toEqual([])
+    expect(await staticRow(L, 'V1'), 'anti-void: the journal alone was refusing').not.toBeNull()
   }, 60_000)
 
   it('the rotated-workspace promotion (review, QA L23/L24): a row whose H_r MOVES while the evidence is gathered (same row count) is caught by the witness re-read', async () => {
@@ -2977,6 +3361,314 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     const fsck = await fsckWorkspace(db.pool, repo, { landscapeId: L, versionId: 'V1' }, rootUrl)
     expect(fsck.findings).toEqual([])
     expect(fsck.status).toBe('clean')
+  })
+
+  it('the summary-workspace work: repairs a crashed RE-promotion — the allow-listed head wins over the one a demotion left in the root', async () => {
+    // The sequence of run 19 in an internal measurement record: promote (head H1),
+    // demote (the root KEEPS `registryWriteUrl: H1` and H1 in `shardUrls`),
+    // re-promote with a crash between its COMMIT and its root flip. The
+    // re-promotion minted H2 and listed it `registry-shard`; H1 sits in
+    // `shardUrls`, so it is listed `registry` — baseline. Before the summary-workspace work, the
+    // repair took the ROOT's H1 and refused `write-head-not-writable`, and fsck
+    // sent the operator to `realign-performance-fixture`, a fixture tool.
+    // The allow-listed head wins, nothing is minted.
+    const L = 'L-repair-repromotion'
+    const workspace = { landscapeId: L, versionId: 'V1' }
+    const { rootUrl, registryUrl } = await provision(L, 'V1')
+    const first = await promote(L, 'V1', { apply: true })
+    const h1 = first.report.applied!.writeHeadUrl
+    const demoted = await demoteSummaryWorkspace({ db: db.pool, repo, workspace, apply: true, connectedPeers: () => 0 })
+    expect(demoted.blockers).toEqual([])
+    expect(demoted.applied?.writeHeadKeptInShardUrls, 'the demotion leaves H1 in the root').toBe(true)
+
+    const crash = new Error('simulated crash between the re-promotion commit and its root flip')
+    await expect(promote(L, 'V1', {
+      apply: true,
+      hooks: { onStep: (step: PromotionStep) => { if (step === 'fence-waited') throw crash } },
+    })).rejects.toBe(crash)
+
+    // The precondition, asserted so the arm cannot pass on a different state.
+    const rows = await allowListRows(L, 'V1')
+    const shards = rows.filter((row) => row.kind === 'registry-shard').map((row) => row.document_id)
+    expect(shards).toHaveLength(1)
+    const h2 = `automerge:${shards[0]}`
+    expect(h2).not.toBe(h1)
+    expect(rows.find((row) => row.document_id === idOf(h1))?.kind, 'H1 is baseline in the new list').toBe('registry')
+    const hybrid = await readRoot(rootUrl)
+    expect(hybrid.registrySummaryOnly).toBeUndefined()
+    expect(hybrid.registryWriteUrl, 'the root still names the demoted head').toBe(h1)
+
+    const before = await fsckWorkspace(db.pool, repo, workspace, rootUrl)
+
+    const dryRun = await repairSummaryFlag({ db: db.pool, repo, workspace })
+    expect(dryRun.blockers).toEqual([])
+    expect(dryRun.plan).toEqual({ writeHeadUrl: h2, adoptedFromAllowList: true, diagramCount: 1 })
+    expect(dryRun.witnesses.rootWriteHeadUrl).toBe(h1)
+    expect(dryRun.witnesses.writeHeadKind).toBe('registry-shard')
+
+    // Exit (3): fsck named the door that repairs a PROMOTED workspace.
+    const headFinding = before.findings.find((finding) => finding.check === 'write-head-writable')
+    expect(headFinding?.detail).toContain('repair-summary-flag')
+    expect(headFinding?.detail).not.toContain('realign-performance-fixture')
+
+    const report = await repairSummaryFlag({ db: db.pool, repo, workspace, apply: true })
+    expect(report.blockers).toEqual([])
+    expect(report.applied).toEqual({ writeHeadUrl: h2, adoptedFromAllowList: true, diagramCount: 1 })
+    expect(report.exclusionProven).toBe(true)
+
+    const root = await readRoot(rootUrl)
+    expect(root.registrySummaryOnly).toBe(true)
+    expect(root.registryWriteUrl).toBe(h2)
+    // H1 KEEPS its place as frozen baseline, H2 is appended: exactly the root a
+    // re-promotion that had not crashed would have written.
+    expect(root.shardUrls).toEqual([registryUrl, h1, h2])
+    // Nothing minted, nothing relabelled.
+    expect(await allowListRows(L, 'V1')).toEqual(expect.arrayContaining(rows))
+    expect((await allowListRows(L, 'V1')).length).toBe(rows.length)
+
+    const after = await fsckWorkspace(db.pool, repo, workspace, rootUrl)
+    expect(after.findings).toEqual([])
+    expect(after.status).toBe('clean')
+  })
+
+  it('the summary-workspace work: a root head listed baseline is NOT replaced when the allow-list carries no unique writable head', async () => {
+    // GUARDS AGAINST: widening option A into "any registry-shard wins". With the
+    // root's head baseline and NO `registry-shard` (the performance-fixture
+    // shape), there is nothing durable to adopt and the refusal must stand;
+    // with TWO, adopting one would strand the other.
+    const L = 'L-repair-baseline-head'
+    const workspace = { landscapeId: L, versionId: 'V1' }
+    const { rootUrl } = await provision(L, 'V1')
+    const promoted = await promote(L, 'V1', { apply: true })
+    const head = promoted.report.applied!.writeHeadUrl
+    await stripSummaryFlag(rootUrl)
+    await db.pool.query(
+      `UPDATE read_model_static_documents SET kind = 'registry'
+        WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+      [L, 'V1', idOf(head)],
+    )
+    const none = await repairSummaryFlag({ db: db.pool, repo, workspace, apply: true })
+    expect(none.blockers.map((blocker) => blocker.code)).toContain('write-head-not-writable')
+    expect(none.applied).toBeNull()
+
+    // Two writable candidates next to a baseline root head: ambiguous, refused.
+    const extraA = repo.create({ diagrams: {} })
+    const extraB = repo.create({ diagrams: {} })
+    await repo.flush([extraA.documentId, extraB.documentId])
+    for (const extra of [extraA, extraB]) {
+      await db.pool.query(
+        `INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) VALUES ($1, $2, $3)`,
+        [idOf(extra.url), L, 'V1'],
+      )
+      await db.pool.query(
+        `INSERT INTO read_model_static_documents (landscape_id, version_id, document_id, kind)
+         VALUES ($1, $2, $3, 'registry-shard')`,
+        [L, 'V1', idOf(extra.url)],
+      )
+    }
+    const two = await repairSummaryFlag({ db: db.pool, repo, workspace, apply: true })
+    expect(two.blockers.map((blocker) => blocker.code)).toEqual(['write-head-ambiguous'])
+    expect(two.applied).toBeNull()
+    // QA: an ambiguous adoption must not ADVERTISE a head in its plan either.
+    expect(two.plan).toBeNull()
+    expect((await readRoot(rootUrl)).registrySummaryOnly, 'the root must not have moved').toBeUndefined()
+    expect((await readRoot(rootUrl)).registryWriteUrl).toBe(head)
+  })
+
+  // QA lens: each conjunct of the supersession predicate, pinned.
+  async function hybridWithExtraShard(L: string, relabel: string | null, dropHeadFromShardUrls: boolean) {
+    const workspace = { landscapeId: L, versionId: 'V1' }
+    const { rootUrl } = await provision(L, 'V1')
+    const promoted = await promote(L, 'V1', { apply: true })
+    const head = promoted.report.applied!.writeHeadUrl
+    await stripSummaryFlag(rootUrl)
+    if (relabel) {
+      await db.pool.query(
+        `UPDATE read_model_static_documents SET kind = $4
+          WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+        [L, 'V1', idOf(head), relabel],
+      )
+    }
+    if (dropHeadFromShardUrls) {
+      const handle = await findReadyDocument<RootDoc>(repo, rootUrl)
+      handle.change((doc) => {
+        const list = doc.shardUrls as unknown as string[]
+        const at = list.indexOf(head)
+        if (at >= 0) list.splice(at, 1)
+      })
+      await repo.flush([handle.documentId])
+    }
+    const extra = repo.create({ diagrams: {} })
+    await repo.flush([extra.documentId])
+    await db.pool.query(
+      `INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) VALUES ($1, $2, $3)`,
+      [idOf(extra.url), L, 'V1'],
+    )
+    await db.pool.query(
+      `INSERT INTO read_model_static_documents (landscape_id, version_id, document_id, kind)
+       VALUES ($1, $2, $3, 'registry-shard')`,
+      [L, 'V1', idOf(extra.url)],
+    )
+    return { workspace, rootUrl, head, extraUrl: extra.url }
+  }
+
+  it.each(['static-committed', 'projector-released', 'fence-waited'] as const)(
+    'QA, crashed re-promotion: a diagram created in H1 while ORDINARY survives a re-promotion crashed at %s + repair',
+    async (crashAt) => {
+      const L = `L-qa-h1-diag-${crashAt}`
+      const workspace = { landscapeId: L, versionId: 'V1' }
+      const { rootUrl, diagramId } = await provision(L, 'V1')
+      const first = await promote(L, 'V1', { apply: true })
+      const h1 = first.report.applied!.writeHeadUrl
+      const demoted = await demoteSummaryWorkspace({ db: db.pool, repo, workspace, apply: true, connectedPeers: () => 0 })
+      expect(demoted.blockers).toEqual([])
+
+      // ORDINARY again: a classic client creates a diagram into the root's head, H1.
+      const doc = repo.create({
+        name: 'Ordinary', type: 'context', objectIds: [], connectionIds: [], groupIds: [],
+        layouts: {}, comments: {}, flows: {}, checkpoints: [],
+      })
+      await repo.flush([doc.documentId])
+      await db.pool.query(
+        `INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id)
+         VALUES ($1, $2, $3) ON CONFLICT (document_id) DO NOTHING`,
+        [idOf(doc.url), L, 'V1'],
+      )
+      const head = await findReadyDocument<{ diagrams: Record<string, { docUrl: string; name?: string }> }>(repo, h1)
+      head.change((d) => { d.diagrams = { ...(d.diagrams ?? {}), 'dg-ordinary': { docUrl: doc.url, name: 'Ordinary' } } })
+      await repo.flush([head.documentId])
+      await db.pool.query(
+        `INSERT INTO ro_diagrams (landscape_id, version_id, id, data) VALUES ($1, $2, $3, $4::jsonb)`,
+        [L, 'V1', 'dg-ordinary', JSON.stringify({ id: 'dg-ordinary', docUrl: doc.url })],
+      )
+      const sealed = {
+        object: { ...digestOfIds([]), g: 1 },
+        connection: { ...digestOfIds([]), g: 1 },
+        group: { ...digestOfIds([]), g: 1 },
+        diagram: { ...digestOfIds([diagramId, 'dg-ordinary']), g: 1 },
+      }
+      await db.pool.query(
+        `UPDATE read_model_projection_state SET content_digest = $3::jsonb, projector_attached = true,
+           degraded_since = NULL WHERE landscape_id = $1 AND version_id = $2`,
+        [L, 'V1', JSON.stringify(sealed)],
+      )
+
+      const crash = new Error(`simulated crash at ${crashAt}`)
+      await expect(promote(L, 'V1', {
+        apply: true,
+        hooks: { onStep: (step: PromotionStep) => { if (step === crashAt) throw crash } },
+      })).rejects.toBe(crash)
+
+      const report = await repairSummaryFlag({ db: db.pool, repo, workspace, apply: true })
+      expect(report.blockers).toEqual([])
+      expect(report.applied?.adoptedFromAllowList).toBe(true)
+      expect(report.applied?.diagramCount).toBe(2)
+      const root = await readRoot(rootUrl)
+      expect(root.registrySummaryOnly).toBe(true)
+      expect(root.diagramCount).toBe(2)
+      expect(root.shardUrls).toContain(h1)
+      const rows = await allowListRows(L, 'V1')
+      expect(rows.find((row) => row.document_id === idOf(doc.url)), 'the H1 diagram doc is allow-listed').toBeDefined()
+      const after = await fsckWorkspace(db.pool, repo, workspace, rootUrl)
+      expect(after.findings).toEqual([])
+      expect(after.status).toBe('clean')
+    },
+  )
+
+  it('QA the summary-workspace work: a baseline root head ABSENT from shardUrls is not superseded — refused, not adopted', async () => {
+    const { workspace, rootUrl, head } = await hybridWithExtraShard('L-qa-not-in-shards', 'registry', true)
+    const report = await repairSummaryFlag({ db: db.pool, repo, workspace, apply: true })
+    expect(report.blockers.map((blocker) => blocker.code)).toContain('write-head-not-writable')
+    expect(report.applied).toBeNull()
+    expect((await readRoot(rootUrl)).registryWriteUrl).toBe(head)
+  })
+
+  it('QA the summary-workspace work: a root head listed as a MODEL baseline kind is not superseded — only `registry` is', async () => {
+    const { workspace, rootUrl, head } = await hybridWithExtraShard('L-qa-object-base', 'object-base', false)
+    const report = await repairSummaryFlag({ db: db.pool, repo, workspace, apply: true })
+    expect(report.blockers.map((blocker) => blocker.code)).toContain('write-head-not-writable')
+    expect(report.applied).toBeNull()
+    expect((await readRoot(rootUrl)).registryWriteUrl).toBe(head)
+  })
+
+  it('QA the summary-workspace work: a WRITABLE root head is kept even when the list carries another registry-shard', async () => {
+    const { workspace, head } = await hybridWithExtraShard('L-qa-writable-root', null, false)
+    const report = await repairSummaryFlag({ db: db.pool, repo, workspace })
+    expect(report.blockers).toEqual([])
+    expect(report.plan?.writeHeadUrl).toBe(head)
+    expect(report.plan?.adoptedFromAllowList).toBe(false)
+  })
+
+  it('review: the supersession belongs to the re-promotion alone — a NON-promoted static source keeps its root head and refuses', async () => {
+    // GUARDS AGAINST: adoption on a static workspace another producer wrote.
+    // The supersession rests on the re-promotion's own allow-list; on any other source the
+    // same facts were not written by a promotion, so the door refuses as it
+    // did before the summary-workspace work.
+    const { workspace, rootUrl, head } = await hybridWithExtraShard('L-review-other-source', 'registry', false)
+    await db.pool.query(
+      `UPDATE read_model_static_workspaces SET source = 'performance-seed' WHERE landscape_id = $1 AND version_id = 'V1'`,
+      ['L-review-other-source'],
+    )
+    const report = await repairSummaryFlag({ db: db.pool, repo, workspace, apply: true })
+    expect(report.blockers.map((blocker) => blocker.code)).toEqual(['write-head-not-writable'])
+    expect(report.applied).toBeNull()
+    expect((await readRoot(rootUrl)).registryWriteUrl).toBe(head)
+
+    // Anti-void: the same state under the promoted source IS adopted.
+    await db.pool.query(
+      `UPDATE read_model_static_workspaces SET source = $2 WHERE landscape_id = $1 AND version_id = 'V1'`,
+      ['L-review-other-source', PROMOTED_STATIC_SOURCE],
+    )
+    const adopted = await repairSummaryFlag({ db: db.pool, repo, workspace })
+    expect(adopted.blockers).toEqual([])
+    expect(adopted.plan?.adoptedFromAllowList).toBe(true)
+  })
+
+  it('the summary-workspace work (review): a root head that MOVES between the plan and the lock is witness-moved, not overwritten', async () => {
+    const L = 'L-review-head-moved'
+    const workspace = { landscapeId: L, versionId: 'V1' }
+    const { rootUrl } = await provision(L, 'V1')
+    const first = await promote(L, 'V1', { apply: true })
+    const h1 = first.report.applied!.writeHeadUrl
+    expect((await demoteSummaryWorkspace({ db: db.pool, repo, workspace, apply: true, connectedPeers: () => 0 })).blockers)
+      .toEqual([])
+    const crash = new Error('simulated crash before the root flip')
+    await expect(promote(L, 'V1', {
+      apply: true,
+      hooks: { onStep: (step: PromotionStep) => { if (step === 'fence-waited') throw crash } },
+    })).rejects.toBe(crash)
+
+    const moved = generateAutomergeUrl()
+    let armed = true
+    // The lock is taken through `lockDb`: the root head moves right before it,
+    // after the plan judged H1 superseded.
+    const lockDb = new Proxy(db.pool, {
+      get(target, property) {
+        if (property === 'connect') {
+          return async (...callback: unknown[]) => {
+            if (callback.length) return (target.connect as (...args: unknown[]) => unknown)(...callback)
+            if (armed) {
+              armed = false
+              const handle = await findReadyDocument<RootDoc>(repo, rootUrl)
+              handle.change((doc) => { doc.registryWriteUrl = moved })
+              await repo.flush([handle.documentId])
+            }
+            return target.connect()
+          }
+        }
+        const value = Reflect.get(target, property, target) as unknown
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
+      },
+    })
+    const report = await repairSummaryFlag({ db: db.pool, lockDb, repo, workspace, apply: true })
+    expect(armed, 'the root head was moved inside the window').toBe(false)
+    expect(report.plan?.adoptedFromAllowList, 'the plan saw the demoted H1').toBe(true)
+    expect(report.witnesses.rootWriteHeadUrl).toBe(h1)
+    expect(report.blockers.map((blocker) => blocker.code)).toEqual(['witness-moved'])
+    expect(report.applied).toBeNull()
+    const root = await readRoot(rootUrl)
+    expect(root.registrySummaryOnly, 'refused BEFORE the flip').toBeUndefined()
+    expect(root.registryWriteUrl).toBe(moved)
   })
 
   it('refuses to repair when the allow-list and the admission set disagree', async () => {

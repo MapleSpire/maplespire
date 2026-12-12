@@ -243,7 +243,7 @@ export async function modelEpochRowsExist(db: Queryable, key: WorkspaceKey): Pro
  * Is a forward journal OPEN for the workspace (design R4-a)? While one is,
  * the fold writer, compaction and the roll refuse with
  * `epoch_forward_pending`: each could fold, clear or supersede a document
- * the journal names. A journal lives seconds, so a refusal costs one pass.
+ * the journal names. A journal ends with its pass, so a refusal costs a pass.
  * False when the table does not exist.
  */
 export async function modelEpochForwardPending(db: Queryable, key: WorkspaceKey): Promise<boolean> {
@@ -594,25 +594,62 @@ export function sqlEpochRowStore(fenced: FencedTransaction, key: WorkspaceKey) {
 }
 
 /**
- * What stops a PROMOTION: a roll in flight, plus every
- * superseded epoch document still `live` (a late-write source, whose writes
- * only the epoch forwarder carries — the static plane does not run it).
+ * What stops a PROMOTION: a roll
+ * in flight (it is about to rewrite the root), and ANY forward journal of the
+ * workspace, quarantined included: its recorded targets were routed for the
+ * ORDINARY plane — a base shard the static plane freezes — and a replay
+ * writes the recorded documents, never re-resolved ones; the quarantine door
+ * (`repair-epoch-forward-quarantine.ts`) asserts the ordinary plane, so a
+ * quarantined journal carried across the flip could be neither released nor
+ * discarded (review lenses). An open journal ends with its pass, a
+ * quarantined one with the operator's door: the refusal is transient, not
+ * bounded in time. A superseded document still `live` no longer stops it: the
+ * static plane runs the epoch sweep under its own fence and routes base
+ * entities into its write head (`modelEpochSweep.ts`, `ForwarderDeps.plane`),
+ * and the promotion allow-lists those documents
+ * ({@link listStaticEpochLateWriteSources}). Before the summary-workspace work, it did, until the
+ * last of them retired — months.
  * Zero when the tables do not exist. Throws on any other failure: the caller
  * reads a throw as "unknown", never as zero.
  */
 export async function countModelEpochBlockers(db: Queryable, key: WorkspaceKey): Promise<number> {
-  const { rows: present } = await db.query<{ epochs: boolean; docs: boolean }>(
+  const { rows: present } = await db.query<{ epochs: boolean; forwards: boolean }>(
     `SELECT to_regclass(current_schema() || '.read_model_model_epochs') IS NOT NULL AS epochs,
-            to_regclass(current_schema() || '.read_model_model_epoch_docs') IS NOT NULL AS docs`,
+            to_regclass(current_schema() || '.read_model_model_epoch_forwards') IS NOT NULL AS forwards`,
   )
-  if (!present[0]?.epochs || !present[0]?.docs) return 0
+  if (!present[0]?.epochs) return 0
   const { rows } = await db.query<{ n: string }>(
     `SELECT ((SELECT count(*) FROM read_model_model_epochs
                WHERE landscape_id = $1 AND version_id = $2 AND state IN ('preparing', 'prepared', 'repointing'))
-           + (SELECT count(*) FROM read_model_model_epoch_docs
-               WHERE landscape_id = $1 AND version_id = $2 AND superseded_epoch IS NOT NULL AND state = 'live'))::text AS n`,
+           + ${present[0]?.forwards
+      ? `(SELECT count(*) FROM read_model_model_epoch_forwards
+               WHERE landscape_id = $1 AND version_id = $2)`
+      : '0'})::text AS n`,
     [key.landscapeId, key.versionId])
   return Number(rows[0]?.n ?? 0)
+}
+
+/**
+ * the superseded epoch documents a client may still WRITE —
+ * `live` (a late-write source), `retiring` or `pinned` (a late write past the
+ * cursor revives them, `modelEpochRetire.ts` step 4) — which the promotion
+ * must ALLOW-LIST: `resolveDurable` (`docScope.ts`) refuses every document of
+ * a static workspace absent from `read_model_static_documents`, so an
+ * unlisted one could never deliver its late write. `retired` ones are left
+ * out (swept, or answered `epoch-retired`). Empty when the table does not
+ * exist. Throws on any other failure.
+ */
+export async function listStaticEpochLateWriteSources(db: Queryable, key: WorkspaceKey): Promise<string[]> {
+  const { rows: present } = await db.query<{ docs: boolean }>(
+    `SELECT to_regclass(current_schema() || '.read_model_model_epoch_docs') IS NOT NULL AS docs`)
+  if (!present[0]?.docs) return []
+  const { rows } = await db.query<{ document_id: string }>(
+    `SELECT document_id FROM read_model_model_epoch_docs
+      WHERE landscape_id = $1 AND version_id = $2
+        AND superseded_epoch IS NOT NULL AND state IN ('live', 'retiring', 'pinned')
+      ORDER BY document_id`,
+    [key.landscapeId, key.versionId])
+  return rows.map((row) => row.document_id)
 }
 
 /** The late-write SOURCES of a workspace: superseded, still `live`. A carried

@@ -113,6 +113,8 @@ export const FSCK_CHECKS = {
   'static-watermark-coverage': 'Every allow-listed document a static pass projected carries an arrival-watermark certificate.',
   'static-seal-dated': 'A summary workspace\'s last static cold build found no difference, and its seal is younger than the age bound.',
   'static-allow-list-growth': 'The static allow-list (the GC retention set) holds no more dead rows than live documents.',
+  // the static baseline table is the complete baseline.
+  'static-baseline-complete': 'A summary workspace\'s static baseline table is seeded, and a witness of its CURRENT seed found it equal to its base documents.',
   // the model-epoch design, design §7.4 (`modelEpochFsck.ts`).
   ...MODEL_EPOCH_FSCK_CHECKS,
 } as const
@@ -547,6 +549,17 @@ export interface StructureCheckInput {
    */
   retainedOverlaySegments: readonly { documentId: string; collection: string }[] | null
   /**
+   * the superseded ModelMeta-epoch documents a client may still
+   * write — `read_model_model_epoch_docs` rows in state `live`, `pinned` or
+   * `retiring`. A roll leaves them admitted and unreachable from the root ON
+   * PURPOSE (the forwarder carries their late writes; GC keeps them through
+   * `modelEpochGcRoots`), so `document-orphaned` exempts them, and on a static
+   * workspace `static-allow-list-growth` counts them as held. A `retired` row
+   * is NOT here: GC frees it, and until then it is an orphan like any other.
+   * Optional: absent, nothing is exempted — more findings, never fewer.
+   */
+  retainedEpochDocumentIds?: readonly string[]
+  /**
    * The size of each CURRENT overlay write head named by the ModelMeta, or
    * `undefined` when the caller did not measure them (which makes the run
    * incomplete, never clean).
@@ -627,6 +640,29 @@ export interface StructureCheckInput {
   /** `STATIC_COLD_BUILD_QUEUE` as THIS process reads it — the same
    * cross-process caveat as `registryHeadCeiling()`. */
   staticColdBuildQueueOn?: boolean
+  /**
+   * whether `read_model_static_baseline_entities` is proved
+   * complete for this mark (a `read_model_static_baseline_seeds` row naming
+   * it), the last CONCLUSIVE
+   * witness verdict OF THE CURRENT SEED (`read_model_static_baseline_checks`
+   * whose `seed_id` is that seed's; null when none),
+   * and the last attempt, whatever it gave. The whole field null when the
+   * columns or the table could not be read.
+   */
+  staticBaseline?: {
+    seeded: boolean
+    /** `now() - read_model_static_workspaces.created_at`. */
+    workspaceAgeMs: number
+    /** `now() - seeded_at` of the current mark's seed; null when unseeded. */
+    seededAgeMs: number | null
+    verdict: {
+      outcome: 'complete' | 'differs'
+      missing: number
+      extra: number
+      differing: number
+    } | null
+    lastAttempt: { outcome: string; reason: string | null } | null
+  } | null
   /**
    * Every allow-list row of this workspace with its kind and whether its
    * document has content in storage. `static-allow-list-growth` sets it
@@ -1023,6 +1059,32 @@ export function checkWorkspaceStructure(input: StructureCheckInput): {
       // anything else). Offering it for a `*-base` head would send the reader
       // to a command that refuses.
       const repairable = baselineKinds.every((kind) => kind === 'registry')
+      // on a PROMOTED workspace (`PROMOTED_STATIC_SOURCE` in
+      // promoteSummaryWorkspace.ts, which imports this module — hence the
+      // literal) whose root is not yet summary-only, this is a crashed
+      // RE-promotion: the root still names the head an earlier demotion kept,
+      // the new allow-list lists it baseline because it sits in `shardUrls`,
+      // and `repair-summary-flag` adopts the head the list carries writable
+      //. Relabelling the old head with the fixture tool would leave TWO
+      // writable heads. Only a `registry` listing is superseded by that door
+      // (a `*-base` one is refused there too), and a promoted root that is
+      // ALREADY summary-only with a baseline head is not a state any door
+      // writes: no automatic repair for either.
+      const promoted = input.staticSource === 'promoted'
+      const hybrid = input.root.registrySummaryOnly !== true
+      const repair = promoted
+        ? (hybrid && repairable
+          ? ' (repair: npm run repair-summary-flag -- --landscape <id> --version <id>, report first, then '
+            + '--apply: on a crashed re-promotion it adopts the head the allow-list carries as '
+            + '`registry-shard` and keeps this one as baseline)'
+          : hybrid
+            ? ' (no automatic repair: repair-summary-flag only supersedes a head listed `registry`; '
+              + 'realign-performance-fixture is for fixtures and would leave two writable heads)'
+            : ' (no automatic repair: a promoted summary root naming a baseline head is written by no door; '
+              + 'realign-performance-fixture is for fixtures and would leave two writable heads)')
+        : repairable
+          ? ' (repair: npm run realign-performance-fixture -- --landscape <id> --version <id> --apply)'
+          : ' (no automatic repair: realign-performance-fixture only relabels `registry`)'
       findings.push({
         check: 'write-head-writable',
         severity: 'data-loss',
@@ -1030,9 +1092,7 @@ export function checkWorkspaceStructure(input: StructureCheckInput): {
           + 'a BASELINE kind: the baseline write fence drops every write to it, so diagram creation '
           + 'and rename are silently discarded — the author sees the diagram locally and no second '
           + 'reader ever does'
-          + (repairable
-            ? ' (repair: npm run realign-performance-fixture -- --landscape <id> --version <id> --apply)'
-            : ' (no automatic repair: realign-performance-fixture only relabels `registry`)'),
+          + repair,
         documentUrl: input.registryWriteHeadUrl,
       })
     }
@@ -1267,6 +1327,8 @@ export function checkWorkspaceStructure(input: StructureCheckInput): {
     // this exemption one fold pass converts a clean workspace into up to
     // `budget` findings per collection, and this check gets muted.
     for (const segment of input.retainedOverlaySegments ?? []) reachable.add(segment.documentId)
+    // a superseded epoch document still a late-write source.
+    for (const id of input.retainedEpochDocumentIds ?? []) reachable.add(id)
     // a BASE SHARD the static manifest retains on purpose (see
     // `staticAllowList`). Only on a static workspace, only `*-base` kinds: a
     // frozen `registry` shard is named by `root.shardUrls`, so an unreachable
@@ -1934,6 +1996,77 @@ export function checkWorkspaceStructure(input: StructureCheckInput): {
     }
   }
 
+  // ── static-baseline-complete ──────────────────────────────
+  // The projector serves the table for an entity that loses every listed
+  // overlay holder; trusted as complete only once seeded. `differs` is a
+  // WRONG table (a value served that the base documents do not hold, or one
+  // missing that they do); unseeded is safe (rows are kept, not deleted) but
+  // owed. Owed is judged by the cold build queue's own bound, as
+  // `static-seal-dated`: the queue is what seeds the backlog and witnesses.
+  // Nothing witnessed is NEVER a pass (architect and correctness lenses B2):
+  // with the queue off, or inside the bound, it is a skip that says so;
+  // past the bound with the queue on, a finding.
+  const baselineFacts = input.staticBaseline
+  const queueOn = input.staticColdBuildQueueOn === true
+  const hours = (ms: number) => Math.round(ms / 3_600_000)
+  if (input.staticSource === null) {
+    skip('static-baseline-complete', 'ordinary workspace: there is no static baseline')
+  } else if (input.staticBaseVersionId === undefined || baselineFacts === undefined) {
+    skip('static-baseline-complete', 'the static baseline facts were not gathered')
+  } else if (input.staticBaseVersionId !== null) {
+    skip('static-baseline-complete', 'sparse draft workspace: it reads its base version\'s baseline')
+  } else if (baselineFacts === null) {
+    skip('static-baseline-complete', 'the static baseline facts could not be read')
+  } else {
+    const verdict = baselineFacts.verdict
+    const attempt = baselineFacts.lastAttempt
+    const attemptNote = attempt ? ` (last attempt: ${attempt.outcome}${attempt.reason ? `, ${attempt.reason}` : ''})` : ''
+    if (baselineFacts.seeded && verdict?.outcome === 'differs') {
+      ran('static-baseline-complete')
+      findings.push({
+        check: 'static-baseline-complete',
+        severity: 'degraded',
+        detail: `the witness of the current seed found the static baseline table DIFFERS from the base documents (${verdict.missing} missing, `
+          + `${verdict.extra} extra, ${verdict.differing} differing)${attemptNote}: an entity losing its last overlay holder may be served `
+          + 'a value the base documents do not hold. (repair: npm run seed:static-baseline -- --landscape <id> --version <id>, check first, then --apply --reseed)',
+        documentUrl: input.rootUrl,
+      })
+    } else if (baselineFacts.seeded && verdict?.outcome === 'complete') {
+      ran('static-baseline-complete')
+    } else if (baselineFacts.seeded) {
+      const seededAgeMs = baselineFacts.seededAgeMs ?? 0
+      if (queueOn && seededAgeMs > STATIC_SEAL_MAX_AGE_MS) {
+        ran('static-baseline-complete')
+        findings.push({
+          check: 'static-baseline-complete',
+          severity: 'degraded',
+          detail: `the static baseline was seeded ${hours(seededAgeMs)} h ago and no witness of that seed has concluded `
+            + `with STATIC_COLD_BUILD_QUEUE on${attemptNote}: its completeness is unverified`,
+          documentUrl: input.rootUrl,
+        })
+      } else {
+        // As `static-seal-dated`: inside the bound is not owed yet (ran, no
+        // finding); queue off is the documented answer prefix, never a pass.
+        if (queueOn) ran('static-baseline-complete')
+        else skip('static-baseline-complete', `cold build queue off: the static baseline is seeded but never witnessed${attemptNote}`)
+      }
+    } else if (queueOn && baselineFacts.workspaceAgeMs > STATIC_SEAL_MAX_AGE_MS) {
+      ran('static-baseline-complete')
+      findings.push({
+        check: 'static-baseline-complete',
+        severity: 'degraded',
+        detail: `the static baseline is not seeded after ${hours(baselineFacts.workspaceAgeMs)} h `
+          + `with STATIC_COLD_BUILD_QUEUE on${attemptNote}: `
+          + 'an entity losing its last overlay holder keeps its last served value instead of its base value '
+          + '(repair: npm run seed:static-baseline -- --landscape <id> --version <id> --apply)',
+        documentUrl: input.rootUrl,
+      })
+    } else {
+      if (queueOn) ran('static-baseline-complete')
+      else skip('static-baseline-complete', `cold build queue off: the static baseline is not seeded and no backfill runs${attemptNote}`)
+    }
+  }
+
   // ── static-allow-list-growth ──────────────────────────────────
   // `read_model_static_documents` only grows (the reaper is its one pruner,
   // segments only), and GC marks the WHOLE list as reachable on a static
@@ -1959,7 +2092,8 @@ export function checkWorkspaceStructure(input: StructureCheckInput): {
   } else {
     ran('static-allow-list-growth')
     const held = new Set([documentIdOf(input.rootUrl), ...input.referenced.map(documentIdOf),
-      ...input.retainedOverlaySegments.map((segment) => segment.documentId)])
+      ...input.retainedOverlaySegments.map((segment) => segment.documentId),
+      ...(input.retainedEpochDocumentIds ?? [])])
     const dead = input.staticAllowList.filter((row) => !row.present
       || !(held.has(row.documentId) || isBaselineDocumentKind(row.kind)))
     const live = input.staticAllowList.length - dead.length
@@ -2295,6 +2429,7 @@ export async function gatherStaticPlaneFacts(
   uncoveredWatermarkIds: string[] | null
   coldBuild: NonNullable<StructureCheckInput['staticColdBuild']> | null
   allowList: { documentId: string; kind: string; present: boolean }[] | null
+  baseline: NonNullable<StructureCheckInput['staticBaseline']> | null
 }> {
   const tolerateMissing = async <T>(read: () => Promise<T>): Promise<T | null> => {
     try {
@@ -2360,7 +2495,41 @@ export async function gatherStaticPlaneFacts(
       sealedAgeMs: lastRun.sealed_age_ms === null ? null : Math.max(0, Number(lastRun.sealed_age_ms)),
     },
   }
-  return { uncoveredWatermarkIds, coldBuild, allowList }
+  // the static-plane ageing work. `bc`, not `check`: a reserved word. The verdict counts
+  // only when it judged the CURRENT seed (`bc.seed_id` = the current mark's seed).
+  const baselineRow = await tolerateMissing(async () => (await db.query<{
+    seeded: boolean; seeded_age_ms: string | null
+    verdict: 'complete' | 'differs' | null
+    missing: number | null; extra: number | null; differing: number | null
+    attempt_outcome: string | null; attempt_reason: string | null
+  }>(
+    `SELECT seeds.seed_id IS NOT NULL AS seeded,
+            (extract(epoch FROM now() - seeds.seeded_at) * 1000)::bigint::text AS seeded_age_ms,
+            CASE WHEN bc.seed_id IS NOT NULL AND bc.seed_id = seeds.seed_id THEN bc.outcome END AS verdict,
+            bc.missing, bc.extra, bc.differing, bc.attempt_outcome, bc.attempt_reason
+       FROM read_model_static_workspaces workspace
+       LEFT JOIN read_model_static_baseline_seeds seeds
+         ON seeds.landscape_id = workspace.landscape_id AND seeds.version_id = workspace.version_id
+        AND seeds.mark = workspace.created_at
+       LEFT JOIN read_model_static_baseline_checks bc
+         ON bc.landscape_id = workspace.landscape_id AND bc.version_id = workspace.version_id
+      WHERE workspace.landscape_id = $1 AND workspace.version_id = $2`,
+    [key.landscapeId, key.versionId],
+  )).rows[0])
+  const baseline = baselineRow === null || baselineRow === undefined ? null : {
+    seeded: baselineRow.seeded === true,
+    workspaceAgeMs: options.workspaceAgeMs,
+    seededAgeMs: baselineRow.seeded_age_ms === null ? null : Math.max(0, Number(baselineRow.seeded_age_ms)),
+    verdict: baselineRow.verdict === null ? null : {
+      outcome: baselineRow.verdict,
+      missing: Number(baselineRow.missing ?? 0),
+      extra: Number(baselineRow.extra ?? 0),
+      differing: Number(baselineRow.differing ?? 0),
+    },
+    lastAttempt: baselineRow.attempt_outcome === null ? null
+      : { outcome: baselineRow.attempt_outcome, reason: baselineRow.attempt_reason },
+  }
+  return { uncoveredWatermarkIds, coldBuild, allowList, baseline }
 }
 
 /**
@@ -2612,6 +2781,21 @@ export async function fsckWorkspace(
     retainedOverlaySegments = null
   }
 
+  // the superseded epoch documents still late-write sources (see
+  // `retainedEpochDocumentIds`). No epoch schema: none, so nothing exempted.
+  let retainedEpochDocumentIds: string[] = []
+  try {
+    const { rows: epochDocRows } = await db.query<{ document_id: string }>(
+      `SELECT document_id FROM read_model_model_epoch_docs
+        WHERE landscape_id = $1 AND version_id = $2
+          AND superseded_epoch IS NOT NULL AND state IN ('live', 'pinned', 'retiring')`,
+      [key.landscapeId, key.versionId],
+    )
+    retainedEpochDocumentIds = epochDocRows.map((row) => row.document_id)
+  } catch (error) {
+    if ((error as { code?: string }).code !== '42P01') throw error
+  }
+
   // Presence covers reachable ∪ admitted — an orphaned admission's finding
   // says whether its document still exists in storage (a look-first candidate)
   // or is a dead row (safe to de-admit), and that split needs presence for the
@@ -2810,6 +2994,7 @@ export async function fsckWorkspace(
     projectedWriteHeadDiagramIds,
     registryWriteHeadProjectionLagMs,
     retainedOverlaySegments,
+    retainedEpochDocumentIds,
     overlayWriteHeads,
     overlaySegmentSizes,
     ordinaryHeadRotation: {
@@ -2822,6 +3007,7 @@ export async function fsckWorkspace(
     staticColdBuild: staticPlane?.coldBuild ?? null,
     staticColdBuildQueueOn: staticColdBuildQueueEnabled(),
     staticAllowList: staticPlane?.allowList ?? null,
+    staticBaseline: staticPlane?.baseline ?? null,
   })
 
   // the model epoch checks.

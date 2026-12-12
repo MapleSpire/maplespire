@@ -346,6 +346,11 @@ export const KNOWN_ADVISORY_KEY_PREFIXES = [
   'overlay-rotation:',
   'maintenance-workspace:',
   'model-epoch:',
+  // one seed of a static baseline at a time (`staticBaselineSeed.ts`),
+  // also taken by the compaction pass that applies, under the two rotation
+  // keys and the `model-epoch:` key. A TRY everywhere, and never from inside
+  // a projection transaction: no inbound edge, so no cycle.
+  'static-baseline-seed:',
 ] as const
 
 export function unknownAdvisoryKeys(calls: readonly LockEdgeCall[]): string[] {

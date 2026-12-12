@@ -408,6 +408,19 @@ describe('evaluatePromotionPreconditions', () => {
       .toContain('peers-connected')
   })
 
+  it('the summary-workspace work: the quiesce-unproven text never prescribes stopping the server — the promotion needs it UP', () => {
+    // Run 14 of an internal measurement record: with the sync server stopped, the
+    // projection reads `idle`, `caughtUp` is false and `read-model-not-caught-up`
+    // refuses EVERY time, so "stop the sync server and re-run" sent the operator
+    // to a path that cannot pass. The text must say the opposite.
+    const detail = evaluatePromotionPreconditions(promotableFacts({ connectedPeers: null }))
+      .find((blocker) => blocker.code === 'quiesce-unproven')!.detail
+    expect(detail).not.toMatch(/(stop|shut\s*down|halt|kill)\s+the\s+(sync\s+)?server/i)
+    expect(detail).toMatch(/SYNC SERVER RUNNING/)
+    expect(detail).toContain('--assume-quiesced')
+    expect(detail).toContain('read-model-not-caught-up')
+  })
+
   it('refuses when a registry shard did not resolve — an unread shard is not an empty one', () => {
     expect(codes(promotableFacts({ unresolvedRegistryShards: ['automerge:aaa'] })))
       .toContain('registry-unresolved')

@@ -178,7 +178,11 @@ export function syncCellDatabasePoolConfig(
  * ── THE TWO NUMBERS ────────────────────────────────────────────────────────
  *
  * `max` 4: promotions are platform-admin lifecycle operations, not user traffic.
- * The fifth is REFUSED rather than queued behind the primary pool.
+ * The fifth is REFUSED rather than queued behind the primary pool. Since
+ * the summary-workspace work, a promotion APPLY holds TWO clients of this pool (the lifecycle key
+ * and the `model-epoch:` key, `promoteSummaryWorkspace.ts` step 0d), so two
+ * concurrent applies fill it; a third's epoch-key refusal reads "unanswered
+ * (or the lifecycle pool is exhausted)". Not measured under load.
  *
  * `connectionTimeoutMillis` 2 000, against the primary pool's 10 000: fail fast.
  * `acquireLifecycleApplyLock` converts a refusal into

@@ -495,6 +495,54 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
     )
   `)
 
+  // the LAST compaction run of each summary workspace (`report`: what
+  // it would move from the listed chain into the static baseline), like the
+  // reaper's row: current state, not history. Cascades with the static row.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_static_compaction_runs (
+      landscape_id     TEXT NOT NULL,
+      version_id       TEXT NOT NULL,
+      run_id           TEXT NOT NULL,
+      mode             TEXT NOT NULL CHECK (mode IN ('report', 'apply')),
+      outcome          TEXT NOT NULL,
+      reason           TEXT,
+      digest           TEXT,
+      prefix_segments  INTEGER NOT NULL DEFAULT 0 CHECK (prefix_segments >= 0),
+      prefix_entries   INTEGER NOT NULL DEFAULT 0 CHECK (prefix_entries >= 0),
+      report           JSONB NOT NULL,
+      started_at       TIMESTAMPTZ NOT NULL,
+      finished_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (landscape_id, version_id),
+      FOREIGN KEY (landscape_id, version_id)
+        REFERENCES read_model_static_workspaces (landscape_id, version_id) ON DELETE CASCADE
+    )
+  `)
+
+  // the journal of the compaction that APPLIES
+  // (`staticBaselineCompactionApply.ts`). A row is written `committed` in the
+  // transaction that flips the allow-list and the table, and `done` once the
+  // ModelMeta change it carries is durable: a `committed` row is the ModelMeta
+  // change still owed, finished by the next pass in `report` or `apply` mode.
+  // History is kept (one row per fold); at most one `committed` per workspace.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_static_baseline_folds (
+      landscape_id  TEXT NOT NULL,
+      version_id    TEXT NOT NULL,
+      fold_id       TEXT NOT NULL,
+      state         TEXT NOT NULL CHECK (state IN ('committed', 'done')),
+      journal       JSONB NOT NULL,
+      committed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+      done_at       TIMESTAMPTZ,
+      PRIMARY KEY (landscape_id, version_id, fold_id),
+      FOREIGN KEY (landscape_id, version_id)
+        REFERENCES read_model_static_workspaces (landscape_id, version_id) ON DELETE CASCADE
+    )
+  `)
+  await db.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS read_model_static_baseline_folds_one_committed
+      ON read_model_static_baseline_folds (landscape_id, version_id) WHERE state = 'committed'
+  `)
+
   // Sparse static drafts capture a parent entity only when the parent is about
   // to change. If no row exists, the parent's current value is still the exact
   // fork-point value. This is copy-on-write at relational scale: draft creation
@@ -844,6 +892,105 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
     ON read_model_overlay_entity_bases (
       landscape_id, version_id, collection, document_id
     )`)
+  // the COMPLETE static baseline of a summary
+  // workspace, per entity, keyed by INNER id. Seeded from the frozen base
+  // documents by the composition rule of the static cold build
+  // (`staticBaselineSeed.ts`); a later baseline compaction writes the values
+  // it folds OUT of the listed overlay chain over it. The projector serves a
+  // row here for an entity that loses every listed overlay holder without a
+  // tombstone, instead of deleting it (`staticBaselineStore.ts`). A tombstone
+  // in the ModelMeta fact a reader holds rules over a row here.
+  // Authoritative (a `read_model_*` table, so the backup hashes it), cascades
+  // with the static row, emptied by a re-mark (a new baseline). Trusted as
+  // complete only while `read_model_static_baseline_seeds` (below) names the
+  // static row's current mark.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_static_baseline_entities (
+      landscape_id TEXT NOT NULL,
+      version_id   TEXT NOT NULL,
+      collection   TEXT NOT NULL CHECK (collection IN ('object', 'connection')),
+      entity_id    TEXT NOT NULL,
+      data         JSONB NOT NULL,
+      compaction_id TEXT NOT NULL,
+      written_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (landscape_id, version_id, collection, entity_id),
+      FOREIGN KEY (landscape_id, version_id)
+        REFERENCES read_model_static_workspaces (landscape_id, version_id) ON DELETE CASCADE
+    )
+  `)
+  // the MERGE BASE a late write to a
+  // retired segment is merged against, frozen at the seed. `data` is the
+  // SERVED value, which a compaction rewrites; a stale client copied the seed's
+  // value, and merged against a rewritten one its unchanged fields read as
+  // "changed back" and overwrite a newer folded field with no conflict.
+  //   NULL           — `data` was never rewritten: it IS the seed value;
+  //   JSON `null`    — no seed value (an entity a compaction added);
+  //   anything else  — the seed value, kept when a compaction rewrote `data`.
+  // Only the compaction that applies writes it. A reseed of the same mark
+  // upserts `data` (`writeStaticBaselineEntities`) and leaves this column as
+  // it is, so the merge base stays the value the fold kept; its seal deletes
+  // only rows of another compaction id. (Read from the code, architect and
+  // correctness lenses of step 4; not measured.) A re-mark deletes the
+  // workspace's rows with it (`staticWorkspace.ts`, the re-mark's clear).
+  await db.query(`ALTER TABLE read_model_static_baseline_entities ADD COLUMN IF NOT EXISTS seed_data JSONB`)
+  // the table above proved COMPLETE — every base document
+  // read, nothing unreadable — for ONE mark (`mark` = the static row's
+  // `created_at`, which every (re-)mark moves; a TIMESTAMPTZ compared as one,
+  // never as text, whose rendering follows each session's TimeZone/DateStyle), by one seed run
+  // (`seed_id`, the `compaction_id` of its rows). A workspace is SEEDED only
+  // when its row here names its CURRENT mark; no row, or an older mark, is
+  // unseeded: every workspace marked before the static-plane ageing work step 2, and the window
+  // between a (re-)mark and its seed.
+  //
+  // ITS OWN TABLE, never columns of `read_model_static_workspaces`: the seed
+  // seals after the promotion's publish, and a later UPDATE of the static row
+  // erases the one witness that the fence was claimed IN the publish's
+  // transaction (`server/qa/promotion-door-check.mts` compares the xmin of
+  // the static row with the projection-state row's — measured RED on
+  // 2026-12-10 when the seal was an UPDATE of that row). Cascades with it.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_static_baseline_seeds (
+      landscape_id TEXT NOT NULL,
+      version_id   TEXT NOT NULL,
+      mark         TIMESTAMPTZ NOT NULL,
+      seed_id      TEXT NOT NULL,
+      seeded_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (landscape_id, version_id),
+      FOREIGN KEY (landscape_id, version_id)
+        REFERENCES read_model_static_workspaces (landscape_id, version_id) ON DELETE CASCADE
+    )
+  `)
+  // the completeness witness of the table above
+  // (`witnessStaticBaseline`): the base documents' composition rebuilt into a
+  // session shadow and compared with the live rows. Current state, not
+  // history, like `read_model_static_cold_builds`; fsck's
+  // `static-baseline-complete` reads it. Cascades with the static row.
+  //
+  // TWO things, kept apart (architect and correctness lenses, B2): the last
+  // CONCLUSIVE verdict (`outcome`: complete | differs) with the seed it
+  // judged (`seed_id`, compared by fsck with the seed of the workspace's
+  // current mark, so a verdict about a previous mark or seed never
+  // speaks for this one), and the last ATTEMPT, whatever it gave. An
+  // `inconclusive` attempt therefore never erases a `differs`.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_static_baseline_checks (
+      landscape_id TEXT NOT NULL,
+      version_id   TEXT NOT NULL,
+      outcome      TEXT CHECK (outcome IN ('complete', 'differs')),
+      seed_id      TEXT,
+      missing      INTEGER NOT NULL DEFAULT 0,
+      extra        INTEGER NOT NULL DEFAULT 0,
+      differing    INTEGER NOT NULL DEFAULT 0,
+      report       JSONB NOT NULL DEFAULT '{}'::jsonb,
+      checked_at   TIMESTAMPTZ,
+      attempt_outcome TEXT NOT NULL CHECK (attempt_outcome IN ('complete', 'differs', 'unseeded', 'inconclusive')),
+      attempt_reason  TEXT,
+      attempted_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (landscape_id, version_id),
+      FOREIGN KEY (landscape_id, version_id)
+        REFERENCES read_model_static_workspaces (landscape_id, version_id) ON DELETE CASCADE
+    )
+  `)
   // ORDINARY-plane overlay head retirements (`ordinaryHeadForwarding.ts`).
   // A row with status `retired` names a write head that is no longer current
   // and the heads (H_r) up to which its content is already published; every

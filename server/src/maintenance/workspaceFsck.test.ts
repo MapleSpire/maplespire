@@ -26,6 +26,7 @@ import { OVERLAY_SEGMENT_SIZE } from '../overlaySegments.js'
 import { OVERLAY_CHAIN_FOLD_MIN } from '../readModel/overlayChainFold.js'
 import * as Automerge from '@automerge/automerge'
 import { hiddenListEntries } from './containerConflicts.js'
+import { PROMOTED_STATIC_SOURCE } from './promoteSummaryWorkspace.js'
 
 // GENERATED, never hand-written. A hand-typed base58 string fails the
 // base58check digest, `isValidAutomergeUrl` rejects it, and every reference is
@@ -168,14 +169,23 @@ function staticInput(overrides: Partial<Parameters<typeof checkWorkspaceStructur
       { documentId: documentIdOf(CONN_HEAD), kind: 'connection-overlay', present: true },
       { documentId: documentIdOf(DIAGRAM), kind: 'diagram', present: true },
     ],
+    // seeded, and a witness of that seed found it complete.
+    staticBaseline: {
+      seeded: true,
+      workspaceAgeMs: 30 * 86_400_000,
+      seededAgeMs: 29 * 86_400_000,
+      verdict: { outcome: 'complete', missing: 0, extra: 0, differing: 0 },
+      lastAttempt: { outcome: 'complete', reason: null },
+    },
     ...overrides,
   })
 }
 
-/** what the three static-plane checks say on an ORDINARY workspace. */
+/** what the four static-plane checks say on an ORDINARY workspace. */
 const ORDINARY_STATIC_PLANE_SKIPS = [
   { check: 'static-watermark-coverage', reason: 'ordinary workspace: no static pass stamps a certificate here' },
   { check: 'static-seal-dated', reason: 'ordinary workspace: there is no static cold build' },
+  { check: 'static-baseline-complete', reason: 'ordinary workspace: there is no static baseline' },
   { check: 'static-allow-list-growth', reason: 'ordinary workspace: there is no static allow-list' },
 ]
 
@@ -382,7 +392,7 @@ describe('workspace fsck — the document-graph invariants', () => {
       'overlay-head-bounded', 'ordinary-head-actors-bounded', 'overlay-segment-bounded', 'claim-coverage',
       'diagram-tombstone-honoured', 'registry-head-projected', 'registry-head-bounded',
       // a monolith is an ORDINARY workspace — no static plane.
-      'static-watermark-coverage', 'static-seal-dated', 'static-allow-list-growth',
+      'static-watermark-coverage', 'static-seal-dated', 'static-baseline-complete', 'static-allow-list-growth',
     ])
     // Every skip is a does-not-apply prefix ("monolith workspace" /
     // "uncovered workspace"), which is what lets the caller distinguish
@@ -1742,6 +1752,49 @@ describe('write-head-writable — la tête d\'écriture gelée par la clôture',
     // distinction « ne s'applique pas » / « n'a pas pu regarder ».
     expect(fsckStatusOf(result.findings, result.checksSkipped)).toBe('clean')
   })
+
+  it('the summary-workspace work : un espace PROMU hybride est renvoyé à repair-summary-flag, jamais au réaligneur de fixtures', () => {
+    // The source through the PRODUCER's constant: fsck spells it as a literal
+    // (it cannot import promoteSummaryWorkspace.ts, which imports fsck), and a
+    // rename on either side reddens this.
+    const result = checkWorkspaceStructure(healthyInput({
+      staticSource: PROMOTED_STATIC_SOURCE,
+      registryWriteHeadStaticKinds: ['registry'],
+    }))
+    const found = result.findings.filter((f) => f.check === 'write-head-writable')
+    expect(found).toHaveLength(1)
+    expect(found[0].detail).toContain('npm run repair-summary-flag')
+    expect(found[0].detail).not.toContain('realign-performance-fixture --')
+  })
+
+  it('the summary-workspace work (review) : un espace PROMU hybride dont la tête est listée `*-base` n\'est renvoyé à AUCUNE porte', () => {
+    // repair-summary-flag ne supplante qu'une tête listée `registry` ; il
+    // refuserait `write-head-not-writable` ici.
+    const result = checkWorkspaceStructure(healthyInput({
+      staticSource: PROMOTED_STATIC_SOURCE,
+      registryWriteHeadStaticKinds: ['object-base'],
+    }))
+    const found = result.findings.filter((f) => f.check === 'write-head-writable')
+    expect(found).toHaveLength(1)
+    expect(found[0].detail).toContain('no automatic repair')
+    expect(found[0].detail).not.toContain('npm run repair-summary-flag')
+    expect(found[0].detail).not.toContain('realign-performance-fixture --')
+  })
+
+  it('the summary-workspace work : un espace PROMU déjà summary-only n\'est renvoyé à AUCUNE porte', () => {
+    // repair-summary-flag refuse `not-hybrid` sur une racine déjà summary-only :
+    // le lui proposer serait un conseil qui refuse.
+    const result = checkWorkspaceStructure(healthyInput({
+      staticSource: PROMOTED_STATIC_SOURCE,
+      root: shardedRoot({ registrySummaryOnly: true }),
+      registryWriteHeadStaticKinds: ['registry'],
+    }))
+    const found = result.findings.filter((f) => f.check === 'write-head-writable')
+    expect(found).toHaveLength(1)
+    expect(found[0].detail).toContain('no automatic repair')
+    expect(found[0].detail).not.toContain('npm run repair-summary-flag')
+    expect(found[0].detail).not.toContain('realign-performance-fixture --')
+  })
 })
 
 /**
@@ -2063,9 +2116,10 @@ describe('workspace fsck — the static plane', () => {
   it('gatherStaticPlaneFacts: a table the database predates is "could not look" (null, so the checks skip INCOMPLETE); any other error throws', async () => {
     const missing = { query: async () => { throw Object.assign(new Error('relation does not exist'), { code: '42P01' }) } }
     const facts = await gatherStaticPlaneFacts(missing as never, { landscapeId: 'L', versionId: 'V' }, { workspaceAgeMs: 1 })
-    expect(facts).toEqual({ uncoveredWatermarkIds: null, coldBuild: null, allowList: null })
+    expect(facts).toEqual({ uncoveredWatermarkIds: null, coldBuild: null, allowList: null, baseline: null })
     const result = checkWorkspaceStructure(staticInput({
       staticUncoveredWatermarkIds: facts.uncoveredWatermarkIds, staticColdBuild: facts.coldBuild, staticAllowList: facts.allowList,
+      staticBaseline: facts.baseline,
     }))
     expect(fsckStatusOf(result.findings, result.checksSkipped)).toBe('incomplete')
     const broken = { query: async () => { throw Object.assign(new Error('connection lost'), { code: '08006' }) } }
@@ -2095,6 +2149,82 @@ describe('workspace fsck — the static plane', () => {
         const result = checkWorkspaceStructure(staticInput({ staticUncoveredWatermarkIds: value }))
         expect(result.checksRun).not.toContain('static-watermark-coverage')
         expect(skipOf(result, 'static-watermark-coverage')).toBeDefined()
+        expect(fsckStatusOf(result.findings, result.checksSkipped)).toBe('incomplete')
+      }
+    })
+  })
+
+  describe('static-baseline-complete', () => {
+    type Baseline = NonNullable<Parameters<typeof checkWorkspaceStructure>[0]['staticBaseline']>
+    const withBaseline = (baseline: Partial<Baseline>, extra: Partial<Parameters<typeof checkWorkspaceStructure>[0]> = {}) =>
+      checkWorkspaceStructure(staticInput({
+        staticBaseline: {
+          seeded: true, workspaceAgeMs: 30 * 86_400_000, seededAgeMs: 29 * 86_400_000,
+          verdict: { outcome: 'complete', missing: 0, extra: 0, differing: 0 },
+          lastAttempt: { outcome: 'complete', reason: null },
+          ...baseline,
+        },
+        ...extra,
+      }))
+    const UNSEEDED = { seeded: false, seededAgeMs: null, verdict: null, lastAttempt: null } as const
+    const NEVER_WITNESSED = { verdict: null, lastAttempt: null } as const
+
+    it('seeded and witnessed complete is clean', () => {
+      const healthy = withBaseline({})
+      expect(healthy.checksRun).toContain('static-baseline-complete')
+      expect(findingsOf(healthy, 'static-baseline-complete')).toEqual([])
+      expect(fsckStatusOf(healthy.findings, healthy.checksSkipped)).toBe('clean')
+    })
+
+    it('a DIFFERS verdict of the current seed is a finding, whatever the queue and the age, and a later inconclusive attempt does not hide it', () => {
+      for (const queueOn of [true, false]) {
+        const result = withBaseline({
+          workspaceAgeMs: 1_000, seededAgeMs: 500,
+          verdict: { outcome: 'differs', missing: 1, extra: 2, differing: 3 },
+          lastAttempt: { outcome: 'inconclusive', reason: 'the witness is partial' },
+        }, { staticColdBuildQueueOn: queueOn })
+        const findings = findingsOf(result, 'static-baseline-complete')
+        expect(findings).toHaveLength(1)
+        expect(findings[0].severity).toBe('degraded')
+        expect(findings[0].detail).toContain('1 missing, 2 extra, 3 differing')
+        expect(findings[0].detail).toContain('last attempt: inconclusive, the witness is partial')
+        expect(fsckStatusOf(result.findings, result.checksSkipped)).toBe('violations')
+      }
+    })
+
+    it('SEEDED but never witnessed: past the bound with the queue on is a finding; inside it runs clean; queue off is the documented skip, never a pass', () => {
+      const owed = withBaseline({ ...NEVER_WITNESSED, lastAttempt: { outcome: 'inconclusive', reason: 'unreadable' } })
+      expect(findingsOf(owed, 'static-baseline-complete')[0]?.detail).toContain('seeded 696 h ago and no witness of that seed has concluded')
+      expect(findingsOf(owed, 'static-baseline-complete')[0]?.detail).toContain('inconclusive, unreadable')
+      const young = withBaseline({ ...NEVER_WITNESSED, seededAgeMs: STATIC_SEAL_MAX_AGE_MS })
+      expect(young.checksRun).toContain('static-baseline-complete')
+      expect(findingsOf(young, 'static-baseline-complete')).toEqual([])
+      const off = withBaseline(NEVER_WITNESSED, { staticColdBuildQueueOn: false })
+      expect(off.checksRun).not.toContain('static-baseline-complete')
+      expect(skipOf(off, 'static-baseline-complete')?.reason).toMatch(/^cold build queue off: the static baseline is seeded but never witnessed/)
+    })
+
+    it('UNSEEDED past the bound with the queue on is owed (a finding); younger runs clean; queue off is the documented skip', () => {
+      const owed = withBaseline(UNSEEDED)
+      expect(findingsOf(owed, 'static-baseline-complete')[0]?.detail).toContain('not seeded after 720 h')
+      const young = withBaseline({ ...UNSEEDED, workspaceAgeMs: STATIC_SEAL_MAX_AGE_MS })
+      expect(young.checksRun).toContain('static-baseline-complete')
+      expect(findingsOf(young, 'static-baseline-complete')).toEqual([])
+      const off = withBaseline(UNSEEDED, { staticColdBuildQueueOn: false })
+      expect(off.checksRun).not.toContain('static-baseline-complete')
+      expect(skipOf(off, 'static-baseline-complete')?.reason).toMatch(/^cold build queue off: the static baseline is not seeded/)
+      // A verdict cannot speak for an unseeded mark (the gatherer joins on
+      // the current seed id; a stale one here must still not pass).
+      expect(findingsOf(withBaseline({ ...UNSEEDED, verdict: { outcome: 'complete', missing: 0, extra: 0, differing: 0 } }),
+        'static-baseline-complete')).toHaveLength(1)
+    })
+
+    it('a sparse draft does not apply (clean); facts not gathered or unreadable are incomplete', () => {
+      const draft = checkWorkspaceStructure(staticInput({ staticBaseVersionId: 'V-base', staticColdBuild: { workspaceAgeMs: 1e12, lastRun: null } }))
+      expect(skipOf(draft, 'static-baseline-complete')?.reason).toMatch(/^sparse draft workspace/)
+      for (const staticBaseline of [undefined, null]) {
+        const result = checkWorkspaceStructure(staticInput({ staticBaseline }))
+        expect(result.checksRun).not.toContain('static-baseline-complete')
         expect(fsckStatusOf(result.findings, result.checksSkipped)).toBe('incomplete')
       }
     })

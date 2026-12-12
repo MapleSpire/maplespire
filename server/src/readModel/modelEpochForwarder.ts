@@ -130,6 +130,19 @@ export interface ForwarderDeps {
   readonly maintenance?: boolean
   /** Ceiling of each `repo.flush` (default FORWARD_FLUSH_TIMEOUT_MS). */
   readonly flushTimeoutMs?: number
+  /**
+   * the plane the workspace is on (default `ordinary`). On
+   * the STATIC plane the base shards are a FROZEN baseline — nothing projects
+   * a write into one (`isBaselineDocumentKind`, `docScope.ts`) — so every
+   * entity of a base-shard source goes to its collection's WRITE HEAD, with
+   * the value it is served at copied in first (an overlay segment, else the
+   * baseline; never for an entity the static plane tombstoned). URL ADOPTION
+   * (a browser's overflow shard named by a late meta write, §3.3, or by an
+   * old client's text mirror, §3.5) is REFUSED there, loudly: the shard is
+   * not on the static allow-list, so its content cannot reach the read model
+   * by adoption.
+   */
+  readonly plane?: 'ordinary' | 'static'
   readonly log?: (event: Record<string, unknown>) => void
   /** Tests only: a throw here is a crash right after that target's write. */
   readonly afterTargetWrite?: (targetDocumentId: string) => void | Promise<void>
@@ -194,8 +207,20 @@ async function flushWithin(deps: ForwarderDeps, documentId: DocumentId): Promise
 }
 
 interface AdoptUrl { field: 'objectShardUrls' | 'connectionShardUrls'; url: string }
+/** a late whole-entity delete on the static plane, carried as the
+ * ModelMeta tombstone a summary client would have written. */
+interface EntityTombstone { field: 'deletedObjectIds' | 'deletedConnectionIds'; id: string }
+/** Append once (a replay finds the id already there). */
+function appendTombstone(draft: object, tombstone: EntityTombstone): void {
+  const record = draft as Record<string, unknown>
+  if (!Array.isArray(record[tombstone.field])) record[tombstone.field] = []
+  const list = record[tombstone.field] as string[]
+  if (!list.includes(tombstone.id)) list.push(tombstone.id)
+}
 interface JournalPart {
   documentId: string; paths: Path[]; aligned: boolean; plannedInserts: PlannedInsert[]; adoptUrls: AdoptUrl[]
+  /** the summary-workspace work, static plane only: ModelMeta tombstones for late deletes. */
+  tombstones?: EntityTombstone[]
   /** The target's heads just before its write, recorded with the re-plan:
    * the forward change is searched for after them only (not the whole
    * history), and the dedupe sweep compares duplicates against them. Absent
@@ -627,12 +652,13 @@ async function forwardOne(
     }
     const to = A.getHeads(sourceDoc)
     const routed = await route(deps, current, source, forwardSource(cursor, to))
-    const servedPlan = await servedElsewhereFor(deps, current)
+    const servedPlan = await servedElsewhereFor(deps, current, { paths: routed.flatMap((t) => t.paths), slot: source.slot })
     const parts: JournalPart[] = routed.map((target) => ({
       documentId: target.documentId,
       paths: target.paths,
       aligned: target.aligned,
       adoptUrls: target.adoptUrls,
+      ...(target.tombstones?.length ? { tombstones: target.tombstones } : {}),
       plannedInserts: planForwardTarget(forwardSource(cursor, to), {
         documentId: target.documentId, doc: target.doc, birthHeads: target.aligned ? birthHeadsOf(target.doc, target.documentId) : null, receives: () => true,
         servedElsewhere: (path) => servedPlan(target.documentId, path),
@@ -659,7 +685,7 @@ async function forwardOne(
   // every touched entity is gone from the current epoch's collections) still
   // moves the cursor below, so the same diff is not re-read.
   const open = journal
-  const served = await servedElsewhereFor(deps, current)
+  const served = await servedElsewhereFor(deps, current, { paths: open.parts.flatMap((p) => p.paths), slot: source.slot })
   let negativeZeroAsZero = 0
   for (const part of open.parts) {
     if (now() - started > ceiling) return { documentId: source.documentId, outcome: 'ceiling', targets: open.parts.length }
@@ -698,6 +724,7 @@ async function forwardOne(
     handle.change((draft: unknown) => {
       negativeZeroAsZero += applyTargetPlan(draft, plan, sourceDoc, open.to).negativeZeroAsZero
       for (const adopted of part.adoptUrls) appendMetaUrl(draft as object, adopted.field, adopted.url)
+      for (const tombstone of part.tombstones ?? []) appendTombstone(draft as object, tombstone)
     }, { message })
     for (const [k, v] of rebuildElemMap(handle.doc() as A.Doc<unknown>, message, plan.plannedInserts, part.headsBefore) ?? []) elemMap.set(k, v)
     await flushWithin(deps, handle.documentId)
@@ -765,15 +792,51 @@ async function forwardOne(
  * value the current epoch serves for it. Overlay lists are read order: a later
  * segment wins, so the search runs from the end.
  */
-async function servedElsewhereFor(deps: ForwarderDeps, current: CurrentEpoch): Promise<(targetDocumentId: string, path: Path) => A.Doc<unknown> | undefined> {
+async function servedElsewhereFor(
+  deps: ForwarderDeps, current: CurrentEpoch, needed: { paths: readonly Path[]; slot: number | null } = { paths: [], slot: null },
+): Promise<(targetDocumentId: string, path: Path) => A.Doc<unknown> | undefined> {
   const meta = (await findWithin<unknown>(deps, current.metaUrl)).doc() as A.Doc<unknown>
   const segments: Array<{ id: string; doc: A.Doc<unknown> }> = []
+  const statik = deps.plane === 'static'
+  const tombstones = {
+    objects: new Set(statik ? stringList((meta as Record<string, unknown>).deletedObjectIds) : []),
+    connections: new Set(statik ? stringList((meta as Record<string, unknown>).deletedConnectionIds) : []),
+  } as Record<string, Set<string>>
   for (const field of ['editsObjectShardUrls', 'editsConnectionShardUrls'] as const) {
     for (const u of readMetaUrls(meta, field) ?? []) {
       segments.push({ id: epochDocumentIdOf(u), doc: (await findWithin<unknown>(deps, u)).doc() as A.Doc<unknown> })
     }
   }
+  const holds = (doc: A.Doc<unknown>, path: Path) => {
+    const map = (doc as Record<string, Record<string, unknown> | undefined>)[String(path[0])]
+    return map !== undefined && map !== null && Object.prototype.hasOwnProperty.call(map, String(path[1]))
+  }
+  // on the static plane an entity no overlay segment serves is
+  // served by the FROZEN BASELINE (the current epoch's base shards) — put
+  // first in the array, so read last. LOADED ONLY FOR THE ENTITY PATHS NO
+  // SEGMENT SERVES (review lenses: a summary workspace's baseline is what is
+  // deliberately not resident, `gc.ts`), the source's own slot first, and
+  // no further once every such path is found. A tombstoned entity is served
+  // by nothing: copying it into the head would resurrect it (the static
+  // projector lifts a tombstone on an upsert).
+  if (statik) {
+    let missing = needed.paths.filter((path) => path.length === 2
+      && (String(path[0]) === 'objects' || String(path[0]) === 'connections')
+      && !tombstones[String(path[0])]!.has(String(path[1]))
+      && !segments.some((segment) => holds(segment.doc, path)))
+    const bases = [...current.docs].filter(([, info]) => info.role !== 'meta')
+      .sort(([, a], [, b]) => Number(b.slot === needed.slot) - Number(a.slot === needed.slot))
+    const baseline: Array<{ id: string; doc: A.Doc<unknown> }> = []
+    for (const [documentId] of bases) {
+      if (missing.length === 0) break
+      const doc = (await findWithin<unknown>(deps, urlOf(documentId))).doc() as A.Doc<unknown>
+      baseline.push({ id: documentId, doc })
+      missing = missing.filter((path) => !holds(doc, path))
+    }
+    segments.unshift(...baseline)
+  }
   return (targetDocumentId, path) => {
+    if (path.length === 2 && tombstones[String(path[0])]?.has(String(path[1]))) return undefined
     for (let i = segments.length - 1; i >= 0; i -= 1) {
       const segment = segments[i]!
       if (segment.id === targetDocumentId) continue
@@ -784,7 +847,7 @@ async function servedElsewhereFor(deps: ForwarderDeps, current: CurrentEpoch): P
   }
 }
 
-interface RoutedTarget { documentId: string; doc: A.Doc<unknown>; aligned: boolean; paths: Path[]; adoptUrls: AdoptUrl[] }
+interface RoutedTarget { documentId: string; doc: A.Doc<unknown>; aligned: boolean; paths: Path[]; adoptUrls: AdoptUrl[]; tombstones?: EntityTombstone[] }
 
 /** Where each changed entity of the source goes. */
 async function route(deps: ForwarderDeps, current: CurrentEpoch, source: SourceRow, forward: ForwardSource): Promise<RoutedTarget[]> {
@@ -818,9 +881,50 @@ async function route(deps: ForwarderDeps, current: CurrentEpoch, source: SourceR
         if (!before.has(u) && !overlay.has(u) && u !== head) adoptUrls.push({ field, url: u })
       }
     }
+    if (adoptUrls.length > 0 && deps.plane === 'static') throw staticAdoptionRefused(deps, source.documentId, adoptUrls.map((a) => a.url))
     return [{ documentId: metaId, doc: meta, aligned: aligned(metaId), paths, adoptUrls }]
   }
   const load = async (u: string) => (await findWithin<unknown>(deps, u)).doc() as A.Doc<unknown>
+  if (deps.plane === 'static') {
+    // every entity into its collection's WRITE HEAD, never into the
+    // frozen baseline; not aligned (sequences atomic, as for any O1 target).
+    // No head: refused — the pass fails this source, which stays owed.
+    const heads = new Map<string, RoutedTarget>()
+    // A late DELETE of a whole entity (present at the cursor, absent at the
+    // late heads): the head delete alone nets nothing when the head never
+    // held it (`copy-served` then `delete`), and the frozen baseline keeps
+    // serving it. The static plane's one deletion channel is the ModelMeta
+    // tombstone list (`deleted{Object,Connection}Ids`, what a summary client
+    // writes, `bridge.ts` writeTombstones), so the id is appended there, in a
+    // ModelMeta part journaled like any other (review lens B1).
+    const atFrom = viewAt(forward.doc, forward.from) as Record<string, Record<string, unknown> | undefined>
+    const atTo = viewAt(forward.doc, forward.to) as Record<string, Record<string, unknown> | undefined>
+    const holds = (view: Record<string, Record<string, unknown> | undefined>, path: Path) => {
+      const map = view[String(path[0])]
+      return map !== undefined && map !== null && Object.prototype.hasOwnProperty.call(map, String(path[1]))
+    }
+    const tombstones: EntityTombstone[] = []
+    for (const path of paths) {
+      if (path.length === 2 && holds(atFrom, path) && !holds(atTo, path)) {
+        tombstones.push({ field: String(path[0]) === 'objects' ? 'deletedObjectIds' : 'deletedConnectionIds', id: String(path[1]) })
+      }
+    }
+    for (const path of paths) {
+      const field = String(path[0]) === 'objects' ? 'editsObjectShardUrl' : 'editsConnectionShardUrl'
+      const headUrl = readMetaUrl(meta, field)
+      if (!headUrl) throw new Error(`model epoch forwarder: the static workspace has no ${field} to carry ${JSON.stringify(path)} into`)
+      const headId = epochDocumentIdOf(headUrl)
+      let target = heads.get(headId)
+      if (!target) { target = { documentId: headId, doc: await load(headUrl), aligned: false, paths: [], adoptUrls: [] }; heads.set(headId, target) }
+      target.paths.push(path)
+    }
+    const targets = [...heads.values()]
+    if (tombstones.length > 0) {
+      const metaId = epochDocumentIdOf(current.metaUrl)
+      targets.push({ documentId: metaId, doc: meta, aligned: false, paths: [], adoptUrls: [], tombstones })
+    }
+    return targets
+  }
   const bases: Array<{ id: string; doc: A.Doc<unknown> }> = []
   for (const [documentId, info] of current.docs) {
     if (info.role !== 'meta') bases.push({ id: documentId, doc: await load(urlOf(documentId)) })
@@ -898,6 +1002,12 @@ async function forwardMetaMirror(deps: ForwarderDeps, current: CurrentEpoch, ali
   // awaited is in those heads but was never diffed, and would be skipped for
   // ever.
   let nextCursor = heads
+  if (adopt.length > 0 && deps.plane === 'static') {
+    // alerted on every pass, the cursor left where it is — the
+    // append is neither adopted nor forgotten.
+    staticAdoptionRefused(deps, metaId, adopt.map((a) => a.url))
+    return { adopted: [] }
+  }
   if (adopt.length > 0) {
     if (!alive() || !deps.mayWrite()) {
       throw new Error('model epoch forwarder: the model-epoch key or the write authority was lost before a mirror adoption')
@@ -927,5 +1037,23 @@ async function forwardMetaMirror(deps: ForwarderDeps, current: CurrentEpoch, ali
 }
 
 const mirrorList = (value: unknown): string[] => (Array.isArray(value) ? value.map((v) => elementUrl(v)) : [])
+const stringList = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [])
+
+/** URL adoption has no static-plane meaning (see `ForwarderDeps.plane`).
+ * ALERTED, and thrown: the source fails this pass and stays owed (a live
+ * source is never quiet, so retirement defers it with its own alert past
+ * 2N) — never adopted, never silently skipped. */
+export class StaticEpochAdoptionRefused extends Error {
+  constructor(readonly sourceDocumentId: string, readonly urls: readonly string[]) {
+    super(`model epoch forwarder: ${urls.length} shard URL(s) a late write appended to ${sourceDocumentId} cannot be adopted on the static plane`)
+    this.name = 'StaticEpochAdoptionRefused'
+  }
+}
+function staticAdoptionRefused(deps: ForwarderDeps, sourceDocumentId: string, urls: readonly string[]): StaticEpochAdoptionRefused {
+  deps.log?.({ event: 'model_epoch.forward.static_adoption_refused', alert: true, source: sourceDocumentId, urls,
+    landscapeId: deps.key.landscapeId, versionId: deps.key.versionId,
+    detail: 'a late write names a browser overflow shard; the static plane does not adopt shard URLs' })
+  return new StaticEpochAdoptionRefused(sourceDocumentId, urls)
+}
 const sameHeadSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && [...a].sort().every((h, i) => h === [...b].sort()[i])

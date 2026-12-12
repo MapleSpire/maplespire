@@ -45,6 +45,7 @@
     "repair:sparse-draft-phantom-connections": "tsx scripts/repair-sparse-draft-phantom-connections.ts",
     "repair:static-manifests": "tsx scripts/repair-static-document-manifests.ts",
     "reap:static-plane": "tsx scripts/reap-static-plane.ts",
+    "seed:static-baseline": "tsx scripts/seed-static-baseline.ts",
     "audit:degenerate-roots": "tsx scripts/audit-degenerate-roots.ts",
     "audit:global-gc": "tsx scripts/audit-global-gc.ts",
     "verify:retained-documents": "tsx scripts/verify-retained-documents.ts",

@@ -101,7 +101,46 @@ describe('static cold build — never on the takeover or recovery path', () => {
     // `readModel/versionCopy.ts` is itself imported by the wiring only
     // (`versionCopy.test.ts`): the copy job builds a copy's rows with these
     // writers, as queued maintenance.
-    expect(importers).toEqual(['index.ts', 'readModel/versionCopy.ts'])
+    // `readModel/staticBaselineSeed.ts` borrows the composition
+    // rule's ordering helpers for the base half; its own importers are pinned
+    // below, so the cold build stays off the projector and takeover paths.
+    // `readModel/staticBaselineCompactionApply.ts` borrows
+    // the same helpers to compose the bases it rewrites; it is imported by
+    // the wiring only (below).
+    expect(importers).toEqual([
+      'index.ts', 'readModel/staticBaselineCompactionApply.ts', 'readModel/staticBaselineSeed.ts', 'readModel/versionCopy.ts',
+    ])
+  })
+
+  it('the static-plane ageing work: the static baseline seed is imported by the doors that mark a workspace and by the wiring, by nothing else', () => {
+    const importers = sources(SRC)
+      .filter((path) => /from '\.{1,2}\/(?:readModel\/)?staticBaselineSeed\.js'/.test(readFileSync(path, 'utf8')))
+      .map((path) => relative(SRC, path))
+      .sort()
+    expect(importers).toEqual([
+      'index.ts', 'maintenance/promoteSummaryWorkspace.ts', 'maintenance/staticBaselineRefill.ts',
+      'performanceSeed/finalizeStatic.ts', 'performanceSeed/provision.ts', 'readModel/staticBaselineCompaction.ts',
+      // Step 4: the seed's LOCK KEY only (`seedLockKey`), which the pass takes.
+      'readModel/staticBaselineCompactionApply.ts', 'readModel/versionCopy.ts',
+    ])
+  })
+
+  it('the static-plane ageing work: the compaction report runs from the queued wiring only, and the refill from its command only', () => {
+    const importersOf = (module: string) => sources(SRC)
+      .filter((path) => new RegExp(`from '\\.{1,2}/(?:readModel/|maintenance/)?${module}\\.js'`).test(readFileSync(path, 'utf8')))
+      .map((path) => relative(SRC, path))
+    expect(importersOf('staticBaselineCompaction')).toEqual(['index.ts', 'readModel/staticBaselineCompactionApply.ts'])
+    // Step 4: the pass that applies runs from the queued wiring only.
+    expect(importersOf('staticBaselineCompactionApply')).toEqual(['index.ts'])
+    expect(importersOf('staticBaselineCompactionQueue')).toEqual(['index.ts'])
+    expect(importersOf('staticBaselineRefill')).toEqual([])
+  })
+
+  it('no script of server/scripts marks a workspace static by itself: the finalize goes through the door that seeds', () => {
+    const scripts = join(SRC, '..', 'scripts')
+    const sourceOf = (name: string) => readFileSync(join(scripts, name), 'utf8')
+    expect(readdirSync(scripts).filter((name) => /\.ts$/.test(name) && sourceOf(name).includes('markStaticReadModelWorkspace('))).toEqual([])
+    expect(sourceOf('finalize-performance-static.ts')).toContain('const baselineSeed = await finalizePerformanceStatic(')
   })
 
   it('the queue module drives it only through the run the wiring passes (no import of its own)', () => {

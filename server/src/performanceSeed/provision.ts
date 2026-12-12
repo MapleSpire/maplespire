@@ -30,6 +30,7 @@ import {
   type PerformanceReadModelProgress,
 } from './readModel.js'
 import type { PerformanceSeedScale, PerformanceSeedSummary } from './types.js'
+import { seedAfterMark } from '../readModel/staticBaselineSeed.js'
 
 function newId(): string {
   return randomBytes(12).toString('base64url')
@@ -138,6 +139,10 @@ export async function seedPerformanceEnvironment(
     staticDocumentUrls: performanceWorkspaceTransportDocuments(workspace),
     onProgress: options.onProgress,
   })
+  // a born-summary workspace's complete static baseline, from
+  // the base documents just written (allow-listed by the mark above). Logged,
+  // never thrown: an unseeded workspace keeps rows rather than delete them.
+  await seedAfterMark(db, storage, { landscapeId, versionId }, 'performance-seed')
 
   const landscapeScopeId = await upsertLandscapeScope(db, orgId, landscapeId)
   await upsertVersionScope(db, orgId, landscapeId, versionId)
