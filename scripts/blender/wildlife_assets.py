@@ -182,7 +182,12 @@ def fauna_normal(height, baked, fur_region, fur_seed, fur_n, fur_len, fur_width,
             b = baked[y0:y1, x0:x1] * 2.0 - 1.0
             b /= np.linalg.norm(b, axis=2, keepdims=True)
             n[y0:y1, x0:x1] = whiteout(b, proc[y0:y1, x0:x1])
-    return n * 0.5 + 0.5
+    # Preserve the flat (128, 128, 255) texel. Four code values per step
+    # compress the fine sculpt without dropping its spatial resolution.
+    out = n * 0.5 + 0.5
+    out[..., :2] = np.minimum(255, np.rint(out[..., :2] * 63.75) * 4) / 255
+    out[..., 2] = 1 - np.rint((1 - out[..., 2]) * 63.75) * 4 / 255
+    return out
 
 
 def beaver_maps(baked=None):
@@ -197,29 +202,29 @@ def beaver_maps(baked=None):
     # as clumped guard hair at the 30-60 px a beaver is drawn at, and as a
     # soft mottling up close. Isotropic on purpose: smart-UV islands turn.
     x0, y0, x1, y1 = _region_px(FUR_UV)
-    fur_h, fur_t = fur_strokes(rng, (y1 - y0, x1 - x0), 900, (3.0, 7.0), 1.1, (-0.10, 0.06))
-    detail[y0:y1, x0:x1] = np.clip(0.92 + fur_t, 0.74, 1.0)[..., None]
+    fur_h, fur_t = fur_strokes(rng, (y1 - y0, x1 - x0), 1210, (3.0, 8.0), 1.1, (-0.18, 0.105))
+    detail[y0:y1, x0:x1] = np.clip(0.94 + fur_t, 0.67, 1.0)[..., None]
     height[y0:y1, x0:x1] = fur_h * 0.6
     # a satin sheen along the guard hairs: the stroke crests are less rough
-    rough[y0:y1, x0:x1] = 0.84 - 0.16 * fur_h
+    rough[y0:y1, x0:x1] = 0.8 - 0.34 * fur_h
 
     # TAIL SCALES: a 45-degree diamond lattice, each scale a low dome with a
     # darker groove around it — the beaver tail's leathery crosshatch.
     x0, y0, x1, y1 = _region_px(SCALE_UV)
     yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float64)
     P = 9.0
-    a = (xx + yy) / P
-    b = (xx - yy) / P
+    a = (xx + yy + 1.35 * np.sin(math.tau * (yy % 36) / 36)) / P
+    b = (xx - yy + 1.55 * np.sin(math.tau * (xx % 45) / 45)) / P
     fa = a - np.floor(a) - 0.5
     fb = b - np.floor(b) - 0.5
     r = np.maximum(np.abs(fa), np.abs(fb)) * 2  # 0 centre .. 1 groove
     dome = np.clip(1.0 - r ** 2, 0.0, 1.0)
     cell = (np.floor(a) * 7 + np.floor(b) * 13) % 5
-    tone = 0.9 + 0.04 * (cell / 4.0)
+    tone = 0.83 + 0.16 * (cell / 4.0)
     groove = np.clip((r - 0.78) / 0.22, 0.0, 1.0)
     detail[y0:y1, x0:x1] = np.clip(tone - 0.42 * groove, 0.4, 1.0)[..., None]
     height[y0:y1, x0:x1] = dome * 1.4
-    rough[y0:y1, x0:x1] = 0.58 + 0.12 * groove
+    rough[y0:y1, x0:x1] = 0.43 + 0.24 * groove
 
     # NEUTRAL (stick, feet, teeth) and the GLOSS patch (eyes, nose)
     x0, y0, x1, y1 = _region_px(NEUTRAL_UV)
@@ -229,11 +234,15 @@ def beaver_maps(baked=None):
     # the stick: dry bark and chewed wood are matte (no blown highlight)
     sx0, sy0, sx1, sy1 = _region_px(STICK_UV)
     rough[sy0:sy1, sx0:sx1] = 0.94
+    sy, sx = np.mgrid[sy0:sy1, sx0:sx1]
+    bark = np.cos(sx * 1.91 + np.sin(sy * .27)) ** 4
+    detail[sy0:sy1, sx0:sx1] = (1 - .23 * bark)[..., None]
+    height[sy0:sy1, sx0:sx1] = .27 * bark
 
     normal = fauna_normal(height, baked, FUR_UV, 20261019, 3400, (6.0, 13.0), 1.3)
     mr = np.zeros((TEX, TEX, 3))
-    mr[..., 1] = rough
-    return detail, normal, mr
+    mr[..., 1] = np.round(rough * 32) / 32
+    return np.round(detail * 64) / 64, normal, mr
 
 
 # ── geometry helpers ────────────────────────────────────────────────────────
@@ -593,16 +602,18 @@ def body_color(co, n):
     front = max(0.0, n.x) * (1.0 if z < 26 else 0.4)
     belly = np.clip(front * 1.2 - abs(y) / 9.0, 0, 1)
     back = np.clip(-n.x * 0.8 + max(0.0, n.z) * 0.5, 0, 1)
-    c = FUR_BASE * (1 - 0.55 * back) + FUR_BACK * 0.55 * back
+    c = FUR_BASE * (1 - 0.75 * back) + FUR_BACK * 0.75 * back
     c = c * (1 - belly) + FUR_BELLY * belly
     # muzzle: lighter, slightly greyer
     if x > 11.0 and 24.0 < z < 31.2:
         m = np.clip((x - 11.0) / 2.5, 0, 1)
         c = c * (1 - m) + FUR_MUZZLE * m
-    # crown darker
-    if z > 31.8:
-        c = c * 0.7
-    return c
+    # Soften the crown into the brow. Colour follows the sculpt across UV
+    # islands, with warm cheek patches below the eye and a darker nape.
+    crown = np.clip((z - 30.0) / 4.0, 0, 1)
+    cheek = math.exp(-((x - 12) / 3.5) ** 2 - ((z - 28.4) / 1.8) ** 2)
+    c = c * (1 - cheek * .63) + FUR_MUZZLE * (.63 * cheek)
+    return c * (1 - .32 * crown + .048 * math.sin(x * 1.5 + z * .9 + abs(y)))
 
 
 def eye_set(name, c, n, r, lid_rgb, region, part):
@@ -668,7 +679,7 @@ def build_beaver():
         c, n = seat(head + Vector((-2.5, s * 10.0, 8.0)), head + Vector((-2.0, 0, 1.0)), 0.5)
         ear = ellipsoid(f"ear{s}", (0, 0, 0), (1.55, 0.7, 1.55), segs=8, rings=5)
         ear.data.transform(Matrix.Translation(c))
-        part(ear, lambda co, nn: FUR_BACK * 0.85, PARTS_UV, (0, 2))
+        part(ear, lambda co, nn: FUR_BACK * (.66 + .65 * (1 - abs(nn.y))), PARTS_UV, (0, 2))
     # incisors: the amber pair under the upper lip — the beaver signature.
     # Seated from BELOW on the underside of the snout, so they hang out of
     # the mouth instead of floating in front of it. Loop 4 r5
@@ -746,6 +757,8 @@ def build_beaver():
     obj.data.update()
 
     detail, normal, mr = beaver_maps(baked)
+    # Leave the bright corneas, amber incisor enamel and claws untouched.
+    ca.contact_shading(obj, 6.0, .77, include=lambda uv: uv.x < .5 or uv.y > .43)
     dimg = ca.image_from_array("beaver-detail", detail)
     nimg = ca.image_from_array("beaver-normal", normal, non_color=True)
     mimg = ca.image_from_array("beaver-mr", mr, non_color=True)
@@ -860,12 +873,12 @@ def moose_maps(baked=None):
 
     # FUR: coarser, longer guard hair than the beaver's
     x0, y0, x1, y1 = _region_px(FUR_UV)
-    fur_h, fur_t = fur_strokes(rng, (y1 - y0, x1 - x0), 700, (4.0, 9.0), 1.2, (-0.10, 0.07))
-    detail[y0:y1, x0:x1] = np.clip(0.92 + fur_t, 0.74, 1.0)[..., None]
+    fur_h, fur_t = fur_strokes(rng, (y1 - y0, x1 - x0), 980, (5.0, 11.0), 1.15, (-0.19, 0.11))
+    detail[y0:y1, x0:x1] = np.clip(0.95 + fur_t, 0.65, 1.0)[..., None]
     height[y0:y1, x0:x1] = fur_h * 0.6
     # "a hide with no fur sheen" (loop 4 r3): the guard-hair crests are
     # satin, the undercoat between them matte
-    rough[y0:y1, x0:x1] = 0.86 - 0.2 * fur_h
+    rough[y0:y1, x0:x1] = 0.86 - 0.3 * fur_h
 
     # ANTLER: bone — fine wavy grooves and a few pits, a satin finish
     x0, y0, x1, y1 = _region_px(SCALE_UV)
@@ -883,7 +896,7 @@ def moose_maps(baked=None):
         rr = rng.uniform(0.8, 2.0)
         pits = np.maximum(pits, np.clip(1 - np.hypot(xx - cx, yy - cy) / rr, 0, 1))
     g = groove - pits * 0.35
-    detail[y0:y1, x0:x1] = np.clip(0.95 + 0.04 * g, 0.78, 1.0)[..., None]
+    detail[y0:y1, x0:x1] = np.clip(0.96 + 0.18 * g, 0.78, 1.0)[..., None]
     # a FAINT relief (loop 4 r5: at 0.5 the grooves read as wrinkles across
     # the now-smooth palm; a moose palm is smooth bone with a fine grain)
     height[y0:y1, x0:x1] = g * 0.12
@@ -901,8 +914,8 @@ def moose_maps(baked=None):
     normal = fauna_normal(height, baked, FUR_UV, 20261020, 3200, (5.0, 11.0), 1.3, fur_relief=0.35,
                           baked_regions=(SCALE_UV,))
     mr = np.zeros((TEX, TEX, 3))
-    mr[..., 1] = rough
-    return detail, normal, mr
+    mr[..., 1] = np.round(rough * 32) / 32
+    return np.round(detail * 64) / 64, normal, mr
 
 
 def moose_body():
@@ -1026,7 +1039,12 @@ def moose_color(co, n):
     if z < 22.0 and abs(y) > 2.0:
         leg = np.clip((17.0 - z) / 5.0, 0, 1)
         c = c * (1 - leg) + MOOSE_LEG * leg
-    return c
+    # Break up the broad saddle and show the dark dorsal line down the
+    # neck. A warmer cheek catches the light just below the eye.
+    mane = math.exp(-((x - 10) / 10) ** 2 - (y / 2.0) ** 2) * max(n.z, 0)
+    cheek = math.exp(-((x - 24.5) / 3.1) ** 2 - ((z - 42.5) / 1.9) ** 2)
+    fleck = math.sin(1.7 * x + .83 * z + abs(y))
+    return c * (1 - .37 * mane + .23 * cheek + .045 * fleck)
 
 
 # ── the antlers (loop 4 r5) ──────────────────────────────────────────────────
@@ -1394,8 +1412,12 @@ def antler_color(co, n):
     d = (Vector((co[0], abs(co[1]), co[2])) - end).length
     t = float(np.clip((d - 9.0) / 4.5, 0, 1)) ** 1.4
     c = ANTLER_BASE * (1 - t) + ANTLER_TIP * t
-    # the underside of the palm in its own shade: volume at 60-100 px
-    return c * (0.7 if n[2] < -0.2 else 1.0)
+    # Radial grooves darken toward the base. Smooth pale tine tips contrast
+    # with the weathered burr even where the baked grain is subpixel.
+    angle = math.atan2(co[0] - end.x, abs(co[1]) - end.y)
+    groove = max(0, math.cos(angle * 18 + d * .29)) ** 4
+    base = max(0, 1 - d / 11)
+    return c * (1 - .34 * base - .12 * groove * (1 - t)) * (.7 if n[2] < -.2 else 1)
 
 
 def build_moose():
@@ -1485,6 +1507,7 @@ def build_moose():
     obj.data.update()
 
     detail, normal, mr = moose_maps(baked)
+    ca.contact_shading(obj, 8.0, .7, include=lambda uv: uv.x < .5 or uv.y > .43)
     dimg = ca.image_from_array("moose-detail", detail)
     nimg = ca.image_from_array("moose-normal", normal, non_color=True)
     mimg = ca.image_from_array("moose-mr", mr, non_color=True)

@@ -40,12 +40,9 @@ import montRoyalUrl from './assets/mont-royal.glb?url'
  * into its own one-material mount part, and the procedural mount is its
  * fallback.
  *
- * They are OPTIONAL by construction: the procedural silhouettes in `build.ts`
- * remain the fallback, so a decor build never waits on the network and a
- * failed fetch degrades to the old look instead of an empty desk. The host
- * starts `loadDecorAssets()` with the scene and rebuilds the decor layer once
- * it resolves (Scene3D gates its compile on it, so the first presented frame
- * already carries the final meshes when the files arrive in time).
+ * The host requests only the assets used by the active scene. The first
+ * frame waits for a bounded interval. Slow or unavailable assets can use
+ * the procedural models in build.ts until the requested meshes arrive.
  *
  * Unlike theme assets (`../assets.ts`), these are trusted, bundled files: no
  * data-URI gate, no triangle cap beyond the decor budgets in build.test.ts,
@@ -113,47 +110,61 @@ const URLS: Record<DecorAssetId, string> = {
 }
 
 const loaded = new Map<DecorAssetId, DecorAsset>()
-let pending: Promise<void> | null = null
-let version = 0
+const requests = new Map<DecorAssetId, Promise<void>>()
+
 
 /** The asset if it has arrived, else null (callers fall back to procedural). */
 export function decorAsset(id: DecorAssetId): DecorAsset | null {
   return loaded.get(id) ?? null
 }
 
-/** Bumped whenever the set of loaded assets changes — archetype caches key
- * on it so a silhouette built from the fallback is rebuilt from the asset. */
-export function decorAssetsVersion(): number {
-  return version
+/** Every scatter of maple blades shares one source mesh. */
+export function assetForProp(prop: string): DecorAssetId | null {
+  const id = prop.startsWith('maple-leaf-') ? 'maple-leaf' : prop
+  return Object.hasOwn(URLS, id) ? id as DecorAssetId : null
 }
 
 /** Register an asset directly — the loader's own sink, and the test seam
  * (vitest parses the GLB from disk; node has no image decoder). */
 export function registerDecorAsset(id: DecorAssetId, asset: DecorAsset): void {
   loaded.set(id, asset)
-  version++
+
 }
 
-/** Fetch + parse every decor GLB once per page. Resolves (never rejects) when
- * all have settled; a failure leaves that id on the procedural fallback. */
-export function loadDecorAssets(): Promise<void> {
-  if (pending) return pending
+/** All blade and drift variants use the same baked maple leaf. */
+export function assetsForProps(props: readonly { id: string }[]): DecorAssetId[] {
+  const ids = new Set<DecorAssetId>()
+  for (const prop of props) {
+    const id = assetForProp(prop.id)
+    if (id) ids.add(id)
+  }
+  return [...ids]
+}
+
+/** Share even in-flight requests between diagram views, with per-file fallback. */
+export function loadDecorAssets(ids: readonly DecorAssetId[]): Promise<void> {
   const loader = new GLTFLoader()
-  const ids = Object.keys(URLS) as DecorAssetId[]
-  pending = Promise.all(
-    ids.map((id) =>
-      loader
-        .loadAsync(URLS[id])
-        .then((gltf) => {
-          const asset = extract(gltf.scene)
-          if (asset) registerDecorAsset(id, asset)
-        })
-        .catch((err: unknown) => {
-          console.warn(`[decor] ${id}.glb unavailable — procedural fallback`, err)
-        }),
-    ),
-  ).then(() => undefined)
-  return pending
+  return Promise.all(ids.map((id) => {
+    if (loaded.has(id)) return Promise.resolve()
+    const request = requests.get(id)
+    if (request) return request
+    const job = loader.loadAsync(URLS[id]).then((gltf) => {
+      const asset = extract(gltf.scene)
+      if (asset) registerDecorAsset(id, asset)
+    }).catch((err: unknown) => {
+      console.warn(`[decor] ${id}.glb unavailable — procedural fallback`, err)
+    }).finally(() => {
+      // A retry after an offline launch must not inherit a failed request.
+      requests.delete(id)
+    })
+    requests.set(id, job)
+    return job
+  })).then(() => undefined)
+}
+
+/** Observe a bounded-out load without implicitly retrying a failed one. */
+export function pendingDecorAsset(id: DecorAssetId): Promise<void> | undefined {
+  return requests.get(id)
 }
 
 function extract(root: THREE.Object3D): DecorAsset | null {
@@ -220,15 +231,19 @@ export function decodeGlbGeometry(glb: ArrayBuffer): THREE.BufferGeometry {
     const view = gltf.bufferViews[acc.bufferView]
     const n = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[acc.type] ?? 1
     const start = (view.byteOffset ?? 0) + (acc.byteOffset ?? 0)
-    const Ctor =
-      acc.componentType === 5126
-        ? Float32Array
-        : acc.componentType === 5125
-          ? Uint32Array
-          : acc.componentType === 5123
-            ? Uint16Array
-            : Uint8Array
-    const arr = new Ctor(data.slice(start, start + acc.count * n * Ctor.BYTES_PER_ELEMENT))
+    const types = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array }
+    const Ctor = types[acc.componentType as keyof typeof types]
+    if (!Ctor) throw new Error('Unsupported GLB component type')
+    const stride = view.byteStride ? view.byteStride / Ctor.BYTES_PER_ELEMENT : n
+    const src = new Ctor(data, start, (acc.count - 1) * stride + n)
+    const arr = new Ctor(acc.count * n)
+    if (stride === n) arr.set(src)
+    else {
+      // Quantised RGB normals carry one padding byte per vertex.
+      for (let i = 0; i < acc.count; i++) {
+        for (let j = 0; j < n; j++) arr[i * n + j] = src[i * stride + j]
+      }
+    }
     return new THREE.BufferAttribute(arr, n, acc.normalized === true)
   }
   const g = new THREE.BufferGeometry()
@@ -244,5 +259,5 @@ export function decodeGlbGeometry(glb: ArrayBuffer): THREE.BufferGeometry {
 interface GltfJson {
   meshes: { primitives: { attributes: Record<string, number>; indices?: number }[] }[]
   accessors: { bufferView: number; byteOffset?: number; componentType: number; count: number; type: string; normalized?: boolean }[]
-  bufferViews: { byteOffset?: number; byteLength: number }[]
+  bufferViews: { byteOffset?: number; byteLength: number; byteStride?: number }[]
 }

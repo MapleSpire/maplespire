@@ -208,6 +208,8 @@ export interface PlacementInput {
   pad: { x: number; y: number }
   /** Grid-fracture inset (eightbit) — keep props off the missing terrain. */
   fractureBand: number
+  /** Width occupied by the built-in streetscape or control strip. */
+  boardInset?: number
   nodes: { id: string; type: string; rect: Rect }[]
   groups: Rect[]
   /** Routed connection polylines (sampled points, world px). */
@@ -390,6 +392,121 @@ function hashStr(s: string): number {
     h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0
   }
   return h >>> 0
+}
+
+/** Sample the bounding cylinder at eight bearings. A sample behind the camera disqualifies the site. */
+function propBounds(view: ShowcaseView | undefined, x: number, z: number, scale: number, arch?: PropArchetype): Rect | null {
+  if (!view || !arch) return null
+  const m = view.viewProj
+  const r = arch.footprint * scale
+  const base = arch.zone === 'desk' ? view.deskY : 0
+  const top = base + (arch.height ?? 2 * arch.footprint) * scale
+  let bx0 = Infinity
+  let by0 = Infinity
+  let bx1 = -Infinity
+  let by1 = -Infinity
+  for (let k = 0; k < 8; k++) {
+    const a = (k * Math.PI) / 4
+    const px = x + r * Math.cos(a)
+    const pz = z + r * Math.sin(a)
+    for (const py of [base, top]) {
+      const cw = m[3] * px + m[7] * py + m[11] * pz + m[15]
+      if (cw <= 1e-6) return null
+      const sx = ((((m[0] * px + m[4] * py + m[8] * pz + m[12]) / cw) + 1) / 2) * view.viewport.width
+      const sy = ((1 - (m[1] * px + m[5] * py + m[9] * pz + m[13]) / cw) / 2) * view.viewport.height
+      bx0 = Math.min(bx0, sx)
+      bx1 = Math.max(bx1, sx)
+      by0 = Math.min(by0, sy)
+      by1 = Math.max(by1, sy)
+    }
+  }
+  return { x: bx0, y: by0, w: bx1 - bx0, h: by1 - by0 }
+}
+/** Inside the safe rect with a few px to spare. */
+const SAFE_MARGIN = 6
+const framedIn = (view: ShowcaseView | undefined, b: Rect | null): b is Rect =>
+  b !== null &&
+  view !== undefined &&
+  b.x >= view.safe.x + SAFE_MARGIN &&
+  b.y >= view.safe.y + SAFE_MARGIN &&
+  b.x + b.w <= view.safe.x + view.safe.w - SAFE_MARGIN &&
+  b.y + b.h <= view.safe.y + view.safe.h - SAFE_MARGIN
+
+function diagramOverlap(input: PlacementInput, segs: number[]): (b: Rect) => number {
+  const view = input.view
+  /** Cache the diagram projection on first use by a board or desk exhibit:
+   * each card's box from the paper (y 0, the slab top) to BOARD_SCREEN_LIFT
+   * over it, each label plate's box on the paper, and the cables sampled
+   * every ~10 units along their polylines. */
+  let diagram: { boxes: Rect[]; cable: { x: number; y: number }[] } | null = null
+  return (b: Rect): number => {
+    if (!view) return 0
+    if (!diagram) {
+      const m = view.viewProj
+      const toScreen = (px: number, py: number, pz: number): { x: number; y: number } | null => {
+        const cw = m[3] * px + m[7] * py + m[11] * pz + m[15]
+        if (cw <= 1e-6) return null
+        return {
+          x: ((((m[0] * px + m[4] * py + m[8] * pz + m[12]) / cw) + 1) / 2) * view.viewport.width,
+          y: ((1 - (m[1] * px + m[5] * py + m[9] * pz + m[13]) / cw) / 2) * view.viewport.height,
+        }
+      }
+      const boxOf = (r: Rect, lift: number): Rect | null => {
+        let bx0 = Infinity
+        let by0 = Infinity
+        let bx1 = -Infinity
+        let by1 = -Infinity
+        for (const px of [r.x, r.x + r.w]) {
+          for (const pz of [r.y, r.y + r.h]) {
+            for (const py of lift > 0 ? [0, lift] : [0]) {
+              const s = toScreen(px, py, pz)
+              if (!s) return null
+              bx0 = Math.min(bx0, s.x)
+              by0 = Math.min(by0, s.y)
+              bx1 = Math.max(bx1, s.x)
+              by1 = Math.max(by1, s.y)
+            }
+          }
+        }
+        return { x: bx0, y: by0, w: bx1 - bx0, h: by1 - by0 }
+      }
+      const boxes: Rect[] = []
+      for (const n of input.nodes) {
+        // the card's drawn body reaches 7 px past its 2D rect (the fit
+        // boxes' margin, placement.test's diagramOnScreen): grown by 8, or
+        // a tower foot a few px off the rect still rose over the plinth
+        // (seed 100199 once the greenery took the lamp's side first)
+        const r = n.rect
+        const bb = boxOf({ x: r.x - 8, y: r.y - 8, w: r.w + 16, h: r.h + 16 }, BOARD_SCREEN_LIFT)
+        if (bb) boxes.push(bb)
+      }
+      for (const r of input.avoid ?? []) {
+        const bb = boxOf(r, 0)
+        if (bb) boxes.push(bb)
+      }
+      const cable: { x: number; y: number }[] = []
+      for (let s = 0; s < segs.length; s += 4) {
+        const len = Math.hypot(segs[s + 2] - segs[s], segs[s + 3] - segs[s + 1])
+        const steps = Math.max(1, Math.ceil(len / 10))
+        for (let k = 0; k <= steps; k++) {
+          const t = k / steps
+          const p = toScreen(segs[s] + (segs[s + 2] - segs[s]) * t, 0, segs[s + 1] + (segs[s + 3] - segs[s + 1]) * t)
+          if (p) cable.push(p)
+        }
+      }
+      diagram = { boxes, cable }
+    }
+    let worst = 0
+    for (const d of diagram.boxes) {
+      const width = Math.min(d.x + d.w, b.x + b.w) - Math.max(d.x, b.x)
+      if (width <= 0) continue
+      const height = Math.min(d.y + d.h, b.y + b.h) - Math.max(d.y, b.y)
+      if (height > 0) worst = Math.max(worst, width * height / Math.min(d.w * d.h, b.w * b.h))
+      if (worst >= 1) return 1
+    }
+    if (diagram.cable.some((q) => q.x > b.x && q.x < b.x + b.w && q.y > b.y && q.y < b.y + b.h)) return 1
+    return worst
+  }
 }
 
 /** Deterministic auto-placement (see the module doc). */
@@ -597,7 +714,7 @@ export function placeDecor(input: PlacementInput): PlacedProp[] {
         return d >= 10 && d <= 34 ? 1 : 0
       }
       case 'edge':
-        return edgeD < 44 ? 1 : 0
+        return edgeD < 44 + (input.boardInset ? input.boardInset + a.footprint * a.scaleJitter[0] : 0) ? 1 : 0
       case 'corner': {
         const cornerD = Math.min(
           Math.hypot(cx - x0, cz - z0),
@@ -625,6 +742,7 @@ export function placeDecor(input: PlacementInput): PlacedProp[] {
   }
 
   // ── per-cell hashing (the stability core) ──
+  const overlap = diagramOverlap(input, segs)
   const candidates: (PlacedProp & { h: number; footprint: number; openPerson: boolean; connNear: boolean })[] = []
   for (const a of input.archetypes) {
     const aHash = hashStr(a.id)
@@ -665,7 +783,11 @@ export function placeDecor(input: PlacementInput): PlacedProp[] {
       ? Math.max(1, (((w + 2 * band) * (h + 2 * band) - w * h) / (DECOR_CELL * DECOR_CELL)) * 0.8 * DESK_SECTOR_MEAN)
       : Math.max(1, cols * rows * bandFraction * attractShare)
     const target = a.baseCount * densityMul * areaMul * a.weight
-    const p = Math.min(0.9, target / cellsInBand)
+    // The three one-off exhibits have few viable sites between a group
+    // rim and a street. Test all edge candidates, then keep the best
+    // seeded site under the usual clearance and per-archetype caps.
+    const exhibit = !deskZone && a.affinity === 'edge' && a.maxCount === 1
+    const p = exhibit ? 1 : Math.min(0.9, target / cellsInBand)
     // desk archetypes iterate an EXTENDED grid over the annulus; board cells
     // keep their exact 0-based indices, so board propIds stay stable
     const ext = deskZone ? Math.ceil((band + 10) / DECOR_CELL) : 0
@@ -701,6 +823,11 @@ export function placeDecor(input: PlacementInput): PlacedProp[] {
         // the jittered FINAL point must clear the blockers too — a cell whose
         // center is legal can still jitter into a card's label margin
         if (blocked(cx + jx, cz + jz)) continue
+        if (!deskZone && input.boardInset) {
+          const x = cx + jx - x0
+          const z = cz + jz - z0
+          if (Math.min(x, z, w - x, h - z) < input.boardInset + a.footprint * scale) continue
+        }
         if (a.clearance !== undefined && !keepsClear(a, cx + jx, cz + jz, a.footprint * scale)) continue
         if (deskZone && !offLamp(cx + jx, cz + jz, a.footprint * scale)) continue
         let rotY: number
@@ -715,6 +842,20 @@ export function placeDecor(input: PlacementInput): PlacedProp[] {
             : (((hJit >>> 24) & 0xff) / 255) * Math.PI * 2
         }
         const openPerson = !deskZone && a.affinity === 'open' && isPerson(a)
+        // Prioritise exhibits inside the fitted viewport, especially on
+        // small boards where the editor panels cover the outside corners.
+        let priority = hCell
+        if (exhibit) {
+          const box = propBounds(input.view, cx + jx, cz + jz, scale, a)
+          const near = cz > z0 + h * .72 || cx > x0 + w * .72
+          // A tall prop can hide a caption behind it even when the feet
+          // clear every card. Prefer a clear sightline over the front row.
+          const covered = box ? overlap(box) : 0
+          // Keep the best visible sites ahead of clipped ones. Use 1/16
+          // of a coverage unit each for the back row and seeded variation.
+          const clipped = framedIn(input.view, box) ? 0 : 1.25
+          priority = (covered + clipped + (near ? 0 : 1 / 16)) * 2 ** 30 + (hCell >>> 6)
+        }
         candidates.push({
           propId: `${a.id}:${ix}:${iz}`,
           archetypeId: a.id,
@@ -724,7 +865,7 @@ export function placeDecor(input: PlacementInput): PlacedProp[] {
           scale,
           onPlatform: !deskZone && onPlatformAt(cx + jx, cz + jz),
           onDesk: deskZone,
-          h: hCell,
+          h: priority,
           footprint: a.footprint * scale,
           openPerson,
           connNear: openPerson && connDist(cx + jx, cz + jz) <= PERSON_CLUSTER_R,
@@ -754,7 +895,11 @@ export function placeDecor(input: PlacementInput): PlacedProp[] {
    * keep the relaxed 0.6. */
   const wildIds = new Set(input.archetypes.filter((a) => isWildlife(a)).map((a) => a.id))
   const spacing = (aId: string, aFoot: number, aDesk: boolean, b: PlacedProp & { footprint: number }): number => {
-    if (!(aDesk && b.onDesk)) return (aFoot + b.footprint) * 0.6
+    if (!(aDesk && b.onDesk)) {
+      const full = !aDesk && !b.onDesk &&
+        (wildIds.has(aId) || wildIds.has(b.archetypeId) || aId === 'canada-flag' || b.archetypeId === 'canada-flag')
+      return (aFoot + b.footprint) * (full ? 1 : .6)
+    }
     return aFoot + b.footprint + (wildIds.has(aId) || wildIds.has(b.archetypeId) ? WILDLIFE_GAP : 0)
   }
   candidates.sort((a, b) => farLast(a) - farLast(b) || a.h - b.h || (a.propId < b.propId ? -1 : 1))
@@ -865,6 +1010,7 @@ export function placeDecor(input: PlacementInput): PlacedProp[] {
             if (blocked(fx, fz) || connDist(fx, fz) < CABLE_CLEAR) continue
             const scale = a.scaleJitter[0] + (((hJit >>> 16) & 0xff) / 255) * (a.scaleJitter[1] - a.scaleJitter[0])
             const footprint = a.footprint * scale
+            if (input.boardInset && Math.min(fx - x0, fz - z0, x0 + w - fx, z0 + h - fz) < input.boardInset + footprint) continue
             let collides = false
             for (const p of placed) {
               const minD = (footprint + p.footprint) * 0.6
@@ -970,106 +1116,10 @@ export function placeDecor(input: PlacementInput): PlacedProp[] {
     /** The prop's projected screen box at (x, z) — its bounding cylinder
      * (footprint radius, `height` tall) sampled at 8 bearings, base and top —
      * or null when any sample is behind the camera. */
-    const projectedBox = (x: number, z: number, scale: number, arch: PropArchetype | undefined = showcase): Rect | null => {
-      if (!view || !arch) return null
-      const m = view.viewProj
-      const r = arch.footprint * scale
-      const top = view.deskY + (arch.height ?? 2 * arch.footprint) * scale
-      let bx0 = Infinity
-      let by0 = Infinity
-      let bx1 = -Infinity
-      let by1 = -Infinity
-      for (let k = 0; k < 8; k++) {
-        const a = (k * Math.PI) / 4
-        const px = x + r * Math.cos(a)
-        const pz = z + r * Math.sin(a)
-        for (const py of [view.deskY, top]) {
-          const cw = m[3] * px + m[7] * py + m[11] * pz + m[15]
-          if (cw <= 1e-6) return null
-          const sx = ((((m[0] * px + m[4] * py + m[8] * pz + m[12]) / cw) + 1) / 2) * view.viewport.width
-          const sy = ((1 - (m[1] * px + m[5] * py + m[9] * pz + m[13]) / cw) / 2) * view.viewport.height
-          bx0 = Math.min(bx0, sx)
-          bx1 = Math.max(bx1, sx)
-          by0 = Math.min(by0, sy)
-          by1 = Math.max(by1, sy)
-        }
-      }
-      return { x: bx0, y: by0, w: bx1 - bx0, h: by1 - by0 }
-    }
-    /** Inside the safe rect with a few px to spare. */
-    const SAFE_MARGIN = 6
-    const framed = (b: Rect | null): b is Rect =>
-      b !== null &&
-      view !== undefined &&
-      b.x >= view.safe.x + SAFE_MARGIN &&
-      b.y >= view.safe.y + SAFE_MARGIN &&
-      b.x + b.w <= view.safe.x + view.safe.w - SAFE_MARGIN &&
-      b.y + b.h <= view.safe.y + view.safe.h - SAFE_MARGIN
-    /** The diagram on screen, for `clearOfBoard` pieces (built on first use):
-     * each card's box from the paper (y 0, the slab top) to BOARD_SCREEN_LIFT
-     * over it, each label plate's box on the paper, and the cables sampled
-     * every ~10 units along their polylines. */
-    let diagram: { boxes: Rect[]; cable: { x: number; y: number }[] } | null = null
-    const overDiagram = (b: Rect): boolean => {
-      if (!view) return false
-      if (!diagram) {
-        const m = view.viewProj
-        const toScreen = (px: number, py: number, pz: number): { x: number; y: number } | null => {
-          const cw = m[3] * px + m[7] * py + m[11] * pz + m[15]
-          if (cw <= 1e-6) return null
-          return {
-            x: ((((m[0] * px + m[4] * py + m[8] * pz + m[12]) / cw) + 1) / 2) * view.viewport.width,
-            y: ((1 - (m[1] * px + m[5] * py + m[9] * pz + m[13]) / cw) / 2) * view.viewport.height,
-          }
-        }
-        const boxOf = (r: Rect, lift: number): Rect | null => {
-          let bx0 = Infinity
-          let by0 = Infinity
-          let bx1 = -Infinity
-          let by1 = -Infinity
-          for (const px of [r.x, r.x + r.w]) {
-            for (const pz of [r.y, r.y + r.h]) {
-              for (const py of lift > 0 ? [0, lift] : [0]) {
-                const s = toScreen(px, py, pz)
-                if (!s) return null
-                bx0 = Math.min(bx0, s.x)
-                by0 = Math.min(by0, s.y)
-                bx1 = Math.max(bx1, s.x)
-                by1 = Math.max(by1, s.y)
-              }
-            }
-          }
-          return { x: bx0, y: by0, w: bx1 - bx0, h: by1 - by0 }
-        }
-        const boxes: Rect[] = []
-        for (const n of input.nodes) {
-          // the card's drawn body reaches 7 px past its 2D rect (the fit
-          // boxes' margin, placement.test's diagramOnScreen): grown by 8, or
-          // a tower foot a few px off the rect still rose over the plinth
-          // (seed 100199 once the greenery took the lamp's side first)
-          const r = n.rect
-          const bb = boxOf({ x: r.x - 8, y: r.y - 8, w: r.w + 16, h: r.h + 16 }, BOARD_SCREEN_LIFT)
-          if (bb) boxes.push(bb)
-        }
-        for (const r of input.avoid ?? []) {
-          const bb = boxOf(r, 0)
-          if (bb) boxes.push(bb)
-        }
-        const cable: { x: number; y: number }[] = []
-        for (let s = 0; s < segs.length; s += 4) {
-          const len = Math.hypot(segs[s + 2] - segs[s], segs[s + 3] - segs[s + 1])
-          const steps = Math.max(1, Math.ceil(len / 10))
-          for (let k = 0; k <= steps; k++) {
-            const t = k / steps
-            const p = toScreen(segs[s] + (segs[s + 2] - segs[s]) * t, 0, segs[s + 1] + (segs[s + 3] - segs[s + 1]) * t)
-            if (p) cable.push(p)
-          }
-        }
-        diagram = { boxes, cable }
-      }
-      if (diagram.boxes.some((d) => d.x < b.x + b.w && d.x + d.w > b.x && d.y < b.y + b.h && d.y + d.h > b.y)) return true
-      return diagram.cable.some((q) => q.x > b.x && q.x < b.x + b.w && q.y > b.y && q.y < b.y + b.h)
-    }
+    const projectedBox = (x: number, z: number, scale: number, arch: PropArchetype | undefined = showcase) =>
+      propBounds(view, x, z, scale, arch)
+    const framed = (b: Rect | null): b is Rect => framedIn(view, b)
+
     // Two window tiers, projection-scanned on the probe geometry:
     //  • primary  — tz ∈ [.32, .38]: above the floating canvas toolbar
     //    (which parks over the W band at screen ~340-390 × 225-505), below
@@ -1350,7 +1400,7 @@ export function placeDecor(input: PlacementInput): PlacedProp[] {
           if (offSlab && !standsClear(a, fx, fz, footprint)) continue
           const box = projectedBox(fx, fz, scale, a)
           if (!framed(box)) continue
-          if (a.clearOfBoard && overDiagram(box)) continue
+          if (a.clearOfBoard && overlap(box) > 0) continue
           cells.push({
             cand: {
               propId: `${a.id}:${ix}:${iz}`,
@@ -1605,7 +1655,7 @@ export function placeDecor(input: PlacementInput): PlacedProp[] {
         const b = projectedBox(p.x, p.z, p.scale, piece)
         return (
           framed(b) &&
-          !(piece.clearOfBoard && overDiagram(b)) &&
+          !(piece.clearOfBoard && overlap(b) > 0) &&
           standsClear(piece, p.x, p.z, piece.footprint * p.scale) &&
           qualifiesAt(b.y + b.h, sep(b), 0.5) &&
           !tiers[0].keepOff.some((o) => meet(b, o))

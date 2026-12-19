@@ -25,7 +25,10 @@ import { cyberpunkSkinLight } from '../skins/cyberpunkSkinLight'
 import { eightBitSkin } from '../skins/eightBitSkin'
 import { eightBitSkinDark } from '../skins/eightBitSkinDark'
 import { defaultSkin } from '../skins/defaultSkin'
-import { drumFaceColor, nodeWallColors, resolve3dPalette } from './palette'
+import { studioSkin } from '../skins/studioSkin'
+import { studioSkinDark } from '../skins/studioSkinDark'
+import { CITY_SUN, cityLighting } from './decor/cityShade'
+import { contrastRatio, drumFaceColor, nodeWallColors, parseColor, resolve3dPalette } from './palette'
 
 describe('sanitizeLighting3d (PBR migration — the lit-profile gate)', () => {
   it('drops the whole block on an unknown or missing preset (theme stays unlit)', () => {
@@ -164,7 +167,38 @@ describe('themeFor3d (official plugin → sanitized Theme3dSource)', () => {
     expect(themeFor3d(defaultSkin)).toBeNull()
   })
 
-  it('cyberpunk: environment + edge-glow cards + spinning drums', () => {
+  it('keeps Studio dark surfaces on the warm UI ramp under the city lights', () => {
+    const p = resolve3dPalette(studioSkinDark)
+    const stone = p.studioNight!
+    const rig = themeFor3d(studioSkinDark)!.environment!.lighting!
+    const city = cityLighting(rig, p)
+    expect(city.sun).toEqual({ ...rig.sun, ...CITY_SUN })
+    expect(city.ambient).toEqual(rig.ambient)
+    expect(city.shadows).toEqual(rig.shadows)
+    for (const css of [p.floorBg, p.platformFill, p.tagBg, stone.face, stone.external,
+      stone.edge, stone.paper, city.sun!.color!, city.ambient!.skyColor!, city.ambient!.groundColor!]) {
+      const { r, g, b } = parseColor(css)!
+      expect(r, css).toBeGreaterThanOrEqual(g)
+      expect(g, css).toBeGreaterThanOrEqual(b)
+      expect(r - b, css).toBeLessThan(18)
+    }
+    const onCanvas = (color: string) => contrastRatio(color, studioSkinDark.canvas.bg)
+    expect(onCanvas(p.tagBg)).toBeGreaterThan(onCanvas(p.floorBg))
+    expect(onCanvas(stone.face)).toBeGreaterThan(onCanvas(stone.external))
+    expect(onCanvas(stone.external)).toBeGreaterThan(onCanvas(p.floorBg))
+    expect(contrastRatio(studioSkinDark.objects.system.text, stone.face)).toBeGreaterThan(4.5)
+  })
+
+  it('preserves the daylight and Neon City light rigs when leaving Studio dark', () => {
+    for (const skin of [studioSkin, cyberpunkSkin]) {
+      const p = resolve3dPalette(skin)
+      expect(p.studioNight).toBeNull()
+      const rig = themeFor3d(skin)!.environment!.lighting!
+      expect(cityLighting(rig, p).sun?.color).toBe(p.dark ? '#abbcff' : '#FFD3A1')
+    }
+  })
+
+  it('cyberpunk: lit instruments and rim light with stationary shadow casters', () => {
     const t = themeFor3d(cyberpunkSkin)!
     expect(t.environment?.background).toEqual({ top: '#14141F', bottom: '#040407' })
     expect(t.environment?.shading?.wallMix).toBeCloseTo(1.25, 6)
@@ -172,15 +206,16 @@ describe('themeFor3d (official plugin → sanitized Theme3dSource)', () => {
       id: 'a', type: 'app', name: 'API', fill: '#101014',
       selected: false, external: false, zBase: 0, zTop: 8,
     })!
-    expect(card.edgeGlow).toEqual({ color: '#00F0FF', width: 1.6 })
+    expect(t.environment?.lighting?.preset).toBe('studio')
+    expect(card.edgeGlow).toEqual({ color: '#00F0FF', width: .65 })
     expect(card.spin).toBeUndefined()
     const store = t.objectSpec({
       id: 'db', type: 'store', name: 'DB', fill: '#101014',
       selected: true, external: false, zBase: 0, zTop: 64,
     })!
     expect(store.edgeGlow!.color).toBe('#FCEE0A') // selected = yellow rim
-    expect(store.spin).toEqual({ speed: 10 })
-    expect(t.floorSpec({ bounds: { x: 0, y: 0, w: 100, h: 100 }, dark: true })?.gridColor).toBe('#2A4A55')
+    expect(store.spin).toBeUndefined()
+    expect(t.floorSpec({ bounds: { x: 0, y: 0, w: 100, h: 100 }, dark: true })?.gridColor).toBe('#1E1820')
   })
 
   it('cyberpunk LIGHT variant: own environment + techwear accents (per-appearance pack)', () => {

@@ -26,6 +26,25 @@ export const graffitiSkin: SkinConfig = {
     bg: '#FFFFFF',
     grid: '#E8E8E8',
   },
+  three: {
+    floorBg: '#F3E9D5',
+    floorGrid: '#A9957D',
+    tagBg: '#FFF4DB',
+    environment: {
+      background: { top: '#E0C9A6', bottom: '#F3E9D6' },
+      lighting: {
+        preset: 'studio',
+        toneMapping: 'neutral',
+        exposure: 1.07,
+        sun: { color: '#FFF2DE', intensity: 1.82, azimuthDeg: -72, elevationDeg: 40 },
+        ambient: { skyColor: '#FFFCF8', groundColor: '#B89B80', intensity: 1.02 },
+        ibl: { intensity: .34 },
+        shadows: { enabled: true, opacity: .64, mapSize: 2048 },
+        material: { roughness: .84, clearcoat: .04, metalness: 0 },
+        bloom: { strength: .18, threshold: 1 },
+      },
+    },
+  },
   objects: {
     actor: {
       fill: '#FFFFFF',

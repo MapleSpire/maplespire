@@ -33,10 +33,10 @@ export function resolvePerspectiveBarLayout(
   leftSidebarOpen: boolean,
   rightSidebarOpen: boolean,
   canvasViewMode: '2d' | '3d',
+  controlReserve = 232,
 ) {
   const left = leftSidebarOpen ? 340 : 14
   const panelRight = rightSidebarOpen ? 338 : 12
-  const controlReserve = 232
   const inlineRight = panelRight + controlReserve
   const inlineWidth = viewportWidth - left - inlineRight
   const stacked = inlineWidth < 340

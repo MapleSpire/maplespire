@@ -439,18 +439,17 @@ export const DECOR_PACKS: DecorPackMeta[] = [
         id: 'server-rack',
         asset: 'server-rack',
         footprint: 18,
-        affinity: 'near-node',
-        attractTypes: ['store'],
-        weight: 1,
-        scaleJitter: [0.95, 1.05],
-        // face the drum it serves — 'grid' could turn the blank back to the
-        // camera and hide the slots/LED money face
-        rotation: 'face-nearest-node',
-        baseCount: 4,
+        clearance: 20,
+        affinity: 'edge',
+        weight: 1.15,
+        scaleJitter: [1.12, 1.25],
+        rotation: 'grid',
+        baseCount: 7,
       },
       {
         id: 'cable-spool',
         asset: 'cable-spool',
+        clearance: 8,
         footprint: 14,
         affinity: 'edge',
         // kept low: the pack must read racks-first, spools second
@@ -462,6 +461,7 @@ export const DECOR_PACKS: DecorPackMeta[] = [
       {
         id: 'supply-crate',
         asset: 'supply-crate',
+        clearance: 10,
         footprint: 13,
         affinity: 'open',
         weight: 0.7,
@@ -479,9 +479,10 @@ export const DECOR_PACKS: DecorPackMeta[] = [
         id: 'tree-round',
         asset: 'tree-round',
         footprint: 16,
-        affinity: 'corner',
-        weight: 1,
-        scaleJitter: [0.85, 1.2],
+        clearance: 9,
+        affinity: 'edge',
+        weight: 1.3,
+        scaleJitter: [1.14, 1.58],
         rotation: 'random-y',
         baseCount: 4,
       },
@@ -489,9 +490,10 @@ export const DECOR_PACKS: DecorPackMeta[] = [
         id: 'tree-tall',
         asset: 'tree-tall',
         footprint: 12,
+        clearance: 7,
         affinity: 'edge',
-        weight: 0.9,
-        scaleJitter: [0.85, 1.25],
+        weight: 1.2,
+        scaleJitter: [1.12, 1.55],
         rotation: 'random-y',
         baseCount: 6,
       },
@@ -499,9 +501,10 @@ export const DECOR_PACKS: DecorPackMeta[] = [
         id: 'planter-shrub',
         asset: 'planter-shrub',
         footprint: 11,
+        clearance: 7,
         affinity: 'open',
-        weight: 0.6,
-        scaleJitter: [0.9, 1.1],
+        weight: 1.25,
+        scaleJitter: [1.25, 1.5],
         rotation: 'grid',
         baseCount: 4,
       },
@@ -721,6 +724,29 @@ export function getDecorPack(packId: string | null | undefined): DecorPackMeta |
   // packId is optional on SceneDecor3D — tray/background-only decors have none
   if (!packId) return null
   return DECOR_PACKS.find((p) => p.id === packId) ?? null
+}
+
+/** The drafting desk is life-size. In town the wildlife and flag become
+ * plaza exhibits inside the circuit so they can be read at diagram fit.
+ * A bare backdrop has no surface for desk tools outside the slab. */
+export function sceneArchetypes(pack: DecorPackMeta, world: 'city' | 'workbench' | 'studio' | 'void', bench: boolean): PropArchetype[] {
+  const props: PropArchetype[] = []
+  for (const a of pack.archetypes) {
+    if (a.zone === 'desk') {
+      if (pack.id !== 'canadiana') continue
+      if (world === 'workbench') props.push(a)
+      else if (a.id === 'moose' || a.id === 'beaver' || a.id === 'canada-flag') {
+        const size = a.id === 'beaver' ? 1.45 : a.id === 'moose' ? 1 : .94
+        props.push({ ...a, zone: 'board', affinity: 'edge', nearBand: false,
+          clearance: 12, baseCount: 18, weight: 1, maxCount: 1, scaleJitter: [size, size] })
+      } else if (world === 'city' && a.cityScale !== undefined) props.push(a)
+    } else if (world === 'city' && a.id.startsWith('person-')) {
+      props.push({ ...a, scaleJitter: [a.scaleJitter[0] * .78, a.scaleJitter[1] * .78],
+        baseCount: a.id === 'person-pair' ? 7 : a.baseCount })
+    } else props.push(a)
+  }
+  if (bench) props.push(...DESK_ARCHETYPES.filter((p) => p.id.startsWith('desk-')))
+  return props
 }
 
 /**

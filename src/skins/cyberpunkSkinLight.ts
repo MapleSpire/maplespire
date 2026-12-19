@@ -34,16 +34,25 @@ export const cyberpunkSkinLight: SkinConfig = {
     bg: '#E4F1F4',
     grid: '#CBE2E9',
   },
-  // 3D board (declarative layer): bright techwear studio — porcelain
-  // slab under a soft cyan-white gradient sky, with a cool cyan underglow.
+  // Light instrument panel under a soft cyan-white gradient sky.
   three: {
-    floorBg: '#F2F8FA',
-    floorGrid: '#BBD9E2',
+    floorBg: '#B8BAB8',
+    floorGrid: '#727477',
     floorBorder: '#9FC4D0',
-    shadowColor: 'rgba(22, 192, 224, 0.20)',
+    shadowColor: 'rgba(17, 15, 33, 0.36)',
     environment: {
       background: { top: '#F4FAFC', bottom: '#D3E7EC' },
       shading: { wallMix: 0.85 },
+      lighting: {
+        preset: 'studio',
+        exposure: 1.08,
+        sun: { color: '#FFE1B6', intensity: 2.6, azimuthDeg: -126, elevationDeg: 36 },
+        ambient: { skyColor: '#DBE8FF', groundColor: '#9A859A', intensity: .46 },
+        ibl: { intensity: .3 },
+        shadows: { enabled: true, opacity: .85, mapSize: 2048 },
+        material: { roughness: .47, metalness: .1, clearcoat: .36 },
+        bloom: { strength: .24, threshold: 1 },
+      },
     },
   },
   objects: {

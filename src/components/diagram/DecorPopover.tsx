@@ -12,10 +12,11 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Sprout } from 'lucide-react'
 import { cn } from '../../lib/utils'
+import { FloatingPicker } from '../ui/floating-picker'
 import { useModelStore } from '../../stores/modelStore'
 import { DECOR_PACKS } from '../../canvas3d/decor/registry'
 import { BACKGROUNDS_3D, BOARD_STYLES_3D } from '../../canvas3d/decor/decorSpec'
@@ -32,28 +33,16 @@ import type { SceneDecor3D } from '../../canvas3d/decor/decorSpec'
 export function DecorPopover({ diagramId }: { diagramId: string }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const wrapRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const sceneDecor = useModelStore(
     (s) => s.diagrams.find((d) => d.id === diagramId)?.sceneDecor,
   ) as SceneDecor3D | undefined
   const setDiagramSceneDecor = useModelStore((s) => s.setDiagramSceneDecor)
 
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('pointerdown', onDown)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('pointerdown', onDown)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [open])
-
+  const close = () => {
+    setOpen(false)
+    triggerRef.current?.focus()
+  }
   const density = sceneDecor?.density ?? 'normal'
   // A decor doc must carry at least one of the three free choices — an empty
   // husk is cleared to null so the doc field disappears entirely.
@@ -65,7 +54,7 @@ export function DecorPopover({ diagramId }: { diagramId: string }) {
   const pick = (packId: string | null) => {
     // picking a pack closes the popover — the board is the feedback; density
     // and shuffle keep it open for quick tuning
-    setOpen(false)
+    close()
     if (!packId) {
       // 'None' removes ONLY the pack — tray/background choices survive
       const next: SceneDecor3D = { ...(sceneDecor ?? {}) }
@@ -89,32 +78,37 @@ export function DecorPopover({ diagramId }: { diagramId: string }) {
   }
 
   return (
-    <div ref={wrapRef} className="relative">
+    <>
       <button
+        ref={triggerRef}
+        type="button"
         data-testid="decor-open"
         onClick={() => setOpen((v) => !v)}
         title={t('view3d.decor.button')}
-        aria-pressed={open}
+        aria-haspopup="dialog"
+        aria-expanded={open}
         className={cn(
-          'ml-0.5 flex h-8 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold',
+          'ml-0.5 flex h-8 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold max-xl:w-8 max-xl:px-0',
           sceneDecor ? 'text-accent' : 'text-fg-secondary',
           'hover:bg-surface-50',
         )}
       >
         <Sprout className="h-3.5 w-3.5" />
-        {t('view3d.decor.button')}
+        <span className="max-xl:sr-only">{t('view3d.decor.button')}</span>
       </button>
-      {open && (
-        <div
-          data-testid="decor-popover"
-          className="absolute bottom-10 right-0 w-72 rounded-xl border border-line bg-surface-100 p-3 shadow-lg"
-        >
-          <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">
-            {t('view3d.decor.title')}
-          </div>
+      <FloatingPicker
+        isOpen={open}
+        title={t('view3d.decor.title')}
+        onClose={close}
+        triggerRef={triggerRef}
+        testId="decor-popover"
+        className="max-h-[calc(100dvh-2rem)] w-72"
+      >
+        {open && <div className="min-h-0 overflow-y-auto p-3">
           <div className="grid grid-cols-2 gap-1.5">
             <button
               data-testid="decor-pack-none"
+              data-autofocus={!sceneDecor?.packId || undefined}
               onClick={() => pick(null)}
               className={cn(
                 'rounded-lg border px-2.5 py-2 text-left text-[12px] transition-all',
@@ -129,6 +123,7 @@ export function DecorPopover({ diagramId }: { diagramId: string }) {
               <button
                 key={pack.id}
                 data-testid={`decor-pack-${pack.id}`}
+                data-autofocus={sceneDecor?.packId === pack.id || undefined}
                 onClick={() => pick(pack.id)}
                 className={cn(
                   'rounded-lg border px-2.5 py-2 text-left text-[12px] transition-all',
@@ -218,8 +213,8 @@ export function DecorPopover({ diagramId }: { diagramId: string }) {
               </button>
             </>
           )}
-        </div>
-      )}
-    </div>
+        </div>}
+      </FloatingPicker>
+    </>
   )
 }

@@ -13,6 +13,10 @@
 // GNU Affero General Public License for more details.
 
 import * as THREE from 'three'
+import { finishUV, type StudioFinish } from './studioRelief'
+import { miniatureMesh } from './miniatureMesh'
+import { dressPlanting, LEAF_SPAN, LEAF_U, LEAF_V } from './foliage'
+import { applyCityShade, bakeCityShade, type CityShade } from './cityShade'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import {
   dressCityMaterial,
@@ -24,6 +28,7 @@ import {
   facadeBoxUV,
   flatUV,
   PAVE_U0,
+  type CityAtlas,
   type FacadeStyle,
 } from './cityFacade'
 import { decorAsset, type DecorAsset } from './glbAssets'
@@ -65,7 +70,7 @@ import { decorAsset, type DecorAsset } from './glbAssets'
  * the hole on at least one axis (testable without unpicking merges).
  *
  * Quality pass "city" (2026-10-10): every city part samples ONE shared
- * facade atlas (cityFacade.ts) in the desk's program — window grids and
+ * facade layout (cityFacade.ts) across all bands — window grids and
  * floor bands on every block, gravel roofs, granite setts, the river's
  * gloss — plus Montréal roofs (water tanks, mansards, pitched roofs),
  * parish churches, City Hall flying the flag, autumn maples, and the civic
@@ -127,10 +132,77 @@ function tint(geo: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeomet
   return flatUV(paint(geo, color))
 }
 
-/** A parapet CAP: a slab over the whole roof whose top face is the atlas's
- * gravel-roof block (dark rim = the parapet's inner shadow) and whose sides
- * are the plain trim. The cap is what the camera sees of a flat roof, so a
- * pale cap made every cream walk-up read as a blank carton lid. */
+/** A box face is two triangles with four native UV corners. Keep roof
+ * equipment in its existing band and sample the appropriate Blender tile. */
+function detailFace(g: THREE.BufferGeometry, face: number, finish: StudioFinish, across = 1): void {
+  const uv = g.attributes.uv
+  for (let k = 0; k < 4; k++) {
+    uv.setXY(face * 4 + k, ...finishUV(finish, (k % 2) * across, k < 2 ? 1 : 0))
+  }
+}
+
+function rooftopBox(w: number, h: number, d: number, kind: 'fan' | 'skylight' | 'roof'): THREE.BufferGeometry {
+  const g = tint(new THREE.BoxGeometry(w, h, d), new THREE.Color(kind === 'skylight' ? 0xc6b499 : 0xd0c8b6))
+  detailFace(g, 2, kind)
+  if (kind !== 'skylight') {
+    for (const face of [0, 1, 4, 5]) detailFace(g, face, 'louvres', Math.min(6, Math.ceil((face < 2 ? d : w) / h * .48)))
+  }
+  return g
+}
+
+interface CityLot { x: number; z: number; w: number; d: number }
+
+/** A second street can meet an occupied corner, especially during the
+ * minimum-coverage pass. Try the nearest free edge in either direction
+ * without changing the random sequence or sliding more than one lot. */
+export function frontageOffsets(lot: CityLot, alongX: boolean, taken: readonly CityLot[], step: number): number[] {
+  const blocked: Array<[number, number]> = []
+  for (const other of taken) {
+    const dx = other.x - lot.x, dz = other.z - lot.z
+    const xGap = (other.w + lot.w) * .5 + 4, zGap = (other.d + lot.d) * .5 + 4
+    if (alongX ? Math.abs(dz) >= zGap : Math.abs(dx) >= xGap) continue
+    const delta = alongX ? dx : dz
+    const edge = alongX ? xGap : zGap
+    blocked.push([delta - edge, delta + edge])
+  }
+  const free = (at: number) => !blocked.some(([min, max]) => at > min && at < max)
+  if (free(0)) return [0]
+  return blocked.flat().filter(at => Math.abs(at) <= step && free(at)).sort((a, b) => Math.abs(a) - Math.abs(b))
+}
+
+/** The small street-front houses and the rows behind them use separate
+ * placement passes. Reserve both eaves, then trim only the back lot. */
+export function setbackLot(lot: CityLot, front: readonly CityLot[]): CityLot {
+  const gap = 3
+  for (const other of front) {
+    const dx = lot.x - other.x
+    const dz = lot.z - other.z
+    const overX = (lot.w + other.w) * .5 + gap - Math.abs(dx)
+    const overZ = (lot.d + other.d) * .5 + gap - Math.abs(dz)
+    if (overX <= 0 || overZ <= 0) continue
+    if (overX / lot.w < overZ / lot.d) {
+      lot = { ...lot, x: lot.x + (dx < 0 ? -1 : 1) * overX * .5, w: lot.w - overX }
+    } else {
+      lot = { ...lot, z: lot.z + (dz < 0 ? -1 : 1) * overZ * .5, d: lot.d - overZ }
+    }
+    if (lot.w < 7 || lot.d < 7) break
+  }
+  return lot
+}
+
+/** Project each plane of a hipped or pitched roof along its own eaves. */
+function tileSlopes(g: THREE.BufferGeometry, tone: THREE.Color): THREE.BufferGeometry {
+  const { position, normal, uv } = g.attributes
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i)
+    if (normal.getY(i) < .01) continue
+    const flat = normal.getY(i) > .99
+    const along = Math.abs(normal.getZ(i)) > .1 ? x : z
+    uv.setXY(i, ...finishUV('slate', 3 + along/24, 4 + (flat ? x/24 : y/10)))
+  }
+  return paint(g, tone)
+}
+
 function capBox(w: number, h: number, d: number, color: THREE.Color): THREE.BufferGeometry {
   const g = tint(new THREE.BoxGeometry(w, h, d), color)
   const uv = g.getAttribute('uv') as THREE.BufferAttribute
@@ -140,6 +212,7 @@ function capBox(w: number, h: number, d: number, color: THREE.Color): THREE.Buff
   uv.setXY(9, R.u1, R.v1)
   uv.setXY(10, R.u0, R.v0)
   uv.setXY(11, R.u1, R.v0)
+  for (const face of [0, 1, 4, 5]) detailFace(g, face, 'cornice', Math.min(6, Math.round((face < 2 ? d : w) / 8)))
   return g
 }
 
@@ -271,18 +344,18 @@ const CITY = {
   slate: new THREE.Color('#8B8E99'),
   sage: new THREE.Color('#8C9E8B'),
   roof: new THREE.Color('#6E655B'),
-  leafA: new THREE.Color('#8FA97E'),
-  leafB: new THREE.Color('#7C9A6C'),
+  leafA: new THREE.Color('#859545'),
+  leafB: new THREE.Color('#557032'),
   mount: new THREE.Color('#6F8F60'),
   rock: new THREE.Color('#8A7866'),
   cross: new THREE.Color('#F5F2EA'),
   deck: new THREE.Color('#C9BBA6'),
-  trunk: new THREE.Color('#8A6F52'),
+
   lawn: new THREE.Color('#97A97E'),
   pad: new THREE.Color('#A9A092'),
   plaza: new THREE.Color('#C6BEAB'),
   apron: new THREE.Color('#B7AA92'),
-  street: new THREE.Color('#8A7F6C'),
+  street: new THREE.Color('#696160'),
   wet: new THREE.Color('#39434B'),
   skin: new THREE.Color('#D8B48E'),
   // Montréal walk-up stock (user ask "design Montréalais"): warm brick
@@ -303,9 +376,9 @@ const CITY = {
   tank: new THREE.Color('#7A5B43'),
   terracotta: new THREE.Color('#985A46'),
   // autumn maples (round crowns only — the cones stay evergreen)
-  mapleRed: new THREE.Color('#B5442E'),
-  mapleOrange: new THREE.Color('#C9762F'),
-  mapleGold: new THREE.Color('#C49B3E'),
+  mapleRed: new THREE.Color('#BD6130'),
+  mapleOrange: new THREE.Color('#B18737'),
+  mapleGold: new THREE.Color('#A6A141'),
   // the civic plaza podium under the board (buildCityPodium)
   granite: new THREE.Color('#C3BDB0'),
   graniteCap: new THREE.Color('#D8D3C8'),
@@ -350,6 +423,7 @@ type Band = 'north' | 'south' | 'east' | 'west'
 const BAND_ORDER: Band[] = ['north', 'south', 'east', 'west']
 
 export interface CityBackgroundOpts {
+  sun?: { azimuthDeg?: number; elevationDeg?: number }
   /** Desk-zone rect the BOARD owns — center (x, z) + full size (w, h) in
    * world units. Nothing is placed inside it (plus a street margin). */
   hole: { x: number; z: number; w: number; h: number }
@@ -372,6 +446,7 @@ export function buildCityBackground(opts: CityBackgroundOpts): BackgroundBuild {
  * (seeded LCG), so it can be cached per seed and re-dressed with fresh
  * materials on every rebuild (`assembleCityBackground`). */
 export interface CityGeometry {
+  shade?: CityShade
   parts: Array<{ geometry: THREE.BufferGeometry; tag: string }>
   /** Where the river went (test seam): the part it was merged into and its
    * banks' z span; null when the ring had no room for one. */
@@ -470,16 +545,22 @@ export function buildCityGeometrySliced(
 export function assembleCityBackground(
   geom: CityGeometry,
   makeMat: MakeMat,
-  opts: { sharedGeometry?: boolean } = {},
+  opts: { sharedGeometry?: boolean; evening?: boolean; style?: string } = {},
 ): BackgroundBuild {
   const group = new THREE.Group()
   // ONE vertex-colored matte material serves every part, the river included
   // (white css so the baked tones show verbatim — litSurface convention;
   // vertexColors is load-bearing: without it the river's baked tone drift
   // silently drops and the run reads as one flat band, round 4 sev5),
-  // dressed with the facade atlas: the desk's own feature set, so it links
-  // no new program. The river's gloss is its water texel (cityFacade.ts).
-  const cityMat = cityMaterial(makeMat)
+  // A sunlit city adds the shared relief array and static shadow map.
+  // The river's gloss is its water texel in either atlas layout.
+  const cityMat = cityMaterial(makeMat, geom.shade ? 'strip' : 'full')
+  if (geom.shade) {
+    applyCityShade(cityMat, geom.shade, false, opts.evening, opts.style)
+    if (!opts.sharedGeometry) cityMat.addEventListener('dispose', () => geom.shade?.map.dispose())
+  } else {
+    dressPlanting(cityMat)
+  }
   for (const part of geom.parts) {
     const mesh = new THREE.Mesh(part.geometry, cityMat)
     mesh.castShadow = false
@@ -493,7 +574,7 @@ export function assembleCityBackground(
   // entry is pushed in the same call that pushes its geometry.
   group.userData.streetLife = geom.streetLife
   // Montréal-fabric manifest (walk-ups / cornices / roof treatments /
-  // staircase prisms) — same test-seam contract.
+  // staircases) — same test-seam contract.
   group.userData.cityFabric = geom.fabric
   group.userData.cityRiver = geom.river
   group.userData.cityMount = geom.mount
@@ -510,14 +591,15 @@ export function assembleCityBackground(
  * (tp3-city-iter3/4). Lowering this material's envMapIntensity to 0.55 was
  * tried and measured NOTHING (79.8 / 31.6 at 1.0, tp3-city-env1), so the
  * environment stays at three's default. */
-export function cityMaterial(makeMat: MakeMat): THREE.Material {
+export function cityMaterial(makeMat: MakeMat, mode: CityAtlas): THREE.Material {
   const mat = makeMat('decor', '#FFFFFF', { vertexColors: true, roughness: 0.88 })
-  dressCityMaterial(mat)
+  dressCityMaterial(mat, mode)
   return mat
 }
 
 /** Release a city geometry's buffers (cache eviction / scene dispose). */
 export function disposeCityGeometry(geom: CityGeometry): void {
+  geom.shade?.map.dispose()
   for (const p of geom.parts) p.geometry.dispose()
 }
 
@@ -548,7 +630,7 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
   const LIFE_K = 0.7 / K
   const VEH_K = 0.85 / K
   // the shared facade atlas (once per page), in row strips like the rest
-  yield* facadeAtlasSteps()
+  yield* facadeAtlasSteps(opts.sun ? 'strip' : 'full')
   const rnd = lcg(seed)
   /** Advance the LCG by `n` draws without using them. The old window cells
    * drew one roll per cell; the atlas replaced the cells, and burning the
@@ -559,14 +641,9 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
     for (let i = 0; i < n; i++) rnd()
   }
   const site = (x: number, z: number, salt: number): number => siteHash(x, z, seed, salt)
-  // Critique #6 sev6: the engine's key light rides azimuth −55° / elevation
-  // 38° (lighting.ts: position = (cos el·sin az, sin el, cos el·cos az)),
-  // i.e. the sun stands in the −x/+z quadrant. The unlit background meshes
-  // never receive its shadows, so an evenly-toned city reads lifeless — the
-  // bands therefore BAKE a matching low-frequency sun-side value ramp
-  // (+24% up-sun, −24% down-sun, applied post-merge in addMerged) so the
-  // baked grading agrees with the real shading on the board.
-  const sunAz = (-55 * Math.PI) / 180
+  // Match the low-frequency vertex grade to the key light used by the
+  // projected city shadows. Standalone previews keep the default studio sun.
+  const sunAz = ((opts.sun?.azimuthDeg ?? -55) * Math.PI) / 180
   const sunX = Math.sin(sunAz)
   const sunZ = Math.cos(sunAz)
   // ONE street's worth of gap between the board zone and the first blocks —
@@ -586,7 +663,7 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
   // maquette cell keeps the pitch (and the cluster archetypes) it had at
   // K = 1, so a world cell — its blocks and the street between them — is
   // K times wider (city scale: "building footprints … ~2-2.5x")
-  const step = Math.max(70, opts.radius / 15)
+  const step = Math.max(70, opts.radius / 17)
   const half = step / 2 - 12
   const bands: Record<Band, THREE.BufferGeometry[]> = { north: [], south: [], east: [], west: [] }
   let tris = 0
@@ -687,7 +764,8 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
       // the setback storey wears its block's grid too (one floor of it)
       facadeBlock(band, wx + bw * 0.07, wz - bd * 0.06, bw * 0.66, sh, bd * 0.66, shade.clone().multiplyScalar(0.93), style, bayW, storeys(sh), baseY + h)
     } else if (h > 12 && roofRoll < 0.58) {
-      const unit = tint(new THREE.BoxGeometry(bw * 0.3, 3.2, bd * 0.3), CITY.roof)
+      const span = Math.min(bw, bd) * .32
+      const unit = rooftopBox(span, 3.2, span, 'fan')
       unit.translate(wx + bw * 0.18, baseY + h + 1.6, wz - bd * 0.14)
       push(band, unit)
     } else {
@@ -698,7 +776,7 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
       const k = site(wx, wz, 2)
       if (style !== 'tower' && h < 20 && k < 0.45) {
         const rise = Math.min(bw, bd) * 0.32
-        const roof = tint(gableRoof(bw + 1.2, bd + 1.2, rise), (k < 0.2 ? CITY.slateRoof : CITY.terracotta).clone())
+        const roof = tileSlopes(gableRoof(bw + 1.2, bd + 1.2, rise), (k < 0.2 ? CITY.slateRoof : CITY.terracotta).clone())
         roof.translate(wx, baseY + h + 0.4, wz)
         push(band, roof)
         fabric.pitched++
@@ -759,17 +837,19 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
    * of the short side), flat top — greystone Montréal's roof. */
   function mansard(band: Band, x: number, z: number, w: number, d: number, y: number, tone: THREE.Color): void {
     const rise = Math.min(7, Math.min(w, d) * 0.26)
-    const roof = tint(hipRoof(w + 1.4, d + 1.4, rise, Math.min(w, d) * 0.22), tone.clone())
+    const roof = tileSlopes(hipRoof(w + 1.4, d + 1.4, rise, Math.min(w, d) * 0.22), tone.clone())
     roof.translate(x, y, z)
     push(band, roof)
     fabric.mansards++
   }
 
+  const streetLots: CityLot[] = []
+
   /** Montréal walk-up (user ask "design Montréalais"): a 2–3 storey flat
    * roof under a proud contrasting CORNICE parapet, tall window cells, a
    * deterministic roof treatment (plain parapet / penthouse box / rooftop
    * unit), and — near ring, street side — the iconic diagonal
-   * exterior-staircase prism. `mask` (faces +Z,−Z,+X,−X) blanks the
+   * exterior staircase. `mask` (faces +Z,−Z,+X,−X) blanks the
    * shared side walls of attached plex-row segments. */
   const walkup = (
     band: Band,
@@ -780,65 +860,172 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
     h: number,
     tone: THREE.Color,
     detail: boolean,
-    o: { mask?: [boolean, boolean, boolean, boolean]; stair?: [number, number] } = {},
+    o: { mask?: [boolean, boolean, boolean, boolean]; stair?: [number, number]; street?: [number, number] } = {},
   ): void => {
     const shade = tone.clone().multiplyScalar(0.94 + rnd() * 0.12)
     const floors = storeys(h)
+    const originalW = w, originalD = d
+    if (o.street) streetLots.push({ x: wx, z: wz, w, d })
+    if (o.mask) {
+      const lot = setbackLot({ x: wx, z: wz, w, d }, streetLots)
+      wx = lot.x
+      wz = lot.z
+      w = lot.w
+      d = lot.d
+    }
     // the walk-up's sash grid comes from the atlas now (brick 'plex', pale
     // stone 'grey'), on every walk-up and every face — a shared plex wall is
     // hidden by its neighbour anyway. The old cells' LCG draws are burned.
     const pale = tone === CITY.greystone || tone === CITY.greystoneLight || tone === CITY.cream
-    facadeBlock(band, wx, wz, w, h, d, shade, pale ? 'grey' : 'plex', 5.5, floors)
-    fabric.walkups++
     if (detail) {
       // the burn keeps the old cells' draw count (their 2-3 floors), not
       // the atlas storeys — the LCG stream, hence the layout, is unchanged
       const cellFloors = h > 16 ? 3 : 2
       const on = o.mask ?? [true, true, true, true]
-      ;[w, w, d, d].forEach((fw, i) => {
+      ;[originalW, originalW, originalD, originalD].forEach((fw, i) => {
         if (on[i]) burn(Math.min(3, Math.max(2, Math.round(fw / 11))) * cellFloors)
       })
     }
+    const roll = rnd()
+    const ph = roll < .3 ? 4 + rnd() * 2 : 0
+    if (o.mask && (w < 7 || d < 7)) return
+    facadeBlock(band, wx, wz, w, h, d, shade, pale ? 'grey' : 'plex', 5.5, floors)
+    fabric.walkups++
     // the CORNICE parapet — every walk-up wears one; light stone lips on
     // brick faces, dark sheet-metal lips on the pale greystones (the
     // contrast is what reads at distance)
     const luma = 0.2126 * shade.r + 0.7152 * shade.g + 0.0722 * shade.b
     const lipTone = luma < 0.42 ? CITY.cream.clone().multiplyScalar(0.98) : CITY.roof.clone().multiplyScalar(1.12)
-    const lip = capBox(w + 2.6, 1.6, d + 2.6, lipTone)
+    const lipExtra = o.mask ? Math.min(2.6, .05 * Math.min(w, d)) : 2.6
+    const lip = capBox(w + lipExtra, 1.6, d + lipExtra, lipTone)
     lip.translate(wx, baseY + h + 0.5, wz)
     push(band, lip)
     fabric.cornices++
-    const roll = rnd()
+    const k = site(wx, wz, 3)
+    const tank = roll >= .55 && h > 16 && k < .24
+    const steep = roll >= .55 && !tank && pale && k < .6
+    if (detail && w > 14 && d > 12 && !steep) {
+      const layout = site(wx, wz, 51)
+      const coping = paint(new THREE.PlaneGeometry(w - .6, d - .6),
+        CITY.roof.clone().multiplyScalar(.67 + .75 * site(wx, wz, 52)))
+      detailFace(coping, 0, 'roof')
+      coping.rotateX(-Math.PI / 2)
+      if (layout < .5) coping.rotateY(Math.PI)
+      coping.translate(wx, baseY + h + 1.36, wz)
+      push(band, coping)
+      // A rolled, light-catching coping has a vertical return on the
+      // street-facing roofs. Leave clearance for the penthouse and tank.
+      if (o.street) {
+        for (const side of [-1, 1]) {
+          const rail = tint(new THREE.BoxGeometry(w + .4, .6, .46), lipTone)
+          rail.translate(wx, baseY + h + 1.58, wz + side * (d - .06) / 2)
+          push(band, rail)
+          const end = tint(new THREE.BoxGeometry(.46, .6, d - .53), lipTone)
+          end.translate(wx + side * (w - .06) / 2, baseY + h + 1.58, wz)
+          push(band, end)
+        }
+      }
+      if (layout < .58 || roll < .3) {
+        const portrait = layout < .25 && roll >= .3
+        const size = .8 + .35 * site(wx, wz, 53)
+        const skylight = rooftopBox(w * (portrait ? .15 : .27) * size, 1, d * (portrait ? .25 : .16) * size, 'skylight')
+        const sx = roll < .3 && layout > .5 ? .30 : -.24
+        const sz = roll < .3 ? -.31 : layout > .32 && !tank ? .23 : -.15
+        skylight.translate(wx + w*sx, baseY + h + 1.85, wz + d*sz)
+        push(band, skylight)
+      }
+      if (roll >= .55 && !tank) {
+        const span = Math.min(w, d) * .21
+        const fan = rooftopBox(span, 1.85, span, 'fan')
+        fan.translate(wx + w * .17, baseY + h + 2.26, wz - d * .18)
+        push(band, fan)
+        if (layout >= .58) {
+          const hood = rooftopBox(.27*w, 2.45, .18*d, 'roof')
+          hood.translate(wx - .19*w, baseY + h + 2.55, wz + .18*d)
+          push(band, hood)
+        }
+      }
+    }
     if (roll < 0.3) {
-      const ph = 4 + rnd() * 2
       facadeBlock(band, wx - w * 0.1, wz + d * 0.08, w * 0.52, ph, d * 0.52, shade.clone().multiplyScalar(0.95), pale ? 'grey' : 'plex', 5.5, storeys(ph), baseY + h)
       fabric.penthouses++
     } else if (roll < 0.55) {
-      const unit = tint(new THREE.BoxGeometry(w * 0.2, 2.4, d * 0.24), CITY.roof)
-      unit.translate(wx + w * 0.22, baseY + h + 1.7, wz - d * 0.16)
+      const span = Math.min(w, d) * .24
+      const unit = rooftopBox(span, 2.4, span, 'fan')
+      unit.translate(wx + w * 0.22, baseY + h + 2.5, wz - d * 0.16)
       push(band, unit)
       fabric.roofUnits++
     } else {
-      // the plain parapet roofs: a water tank on some three-storey plexes,
-      // a slate mansard on some greystones (by site — no LCG draw)
-      const k = site(wx, wz, 3)
-      if (h > 16 && k < 0.24) waterTower(band, wx + w * 0.16, wz - d * 0.12, baseY + h + 1.2, Math.min(w, d))
-      else if (pale && k < 0.6) mansard(band, wx, wz, w + 1.2, d + 1.2, baseY + h + 1.2, CITY.slateRoof)
+      if (tank) waterTower(band, wx + w * 0.16, wz - d * 0.12, baseY + h + 1.35, Math.min(w, d))
+      else if (steep) mansard(band, wx, wz, w + 1.2, d + 1.2, baseY + h + 1.2, CITY.slateRoof)
+    }
+    if (o.mask && detail) {
+      // One recessed glazed entrance per exposed elevation. Reuse the
+      // door bake on a single quad in the same batch as the shop windows.
+      const pitch = h / floors
+      for (const [nx, nz, face] of [[0, 1, 0], [0, -1, 1], [1, 0, 2], [-1, 0, 3]]) {
+        if (!o.mask[face]) continue
+        const width = nx ? d : w
+        const bays = Math.max(1, Math.min(14, Math.round(width * K / (5.5 * 1.1))))
+        const bay = width / bays
+        const entry = tint(new THREE.PlaneGeometry(bay * .94, pitch * .86), CITY.cream)
+        detailFace(entry, 0, 'door')
+        entry.translate((Math.floor(bays * .31) + .5) * bay - width / 2, pitch * .44 + .69, (nx ? w : d) * .5 + .1)
+        entry.rotateY(Math.atan2(nx, nz))
+        entry.translate(wx, baseY, wz)
+        push(band, entry)
+      }
+    }
+    if (o.street) {
+      const [nx, nz] = o.street
+      const width = nx ? d : w
+      const face = (nx ? w : d) / 2
+      const pitch = h / floors
+      const add = (g: THREE.BufferGeometry, x: number, y: number, depth: number) => {
+        g.translate(x, y, face + depth)
+        g.rotateY(Math.atan2(nx, nz))
+        g.translate(wx, baseY, wz)
+        push(band, g)
+      }
+      const base = tint(new THREE.BoxGeometry(width + .5, .72, .72), CITY.greystone)
+      detailFace(base, 4, 'stone', 3)
+      add(base, 0, .51, .16)
+      const cornice = tint(new THREE.BoxGeometry(width + .65, .53, 1), lipTone)
+      detailFace(cornice, 4, 'cornice', 3)
+      add(cornice, 0, pitch, .19)
+      if (!o.stair) {
+        const x = (site(wx, wz, 60) < .5 ? -1 : 1) * width * .18
+        const entry = tint(new THREE.BoxGeometry(3.2, pitch*.93, .55), CITY.cream)
+        detailFace(entry, 4, 'door')
+        add(entry, x, pitch*.47 + .3, .4)
+        const awning = tint(new THREE.BoxGeometry(6.3, .3, 2.26), pale ? CITY.copper : CITY.iron)
+        add(awning, x, pitch + .34, 1)
+        for (let j = 0; j < 2; j++) {
+          const step = tint(new THREE.BoxGeometry(4.35-j*.34, .35, 2.06-j*.78), CITY.greystoneLight)
+          add(step, x, .43 + j*.34, 1.02 - j*.32)
+        }
+      }
     }
     if (o.stair) {
-      // the exterior staircase, hinted as ONE diagonal prism climbing the
-      // street facade to the first landing — proud of the wall by ~2, well
-      // inside the street margin so the hole invariant holds
+      // The Blender flight runs along local +X, with the top landing on
+      // the right. Set its height from the actual second-storey threshold.
       const [fnx, fnz] = o.stair
       const fw = fnz !== 0 ? w : d
-      const sLen = Math.min(11, fw * 0.55)
-      const prism = tint(new THREE.BoxGeometry(sLen, 1.5, 2.4), CITY.iron)
-      prism.rotateZ(0.62)
-      prism.rotateY(Math.atan2(fnx, fnz))
-      const offN = (fnx !== 0 ? w : d) / 2 + 1.7
+      const run = Math.min(1, fw * .05)
+      const offN = (fnx !== 0 ? w : d) / 2
       const tOff = (rnd() < 0.5 ? -1 : 1) * fw * 0.16
-      prism.translate(wx + fnx * offN + fnz * tOff, baseY + 4.2, wz + fnz * offN - fnx * tOff)
-      push(band, prism)
+      const floor = h / floors
+      const flight = flatUV(miniatureMesh('staircase'))
+      flight.scale(run, floor / 4, 1)
+      flight.translate(tOff, .18, offN + 1.45)
+      const door = tint(new THREE.BoxGeometry(2.36 * run, floor * .95, .3), CITY.cream)
+      detailFace(door, 4, 'door')
+      door.translate(tOff + 3.78 * run, floor * 1.475 + .18, offN + .08)
+      for (const part of [flight, door]) {
+        part.rotateY(Math.atan2(fnx, fnz))
+        part.translate(wx, baseY, wz)
+        push(band, part)
+      }
       fabric.stairs++
     }
   }
@@ -855,45 +1042,37 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
     return CITY.cream
   }
 
-  const tree = (
-    band: Band,
-    wx: number,
-    wz: number,
-    kind: 'cone' | 'round',
-    tone: THREE.Color,
-    s: number,
-  ): void => {
-    // open-ended primitives everywhere a cap is buried (cone bases sit on
-    // the ground, trunk caps hide under crowns) — the freed triangles fund
-    // the round-5 street/quay/near-ring fabric without touching the cap.
-    // City scale: TREE_K keeps a tree 1.1x its K = 1 world size (24-40
-    // units, 3-5 storeys), under the plaza ring's 53-65-unit blocks.
-    if (kind === 'cone') {
-      const h = (22 + s * 14) * TREE_K
-      const cone = tint(new THREE.ConeGeometry((7 + s * 5) * TREE_K, h, 7, 1, true), tone)
-      cone.translate(wx, baseY + h / 2, wz)
-      push(band, cone)
-    } else {
-      // round tree: short trunk keeps the crown fully ABOVE the desk plane
-      // (a ground-sunk sphere would dip below baseY)
-      const r = (8 + s * 6) * TREE_K
-      const trunkH = r * 0.9
-      const trunk = tint(new THREE.CylinderGeometry(1.6 * TREE_K, 2.2 * TREE_K, trunkH, 5, 1, true), CITY.trunk)
-      trunk.translate(wx, baseY + trunkH / 2, wz)
-      push(band, trunk)
-      const crown = tint(new THREE.SphereGeometry(r, 6, 4), autumn(wx, wz, tone))
-      crown.translate(wx, baseY + trunkH + r * 0.75, wz)
-      push(band, crown)
+  function plant(band: Band, wx: number, y: number, wz: number, fir: boolean, hue: THREE.Color,
+    width: number, height: number): void {
+    const g = miniatureMesh(fir ? 'cityFir' : 'cityTree')
+    const { position, color, uv } = g.attributes
+
+    const light = .84 + .38 * site(wx, wz, 41)
+    for (let i = 0; i < position.count; i++) {
+      // The brown bark retains its original colour throughout the seasons.
+      if (uv.getX(i) === 0) {
+        uv.setXY(i, ...FACADE_WHITE_UV)
+        continue
+      }
+      color.setXYZ(i, color.getX(i) * hue.r * light, color.getY(i) * hue.g * light, color.getZ(i) * hue.b * light)
     }
+    g.rotateY(site(wx, wz, 42) * 2 * Math.PI)
+    g.scale(width, height, width)
+    g.translate(wx, y, wz)
+    push(band, g)
   }
 
-  /** A round crown is a MAPLE in October more often than not: red, orange or
-   * gold, by site (no LCG draw); the rest keep their summer green. */
+  function tree(band: Band, wx: number, wz: number, kind: 'cone' | 'round', tone: THREE.Color, s: number): void {
+    const r = (.83 + .59 * s) * TREE_K
+    const fir = kind === 'cone'
+    plant(band, wx, baseY, wz, fir, fir ? tone : autumn(wx, wz, tone), r, r * (.81 + .39 * site(wx, wz, 43)))
+  }
+
   function autumn(x: number, z: number, green: THREE.Color): THREE.Color {
     const k = site(x, z, 4)
     if (k >= 0.62) return green
     fabric.autumnTrees++
-    const leaf = k < 0.24 ? CITY.mapleRed : k < 0.45 ? CITY.mapleOrange : CITY.mapleGold
+    const leaf = k < 0.09 ? CITY.mapleRed : k < 0.24 ? CITY.mapleOrange : CITY.mapleGold
     return leaf.clone().multiplyScalar(0.9 + site(x, z, 5) * 0.2)
   }
 
@@ -1002,6 +1181,46 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
       const deck = tint(new THREE.BoxGeometry(26, 4.5, riverW + 34), CITY.deck)
       deck.translate(bx, baseY + 12, riverZ)
       pushBridge(deck)
+      const lane = tint(new THREE.BoxGeometry(19, .3, riverW + 34), CITY.street)
+      lane.translate(bx, baseY + 14.4, riverZ)
+      pushBridge(lane)
+      // Grade both approaches all the way to the street, over the quay.
+      for (const end of [-1, 1]) {
+        const run = end > 0 ? 30 : 23
+        const center = riverZ + end * (riverW / 2 + 17 + run / 2)
+        const ramp = tint(new THREE.BoxGeometry(25, 1, run), CITY.deck)
+        const p = ramp.attributes.position
+        for (let i = 0; i < p.count; i++) {
+          const t = .5 + end * p.getZ(i) / run
+          p.setY(i, p.getY(i) > 0 ? 14.55 - t * 13.1 : .35)
+        }
+        ramp.computeVertexNormals()
+        ramp.translate(bx, baseY, center)
+        pushBridge(ramp)
+        for (const side of [-1, 1]) {
+          const rail = tint(new THREE.BoxGeometry(1.9, 2.7, Math.hypot(run, 13.1)), CITY.roof)
+          rail.rotateX(end * Math.atan2(13.1, run))
+          rail.translate(bx + side * 11.4, baseY + 9.1, center)
+          pushBridge(rail)
+        }
+      }
+      // Cast iron arches with thin vertical hangers.
+      for (const side of [-1, 1]) {
+        const x = bx + side * 11.25
+        const rise = (u: number) => 18 + 12 * (1 - u * u)
+        for (let i = -4; i < 4; i++) {
+          const h0 = rise(i / 4), h1 = rise((i + 1) / 4)
+          const arch = tint(new THREE.BoxGeometry(1.7, 1.65, Math.hypot(9, h1 - h0) + .3), CITY.iron)
+          arch.rotateX(Math.atan2(h0 - h1, 9))
+          arch.translate(x, baseY + (h0 + h1) / 2, riverZ + (i + .5) * 9)
+          pushBridge(arch)
+          if (i > -4) {
+            const bar = tint(new THREE.BoxGeometry(.82, h0 - 17, .82), CITY.iron)
+            bar.translate(x, baseY + (h0 + 17) / 2, riverZ + i * 9)
+            pushBridge(bar)
+          }
+        }
+      }
       for (const rs of [-1, 1]) {
         const rail = tint(new THREE.BoxGeometry(2.5, 4.5, riverW + 34), CITY.roof)
         rail.translate(bx + rs * 11, baseY + 16.2, riverZ)
@@ -1209,14 +1428,11 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
     const arms = tint(new THREE.BoxGeometry(ch * 0.55, cm, cm).toNonIndexed(), CITY.cross)
     arms.translate(mount.x, baseY + H - 2 / K + ch * 0.7, mount.z)
     pushMount(arms)
-    // with the maquette, the procedural canopy is built for its draws only
-    // (the civic cell's `sink` contract): it would stand in the maquette's
-    // own forest
-    const sinkBefore = sink
-    if (mountGlb) sink = true
-    // canopy: SMALLER clusters than round 4 (rb ≤ 0.15·r) so the facet
-    // planes and notches stay readable; each stands proud with a darker
-    // under-rim collar for its own self-shadow edge
+    // Keep the same random sequence and autumn counts while the Blender
+    // landmark streams in. Only the fallback needs these extra trees.
+    const hillside = (x: number, z: number, y: number, fir: boolean, hue: THREE.Color, w: number, h: number) => {
+      if (!mountGlb) plant('south', x, baseY + Math.max(0, y - .24 * h), z, fir, hue, w / 10, h / 30)
+    }
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * tau + rnd() * 0.7
       const d = mr * (0.42 + rnd() * 0.3)
@@ -1227,17 +1443,7 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
       const blobTone = autumn(bxp, bzp, (i % 2 ? CITY.leafA : CITY.leafB).clone()).multiplyScalar(0.86 + rnd() * 0.26)
       const yy = hillY(bxp - mount.x, bzp - mount.z)
       if (yy < 6 / K) continue // pulled-spoke ravine — no shelf to stand on (6 world)
-      const sy = baseY + yy - rb * 0.22
-      const collar = tint(
-        new THREE.CylinderGeometry(rb * 1.02, rb * 0.78, rb * 0.5, 8, 1, true),
-        blobTone.clone().multiplyScalar(0.52),
-      )
-      collar.translate(bxp, Math.max(baseY + rb * 0.26, sy - rb * 0.18), bzp)
-      push('south', collar)
-      const crown = tint(new THREE.SphereGeometry(rb, 7, 4, 0, tau, 0, Math.PI / 2), blobTone)
-      crown.scale(1, 0.75, 1)
-      crown.translate(bxp, sy, bzp)
-      push('south', crown)
+      hillside(bxp, bzp, yy, false, blobTone, rb, 1.55 * rb)
     }
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * tau + rnd() * 0.6
@@ -1247,17 +1453,9 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
       const czp = mount.z + Math.sin(a) * d
       const yy = hillY(cxp - mount.x, czp - mount.z)
       if (yy < 4 / K) continue
-      const cone = tint(new THREE.ConeGeometry(5.5 * TREE_K, th, 6, 1, true), i % 2 ? CITY.leafA : CITY.leafB)
-      cone.translate(cxp, baseY + yy + th / 2 - 3 * TREE_K, czp)
-      push('south', cone)
+      hillside(cxp, czp, yy, true, i % 2 ? CITY.leafA : CITY.leafB, 6 * TREE_K, th)
     }
-    // up-sun canopy densification: the sun-facing spokes
-    // carry DOUBLE tree density in a second, clearly SMALLER size class —
-    // understory cones + small crowns under the big clusters — so the mount
-    // silhouette breaks into texture instead of reading smooth-cone at the
-    // aaa-hero-ref3 wide framing. Ravines stay clear (their dark lawn is
-    // the read); ~11 seats ≈ the 11 baseline canopy items, restricted to
-    // the ±66° up-sun fan.
+    // Smaller trees on the sun-facing slope.
     const sunAng = Math.atan2(sunZ, sunX)
     for (let i = 0; i < 11; i++) {
       const a = sunAng + (rnd() - 0.5) * 2.3
@@ -1268,21 +1466,13 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
       if (yy < 5 / K) continue
       if (rnd() < 0.45) {
         const th = (8 + rnd() * 6) * TREE_K
-        const cone = tint(new THREE.ConeGeometry(3.1 * TREE_K, th, 5, 1, true), i % 2 ? CITY.leafB : CITY.leafA)
-        cone.translate(txp, baseY + yy + th / 2 - 1.5 * TREE_K, tzp)
-        push('south', cone)
+        hillside(txp, tzp, yy, true, i % 2 ? CITY.leafB : CITY.leafA, 3.5 * TREE_K, th)
       } else {
         const rb = mr * (0.045 + rnd() * 0.03)
-        const crown = tint(
-          new THREE.SphereGeometry(rb, 6, 3, 0, tau, 0, Math.PI / 2),
-          (i % 2 ? CITY.leafA : CITY.leafB).clone().multiplyScalar(0.8 + rnd() * 0.3),
-        )
-        crown.scale(1, 0.7, 1)
-        crown.translate(txp, baseY + yy - rb * 0.1, tzp)
-        push('south', crown)
+        const tone = (i % 2 ? CITY.leafA : CITY.leafB).clone().multiplyScalar(0.8 + rnd() * 0.3)
+        hillside(txp, tzp, yy, false, tone, rb, 1.55 * rb)
       }
     }
-    sink = sinkBefore
     if (mountGlb) {
       for (const g of mountParts) {
         tris -= triCount(g)
@@ -1318,6 +1508,21 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
         (((Math.atan2(z - hole.z, x - hole.x) + Math.PI / 6) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 3),
       ),
     )
+  // Reserve the same road axes that will be drawn after the lots. Move
+  // the small foreground buildings and trees along their own sidewalk.
+  const streetW = 18
+  const wz1 = hole.z - Math.min(76, hole.h * 0.12)
+  const wz2 = hole.z + Math.min(148, hole.h * 0.23)
+  const ez1 = hole.z + Math.min(52, hole.h * 0.08)
+  const nx1 = hole.x - Math.min(96, hole.w * 0.1)
+  const sx1 = hole.x - hole.w * 0.1 // aligned with the near bridge → street runs onto the deck
+  function roadside(coordinate: number, halfWidth: number, roads: number[]): number {
+    const gap = streetW / 2 + halfWidth + 2
+    for (const road of roads) {
+      if (Math.abs(coordinate - road) < gap) coordinate = road + (coordinate < road ? -gap : gap)
+    }
+    return coordinate
+  }
   const seatNear = (px: number, pz: number, nx: number, nz: number, force = false): boolean => {
     const roll = rnd()
     if (roll < 0.14 && !force) return false // gaps — a solid picket would read as a fence
@@ -1330,29 +1535,34 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
     if (roll < 0.66) {
       const bw = 20 + rnd() * 20
       const bd = 16 + rnd() * 8
-      const cx = px + nx * (off + bw / 2) + nz * jitter
-      const cz = pz + nz * (off + bd / 2) + nx * jitter
-      const band = bandFor(cx - bw / 2, cx + bw / 2, cz - bd / 2, cz + bd / 2)
-      if (!band) return false
-      if (hasRiver && cz + bd / 2 > riverLoZ - 6 && cz - bd / 2 < riverHiZ + 2) return false
-      if (hasRiver && nz < 0 && bridgeXs.some((bx) => Math.abs(cx - bx) < 38)) return false // keep the bridge heads clear
-      if (mount && Math.hypot(cx - mount.x, cz - mount.z) < mount.r * 1.25 + Math.max(bw, bd)) return false
-      if (Math.hypot(cx - hole.x, cz - hole.z) + Math.max(bw, bd) > radius) return false
-      // Montréal walk-up row: the brick/greystone wardrobe, and mostly a
-      // staircase prism on the facade FACING the street/board — the
-      // near-ring signature. City scale: the row facing the plaza stands at
-      // PLAZA height (the board's thickness plus 3-4 storeys).
-      const h = plazaH(rnd() < 0.55 ? 18.5 + rnd() * 3 : 12.5 + rnd() * 2)
-      walkup(band, cx, cz, bw, bd, h, plexTone(), true, {
-        stair: rnd() < 0.7 ? [-nx, -nz] : undefined,
-      })
-      tally(cx, cz)
-      return true
+      const roads = nx ? (nx > 0 ? [ez1] : [wz1, wz2]) : [nz > 0 ? nx1 : sx1]
+      const x = nx ? px + nx * (off + bw / 2) : roadside(px + nz * jitter, bw / 2, roads)
+      const z = nz ? pz + nz * (off + bd / 2) : roadside(pz + nx * jitter, bd / 2, roads)
+      for (const offset of frontageOffsets({ x, z, w: bw, d: bd }, !!nz, streetLots, nearStep)) {
+        const cx = nz ? x + offset : x
+        const cz = nx ? z + offset : z
+        const street = nx ? cz : cx
+        if (street !== roadside(street, (nx ? bd : bw) / 2, roads)) continue
+        const band = bandFor(cx - bw / 2, cx + bw / 2, cz - bd / 2, cz + bd / 2)
+        if (!band) continue
+        if (hasRiver && cz + bd / 2 > riverLoZ - 6 && cz - bd / 2 < riverHiZ + 2) continue
+        if (hasRiver && nz < 0 && bridgeXs.some((bx) => Math.abs(cx - bx) < 38)) continue
+        if (mount && Math.hypot(cx - mount.x, cz - mount.z) < mount.r * 1.25 + Math.max(bw, bd)) continue
+        if (Math.hypot(cx - hole.x, cz - hole.z) + Math.max(bw, bd) > radius) continue
+        // The façade and optional exterior staircase face the board.
+        const h = plazaH(rnd() < 0.55 ? 18.5 + rnd() * 3 : 12.5 + rnd() * 2)
+        walkup(band, cx, cz, bw, bd, h, plexTone(), true, {
+          street: [-nx, -nz], stair: rnd() < 0.7 ? [-nx, -nz] : undefined,
+        })
+        tally(cx, cz)
+        return true
+      }
+      return false
     }
     const s = rnd() * 0.7
     const r = 14 // conservative footprint half-extent for either tree kind
-    const cx = px + nx * (off + r) + nz * jitter
-    const cz = pz + nz * (off + r) + nx * jitter
+    const cx = nx ? px + nx * (off + r) : roadside(px + nz * jitter, 4, [nz > 0 ? nx1 : sx1])
+    const cz = nz ? pz + nz * (off + r) : roadside(pz + nx * jitter, 4, nx > 0 ? [ez1] : [wz1, wz2])
     const band = bandFor(cx - r, cx + r, cz - r, cz + r)
     if (!band) return false
     if (hasRiver && cz + r > riverLoZ - 6 && cz - r < riverHiZ + 2) return false
@@ -1445,7 +1655,49 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
   // framing shows, one east, one north, one south meeting the near bridge.
   // 18 maquette = 40 world (was 24 world): a three-lane avenue against the
   // ~9-unit vans, where 24 x K would have been a 53-unit boulevard
-  const streetW = 18
+  // Keep the outer boulevard, kerbs and paint in the directional batches.
+  const ringRoad = (band: Band, x: number, z: number, length: number, alongX: boolean) => {
+    const line = (mid: number, offset: number, w: number, d: number, y: number, color: THREE.Color) => {
+      const strip = tint(new THREE.PlaneGeometry(alongX ? w : d, alongX ? d : w), color)
+      strip.rotateX(-Math.PI / 2)
+      strip.translate(x + (alongX ? mid : offset), baseY + y, z + (alongX ? offset : mid))
+      push(band, strip)
+    }
+    line(0, 0, length, 17, 1.12, CITY.street)
+    for (const k of [-1, 1]) line(0, k * 8.65, length, .85, 1.25, CITY.cream)
+    const count = Math.min(52, Math.floor((length - 40) / 14))
+    for (let k = 0; k < count; k++) line((k - (count - 1) / 2) * 14, 0, 6.5, .6, 1.25, CITY.deck)
+    for (const k of [-1, 1]) {
+      for (let j = 0; j < 5; j++) line(k * (length / 2 - 21 - j * 1.8), 0, .95, 14, 1.28, CITY.cream)
+    }
+  }
+  const ring = 25
+  ringRoad('north', hole.x, hb.maxZ + ring, hole.w + 2 * ring + 17, true)
+  ringRoad('south', hole.x, hb.minZ - ring, hole.w + 2 * ring + 17, true)
+  ringRoad('east', hb.maxX + ring, hole.z, hole.h + 2 * ring - 17, false)
+  ringRoad('west', hb.minX - ring, hole.z, hole.h + 2 * ring - 17, false)
+  if (hasRiver) {
+    const start = Math.min(...bridgeXs) - 35
+    const end = Math.max(...bridgeXs) + 35
+    const bank = riverLoZ - 40
+    ringRoad('south', (start + end) / 2, bank, end - start, true)
+    // Turnarounds with planted centres. The promenade continues along
+    // the embankment and meets each bridge at street level.
+    for (const x of [start, end]) {
+      for (const [r, y, color] of [[16, 1.35, CITY.street], [8, 1.6, CITY.cream], [7, 1.85, CITY.lawn]] as const) {
+        const disc = tint(new THREE.CircleGeometry(r, 16), color)
+        disc.rotateX(-Math.PI / 2)
+        disc.translate(x, baseY + y, bank)
+        push('south', disc)
+      }
+      tree('south', x, bank, 'round', CITY.leafA, .24)
+    }
+    const walk = tint(new THREE.PlaneGeometry(end - start - 26, 5), CITY.deck)
+    walk.rotateX(-Math.PI / 2)
+    walk.translate((start + end) / 2, baseY + 1.37, bank + 11)
+    push('south', walk)
+  }
+
   const streetLen = (want: number): number =>
     Math.max(120, Math.min(want, radius - Math.max(spanX, spanZ) / 2 - 60))
   const streetRects: Array<{ band: Band; minX: number; maxX: number; minZ: number; maxZ: number }> = []
@@ -1459,15 +1711,15 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
     push(sband, s)
     streetRects.push({ band: sband, minX, maxX, minZ, maxZ })
   }
-  const wz1 = hole.z - Math.min(76, hole.h * 0.12)
-  const wz2 = hole.z + Math.min(148, hole.h * 0.23)
+
+
   streetAt('west', hb.minX - margin - streetLen(620), hb.minX - 2, wz1 - streetW / 2, wz1 + streetW / 2)
   streetAt('west', hb.minX - margin - streetLen(430), hb.minX - 2, wz2 - streetW / 2, wz2 + streetW / 2)
-  const ez1 = hole.z + Math.min(52, hole.h * 0.08)
+
   streetAt('east', hb.maxX + 2, hb.maxX + margin + streetLen(430), ez1 - streetW / 2, ez1 + streetW / 2)
-  const nx1 = hole.x - Math.min(96, hole.w * 0.1)
+
   streetAt('north', nx1 - streetW / 2, nx1 + streetW / 2, hb.maxZ + 2, hb.maxZ + margin + streetLen(430))
-  const sx1 = hole.x - hole.w * 0.1 // aligned with the near bridge → street runs onto the deck
+
   if (hasRiver) streetAt('south', sx1 - streetW / 2, sx1 + streetW / 2, riverHiZ + 4, hb.minZ - 2)
   else streetAt('south', sx1 - streetW / 2, sx1 + streetW / 2, hb.minZ - margin - streetLen(430), hb.minZ - 2)
 
@@ -1648,7 +1900,7 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
     // tall church storeys on purpose (11 world on the nave, 12.5 in the
     // tower: lancets and a belfry), where storeys() would make offices
     facadeBlock(band, wx, wz, w, nh, d, CITY.greystone.clone(), 'grey', 7, 3)
-    const roof = tint(gableRoof(w + 1.2, d + 1.2, nw * 0.42), CITY.copper.clone().multiplyScalar(0.92))
+    const roof = tileSlopes(gableRoof(w + 1.2, d + 1.2, nw * 0.42), CITY.copper.clone().multiplyScalar(0.92))
     roof.translate(wx, baseY + nh, wz)
     push(band, roof)
     // the tower stands at the nave's camera-side end (+x / +z)
@@ -1684,7 +1936,7 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
     const ph = h + 10
     const px = wx + w / 2 - pd / 2 + 2
     facadeBlock(band, px, wz, pd, ph, pw, CITY.greystone.clone(), 'grey', 6.5, civicStoreys(ph))
-    const cap = tint(hipRoof(pd + 1.4, pw + 1.4, 9, Math.min(pd, pw) * 0.36), CITY.copper.clone().multiplyScalar(1.05))
+    const cap = tileSlopes(hipRoof(pd + 1.4, pw + 1.4, 9, Math.min(pd, pw) * 0.36), CITY.copper.clone().multiplyScalar(1.05))
     cap.translate(px, baseY + ph, wz)
     push(band, cap)
     // the flag: a pole on the pavilion and a two-sided cloth (thin box)
@@ -1718,8 +1970,113 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
    * it would have made is made, so every later cell is exactly the cell it
    * was before City Hall existed — then the manifest and the triangle tally
    * are restored and City Hall stands on a paved square instead. */
+  /** Place Ville Marie's cruciform footprint, recessed service floors,
+   * set-back plant rooms and beacon. This takes one downtown cell and
+   * shares the office atlas and the west band's geometry. */
+  const downtown = (band: Band, x: number, z: number): void => {
+    const wing = Math.min(half * .44, 37)
+    const high = wing * 3.65
+    // Leave a setback on the east edge for the existing street of
+    // walk-ups. The podium and all four wings stay inside the civic pad.
+    x -= Math.max(0, half - 1.55 * wing - 3)
+    const stone = new THREE.Color('#ead8bc')
+    const trim = new THREE.Color('#a99a85')
+    const footing = (cx: number, cz: number, w: number, d: number, h: number, y: number, tone: THREE.Color) => {
+      const slab = tint(new THREE.BoxGeometry(w, h, d), tone)
+      slab.translate(cx, baseY + y + h / 2, cz)
+      push(band, slab)
+    }
+    // Stop the raised forecourt at the edge of the reserved row of
+    // walk-ups. Their doors, street trees and vehicles sit at road level.
+    const width = 3.22 * wing
+    const square = tint(new THREE.BoxGeometry(width, 1.65, 2 * half), new THREE.Color('#e3d3c0'))
+    for (let i = 0; i < 4; i++) {
+      square.attributes.uv.setXY(8 + i, ...finishUV('stone', Math.round(3 * width / half) * (i % 2), i < 2 ? 12 : 0))
+    }
+    square.translate(x, baseY + .925, z)
+    push(band, square)
+    footing(x, z, 3.1 * wing, 3.1 * wing, .75, 1.75, trim)
+    const front = z + wing * 1.375
+    const bronze = new THREE.Color('#73574a')
+    const doors = tint(new THREE.BoxGeometry(21, 7, 2.5), bronze)
+    detailFace(doors, 4, 'door', 3)
+    doors.translate(x, baseY + 6, front + 1)
+    push(band, doors)
+    footing(x, front + 3.7, 26, 8.5, .7, 9.5, bronze)
+    footing(x, front + 3.7, 26.6, 9.2, .45, 10.2, stone)
+    const lintel = rooftopBox(23, .32, 6.4, 'skylight')
+    lintel.translate(x, baseY + 10.8, front + 4)
+    push(band, lintel)
+    for (const side of [-1, 1]) {
+      footing(x + side * 11.5, front + 5, 1, 1, 7, 2.5, bronze)
+      footing(x + side * 11.5, front + 5, 1.45, 1.45, .8, 2.5, stone)
+      const cx = x + side * wing
+      const cz = front + 12
+      footing(cx, cz, 26, 6.5, 1.1, 1.75, trim)
+      footing(cx, cz, 26.6, 7.1, .34, 2.85, stone)
+      footing(cx, cz, 25.4, 5.9, .11, 3.19, bronze)
+      for (const dx of [-7, 6]) {
+        const tone = autumn(cx + dx, cz, new THREE.Color(dx < 0 ? 0x718043 : 0x556634))
+        plant(band, cx + dx, baseY + 3.3, cz, false, tone, .44, .44 + site(cx + dx, cz, 22) * .18)
+      }
+    }
+    for (let i = 0; i < 3; i++) {
+      footing(x, z + 1.55 * wing + 1.8 - i * .55, 28 - i, 3.6 - i * 1.1, .28, 1.75 + i * .26, stone)
+    }
+    facadeBlock(band, x, z, 2.75 * wing, 10, 2.75 * wing, stone, 'office', 5, 2, baseY + 2.5)
+    const base = 13.7
+    const top = high + base
+    const core = wing * .91
+    const terrace = capBox(2.89 * wing, 1.2, 2.89 * wing, CITY.cream)
+    terrace.translate(x, baseY + base - .6, z)
+    push(band, terrace)
+
+    const place = (g: THREE.BufferGeometry, cx: number, y: number, cz: number) => {
+      g.translate(cx, baseY + y, cz)
+      push(band, g)
+    }
+    const tower = (cx: number, cz: number, w: number, d: number) => {
+      // Two floors per Blender module. Each service band meets a spandrel.
+      for (let s = 0; s < 2; s++) {
+        const shaft = paint(new THREE.BoxGeometry(w, high / 2, d), stone)
+        facadeBoxUV(shaft, w, d, 'tower', 8.4, 10, s * 5, s * 7)
+        place(shaft, cx, base + high * (.25 + s * .5), cz)
+      }
+      for (const f of [.05, .5, .95, 1]) footing(cx, cz, w + .55, d + .55, .72, base + high * f - .36, stone)
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        footing(cx + sx * (w / 2 - .27), cz + sz * (d / 2 - .27), .81, .81, high, base, stone)
+      }
+      // A recessed service deck with an actual parapet and inner return.
+      place(rooftopBox(w, .72, d, 'roof'), cx, top + .27, cz)
+      for (const side of [-1, 1]) {
+        footing(cx, cz + side * (d / 2 - .29), w, .58, 1.18, top + .38, stone)
+        footing(cx + side * (w / 2 - .29), cz, .58, d - 1.16, 1.18, top + .38, stone)
+      }
+    }
+    tower(x, z, core, core)
+    for (const sign of [-1, 1]) {
+      const off = sign * (core + wing * .72) * .5
+      tower(x + off, z, wing * .72, core * .86)
+      tower(x, z + off, core * .86, wing * .72)
+      const fan = wing * .17
+      for (const side of [-1, 1]) {
+        place(rooftopBox(fan, 1.73, fan, 'fan'), x + off, top + 1.48, z + side * fan * .65)
+      }
+      const duct = flatUV(miniatureMesh('duct'))
+      if (sign < 0) duct.rotateY(Math.PI)
+      place(duct, x + off - sign * fan * 1.2, top + .63, z)
+      place(rooftopBox(wing*.31, 1.24, wing*.19, 'skylight'), x - sign*wing*.085, top + 1.2, z + off)
+      place(rooftopBox(fan, 1.42, fan, 'fan'), x + sign*wing*.2, top + 1.33, z + off - sign*wing*.16)
+    }
+    place(rooftopBox(core*.74, 5, core*.74, 'roof'), x, top + 3, z)
+    const penthouse = capBox(core*.79, .89, core*.79, stone)
+    place(penthouse, x, top + 5.86, z)
+    place(flatUV(miniatureMesh('mast')), x, top + 6.28, z)
+  }
+
   const fillCell = (wx: number, wz: number): void => {
-    if (!civic || Math.abs(wx - civic.x) > 1 || Math.abs(wz - civic.z) > 1) {
+    const tower = civic && half > 40 && Math.abs(wx - civic.x) < 1 && Math.abs(wz - (civic.z - step)) < 1
+    if (!tower && (!civic || Math.abs(wx - civic.x) > 1 || Math.abs(wz - civic.z) > 1)) {
       fillCellBuilt(wx, wz)
       return
     }
@@ -1738,9 +2095,10 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
     if (!band) return
     const pad = tint(new THREE.PlaneGeometry(half * 2, half * 2), CITY.plaza.clone())
     pad.rotateX(-Math.PI / 2)
-    pad.translate(wx, baseY + 0.95, wz)
+    pad.translate(wx, baseY + (tower ? .12 : .95), wz)
     push(band, pad)
-    civicHall(band, wx, wz)
+    if (tower) downtown(band, wx, wz)
+    else civicHall(band, wx, wz)
   }
   /** A cell that fillCellBuilt turns into Mont-Royal's park (the same tests,
    * in the same order, bar the triangle cap). */
@@ -1811,7 +2169,7 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
       // ~1.6 mount radii across (step is the WORLD radius / 15 in maquette
       // units), so a per-cell lattice left the park bare (the uncommitted
       // probe counted 2-4 park cells a city)
-      const SEAT = mount.r * 0.12 // ~15 at the 2-4k-unit rings the gates run
+      const SEAT = mount.r * 0.108 // ~15 at the 2-4k-unit rings the gates run
       const nx = Math.max(1, Math.floor((r.x1 - r.x0 - 8) / SEAT))
       const nz = Math.max(1, Math.floor((r.z1 - r.z0 - 8) / SEAT))
       const ox = (r.x0 + r.x1) / 2 - ((nx - 1) * SEAT) / 2
@@ -1829,6 +2187,7 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
           // its own park trees inside 1.08 r where its foot is nearer
           const d = Math.hypot(tx - mount.x, tz - mount.z) / mount.r
           if (d < 1.12) continue
+          if (hasRiver && tz > riverLoZ - 54 && tx > Math.min(...bridgeXs) - 63 && tx < Math.max(...bridgeXs) + 63) continue
           const edge = (dir[0] && gi === 0) || (dir[1] && gi === nx - 1) || (dir[2] && gk === 0) || (dir[3] && gk === nz - 1)
           // dense just off the foot, fading out by 1.95 r; groves (a coarse
           // hash per 0.45 r patch) keep some woods out in the lawns; the
@@ -1864,12 +2223,20 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
       roll < plazaP ? CITY.plaza.clone() : roll < parkP ? CITY.lawn.clone() : CITY.pad.clone()
     ).multiplyScalar(0.96 + rnd() * 0.08)
     const padTry = bandFor(wx - (step / 2 - 1.5), wx + (step / 2 - 1.5), wz - (step / 2 - 1.5), wz + (step / 2 - 1.5))
-    const padHalf = padTry ? step / 2 - 1.5 : half
+    const padHalf = padTry ? step / 2 - 5.5 : half
     const pad = tint(new THREE.PlaneGeometry(padHalf * 2, padHalf * 2), padTone)
     pad.rotateX(-Math.PI / 2)
     pad.translate(wx, baseY + 0.95, wz) // proud of the desk — coplanar would shimmer
     push(padTry ?? band, pad)
     if (roll < plazaP) {
+      // Stepped fountains in larger open squares outside church grounds.
+      if (site(wx, wz, 6) >= .7 && half > 38) {
+        for (const [r, y, color] of [[.4, 1.6, CITY.roof], [.36, 2.6, CITY.deck], [.31, 3.2, CITY.sage]] as const) {
+          const pool = tint(new THREE.CylinderGeometry(half * r, half * r, 1.1, 12), color)
+          pool.translate(wx, baseY + y, wz)
+          push(band, pool)
+        }
+      }
       // plaza — no block cluster (keeps the grid from reading as a clone
       // army); a parish church on some (Montréal, "the city of a hundred
       // steeples"), a ring of maples on the rest — by site, no LCG draw
@@ -2131,6 +2498,9 @@ function* cityGeometrySteps(opts: CityGeometryOpts): Generator<void, CityGeometr
     vehicles: streetLife.vehicles.map((p) => ({ x: worldX(p.x), z: worldZ(p.z) })),
   }
   return {
+    shade: opts.sun
+      ? yield* bakeCityShade(out, new THREE.Vector3(hole.x, baseY, hole.z), opts.radius, opts.sun)
+      : undefined,
     parts: out,
     streetLife: lifeWorld,
     fabric,
@@ -2204,9 +2574,12 @@ export function montRoyalGeometry(
       N[i * 3 + 2] = -nx * sy + nz * cy
     }
     const code = uv ? uv.getX(i) : 0
+    const foliage = code < 1 / 3 && uv && uv.getY(i) > .60
     const at2 = code > 2 / 3 || code < 1 / 3 ? FACADE_WHITE_UV : FACADE_WATER_UV
-    U[i * 2] = at2[0]
-    U[i * 2 + 1] = at2[1]
+    // Restore the two tiles and their raised centres from quantised
+    // coordinates in mont_royal_assets.py, accounting for glTF's V flip.
+    U[i * 2] = foliage ? LEAF_U + LEAF_SPAN * Math.round((code - .06) / .02) / 4 : at2[0]
+    U[i * 2 + 1] = foliage ? LEAF_V + LEAF_SPAN * Math.round((uv.getY(i) - .64) / .16) / 2 : at2[1]
     const gain = code > 2 / 3 ? MONT_ROYAL_LIT_GAIN : 1
     C[i * 3] = (col ? col.getX(i) : 1) * gain
     C[i * 3 + 1] = (col ? col.getY(i) : 1) * gain
@@ -2390,6 +2763,8 @@ export function buildCityPodium(opts: CityPodiumOpts): THREE.BufferGeometry {
 }
 
 export interface StudioBackgroundOpts {
+  /** Shared by floor and sweep to preserve their continuous paper gradient. */
+  paperTint?: string
   /** Scale reference — the engine passes max(5000, 5·board max dim). The
    * sweep itself stands at radius/2.5 so both its arc ends and its top edge
    * stay OUTSIDE the default iso framing at every board size. */
@@ -2402,18 +2777,20 @@ export interface StudioBackgroundOpts {
  * runs radially, then up the wall): `rho` is the distance from the lathe
  * axis, `y` the height over the floor, `pieEnd` the cove foot's radius. */
 function studioPaperTone(rho: number, y: number, pieEnd: number, coveR: number, out: THREE.Color): THREE.Color {
-  const radial = Math.max(0, rho / pieEnd - 0.55) / 0.45 // 0 to mid-pie, 1 at the cove foot
+  // The disc has wider intervals near the centre. Ease into the denser
+  // outer rings before rolling up into the curved paper sweep.
+  const radial = Math.min(1, rho / pieEnd)
   const rise = Math.min(1, Math.max(0, y) / (coveR * 1.5))
-  const u = Math.min(1, radial * 0.55 + rise * 0.45)
+  const u = Math.min(1, radial * .32 + rise * .68)
   const s = u * u * (3 - 2 * u)
   if (s < 0.25) out.lerpColors(STUDIO_FLOOR_TONE, STUDIO_WALL_TONE, s / 0.25)
   else if (s < 0.6) out.lerpColors(STUDIO_WALL_TONE, STUDIO_MID_TONE, (s - 0.25) / 0.35)
   else out.lerpColors(STUDIO_MID_TONE, STUDIO_TOP_TONE, (s - 0.6) / 0.4)
   return out
 }
-const STUDIO_FLOOR_TONE = new THREE.Color('#DCD6C6') // neutral paper — still a clear step off the board
-const STUDIO_WALL_TONE = new THREE.Color('#C4BDAA') // cove zone visibly under the floor = the horizon step
-const STUDIO_MID_TONE = new THREE.Color('#A19B8D')
+const STUDIO_FLOOR_TONE = new THREE.Color('#E0EDF9') // neutral paper — still a clear step off the board
+const STUDIO_WALL_TONE = new THREE.Color('#BDCADA') // cove zone visibly under the floor = the horizon step
+const STUDIO_MID_TONE = new THREE.Color('#8F9EAC')
 const STUDIO_TOP_TONE = new THREE.Color('#767C8A') // cool grey up high = the horizon-curve read
 
 /** How far the studio's paper floor reaches, in sweep radii — past the
@@ -2549,7 +2926,7 @@ export function buildStudioBackground(opts: StudioBackgroundOpts): BackgroundBui
   // Floor and sweep share every knob, so the paper shades alike across the
   // cove foot (the sweep alone is two-sided: outside on far orbits).
   const paper = (): THREE.Material => {
-    const m = makeMat('decor', '#FFFFFF', { vertexColors: true, roughness: 0.95 })
+    const m = makeMat('decor', opts.paperTint ?? '#FFFFFF', { vertexColors: true, roughness: 0.95 })
     if (m instanceof THREE.MeshStandardMaterial) m.envMapIntensity = 0.7
     return m
   }

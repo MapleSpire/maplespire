@@ -18,6 +18,7 @@ import { useSkinStore } from '../../stores/skinStore'
 import { useThemeStore } from '../../stores/themeStore'
 import { resolveTheme3d, themeFor3d } from '../../plugins/theme3d'
 import { CameraControls } from '../diagram/CameraControls'
+import { bindScenePreferences } from '../diagram/scenePreferences'
 import { WebglFallback } from '../diagram/WebglFallback'
 import {
   childrenOf,
@@ -197,6 +198,7 @@ export function ModelViewer3D({
     if (!canvas || !wrap) return
     let disposed = false
     let scene: Scene3D | null = null
+    let unbindPreferences: (() => void) | undefined
 
     import('../../canvas3d')
       .then(({ Scene3D }) => {
@@ -223,6 +225,7 @@ export function ModelViewer3D({
           },
         })
         sceneRef.current = scene
+        unbindPreferences = bindScenePreferences(scene)
         scene.setReadonly(true)
         // Names are the point of this page — keep them past the editor's LOD
         // cut-off (they still cull once genuinely unreadable).
@@ -253,6 +256,7 @@ export function ModelViewer3D({
     return () => {
       disposed = true
       observer.disconnect()
+      unbindPreferences?.()
       clearTimers()
       sceneRef.current = null
       scene?.dispose()

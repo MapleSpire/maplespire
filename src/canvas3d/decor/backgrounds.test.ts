@@ -14,6 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
+import { LEAF_SPAN, LEAF_U, LEAF_V } from './foliage'
 import {
   assembleCityBackground,
   buildCityBackground,
@@ -160,11 +161,7 @@ describe('city background (ring around the desk zone)', () => {
     disposeBackground(b)
   })
 
-  it('wears the facade atlas in the DESK program: map + roughness + normal maps + vertex colours, nothing else', () => {
-    // The desk material (Scene3D) is MeshStandardMaterial with exactly these
-    // four features; three keys a program on them, so a city material with
-    // the same set links nothing new (no shader link after the first frame).
-    // Any extra map (emissive, ao, metalness…) would key a new program.
+  it('shares the full procedural atlas in the fallback without a sun', () => {
     const b = buildCityBackground({ hole: HOLE, radius: RADIUS, baseY: BASE_Y, seed: 7, makeMat: recordingMakeMat([]) })
     const mats = new Set(meshesOf(b).map((m) => m.material as THREE.MeshStandardMaterial))
     expect(mats.size).toBe(1)
@@ -271,6 +268,25 @@ describe('city round-5 regressions (verdict #5 — hero-framing visibility)', ()
       expect(bb.max.x, `seed ${seed}: near bridge stays inside the hole span`).toBeLessThan(HOLE.x + HOLE.w / 2)
       disposeBackground(b)
     }
+  })
+
+  it('uses leaf cutouts on the fallback slope even before a light map or landmark is available', () => {
+    const city = buildCityGeometry({ hole: HOLE, radius: RADIUS, baseY: BASE_Y, seed: 7 })
+    expect(city.mount?.source).toBe('procedural')
+    const hill = city.mount!
+    const { group } = assembleCityBackground(city, recordingMakeMat([]), { sharedGeometry: true })
+    const mesh = group.children.find(m => m.userData.bgPart === 'city-south') as THREE.Mesh<THREE.BufferGeometry, THREE.Material>
+    const { position, uv } = mesh.geometry.attributes
+    let tips = 0
+    for (let i = 0; i < position.count; i++) {
+      if (Math.hypot(position.getX(i) - hill.x, position.getZ(i) - hill.z) > .9 * hill.r) continue
+      if (uv.getX(i) >= LEAF_U && uv.getX(i) <= LEAF_U + LEAF_SPAN &&
+          uv.getY(i) >= LEAF_V && uv.getY(i) <= LEAF_V + LEAF_SPAN) tips++
+    }
+    expect(tips).toBeGreaterThan(100)
+    expect(mesh.material.customProgramCacheKey()).toBe('woodland')
+    mesh.material.dispose()
+    disposeCityGeometry(city)
   })
 
   it('mount silhouette is notched: per-spoke radial spread over a 12% floor', () => {
@@ -806,6 +822,17 @@ describe('studio cyclorama', () => {
     expect(calls.filter((c) => c.role === 'decor' && c.opts?.vertexColors === true && c.opts?.roughness === 0.95)).toHaveLength(2)
     expect(b.lamp).toBeUndefined()
     disposeBackground(b)
+  })
+
+  it('tints the whole Studio backdrop in dark mode without adding a draw or staining the next light scene', () => {
+    for (const paperTint of ['#3B362F', undefined]) {
+      const calls: MatCall[] = []
+      const b = buildStudioBackground({ radius: 3000, baseY: BASE_Y, paperTint, makeMat: recordingMakeMat(calls) })
+      const expected = paperTint ?? '#FFFFFF'
+      expect(calls.map(c => c.css)).toEqual([expected, expected])
+      expect(b.drawCalls).toBe(2)
+      disposeBackground(b)
+    }
   })
 
   it('floors the WHOLE world in flat paper at baseY — the camera quadrant the 270° sweep leaves open included', () => {

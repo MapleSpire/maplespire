@@ -175,6 +175,27 @@ async function worldToScreen(page: Page, wx: number, lift: number, wz: number) {
   )
 }
 
+/** Use a visible point on a live source card. Its elevation and the panel
+ * insets depend on the chosen theme and the window width. */
+async function visibleSource(page: Page) {
+  return page.evaluate(() => {
+    const s = window.__scene3d!
+    const board = new Set(s.connectionIds())
+    const edges = window.__modelStore!.getState().connections.filter(c => board.has(c.id))
+    for (const b of s.nodeScreenBoxes()) {
+      const out = edges.filter(c => c.fromId === b.id).length
+      if (!out) continue
+      for (const u of [.5, .25, .75]) for (const v of [.4, .6, .25]) {
+        const x = b.x + b.w * u, y = b.y + b.h * v
+        if (document.elementFromPoint(x, y)?.tagName !== 'CANVAS') continue
+        const hit = s.pickAt(x, y)
+        if (hit?.kind === 'object' && hit.id === b.id) return { id: b.id, out, pt: { x, y } }
+      }
+    }
+    return null
+  })
+}
+
 // The isolated stack is a shared stateful backend — keep tests sequential.
 test.describe.configure({ mode: 'serial' })
 
@@ -587,7 +608,7 @@ test.describe('3D board', () => {
 
     // 4) dragging an endpoint dot re-anchors the 3D twin only. Aim the drop at
     // a KNOWN anchor — the geometric opposite of the current one — pulled 22%
-    // inward so the pointer hovers the card while the plane-projected snap
+    // inward so the pointer hovers the card while the face-projected snap
     // point stays nearest to that anchor (WYSIWYG with the highlighted dot).
     const dot = await findPick(connId, 'connEndpoint')
     expect(dot, 'no endpoint dot reachable (they ride the card top rims)').toBeTruthy()
@@ -617,7 +638,7 @@ test.describe('3D board', () => {
                 ? { x: r.x, y: r.y + 8 + ratio * Math.max(0, r.h - 16) }
                 : { x: r.x + r.w, y: r.y + 8 + ratio * Math.max(0, r.h - 16) }
         const c = { x: r.x + r.w / 2, y: r.y + r.h / 2 }
-        return { x: pt.x + (c.x - pt.x) * 0.22, y: pt.y + (c.y - pt.y) * 0.22, planeY: window.__scene3d!.connEditPoints(window.__scene3d!.connectionIds()[0])!.planeY }
+        return { x: pt.x + (c.x - pt.x) * 0.22, y: pt.y + (c.y - pt.y) * 0.22, planeY: window.__scene3d!.anchorHeight(shapeId) }
       },
       [shapeId, targetAnchor] as [string, number],
     )
@@ -771,6 +792,8 @@ test.describe('3D board', () => {
   })
 
   test('theme 3D surface: cyberpunk pack dresses the board, default skin restores it', async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.stack ?? error.message))
     await loginIfNeeded(page)
     await importStorefront(page)
 
@@ -785,6 +808,7 @@ test.describe('3D board', () => {
       await page.locator('[data-testid="shop-tab-collection"]').click()
       await page.locator(`[data-testid="skin-equip-${skinId}"]`).click()
       await page.locator('[data-testid="shop-close"]').click()
+      await expect(page.getByTestId('shop-close')).toHaveCount(0)
       await page.waitForFunction(
         (id) => window.__canvasEngine!.skin?.id === id,
         skinId,
@@ -797,12 +821,15 @@ test.describe('3D board', () => {
       await enter3d(page)
 
       // the pack's full surface: gradient sky (environment), neon rims on every
-      // card (object3d), a spinning drum (spec micro-animation)
+      // card (object3d), instrument lights driven by the scene clock
       await page.waitForFunction(() => window.__scene3d!.theme3dInfo().hasTheme, undefined, { timeout: 10000 })
       const info = await page.evaluate(() => window.__scene3d!.theme3dInfo())
       expect(info.bgIsGradient, 'environment background gradient applied').toBe(true)
       expect(info.glowCount, 'edge-glow rim per card (4 cards in the storefront)').toBe(4)
-      expect(info.motionCount, 'the database drum spins').toBe(1)
+      expect(info.motionCount, 'no moving shadow casters').toBe(0)
+      expect(await page.evaluate(() => window.__scene3d!.sceneStats().renderProfile)).toBe('lit')
+      const startTime = await page.evaluate(() => window.__scene3d!.connLayerInfo().sceneSeconds)
+      await page.waitForFunction(t => window.__scene3d!.connLayerInfo().sceneSeconds > t, startTime)
 
       // the 8-bit pack: pixel-art equirect SKY (the first theme art-directing
       // the environment background), dithered floorTexture, flat grid fracture
@@ -815,21 +842,36 @@ test.describe('3D board', () => {
       // the skin swap rebuilds the board and links its programs before the
       // next frame (Scene3D.scheduleCompile) — aim only at a settled board
       await page.waitForFunction(() => !window.__scene3d!.isCameraAnimating(), undefined, { timeout: 15000 })
+      // The previous preset framed the nodes. Expose the loose tiles beyond
+      // the board perimeter before testing a drag on the new theme.
+      await page.getByTestId('canvas-zoom-fit').click()
+      await page.waitForFunction(() => !window.__scene3d!.isCameraAnimating())
+      await page.getByTestId('canvas-zoom-out').click()
+      await page.waitForFunction(() => !window.__scene3d!.isCameraAnimating())
 
       const voxelInfo = await page.evaluate(() => window.__scene3d!.voxelInfo())
       expect(voxelInfo.count).toBe(120)
       expect(voxelInfo.interactive).toBe(true)
       expect(voxelInfo.displaced).toBe(0)
+      const board = await page.evaluate(() => window.__scene3d!.boardInfo()!)
+      // At rest the tiles belong on the 36-unit rim and the 48-unit verge.
+      // The first road starts beyond it. A drag can still cross that line.
+      const furthest = Math.max(...voxelInfo.fragments.map(({ x, z }) =>
+        Math.max(board.x - x, x - board.x - board.w, board.z - z, z - board.z - board.h)))
+      expect(furthest, 'no loose tiles spawned in traffic').toBeLessThan(36 + 48)
 
       // Aim at a REAL visible instance (the instanced mesh exposes an id per
       // raycast hit), then drag it through the canvas like a user would.
       let target: { id: string; x: number; y: number; world: { x: number; y: number; z: number } } | null = null
       for (const fragment of voxelInfo.fragments) {
         const screen = await worldToScreen(page, fragment.x, fragment.y, fragment.z)
+        // Pointer events land at CSS pixel coordinates, including beside floating panels.
+        screen.x = Math.round(screen.x)
+        screen.y = Math.round(screen.y)
         if (screen.x < 0 || screen.y < 0 || screen.x > page.viewportSize()!.width || screen.y > page.viewportSize()!.height) continue
         const probe = await page.evaluate(([x, y]) => ({
           hit: window.__scene3d!.pickAt(x, y),
-          hitsCanvas: document.elementFromPoint(x, y)?.tagName === 'CANVAS',
+          hitsCanvas: document.elementFromPoint(x, y) === document.querySelector('[data-testid="canvas-3d"] canvas'),
         }), [screen.x, screen.y] as [number, number])
         if (probe.hitsCanvas && probe.hit?.kind === 'voxel' && probe.hit.id === fragment.id) {
           target = { id: fragment.id, x: screen.x, y: screen.y, world: fragment }
@@ -839,8 +881,11 @@ test.describe('3D board', () => {
       expect(target, 'at least one loose edge fragment is visible and pickable').not.toBeNull()
 
       const selectionBefore = await page.evaluate(() => window.__scene3d!.selectionIds())
-      await page.mouse.move(target!.x, target!.y)
-      await expect(page.locator('[data-testid="canvas-3d"] canvas')).toHaveCSS('cursor', 'grab')
+      const canvas = page.locator('[data-testid="canvas-3d"] canvas')
+      await canvas.hover({ position: { x: target!.x, y: target!.y } })
+      await page.evaluate(() => new Promise(requestAnimationFrame))
+      expect(errors).toEqual([])
+      await expect(canvas).toHaveCSS('cursor', 'grab')
       // The fragment grabbed is whatever the pointer hits AT THE PRESS — in a
       // full suite run fragments can still be settling between the scan above
       // and here, so re-resolve the id at the exact press point instead of
@@ -908,28 +953,7 @@ test.describe('3D board', () => {
 
     // ── pick a card WITH outgoing connections whose face projects into the
     // unobstructed canvas, and select it with a real click ──────────────────
-    const vp = page.viewportSize()!
-    const candidates = await page.evaluate(() => {
-      const s = window.__scene3d!
-      const ms = window.__modelStore!.getState()
-      const board = new Set(s.connectionIds())
-      return s
-        .nodeIds()
-        .map((id) => ({
-          id,
-          p: s.nodeWorldPos(id)!,
-          out: ms.connections.filter((c) => board.has(c.id) && c.fromId === id).length,
-        }))
-        .filter((c) => c.out > 0)
-    })
-    let target: { id: string; out: number; pt: { x: number; y: number } } | null = null
-    for (const c of candidates) {
-      const pt = await worldToScreen(page, c.p.x + 50, 18, c.p.y + 40)
-      if (pt.x > 345 && pt.x < vp.width - 480 && pt.y > 90 && pt.y < vp.height - 90) {
-        target = { id: c.id, out: c.out, pt }
-        break
-      }
-    }
+    const target = await visibleSource(page)
     expect(target, 'a source card projects into the unobstructed canvas area').toBeTruthy()
     await page.mouse.click(target!.pt.x, target!.pt.y)
     await page.waitForFunction((id) => window.__scene3d!.selectionIds().includes(id), target!.id, { timeout: 5000 })
@@ -1030,28 +1054,7 @@ test.describe('3D board', () => {
     await enter3d(page)
 
     // a source card in the unobstructed canvas + a bare-floor deselect point
-    const vp = page.viewportSize()!
-    const candidates = await page.evaluate(() => {
-      const s = window.__scene3d!
-      const ms = window.__modelStore!.getState()
-      const board = new Set(s.connectionIds())
-      return s
-        .nodeIds()
-        .map((id) => ({
-          id,
-          p: s.nodeWorldPos(id)!,
-          out: ms.connections.filter((c) => board.has(c.id) && c.fromId === id).length,
-        }))
-        .filter((c) => c.out > 0)
-    })
-    let target: { id: string; pt: { x: number; y: number } } | null = null
-    for (const c of candidates) {
-      const pt = await worldToScreen(page, c.p.x + 50, 18, c.p.y + 40)
-      if (pt.x > 345 && pt.x < vp.width - 480 && pt.y > 90 && pt.y < vp.height - 90) {
-        target = { id: c.id, pt }
-        break
-      }
-    }
+    const target = await visibleSource(page)
     expect(target, 'a source card projects into the unobstructed canvas area').toBeTruthy()
     const bare = await page.evaluate(() => {
       const s = window.__scene3d!

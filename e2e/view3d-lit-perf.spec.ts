@@ -22,7 +22,7 @@ import { test, expect, type Page } from '@playwright/test'
  *
  *   calls < 1900   (unlit gate is 1600 — the delta is the shadow depth pass)
  *   median < 45ms  (SwiftShader pays PCF 2048 + the composer fullscreen work)
- *   idle rAF === 0 (the composer renders on demand, never continuously)
+ *   idle rAF === 0 with scene playback paused
  *
  * Run with the isolated 3D stack:  npx playwright test --project=view3d
  */
@@ -108,6 +108,7 @@ test.describe.configure({ mode: 'serial' })
 
 test.describe('3D lit perf gate (Studio, tier medium)', () => {
   test(`lit draw-call + frame budgets + idle rAF at ${NODES} nodes`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('maplespire:3d-motion', 'paused'))
     await loginIfNeeded(page)
     await importDsl(page, bigDsl(NODES))
     await pinStudioSkin(page)

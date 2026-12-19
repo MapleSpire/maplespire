@@ -230,6 +230,17 @@ export const c4SkinDark: SkinConfig = {
     standeeDark: '#1D4F86',
     environment: {
       background: { top: '#101A2C', bottom: '#05090F' },
+      lighting: {
+        preset: 'studio',
+        toneMapping: 'neutral',
+        exposure: 1.1,
+        sun: { color: '#E8F5FF', intensity: 1.18, azimuthDeg: -58, elevationDeg: 40 },
+        ambient: { skyColor: '#ECF7FF', groundColor: '#8AB4CF', intensity: .81 },
+        ibl: { intensity: .42 },
+        shadows: { enabled: true, opacity: .66, mapSize: 2048 },
+        material: { roughness: .5, metalness: .04, clearcoat: .23 },
+        bloom: { strength: .22, threshold: 1 },
+      },
     },
   },
   renderStyle: {

@@ -397,7 +397,7 @@ function paintMuseumColor(ctx: CanvasRenderingContext2D, rnd: () => number, spec
   for (let i = 0; i < 260; i++) {
     const x = rnd() * TILE_PX
     const y = rnd() * TILE_PX
-    const a = 0.15 + rnd() * 0.13
+    const a = 0.09 + rnd() * 0.085
     const w = 3 + rnd() * 4
     const h = 3 + rnd() * 4
     ctx.fillStyle = rnd() < 0.7 ? `rgba(98,104,112,${a})` : `rgba(148,140,124,${a})`
@@ -409,7 +409,7 @@ function paintMuseumColor(ctx: CanvasRenderingContext2D, rnd: () => number, spec
   for (let i = 0; i < 56; i++) {
     const x = rnd() * TILE_PX
     const y = rnd() * TILE_PX
-    const a = 0.2 + rnd() * 0.12
+    const a = 0.12 + rnd() * 0.085
     ctx.fillStyle = `rgba(44,46,52,${a})`
     ctx.fillRect(x, y, 2 + rnd() * 2.5, 2 + rnd() * 2.5)
   }

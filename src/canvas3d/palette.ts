@@ -191,6 +191,12 @@ export interface Palette3d {
   standeeLight: string
   standeeDark: string
   dark: boolean
+  studioNight: {
+    face: string
+    external: string
+    edge: string
+    paper: string
+  } | null
 }
 
 const paletteCache = new WeakMap<SkinConfig, Palette3d>()
@@ -204,7 +210,17 @@ export function resolve3dPalette(skin: SkinConfig): Palette3d {
   const fgPole = dark ? '#F5F5F4' : STONE_DARKER
 
   const floorBg = three.floorBg ?? mixColors(skin.canvas.bg, dark ? '#FFFFFF' : STONE_DARK, dark ? 0.07 : 0.06)
+  // Studio's warm stone ramp is shared by all object types. Raise the
+  // albedo above the board to retain the UI's elevation under PBR light.
+  const stone = skin.objects.system
+  const studioNight = dark && skin.id === 'studio' ? {
+    face: mixColors(stone.strokeHover, stone.description, .38),
+    external: stone.strokeHover,
+    edge: stone.description,
+    paper: stone.stroke,
+  } : null
   const palette: Palette3d = {
+    studioNight,
     wallFrontOverride: three.wallFront ?? null,
     wallSideOverride: three.wallSide ?? null,
     wallSelected: three.wallSelected ?? skin.selection.stroke,
@@ -220,7 +236,7 @@ export function resolve3dPalette(skin: SkinConfig): Palette3d {
     platformStroke: three.platformStroke ?? mixColors(floorBg, fgPole, dark ? 0.3 : 0.24),
     padFill: three.padFill ?? withAlpha(surface, dark ? 0.6 : 0.72),
     padBorder: three.padBorder ?? mixColors(floorBg, fgPole, dark ? 0.28 : 0.22),
-    tagBg: three.tagBg ?? surface,
+    tagBg: three.tagBg ?? (studioNight ? stone.strokeHover : surface),
     tagText: three.tagText ?? skin.connections.labelText,
     standeeLight: three.standeeLight ?? mixColors(surface, STONE_DARK, dark ? 0.25 : 0.02),
     standeeDark: three.standeeDark ?? mixColors(surface, dark ? '#000000' : STONE_DARK, dark ? 0.55 : 0.42),

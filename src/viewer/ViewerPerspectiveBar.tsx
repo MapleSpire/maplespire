@@ -74,6 +74,7 @@ interface ViewerPerspectiveBarProps {
   sceneRef: MutableRefObject<Scene3D | null>
   leftSidebarOpen: boolean
   rightSidebarOpen: boolean
+  cameraVisible?: boolean
   rendererVersion?: number
 }
 
@@ -90,6 +91,7 @@ export function ViewerPerspectiveBar({
   sceneRef,
   leftSidebarOpen,
   rightSidebarOpen,
+  cameraVisible = false,
   rendererVersion = 0,
 }: ViewerPerspectiveBarProps) {
   const { t } = useTranslation()
@@ -235,8 +237,11 @@ export function ViewerPerspectiveBar({
     viewportWidth,
     leftSidebarOpen,
     rightSidebarOpen,
+    // Shared views have one bottom control row, including in 3D.
     '2d',
+    cameraVisible ? 420 : undefined,
   )
+  const compact = cameraVisible && barLayout.availableWidth < 540
   const hasExpandedContent = mode === 'full' && active !== null
   const barWidth = hasExpandedContent
     ? Math.min(720, barLayout.availableWidth)
@@ -313,6 +318,7 @@ export function ViewerPerspectiveBar({
             type="button"
             data-testid={`viewer-bottom-tab-${id}`}
             aria-pressed={active === id}
+            title={compact ? t(`layoutChrome.bottomBar.tabs.${id}`) : undefined}
             onClick={() => {
               const next = active === id ? null : id
               setActive(next)
@@ -327,11 +333,13 @@ export function ViewerPerspectiveBar({
             )}
           >
             <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-            {t(`layoutChrome.bottomBar.tabs.${id}`)}
+            <span className={compact && active !== id ? 'sr-only' : undefined}>
+              {t(`layoutChrome.bottomBar.tabs.${id}`)}
+            </span>
           </button>
         ))}
         <span className="min-w-2 flex-1" />
-        <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-fg-subtle">
+        <span className={compact ? 'sr-only' : 'inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-fg-subtle'}>
           {t('viewer.readOnly')}
         </span>
         <button

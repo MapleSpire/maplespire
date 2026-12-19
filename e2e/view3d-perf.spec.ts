@@ -110,6 +110,7 @@ test.describe.configure({ mode: 'serial' })
 
 test.describe('3D perf gate', () => {
   test(`draw-call budget + frame cost + idle rAF at ${NODES} nodes`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('maplespire:3d-motion', 'paused'))
     await loginIfNeeded(page)
     await importDsl(page, bigDsl(NODES))
     await pinUnlitSkin(page)

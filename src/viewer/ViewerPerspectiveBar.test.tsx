@@ -70,6 +70,31 @@ const snapshot: ShareSnapshot = {
 afterEach(cleanup)
 
 describe('ViewerPerspectiveBar', () => {
+  it('leaves space for the camera and connection controls on shared 3D boards', () => {
+    vi.stubGlobal('innerWidth', 1280)
+    try {
+      const props = {
+        snapshot,
+        diagramId: 'diagram-1',
+        engineRef: createRef<CanvasEngine>(),
+        sceneRef: createRef<Scene3D>(),
+        leftSidebarOpen: true,
+        rightSidebarOpen: true,
+      }
+      const { rerender } = render(<ViewerPerspectiveBar {...props} />)
+      const bar = screen.getByTestId('viewer-perspective-bar')
+      expect(bar.style.bottom).toBe('14px')
+      rerender(<ViewerPerspectiveBar {...props} cameraVisible />)
+      expect(bar.style.bottom).toBe('70px')
+      vi.stubGlobal('innerWidth', 1440)
+      fireEvent(window, new Event('resize'))
+      expect(bar.style.bottom).toBe('14px')
+      expect(screen.getByRole('button', { name: 'Teams' }).title).toBe('Teams')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('uses only snapshot values and sends hover/focus interactions to the readonly renderer', async () => {
     const engine = {
       setBottomTab: vi.fn(),

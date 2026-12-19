@@ -237,22 +237,20 @@ export const cyberpunkTheme = defineTheme({
   },
 
   // 3D board (spec-builder layer): every card gets a neon rim on its
-  // top face (accent when selected), database drums spin slowly so the baked
-  // sheen sweeps — pure data out, the WebGL engine applies it. The light
+  // top face (accent when selected). The drum's activity lights advance
+  // with the other instruments and keep its shadow stationary. The light
   // variant swaps to its techwear accents (magenta action / cyan secondary).
   object3d(args) {
     const rim = args.dark
       ? { idle: '#00F0FF', selected: '#FCEE0A' }
       : { idle: '#16C0E0', selected: '#FF1B6D' }
     return {
-      edgeGlow: { color: args.selected ? rim.selected : rim.idle, width: 1.6 },
-      ...(args.type === 'store' ? { spin: { speed: 10 } } : {}),
+      edgeGlow: { color: args.selected ? rim.selected : rim.idle, width: args.selected ? 2 : 0.65 },
     }
   },
 
   floor3d(args) {
-    // glow grid dots on the slab; keep the (recolored) underglow shadow
-    return { gridColor: args.dark ? '#2A4A55' : '#A9D3DE', shadow: true }
+    return { gridColor: args.dark ? '#1E1820' : '#686064', shadow: true }
   },
 
   background: {

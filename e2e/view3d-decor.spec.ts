@@ -206,14 +206,18 @@ test.describe('scene decoration (real UI)', () => {
     const sel = page.locator('[data-testid="diagram-skin-select"]')
     await sel.waitFor({ state: 'visible', timeout: 10000 })
     await sel.selectOption('studio')
+    await page.waitForFunction(() => window.__canvasEngine!.skin?.id === 'studio')
     await enter3d(page)
 
     // tray pick through the REAL chips — the engine rebuilds the lit cap
     await page.locator('[data-testid="decor-open"]').click()
     await page.locator('[data-testid="decor-board-museum"]').click()
-    await page.waitForFunction(() => window.__scene3d!.decorInfo().boardStyle === 'museum', undefined, {
-      timeout: 10000,
-    })
+    // The selection is synchronous. Wait for its queued frame to build
+    // the lit board before exercising a different background.
+    await page.waitForFunction(() => {
+      const s = window.__scene3d!
+      return s.decorInfo().boardStyle === 'museum' && s.sceneStats().renderProfile === 'lit' && !s.isCameraAnimating()
+    }, undefined, { timeout: 10000 })
 
     // background pick: the engine must actually BUILD the chosen world
     await page.locator('[data-testid="decor-bg-city"]').click()

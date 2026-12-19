@@ -43,9 +43,9 @@ exported as glTF binaries (quality pass "cntower").
                     units tall: a desk ornament, no longer the 281-unit
                     "featureless white cone that dominates the frame".
 
-All three keep the desk props' material contract (print x COLOR_0, one
-roughness, single-sided): no new shader program. Origins on the desk at the
-centre of the plan-view box, like desk_assets.py.
+Each prop has a single material combining print, COLOR_0 and a compact
+metallic-roughness map. Origins on the desk at the centre of the plan-view
+box, like desk_assets.py.
 """
 
 import math
@@ -108,9 +108,17 @@ def smoothstep(a, b, x):
     return t * t * (3 - 2 * t)
 
 
-def finish_material(obj, name, tex, roughness):
-    img = ca.image_from_array(f"{name}-print", tex)
-    obj.data.materials.append(ca.make_material(name, img, roughness=roughness, vertex_color=True))
+def finish_material(obj, name, tex, roughness, finishes):
+    # The finish varies by UV island. Keep the high resolution for print alone.
+    side = 64
+    data = np.empty((side, side, 3))
+    data[:] = (1, roughness, 0)
+    for region, rough, metal in finishes:
+        u0, v0, u1, v1 = (round(c * side) for c in region)
+        data[v0:v1, u0:u1] = (1, rough, metal)
+    mr = ca.image_from_array(f"{name}-mr", data, non_color=True)
+    img = ca.image_from_array(f"{name}-print", np.round(tex * 32) / 32)
+    obj.data.materials.append(ca.make_material(name, img, vertex_color=True, metal_rough=mr))
 
 
 # ── the pencil ──────────────────────────────────────────────────────────────
@@ -244,6 +252,10 @@ def pencil_texture():
         streak = rng.normal(0, 1, h)
         streak = np.convolve(streak, np.ones(3) / 3, mode="same")
         img[sy, sx] = np.clip(0.97 + 0.018 * streak[:, None] + rng.normal(0, 0.006, (h, sx.stop - sx.start)), 0.9, 1.0)[..., None]
+    # A pair of dark ink rings in the gap between the ferrule and the stamp.
+    sy, sx = box(LACQ_UV)
+    u = xx[sy, sx] / S
+    img[sy, sx][(abs(u - .045) < .006) | (abs(u - .060) < .003)] = (.21, .16, .12)
     # the stamp: black foil on the top flat — reads as a pencil maker's mark
     # (16 glyphs at 0.42 x 0.36: 26 px a glyph, the run ends at u ~0.88)
     stamp_text(img, STAMP_UV, "MAPLESPIRE  HB-2", 0.06, 0.42, 0.36, (0.08, 0.07, 0.06))
@@ -387,18 +399,9 @@ def build_pencil():
     for i, (_x, r) in enumerate(prof):
         groove_tone.append(0.72 if r < RF - 0.1 else (1.08 if r > RF + 0.05 else 1.0))
 
-    def ferrule_rgb(i, th):
-        # a polished cylinder mirrors its surroundings in bands along its
-        # length: a hot streak on top, the dark desk reflected low on the
-        # flanks, a bright rim of bounce light underneath. The pencil always
-        # lies on its bottom flat, so "top" is fixed in the asset. (A smooth
-        # top-light ramp read as tan plastic — tp2-cntower/pencil-ferrule.png,
-        # first run.)
-        s = math.sin(th)
-        streak = math.exp(-((s - 0.97) / 0.06) ** 2)
-        band = 0.55 + 0.55 * smoothstep(-0.1, 0.85, s) - 0.25 * math.exp(-((s - 0.35) / 0.18) ** 2)
-        rgb = BRASS * groove_tone[i] * band + np.array([1.0, 0.95, 0.8]) * 0.45 * streak
-        return np.clip(rgb, 0, 1)
+    def ferrule_rgb(i, _th):
+        # Tarnish in the crimps. The environment supplies the reflections.
+        return np.clip(BRASS * groove_tone[i], 0, 1)
 
     lathe_x(prof, FERRULE_UV, ferrule_rgb)
     # the eraser: into the ferrule, then a worn, rounded end
@@ -416,7 +419,8 @@ def build_pencil():
     # smooth; the crimps' and lips' 60-90 deg turns stay crisp
     ca.shade_smooth(obj, 50)
     da.recentre(obj)
-    finish_material(obj, "desk-pencil", pencil_texture(), roughness=0.42)
+    finish_material(obj, "desk-pencil", pencil_texture(), roughness=.31, finishes=(
+        (WOOD_UV, .78, 0), (FERRULE_UV, .28, .88), (ERASER_UV, .85, 0), (GRAPHITE_UV, .43, .24)))
     da.report(obj, "pencil")
     return obj
 
@@ -425,6 +429,7 @@ def build_pencil():
 
 COIL_TEX = 256
 BRAID_UV = (0.0, 0.0, 1.0, 0.5)    # full width: u repeats along the cable
+PRONG_UV = (0.02, 0.5, 0.48, 0.55)
 PLUG_UV = (0.02, 0.55, 0.48, 0.98)
 STRAP_UV = (0.52, 0.55, 0.98, 0.98)
 CABLE = ca.hex_rgb("#E7DFCF")
@@ -451,15 +456,22 @@ def coil_texture():
     b = np.abs(((u * 4 - v * 2) % 1.0) - 0.5) * 2
     over = ((np.floor(u * 8) + np.floor(v * 4)) % 2) == 0
     strand = np.where(over, a, b)
-    # 0.88-1.0: at 0.8-1.0 the weave read as a corrugated hose
-    # (tp2-cntower/coil-plug.png, first run)
-    img[y0:y1] = np.clip(0.88 + 0.12 * strand + rng.normal(0, 0.02, u.shape), 0.7, 1.0)[..., None]
+    # A blue-grey tracer thread follows one family of the braid.
+    img[y0:y1] = np.clip(0.85 + 0.15 * strand + rng.normal(0, 0.02, u.shape), 0.7, 1.0)[..., None]
+    img[y0:y1][over & (a < .17)] *= (.53, .65, .78)
     # the plug: moulded plastic with a faint texture
     x0, ya, x1, yb = (int(c * S) for c in PLUG_UV)
     img[ya:yb, x0:x1] = np.clip(0.95 + rng.normal(0, 0.02, (yb - ya, x1 - x0)), 0.85, 1.0)[..., None]
+    s = (xx[ya:yb, x0:x1] - x0) / (x1 - x0)
+    t = (yy[ya:yb, x0:x1] - ya) / (yb - ya)
+    for ridge in (.32, .46, .60):
+        img[ya:yb, x0:x1][(abs(s - .60) < .064) & (abs(t + abs(s - .60) - ridge) < .022)] *= .41
     # the strap: hook-and-loop fuzz
     x0, ya, x1, yb = (int(c * S) for c in STRAP_UV)
     img[ya:yb, x0:x1] = np.clip(0.88 + rng.normal(0, 0.07, (yb - ya, x1 - x0)), 0.65, 1.0)[..., None]
+    # Two rows of stitching along the outside of the narrow strap.
+    t = (yy[ya:yb, x0:x1] - ya) / (yb - ya)
+    img[ya:yb, x0:x1][(abs(abs(t - .60) - .064) < .012) & (xx[ya:yb, x0:x1] % 5 < 3)] *= .4
     return np.clip(img, 0, 1)
 
 
@@ -561,9 +573,6 @@ def build_coil():
     def pv(a, b, c):
         return end + d * a + side * b + up * c
 
-    def puv(s, t):
-        return region_uv(PLUG_UV, s, t)
-
     def block(a0, a1, hw0, hw1, hh0, hh1, zc0, zc1, rgb, region=PLUG_UV):
         """A tapered box along d: (a, half-width, half-height, centre z) at
         each end; bottom face skipped when it lies on the desk."""
@@ -587,14 +596,14 @@ def build_coil():
     block(3.5, 8.6, 2.8, 2.8, bh, bh, bh, bh, PLUG_BODY)
     block(8.6, 9.2, 2.8, 2.45, bh, 1.45, bh, bh, PLUG_BODY * 0.9)
     # the prongs: two flat brass blades, 1.25 apart (NEMA 1-15)
+    blade = [region_uv(PRONG_UV, s, t) for s, t in ((.12, .36), (.88, .36), (.88, .64), (.12, .64))]
     for sgn in (-1, 1):
         a0, a1, hw, hh = 9.2, 13.4, 0.13, 0.62
         vs = [[m.v(pv(a, sgn * 1.25 + sx * hw, bh + sz * hh)) for sx, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))] for a in (a0, a1)]
         for k in range(4):
             k2 = (k + 1) % 4
-            m.face((vs[0][k], vs[0][k2], vs[1][k2], vs[1][k]),
-                   [puv(0.1, 0.1), puv(0.2, 0.1), puv(0.2, 0.2), puv(0.1, 0.2)], PRONG * (1.0 if k in (1, 3) else 0.85))
-        m.face(vs[1], [puv(0.1, 0.1), puv(0.2, 0.1), puv(0.2, 0.2), puv(0.1, 0.2)], PRONG)
+            m.face((vs[0][k], vs[0][k2], vs[1][k2], vs[1][k]), blade, PRONG * (1.0 if k in (1, 3) else 0.85))
+        m.face(vs[1], blade, PRONG)
 
     # ── the tie: a red hook-and-loop strap round the bundle at one bearing
     bearing = math.radians(205)
@@ -626,7 +635,9 @@ def build_coil():
     # the plug's and the prongs' 90 deg edges stay crisp
     ca.shade_smooth(obj, 65)
     da.recentre(obj)
-    finish_material(obj, "desk-cable-coil", coil_texture(), roughness=0.62)
+    ca.contact_shading(obj, 3.0, .61)
+    finish_material(obj, "desk-cable-coil", coil_texture(), roughness=.62, finishes=(
+        (PLUG_UV, .43, 0), (PRONG_UV, .32, .87), (STRAP_UV, .86, 0)))
     da.report(obj, "cable coil")
     return obj
 
@@ -672,24 +683,32 @@ def tower_texture():
     line = np.clip(1 - np.abs((rows % lift_px) - 0.5) / 0.9, 0, 1)
     streak = np.convolve(rng.normal(0, 1, w), np.ones(9) / 9, mode="same")
     # (0.09 deep lift lines read as wood growth rings in the first close-up)
-    img[sy, sx] = np.clip((tone - 0.045 * line)[:, None] - 0.025 * streak[None, :] + rng.normal(0, 0.012, (h, w)), 0.7, 1.05)[..., None]
+    img[sy, sx] = np.clip((tone - 0.045 * line)[:, None] - 0.067 * streak[None, :] + rng.normal(0, 0.012, (h, w)), 0.7, 1.05)[..., None]
+    # Each notch between the three fins contains twin recessed elevator runs.
+    # Fade the openings under the pod, leaving plain concrete for the upper shaft.
+    gap = abs((xx[sy, sx] * 3 / w + .5) % 1 - .5)
+    fade = np.clip((yy[sy, sx] / h - .075) / .075, 0, 1)
+    recess = ((gap < .073) & (gap > .006)) * (.68 - .24 * (abs(gap - .063) < .005))
+    img[sy, sx] *= (1 - fade * recess)[..., None]
     # glass: dark panes, light mullions — 48 round the pod; one transom
     sy, sx = box(GLASS_UV)
     gu = (xx[sy, sx] - sx.start) / (sx.stop - sx.start)
     gv = (yy[sy, sx] - sy.start) / (sy.stop - sy.start)
     mull = np.abs(((gu * 48) % 1.0) - 0.5) > 0.42
     transom = np.abs(gv - 0.5) < 0.05
-    pane = 0.2 + 0.1 * gv + rng.normal(0, 0.01, gu.shape)    # sky reflection darkening down
-    img[sy, sx] = np.where(mull | transom, 0.86, pane)[..., None]
+    tint = rng.uniform(.78, 1.18, 48)[(gu * 48).astype(int)]
+    pane = ((.31 + .19 * gv) * tint)[..., None] * (.56, .78, 1.0)
+    pane[(np.floor(gu * 48) % 11 == 2) & (gv < .5)] = (.95, .69, .38)
+    img[sy, sx] = np.where((mull | transom)[..., None], .86, pane)
     # white pod cladding: plain with faint panel joints
     sy, sx = box(WHITE_UV)
     pu = (xx[sy, sx] - sx.start) / (sx.stop - sx.start)
     joint = np.abs(((pu * 32) % 1.0) - 0.5) > 0.47
-    img[sy, sx] = np.where(joint, 0.9, 0.98)[..., None]
+    img[sy, sx] = np.where(joint, 0.78, 0.98)[..., None]
     # granite: salt-and-pepper speckle
     sy, sx = box(GRANITE_UV)
     sp = rng.random((sy.stop - sy.start, sx.stop - sx.start))
-    img[sy, sx] = np.where(sp > 0.93, 2.2, np.where(sp < 0.2, 0.7, 1.0))[..., None] * 0.45
+    img[sy, sx] = np.where(sp > 0.93, 1.0, np.where(sp < 0.2, 0.42, 0.78))[..., None]
     return np.clip(img, 0, 1)
 
 
@@ -794,7 +813,7 @@ def build_tower():
         j2 = (j + 1) % npts
         m.face((srows[-1][j], srows[-1][j2], top), [cuv(j, MERGE), cuv(j + 1, MERGE), cuv(j + 0.5, MERGE)], CONCRETE)
 
-    # ── the main pod (32 round): skirt flare, the white bulge, two glass
+    # ── the main pod (24 round): skirt flare, the white bulge, two glass
     # bands (the lower leaning out, the upper in) with a white deck between,
     # the roof up to the shaft. (r, z, part)
     SEG = 24
@@ -839,7 +858,7 @@ def build_tower():
     zsky = z0 + 0.80 * H
     shaft = [(1.75, zs0), (1.62, zs0 + (zsky - zs0) * 0.5), (1.5, zsky)]
     lathe_z(shaft, CONCRETE_UV, lambda i: CONCRETE, 16, phase=math.pi / 16,
-            v_of=lambda i: 1 - 0.02 - 0.96 * min(1.0, (shaft[i][1] - z0) / (0.62 * H)) * 0.999)
+            v_of=lambda i: .07 - .06 * (shaft[i][1] - zs0) / (zsky - zs0))
     sky = [(1.5, zsky - 0.1, "w"), (2.4, zsky + 0.7, "w"), (2.75, zsky + 1.3, "w"),
            (2.7, zsky + 1.35, "g"), (2.85, zsky + 2.6, "g"),
            (2.7, zsky + 2.65, "w"), (2.0, zsky + 3.2, "w"), (1.1, zsky + 3.6, "w")]
@@ -850,7 +869,8 @@ def build_tower():
     mast = [(1.05, zm), (0.95, zm + 5.0), (1.25, zm + 5.2), (1.25, zm + 5.9), (0.82, zm + 6.1), (0.7, zm + 11.5),
             (0.95, zm + 11.7), (0.95, zm + 12.2), (0.55, zm + 12.4), (0.3, z0 + H - 0.8), (0.12, z0 + H)]
     zm0, zm1 = mast[0][1], mast[-1][1]
-    lathe_z(mast, WHITE_UV, lambda i: MAST * (0.92 if 2 <= i <= 3 or 6 <= i <= 7 else 1.0), 8, phase=math.pi / 8,
+    collar = ca.hex_rgb("#BB4634")
+    lathe_z(mast, WHITE_UV, lambda i: collar if i in (2, 3, 6, 7) else MAST, 8, phase=math.pi / 8,
             v_of=lambda i: 0.06 + 0.88 * (mast[i][1] - zm0) / (zm1 - zm0), cap_top=z0 + H + 0.05)
 
     # every part is authored outward (profiles bottom → top, sections
@@ -861,7 +881,9 @@ def build_tower():
     # the leg tips and the plinth steps stay crisp
     ca.shade_smooth(obj, 45)
     da.recentre(obj)
-    finish_material(obj, "cn-tower", tower_texture(), roughness=0.6)
+    ca.contact_shading(obj, 6.0, .48)
+    finish_material(obj, "cn-tower", tower_texture(), roughness=.77, finishes=(
+        (GLASS_UV, .21, .26), (WHITE_UV, .37, .15), (GRANITE_UV, .29, .05)))
     da.report(obj, "cn tower")
     return obj
 

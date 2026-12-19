@@ -109,9 +109,7 @@ test.describe('3D lit profile (Studio flagship)', () => {
     // Profile structure — data → GL wiring, honest and screenshot-free.
     const stats = await page.evaluate(() => window.__scene3d!.sceneStats())
     expect(stats.renderProfile, 'studio is the lit flagship').toBe('lit')
-    // 3 lights: sun + hemisphere + the workbench desk lamp's
-    // practical SpotLight (the default lit background carries the brass lamp)
-    expect(stats.lightsCount, 'fixed rig + the workbench practical').toBe(3)
+    expect(stats.lightsCount, 'sun, hemisphere and city fill').toBe(3)
     expect(stats.shadowMapEnabled, 'PCFSoft shadow map on').toBe(true)
     expect(stats.envMap, 'PMREM room environment attached').toBe(true)
     expect(stats.shadowCasters, 'slabs/drums/floor cast (capped)').toBeGreaterThan(0)
@@ -127,7 +125,16 @@ test.describe('3D lit profile (Studio flagship)', () => {
     expect(post.tier, 'software raster starts at medium (AO excluded)').toBe('medium')
     expect(post.passes, 'composer = RenderPass + Bloom EffectPass').toBe(2)
 
-    // Idle rAF === 0 must SURVIVE lighting: nothing animates at rest.
+    const before = await page.evaluate(() => window.__scene3d!.connLayerInfo())
+    expect(before.cables, 'both imported relationships are cables by default').toBe(2)
+    await page.waitForFunction(({ signalSeconds, sceneSeconds }) => {
+      const live = window.__scene3d!.connLayerInfo()
+      return live.signalSeconds > signalSeconds && live.sceneSeconds > sceneSeconds
+    }, before)
+    await page.getByTestId('camera-motion').click()
+    await expect(page.getByTestId('camera-motion')).toHaveAttribute('aria-pressed', 'false')
+    await page.waitForTimeout(500)
+    // Pausing both clocks returns the renderer to its on-demand path.
     const frameBefore = await page.evaluate(() => window.__scene3d!.rendererInfo().frame)
     await page.waitForTimeout(1100)
     const frameAfter = await page.evaluate(() => window.__scene3d!.rendererInfo().frame)
@@ -198,6 +205,8 @@ test.describe('3D lit profile (Studio flagship)', () => {
       'the board ring around a caster carries a shadowed arc (real key-light shadows)',
     ).toBeGreaterThan(12)
 
+    await page.getByTestId('camera-connections').selectOption('2d')
+    await page.waitForFunction(() => window.__scene3d!.connLayerInfo().inkCores === 2)
     // Lines render visibly: scan pointer-reachable connection picks and
     // require at least one pixel that clearly contrasts with bare board
     // (the lit line is a dark ink on the board — this must be easy).
@@ -249,6 +258,7 @@ test.describe('3D lit profile (Studio flagship)', () => {
     // REAL popover and the desk annulus outside the slab dresses too
     // (pencil / cable coil / note at bench level)
     await page.locator('[data-testid="decor-open"]').click()
+    await page.getByTestId('decor-bg-workbench').click()
     await page.locator('[data-testid="decor-pack-maquette-people"]').click()
     await page.waitForFunction(
       () => {

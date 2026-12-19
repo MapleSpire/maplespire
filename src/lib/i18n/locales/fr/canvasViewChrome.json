@@ -29,6 +29,13 @@
     },
     "camera": {
       "label": "Style 3D",
+      "connections": "Style des connexions sur cet appareil",
+      "cables": "Câbles 3D",
+      "lines": "Lignes 2D",
+      "motion": "Animer la scène 3D",
+      "pause": "Mettre les animations de la scène en pause",
+      "play": "Reprendre les animations de la scène",
+      "reduced": "La réduction des animations est activée sur votre appareil",
       "preset": {
         "tilt": "Incliné",
         "iso": "Iso"

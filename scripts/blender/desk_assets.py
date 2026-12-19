@@ -78,7 +78,7 @@ import canadiana_assets as ca  # noqa: E402  (helpers; its __main__ does not run
 ENAMEL = ca.hex_rgb("#F2EFE7")
 NAVY = ca.hex_rgb("#1E2D4C")
 COFFEE = ca.hex_rgb("#2B170C")
-CREMA = ca.hex_rgb("#7A4D2B")
+CREMA = ca.hex_rgb("#E7B275")
 
 # ── the mug ─────────────────────────────────────────────────────────────────
 
@@ -99,7 +99,8 @@ PATCH_K = (4, 22)               # first vertex of each print patch
 PATCH_N = 9                     # faces per patch: 90 deg of wall
 PATCH_Z0, PATCH_Z1 = 8.0, 36.0  # the printed band (profile rings 3 and 4)
 MUG_ISLAND = (0.0, 0.0, 0.875, None)   # u0, v0, u1, v1 (v down); v1 keeps texels square
-MUG_STRIP = (0.02, 0.885, 0.98, 0.99)  # plain white: rims, inside, coffee, handle, base
+MUG_STRIP = (0.02, 0.885, 0.98, 0.99)  # plain white: rims, inside, handle, base
+COFFEE_UV = (.883, .4, .992, .509)    # spare column beside the leaf
 MUG_ROUGHNESS = 0.2             # glazed enamel AND the coffee's wet surface
 
 
@@ -147,6 +148,27 @@ def mug_texture():
     # samples per polygon edge)
     cov = ca.polygon_coverage([(x - bx0, y - by0) for x, y in poly], bx1 - bx0, by1 - by0, ss=4)[..., None]
     img[by0:by1, bx0:bx1] = img[by0:by1, bx0:bx1] * (1 - cov) + red * cov
+    # Coffee fills a separate island. A whorl of crema breaks into tiny
+    # bubbles along the wet meniscus. The two enamel prints share their
+    # original texel density.
+    y0, x0 = int(COFFEE_UV[1] * S) - 2, int(COFFEE_UV[0] * S) - 2
+    ys, xs = np.mgrid[y0:y0 + 60, x0:x0 + 60]
+    x = (xs + .5 - .5 * (COFFEE_UV[0] + COFFEE_UV[2]) * S) / 27.8
+    y = (ys + .5 - .5 * (COFFEE_UV[1] + COFFEE_UV[3]) * S) / 27.8
+    radius = np.hypot(x, y)
+    swirl = np.arctan2(y, x) + 6 * radius
+    streak = np.cos(3 * swirl + np.sin(9 * x * y))
+    ring = radius + .05 * streak + .035 * np.sin(9 * swirl)
+    foam = np.clip((ring - .79) * 4.5, 0, .86)
+    foam += .26 * radius * np.maximum(streak, 0) ** 6
+    rng = np.random.default_rng(127)
+    for _ in range(45):
+        theta = rng.uniform(0, math.tau)
+        d = rng.uniform(.79, .97)
+        r = np.hypot(x - d * math.cos(theta), y - d * math.sin(theta))
+        foam[r < .035] *= .24
+        foam[(r > .035) & (r < .051)] += .32
+    img[ys, xs] = COFFEE + (CREMA - COFFEE) * np.clip(foam, 0, 1)[..., None]
     return np.clip(img, 0, 1)
 
 
@@ -268,22 +290,23 @@ def build_mug():
     # dark body. Quality pass "mug": "the coffee has no specular" — the flat
     # disc sat 7.5 under the rim at roughness 0.32; the meniscus's tilted ring
     # now catches the key light and the sky for most view directions.
-    cof = [(MUG_R - 1.36, 38.15, CREMA * 0.6 + COFFEE * 0.4), (MUG_R - 2.3, 37.64, CREMA * 0.2 + COFFEE * 0.8)]
-    crings = [[bm.verts.new((r * math.cos(ang(k)), r * math.sin(ang(k)), z)) for k in range(SEG)] for r, z, _c in cof]
+    cof = [(MUG_R - 1.36, 38.15), (MUG_R - 2.3, 37.64)]
+    crings = [[bm.verts.new((r * math.cos(ang(k)), r * math.sin(ang(k)), z)) for k in range(SEG)] for r, z in cof]
+
+    def liquid_face(face):
+        diameter = 2 * cof[0][0]
+        uvs = [region_uv(COFFEE_UV, .5 + v.co.x / diameter, .5 - v.co.y / diameter) for v in face.verts]
+        put(face, uvs, WHITE, Vector((0, 0, 1)))
+
     for i in range(len(cof) - 1):
         for k in range(SEG):
             k2 = (k + 1) % SEG
             f = bm.faces.new((crings[i][k], crings[i][k2], crings[i + 1][k2], crings[i + 1][k]))
-            put(f, [disc(v.co, MUG_R) for v in f.verts], cof[i + 1][2], Vector((0, 0, 1)))
-            # the corners on the outer ring wear the outer tone
-            for loop in f.loops:
-                if loop.vert in crings[i]:
-                    c = ca.srgb_to_linear(cof[i][2])
-                    loop[col_layer] = (c[0], c[1], c[2], 1.0)
+            liquid_face(f)
     centre = bm.verts.new((0, 0, 37.55))
     for k in range(SEG):
         f = bm.faces.new((crings[-1][k], crings[-1][(k + 1) % SEG], centre))
-        put(f, [disc(v.co, MUG_R) for v in f.verts], COFFEE, Vector((0, 0, 1)))
+        liquid_face(f)
 
     # the HANDLE: an oval tube swept along handle_path(), flared into the wall
     # at both roots (the fillet), parallel-transported (a planar path: the
@@ -318,6 +341,7 @@ def build_mug():
     # coffee is its own island, so nothing smooths across the liquid line
     ca.shade_smooth(obj, 80)
     recentre(obj)
+    ca.contact_shading(obj, 7, .55)
     img = ca.image_from_array("desk-mug-print", mug_texture())
     me.materials.append(ca.make_material("desk-mug", img, roughness=MUG_ROUGHNESS, vertex_color=True))
     report(obj, "mug")
@@ -396,6 +420,14 @@ def note_texture():
     ink(stroke(box(410, by + 4, 470, by + 44), 1.8), INK, 0.95)
     ink(stroke([(361, by + 22), (408, by + 24)], 1.8), INK, 0.95)
     ink(stroke([(398, by + 17), (409, by + 24), (398, by + 31)], 1.8), INK, 0.95)
+    # Red-pencil checkmarks, a highlighted phrase and two little process
+    # symbols make the card identifiable beyond the writing's readable size.
+    for y in (46, 72, 124):
+        ink(stroke([(26, y - 6), (32, y - 1), (44, y - 17)], 3.2), MARGIN)
+    ink(stroke([(77, 99), (120, 98), (177, 101), (197, 99)], 3.4), MARGIN)
+    ink(stroke([(308, by + 20), (326, by + 20), (330, by + 9), (338, by + 30), (344, by + 20), (352, by + 20)], 2.5), INK)
+    ink(stroke([(420, by + 24), (435, by + 33), (455, by + 13)], 3.6), MARGIN)
+    img[half:] *= .91
     return np.clip(img, 0, 1)
 
 
@@ -495,15 +527,23 @@ def notebook_texture():
         x0, y0, x1, y1 = px(region)
         sx, sy = xx[y0:y1, x0:x1], yy[y0:y1, x0:x1]
         weave = 0.5 + 0.25 * np.sin(sx * 2.1 / NB_K) + 0.25 * np.sin(sy * 2.1 / NB_K)
-        mott = rng.normal(0, 0.025, sx.shape)
-        img[y0:y1, x0:x1] = np.clip(0.9 + 0.06 * weave + mott, 0.8, 1.0)[..., None]
+        mott = rng.normal(0, .012, sx.shape)
+        cloth = np.clip(.87 + .10 * weave + mott, .8, 1)
+        img[y0:y1, x0:x1] = (np.round(cloth * 24) / 24)[..., None]
     # the debossed official leaf, centred on the top cover (a darker press)
     x0, y0, x1, y1 = px(NB_LEAF_UV)
     w, h = x1 - x0, y1 - y0
     s = 0.42 * h / 4030.0
     poly = [(x0 + w / 2 + x * s, y0 + h * 0.5 + y * s) for x, y in ca.official_leaf_polygon()]
     cov = ca.polygon_coverage(poly, S, S, ss=4)
-    img = img * (1 - 0.32 * cov[..., None])
+    press = cov - np.roll(cov, (3, -2), (0, 1))
+    img *= (1 - .42 * cov - .23 * press)[..., None]
+    # Thread follows the cover perimeter, offset inside a darker groove.
+    y, x = np.mgrid[0:h, 0:w]
+    edge = np.minimum.reduce((x, y, w - 1 - x, h - 1 - y))
+    cover = img[y0:y1, x0:x1]
+    cover[(edge >= 10) & (edge <= 14)] *= .58
+    cover[(edge >= 11) & (edge <= 13) & ((x + y) % 9 < 6)] = .97
     # page edges: fine lines along u (the stacked leaves of paper)
     x0, y0, x1, y1 = px(NB_PAGES_UV)
     sy = yy[y0:y1, x0:x1]
@@ -684,6 +724,7 @@ def build_notebooks():
     obj.name = "desk-notebooks"
     ca.shade_smooth(obj, 35)
     recentre(obj)
+    ca.contact_shading(obj, 4, .66)
     img = ca.image_from_array("desk-notebooks-print", notebook_texture())
     obj.data.materials.append(ca.make_material("desk-notebooks", img, roughness=0.7, vertex_color=True))
     report(obj, "notebooks")
@@ -713,7 +754,10 @@ def plant_texture():
     yy, xx = np.mgrid[0:S, 0:S].astype(np.float64)
     # pot: fired-clay speckle
     x0, y0, x1, y1 = int(POT_UV[0] * S), int(POT_UV[1] * S), int(POT_UV[2] * S), int(POT_UV[3] * S)
-    img[y0:y1, x0:x1] = np.clip(0.93 + rng.normal(0, 0.035, (y1 - y0, x1 - x0)), 0.8, 1.0)[..., None]
+    clay = .94 + .038 * np.sin(yy[y0:y1, x0:x1] * .48) + rng.normal(0, .028, (y1 - y0, x1 - x0))
+    clay[64:67] *= .65
+    clay[70:72] *= .78
+    img[y0:y1, x0:x1] = (np.round(np.clip(clay, 0, 1) * 24) / 24)[..., None]
     # blades: the snake plant's colour lives HERE (the blade COLOR_0 is
     # white): deep green, pale wavy cross-bands, the yellow margins at the
     # region's u edges. (Vertex-coloured margins interpolated across the whole
@@ -722,10 +766,11 @@ def plant_texture():
     sx, sy = xx[y0:y1, x0:x1], yy[y0:y1, x0:x1]
     wave = np.sin(sy * 0.55 + 2.2 * np.sin(sx * 0.11))
     band = np.clip((wave - 0.35) / 0.65, 0, 1)[..., None]
-    blade = LEAF_DARK * (1 - 0.45 * band) + LEAF_BAND * 0.45 * band
+    blade = LEAF_DARK * (1 - .63 * band) + LEAF_BAND * .63 * band
     u = (sx - x0) / (x1 - x0)                         # 0..1 across the region
     s = np.abs((u - 0.1) / 0.8 * 2 - 1)               # 0 midrib .. 1 blade edge
     margin = np.clip((s - 0.8) / 0.08, 0, 1)[..., None]
+    blade *= (1.0 + .34 * np.exp(-100 * s ** 2) + .1 * np.sin(sx * 1.2))[..., None]
     img[y0:y1, x0:x1] = blade * (1 - margin) + LEAF_EDGE * margin
     return np.clip(img, 0, 1)
 
@@ -765,9 +810,11 @@ def build_plant():
     # closed sliver (two faces + edges) so no back face is ever missing
     rng = np.random.default_rng(7)
     blades = [(0.0, 0.0, 52, 5.2, 0.05), (2.6, 1.3, 44, 4.6, 0.95), (-2.4, 1.6, 39, 4.4, 2.2), (-1.6, -2.6, 47, 4.8, 3.4),
-              (3.0, -2.0, 36, 4.2, 4.6), (-3.6, -0.6, 31, 3.9, 5.5), (0.8, 3.4, 34, 4.0, 1.6)]
+              (3.0, -2.0, 36, 4.2, 4.6), (-3.6, -0.6, 31, 3.9, 5.5), (0.8, 3.4, 34, 4.0, 1.6),
+              (-4.2, 2.6, 21, 4.8, 2.8), (2.3, -4.5, 24, 5.2, 4.9)]
     nv = 7
     for bx, by, hgt, wid, yaw in blades:
+        wid *= 1.30
         lean = 0.2 + 0.14 * rng.uniform()
         twist = rng.uniform(-0.5, 0.5)
         front, back = [], []
@@ -825,6 +872,7 @@ def build_plant():
     me.color_attributes.active_color = me.color_attributes["Color"]
     ca.shade_smooth(obj, 40)
     recentre(obj)
+    ca.contact_shading(obj, 8, .68)
     img = ca.image_from_array("desk-plant-print", plant_texture())
     # 0.8: at 0.62 the dark soil mirrored the sky and read grey (d1/plant-iso)
     obj.data.materials.append(ca.make_material("desk-plant", img, roughness=0.8, vertex_color=True))
@@ -913,7 +961,8 @@ def cup_texture():
         w = rng.uniform(0.8, 2.2)
         d = np.abs(sx - (cx + amp * np.sin(sy * f + ph)))
         grain += np.clip(1 - d / w, 0, 1) * rng.uniform(0.25, 0.6)
-    img[y0:y1, x0:x1] = np.clip(1.0 - 0.22 * grain + rng.normal(0, 0.02, sx.shape), 0.6, 1.0)[..., None]
+    walnut = np.clip(1 - .39 * grain + .05 * np.sin(sx * .93) + rng.normal(0, .015, sx.shape), .52, 1)
+    img[y0:y1, x0:x1] = (np.round(walnut * 32) / 32)[..., None]
     # the ruler: mm ticks along u, every 5th longer, every 10th longest
     x0, y0, x1, y1 = (int(c * S) for c in CUP_RULER_UV)
     n = 30  # 5 mm steps: at 256 px, mm ticks were a barcode (cup-iso.png)
@@ -938,7 +987,7 @@ def build_cup():
     # faceted, notched ring (tp-mug/cup-rim.png before this change)
     lip = [(14.0 + math.cos(math.radians(a)), 39.0 + math.sin(math.radians(a)), WALNUT) for a in (-30, 15, 60, 105, 150)]
     prof = [(0.0, 0.0, WALNUT), (13.6, 0.0, WALNUT), (14.3, 0.7, WALNUT), (14.8, 2.6, WALNUT), (14.1, 4.2, WALNUT),
-            (14.0, 20.0, WALNUT * 0.82), (14.2, 21.0, WALNUT), (14.6, 36.6, WALNUT)] + lip + [
+            (14.0, 20.0, ca.hex_rgb("#CCA961")), (14.2, 21.4, WALNUT), (14.6, 36.6, WALNUT)] + lip + [
             (14.0 + math.cos(math.radians(195)), 39.0 + math.sin(math.radians(195)), WALNUT_IN),
             (12.6, 36.0, WALNUT_IN), (12.5, CUP_FLOOR + 0.5, WALNUT_IN), (0.0, CUP_FLOOR, WALNUT_IN)]
     rings = [[sh.bm.verts.new((r * math.cos(2 * math.pi * k / seg), r * math.sin(2 * math.pi * k / seg), z)) for k in range(seg)]
@@ -989,7 +1038,8 @@ def build_cup():
         if tip_up:
             secs = [(0.0, R, rgb), (L - 9.0, R, PENCIL_WOOD), (L - 2.4, 0.6, GRAPHITE), (L, 0.05, GRAPHITE)]
         else:
-            secs = [(0.0, R, rgb), (L - 7.6, R * 1.04, FERRULE), (L - 4.2, R * 1.04, ERASER), (L - 0.5, R * 0.97, ERASER), (L, R * 0.6, ERASER)]
+            secs = [(0.0, R, rgb), (L - 7.6, R * 1.04, FERRULE), (L - 6.6, R, FERRULE * .61),
+                    (L - 6.1, R * 1.06, FERRULE), (L - 4.2, R * 1.04, ERASER), (L - 0.5, R * 0.97, ERASER), (L, R * 0.6, ERASER)]
         prism(o, d, secs, twist=az)
     # the steel ruler, standing in the cup and leaning back against the rim
     rl, rw, rt = 61.0, 6.4, 0.5
@@ -1018,6 +1068,7 @@ def build_cup():
     # (60 deg) and the ruler's edges stay crisp
     ca.shade_smooth(obj, 52)
     recentre(obj)
+    ca.contact_shading(obj, 9, .64)
     img = ca.image_from_array("desk-pencil-cup-print", cup_texture())
     obj.data.materials.append(ca.make_material("desk-pencil-cup", img, roughness=0.55, vertex_color=True))
     report(obj, "pencil cup")
@@ -1052,20 +1103,29 @@ def books_texture():
         x0, y0, x1, y1 = px(region)
         sx, sy = xx[y0:y1, x0:x1], yy[y0:y1, x0:x1]
         weave = 0.5 + 0.25 * np.sin(sx * 2.4 / BK_K) + 0.25 * np.sin(sy * 2.4 / BK_K)
-        img[y0:y1, x0:x1] = np.clip(0.9 + 0.06 * weave + rng.normal(0, 0.02, sx.shape), 0.8, 1.0)[..., None]
+        cloth = np.clip(.86 + .12 * weave + rng.normal(0, .01, sx.shape), .8, 1)
+        img[y0:y1, x0:x1] = (np.round(cloth * 24) / 24)[..., None]
     # the title plate: oxblood cloth (it is drawn on a WHITE-coloured quad)
-    # with a gilt double frame and three gilt title bars
+    # with a gilt double frame and a foil-stamped centrepiece
     x0, y0, x1, y1 = px(NB_LEAF_UV)
     plate = img[y0:y1, x0:x1] * BOOK_OXBLOOD
     h, w = y1 - y0, x1 - x0
     ly, lx = np.mgrid[0:h, 0:w].astype(np.float64)
     edge = np.minimum(np.minimum(lx, w - 1 - lx), np.minimum(ly, h - 1 - ly))
     frame = ((edge > 5 * BK_K) & (edge < 8 * BK_K)) | ((edge > 11 * BK_K) & (edge < 12.5 * BK_K))
-    bars = np.zeros((h, w), dtype=bool)
-    for cy, half in ((0.36, 0.30), (0.50, 0.22), (0.66, 0.16)):
-        bars |= (np.abs(ly - cy * h) < 3.2 * BK_K) & (np.abs(lx - w / 2) < half * w)
-    gilt = frame | bars
-    plate[gilt] = GILT * (0.92 + 0.08 * rng.uniform(size=(int(gilt.sum()), 1)))
+    # The actual plate is wider than its UV island. Compensate for the
+    # final book's aspect ratio so the central seal is circular on leather.
+    dx, dy = (lx - .5 * w) * BOOKS[-1][0] / BOOKS[-1][1], ly - .5 * h
+    radius = np.hypot(dx, dy)
+    seal = (np.abs(radius - .268 * h) < 2.4) | (np.abs(radius - .298 * h) < .98)
+    rails = (np.abs(dx) > .342 * h) & (np.abs(dx) < .518 * h) & (np.abs(dy) < 2)
+    jewels = (np.abs(np.abs(dx) - .555 * h) + np.abs(dy)) < 8
+    inlay = frame | seal | rails | jewels
+    scale = .414 * h / 4030
+    poly = [(w / 2 + x * scale * BOOKS[-1][1] / BOOKS[-1][0], h / 2 + y * scale) for x, y in ca.official_leaf_polygon()]
+    gilt = np.maximum(inlay, ca.polygon_coverage(poly, w, h, ss=3))[..., None]
+    foil = GILT * (1.0 + .12 * np.sin((lx + .6 * ly) * .067))[..., None]
+    plate = plate * (1 - gilt) + foil * gilt
     img[y0:y1, x0:x1] = plate
     x0, y0, x1, y1 = px(NB_PAGES_UV)
     sy = yy[y0:y1, x0:x1]
@@ -1145,6 +1205,7 @@ def build_books():
     obj.name = "desk-books"
     ca.shade_smooth(obj, 35)
     recentre(obj)
+    ca.contact_shading(obj, 5, .6)
     img = ca.image_from_array("desk-books-print", books_texture())
     obj.data.materials.append(ca.make_material("desk-books", img, roughness=0.72, vertex_color=True))
     report(obj, "books")
@@ -1211,7 +1272,7 @@ SK_PLAIN_UV = (0.04, 0.76, 0.96, 0.98)
 
 
 def sketchbook_texture():
-    """Two pages (row 0 = the page tops) + a plain white strip. Graphite only:
+    """Two pages (row 0 = the page tops) + a plain white strip. Graphite and pencil:
     the left page notes and a little cube, the right page an architect's
     sketch of the kind of board the desk carries — boxes, a datastore drum,
     arrows, a hatched side — and the official leaf drawn in red pencil."""
@@ -1223,6 +1284,12 @@ def sketchbook_texture():
         # plain paper: a per-texel "tooth" noise tripled the PNG (284 kB) for
         # a grain nobody sees at 60-120 px
         img[0:ph, x0:x0 + pw] = SKETCH_PAPER
+    # Paper rolls into the wire binding. The innermost 18 pixels fall
+    # into shade, with a warm reflected line along the edge of each page.
+    border = np.abs(np.arange(S) - pw)
+    img[:ph] *= (1 - .26 * np.exp(-border / 8))[None, :, None]
+    for y in range(59, 186, 22):
+        img[y - 7:y + 6, 24:95] *= (1, .935, .64)
     ink = lambda lines, wd=1.6, a=0.85: draw_strokes(img, lines, wd, GRAPHITE_INK, a)  # noqa: E731
 
     # LEFT page: a heading, six lines of notes, a checklist, a cube
@@ -1251,6 +1318,8 @@ def sketchbook_texture():
     R = pw
 
     def card(x, y, w, h, d=9):
+        img[y + 2:y + h - 1, x + 1:x + w] *= (.84, .925, .995)
+        img[y + 1:y + 5, x + 1:x + w] *= (.53, .77, .86)
         pts = [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)]
         ink([wobble(rng, pts, 0.7)], 2.8)
         # the card's thickness, and hatching on its shaded side
@@ -1273,7 +1342,7 @@ def sketchbook_texture():
 
     def arrow(a, b):
         a, b = np.asarray(a, float), np.asarray(b, float)
-        ink([wobble(rng, [a, b], 0.5)], 2.2)
+        draw_strokes(img, [wobble(rng, [a, b], .5)], 3.0, MARGIN, .98)
         d = (b - a) / np.linalg.norm(b - a)
         n = np.array([-d[1], d[0]])
         ink([[b - d * 9 + n * 5, b, b - d * 9 - n * 5]], 1.6)
@@ -1401,6 +1470,7 @@ def build_sketchbook():
     # flat a hair above the paper
     ca.shade_smooth(obj, 40)
     recentre(obj)
+    ca.contact_shading(obj, 2.7, .53)
     img = ca.image_from_array("desk-sketchbook-print", sketchbook_texture())
     obj.data.materials.append(ca.make_material("desk-sketchbook", img, roughness=0.8, vertex_color=True))
     report(obj, "sketchbook")
@@ -1467,6 +1537,20 @@ def blueprint_texture(visible_u0):
         x = mx + 14 + k * 7
         line([(x, my + 14 * ky), (x, my + 46 * ky)], 0.9, 0.85)
     line([(u0 + 30, v0 + 30 * ky), (u0 + 70, v0 + 30 * ky), (u0 + 70, v0 + 56 * ky), (u0 + 30, v0 + 56 * ky), (u0 + 30, v0 + 30 * ky)], 1.1)
+    # Drafting conventions readable at two scales: a north arrow, a
+    # four-seat meeting table, windows, and bolder structural columns.
+    for cy in (v0 + 25 * ky, v0 + 61 * ky):
+        for cx in (u0 + 40, u0 + 60):
+            line([(cx + 6 * math.cos(a), cy + 5 * math.sin(a)) for a in np.linspace(0, math.tau, 22)], 1.4)
+    for cx in (u0, mx, u1):
+        for cy in (v0, v1):
+            line([(cx - 3, cy), (cx + 3, cy)], 6)
+    for cy in (v0 + 45, v0 + 100, my + 50, my + 98):
+        line([(u0 - 4, cy), (u0 - 4, cy + 27)], 2)
+    ax, ay = u1 - 32, v0 + 47
+    line([(ax - 10, ay + 10), (ax, ay - 23), (ax + 10, ay + 10), (ax, ay + 4), (ax - 10, ay + 10)], 1.8)
+    line([(ax, ay - 22), (ax, ay + 21)], 1.4)
+    line([(ax + 14 * math.cos(a), ay + 14 * math.sin(a)) for a in np.linspace(0, math.tau, 32)], 1.15)
     # dimension lines outside the walls, with ticks
     for x in (u0, mx, u1):
         line([(x, v1 + 5 * ky), (x, v1 + 12 * ky)], 0.9, 0.8)
@@ -1566,6 +1650,7 @@ def build_blueprint():
     obj = sh.finish("desk-blueprint")
     ca.shade_smooth(obj, 40)
     recentre(obj)
+    ca.contact_shading(obj, 6, .42)
     img = ca.image_from_array("desk-blueprint-print", blueprint_texture(visible_u0))
     obj.data.materials.append(ca.make_material("desk-blueprint", img, roughness=0.75, vertex_color=True))
     report(obj, "blueprint")

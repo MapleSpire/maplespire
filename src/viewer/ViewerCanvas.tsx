@@ -20,6 +20,7 @@ import { filterAndMergeDiagramData } from '../lib/viewLayouts'
 import { themeFor3d } from '../plugins/theme3d'
 import { resolveSceneDecor } from '../canvas3d/decor/decorSpec'
 import { WebglFallback } from '../components/diagram/WebglFallback'
+import { bindScenePreferences } from '../components/diagram/scenePreferences'
 import type { ShareSnapshot, ShareDiagram } from '../lib/share/types'
 import type { SkinConfig } from '../skins/types'
 import type { SelectedItem } from '../types'
@@ -75,6 +76,7 @@ function Viewer3DOverlay({
     if (!canvas || !wrap) return
     let disposed = false
     let scene: Scene3D | null = null
+    let unbindPreferences: (() => void) | undefined
 
     import('../canvas3d')
       .then(({ Scene3D }) => {
@@ -91,6 +93,7 @@ function Viewer3DOverlay({
           onGroupMove: noop,
         })
         sceneRef.current = scene
+        unbindPreferences = bindScenePreferences(scene)
         if (sharedSceneRef) sharedSceneRef.current = scene
         scene.setResolvedTheme(useThemeStore.getState().resolved)
         scene.setReadonly(true)
@@ -114,6 +117,7 @@ function Viewer3DOverlay({
     return () => {
       disposed = true
       observer.disconnect()
+      unbindPreferences?.()
       sceneRef.current = null
       if (sharedSceneRef) sharedSceneRef.current = null
       scene?.dispose()
