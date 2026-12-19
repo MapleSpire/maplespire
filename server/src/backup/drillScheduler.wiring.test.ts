@@ -184,8 +184,7 @@ describe('drillScheduler wiring — the extracted pieces still have a call site'
     // `setTimeout` in this file whose callback body reaches a `log(` is the
     // construction that fires on every healthy run.
     //
-    // The file's two legitimate timers are unaffected — one calls
-    // `process.exit`, the other is a bare `resolveSleep` reference.
+    // The file's one legitimate timer is unaffected: it calls `process.exit`.
     const stripped = stripComments(source)
     // `[^{}]*?` bounds the match to the callback's own body: it cannot cross the
     // closing brace into unrelated code. A lazy `[\s\S]*?` would reach a `log(`

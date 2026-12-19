@@ -58,7 +58,7 @@ function fakePool(answers: Answer[]) {
 
 const run = (db: Pool) => applyStaticBaselineCompaction({
   db, storage: {} as never, repo: {} as Repo, workspace: { landscapeId: 'l', versionId: 'v' },
-  staticFence: () => (() => (async () => undefined) as never) as never, recoverOnly: true,
+  staticFence: () => (() => (async () => undefined) as never) as never, recoverOnly: true, release: async () => false,
 })
 
 describe('the lock session of the static baseline compaction pass', () => {
@@ -159,7 +159,7 @@ describe('the lock session of the static baseline compaction pass', () => {
     const repo = { find: () => { metaRead = true; throw new Error('the ModelMeta must not be read') } } as unknown as Repo
     const result = await applyStaticBaselineCompaction({
       db, lockDb, storage: {} as never, repo, workspace: { landscapeId: 'l', versionId: 'v' },
-      staticFence: () => (() => (async () => undefined) as never) as never, recoverOnly: true,
+      staticFence: () => (() => (async () => undefined) as never) as never, recoverOnly: true, release: async () => false,
     })
     expect(lifecycleTaken, 'control: the lifecycle lock was taken, so the work ran').toBe(1)
     expect(result.outcome).toBe('inconclusive')
@@ -198,6 +198,8 @@ describe('the lock session of the static baseline compaction pass', () => {
     let found = 0
     let changed = false
     const repo = {
+      // the memory bound reads the cache once, to release a ModelMeta it made resident.
+      handles: {},
       find: async () => {
         found += 1
         // The backend dies while the ModelMeta is being resolved.
@@ -207,7 +209,7 @@ describe('the lock session of the static baseline compaction pass', () => {
     } as unknown as Repo
     const result = await applyStaticBaselineCompaction({
       db, lockDb, storage: {} as never, repo, workspace: { landscapeId: 'l', versionId: 'v' },
-      staticFence: () => (() => (async () => undefined) as never) as never, recoverOnly: true,
+      staticFence: () => (() => (async () => undefined) as never) as never, recoverOnly: true, release: async () => false,
     })
     expect(found, 'control: the ModelMeta was resolved, so the first check passed').toBe(1)
     expect(result.outcome).toBe('inconclusive')
@@ -221,7 +223,7 @@ describe('the lock session of the static baseline compaction pass', () => {
     const lockDb = { connect: async () => { lockDbConnects += 1; throw new Error('lockDb unreachable') } } as unknown as Pool
     const result = await applyStaticBaselineCompaction({
       db, lockDb, storage: {} as never, repo: {} as Repo, workspace: { landscapeId: 'l', versionId: 'v' },
-      staticFence: () => (() => (async () => undefined) as never) as never, recoverOnly: true,
+      staticFence: () => (() => (async () => undefined) as never) as never, recoverOnly: true, release: async () => false,
     })
     expect(lockDbConnects).toBe(1)
     expect(result.outcome).toBe('contended')

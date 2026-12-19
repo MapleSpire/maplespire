@@ -14,13 +14,14 @@
 
 import { z } from 'zod'
 import { defineAiTool, type AiToolDef } from '../toolRegistry.js'
-import { AiToolError } from '../toolContext.js'
+import { AiToolError, assertLandscapeWrite } from '../toolContext.js'
 import {
   createDraft, listDrafts, getLandscape, createVersion, setDefaultVersion,
   type VersionRow,
 } from '../../../landscapes.js'
 import { computeDraftChanges } from '../../../draft/changes.js'
 import { applyMerge } from '../../../draft/applyMerge.js'
+import { DraftCannotBeDefaultError } from '../../../syncCells/defaultVersionWrite.js'
 import type { Repo } from '@automerge/automerge-repo'
 import type { AiToolCtx } from '../toolContext.js'
 
@@ -107,6 +108,7 @@ export const workflowTools: AiToolDef[] = [
     description:
       'Create a draft — an isolated fork of the live model to make changes safely, review them, then merge. After creating, make your edits INSIDE the draft (web: switch workspace; MCP: pass versionId=<draft id> on subsequent tool calls).',
     mode: 'write',
+    writes: 'landscape',
     schema: z.object({ label: z.string().min(1).describe('Draft name, e.g. "AI: add payments service"') }),
     execute: async (ctx, input) => {
       const draft = await createDraft(bootstrapRepo(ctx), ctx.workspace.landscapeId, input.label)
@@ -145,15 +147,14 @@ export const workflowTools: AiToolDef[] = [
       resolutions: z.record(z.string(), z.enum(['draft', 'live'])).optional(),
     }),
     execute: async (ctx, input) => {
-      // The merge writes into the draft's PARENT version — require write there
-      // (mirrors the REST route's requireVersionWrite on parent_version_id).
+      // The merge writes into the draft's PARENT version: the REST route's rule
+      // is write there, and write on the landscape when there is no parent.
       const { rows } = await ctx.db.query<{ parent_version_id: string | null }>(
         `SELECT parent_version_id FROM versions WHERE id = $1 AND landscape_id = $2 AND kind = 'draft'`,
         [input.draftId, ctx.workspace.landscapeId]
       )
       if (rows.length === 0) throw new AiToolError(`no draft with id "${input.draftId}"`, 404)
-      const parent = rows[0].parent_version_id
-      if (parent) await ctx.assertWriteOn({ landscapeId: ctx.workspace.landscapeId, versionId: parent })
+      await assertLandscapeWrite(ctx, rows[0].parent_version_id)
 
       const result = await applyMerge(bootstrapRepo(ctx), ctx.workspace.landscapeId, input.draftId, input.resolutions ?? {})
       if (!result) throw new AiToolError('draft not found or not mergeable (discarded/archived?)', 404)
@@ -199,8 +200,9 @@ export const workflowTools: AiToolDef[] = [
     name: 'create_version',
     title: 'Create version',
     description:
-      'Create a new editable version of the landscape (a full independent copy, e.g. "Target architecture Q3"). Fork from the default version, or from another version via forkFromVersionId. To then build diagrams in it, use versionId=<new id> on subsequent calls (web: switch workspace).',
+      'Create a new editable version of the landscape (e.g. "Target architecture Q3"). With forkFromVersionId it is a full independent copy of that version (to copy the live model, pass the default version\'s id from list_versions); without it, the version starts EMPTY. To then build diagrams in it, use versionId=<new id> on subsequent calls (web: switch workspace).',
     mode: 'write',
+    writes: 'landscape',
     schema: z.object({
       label: z.string().min(1),
       forkFromVersionId: z.string().optional(),
@@ -231,11 +233,16 @@ export const workflowTools: AiToolDef[] = [
     name: 'set_default_version',
     title: 'Set default version',
     description:
-      "Make a version the landscape's default (what everyone opens as the live model). High impact — only when the user explicitly asked.",
+      "Make a version the landscape's default (what everyone opens as the live model). A draft is refused: merge it with merge_draft first. High impact — only when the user explicitly asked.",
     mode: 'write',
-    schema: z.object({ versionId: z.string() }),
+    writes: 'landscape',
+    schema: z.object({ versionId: z.string().describe('The version to make the default: a version of the landscape (see list_versions), not a draft') }),
     execute: async (ctx, input) => {
-      const ok = await setDefaultVersion(ctx.workspace.landscapeId, input.versionId)
+      const ok = await setDefaultVersion(ctx.workspace.landscapeId, input.versionId).catch((error: unknown) => {
+        // with the PUT's status: the model is told to merge first.
+        if (error instanceof DraftCannotBeDefaultError) throw new AiToolError(error.message, error.status)
+        throw error
+      })
       if (!ok) throw new AiToolError(`version "${input.versionId}" not found in this landscape`, 404)
       ctx.session.invalidate()
       return { defaultVersionId: input.versionId }
@@ -248,8 +255,8 @@ export const workflowTools: AiToolDef[] = [
       'Ask the client to switch to another landscape/version/draft. Tool calls in THIS conversation keep operating on the current workspace until the user actually switches (web) or you pass versionId explicitly (MCP/REST).',
     mode: 'read',
     schema: z.object({
-      landscapeId: z.string().optional().describe('Defaults to the current landscape'),
-      versionId: z.string().describe('Version or draft id to switch to'),
+      landscapeId: z.string().trim().min(1).optional().describe('Landscape to switch to (default: the landscape this call runs in, on MCP the default landscape)'),
+      versionId: z.string().trim().min(1).describe('Version or draft id to switch to'),
     }),
     execute: async (ctx, input) => {
       return switchPayload(

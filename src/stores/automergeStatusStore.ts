@@ -24,7 +24,7 @@ export type AutomergeErrorCause = 'server-unreachable'
 /** Why a repoint HELD this tab instead of letting it follow
  * (`workspaceRepointNotice`). Unsaved work is not a reason any more: it is
  * carried into the new default (bridge.ts `onWorkspaceBound`). */
-export type WorkspaceRepointHoldReason = 'boot-fallback'
+export type WorkspaceRepointHoldReason = 'boot-fallback' | 'server-unreachable'
 
 /**
  * WHAT THE BADGE MAY SAY WHILE A ROUTED READ IS BEING RETRIED.
@@ -47,6 +47,23 @@ export type WorkspaceRepointHoldReason = 'boot-fallback'
  */
 export function effectiveSyncStatus(status: AutomergeStatus, routedRetriesInFlight: number): AutomergeStatus {
   return status === 'ready' && routedRetriesInFlight > 0 ? 'saving' : status
+}
+
+/** What the sync badge shows: a durability status, or `review`. */
+export type SyncBadgeStatus = AutomergeStatus | 'review'
+
+/**
+ * edits the tab carried into the
+ * new version and KEPT OUT of it — the new version held another value — wait
+ * in the review for their author. Until each is re-applied or discarded the
+ * badge does not say "Synced": that would be the silent « ready » over a
+ * missing edit that the default-version carry work exists to end (the default-version record,
+ * `losses.residual.whatTheUserSees`). Only 'ready' moves; every other status
+ * already says the tab is not done.
+ */
+export function syncBadgeStatus(status: AutomergeStatus, routedRetriesInFlight: number, keptEditsToReview: number): SyncBadgeStatus {
+  const effective = effectiveSyncStatus(status, routedRetriesInFlight)
+  return effective === 'ready' && keptEditsToReview > 0 ? 'review' : effective
 }
 
 interface AutomergeStatusState {
@@ -106,9 +123,14 @@ interface AutomergeStatusState {
    *
    * `reason` is why the tab was held: `boot-fallback` — this session booted
    * from its cached root because the new default's did not arrive (see
-   * `onWorkspaceBound` in bridge.ts).
+   * `onWorkspaceBound` in bridge.ts); `server-unreachable` — the server does
+   * not name the new default yet, the tab works offline and asks again
+   * (repointFollower.ts).
    */
   workspaceRepointNotice: { landscapeId: string; pinnedVersionId: string; reason: WorkspaceRepointHoldReason } | null
+  /** The version a HELD tab shows and edits, which is not the default. Outlives
+   * the notice: dismissing it changes nothing about where the tab is. */
+  heldVersion: { landscapeId: string; versionId: string; reason: WorkspaceRepointHoldReason } | null
   /**
    * Bumped each time the sync transport comes BACK (not connected → connected).
    *
@@ -130,6 +152,8 @@ interface AutomergeStatusState {
     workspace: { landscapeId: string; versionId: string },
     reason: WorkspaceRepointHoldReason,
   ) => void
+  /** The tab no longer waits for the new default (a hold is left alone). */
+  clearRepointWait: () => void
   /** The user acknowledged the notice. */
   dismissWorkspaceRepointNotice: () => void
   /**
@@ -172,6 +196,7 @@ export const useAutomergeStatus = create<AutomergeStatusState>((set) => ({
   bootFallbackActive: false,
   workspaceContractStale: false,
   workspaceRepointNotice: null,
+  heldVersion: null,
   transportEpoch: 0,
   noteTransportRestored: () => set((prev) => ({ transportEpoch: prev.transportEpoch + 1 })),
   setStatus: (status, error = null, errorCause = null) =>
@@ -181,13 +206,16 @@ export const useAutomergeStatus = create<AutomergeStatusState>((set) => ({
   setBootFallbackActive: (active) => set({ bootFallbackActive: active }),
   markWorkspaceContractStale: () => set({ workspaceContractStale: true }),
   clearWorkspaceContractStale: () => set({ workspaceContractStale: false }),
-  noteWorkspacePinnedAfterRepoint: (workspace, reason) => set({
-    workspaceRepointNotice: {
-      landscapeId: workspace.landscapeId,
-      pinnedVersionId: workspace.versionId,
-      reason,
-    },
-  }),
+  noteWorkspacePinnedAfterRepoint: (workspace, reason) => set((prev) => ({
+    heldVersion: { landscapeId: workspace.landscapeId, versionId: workspace.versionId, reason },
+    // Said once per wait: a retry does not bring back a notice the user closed.
+    workspaceRepointNotice: reason === 'server-unreachable' && prev.heldVersion?.reason === reason
+      ? prev.workspaceRepointNotice
+      : { landscapeId: workspace.landscapeId, pinnedVersionId: workspace.versionId, reason },
+  })),
+  clearRepointWait: () => set((prev) => prev.heldVersion?.reason === 'boot-fallback'
+    ? prev
+    : { workspaceRepointNotice: null, heldVersion: null }),
   dismissWorkspaceRepointNotice: () => set({ workspaceRepointNotice: null }),
   beginDiagramOpen: () => set({ visualReady: false, editReady: false }),
   markVisualReady: () => set({ visualReady: true }),
@@ -209,5 +237,16 @@ export const useAutomergeStatus = create<AutomergeStatusState>((set) => ({
     // contract; carrying the stale marker across would ask for a reload the new
     // workspace does not need.
     workspaceContractStale: false,
+    // Nor is the next session held: it decides that too.
+    workspaceRepointNotice: null,
+    heldVersion: null,
   }),
 }))
+
+/** The version a tab that follows the default is HELD on, or null: what the
+ * menus name instead of the default. */
+export function useHeldVersionId(ref: { landscapeId: string; versionId: string }): string | null {
+  return useAutomergeStatus((s) => ref.versionId === 'current' && s.heldVersion?.landscapeId === ref.landscapeId
+    ? s.heldVersion.versionId
+    : null)
+}

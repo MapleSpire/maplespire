@@ -55,7 +55,6 @@ function ctxFor(repo: Repo, rootUrl: string): AiToolCtx {
     userId: null,
     userLabel: 'Test AI',
     session: new ModelSession(repo, rootUrl),
-    assertWriteOn: async () => {},
   }
 }
 

@@ -53,7 +53,7 @@ import type { WorkspaceKey } from './projector.js'
 import { fencedOn, runModelEpochStep, type ModelEpochStepDeps, type ModelEpochStepOutcome } from './modelEpochStep.js'
 import { forwardModelEpochLateWrites, type ForwarderReport } from './modelEpochForwarder.js'
 import { modelEpochForwardPending, modelEpochRowsExist } from './modelEpochStore.js'
-import { declinedOverrideWrites, overlayClearScanStore, rematerializeGraceMsFromEnv } from './overlayClearRematerialize.js'
+import { d75DecisionReads, overlayClearScanStore, rematerializeGraceMsFromEnv } from './overlayClearRematerialize.js'
 
 /**
  * The overlay compaction pass for ONE workspace.
@@ -639,8 +639,10 @@ export async function runWorkspaceCompaction(
         clearScans: overlayClearScanStore(deps.db, key),
         // A day for the browser's own rescue before the server writes back.
         rematerializeGraceMs: rematerializeGraceMsFromEnv(),
-        // What she unchecked in the batch re-apply is never written back.
-        declinedEdits: (collection, ids) => declinedOverrideWrites(deps.db, key, collection, ids),
+        // what she unchecked in the batch re-apply is never written back.
+        // Recognised by its writer's USER: both reads
+        // from ONE factory, shared with the tests' ordinary pass.
+        ...d75DecisionReads(deps.db, key),
         // Rows are read AFTER the fold's snapshot, from the database: the
         // projector that would forward is detached for the whole pass.
         lateWritesPending: (collection, segments) => compactionSegmentRefusal(deps.db, key, collection, segments),

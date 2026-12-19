@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_ABORT_GRACE_MS,
   DEFAULT_DRILL_DEADLINE_MS,
@@ -756,6 +756,67 @@ describe('drill tick — resource lifetime and message quality', () => {
     })
     expect(aborted).toBe(false)
     expect(outcome).toEqual({ status: 'ran', exclusive: true, cutShortBy: null })
+  })
+
+  it('REGRESSION: a 600 h deadline cuts the drill short at 600 h, not as it starts', async () => {
+    // `drillSchedule` accepts it on a 720 h cadence, and a single Node timer
+    // would fire after 1 ms: every drill aborted as it starts, so no backup.
+    vi.useFakeTimers()
+    try {
+      const fake = fakePgPool(advisoryLockResponder({}))
+      let aborted = false
+      const tick = runDrillTick({
+        pool: fake.pool, lockKey: KEY, log: recorder().log, heartbeatMs: 0, deadlineMs: 2_160_000_000,
+        drill: (signal) => new Promise<void>((done) => {
+          signal.addEventListener('abort', () => { aborted = true; done() }, { once: true })
+        }),
+      })
+      await vi.advanceTimersByTimeAsync(2_159_999_999)
+      expect(aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(aborted).toBe(true)
+      expect(await tick).toMatchObject({ status: 'ran', cutShortBy: 'deadline' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('REGRESSION: a 600 h abort grace expires at 600 h, not at once', async () => {
+    // Inert keepalives: otherwise the tick refuses a grace that long at the door.
+    vi.useFakeTimers()
+    try {
+      const fake = fakePgPool(advisoryLockResponder({ keepalives: 'inert' }))
+      const spy = abandonSpy()
+      void runDrillTick({
+        pool: fake.pool, lockKey: KEY, log: recorder().log, heartbeatMs: 0, deadlineMs: 20,
+        abortGraceMs: 2_160_000_000, abandon: spy.abandon, drill: () => new Promise<void>(() => {}),
+      })
+      await vi.advanceTimersByTimeAsync(20 + 2_159_999_999)
+      expect(spy.calls).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(spy.calls).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('no timer is left once the drill unwinds inside its grace', async () => {
+    vi.useFakeTimers()
+    try {
+      const fake = fakePgPool(advisoryLockResponder({ keepalives: 'inert' }))
+      const tick = runDrillTick({
+        pool: fake.pool, lockKey: KEY, log: recorder().log, heartbeatMs: 0, deadlineMs: 20,
+        abortGraceMs: 2_160_000_000, abandon: abandonSpy().abandon,
+        drill: (signal) => new Promise<void>((done) => {
+          signal.addEventListener('abort', () => { setTimeout(done, 60) }, { once: true })
+        }),
+      })
+      await vi.advanceTimersByTimeAsync(100)
+      await tick
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('reports a heldMs an operator can believe', async () => {

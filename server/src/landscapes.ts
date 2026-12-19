@@ -15,9 +15,9 @@
 import { randomBytes } from 'node:crypto'
 import type { Repo } from '@automerge/automerge-repo'
 import type { PoolClient } from 'pg'
-import { pool } from './db.js'
+import { pool, syncCellPool } from './db.js'
 import { createEmptyRoot } from './automergeServer.js'
-import { openBootstrapScope, type BootstrapAuthorityRequest } from './bootstrapScope.js'
+import { installedWriteAuthority, openBootstrapScope, type BootstrapAuthorityRequest } from './bootstrapScope.js'
 import { assertForkableSourceRoot, forkRoot } from './forkRoot.js'
 import { isVersionCopySource, requestVersionCopy } from './readModel/versionCopyRequest.js'
 import { captureRootManifest } from './draft/manifest.js'
@@ -32,6 +32,7 @@ import {
 } from './rbac/docScope.js'
 import { coverWorkspace } from './rbac/claimCoverage.js'
 import { announceDefaultVersionRepoint } from './syncCells/defaultVersionRepoint.js'
+import { writeDefaultVersion } from './syncCells/defaultVersionWrite.js'
 import { ensureShareSchema } from './shares.js'
 import { deleteEpochUserRowsOfWorkspace } from './readModel/modelEpochQuarantine.js'
 
@@ -770,44 +771,40 @@ export async function setDraftStatus(
   return (rowCount ?? 0) > 0
 }
 
-/** Repoint a landscape's default version. Removes nothing; returns false if the
+/**
+ * Repoint a landscape's default version. Removes nothing; returns false if the
  * version doesn't belong to the landscape.
  *
- * ONE statement, for two reasons that both matter more than the round trip it
- * saves. A separate membership check would let a version deleted in between
- * be repointed to anyway. And the PREVIOUS default has to
- * be read in the same snapshot as the write: it names the version being LEFT,
- * and reading it in a separate statement leaves a window in which a concurrent
- * repoint makes the answer describe someone else's move.
+ * Registers the version's rights if they are missing, with the change or not at
+ * all: without them, nobody but a platform administrator could leave it later.
  *
- * The CTE yields the value from before the update because the whole statement
- * runs under ONE snapshot — a documented Postgres property, not a planner
- * accident, and checked by `landscapes.repoint.integration.test.ts`. It is
- * NOT `MATERIALIZED`: that keyword changes nothing here, and its presence would
- * imply the correctness rests on it.
+ * Throws, having written nothing, when this cell does not hold the version
+ * being left (`WriteAuthorityUnavailableError`), or could not lock in time or
+ * register the rights (`DefaultVersionBusyError`). Throws
+ * `DefaultVersionUnconfirmedError` when the answer to the commit was lost: the
+ * default may have moved. All three are answered 503 `retryable`. See
+ * `syncCells/defaultVersionWrite.ts`.
+ *
+ * The announcement follows the durable write, never precedes it, and is never
+ * awaited: the repoint has happened whatever the sync server does with it.
  */
 export async function setDefaultVersion(landscapeId: string, versionId: string): Promise<boolean> {
-  const { rows } = await pool.query<{ previous_version_id: string | null }>(
-    `WITH previous AS (
-       SELECT l.default_version_id FROM landscapes l WHERE l.id = $1
-     )
-     UPDATE landscapes SET default_version_id = $2
-     WHERE id = $1 AND EXISTS (SELECT 1 FROM versions WHERE id = $2 AND landscape_id = $1
-                                 -- a copy being prepared, or failed, has no root
-                                 -- to boot: never the default.
-                                 AND status NOT IN ('preparing', 'copy-failed'))
-     RETURNING (SELECT default_version_id FROM previous) AS previous_version_id`,
-    [landscapeId, versionId]
-  )
-  if (rows.length === 0) return false
-  // After the durable write, never before it, and never awaited: the repoint has
-  // happened whatever the sync server does with this.
-  announceDefaultVersionRepoint({
+  return writeDefaultVersion({
+    db: pool,
+    cellDb: () => syncCellPool,
     landscapeId,
-    previousVersionId: rows[0].previous_version_id,
     versionId,
+    registerAccess: async (client) => {
+      const { rows } = await client.query<{ org_id: string | null }>('SELECT org_id FROM landscapes WHERE id = $1', [landscapeId])
+      await upsertVersionScope(client, rows[0]!.org_id ?? (await ensureDefaultOrg(client)), landscapeId, versionId)
+    },
+    authorityOver: installedWriteAuthority,
+    onMoved: (previousVersionId) => {
+      // As at creation: the cached answers predate the row just registered.
+      invalidateAllowedWorkspaceKeysCache()
+      announceDefaultVersionRepoint({ landscapeId, previousVersionId, versionId })
+    },
   })
-  return true
 }
 
 /**

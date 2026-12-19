@@ -352,6 +352,94 @@ describe('buildFencedChangeForwarder', () => {
     expect(busy).toEqual(['busy'])
   })
 
+  it(' a document gone inside the record (reaped base, re-marked fence row) records nothing and makes the writer RECONNECT', async () => {
+    for (const missing of ['allow-list', 'fenced-row'] as const) {
+      const unrecorded: string[] = []
+      const inTransaction: string[] = []
+      const racing = {
+        // The first read, outside the transaction: still static.
+        query: async () => ({ rows: [{ landscape_id: 'l', version_id: 'v', kind: 'superseded-object-base' }], rowCount: 1 }),
+        connect: async () => ({
+          query: async (sql: string) => {
+            inTransaction.push(sql.trim())
+            const gone = (missing === 'allow-list' && sql.includes('FOR KEY SHARE'))
+              || (missing === 'fenced-row' && sql.includes('read_model_fenced_documents') && sql.includes('FOR UPDATE'))
+            return gone ? { rows: [], rowCount: 0 } : { rows: [{ '?column?': 1 }], rowCount: 1 }
+          },
+          release: () => undefined,
+        }),
+      } as unknown as Pool
+      const forward = buildFencedChangeForwarder({
+        pool: racing, onRecorded: () => { throw new Error('nothing is recorded') }, log: () => undefined, retryDelayMs: 1,
+        authorize: async () => true,
+        onUnrecorded: (_peer, _doc, reason) => unrecorded.push(reason),
+      })
+      forward({ peerId: 'p', documentId: 'd', data: change().message })
+      await flush()
+      expect(unrecorded, missing).toEqual(['gone'])
+      expect(inTransaction.at(-1), `${missing}: rolled back`).toBe('ROLLBACK')
+      expect(inTransaction.filter((sql) => sql.startsWith('INSERT INTO read_model_fenced_changes') || sql.startsWith('UPDATE')),
+        `${missing}: no change written, no revision moved`).toEqual([])
+    }
+  })
+
+  it('(QA10) an onUnrecorded that THROWS on a gone record is contained: logged as forward_reconnect_failed, no unhandled rejection', async () => {
+    const events: string[] = []
+    const rejections: unknown[] = []
+    const onRejection = (reason: unknown) => { rejections.push(reason) }
+    process.on('unhandledRejection', onRejection)
+    try {
+      const gonePool = {
+        query: async () => ({ rows: [{ landscape_id: 'l', version_id: 'v', kind: 'superseded-object-base' }], rowCount: 1 }),
+        connect: async () => ({
+          query: async (sql: string) => (sql.includes('FOR KEY SHARE') ? { rows: [], rowCount: 0 } : { rows: [{ '?column?': 1 }], rowCount: 1 }),
+          release: () => undefined,
+        }),
+      } as unknown as Pool
+      const reasons: string[] = []
+      const forward = buildFencedChangeForwarder({
+        pool: gonePool, onRecorded: () => undefined, retryDelayMs: 1,
+        log: (entry) => events.push(String(entry.event)),
+        authorize: async () => true,
+        onUnrecorded: (_peer, _doc, reason) => { reasons.push(reason); throw new Error('reconnect blew up') },
+      })
+      forward({ peerId: 'p', documentId: 'd', data: change().message })
+      await flush()
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(reasons, 'called once, for gone, never re-entered as a fault').toEqual(['gone'])
+      expect(events).toContain('sync.baseline_fence.forward_reconnect_failed')
+      expect(rejections, 'no unhandled rejection escapes the forwarder').toEqual([])
+    } finally {
+      process.off('unhandledRejection', onRejection)
+    }
+  })
+
+  it(' a fence-dropped write on a document the database no longer lists is LOGGED, throttled per document, and records nothing', async () => {
+    const logged: Array<Record<string, unknown>> = []
+    const unrecorded: string[] = []
+    let connected = 0
+    const unlisted = {
+      // The first read finds no allow-list row: a reaped superseded base.
+      query: async () => ({ rows: [], rowCount: 0 }),
+      connect: async () => { connected += 1; throw new Error('no transaction for an unlisted document') },
+    } as unknown as Pool
+    const forward = buildFencedChangeForwarder({
+      pool: unlisted, onRecorded: () => { throw new Error('nothing is recorded') }, log: (line) => logged.push(line), retryDelayMs: 1,
+      authorize: async () => true,
+      onUnrecorded: (_peer, _doc, reason) => unrecorded.push(reason),
+    })
+    forward({ peerId: 'p', documentId: 'reaped-a', data: change().message })
+    forward({ peerId: 'p', documentId: 'reaped-a', data: change().message })
+    forward({ peerId: 'r', documentId: 'reaped-a', data: change().message })
+    forward({ peerId: 'q', documentId: 'reaped-b', data: change().message })
+    await flush()
+    const lines = logged.filter((line) => line.event === 'sync.baseline_fence.forward_unlisted')
+    expect(lines.map((line) => [line.documentId, line.peerId]), 'one line per document per minute, whatever the peer').toEqual([['reaped-a', 'p'], ['reaped-b', 'q']])
+    expect(lines[0]!.changes, 'how many changes the fence dropped').toBeGreaterThan(0)
+    expect(unrecorded, 'no reconnect: the next session would find it unlisted again').toEqual([])
+    expect(connected, 'no transaction opened').toBe(0)
+  })
+
   it('an unauthorised peer records nothing', async () => {
     const calls: string[] = []
     const forward = buildFencedChangeForwarder({ pool: pool(calls), authorize: async () => false, onRecorded: () => undefined, log: () => undefined })

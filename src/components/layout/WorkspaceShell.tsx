@@ -33,12 +33,14 @@ import {
   CloudOff,
   Loader2,
   AlertCircle,
+  History,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { cn } from '../../lib/utils'
 import { useUIStore, type AppView } from '../../stores/uiStore'
-import { effectiveSyncStatus, useAutomergeStatus } from '../../stores/automergeStatusStore'
+import { syncBadgeStatus, useAutomergeStatus } from '../../stores/automergeStatusStore'
+import { requestReview, useKeptEditsToReview } from '../../stores/epochOverridesStore'
 import { useRoutedRetriesInFlight } from '../../lib/api/useRoutedRetries'
 import { OrgSwitcherMenu } from './OrgSwitcherMenu'
 import { AccountBadge } from '../auth/AccountBadge'
@@ -359,7 +361,10 @@ function ShellFooter({ stats }: { stats?: ShellFooterStat[] }) {
   // "Synced" over a page that has nothing to show. The downgrade lives in
   // `effectiveSyncStatus` rather than here so it can be unit-tested.
   const retriesInFlight = useRoutedRetriesInFlight()
-  const status = effectiveSyncStatus(durabilityStatus, retriesInFlight)
+  // edits a change of default version kept out wait for their author —
+  // never "Synced" over them (`syncBadgeStatus`); a click opens the review.
+  const keptEdits = useKeptEditsToReview()
+  const status = syncBadgeStatus(durabilityStatus, retriesInFlight, keptEdits)
   const error = useAutomergeStatus((s) => s.error)
   // Test hook only. `status` is a DURABILITY latch with no workspace identity
   // (see awaitWorkspaceProjection.ts), so it cannot answer "is THIS workspace
@@ -378,6 +383,8 @@ function ShellFooter({ stats }: { stats?: ShellFooterStat[] }) {
       <CloudOff className="h-3 w-3" />
     ) : status === 'error' ? (
       <AlertCircle className="h-3 w-3" />
+    ) : status === 'review' ? (
+      <History className="h-3 w-3" />
     ) : (
       <Cloud className="h-3 w-3" />
     )
@@ -398,13 +405,18 @@ function ShellFooter({ stats }: { stats?: ShellFooterStat[] }) {
         data-status={status}
         data-projected-workspace={projectedWorkspace ?? ''}
         data-boot-fallback={bootFallbackActive ? 'true' : undefined}
-        title={error ?? (bootFallbackActive ? t('layoutNav.shell.syncLocalFallback') : undefined)}
+        title={error ?? (status === 'review' ? t('layoutNav.shell.syncReviewTitle', { count: keptEdits }) : bootFallbackActive ? t('layoutNav.shell.syncLocalFallback') : undefined)}
+        role={status === 'review' ? 'button' : undefined}
+        tabIndex={status === 'review' ? 0 : undefined}
+        onClick={status === 'review' ? requestReview : undefined}
+        onKeyDown={status === 'review' ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); requestReview() } } : undefined}
         className={cn(
           'flex items-center gap-1.5 text-[11px]',
           status === 'connecting' && 'text-accent',
           status === 'saving' && 'text-accent',
           status === 'offline' && 'text-warning-text',
           status === 'error' && 'text-error-text',
+          status === 'review' && 'cursor-pointer rounded font-semibold text-warning-text hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent',
           status === 'ready' && 'text-fg-subtle'
         )}
       >
@@ -418,7 +430,9 @@ function ShellFooter({ stats }: { stats?: ShellFooterStat[] }) {
               ? t('layoutNav.shell.syncOffline')
               : status === 'error'
                 ? t('layoutNav.shell.syncError')
-                : t('layoutNav.shell.syncSynced')}
+                : status === 'review'
+                  ? t('layoutNav.shell.syncReview')
+                  : t('layoutNav.shell.syncSynced')}
         </span>
       </div>
     </div>

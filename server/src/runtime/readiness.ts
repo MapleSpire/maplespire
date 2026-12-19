@@ -39,8 +39,8 @@
  * resource-lifetime trap); a healthcheck reads that as a fetch
  * timeout, which is the same verdict as 503.
  *
- * The owner-aware WebSocket router has its own door with one check; its answer
- * is `routerReadinessReport`, pure for the same reason.
+ * The owner-aware WebSocket router has its own door; its answer is
+ * `routerReadinessReport`, pure for the same reason.
  */
 
 /** One Redis instance as the readiness door sees it: is it configured at all,
@@ -155,7 +155,7 @@ export async function collectReadiness(deps: ReadinessDependencies): Promise<Rea
 }
 
 export interface RouterReadinessInputs {
-  /** The probe's answer for the router's one dependency, the critical Redis. */
+  /** The probe's answer for the critical Redis, asked at every request. */
   reachable: boolean
   partitionCount: number
   configuredGeneration: string
@@ -165,36 +165,45 @@ export interface RouterReadinessInputs {
    *  200/503 decision (see `syncCells/routerMain.ts`): a router that cannot yet find a
    *  contract is still correctly serving refusals. */
   topology: unknown
+  /** Both routing inputs read from PostgreSQL have loaded ONCE. Before that the
+   *  router can only refuse, so it is not ready. After
+   *  that PostgreSQL may go away without changing this answer. */
+  routingLoaded: boolean
+  /** The directory's snapshot, published and not decided on. */
+  directory: unknown
 }
 
 export interface RouterReadinessReport {
   status: 200 | 503
   body: {
     ready: boolean
-    checks: { redis: boolean }
+    checks: { redis: boolean; routingLoaded: boolean }
     role: 'owner-aware-ws-router'
     partitionCount: number
     configuredGeneration: string
     effectiveGeneration: string
     topologyGeneration: string
     topology: unknown
+    directory: unknown
   }
 }
 
-/** Pure: the owner-aware router's `/api/ready`. It resolves owners in Redis and
- *  nothing else, so its readiness IS the probe's answer. */
+/** Pure: the owner-aware router's `/api/ready`: Redis answers now, and the
+ *  in-memory routing inputs have loaded once. */
 export function routerReadinessReport(inputs: RouterReadinessInputs): RouterReadinessReport {
+  const ready = inputs.reachable && inputs.routingLoaded
   return {
-    status: inputs.reachable ? 200 : 503,
+    status: ready ? 200 : 503,
     body: {
-      ready: inputs.reachable,
-      checks: { redis: inputs.reachable },
+      ready,
+      checks: { redis: inputs.reachable, routingLoaded: inputs.routingLoaded },
       role: 'owner-aware-ws-router',
       partitionCount: inputs.partitionCount,
       configuredGeneration: inputs.configuredGeneration,
       effectiveGeneration: inputs.effectiveGeneration,
       topologyGeneration: inputs.topologyGeneration,
       topology: inputs.topology,
+      directory: inputs.directory,
     },
   }
 }

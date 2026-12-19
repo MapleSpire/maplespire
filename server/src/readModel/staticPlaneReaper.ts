@@ -21,6 +21,7 @@ import type { WorkspaceKey } from './projector.js'
 import { readOnlyStorage, readStoredDocuments } from './storedDocuments.js'
 import { modelEpochGcRoots } from './modelEpochStore.js'
 import { ensureReapedAdmissionGuard } from './schema.js'
+import { OVERLAY_RETENTION_DAYS } from './overlayHistoryStore.js'
 
 /**
  * the static-plane reaper — THE STATIC PLANE REAPER.
@@ -138,10 +139,20 @@ export type StaticReapKeepReason =
   | 'snapshot'
   | 'unprojected'
   | 'forwarding'
+  // the static clear repair parked an offline edit
+  // on this segment while her dismissal decision is owed (`late_seen` non-empty
+  // in its scan row). Reaped, the row and the edit would go with it. Not
+  // for ever: the pass that runs once she decides (the resolve, or the
+  // prune of her rows, owes it: `owePassToParkedClearEdits`) saves the row
+  // with `late_seen` emptied (`staticClearRepair.ts`).
+  | 'clear-repair-held'
   | 'rotation-in-flight'
   | 'protocol-row'
   | 'foreign-admission'
   | 'unexpected-kind'
+  // a superseded base is not reaped until the superseded-base retirement (the write gate
+  // refuses a reaped document) — kept, counted, reported.
+  | 'superseded-held'
 
 export interface StaticReapCandidate {
   documentId: string
@@ -219,6 +230,15 @@ export interface StaticReaperOptions {
   resolveTimeoutMs?: number
   /** Test seam: between the plan and the first page. */
   beforeApply?: () => Promise<void>
+  /**
+   * Reap superseded base documents once their verdicts allow
+   * it. Default FALSE, and production passes nothing: a running sync
+   * server's write gate still places a reaped document from its in-memory
+   * index and accepts a late write that nothing applies, a silent loss for a
+   * client without intents. Every superseded base is kept as
+   * `superseded-held` until the superseded-base retirement makes the gate refuse reaped documents.
+   */
+  reapSupersededBases?: boolean
 }
 
 const COLLECTIONS = new Set(['object', 'connection'])
@@ -283,31 +303,50 @@ export function overlaySegmentFloorSql(alias: string, floorParam: string): strin
     ) ranked WHERE ranked.depth <= ${floorParam}))`
 }
 
+/** One row of the SQL verdict: a retired segment, or a superseded base. */
+type Verdict = {
+  document_id: string
+  collection: string
+  retired_at: Date | null
+  retain_until: Date | null
+  is_current: boolean
+  retained: boolean
+  floored: boolean
+  unprojected: boolean
+  forwarding: boolean
+  /** A parked static clear repair (never set on a superseded base). */
+  parked_clear_edit?: boolean
+  in_flight: boolean
+  protocol_row: boolean
+  /** A superseded base held by the base-reaping hold (never set on a segment). */
+  held?: boolean
+  foreign_admission: boolean
+  unexpected_kind: boolean
+  segment_bytes: string
+}
+
 /**
  * The per-segment SQL verdict, shared by the plan and by every page's re-check
  * so the two can never disagree. `$1`/`$2` the workspace, `$3` the floor, `$4`
  * the document ids to judge (NULL: every segment of the workspace).
  */
-async function segmentVerdicts(db: Queryable, workspace: WorkspaceKey, floor: number, ids: string[] | null, lock = false) {
-  const hasRetirements = await relationExists(db, 'read_model_ordinary_head_retirements')
-  const hasRegistryFolds = await relationExists(db, 'read_model_registry_folds')
-  const hasRegistryRotations = await relationExists(db, 'read_model_registry_head_rotations')
-  const { rows } = await db.query<{
-    document_id: string
-    collection: string
-    retired_at: Date | null
-    retain_until: Date | null
-    is_current: boolean
-    retained: boolean
-    floored: boolean
-    unprojected: boolean
-    forwarding: boolean
-    in_flight: boolean
-    protocol_row: boolean
-    foreign_admission: boolean
-    unexpected_kind: boolean
-    segment_bytes: string
-  }>(
+async function segmentVerdicts(
+  db: Queryable, workspace: WorkspaceKey, floor: number, ids: string[] | null, reapBases: boolean, lock = false,
+) {
+  // Every table a KEEP column reads is read WITHOUT a presence probe:
+  // `read_model_overlay_clear_scans` (parked_clear_edit) and the three of
+  // protocol_row (`read_model_ordinary_head_retirements`,
+  // `read_model_registry_folds`, `read_model_registry_head_rotations`).
+  // `ensureReadModelSchema` (migration 0001-baseline, every boot, before the
+  // reaper queue is scheduled) creates them beside
+  // `read_model_overlay_segments`, which this statement reads unprobed. A
+  // probe answering `false` for an absent one dropped a reason to KEEP a
+  // segment: for a protocol_row table the apply committed its removal
+  // (tombstoned; the after-witness may put it back), as nothing else on the
+  // apply path reads those tables; for the clear-scan table the apply
+  // already failed on its copy of the rows, but the plan and its digest
+  // listed the segment. Absent, the statement now fails and nothing is reaped.
+  const { rows } = await db.query<Verdict>(
     `SELECT segment.document_id, segment.collection, segment.retired_at, segment.retain_until,
             segment.is_current,
             (segment.retain_until IS NULL OR segment.retain_until > now()) AS retained,
@@ -320,19 +359,23 @@ async function segmentVerdicts(db: Queryable, workspace: WorkspaceKey, floor: nu
                      WHERE ack.landscape_id = $1 AND ack.version_id = $2
                        AND ack.document_id = segment.document_id
                        AND ack.status IN ('forwarding', 'forwarding_conflict')) AS forwarding,
+            EXISTS (SELECT 1 FROM read_model_overlay_clear_scans scan
+                     WHERE scan.landscape_id = $1 AND scan.version_id = $2
+                       AND scan.document_id = segment.document_id
+                       AND scan.late_seen <> '{}'::jsonb) AS parked_clear_edit,
             EXISTS (SELECT 1 FROM read_model_overlay_rotations rotation
                      WHERE rotation.landscape_id = $1 AND rotation.version_id = $2
                        AND rotation.status = 'admitted'
                        AND segment.document_id IN (rotation.old_document_id, rotation.new_document_id)) AS in_flight,
-            (${hasRetirements ? `EXISTS (SELECT 1 FROM read_model_ordinary_head_retirements retirement
+            (EXISTS (SELECT 1 FROM read_model_ordinary_head_retirements retirement
                      WHERE retirement.document_id = segment.document_id
-                        OR retirement.folded_into = segment.document_id)` : 'false'}
-             OR ${hasRegistryFolds ? `EXISTS (SELECT 1 FROM read_model_registry_folds fold
+                        OR retirement.folded_into = segment.document_id)
+             OR EXISTS (SELECT 1 FROM read_model_registry_folds fold
                      WHERE fold.landscape_id = $1 AND fold.version_id = $2
-                       AND segment.document_id IN (fold.head_document_id, fold.source_document_id))` : 'false'}
-             OR ${hasRegistryRotations ? `EXISTS (SELECT 1 FROM read_model_registry_head_rotations registry
+                       AND segment.document_id IN (fold.head_document_id, fold.source_document_id))
+             OR EXISTS (SELECT 1 FROM read_model_registry_head_rotations registry
                      WHERE registry.landscape_id = $1 AND registry.version_id = $2
-                       AND segment.document_id IN (registry.old_document_id, registry.new_document_id))` : 'false'}
+                       AND segment.document_id IN (registry.old_document_id, registry.new_document_id))
             ) AS protocol_row,
             EXISTS (SELECT 1 FROM automerge_document_workspace admission
                      WHERE admission.document_id = segment.document_id
@@ -349,10 +392,69 @@ async function segmentVerdicts(db: Queryable, workspace: WorkspaceKey, floor: nu
       ${lock ? 'FOR UPDATE OF segment' : ''}`,
     [workspace.landscapeId, workspace.versionId, floor, ids],
   )
+  const bases = await supersededBaseVerdicts(db, workspace, ids)
+  return [...rows, ...bases.map((row) => ({ ...row, held: !reapBases }))]
+}
+
+/**
+ * the SUPERSEDED BASES, judged with the segment
+ * verdict's columns so the plan and every page re-check read one shape. A base
+ * the compaction replaced has no segment row; its age is the `committed_at`
+ * of the fold whose journal names it (`journal.rewritten[].from`): the fold
+ * re-kinds it and writes that row in ONE transaction
+ * (`staticBaselineCompactionApply.ts`). Kept `OVERLAY_RETENTION_DAYS` from
+ * there, with NO floor by count (the epoch count does not apply to
+ * them). No fold naming it: `retained`, for ever. Also kept while a fenced
+ * forward is owed on it (`forwarding`: a late write the fence recorded and
+ * the projector has not carried yet), while a fold naming it is not `done`
+ * (`protocol-row`: its ModelMeta change is still owed), and on the segment
+ * rules' queue, admission and allow-list tests. The page locks the
+ * allow-list rows before the re-check (`reapPage`), so `lock` adds nothing.
+ */
+async function supersededBaseVerdicts(db: Queryable, workspace: WorkspaceKey, ids: string[] | null) {
+  if (!(await relationExists(db, 'read_model_static_baseline_folds'))) return []
+  const { rows } = await db.query<Verdict>(
+    `SELECT allow.document_id,
+            CASE allow.kind WHEN 'superseded-object-base' THEN 'object' ELSE 'connection' END AS collection,
+            fold.committed_at AS retired_at,
+            fold.committed_at + make_interval(days => $4) AS retain_until,
+            false AS is_current,
+            (fold.committed_at IS NULL OR fold.committed_at + make_interval(days => $4) > now()) AS retained,
+            false AS floored,
+            EXISTS (SELECT 1 FROM read_model_static_document_queue queue
+                     WHERE queue.landscape_id = $1 AND queue.version_id = $2
+                       AND queue.document_id = allow.document_id
+                       AND queue.revision > queue.projected_revision) AS unprojected,
+            EXISTS (SELECT 1 FROM read_model_fenced_documents fenced
+                     WHERE fenced.landscape_id = $1 AND fenced.version_id = $2
+                       AND fenced.document_id = allow.document_id
+                       AND fenced.received_revision > fenced.forwarded_revision) AS forwarding,
+            false AS in_flight,
+            EXISTS (SELECT 1 FROM read_model_static_baseline_folds owed
+                     WHERE owed.landscape_id = $1 AND owed.version_id = $2 AND owed.state <> 'done'
+                       AND owed.journal->'rewritten' @> jsonb_build_array(jsonb_build_object('from', allow.document_id))) AS protocol_row,
+            EXISTS (SELECT 1 FROM automerge_document_workspace admission
+                     WHERE admission.document_id = allow.document_id
+                       AND (admission.landscape_id <> $1 OR admission.version_id <> $2)) AS foreign_admission,
+            EXISTS (SELECT 1 FROM read_model_static_documents other
+                     WHERE other.document_id = allow.document_id
+                       AND (other.landscape_id <> $1 OR other.version_id <> $2)) AS unexpected_kind,
+            '0' AS segment_bytes
+       FROM read_model_static_documents allow
+       LEFT JOIN LATERAL (
+         SELECT max(folds.committed_at) AS committed_at FROM read_model_static_baseline_folds folds
+          WHERE folds.landscape_id = $1 AND folds.version_id = $2
+            AND folds.journal->'rewritten' @> jsonb_build_array(jsonb_build_object('from', allow.document_id))
+       ) fold ON true
+      WHERE allow.landscape_id = $1 AND allow.version_id = $2
+        AND allow.kind IN ('superseded-object-base', 'superseded-connection-base')
+        AND ($3::text[] IS NULL OR allow.document_id = ANY($3::text[]))
+      ORDER BY allow.document_id`,
+    [workspace.landscapeId, workspace.versionId, ids, OVERLAY_RETENTION_DAYS],
+  )
   return rows
 }
 
-type Verdict = Awaited<ReturnType<typeof segmentVerdicts>>[number]
 
 /** Why the SQL keeps a segment, or null when the SQL would reap it. */
 function sqlKeepReason(row: Verdict): StaticReapKeepReason | null {
@@ -361,10 +463,12 @@ function sqlKeepReason(row: Verdict): StaticReapKeepReason | null {
   if (row.floored) return 'floor'
   if (row.unprojected) return 'unprojected'
   if (row.forwarding) return 'forwarding'
+  if (row.parked_clear_edit) return 'clear-repair-held'
   if (row.in_flight) return 'rotation-in-flight'
   if (row.protocol_row) return 'protocol-row'
   if (row.foreign_admission) return 'foreign-admission'
   if (row.unexpected_kind) return 'unexpected-kind'
+  if (row.held) return 'superseded-held'
   return null
 }
 
@@ -440,15 +544,19 @@ async function sqlRootNames(db: Queryable, ids: readonly string[]): Promise<{ ep
     if (id) epochNamed.add(id)
   }
   for (const id of ids) if (epochNamed.has(id)) epoch.add(id)
-  if (await relationExists(db, 'landscape_versions')) {
-    const { rows } = await db.query<{ document_id: string }>(
-      `SELECT candidate AS document_id FROM unnest($1::text[]) AS candidate
-        WHERE EXISTS (SELECT 1 FROM landscape_versions snapshot
-                       WHERE strpos(snapshot.manifest::text, candidate) > 0)`,
-      [[...ids]],
-    )
-    for (const row of rows) snapshot.add(row.document_id)
-  }
+  // Read WITHOUT a presence probe: a snapshot
+  // naming a document is a reason to KEEP it, and `landscape_versions` is a
+  // GLOBAL table (server/src/db/tableHomes.json). A probe answering "no
+  // snapshot" for an absent table let the reaper delete what a snapshot
+  // still names; absent, the plan now fails and nothing is reaped (when there
+  // is a candidate to ask about: with none, the early return above answers).
+  const { rows } = await db.query<{ document_id: string }>(
+    `SELECT candidate AS document_id FROM unnest($1::text[]) AS candidate
+      WHERE EXISTS (SELECT 1 FROM landscape_versions snapshot
+                     WHERE strpos(snapshot.manifest::text, candidate) > 0)`,
+    [[...ids]],
+  )
+  for (const row of rows) snapshot.add(row.document_id)
   return { epoch, snapshot }
 }
 
@@ -500,10 +608,11 @@ async function plan(
   workspace: WorkspaceKey,
   floor: number,
   timeoutMs: number,
+  reapBases: boolean,
 ): Promise<Plan> {
   const kept: Partial<Record<StaticReapKeepReason, number>> = {}
   const keep = (reason: StaticReapKeepReason) => { kept[reason] = (kept[reason] ?? 0) + 1 }
-  const verdicts = await segmentVerdicts(db, workspace, floor, null)
+  const verdicts = await segmentVerdicts(db, workspace, floor, null, reapBases)
   const witness = await rootWitness(db, storage, workspace, timeoutMs)
   const sqlReapable = verdicts.filter((row) => {
     const reason = sqlKeepReason(row)
@@ -581,6 +690,7 @@ async function reapPage(
   runId: string,
   page: readonly StaticReapCandidate[],
   fence: MaintenanceFence | undefined,
+  reapBases: boolean,
 ): Promise<string[]> {
   // Demotion takes the workspace row; the allow-list FK orders S → W → D
   // (`schema.ts`), so the workspace row is taken FIRST.
@@ -591,6 +701,21 @@ async function reapPage(
   if (!plane.length) throw new Error('the workspace left the static plane during the reap')
   if (fence) await assertMaintenanceFence(client, fence)
   const ids = page.map((candidate) => candidate.documentId)
+  // FIRST the fence state of a superseded base (step 5, correctness and
+  // architect lenses B1): a fenced record (`recordFencedChanges`) holds its
+  // `read_model_fenced_documents` row FOR UPDATE, then re-reads the
+  // allow-list row KEY SHARE. Taken here in the same order, a record in
+  // progress makes the page wait and the re-check below sees the forward it
+  // owes (`forwarding`); a record that starts after waits on the allow-list
+  // row and, once the page has deleted it, records nothing (`gone`: the
+  // writer reconnects). A segment has no
+  // fenced row: this locks nothing for it.
+  await client.query(
+    `SELECT 1 FROM read_model_fenced_documents
+      WHERE landscape_id = $1 AND version_id = $2 AND document_id = ANY($3::text[])
+      ORDER BY document_id FOR UPDATE`,
+    [workspace.landscapeId, workspace.versionId, ids],
+  )
   // The ALLOW-LIST rows, then the queue rows, locked in that order. A storage
   // write enqueues its revision through a SELECT on the allow-list row that
   // takes FOR KEY SHARE (`automergeStorage.ts`, review MAJOR 1): it waits here,
@@ -610,8 +735,9 @@ async function reapPage(
       ORDER BY document_id FOR UPDATE`,
     [workspace.landscapeId, workspace.versionId, ids],
   )
-  const verdicts = await segmentVerdicts(client, workspace, floor, ids, true)
-  const confirmed = verdicts.filter((row) => sqlKeepReason(row) === null).map((row) => row.document_id)
+  const verdicts = await segmentVerdicts(client, workspace, floor, ids, reapBases, true)
+  const confirmedRows = verdicts.filter((row) => sqlKeepReason(row) === null)
+  const confirmed = confirmedRows.map((row) => row.document_id)
   if (!confirmed.length) return []
   const params = [workspace.landscapeId, workspace.versionId, confirmed]
   const take = async (table: string, where = 'landscape_id = $1 AND version_id = $2 AND document_id = ANY($3::text[])') => (
@@ -633,11 +759,18 @@ async function reapPage(
   keepRows('read_model_static_document_state', await take('read_model_static_document_state'))
   keepRows('read_model_overlay_entity_bases', await take('read_model_overlay_entity_bases'))
   keepRows('read_model_overlay_clear_scans', await take('read_model_overlay_clear_scans'))
+  // A superseded base's fence state (step 5): locked first above, so the
+  // re-check's `forwarding` is the state these deletes see — nothing is owed
+  // on what they take; a reaped document is fenced no more.
+  keepRows('read_model_fenced_documents', await take('read_model_fenced_documents'))
+  keepRows('read_model_fenced_changes', await take('read_model_fenced_changes'))
   // NOT the batch acknowledgements: a client that sent a batch, saw it reach
   // the server and went offline before polling `/overlay-batches/status`
   // still asks about it, and only the terminal row answers it.
   keepRows('automerge_document_workspace', await take('automerge_document_workspace'))
-  const bySegment = new Map(segments.map((row) => [row.document_id, row.row as Record<string, unknown>]))
+  // The tombstone's collection and window come from the VERDICT: a superseded
+  // base has no segment row; a segment's verdict carries its row's values.
+  const byVerdict = new Map(confirmedRows.map((row) => [row.document_id, row]))
   const { rows: watermarks } = await client.query<{ document_id: string; watermark: string | null }>(
     `SELECT candidate AS document_id,
             ${await storageHasArrivalSeq(client) ? `(SELECT max(stored.arrival_seq) FROM automerge_storage stored
@@ -659,12 +792,12 @@ async function reapPage(
        run_id = EXCLUDED.run_id, reaped_at = now(), released_at = NULL,
        arrival_watermark = EXCLUDED.arrival_watermark, restore = EXCLUDED.restore`,
     [workspace.landscapeId, workspace.versionId, runId, JSON.stringify(confirmed.map((id) => {
-      const segment = bySegment.get(id) ?? {}
+      const verdict = byVerdict.get(id)!
       return {
         document_id: id,
-        collection: segment.collection,
-        retired_at: segment.retired_at ?? null,
-        retain_until: segment.retain_until,
+        collection: verdict.collection,
+        retired_at: verdict.retired_at ?? null,
+        retain_until: verdict.retain_until,
         watermark: watermarkOf.get(id) ?? null,
         restore: restore.get(id) ?? {},
       }
@@ -745,7 +878,7 @@ export const restoreStaticReapRun = restoreRun
 const RESTORE_ORDER = [
   'read_model_static_documents', 'read_model_overlay_segments', 'read_model_static_document_queue',
   'read_model_static_document_state', 'read_model_overlay_entity_bases', 'read_model_overlay_clear_scans',
-  'automerge_document_workspace',
+  'read_model_fenced_documents', 'read_model_fenced_changes', 'automerge_document_workspace',
 ] as const
 
 /** Unreleased tombstones of OTHER runs (a run that committed pages and never
@@ -868,7 +1001,7 @@ export async function runStaticPlaneReaper(options: StaticReaperOptions): Promis
   const timeoutMs = options.resolveTimeoutMs ?? 60_000
   let planned: Plan
   try {
-    planned = await plan(options.db, options.storage, options.workspace, floor, timeoutMs)
+    planned = await plan(options.db, options.storage, options.workspace, floor, timeoutMs, options.reapSupersededBases === true)
   } catch (error) {
     if (!(error instanceof RootWitnessError)) throw error
     return finish('inconclusive', `root witness: ${error.message}`)
@@ -938,7 +1071,7 @@ export async function runStaticPlaneReaper(options: StaticReaperOptions): Promis
       await client.query('BEGIN')
       inTransaction = true
       await client.query(`SET LOCAL lock_timeout = '5s'`)
-      const removed = await reapPage(client, options.workspace, floor, report.runId, page, options.fence)
+      const removed = await reapPage(client, options.workspace, floor, report.runId, page, options.fence, options.reapSupersededBases === true)
       await client.query('COMMIT')
       inTransaction = false
       report.pages.push({ documents: removed.length, holdMs: Math.round((performance.now() - pageStarted) * 100) / 100 })

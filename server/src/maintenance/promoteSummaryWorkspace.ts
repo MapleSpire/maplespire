@@ -1852,7 +1852,42 @@ async function runSummaryPromotion(
       // acknowledges (`forwardOrdinaryRetiredHead`). Here, with the other
       // static-plane rows, before the state row: the queue's writers take it
       // before the state row too (`acknowledgeOnly`).
-      await enrolForwardingHeads(client, workspace, retirementFacts!.forwarding)
+      //
+      // and every segment an ORDINARY clear left a scan
+      // row for (`read_model_overlay_clear_scans`). An edit the ordinary pass
+      // held under its grace before the promotion is repaired by the static
+      // plane only on a pass over that segment (`staticClearRepair.ts`), and a
+      // segment a never-rotated workspace cleared has no retirement row to put
+      // it in `forwarding`: without this, nothing owes it a pass until its next
+      // change, which may never come. A scan row saved after this read is NOT
+      // fenced off (`overlayClearScanStore.save` is a plain write, and a first
+      // sighting is saved outside the ownership guard, `compaction.ts`); it is
+      // harmless, by argument and not by measurement: such a row is a first
+      // sighting, which owes nothing yet, since a row that holds an edit
+      // existed before and was read here — and a later write to its segment
+      // enqueues the static pass by itself (correctness lens N1).
+      // ONLY segments the allow-list names (written above, this transaction):
+      // the ordinary pass keeps a scan row for a segment a fold took out of
+      // ModelMeta, and the allow-list drops a segment past its retention. A
+      // queue row for a document the projector does not list is never
+      // consumed, and `awaitStaticProjection` then waits on it for good, so
+      // every deep-draft merge into the workspace reports "not caught up"
+      // (correctness lens, extended fix, B1).
+      const scanned = await client.query<{ document_id: string }>(
+        `SELECT DISTINCT scan.document_id
+           FROM read_model_overlay_clear_scans scan
+           JOIN read_model_static_documents document
+             ON document.landscape_id = scan.landscape_id
+            AND document.version_id = scan.version_id
+            AND document.document_id = scan.document_id
+            AND document.kind IN ('object-overlay', 'connection-overlay')
+          WHERE scan.landscape_id = $1 AND scan.version_id = $2`,
+        [workspace.landscapeId, workspace.versionId],
+      )
+      await enrolForwardingHeads(client, workspace, [...new Set([
+        ...retirementFacts!.forwarding,
+        ...scanned.rows.map((row) => row.document_id),
+      ])])
       // THE WRITE FENCE, LAST — and both halves of that are load-bearing.
       //
       // WHY AT ALL. Everything above hands the `ro_*` plane to the static

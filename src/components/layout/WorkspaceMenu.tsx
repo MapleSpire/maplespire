@@ -19,6 +19,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../lib/utils'
 import { CURRENT_VERSION_ID } from '../../lib/automerge/workspace'
+import { useHeldVersionId } from '../../stores/automergeStatusStore'
 import { bornLandscapeVersion, useWorkspaceStore } from '../../stores/workspaceStore'
 import { useModelStore } from '../../stores/modelStore'
 import { useAuthStore } from '../../stores/authStore'
@@ -81,7 +82,8 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
   const landscapeName = activeLandscape?.name ?? ref.landscapeId
   const versions = activeLandscape?.versions ?? []
   const followingDefault = ref.versionId === CURRENT_VERSION_ID
-  const activeVersionId = followingDefault ? activeLandscape?.defaultVersionId : ref.versionId
+  const heldVersionId = useHeldVersionId(ref)
+  const activeVersionId = heldVersionId ?? (followingDefault ? activeLandscape?.defaultVersionId : ref.versionId)
   const activeVersion = versions.find((v) => v.id === activeVersionId)
   const versionLabel = activeVersion ? activeVersion.label : t('layoutNav.workspaceMenu.currentVersion')
 
@@ -302,7 +304,7 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
         </span>
         <span className="flex items-center gap-1.5">
           <span className="text-[11px] text-fg-subtle max-w-[140px] truncate">
-            {versionLabel}{followingDefault ? ` · ${t('layoutNav.workspaceMenu.defaultSuffix')}` : ''}
+            {versionLabel}{followingDefault && !heldVersionId ? ` · ${t('layoutNav.workspaceMenu.defaultSuffix')}` : ''}
           </span>
           <ChevronDown className={cn('w-3 h-3 text-fg-subtle transition-transform', expanded === 'version' && 'rotate-180')} />
         </span>
@@ -423,7 +425,8 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
           {error && (
             <p data-testid="workspace-error" className="px-3 pt-1.5 text-[11px] text-error-text">
               {error === 'version-preparing' ? t('layoutNav.workspaceMenu.preparingHint')
-                : error === 'version-copy-failed' ? t('layoutNav.workspaceMenu.copyFailedHint') : error}
+                : error === 'version-copy-failed' ? t('layoutNav.workspaceMenu.copyFailedHint')
+                  : error === 'default-version-unconfirmed' ? t('layoutNav.workspaceMenu.defaultUnconfirmedHint') : error}
             </p>
           )}
         </div>

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { effectiveSyncStatus, type AutomergeStatus } from './automergeStatusStore'
+import { effectiveSyncStatus, syncBadgeStatus, type AutomergeStatus } from './automergeStatusStore'
 import {
   __resetRoutedRetriesForTest,
   fetchRetryable,
@@ -76,5 +76,25 @@ describe('the badge and the fetch layer are actually connected', () => {
 
     expect(observed).toEqual(['saving'])
     expect(effectiveSyncStatus('ready', routedRetriesInFlight())).toBe('ready')
+  })
+})
+
+describe('syncBadgeStatus — never "Synced" over an edit kept out by a change of default version', () => {
+  it('says REVIEW instead of ready while a kept edit waits for its author', () => {
+    expect(syncBadgeStatus('ready', 0, 1)).toBe('review')
+    expect(syncBadgeStatus('ready', 0, 7)).toBe('review')
+  })
+
+  it('says ready once every kept edit is re-applied or discarded (the vacuity control)', () => {
+    expect(syncBadgeStatus('ready', 0, 0)).toBe('ready')
+  })
+
+  it('never hides a status that says the tab is not done: saving, offline, error, connecting stay', () => {
+    const others: AutomergeStatus[] = ['offline', 'error', 'connecting', 'saving']
+    for (const status of others) expect(syncBadgeStatus(status, 0, 3), `${status} was rewritten`).toBe(status)
+  })
+
+  it('a routed retry still says saving first: the review waits for the tab to be done', () => {
+    expect(syncBadgeStatus('ready', 1, 2)).toBe('saving')
   })
 })

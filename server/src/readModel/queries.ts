@@ -145,7 +145,10 @@ export interface DurabilityWitnessPayload {
    * applied, or parked in `read_model_overlay_conflicts` (`conflict`,
    * NOT applied) — the projector writes it
    * when it reads the batch id out of a document it projects or forwards —
-   * and no code path deletes one, so membership is a positive fact that
+   * and no code path deletes one a client can ask for (the retired-head merge-base fix deletes only
+   * server-minted protocol-v1 `legacy-…` ids still in flight, superseded by a
+   * later pass, `releaseSupersededLegacyBatches`; no client ever holds one),
+   * so membership is a positive fact that
    * outlives the fold and the compaction which drop the id from every listed
    * segment (`ordinaryChainFoldWriter.ts`, "the product carries no
    * `writeBatchIds`"). the arrival-watermark work: it is what tells the replay "your write
@@ -174,7 +177,8 @@ export async function durabilityWitnessPayload(
   // once it stays the same for 30 s (`noteAbsenceProof`).
   noteAbsenceProof(key, freshness)
   const entities = await roDurabilityWitness(db, key, objectIds, connectionIds)
-  // Read AFTER the freshness, like the entities. A row only ever appears, so
+  // Read AFTER the freshness, like the entities. A row a client can ask for
+  // only ever appears (see `batches` above for the one server-side delete), so
   // a later read can only name MORE landed batches — each still a true
   // "this batch reached the server", whatever the freshness said.
   const batches: Record<string, string> = Object.create(null) as Record<string, string>

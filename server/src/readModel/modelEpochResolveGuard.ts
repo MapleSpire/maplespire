@@ -328,6 +328,7 @@ export type EpochResolveApplyResult =
   | ResolveRepointingResult
   | { outcome: 'refused_online'; holders: EpochResolveOnlineHolder[]; remedy: string }
   | { outcome: 'no_projection_state' }
+  | { outcome: 'refused_static'; remedy: string }
   | { outcome: 'lifecycle_lock_contended' }
 
 export interface EpochResolveApplyDeps {
@@ -353,6 +354,17 @@ export interface EpochResolveApplyDeps {
  * released when the door returns or throws.
  */
 export async function applyEpochResolveRepointing(deps: EpochResolveApplyDeps, mode: 'repoint' | 'adopt-root'): Promise<EpochResolveApplyResult> {
+  // the static-plane epoch (correctness lens): on the STATIC plane a repoint must swap the
+  // allow-list before the root names the new meta (`swapStaticModelMeta`, the
+  // `beforeRepoint` port), which these ordinary ports do not carry: the root
+  // would name a meta a cold peer may be refused. The static compaction pass
+  // recovers a stuck row itself (R0, every mode).
+  const statik = await deps.db.query(
+    'SELECT 1 FROM read_model_static_workspaces WHERE landscape_id = $1 AND version_id = $2',
+    [deps.key.landscapeId, deps.key.versionId])
+  if (statik.rows.length > 0) {
+    return { outcome: 'refused_static', remedy: 'a static workspace: its baseline compaction pass recovers a stuck roll (STATIC_BASELINE_COMPACTION report or apply); this door would skip the allow-list swap' }
+  }
   const online = await epochResolveOnlineHolders(deps.db, deps.key, deps.guard)
   if (blockingHolders(online, deps.guard?.override).length > 0) return { outcome: 'refused_online', holders: online, remedy: EPOCH_RESOLVE_REMEDY }
   const rowClient = await deps.connect()

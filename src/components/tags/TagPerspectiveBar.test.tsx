@@ -183,6 +183,26 @@ describe('TagPerspectiveBar', () => {
     expect(useUIStore.getState().hiddenTagIds).toEqual(['risk-high'])
   })
 
+  it('clears the 3D style toolbar while a perspective is expanded between both sidebars', () => {
+    const { canvasViewMode, rightSidebarOpen } = useUIStore.getState()
+    vi.stubGlobal('innerWidth', 1280)
+    try {
+      useUIStore.setState({ canvasViewMode: '3d', rightSidebarOpen: true })
+      render(<TagPerspectiveBar />)
+      const bar = screen.getByTestId('tag-perspective-bar')
+      const tab = screen.getByTestId('bottom-tab-technology')
+      expect(bar.style.bottom).toBe('14px')
+      fireEvent.click(tab)
+      expect(bar.style.bottom).toBe('116px')
+      fireEvent.click(tab)
+      expect(bar.style.bottom).toBe('14px')
+    } finally {
+      cleanup()
+      useUIStore.setState({ canvasViewMode, rightSidebarOpen })
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('shows only Tag groups and values referenced by the current diagram', async () => {
     render(<TagPerspectiveBar />)
     fireEvent.click(screen.getByTestId('bottom-tab-tags'))
@@ -254,6 +274,33 @@ describe('TagPerspectiveBar', () => {
       expect(sync?.textContent).not.toMatch(/Synced|Synchronisé/)
     } finally {
       useAutomergeStatus.setState({ status: 'connecting' })
+    }
+  })
+
+  // the canvas badge says « Edits to
+  // review » over kept-out edits, keeps those words when compact, and a click
+  // opens their review.
+  it('shows the review badge over kept-out edits, readable when compact, and opens the review', async () => {
+    const { useAutomergeStatus } = await import('../../stores/automergeStatusStore')
+    const { useEpochOverridesStore } = await import('../../stores/epochOverridesStore')
+    useAutomergeStatus.setState({ status: 'ready' })
+    useEpochOverridesStore.setState({ rows: [{ id: 'r1', source: 'repoint' } as never], panelOpen: false })
+    const sidebars = { leftSidebarOpen: useUIStore.getState().leftSidebarOpen, rightSidebarOpen: useUIStore.getState().rightSidebarOpen }
+    useUIStore.setState({ leftSidebarOpen: true, rightSidebarOpen: true })
+    try {
+      const { container } = render(<TagPerspectiveBar />)
+      const sync = container.querySelector('#sync-status') as HTMLElement
+      expect(sync.getAttribute('data-status')).toBe('review')
+      const label = [...sync.querySelectorAll('span')].find((s) => /Edits to review|Modifications à revoir/.test(s.textContent ?? ''))
+      expect(label, 'the review label, never the synced one').toBeTruthy()
+      expect(sync.textContent).not.toMatch(/Synced|Synchronisé/)
+      expect(label?.className ?? '', 'compact keeps the review words on screen').not.toContain('sr-only')
+      fireEvent.click(sync)
+      expect(useEpochOverridesStore.getState().panelOpen).toBe(true)
+    } finally {
+      useAutomergeStatus.setState({ status: 'connecting' })
+      useEpochOverridesStore.setState({ rows: [], panelOpen: false })
+      useUIStore.setState(sidebars)
     }
   })
 

@@ -33,7 +33,15 @@
     "server/src/backup/coldApi.integration.test.ts": {
       "reason": "Boots a REAL server process against a real database and asks it the backup drill's four read-model questions — the one production wiring of the cold-API stage, which had no test at all (drillRunner.test.ts passes coldApi:false and coldApi.test.ts uses a fake fetch). Needs CREATEDB for its own temporary database, so it shares the drill suite's gate. With the variable set this entry becomes an assertion that the cold-API wire RAN.",
       "requiresEnv": "BACKUP_RESTORE_TEST_DATABASE_URL"
+    },
+    "server/src/rbac/askedDefaultVersion.integration.test.ts": {
+      "reason": "the durable-heads route's default-version read must bound its WORK on a locked table (lock_timeout, query timeout, its own two-connection pool), measured against a real PostgreSQL lock; a fake cannot hold a lock. CI supplies TEST_DATABASE_URL, and with it set this entry is an assertion that the file RAN.",
+      "requiresEnv": "TEST_DATABASE_URL"
     }
   },
-  "tests": {}
+  "tests": {
+    "src/lib/automerge/bridgeRepointCarryQa.test.ts": [
+      "repoint carry — the cases the first battery could not reach (QA lens) the capture baseline (stale baseline, measured in the browser) a later change: a colleague rename landing while this tab has an unwritten edit of ANOTHER field survives the flush (QA2-P1)"
+    ]
+  }
 }

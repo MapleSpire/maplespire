@@ -386,6 +386,13 @@ html, body, #root {
   overflow: hidden;
 }
 
+/* WorkspaceRepointBanner is in the flow and as tall as its text: the page takes
+   what is left, so the bottom bar of the canvas stays in the window. */
+#root:has(> .workspace-repoint-strip) {
+  display: flex;
+  flex-direction: column;
+}
+
 body {
   font-family: var(--font-sans);
   font-size: 13px;

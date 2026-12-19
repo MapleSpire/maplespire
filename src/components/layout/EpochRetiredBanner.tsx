@@ -67,10 +67,16 @@ export function EpochRetiredBanner() {
     const card = cardRef.current
     if (!card) return
     const root = document.documentElement
-    const publish = () => root.style.setProperty(RETIRED_BANNER_BOTTOM_VAR, `${Math.ceil(card.getBoundingClientRect().bottom)}px`)
+    // `offset` counts 2.25 rem per strip; the repoint strip grows with its text.
+    const strip = repoint ? document.querySelector<HTMLElement>('[data-testid="workspace-repoint-banner"]') : null
+    const publish = () => {
+      card.style.marginTop = strip ? `${Math.max(0, strip.offsetHeight - 36)}px` : ''
+      root.style.setProperty(RETIRED_BANNER_BOTTOM_VAR, `${Math.ceil(card.getBoundingClientRect().bottom)}px`)
+    }
     publish()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(publish)
     observer?.observe(card)
+    if (strip) observer?.observe(strip)
     window.addEventListener('resize', publish)
     return () => {
       observer?.disconnect()
@@ -80,7 +86,7 @@ export function EpochRetiredBanner() {
     // `offset` and `confirming` too: a strip above
     // appearing moves the card by 2.25 rem without resizing it, which
     // neither the observer nor `resize` sees.
-  }, [retired, offset, confirming])
+  }, [retired, offset, repoint, confirming])
   if (!retired) return null
   const count = retired.differences.length
   const exportFile = () => {

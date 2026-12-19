@@ -18,6 +18,7 @@ import {
   bootstrapScopeMetricSamples,
   bootstrapScopeSnapshot,
   installBootstrapOwnership,
+  installedWriteAuthority,
   openBootstrapScope,
   resetBootstrapScopeCountersForTest,
 } from './bootstrapScope.js'
@@ -122,6 +123,7 @@ describe('openBootstrapScope — the four answers, before anything is minted', (
 
   it('KILLS the boot-window bypass: required and absent is WARMING-UP, not a grant', () => {
     uninstall = installBootstrapOwnership({ required: () => true, current: () => null })
+    expect(() => installedWriteAuthority(TARGET), 'the change of default version asks here').toThrow(WriteAuthorityUnavailableError)
     expect(() => openBootstrapScope(TARGET, FORKED)).toThrow(WriteAuthorityUnavailableError)
     let reason: string | null = null
     try { openBootstrapScope(TARGET, FORKED) } catch (error) { reason = (error as WriteAuthorityUnavailableError).reason }

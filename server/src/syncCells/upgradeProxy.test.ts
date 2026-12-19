@@ -14,7 +14,8 @@
 
 import { createServer, type Server } from 'node:http'
 import { once } from 'node:events'
-import { afterEach, describe, expect, it } from 'vitest'
+import { connect } from 'node:net'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import WebSocket, { WebSocketServer } from 'ws'
 import { proxyWorkspaceUpgrade } from './upgradeProxy.js'
 
@@ -149,10 +150,57 @@ describe('proxyWorkspaceUpgrade', () => {
     expect(reason.toString()).toBe('Workspace owner changed')
   })
 
-  it('returns a retryable 503 when a pending owner upgrade is aborted', async () => {
+  it('closes the owner half when the browser left while the owner was answering', async () => {
     const ownerHttp = createServer()
     servers.push(ownerHttp)
-    ownerHttp.on('upgrade', () => undefined)
+    let answer!: () => void
+    const asked = new Promise<void>((entered) => {
+      ownerHttp.on('upgrade', (_request, ownerSocket) => {
+        ownerSocket.on('error', () => undefined)
+        answer = () => { ownerSocket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n') }
+        ownerSocket.on('end', () => { ownerClosed = true; ownerSocket.end() })
+        ownerSocket.resume()
+        entered()
+      })
+    })
+    let ownerClosed = false
+    const ownerPort = await listen(ownerHttp)
+    const router = createServer()
+    servers.push(router)
+    let proxied: Promise<boolean> | undefined
+    let browserClosed: Promise<unknown> | undefined
+    const connected: unknown[] = []
+    router.on('upgrade', (request, socket, head) => {
+      socket.on('error', () => undefined)
+      // Not `once`: it rejects on the 'error' of the reset this test sends.
+      browserClosed = new Promise<void>((resolve) => { socket.once('close', () => resolve()) })
+      proxied = proxyWorkspaceUpgrade({
+        request, socket, head, advertiseUrl: `http://127.0.0.1:${ownerPort}`, sourceCellId: 'cell-router',
+        onConnected: (tunnel) => connected.push(tunnel),
+      })
+      // Read, so that the reset is seen before the owner answers.
+      socket.resume()
+    })
+    const routerPort = await listen(router)
+    const client = connect(routerPort, '127.0.0.1')
+    client.on('error', () => undefined)
+    client.write('GET /automerge?landscapeId=L1&versionId=V1 HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n')
+    await asked
+    client.resetAndDestroy()
+    await browserClosed
+    answer()
+    expect(await proxied).toBe(false)
+    expect(connected).toEqual([])
+    await vi.waitFor(() => expect(ownerClosed).toBe(true))
+  })
+
+  it.each(['aborted', 'timed out'] as const)('answers 503, with no second attempt, when a pending owner upgrade is %s', async (how) => {
+    const onRetryableFailure = vi.fn(() => true)
+    let asked!: () => void
+    const ownerAsked = new Promise<void>((resolve) => { asked = resolve })
+    const ownerHttp = createServer()
+    servers.push(ownerHttp)
+    ownerHttp.on('upgrade', (_request, ownerSocket) => { ownerSocket.on('end', () => ownerSocket.end()).resume(); asked() })
     const ownerPort = await listen(ownerHttp)
 
     const controller = new AbortController()
@@ -166,6 +214,8 @@ describe('proxyWorkspaceUpgrade', () => {
         advertiseUrl: `http://127.0.0.1:${ownerPort}`,
         sourceCellId: 'cell-router',
         signal: controller.signal,
+        timeoutMs: how === 'timed out' ? 50 : 60_000,
+        onRetryableFailure,
       })
     })
     const routerPort = await listen(router)
@@ -174,11 +224,14 @@ describe('proxyWorkspaceUpgrade', () => {
     )
     client.on('error', () => undefined)
     const responsePromise = once(client, 'unexpected-response')
-    controller.abort()
+    // Aborted while the owner holds it: before that, another path answers.
+    await ownerAsked
+    if (how === 'aborted') controller.abort()
     const [, response] = await responsePromise
 
     expect(response.statusCode).toBe(503)
     response.resume()
     await once(response, 'end')
+    expect(onRetryableFailure).not.toHaveBeenCalled()
   })
 })

@@ -14,7 +14,7 @@
 
 import { preferInitialDiagram, startBridge, stopBridge, takeStoppedSessionDurableDebt } from './bridge'
 import { drainOutgoingWorkspace } from './workspaceSwitchDrain'
-import { forgetWorkspace, hasConnectedSyncPeer, routeWorkspaceNetwork, serverKnownHeads } from './repo'
+import { activeDocumentShare, forgetWorkspace, hasConnectedSyncPeer, routeWorkspaceNetwork, serverKnownHeads } from './repo'
 import { holdWorkspaceOn } from './workspaceBinding'
 import { setActiveWorkspaceRef, workspaceRefEquals, currentWorkspaceRef, type WorkspaceRef } from './workspace'
 import { useModelStore } from '../../stores/modelStore'
@@ -46,7 +46,12 @@ function serialize(work: () => Promise<void>): Promise<void> {
   return chain
 }
 
-async function loadWorkspace(ref: WorkspaceRef, openDiagramId?: string, preferDiagram = false): Promise<void> {
+async function loadWorkspace(
+  ref: WorkspaceRef,
+  openDiagramId?: string,
+  preferDiagram = false,
+  afterStop?: () => void,
+): Promise<void> {
   const t0 = import.meta.env.DEV ? performance.now() : 0
   // A real (re)load ENDS any transport hold, by definition: the hold exists to
   // keep a live session on the version it was editing, and this is the session
@@ -60,6 +65,7 @@ async function loadWorkspace(ref: WorkspaceRef, openDiagramId?: string, preferDi
   // no-ops. startBridge() sets 'ready' again when the projection is in.
   useAutomergeStatus.getState().beginWorkspaceSwitch()
   stopBridge()
+  afterStop?.()
   // the destination's access is ASKED now, beside the drain
   // below (both bounded at 3 s: `WORKSPACE_ACCESS_TIMEOUT_MS`,
   // `WORKSPACE_SWITCH_DRAIN_MS`), and applied where it always was, before the
@@ -74,7 +80,8 @@ async function loadWorkspace(ref: WorkspaceRef, openDiagramId?: string, preferDi
   // them when this workspace is opened again (`workspaceSwitchDrain.ts`).
   // No peer on the outgoing transport answers at once; a
   // drain whose answers and server heads stop moving ends at the stall bound.
-  const drained = await drainOutgoingWorkspace(takeStoppedSessionDurableDebt(), {
+  const debt = takeStoppedSessionDurableDebt()
+  const drained = await drainOutgoingWorkspace(debt, {
     connected: hasConnectedSyncPeer,
     serverHeads: serverKnownHeads,
   })
@@ -92,6 +99,9 @@ async function loadWorkspace(ref: WorkspaceRef, openDiagramId?: string, preferDi
   preferInitialDiagram(preferDiagram ? openDiagramId ?? null : null)
   forgetWorkspace(ref)
   setActiveWorkspaceRef(ref)
+  // What is still owed was written for the workspace left. The next socket can
+  // be open before the session that sorts the ledger begins (`startBridge`).
+  activeDocumentShare.withhold((debt?.documents ?? []).map(({ documentId }) => documentId))
   // A concrete workspace change gets a new routed socket; a reload of the
   // moving `current` pointer must also force a reconnect even though its ref is
   // textually unchanged.
@@ -180,7 +190,9 @@ export function switchWorkspace(
 
 /** Force-reload the CURRENT workspace (e.g. after set-default moves what a
  * `'current'` ref resolves to). Unlike switchWorkspace it doesn't early-return on
- * an unchanged ref — it always re-resolves the root and re-projects. */
-export function reloadWorkspace(): Promise<void> {
-  return serialize(() => loadWorkspace(currentWorkspaceRef()))
+ * an unchanged ref — it always re-resolves the root and re-projects.
+ * `afterStop` runs once the session has written its last edits, before anything
+ * of the next one. */
+export function reloadWorkspace(afterStop?: () => void): Promise<void> {
+  return serialize(() => loadWorkspace(currentWorkspaceRef(), undefined, false, afterStop))
 }

@@ -45,6 +45,20 @@ function slices(partial: Partial<SmallCollectionSlices> = {}): SmallCollectionSl
 // Unit tier for the capture layer, which bridge-touching tests cannot see
 // (every one of them mocks bridge.ts).
 describe('SmallCollectionCapture — seed/diff', () => {
+  it('names the fields each edit changed, from the value just before it', () => {
+    const capture = new SmallCollectionCapture()
+    const journal = new PendingEntityIntents()
+    const base = group('g1', 'before', { color: 'blue' })
+    const typedNow = () => journal.pending(WS).find(({ id }) => id === 'g1')?.typed
+    capture.seed({ group: [base] })
+    const renamed = { ...base, name: 'after' }
+    capture.diff(slices({ group: [renamed] }), journal, WS)
+    expect(typedNow()).toEqual(['name'])
+    journal.acknowledge(WS, 'group', ['g1'], journal.revisionNow)
+    capture.diff(slices({ group: [{ ...renamed, color: 'red' } as Group] }), journal, WS)
+    expect(typedNow(), 'the name was confirmed already').toEqual(['color'])
+  })
+
   it('captures an edit with the seeded value as its baseline, once per ref', () => {
     const capture = new SmallCollectionCapture()
     const journal = new PendingEntityIntents()

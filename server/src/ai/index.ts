@@ -38,7 +38,8 @@ export async function registerAiFeature(
     repo: Repo
     rootUrl: string
     pool: Pool
-    /** The cell's coordinator, for the agent loops' tool-call relay. Absent
+    /** The cell's coordinator, for the tool-call relay of the agent loops and
+     *  of `/mcp`. Absent
      *  on a process that never constructs one. */
     ownership?: () => SyncCellOwnership | null
     ownershipRequired?: () => boolean
@@ -46,14 +47,17 @@ export async function registerAiFeature(
 ): Promise<void> {
   // DDL at boot: under the migration key, see withMigrationLock.
   await withMigrationLock(deps.pool, () => ensureAiSchema(deps.pool))
-  registerAiHttpRoutes(app, {
+  // ONE object for both adapters: a coordinator handed to one and not to the
+  // other is how `/mcp` lost writes.
+  const routeDeps = {
     repo: deps.repo,
     rootUrl: deps.rootUrl,
     ...(deps.ownership ? { ownership: deps.ownership } : {}),
     ...(deps.ownershipRequired ? { ownershipRequired: deps.ownershipRequired } : {}),
-  })
+  }
+  registerAiHttpRoutes(app, routeDeps)
   registerAdminTechnologyAiRoutes(app, { pool: deps.pool })
-  registerMcpHttpRoutes(app, { repo: deps.repo, rootUrl: deps.rootUrl })
+  registerMcpHttpRoutes(app, routeDeps)
   registerMcpOAuthRoutes(app)
   console.log('[ai] AI Assist registered: /api/ai/*, /mcp (+ OAuth), org config at /api/orgs/:orgId/ai-config')
 }

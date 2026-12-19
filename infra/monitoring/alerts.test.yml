@@ -1230,6 +1230,103 @@ tests:
         alertname: SyncRouterTopologyPending
         exp_alerts: []
 
+  - interval: 1m
+    name: a directory that never loads pages at two minutes and clears on load
+    input_series:
+      - series: 'maplespire_sync_router_directory_state{job="sync-ws-router", instance="sync-ws-router:9464"}'
+        values: '0 0 0 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: SyncRouterDirectoryNotLoaded
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: SyncRouterDirectoryNotLoaded
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: SyncRouterDirectoryUnconfirmed
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="SyncRouterDirectoryNotLoaded", alertstate="firing"}'
+        eval_time: 2m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SyncRouterDirectoryNotLoaded", alertstate="firing", instance="sync-ws-router:9464", job="sync-ws-router", severity="page"}'
+            value: 1
+
+  - interval: 1m
+    name: an unconfirmed directory warns at five minutes, not during a short outage
+    input_series:
+      - series: 'maplespire_sync_router_directory_state{job="sync-ws-router", instance="sync-ws-router:9464"}'
+        values: '2 2 2 1 2 2 2 2 2 2 2'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: SyncRouterDirectoryUnconfirmed
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SyncRouterDirectoryNotLoaded
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="SyncRouterDirectoryUnconfirmed", alertstate="firing"}'
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SyncRouterDirectoryUnconfirmed", alertstate="firing", instance="sync-ws-router:9464", job="sync-ws-router", severity="ticket"}'
+            value: 1
+
+  - interval: 1m
+    name: a deaf notification connection warns, one lost in a restart does not
+    input_series:
+      - series: 'maplespire_sync_router_directory_listener_losses_total{job="sync-ws-router", instance="deaf"}'
+        values: '0+15x30'
+      - series: 'maplespire_sync_router_directory_listener_losses_total{job="sync-ws-router", instance="restart"}'
+        values: '0 0 2+0x28'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: SyncRouterDirectoryListenerFlapping
+        exp_alerts: []
+    promql_expr_test:
+      # At 10m the restart's two losses are still inside the window, and its
+      # alert would have had time to fire.
+      - expr: 'ALERTS{alertname="SyncRouterDirectoryListenerFlapping", alertstate="firing"}'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SyncRouterDirectoryListenerFlapping", alertstate="firing", instance="deaf", job="sync-ws-router", severity="ticket"}'
+            value: 1
+
+  - interval: 1m
+    name: sustained directory misses warn, summed over their reasons
+    input_series:
+      - series: 'maplespire_sync_router_directory_misses_total{job="sync-ws-router", instance="sync-ws-router:9464", reason="absent"}'
+        values: '0+48x40'
+      - series: 'maplespire_sync_router_directory_misses_total{job="sync-ws-router", instance="sync-ws-router:9464", reason="unconfirmed"}'
+        values: '0+48x40'
+      - series: 'maplespire_sync_router_admissions_total{job="sync-ws-router", instance="sync-ws-router:9464", outcome="connected"}'
+        values: '0+600x40'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: SyncRouterDirectoryMisses
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="SyncRouterDirectoryMisses", alertstate="firing"}'
+        eval_time: 25m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SyncRouterDirectoryMisses", alertstate="firing", instance="sync-ws-router:9464", job="sync-ws-router", severity="ticket"}'
+            value: 1
+
+  - interval: 1m
+    name: neither a few dead tabs nor a small share of a storm is a sustained miss rate
+    input_series:
+      - series: 'maplespire_sync_router_directory_misses_total{job="sync-ws-router", instance="few-dead-tabs", reason="absent"}'
+        values: '0+30x40'
+      - series: 'maplespire_sync_router_admissions_total{job="sync-ws-router", instance="few-dead-tabs", outcome="rejected"}'
+        values: '0+30x40'
+      - series: 'maplespire_sync_router_directory_misses_total{job="sync-ws-router", instance="small-share", reason="absent"}'
+        values: '0+120x40'
+      - series: 'maplespire_sync_router_admissions_total{job="sync-ws-router", instance="small-share", outcome="connected"}'
+        values: '0+6000x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SyncRouterDirectoryMisses
+        exp_alerts: []
+
   # ===================================================================
   # BackupDrillContainerDown — up == 0, for: 15m
   # ===================================================================

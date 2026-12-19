@@ -392,11 +392,15 @@ test('the drill scheduler enters EVERY phase it can report, and closes its liste
   assert.match(scheduler, /await metrics\?\.stop\(\)/)
 })
 
-test('the router triad retains its severity, windows and positive/negative fixtures', () => {
+test('the router alerts retain their severity, windows and positive/negative fixtures', () => {
   for (const [name, severity, window] of [
     ['SyncRouterDown', 'page', '2m'],
     ['SyncRouterNotScraped', 'page', '2m'],
     ['SyncRouterTopologyPending', 'ticket', '5m'],
+    ['SyncRouterDirectoryNotLoaded', 'page', '2m'],
+    ['SyncRouterDirectoryUnconfirmed', 'ticket', '5m'],
+    ['SyncRouterDirectoryMisses', 'ticket', '15m'],
+    ['SyncRouterDirectoryListenerFlapping', 'ticket', '5m'],
   ]) {
     const block = alertsSource.split(`- alert: ${name}\n`)[1]?.split('- alert:')[0] ?? ''
     assert.match(block, new RegExp(`severity: ${severity}[ \\t]*$`, 'm'))
@@ -800,6 +804,8 @@ test('every alert rule BEHAVES — the rules run against fixture series', async 
     // so a whole fixture group could otherwise be deleted unnoticed.
     'RedisDown', 'RedisExporterDown', 'RedisNotScraped', 'RedisPersistenceEnabled',
     'SyncRouterDown', 'SyncRouterNotScraped', 'SyncRouterTopologyPending',
+    'SyncRouterDirectoryNotLoaded', 'SyncRouterDirectoryUnconfirmed', 'SyncRouterDirectoryMisses',
+    'SyncRouterDirectoryListenerFlapping',
     'SyncCellCoverageGap', 'SyncCellPartitionLoss', 'SyncCellWorkspaceLoss',
     'SyncCellFenceRejections', 'SyncCellForeignProjector', 'RedisMemoryNearLimit',
     'PlacementProposerSignalUnknown', 'PlacementProposerDown', 'PlacementProposerMetricsMissing',

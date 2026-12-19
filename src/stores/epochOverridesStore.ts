@@ -78,6 +78,20 @@ export function overriddenFields(rows: readonly OverrideRow[]): Map<string, Arra
   return out
 }
 
+/** how many edits a change of default version kept out and offers
+ * back (`repointOverrides.ts` rows, `source: 'repoint'`). The badge does not
+ * say "Synced" while any waits (`syncBadgeStatus`). */
+export function useKeptEditsToReview(): number {
+  return useEpochOverridesStore((s) => s.rows.reduce((n, row) => ((row as { source?: string }).source === 'repoint' ? n + 1 : n), 0))
+}
+
+/** Open the review from outside the panel (the badge). Same state as the
+ * controller's `openReview`; the panel recomputes its statuses when it opens.
+ * Here so that the chrome does not import the controller (and the model). */
+export function requestReview(): void {
+  useEpochOverridesStore.setState({ panelOpen: true, noticeCollapsed: true, compact: false })
+}
+
 /** The entity ids the highlight layer outlines, while it is on. */
 export function useOverrideHighlight(): Map<string, Array<{ field: string; yours: unknown; current: unknown; rowId: string }>> | null {
   const highlight = useEpochOverridesStore((s) => s.highlight)

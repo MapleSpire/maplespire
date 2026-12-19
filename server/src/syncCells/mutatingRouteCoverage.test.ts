@@ -128,7 +128,7 @@ const AFFINE_ROUTES: ReadonlyArray<readonly [string, Classification, string]> = 
   // names a workspace per tool call.
   [
     'POST /api/ai/tools/:name', 'routed-write',
-    'B2-10d1; every tool name is placed — the three bootstrap ones by a lookup (AI_TOOL_DOORS), '
+    'B2-10d1; every tool name is placed — the four of AI_TOOL_DOORS by a lookup, '
     + 'everything else on its body’s key. The tool-level table below is what says which is which',
   ],
   ['DELETE /api/ai/conversations/:id', 'not-workspace-affine', 'conversation rows in PostgreSQL, not workspace documents'],
@@ -152,7 +152,11 @@ const AFFINE_ROUTES: ReadonlyArray<readonly [string, Classification, string]> = 
   ],
   ['PATCH /api/landscapes/:landscapeId/versions/:versionId', 'not-workspace-affine', 'version row metadata'],
   ['DELETE /api/landscapes/:landscapeId/versions/:versionId', 'not-workspace-affine', 'version row; documents are GC’d'],
-  ['PUT /api/landscapes/:landscapeId/default-version', 'not-workspace-affine', 'moves the landscape’s default pointer — a row'],
+  [
+    'PUT /api/landscapes/:landscapeId/default-version', 'routed-write',
+    'the write is one row, but the cell that handles it then drains ITS OWN sockets of the version being left: '
+    + 'placed, by a lookup, on the only cell that can hold them',
+  ],
   [
     'POST /api/landscapes/:landscapeId/drafts', 'routed-write',
     'B2-5d; forks the landscape’s default version under its lease, so it is placed on that owner by a lookup',
@@ -231,12 +235,12 @@ const concrete = (pathname: string): string => pathname.replace(/:[A-Za-z]+/g, '
  * `placed` is checked against `parseWorkspaceHttpRoute` with a body shaped
  * like the door's (`{ landscapeId, input }`), never trusted from the table.
  */
-type ToolClassification = 'fork-key' | 'body-key'
+type ToolClassification = 'fork-key' | 'left-key' | 'body-key'
 const AI_WRITE_TOOLS: ReadonlyArray<readonly [string, ToolClassification, string]> = [
   ['create_draft', 'fork-key', 'B2-10a; forks the landscape default under its lease — needs-landscape-default on the body’s landscape'],
   ['create_version', 'fork-key', 'B2-10a; same key, whatever forkFromVersionId says (a merged draft is not lease-able)'],
   ['merge_draft', 'fork-key', 'B2-10a; writes the draft’s PARENT — needs-lookup on the body’s landscape and input.draftId'],
-  ['set_default_version', 'body-key', 'moves the landscape’s default pointer — a row, like PUT /default-version'],
+  ['set_default_version', 'left-key', 'like PUT /default-version: placed on the version being LEFT, whose sockets the handling cell drains'],
   // The model family (writeTools, architectTools, catalogTools): every document
   // these touch is CLAIMED, so the storage fence refuses a save on a non-owner
   // by its durable row (`sync-cell-not-owner`) — a REFUSAL that fires after
@@ -322,19 +326,38 @@ describe('an earlier change — every mutating route is classified', () => {
     const wrong: string[] = []
     for (const [route, kind] of AFFINE_ROUTES) {
       if (kind !== 'routed-write') continue
-      const pathname = concrete(route.slice(route.indexOf(' ') + 1))
+      const [method, template] = route.split(' ') as [string, string]
+      const pathname = concrete(template)
       if (!isRoutedWrite(pathname)) wrong.push(`${route} is not in the routed-write set`)
-      const parsed = parseWorkspaceHttpRoute(pathname, 'POST', {
+      const parsed = parseWorkspaceHttpRoute(pathname, method, {
         landscapeId: 'L1', versionId: 'V1', apply: true,
       })
       // Any of the three is a placement; `needs-lookup` is the merge and
-      // `needs-landscape-default` the two creation doors, which the middleware
-      // finishes with a database read.
+      // `needs-landscape-default` the two creation doors and the change of
+      // default version, which the middleware finishes with a database read.
       if (parsed.kind !== 'workspace' && parsed.kind !== 'needs-lookup' && parsed.kind !== 'needs-landscape-default') {
         wrong.push(`${route} is NOT admitted → ${parsed.kind}`)
       }
     }
     expect(wrong).toEqual([])
+  })
+
+  it('and every route the table calls NOT affine is one the router leaves alone', () => {
+    // The other direction. Without it, a route the router places can keep a
+    // row explaining why it is not.
+    const wrong: string[] = []
+    let checked = 0
+    for (const [route, kind] of AFFINE_ROUTES) {
+      if (kind !== 'not-workspace-affine') continue
+      checked += 1
+      const [method, template] = route.split(' ') as [string, string]
+      const parsed = parseWorkspaceHttpRoute(concrete(template), method, {
+        landscapeId: 'L1', versionId: 'V1', apply: true,
+      })
+      if (parsed.kind !== 'not-workspace') wrong.push(`${route} → ${parsed.kind}`)
+    }
+    expect(checked, 'vacuity').toBeGreaterThan(10)
+    expect(wrong, 'the table calls these unplaced; the router places them').toEqual([])
   })
 
   it('no RISKY prefix can be waved through as a group', () => {
@@ -388,7 +411,8 @@ describe('B2-10a — the AI tool door, tool by tool', () => {
   })
 
   it('EVERY write tool is placed, and each on the key its row names', () => {
-    // TWO KEYS, ONE DOOR. `fork-key` is the bootstrap family:
+    // THREE KEYS, ONE DOOR. `left-key` is the change of default version, on the
+    // default it leaves. `fork-key` is the bootstrap family:
     // the workspace is the landscape's DEFAULT (or the draft's parent), which
     // only a database read can produce, because the lease the storage fence
     // keys a fork on is the default's — never `current`, never the source the
@@ -403,8 +427,11 @@ describe('B2-10a — the AI tool door, tool by tool', () => {
         wrong.push(`${name}: not placed at all — parseWorkspaceHttpRoute says ${parsed.kind}`)
         continue
       }
-      const forkKeyed = parsed.kind !== 'workspace'
-      if ((kind === 'fork-key') !== forkKeyed) wrong.push(`${name}: table says ${kind}, router says ${parsed.kind}`)
+      // Only the change of default may run where it lands when no cell can own
+      // the default: a creation there must be refused.
+      const actual: ToolClassification = parsed.kind === 'workspace' ? 'body-key'
+        : parsed.kind === 'needs-landscape-default' && parsed.unownableDefault === 'local' ? 'left-key' : 'fork-key'
+      if (kind !== actual) wrong.push(`${name}: table says ${kind}, router says ${actual}`)
       // …and the proxy's own predicate agrees, because that is what decides the
       // body rebuild and the 45 s deadline once the request IS placed. EVERY
       // tool door is a routed write now: a body-placed call proxied bodyless
@@ -416,7 +443,7 @@ describe('B2-10a — the AI tool door, tool by tool', () => {
 
   it('the FORK-keyed set IS the bootstrap family, and the extractor table agrees with this one', () => {
     const forked = AI_WRITE_TOOLS.filter(([, kind]) => kind === 'fork-key').map(([name]) => name).sort()
-    expect(forked).toEqual([...AI_TOOL_DOORS.keys()].sort())
+    expect(forked).toEqual([...AI_TOOL_DOORS].filter(([, key]) => key !== 'version-being-left').map(([name]) => name).sort())
     expect(forked).toEqual(['create_draft', 'create_version', 'merge_draft'])
   })
 
@@ -441,19 +468,22 @@ describe('B2-10a — the AI tool door, tool by tool', () => {
     // `aiToolLoopRelay.integration.test.ts`). The direct door still places
     // reads; this is only the loop.
     const registry = await readFile(new URL('../ai/core/toolRegistry.ts', import.meta.url), 'utf8')
-    expect(registry).toContain("if (ctx.relay && def.mode === 'write') {")
+    expect(registry).toContain("if (ctx.relay && (def.mode === 'write' || ctx.relay.calls === 'all')) {")
+    const routes = await readFile(new URL('../ai/adapters/httpRoutes.ts', import.meta.url), 'utf8')
+    expect(routes).toContain("calls: 'writes',")
+    expect(routes).not.toContain("calls: 'all'")
   })
 })
 
 describe('B2-10b — which AI doors install the tool-call relay, and which must not', () => {
   // A SOURCE PIN, because the difference is invisible to every route scan:
-  // the same `resolveAiToolCtx` call sits in four handlers, and only the two
-  // whose tool is chosen DURING a loop may hand it a `relay`. The direct door
-  // is what the relay CALLS — a relay there would hop again from the owner
-  // — and `/mcp` is deliberately not relayed. A handler
-  // added later that copies the chat door's call without deciding this lands
-  // here.
-  it('the two agent-loop doors install it; the direct tool door and /mcp do not', async () => {
+  // the same `resolveAiToolCtx` call sits in four handlers, and every one whose
+  // workspace the router could not read must hand it a `relay`: the two loops
+  // and `/mcp`. The direct door is what the relay CALLS — a relay there would
+  // hop again from the owner. A handler added later that copies the chat
+  // door's call without deciding this lands here. `/mcp` is proven end to end
+  // by `mcpToolRelay.integration.test.ts`.
+  it('the two agent-loop doors and /mcp install it; the direct tool door does not', async () => {
     const routes = await readFile(new URL('../ai/adapters/httpRoutes.ts', import.meta.url), 'utf8')
     const handler = (path: string): string => {
       const start = routes.indexOf(`app.post('${path}'`)
@@ -465,7 +495,7 @@ describe('B2-10b — which AI doors install the tool-call relay, and which must 
     expect(handler('/api/ai/run')).toContain('relay: relayInstallFor(deps, req)')
     expect(handler('/api/ai/tools/:name')).not.toContain('relay')
     const mcp = await readFile(new URL('../ai/adapters/mcp/buildServer.ts', import.meta.url), 'utf8')
-    expect(mcp).not.toContain('relay')
+    expect(mcp).toMatch(/versionId,\s+relay,\s+\}\)/)
     // And the credentials the relay forwards are exactly the two the owner's
     // auth reads — nothing more crosses a cell.
     expect(routes).toContain("const FORWARDED_CREDENTIAL_HEADERS = ['cookie', 'authorization'] as const")

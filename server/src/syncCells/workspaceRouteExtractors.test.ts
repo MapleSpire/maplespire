@@ -467,12 +467,12 @@ describe('extractFromAiToolDoor — the three bootstrap tools place on the key t
       expect(extractorFor(miss, 'POST'), miss).toBeNull()
       expect(isRoutedWritePath(miss), miss).toBe(false)
     }
-    // A tool the registry KNOWS and the bootstrap table does not name — a
-    // read, the model family, the default-version pointer — is placed on the
+    // A tool the registry KNOWS and the key table does not name — a
+    // read, the model family — is placed on the
     // workspace its BODY names, and its body is rebuilt: a body-placed call
     // proxied bodyless is a lost write, which `isAiToolDoorPath` covering every
     // name prevents.
-    for (const other of ['list_drafts', 'create_model_object', 'set_default_version', 'switch_workspace']) {
+    for (const other of ['list_drafts', 'create_model_object', 'switch_workspace']) {
       expect(aiToolNameFor(door(other)), other).toBe(other)
       expect(extractorFor(door(other), 'POST'), other).not.toBeNull()
       expect(isRoutedWritePath(door(other)), other).toBe(true)
@@ -483,9 +483,9 @@ describe('extractFromAiToolDoor — the three bootstrap tools place on the key t
     expect(extractorFor(door('create_model_object'), 'GET')).toBeNull()
   })
 
-  it('the generic entry is LAST, so the three bootstrap doors never reach it', () => {
+  it('the generic entry is LAST, so the four keyed doors never reach it', () => {
     // THE ORDERING IS THE RULE, and nothing else enforces it. Moved above the
-    // three, this entry would re-place `create_draft` on `{L, current}` —
+    // four, this entry would re-place `create_draft` on `{L, current}` —
     // a version that is not the landscape's default when a draft is open, so
     // the fork would be sent to a cell that does not hold the lease the
     // bootstrap fence keys it on, and refused there. `extractorFor` returns the FIRST hit; this
@@ -493,7 +493,7 @@ describe('extractFromAiToolDoor — the three bootstrap tools place on the key t
     const generic = extractorFor(door('update_model_object'), 'POST')
     expect(generic, 'the generic entry claims an ordinary tool').not.toBeNull()
     expect(WORKSPACE_ROUTE_EXTRACTORS.at(-1), 'the generic entry is last').toBe(generic)
-    for (const name of ['create_draft', 'create_version', 'merge_draft']) {
+    for (const name of ['create_draft', 'create_version', 'merge_draft', 'set_default_version']) {
       expect(extractorFor(door(name), 'POST'), `${name} must not fall to the generic entry`).not.toBe(generic)
     }
     // And the keys prove it end to end: a fork asks for the landscape DEFAULT,
@@ -553,17 +553,39 @@ describe('extractFromAiToolDoor — the three bootstrap tools place on the key t
       .toEqual({ kind: 'workspace', workspace: { landscapeId: 'L-1', versionId: 'current' } })
   })
 
-  it('the key table names exactly the three, with the merge on the parent', () => {
+  it('the change of default version is keyed on the CURRENT default, by both doors, never on the version named', () => {
+    const left = { kind: 'needs-landscape-default', landscapeId: 'L-1', unownableDefault: 'local' }
+    for (const spelling of ['/api/landscapes/L-1/default-version', '/API/landscapes/L-1/DEFAULT-VERSION/']) {
+      expect(parseWorkspaceHttpRoute(spelling, 'PUT', { versionId: 'V-2' }), spelling).toEqual(left)
+      expect(rebuildsJsonBody(spelling), `the proxy would drop the body of ${spelling}`).toBe(true)
+    }
+    expect(parseWorkspaceHttpRoute(door('set_default_version'), 'POST', {
+      landscapeId: 'L-1', versionId: 'D-9', input: { versionId: 'V-2' },
+    })).toEqual(left)
+    // Creations must NOT carry the escape: a fork with no owner is refused.
+    expect(parseWorkspaceHttpRoute('/api/landscapes/L-1/drafts', 'POST', {})).not.toHaveProperty('unownableDefault')
+    // Near-misses, and the method is part of the door.
+    for (const [method, miss] of [
+      ['POST', '/api/landscapes/L-1/default-version'], ['GET', '/api/landscapes/L-1/default-version'],
+      ['PUT', '/api/landscapes/L-1/default-version/x'], ['PUT', '/api/landscapes/L-1/drafts'],
+      ['PUT', '/api/landscapes/%ZZ/default-version'], ['PUT', '/x/api/landscapes/L-1/default-version'],
+    ] as const) {
+      expect(parseWorkspaceHttpRoute(miss, method, {}), `${method} ${miss}`).toEqual({ kind: 'not-workspace' })
+    }
+  })
+
+  it('the key table names exactly the four, with the merge on the parent', () => {
     expect([...AI_TOOL_DOORS.entries()].sort()).toEqual([
       ['create_draft', 'landscape-default'],
       ['create_version', 'landscape-default'],
       ['merge_draft', 'draft-parent'],
+      ['set_default_version', 'version-being-left'],
     ])
   })
 })
 
 describe('extractorFor — the table', () => {
-  it('claims each of the ELEVEN placed doors — five B2-5 families, two B2-5d creations, three B2-10a AI tools, one generic', () => {
+  it('claims each of the THIRTEEN placed doors — five B2-5 families, two B2-5d creations, the default version, four keyed AI tools, one generic', () => {
     const claimed = [
       '/api/platform/workspace/promote-summary',
       '/api/platform/workspace/demote-summary',
@@ -575,6 +597,7 @@ describe('extractorFor — the table', () => {
       '/api/ai/tools/create_draft',
       '/api/ai/tools/create_version',
       '/api/ai/tools/merge_draft',
+      '/api/ai/tools/set_default_version',
       // The generic AI tool entry — every other name the door
       // serves, placed on the workspace its body names.
       '/api/ai/tools/update_model_object',
@@ -583,12 +606,13 @@ describe('extractorFor — the table', () => {
       expect(extractorFor(pathname, 'POST'), `no extractor claims ${pathname}`).not.toBeNull()
     }
     // AND THE COUNT, so a path silently dropped from the table is red rather
-    // than quietly unrouted. Eleven doors, eleven entries — and each of the
-    // three bootstrap AI doors has its OWN entry, so they cannot share one
+    // than quietly unrouted. One entry per door, the PUT included — and each
+    // AI door with a key of its own has its OWN entry, so they cannot share one
     // that a later edit narrows, nor fall through to the generic one.
-    expect(WORKSPACE_ROUTE_EXTRACTORS).toHaveLength(claimed.length)
-    expect(new Set(claimed.slice(7, 10).map((pathname) => extractorFor(pathname, 'POST'))).size).toBe(3)
-    expect(new Set(claimed.slice(7).map((pathname) => extractorFor(pathname, 'POST'))).size).toBe(4)
+    expect(extractorFor('/api/landscapes/L-1/default-version', 'PUT')).not.toBeNull()
+    expect(WORKSPACE_ROUTE_EXTRACTORS).toHaveLength(claimed.length + 1)
+    expect(new Set(claimed.slice(7, 11).map((pathname) => extractorFor(pathname, 'POST'))).size).toBe(4)
+    expect(new Set(claimed.slice(7).map((pathname) => extractorFor(pathname, 'POST'))).size).toBe(5)
   })
 
   it('claims nothing on the wrong METHOD', () => {

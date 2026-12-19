@@ -26,6 +26,7 @@ import type {
   SessionAdvisoryLock,
   SessionAdvisoryLockLoss,
 } from '../db/sessionAdvisoryLock.js'
+import { setLongTimeout, type LongTimeout } from './longTimer.js'
 
 /**
  * One drill tick: take the exclusion, run the drill under a wall clock, give
@@ -388,12 +389,12 @@ function assertKeepaliveGraceFits(
 
 /** A settled-or-expired wait that does not itself keep the process alive. */
 function expiresIn(ms: number): { readonly promise: Promise<'expired'>; readonly cancel: () => void } {
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let timer: LongTimeout | undefined
   const promise = new Promise<'expired'>((settle) => {
-    timer = setTimeout(() => settle('expired'), ms)
-    timer.unref?.()
+    timer = setLongTimeout(() => settle('expired'), ms)
+    timer.unref()
   })
-  return { promise, cancel: () => { if (timer) clearTimeout(timer) } }
+  return { promise, cancel: () => { timer?.cancel() } }
 }
 
 export async function runDrillTick(options: DrillTickOptions): Promise<DrillTickOutcome> {
@@ -505,9 +506,9 @@ async function runUnderDeadline(context: {
   // fire while the drill runs without discarding the settlement this function
   // needs to tell "aborted, then stopped" from "aborted, still running".
   const deadline = deadlineMs > 0
-    ? setTimeout(() => stop('deadline', `the drill exceeded its ${deadlineMs} ms deadline`), deadlineMs)
+    ? setLongTimeout(() => stop('deadline', `the drill exceeded its ${deadlineMs} ms deadline`), deadlineMs)
     : undefined
-  deadline?.unref?.()
+  deadline?.unref()
   const onCallerStop = (): void => stop('caller', 'the scheduler was asked to stop')
   callerSignal?.addEventListener('abort', onCallerStop, { once: true })
   // The lock's own stop. **Only `not-owner` is evidence** that the key is gone;
@@ -856,7 +857,7 @@ async function runUnderDeadline(context: {
   // already aborted when its `{ once: true }` listener was attached, so the
   // listener never fires and must be removed explicitly.)
   const detach = (): void => {
-    if (deadline) clearTimeout(deadline)
+    deadline?.cancel()
     callerSignal?.removeEventListener('abort', onCallerStop)
     // For symmetry rather than leak prevention: `lock.signal` dies with this
     // tick's lock handle, unlike `callerSignal`, which outlives every tick.

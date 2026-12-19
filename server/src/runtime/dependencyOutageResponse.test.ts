@@ -27,6 +27,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { StaleSyncCellWriteError, StoragePoolExhaustedError } from '../automergeStorageErrors.js'
 import { RedisUnavailableError } from './redis.js'
+import { DefaultVersionBusyError, DefaultVersionUnconfirmedError } from '../syncCells/defaultVersionWrite.js'
 import { WriteAuthorityLostError, WriteAuthorityUnavailableError } from '../syncCells/writeAuthority.js'
 import { WorkspaceRegistryUnavailableError } from '../rbac/workspaceRegistryErrors.js'
 import { dependencyOutageResponse, sendDependencyOutage } from './dependencyOutageResponse.js'
@@ -126,10 +127,16 @@ describe('dependencyOutageResponse', () => {
       // that carry `retryable: true`, and their own arms below say why.
       ['WriteAuthorityUnavailableError', new WriteAuthorityUnavailableError('not-owner', { landscapeId: 'L', versionId: 'V' })],
       ['WriteAuthorityLostError', new WriteAuthorityLostError({ landscapeId: 'L', versionId: 'V' })],
+      ['DefaultVersionBusyError', new DefaultVersionBusyError()],
+      ['DefaultVersionUnconfirmedError', new DefaultVersionUnconfirmedError()],
       ['WorkspaceRegistryUnavailableError', new WorkspaceRegistryUnavailableError(new Error('connection terminated'))],
     ] as const
 
-    it('has a fixture for EVERY branch the module maps', () => {
+    it('a commit whose answer was lost never claims that nothing was written', () => {
+    expect(dependencyOutageResponse(new DefaultVersionUnconfirmedError())?.body.wrote).toMatch(/^unknown/)
+  })
+
+  it('has a fixture for EVERY branch the module maps', () => {
       // The arm below walks a hand-written list, so on its own it cannot see a
       // new branch. This one reads the module's source and counts the
       // branches, so adding one without adding a fixture goes red here rather

@@ -36,6 +36,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type pg from 'pg'
 
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
+import { createOwnDatabase, type OwnDatabase } from '../testing/ownDatabase.js'
 import { coldBuildReadModel } from './projector.js'
 import { RO_SEARCH_OBJECTS_SQL, roSearch } from './queries.js'
 import { roObjectSearchPage } from './objectExplorer.js'
@@ -122,9 +123,14 @@ const QUERIES = [
 
 suite('search_document readers: the trigram index changes no result', () => {
   let db: IsolatedSchemaDb
+  let own: OwnDatabase | undefined
 
+  // Its OWN database: the INVALID-index test runs REINDEX
+  // CONCURRENTLY, which waits for every older snapshot in the database; in the
+  // shared one a parallel file's transaction timed it out (CI 2026-12-14).
   beforeAll(async () => {
-    db = await createIsolatedSchemaDb(CONNECTION!, 'ro_search_readers')
+    own = await createOwnDatabase(CONNECTION!, 'ro_search_readers', { extensions: ['pg_trgm'] })
+    db = await createIsolatedSchemaDb(own.url, 'ro_search_readers')
     await ensureReadModelSchema(db.pool)
     await coldBuildReadModel(db.pool, WS, null, [...crafted(), ...filler()], [])
     await coldBuildReadModel(db.pool, OTHER, null, crafted('other-'), [])
@@ -133,7 +139,8 @@ suite('search_document readers: the trigram index changes no result', () => {
 
   afterAll(async () => {
     await db?.teardown()
-  })
+    await own?.drop()
+  }, 60_000)
 
   const indexNames = async () => (await db.pool.query<{ indexname: string }>(
     `SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'ro_objects' ORDER BY 1`,

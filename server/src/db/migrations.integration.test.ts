@@ -16,6 +16,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import pg from 'pg'
 import { MIGRATION_ADVISORY_LOCK_KEY, runMigrations, withMigrationLock, type Migration } from './migrations.js'
 import { guardIdleClientErrors } from './poolErrorGuard.js'
+import { createOwnDatabase } from '../testing/ownDatabase.js'
 
 /**
  * Against a real Postgres, because two of the three things this module claims
@@ -23,7 +24,16 @@ import { guardIdleClientErrors } from './poolErrorGuard.js'
  * actually serialising two connections, and a failed migration rolling back with
  * its ledger row. A fake pool would agree with any implementation.
  */
-const URL = process.env.DATABASE_URL ?? 'postgres://maplespire:maplespire@localhost:5432/maplespire'
+const SHARED_URL = process.env.DATABASE_URL ?? 'postgres://maplespire:maplespire@localhost:5432/maplespire'
+// Its OWN database: the non-transactional migration runs CREATE
+// INDEX CONCURRENTLY, which waits for every older snapshot in the DATABASE —
+// in the shared one, a parallel file's transaction timed it out (CI
+// 2026-12-14) — and the migration key is an advisory lock, per database too,
+// that the other files' real migrations take in the shared one. No fallback
+// to the shared database: without its own, the file skips, and the skip gate
+// of ci:local reports a skip nobody declared.
+const own = await createOwnDatabase(SHARED_URL, 'migrations_test').catch(() => null)
+const URL = own?.url ?? ''
 const SCHEMA = 'migrations_test'
 
 async function probePool(): Promise<pg.Pool | null> {
@@ -48,9 +58,10 @@ async function probePool(): Promise<pg.Pool | null> {
   }
 }
 
-const pool = await probePool()
+const pool = own ? await probePool() : null
+if (own && !pool) await own.drop()
 const suite = pool ? describe : describe.skip
-if (!pool) console.warn(`[migrations] no Postgres at ${URL} — skipping`)
+if (!pool) console.warn(`[migrations] no Postgres at ${SHARED_URL}, or no database of its own there — skipping`)
 
 const silent = () => {}
 
@@ -66,8 +77,9 @@ suite('schema migration runner', () => {
     } finally {
       client.release()
       await pool!.end()
+      await own?.drop()
     }
-  })
+  }, 60_000)
 
   it('applies pending migrations in order and records them', async () => {
     const order: string[] = []

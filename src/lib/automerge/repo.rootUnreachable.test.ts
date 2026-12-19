@@ -23,7 +23,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it } from 'vitest'
-import { repo, getRootHandle, forgetWorkspaceHandles, __setRootUrlFetchForTest, __setWorkspaceNetworkRouteForTest } from './repo'
+import { repo, askCurrentVersion, getRootHandle, forgetWorkspaceHandles, __setRootUrlFetchForTest, __setWorkspaceNetworkRouteForTest } from './repo'
 import { WorkspaceRootHttpError, WorkspaceRootUnreachableError } from './rootFetchPolicy'
 import { workspaceRefKey, type WorkspaceRef } from './workspace'
 import type { RootDoc } from './types'
@@ -56,6 +56,15 @@ describe('the diagram-definition fixes (B) — the root request got no answer', 
       expect((error as Error).cause).toBe(cause)
     })
   }
+
+  it('asking which version is the default: no answer is no version, never « none »', async () => {
+    // A null would be read as « the server names another version » and reload
+    // a tab the server never answered (repointFollower.ts).
+    const cause = new TypeError('Failed to fetch')
+    __setRootUrlFetchForTest(async () => { throw cause })
+    const error = await askCurrentVersion(freshRef()).then(() => null, (e: unknown) => e)
+    expect(error).toBeInstanceOf(WorkspaceRootUnreachableError)
+  })
 
   it('a gateway\'s UNMARKED 502 (a dead backend behind the proxy) is an unreachable server too', async () => {
     const ref = freshRef()

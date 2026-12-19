@@ -204,6 +204,34 @@ export interface RollPorts {
   /** The process's write authority, checked synchronously before every
    * `change` (the `mayWrite` of the other writers). */
   mayWrite(): boolean
+  /**
+   * the static-plane epoch (static plane): called after S6a and after the root's pointer is
+   * checked, BEFORE S6b changes it — on a fresh roll, on the recovery of a
+   * `repointing` row, and before `epoch:resolve-repointing --repoint` changes
+   * the root. The static plane allow-lists the new meta there (`model-meta`)
+   * and moves the old one to `model-epoch-source`, in ONE fenced transaction:
+   * a peer that learns the new URL from the root must be allowed to sync it
+   * (`resolveDurable` refuses an unlisted document of a static workspace), and
+   * the old meta must stay writable for late writes. Idempotent: a recovery
+   * runs it again. Absent on the ordinary plane, whose allow-list is the
+   * root's own topology.
+   */
+  beforeRepoint?(args: { epochNo: number; oldMetaUrl: string; newMetaUrl: string }): Promise<void>
+  /**
+   * called once the epoch is published and its successor hint written
+   * (after S8, also after a recovery that reached it): the static projector
+   * follows the new meta now rather than at its next descriptor reload.
+   */
+  afterPublish?(args: { epochNo: number; oldMetaUrl: string; newMetaUrl: string }): Promise<void>
+  /**
+   * did the published epoch's S8 record its change hash? When this port
+   * answers true, the S8 redo ({@link ensureSuccessorHint}) does not resolve
+   * the predecessor meta to look for its hint. On the static plane that
+   * predecessor can be the multi-year meta the epoch exists to stop replaying
+   * (about 1 GiB of wasm at 3 years). Absent: the hint is looked for, as on the
+   * ordinary plane.
+   */
+  successorHintRecorded?(epochNo: number): Promise<boolean>
   hooks?: { afterStep?: (step: RollStep) => void | Promise<void> }
   log?: (event: Record<string, unknown>) => void
   /** Budget of S1 to S5 (default ROLL_BUILD_BUDGET_MS). */
@@ -501,10 +529,16 @@ async function repointAndPublish(ports: RollPorts, row: EpochRowSnapshot, predec
   // S6b
   const rootHandle = await find<Root>(repo, ports.rootUrl)
   const pointer = rootHandle.doc()?.modelMetaUrl
+  if (pointer !== newMetaUrl && pointer !== oldMetaUrl) {
+    throw new EpochRollStuck(`epoch ${row.epochNo}: the root names ${String(pointer)}, neither the predecessor nor the new meta`)
+  }
+  // the new meta is allow-listed before the root names it — also on a
+  // recovery after S6b, where the swap may not have run (idempotent).
+  if (ports.beforeRepoint) {
+    assertMayWrite(ports)
+    await ports.beforeRepoint({ epochNo: row.epochNo, oldMetaUrl, newMetaUrl })
+  }
   if (pointer !== newMetaUrl) {
-    if (pointer !== oldMetaUrl) {
-      throw new EpochRollStuck(`epoch ${row.epochNo}: the root names ${String(pointer)}, neither the predecessor nor the new meta`)
-    }
     assertMayWrite(ports)
     rootHandle.change((root) => { (root as Root).modelMetaUrl = newMetaUrl })
   }
@@ -522,6 +556,7 @@ async function repointAndPublish(ports: RollPorts, row: EpochRowSnapshot, predec
   // S8
   await writeSuccessorHint(ports, oldMetaUrl, newMetaUrl, row.epochNo)
   await step(ports, 'S8')
+  await ports.afterPublish?.({ epochNo: row.epochNo, oldMetaUrl, newMetaUrl })
 }
 
 /**
@@ -599,6 +634,9 @@ export async function resolveStuckRepointing(ports: RollPorts, mode: 'repoint' |
     if (pointer === row.metaUrl || pointer === predecessor.metaUrl) return { outcome: 'nothing_stuck' }
     if (mode === 'repoint') {
       assertMayWrite(ports)
+      // allow-listed before the root names it (static plane only).
+      await ports.beforeRepoint?.({ epochNo: row.epochNo, oldMetaUrl: predecessor.metaUrl, newMetaUrl: row.metaUrl })
+      assertMayWrite(ports)
       rootHandle.change((root) => { (root as Root).modelMetaUrl = row.metaUrl! })
       await ports.repo.flush([rootHandle.documentId])
       ports.log?.({ event: 'model_epoch.resolve_repointing', mode, epochNo: row.epochNo, foreign: pointer ?? null,
@@ -672,6 +710,7 @@ const birthOf = (doc: A.Doc<unknown>): string[] => {
 async function ensureSuccessorHint(ports: RollPorts): Promise<void> {
   const published = await ports.rows.published()
   if (!published || published.kind === 'legacy' || !published.metaUrl) return
+  if (await ports.successorHintRecorded?.(published.epochNo)) return
   const predecessorMeta = (await find<Meta>(ports.repo, published.metaUrl)).doc()?.epochPredecessorRef
   const predecessorUrl = predecessorMeta && typeof predecessorMeta === 'object' ? String((predecessorMeta as { val?: unknown }).val) : null
   if (!predecessorUrl || !isValidAutomergeUrl(predecessorUrl)) return

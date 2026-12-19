@@ -57,17 +57,7 @@ export class WorkspaceNetworkRouter<TAdapter extends NetworkAdapterLike> {
     const nextKey = `${ref.landscapeId}\0${ref.versionId}`
     if (!force && this.routeKey === nextKey && this.adapter) return
 
-    const previous = this.adapter
-    this.adapter = null
-    this.routeKey = null
-    if (previous) {
-      this.network.removeNetworkAdapter(previous)
-      // A binding frame it sent that no handler took is about a socket that no
-      // longer exists, and must not be replayed into the next session
-      // (workspaceBinding.ts). Here rather than in the adapter's disconnect so
-      // it holds for any network, not only one whose removal disconnects.
-      forgetWorkspaceBindingFrom(previous)
-    }
+    this.detach()
 
     const next = this.createAdapter(workspaceWebSocketUrl(this.baseUrl, ref))
     this.adapter = next
@@ -77,5 +67,19 @@ export class WorkspaceNetworkRouter<TAdapter extends NetworkAdapterLike> {
     // promise. Yield once so a serialized workspace switch cannot immediately
     // remove an adapter before that initialization microtask has run.
     await Promise.resolve()
+  }
+
+  /** No transport at all, until the next `route`: the Repo works offline. */
+  detach(): void {
+    const previous = this.adapter
+    this.adapter = null
+    this.routeKey = null
+    if (!previous) return
+    this.network.removeNetworkAdapter(previous)
+    // A binding frame it sent that no handler took is about a socket that no
+    // longer exists, and must not be replayed into the next session
+    // (workspaceBinding.ts). Here rather than in the adapter's disconnect so
+    // it holds for any network, not only one whose removal disconnects.
+    forgetWorkspaceBindingFrom(previous)
   }
 }

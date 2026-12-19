@@ -219,6 +219,11 @@ export function routeWorkspaceNetwork(ref: WorkspaceRef, force = false): Promise
   return workspaceNetworkRoute(ref, force)
 }
 
+/** Take the tab offline without reconnecting, until the next route. */
+export function detachWorkspaceNetwork(): void {
+  workspaceNetwork.detach()
+}
+
 /** Whether the routed transport has a peer at all
  * — none, and a switch's drain cannot send anything (`workspaceSwitchDrain.ts`). */
 export function hasConnectedSyncPeer(): boolean {
@@ -591,6 +596,58 @@ export function __setRootUrlFetchForTest(fetchImpl: RootUrlFetch | null): void {
   rootUrlFetch = fetchImpl ?? productionRootUrlFetch
 }
 
+interface RootAnswer {
+  url: AutomergeUrl
+  /** The CONCRETE workspace the ref resolved to, when the server names it. */
+  workspace: { landscapeId: string; versionId: string } | null
+}
+
+/** One question to the server, no cache and no retry. */
+async function requestRoot(ref: WorkspaceRef, timeoutMs: number): Promise<RootAnswer> {
+  const endpoint = isDefaultWorkspaceRef(ref)
+    ? `${API_BASE}/api/automerge/root`
+    : `${API_BASE}/api/automerge/root?landscapeId=${encodeURIComponent(ref.landscapeId)}&versionId=${encodeURIComponent(ref.versionId)}`
+  // No caller passes a signal of its own into this fetch, so there is
+  // nothing to compose (use AbortSignal.any if one ever does).
+  const res = await rootUrlFetch(endpoint, { signal: AbortSignal.timeout(timeoutMs) })
+    .catch((error: unknown) => {
+      // the diagram-definition fixes (B): the REQUEST failed, with no answer. Typed here,
+      // at the fetch, so nothing the response handling below throws is
+      // mistaken for an unreachable server.
+      throw isRequestTransportFailure(error) ? new WorkspaceRootUnreachableError(error) : error
+    })
+  if (!res.ok) {
+    const refused = await workspaceRootHttpError(res)
+    // the diagram-definition fixes (B, review): behind the same-origin proxy a dead backend
+    // is no transport failure but a fast UNMARKED 502/503/504 — the
+    // proxy's answer, not the server's (`isTransientRootFetchError`).
+    throw isGatewayFailure(refused) ? new WorkspaceRootUnreachableError(refused) : refused
+  }
+  const body = (await res.json()) as {
+    url: string
+    landscapeId?: string | null
+    versionId?: string | null
+  }
+  const { url } = body
+  if (!isValidAutomergeUrl(url)) throw new Error(`Server returned invalid root url: ${url}`)
+  return {
+    url: url as AutomergeUrl,
+    workspace: body.landscapeId && body.versionId
+      ? { landscapeId: body.landscapeId, versionId: body.versionId }
+      : null,
+  }
+}
+
+/** Short: nothing waits for it but a tab that keeps working, and it is asked
+ * again (repointFollower.ts). */
+const CURRENT_VERSION_TIMEOUT_MS = 3_000
+
+/** The version `ref` names on the server NOW: never from the cached root, and
+ * nothing is remembered. Null when the server does not say. */
+export async function askCurrentVersion(ref: WorkspaceRef): Promise<string | null> {
+  return (await requestRoot(ref, CURRENT_VERSION_TIMEOUT_MS)).workspace?.versionId ?? null
+}
+
 /** Fetch a workspace's root document URL from the server, caching it so a warm
  * client can boot OFFLINE: if the server is unreachable we fall back to the
  * last-known url and the repo loads the root (and all docs) from IndexedDB. Only a
@@ -613,47 +670,15 @@ async function fetchRootUrl(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Promise<
       return cached
     }
   }
-  const endpoint = isDefaultWorkspaceRef(ref)
-    ? `${API_BASE}/api/automerge/root`
-    : `${API_BASE}/api/automerge/root?landscapeId=${encodeURIComponent(ref.landscapeId)}&versionId=${encodeURIComponent(ref.versionId)}`
   try {
     const url = await resolveRootUrlWithRetry(async () => {
-      // No caller passes a signal of its own into this fetch, so there is
-      // nothing to compose (use AbortSignal.any if one ever does).
-      const res = await rootUrlFetch(endpoint, { signal: AbortSignal.timeout(BOOT_HTTP_TIMEOUT_MS) })
-        .catch((error: unknown) => {
-          // the REQUEST failed, with no answer. Typed here,
-          // at the fetch, so nothing the response handling below throws is
-          // mistaken for an unreachable server.
-          throw isRequestTransportFailure(error) ? new WorkspaceRootUnreachableError(error) : error
-        })
-      if (!res.ok) {
-        const refused = await workspaceRootHttpError(res)
-        // behind the same-origin proxy a dead backend
-        // is no transport failure but a fast UNMARKED 502/503/504 — the
-        // proxy's answer, not the server's (`isTransientRootFetchError`).
-        throw isGatewayFailure(refused) ? new WorkspaceRootUnreachableError(refused) : refused
-      }
-      const body = (await res.json()) as {
-        url: string
-        landscapeId?: string | null
-        versionId?: string | null
-      }
-      const { url } = body
-      if (!isValidAutomergeUrl(url)) throw new Error(`Server returned invalid root url: ${url}`)
-      // The CONCRETE workspace this ref just resolved to. It is the only thing a
-      // `'current'` tab can later compare the socket's binding against, and the
-      // server already computed it to answer this very request. A
-      // server that does not send it leaves the detector unarmed rather than
-      // wrong — `rememberResolvedWorkspace` ignores a null.
-      if (body.landscapeId && body.versionId) {
-        rememberResolvedWorkspace(
-          ref,
-          { landscapeId: body.landscapeId, versionId: body.versionId },
-          { from: 'root-fetch', rootUrl: url },
-        )
-      }
-      return url as AutomergeUrl
+      const root = await requestRoot(ref, BOOT_HTTP_TIMEOUT_MS)
+      // The only thing a `'current'` tab can later compare the socket's binding
+      // against, and the server already computed it to answer this very
+      // request. A server that does not send it leaves the detector unarmed
+      // rather than wrong.
+      if (root.workspace) rememberResolvedWorkspace(ref, root.workspace, { from: 'root-fetch', rootUrl: root.url })
+      return root.url
     })
     lastAttemptedRootUrls.set(key, url)
     return url

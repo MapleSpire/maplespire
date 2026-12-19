@@ -63,7 +63,7 @@ export function normalizeToolError(err: unknown): NormalizedToolError {
   const providerError = safeProviderError(err)
   if (providerError) return { error: providerError.message, status: providerError.httpStatus }
   // THE ONE MAPPING every HTTP door consults, asked here too: a bootstrap tool
-  // reached with no router in front — from `/mcp`, from an agent loop on a
+  // reached with no router in front — from `/mcp` or an agent loop on a
   // process with no relay capability, or on a direct door the router handed
   // back — is answered by the scope's refusal or the storage fence's on a cell
   // without a lease. Without this it would surface as a 500 "AI request

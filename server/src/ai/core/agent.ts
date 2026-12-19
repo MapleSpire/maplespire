@@ -30,7 +30,7 @@ import {
 import type { z } from 'zod'
 import type { ResolvedAiConfig } from './config.js'
 import { buildLanguageModel, thinkingProviderOptions } from './providers.js'
-import type { AiToolCtx } from './toolContext.js'
+import { offersLandscapeWrite, type AiToolCtx } from './toolContext.js'
 import { executeAiTool, listAiTools } from './toolRegistry.js'
 import { normalizeToolError } from './serialize.js'
 import { logSafeAiError, safeProviderRequestError, ToolCallInterruptedError } from './providerErrors.js'
@@ -256,15 +256,18 @@ function thinkingOptions(cfg: ResolvedAiConfig, thinking: ThinkingLevel | undefi
 }
 
 /**
- * Registry → AI SDK ToolSet. Write tools are OMITTED for read-only callers
- * and tools outside a bearer token's scopes (the model never sees them);
+ * Registry → AI SDK ToolSet. Write tools are OMITTED for read-only callers,
+ * landscape tools for callers without write on the landscape (`landscapeWrite`,
+ * from `offersLandscapeWrite`) and tools outside a bearer token's scopes (the model never sees them);
  * execution still goes through `executeAiTool`,
  * which re-enforces the gate. Tool errors come back as `{error}` results —
  * models recover from a structured error far better than a thrown one.
  */
-export function buildAiSdkTools(ctx: AiToolCtx): ToolSet {
+export function buildAiSdkTools(ctx: AiToolCtx, landscapeWrite: boolean): ToolSet {
   const out: ToolSet = {}
-  for (const def of listAiTools({ includeWrite: ctx.canWrite, scopes: ctx.identity?.scopes })) {
+  for (const def of listAiTools({
+    includeWrite: ctx.canWrite, includeLandscapeWrite: landscapeWrite, scopes: ctx.identity?.scopes,
+  })) {
     out[def.name] = tool({
       description: def.description,
       inputSchema: def.schema as z.ZodType,
@@ -281,6 +284,13 @@ export function buildAiSdkTools(ctx: AiToolCtx): ToolSet {
     })
   }
   return out
+}
+
+/** What a turn gives the model: the tools it may call and the prompt that
+ * recommends them, from ONE answer about the caller's landscape rights. */
+async function agentSurface(ctx: AiToolCtx, uiContext?: AiUiContext): Promise<{ tools: ToolSet; system: string }> {
+  const landscapeWrite = await offersLandscapeWrite(ctx)
+  return { tools: buildAiSdkTools(ctx, landscapeWrite), system: await buildSystemPrompt(ctx, uiContext, landscapeWrite) }
 }
 
 export interface AgentStreamOpts {
@@ -318,8 +328,7 @@ export function runAgentStream(opts: AgentStreamOpts): ReadableStream<UIMessageC
     ...(opts.onEnd ? { onEnd: ({ messages }: { messages: UIMessage[] }) => opts.onEnd!(messages) } : {}),
     ...(opts.onError ? { onError: opts.onError } : {}),
     execute: async ({ writer }) => {
-      const tools = buildAiSdkTools(opts.ctx)
-      const system = await buildSystemPrompt(opts.ctx, opts.uiContext)
+      const { tools, system } = await agentSurface(opts.ctx, opts.uiContext)
       const providerOptions = thinkingOptions(opts.cfg, opts.thinking)
       const model = opts.model ?? buildLanguageModel(opts.cfg)
       let messages: ModelMessage[] = await convertToModelMessages(opts.uiMessages, {
@@ -440,8 +449,7 @@ function addUsage(a: Record<string, unknown>, b: unknown): Record<string, unknow
  * Auto-continues like runAgentStream when a round ends at the step cap. */
 export async function runAgentSequence(opts: AgentSequenceOpts): Promise<AgentSequenceResult> {
   if (!opts.prompt && !opts.messages?.length) throw new Error('prompt or messages required')
-  const tools = buildAiSdkTools(opts.ctx)
-  const system = await buildSystemPrompt(opts.ctx, opts.uiContext)
+  const { tools, system } = await agentSurface(opts.ctx, opts.uiContext)
   const providerOptions = thinkingOptions(opts.cfg, opts.thinking)
   const model = opts.model ?? buildLanguageModel(opts.cfg)
   const maxSteps = Math.min(Math.max(opts.maxSteps ?? MAX_STEPS, 1), STEP_CEILING)

@@ -129,7 +129,13 @@ describe('static cold build — never on the takeover or recovery path', () => {
     const importersOf = (module: string) => sources(SRC)
       .filter((path) => new RegExp(`from '\\.{1,2}/(?:readModel/|maintenance/)?${module}\\.js'`).test(readFileSync(path, 'utf8')))
       .map((path) => relative(SRC, path))
-    expect(importersOf('staticBaselineCompaction')).toEqual(['index.ts', 'readModel/staticBaselineCompactionApply.ts'])
+    // Step 6: the memory guard reads the report's TYPE only
+    // (`import type { StaticCompactionReport }`), and is itself imported by
+    // the pass that applies, by nothing else (pinned just below).
+    expect(importersOf('staticBaselineCompaction')).toEqual([
+      'index.ts', 'readModel/staticBaselineCompactionApply.ts', 'readModel/staticCompactionMemory.ts',
+    ])
+    expect(importersOf('staticCompactionMemory')).toEqual(['readModel/staticBaselineCompactionApply.ts'])
     // Step 4: the pass that applies runs from the queued wiring only.
     expect(importersOf('staticBaselineCompactionApply')).toEqual(['index.ts'])
     expect(importersOf('staticBaselineCompactionQueue')).toEqual(['index.ts'])

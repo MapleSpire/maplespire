@@ -1412,10 +1412,12 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
       expect(snapshot.overdueWatchesInFlight, 'the parked live pass, not the zombie').toBe(1)
       tuned.passWatchCeilingMs = 5 * 60_000
       expect(tuned.stopDrainCeilingMs, 'control: the production ceiling').toBe(10_000)
-      const startedAt = Date.now()
+      // Measure the drain timer with a monotonic clock. The host can
+      // correct the guest's wall clock while stop() is waiting.
+      const startedAt = performance.now()
       await stopping.stop()
       projector = undefined
-      const took = Date.now() - startedAt
+      const took = performance.now() - startedAt
       expect(took, `stop() returned in ${took} ms`).toBeGreaterThanOrEqual(10_000)
       expect(took, `stop() returned in ${took} ms, far below the 30 s forced exit`).toBeLessThan(13_000)
     } finally {

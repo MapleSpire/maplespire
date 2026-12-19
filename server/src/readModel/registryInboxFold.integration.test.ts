@@ -288,8 +288,12 @@ describe.skipIf(!CONNECTION)('T-SUM-1 — the server folds client inboxes into a
   })
 
   it('(3) during a takeover, a second cell folding the same inbox follows the ledger and duplicates nothing', async () => {
-    const box = await inbox(meta('dg-a'))
     // The first cell decided the head (ledger row) and died before writing it.
+    // The row is written BEFORE the inbox is declared: declaring it enrols it,
+    // and the enrolment TRIGGERS a fold it does not await — under CI load
+    // that fold claimed `dg-a` first and this INSERT hit the ledger's key
+    // (ci:local 2026-12-14, 20261214T230505Z).
+    const box = repo.create<Shard>({ diagrams: { 'dg-a': meta('dg-a') }, registryInbox: 1 })
     const elsewhere = repo.create<Shard>({ diagrams: {} })
     await registerStaticReadModelDocuments(database.pool, WS, [{ documentId: elsewhere.documentId, kind: 'registry-shard' }])
     await database.pool.query(
@@ -297,6 +301,11 @@ describe.skipIf(!CONNECTION)('T-SUM-1 — the server folds client inboxes into a
        VALUES ($1, $2, 'dg-a', $3, $4)`,
       [WS.landscapeId, WS.versionId, box.documentId, elsewhere.documentId],
     )
+    modelMeta.change((doc) => {
+      doc.registryInboxUrls ??= []
+      doc.registryInboxUrls.push(box.url)
+    })
+    await dispatch(modelMeta, 'model-meta')
     const takeover = new StaticDeltaProjector(repo, database.pool)
     try {
       await (takeover as unknown as { reloadDescriptors(): Promise<void> }).reloadDescriptors()

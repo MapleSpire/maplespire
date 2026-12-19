@@ -32,17 +32,29 @@
       "recreate": {
         "objects": "Re-create deleted object",
         "connections": "Re-create deleted connection",
-        "groups": "Re-create deleted group"
+        "groups": "Re-create deleted group",
+        "comments": "Comment deleted in the new version",
+        "flows": "Flow deleted in the new version",
+        "diagrams": "Diagram deleted in the new version",
+        "domains": "Domain deleted in the new version",
+        "decisionRecords": "ADR deleted in the new version"
       },
       "wholeEntity": {
         "objects": "Whole object",
         "connections": "Whole connection",
-        "groups": "Whole group"
+        "groups": "Whole group",
+        "comments": "Whole comment",
+        "flows": "Whole flow",
+        "diagrams": "Whole diagram",
+        "domains": "Whole domain",
+        "decisionRecords": "Whole ADR"
       },
       "changedSince": "Changed since: now {{value}}",
       "endpointDeleted": "Endpoint deleted",
       "needs": "Needs {{object}}",
       "unsupported": "Edit it on its own page",
+      "elsewhere": "On the diagram “{{diagram}}”: open it to re-apply",
+      "elsewhereUnnamed": "On another diagram: open it to re-apply",
       "dismissAll": "Discard my edits",
       "discardConfirm_one": "Discard your {{count}} overridden edit? The newer version stays.",
       "discardConfirm_other": "Discard your {{count}} overridden edits? The newer version stays.",
@@ -67,6 +79,11 @@
         "objects": "Object",
         "connections": "Connection",
         "groups": "Group",
+        "comments": "Comment",
+        "flows": "Flow",
+        "diagrams": "Diagram",
+        "domains": "Domain",
+        "decisionRecords": "ADR",
         "other": "Model"
       },
       "field": {
@@ -79,7 +96,12 @@
         "scope": "Scope",
         "owners": "Owners",
         "tags": "Tags",
-        "properties": "Properties"
+        "properties": "Properties",
+        "text": "Text",
+        "title": "Title",
+        "resolved": "Resolved",
+        "summary": "Summary",
+        "content": "Content"
       }
     }
   }

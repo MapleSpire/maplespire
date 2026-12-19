@@ -53,7 +53,7 @@ Every request needs a bearer token (create one in MapleSpire → Account setting
 - \`GET  ${base}/api/ai/tools\` — this tool list as JSON schemas (\`?format=openai|anthropic\` for provider-native function specs)
 - \`POST ${base}/api/ai/tools/<name>\` — execute ONE tool. Body: \`{"input": {…}, "landscapeId"?: "…", "versionId"?: "…"}\` → \`{"result": …}\`
 - \`POST ${base}/api/ai/run\` — run a COMPLETE tool-calling sequence with the org-configured model. Body: \`{"prompt": "…", "thinking"?: true, "landscapeId"?, "versionId"?}\` → \`{"text", "steps"}\`
-- MCP (Streamable HTTP): \`${base}/mcp\` with the same bearer token — same tools, for MCP-native agents
+- MCP (Streamable HTTP): \`${base}/mcp\` with the same bearer token — same tools, for MCP-native agents; \`landscapeId\`/\`versionId\` sit beside the tool's own arguments. On \`set_default_version\` and \`switch_workspace\`, \`versionId\` is the tool's target
 
 ## Model concepts
 

@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import type { C4Object, Connection, Group } from '../../types'
+import type { C4Object, Comment, Connection, DecisionRecord, Diagram, Domain, Flow, Group } from '../../types'
 import { getDiagramIndex, useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 import { useEpochOverridesStore, type ReapplyRefusal } from '../../stores/epochOverridesStore'
@@ -20,9 +20,12 @@ import { undoHistory } from '../history/undoHistory'
 import { openEntityInDiagram } from '../entityUsage'
 import { workspaceKvStore } from '../modelQuery/kvStore'
 import {
-  defaultChecked, fetchOverrides, isReapplyMessage, overrideTarget, planReapply, reapplyMessage, resolveOverrides, rowStatuses,
-  toggleChecked, type EntityGroup, type OverrideCollection, type OverrideRow, type ReplicaView,
+  defaultChecked, fetchOverrides, isReapplyMessage, overrideTarget, planReapply, reapplyMessage, resolveOverrides, rowStatuses, UNDOABLE_OVERRIDE_COLLECTIONS,
+  toggleChecked, type EntityGroup, type OverrideCollection, type OverrideRow, type ReplicaView, type ResolveRequest,
 } from './epochOverrides'
+import {
+  decideRepointOverrides, loadRepointOverrides, revertRepointOverrides, type RepointOverrideRow,
+} from './repointOverrides'
 
 /**
  * The batch re-apply's EFFECTS: fetching the tab's own pending
@@ -34,6 +37,10 @@ import {
  * on a timer.
  */
 export interface EpochOverridePorts {
+  /** whether the SERVER's override rows are asked for. False on a
+   * workspace without epochs (review A3): only this browser's repoint rows
+   * (`repointOverrides.ts`) are offered there. Absent: asked. */
+  serverRows?(): boolean
   /** This browser profile's actors — read again at each refresh (another
    * tab of the profile records its own). */
   actorIds(): string[] | Promise<string[]>
@@ -126,18 +133,92 @@ const undoneBeforeResolve = new Set<string>()
  * this module's, not the user's. */
 const cancellingRedo = new Set<string>()
 /** Entities fetched from the server read model for the panel. */
-let fetchedEntities: Record<OverrideCollection, Map<string, Record<string, unknown>>> = {
+const noFetchedEntities = (): Record<OverrideCollection, Map<string, Record<string, unknown>>> => ({
   objects: new Map(), connections: new Map(), groups: new Map(),
+  comments: new Map(), flows: new Map(), diagrams: new Map(), domains: new Map(), decisionRecords: new Map(),
+})
+let fetchedEntities = noFetchedEntities()
+/** the server's pending rows and this browser's repoint rows, merged
+ * into one review. */
+let serverRowsHeld: OverrideRow[] = []
+let repointRowsHeld: RepointOverrideRow[] = []
+/** Bumped by every publish: a refresh that read the store BEFORE a publish
+ * must not put its older list back (correctness review B4, the default-version carry work). */
+let repointPublishes = 0
+/** Per resolved batch, what it decided of the repoint rows (their undo puts
+ * them back) and whether it resolved server rows too. */
+const decidedBatches = new Map<string, { local: RepointOverrideRow[]; server: boolean }>()
+
+const isRepointId = (id: string): boolean => id.startsWith('repoint|')
+
+function mergedRows(): OverrideRow[] {
+  return [...serverRowsHeld, ...repointRowsHeld]
+}
+
+/**
+ * re-applied or discarded rows leave the review. The repoint rows are
+ * this browser's, decided in its own store; the server's go to its route —
+ * asked only when the batch holds some (a workspace without epochs has none).
+ */
+async function resolveRows(request: ResolveRequest): Promise<void> {
+  if ('revert' in request) {
+    const decided = decidedBatches.get(request.revert)
+    decidedBatches.delete(request.revert)
+    if (decided) await revertRepointOverrides(workspaceKvStore(), decided.local)
+    // A workspace without epochs has no server rows to put back.
+    if ((!decided || decided.server) && ports?.serverRows?.() !== false) await resolveOverrides(request)
+    return
+  }
+  const local = [...request.reapplied, ...request.dismissed].filter(isRepointId)
+  const byId = new Map(repointRowsHeld.map((row) => [row.id, row]))
+  await decideRepointOverrides(workspaceKvStore(), local)
+  const reapplied = request.reapplied.filter((id) => !isRepointId(id))
+  const dismissed = request.dismissed.filter((id) => !isRepointId(id))
+  const server = reapplied.length + dismissed.length > 0
+  const reappliedIds = new Set(request.reapplied)
+  const revertible = (row: RepointOverrideRow): boolean => {
+    if (!reappliedIds.has(row.id)) return true
+    const t = overrideTarget(row)
+    return !t || UNDOABLE_OVERRIDE_COLLECTIONS.has(t.collection)
+  }
+  decidedBatches.set(request.batchId, {
+    local: local.map((id) => byId.get(id)).filter((row): row is RepointOverrideRow => !!row && revertible(row)),
+    server,
+  })
+  if (server) await resolveOverrides({ batchId: request.batchId, reapplied, dismissed })
+}
+
+/**
+ * the bridge recorded repoint rows (`overridesRecorded`): they join the
+ * review at once, without waiting for a refresh. Works with or without the
+ * ports installed: offering is never gated on the epoch capability.
+ */
+export function publishRepointRows(rows: readonly RepointOverrideRow[]): void {
+  repointPublishes += 1
+  repointRowsHeld = [...rows]
+  applyRows(mergedRows())
+  // Off the window (boot-from-server: Model Objects with no diagram open),
+  // an object is judged « changed since » until it is read: read it, then the
+  // rows the user has not touched take their default (checked) — measured in
+  // the browser: « Re-apply 0 edits » on the typed text otherwise.
+  if (ports?.fetchEntities) {
+    void fetchMissingEntities(mergedRows()).then(() => { if (ports) applyRows(mergedRows()) }, () => undefined)
+  }
 }
 
 function replica(): ReplicaView {
   const s = useModelStore.getState()
-  const lookups = {
-    objects: new Map(s.objects.map((o) => [o.id, o as unknown as Record<string, unknown>])),
-    connections: new Map(s.connections.map((c) => [c.id, c as unknown as Record<string, unknown>])),
-    groups: new Map(s.groups.map((g) => [g.id, g as unknown as Record<string, unknown>])),
+  const index = <T extends { id: string }>(list: readonly T[] | undefined) =>
+    new Map((list ?? []).map((e) => [e.id, e as unknown as Record<string, unknown>]))
+  const lookups: Record<OverrideCollection, Map<string, Record<string, unknown>>> = {
+    objects: index(s.objects), connections: index(s.connections), groups: index(s.groups),
+    comments: index(s.comments), flows: index(s.flows), diagrams: index(s.diagrams), domains: index(s.domains),
+    decisionRecords: index(s.decisionRecords),
   }
-  return { entity: (collection, id) => lookups[collection].get(id) ?? fetchedEntities[collection].get(id) }
+  return {
+    entity: (collection, id) => lookups[collection].get(id) ?? fetchedEntities[collection].get(id),
+    activeDiagramId: s.currentDiagramId ?? null,
+  }
 }
 
 /** Boot-from-server: read the targeted entities the window lacks. */
@@ -147,12 +228,14 @@ async function fetchMissingEntities(rows: readonly OverrideRow[]): Promise<void>
   const present = {
     objects: new Set(s.objects.map((o) => o.id)), connections: new Set(s.connections.map((c) => c.id)), groups: new Set(s.groups.map((g) => g.id)),
   }
-  const missing: Record<OverrideCollection, Set<string>> = { objects: new Set(), connections: new Set(), groups: new Set() }
+  const missing: Record<'objects' | 'connections' | 'groups', Set<string>> = { objects: new Set(), connections: new Set(), groups: new Set() }
   for (const row of rows) {
     const t = overrideTarget(row)
-    if (t && !present[t.collection].has(t.entityId)) missing[t.collection].add(t.entityId)
+    if (t && (t.collection === 'objects' || t.collection === 'connections' || t.collection === 'groups') && !present[t.collection].has(t.entityId)) {
+      missing[t.collection].add(t.entityId)
+    }
   }
-  const next = { objects: new Map(), connections: new Map(), groups: new Map() } as typeof fetchedEntities
+  const next = noFetchedEntities()
   for (const collection of ['objects', 'connections', 'groups'] as const) {
     if (missing[collection].size > 0) next[collection] = await ports.fetchEntities(collection, [...missing[collection]])
   }
@@ -184,7 +267,10 @@ function applyRows(rows: OverrideRow[]): void {
 /** Recompute the statuses against the replica (it changes under the panel). */
 export function recomputeStatuses(): void {
   const { rows } = useEpochOverridesStore.getState()
-  if (rows.length > 0) useEpochOverridesStore.setState({ statuses: rowStatuses(rows, replica()) })
+  // The statuses AND the default selection of the rows the user has not
+  // touched: a row that became applicable (its entity read, its diagram
+  // opened) is checked, as the field-merge rule asks; a choice the user made is kept.
+  if (rows.length > 0) applyRows(rows)
 }
 
 /** Write this batch's slot (a copy: what is stored is what it is now). */
@@ -228,7 +314,7 @@ async function journaledBatches(): Promise<JournaledBatch[]> {
 }
 
 async function resolveJournaled(journaled: JournaledBatch): Promise<void> {
-  await resolveOverrides({ batchId: journaled.batchId, reapplied: journaled.reapplied, dismissed: journaled.dismissed })
+  await resolveRows({ batchId: journaled.batchId, reapplied: journaled.reapplied, dismissed: journaled.dismissed })
   batches.set(journaled.batchId, journaled)
   useEpochOverridesStore.setState({ lastBatch: journaled })
   await journalDrop(journaled.batchId)
@@ -320,12 +406,33 @@ export async function refreshOverrides(options: { force?: boolean } = {}): Promi
       const actors = await ports.actorIds()
       const signedIn = actors.length === 0 && (await ports.signedIn?.()) === true
       if (controller.signal.aborted || !ports) return
-      const rows = await fetchOverrides(actors, controller.signal, signedIn)
+      // the server's rows failing (offline, a 5xx) must not keep this
+      // browser's own rows out of the review: they are loaded all the same,
+      // the server's last known rows kept, and the failure said.
+      let serverRows: OverrideRow[] = serverRowsHeld
+      let serverError: unknown = null
+      if (ports.serverRows?.() === false) serverRows = []
+      else {
+        try {
+          serverRows = await fetchOverrides(actors, controller.signal, signedIn)
+        } catch (error) {
+          if (controller.signal.aborted) return
+          serverError = error
+        }
+      }
       if (controller.signal.aborted || !ports) return
-      await fetchMissingEntities(rows)
+      // this browser's repoint rows, read again (another tab may have
+      // recorded or decided some).
+      const publishedBefore = repointPublishes
+      const repointRows = await loadRepointOverrides(workspaceKvStore())
       if (controller.signal.aborted || !ports) return
-      applyRows(rows)
-      useEpochOverridesStore.setState({ error: null })
+      await fetchMissingEntities([...serverRows, ...repointRows])
+      if (controller.signal.aborted || !ports) return
+      serverRowsHeld = serverRows
+      // A publish since the read holds the newer list: it stays.
+      if (repointPublishes === publishedBefore) repointRowsHeld = repointRows
+      applyRows(mergedRows())
+      useEpochOverridesStore.setState({ error: serverError === null ? null : serverError instanceof Error ? serverError.message : String(serverError) })
     } catch (error) {
       if (!controller.signal.aborted) useEpochOverridesStore.setState({ error: error instanceof Error ? error.message : String(error) })
     } finally {
@@ -357,7 +464,7 @@ export function setAllChecked(on: boolean): void {
   const s = useEpochOverridesStore.getState()
   const selectable = s.rows.filter((r) => {
     const kind = s.statuses.get(r.id)?.kind ?? 'ready'
-    return kind === 'ready' || kind === 'needs'
+    return kind === 'ready' || kind === 'needs' || kind === 'elsewhere'
   })
   useEpochOverridesStore.setState({
     checked: on ? new Set(selectable.map((r) => r.id)) : new Set(),
@@ -391,6 +498,7 @@ export function expandReview(): void {
 export function showInDiagram(group: EntityGroup): boolean {
   useEpochOverridesStore.setState({ highlight: true, compact: true, refusal: null })
   if (!group.entityId || !group.collection) return false
+  if (!UNDOABLE_OVERRIDE_COLLECTIONS.has(group.collection)) return showElsewhere(group.collection, group.entityId, group.rows.find((r) => r.diagramId)?.diagramId)
   const index = getDiagramIndex()
   const kind = group.collection === 'objects' ? 'object' : group.collection === 'connections' ? 'connection' : 'group'
   const owners = kind === 'object' ? index.objectToDiagramIds : kind === 'connection' ? index.connectionToDiagramIds : index.groupToDiagramIds
@@ -399,6 +507,24 @@ export function showInDiagram(group: EntityGroup): boolean {
   const diagramId = diagrams?.has(current ?? '') ? current : diagrams ? [...diagrams][0] : current
   if (!diagramId) { useUIStore.getState().setCurrentView('diagram'); return false }
   openEntityInDiagram(diagramId, kind, group.entityId)
+  return true
+}
+
+/** a comment or a flow is shown on its diagram, a diagram is opened,
+ * an ADR on its page; a domain has no page of its own (false: nothing moved).
+ * A comment or flow of a diagram that is not open is found by its row. */
+function showElsewhere(collection: OverrideCollection, id: string, rowDiagramId?: string): boolean {
+  const model = useModelStore.getState()
+  const ui = useUIStore.getState()
+  if (collection === 'decisionRecords') { ui.setCurrentView('decision-records'); return true }
+  const inWindow = collection === 'comments' ? model.comments.find((c) => c.id === id)?.diagramId
+    : collection === 'flows' ? model.flows.find((f) => f.id === id)?.diagramId : undefined
+  // Off the window (another diagram's comment or flow): the row knows where.
+  const diagramId = collection === 'diagrams' ? id
+    : collection === 'comments' || collection === 'flows' ? inWindow ?? rowDiagramId : undefined
+  if (!diagramId || !model.diagrams.some((d) => d.id === diagramId)) return false
+  if (model.currentDiagramId !== diagramId) model.setCurrentDiagram(diagramId)
+  ui.setCurrentView('diagram')
   return true
 }
 
@@ -413,6 +539,14 @@ export function openDiagramForReapply(): void {
     useUIStore.getState().setCurrentView('diagram')
   }
   useEpochOverridesStore.setState({ refusal: null, compact: false })
+}
+
+/** whether the batch writes anything the canvas undo history records
+ * (objects, connections, groups). A batch of comments, flows, diagrams,
+ * domains or ADRs alone needs neither the canvas nor an undo entry. */
+function needsUndo(plan: ReturnType<typeof planReapply>): boolean {
+  return plan.updates.some((u) => UNDOABLE_OVERRIDE_COLLECTIONS.has(u.collection))
+    || plan.recreate.some((r) => UNDOABLE_OVERRIDE_COLLECTIONS.has(r.collection))
 }
 
 function applyBatchEdit(plan: ReturnType<typeof planReapply>): void {
@@ -432,9 +566,16 @@ function applyBatchEdit(plan: ReturnType<typeof planReapply>): void {
     useModelStore.getState().restoreDeletedEntities({ objects, connections, groups })
   }
   for (const update of plan.updates) {
-    if (update.collection === 'objects') store.updateObject(update.id, update.patch as Partial<C4Object>)
-    else if (update.collection === 'connections') store.updateConnection(update.id, update.patch as Partial<Connection>)
-    else store.updateGroup(update.id, update.patch as Partial<Group>)
+    switch (update.collection) {
+      case 'objects': store.updateObject(update.id, update.patch as Partial<C4Object>); break
+      case 'connections': store.updateConnection(update.id, update.patch as Partial<Connection>); break
+      case 'groups': store.updateGroup(update.id, update.patch as Partial<Group>); break
+      case 'comments': store.updateComment(update.id, update.patch as Partial<Comment>); break
+      case 'flows': store.updateFlow(update.id, update.patch as Partial<Flow>); break
+      case 'diagrams': store.updateDiagram(update.id, update.patch as Partial<Diagram>); break
+      case 'domains': store.updateDomain(update.id, update.patch as Partial<Domain>); break
+      case 'decisionRecords': store.updateDecisionRecord(update.id, update.patch as Partial<DecisionRecord>); break
+    }
   }
 }
 
@@ -474,10 +615,15 @@ export async function reapplyChecked(): Promise<{ batchId: string; reapplied: st
   if (!ports.writable()) return refuse('hop')
   const batchId = crypto.randomUUID()
   let plan = planReapply(s.rows, s.checked, replica(), batchId)
-  if (plan.reapplied.length > 0 && !undoHistory.recordable) return refuse('needsDiagram')
-  const pulled = new Set([...s.pulled, ...plan.pulled])
-  const checked = new Set([...s.checked].filter((id) => !plan.pulled.includes(id)))
-  useEpochOverridesStore.setState({ pulled, checked, touched: new Set([...s.touched, ...plan.pulled]), statuses: rowStatuses(s.rows, replica()), refusal: null })
+  if (needsUndo(plan) && !undoHistory.recordable) return refuse('needsDiagram')
+  // a comment or flow of another diagram is left pending AND checked:
+  // unchecked, the next re-apply (on its diagram, where it is ready) would
+  // discard it.
+  const statusesNow = rowStatuses(s.rows, replica())
+  const heldBack = plan.pulled.filter((id) => statusesNow.get(id)?.kind !== 'elsewhere')
+  const pulled = new Set([...s.pulled, ...heldBack])
+  const checked = new Set([...s.checked].filter((id) => !heldBack.includes(id)))
+  useEpochOverridesStore.setState({ pulled, checked, touched: new Set([...s.touched, ...heldBack]), statuses: statusesNow, refusal: null })
   if (plan.reapplied.length === 0 && plan.dismissed.length === 0) return { batchId, reapplied: [], pulled: plan.pulled }
   useEpochOverridesStore.setState({ busy: true, error: null })
   const journaled: JournaledBatch = { batchId, reapplied: plan.reapplied, dismissed: plan.dismissed }
@@ -527,7 +673,8 @@ export async function reapplyChecked(): Promise<{ batchId: string; reapplied: st
       // action even with no scope (it is only not recorded), so the edit
       // would be written and the refusal would say "nothing was changed".
       // Refused BEFORE anything is written.
-      if (!undoHistory.recordable) {
+      const undoable = needsUndo(plan)
+      if (undoable && !undoHistory.recordable) {
         await journalDrop(batchId)
         return refuse('needsDiagram')
       }
@@ -537,14 +684,14 @@ export async function reapplyChecked(): Promise<{ batchId: string; reapplied: st
       const before = undoHistory.top()
       applyBatchEdit(plan)
       const after = undoHistory.top()
-      if (after === null || after === before) {
+      if (undoable && (after === null || after === before)) {
         // Nothing to undo was recorded: nothing is resolved, the journal
         // goes, and the user is told in words, not with the
         // internal reason.
         await journalDrop(batchId)
         return refuse('notRecorded')
       }
-      undoHistory.tagLastEntry(`reapply:${batchId}`)
+      if (undoable) undoHistory.tagLastEntry(`reapply:${batchId}`)
       const carriers = ports.flushTagged(reapplyMessage(batchId))
       // What carries it, with its heads: a recovery that no
       // longer finds the message asks the server for these heads.
@@ -560,7 +707,7 @@ export async function reapplyChecked(): Promise<{ batchId: string; reapplied: st
       // resolved — the next review recovers it.
       if (!durable) throw new Error('the re-applied edit is not durable yet; it is journaled and will be resolved later')
     }
-    await resolveOverrides({ batchId, reapplied: plan.reapplied, dismissed: plan.dismissed })
+    await resolveRows({ batchId, reapplied: plan.reapplied, dismissed: plan.dismissed })
     await journalDrop(batchId)
     useEpochOverridesStore.setState({ lastBatch: journaled })
     resolvingInFlight.delete(batchId)
@@ -584,7 +731,7 @@ export async function dismissAll(): Promise<void> {
   batches.set(batchId, { batchId, reapplied: [], dismissed })
   useEpochOverridesStore.setState({ busy: true })
   try {
-    await resolveOverrides({ batchId, reapplied: [], dismissed })
+    await resolveRows({ batchId, reapplied: [], dismissed })
     useEpochOverridesStore.setState({ lastDiscard: batchId })
     await refreshOverrides({ force: true })
   } catch (error) {
@@ -600,7 +747,7 @@ export async function undoDiscard(): Promise<void> {
   if (!batchId) return
   useEpochOverridesStore.setState({ lastDiscard: null })
   try {
-    await resolveOverrides({ revert: batchId })
+    await resolveRows({ revert: batchId })
     await refreshOverrides({ force: true })
   } catch (error) {
     useEpochOverridesStore.setState({ error: error instanceof Error ? error.message : String(error) })
@@ -623,7 +770,7 @@ function onTaggedStep(tag: string, direction: 'undo' | 'redo'): string | void {
     // Its journal goes too: a reload must not resolve, as
     // re-applied, a batch the user undid before its resolve.
     void journalDrop(batchId)
-      .then(() => resolveOverrides({ revert: batchId }))
+      .then(() => resolveRows({ revert: batchId }))
       .then(() => refreshOverrides({ force: true }))
       .catch((error) => useEpochOverridesStore.setState({ error: error instanceof Error ? error.message : String(error) }))
     return
@@ -658,7 +805,7 @@ function onTaggedStep(tag: string, direction: 'undo' | 'redo'): string | void {
     .then(() => carriers.length > 0 && p.whenDurable(carriers, DURABLE_TIMEOUT_MS))
     .then(async (durable) => {
       if (!durable || undoneBeforeResolve.has(next)) return
-      await resolveOverrides({ batchId: next, reapplied: redone.reapplied, dismissed: redone.dismissed })
+      await resolveRows({ batchId: next, reapplied: redone.reapplied, dismissed: redone.dismissed })
       await journalDrop(next)
       await refreshOverrides({ force: true })
     })
@@ -670,9 +817,12 @@ function onTaggedStep(tag: string, direction: 'undo' | 'redo'): string | void {
 /** Entity label for a group: the entity's current name, else its id. */
 export function entityLabel(group: EntityGroup): string {
   if (!group.collection || !group.entityId) return group.key
-  const entity = replica().entity(group.collection, group.entityId) as { name?: string; label?: string } | undefined
+  const entity = replica().entity(group.collection, group.entityId) as { name?: string; label?: string; title?: string; text?: string } | undefined
   if (entity?.name) return entity.name
   if (entity?.label) return entity.label
+  // an ADR by its title, a comment by the start of its text.
+  if (entity?.title) return entity.title
+  if (entity?.text) return entity.text.length > 60 ? `${entity.text.slice(0, 59)}…` : entity.text
   const late = group.rows.find((r) => overrideTarget(r)?.field.length === 0)?.lateValue as { name?: string } | undefined
   return late?.name ?? group.entityId
 }
@@ -707,7 +857,10 @@ export function installEpochOverrides(next: EpochOverridePorts): () => void {
     undoneBeforeResolve.clear()
     cancellingRedo.clear()
     resolvingInFlight.clear()
-    fetchedEntities = { objects: new Map(), connections: new Map(), groups: new Map() }
+    fetchedEntities = noFetchedEntities()
+    serverRowsHeld = []
+    repointRowsHeld = []
+    decidedBatches.clear()
     // EVERYTHING of the workspace being left.
     useEpochOverridesStore.setState({
       rows: [], statuses: new Map(), checked: new Set(), touched: new Set(), pulled: new Set(), panelOpen: false, highlight: false,

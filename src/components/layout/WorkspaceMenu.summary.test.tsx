@@ -19,11 +19,14 @@
  * ticked it. The real gesture runs in `e2e/boot/summary-born-workspace.spec.ts`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { WorkspaceMenu } from './WorkspaceMenu'
+import { OrgSwitcherMenu } from './OrgSwitcherMenu'
+import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useAuthStore } from '../../stores/authStore'
 import { useModelStore } from '../../stores/modelStore'
+import { DEFAULT_VERSION_UNCONFIRMED } from '../../lib/landscapes/api'
 
 const newLandscape = vi.fn(async () => ({ landscapeId: 'new', versionId: 'current' }))
 
@@ -47,6 +50,43 @@ function openLandscapes() {
   render(<WorkspaceMenu onClose={() => undefined} />)
   fireEvent.click(screen.getByTestId('workspace-landscapes'))
 }
+
+describe('WorkspaceMenu — a change of default version that could not be confirmed', () => {
+  it('says so in words, never with the code', () => {
+    signIn(false)
+    render(<WorkspaceMenu onClose={() => undefined} />)
+    fireEvent.click(screen.getByTestId('workspace-versions'))
+    act(() => useWorkspaceStore.setState({ error: DEFAULT_VERSION_UNCONFIRMED }))
+    expect(screen.getByTestId('workspace-error').textContent).toMatch(/could not be confirmed/)
+  })
+})
+
+describe('the version named for a tab held on the previous default', () => {
+  const version = (id: string, label: string) => ({ id, label, createdAt: '2026-12-16T00:00:00Z' })
+  it.each([['WorkspaceMenu', <WorkspaceMenu onClose={() => undefined} />], ['OrgSwitcherMenu', <OrgSwitcherMenu />]])(
+    '%s names the version the tab is on, never as the default', (_name, menu) => {
+      signIn(false)
+      useWorkspaceStore.setState({
+        ref: { landscapeId: 'L1', versionId: 'current' },
+        landscapes: [{ id: 'L1', name: 'Mine', defaultVersionId: 'V2', versions: [version('V1', 'Old one'), version('V2', 'New one')] }],
+      } as never)
+      const { container } = render(menu)
+      expect(container.textContent).toContain('New one · default')
+      act(() => useAutomergeStatus.getState().noteWorkspacePinnedAfterRepoint({ landscapeId: 'L1', versionId: 'V1' }, 'server-unreachable'))
+      expect(container.textContent).toContain('Old one')
+      expect(container.textContent).not.toMatch(/New one|· default/)
+      // It followed: the new one is the default.
+      act(() => useAutomergeStatus.getState().clearRepointWait())
+      expect(container.textContent).toContain('New one · default')
+      expect(container.textContent).not.toContain('Old one')
+      // The default came back instead: the list the bridge reads again says so.
+      act(() => useWorkspaceStore.setState({
+        landscapes: useWorkspaceStore.getState().landscapes.map((l) => ({ ...l, defaultVersionId: 'V1' })),
+      }))
+      expect(container.textContent).toContain('Old one · default')
+      expect(container.textContent).not.toContain('New one')
+    })
+})
 
 describe('WorkspaceMenu — enterprise workspace at creation', () => {
   it('is not offered to a user who is not a platform admin (an org admin included)', () => {

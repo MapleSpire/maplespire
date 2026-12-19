@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import {
-  Counter, ImmutableString, decodeChange, getAllChanges, getChangesSince, getObjectId, hasHeads, isCounter, view,
+  Counter, ImmutableString, decodeChange, getAllChanges, getBackend, getChangesSince, getObjectId, hasHeads, isCounter, view,
 } from '@automerge/automerge'
 import type { DecodedChange, Doc, Heads } from '@automerge/automerge'
 import type { WorkspaceKey } from './projector.js'
@@ -61,6 +61,12 @@ export interface ClearedEntryEdit {
    * when a pass first saw each of them (never from the
    * author's clock, which a device can set anywhere). */
   changes: string[]
+  /** The actor that WROTE the value `mine` holds at `path` (relative to the
+   * entity): the op id of the winning value, read at `mine`'s heads
+   * (`getAll`). Not "the actors of the changes": the batch can also carry the
+   * dismissed change itself. Empty when nothing is there. the owner decision's author check
+   * (`declineVerdict`). */
+  writersAt?: (path: ReadonlyArray<string | number>) => string[]
 }
 
 /** Work counted by one scan (for the per-pass history cap). */
@@ -188,9 +194,21 @@ function* clearedEntryEditsSteps(
   // and every delete of a map key, indexed once.
   const made = new Map<string, { parent: string; key: string }>()
   const dels = new Map<string, Array<{ change: DecodedChange; pred: string[] }>>()
+  // the owner decision's author check on a CONTAINER: the actors of
+  // every op inside an object, and each object's children — so a list or a
+  // text edited in place names who edited it, not only who made it.
+  const touchedBy = new Map<string, Set<string>>()
+  const childrenOf = new Map<string, string[]>()
   let walked = 0
   for (const change of history) {
     change.ops.forEach((op, i) => {
+      const touched = touchedBy.get(op.obj) ?? new Set<string>()
+      touched.add(change.actor)
+      touchedBy.set(op.obj, touched)
+      if (MAKE.has(op.action)) {
+        const id = `${change.startOp + i}@${change.actor}`
+        childrenOf.set(op.obj, [...(childrenOf.get(op.obj) ?? []), id])
+      }
       if (MAKE.has(op.action)) made.set(`${change.startOp + i}@${change.actor}`, { parent: op.obj, key: op.key })
       else if (op.action === 'del') {
         const at = `${op.obj}\u0000${op.key}`
@@ -249,6 +267,33 @@ function* clearedEntryEditsSteps(
   // when every cleared entry was a group with its own views; the late ones
   // alone, views shared per head set, below.
   const depsOf = new Map(history.map((change) => [change.hash, change.deps]))
+  // Who made an object and everyone whose op lands inside it, at any depth
+  // (a superset of who wrote its current content: it can only widen the
+  // writers, which declines more, never less). Cached per object.
+  const subtreeCache = new Map<string, string[]>()
+  const subtreeWriters = (root: string): string[] => {
+    const cached = subtreeCache.get(root)
+    if (cached) return cached
+    const actors = new Set<string>()
+    const creator = actorOfOpId(root)
+    if (creator) actors.add(creator)
+    const stack = [root]
+    const visited = new Set<string>()
+    while (stack.length > 0) {
+      const obj = stack.pop()!
+      if (visited.has(obj)) continue
+      visited.add(obj)
+      for (const actor of touchedBy.get(obj) ?? []) actors.add(actor)
+      for (const child of childrenOf.get(obj) ?? []) {
+        const childCreator = actorOfOpId(child)
+        if (childCreator) actors.add(childCreator)
+        stack.push(child)
+      }
+    }
+    const out = [...actors]
+    subtreeCache.set(root, out)
+    return out
+  }
   const ancestry = new Map<string, Set<string>>()
   const ancestorsOf = (clear: DecodedChange): Set<string> => {
     let seen = ancestry.get(clear.hash)
@@ -297,7 +342,9 @@ function* clearedEntryEditsSteps(
     // Nothing the clear did not see, or nothing new since the earlier scan.
     if (seen === undefined || mine === undefined || same(mine, seen)) continue
     if (previous !== undefined && same(mine, previous)) continue
-    out.push({ collection: at.collection, id: at.id, mine, seen, ...(previous !== undefined ? { previous } : {}), changes: now })
+    const mineHeads = [...new Set([...clear.deps, ...before, ...now])]
+    out.push({ collection: at.collection, id: at.id, mine, seen, ...(previous !== undefined ? { previous } : {}), changes: now,
+      writersAt: (path) => writersAt(doc, at.entry, path, mineHeads, subtreeWriters) })
   }
   return out
 }
@@ -422,30 +469,197 @@ export interface DeclinedWrite {
    * held back, not only `value`, and the segment's scan does not move past
    * the edit until she does. */
   pending?: true
+  /** The USERS who wrote it: the row's `late_actors` (the forwarder's,
+   * modelEpochForwarder.ts:789-790) mapped through
+   * `read_model_model_epoch_override_actors`. Absent when it has no actors or
+   * one of them is unmapped: then the value alone decides (declined). */
+  users?: readonly string[]
+}
+
+/** Who an Automerge actor is: the users whose tabs asked with it. */
+export type ActorUsers = (actor: string) => readonly string[] | undefined
+
+/** The actors `declineVerdict` will ask `ActorUsers` about for `edit`: the
+ * writers of the field at each dismissed write's path that names users. */
+export function writersToResolve(declined: ReadonlyArray<DeclinedWrite>, edit: Pick<ClearedEntryEdit, 'writersAt'>): string[] {
+  const out = new Set<string>()
+  for (const write of declined) {
+    if (write.pending || !write.users?.length) continue
+    for (const actor of edit.writersAt?.(write.path) ?? []) out.add(actor)
+  }
+  return [...out]
+}
+
+/**
+ * the owner decision's verdict for one cleared-entry edit, shared by the ordinary plane
+ * (compaction.ts) and the static plane (staticClearRepair.ts). A field is
+ * declined when a declined write's path overlaps it (the field itself, a key
+ * below it, or the map above it) AND —
+ *  - the row is still `pending`: every value is held, and `heldByPending()`
+ *    turns true (the caller parks the edit);
+ *  - or it is dismissed, her value there is the value she declined, AND the
+ *    value's WRITER is one of the users who wrote the dismissed one.
+ *
+ * WHY users and not actors or change hashes: the dismissed write and the
+ * cleared edit are the same logical write reaching the server by two routes,
+ * in two documents. The forwarder reads only ModelMeta and the base shards
+ * (modelEpochRoll.ts:399-400, :510; roles modelEpochStore.ts:64;
+ * modelEpochForwarder.ts:294-308), the repair only cleared overlay segments,
+ * so no change is shared; and an actor exists per page load AND per document
+ * handle (src/lib/automerge/actorPerSession.test.ts:40-58), so even her own
+ * tab writes the two with different actors. What links them is the user her
+ * tabs report every actor under (bridge.ts:3932-3945, :3991-3993;
+ * `overrideActorsOfUser`).
+ *
+ * SAFE FALLBACK: an unmapped actor on either side, or no writer found, means
+ * the value alone decides — declined, never written back. RESIDUAL: her own
+ * same value again, from any tab, stays declined.
+ */
+export function declineVerdict(
+  declined: ReadonlyArray<DeclinedWrite>, edit: Pick<ClearedEntryEdit, 'mine' | 'writersAt'>, usersOf?: ActorUsers,
+): { isDeclined: (field: readonly string[]) => boolean; heldByPending: () => boolean } {
+  let held = false
+  const overlaps = (write: DeclinedWrite, field: readonly string[]) => {
+    const n = Math.min(write.path.length, field.length)
+    for (let i = 0; i < n; i++) if (String(write.path[i]) !== field[i]) return false
+    return true
+  }
+  const sameAuthor = (write: DeclinedWrite) => {
+    if (!write.users?.length) return true
+    const writers = edit.writersAt?.(write.path) ?? []
+    if (writers.length === 0) return true
+    for (const actor of writers) {
+      const users = usersOf?.(actor)
+      if (!users?.length) return true
+      if (users.some((user) => write.users!.includes(user))) return true
+    }
+    return false
+  }
+  const isDeclined = (field: readonly string[]) => {
+    if (declined.some((write) => write.pending && overlaps(write, field))) { held = true; return true }
+    return declined.some((write) => !write.pending && overlaps(write, field)
+      && sameDocumentValue(valueAtPath(edit.mine, write.path), write.value) && sameAuthor(write))
+  }
+  return { isDeclined, heldByPending: () => held }
+}
+
+/** The actor of an Automerge op id (`counter@actor`). */
+function actorOfOpId(opId: unknown): string | undefined {
+  const at = typeof opId === 'string' ? opId.indexOf('@') : -1
+  return at > 0 ? (opId as string).slice(at + 1) : undefined
+}
+
+const CONTAINERS = new Set(['map', 'list', 'text', 'table'])
+
+/** The writers of the value at `path` inside the entity map `entry`, read at
+ * `heads` (`getAll` lists the values with their op ids, the winner last):
+ *  - a scalar: the actor of the winning op;
+ *  - a CONTAINER (map, list, text): everyone who made it or wrote inside it
+ *    (`subtree`) — its own id names only its creator, and a list or a text
+ *    is edited in place (a waypoint she dragged inside
+ *    a colleague's list is HER write);
+ *  - a counter: unknown (its increments are ops on the parent), so the value
+ *    alone decides;
+ *  - the empty path: the whole entity's subtree.
+ * Empty when nothing is there. */
+function writersAt(
+  doc: Doc<unknown>, entry: string, path: ReadonlyArray<string | number>, heads: Heads, subtree: (obj: string) => string[],
+): string[] {
+  if (path.length === 0) return subtree(entry)
+  const backend = getBackend(doc as never)
+  let obj = entry
+  for (let i = 0; i < path.length; i++) {
+    const all = backend.getAll(obj as never, path[i] as never, heads) as unknown as unknown[][]
+    const winner = all[all.length - 1]
+    if (!winner) return []
+    const kind = String(winner[0])
+    if (i === path.length - 1) {
+      if (CONTAINERS.has(kind)) return subtree(String(winner[1]))
+      if (kind === 'counter') return []
+      const actor = actorOfOpId(winner[winner.length - 1])
+      return actor ? [actor] : []
+    }
+    if (kind !== 'map' && kind !== 'list') return []
+    obj = String(winner[1])
+  }
+  return []
+}
+
+/** the owner decision's two reads for an ordinary compaction pass, wired ONCE (QA lens on
+ * 1', M18): the production wiring (`workspaceCompaction.ts`) and the tests'
+ * ordinary pass both take them from here, so the user half cannot be left
+ * out of one without the tests that drive the other seeing it. */
+export function d75DecisionReads(db: Queryable, key: WorkspaceKey): {
+  declinedEdits: (collection: 'object' | 'connection', ids: readonly string[]) => Promise<Map<string, DeclinedWrite[]>>
+  actorUsers: (actors: readonly string[]) => Promise<Map<string, string[]>>
+} {
+  return {
+    declinedEdits: (collection, ids) => declinedOverrideWrites(db, key, collection, ids),
+    actorUsers: (actors) => usersOfActors(db, key, actors),
+  }
+}
+
+/** The users of each actor, from `read_model_model_epoch_override_actors`
+ * (none when the table does not exist). */
+export async function usersOfActors(db: Queryable, key: WorkspaceKey, actors: readonly string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>()
+  if (actors.length === 0) return out
+  const { rows: present } = await db.query<{ present: boolean }>(
+    `SELECT to_regclass(current_schema() || '.read_model_model_epoch_override_actors') IS NOT NULL AS present`)
+  if (!present[0]?.present) return out
+  const { rows } = await db.query<{ actor: string; users: string[] }>(
+    `SELECT actor, array_agg(DISTINCT user_id) AS users FROM read_model_model_epoch_override_actors
+      WHERE landscape_id = $1 AND version_id = $2 AND actor = ANY($3::text[]) GROUP BY actor`,
+    [key.landscapeId, key.versionId, [...actors]])
+  for (const row of rows) out.set(row.actor, row.users)
+  return out
 }
 
 /**
  * The declined writes of `ids` — the epoch override rows resolved
  * `dismissed` (`modelEpochOverrides.ts`), their path made relative to the
- * entity — and the rows still `pending` (`pending: true`). None when the
- * table does not exist (`AM_MODEL_EPOCHS` never on).
+ * entity — and the rows still `pending` (`pending: true`), AND her
+ * dismissals the prune moved to `read_model_model_epoch_dismissals` (the static-plane ageing work
+ * exit (2), the dismissal rule across the prune), each with the users who wrote it. None
+ * when the table does not exist (`AM_MODEL_EPOCHS` never on).
  */
 export async function declinedOverrideWrites(
   db: Queryable, key: WorkspaceKey, collection: 'object' | 'connection', ids: readonly string[],
 ): Promise<Map<string, DeclinedWrite[]>> {
   const out = new Map<string, DeclinedWrite[]>()
   if (ids.length === 0) return out
-  const { rows: present } = await db.query<{ present: boolean }>(
-    `SELECT to_regclass(current_schema() || '.read_model_model_epoch_overrides') IS NOT NULL AS present`)
+  const { rows: present } = await db.query<{ present: boolean; recorded: boolean; mapped: boolean }>(
+    `SELECT to_regclass(current_schema() || '.read_model_model_epoch_overrides') IS NOT NULL AS present,
+            to_regclass(current_schema() || '.read_model_model_epoch_dismissals') IS NOT NULL AS recorded,
+            to_regclass(current_schema() || '.read_model_model_epoch_override_actors') IS NOT NULL AS mapped`)
   if (!present[0]?.present) return out
-  const { rows } = await db.query<{ entity_id: string; path: Array<string | number>; late_value: unknown; state: string }>(
-    `SELECT entity_id, path, late_value, state FROM read_model_model_epoch_overrides
-      WHERE landscape_id = $1 AND version_id = $2 AND entity_kind = $3 AND state IN ('dismissed', 'pending')
-        AND entity_id = ANY($4::text[])`,
+  // ONE statement, so ONE snapshot: the prune MOVES a
+  // dismissed row into the record in one statement, and a prune committing
+  // between two separate reads could hide it from both. Its users are read
+  // in the same statement: NULL (value only) when it has no actors or one
+  // of them is unmapped.
+  const users = present[0].mapped
+    ? `CASE WHEN cardinality(d.late_actors) = 0
+              OR EXISTS (SELECT 1 FROM unnest(d.late_actors) AS a(actor) WHERE NOT EXISTS (
+                SELECT 1 FROM read_model_model_epoch_override_actors m
+                 WHERE m.landscape_id = $1 AND m.version_id = $2 AND m.actor = a.actor)) THEN NULL
+            ELSE ARRAY(SELECT DISTINCT m.user_id FROM read_model_model_epoch_override_actors m
+                        WHERE m.landscape_id = $1 AND m.version_id = $2 AND m.actor = ANY(d.late_actors)) END`
+    : 'NULL::text[]'
+  const { rows } = await db.query<{ entity_id: string; path: Array<string | number>; late_value: unknown; state: string; users: string[] | null }>(
+    `SELECT d.entity_id, d.path, d.late_value, d.state, ${users} AS users FROM (
+       SELECT entity_id, path, late_value, state, late_actors FROM read_model_model_epoch_overrides
+        WHERE landscape_id = $1 AND version_id = $2 AND entity_kind = $3 AND state IN ('dismissed', 'pending')
+          AND entity_id = ANY($4::text[])
+       ${present[0].recorded ? `UNION ALL
+       SELECT entity_id, path, late_value, 'dismissed', late_actors FROM read_model_model_epoch_dismissals
+        WHERE landscape_id = $1 AND version_id = $2 AND entity_kind = $3 AND entity_id = ANY($4::text[])` : ''}
+     ) d`,
     [key.landscapeId, key.versionId, collection, [...ids]])
   for (const row of rows) {
     const list = out.get(row.entity_id) ?? []
-    list.push({ path: row.path.slice(2), value: row.late_value, ...(row.state === 'pending' ? { pending: true as const } : {}) })
+    list.push({ path: row.path.slice(2), value: row.late_value, ...(row.state === 'pending' ? { pending: true as const } : {}),
+      ...(row.users?.length ? { users: row.users } : {}) })
     out.set(row.entity_id, list)
   }
   return out

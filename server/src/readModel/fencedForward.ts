@@ -508,6 +508,10 @@ export interface FencedDocumentRow extends WorkspaceKey {
 
 export type RecordOutcome =
   | { status: 'not-static' }
+  // The document was static at the first read and is not any more inside the
+  // transaction (reaped, re-marked): nothing recorded, and the caller makes the
+  // writer reconnect so its next session is judged afresh (never silent).
+  | { status: 'gone'; key: WorkspaceKey }
   | { status: 'ambiguous'; workspaces: number }
   | { status: 'not-forwardable'; key: WorkspaceKey; kind: string }
   | { status: 'capacity'; key: WorkspaceKey; kind: ForwardableFencedKind }
@@ -549,11 +553,31 @@ export async function recordFencedChanges(
        VALUES ($1, $2, $3, $4) ON CONFLICT (landscape_id, version_id, document_id) DO NOTHING`,
       [key.landscapeId, key.versionId, documentId, kind],
     )
-    await client.query(
+    const { rows: fencedRow } = await client.query(
       `SELECT 1 FROM read_model_fenced_documents
         WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3 FOR UPDATE`,
       [key.landscapeId, key.versionId, documentId],
     )
+    // the static-plane ageing work step 5 (correctness and architect lenses, B1): the allow-list
+    // row read above was read OUTSIDE this transaction. The static reaper may
+    // have taken the document since (`staticPlaneReaper.ts`, `reapPage`):
+    // re-read it here, KEY SHARE, AFTER the fenced row. One order on every
+    // path that takes both — fenced row, then allow-list row (the reap page,
+    // and a re-mark's deletes in `staticWorkspace.ts`) — so no lock cycle.
+    // Gone: nothing is recorded for a document no projector will forward;
+    // `gone` makes the writer reconnect, where the first read finds it unlisted.
+    const { rows: listed } = await client.query(
+      `SELECT 1 FROM read_model_static_documents
+        WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3 FOR KEY SHARE`,
+      [key.landscapeId, key.versionId, documentId],
+    )
+    // Also gone: the fenced row itself (a re-mark deleted it between the
+    // INSERT and the lock). Recording changes without it would orphan them
+    // (correctness lens, step 5 r2, note 2).
+    if (!listed.length || !fencedRow.length) {
+      await client.query('ROLLBACK')
+      return { status: 'gone', key }
+    }
     const { rows: held } = await client.query<{ count: string; bytes: string | null }>(
       `SELECT count(*)::text AS count, sum(octet_length(change))::text AS bytes FROM read_model_fenced_changes
         WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
@@ -827,11 +851,28 @@ export function buildFencedChangeForwarder(options: {
           unrecorded(message, 'record-fault', { error: String((lastError as Error)?.message ?? lastError) })
           return
         }
+        if (outcome.status === 'gone') {
+          unrecorded(message, 'gone')
+          return
+        }
         if (outcome.status === 'recorded') {
           if (outcome.inserted > 0) options.onRecorded(outcome.key, message.documentId)
           return
         }
-        if (outcome.status !== 'not-static' && throttled(`${outcome.status}/${message.documentId}`)) {
+        // `not-static` here: the fence dropped this write (its cached verdict
+        // said fenced), and the database no longer lists the document (a
+        // re-mark, or its workspace left the static plane — a demotion; a
+        // reaped document once the superseded-base retirement allows base reaping, the base-reaping hold).
+        // Nothing is recorded or forwarded. Logged server-side, throttled; the
+        // writer is NOT reconnected (the superseded-base retirement must change that before any
+        // reaped document can reach this branch).
+        if (outcome.status === 'not-static') {
+          if (throttled(`not-static/${message.documentId}`)) {
+            log({ event: 'sync.baseline_fence.forward_unlisted', documentId: message.documentId, peerId: message.peerId, changes: changes.length })
+          }
+          return
+        }
+        if (throttled(`${outcome.status}/${message.documentId}`)) {
           log({ event: `sync.baseline_fence.forward_${outcome.status.replace('-', '_')}`, documentId: message.documentId, ...outcome })
         }
       } catch (error) {

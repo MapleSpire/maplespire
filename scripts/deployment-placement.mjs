@@ -28,8 +28,13 @@ export const COMPOSE_RECIPES = Object.freeze([
   'docker/performance-validation.compose.yml',
   'infra/compose/maplespire-bench.override.yml',
   'infra/compose/sync-cell-failover.yml',
+  // the two-cell browser bench, the shipped stack under its own identity.
+  'e2e/two-cells/compose.override.yml',
 ])
 const BENCH = 'infra/compose/maplespire-bench.override.yml'
+const TWO_CELLS = 'e2e/two-cells/compose.override.yml'
+/** Overrides resolved over the shipped stack, as they are run. */
+const OVER_SHIPPED = new Set([BENCH, TWO_CELLS])
 const NON_DEPLOYMENT_YAML = new Set([
   '.github/FUNDING.yml', '.github/workflows/ci.yml', '.github/workflows/dco.yml', '.github/workflows/sync-cells.yml',
   'infra/monitoring/alerts.test.yml', 'infra/monitoring/alerts.yml',
@@ -113,6 +118,7 @@ const OPERATOR_SUPPLIED = {
   MAPLESPIRE_BENCH_API_PORT: '13001', MAPLESPIRE_BENCH_API_B_PORT: '13002',
   MAPLESPIRE_BENCH_ROUTER_PORT: '13010', MAPLESPIRE_BENCH_IMAGE_PREFIX: 'g6-maplespire-bench-fixture',
   MAPLESPIRE_BENCH_METRICS_FILE: path.join(ROOT, 'infra', 'compose', 'g6-fixture-metrics-token'),
+  TWO_CELLS_URL: 'http://two-cells.example.invalid',
 }
 
 export function composeGateEnvironment(source = process.env, overrides = {}) {
@@ -134,7 +140,7 @@ export function composeGateEnvironment(source = process.env, overrides = {}) {
 export function resolveDeploymentCompose(file, overrides = {}, patch = null) {
   const relative = path.relative(ROOT, file).replaceAll('\\', '/')
   assert.ok(COMPOSE_RECIPES.includes(relative), `T-10h1: no Compose recipe for ${relative}`)
-  const files = relative === BENCH ? [path.join(ROOT, COMPOSE_RECIPES[0]), file] : [file]
+  const files = OVER_SHIPPED.has(relative) ? [path.join(ROOT, COMPOSE_RECIPES[0]), file] : [file]
   const scratch = mkdtempSync(path.join(tmpdir(), 'maplespire-placement-config-'))
   const interpolationFile = path.join(scratch, 'empty.env')
   try {

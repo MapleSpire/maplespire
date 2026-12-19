@@ -39,12 +39,12 @@ import {
   planCounterFix,
   type KeptDuplicate,
 } from '../modelEpochForwardDedupe.js'
-import { findReadyDocument } from '../automergeRepoCompat.js'
+import { cachedHandles, findReadyDocument } from '../automergeRepoCompat.js'
 import { holdsHeads } from '../automergeHeads.js'
 import { putToElementCacheSize, putToElementStats, viewAt } from '../modelEpochForward.js'
 import { EPOCH_META_BUILDER_KEYS } from '../modelEpochs.js'
 import { appendMetaUrl, elementUrl, metaUrlsAreScalar, readMetaUrl, readMetaUrls } from '../modelMetaUrls.js'
-import { epochDocumentIdOf, type FencedTransaction } from './modelEpochStore.js'
+import { epochDocumentIdOf, storageChunkFingerprint, unchangedSourceKey, type FencedTransaction } from './modelEpochStore.js'
 import { modelEpochLock, type RollLock } from './modelEpochRoll.js'
 import type { WorkspaceKey } from './projector.js'
 import type { ReleasableQueryable } from './queryableShape.js'
@@ -252,6 +252,8 @@ interface SourceRow {
   quarantined: boolean
   /** A journal (quarantined or not) is open on it, as the pass read it. */
   journalOpen: boolean
+  /** the key it was last found unchanged under (`unchangedSourceKey`). */
+  unchangedKey: string | null
 }
 
 const urlOf = (documentId: string) => `automerge:${documentId}` as AutomergeUrl
@@ -287,9 +289,10 @@ async function loadSources(db: Queryable, key: WorkspaceKey): Promise<SourceRow[
   const { rows } = await db.query<{
     document_id: string; role: SourceRow['role']; slot: number | null; superseded_epoch: number
     forward_cursor: string[] | null; elem_map: Record<string, string> | null; cut_heads: Record<string, string[]> | null
-    quarantined: boolean; journal_open: boolean
+    quarantined: boolean; journal_open: boolean; unchanged_storage_key: string | null
   }>(
     `SELECT doc.document_id, doc.role, doc.slot, doc.superseded_epoch, doc.forward_cursor, doc.elem_map, epoch.cut_heads,
+            doc.unchanged_storage_key,
             (journal.quarantined_at IS NOT NULL) AS quarantined, (journal.id IS NOT NULL) AS journal_open
        FROM read_model_model_epoch_docs doc
        LEFT JOIN read_model_model_epochs epoch
@@ -307,6 +310,7 @@ async function loadSources(db: Queryable, key: WorkspaceKey): Promise<SourceRow[
     quarantined: r.quarantined === true,
     // Absent (a test's hand-made row): treated as open — the full path.
     journalOpen: r.journal_open !== false,
+    unchangedKey: r.unchanged_storage_key ?? null,
   }))
 }
 
@@ -609,9 +613,26 @@ async function forwardOne(
   const lease = deps.leaseMs ?? FORWARD_LEASE_MS
   const ceiling = deps.ceilingMs ?? FORWARD_CEILING_MS
   const started = now()
+  const cursor = source.forwardCursor ?? []
+  // UNCHANGED SINCE IT WAS LAST FOUND UNCHANGED, read from storage's
+  // chunk keys alone — no load. The check below needs the document, and on a
+  // static workspace a superseded ModelMeta is the multi-year document the
+  // epoch was rolled to stop replaying (about 1 GiB of wasm at 3 years,
+  // the static-plane ageing measurement): every sweep (10 min) would replay
+  // it until it retires. The fingerprint is read BEFORE the load below, so a
+  // write landing after it changes the next pass's fingerprint.
+  //
+  // ONLY for a source this repo does NOT hold: a resident handle can carry a
+  // peer's change that storage does not have yet (the save is debounced), and
+  // the heads check below costs it no load anyway. A document that is not
+  // resident has no unsaved change here.
+  const fingerprint = source.journalOpen ? null : await storageChunkFingerprint(deps.db, source.documentId)
+  const resident = cachedHandles(deps.repo)[source.documentId as DocumentId] !== undefined
+  if (!resident && fingerprint !== null && source.unchangedKey === unchangedSourceKey(fingerprint, cursor)) {
+    return { documentId: source.documentId, outcome: 'unchanged' }
+  }
   const sourceHandle = await findWithin<unknown>(deps, urlOf(source.documentId))
   const sourceDoc = sourceHandle.doc() as A.Doc<unknown>
-  const cursor = source.forwardCursor ?? []
   // NOTHING SINCE THE CURSOR: the source's heads ARE its cursor and no
   // journal is open on it — no decode, no fenced write. Before, every such
   // source paid a history walk and a cursor UPDATE to the same value on every
@@ -622,6 +643,20 @@ async function forwardOne(
   // journal bit is the pass's own read (`loadSources`), under the
   // `model-epoch:` key every journal writer holds.
   if (!source.journalOpen && sameHeadSet(cursor, A.getHeads(sourceDoc))) {
+    // recorded for the next pass, bound to this cursor (a CAS on it).
+    // ONLY when this pass LOADED it from storage: a
+    // handle already resident here does not re-read chunks another process
+    // saved, so its heads can equal the cursor while the fingerprint just
+    // read covers a newer write; recorded, that write would be skipped for
+    // good once the handle is evicted.
+    if (!resident && fingerprint !== null && source.unchangedKey !== unchangedSourceKey(fingerprint, cursor)) {
+      await deps.fenced(async (tx) => {
+        await tx.query(
+          `UPDATE read_model_model_epoch_docs SET unchanged_storage_key = $2
+            WHERE document_id = $1 AND forward_cursor IS NOT DISTINCT FROM $3::text[]`,
+          [source.documentId, unchangedSourceKey(fingerprint, cursor), source.forwardCursor])
+      })
+    }
     return { documentId: source.documentId, outcome: 'unchanged' }
   }
   const cut = source.cutHeads ?? cursor

@@ -165,11 +165,11 @@ export async function readRouterTopology(
  * this differently: fatal on disagreement, DEGRADED when they cannot ask.
  * That is safe for a cell only because it then refuses to acquire
  * anything until the contract is confirmed — the precondition
- * `bootDegraded.test.ts` states explicitly. The router has no such refusal
- * state: a "degraded" router would either route unverified, which is exactly
- * what this guard forbids, or 503 everything while reporting ready. And it
- * cannot serve a single upgrade without Redis anyway, since every admission is a
- * Redis read. After boot the calculus inverts: the process is already serving,
+ * `bootDegraded.test.ts` states explicitly. The router's only refusal state
+ * is about routing data it has not loaded, not about the topology: a "degraded"
+ * router would route unverified, which is exactly what this guard forbids. And
+ * it cannot serve upgrades without Redis anyway: its resident owner map expires
+ * within a few hundred milliseconds of Redis going away. After boot the calculus inverts: the process is already serving,
  * a blip is self-healing, and killing it would turn a 750 ms stall into an
  * outage — so a failed re-read is reported and retried, never fatal.
  */

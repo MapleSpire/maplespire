@@ -32,7 +32,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { WebSocket, WebSocketServer } from 'ws'
 
 import { closeAutomergeSockets } from './automergeDrain.js'
-import { closeHttpServer, LongLivedResponses } from './httpShutdown.js'
+import { closeHttpServer, InFlightHandlers, LongLivedResponses } from './httpShutdown.js'
 import { runGracefulShutdown } from './serverShutdown.js'
 
 interface Stack {
@@ -187,6 +187,76 @@ describe('the diagram-definition fixes (4) — the http step ends with a browser
     expect(lines.some((l) => l.includes('server.http_close_forced'))).toBe(true)
     expect(await stuck).toBeInstanceOf(Error)
     agent.destroy()
+  })
+
+  it('a handler that settles while its response still streams (`/api/ai/chat`) stays counted until the response ends, and can be cut', async () => {
+    const inFlight = new InFlightHandlers()
+    const count = inFlight.middleware()
+    const streaming = createServer((req, res) => count(req, res, () => {
+      void inFlight.hold(req, (async () => {
+        res.writeHead(200, { 'Content-Type': 'text/plain' })
+        res.write('first part')
+      })())
+    }))
+    streaming.listen(0, '127.0.0.1')
+    await once(streaming, 'listening')
+    const agent = new Agent({ keepAlive: true })
+    try {
+      const answer = await get((streaming.address() as AddressInfo).port, '/chat', agent)
+      answer.on('error', () => undefined)
+      answer.resume()
+      expect(inFlight.describe().join()).toContain('GET /chat')
+      expect(inFlight.cutUnheld(), 'no handler runs any more: the grace period may cut it').toBe(1)
+      expect(await inFlight.idle(2_000)).toBe(true)
+    } finally {
+      agent.destroy()
+      streaming.closeAllConnections()
+      streaming.close()
+    }
+  })
+
+  it('two holds on one request whose response ended: the first to settle does not end the count', async () => {
+    const inFlight = new InFlightHandlers()
+    const count = inFlight.middleware()
+    let first = (): void => undefined
+    let second = (): void => undefined
+    const server = createServer((req, res) => count(req, res, () => {
+      void inFlight.hold(req, new Promise<void>((resolve) => { first = resolve }))
+      void inFlight.hold(req, new Promise<void>((resolve) => { second = resolve }))
+      res.end('ok')
+    }))
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    try {
+      await (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/x`)).text()
+      first()
+      expect(await inFlight.idle(100), 'the second handler still runs').toBe(false)
+      second()
+      expect(await inFlight.idle(1_000)).toBe(true)
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
+  })
+
+  it('the grace period cuts EVERY connection no handler holds', async () => {
+    const inFlight = new InFlightHandlers()
+    const count = inFlight.middleware()
+    const server = createServer((req, res) => count(req, res, () => { res.write('x') }))
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const agent = new Agent({ keepAlive: true })
+    try {
+      const { port } = server.address() as AddressInfo
+      const answers = await Promise.all([1, 2, 3].map((n) => get(port, `/stream-${n}`, agent)))
+      for (const answer of answers) { answer.on('error', () => undefined); answer.resume() }
+      expect(inFlight.cutUnheld()).toBe(3)
+      expect(await inFlight.idle(1_000)).toBe(true)
+    } finally {
+      agent.destroy()
+      server.closeAllConnections()
+      server.close()
+    }
   })
 
   it('a stream reaching its headers after the step is refused (closing), never left open', () => {

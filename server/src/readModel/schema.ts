@@ -680,6 +680,29 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
       PRIMARY KEY (landscape_id, version_id, collection, document_id)
     )
   `)
+  // where a RETIRED segment's late writes have been forwarded up
+  // to — the merge base of its next late write. Kept apart from
+  // `last_projected_snapshot`, which stays what the segment SERVES (its
+  // last direct projection): a value forwarded as a conflict the current
+  // value won must not be served from it, and the baseline compaction folds
+  // that column. NULL: nothing forwarded since the last projection, the base
+  // is the snapshot. Read by `overlaySegmentForwardBase`.
+  // `forward_base_candidate*`: the base a forward WILL have reached, recorded
+  // in its ledger transaction before it writes the head, with the batches it
+  // carries, and promoted only once those batches are all terminal (its write
+  // landed). Never the head's live content: a write with no batch id (the
+  // model-epoch forwarder's) must not be folded into a base it was never
+  // carried from.
+  await db.query(`ALTER TABLE read_model_overlay_segments
+    ADD COLUMN IF NOT EXISTS forward_base_snapshot JSONB`)
+  await db.query(`ALTER TABLE read_model_overlay_segments
+    ADD COLUMN IF NOT EXISTS forward_base_revision BIGINT NOT NULL DEFAULT 0`)
+  await db.query(`ALTER TABLE read_model_overlay_segments
+    ADD COLUMN IF NOT EXISTS forward_base_candidate JSONB`)
+  await db.query(`ALTER TABLE read_model_overlay_segments
+    ADD COLUMN IF NOT EXISTS forward_base_candidate_revision BIGINT NOT NULL DEFAULT 0`)
+  await db.query(`ALTER TABLE read_model_overlay_segments
+    ADD COLUMN IF NOT EXISTS forward_base_candidate_batch_ids TEXT[] NOT NULL DEFAULT '{}'::text[]`)
   await db.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_read_model_overlay_segments_current
     ON read_model_overlay_segments (landscape_id, version_id, collection)
     WHERE is_current`)

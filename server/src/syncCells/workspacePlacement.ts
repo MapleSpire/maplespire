@@ -55,6 +55,15 @@ export async function readWorkspacePlacement(
   return result
 }
 
+/** Refused, not unplaced: before its first read a placed process cannot tell a
+ * missing row from one it has not read. */
+export class WorkspacePlacementLoadingError extends Error {
+  constructor() {
+    super('Workspace placement has not loaded')
+    this.name = 'WorkspacePlacementLoadingError'
+  }
+}
+
 /** Reads are synchronous and have no connection to a database. Before a
  * placed snapshot has loaded, absence is unknown and must not fall back to the
  * hash.
@@ -72,7 +81,7 @@ export class StoredPlacementResolver {
 
   partitionOf(workspace: WorkspaceKey, partitionCount: number): number {
     if (this.mode === 'placed') {
-      if (!this.snapshot) throw new Error('Workspace placement has not loaded')
+      if (!this.snapshot) throw new WorkspacePlacementLoadingError()
       const placed = this.snapshot.get(placementWorkspaceKey(workspace))
       if (placed !== undefined) return placed
     }

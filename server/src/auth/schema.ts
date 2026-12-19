@@ -339,7 +339,7 @@ export async function ensureAuthSchema(pool: Pool): Promise<void> {
  * returning its id. Resources created before auth was enabled backfill into
  * this org so nothing becomes unreachable under RLS.
  */
-export async function ensureDefaultOrg(pool: Pool): Promise<string> {
+export async function ensureDefaultOrg(pool: Pick<Pool, 'query'>): Promise<string> {
   const { rows } = await pool.query<{ id: string }>('SELECT id FROM orgs WHERE slug = $1', ['default'])
   if (rows.length > 0) return rows[0].id
 

@@ -23,7 +23,9 @@
 import type { Pool } from 'pg'
 import type { Request } from 'express'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { canonicalWorkspaceKey, workspaceAccessEnforced } from './workspaceGate.js'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import { ASKED_DEFAULT_DEADLINE_MS, askedDefaultVersion, canonicalWorkspaceKey, workspaceAccessEnforced } from './workspaceGate.js'
 import { WorkspaceRegistryUnavailableError } from './workspaceRegistryErrors.js'
 
 function poolAnswering(query: (...args: unknown[]) => Promise<unknown>): Pool {
@@ -81,5 +83,64 @@ describe('workspaceAccessEnforced — whether the access check can refuse', () =
     expect(workspaceAccessEnforced(withSession)).toBe(false)
     delete process.env.AUTH
     expect(workspaceAccessEnforced(withSession)).toBe(false)
+  })
+})
+
+// the default-version carry work (G1): a tab that follows the default asks the durable-heads route for it.
+describe('askedDefaultVersion', () => {
+  it('answers the landscape\'s default to an ask with default=1', async () => {
+    const pool = poolAnswering(async () => ({ rows: [{ default_version_id: 'V2' }] }))
+    await expect(askedDefaultVersion(pool, { default: '1', versionId: 'V1' }, 'L')).resolves.toBe('V2')
+    expect(pool.query).toHaveBeenCalledWith(expect.stringContaining('default_version_id'), ['L'])
+  })
+
+  it('does not read anything for an ask without default=1', async () => {
+    const pool = poolAnswering(async () => ({ rows: [{ default_version_id: 'V2' }] }))
+    await expect(askedDefaultVersion(pool, { versionId: 'V1' }, 'L')).resolves.toBeUndefined()
+    await expect(askedDefaultVersion(pool, { default: 'true' }, 'L')).resolves.toBeUndefined()
+    expect(pool.query).not.toHaveBeenCalled()
+  })
+
+  it('leaves it out, without throwing, on a database error or a landscape with no default', async () => {
+    await expect(askedDefaultVersion(poolAnswering(async () => { throw new Error('down') }), { default: '1' }, 'L')).resolves.toBeUndefined()
+    await expect(askedDefaultVersion(poolAnswering(async () => ({ rows: [{ default_version_id: null }] })), { default: '1' }, 'L')).resolves.toBeUndefined()
+  })
+
+  it('the durable-heads route answers it (source pin)', async () => {
+    // The weak form (nothing in CI mounts index.ts): the call and the field.
+    const source = await readFile(path.resolve(import.meta.dirname, '..', 'index.ts'), 'utf8')
+    const route = source.split("app.post('/api/automerge/durable-heads'")[1]?.split('app.post(')[0] ?? ''
+    expect(route).toMatch(/const defaultVersionId = await askedDefaultVersion\(defaultVersionPool, req\.query, canonical\.landscapeId\)/)
+    expect(route).toMatch(/res\.json\(\{ documents: acknowledged, [^\n]*\{ defaultVersionId \}/)
+  })
+})
+
+// Freeze-3 lenses (architect A3, correctness N-4, coordinator check 2): bounded, never in a latch, logged.
+describe('askedDefaultVersion: bounded, never in a latch ask, never silent', () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  it('a silent database: the field is omitted at the deadline, and said', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const pool = poolAnswering(() => new Promise(() => undefined))
+    const started = Date.now()
+    await expect(askedDefaultVersion(pool, { default: '1' }, 'L', 50)).resolves.toBeUndefined()
+    expect(Date.now() - started, 'waited past its deadline').toBeLessThan(1_000)
+    expect(warn.mock.calls.map(([line]) => String(line)).join('\n')).toContain('"reason":"deadline"')
+  })
+
+  it('the production deadline is well under the 6 s window it protects', () => {
+    expect(ASKED_DEFAULT_DEADLINE_MS).toBeLessThanOrEqual(1_000)
+  })
+
+  it('a latch ask never reads it', async () => {
+    const pool = poolAnswering(async () => ({ rows: [{ default_version_id: 'V2' }] }))
+    await expect(askedDefaultVersion(pool, { default: '1', latch: '1' }, 'L')).resolves.toBeUndefined()
+    expect(pool.query).not.toHaveBeenCalled()
+  })
+
+  it('a database error is said, not swallowed (correctness N-4)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    await expect(askedDefaultVersion(poolAnswering(async () => { throw new Error('down') }), { default: '1' }, 'L')).resolves.toBeUndefined()
+    expect(warn.mock.calls.map(([line]) => String(line)).join('\n')).toContain('"reason":"error"')
   })
 })

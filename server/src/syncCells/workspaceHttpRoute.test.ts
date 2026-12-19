@@ -18,7 +18,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import express from 'express'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SyncCellOwnership } from './ownership.js'
-import { createWorkspaceHttpRouting, parseWorkspaceHttpRoute } from './workspaceHttpRoute.js'
+import { createWorkspaceHttpRouting, decideWorkspaceRoute, parseWorkspaceHttpRoute, type PlaceableWorkspaceHttpRoute } from './workspaceHttpRoute.js'
 
 async function listen(server: Server): Promise<number> {
   server.listen(0, '127.0.0.1')
@@ -119,6 +119,30 @@ describe('parseWorkspaceHttpRoute', () => {
       .toEqual({ kind: 'invalid' })
     expect(parseWorkspaceHttpRoute('/api/automerge/root?landscapeId=../L1', 'GET'))
       .toEqual({ kind: 'invalid' })
+  })
+})
+
+describe('decideWorkspaceRoute — a change of default version whose owner cannot take it', () => {
+  // Only a default NO cell can own runs where it landed. A version that has an
+  // owner, reachable or not, keeps its sockets there: running it here would
+  // answer 200 and drain nobody.
+  it.each([
+    ['nobody holds the lease', false, null, 'owner-route-unavailable'],
+    ['the request was already relayed once', true, { cellId: 'owner-b', token: '7', partition: 1, advertiseUrl: 'http://owner-b' }, 'route-loop'],
+  ] as const)('%s: refused 503, never run here', async (_name, alreadyRouted, owner, reason) => {
+    const parsed = parseWorkspaceHttpRoute('/api/landscapes/L1/default-version', 'PUT')
+    expect(parsed).toMatchObject({ kind: 'needs-landscape-default', unownableDefault: 'local' })
+    const workspace = { landscapeId: 'L1', versionId: 'V1' }
+    const decision = await decideWorkspaceRoute(parsed as PlaceableWorkspaceHttpRoute, {
+      db: {} as never,
+      ownership: () => ownership({ resolveOwner: async () => owner as never }),
+      resolveWorkspace: async () => workspace,
+      authorize: async () => true,
+      resolveMergeParent: async () => { throw new Error('not a merge') },
+      resolveLandscapeDefault: async () => ({ kind: 'workspace', workspace }),
+      alreadyRouted,
+    })
+    expect(decision).toMatchObject({ kind: 'refuse', status: 503, reason })
   })
 })
 
@@ -672,7 +696,7 @@ describe('the write families reach the owner WITH their body', () => {
     servers.push(landing)
     const landingPort = await listen(landing)
 
-    const [write, read, aiDoor] = await Promise.all([
+    const [write, read, aiDoor, put] = await Promise.all([
       // THE QUERY STRING IS DELIBERATE. The router asks `isRoutedWritePath` for
       // the PARSED pathname; if it used the raw URL, this request would fall
       // back to the read family's five seconds and the arm would go red.
@@ -684,12 +708,17 @@ describe('the write families reach the owner WITH their body', () => {
       // routed write through a PREDICATE, not a pattern, so the router's use of
       // `isRoutedWritePath` for this door needs its own witness.
       post(landingPort, '/api/ai/tools/create_draft?trace=b2-10a', { landscapeId: 'L-7', input: { label: 'slow owner' } }),
+      // The one routed write that is a PUT.
+      fetch(`http://127.0.0.1:${landingPort}/api/landscapes/L-7/default-version`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ versionId: 'V-8' }),
+      }),
     ])
 
     expect(write.status, 'the write family was cut off by the read family’s deadline').toBe(200)
     await expect(write.json()).resolves.toEqual({ servedBy: 'owner' })
     expect(read.status, 'the read family kept the historical five seconds').toBe(503)
     expect(aiDoor.status, 'the AI tool door was cut off by the read family’s deadline').toBe(200)
+    expect(put.status, 'the PUT was cut off by the read family’s deadline').toBe(200)
     await expect(aiDoor.json()).resolves.toEqual({ servedBy: 'owner' })
   }, 30_000)
 
@@ -712,6 +741,20 @@ describe('the write families reach the owner WITH their body', () => {
       expect(cell.received[0]!.body, 'the owner must receive the body').toEqual({ label: 'twin', forkFromVersionId: 'D-merged' })
       expect(cell.received[0]!.url, 'forwarded verbatim, case intact').toBe(pathname)
     }
+  })
+
+  it('a creation on a default no cell can own is refused 404 here — only the change of default runs where it landed', async () => {
+    const cell = await landingCellFor({
+      resolveLandscapeDefault: async () => ({ kind: 'workspace', workspace: { landscapeId: 'L-1', versionId: 'D-merged' } }),
+      resolveWorkspace: async () => null,
+    })
+    for (const pathname of ['/api/landscapes/L-1/drafts', '/api/landscapes/L-1/versions', '/api/ai/tools/create_draft']) {
+      expect((await post(cell.port, pathname, { landscapeId: 'L-1', label: 'x' })).status, pathname).toBe(404)
+    }
+    expect(cell.local, 'a creation ran on a cell that holds no lease').toEqual([])
+    expect((await post(cell.port, '/api/ai/tools/set_default_version', { landscapeId: 'L-1' })).status).toBe(200)
+    expect(cell.local).toEqual(['/api/ai/tools/set_default_version'])
+    expect(cell.received).toEqual([])
   })
 
   it('an unresolved landscape default falls through to Express, which answers its own 404', async () => {
@@ -781,7 +824,7 @@ describe('the write families reach the owner WITH their body', () => {
   })
 
   it('an ORDINARY tool reaches the owner on its BODY\'s key, with its body, and no fork lookup runs', async () => {
-    // These four are placed on the owner; run on the landing cell,
+    // These are placed on the owner; run on the landing cell,
     // `create_model_object` would answer 200 over a write the storage fence
     // then refused. The two lookups still throw if touched: the generic key is read from the
     // body, never from a database, so a fork lookup here would be the fork key
@@ -791,14 +834,14 @@ describe('the write families reach the owner WITH their body', () => {
       resolveMergeParent: async () => { throw new Error('the parent lookup ran for a body-keyed tool') },
     })
     const sent = { landscapeId: 'L-1', input: { draftId: 'D-9' } }
-    for (const pathname of ['/api/ai/tools/list_drafts', '/api/ai/tools/create_model_object', '/api/ai/tools/set_default_version', '/api/ai/tools/CREATE_DRAFT']) {
+    for (const pathname of ['/api/ai/tools/list_drafts', '/api/ai/tools/create_model_object', '/api/ai/tools/CREATE_DRAFT']) {
       const answer = await post(cell.port, pathname, sent)
       expect(answer.status, pathname).toBe(200)
       expect(answer.headers.get('x-maplespire-sync-route'), pathname).toBe('proxied')
       await expect(answer.json()).resolves.toMatchObject({ servedBy: 'owner' })
     }
     expect(cell.local, 'a placed tool was served on the landing cell').toEqual([])
-    expect(cell.received).toHaveLength(4)
+    expect(cell.received).toHaveLength(3)
     // WITH THE BODY. `rebuildsJsonBody` covers every tool door, not only the
     // bootstrap doors; otherwise each of these four would be proxied,
     // answered, and applied to nothing.

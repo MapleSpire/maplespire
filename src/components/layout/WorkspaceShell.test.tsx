@@ -119,6 +119,34 @@ describe('WorkspaceShell right details panel', () => {
     await waitFor(() => expect(screen.getByText('layoutNav.shell.syncSynced')).toBeTruthy())
   })
 
+  it('the default-version carry work: an edit kept out by a change of default version — the badge says "Edits to review", not Synced, and opens the review', async () => {
+    const { useEpochOverridesStore } = await import('../../stores/epochOverridesStore')
+    const kept = {
+      id: 'repoint|L/V2|object:o1|name|r1', source: 'repoint', intentKey: 'object:o1', revision: 1, entityKind: 'object', entityId: 'o1',
+      path: ['objects', 'o1', 'name'], reason: 'leaf', lateValue: 'Mine', currentValueAtForward: 'Theirs', currentHeadsAtForward: [],
+      targetDoc: 'L/V2', state: 'pending', createdAt: '2026-12-18T00:00:00Z',
+    }
+    const server = { ...kept, id: 'server-row', source: undefined }
+    // A server epoch row alone does not move the badge: it has its own notice.
+    useEpochOverridesStore.setState({ rows: [server as never], panelOpen: false })
+    render(<WorkspaceShell active="decision-records"><span>Content</span></WorkspaceShell>)
+    expect(screen.getByTestId('ws-sync-status').getAttribute('data-status')).toBe('ready')
+    cleanup()
+
+    useEpochOverridesStore.setState({ rows: [server as never, kept as never], panelOpen: false })
+    render(<WorkspaceShell active="decision-records"><span>Content</span></WorkspaceShell>)
+    const badge = screen.getByTestId('ws-sync-status')
+    expect(badge.getAttribute('data-status')).toBe('review')
+    expect(screen.getByText('layoutNav.shell.syncReview')).toBeTruthy()
+    expect(screen.queryByText('layoutNav.shell.syncSynced')).toBeNull()
+    fireEvent.click(badge)
+    expect(useEpochOverridesStore.getState().panelOpen).toBe(true)
+
+    // Decided: the row leaves, the badge says Synced again.
+    useEpochOverridesStore.setState({ rows: [], panelOpen: false })
+    await waitFor(() => expect(screen.getByText('layoutNav.shell.syncSynced')).toBeTruthy())
+  })
+
   it('resizes by dragging and restores the saved width from localStorage', () => {
     const renderShell = () => render(
       <WorkspaceShell

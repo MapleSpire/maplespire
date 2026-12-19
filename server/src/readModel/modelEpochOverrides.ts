@@ -68,6 +68,40 @@ export async function ensureModelEpochOverrideSchema(db: Queryable): Promise<voi
     ON read_model_model_epoch_overrides (landscape_id, version_id, state)`)
   await db.query(`CREATE INDEX IF NOT EXISTS idx_read_model_model_epoch_overrides_batch
     ON read_model_model_epoch_overrides (batch_id) WHERE batch_id IS NOT NULL`)
+  // the static-plane ageing work exit (2), the dismissal rule across the prune (coordinator, 2026-12-14): the
+  // PERMANENT record of her dismissals. `pruneOverridesOfRetiredSources`
+  // deletes a retired source's rows at the end of the window; a `dismissed`
+  // one is MOVED here by the same statement, because a server repair of an
+  // edit inside a cleared entry may read her decisions only later — after
+  // the grace, the next daily pass, or a static backlog — and the dismissal rule says a
+  // dismissed write is never rewritten. The dismissal rule declines THAT write: it is
+  // recognised by the entity, the path, the value (`value_key`, a digest of
+  // the jsonb text, which is canonical) AND its author — `late_actors`, the
+  // actors of the late changes, moved with the row and mapped to her user at
+  // read time (`declineVerdict`). A new value, or a colleague's same value,
+  // is repaired like any other; her own same value again, from any of her
+  // tabs, stays declined (the recorded residual); an empty `late_actors`, or
+  // an actor no user claims, means value only (declined). No user id is kept
+  // here (architect lens: a permanent row would outlive her account). Growth:
+  // one row per dismissed (entity, path, value); no retirement for now.
+  // Dropped with the workspace (`EPOCH_WORKSPACE_USER_TABLES`).
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS read_model_model_epoch_dismissals (
+      landscape_id  TEXT NOT NULL,
+      version_id    TEXT NOT NULL,
+      entity_kind   TEXT NOT NULL,
+      entity_id     TEXT NOT NULL,
+      path          JSONB NOT NULL,
+      late_value    JSONB,
+      value_key     TEXT NOT NULL,
+      override_id   TEXT NOT NULL,
+      source_doc    TEXT NOT NULL,
+      resolved_at   TIMESTAMPTZ,
+      recorded_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+      late_actors   TEXT[] NOT NULL DEFAULT '{}',
+      PRIMARY KEY (landscape_id, version_id, entity_kind, entity_id, path, value_key)
+    )
+  `)
   // The Automerge actors an AUTHENTICATED user's tabs have asked with, per
   // workspace — so a row one of her tabs (or devices) made is offered in
   // every one of them.
@@ -111,9 +145,14 @@ export const USER_OVERRIDE_ACTORS_MAX = 1_024
  * per page load × document handle: two tabs of Marie, two devices, have
  * different ones, and each tab saw only its own actors' rows — the rule speaks of
  * MARIE's offline edits. The actors a tab asks with are recorded under the
- * user, and the user's recorded actors are added to them. Claiming an actor
- * gains nothing a reader could not already ask for (actor ids are in every
- * document's history, and the read route is the workspace's read gate).
+ * user, and the user's recorded actors are added to them. For LISTING,
+ * claiming an actor gains nothing a reader could not already ask for (actor
+ * ids are in every document's history, and the read route is the
+ * workspace's read gate). Since the static-plane ageing work exit (2) the record also steers the dismissal rule
+ * (`declineVerdict`, "who wrote this"): a claim can only ADD a user to an
+ * actor, which declines MORE — it never removes hers, so it can never make a
+ * dismissed value come back; at worst a colleague's repair is held, which a
+ * writer could do by editing the field directly.
  * Without a session (AUTH off) there is no user: only what was asked.
  *
  * BOUNDED.
@@ -260,6 +299,7 @@ export async function resolveOverrides(
         WHERE landscape_id = $1 AND version_id = $2 AND batch_id = $3 AND state IN ('reapplied', 'dismissed')
           AND resolved_by IS NOT DISTINCT FROM $4`,
       [...ws, request.revert, resolvedBy])
+    if (rowCount) await owePassToParkedClearEdits(tx, key)
     return { reapplied: 0, dismissed: 0, reverted: rowCount ?? 0 }
   }
   const reapplied = request.reapplied.length === 0 ? 0 : (await tx.query(
@@ -272,15 +312,92 @@ export async function resolveOverrides(
         SET state = 'dismissed', batch_id = $4, resolved_at = now(), resolved_by = $5
       WHERE landscape_id = $1 AND version_id = $2 AND id = ANY($3::text[]) AND state = 'pending'`,
     [...ws, request.dismissed, request.batchId, resolvedBy])).rowCount ?? 0
+  if (reapplied || dismissed) await owePassToParkedClearEdits(tx, key)
   return { reapplied, dismissed, reverted: 0 }
 }
 
-/** Retirement prunes the rows of a retired source (the end of the window). */
-export async function pruneOverridesOfRetiredSources(tx: Queryable, key: WorkspaceKey): Promise<number> {
+/**
+ * on a STATIC workspace, owe one static pass to every
+ * overlay segment whose clear-repair scan row holds a parked edit
+ * (`late_seen` non-empty: the repair waited for her dismissal decision,
+ * `staticClearRepair.ts`). The static plane has no periodic tick: without
+ * this, a decision taken after the parking is read only at the segment's
+ * next change, which may never come, and the fields of her edit no override
+ * covers are never written. On `tx`, so it commits with the decision or not
+ * at all. A pass that finds nothing owed saves the row with `late_seen`
+ * emptied, which also ends the reaper's `clear-repair-held` keep. The queue
+ * row is moved PAST what it projected, as `enrolForwardingHeads` does. An
+ * ordinary workspace is left alone: its daily pass rescans every row.
+ */
+export async function owePassToParkedClearEdits(tx: Queryable, key: WorkspaceKey): Promise<number> {
   const { rowCount } = await tx.query(
-    `DELETE FROM read_model_model_epoch_overrides o
-      WHERE o.landscape_id = $1 AND o.version_id = $2
-        AND EXISTS (SELECT 1 FROM read_model_model_epoch_docs d WHERE d.document_id = o.source_doc AND d.state = 'retired')`,
-    [key.landscapeId, key.versionId])
+    `INSERT INTO read_model_static_document_queue (
+       landscape_id, version_id, document_id, revision, projected_revision, enqueued_at
+     )
+     SELECT DISTINCT scan.landscape_id, scan.version_id, scan.document_id, 1, 0, now()
+       FROM read_model_overlay_clear_scans scan
+       -- Only a segment the static plane lists: a queue row for any other is
+       -- never consumed and wedges \`awaitStaticProjection\` (correctness
+       -- lens, extended fix, B1). The listing implies a static workspace.
+       JOIN read_model_static_documents document
+         ON document.landscape_id = scan.landscape_id
+        AND document.version_id = scan.version_id
+        AND document.document_id = scan.document_id
+        AND document.kind IN ('object-overlay', 'connection-overlay')
+      WHERE scan.landscape_id = $1 AND scan.version_id = $2 AND scan.late_seen <> '{}'::jsonb
+        AND EXISTS (SELECT 1 FROM read_model_static_workspaces static
+                     WHERE static.landscape_id = $1 AND static.version_id = $2)
+     ON CONFLICT (landscape_id, version_id, document_id) DO UPDATE SET
+       revision = GREATEST(read_model_static_document_queue.revision,
+                           read_model_static_document_queue.projected_revision) + 1,
+       enqueued_at = now()`,
+    [key.landscapeId, key.versionId],
+  )
   return rowCount ?? 0
+}
+
+/** Retirement prunes the rows of a retired source (the end of the window).
+ * A `dismissed` row is MOVED to `read_model_model_epoch_dismissals` by the
+ * SAME statement: no instant where her dismissal is
+ * in neither table. A row with no entity (none of the clear repair's) is
+ * only pruned. */
+export async function pruneOverridesOfRetiredSources(tx: Queryable, key: WorkspaceKey): Promise<number> {
+  const { rows } = await tx.query<{ pruned: string }>(
+    `WITH gone AS (
+       DELETE FROM read_model_model_epoch_overrides o
+        WHERE o.landscape_id = $1 AND o.version_id = $2
+          AND EXISTS (SELECT 1 FROM read_model_model_epoch_docs d WHERE d.document_id = o.source_doc AND d.state = 'retired')
+       RETURNING o.*
+     ), dismissed AS (
+       SELECT gone.*, md5(COALESCE(gone.late_value::text, 'null')) AS value_key,
+              jsonb_build_array(gone.entity_kind, gone.entity_id, gone.path, md5(COALESCE(gone.late_value::text, 'null'))) AS key_of
+         FROM gone
+        WHERE gone.state = 'dismissed' AND gone.entity_id IS NOT NULL
+     ), kept AS (
+       INSERT INTO read_model_model_epoch_dismissals (
+         landscape_id, version_id, entity_kind, entity_id, path, late_value, value_key,
+         override_id, source_doc, resolved_at, late_actors
+       )
+       SELECT k.landscape_id, k.version_id, k.entity_kind, k.entity_id, k.path, k.late_value, k.value_key,
+              k.id, k.source_doc, k.resolved_at,
+              -- Every dismissed row of this key gives its actors; one with
+              -- none makes the record value-only ('{}').
+              CASE WHEN EXISTS (SELECT 1 FROM dismissed d WHERE d.key_of = k.key_of AND cardinality(d.late_actors) = 0)
+                   THEN '{}'::text[]
+                   ELSE ARRAY(SELECT DISTINCT a FROM dismissed d CROSS JOIN LATERAL unnest(d.late_actors) AS a
+                               WHERE d.key_of = k.key_of ORDER BY a) END
+         FROM (SELECT DISTINCT ON (key_of) * FROM dismissed) k
+       ON CONFLICT (landscape_id, version_id, entity_kind, entity_id, path, value_key) DO UPDATE
+         SET late_actors = CASE
+           WHEN cardinality(COALESCE(read_model_model_epoch_dismissals.late_actors, '{}')) = 0
+             OR cardinality(EXCLUDED.late_actors) = 0 THEN '{}'::text[]
+           ELSE ARRAY(SELECT DISTINCT a FROM unnest(read_model_model_epoch_dismissals.late_actors || EXCLUDED.late_actors) AS a ORDER BY a) END
+     )
+     SELECT count(*)::text AS pruned FROM gone`,
+    [key.landscapeId, key.versionId])
+  const rowCount = Number(rows[0]?.pruned ?? '0')
+  // A pending row pruned is a decision that will never come: the edit it
+  // held is owed its pass now.
+  if (rowCount) await owePassToParkedClearEdits(tx, key)
+  return rowCount
 }

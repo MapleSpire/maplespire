@@ -222,6 +222,43 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('canonical routes invalidated by
     } finally { sql.mockRestore() }
   })
 
+  it('loses no committed change while a booting server installs the triggers again', async () => {
+    // Every server boot runs this installation beside the other cells' writers,
+    // and the router's directory has no TTL to repair what is not notified.
+    const prefix = 'L-route-boot-'
+    const writers = 4
+    for (let index = 0; index < writers; index += 1) {
+      await db.pool.query('INSERT INTO landscapes(id, default_version_id) VALUES ($1, $2)', [`${prefix}${index}`, 'start'])
+    }
+    const commitsDuring = async (install: () => Promise<void>) => {
+      await barrier()
+      events.length = 0
+      let installing = true
+      let committed = 0
+      const loops = Array.from({ length: writers }, async (_, index) => {
+        for (let step = 0; installing; step += 1) {
+          await foreign.pool.query(`UPDATE ${db.schema}.landscapes SET default_version_id=$2 WHERE id=$1`, [`${prefix}${index}`, `s${step}`])
+          committed += 1
+        }
+      })
+      try { for (let boot = 0; boot < 20; boot += 1) await install() } finally { installing = false }
+      await Promise.all(loops)
+      await barrier()
+      return { committed, notified: events.filter((id) => id?.startsWith(prefix)).length }
+    }
+    // CONTROL, the shape this replaced: the same writers do fall in the gap.
+    const dropped = await commitsDuring(async () => {
+      await db.pool.query('DROP TRIGGER IF EXISTS trg_workspace_landscape_route_changed ON landscapes')
+      await db.pool.query(`CREATE TRIGGER trg_workspace_landscape_route_changed
+        AFTER INSERT OR UPDATE OF id, default_version_id OR DELETE ON landscapes
+        FOR EACH ROW EXECUTE FUNCTION notify_workspace_landscape_route_changed()`)
+    })
+    expect(dropped.notified).toBeLessThan(dropped.committed)
+    const replaced = await commitsDuring(() => ensureWorkspaceRouteInvalidationSchema(db.pool))
+    expect(replaced.committed).toBeGreaterThan(20)
+    expect(replaced.notified).toBe(replaced.committed)
+  })
+
   it('invalidates landscape deletion and a same-schema TRUNCATE of the versions table', async () => {
     const landscapeId = 'L-route-delete'
     const { first } = await seed(landscapeId)

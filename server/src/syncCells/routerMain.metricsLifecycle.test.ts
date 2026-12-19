@@ -29,10 +29,7 @@ it.each(['metrics-bind', 'connections'] as const)('joins %s before closing the r
   const exited = deferred<number | undefined>()
   const timeline: string[] = []
   const listener = { port: 9464, address: '0.0.0.0', stop: vi.fn(async () => { timeline.push('metrics-closed') }) }
-  const query = vi.fn(async () => {
-    if (pause === 'connections') { entered.resolve(); await connection.promise }
-    return { rows: [] }
-  })
+  const query = vi.fn(async () => ({ rows: [] }))
   const signals = new Map<string, () => void>()
   const once = process.once.bind(process)
   vi.spyOn(process, 'once').mockImplementation(((event: string, callback: () => void) => {
@@ -43,9 +40,11 @@ it.each(['metrics-bind', 'connections'] as const)('joins %s before closing the r
     exited.resolve(typeof code === 'number' ? code : undefined)
     return undefined as never
   })
-  vi.doMock('../db.js', () => ({ pool: { query, end: vi.fn(async () => { timeline.push('pool-ended') }) } }))
+  vi.doMock('../db.js', () => ({ pool: { options: {}, query, end: vi.fn(async () => { timeline.push('pool-ended') }) } }))
   vi.doMock('../runtime/redis.js', () => ({ redisRuntime: {
-    ready: true, start: vi.fn(async () => {}), stop: vi.fn(async () => { timeline.push('redis-stopped') }),
+    ready: true,
+    start: vi.fn(async () => { if (pause === 'connections') { entered.resolve(); await connection.promise } }),
+    stop: vi.fn(async () => { timeline.push('redis-stopped') }),
   } }))
   vi.doMock('../runtime/metricsListener.js', () => ({ startMetricsListener: vi.fn(async () => {
     if (pause === 'metrics-bind') { entered.resolve(); return bound.promise }
@@ -70,5 +69,6 @@ it.each(['metrics-bind', 'connections'] as const)('joins %s before closing the r
   expect(listener.stop).toHaveBeenCalledTimes(1)
   expect(timeline[0]).toBe('metrics-closed')
   expect(timeline).toContain('pool-ended')
-  if (pause === 'metrics-bind') expect(query).not.toHaveBeenCalled()
+  // PostgreSQL is not a condition of boot: nothing asked it.
+  expect(query).not.toHaveBeenCalled()
 })

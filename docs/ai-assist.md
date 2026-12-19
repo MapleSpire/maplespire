@@ -186,7 +186,19 @@ The system prompt instructs the agent to create COMPLETE entities
 `audit_model_completeness` after batches of changes.
 
 Every MCP tool also accepts optional `landscapeId`/`versionId` (stateless
-calls); web chat pins the panel's current workspace per request.
+calls); web chat pins the panel's current workspace per request. Two tools
+declare a `versionId` of their own, required on `/mcp` as on the tool door
+(`core/mcpArgs.ts` is the table, shared by `/mcp` and the stdio proxy):
+
+- `set_default_version`: `versionId` is the version to promote. The call runs in
+  the current default version of `landscapeId`, so a landscape without a valid
+  default cannot be given one through `/mcp`.
+- `switch_workspace`: `landscapeId`/`versionId` name the target, and the call
+  runs there, so a target the caller cannot open is refused.
+
+A new tool whose schema declares either name must be added to that table; the
+registry refuses to build otherwise. A stdio proxy carries its own copy of the
+table: update it with the server.
 
 ## Agent loop — auto-continuation (no manual "continue")
 
@@ -334,6 +346,19 @@ Zero business logic — proxies `GET /api/ai/tools?format=mcp` and
 
 ## RBAC & security
 
+- `create_draft`, `create_version` and `set_default_version` change the whole
+  landscape: they need write on the **landscape**, as their REST routes do.
+  Write on one version or draft is refused with 403. `merge_draft` needs write
+  on the draft's parent version (on the landscape when it has no parent). For
+  all four, the organization of the session or token must own the landscape
+  (platform admins excepted), and the caller also needs write on the workspace
+  the call runs in. Chat and `run` do not offer the first three to a caller
+  without write on the landscape. The four REST routes and the four tools ask
+  one function, `refuseLandscapeMutation` (`rbac/workspaceGate.ts`).
+- A draft never becomes the default version, through any entry: the PUT
+  answers 409 `draft-not-default` and `set_default_version` the same text,
+  asking to merge the draft first. A landscape whose default is already a
+  draft is left as it is and can move to a real version.
 - Key encryption AES-256-GCM; hash-only bearer tokens; PKCE-only OAuth with
   rotating refresh; the key never returns to a browser.
 - Bearer tokens are scope-limited, deny-by-default (see "Adapters for AI

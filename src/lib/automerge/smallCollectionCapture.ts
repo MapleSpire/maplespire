@@ -139,6 +139,7 @@ export class SmallCollectionCapture {
         const base = baseline.get(key)
         if (base === item) { captured.delete(key); continue }
         if (captured.get(key) === item) continue
+        const before = captured.get(key) ?? journal.userSnapshot(workspaceKey, kind, key) ?? base
         captured.set(key, item)
         const pendingOp = journal.pendingOp(workspaceKey, kind, key)
         if (pendingOp === null) outcome.newIntentKey = true
@@ -148,6 +149,7 @@ export class SmallCollectionCapture {
           item as Group | Domain | Tag | DecisionRecord,
           base as Group | Domain | Tag | DecisionRecord | undefined,
         )
+        journal.noteTyped(workspaceKey, kind, key, before, base)
         outcome.recorded = true
       }
       for (const key of [...baseline.keys()]) {

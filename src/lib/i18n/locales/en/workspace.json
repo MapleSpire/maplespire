@@ -10,6 +10,7 @@
     },
     "repointed": {
       "messageBootFallback": "An administrator changed this landscape’s default version, and it could not be loaded yet. You were kept on the version saved on this device.",
+      "messageServerUnreachable": "An administrator changed this landscape’s default version. The server cannot be reached yet: you still see the previous version, offline. Your changes are kept on this device and will go to the default version once the server answers.",
       "follow": "Go to the new default",
       "dismiss": "Dismiss"
     }

@@ -15,7 +15,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   defaultChecked, fetchOverrides, groupByEntity, isReapplyMessage, plainOf, planReapply, reapplyMessage, rowStatuses, toggleChecked,
-  type OverrideRow, type ReplicaView,
+  type OverrideCollection, type OverrideRow, type ReplicaView,
 } from './epochOverrides'
 
 /** the batch re-apply's pure half. */
@@ -24,7 +24,7 @@ const row = (id: string, path: Array<string | number>, late: unknown, current: u
   lateValue: late, currentValueAtForward: current, currentHeadsAtForward: ['h'], targetDoc: 'T', state: 'pending', createdAt: '2026-11-14T00:00:00Z',
 })
 
-function replica(state: { objects?: Record<string, Record<string, unknown>>; connections?: Record<string, Record<string, unknown>>; groups?: Record<string, Record<string, unknown>> }): ReplicaView {
+function replica(state: Partial<Record<OverrideCollection, Record<string, Record<string, unknown>>>>): ReplicaView {
   return { entity: (collection, id) => state[collection]?.[id] }
 }
 

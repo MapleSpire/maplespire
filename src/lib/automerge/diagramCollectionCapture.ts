@@ -127,6 +127,7 @@ export class DiagramCollectionCapture {
         const base = baseline.get(key)
         if (base === item) { captured.delete(key); continue }
         if (captured.get(key) === item) continue
+        const before = captured.get(key) ?? journal.userSnapshot(workspaceKey, kind, key) ?? base
         captured.set(key, item)
         const pendingOp = journal.pendingOp(workspaceKey, kind, key)
         if (pendingOp === null) outcome.newIntentKey = true
@@ -142,6 +143,7 @@ export class DiagramCollectionCapture {
         // creates an entity the document lacks from the snapshot whatever the
         // baseline (`planDiagramCollectionIntentReplay`).
         journal.recordUpsert(workspaceKey, kind, key, item, base as Comment | Flow | undefined)
+        journal.noteTyped(workspaceKey, kind, key, before, base)
         outcome.recorded = true
       }
       for (const key of [...baseline.keys()]) {

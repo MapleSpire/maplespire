@@ -15,14 +15,15 @@
 /**
  * `setDefaultVersion` against live Postgres.
  *
- * The one thing here that cannot be asserted anywhere else: the statement
- * returns the default from BEFORE its own update (CTE snapshot semantics). The
+ * The one thing here that cannot be asserted anywhere else: the change
+ * reports the default from BEFORE its own update. The
  * value names the workspace whose sockets get drained, so reading it back one
  * update too late would drain the version the landscape just MOVED TO.
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type pg from 'pg'
+import { watchCheckedOutClients } from './testing/checkedOutClients.js'
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from './testing/isolatedSchema.js'
 import type { DefaultVersionRepoint } from './syncCells/defaultVersionRepoint.js'
 
@@ -31,6 +32,7 @@ const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL
 describe.skipIf(!TEST_DATABASE_URL)('setDefaultVersion (live Postgres)', () => {
   let db: IsolatedSchemaDb
   let realPool: pg.Pool
+  let allGivenBack: () => Promise<void>
   let landscapes: typeof import('./landscapes.js')
   let repointModule: typeof import('./syncCells/defaultVersionRepoint.js')
   let announced: DefaultVersionRepoint[]
@@ -39,6 +41,7 @@ describe.skipIf(!TEST_DATABASE_URL)('setDefaultVersion (live Postgres)', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(TEST_DATABASE_URL!, 'repoint')
     realPool = db.pool
+    allGivenBack = watchCheckedOutClients(realPool)
 
     vi.doMock('./db.js', () => ({ pool: realPool }))
     vi.resetModules()
@@ -81,6 +84,7 @@ describe.skipIf(!TEST_DATABASE_URL)('setDefaultVersion (live Postgres)', () => {
   })
 
   afterEach(async () => {
+    await allGivenBack()
     uninstall?.()
     uninstall = null
     await realPool.query('DELETE FROM versions')

@@ -78,7 +78,7 @@ const BOUNDED_LABEL_KEYS: ReadonlyMap<string, string> = new Map([
   ['reason', 'a fixed reason enumeration'],
   ['tool', 'the AI tool REGISTRY — a build-time set of names (34 today) each matching '
     + 'toolRegistry.ts NAME_RE; the only emitter (aiToolCallRelay.ts) labels a name after '
-    + 'aiToolRegistry().get() resolved it, and today only the three AI_TOOL_DOORS reach it'],
+    + 'aiToolRegistry().get() resolved it'],
   ['collection', 'the two ordinary head collections, object and connection'],
   ['trigger', 'the four rotation triggers: actors, changes, both, unknown'],
   ['caller', 'the twelve projector load paths of documentLoadTelemetry.ts DOCUMENT_LOAD_CALLERS, a closed const tuple'],
@@ -117,8 +117,7 @@ const BOUNDED_SHORTHAND_LABELS: ReadonlyMap<string, string> = new Map([
   ['reason', 'ownershipMetrics iterates SYNC_CELL_OWNERSHIP_LOSS_REASONS, a closed six-member tuple; '
     + 'no workspace key or arbitrary error message enters this label'],
   ['tool', 'aiToolCallRelay.ts maps over relayedByTool, a Map whose keys are bumped only with '
-    + '`def.name` from executeAiTool — a name the registry resolved — and only when the '
-    + 'extractor placed it (AI_TOOL_DOORS): bounded by the registry, three names today'],
+    + '`def.name` from executeAiTool — a name the registry resolved: bounded by the registry'],
   ['collection', 'ordinaryRotationTelemetry.ts maps over KINDS, the literal 2-tuple '
     + "['object', 'connection']; never a workspace or document identity"],
   ['trigger', 'ordinaryRotationTelemetry.ts maps over TRIGGERS, a literal 4-tuple of rotation '

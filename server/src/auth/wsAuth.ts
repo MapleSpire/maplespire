@@ -206,6 +206,7 @@ export async function authenticateUpgrade(
 export function rejectUpgrade(
   socket: { write: (s: string) => void; destroy: () => void },
   status = 401,
+  retryAfterSeconds?: number,
 ): void {
   const reason = status === 400 ? 'Bad Request'
     : status === 403 ? 'Forbidden'
@@ -214,7 +215,8 @@ export function rejectUpgrade(
           : status === 503 ? 'Service Unavailable'
             : 'Unauthorized'
   try {
-    socket.write(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+    socket.write(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n${
+      retryAfterSeconds === undefined ? '' : `Retry-After: ${retryAfterSeconds}\r\n`}\r\n`)
   } catch {
     // socket may already be half-closed; destroy regardless.
   }

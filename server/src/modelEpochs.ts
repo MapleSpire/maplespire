@@ -305,6 +305,62 @@ function writeLiteralTyped(
   }
 }
 
+/**
+ * the value `source` holds at `sourcePath` at `heads`, DETACHED
+ * from the document: the literal builder's own pair (a plain literal and the
+ * puts it cannot spell), a text's string, or a scalar. Nothing in it refers to
+ * the source's memory, so the source can be freed before the value is
+ * written. {@link writeDetachedTypedValue} then writes the state and datatypes
+ * {@link copyTypedValue} would (pinned by `modelEpochs.test.ts`). Null when
+ * any step of the path is absent.
+ */
+export type DetachedTypedValue =
+  | { kind: 'object'; literal: unknown; deferred: DeferredPut[] }
+  | { kind: 'text'; text: string }
+  | { kind: 'scalar'; value: FullValue }
+
+export function detachTypedValue(
+  source: A.Doc<unknown>, heads: Heads, sourcePath: ReadonlyArray<string | number>,
+): DetachedTypedValue | null {
+  const value = fullValueAt(source, heads, sourcePath)
+  if (!value) return null
+  const be = A.getBackend(source)
+  const [type, raw] = value
+  if (type === 'map' || type === 'table' || type === 'list') {
+    const deferred: DeferredPut[] = []
+    return { kind: 'object', literal: literalTyped(be, heads, value, [], deferred), deferred }
+  }
+  if (type === 'text') return { kind: 'text', text: be.text(raw as ObjId, heads) }
+  return { kind: 'scalar', value }
+}
+
+/** Write a {@link DetachedTypedValue} into the change proxy `parent[key]`.
+ * The same contract as {@link copyTypedValue}: a `-0` LEAF is written as 0
+ * and said so. */
+export function writeDetachedTypedValue(
+  parent: Record<string | number, unknown>, key: string | number, detached: DetachedTypedValue,
+): 'written' | 'negative-zero-as-zero' {
+  if (detached.kind === 'scalar') {
+    if (detached.value[0] === 'f64' && isNegativeZero(detached.value[1])) {
+      parent[key] = 0
+      return 'negative-zero-as-zero'
+    }
+    parent[key] = scalarPut(detached.value)
+    return 'written'
+  }
+  if (detached.kind === 'text') {
+    parent[key] = detached.text
+    return 'written'
+  }
+  parent[key] = detached.literal
+  for (const put of detached.deferred) {
+    let target = parent[key] as Record<string | number, unknown>
+    for (const step of put.path) target = target[step] as Record<string | number, unknown>
+    target[put.key] = scalarPut(put.value)
+  }
+  return 'written'
+}
+
 /** The state of `source` at `heads`, in a fresh document with ONE change.
  * `omitRootKeys` are left out (the meta builder writes them itself). */
 export function buildEpochDocument<T>(

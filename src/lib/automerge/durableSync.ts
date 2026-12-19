@@ -89,6 +89,9 @@ export const DURABLE_ENTRY_ACTORS_MAX = 64
 export interface DurableHeadAcknowledgement {
   documentId: string
   durable: boolean
+  /** The server read the document and the heads were not in it at that time
+   * (`server/src/durableHeads.ts`). A bare `false` proves nothing. */
+  missing?: boolean
 }
 
 function sameHeads(left: readonly string[], right: readonly string[]): boolean {
@@ -436,7 +439,13 @@ export async function acknowledgeDurableDocumentHeads(
     ? new URLSearchParams({ landscapeId: options.workspace.landscapeId, versionId: options.workspace.versionId }).toString()
     : withWorkspaceParams('')
   // The listener is told the WORKSPACE parameters only (it compares them).
-  const query = options.latch ? `${params}${params ? '&' : ''}latch=1` : params
+  // the default-version carry work (G1): the session's own ask, from a tab that follows the default,
+  // also asks which version the default is now.
+  // Never in a latch ask: its input is blocked (architect A3).
+  const asksDefault = !options.workspace && !options.latch && defaultVersionListener?.wants() === true
+  const askedAt = asksDefault ? ++defaultAskSequence : 0
+  const query = [params, ...(options.latch ? ['latch=1'] : []), ...(asksDefault ? ['default=1'] : [])]
+    .filter(Boolean).join('&')
   const response = await apiFetch(
     `${API_BASE}/api/automerge/durable-heads?${query}`,
     {
@@ -448,13 +457,33 @@ export async function acknowledgeDurableDocumentHeads(
     },
   )
   if (!response.ok) throw new Error(`durable-heads API → HTTP ${response.status}`)
-  const body = await response.json() as { documents?: DurableHeadAcknowledgement[]; epochs?: unknown }
+  const body = await response.json() as { documents?: DurableHeadAcknowledgement[]; epochs?: unknown; defaultVersionId?: unknown }
   if (!Array.isArray(body.documents)) throw new Error('durable-heads API returned an invalid payload')
   // Told with the workspace the request was FOR: a late answer
   // for a workspace the tab has left, or a repoint's ask about another
   // version, is not this workspace's capability.
   if (typeof body.epochs === 'boolean') epochCapabilityListener?.(body.epochs, params)
+  // An answer older than the last one told is stale (architect A5: asks overlap).
+  if (asksDefault && typeof body.defaultVersionId === 'string' && askedAt > defaultToldSequence) {
+    defaultToldSequence = askedAt
+    defaultVersionListener?.seen(body.defaultVersionId, params)
+  }
   return body.documents
+}
+
+let defaultAskSequence = 0
+let defaultToldSequence = 0
+
+/** the default-version carry work (G1): a tab that follows the default (`wants`) is told, on each
+ * acknowledgement of its own workspace, which version the default is now, with
+ * the request's workspace parameters. The bridge holds when it moved. */
+export interface DefaultVersionListener {
+  wants(): boolean
+  seen(defaultVersionId: string, workspaceParams: string): void
+}
+let defaultVersionListener: DefaultVersionListener | null = null
+export function setDefaultVersionListener(listener: DefaultVersionListener | null): void {
+  defaultVersionListener = listener
 }
 
 /** the server says, on every acknowledgement, whether

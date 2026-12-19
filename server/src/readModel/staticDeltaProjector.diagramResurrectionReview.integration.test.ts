@@ -35,6 +35,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { Repo, generateAutomergeUrl, type DocHandle } from '@automerge/automerge-repo'
 
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
+import { createOwnDatabase, type OwnDatabase } from '../testing/ownDatabase.js'
 import { ensureReadModelSchema, ensureStaticMembershipHeadIndex, STATIC_MEMBERSHIP_HEAD_INDEX } from './schema.js'
 import { markStaticReadModelWorkspace, registerStaticReadModelDocuments } from './staticWorkspace.js'
 import { StaticDeltaProjector, StaticDescriptorMap } from './staticDeltaProjector.js'
@@ -55,9 +56,14 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF — the DiagramDoc guard, hardened', () 
   let database: IsolatedSchemaDb
   let repo: Repo
   let projector: StaticDeltaProjector
+  let own: OwnDatabase | undefined
 
+  // Its OWN database, as review3's: M4's bounded CREATE INDEX
+  // CONCURRENTLY waits for every older snapshot in the DATABASE, and in the
+  // shared one a parallel file's transaction deferred it (55P03) at random.
   beforeAll(async () => {
-    database = await createIsolatedSchemaDb(CONNECTION!, 'diagram_review')
+    own = await createOwnDatabase(CONNECTION!, 'diagram_review', { extensions: ['pg_trgm'] })
+    database = await createIsolatedSchemaDb(own.url, 'diagram_review')
     await ensureReadModelSchema(database.pool)
     await database.pool.query(`CREATE TABLE IF NOT EXISTS automerge_document_workspace (
       document_id TEXT PRIMARY KEY, landscape_id TEXT NOT NULL, version_id TEXT NOT NULL,
@@ -78,7 +84,10 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF — the DiagramDoc guard, hardened', () 
       [LANDSCAPE, VERSION],
     )
   })
-  afterAll(async () => { await database?.teardown() })
+  afterAll(async () => {
+    await database?.teardown()
+    await own?.drop()
+  }, 60_000)
 
   beforeEach(async () => {
     repo = new Repo({ network: [] })

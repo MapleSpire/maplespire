@@ -31,7 +31,7 @@ export function fullValue(value: unknown): string {
   return typeof plain === 'string' ? plain : JSON.stringify(plain, null, 2)
 }
 
-const KNOWN_FIELDS = ['name', 'description', 'status', 'technology', 'label', 'type', 'scope', 'owners', 'tags', 'properties']
+const KNOWN_FIELDS = ['name', 'description', 'status', 'technology', 'label', 'type', 'scope', 'owners', 'tags', 'properties', 'text', 'title', 'resolved', 'summary', 'content']
 
 /** The label of an overridden field path ('name', 'properties.k', '*' for the
  * whole entity), shared by the panel and the inspector markers (visual 5). */

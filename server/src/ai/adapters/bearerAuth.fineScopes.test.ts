@@ -89,7 +89,6 @@ beforeAll(async () => {
     userId: 'u1',
     userLabel: 'T',
     session: new ModelSession(repo, rootUrl),
-    assertWriteOn: async () => {},
   })
 
   const app = express()

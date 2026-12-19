@@ -32,6 +32,7 @@ export class RouterPlacementRefresh {
   private timer: ReturnType<typeof setInterval> | null = null
   private flight: Promise<void> | null = null
   private stopFlight: Promise<void> | null = null
+  private refusalFlight: Promise<void> | null = null
   private dirty = false
   private stopped = false
 
@@ -62,9 +63,10 @@ export class RouterPlacementRefresh {
     try {
       await this.refresh()
     } catch (error) {
-      // A shadow router still routes by its hash. A placed router must not
-      // treat a failed first SELECT as a successful empty placement table.
-      if (this.options.partition.placementMode === 'placed' && !this.resolver.loaded) throw error
+      // A shadow router still routes by its hash. A placed router whose first
+      // SELECT failed has NOT loaded an empty table: its resolver throws, every
+      // upgrade is refused with 503 and the interval below keeps reading. It
+      // does not exit, so a router can start before PostgreSQL does.
       this.options.onError(error)
     }
     if (this.stopped || this.timer) return
@@ -107,6 +109,19 @@ export class RouterPlacementRefresh {
       this.resolver.publish(rows)
       await this.options.onPublished()
     }
+  }
+
+  /** A cell refused an upgrade this router sent it. Only `placed` routing can
+   * have been wrong about the partition. One read serves every refusal that
+   * arrives while it runs: calling `refresh()` from each would keep marking the
+   * flight dirty and no caller would ever see it end. It never rejects: the
+   * owner may have changed on an unchanged placement, so the caller goes on. */
+  refreshAfterRefusal(): Promise<void> {
+    if (this.options.partition.placementMode !== 'placed') return Promise.resolve()
+    if (!this.refusalFlight) {
+      this.refusalFlight = this.refresh().catch(this.options.onError).finally(() => { this.refusalFlight = null })
+    }
+    return this.refusalFlight
   }
 
   stop(): Promise<void> {

@@ -65,6 +65,45 @@ describe('DiagramStubCapture — capture', () => {
     const [intent] = journal.pending(WS)
     expect(intent.op === 'upsert' ? (intent.baseline as Diagram).name : null).toBe('Old name')
     expect(intent.op === 'upsert' ? (intent.snapshot as Diagram).name : null).toBe('New name')
+    expect(intent.typed).toEqual(['name'])
+  })
+
+  it('a rename made offline names only what changed since the user’s previous edit (QA mutant M15)', () => {
+    const capture = new DiagramStubCapture()
+    const journal = new PendingEntityIntents()
+    let connected = true
+    journal.trackConnection(() => connected)
+    const d1 = diagram('d1', 'Old name')
+    capture.seed([d1])
+    const renamed = { ...d1, name: 'New name' }
+    capture.diff([renamed], journal, WS, journalAll)
+    connected = false
+    capture.diff([{ ...renamed, description: 'typed offline' }], journal, WS, journalAll)
+    expect(journal.pending(WS)[0]?.typedOffline).toEqual(['description'])
+  })
+
+  it('a colleague’s change the store shows after a reseed is not typed by the user’s next edit (F18)', () => {
+    const capture = new DiagramStubCapture()
+    const journal = new PendingEntityIntents()
+    const d1 = diagram('d1', 'Old name')
+    capture.seed([d1])
+    capture.diff([{ ...d1, name: 'New name' }], journal, WS, journalAll)
+    const theirs = { ...d1, name: 'New name', description: 'a colleague’s' }
+    capture.seed([theirs])
+    capture.diff([{ ...theirs, name: 'Newer name' }], journal, WS, journalAll)
+    expect(journal.pending(WS)[0]?.typed).toEqual(['name'])
+  })
+
+  it('a colleague’s change received by reseed is not what the user typed', () => {
+    const capture = new DiagramStubCapture()
+    const journal = new PendingEntityIntents()
+    const d1 = diagram('d1', 'Old name')
+    capture.seed([d1])
+    const renamed = { ...d1, name: 'New name' }
+    capture.diff([renamed], journal, WS, journalAll)
+    capture.seed([{ ...d1, description: 'a colleague’s' }])
+    capture.diff([{ ...renamed }], journal, WS, journalAll)
+    expect(journal.pending(WS)[0]?.typed).toEqual(['name'])
   })
 
   it('a pending CREATION refreshes its full snapshot on every ref change and STAYS a creation across reseeds', () => {

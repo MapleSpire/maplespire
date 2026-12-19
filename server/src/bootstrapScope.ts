@@ -145,6 +145,18 @@ export function installBootstrapOwnership(source: BootstrapOwnershipSource): () 
   return () => { ownershipSource = null }
 }
 
+/**
+ * This process's authority over `workspace`, from the same installed source,
+ * for a write that mints no document (the change of default version). Where no
+ * source was installed (vitest, the gc worker) there is nothing to hold, as for
+ * a scope: granted, with no token.
+ */
+export function installedWriteAuthority(workspace: WorkspaceKey): WriteAuthority {
+  return requireWriteAuthority(ownershipSource?.current() ?? null, workspace, {
+    required: ownershipSource?.required() ?? false,
+  })
+}
+
 let opened = 0
 let refusedAtOpen = 0
 let refusedAtOpenByReason: Record<'warming-up' | 'not-owner', number> = { 'warming-up': 0, 'not-owner': 0 }
@@ -319,7 +331,7 @@ export function bootstrapScopeMetricSamples(): MetricSample[] {
     },
     {
       name: 'maplespire_bootstrap_scopes_refused_total',
-      help: 'Bootstrap scopes refused at open because this cell held no authority for the forker workspace — nothing was minted. Non-zero on a cell that is serving means bootstrap writes are reaching a cell that does not own their forker: routed doors should not produce this (the router proxies first, the three direct AI tool doors included since B2-10a), nor should the /api/ai/chat and /api/ai/run agent loops (their placed tool calls are relayed to the owner before any scope opens, since B2-10b); a bootstrap tool called through /mcp still does.',
+      help: 'Bootstrap scopes refused at open because this cell held no authority for the forker workspace — nothing was minted. Non-zero on a cell that is serving means bootstrap writes are reaching a cell that does not own their forker: routed doors should not produce this (the router proxies first, the three direct AI tool doors included since B2-10a), nor should the /api/ai/chat and /api/ai/run agent loops nor /mcp (their placed tool calls are relayed to the owner before any scope opens).',
       type: 'counter',
       values: [
         { value: refusedAtOpenByReason['not-owner'], labels: { reason: 'not-owner' } },

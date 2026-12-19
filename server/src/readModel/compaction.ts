@@ -23,7 +23,7 @@ import { createClaimedDocument } from '../rbac/docScope.js'
 import { OVERLAY_WRITE_HEAD_VERSION } from '../modelMeta.js'
 import { BoundedResolveDeadlineError, SERVER_SHARD_RESOLVE_BATCH_SIZE, resolveWithBoundedConcurrency } from './batchedResolve.js'
 import {
-  OVERLAY_REMATERIALIZE_MESSAGE, clearedEntryEditsYielding, rematerializedEntity, sameDocumentValue, valueAtPath,
+  OVERLAY_REMATERIALIZE_MESSAGE, clearedEntryEditsYielding, declineVerdict, rematerializedEntity, writersToResolve,
   type ClearScanRow, type ClearScanSave, type ClearedEntryEdit, type DeclinedWrite, type ScanStats,
 } from './overlayClearRematerialize.js'
 
@@ -337,6 +337,9 @@ export interface CompactionOptions {
    * entity id — never written back — and the ones still pending their
    * decision, held back until it is made (`declinedOverrideWrites`). Absent: none. */
   declinedEdits?: (collection: 'object' | 'connection', ids: readonly string[]) => Promise<ReadonlyMap<string, ReadonlyArray<DeclinedWrite>>>
+  /** the owner decision's author check: the users of each Automerge actor (`usersOfActors`).
+   * Absent: every writer is unmapped, so the value alone decides. */
+  actorUsers?: (actors: readonly string[]) => Promise<ReadonlyMap<string, readonly string[]>>
   clearScans?: {
     /** Every recorded scan of the workspace's segments of `collection`, by
      * document id, the least recently saved first. */
@@ -755,25 +758,15 @@ async function rematerializeClearedEdits(
       const declined = opts.declinedEdits
         ? await opts.declinedEdits(collection, [...new Set(found.map(({ edit }) => edit.id))])
         : new Map<string, ReadonlyArray<DeclinedWrite>>()
+      const writers = [...new Set(found.flatMap(({ edit }) => writersToResolve(declined.get(edit.id) ?? [], edit)))]
+      const users = writers.length && opts.actorUsers ? await opts.actorUsers(writers) : new Map<string, readonly string[]>()
       if (opts.stillSafeToWrite && !(await opts.stillSafeToWrite())) return { ...outcome({ written: 0 }), ownershipLost: true }
       for (const { edit, segment } of found) {
         const handled = () => { for (const hash of edit.changes) segment.done.add(`${edit.id}/${hash}`) }
         if (tombstones.has(edit.id)) { handled(); continue }
         const declinedPaths = declined.get(edit.id) ?? []
-        let heldByPending = false
-        // A field is declined when a declined write's path overlaps it (the
-        // field itself, a key below it, or the map above it) AND her value
-        // there is the value she declined — or the row is still pending.
-        const overlaps = (write: DeclinedWrite, field: readonly string[]) => {
-          const n = Math.min(write.path.length, field.length)
-          for (let i = 0; i < n; i++) if (String(write.path[i]) !== field[i]) return false
-          return true
-        }
-        const isDeclined = (field: readonly string[]) => {
-          if (declinedPaths.some((write) => write.pending && overlaps(write, field))) { heldByPending = true; return true }
-          return declinedPaths.some((write) => !write.pending && overlaps(write, field)
-            && sameDocumentValue(valueAtPath(edit.mine, write.path), write.value))
-        }
+        // the owner decision's verdict, shared with the static plane (`declineVerdict`).
+        const { isDeclined, heldByPending } = declineVerdict(declinedPaths, edit, (actor) => users.get(actor))
         // Where it lives now: the LAST listed shard holding it (list order is precedence).
         let home: DocHandle<ShardDoc> | undefined
         for (const url of listed) {
@@ -793,7 +786,7 @@ async function rematerializeClearedEdits(
         // held edit keeps the FIRST sighting of each change while it is held —
         // else her decision would wait one more grace (a day in production)
         // before it is written.
-        if (heldByPending) {
+        if (heldByPending()) {
           segment.parked = true
           for (const hash of edit.changes) segment.lateSeen[hash] = segment.row.lateSeen?.[hash] ?? now
           continue

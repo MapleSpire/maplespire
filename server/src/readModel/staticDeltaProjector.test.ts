@@ -38,6 +38,9 @@ import { adoptScalarMetaUrls, readMetaUrl, readMetaUrls } from '../modelMetaUrls
 import { scalarRerun } from '../testing/scalarRerun.js'
 
 const running: StaticDeltaProjector[] = []
+/** the id a historical forward pass mints for itself and writes
+ * into the head with its values (`forwardPassBatchId`). */
+const PASS_ID = /^forward-.+-r\d+-[0-9a-f-]{36}$/
 
 /** The PLANE check — `isStaticReadModelWorkspace`, asked on the pool before the
  * generation bump and again inside the transaction under the projection mutex.
@@ -113,6 +116,18 @@ const overlayRotationLockAnswer = (sql: string, params?: unknown[]) => {
     rows: [{ locked: parsed !== null && STATIC_FIXTURE_WORKSPACES.has(`${parsed[1]}/${parsed[2]}`) }],
     rowCount: 1,
   }
+}
+
+/** the static-plane epoch: under its key, `rotateOverlayHead` reads the allow-list
+ * kind of the ModelMeta it found, and stands down unless it is still
+ * `model-meta`. Answered FROM the fixture's own descriptor rows, and by
+ * document id: a constant `model-meta` could not tell the meta from any other
+ * document, and a fixture that lists no such row stands down, as production
+ * would. Left to the row-less default, every rotation here stands down. */
+const isMetaKindCheck = (sql: string) => String(sql).includes('SELECT kind FROM read_model_static_documents')
+const metaKindAnswer = (descriptors: ReadonlyArray<{ document_id: string; kind: string }>, params?: unknown[]) => {
+  const row = descriptors.find((descriptor) => descriptor.document_id === (params ?? [])[2])
+  return { rows: row ? [{ kind: row.kind }] : [], rowCount: row ? 1 : 0 }
 }
 
 afterEach(async () => {
@@ -539,7 +554,7 @@ describe('StaticDeltaProjector', () => {
       // workspace and the whole path is (correctly) refused.
       if (isOverlayRotationLock(sql)) return overlayRotationLockAnswer(sql, planeParams)
       if (isPlaneCheck(sql)) return planeAnswer(planeParams)
-      if (sql.includes('SELECT last_projected_snapshot FROM read_model_overlay_segments')) {
+      if (sql.includes('SELECT last_projected_snapshot,') && sql.includes('FROM read_model_overlay_segments')) {
         return { rows: [{ last_projected_snapshot: routedConnections }], rowCount: 1 }
       }
       return { rows: [], rowCount: 1 }
@@ -612,7 +627,7 @@ describe('StaticDeltaProjector', () => {
     expect(meta.doc()?.deletedConnectionIds).toEqual([])
     expect(Object.keys(current.doc()?.connections ?? {})).toHaveLength(0)
     expect(current.doc()?.writeBatchIds).toEqual([])
-    expect(current.doc()?.forwardedBatchIds).toEqual(['auto-layout-89'])
+    expect(current.doc()?.forwardedBatchIds).toEqual(['auto-layout-89', expect.stringMatching(PASS_ID)])
 
     // The SAME call on a DEMOTED workspace must not reach any of that. This
     // path ends `currentHandle.change` → `metaHandle.change` → `repo.flush` and
@@ -675,7 +690,7 @@ describe('StaticDeltaProjector', () => {
     const query = vi.fn(async (sql: string, planeParams?: unknown[]) => {
       if (isOverlayRotationLock(sql)) return overlayRotationLockAnswer(sql, planeParams)
       if (isPlaneCheck(sql)) return planeAnswer(planeParams)
-      if (sql.includes('SELECT last_projected_snapshot FROM read_model_overlay_segments')) {
+      if (sql.includes('SELECT last_projected_snapshot,') && sql.includes('FROM read_model_overlay_segments')) {
         return { rows: [{ last_projected_snapshot: { c1: before } }], rowCount: 1 }
       }
       return { rows: [], rowCount: 1 }
@@ -709,7 +724,7 @@ describe('StaticDeltaProjector', () => {
       new Map(),
     )
 
-    expect(current.doc()?.forwardedBatchIds).toEqual(['late-edit'])
+    expect(current.doc()?.forwardedBatchIds).toEqual(['late-edit', expect.stringMatching(PASS_ID)])
     expect(current.doc()?.connections).toEqual({ c1: edited })
   })
 
@@ -731,7 +746,7 @@ describe('StaticDeltaProjector', () => {
     const query = vi.fn(async (sql: string, planeParams?: unknown[]) => {
       if (isOverlayRotationLock(sql)) return overlayRotationLockAnswer(sql, planeParams)
       if (isPlaneCheck(sql)) return planeAnswer(planeParams)
-      if (sql.includes('SELECT last_projected_snapshot FROM read_model_overlay_segments')) {
+      if (sql.includes('SELECT last_projected_snapshot,') && sql.includes('FROM read_model_overlay_segments')) {
         return { rows: [{ last_projected_snapshot: { o1: before } }], rowCount: 1 }
       }
       return { rows: [], rowCount: 1 }
@@ -765,7 +780,7 @@ describe('StaticDeltaProjector', () => {
       new Map(),
     )
 
-    expect(current.doc()?.forwardedBatchIds).toEqual(['late-edit'])
+    expect(current.doc()?.forwardedBatchIds).toEqual(['late-edit', expect.stringMatching(PASS_ID)])
     expect(current.doc()?.objects).toEqual({ o1: edited })
   })
 
@@ -799,7 +814,7 @@ describe('StaticDeltaProjector', () => {
     const query = vi.fn(async (sql: string, planeParams?: unknown[]) => {
       if (isOverlayRotationLock(sql)) return overlayRotationLockAnswer(sql, planeParams)
       if (isPlaneCheck(sql)) return planeAnswer(planeParams)
-      if (sql.includes('SELECT last_projected_snapshot FROM read_model_overlay_segments')) {
+      if (sql.includes('SELECT last_projected_snapshot,') && sql.includes('FROM read_model_overlay_segments')) {
         return { rows: [{ last_projected_snapshot: base }], rowCount: 1 }
       }
       return { rows: [], rowCount: 1 }
@@ -865,7 +880,7 @@ describe('StaticDeltaProjector', () => {
     )
 
     expect(current.doc()?.objects).toEqual({ fresh: { id: 'fresh', name: 'Later run' } })
-    expect(current.doc()?.forwardedBatchIds).toEqual(['later-seed'])
+    expect(current.doc()?.forwardedBatchIds).toEqual(['later-seed', expect.stringMatching(PASS_ID)])
     expect(meta.doc()?.deletedObjectIds).toEqual(['deleted'])
     expect(query.mock.calls.some(([sql]) => String(sql).includes(
       'INSERT INTO read_model_overlay_conflicts',
@@ -1362,6 +1377,7 @@ describe('StaticDeltaProjector', () => {
       // workspace and the whole path is (correctly) refused.
       if (isOverlayRotationLock(sql)) return overlayRotationLockAnswer(sql, params)
       if (isPlaneCheck(sql)) return planeAnswer(params)
+      if (isMetaKindCheck(sql)) return metaKindAnswer(descriptors, params)
       const statement = sql.trim()
       if (statement === 'BEGIN' || statement === 'COMMIT' || statement === 'ROLLBACK') {
         events.push(statement)
@@ -1470,6 +1486,7 @@ describe('StaticDeltaProjector', () => {
       // workspace and the whole path is (correctly) refused.
       if (isOverlayRotationLock(sql)) return overlayRotationLockAnswer(sql, params)
       if (isPlaneCheck(sql)) return planeAnswer(params)
+      if (isMetaKindCheck(sql)) return metaKindAnswer(descriptors, params)
       if (sql.includes('LEFT JOIN read_model_static_documents document')) return { rows: descriptors, rowCount: descriptors.length }
       if (sql.includes('SELECT document_id, last_projected_snapshot')) {
         return { rows: [{ document_id: current.documentId, last_projected_snapshot: {} }], rowCount: 1 }
@@ -1612,6 +1629,11 @@ describe('StaticDeltaProjector — les tombstones de diagramme (T6)', () => {
           ? { rows: [{ locked: false }], rowCount: 1 }
           : overlayRotationLockAnswer(text, params)
       }
+      // The ModelMeta's allow-list kind. This harness keeps no
+      // allow-list: its tests register the meta's descriptor by hand
+      // (`descriptors.set(…, descriptorOf(…))`), so the document they name is
+      // answered as the current `model-meta`.
+      if (isMetaKindCheck(text)) return { rows: [{ kind: 'model-meta' }], rowCount: 1 }
       if (text.includes('SELECT landscape_id, version_id, collection')) {
         const rows = options.admittedRotations ?? []
         return { rows, rowCount: rows.length }

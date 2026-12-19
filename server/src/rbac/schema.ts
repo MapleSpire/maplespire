@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { Pool } from 'pg'
-import { randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { tenantAllowedSql } from '../auth/tenantPolicy.js'
 
 /**
@@ -31,10 +31,6 @@ import { tenantAllowedSql } from '../auth/tenantPolicy.js'
  * server boot unconditionally, same as `ensureAuthSchema` in `../auth/schema.ts`.
  * No RLS policies are defined on resource tables here.
  */
-
-function newId(): string {
-  return randomBytes(12).toString('base64url')
-}
 
 /**
  * Create (if missing) every RBAC table, trigger, and the
@@ -471,66 +467,75 @@ export async function ensureRbacSchema(pool: Pool): Promise<void> {
 
 // =====================================================================
 // Scope upsert helpers — exported for later wiring (org admin console,
-// domain observer). Each is idempotent via the `UNIQUE(org_id, kind,
-// landscape_id, version_id, domain_id)` key and returns the scope id
-// whether it just inserted or found an existing row.
+// domain observer). Each is idempotent on (org_id, kind, landscape_id,
+// version_id, domain_id) and returns the scope id whether it just inserted or
+// found an existing row. Always org, then landscape, then version, then domain:
+// a registration inside a transaction can make another wait, never in a circle.
 // =====================================================================
 
+/** A pool, or the client of a transaction the row must live or die with. */
+type ScopeDb = Pick<Pool, 'query'>
+
 async function upsertScope(
-  pool: Pool,
+  pool: ScopeDb,
   args: { orgId: string; kind: 'org' | 'landscape' | 'version' | 'domain'; parentId: string | null; landscapeId: string | null; versionId: string | null; domainId: string | null }
 ): Promise<string> {
   const { orgId, kind, parentId, landscapeId, versionId, domainId } = args
 
-  const { rows: existing } = await pool.query<{ id: string }>(
-    `SELECT id FROM scopes
-     WHERE org_id = $1 AND kind = $2
-       AND landscape_id IS NOT DISTINCT FROM $3
-       AND version_id IS NOT DISTINCT FROM $4
-       AND domain_id IS NOT DISTINCT FROM $5`,
-    [orgId, kind, landscapeId, versionId, domainId]
-  )
-  if (existing.length > 0) {
+  const key = [orgId, kind, landscapeId, versionId, domainId]
+  const reuse = async (): Promise<string | undefined> => {
+    const { rows } = await pool.query<{ id: string }>(
+      `SELECT id FROM scopes
+       WHERE org_id = $1 AND kind = $2
+         AND landscape_id IS NOT DISTINCT FROM $3
+         AND version_id IS NOT DISTINCT FROM $4
+         AND domain_id IS NOT DISTINCT FROM $5`,
+      key
+    )
+    if (rows.length === 0) return undefined
     // Un-delete on re-upsert (e.g. a domain recreated after a soft delete).
-    await pool.query('UPDATE scopes SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL', [existing[0].id])
-    return existing[0].id
+    await pool.query('UPDATE scopes SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL', [rows[0].id])
+    return rows[0].id
   }
 
-  const id = newId()
+  const existing = await reuse()
+  if (existing !== undefined) return existing
+
+  // The id is made FROM the key, so that two registrations at once meet on the
+  // primary key: the UNIQUE key holds NULLs and stops neither. JSON keeps null,
+  // '' and 'null' apart, and quotes what is inside a value. Rows created before
+  // this have a random id; they are found above.
+  const id = createHash('sha256').update(JSON.stringify(key)).digest('base64url')
   const { rows: inserted } = await pool.query<{ id: string }>(
     `INSERT INTO scopes (id, org_id, kind, parent_id, landscape_id, version_id, domain_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7)
-     ON CONFLICT (org_id, kind, landscape_id, version_id, domain_id) DO NOTHING
+     ON CONFLICT DO NOTHING
      RETURNING id`,
     [id, orgId, kind, parentId, landscapeId, versionId, domainId]
   )
   if (inserted.length > 0) return inserted[0].id
 
-  // Lost the race against a concurrent upsert — re-read.
-  const { rows: reread } = await pool.query<{ id: string }>(
-    `SELECT id FROM scopes
-     WHERE org_id = $1 AND kind = $2
-       AND landscape_id IS NOT DISTINCT FROM $3
-       AND version_id IS NOT DISTINCT FROM $4
-       AND domain_id IS NOT DISTINCT FROM $5`,
-    [orgId, kind, landscapeId, versionId, domainId]
-  )
-  return reread[0].id
+  // Lost the race against a concurrent upsert, whose commit was waited for.
+  const raced = await reuse()
+  if (raced === undefined) {
+    throw new Error(`the ${kind} scope of ${[landscapeId, versionId, domainId].filter((part) => part !== null).join('/')} cannot be registered: its id belongs to another row`)
+  }
+  return raced
 }
 
 /** Idempotent upsert of the single org-level scope for `orgId`. Returns its id. */
-export async function upsertOrgScope(pool: Pool, orgId: string): Promise<string> {
+export async function upsertOrgScope(pool: ScopeDb, orgId: string): Promise<string> {
   return upsertScope(pool, { orgId, kind: 'org', parentId: null, landscapeId: null, versionId: null, domainId: null })
 }
 
 /** Idempotent upsert of a landscape scope, parented under the org scope. Returns its id. */
-export async function upsertLandscapeScope(pool: Pool, orgId: string, landscapeId: string): Promise<string> {
+export async function upsertLandscapeScope(pool: ScopeDb, orgId: string, landscapeId: string): Promise<string> {
   const orgScopeId = await upsertOrgScope(pool, orgId)
   return upsertScope(pool, { orgId, kind: 'landscape', parentId: orgScopeId, landscapeId, versionId: null, domainId: null })
 }
 
 /** Idempotent upsert of a version scope, parented under its landscape scope. Returns its id. */
-export async function upsertVersionScope(pool: Pool, orgId: string, landscapeId: string, versionId: string): Promise<string> {
+export async function upsertVersionScope(pool: ScopeDb, orgId: string, landscapeId: string, versionId: string): Promise<string> {
   const landscapeScopeId = await upsertLandscapeScope(pool, orgId, landscapeId)
   return upsertScope(pool, { orgId, kind: 'version', parentId: landscapeScopeId, landscapeId, versionId, domainId: null })
 }
