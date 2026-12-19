@@ -74,9 +74,10 @@ const FORWARDED_CREDENTIAL_HEADERS = ['cookie', 'authorization'] as const
 
 /**
  * The relay capability for one loop request, or undefined on a
- * process without a coordinator. Installed by `/api/ai/chat` and `/api/ai/run`
- * ONLY: the direct door below is routed by the middleware before its handler
- * runs, so a relay there would be a second hop on the owner.
+ * process without a coordinator. Installed by `/api/ai/chat` and `/api/ai/run`,
+ * and by `/mcp` through `mcpRelayInstallFor`. NOT by the direct door below: it
+ * is routed by the middleware before its handler runs, so a relay there would
+ * be a second hop on the owner.
  */
 export function relayInstallFor(deps: AiRouteDeps, req: Request): AiToolRelayInstall | undefined {
   if (!deps.ownership) return undefined
@@ -86,6 +87,7 @@ export function relayInstallFor(deps: AiRouteDeps, req: Request): AiToolRelayIns
     if (typeof value === 'string' && value) credentials[name] = value
   }
   return {
+    calls: 'writes',
     ownership: deps.ownership,
     ownershipRequired: deps.ownershipRequired ?? (() => false),
     credentials,
@@ -149,7 +151,10 @@ export function drainAfterClose<T>(
 type Handler = (req: Request, res: Response) => Promise<void>
 export function route(handler: Handler) {
   return (req: Request, res: Response) => {
-    handler(req, res).catch((err) => {
+    // RETURNED: the app holds a mutating handler until its promise settles
+    // (`holdMutatingRoutes`). A relayed `/mcp` write runs HERE, on the owner,
+    // and outlives its connection when the relaying cell gives up on it.
+    return handler(req, res).catch((err) => {
       const { error, status, headers, body } = normalizeToolError(err)
       logSafeAiError('[ai] route error', err)
       if (res.headersSent) return
@@ -455,14 +460,15 @@ export function registerAiHttpRoutes(app: Express, deps: AiRouteDeps): void {
     res.json({ tools: exportToolSpecs(format) })
   }))
 
-  // THREE OF THESE ARE ROUTED BEFORE THEY GET HERE: on a cell
-  // that does not hold the lease their key needs, `create_draft`,
-  // `create_version` and `merge_draft` are proxied to the owner by
-  // `createWorkspaceHttpRouting` — keyed on the landscape DEFAULT for the two
-  // creations and on the draft's PARENT for the merge, the way the bootstrap
-  // fence keys them, from the same body this handler reads
+  // FOUR OF THESE ARE ROUTED ON A KEY OF THEIR OWN BEFORE THEY GET HERE: on a
+  // cell that does not hold the lease their key needs, `create_draft`,
+  // `create_version`, `merge_draft` and `set_default_version` are proxied to the
+  // owner by `createWorkspaceHttpRouting` — keyed on the landscape DEFAULT for
+  // the two creations and on the draft's PARENT for the merge, the way the
+  // bootstrap fence keys them, and on the default being LEFT for the last one,
+  // from the same body this handler reads
   // (`syncCells/workspaceRouteExtractors.ts`, `AI_TOOL_DOORS`). Every other
-  // tool runs here, where it landed. A change to how `landscapeId` is derived
+  // tool is placed on the workspace its body names. A change to how `landscapeId` is derived
   // below must be mirrored there, and `workspaceRouteExtractors.test.ts` pins
   // the derivation against `resolveAiToolCtx`'s source.
   //

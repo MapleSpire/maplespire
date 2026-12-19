@@ -1,0 +1,24 @@
+# The shipped stack (`compose.maplespire.yml`), under the bench's own identity.
+#
+# Only what cannot be true on a developer's machine is changed: the public URL,
+# the `Secure` cookie (plain http here), the mail provider and the bootstrap
+# address. The topology under test is the shipped one, untouched: nginx sends
+# `/api/` to `api`, the WebSocket goes through the router, and both cells may
+# hold the only partition.
+#
+# ALWAYS pass `-p <your own project>`: the shipped file names its project
+# `maplespire-demo`, which is a live install.
+
+x-bench-cell: &bench-cell
+  APP_URL: ${TWO_CELLS_URL:?set TWO_CELLS_URL}
+  SERVER_URL: ${TWO_CELLS_URL:?set TWO_CELLS_URL}
+  AUTH_COOKIE_SECURE: "off"
+  EMAIL_PROVIDER: local
+  OUTBOX_DIR: /tmp/maplespire-outbox
+  PLATFORM_ADMIN_BOOTSTRAP_EMAIL: nobody@two-cells.example.com
+
+services:
+  api:
+    environment: *bench-cell
+  api-b:
+    environment: *bench-cell

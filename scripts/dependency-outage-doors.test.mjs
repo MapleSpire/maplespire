@@ -538,6 +538,15 @@ test('every self-terminating handler that canonicalises a workspace consults the
   )
 })
 
+test('the change of default version consults the shared mapping before its own 500', () => {
+  const index = SOURCES.find((file) => file.path === 'server/src/index.ts')
+  assert.ok(index, 'server/src/index.ts not found')
+  const callers = routeHandlers(index.body).filter((handler) => /\bsetDefaultVersion\(/.test(handler.body))
+  assert.deepEqual(callers.map((handler) => handler.route), ['PUT /api/landscapes/:landscapeId/default-version'])
+  const terminal = callers[0].body.slice(callers[0].body.indexOf('} catch (err) {'))
+  assert.match(terminal.slice(0, terminal.indexOf('res.status(500)')), /if \(sendDependencyOutage\(res, err\)\) return/)
+})
+
 test('the share PATCH handler, lifted out of index.ts, consults the shared mapping before its own 500', () => {
   // It canonicalises through `deps.workspaceKey` (index.ts's shareWorkspaceKey),
   // so a failed registry read lands in its catch, not in the walk above.

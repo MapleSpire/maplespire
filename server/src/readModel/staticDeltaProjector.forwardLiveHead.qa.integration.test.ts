@@ -254,7 +254,9 @@ describe.skipIf(!CONNECTION)('QA lens: a historical forward merges against the L
   const points: [string, RegExp][] = [
     ['retirement read', /FROM read_model_ordinary_head_retirements/],
     ['pending batches', /FROM read_model_overlay_batch_acks/],
-    ['segment base', /SELECT last_projected_snapshot FROM read_model_overlay_segments/],
+    // the base read (`overlaySegmentForwardBase`) also selects the
+    // advanced forward base.
+    ['segment base', /SELECT last_projected_snapshot,\s+CASE WHEN \(forward_base_candidate IS NOT NULL/],
     ['ledger', ACK],
     ['final ack', /UPDATE read_model_static_document_queue/],
   ]

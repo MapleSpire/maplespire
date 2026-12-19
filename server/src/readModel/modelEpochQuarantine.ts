@@ -417,6 +417,10 @@ export const EPOCH_WORKSPACE_USER_TABLES = [
   // the large-workspace read-model work's scan cursors — no user
   // content, but nothing else ever removes them with their workspace.
   'read_model_overlay_clear_scans',
+  // her dismissals, kept past the prune of their override
+  // rows (`read_model_model_epoch_dismissals`, the dismissal rule) — user content, and
+  // nothing else removes them with their workspace.
+  'read_model_model_epoch_dismissals',
 ] as const
 
 export async function deleteEpochUserRowsOfWorkspace(db: Queryable, landscapeId: string, versionId?: string): Promise<Record<string, number>> {

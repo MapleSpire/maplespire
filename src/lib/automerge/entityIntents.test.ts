@@ -12,8 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { describe, expect, it } from 'vitest'
-import type { C4Object, Connection, DecisionRecord, Group, Tag } from '../../types'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { C4Object, Connection, DecisionRecord, Flow, Group, Tag } from '../../types'
 import { createMemoryKvStore } from '../modelQuery/kvStore'
 import {
   PendingEntityIntents,
@@ -22,10 +22,15 @@ import {
   flushEntityIntentPersistence,
   forgetIntentsOnceDurable,
   hydrateEntityIntents,
+  heldByLiveTabs,
+  liveEntityIntentTabs,
+  withoutLiveTabsHolds,
+  TAB_ALIVE_LOCK_PREFIX,
   isEntityPlannerKind,
   mergeChangedFields,
   pendingEntityIntents,
   persistEntityIntents,
+  noteCarriedOverride,
   planCarriedUpsert,
   planEntityIntentReplay,
   planSmallCollectionIntentReplay,
@@ -60,6 +65,17 @@ const emptyReplayState: Omit<EntityIntentReplayInput, 'intents'> = {
 
 // A journal that forgets an intent before the edit is durable is the defect this
 // module exists to close, so most of these tests are about WHEN entries die.
+describe('PendingEntityIntents — what the user typed', () => {
+  it('a field whose value is equal but a new reference is not one the user typed (QA mutant M10)', () => {
+    const journal = new PendingEntityIntents()
+    const before = { ...obj('o1', 'v1'), tags: ['a', 'b'] }
+    const after = { ...before, name: 'typed', tags: ['a', 'b'] }
+    journal.recordUpsert(WS, 'object', 'o1', after as never, before as never)
+    journal.noteTyped(WS, 'object', 'o1', before)
+    expect(journal.pending(WS)[0]?.typed).toEqual(['name'])
+  })
+})
+
 describe('PendingEntityIntents — latest-wins journal', () => {
   it('keeps one entry per kind:id, latest op wins in both directions', () => {
     const journal = new PendingEntityIntents()
@@ -324,6 +340,23 @@ describe('PendingEntityIntents — the SENT stage', () => {
     expect(journal.sentCarriers(WS, V1)).toEqual([{ documentId: 'shard-1', heads: ['late'] }])
   })
 
+  it('requeueSent also takes back what was WRITTEN into another version and not marked SENT yet', () => {
+    const journal = new PendingEntityIntents()
+    for (const [id, workspace] of [['there', V1], ['here', V2], ['unknown', null]] as const) {
+      journal.recordUpsert(WS, 'object', id, obj(id, 'late'))
+      journal.markWritten(WS, 'object', [id], journal.revisionNow, `batch-${id}`, workspace)
+    }
+    journal.recordUpsert(WS, 'object', 'unwritten', obj('unwritten', 'late'))
+    expect(journal.requeueSent(WS, V2)).toEqual(['object:there'])
+    const byId = new Map(journal.pending(WS).map((intent) => [intent.id, intent]))
+    expect(byId.get('there')).toMatchObject({ carried: true })
+    expect(byId.get('there')?.writtenInBatchId).toBeUndefined()
+    expect(byId.get('there')?.writtenInWorkspace).toBeUndefined()
+    expect(byId.get('here')?.writtenInBatchId).toBe('batch-here')
+    expect(byId.get('unknown')?.writtenInBatchId).toBe('batch-unknown')
+    expect(byId.get('unwritten')?.carried).toBeUndefined()
+  })
+
   it('requeueSent puts ANOTHER workspace\'s SENT intents back, fresh revision, no batch stamp', () => {
     const journal = new PendingEntityIntents()
     journal.recordUpsert(WS, 'object', 'o1', obj('o1', 'offline'))
@@ -375,7 +408,7 @@ describe('PendingEntityIntents — the SENT stage', () => {
       'the batch of THIS workspace is the replay\'s landed witness').toBe('batch-in-the-reaped-head')
     for (const intent of pending) {
       expect(intent.sent).toBeUndefined()
-      expect(intent.carried, 'replayed conflict-averse: a later edit of another user wins (D71 (1))').toBe(true)
+      expect(intent.carried, 'replayed conflict-averse: a later edit of another user wins (the field-merge rule)').toBe(true)
       expect(intent.revision).toBeGreaterThan(before)
     }
     expect(pending.find((intent) => intent.id === 'c1')?.op, 'a deletion stays a deletion').toBe('delete')
@@ -422,14 +455,417 @@ describe('PendingEntityIntents — the SENT stage', () => {
 
 // A CARRIED intent may have reached the old version before the fork copied it:
 // where the new version differs from what the user saw, the new version wins.
+// what the user TYPED there is offered back, never dropped,
+// whether the old version received it or not; it no longer overwrites.
+describe('what the old version never received: kept out where the new version differs, offered back', () => {
+  const WS = 'default/current'
+  const object = (name: string, description = 'd') => ({ id: 'o', type: 'system', name, description }) as unknown as C4Object
+  const plan = (journal: PendingEntityIntents, current: C4Object | undefined, deleted: string[] = [], answered: string[] = []) => {
+    journal.requeueSent(WS, 'default/V2', (workspace) => answered.includes(workspace))
+    return planEntityIntentReplay({
+      intents: journal.pending(WS), currentObjects: new Map(current ? [['o', current]] : []), currentConnections: new Map(),
+      deletedObjectIds: new Set(deleted), deletedConnectionIds: new Set(), objectBatchIds: new Set(), connectionBatchIds: new Set(),
+    })
+  }
+  /** What the plan keeps out of the new version, by field: `[mine, theirs]`. */
+  const offered = (p: ReturnType<typeof planEntityIntentReplay>) => Object.fromEntries(
+    p.overridden.flatMap((finding) => finding.fields.map((f) => [f.field, [f.mine, f.theirs]])),
+  )
+  /** `edits` in order, over `seen`; those after `'offline'` with no socket. */
+  function journalOf(seen: C4Object | undefined, ...edits: Array<C4Object | 'offline'>) {
+    let connected = true
+    let before = seen
+    let n = 0
+    const journal = new PendingEntityIntents()
+    journal.trackConnection(() => connected)
+    for (const edit of edits) {
+      if (edit === 'offline') { connected = false; continue }
+      const revision = journal.recordUpsert(WS, 'object', 'o', edit, seen)
+      journal.noteTyped(WS, 'object', 'o', before)
+      journal.markSent(WS, 'object', ['o'], revision, { workspace: 'default/V1', carriers: [{ documentId: 'shard', heads: [`h${++n}`] }] })
+      before = edit
+    }
+    return journal
+  }
+
+  it('is kept out where the new version differs, offered back, and only the fields it changed', () => {
+    const journal = journalOf(object('seen'), 'offline', object('typed'))
+    const p = plan(journal, object('older', 'a colleague’s'))
+    expect(p.replayObjects, 'the new version keeps its value').toEqual([])
+    expect(offered(p)).toEqual({ name: ['typed', 'older'] })
+    expect(p.overridden[0]).toMatchObject({ kind: 'object', id: 'o' })
+    expect(p.satisfied.map(({ id }) => id), 'acknowledged once offered').toEqual(['o'])
+  })
+
+  it('a typed field the new version still holds at the user\'s baseline is written; another, offered', () => {
+    const journal = journalOf(object('seen', 'seen'), 'offline', object('typed', 'typed'))
+    const p = plan(journal, object('seen', 'a colleague’s'))
+    expect(p.replayObjects).toEqual([object('typed', 'a colleague’s')])
+    expect(offered(p)).toEqual({ description: ['typed', 'a colleague’s'] })
+  })
+
+  it('a field confirmed long ago, or received from a colleague, is not one the user typed', () => {
+    // The boot saw `seen`; `confirmed` was released since, so nothing but the
+    // boot's baseline remembers it.
+    const journal = new PendingEntityIntents()
+    journal.trackConnection(() => false)
+    const revision = journal.recordUpsert(WS, 'object', 'o', object('confirmed', 'typed'), object('seen', 'seen'))
+    journal.noteTyped(WS, 'object', 'o', object('confirmed', 'seen'))
+    journal.markSent(WS, 'object', ['o'], revision, { workspace: 'default/V1', carriers: [] })
+    const p = plan(journal, object('a colleague’s', 'seen'))
+    expect(p.replayObjects).toEqual([object('a colleague’s', 'typed')])
+    expect(p.overridden, 'the boot\'s stale name is not offered as typed').toEqual([])
+  })
+
+  it('typed just before the cut: offered back whether or not the old version could answer', () => {
+    const edit = () => journalOf(object('seen'), object('typed just before the cut'))
+    for (const [answered, why] of [[['default/V1'], 'V1 lacks it'], [[], 'nobody could be asked'], [['default/V0'], 'another version answered']] as const) {
+      const p = plan(edit(), object('older'), [], [...answered])
+      expect(p.replayObjects, why).toEqual([])
+      expect(offered(p), why).toEqual({ name: ['typed just before the cut', 'older'] })
+    }
+  })
+
+  it('a field delivered before the wait is not forced again with a later edit the old version lacks', () => {
+    // Renamed while connected and SENT; the release round had not proved it
+    // yet when the tab detached, and the description typed then replaced that
+    // record. The old version lacks the description, not the name.
+    const journal = journalOf(object('seen', 'seen'), object('mine', 'seen'), 'offline', object('mine', 'typed'))
+    journal.requeueSent(WS, 'default/V2', (workspace, carrier) => workspace === 'default/V1' && carrier.heads.includes('h2'))
+    expect(journal.pending(WS)[0]?.undelivered).toEqual(['description'])
+    expect(planEntityIntentReplay({
+      intents: journal.pending(WS), currentObjects: new Map([['o', object('a colleague’s', 'seen')]]), currentConnections: new Map(),
+      deletedObjectIds: new Set(), deletedConnectionIds: new Set(), objectBatchIds: new Set(), connectionBatchIds: new Set(),
+    }).replayObjects).toEqual([object('a colleague’s', 'typed')])
+  })
+
+  it('an answer that only says "not durable" proves nothing', () => {
+    const journal = journalOf(object('seen'), object('typed just before the cut'))
+    journal.requeueSent(WS, 'default/V2', () => false)
+    expect(journal.pending(WS)[0]?.undelivered).toBeUndefined()
+  })
+
+  it('what was edited before the socket closed, when nobody could be asked, is offered back too', () => {
+    const journal = journalOf(object('seen', 'seen'), object('connected', 'seen'), 'offline', object('connected', 'typed'))
+    const p = plan(journal, object('a colleague’s', 'older'))
+    expect(p.replayObjects).toEqual([])
+    expect(offered(p)).toEqual({ name: ['connected', 'a colleague’s'], description: ['typed', 'older'] })
+  })
+
+  it('an intent written in the old version but not SENT yet may have synced: conflict-averse', () => {
+    const journal = new PendingEntityIntents()
+    const revision = journal.recordUpsert(WS, 'object', 'o', object('typed'), object('seen'))
+    journal.noteTyped(WS, 'object', 'o', object('seen'))
+    journal.markWritten(WS, 'object', ['o'], revision, 'batch', 'default/V1')
+    expect(plan(journal, object('older'), [], ['default/V1']).replayObjects).toEqual([])
+  })
+
+  it('detached from the old version: a field not written yet is one typed offline, a written one keeps its proof (QA lens, v21)', () => {
+    const journal = new PendingEntityIntents()
+    journal.trackConnection(() => true)
+    const seen = object('seen', 'seen')
+    const r1 = journal.recordUpsert(WS, 'object', 'o', object('written', 'seen'), seen)
+    journal.noteTyped(WS, 'object', 'o', seen)
+    journal.markWritten(WS, 'object', ['o'], r1, 'b1', 'default/V1')
+    // Typed again, still in the write debounce when the frame arrives.
+    journal.recordUpsert(WS, 'object', 'o', object('written', 'debounced'), seen)
+    journal.noteTyped(WS, 'object', 'o', object('written', 'seen'))
+    expect(journal.noteDetached(WS)).toBe(true)
+    expect(journal.pending(WS)[0]?.typedOffline).toEqual(['description'])
+    expect(journal.noteDetached(WS), 'nothing more to change').toBe(false)
+    journal.markWritten(WS, 'object', ['o'], journal.revisionNow, 'b2', 'default/V1')
+    journal.requeueSent(WS, 'default/V2')
+    expect(journal.pending(WS)[0]?.undelivered).toEqual(['description'])
+  })
+
+  it('detached: a field typed after the flush being written is not written by it (W05, W06)', () => {
+    const journal = new PendingEntityIntents()
+    journal.trackConnection(() => true)
+    const seen = object('seen', 'seen')
+    const r1 = journal.recordUpsert(WS, 'object', 'o', object('written', 'seen'), seen)
+    journal.noteTyped(WS, 'object', 'o', seen)
+    journal.recordUpsert(WS, 'object', 'o', object('written', 'later'), seen)
+    journal.noteTyped(WS, 'object', 'o', object('written', 'seen'))
+    // The flush of r1 lands after r2 was typed.
+    journal.markWritten(WS, 'object', ['o'], r1, 'b1', 'default/V1')
+    journal.noteDetached(WS)
+    expect(journal.pending(WS)[0]?.typedOffline).toEqual(['description'])
+  })
+
+  it('noteWritten flags only what was typed through the revision written (W10)', () => {
+    const journal = new PendingEntityIntents()
+    journal.trackConnection(() => true)
+    const seen = object('seen', 'seen')
+    const r1 = journal.recordUpsert(WS, 'object', 'o', object('written', 'seen'), seen)
+    journal.noteTyped(WS, 'object', 'o', seen)
+    journal.recordUpsert(WS, 'object', 'o', object('written', 'later'), seen)
+    journal.noteTyped(WS, 'object', 'o', object('written', 'seen'))
+    journal.noteWritten(WS, 'object', ['o'], r1)
+    const marks = journal.pending(WS)[0]?.fieldMarks
+    expect(marks?.name?.written).toBe(true)
+    expect(marks?.description?.written).toBeUndefined()
+  })
+
+  it('a reload keeps the carriers of each field: they still decide what is forced (QA V15)', () => {
+    const journal = journalOf(object('seen', 'seen'), object('mine', 'seen'))
+    const reloaded = new PendingEntityIntents()
+    reloaded.trackConnection(() => true)
+    reloaded.hydrate(WS, JSON.parse(JSON.stringify(journal.serialize(WS))))
+    const [carrier] = reloaded.serialize(WS)[0]?.fieldMarks?.name?.carriers ?? []
+    expect(carrier, 'carriers survive').toBeDefined()
+    reloaded.requeueSent(WS, 'default/V2', (workspace, c) => workspace === 'default/V1' && c.heads.join() === carrier!.heads.join())
+    expect(reloaded.pending(WS)[0]?.undelivered).toEqual(['name'])
+  })
+
+  it('detached: a field of a record typed into again keeps the carriers its flush gave it (W03)', () => {
+    const journal = new PendingEntityIntents()
+    journal.trackConnection(() => true)
+    const seen = object('seen', 'seen')
+    const r1 = journal.recordUpsert(WS, 'object', 'o', object('sent', 'seen'), seen)
+    journal.noteTyped(WS, 'object', 'o', seen)
+    journal.recordUpsert(WS, 'object', 'o', object('sent', 'later'), seen)
+    journal.noteTyped(WS, 'object', 'o', object('sent', 'seen'))
+    journal.markSent(WS, 'object', ['o'], r1, { workspace: 'default/V1', carriers: [{ documentId: 'shard', heads: ['h1'] }] })
+    journal.noteDetached(WS)
+    expect(journal.pending(WS)[0]?.typedOffline).toEqual(['description'])
+  })
+
+  it('detached: what was written or SENT keeps its proof, across a reload too (W03, W07)', () => {
+    const journal = new PendingEntityIntents()
+    journal.trackConnection(() => true)
+    const seen = object('seen', 'seen')
+    const r1 = journal.recordUpsert(WS, 'object', 'o', object('sent', 'seen'), seen)
+    journal.noteTyped(WS, 'object', 'o', seen)
+    journal.markSent(WS, 'object', ['o'], r1, { workspace: 'default/V1', carriers: [{ documentId: 'shard', heads: ['h1'] }] })
+    const r2 = journal.recordUpsert(WS, 'object', 'o', object('sent', 'written'), seen)
+    journal.noteTyped(WS, 'object', 'o', object('sent', 'seen'))
+    journal.markWritten(WS, 'object', ['o'], r2, 'b2', 'default/V1')
+    // Another record only SENT: its carriers are its proof.
+    const p0 = { ...seen, id: 'p' }
+    const rp = journal.recordUpsert(WS, 'object', 'p', { ...p0, name: 'sent' }, p0)
+    journal.noteTyped(WS, 'object', 'p', p0)
+    journal.markSent(WS, 'object', ['p'], rp, { workspace: 'default/V1', carriers: [{ documentId: 'shard', heads: ['h3'] }] })
+    const reloaded = new PendingEntityIntents()
+    reloaded.trackConnection(() => true)
+    reloaded.hydrate(WS, JSON.parse(JSON.stringify(journal.serialize(WS))))
+    expect(reloaded.noteDetached(WS)).toBe(false)
+    expect(reloaded.serialize(WS).every((intent) => intent.typedOffline === undefined)).toBe(true)
+  })
+
+  it('the same edit typed while no server was connected is offered back where the new version differs', () => {
+    const journal = new PendingEntityIntents()
+    journal.trackConnection(() => false)
+    const revision = journal.recordUpsert(WS, 'object', 'o', object('typed'), object('seen'))
+    journal.noteTyped(WS, 'object', 'o', object('seen'))
+    journal.markWritten(WS, 'object', ['o'], revision, 'batch', 'default/V1')
+    const p = plan(journal, object('older'))
+    expect(p.replayObjects).toEqual([])
+    expect(offered(p)).toEqual({ name: ['typed', 'older'] })
+    expect(plan(journalAgain(), object('seen')).replayObjects, 'unchanged there: written').toEqual([object('typed')])
+    function journalAgain() {
+      const again = new PendingEntityIntents()
+      again.trackConnection(() => false)
+      const r = again.recordUpsert(WS, 'object', 'o', object('typed'), object('seen'))
+      again.noteTyped(WS, 'object', 'o', object('seen'))
+      again.markWritten(WS, 'object', ['o'], r, 'batch', 'default/V1')
+      return again
+    }
+  })
+
+  it('typing without a pause: a field a flush SENT while the record was typed into again keeps that flush', () => {
+    const journal = new PendingEntityIntents()
+    let connected = true
+    journal.trackConnection(() => connected)
+    const r1 = journal.recordUpsert(WS, 'object', 'o', object('mine', 'seen'), object('seen', 'seen'))
+    journal.noteTyped(WS, 'object', 'o', object('seen', 'seen'))
+    journal.markWritten(WS, 'object', ['o'], r1, 'b1', 'default/V1')
+    // Typed again before the flush of r1 ends: its mark skips the record.
+    const r2 = journal.recordUpsert(WS, 'object', 'o', object('mine', 'more'), object('seen', 'seen'))
+    journal.noteTyped(WS, 'object', 'o', object('mine', 'seen'))
+    expect(journal.markSent(WS, 'object', ['o'], r1, { workspace: 'default/V1', carriers: [{ documentId: 'shard', heads: ['h1'] }] })).toBe(0)
+    connected = false
+    const r3 = journal.recordUpsert(WS, 'object', 'o', object('mine', 'typed offline'), object('seen', 'seen'))
+    journal.noteTyped(WS, 'object', 'o', object('mine', 'more'))
+    journal.markSent(WS, 'object', ['o'], r3, { workspace: 'default/V1', carriers: [{ documentId: 'shard', heads: ['h3'] }] })
+    expect(r2).toBeLessThan(r3)
+    // V1 holds h1 (the rename), lacks h3.
+    journal.requeueSent(WS, 'default/V2', (workspace, carrier) => workspace === 'default/V1' && carrier.heads.includes('h3'))
+    expect(journal.pending(WS)[0]?.undelivered).toEqual(['description'])
+  })
+
+  it('a move that forced nothing leaves nothing for a second move to force (F06)', () => {
+    const journal = journalOf(object('seen', 'seen'), object('mine', 'seen'))
+    journal.requeueSent(WS, 'default/V2')
+    expect(journal.pending(WS)[0]?.undelivered).toBeUndefined()
+    journal.markSent(WS, 'object', ['o'], journal.revisionNow, { workspace: 'default/V2', carriers: [] })
+    journal.requeueSent(WS, 'default/V3', () => true)
+    expect(journal.pending(WS)[0]?.undelivered).toBeUndefined()
+  })
+
+  it('a field typed again is judged by the flush that SENT its new value (F08, F10)', () => {
+    const journal = new PendingEntityIntents()
+    journal.trackConnection(() => true)
+    const seen = object('seen', 'seen')
+    const r1 = journal.recordUpsert(WS, 'object', 'o', object('first', 'seen'), seen)
+    journal.noteTyped(WS, 'object', 'o', seen)
+    // Typed again before the flush of r1 ends: `name` again, and `description`.
+    const r2 = journal.recordUpsert(WS, 'object', 'o', object('second', 'typed'), seen)
+    journal.noteTyped(WS, 'object', 'o', object('first', 'seen'))
+    journal.markSent(WS, 'object', ['o'], r1, { workspace: 'default/V1', carriers: [{ documentId: 'shard', heads: ['h1'] }] })
+    journal.markSent(WS, 'object', ['o'], r2, { workspace: 'default/V1', carriers: [{ documentId: 'shard', heads: ['h2'] }] })
+    // V1 holds h1, lacks h2: both fields typed in r2 did not arrive.
+    journal.requeueSent(WS, 'default/V2', (workspace, carrier) => workspace === 'default/V1' && carrier.heads.includes('h2'))
+    expect(journal.pending(WS)[0]?.undelivered?.sort()).toEqual(['description', 'name'])
+  })
+
+  it('a field typed again after its first value was SENT is judged by its new flush (F08)', () => {
+    const journal = new PendingEntityIntents()
+    journal.trackConnection(() => true)
+    const seen = object('seen', 'seen')
+    const r1 = journal.recordUpsert(WS, 'object', 'o', object('first', 'seen'), seen)
+    journal.noteTyped(WS, 'object', 'o', seen)
+    journal.markSent(WS, 'object', ['o'], r1, { workspace: 'default/V1', carriers: [{ documentId: 'shard', heads: ['h1'] }] })
+    const r2 = journal.recordUpsert(WS, 'object', 'o', object('second', 'seen'), seen)
+    journal.noteTyped(WS, 'object', 'o', object('first', 'seen'))
+    journal.markSent(WS, 'object', ['o'], r2, { workspace: 'default/V1', carriers: [{ documentId: 'shard', heads: ['h2'] }] })
+    journal.requeueSent(WS, 'default/V2', (workspace, carrier) => workspace === 'default/V1' && carrier.heads.includes('h2'))
+    expect(journal.pending(WS)[0]?.undelivered).toEqual(['name'])
+  })
+
+  it('a second move forces only what the first one forced and the new version lacks again (review I-a)', () => {
+    const journal = journalOf(object('seen', 'seen'), object('mine', 'seen'), 'offline', object('mine', 'typed'))
+    journal.requeueSent(WS, 'default/V2', (workspace, carrier) => workspace === 'default/V1' && carrier.heads.includes('h2'))
+    expect(journal.pending(WS)[0]?.typed).toEqual(['description'])
+    journal.markSent(WS, 'object', ['o'], journal.revisionNow, { workspace: 'default/V2', carriers: [{ documentId: 'shard2', heads: ['v2'] }] })
+    journal.noteConnected(WS, 'default/V2')
+    journal.requeueSent(WS, 'default/V3', (workspace) => workspace === 'default/V2')
+    expect(journal.pending(WS)[0]?.undelivered).toEqual(['description'])
+  })
+
+  it('a creation the new version already holds otherwise: what was typed offline is offered back', () => {
+    const journal = journalOf(undefined, 'offline', object('whole text'))
+    const p = plan(journal, object('whole'))
+    expect(p.replayObjects).toEqual([])
+    expect(offered(p)).toEqual({ name: ['whole text', 'whole'] })
+  })
+
+  it('offers the fields of every edit, and one the user emptied', () => {
+    const { description: _gone, ...emptied } = object('typed')
+    const journal = journalOf(object('seen', 'seen'), 'offline', object('typed', 'seen'), emptied as C4Object)
+    const p = plan(journal, object('older', 'older'))
+    expect(p.replayObjects).toEqual([])
+    expect(offered(p)).toEqual({ name: ['typed', 'older'], description: [undefined, 'older'] })
+  })
+
+  it('the new version’s own socket does not make the work it has yet to take an ordinary one', () => {
+    const journal = journalOf(object('seen'), 'offline', object('typed'))
+    expect(journal.noteConnected(WS, 'default/V2'), 'before the requeue').toBe(false)
+    journal.requeueSent(WS, 'default/V2')
+    journal.noteConnected(WS, 'default/V2')
+    expect(offered(plan(journal, object('older')))).toEqual({ name: ['typed', 'older'] })
+  })
+
+  it('a later replay of the same record, for another reason, is conflict-averse', () => {
+    const journal = journalOf(object('seen'), 'offline', object('typed'))
+    journal.requeueSent(WS, 'default/V2')
+    journal.markSent(WS, 'object', ['o'], journal.revisionNow, { workspace: 'default/V2', carriers: [{ documentId: 'D', heads: [] }] })
+    journal.requeueSentCarriedBy(WS, new Set(['D']))
+    expect(plan(journal, object('a colleague’s')).replayObjects).toEqual([])
+  })
+
+  it('adds up the fields of several edits made while connected', () => {
+    const journal = journalOf(object('seen', 'seen'), object('typed', 'seen'), object('typed', 'typed'))
+    const p = plan(journal, object('older', 'older'), [], ['default/V1'])
+    expect(p.replayObjects).toEqual([])
+    expect(offered(p)).toEqual({ name: ['typed', 'older'], description: ['typed', 'older'] })
+  })
+
+  it('a second move decides again: what the first new version may have taken is no longer proved undelivered', () => {
+    const journal = journalOf(object('seen'), 'offline', object('typed'))
+    journal.requeueSent(WS, 'default/V2')
+    journal.markSent(WS, 'object', ['o'], journal.revisionNow, { workspace: 'default/V2', carriers: [] })
+    journal.noteConnected(WS, 'default/V2')
+    journal.requeueSent(WS, 'default/V3')
+    expect(plan(journal, object('a colleague’s')).replayObjects).toEqual([])
+  })
+
+  it('never brings back an object deleted in the new version: the edit is offered back whole', () => {
+    const journal = journalOf(object('seen'), 'offline', object('typed'))
+    const p = plan(journal, undefined, ['o'], ['default/V1'])
+    expect(p.replayObjects).toEqual([])
+    expect(p.overridden).toEqual([expect.objectContaining({ kind: 'object', id: 'o', fields: [], deleted: object('typed') })])
+  })
+
+  it('offered back also after a reload, and once a server took this version’s documents', () => {
+    const stored = JSON.parse(JSON.stringify(journalOf(object('seen'), 'offline', object('typed')).serialize(WS)))
+    const reloaded = new PendingEntityIntents()
+    reloaded.hydrate(WS, stored)
+    expect(offered(plan(reloaded, object('older'))), 'kept by the journal').toEqual({ name: ['typed', 'older'] })
+    const delivered = new PendingEntityIntents()
+    delivered.hydrate(WS, stored)
+    expect(delivered.noteConnected(WS, 'default/V1')).toBe(true)
+    expect(delivered.noteConnected(WS, 'default/V1')).toBe(false)
+    const p = plan(delivered, object('older'))
+    expect(p.replayObjects).toEqual([])
+    expect(offered(p)).toEqual({ name: ['typed', 'older'] })
+  })
+
+  describe('a connection whose end is not in the new version', () => {
+    const connection = { id: 'c', fromId: 'o', toId: 'p', label: 'typed' } as unknown as Connection
+    const end = (id: string) => ({ ...object('there'), id }) as C4Object
+    const planned = (present: string[], more: Partial<Parameters<typeof planEntityIntentReplay>[0]> = {}) => {
+      const journal = new PendingEntityIntents()
+      const revision = journal.recordUpsert(WS, 'connection', 'c', connection, undefined)
+      journal.markSent(WS, 'connection', ['c'], revision, { workspace: 'default/V1', carriers: [] })
+      journal.requeueSent(WS, 'default/V2')
+      return planEntityIntentReplay({
+        intents: journal.pending(WS), currentObjects: new Map(present.map((id) => [id, end(id)])), currentConnections: new Map(),
+        deletedObjectIds: new Set(), deletedConnectionIds: new Set(), objectBatchIds: new Set(), connectionBatchIds: new Set(), ...more,
+      })
+    }
+
+    it('is carried when both ends are there', () => {
+      expect(planned(['o', 'p']).replayConnections).toEqual([connection])
+    })
+
+    it.each([['from', ['p']], ['to', ['o']]])('is not carried without its %s end, and is not asked again', (_end, present) => {
+      const plan = planned(present)
+      expect(plan.replayConnections).toEqual([])
+      expect(plan.satisfied.map(({ id }) => id)).toEqual(['c'])
+      expect(plan.droppedDeleted).toBe(1)
+    })
+
+    it('a deletion marker is enough; an absence nobody can prove is not', () => {
+      expect(planned(['o'], { witnessesReliable: false, deletedObjectIds: new Set(['p']) }).replayConnections).toEqual([])
+      expect(planned(['o'], { witnessesReliable: false }).replayConnections).toEqual([connection])
+    })
+
+    it('is carried with an end carried in the same pass, or waiting for its write', () => {
+      const created = { kind: 'object', op: 'upsert', id: 'p', snapshot: end('p'), revision: 99, carried: true } as never
+      const journal = new PendingEntityIntents()
+      const revision = journal.recordUpsert(WS, 'connection', 'c', connection, undefined)
+      journal.markSent(WS, 'connection', ['c'], revision, { workspace: 'default/V1', carriers: [] })
+      journal.requeueSent(WS, 'default/V2')
+      expect(planned(['o'], { intents: [...journal.pending(WS), created] }).replayConnections).toEqual([connection])
+      expect(planned(['o'], { inFlightObjectIds: new Set(['p']) }).replayConnections).toEqual([connection])
+    })
+  })
+})
+
 describe('planCarriedUpsert — conflict-averse replay into the new version', () => {
   const user = { id: 'o1', name: 'user', note: 'mine' }
   const seen = { id: 'o1', name: 'before', note: 'mine' }
 
-  it('creates an absent entity, unless the new version tombstoned it', () => {
+  it('creates an absent entity; one the new version tombstoned is not re-created, and what was typed in it is offered (QA lens F2, the default-version carry rule)', () => {
     expect(planCarriedUpsert({ snapshot: user, baseline: undefined, current: undefined, tombstoned: false, createIfAbsent: false }))
       .toEqual({ write: true, value: user, created: true })
-    expect(planCarriedUpsert({ snapshot: user, baseline: undefined, current: undefined, tombstoned: true, createIfAbsent: false }))
+    // F2: the delete there wins, but the typed creation is offered back, never dropped.
+    expect(planCarriedUpsert({ snapshot: user, baseline: undefined, current: undefined, tombstoned: true, createIfAbsent: false, typed: ['name'] }), 'F2: a typed creation under a tombstone is offered')
+      .toEqual({ write: false, deletedUnder: true })
+    expect(planCarriedUpsert({ snapshot: user, baseline: seen, current: undefined, tombstoned: true, createIfAbsent: true, typed: ['name'] }), 'F2: a creation edited before its confirmation')
+      .toEqual({ write: false, deletedUnder: true })
+    // Nothing typed in it: nothing to offer.
+    expect(planCarriedUpsert({ snapshot: user, baseline: undefined, current: undefined, tombstoned: true, createIfAbsent: false, typed: [] }))
       .toEqual({ write: false })
     // A patch of an absent entity has nothing left to patch — unless it owes a creation.
     expect(planCarriedUpsert({ snapshot: user, baseline: seen, current: undefined, tombstoned: false, createIfAbsent: false }))
@@ -450,8 +886,15 @@ describe('planCarriedUpsert — conflict-averse replay into the new version', ()
       .toEqual({ write: true, value: user, created: false })
     // Someone renamed it in the new version since: their name stays.
     const renamed = { id: 'o1', name: 'theirs', note: 'mine' }
+    // their name stays, the user's is offered back.
     expect(planCarriedUpsert({ snapshot: user, baseline: seen, current: renamed, tombstoned: false, createIfAbsent: false }))
+      .toEqual({ write: false, overridden: [{ field: 'name', mine: 'user', theirs: 'theirs' }] })
+    // Not typed by this user (a stale baseline): simply not written, not offered.
+    expect(planCarriedUpsert({ snapshot: user, baseline: seen, current: renamed, tombstoned: false, createIfAbsent: false, typed: ['note'] }))
       .toEqual({ write: false })
+    // Undelivered no longer overwrites (the earlier provisional carry rule is gone).
+    expect(planCarriedUpsert({ snapshot: user, baseline: seen, current: renamed, tombstoned: false, createIfAbsent: false, undelivered: ['name'] }))
+      .toEqual({ write: false, overridden: [{ field: 'name', mine: 'user', theirs: 'theirs' }] })
     // The ordinary merge would have overwritten it — the contrast this exists for.
     expect(mergeChangedFields(user, seen, renamed).name).toBe('user')
   })
@@ -1248,6 +1691,21 @@ describe('small-collection journal (round 8)', () => {
   describe('planSmallCollectionIntentReplay', () => {
     const intentFor = (journal: PendingEntityIntents) => journal.pending(WS)
 
+    it('a carried edit keeps out the field the new version holds otherwise, and offers it back', () => {
+      const journal = new PendingEntityIntents()
+      const seen = group('g1', 'seen', { color: 'blue' })
+      const revision = journal.recordUpsert(WS, 'group', 'g1', group('g1', 'typed', { color: 'blue' }), seen)
+      journal.noteTyped(WS, 'group', 'g1', seen)
+      journal.markSent(WS, 'group', ['g1'], revision, { workspace: 'default/V1', carriers: [{ documentId: 'shard', heads: ['h1'] }] })
+      journal.requeueSent(WS, 'default/V2', (workspace) => workspace === 'default/V1')
+      const current = emptySmallCurrent()
+      current.group.set('g1', group('g1', 'older', { color: 'red' }) as unknown as Record<string, unknown>)
+      const plan = planSmallCollectionIntentReplay({ intents: intentFor(journal), current, deletedDecisionRecordIds: new Set() })
+      expect(plan.replayUpserts.group).toEqual([])
+      expect(plan.overridden).toEqual([{ kind: 'group', id: 'g1', revision: expect.any(Number), fields: [{ field: 'name', mine: 'typed', theirs: 'older' }] }])
+      expect(plan.satisfied.map(({ id }) => id)).toEqual(['g1'])
+    })
+
     it('acknowledges a deep-equal value without re-writing, replays a missing one whole', () => {
       const journal = new PendingEntityIntents()
       journal.recordUpsert(WS, 'group', 'g1', group('g1', 'durable'))
@@ -1374,5 +1832,769 @@ describe('small-collection journal (round 8)', () => {
       const total = Object.values(plan.replayUpserts).reduce((n, list) => n + list.length, 0)
       expect(total).toBe(1)
     })
+  })
+})
+
+describe('the default-version carry work review findings (correctness B1, B2; architect Q1-A)', () => {
+  const RWS = 'L/current'
+  const RV1 = 'L/V1'
+  const RV2 = 'L/V2'
+  const sys = (name: string, description = 'd') => ({ id: 'o', type: 'system', name, description }) as unknown as C4Object
+  const replay = (intents: SerializedEntityIntent[], current: C4Object) => planEntityIntentReplay({
+    intents, currentObjects: new Map([['o', current]]), currentConnections: new Map(),
+    deletedObjectIds: new Set(), deletedConnectionIds: new Set(), objectBatchIds: new Set(), connectionBatchIds: new Set(),
+  } as unknown as EntityIntentReplayInput)
+
+  it('B1: a typed field of a carried CREATION (no baseline) that the new version holds otherwise is offered, not dropped', () => {
+    const decision = planCarriedUpsert({
+      snapshot: { id: 'd', name: 'Payments', type: 'context' }, baseline: undefined,
+      current: { id: 'd', name: 'Untitled', type: 'context' }, tombstoned: false, createIfAbsent: false, typed: ['name'],
+    })
+    expect(decision).toMatchObject({ write: false, overridden: [{ field: 'name', mine: 'Payments', theirs: 'Untitled' }] })
+    // Already there: nothing to offer.
+    expect(planCarriedUpsert({
+      snapshot: { id: 'd', name: 'Payments' }, baseline: undefined, current: { id: 'd', name: 'Payments' },
+      tombstoned: false, createIfAbsent: false, typed: ['name'],
+    })).toEqual({ write: false })
+    // A record of an older build (typed names unknown): unchanged behaviour.
+    expect(planCarriedUpsert({
+      snapshot: { id: 'd', name: 'Payments' }, baseline: undefined, current: { id: 'd', name: 'Untitled' },
+      tombstoned: false, createIfAbsent: false,
+    })).toEqual({ write: false })
+  })
+
+  it('B2: a held record folded into a live record NOT yet written is carried — the colleague keeps the field, the held text is offered', () => {
+    const j = new PendingEntityIntents()
+    j.trackConnection(() => true)
+    j.holdReleasesIn(RWS, RV1)
+    const r = j.recordUpsert(RWS, 'object', 'o', sys('typed while held', 'seen'), sys('seen', 'seen'))
+    j.noteTyped(RWS, 'object', 'o', sys('seen', 'seen'))
+    j.markSent(RWS, 'object', ['o'], r, { workspace: RV1, carriers: [{ documentId: 'shard', heads: ['h1'] }] } as never)
+    expect(j.releaseSent(RWS, RV1, () => true)).toBe(1)
+    // Typed next, recorded but not yet written anywhere when the tab follows.
+    j.recordUpsert(RWS, 'object', 'o', sys('typed while held', 'typed late'), sys('typed while held', 'seen'))
+    j.noteTyped(RWS, 'object', 'o', sys('typed while held', 'seen'))
+    expect(j.requeueSent(RWS, RV2)).toHaveLength(1)
+    const intents = j.pending(RWS)
+    expect(intents[0]).toMatchObject({ carried: true })
+    const plan = replay(intents, sys('colleague', 'seen'))
+    expect(plan.replayObjects.map((o) => o.name), 'the name the colleague typed is never written over').not.toContain('typed while held')
+    expect(plan.replayObjects.map((o) => o.description), 'the field nobody else touched is written').toEqual(['typed late'])
+    expect(plan.overridden).toEqual([expect.objectContaining({ kind: 'object', id: 'o', fields: [{ field: 'name', mine: 'typed while held', theirs: 'colleague' }] })])
+  })
+
+  it('bogus row (browser, rc10d): a record with NO typed field (a re-expression from the store) is never offered once carried', () => {
+    const j = new PendingEntityIntents()
+    j.trackConnection(() => true)
+    // Another tab's object, re-expressed by this tab from a stale store: nobody typed it here.
+    const r = j.recordUpsert(RWS, 'object', 'o', sys('New system'), sys('renamed after the copy 1'))
+    j.markSent(RWS, 'object', ['o'], r, { workspace: RV1, carriers: [{ documentId: 'shard', heads: ['h1'] }] })
+    expect(j.requeueSent(RWS, RV2)).toHaveLength(1)
+    const plan = replay(j.pending(RWS), sys('written in the outage 1'))
+    expect(plan.overridden, 'offering it would erase the colleague’s text').toEqual([])
+    expect(plan.replayObjects).toEqual([])
+  })
+
+  it('F1: proved absent, a patch with NO typed field is not offered (only an old baseline differs)', () => {
+    const base = { snapshot: { id: 'o', name: 'confirmed long ago' }, baseline: { id: 'o', name: 'older' }, current: undefined, tombstoned: false, createIfAbsent: false, provedAbsent: true }
+    expect(planCarriedUpsert({ ...base, typed: [] })).toEqual({ write: false })
+    expect(planCarriedUpsert({ ...base, typed: ['name'] })).toEqual({ write: false, deletedUnder: true })
+  })
+
+  it('QA M2: a field the user REMOVED is removed where the new version still holds what they saw', () => {
+    const d = planCarriedUpsert({
+      snapshot: { id: 'o', name: 'n' },
+      baseline: { id: 'o', name: 'n', description: 'old' },
+      current: { id: 'o', name: 'n', description: 'old' },
+      tombstoned: false, createIfAbsent: false, typed: ['description'],
+    })
+    expect(d.write).toBe(true)
+    expect(d.write && 'description' in d.value).toBe(false)
+  })
+
+  it('QA M24: a connection the user DREW to an object the new version deleted is offered back, never written', () => {
+    const j = new PendingEntityIntents()
+    j.trackConnection(() => true)
+    const drawn = { id: 'c', fromId: 'o', toId: 'gone', label: 'calls' } as unknown as Connection
+    const r = j.recordUpsert(RWS, 'connection', 'c', drawn, undefined)
+    j.noteTyped(RWS, 'connection', 'c', undefined)
+    j.markSent(RWS, 'connection', ['c'], r, { workspace: RV1, carriers: [{ documentId: 'shard', heads: ['h1'] }] })
+    expect(j.requeueSent(RWS, RV2)).toHaveLength(1)
+    const plan = planEntityIntentReplay({
+      intents: j.pending(RWS), currentObjects: new Map([['o', sys('kept')]]), currentConnections: new Map(),
+      deletedObjectIds: new Set(['gone']), deletedConnectionIds: new Set(), objectBatchIds: new Set(), connectionBatchIds: new Set(),
+    } as unknown as EntityIntentReplayInput)
+    expect(plan.replayConnections).toEqual([])
+    expect(plan.overridden).toEqual([expect.objectContaining({ kind: 'connection', id: 'c', fields: [], deleted: expect.objectContaining({ toId: 'gone' }) })])
+  })
+
+  it('Q4-A, the « waiting » banner: a record written NOWHERE when the tab follows is carried from the version it left (browser, the default-version carry work)', () => {
+    const j = new PendingEntityIntents()
+    j.trackConnection(() => false)
+    // Typed while the tab showed V1 (« renamed after the copy »); its write was
+    // never tagged with a version.
+    j.recordUpsert(RWS, 'object', 'o', sys('written in the outage'), sys('renamed after the copy'))
+    j.noteTyped(RWS, 'object', 'o', sys('renamed after the copy'))
+    // Without the version left: untouched, as before (nothing says where it belongs).
+    expect(j.requeueSent(RWS, RV2)).toEqual([])
+    expect(j.requeueSent(RWS, RV2, () => false, RV2), 'left = the new version: nothing moved').toEqual([])
+    expect(j.requeueSent(RWS, RV2, () => false, RV1)).toHaveLength(1)
+    const intents = j.pending(RWS)
+    expect(intents[0]).toMatchObject({ carried: true })
+    // V2 holds the copy's value (« New system »), not what the user saw: offered, never written.
+    const plan = replay(intents, sys('New system'))
+    expect(plan.replayObjects).toEqual([])
+    expect(plan.overridden).toEqual([expect.objectContaining({ fields: [{ field: 'name', mine: 'written in the outage', theirs: 'New system' }] })])
+    // V2 still holds what the user saw: written.
+    const j2 = new PendingEntityIntents()
+    j2.trackConnection(() => false)
+    j2.recordUpsert(RWS, 'object', 'o', sys('written in the outage'), sys('seen'))
+    j2.noteTyped(RWS, 'object', 'o', sys('seen'))
+    j2.requeueSent(RWS, RV2, () => false, RV1)
+    expect(replay(j2.pending(RWS), sys('seen')).replayObjects.map((o) => o.name)).toEqual(['written in the outage'])
+  })
+
+  it('a comment or flow finding names its diagram; an object finding does not', () => {
+    const out: Parameters<typeof noteCarriedOverride>[0] = []
+    const overridden = [{ field: 'text', mine: 'mine', theirs: 'theirs' }]
+    noteCarriedOverride(out, { kind: 'comment', id: 'c', revision: 2 }, { overridden }, { id: 'c', diagramId: 'B', text: 'mine' })
+    noteCarriedOverride(out, { kind: 'flow', id: 'f', revision: 3 }, { deletedUnder: true }, { id: 'f', diagramId: 'B' })
+    noteCarriedOverride(out, { kind: 'object', id: 'o', revision: 4 }, { overridden }, { id: 'o', diagramId: 'not-a-diagram-field' })
+    expect(out.map((f) => f.diagramId)).toEqual(['B', 'B', undefined])
+  })
+})
+
+// Cause (a) of the stale baseline (measured in the browser): a baseline for the
+// carry only. The merge baseline — crash replay, the flows — must not move.
+describe('the carry baseline (objects and connections only)', () => {
+  const sys = (name: string) => ({ id: 'o', type: 'system', name }) as unknown as C4Object
+  const upsert = (journal: PendingEntityIntents, kind: string, id: string) =>
+    journal.serialize(WS).find((r) => r.kind === kind && r.id === id) as SerializedEntityIntent & { baseline?: unknown; carryBaseline?: unknown }
+
+  it('takes the latest value known on the server, and leaves the merge baseline as the capture gave it', () => {
+    const journal = new PendingEntityIntents()
+    journal.recordUpsert(WS, 'object', 'o', sys('second'), sys('hydrated'), sys('written'))
+    expect(upsert(journal, 'object', 'o')).toMatchObject({ baseline: { name: 'hydrated' }, carryBaseline: { name: 'written' } })
+  })
+
+  it('keeps where an unreleased series started, and starts afresh once it is released', () => {
+    const journal = new PendingEntityIntents()
+    journal.recordUpsert(WS, 'object', 'o', sys('Paym'), sys('Original'), sys('Original'))
+    journal.markSent(WS, 'object', ['o'], journal.revisionNow, { workspace: 'L/V1', carriers: [{ documentId: 'd', heads: ['h'] }] })
+    journal.recordUpsert(WS, 'object', 'o', sys('Payment'), sys('Original'), sys('Paym'))
+    expect(upsert(journal, 'object', 'o').carryBaseline, 'the series started at Original').toMatchObject({ name: 'Original' })
+    journal.markSent(WS, 'object', ['o'], journal.revisionNow, { workspace: 'L/V1', carriers: [{ documentId: 'd', heads: ['h2'] }] })
+    journal.releaseSent(WS, 'L/V1', () => true)
+    journal.recordUpsert(WS, 'object', 'o', sys('Payment API'), sys('Original'), sys('Payment'))
+    expect(upsert(journal, 'object', 'o').carryBaseline, 'released: the last write').toMatchObject({ name: 'Payment' })
+  })
+
+  it('Baseline invariant: no other kind gets one, and their merge baseline is the one passed', () => {
+    const journal = new PendingEntityIntents()
+    const flow = (title: string) => ({ id: 'f', diagramId: 'D', title, steps: [] }) as unknown as Flow
+    journal.recordUpsert(WS, 'flow', 'f', flow('first'), flow('before'))
+    journal.recordUpsert(WS, 'flow', 'f', flow('second'), flow('first'))
+    expect(upsert(journal, 'flow', 'f')).not.toHaveProperty('carryBaseline')
+    expect(upsert(journal, 'flow', 'f').baseline, 'a flow’s baseline moves with each record').toMatchObject({ title: 'first' })
+    journal.recordUpsert(WS, 'group', 'g', { id: 'g', name: 'b' } as never, { id: 'g', name: 'a' } as never)
+    expect(upsert(journal, 'group', 'g')).not.toHaveProperty('carryBaseline')
+  })
+
+  it('a creation has none: the carry creates it whole', () => {
+    const journal = new PendingEntityIntents()
+    journal.recordUpsert(WS, 'object', 'o', sys('new'), undefined, sys('anything'))
+    expect(upsert(journal, 'object', 'o')).not.toHaveProperty('carryBaseline')
+  })
+
+  it('survives a reload', () => {
+    const journal = new PendingEntityIntents()
+    journal.recordUpsert(WS, 'connection', 'c', { id: 'c', label: 'b' } as never, { id: 'c', label: 'a' } as never, { id: 'c', label: 'w' } as never)
+    const reloaded = new PendingEntityIntents()
+    reloaded.hydrate(WS, journal.serialize(WS))
+    expect(upsert(reloaded, 'connection', 'c').carryBaseline).toEqual({ id: 'c', label: 'w' })
+  })
+})
+
+// Architect lens B1 / N1: with a carry baseline beside
+// the merge baseline, a field the user did NOT type can differ between the
+// snapshot and the carry baseline (a held record rebuilt from the merge
+// baseline; a colleague's value adopted into the store mid-series). The carry
+// writes only what the user typed: anything else is not theirs to carry.
+describe('the carry writes only typed fields (architect B1, N1)', () => {
+  it('an untyped field rebuilt from the merge baseline is not written back over the new version', () => {
+    const decision = planCarriedUpsert({
+      snapshot: { id: 'o', name: 'old', description: 'typed' },
+      baseline: { id: 'o', name: 'mine, written before', description: 'd' },
+      current: { id: 'o', name: 'mine, written before', description: 'd' },
+      tombstoned: false, createIfAbsent: false, typed: ['description'],
+    })
+    expect(decision).toMatchObject({ write: true, value: { name: 'mine, written before', description: 'typed' } })
+  })
+
+  it('a colleague’s value adopted mid-series is not carried into the new version', () => {
+    const decision = planCarriedUpsert({
+      snapshot: { id: 'o', name: 'colleague, in the old version', description: 'typed' },
+      baseline: { id: 'o', name: 'copied', description: 'd' },
+      current: { id: 'o', name: 'copied', description: 'd' },
+      tombstoned: false, createIfAbsent: false, typed: ['description'],
+    })
+    expect(decision).toMatchObject({ write: true, value: { name: 'copied', description: 'typed' } })
+  })
+
+  it('a record of an older build (typed names unknown) keeps the old rule: every changed field', () => {
+    const decision = planCarriedUpsert({
+      snapshot: { id: 'o', name: 'n2', description: 'd2' },
+      baseline: { id: 'o', name: 'n', description: 'd' },
+      current: { id: 'o', name: 'n', description: 'd' },
+      tombstoned: false, createIfAbsent: false,
+    })
+    expect(decision).toMatchObject({ write: true, value: { name: 'n2', description: 'd2' } })
+  })
+
+  it('end to end through the replay planner: a carried record whose two baselines differ', () => {
+    const intent = {
+      workspaceKey: WS, revision: 7, recordedAt: 1, kind: 'object', op: 'upsert', id: 'o', carried: true,
+      carriedTyped: ['description'],
+      snapshot: { id: 'o', type: 'system', name: 'old', description: 'typed' },
+      baseline: { id: 'o', type: 'system', name: 'old', description: 'd' },
+      carryBaseline: { id: 'o', type: 'system', name: 'X', description: 'd' },
+    } as unknown as SerializedEntityIntent
+    const current = { id: 'o', type: 'system', name: 'X', description: 'd' } as unknown as C4Object
+    const plan = planEntityIntentReplay({
+      intents: [intent], currentObjects: new Map([['o', current]]), currentConnections: new Map(),
+      deletedObjectIds: new Set(), deletedConnectionIds: new Set(), objectBatchIds: new Set(), connectionBatchIds: new Set(),
+    } as unknown as EntityIntentReplayInput)
+    expect(plan.replayObjects).toHaveLength(1)
+    expect(plan.replayObjects[0]).toMatchObject({ name: 'X', description: 'typed' })
+  })
+})
+
+// Correctness lens N4: under selective sync a ModelMeta
+// family map can be undefined — missing is not empty. A carried group edit
+// there is neither offered as deleted nor acknowledged: it waits.
+describe('a carried small-collection edit whose family map is not loaded waits (correctness N4)', () => {
+  const carriedGroup = {
+    workspaceKey: WS, revision: 3, recordedAt: 1, kind: 'group', op: 'upsert', id: 'g', carried: true,
+    carriedTyped: ['name'], snapshot: { id: 'g', name: 'renamed' }, baseline: { id: 'g', name: 'seen' },
+  } as unknown as SerializedEntityIntent
+  const empty = () => ({ group: new Map(), domain: new Map(), tagSnapshot: new Map(), decisionRecord: new Map() })
+
+  it('unloaded: no row, not acknowledged, nothing written', () => {
+    const plan = planSmallCollectionIntentReplay({
+      intents: [carriedGroup], current: empty(), deletedDecisionRecordIds: new Set(), unloaded: new Set(['group']),
+    })
+    expect(plan.overridden).toEqual([])
+    expect(plan.satisfied).toEqual([])
+    expect(plan.replayUpserts.group).toEqual([])
+  })
+
+  it('loaded and absent: a delete there, the typed patch offered back (F1)', () => {
+    const plan = planSmallCollectionIntentReplay({ intents: [carriedGroup], current: empty(), deletedDecisionRecordIds: new Set() })
+    expect(plan.overridden).toEqual([expect.objectContaining({ kind: 'group', id: 'g', deleted: expect.anything() })])
+  })
+})
+
+// Correctness lens B1: the user edits an entity in the new
+// version before its carried record was replayed (hydration, overlay
+// materialisation, witnesses; the F3 deferral can hold it while offline). The
+// re-edit is written first, as the store holds it; then what was typed in the
+// old version is still offered, or written. Before the fix the re-edit took the
+// carried record's place and the old version's value was neither.
+describe('a re-edit before the carry was replayed keeps the carry (correctness B1)', () => {
+  const sys = (name: string, description = 'd') => ({ id: 'o', type: 'system', name, description }) as unknown as C4Object
+  const V1K = 'L/V1'
+  const V2K = 'L/V2'
+  const plan = (journal: PendingEntityIntents, current: C4Object) => planEntityIntentReplay({
+    intents: journal.pending(WS), currentObjects: new Map([['o', current]]), currentConnections: new Map(),
+    deletedObjectIds: new Set(), deletedConnectionIds: new Set(), objectBatchIds: new Set(), connectionBatchIds: new Set(),
+  } as unknown as EntityIntentReplayInput)
+
+  function carriedName(): PendingEntityIntents {
+    const journal = new PendingEntityIntents()
+    const r = journal.recordUpsert(WS, 'object', 'o', sys('typed in V1'), sys('seen'), sys('seen'))
+    journal.noteTyped(WS, 'object', 'o', sys('seen'))
+    journal.markSent(WS, 'object', ['o'], r, { workspace: V1K, carriers: [{ documentId: 'shard', heads: ['h1'] }] })
+    expect(journal.requeueSent(WS, V2K), 'void-run guard: carried').toHaveLength(1)
+    return journal
+  }
+  /** The re-edit in V2, then the flush that writes it (as the store holds it). */
+  function reEditAndFlush(journal: PendingEntityIntents, value: C4Object, shown: C4Object): void {
+    journal.recordUpsert(WS, 'object', 'o', value, shown, shown)
+    journal.noteTyped(WS, 'object', 'o', shown)
+    journal.markSent(WS, 'object', ['o'], journal.revisionNow, { workspace: V2K, carriers: [{ documentId: 'shard2', heads: ['h2'] }] })
+  }
+
+  it('V2 holds a colleague’s name: the V1 name is offered, the description typed in V2 stays written', () => {
+    const journal = carriedName()
+    reEditAndFlush(journal, sys('colleague', 'typed in V2'), sys('colleague'))
+    expect(journal.pendingCount(WS), 'the carried record is still owed').toBe(1)
+    const result = plan(journal, sys('colleague', 'typed in V2'))
+    expect(result.overridden, 'the name typed in V1, silently dropped').toEqual([
+      expect.objectContaining({ kind: 'object', id: 'o', fields: [{ field: 'name', mine: 'typed in V1', theirs: 'colleague' }] }),
+    ])
+    expect(result.replayObjects).toEqual([])
+  })
+
+  it('V2 still holds what the user saw: the V1 name is written beside the V2 description', () => {
+    const journal = carriedName()
+    reEditAndFlush(journal, sys('seen', 'typed in V2'), sys('seen'))
+    const result = plan(journal, sys('seen', 'typed in V2'))
+    expect(result.overridden ?? []).toEqual([])
+    expect(result.replayObjects).toEqual([expect.objectContaining({ name: 'typed in V1', description: 'typed in V2' })])
+  })
+
+  it('the same field typed again in V2 is the user’s latest: nothing carried, nothing offered', () => {
+    const journal = carriedName()
+    reEditAndFlush(journal, sys('typed again in V2'), sys('colleague'))
+    expect(journal.pendingCount(WS)).toBe(0)
+    const result = plan(journal, sys('typed again in V2'))
+    expect(result.overridden ?? []).toEqual([])
+    expect(result.replayObjects).toEqual([])
+  })
+
+  it('while the newer record is pending, the planners see it alone; the carried one is counted', () => {
+    const journal = carriedName()
+    journal.recordUpsert(WS, 'object', 'o', sys('colleague', 'typed in V2'), sys('colleague'), sys('colleague'))
+    journal.noteTyped(WS, 'object', 'o', sys('colleague'))
+    expect(journal.pending(WS)).toEqual([expect.objectContaining({ snapshot: expect.objectContaining({ description: 'typed in V2' }) })])
+    expect(journal.pending(WS)[0].carried).toBeUndefined()
+    expect(journal.pendingCount(WS)).toBe(2)
+    expect(journal.hasPending(WS)).toBe(true)
+  })
+
+  it('kept apart across a reload (persisted), then pending again when the newer record is written', () => {
+    const journal = carriedName()
+    journal.recordUpsert(WS, 'object', 'o', sys('colleague', 'typed in V2'), sys('colleague'), sys('colleague'))
+    journal.noteTyped(WS, 'object', 'o', sys('colleague'))
+    const reloaded = new PendingEntityIntents()
+    reloaded.hydrate(WS, journal.serialize(WS))
+    expect(reloaded.pendingCount(WS)).toBe(2)
+    expect(reloaded.apartCount(WS)).toBe(1)
+    let ready = 0
+    reloaded.onCarriedReady(() => { ready += 1 })
+    reloaded.markSent(WS, 'object', ['o'], reloaded.revisionNow, { workspace: V2K, carriers: [{ documentId: 'shard2', heads: ['h2'] }] })
+    expect(ready, 'the bridge is told to replay').toBe(1)
+    expect(reloaded.pending(WS)).toEqual([expect.objectContaining({ carried: true, snapshot: expect.objectContaining({ name: 'typed in V1' }) })])
+  })
+
+  it('an acknowledgement captured before the release does not retire the released record', () => {
+    const journal = carriedName()
+    journal.recordUpsert(WS, 'object', 'o', sys('colleague', 'typed in V2'), sys('colleague'), sys('colleague'))
+    journal.noteTyped(WS, 'object', 'o', sys('colleague'))
+    const captured = journal.revisionNow
+    journal.acknowledge(WS, 'object', ['o'], captured)
+    expect(journal.pendingCount(WS)).toBe(1)
+    journal.acknowledge(WS, 'object', ['o'], captured)
+    expect(journal.pending(WS)).toEqual([expect.objectContaining({ carried: true })])
+  })
+
+  it('QA3-U1 a second repoint while a record waits apart keeps both carries (kills keepApart overwrite)', () => {
+    const journal = carriedName()
+    journal.recordUpsert(WS, 'object', 'o', sys('seen', 'typed in V2'), sys('seen'), sys('seen'))
+    journal.noteTyped(WS, 'object', 'o', sys('seen'))
+    expect(journal.apartCount(WS), 'void-run guard: apart').toBe(1)
+    journal.markWritten(WS, 'object', ['o'], journal.revisionNow, 'b2', V2K)
+    expect(journal.requeueSent(WS, 'L/V3'), 'void-run guard: the V2 record is carried to V3').toHaveLength(1)
+    const before = { ...sys('seen', 'typed in V2'), technology: 'x' } as unknown as C4Object
+    journal.recordUpsert(WS, 'object', 'o', { ...before, technology: 'typed in V3' } as unknown as C4Object, before, before)
+    journal.noteTyped(WS, 'object', 'o', before)
+    journal.markSent(WS, 'object', ['o'], journal.revisionNow, { workspace: 'L/V3', carriers: [{ documentId: 'shard3', heads: ['h3'] }] })
+    const released = journal.pending(WS)
+    expect(released).toHaveLength(1)
+    expect(new Set(released[0].carriedTyped ?? [])).toEqual(new Set(['name', 'description']))
+  })
+
+  it('QA3-U2 an apart record hydrated without its newer record is pending again (kills the final hydrate loop removal)', () => {
+    const journal = carriedName()
+    journal.recordUpsert(WS, 'object', 'o', sys('colleague', 'typed in V2'), sys('colleague'), sys('colleague'))
+    journal.noteTyped(WS, 'object', 'o', sys('colleague'))
+    const onlyApart = journal.serialize(WS).filter((record) => (record as { apart?: true }).apart === true)
+    expect(onlyApart, 'void-run guard').toHaveLength(1)
+    const reloaded = new PendingEntityIntents()
+    reloaded.hydrate(WS, onlyApart)
+    expect(reloaded.apartCount(WS)).toBe(0)
+    expect(reloaded.pending(WS)).toEqual([expect.objectContaining({ carried: true })])
+  })
+
+  it('the user deletes the entity in V2: the carried edit is moot and goes', () => {
+    const journal = carriedName()
+    journal.recordUpsert(WS, 'object', 'o', sys('colleague', 'typed in V2'), sys('colleague'), sys('colleague'))
+    journal.recordDelete(WS, 'object', 'o')
+    expect(journal.pending(WS)).toEqual([expect.objectContaining({ op: 'delete' })])
+    expect(journal.pendingCount(WS)).toBe(1)
+  })
+})
+
+// QA lens 2: the carry baseline of an unreleased series (kills E2b).
+describe('QA2 carry baseline of an unreleased series', () => {
+  const sys = (name: string) => ({ id: 'o', type: 'system', name }) as unknown as C4Object
+  it('QA2-P2 the second edit keeps the FIRST record carry baseline, not its merge baseline', () => {
+    const journal = new PendingEntityIntents()
+    // First edit: hydrated value "hydrated" (stale), colleague value "colleague" adopted, user typed "u1".
+    journal.recordUpsert(WS, 'object', 'o', sys('u1'), sys('hydrated'), sys('colleague'))
+    journal.noteTyped(WS, 'object', 'o', sys('colleague'))
+    journal.markSent(WS, 'object', ['o'], journal.revisionNow, { workspace: 'L/V1', carriers: [{ documentId: 'd', heads: ['h'] }] })
+    journal.recordUpsert(WS, 'object', 'o', sys('u2'), sys('hydrated'), sys('u1'))
+    journal.noteTyped(WS, 'object', 'o', sys('u1'))
+    const rec = journal.serialize(WS).find((r) => r.id === 'o') as unknown as { carryBaseline?: { name: string } }
+    expect.soft(rec.carryBaseline?.name).toBe('colleague')
+    // The default moves to V2, which still holds the pre-fork "hydrated" value
+    // (the colleague's rename was made in V1 after the copy).
+    journal.markSent(WS, 'object', ['o'], journal.revisionNow, { workspace: 'L/V1', carriers: [{ documentId: 'd', heads: ['h2'] }] })
+    journal.requeueSent(WS, 'L/V2')
+    const intents = journal.serialize(WS)
+    const plan = planEntityIntentReplay({
+      intents,
+      currentObjects: new Map([['o', sys('hydrated')]]),
+      currentConnections: new Map(),
+      objectBatchIds: new Set(),
+      connectionBatchIds: new Set(),
+      deletedObjectIds: new Set(),
+      deletedConnectionIds: new Set(),
+      witnessesReliable: true,
+    } as never)
+    // V2 does not hold what the user saw ("colleague"): offered, not written.
+    expect(plan.overridden.map((f) => f.fields.map((x) => x.field)).flat()).toContain('name')
+  })
+})
+
+// Freeze-3 lenses: probes P2 and P3 of the correctness lens
+// (red on the frozen tree; the probes were the lens's own, not kept in the
+// repository), and the architect's A11.
+describe('freeze-3 lenses: the hold when the default comes back, and the apart stage', () => {
+  const W = 'L::current'
+  const sys = (name: string) => ({ id: 'o', type: 'system', name, description: 'd' }) as unknown as C4Object
+  const mark = (workspace: string, heads = ['h1']) => ({ workspace, carriers: [{ documentId: 'shard', heads }] })
+  const plan = (j: PendingEntityIntents, current: C4Object) => planEntityIntentReplay({
+    intents: j.pending(W), currentObjects: new Map([['o', current]]), currentConnections: new Map(),
+    deletedObjectIds: new Set(), deletedConnectionIds: new Set(), objectBatchIds: new Set(), connectionBatchIds: new Set(),
+  } as unknown as EntityIntentReplayInput)
+  function editFlushedIntoV1(j: PendingEntityIntents, name: string): void {
+    const r = j.recordUpsert(W, 'object', 'o', sys(name), sys('seen'), sys('seen'))
+    j.noteTyped(W, 'object', 'o', sys('seen'))
+    j.markSent(W, 'object', ['o'], r, mark('L/V1'))
+  }
+
+  it('the default back on V1 (V1 → V2 → V1) forgets what the hold kept, and V1 work is no longer kept for a later version (architect A1, P2)', () => {
+    const j = new PendingEntityIntents()
+    j.holdReleasesIn(W, 'L/V1')
+    editFlushedIntoV1(j, 'confirmed while V2 was the default')
+    expect(j.releaseSent(W, 'L/V1', () => true)).toBe(1)
+    expect(j.heldCount(W), 'void-run guard: kept while the default was V2').toBe(1)
+    expect(j.forgetHeldIn(W, 'L/V1')).toBe(1)
+    expect(j.holdingFor(W)).toBeNull()
+    editFlushedIntoV1(j, 'confirmed while V1 is the default again')
+    j.releaseSent(W, 'L/V1', () => true)
+    expect({ held: j.heldCount(W), carried: j.requeueSent(W, 'L/V3') }).toEqual({ held: 0, carried: [] })
+  })
+
+  it('a hold on ANOTHER version is not lifted by its neighbour coming back', () => {
+    const j = new PendingEntityIntents()
+    j.holdReleasesIn(W, 'L/V1')
+    editFlushedIntoV1(j, 'kept')
+    j.releaseSent(W, 'L/V1', () => true)
+    expect(j.forgetHeldIn(W, 'L/V9')).toBe(0)
+    expect(j.holdingFor(W)).toBe('L/V1')
+    expect(j.heldCount(W)).toBe(1)
+  })
+
+  it('hydrate releases an apart record against the SENT record of its key: the user’s own later value is not offered back (correctness N-2, P3)', () => {
+    const a = new PendingEntityIntents()
+    const r = a.recordUpsert(W, 'object', 'o', sys('typed in V1'), sys('seen'), sys('seen'))
+    a.noteTyped(W, 'object', 'o', sys('seen'))
+    a.markSent(W, 'object', ['o'], r, mark('L/V1'))
+    expect(a.requeueSent(W, 'L/V2')).toHaveLength(1)
+    a.recordUpsert(W, 'object', 'o', sys('typed again in V2'), sys('colleague'), sys('colleague'))
+    a.noteTyped(W, 'object', 'o', sys('colleague'))
+    const disk = a.serialize(W)
+    expect(disk.some((x) => (x as { apart?: true }).apart === true), 'void-run guard: an apart record').toBe(true)
+    const b = new PendingEntityIntents()
+    b.hydrate(W, disk.filter((x) => !(x as { apart?: true }).apart))
+    b.markSent(W, 'object', ['o'], b.revisionNow, mark('L/V2', ['h2']))
+    b.hydrate(W, disk)
+    expect(plan(b, sys('typed again in V2')).overridden ?? []).toEqual([])
+  })
+
+  it('forgetPinnedElsewhere puts back the apart record of a dropped pending one (architect A11)', () => {
+    const a = new PendingEntityIntents()
+    const r = a.recordUpsert(W, 'object', 'o', sys('typed in V1'), sys('seen'), sys('seen'))
+    a.noteTyped(W, 'object', 'o', sys('seen'))
+    a.markSent(W, 'object', ['o'], r, mark('L/V1'))
+    a.requeueSent(W, 'L/V2')
+    a.recordUpsert(W, 'object', 'o', sys('pinned edit'), sys('seen'), sys('seen'))
+    a.noteTyped(W, 'object', 'o', sys('seen'))
+    const disk = a.serialize(W).map((x) => (x as { apart?: true }).apart ? x : { ...x, pinnedWorkspaceKey: 'L/VX' })
+    const b = new PendingEntityIntents()
+    b.hydrate(W, disk as SerializedEntityIntent[])
+    expect(b.pending(W).some((x) => x.carried === true), 'void-run guard: still apart behind the pinned record').toBe(false)
+    expect(b.forgetPinnedElsewhere(W, 'L/V2')).toBe(1)
+    expect(b.pending(W).filter((x) => x.carried === true).map((x) => x.id)).toEqual(['o'])
+  })
+})
+
+// the default-version carry work freeze 5 (coordinator decision A, 18/12): the G1 hold reaches the
+// disk as a stamp on the SENT records it keeps (`keptByHold`). The three risks
+// the decision named, each red before the stamp existed.
+describe('the G1 hold survives a reload (freeze 5)', () => {
+  const V1 = 'L/V1'
+  const V2 = 'L/V2'
+  const carrier = (documentId: string) => ({ documentId, heads: [`h-${documentId}`] })
+  const sentTo = (journal: PendingEntityIntents, ws: string, id: string, workspace: string) => {
+    journal.recordUpsert(ws, 'object', id, obj(id, `typed ${id}`))
+    journal.markSent(ws, 'object', [id], journal.revisionNow, { workspace, carriers: [carrier(`shard-${id}`)] })
+  }
+  const stamps = (records: readonly SerializedEntityIntent[]) =>
+    records.filter((record) => record.keptByHold === true || typeof record.heldIn === 'string').map((record) => record.id).sort()
+
+  it('a record SENT before the hold, and one SENT during it, are both stamped and survive serialize → hydrate', () => {
+    const journal = new PendingEntityIntents()
+    const ws = `${WS}:hold-stamp`
+    sentTo(journal, ws, 'before', V1)
+    expect(journal.holdReleasesIn(ws, V1), 'the hold stamps what V1 has not confirmed yet').toBe(1)
+    sentTo(journal, ws, 'during', V1)
+    sentTo(journal, ws, 'elsewhere', V2)
+    expect(stamps(journal.serialize(ws))).toEqual(['before', 'during'])
+    // A fresh page: nothing in memory, the journal read back.
+    const reloaded = new PendingEntityIntents()
+    reloaded.hydrate(ws, journal.serialize(ws))
+    expect(reloaded.holdingFor(ws), 'the session hold itself is not persisted').toBeNull()
+    expect(reloaded.releaseSent(ws, V1, () => true)).toBe(2)
+    expect(reloaded.heldCount(ws), 'V1 confirmed them: kept for the default, not forgotten').toBe(2)
+    expect(reloaded.requeueSent(ws, V2).sort(), 'and carried').toEqual(['object:before', 'object:during'])
+  })
+
+  it('a stop lifts the session hold and keeps the stamps; a record SENT after it is not stamped', () => {
+    const journal = new PendingEntityIntents()
+    const ws = `${WS}:hold-stop`
+    journal.holdReleasesIn(ws, V1)
+    sentTo(journal, ws, 'during', V1)
+    expect(journal.holdReleasesIn(ws, null)).toBe(0)
+    sentTo(journal, ws, 'after', V1)
+    expect(stamps(journal.serialize(ws))).toEqual(['during'])
+  })
+
+  it('risk 2: no stamp and no kept record outlives its use — after the carry, and after the default came back (A1)', () => {
+    const carried = new PendingEntityIntents()
+    const ws = `${WS}:hold-end`
+    carried.holdReleasesIn(ws, V1)
+    sentTo(carried, ws, 'confirmed', V1)
+    sentTo(carried, ws, 'unconfirmed', V1)
+    carried.releaseSent(ws, V1, (c) => c.documentId === 'shard-confirmed')
+    expect(stamps(carried.serialize(ws)), 'void-run guard: one kept, one stamped').toEqual(['confirmed', 'unconfirmed'])
+    carried.holdReleasesIn(ws, null)
+    carried.requeueSent(ws, V2)
+    expect(stamps(carried.serialize(ws)), 'after the carry').toEqual([])
+
+    const back = new PendingEntityIntents()
+    back.holdReleasesIn(ws, V1)
+    sentTo(back, ws, 'confirmed', V1)
+    sentTo(back, ws, 'unconfirmed', V1)
+    back.releaseSent(ws, V1, (c) => c.documentId === 'shard-confirmed')
+    expect(back.forgetHeldIn(ws, V1), 'the kept record and the stamp').toBe(2)
+    expect(stamps(back.serialize(ws)), 'after the default came back').toEqual([])
+    expect(back.releaseSent(ws, V1, () => true), 'an ordinary SENT record again: released').toBe(1)
+    expect(back.serialize(ws)).toEqual([])
+  })
+
+  it('risk 1: a stale stamp read back is forgotten by forgetHeldIn, and nothing is carried', () => {
+    const before = new PendingEntityIntents()
+    const ws = `${WS}:hold-stale`
+    before.holdReleasesIn(ws, V1)
+    sentTo(before, ws, 'stamped', V1)
+    const reloaded = new PendingEntityIntents()
+    reloaded.hydrate(ws, before.serialize(ws))
+    expect(reloaded.forgetHeldIn(ws, V1)).toBe(1)
+    expect(reloaded.releaseSent(ws, V1, () => true)).toBe(1)
+    expect(reloaded.heldCount(ws)).toBe(0)
+    expect(reloaded.requeueSent(ws, V2), 'nothing carried').toEqual([])
+  })
+
+  it('lens 5 N1: two copies SENT to one version keep the stamp either carries, on a tie and against a newer copy', () => {
+    const ws = `${WS}:hold-merge`
+    const source = new PendingEntityIntents()
+    source.holdReleasesIn(ws, V1)
+    sentTo(source, ws, 'o', V1)
+    const stamped = source.serialize(ws)[0]!
+    const { keptByHold: _kept, ...plain } = stamped
+    // A tie: the unstamped copy adopted first.
+    const tie = new PendingEntityIntents()
+    tie.hydrate(ws, [plain as SerializedEntityIntent, stamped])
+    expect(stamps(tie.serialize(ws)), 'tie').toEqual(['o'])
+    // A newer unstamped copy over the stamped one.
+    const newer = new PendingEntityIntents()
+    newer.hydrate(ws, [stamped, { ...plain, recordedAt: plain.recordedAt + 1, revision: plain.revision + 1 } as SerializedEntityIntent])
+    expect(stamps(newer.serialize(ws)), 'newer').toEqual(['o'])
+    // Control: a copy SENT to another version does not inherit it.
+    const elsewhere = new PendingEntityIntents()
+    elsewhere.hydrate(ws, [stamped, { ...plain, recordedAt: plain.recordedAt + 1, revision: plain.revision + 1, sent: { workspace: V2, carriers: [carrier('v2')] } } as SerializedEntityIntent])
+    expect(stamps(elsewhere.serialize(ws)), 'control').toEqual([])
+  })
+
+  it('risk 3: two tabs of one profile keep their own stamps on disk, and the adopted journal carries each record once', async () => {
+    const store = createMemoryKvStore()
+    const ws = `${WS}:hold-tabs`
+    const siblingKey = 'pending-entity-intents:v4:tab:sibling-tab'
+    // The sibling tab: the same record (it adopted it once) and one of its own,
+    // both stamped.
+    const sibling = new PendingEntityIntents()
+    sibling.holdReleasesIn(ws, V1)
+    sentTo(sibling, ws, 'shared', V1)
+    sentTo(sibling, ws, 'siblings', V1)
+    const siblingJournal = sibling.serialize(ws)
+    await store.set(siblingKey, siblingJournal)
+    await store.update<string[]>('pending-entity-intents:v4:tabs', (tabs) => [...(tabs ?? []), 'sibling-tab'])
+    // This tab: the shared record, stamped too.
+    pendingEntityIntents.holdReleasesIn(ws, V1)
+    sentTo(pendingEntityIntents, ws, 'shared', V1)
+    pendingEntityIntents.holdReleasesIn(ws, null)
+    await persistEntityIntents(store, ws)
+    expect(await store.get(siblingKey), 'this tab never writes the sibling\'s key').toEqual(siblingJournal)
+    expect(stamps(await store.get<SerializedEntityIntent[]>(`pending-entity-intents:v4:tab:${entityIntentTabId}`) ?? [])).toEqual(['shared'])
+    // A reload of this tab adopts both journals.
+    pendingEntityIntents.__forgetInMemoryForTest(ws)
+    await hydrateEntityIntents(store, ws)
+    expect(stamps(pendingEntityIntents.serialize(ws)), 'one record per entity, both stamps kept').toEqual(['shared', 'siblings'])
+    expect(pendingEntityIntents.releaseSent(ws, V1, () => true)).toBe(2)
+    expect(pendingEntityIntents.requeueSent(ws, V2).sort(), 'each carried once').toEqual(['object:shared', 'object:siblings'])
+    expect(stamps(pendingEntityIntents.serialize(ws))).toEqual([])
+    await persistEntityIntents(store, ws)
+    const own = await store.get<SerializedEntityIntent[]>(`pending-entity-intents:v4:tab:${entityIntentTabId}`)
+    expect(stamps(own ?? []), 'nothing stamped left on disk').toEqual([])
+    expect(await store.get(siblingKey) ?? [], 'the adopted key is emptied').toEqual([])
+    pendingEntityIntents.__forgetInMemoryForTest(ws)
+    await flushEntityIntentPersistence(store, ws)
+  })
+})
+
+// the default-version carry work freeze 7 (coordinator decision O1, 18/12): a hold belongs to its tab
+// while that tab lives. Tab A is a second journal (`new PendingEntityIntents('tab-A')`)
+// writing its own per-tab key; this module's journal is tab C, which adopts.
+describe('a live tab keeps its own hold: no second carry by a sibling (freeze 7)', () => {
+  const V1 = 'L/V1'
+  const V2 = 'L/V2'
+  const A_KEY = 'pending-entity-intents:v4:tab:tab-A'
+  const carrier = (documentId: string) => ({ documentId, heads: [`h-${documentId}`] })
+  /** Tab A: X kept (confirmed by V1), Y stamped (SENT to V1, not confirmed yet). */
+  async function tabAHolding(ws: string) {
+    const store = createMemoryKvStore()
+    const a = new PendingEntityIntents('tab-A')
+    a.holdReleasesIn(ws, V1)
+    for (const id of ['x', 'y']) {
+      a.recordUpsert(ws, 'object', id, obj(id, `typed in A ${id}`))
+      a.markSent(ws, 'object', [id], a.revisionNow, { workspace: V1, carriers: [carrier(`shard-${id}`)] })
+    }
+    a.releaseSent(ws, V1, (c) => c.documentId === 'shard-x')
+    expect(a.serialize(ws).map((r) => [r.id, r.heldIn ?? (r.keptByHold ? 'stamped' : 'sent'), r.keptBy]), 'void-run guard')
+      .toEqual([['y', 'stamped', 'tab-A'], ['x', 'L/V1', 'tab-A']])
+    await store.set(A_KEY, a.serialize(ws))
+    await store.update<string[]>('pending-entity-intents:v4:tabs', (tabs) => [...(tabs ?? []), 'tab-A'])
+    return { store, a }
+  }
+  const locks = (held: string[]) => vi.stubGlobal('navigator', {
+    ...globalThis.navigator,
+    locks: { query: async () => ({ held: held.map((name) => ({ name, mode: 'exclusive' })) }), request: async () => undefined },
+  })
+  afterEach(() => vi.unstubAllGlobals())
+  /** Tab C adopts, V1 confirms everything, C follows V2: what C carries. */
+  async function tabCCarries(ws: string, store: ReturnType<typeof createMemoryKvStore>): Promise<string[]> {
+    await hydrateEntityIntents(store, ws)
+    pendingEntityIntents.releaseSent(ws, V1, () => true)
+    const carried = pendingEntityIntents.requeueSent(ws, V2).sort()
+    // What the bridge does after a release and a carry: the journal written.
+    await persistEntityIntents(store, ws)
+    pendingEntityIntents.__forgetInMemoryForTest(ws)
+    return carried
+  }
+
+  it('A alive: C carries neither X nor Y; A carries both, once', async () => {
+    const ws = `${WS}:live-a`
+    const { store, a } = await tabAHolding(ws)
+    locks([`${TAB_ALIVE_LOCK_PREFIX}tab-A`])
+    expect(await tabCCarries(ws, store), 'carried by the adopting tab').toEqual([])
+    a.releaseSent(ws, V1, () => true)
+    expect(a.requeueSent(ws, V2).sort(), 'carried by its owner').toEqual(['object:x', 'object:y'])
+  })
+
+  it('a record adopted unstamped AFTER the hold was set is kept as this tab\'s own', () => {
+    const ws = `${WS}:kept-unstamped`
+    const a = new PendingEntityIntents('tab-A')
+    a.holdReleasesIn(ws, V1)
+    a.recordUpsert(ws, 'object', 'z', obj('z', 'typed z'))
+    a.markSent(ws, 'object', ['z'], a.revisionNow, { workspace: V1, carriers: [carrier('shard-z')] })
+    const unstamped = a.serialize(ws).map(({ keptByHold: _k, keptBy: _b, ...r }) => r) as SerializedEntityIntent[]
+    const b = new PendingEntityIntents('tab-B')
+    b.holdReleasesIn(ws, V1)
+    b.hydrate(ws, unstamped)
+    b.releaseSent(ws, V1, () => true)
+    expect(b.serialize(ws).map((r) => [r.id, r.heldIn, r.keptBy])).toEqual([['z', V1, 'tab-B']])
+  })
+
+  it('records SENT BEFORE the hold starts are stamped as the holding tab\'s own: a sibling adopting them carries nothing (QA 7 Q5)', async () => {
+    const ws = `${WS}:sent-before-hold`
+    const store = createMemoryKvStore()
+    const a = new PendingEntityIntents('tab-A')
+    a.recordUpsert(ws, 'object', 'w', obj('w', 'typed in A w'))
+    a.markSent(ws, 'object', ['w'], a.revisionNow, { workspace: V1, carriers: [carrier('shard-w')] })
+    expect(a.holdReleasesIn(ws, V1), 'void-run guard: stamped by the hold').toBe(1)
+    expect(a.serialize(ws).map((r) => r.keptBy)).toEqual(['tab-A'])
+    await store.set(A_KEY, a.serialize(ws))
+    await store.update<string[]>('pending-entity-intents:v4:tabs', (tabs) => [...(tabs ?? []), 'tab-A'])
+    locks([`${TAB_ALIVE_LOCK_PREFIX}tab-A`])
+    expect(await tabCCarries(ws, store)).toEqual([])
+  })
+
+  it('control, A dead (reloaded or crashed: no lock): C carries both (P2 stays green)', async () => {
+    const ws = `${WS}:dead-a`
+    const { store } = await tabAHolding(ws)
+    locks([`${TAB_ALIVE_LOCK_PREFIX}some-other-tab`])
+    expect(await tabCCarries(ws, store)).toEqual(['object:x', 'object:y'])
+  })
+
+  it('no Web Locks in the browser: every hold is honoured, the behaviour before the lock', async () => {
+    const ws = `${WS}:no-locks`
+    const { store } = await tabAHolding(ws)
+    vi.stubGlobal('navigator', { ...globalThis.navigator, locks: undefined })
+    expect(await liveEntityIntentTabs()).toEqual(new Set())
+    expect(await tabCCarries(ws, store)).toEqual(['object:x', 'object:y'])
+  })
+
+  it('A alive at C\'s adoption, then A is discarded without writing its journal again: X and Y stay on A\'s key, the next page carries them (lens 7 B2)', async () => {
+    const ws = `${WS}:live-then-discarded`
+    const { store } = await tabAHolding(ws)
+    locks([`${TAB_ALIVE_LOCK_PREFIX}tab-A`])
+    expect(await tabCCarries(ws, store)).toEqual([])
+    expect(((await store.get<SerializedEntityIntent[]>(A_KEY)) ?? []).map((r) => r.id).sort(), 'A\'s key keeps what C left to A').toEqual(['x', 'y'])
+    expect(await store.get<string[]>('pending-entity-intents:v4:tabs'), 'A stays in the registry').toContain('tab-A')
+    // A is discarded (its memory and its lock are gone); a later page adopts.
+    locks([])
+    expect(await tabCCarries(ws, store), 'X and Y reach V2, once').toEqual(['object:x', 'object:y'])
+  })
+
+  it('ownership moves to the adopting tab: A dies, A\' adopts, then E opens while A\' lives — E carries nothing (lens 7 B1)', async () => {
+    const ws = `${WS}:a-then-a2-then-e`
+    const { store } = await tabAHolding(ws)
+    locks([])
+    await hydrateEntityIntents(store, ws)
+    await persistEntityIntents(store, ws)
+    const own = ((await store.get<SerializedEntityIntent[]>(`pending-entity-intents:v4:tab:${entityIntentTabId}`)) ?? [])
+    expect(own.map((r) => [r.id, r.keptBy]).sort(), 'A\' owns what it adopted').toEqual([['x', entityIntentTabId], ['y', entityIntentTabId]])
+    // E, another page, adopts while A' is alive.
+    expect(withoutLiveTabsHolds(own, new Set([entityIntentTabId]), 'tab-E'), 'E keeps none of A\'s holds').toEqual([])
+    expect(heldByLiveTabs(own, new Set([entityIntentTabId]), 'tab-E').map((r) => r.id).sort(), 'they stay on A\'s key').toEqual(['x', 'y'])
+    pendingEntityIntents.__forgetInMemoryForTest(ws)
+  })
+
+  it('C adopts from a live A and then holds V1 itself (G1): it re-stamps nothing of A\'s (lens 7 architect B2)', async () => {
+    const ws = `${WS}:c-holds-too`
+    const { store, a } = await tabAHolding(ws)
+    locks([`${TAB_ALIVE_LOCK_PREFIX}tab-A`])
+    await hydrateEntityIntents(store, ws)
+    pendingEntityIntents.holdReleasesIn(ws, V1)
+    pendingEntityIntents.releaseSent(ws, V1, () => true)
+    expect(pendingEntityIntents.requeueSent(ws, V2), 'carried by C').toEqual([])
+    pendingEntityIntents.holdReleasesIn(ws, null)
+    pendingEntityIntents.__forgetInMemoryForTest(ws)
+    a.releaseSent(ws, V1, () => true)
+    expect(a.requeueSent(ws, V2).sort(), 'carried by A, once').toEqual(['object:x', 'object:y'])
   })
 })

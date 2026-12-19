@@ -305,18 +305,172 @@ export function recordOverlaySegmentProjection(
   )
 }
 
-export async function overlaySegmentBase(
+/**
+ * A retired segment, as a late write on it is forwarded:
+ * `served`, what the segment serves (its last direct projection), and `base`,
+ * the merge base of the late write — what was already carried into the
+ * current head. The base is the snapshot until a forward settles a newer one
+ * ({@link settleOverlaySegmentForwardBase}), or the candidate a forward
+ * recorded once it is PROMOTABLE at `sourceRevision` (every batch it covered
+ * terminal: its write landed though its own acknowledgement was lost — the
+ * pass's first ledger transaction then promotes it); a projection at a later
+ * revision (the segment current again, or projected directly) supersedes
+ * both. Undefined: the segment has no row.
+ *
+ * Two values, not one: merged against the snapshot, a SECOND late write on a
+ * head carried the first one's fields again, and brought back a value the
+ * user had reverted in the current head. Served from the advanced base, a value forwarded as a
+ * conflict the current value WON would be served over it (the field-merge rule).
+ */
+export async function overlaySegmentForwardBase(
   db: Queryable,
   key: WorkspaceKey,
   collection: OverlayCollection,
   documentId: string,
-): Promise<Record<string, unknown> | undefined> {
-  const { rows } = await db.query<{ last_projected_snapshot: Record<string, unknown> }>(
-    `SELECT last_projected_snapshot FROM read_model_overlay_segments
+  sourceRevision: number,
+): Promise<{ served: Record<string, unknown>; base: Record<string, unknown> } | undefined> {
+  const { rows } = await db.query<{
+    last_projected_snapshot: Record<string, unknown>
+    forward_base: Record<string, unknown> | null
+  }>(
+    `SELECT last_projected_snapshot,
+            CASE WHEN ${PROMOTABLE_CANDIDATE('$5::bigint')}
+                 THEN forward_base_candidate
+                 WHEN forward_base_snapshot IS NOT NULL
+                  AND forward_base_revision >= last_projected_revision
+                 THEN forward_base_snapshot END AS forward_base
+     FROM read_model_overlay_segments
      WHERE landscape_id = $1 AND version_id = $2 AND collection = $3 AND document_id = $4`,
-    [key.landscapeId, key.versionId, collection, documentId],
+    [key.landscapeId, key.versionId, collection, documentId, sourceRevision],
   )
-  return rows[0]?.last_projected_snapshot
+  const row = rows[0]
+  if (!row) return undefined
+  return { served: row.last_projected_snapshot, base: row.forward_base ?? row.last_projected_snapshot }
+}
+
+/**
+ * the segment row's candidate may become its base at `revision`
+ * (SQL over a row of `read_model_overlay_segments`). The PROOF is the
+ * candidate's own batch — the pass id its forward minted
+ * (`forwardPassBatchId`), written into the head in the same change as its
+ * values and ledgered nowhere — with a terminal row: only the pass of a head
+ * declaring it (that head, or the one a rotation forwarded it into) inserts
+ * one. Checked on the candidate's own id, neither inferred from a later
+ * pass's pending ones (a protocol-v1 head takes a per-revision `legacy-` id)
+ * nor taken from the late write's ids (an EARLIER forward's write can make
+ * them terminal without carrying what this candidate claims): architect
+ * lens, two reviews.
+ */
+const PROMOTABLE_CANDIDATE = (revision: string) => `(forward_base_candidate IS NOT NULL
+  AND cardinality(forward_base_candidate_batch_ids) > 0
+  AND forward_base_candidate_revision <= ${revision}
+  AND forward_base_candidate_revision >= forward_base_revision
+  AND forward_base_candidate_revision >= last_projected_revision
+  AND NOT EXISTS (
+    SELECT 1 FROM unnest(forward_base_candidate_batch_ids) AS covered(batch_id)
+     WHERE NOT EXISTS (
+       SELECT 1 FROM read_model_overlay_batch_acks AS acks
+        WHERE acks.landscape_id = read_model_overlay_segments.landscape_id
+          AND acks.version_id = read_model_overlay_segments.version_id
+          AND acks.batch_id = covered.batch_id
+          AND acks.status IN ('projected', 'forwarded', 'conflict'))))`
+
+/** The base `overlaySegmentForwardBase` answers, as SQL over the row as it
+ * is (an UPDATE's SET reads the row before the update), once a promotable
+ * candidate has been promoted. */
+const CURRENT_FORWARD_BASE = `COALESCE(
+  CASE WHEN forward_base_snapshot IS NOT NULL AND forward_base_revision >= last_projected_revision
+       THEN forward_base_snapshot END,
+  last_projected_snapshot)`
+
+/**
+ * the retired-head merge-base fix, in the forward's LEDGER transaction, before the current head is
+ * written: the base the forward will have reached once it is acknowledged
+ * (`carried`: the entities of the segment at `sourceRevision` it merges, the
+ * tombstoned ones left out), and the batches it carries (`batchIds`). Not a
+ * base yet: it is promoted once those batches are terminal (see
+ * `PROMOTABLE_CANDIDATE`). Recorded rather than recomputed then, because the
+ * acknowledgement may come from a LATER pass (this one's was lost after its
+ * flush), whose snapshot can hold a value written into the head with no batch
+ * id — the model-epoch forwarder's — that no forward ever carried (architect
+ * lens): folded into the base from there, no later write could carry it.
+ *
+ * ENTITY BY ENTITY over the current base (jsonb `||`): a key `carried` lacks
+ * keeps its base value. The historical forward considers only values present
+ * (a degenerate peer can republish a retired head EMPTY), so a base replaced
+ * by such a snapshot would read every entity of the next healthy write as a
+ * creation — a whole-entity conflict against an entity the head holds. Never
+ * moves back. A segment with no row is left without one.
+ */
+export function recordOverlaySegmentForwardCandidate(
+  db: Queryable,
+  key: WorkspaceKey,
+  collection: OverlayCollection,
+  documentId: string,
+  sourceRevision: number,
+  carried: Record<string, unknown>,
+  batchIds: readonly string[],
+): Promise<unknown> {
+  return db.query(
+    `UPDATE read_model_overlay_segments
+        SET forward_base_candidate = ${CURRENT_FORWARD_BASE} || $6::jsonb,
+            forward_base_candidate_revision = $5,
+            forward_base_candidate_batch_ids = $7::text[]
+      WHERE landscape_id = $1 AND version_id = $2 AND collection = $3 AND document_id = $4
+        AND forward_base_candidate_revision <= $5 AND forward_base_revision <= $5`,
+    [key.landscapeId, key.versionId, collection, documentId, sourceRevision, JSON.stringify(carried), [...new Set(batchIds)]],
+  )
+}
+
+/**
+ * advance a retired segment's merge base, in the transaction that
+ * acknowledges its pass at `sourceRevision` — never apart from it: an advance
+ * committed before the forward is durable loses it on a crash, and an
+ * acknowledgement committed without the advance leaves the next late write
+ * merging its whole delta against the old base, which brings back a value the
+ * user reverted in the current head.
+ *
+ * `carried` given (the pass that forwarded, after its flush): the base
+ * becomes the current base `||` `carried`, and a candidate at or below
+ * `sourceRevision` is consumed. `carried` null (a pass that found every batch
+ * the head declares settled, or a forward's first ledger transaction): the
+ * CANDIDATE an earlier forward recorded is promoted if it is promotable
+ * (`PROMOTABLE_CANDIDATE`: its batches terminal), never this pass's snapshot
+ * (see {@link recordOverlaySegmentForwardCandidate}); one not promotable
+ * stays, until the next forward of this segment overwrites it.
+ */
+export function settleOverlaySegmentForwardBase(
+  db: Queryable,
+  key: WorkspaceKey,
+  collection: OverlayCollection,
+  documentId: string,
+  sourceRevision: number,
+  carried: Record<string, unknown> | null,
+): Promise<unknown> {
+  if (carried) {
+    return db.query(
+      `UPDATE read_model_overlay_segments
+          SET forward_base_snapshot = ${CURRENT_FORWARD_BASE} || $6::jsonb,
+              forward_base_revision = $5,
+              forward_base_candidate = CASE WHEN forward_base_candidate_revision <= $5
+                                            THEN NULL ELSE forward_base_candidate END,
+              forward_base_candidate_batch_ids = CASE WHEN forward_base_candidate_revision <= $5
+                                                      THEN '{}'::text[] ELSE forward_base_candidate_batch_ids END
+        WHERE landscape_id = $1 AND version_id = $2 AND collection = $3 AND document_id = $4
+          AND forward_base_revision <= $5`,
+      [key.landscapeId, key.versionId, collection, documentId, sourceRevision, JSON.stringify(carried)],
+    )
+  }
+  return db.query(
+    `UPDATE read_model_overlay_segments
+        SET forward_base_snapshot = forward_base_candidate,
+            forward_base_revision = forward_base_candidate_revision,
+            forward_base_candidate = NULL,
+            forward_base_candidate_batch_ids = '{}'::text[]
+      WHERE landscape_id = $1 AND version_id = $2 AND collection = $3 AND document_id = $4
+        AND ${PROMOTABLE_CANDIDATE('$5::bigint')}`,
+    [key.landscapeId, key.versionId, collection, documentId, sourceRevision],
+  )
 }
 
 /**
@@ -441,6 +595,59 @@ export async function overlayBatchStatuses(
     documentId: row.document_id,
     updatedAt: new Date(row.updated_at).toISOString(),
   }))
+}
+
+/**
+ * the retired-head merge-base fix (fresh architect lens, B1): a protocol-v1 head declares no batch
+ * id, so each historical pass takes `legacy-<kind>-<doc>-<revision>` and
+ * ledgers it `forwarding` before it writes the head. A pass that exits
+ * between the two (a rotation of the current head, a fence, a crash) is
+ * rerun at a LATER revision, under another id: the earlier one was never
+ * written, nothing would ever settle it, and a `forwarding` row keeps the
+ * head it names out of the baseline compaction and the reaper for good.
+ * The same happens when a later writer of that head declares ids (mixed
+ * writers, B1b): no pass is v1 any more, and the dead pass's id is never
+ * declared.
+ *
+ * EXACT, by primary key: a pass records its legacy id, when it has one, in
+ * its candidate (`forward_base_candidate_batch_ids`, with its pass id) in
+ * the SAME ledger transaction that ledgers it. Called in the ledger
+ * transaction of EVERY merging pass of the head, before that pass records
+ * its own candidate over it: the legacy ids of the candidate about to be
+ * REPLACED that are still in flight are dropped, never `currentLegacyId`
+ * (the pass's own, ledgered by a previous round of the same pass). So each
+ * pass releases the one before it, whatever its protocol, and no scan of the
+ * ack table — never pruned, one row per client flush — is needed (no index
+ * either: coordinator, decision A of 12/12/2026). Safe to drop: this pass
+ * merges the head's whole snapshot, which subsumes theirs, and nobody polls
+ * them (the client never persisted them, so neither the batch status route
+ * nor the durability witness is ever asked for one). One whose write did
+ * land is inserted again, `projected`, by the pass of the head that declares
+ * it in its `forwardedBatchIds`. A legacy row stuck BEFORE this change is
+ * named by no candidate and stays. Same revision guard as the candidate's record.
+ */
+export async function releaseSupersededLegacyBatches(
+  db: Queryable,
+  key: WorkspaceKey,
+  collection: OverlayCollection,
+  documentId: string,
+  sourceRevision: number,
+  currentLegacyId: string | null,
+): Promise<void> {
+  const prefix = `legacy-${collection}-${documentId}-`
+  await db.query(
+    `DELETE FROM read_model_overlay_batch_acks AS acks
+      USING read_model_overlay_segments AS segment
+      WHERE segment.landscape_id = $1 AND segment.version_id = $2
+        AND segment.collection = $3 AND segment.document_id = $4
+        AND segment.forward_base_candidate_revision <= $5
+        AND acks.landscape_id = $1 AND acks.version_id = $2
+        AND acks.batch_id = ANY(segment.forward_base_candidate_batch_ids)
+        AND left(acks.batch_id, length($6::text)) = $6::text
+        AND acks.batch_id IS DISTINCT FROM $7::text
+        AND acks.status IN ('forwarding', 'forwarding_conflict')`,
+    [key.landscapeId, key.versionId, collection, documentId, sourceRevision, prefix, currentLegacyId],
+  )
 }
 
 export async function pendingOverlayBatchIds(

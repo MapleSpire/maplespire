@@ -202,7 +202,7 @@ describe.skipIf(!TEST_DATABASE_URL)('B2-10b — a bootstrap tool decided in the 
 
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(TEST_DATABASE_URL!, 'ai_tool_loop_relay')
-    vi.doMock('../db.js', () => ({ pool: db.pool }))
+    vi.doMock('../db.js', () => ({ pool: db.pool, syncCellPool: db.pool }))
     vi.resetModules()
 
     const authSchema = await import('../auth/schema.js')
@@ -314,6 +314,17 @@ describe.skipIf(!TEST_DATABASE_URL)('B2-10b — a bootstrap tool decided in the 
     logSpy = null
   })
 
+  /** The durable half of the owner's lease on the landscape's default version:
+   *  a change of default locks that row. */
+  const holdDefault = async (landscapeId: string): Promise<void> => {
+    const { ensureSyncCellOwnershipSchema } = await import('./ownership.js')
+    await ensureSyncCellOwnershipSchema(db.pool)
+    await db.pool.query(
+      `INSERT INTO sync_workspace_ownership (landscape_id, version_id, cell_id, fencing_token, lease_observed_expires_at)
+       SELECT id, default_version_id, 'owner', 7, now() + interval '1 minute' FROM landscapes WHERE id = $1`,
+      [landscapeId],
+    )
+  }
   const asOwner = <T,>(fn: () => Promise<T>): Promise<T> => cells.run('owner', fn)
   const onRelay = <T,>(fn: () => Promise<T>): Promise<T> => cells.run('relay', fn)
 
@@ -481,6 +492,20 @@ describe.skipIf(!TEST_DATABASE_URL)('B2-10b — a bootstrap tool decided in the 
     expect(relayLines()).toEqual([])
   }, 30_000)
 
+  it('a change of default version asked in a conversation runs on the owner of the version being left', async () => {
+    const landscape = await asOwner(() => landscapes.createLandscape(repo, 'moving home', orgId))
+    const successor = await asOwner(() => landscapes.createVersion(repo, landscape.id, 'the next default'))
+    await holdDefault(landscape.id)
+    const ownerLocalBefore = local.owner
+
+    const ctx = await loopCtx('relay', landscape.id)
+    const output = await runLoop('relay', ctx, 'set_default_version', { versionId: successor!.id })
+
+    expect(output).toEqual({ defaultVersionId: successor!.id })
+    expect(local.owner - ownerLocalBefore, 'the owner’s door ran it').toBe(1)
+    expect(relayLines()).toContainEqual(expect.objectContaining({ tool: 'set_default_version', route: 'proxied', status: 200 }))
+  }, 30_000)
+
   it('BYTE FOR BYTE — a deterministic answer read through the relay is the direct door’s answer: a merge the parent no longer accepts', async () => {
     // A draft whose parent is no longer the landscape default: `applyMerge`
     // answers `blocked` before opening any scope, deterministically, so the
@@ -489,7 +514,8 @@ describe.skipIf(!TEST_DATABASE_URL)('B2-10b — a bootstrap tool decided in the 
     const landscape = await asOwner(() => landscapes.createLandscape(repo, 'byte home', orgId))
     const draft = await asOwner(() => landscapes.createDraft(repo, landscape.id, 'orphaned by a default move'))
     const successor = await asOwner(() => landscapes.createVersion(repo, landscape.id, 'the new default'))
-    expect(await landscapes.setDefaultVersion(landscape.id, successor!.id)).toBe(true)
+    await holdDefault(landscape.id)
+    expect(await asOwner(() => landscapes.setDefaultVersion(landscape.id, successor!.id))).toBe(true)
 
     const ownerLocalBefore = local.owner
     const ctx = await loopCtx('relay', landscape.id, { versionId: draft!.parentVersionId! })
@@ -551,6 +577,19 @@ describe.skipIf(!TEST_DATABASE_URL)('B2-10b — a bootstrap tool decided in the 
       expect((failure as Error).message).toBe(direct.body.error)
       const { rows } = await db.pool.query<{ status: string }>('SELECT status FROM versions WHERE id = $1', [draft!.id])
       expect(rows[0]!.status, 'nothing was merged').toBe('active')
+
+      // The change of default version, through each way in: refused alike, and
+      // its relay opens no way around the refusal.
+      const other = await asOwner(() => landscapes.createVersion(repo, landscape.id, 'not for a viewer'))
+      const input = { versionId: other!.id }
+      await expect(onRelay(() => toolRegistry.executeAiTool(ctx, 'set_default_version', input)))
+        .rejects.toMatchObject({ status: 403, message: READ_ONLY_TEXT })
+      for (const cell of ['relay', 'owner'] as const) {
+        const answer = await door(cell, 'set_default_version', { landscapeId: landscape.id, input }, bearer)
+        expect([answer.status, answer.body.error], cell).toEqual([403, READ_ONLY_TEXT])
+      }
+      const { rows: kept } = await db.pool.query('SELECT 1 FROM landscapes WHERE id = $1 AND default_version_id = $2', [landscape.id, other!.id])
+      expect(kept).toEqual([])
     } finally {
       if (previousAuth === undefined) delete process.env.AUTH
       else process.env.AUTH = previousAuth
@@ -607,6 +646,67 @@ describe.skipIf(!TEST_DATABASE_URL)('B2-10b — a bootstrap tool decided in the 
       docScope._clearAllowedWorkspaceKeysCacheForTests()
     }
   }, 30_000)
+
+  it('RBAC — someone who may write in ONE DRAFT only: set_default_version gets the same answer through every way in', async () => {
+    // What that answer should be is not this test's business: it compares ways.
+    process.env.AUTH = 'on'
+    const answers: Record<string, Record<string, number>> = {}
+    try {
+      for (const readsLandscape of [true, false]) {
+        const person = readsLandscape ? 'reads the landscape, writes in the draft' : 'sees the draft only'
+        answers[person] = {}
+        for (const cell of ['owner', 'relay'] as const) {
+          for (const way of ['conversation', 'door'] as const) {
+            const landscape = await asOwner(() => landscapes.createLandscape(repo, 'drafter home', orgId))
+            const draft = await asOwner(() => landscapes.createDraft(repo, landscape.id, 'the only writable place'))
+            const other = await asOwner(() => landscapes.createVersion(repo, landscape.id, 'the next default'))
+            const { ensureSyncCellOwnershipSchema } = await import('./ownership.js')
+            await ensureSyncCellOwnershipSchema(db.pool)
+            await db.pool.query(
+              `INSERT INTO sync_workspace_ownership (landscape_id, version_id, cell_id, fencing_token, lease_observed_expires_at)
+               SELECT id, default_version_id, 'owner', 7, now() + interval '1 minute' FROM landscapes WHERE id = $1`, [landscape.id])
+            const userId = rid('drafter')
+            const teamId = rid('team')
+            await db.pool.query(`INSERT INTO users (id, issuer, subject, email, name) VALUES ($1, 'test', $1, $2, 'Drafter')`, [userId, `${userId}@example.com`])
+            await db.pool.query(`INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, 'member')`, [orgId, userId])
+            await db.pool.query(`INSERT INTO teams (id, org_id, name) VALUES ($1, $2, $1)`, [teamId, orgId])
+            await db.pool.query(`INSERT INTO team_members (team_id, user_id) VALUES ($1, $2)`, [teamId, userId])
+            const grant = (scopeId: string, canWrite: boolean) => db.pool.query(
+              `INSERT INTO team_scope_permissions (team_id, scope_id, resource_type, can_read, can_write) VALUES ($1, $2, '*', true, $3)`,
+              [teamId, scopeId, canWrite])
+            const landscapeScope = await rbacSchema.upsertLandscapeScope(db.pool, orgId, landscape.id)
+            if (readsLandscape) await grant(landscapeScope, false)
+            await grant(await rbacSchema.upsertVersionScope(db.pool, orgId, landscape.id, draft!.id), true)
+            docScope._clearAllowedWorkspaceKeysCacheForTests()
+            const { token } = await tokens.createAiToken(db.pool, { userId, orgId, name: 'drafter pat' })
+            const identity = await identityModule.verifyBearerIdentity(db.pool, token)
+            const bearer = { authorization: `Bearer ${token}` }
+            const input = { versionId: other!.id }
+            let status: number
+            if (way === 'door') {
+              status = (await door(cell, 'set_default_version', { landscapeId: landscape.id, versionId: draft!.id, input }, bearer)).status
+            } else {
+              const ctx = await loopCtx(cell, landscape.id, { identity, headers: bearer, versionId: draft!.id })
+              expect(ctx.canWrite, 'VACUITY: the conversation’s draft is writable').toBe(true)
+              status = await cells.run(cell, () => toolRegistry.executeAiTool(ctx, 'set_default_version', input))
+                .then(() => 200, (error: { status?: number }) => error.status ?? 500)
+            }
+            const { rows } = await db.pool.query('SELECT 1 FROM landscapes WHERE id = $1 AND default_version_id = $2', [landscape.id, other!.id])
+            expect(rows.length === 1, `${person}, ${way}, ${cell}: the answer and the database disagree`).toBe(status === 200)
+            expect([200, 403], `${person}, ${way}, ${cell}: a failure, not an answer`).toContain(status)
+            answers[person][`${way}, ${cell}`] = status
+          }
+        }
+      }
+    } finally {
+      if (previousAuth === undefined) delete process.env.AUTH
+      else process.env.AUTH = previousAuth
+      docScope._clearAllowedWorkspaceKeysCacheForTests()
+    }
+    for (const [person, byWay] of Object.entries(answers)) {
+      expect(new Set(Object.values(byWay)).size, `${person}: ${JSON.stringify(byWay)}`).toBe(1)
+    }
+  }, 60_000)
 
   it('a merge_draft naming a draft that does not exist executes where it landed and answers its own 404 — no hop', async () => {
     const landscape = await asOwner(() => landscapes.createLandscape(repo, 'unknown draft loop home', orgId))

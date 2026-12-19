@@ -541,6 +541,55 @@ describe.skipIf(!CONNECTION)('the static plane reaper (Postgres + Automerge)', (
       `SELECT count(*)::text AS n FROM read_model_static_document_queue WHERE document_id = $1`, [reaped])).rows[0]!.n)).toBe(0)
   }, 600_000)
 
+  // the PostgreSQL home guards (rebase onto the static-plane ageing work): every KEEP column of the verdict used to sit
+  // behind a presence probe answering `false` when its table was absent.
+  // For the three protocol_row tables the apply reads them nowhere else, so
+  // an absent one let the apply DELETE a segment a protocol row still holds;
+  // for the clear-scan table the apply already failed (it copies its rows),
+  // and only the plan and its digest were wrong. The snapshot witness
+  // (`landscape_versions`, GLOBAL) was probed the same way in the plan. Now
+  // each fails the plan and the apply loudly, and nothing is removed. Each
+  // case is RED with its probe put back: the plan resolves instead of
+  // rejecting.
+  it.each([
+    'read_model_overlay_clear_scans',
+    'read_model_ordinary_head_retirements',
+    'read_model_registry_folds',
+    'read_model_registry_head_rotations',
+    // GLOBAL: a snapshot naming a document keeps it.
+    'landscape_versions',
+  ])('an absent %s fails the reap loudly and removes nothing (no silent fallback)', async (table) => {
+    const live = await liveProjector()
+    try {
+      for (let round = 0; round < 12; round += 1) await ageOneRound(live, round)
+    } finally {
+      await live.stop()
+    }
+    await age()
+    const control = await reap({ coldBuild: undefined })
+    expect(control.candidates.length, 'control: the same plane has reapable segments').toBeGreaterThan(0)
+    const segments = await count('read_model_overlay_segments')
+    const stored = await storageTotals()
+    const absent = `qa_absent_${table.replace(/^read_model_/, '')}`
+    await database.pool.query(`ALTER TABLE ${table} RENAME TO ${absent}`)
+    let failure: unknown
+    try {
+      await expect(reap({ coldBuild: undefined })).rejects.toThrow(new RegExp(table))
+      await expect(reap({ apply: true, coldBuild: async () => ({ outcome: 'equal' }) }))
+        .rejects.toThrow(new RegExp(table))
+    } catch (error) {
+      failure = error
+    } finally {
+      // Put back before anything else, and never let a failure here hide the
+      // assertion's own failure.
+      await database.pool.query(`ALTER TABLE ${absent} RENAME TO ${table}`)
+        .catch((error: unknown) => { failure ??= error })
+    }
+    if (failure) throw failure
+    expect(await count('read_model_overlay_segments')).toBe(segments)
+    expect(await storageTotals()).toEqual(stored)
+  }, 600_000)
+
   it('a failed after-witness puts every removed row back; an abandoned run is restored by the next apply', async () => {
     const live = await liveProjector()
     try {

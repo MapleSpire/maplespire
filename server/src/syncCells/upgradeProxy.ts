@@ -54,6 +54,11 @@ export function proxyWorkspaceUpgrade(options: {
   signal?: AbortSignal
   onConnected?: (tunnel: ProxiedWorkspaceTunnel) => void
   onClosed?: () => void
+  /** The owner refused with a 503 (or a status reported as one), or the
+   * connection to it failed, and nothing has been written to the client. A
+   * timeout or an abort is not offered. Return true to keep the client socket and try
+   * another owner; the promise then resolves false without a refusal. */
+  onRetryableFailure?: () => boolean
 }): Promise<boolean> {
   const { request, socket, head, advertiseUrl, sourceCellId } = options
   const timeoutMs = options.timeoutMs ?? 5_000
@@ -106,12 +111,12 @@ export function proxyWorkspaceUpgrade(options: {
       if (pending.timer) clearTimeout(pending.timer)
       options.signal?.removeEventListener('abort', abortPending)
     }
-    const finishFailure = (status = 503) => {
+    const finishFailure = (status = 503, retryable = false) => {
       if (finished) return
       finished = true
       cleanupPending()
       upstream.destroy()
-      rejectUpgrade(socket, status)
+      if (!(retryable && options.onRetryableFailure?.())) rejectUpgrade(socket, status)
       resolve(false)
     }
     const abortPending = () => finishFailure(503)
@@ -122,6 +127,13 @@ export function proxyWorkspaceUpgrade(options: {
       }
       finished = true
       cleanupPending()
+      if (socket.destroyed) {
+        // The browser left while the owner was answering. Its 'close' has
+        // already fired, so nothing below would ever end the owner's half.
+        upstreamSocket.destroy()
+        resolve(false)
+        return
+      }
       try {
         let tunnelClosing = false
         let closedNotified = false
@@ -163,9 +175,10 @@ export function proxyWorkspaceUpgrade(options: {
     })
     upstream.once('response', (response) => {
       response.resume()
-      finishFailure(safeFailureStatus(response.statusCode))
+      const status = safeFailureStatus(response.statusCode)
+      finishFailure(status, status === 503)
     })
-    upstream.once('error', () => finishFailure(503))
+    upstream.once('error', () => finishFailure(503, true))
     // Attach every upstream terminal handler before exposing the request to
     // either a timeout or an AbortSignal. An already-aborted signal may destroy
     // the ClientRequest synchronously and emit ECONNRESET on the next tick.

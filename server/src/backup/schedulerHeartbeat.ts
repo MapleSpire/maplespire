@@ -47,11 +47,14 @@ import type { MetricSample } from '../runtime/metrics.js'
  * `starting` is not padding: the window it covers is `mkdir(bundleRoot)`, which
  * hangs rather than fails when the bundle volume is mounted from a filesystem
  * that has gone away. That is a drill that never runs and never says why.
+ *
+ * `waiting_for_database` is one phase for the whole wait, however many times the
+ * loop asks: its age is how long the cluster has been out of reach.
  */
-export type SchedulerPhase = 'starting' | 'boot_sweep' | 'running' | 'sleeping' | 'stopping'
+export type SchedulerPhase = 'starting' | 'waiting_for_database' | 'boot_sweep' | 'running' | 'sleeping' | 'stopping'
 
 export const SCHEDULER_PHASES: readonly SchedulerPhase[] = [
-  'starting', 'boot_sweep', 'running', 'sleeping', 'stopping',
+  'starting', 'waiting_for_database', 'boot_sweep', 'running', 'sleeping', 'stopping',
 ]
 
 /**
@@ -65,13 +68,26 @@ export const SCHEDULER_PHASES: readonly SchedulerPhase[] = [
  */
 export const PHASE_BUDGET_SLACK_MS = 5 * 60_000
 
+/**
+ * How long the database may be out of reach before the phase is over budget. The
+ * slack below and the alert's own window come on top, so the page arrives about
+ * half an hour into an outage.
+ *
+ * The one budget that is a chosen number and not a derived one: nothing in this
+ * process's configuration says how long a cluster may take to come up, and a
+ * crash recovery is bounded by the WAL it replays. The scheduler does not give
+ * up at this age; it keeps asking, and only the alert changes.
+ */
+export const DATABASE_WAIT_BUDGET_MS = 10 * 60_000
+
 export type PhaseBudgets = Readonly<Record<SchedulerPhase, number>>
 
 /**
- * Every budget derived from a number the scheduler already prints at boot.
+ * Every budget but `DATABASE_WAIT_BUDGET_MS` derived from a number the scheduler
+ * already prints at boot.
  *
- * No literal thresholds: each one is the longest the phase can legitimately
- * last under THIS deployment's configuration, so raising
+ * No literal thresholds among those: each one is the longest the phase can
+ * legitimately last under THIS deployment's configuration, so raising
  * `BACKUP_DRILL_INTERVAL_HOURS` cannot leave a stale threshold behind.
  */
 export function schedulerPhaseBudgets(input: {
@@ -88,6 +104,7 @@ export function schedulerPhaseBudgets(input: {
   return {
     // Only `mkdir` and env parsing happen here; anything else is a hang.
     starting: 60_000 + slack,
+    waiting_for_database: DATABASE_WAIT_BUDGET_MS + slack,
     boot_sweep: input.bootSweepCeilingMs + slack,
     // Exceeding this means the abandonment machinery ITSELF failed: past
     // deadline + grace the tick is contractually required to have ended the
@@ -168,9 +185,9 @@ export function createSchedulerHeartbeat(
           values: [{ value: processStartedAtSeconds }],
         },
         {
-          // Only the CURRENT phase is emitted. Emitting all five with zeros for
-          // the inactive ones would make `age > budget` match five pairs and
-          // report four healthy zeros beside the one that matters; Prometheus
+          // Only the CURRENT phase is emitted. Emitting all six with zeros for
+          // the inactive ones would make `age > budget` match six pairs and
+          // report five healthy zeros beside the one that matters; Prometheus
           // marks the absent series stale on the next scrape, so nothing lingers.
           name: SCHEDULER_PHASE_AGE_METRIC,
           help: 'Seconds the scheduler loop has spent in its current phase. A loop wedged on an await that never settles keeps answering scrapes, so this is the only series that moves; compare it against the budget series of the same phase.',

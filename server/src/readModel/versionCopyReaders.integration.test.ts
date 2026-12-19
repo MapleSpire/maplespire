@@ -658,14 +658,38 @@ describe.skipIf(!CONNECTION)('every reader of a copy\'s unopened DiagramDoc fork
     const stored = (await database.pool.query<{ key: string }>(
       `SELECT key FROM automerge_storage WHERE key = ANY($1::text[]) ORDER BY key`, [pins])).rows.map((row) => row.key)
     expect(stored.length, 'a deadlock needs two pinned rows').toBeGreaterThan(1)
+    // WHICH SIDE POSTGRES ABORTS: each
+    // waiting backend runs the deadlock detector ONCE, `deadlock_timeout`
+    // after it starts waiting, and the one that finds the cycle aborts itself.
+    // The fork waits first; with the default 1 s, a deleter slow to close the
+    // cycle under load (more than 1 s after the fork began waiting) let the
+    // fork's only check find nothing, and the DELETER became the victim
+    // (2 of 4 full CI runs on 2026-12-14). So the fork's sessions check late
+    // (5 s, long after the cycle closes) and the deleter's later still (30 s):
+    // the fork always finds the cycle first, and its retry is what is tested.
+    // `deadlock_timeout` is superuser-only: the CI role (POSTGRES_USER) is one;
+    // anywhere it is not, the SET throws and the test fails loudly.
+    const forkPool = guardIdleClientErrors(new pg.Pool({
+      connectionString: CONNECTION, max: 4,
+      options: `-c search_path=${database.schema} -c deadlock_timeout=5000`,
+    }), 'versionCopyReaders:fork')
+    const forkStorage = new PostgresStorageAdapter({
+      ...syncServerStorageAdapterOptions({
+        writeDb: forkPool, ownership: undefined, fencedTransactionIdleTimeoutMs: 1_000, trackStaticReadModel: true,
+      }),
+      db: forkPool,
+    })
     const deleter = await database.pool.connect()
     let deleterError: unknown = null
     let loading: Promise<unknown[]> | undefined
     try {
       await deleter.query('BEGIN')
+      await deleter.query(`SET LOCAL deadlock_timeout = '30s'`)
+      expect((await forkPool.query<{ deadlock_timeout: string }>('SHOW deadlock_timeout')).rows[0]?.deadlock_timeout,
+        'control: the fork\'s sessions check late').toBe('5s')
       // HIGH key first (compaction deletes in its array's order) …
       await deleter.query(`DELETE FROM automerge_storage WHERE key = $1`, [stored[stored.length - 1]])
-      loading = liveStorage().loadRange([target.documentId, 'snapshot'])
+      loading = forkStorage.loadRange([target.documentId, 'snapshot'])
       // … the fork holds the LOW key and waits on the high one …
       expect(await lockWaiterSeen('FOR KEY SHARE OF stored'), 'the fork never waited').toBe(true)
       // … and the low key's delete closes the cycle.
@@ -677,8 +701,15 @@ describe.skipIf(!CONNECTION)('every reader of a copy\'s unopened DiagramDoc fork
     } finally {
       deleter.release()
     }
-    expect(deleterError, 'Postgres aborted the DELETER, not the fork: no deadlock retry exercised').toBeNull()
-    expect((await loading!).length, 'the fork lost the deadlock and was not retried').toBeGreaterThan(0)
+    let loaded: unknown[]
+    try {
+      expect(deleterError, 'Postgres aborted the DELETER, not the fork: no deadlock retry exercised').toBeNull()
+      loaded = await loading!
+    } finally {
+      await loading?.catch(() => undefined)
+      await forkPool.end().catch(() => undefined)
+    }
+    expect(loaded.length, 'the fork lost the deadlock and was not retried').toBeGreaterThan(0)
     expect(await stateOf(target.documentId)).toBe('materialized')
     // (The FIRST copy pins some of the same source chunks and keeps them —
     // legitimately: its DiagramDoc is still lazy. Only this copy's count.)

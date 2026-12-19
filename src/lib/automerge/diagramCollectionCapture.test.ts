@@ -58,6 +58,38 @@ describe('DiagramCollectionCapture — capture', () => {
     expect(created && created.op === 'upsert' ? created.baseline : undefined).toBeUndefined()
   })
 
+  it('an edit made offline names only what changed since the user’s previous edit (QA mutant M13)', () => {
+    const capture = new DiagramCollectionCapture()
+    const journal = new PendingEntityIntents()
+    let connected = true
+    journal.trackConnection(() => connected)
+    const c1 = comment('c1', 'd1', 'seen')
+    capture.seed({ comment: [c1], flow: [] })
+    const typed = { ...c1, text: 'typed' }
+    capture.diff({ comment: [typed], flow: [] }, journal, WS)
+    connected = false
+    capture.diff({ comment: [{ ...typed, resolved: true }], flow: [] }, journal, WS)
+    expect(journal.pending(WS)[0]?.typedOffline).toEqual(['resolved'])
+  })
+
+  it('an edit the old version never received is kept out of another value of the new one, and offered back', () => {
+    const capture = new DiagramCollectionCapture()
+    const journal = new PendingEntityIntents()
+    const c1 = comment('c1', 'd1', 'seen')
+    capture.seed({ comment: [c1], flow: [] })
+    capture.diff({ comment: [{ ...c1, text: 'typed' }], flow: [] }, journal, WS)
+    journal.markSent(WS, 'comment', ['c1'], journal.revisionNow, { workspace: 'default/V1', carriers: [{ documentId: 'shard', heads: ['h1'] }] })
+    journal.requeueSent(WS, 'default/V2', (workspace) => workspace === 'default/V1')
+    const there = { ...c1, text: 'older', resolved: true }
+    const plan = planDiagramCollectionIntentReplay({
+      intents: journal.pending(WS), activeDiagramId: 'd1',
+      current: { comment: new Map([['c1', there as unknown as Record<string, unknown>]]), flow: new Map() },
+    })
+    expect(plan.replayUpserts.comment).toEqual([])
+    expect(plan.overridden).toEqual([expect.objectContaining({ kind: 'comment', id: 'c1', fields: [{ field: 'text', mine: 'typed', theirs: 'older' }] })])
+    expect(plan.satisfied.map(({ id }) => id)).toEqual(['c1'])
+  })
+
   it('unseeded capture is a NO-OP (M1: no baseline, no delete diff, no whole-slice journal)', () => {
     const capture = new DiagramCollectionCapture()
     const journal = new PendingEntityIntents()

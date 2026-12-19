@@ -98,9 +98,12 @@ describe.skipIf(!TEST_DATABASE_URL)('cold API selection with physical projection
     if (assets) await rm(assets, { recursive: true, force: true })
   }, 120_000)
 
-  async function identity(landscape: string, version: string, root = '', status = 'active', kind = 'version'): Promise<void> {
+  // With no root given, a placeholder unique to the version: `root_url` is
+  // UNIQUE. Pass '' explicitly for a workspace whose root must be
+  // unresolvable (and only one per test).
+  async function identity(landscape: string, version: string, root?: string, status = 'active', kind = 'version'): Promise<void> {
     await pool.query(`INSERT INTO landscapes (id, name, default_version_id) VALUES ($1, $1, $2) ON CONFLICT DO NOTHING`, [landscape, version])
-    await pool.query(`INSERT INTO versions (id, landscape_id, label, root_url, status, kind) VALUES ($1, $2, $1, $3, $4, $5)`, [version, landscape, root, status, kind])
+    await pool.query(`INSERT INTO versions (id, landscape_id, label, root_url, status, kind) VALUES ($1, $2, $1, $3, $4, $5)`, [version, landscape, root ?? `fixture-no-root:${version}`, status, kind])
   }
   async function projection(landscape: string, version: string, count: number, prefix: string): Promise<void> {
     await pool.query(
@@ -120,6 +123,13 @@ describe.skipIf(!TEST_DATABASE_URL)('cold API selection with physical projection
     )
   }
   async function durableOrdinary(): Promise<string> {
+    return (await durableOrdinaryWithRoots(0))[0]!
+  }
+  // `versions.root_url` is UNIQUE (the PostgreSQL home guards, migration 0010, which the cold server
+  // applies to this database): two workspaces can no longer share the
+  // ordinary's root. Each extra workspace gets its own root document over the
+  // same model and registry, which is what sharing the root gave it before.
+  async function durableOrdinaryWithRoots(extra: number): Promise<string[]> {
     const repo = new Repo({ network: [], storage: new FixtureStorage(pool), saveDebounceRate: 0 })
     try {
       const diagram = repo.create({ layouts: {}, comments: {}, flows: {} })
@@ -132,7 +142,8 @@ describe.skipIf(!TEST_DATABASE_URL)('cold API selection with physical projection
       const registry = repo.create({ diagrams: { 'good-d1': { id: 'good-d1', name: 'good-d1', type: 'context', docUrl: diagram.url } } })
       const meta = repo.create({ objectShardUrls: [objects.url], connectionShardUrls: [connections.url], groups: {} })
       const root = repo.create({ modelMetaUrl: meta.url, modelUrl: '', shardUrls: [registry.url] })
-      const documents = [diagram, objects, connections, registry, meta, root]
+      const extraRoots = Array.from({ length: extra }, () => repo.create({ modelMetaUrl: meta.url, modelUrl: '', shardUrls: [registry.url] }))
+      const documents = [diagram, objects, connections, registry, meta, root, ...extraRoots]
       await Promise.all(documents.map((handle) => handle.whenReady()))
       await repo.flush(documents.map((handle) => handle.documentId))
       await identity('qa-good', 'qa-good-main', root.url)
@@ -140,7 +151,7 @@ describe.skipIf(!TEST_DATABASE_URL)('cold API selection with physical projection
         await pool.query(`INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) VALUES ($1, 'qa-good', 'qa-good-main')`, [document.documentId])
       }
       await projection('qa-good', 'qa-good-main', 3, 'good')
-      return root.url
+      return [root.url, ...extraRoots.map((handle) => handle.url)]
     } finally {
       await repo.shutdown()
     }
@@ -202,7 +213,7 @@ describe.skipIf(!TEST_DATABASE_URL)('cold API selection with physical projection
   it('cold-loads a durable active workspace while preserving larger orphan, inactive and mismatched groups', async () => {
     await durableOrdinary()
     await projection('qa-deleted-land', 'qa-deleted-main', 17, 'orphan')
-    await identity('qa-existing-land', 'qa-inactive-main', '', 'archived')
+    await identity('qa-existing-land', 'qa-inactive-main', undefined, 'archived')
     await projection('qa-existing-land', 'qa-inactive-main', 19, 'inactive')
     await projection('qa-existing-land', 'qa-missing-version', 13, 'missing')
     await projection('qa-existing-land', 'qa-good-main', 23, 'wrong-pair')
@@ -227,7 +238,7 @@ describe.skipIf(!TEST_DATABASE_URL)('cold API selection with physical projection
 
   it('keeps a broken active workspace eligible and reports four red APIs beside green health', async () => {
     await durableOrdinary()
-    await identity('qa-broken', 'qa-broken-main')
+    await identity('qa-broken', 'qa-broken-main', '')
     await projection('qa-broken', 'qa-broken-main', 7, 'broken')
     const expectation = await deriveColdApiExpectation(pool)
     expect(expectation?.workspace).toMatchObject({ versionId: 'qa-broken-main', objects: 7, dependencyFocusId: 'broken-o1' })
@@ -244,11 +255,11 @@ describe.skipIf(!TEST_DATABASE_URL)('cold API selection with physical projection
   }, 240_000)
 
   it('reads a distinct inactive static baseline through an active nondefault draft with one-hop routing', async () => {
-    const root = await durableOrdinary()
-    await identity('qa-static', 'qa-static-base', '', 'archived')
-    await identity('qa-static', 'qa-static-a', root, 'active', 'draft')
-    await identity('qa-static', 'qa-static-z', root, 'active', 'draft')
-    await identity('qa-static', 'qa-static-decoy', '', 'discarded')
+    const [, rootA, rootZ] = await durableOrdinaryWithRoots(2)
+    await identity('qa-static', 'qa-static-base', undefined, 'archived')
+    await identity('qa-static', 'qa-static-a', rootA, 'active', 'draft')
+    await identity('qa-static', 'qa-static-z', rootZ, 'active', 'draft')
+    await identity('qa-static', 'qa-static-decoy', undefined, 'discarded')
     await projection('qa-static', 'qa-static-base', 5, 'base')
     await projection('qa-static', 'qa-static-a', 2, 'own')
     await projection('qa-static', 'qa-static-decoy', 29, 'decoy')
@@ -278,7 +289,7 @@ describe.skipIf(!TEST_DATABASE_URL)('cold API selection with physical projection
   }, 240_000)
 
   it('the static-plane backup fingerprint: also asks a summary workspace that is NOT the busiest one, and gets its own content', async () => {
-    const root = await durableOrdinary()
+    const [, root] = await durableOrdinaryWithRoots(1)
     await identity('qa-sum', 'qa-sum-main', root)
     await projection('qa-sum', 'qa-sum-main', 2, 'sum')
     await rebuildReadModelDerivedStats(pool, { landscapeId: 'qa-sum', versionId: 'qa-sum-main' }, null)
@@ -300,10 +311,10 @@ describe.skipIf(!TEST_DATABASE_URL)('cold API selection with physical projection
   }, 240_000)
 
   it('the static-plane backup fingerprint: picks the BUSIEST active summary workspace, and an inactive one is not a candidate', async () => {
-    const root = await durableOrdinary()
-    await identity('qa-sum', 'qa-sum-empty', root)
-    await identity('qa-sum', 'qa-sum-full', root)
-    await identity('qa-sum', 'qa-sum-archived', '', 'archived')
+    const [, rootEmpty, rootFull] = await durableOrdinaryWithRoots(2)
+    await identity('qa-sum', 'qa-sum-empty', rootEmpty)
+    await identity('qa-sum', 'qa-sum-full', rootFull)
+    await identity('qa-sum', 'qa-sum-archived', undefined, 'archived')
     await projection('qa-sum', 'qa-sum-full', 2, 'full')
     await projection('qa-sum', 'qa-sum-archived', 9, 'archived')
     for (const versionId of ['qa-sum-empty', 'qa-sum-full', 'qa-sum-archived']) {
@@ -319,7 +330,7 @@ describe.skipIf(!TEST_DATABASE_URL)('cold API selection with physical projection
 
   it('audits all excluded groups and fails instead of passing or skipping on healthy infrastructure', async () => {
     await projection('qa-deleted-land', 'qa-deleted-main', 17, 'orphan')
-    await identity('qa-inactive', 'qa-inactive-main', '', 'merged')
+    await identity('qa-inactive', 'qa-inactive-main', undefined, 'merged')
     await projection('qa-inactive', 'qa-inactive-main', 23, 'inactive')
     const expectation = await deriveColdApiExpectation(pool)
     expect(expectation?.workspace).toBeNull()

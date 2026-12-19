@@ -38,6 +38,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { Repo, type DocHandle } from '@automerge/automerge-repo'
 
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
+import { createOwnDatabase, type OwnDatabase } from '../testing/ownDatabase.js'
 import { ensureReadModelSchema, ensureStaticMembershipHeadIndex, STATIC_MEMBERSHIP_HEAD_INDEX } from './schema.js'
 import { markStaticReadModelWorkspace, registerStaticReadModelDocuments } from './staticWorkspace.js'
 import { StaticDeltaProjector } from './staticDeltaProjector.js'
@@ -57,9 +58,16 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF second hardening round — the static pl
   let database: IsolatedSchemaDb
   let repo: Repo
   let projector: StaticDeltaProjector
+  let own: OwnDatabase | undefined
 
+  // Its OWN database: I-D's CREATE
+  // INDEX CONCURRENTLY waits for every older snapshot in the DATABASE, and in
+  // the shared one a parallel file's transaction ran it past its 30 s budget
+  // (ci-local --static 2026-12-14, 20261214T230505Z). This file was missed
+  // by the test-database isolation work.
   beforeAll(async () => {
-    database = await createIsolatedSchemaDb(CONNECTION!, 'diagram_review2')
+    own = await createOwnDatabase(CONNECTION!, 'diagram_review2', { extensions: ['pg_trgm'] })
+    database = await createIsolatedSchemaDb(own.url, 'diagram_review2')
     await ensureReadModelSchema(database.pool)
     await database.pool.query(`CREATE TABLE IF NOT EXISTS automerge_document_workspace (
       document_id TEXT PRIMARY KEY, landscape_id TEXT NOT NULL, version_id TEXT NOT NULL,
@@ -78,7 +86,10 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF second hardening round — the static pl
       `INSERT INTO versions (landscape_id, id, root_url) VALUES ($1, $2, 'automerge:root') ON CONFLICT DO NOTHING`, [LANDSCAPE, VERSION],
     )
   })
-  afterAll(async () => { await database?.teardown() })
+  afterAll(async () => {
+    await database?.teardown()
+    await own?.drop()
+  }, 60_000)
 
   beforeEach(async () => {
     repo = new Repo({ network: [] })

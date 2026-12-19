@@ -37,6 +37,7 @@ vi.mock('./bridge', () => ({
   takeStoppedSessionDurableDebt: vi.fn(() => mocks.debt),
 }))
 vi.mock('./repo', () => ({
+  activeDocumentShare: { withhold: vi.fn() },
   forgetWorkspace: vi.fn(() => {}),
   routeWorkspaceNetwork: vi.fn(async () => {}),
   hasConnectedSyncPeer: vi.fn(() => true),

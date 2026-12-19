@@ -60,6 +60,7 @@ const LOCAL_STORAGE_WAIT_MS = 2_000
 async function findLocalDocument(
   repo: Repo,
   url: AutomergeUrl,
+  read?: { storage: boolean },
 ): Promise<DocHandle<unknown> | undefined> {
   const progress = repo.findWithProgress<unknown>(url)
   const settled = (state: QueryState<unknown>) =>
@@ -77,6 +78,11 @@ async function findLocalDocument(
     })
   }
   if (state.state !== 'ready') return undefined
+  // Whether what this Repo holds includes everything its storage has: a query
+  // made ready by another source first may still be reading it. Read again
+  // now: storage's own load turns the query ready from inside `handle.update`,
+  // one step BEFORE it marks its source ready (automerge-repo StorageSource).
+  if (read) read.storage = progress.peek().sources.storage !== 'pending'
   // `DocHandle.state` is `ready` or `deleted`; a deleted handle can still sit
   // in a ready query when `DocHandle.delete()` is called on its own.
   return state.handle.state === 'ready' ? state.handle : undefined
@@ -114,6 +120,15 @@ export interface DurableHeadResult {
   /** Forwarded sources only: the current epoch's documents and the heads the
    * server holds for them — what a hopping tab waits to hold before it swaps. */
   targetHeads?: DurableHeadRequest[]
+  /** this process read the document and the heads were not in it at
+   * that time — with its storage read, or with nothing in storage to read
+   * (a document this process created). `durable: false` alone also answers
+   * what this request could not tell (a load past its ceiling, an eviction, a
+   * reaped or retired document, an id outside the workspace), so a client that
+   * must know an edit was absent when a fork copied this version — a repoint
+   * writing it over another value of the new version — reads this, never the
+   * bare `false`. It says nothing of what may still arrive later. */
+  missing?: true
 }
 
 export function parseDurableHeadRequests(value: unknown): DurableHeadRequest[] | null {
@@ -174,15 +189,18 @@ export async function acknowledgeDurableHeads(
   // an unreleased one may still be put back by its run's witness.
   const reaped = await reapedOverlayDocuments(db, workspace, requestedIds)
   const satisfied = new Map<string, DocHandle<unknown>>()
+  const missing = new Set<string>()
 
   await Promise.all(requested.map(async ({ documentId, heads }) => {
     if (!permitted.has(documentId) || reaped.has(documentId)) return
     const url = `automerge:${documentId}`
     if (!isValidAutomergeUrl(url)) return
     try {
-      const handle = await findLocalDocument(repo, url)
+      const read = { storage: false }
+      const handle = await findLocalDocument(repo, url, read)
       const doc = handle?.doc()
       if (handle && doc && holdsHeads(doc as Doc<unknown>, heads)) satisfied.set(documentId, handle)
+      else if (handle && doc && read.storage) missing.add(documentId)
     } catch {
       // A document can be registered before its newest changes reach this Repo.
       // The client retries; never acknowledge an incomplete document.
@@ -213,7 +231,7 @@ export async function acknowledgeDurableHeads(
     const epoch = epochs.get(documentId)
     // Not an epoch source: the answer is unchanged, and an absent `forwarded`
     // means "nothing to forward" to the client.
-    if (!epoch) return { documentId, durable }
+    if (!epoch) return { documentId, durable, ...(missing.has(documentId) ? { missing: true as const } : {}) }
     if (epoch.state === 'retired') return { documentId, durable: false, forwarded: false, epochRetired: true }
     const forwarded = durable && headsForwarded(handle!.doc() as Doc<unknown>, heads, epoch)
     // A LIVE source whose durable heads the cursor does not cover yet: the

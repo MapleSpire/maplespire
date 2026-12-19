@@ -15,6 +15,7 @@
 import {
   Activity,
   AlertCircle,
+  History,
   ChevronDown,
   ChevronLeft,
   Cloud,
@@ -37,7 +38,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useDepsChanged } from '../../hooks/useDepsChanged'
 import { useTranslation } from 'react-i18next'
-import { effectiveSyncStatus, useAutomergeStatus } from '../../stores/automergeStatusStore'
+import { syncBadgeStatus, useAutomergeStatus } from '../../stores/automergeStatusStore'
+import { requestReview, useKeptEditsToReview } from '../../stores/epochOverridesStore'
 import { useRoutedRetriesInFlight } from '../../lib/api/useRoutedRetries'
 import { useAuthStore } from '../../stores/authStore'
 import { getDiagramIndex, useModelStore } from '../../stores/modelStore'
@@ -229,7 +231,10 @@ function SyncState({ compact = false }: { compact?: boolean }) {
   // same retry downgrade as `WorkspaceShell`'s copy — `workspaceReady.ts`
   // accepts either badge interchangeably, so e2e alone would not catch a gap.
   const durabilityStatus = useAutomergeStatus((state) => state.status)
-  const status = effectiveSyncStatus(durabilityStatus, useRoutedRetriesInFlight())
+  // never "Synced" over edits a change of default version kept out
+  // (`syncBadgeStatus`); a click opens their review.
+  const keptEdits = useKeptEditsToReview()
+  const status = syncBadgeStatus(durabilityStatus, useRoutedRetriesInFlight(), keptEdits)
   const error = useAutomergeStatus((state) => state.error)
   // Test hook only — see the note on WorkspaceShell's ws-sync-status. `status`
   // is a durability latch with no workspace identity (and until 2026-10-16 it
@@ -245,19 +250,26 @@ function SyncState({ compact = false }: { compact?: boolean }) {
       ? CloudOff
       : status === 'error'
         ? AlertCircle
-        : Cloud
+        : status === 'review'
+          ? History
+          : Cloud
   return (
     <span
       id="sync-status"
       data-status={status}
       data-projected-workspace={projectedWorkspace ?? ''}
       data-boot-fallback={bootFallbackActive ? 'true' : undefined}
-      title={error ?? (bootFallbackActive ? t('layoutChrome.bottomBar.sync.localFallback') : undefined)}
+      title={error ?? (status === 'review' ? t('layoutChrome.bottomBar.sync.reviewTitle', { count: keptEdits }) : bootFallbackActive ? t('layoutChrome.bottomBar.sync.localFallback') : undefined)}
+      role={status === 'review' ? 'button' : undefined}
+      tabIndex={status === 'review' ? 0 : undefined}
+      onClick={status === 'review' ? requestReview : undefined}
+      onKeyDown={status === 'review' ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); requestReview() } } : undefined}
       className={cn(
         'inline-flex shrink-0 items-center gap-1 text-[11px] text-fg-subtle',
         (status === 'connecting' || status === 'saving') && 'text-accent',
         status === 'offline' && 'text-warning-text',
         status === 'error' && 'text-error-text',
+        status === 'review' && 'cursor-pointer font-semibold text-warning-text hover:underline',
       )}
     >
       <Icon
@@ -270,7 +282,7 @@ function SyncState({ compact = false }: { compact?: boolean }) {
       {/* 'error' is the ONE status a user must be able to READ. In compact
           mode every label is sr-only, so a boot that died on a document would
           leave nothing on screen; an error keeps its words at every width. */}
-      <span className={compact && status !== 'error' ? 'sr-only' : undefined}>{status === 'connecting'
+      <span className={compact && status !== 'error' && status !== 'review' ? 'sr-only' : undefined}>{status === 'connecting'
         ? t('layoutChrome.bottomBar.sync.connecting')
         : status === 'saving'
           ? t('layoutChrome.bottomBar.sync.saving')
@@ -278,7 +290,9 @@ function SyncState({ compact = false }: { compact?: boolean }) {
             ? t('layoutChrome.bottomBar.sync.offline')
             : status === 'error'
               ? t('layoutChrome.bottomBar.sync.error')
-              : t('layoutChrome.bottomBar.sync.synced')}</span>
+              : status === 'review'
+                ? t('layoutChrome.bottomBar.sync.review')
+                : t('layoutChrome.bottomBar.sync.synced')}</span>
     </span>
   )
 }
@@ -554,12 +568,17 @@ export function TagPerspectiveBar() {
   }, [activeTagGroupId, createdTagIds, diagramTagSnapshots, orgId, tags])
   const pinned = useMemo(() => new Set(pinnedTagIds), [pinnedTagIds])
   const hidden = useMemo(() => new Set(hiddenTagIds), [hiddenTagIds])
+  const hasExpandedContent = mode === 'full' && bottomTab !== null
   const barLayout = resolvePerspectiveBarLayout(
     viewportWidth,
     leftSidebarOpen,
     rightSidebarOpen,
     canvasViewMode,
+    // Only an expanded bar reaches the 3D toolbar above the zoom controls.
+    canvasViewMode === '3d' && hasExpandedContent ? 560 : undefined,
   )
+  // With both panels open the camera controls wrap to a second 32px row plus a 2px gap.
+  const cameraClearance = canvasViewMode === '3d' && leftSidebarOpen && rightSidebarOpen && 'max-lg:-translate-y-[34px]'
   const managedValues = useMemo(() => ({
     technology: collectDiagramFacetValues([...diagramObjects, ...diagramConnections], 'technology').map((value) => ({
       ...value,
@@ -584,7 +603,6 @@ export function TagPerspectiveBar() {
   const activeHiddenIds = bottomTab === 'tags'
     ? hiddenTagIds
     : activeManagedKind ? managedInteractions[activeManagedKind].hiddenIds : []
-  const hasExpandedContent = mode === 'full' && bottomTab !== null
   const barWidth = hasExpandedContent
     ? Math.min(720, barLayout.availableWidth)
     : 'fit-content'
@@ -878,7 +896,10 @@ export function TagPerspectiveBar() {
         title={t('layoutChrome.bottomBar.showPerspectives')}
         onClick={() => setMode('full')}
         style={{ left: barLayout.left, bottom: barLayout.bottom }}
-        className="absolute z-20 flex h-[46px] w-[46px] items-center justify-center rounded-[15px] border border-line bg-surface-100 text-fg-secondary shadow-xl transition-[left,background-color,color] hover:bg-surface-50 hover:text-fg"
+        className={cn(
+          'absolute z-20 flex h-[46px] w-[46px] items-center justify-center rounded-[15px] border border-line bg-surface-100 text-fg-secondary shadow-xl transition-[left,background-color,color] hover:bg-surface-50 hover:text-fg',
+          cameraClearance,
+        )}
       >
         <Layers3 className="h-[18px] w-[18px]" aria-hidden="true" />
       </button>
@@ -896,7 +917,10 @@ export function TagPerspectiveBar() {
           width: barWidth,
           maxWidth: barLayout.availableWidth,
         }}
-        className="absolute z-20 flex min-w-0 flex-col gap-2 overflow-hidden rounded-[14px] border border-line bg-surface-100/95 p-2 pr-5 shadow-lg backdrop-blur-sm transition-[bottom,left,width,max-width] duration-300 ease-out"
+        className={cn(
+          'absolute z-20 flex min-w-0 flex-col gap-2 overflow-hidden rounded-[14px] border border-line bg-surface-100/95 p-2 pr-5 shadow-lg backdrop-blur-sm transition-[bottom,left,width,max-width] duration-300 ease-out',
+          cameraClearance,
+        )}
       >
         <button
           type="button"

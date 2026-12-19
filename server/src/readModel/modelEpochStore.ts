@@ -163,6 +163,10 @@ export async function ensureModelEpochSchema(db: Queryable): Promise<void> {
   // owner's next pass under its fence — durable, and seen by whichever cell
   // owns the workspace, not only the one that answered the route.
   await db.query(`ALTER TABLE read_model_model_epoch_docs ADD COLUMN IF NOT EXISTS revive_requested_at TIMESTAMPTZ`)
+  // the storage fingerprint at which a superseded source was last found
+  // UNCHANGED since its cursor, bound to that cursor (`unchangedSourceKey`),
+  // so the forwarder skips it without loading it (`modelEpochForwarder.ts`).
+  await db.query(`ALTER TABLE read_model_model_epoch_docs ADD COLUMN IF NOT EXISTS unchanged_storage_key TEXT`)
   await db.query(`ALTER TABLE read_model_model_epoch_forwards
     ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS last_error TEXT,
@@ -393,6 +397,30 @@ export async function storageDocument(db: Queryable, documentId: string): Promis
   for (const row of rows) doc = A.loadIncremental(doc, new Uint8Array(row.data))
   return doc
 }
+
+/**
+ * a fingerprint of a document's stored CONTENT chunks — each one's key
+ * and `updated_at`, never its bytes — so "has storage changed" is answered
+ * without loading the document. Any save adds a chunk key or rewrites one
+ * (`updated_at = NOW()` on every upsert, `automergeStorage.ts`), and a chunk
+ * compaction replaces keys: either changes the fingerprint, which can only
+ * cost a load, never skip one. Null when storage holds no content chunk under
+ * the document's own id (a lazy version copy, say): no fingerprint, the caller
+ * loads.
+ */
+export async function storageChunkFingerprint(db: Queryable, documentId: string): Promise<string | null> {
+  const { rows } = await db.query<{ digest: string | null }>(
+    `SELECT md5(string_agg(key || '@' || updated_at::text, '|' ORDER BY key)) AS digest FROM automerge_storage
+      WHERE split_part(key, '/', 1) = $1 AND split_part(key, '/', 2) IN ('snapshot', 'incremental')`,
+    [documentId])
+  return rows[0]?.digest ?? null
+}
+
+/** the key under which a source was found unchanged — its storage
+ * fingerprint AND the cursor it was compared with, so a cursor moved by any
+ * writer (a forward, a revival) is never skipped on a stale record. */
+export const unchangedSourceKey = (fingerprint: string, cursor: readonly string[]) =>
+  `${fingerprint}#${[...cursor].sort().join(',')}`
 
 /** The DURABLE heads of a document ({@link storageDocument}). Null when
  * storage holds none. */

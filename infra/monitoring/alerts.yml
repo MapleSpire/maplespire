@@ -197,6 +197,62 @@ groups:
             does not assert a mismatch. See
             https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/sync-cell-ownership.md#router-observability.
 
+      - alert: SyncRouterDirectoryNotLoaded
+        expr: maplespire_sync_router_directory_state{job="sync-ws-router"} == 0
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "The WebSocket router has never loaded its workspace directory"
+          description: >-
+            Every WebSocket upgrade is refused with 503 until the first complete
+            read. Check that the router reaches PostgreSQL. See
+            docs/infrastructure/sync-cell-ownership.md#router-observability.
+
+      - alert: SyncRouterDirectoryUnconfirmed
+        expr: maplespire_sync_router_directory_state{job="sync-ws-router"} == 2
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "The WebSocket router's workspace directory is not being confirmed"
+          description: >-
+            No confirmation for five minutes: PostgreSQL is most likely down or
+            refusing the router. Moving aliases are read from PostgreSQL on every
+            upgrade, or refused when it does not answer. See
+            docs/infrastructure/sync-cell-ownership.md#router-observability.
+
+      - alert: SyncRouterDirectoryListenerFlapping
+        expr: increase(maplespire_sync_router_directory_listener_losses_total{job="sync-ws-router"}[10m]) > 5
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "The WebSocket router keeps replacing its notification connection"
+          description: >-
+            It reconnects and reads the whole directory each time. Most likely
+            its heartbeats do not come back (a pooler in transaction mode: LISTEN
+            needs a direct connection), or something closes the connection. See
+            docs/infrastructure/sync-cell-ownership.md#router-observability.
+
+      - alert: SyncRouterDirectoryMisses
+        expr: |
+          sum by (job, instance) (rate(maplespire_sync_router_directory_misses_total{job="sync-ws-router"}[5m])) > 1
+          and
+          sum by (job, instance) (rate(maplespire_sync_router_directory_misses_total{job="sync-ws-router"}[5m]))
+            > 0.05 * sum by (job, instance) (rate(maplespire_sync_router_admissions_total{job="sync-ws-router"}[5m]))
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "The WebSocket router keeps reading PostgreSQL to admit connections"
+          description: >-
+            More than one upgrade a second, and more than 5 percent of them, needed
+            PostgreSQL for fifteen minutes. Tabs left open on merged or deleted
+            versions retry for ever and each is a miss; otherwise look for lost
+            notifications. See
+            docs/infrastructure/sync-cell-ownership.md#router-observability.
+
   # The rule that is not an alert: it fires ALWAYS, by construction, and the
   # thing anybody acts on is its ABSENCE.
   #
@@ -373,7 +429,8 @@ groups:
       # The threshold is a SERIES, not a number: each phase's budget is derived
       # from BACKUP_DRILL_INTERVAL_HOURS, _DEADLINE_HOURS and
       # _ABORT_GRACE_SECONDS by the process that is running them, so raising the
-      # cadence cannot leave a stale literal here.
+      # cadence cannot leave a stale literal here. `waiting_for_database` is the
+      # exception: its budget is a chosen constant (schedulerHeartbeat.ts).
       #
       # Both operands come from the subject, so this rule AGREES with whatever
       # the configuration says. What bounds it is not in this
@@ -409,7 +466,12 @@ groups:
             end the process, so a `pg_dump` may still hold the advisory lock;
             `sleeping` means the timer never fired; `starting` means `mkdir` on
             the bundle volume never returned; `boot_sweep` means the orphan
-            sweep outlived its own ceiling. There is deliberately no `stopping`
+            sweep outlived its own ceiling; `waiting_for_database` is not a
+            stuck loop: no connection to PostgreSQL could be made for that
+            long (down, or a URL, password or TLS setting the client refuses).
+            The last `backup.drill_waiting_for_database` log line says which,
+            and the drill starts by itself once the database answers.
+            There is deliberately no `stopping`
             case — see the comment above. Restarting the container is safe: the
             advisory lock is session-scoped and dies with the backend.
           runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/backup-drill.md

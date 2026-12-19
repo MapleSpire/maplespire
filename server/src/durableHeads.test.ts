@@ -160,7 +160,8 @@ describe('durable Automerge head acknowledgements', () => {
     expect(result).toEqual([
       { documentId: owned.documentId, durable: true },
       { documentId: crossWorkspace.documentId, durable: false },
-      { documentId: notArrived.documentId, durable: false },
+      // This Repo has no storage: what it holds is all it has.
+      { documentId: notArrived.documentId, durable: false, missing: true },
     ])
   })
 
@@ -271,7 +272,8 @@ describe('durable Automerge head acknowledgements', () => {
         { documentId: stored.documentId, heads: [someHead] },
       ])
       expect(performance.now() - started).toBeLessThan(500)
-      expect(result).toEqual([{ documentId: stored.documentId, durable: false }])
+      // Read whole, storage included: proved absent.
+      expect(result).toEqual([{ documentId: stored.documentId, durable: false, missing: true }])
     }, 15_000)
 
     // Measured 2026-10-18: `Repo.flush` skips an id whose query
@@ -385,5 +387,64 @@ describe('durable Automerge head acknowledgements', () => {
       expect(result).toEqual([{ documentId: absent.documentId, durable: false }])
       expect(flush).not.toHaveBeenCalled()
     }, 15_000)
+  })
+
+  // the default-version placement work (correctness review B2): a repoint writes over the new version only
+  // what the old one is PROVED to lack. `durable: false` alone also answers
+  // what the request could not tell.
+  describe('missing: the document was read and the heads are not in it', () => {
+    const someHead = 'b'.repeat(64)
+
+    it('is not said of a document whose storage read outlasted the request', async () => {
+      const storage = new HangingStorageAdapter()
+      const absent = new Repo({ network: [] }).create({ value: 2 })
+      const repo = await repoWithSilentPeer(storage)
+      const result = await acknowledgeDurableHeads(repo, permitAll([absent.documentId]), WORKSPACE, [
+        { documentId: absent.documentId, heads: [someHead] },
+      ])
+      expect(result).toEqual([{ documentId: absent.documentId, durable: false }])
+    }, 15_000)
+
+    it('is not said of a document with no content here, nor of one outside the workspace', async () => {
+      const repo = await repoWithSilentPeer(new MemoryStorageAdapter())
+      const elsewhere = repo.create({ value: 1 })
+      const absent = new Repo({ network: [] }).create({ value: 2 })
+      const result = await acknowledgeDurableHeads(repo, permitAll([absent.documentId]), WORKSPACE, [
+        { documentId: absent.documentId, heads: [someHead] },
+        { documentId: elsewhere.documentId, heads: [someHead] },
+      ])
+      expect(result).toEqual([
+        { documentId: absent.documentId, durable: false },
+        { documentId: elsewhere.documentId, durable: false },
+      ])
+    }, 15_000)
+
+    it('is not said while storage is still being read, even of a document another source made ready', async () => {
+      const real = new Repo({ network: [] })
+      const handle = real.create({ value: 1 })
+      // The query as a browser's sync can leave it: ready from the network,
+      // storage still reading what may hold the heads.
+      const state = { state: 'ready', handle, sources: { storage: 'pending', 'automerge-sync': 'ready' } }
+      const repo = { findWithProgress: () => ({ peek: () => state, subscribe: () => () => undefined }), flush: vi.fn() }
+      const result = await acknowledgeDurableHeads(repo as never, permitAll([handle.documentId]), WORKSPACE, [
+        { documentId: handle.documentId, heads: [someHead] },
+      ])
+      expect(result).toEqual([{ documentId: handle.documentId, durable: false }])
+      state.sources.storage = 'ready'
+      const read = await acknowledgeDurableHeads(repo as never, permitAll([handle.documentId]), WORKSPACE, [
+        { documentId: handle.documentId, heads: [someHead] },
+      ])
+      expect(read, 'control: the same document once storage was read').toEqual([{ documentId: handle.documentId, durable: false, missing: true }])
+    })
+
+    it('is not said when the heads are there', async () => {
+      const repo = new Repo({ network: [] })
+      const held = repo.create({ value: 1 })
+      vi.spyOn(repo, 'flush').mockResolvedValue()
+      const result = await acknowledgeDurableHeads(repo, permitAll([held.documentId]), WORKSPACE, [
+        { documentId: held.documentId, heads: getHeads(held.doc()!) },
+      ])
+      expect(result).toEqual([{ documentId: held.documentId, durable: true }])
+    })
   })
 })

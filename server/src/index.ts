@@ -26,11 +26,12 @@ import type { Request, Response } from 'express'
 import cors from 'cors'
 import compression from 'compression'
 import type { DocumentId, Repo } from '@automerge/automerge-repo'
-import { lifecycleApplyPool, pool, readModelPool, storageWritePool, syncCellPool } from './db.js'
+import { defaultVersionPool, lifecycleApplyPool, pool, readModelPool, storageWritePool, syncCellPool } from './db.js'
 import { envNumber } from './envNumber.js'
 import { runMigrations, withMigrationLock } from './db/migrations.js'
 import { poolMeterSnapshots } from './db/poolMeter.js'
 import { schemaMigrations } from './db/schemaMigrations.js'
+import { isSharedRootUrlRefusal } from './db/versionsRootUrlUnique.js'
 import { registerThemeRoutes } from './themeRoutes.js'
 import {
   createShare, getShare, listShares, revokeShare, bumpViewCount, validateCreateShare,
@@ -51,8 +52,8 @@ import { mintDocumentIdBytes, encodeMintedIdForWire } from './rbac/documentIdMin
 import { SummaryForkUnsupportedError } from './forkRoot.js'
 
 import {
-  canonicalWorkspaceKey, checkWorkspaceAccess, sessionOrgId, requireLandscapeInOrg,
-  requirePlatformAdminAtStageOn, requireLandscapeWrite, requireVersionWrite, requireOrgAdmin,
+  canonicalWorkspaceKey, checkWorkspaceAccess, sessionOrgId, requireLandscapeInOrg, askedDefaultVersion,
+  requirePlatformAdminAtStageOn, requireLandscapeWrite, requireVersionWrite, requireOrgAdmin, refuseLandscapeMutation,
   workspaceAccessForRequest, workspaceAccessEnforced,
 } from './rbac/workspaceGate.js'
 import { computeDraftChanges } from './draft/changes.js'
@@ -151,6 +152,7 @@ import {
 } from './maintenance/staticBaselineCompactionQueue.js'
 import { reportStaticBaselineCompaction, summarizeStaticCompaction } from './readModel/staticBaselineCompaction.js'
 import { applyStaticBaselineCompaction, summarizeStaticCompactionApply } from './readModel/staticBaselineCompactionApply.js'
+import { staticEpochSweepWorkspaces } from './readModel/staticModelEpoch.js'
 import { scheduleDailyAt } from './scheduler.js'
 import { gcOrphanedDocs } from './gc.js'
 import {
@@ -356,6 +358,7 @@ import { createWorkspaceHttpRouting } from './syncCells/workspaceHttpRoute.js'
 import { aiToolRelayMetricSamples, aiToolRelaySnapshot } from './syncCells/aiToolCallRelay.js'
 import { referenceIntegrityApplies } from './syncCells/workspaceRouteExtractors.js'
 import { WriteAuthorityUnavailableError } from './syncCells/writeAuthority.js'
+import { DraftCannotBeDefaultError } from './syncCells/defaultVersionWrite.js'
 import { placeMergeWrite, writeAuthorityRefusal } from './syncCells/mergePlacement.js'
 import {
   admitRepoMaintenance,
@@ -1200,8 +1203,9 @@ type Handler = (req: express.Request, res: express.Response) => Promise<void>
 // A `function` declaration and not a `const`: four call sites above this line
 // rely on hoisting, and `const` turns them into TS2448 at build time.
 function route(handler: Handler): express.RequestHandler {
-  // Counted until the handler's PROMISE settles — not its response, not its
-  // socket: a handler can keep writing after either.
+  // Counted until the handler's PROMISE settles, whatever became of its socket:
+  // a handler can keep writing after it — and until its
+  // response settles too.
   // And one that begins after the HTTP step sealed the census does not run:
   // 503, retryable.
   return routeHandler<express.Request, express.Response>(holdHandler(inFlightHandlers, handler))
@@ -1264,6 +1268,10 @@ let automergeConnectionRegistry: ConnectionRegistry | null = null
 /** the EVENT-DRIVEN forward pass, set where the epoch
  * sweep is wired (it runs the same pass), read by the durable-heads route. */
 let modelEpochForwardTrigger: ForwardTrigger | null = null
+/** a static compaction pass in RECOVERY mode for one workspace (set
+ * where the static compaction queue is built; null before, or without it).
+ * The epoch sweep calls it for a static roll left in flight. */
+let recoverStaticModelEpoch: ((key: WorkspaceKey) => Promise<void>) | null = null
 /** How long the durable-heads route waits for a pass it triggered before it
  * answers again (inside a hopping tab's 2 s latch). */
 const FORWARD_TRIGGER_WAIT_MS = 1_500
@@ -3017,7 +3025,9 @@ async function migrateWithRetry(attempts = 20, delayMs = 1500): Promise<void> {
       }))
       return
     } catch (err) {
-      if (i === attempts) throw err
+      // Twins on versions.root_url are an operator decision, not a database
+      // that is not ready yet: fail now, with the twins named.
+      if (i === attempts || isSharedRootUrlRefusal(err)) throw err
       console.log(`Postgres not ready (attempt ${i}/${attempts}); retrying in ${delayMs}ms…`)
       await new Promise((r) => setTimeout(r, delayMs))
     }
@@ -3401,6 +3411,7 @@ async function main() {
         await syncCellPool.end().catch((error) => console.warn('[server] sync-cell Postgres pool shutdown failed:', error))
         await lifecycleApplyPool.end().catch((error) => console.warn('[server] lifecycle-apply Postgres pool shutdown failed:', error))
         await storageWritePool.end().catch((error) => console.warn('[server] storage-write Postgres pool shutdown failed:', error))
+        await defaultVersionPool.end().catch((error) => console.warn('[server] default-version Postgres pool shutdown failed:', error))
       },
       exit: (code) => process.exit(code),
     })
@@ -3740,7 +3751,10 @@ async function main() {
       // error the bit is OMITTED, never answered false.
       const epochs = await modelEpochCapability.get(canonical)
       const heldMs = Date.now() - askedAt
-      res.json({ documents: acknowledged, ...(epochs === undefined ? {} : { epochs }) })
+      // the default-version carry work (G1): a tab that follows the default asks (`default=1`) which
+      // version it is now (`askedDefaultVersion`), on its own bounded pool.
+      const defaultVersionId = await askedDefaultVersion(defaultVersionPool, req.query, canonical.landscapeId)
+      res.json({ documents: acknowledged, ...(epochs === undefined ? {} : { epochs }), ...(defaultVersionId === undefined ? {} : { defaultVersionId }) })
       // after the answer, so the meta lookup never sits in a latch.
       void recordDurableHeadsTelemetry({
         acknowledged, workspace: canonical,
@@ -3962,8 +3976,8 @@ async function main() {
 
   app.post('/api/landscapes/:landscapeId/versions', async (req, res) => {
     try {
-      if (!(await requireLandscapeInOrg(pool, req, res, req.params.landscapeId))) return
-      if (!(await requireLandscapeWrite(pool, req, res, req.params.landscapeId))) return
+      // The gates of `create_version` too (AI tools).
+      if (await refuseLandscapeMutation(pool, req, res, req.params.landscapeId)) return
       const label = typeof req.body?.label === 'string' ? req.body.label : ''
       if (!label.trim()) { res.status(400).json({ error: 'label required' }); return }
       const forkFromVersionId =
@@ -3997,14 +4011,18 @@ async function main() {
 
   app.put('/api/landscapes/:landscapeId/default-version', async (req, res) => {
     try {
-      if (!(await requireLandscapeInOrg(pool, req, res, req.params.landscapeId))) return
-      if (!(await requireLandscapeWrite(pool, req, res, req.params.landscapeId))) return
+      // The gates of `set_default_version` too (AI tools).
+      if (await refuseLandscapeMutation(pool, req, res, req.params.landscapeId)) return
       const versionId = typeof req.body?.versionId === 'string' ? req.body.versionId : ''
       const ok = await setDefaultVersion(req.params.landscapeId, versionId)
       if (!ok) { res.status(404).json({ error: 'Version not found in landscape' }); return }
       res.json({ success: true })
     } catch (err) {
+      // a refusal of the request, not a failure; nothing to log.
+      if (err instanceof DraftCannotBeDefaultError) { res.status(err.status).json({ error: err.message, code: err.code }); return }
+      // Logged first: the 503 names the refusal, only `cause` says what failed.
       console.error('Set default version error:', err)
+      if (sendDependencyOutage(res, err)) return
       res.status(500).json({ error: 'Failed to set default version' })
     }
   })
@@ -4081,11 +4099,11 @@ async function main() {
 
   app.post('/api/landscapes/:landscapeId/drafts', async (req, res) => {
     try {
-      if (!(await requireLandscapeInOrg(pool, req, res, req.params.landscapeId))) return
       // A draft only makes sense for someone who could contribute it back —
       // and its forked scope inherits the same grants, so a read-only user
-      // couldn't even edit the draft they created.
-      if (!(await requireLandscapeWrite(pool, req, res, req.params.landscapeId))) return
+      // couldn't even edit the draft they created. The gates of `create_draft`
+      // too (AI tools).
+      if (await refuseLandscapeMutation(pool, req, res, req.params.landscapeId)) return
       const label = typeof req.body?.label === 'string' ? req.body.label : ''
       if (!label.trim()) { res.status(400).json({ error: 'label required' }); return }
       // `deep: true` asks a summary parent for a DEEP draft (its
@@ -4172,20 +4190,17 @@ async function main() {
   // (409 + the conflicts) when the live model changed the same things the draft did.
   app.post('/api/landscapes/:landscapeId/drafts/:draftId/merge', async (req, res) => {
     try {
-      if (!(await requireLandscapeInOrg(pool, req, res, req.params.landscapeId))) return
       // Merging writes the draft's changes INTO ITS PARENT version — gate on
       // write access to that parent (a version-scoped write grant suffices;
-      // an unknown draft falls through for applyMerge's own 404).
+      // an unknown draft falls through for applyMerge's own 404). The gates of
+      // `merge_draft` too (AI tools). The org gate now runs after this read,
+      // which only names a parent; it answered nothing before either.
       const { rows: draftRows } = await pool.query<{ parent_version_id: string | null }>(
         `SELECT parent_version_id FROM versions WHERE id = $1 AND landscape_id = $2 AND kind = 'draft'`,
         [req.params.draftId, req.params.landscapeId]
       )
       const parentVersionId = draftRows[0]?.parent_version_id
-      if (parentVersionId) {
-        if (!(await requireVersionWrite(pool, req, res, req.params.landscapeId, parentVersionId))) return
-      } else if (!(await requireLandscapeWrite(pool, req, res, req.params.landscapeId))) {
-        return
-      }
+      if (await refuseLandscapeMutation(pool, req, res, req.params.landscapeId, parentVersionId)) return
       // THE AUTHORITY TO WRITE THE PARENT, AND THE ROOT REPAIRS, IN ONE PLACE.
       // The ordering, the rotation witness and the refusal's wording all live
       // in `syncCells/mergePlacement.ts`, because `index.ts` exports nothing and
@@ -4882,7 +4897,21 @@ async function main() {
           if (sweeping || readiness.shuttingDown) return
           sweeping = true
           void (async () => {
-            for (const key of periodicSweepWorkspaces(sweepWorkspaces(), metaOnlyWorkspaces())) {
+            // the static-plane epoch (architect lens): the static workspaces with an epoch of
+            // their own that this cell owns; a roll left in flight is
+            // recovered first (its swap-to-root window), not at the next
+            // daily slot.
+            const staticEpochs: WorkspaceKey[] = []
+            try {
+              for (const { key, inFlight } of await staticEpochSweepWorkspaces(pool)) {
+                if (!syncCellOwnership!.owns(key)) continue
+                staticEpochs.push(key)
+                if (inFlight && recoverStaticModelEpoch) await recoverStaticModelEpoch(key)
+              }
+            } catch (error) {
+              console.error(`[model-epoch] static epoch workspaces: ${error instanceof Error ? error.message : String(error)}`)
+            }
+            for (const key of periodicSweepWorkspaces([...sweepWorkspaces(), ...staticEpochs], metaOnlyWorkspaces())) {
               try {
                 const outcome = await epochPasses.periodicSweep(key) as Awaited<ReturnType<typeof sweepModelEpochs>>
                 if (outcome.outcome === 'swept') console.log(`[model-epoch] sweep ${key.landscapeId}/${key.versionId}: ${JSON.stringify(outcome)}`)
@@ -5313,6 +5342,55 @@ async function main() {
         minimum: 60_000,
         maximum: 86_400_000,
       })
+      // `apply` folds; `report` only FINISHES a fold a crash
+      // left committed, then plans. Owner decision: either mode
+      // recovers a ModelMeta epoch roll left in flight; only `apply` rolls.
+      // the ModelMeta epoch on the static plane, under the same
+      // `AM_MODEL_EPOCHS` and period as the ordinary plane (off by default).
+      // Recovery of a roll in flight runs in every mode; a roll only in
+      // `apply`. A failed pass is handed back and retried after the queue's
+      // `retryAfterMs`. Kept out of the call below so that call stays inside
+      // the QA5-W1 wiring gate's window (lifecycleApplyLockCallers.test.ts).
+      const staticCompactionEpoch = () => ({
+        enabled: modelEpochs.enabled, periodDays: modelEpochs.periodDays, instanceId: currentProcessBootId(),
+        follow: async () => {
+          if (staticDeltaProjector && !(await staticDeltaProjector.followModelMetaRepoint())) {
+            console.warn('[static-baseline-compaction] the static projector did not follow the new ModelMeta (stopped, or past its ceiling); its descriptor reload will')
+          }
+        },
+        log: (event: { alert?: boolean }) => (event.alert ? console.error : console.log)(JSON.stringify(event)),
+      })
+      // What both calls below share. Each call stays inline, with its pools and
+      // its mode: the wiring gates read them there (QA5-W1 in
+      // lifecycleApplyLockCallers.test.ts, scripts/maintenance-wiring.test.mjs,
+      // staticBaselineDoors.qa.integration.test.ts).
+      const staticCompactionShared = (workspace: WorkspaceKey): Pick<Parameters<typeof applyStaticBaselineCompaction>[0], 'staticFence' | 'release' | 'epoch' | 'log'> => ({
+        staticFence: () => staticDeltaProjector?.modelEpochFence(workspace) ?? null,
+        // every handle the pass made resident goes back through the
+        // residency (leases, peers, unsaved writes respected).
+        release: async (documentId, handle) => automergeResidency?.evict(documentId, handle) ?? false,
+        epoch: staticCompactionEpoch(),
+        log: (line) => console.log(line),
+      })
+      // the epoch sweep's recovery of a static roll left in flight, under
+      // the same job lock as the queue's pass, in RECOVERY mode (no fold, no
+      // new roll). Never throws: logged, and the next sweep retries.
+      recoverStaticModelEpoch = async (workspace) => {
+        try {
+          const outcome = await maintenanceCoordinator!.run(STATIC_BASELINE_COMPACTION_JOB,
+            async () => await applyStaticBaselineCompaction({
+              db: pool, lockDb: lifecycleApplyPool, storage: new PostgresStorageAdapter({ db: pool }), repo, workspace,
+              recoverOnly: true,
+              ...staticCompactionShared(workspace),
+            }), { workspace })
+          if (outcome.status !== 'completed') return
+          const applied = outcome.value
+          console.log(`[static-baseline-compaction] epoch recovery ${workspace.landscapeId}/${workspace.versionId}: ${summarizeStaticCompactionApply(applied)}`)
+          if (applied.epoch) afterEpochRoll(workspace, applied.epoch)
+        } catch (error) {
+          console.error(`[static-baseline-compaction] epoch recovery ${workspace.landscapeId}/${workspace.versionId} failed: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
       const staticBaselineCompactionQueue = createStaticBaselineCompactionQueue({
         queue: staticBaselineCompactionDueWorkSeam(pool, syncCellOwnershipConfig().cellId),
         mode: () => staticBaselineCompactionMode(),
@@ -5321,13 +5399,10 @@ async function main() {
           const outcome = await maintenanceCoordinator!.run(
             STATIC_BASELINE_COMPACTION_JOB,
             async () => {
-              // `apply` folds; `report` only FINISHES a fold
-              // a crash left committed, then plans.
               const applied = await applyStaticBaselineCompaction({
                 db: pool, lockDb: lifecycleApplyPool, storage: new PostgresStorageAdapter({ db: pool }), repo, workspace,
-                staticFence: () => staticDeltaProjector?.modelEpochFence(workspace) ?? null,
                 recoverOnly: !apply,
-                log: (line) => console.log(line),
+                ...staticCompactionShared(workspace),
               })
               if (apply) return { applied, report: null }
               const report = await reportStaticBaselineCompaction({ db: pool, storage: new PostgresStorageAdapter({ db: pool }), workspace })
@@ -5337,6 +5412,9 @@ async function main() {
           )
           if (outcome.status !== 'completed') return { ran: false, reason: outcome.status }
           const { applied, report } = outcome.value
+          // S9: forward right after a static roll or a
+          // recovered one, and the epoch capability is known.
+          if (applied.epoch) afterEpochRoll(workspace, applied.epoch)
           if (!report) {
             return {
               ran: true, outcome: applied.outcome,
@@ -5359,6 +5437,7 @@ async function main() {
         })
       }, staticBaselineCompactionTickMs)
       maintenanceScheduleStops.push(() => clearInterval(staticBaselineCompactionTimer))
+      maintenanceScheduleStops.push(() => { recoverStaticModelEpoch = null })
 
       // the asynchronous summary copy (`readModel/versionCopy.ts`),
       // queued maintenance under the per-workspace exclusion of the COPY: any cell runs it — it writes ids minted for the copy through

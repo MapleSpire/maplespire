@@ -49,6 +49,7 @@ vi.mock('./bridge', () => ({
   })),
 }))
 vi.mock('./repo', () => ({
+  activeDocumentShare: { withhold: vi.fn() },
   forgetWorkspace: vi.fn(() => {}),
   routeWorkspaceNetwork: vi.fn(async () => {
     if (mocks.routeDelayMs) await new Promise((resolve) => setTimeout(resolve, mocks.routeDelayMs))

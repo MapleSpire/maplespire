@@ -14,7 +14,6 @@
 
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
-import type { Pool } from 'pg'
 import type { WorkspaceKey } from '../rbac/docScope.js'
 import { rejectUpgrade } from '../auth/wsAuth.js'
 import { workspacePartition } from './assignment.js'
@@ -24,22 +23,43 @@ import {
   type ProxiedWorkspaceTunnel,
   type UpgradeSocket,
 } from './upgradeProxy.js'
-import { createSingleFlightWorkspaceRouteResolver, parseWorkspaceRoute } from './workspaceRoute.js'
+import { WorkspaceDirectoryLoadingError } from './workspaceDirectory.js'
+import { WorkspacePlacementLoadingError } from './workspacePlacement.js'
+import { parseWorkspaceRoute } from './workspaceRoute.js'
 import { createRouterMetrics, type RouterAdmissionOutcome, type RouterMetricsSnapshot } from './routerMetrics.js'
 
 export interface OwnerAwareWsRouterOptions {
-  db: Pool
   partitionCount: number
   sourceId?: string
-  resolveWorkspace?: (db: Pool, requested: WorkspaceKey) => Promise<WorkspaceKey | null>
+  /** The in-memory directory. This handler is given NO database handle:
+   * a PostgreSQL query per connection cannot come back without changing this
+   * type, and `routerAdmissionSql.test.ts` fails if it does. */
+  resolveWorkspace: (requested: WorkspaceKey) => WorkspaceKey | null | Promise<WorkspaceKey | null>
   partitionOf?: (workspace: WorkspaceKey, partitionCount: number) => number
+  /** The resident partition -> owner map. Null means "not known here",
+   * never "no owner": `resolveOwner` is then asked. */
+  residentOwner: (partition: number) => SyncCellOwnerRoute | null
   resolveOwner: (partition: number) => Promise<SyncCellOwnerRoute | null>
+  /** Re-reads placement after a cell refused a routed upgrade; never rejects. */
+  refreshPlacement: () => Promise<void>
   proxyUpgrade?: typeof proxyWorkspaceUpgrade
   ownerRecheckMs?: number
   ownerRouteCacheMs?: number
   now?: () => number
   /** Monotonic milliseconds for telemetry; independent of the route-cache clock. */
   metricsNow?: () => number
+}
+
+/** How long a refused upgrade waits for a newer placement before it goes on
+ * with the one it has: PostgreSQL being down must not hold the browser for the
+ * pool's whole connection timeout. */
+const PLACEMENT_REFRESH_WAIT_MS = 1_000
+
+async function waitAtMost(work: Promise<void>, milliseconds: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([work, new Promise<void>((resolve) => { timer = setTimeout(resolve, milliseconds) })])
+  } finally { clearTimeout(timer) }
 }
 
 interface ActiveTunnel {
@@ -62,6 +82,21 @@ function sameOwner(left: SyncCellOwnerRoute | null, right: SyncCellOwnerRoute): 
     && left.token === right.token
     && left.advertiseUrl === right.advertiseUrl,
   )
+}
+
+/** The refused upgrade needs an answer newer than the one it was sent with, so
+ * this one has no cache; refusals that arrive together share one read. */
+function createFreshOwnerResolver(
+  resolveOwner: (partition: number) => Promise<SyncCellOwnerRoute | null>,
+): (partition: number) => Promise<SyncCellOwnerRoute | null> {
+  const inFlight = new Map<number, Promise<SyncCellOwnerRoute | null>>()
+  return (partition) => {
+    const existing = inFlight.get(partition)
+    if (existing) return existing
+    const pending = resolveOwner(partition).finally(() => { inFlight.delete(partition) })
+    inFlight.set(partition, pending)
+    return pending
+  }
 }
 
 function createAdmissionOwnerResolver(
@@ -250,7 +285,6 @@ function canonicalizeWorkspaceUrl(request: IncomingMessage, workspace: Workspace
  * creating a proxy loop through another cell.
  */
 export function createOwnerAwareWsUpgradeHandler(options: OwnerAwareWsRouterOptions): OwnerAwareWsUpgradeHandler {
-  const resolveWorkspace = options.resolveWorkspace ?? createSingleFlightWorkspaceRouteResolver()
   const proxyUpgrade = options.proxyUpgrade ?? proxyWorkspaceUpgrade
   const sourceId = options.sourceId ?? 'owner-aware-ws-router'
   const partitionOf = options.partitionOf ?? workspacePartition
@@ -280,9 +314,13 @@ export function createOwnerAwareWsUpgradeHandler(options: OwnerAwareWsRouterOpti
     configuredOwnerCacheMs,
     options.now ?? Date.now,
   )
+  const resolveFreshOwner = createFreshOwnerResolver(resolveOwner)
 
   const handler = async (request: IncomingMessage, socket: Duplex, head: Buffer): Promise<RouterAdmissionOutcome> => {
     const upgradeSocket = socket as UpgradeSocket
+    // Node takes its own error listener off an upgraded socket. Until the
+    // tunnel adds one, a browser that resets would be an uncaught exception.
+    upgradeSocket.on('error', () => upgradeSocket.destroy())
     if (stopped) {
       rejectUpgrade(upgradeSocket, 503)
       return 'rejected'
@@ -298,7 +336,7 @@ export function createOwnerAwareWsUpgradeHandler(options: OwnerAwareWsRouterOpti
     }
 
     try {
-      const workspace = await resolveWorkspace(options.db, parsed.workspace)
+      const workspace = await options.resolveWorkspace(parsed.workspace)
       if (stopped) {
         rejectUpgrade(upgradeSocket, 503)
         return 'rejected'
@@ -308,8 +346,8 @@ export function createOwnerAwareWsUpgradeHandler(options: OwnerAwareWsRouterOpti
         return 'rejected'
       }
 
-      const partition = partitionOf(workspace, options.partitionCount)
-      const owner = await resolveAdmissionOwner(partition)
+      let partition = partitionOf(workspace, options.partitionCount)
+      let owner = options.residentOwner(partition) ?? await resolveAdmissionOwner(partition)
       if (stopped || partitionOf(workspace, options.partitionCount) !== partition) {
         rejectUpgrade(upgradeSocket, 503)
         return 'rejected'
@@ -328,6 +366,50 @@ export function createOwnerAwareWsUpgradeHandler(options: OwnerAwareWsRouterOpti
       // This closes the small race where a moving `current` alias changes
       // between the router's lookup and the target cell's authorization.
       canonicalizeWorkspaceUrl(request, workspace)
+      let attempt = await tunnel(workspace, partition, owner, true)
+      if (attempt === 'retryable') {
+        // The cell is the judge: it refused, or it is gone. Retry once, and
+        // only if a fresh read names ANOTHER destination; the same one would
+        // refuse again, and the browser's own backoff is the right pace.
+        await waitAtMost(options.refreshPlacement(), PLACEMENT_REFRESH_WAIT_MS)
+        const nextPartition = partitionOf(workspace, options.partitionCount)
+        const nextOwner = await resolveFreshOwner(nextPartition)
+        if (stopped || socket.destroyed || !nextOwner?.advertiseUrl || nextOwner.partition !== nextPartition
+          || partitionOf(workspace, options.partitionCount) !== nextPartition
+          || (nextPartition === partition && sameOwner(nextOwner, owner))) {
+          rejectUpgrade(upgradeSocket, 503)
+          attempt = 'failed'
+        } else {
+          partition = nextPartition
+          owner = nextOwner
+          metrics.rerouted()
+          attempt = await tunnel(workspace, partition, owner, false)
+        }
+      }
+      const outcome = attempt === 'connected' ? 'connected' : 'failed'
+      console.log(JSON.stringify({
+        event: 'sync.router.route_result',
+        outcome,
+        assignedPartition: partition,
+      }))
+      return outcome
+    } catch (error) {
+      if (error instanceof WorkspaceDirectoryLoadingError || error instanceof WorkspacePlacementLoadingError) {
+        // Reported by the refresh that failed, not once per browser.
+        rejectUpgrade(upgradeSocket, 503, 1)
+        return 'rejected'
+      }
+      console.error('[sync-router] owner resolution failed:', error)
+      rejectUpgrade(upgradeSocket, 503)
+      return 'failed'
+    }
+
+    async function tunnel(
+      workspace: WorkspaceKey,
+      partition: number,
+      owner: SyncCellOwnerRoute,
+      mayRetry: boolean,
+    ): Promise<'connected' | 'failed' | 'retryable'> {
       const pendingController = new AbortController()
       const unregisterPending = tracker.registerPending(
         workspace,
@@ -336,14 +418,15 @@ export function createOwnerAwareWsUpgradeHandler(options: OwnerAwareWsRouterOpti
         () => pendingController.abort(),
       )
       let unregister: () => void = () => undefined
-      let proxied = false
+      let proxied: boolean
+      let retryable = false
       let retiredOnConnect = false
       try {
         proxied = await proxyUpgrade({
           request,
           socket: upgradeSocket,
           head,
-          advertiseUrl: owner.advertiseUrl,
+          advertiseUrl: owner.advertiseUrl ?? '',
           sourceCellId: sourceId,
           signal: pendingController.signal,
           onConnected: (tunnel) => {
@@ -356,21 +439,13 @@ export function createOwnerAwareWsUpgradeHandler(options: OwnerAwareWsRouterOpti
             unregister = tracker.register(workspace, partition, owner, tunnel)
           },
           onClosed: () => unregister(),
+          onRetryableFailure: () => { retryable = mayRetry; return mayRetry },
         })
       } finally {
         unregisterPending()
       }
-      const outcome = proxied && !retiredOnConnect ? 'connected' : 'failed'
-      console.log(JSON.stringify({
-        event: 'sync.router.route_result',
-        outcome,
-        assignedPartition: partition,
-      }))
-      return outcome
-    } catch (error) {
-      console.error('[sync-router] owner resolution failed:', error)
-      rejectUpgrade(upgradeSocket, 503)
-      return 'failed'
+      if (retryable) return 'retryable'
+      return proxied && !retiredOnConnect ? 'connected' : 'failed'
     }
   }
   const reconcileOwners = () => tracker.reconcile(resolveOwner)

@@ -21,7 +21,7 @@ const workspace = { landscapeId: 'L1', versionId: 'V1' }
 const owner = { partition: 0, cellId: 'cell-a', token: '7', advertiseUrl: 'http://cell-a:3001' }
 const url = '/automerge?landscapeId=L1&versionId=V1'
 function request(path = url) { return { url: path, headers: {} } as never }
-function socket() { return { write: vi.fn(() => true), destroy: vi.fn() } as never }
+function socket() { return { on: vi.fn(), write: vi.fn(() => true), destroy: vi.fn() } as never }
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>((done) => { resolve = done })
@@ -29,7 +29,7 @@ function deferred<T>() {
 }
 function make(options: Partial<OwnerAwareWsRouterOptions> = {}) {
   return createOwnerAwareWsUpgradeHandler({
-    db: {} as never, partitionCount: 1, ownerRecheckMs: 60_000,
+    residentOwner: () => null, refreshPlacement: async () => {}, partitionCount: 1, ownerRecheckMs: 60_000,
     resolveWorkspace: async () => workspace, resolveOwner: async () => owner,
     proxyUpgrade: async () => true, ...options,
   })
@@ -64,7 +64,7 @@ describe('router telemetry at the real upgrade handler', () => {
     const flight = handler(request(), socket(), Buffer.alloc(0))
     await started.promise
     expect(handler.metricsSnapshot()).toEqual({
-      admissions: { connected: 0, rejected: 0, failed: 0 }, ownerRefreshAgeSeconds: Number.NaN,
+      admissions: { connected: 0, rejected: 0, failed: 0 }, reroutes: 0, ownerRefreshAgeSeconds: Number.NaN,
     })
     const stop = handler.stop()
     read.resolve(owner)
@@ -161,5 +161,20 @@ describe('router exposition', () => {
       'maplespire_sync_router_admissions_total{outcome="rejected"} 0',
       'maplespire_sync_router_admissions_total{outcome="failed"} 0',
     ])
+  })
+
+  it('the exposition names each directory value', () => {
+    const samples = syncRouterMetricSamples('confirmed', { admissions: { connected: 0, rejected: 0, failed: 0 }, reroutes: 7, ownerRefreshAgeSeconds: 9 }, {
+      state: 'unconfirmed', generation: 1, landscapes: 11, activeVersions: 13, confirmationAgeMs: 4_000,
+      misses: { absent: 17, unconfirmed: 19 }, reads: { full: 23, targeted: 29, failed: 31 }, listenerLosses: 37 }, 500)
+    const value = (name: string) => samples.find((sample) => sample.name === `maplespire_sync_router_${name}`)!.values.map((entry) => entry.value)
+    expect(value('directory_state')).toEqual([2])
+    expect(value('directory_confirmation_age_seconds')).toEqual([4])
+    expect(value('directory_entries')).toEqual([11, 13])
+    expect(value('directory_misses_total')).toEqual([17, 19])
+    expect(value('directory_reads_total')).toEqual([23, 29, 31])
+    expect(value('directory_listener_losses_total')).toEqual([37])
+    expect(value('reroutes_total')).toEqual([7])
+    expect(value('owner_refresh_age_seconds')).toEqual([0.5])
   })
 })

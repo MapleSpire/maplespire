@@ -36,6 +36,8 @@ import {
   forgetWorkspace,
   forgetWorkspaceHandles,
   routeWorkspaceNetwork,
+  askCurrentVersion,
+  detachWorkspaceNetwork,
   activeDocumentShare,
   prepareDocumentRequest,
   releaseDocumentRequest,
@@ -45,6 +47,7 @@ import {
   preferCachedRootForNextResolve,
   abandonPreferredCachedRoot,
   BOOT_DOCUMENT_RESOLUTION,
+  hasConnectedSyncPeer,
 } from './repo'
 import {
   startMintedIdSupply,
@@ -64,6 +67,7 @@ import {
   installWorkspaceBindingHandler,
   redeliverWorkspaceBinding,
   resolvedWorkspaceFor,
+  workspaceOfCachedRoot,
   type WorkspaceBinding,
 } from './workspaceBinding'
 import { applyCollectionReconcile, planCollectionReconcile, reconcile, reconcileIsNoop, reconcileKey } from './reconcile'
@@ -148,7 +152,10 @@ import { resolveReadyHandleWithRetry } from './handleRetry'
 import {
   DocumentPermanentlyUnavailableError, DocumentTemporarilyUnavailableError, isRetryableDocumentResolutionError,
 } from './documentResolution'
-import { shouldFallBackToCachedRoot, WorkspaceRootUnreachableError } from './rootFetchPolicy'
+import { mayUseCachedRootAfter, shouldFallBackToCachedRoot, WorkspaceRootUnreachableError } from './rootFetchPolicy'
+import {
+  forgetRepointWait, installRepointFollower, rememberedRepointWait, rememberRepointWait, RepointFollower, resumeRepointNotice,
+} from './repointFollower'
 import { GroupEditOverlay } from './groupEditOverlay'
 import { LocalDiagramHold } from './localDiagramHold'
 import { UnpublishedDiagramDocs } from './unpublishedDiagramDocs'
@@ -187,9 +194,10 @@ import {
   pendingDurabilityDebts,
   setLocalDocumentChangeListener,
   setEpochCapabilityListener,
+  setDefaultVersionListener,
   withChangeMessage,
 } from './durableSync'
-import { installEpochOverrides, refreshOverrides } from './epochOverridesController'
+import { installEpochOverrides, publishRepointRows, refreshOverrides } from './epochOverridesController'
 import { isReapplyMessage } from './epochOverrides'
 import { useEpochOverridesStore } from '../../stores/epochOverridesStore'
 import {
@@ -249,8 +257,11 @@ import {
   type DiagramCollectionIntentKind,
   type EntityIntentKind,
   type SentCarrier,
+  carrierKey,
   type SmallCollectionIntentKind,
+  type CarriedOverrideFinding,
 } from './entityIntents'
+import { recordRepointOverrides, rowsFromFindings } from './repointOverrides'
 import { syncedHandle } from './repoCompat'
 import { SmallCollectionCapture, planSmallCollectionAck } from './smallCollectionCapture'
 import {
@@ -883,11 +894,18 @@ function partitionDurableLedger(): void {
   resumePendingDurableDocuments(local)
   if (booted === null) return
   void noteMintedIdSupplyWorkspace(booted)
+  // the version a follow left — read before
+  // `confirmRepointNotice` clears it — or, after a reload under the « waiting »
+  // banner, the version this tab was waiting on.
+  const leftBinding = followedFrom
+  const waitedOn = currentRef.versionId === CURRENT_VERSION_ID ? rememberedRepointWait(currentRef.landscapeId) : null
+  const left = leftBinding ? `${leftBinding.landscapeId}/${leftBinding.versionId}`
+    : waitedOn ? `${currentRef.landscapeId}/${waitedOn}` : null
   // Every replay awaits `entityIntentHydration`, so the carry rides on it: no
   // replay plans before the carried records are back. (Reassigned before any
   // replay junction runs: those follow the overlay materialization, which
   // follows this root resolution.)
-  entityIntentHydration = carryRepointedWork(booted, entityIntentHydration, durableAckEpoch)
+  entityIntentHydration = carryRepointedWork(booted, entityIntentHydration, durableAckEpoch, left)
 }
 
 /**
@@ -910,36 +928,62 @@ function partitionDurableLedger(): void {
  *    requeued, `carried`, replayed conflict-averse (`planCarriedUpsert`): the
  *    side that loses no work, with a resurrection risk recorded rather than
  *    removed.
+ * An intent written there but never marked SENT (the session ended first) has no
+ * carrier to ask about: it is requeued the same way, without the question.
  * Never rejects: every replay awaits it.
  */
-async function carryRepointedWork(booted: string, hydrated: Promise<void>, epoch: number): Promise<void> {
+async function carryRepointedWork(booted: string, hydrated: Promise<void>, epoch: number, left: string | null = null): Promise<void> {
   try {
     await hydrated
     await placementIntentHydration
     if (epoch !== durableAckEpoch) return
     const workspaceKey = workspaceRefKey(currentRef)
+    // B-1: a follow's hold, for this carry only.
+    const hold = followHold
+    followHold = null
+    // Freeze 6 (lens 5, B1): a hold read back from the disk for the version
+    // this session landed on — records kept there (`heldIn`), SENT records
+    // stamped for it (`keptByHold`). Landing there proves nothing: an offline
+    // reload lands on the cached root, a boot fallback on the device's
+    // version, while the default is still elsewhere. Forgotten only on a
+    // positive signal: the tab opened that version BY NAME (the user chose
+    // it), or — through `noteDefaultVersion` — the server names it the
+    // default again. Otherwise the session holds it again, as before the
+    // reload, until the server answers.
+    if (pendingEntityIntents.keptFor(workspaceKey, booted) > 0) {
+      if (currentRef.versionId !== CURRENT_VERSION_ID) {
+        if (pendingEntityIntents.forgetHeldIn(workspaceKey, booted) > 0) persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
+      } else if (pendingEntityIntents.holdingFor(workspaceKey) === null) {
+        pendingEntityIntents.holdReleasesIn(workspaceKey, booted)
+      }
+    }
+    if (hold !== null && hold !== booted) pendingEntityIntents.holdReleasesIn(workspaceKey, hold)
     const elsewhere = new Set([
       ...pendingEntityIntents.sentWorkspaces(workspaceKey),
       ...pendingPlacementIntents.sentWorkspaces(workspaceKey),
     ].filter((workspace) => workspace !== booted))
     let releasedEntity = 0
     let releasedPlacement = 0
+    const missing = new Map<string, Set<string>>()
     for (const workspace of elsewhere) {
       const [landscapeId, versionId] = workspace.split('/')
       if (!landscapeId || !versionId) continue
       try {
-        const durable = await durableInWorkspace(workspaceKey, workspace, { landscapeId, versionId })
+        const { durable, missing: absent } = await durableInWorkspace(workspaceKey, workspace, { landscapeId, versionId })
         if (epoch !== durableAckEpoch) return
         const proved = (carrier: SentCarrier) => durable.has(carrier.documentId)
         releasedEntity += pendingEntityIntents.releaseSent(workspaceKey, workspace, proved)
         releasedPlacement += pendingPlacementIntents.releaseSent(workspaceKey, workspace, proved)
+        missing.set(workspace, absent)
       } catch (error) {
         // Unknown: carried, conflict-averse (see above).
         console.warn(`[repoint] the old version ${workspace} could not be asked; its unconfirmed work is carried`, error)
       }
     }
     if (epoch !== durableAckEpoch) return
-    const requeued = pendingEntityIntents.requeueSent(workspaceKey, booted)
+    if (hold !== null && pendingEntityIntents.holdingFor(workspaceKey) === hold) pendingEntityIntents.holdReleasesIn(workspaceKey, null)
+    const requeued = pendingEntityIntents.requeueSent(workspaceKey, booted,
+      (workspace, carrier) => missing.get(workspace)?.has(carrierKey(carrier)) === true, left)
     for (const key of requeued) {
       if (key.startsWith('diagram:')) carriedCreationIds.add(key.slice('diagram:'.length))
     }
@@ -1226,14 +1270,29 @@ async function rehomedEntriesLanded(ids: readonly string[], epoch: number): Prom
   }
 }
 
+export function __durableInWorkspaceForTest(
+  workspaceKey: string, workspace: string, ref: { landscapeId: string; versionId: string },
+): Promise<{ durable: Set<string>; missing: Set<string> }> {
+  return durableInWorkspace(workspaceKey, workspace, ref)
+}
+
+/** Rounds of one-carrier-per-document questions a repoint asks the old
+ * version (`durableInWorkspace`); later carriers are replayed conflict-averse. */
+const REPOINT_MISSING_ROUNDS = 8
+
 /** The documents among `workspace`'s SENT carriers that that workspace's
- * server holds, asked in batches the endpoint accepts. Throws when it cannot
- * be asked (the caller's "unknown"). */
+ * server holds, asked in batches the endpoint accepts, and — for a document
+ * that does not hold the union of their heads — the carriers (`carrierKey`)
+ * the server READ and found absent at that time (`missing: true`). Each record's own heads
+ * are asked for that: the union proves nothing about one edit, and a bare
+ * `durable: false` also answers a load past its ceiling or an eviction
+ * (correctness review B2). Throws when it cannot be asked (the caller's
+ * "unknown"). */
 async function durableInWorkspace(
   workspaceKey: string,
   workspace: string,
   ref: { landscapeId: string; versionId: string },
-): Promise<Set<string>> {
+): Promise<{ durable: Set<string>; missing: Set<string> }> {
   const headsByDocument = new Map<string, Set<string>>()
   for (const carrier of [
     ...pendingEntityIntents.sentCarriers(workspaceKey, workspace),
@@ -1258,7 +1317,33 @@ async function durableInWorkspace(
       if (answer.durable && askedIds.has(answer.documentId)) durable.add(answer.documentId)
     }
   }
-  return durable
+  const missing = new Set<string>()
+  const unproved = pendingEntityIntents.sentRecordCarriers(workspaceKey, workspace)
+    .filter((carrier) => carrier.heads.length > 0 && !durable.has(carrier.documentId))
+  // Best effort, bounded (correctness review I-c): what this round cannot ask
+  // is replayed conflict-averse, and its failure never undoes what the first
+  // round proved durable. The endpoint refuses a repeated id: one carrier per
+  // document per request, so a document with many flushes needs many rounds.
+  try {
+    for (let round = 0; unproved.length > 0 && round < REPOINT_MISSING_ROUNDS; round += 1) {
+      const batch: SentCarrier[] = []
+      for (let index = 0; index < unproved.length && batch.length < DURABLE_ACK_BATCH_SIZE;) {
+        if (batch.some(({ documentId }) => documentId === unproved[index].documentId)) index += 1
+        else batch.push(...unproved.splice(index, 1))
+      }
+      const answers = await acknowledgeDurableDocumentHeads(
+        batch.map(({ documentId, heads }) => ({ documentId: documentId as DocumentId, heads })),
+        { workspace: ref, signal: AbortSignal.timeout(REPOINT_CARRY_ASK_TIMEOUT_MS) },
+      )
+      for (const carrier of batch) {
+        const answer = answers.find(({ documentId }) => documentId === carrier.documentId)
+        if (answer?.missing === true && !answer.durable) missing.add(carrierKey(carrier))
+      }
+    }
+  } catch (error) {
+    console.warn(`[repoint] ${workspace} could not say which edits it lacks; they are carried conflict-averse`, error)
+  }
+  return { durable, missing }
 }
 
 function resumePendingDurableDocuments(documentIds: readonly DocumentId[]): void {
@@ -1282,6 +1367,9 @@ function setSyncTransportConnected(connected: boolean): void {
 }
 
 function setDurableConnectionState(connected: boolean): void {
+  // A render read over REST proves the server, not a sync socket this tab
+  // closed itself: « Synced » needs both (see `repointDetached`).
+  if (repointDetached) connected = false
   if (connected) serverUnreachable = false
   setSyncTransportConnected(connected)
   // Weak evidence for the minted-id supply: the sync socket is a separately
@@ -1496,12 +1584,13 @@ async function runDurableAcknowledgement(): Promise<void> {
     // origin the mint posts to — unlike the sync WebSocket, which is a
     // separately configured endpoint.
     notifyMintedIdSupplyHostReachable()
-    setSyncTransportConnected(true)
+    // An answer over REST is not the sync socket this tab closed itself.
+    setSyncTransportConnected(!repointDetached)
     // Third 'ready' producer — the one a partial patch always misses: a
     // placement acknowledging must not flip the badge over journaled entity
     // intents that never reached a durable head.
     useAutomergeStatus.getState().setStatus(durableConnectionStatus(
-      true,
+      !repointDetached,
       pendingDurabilityCount(),
     ))
     void releaseConfirmedSentIntents()
@@ -2130,6 +2219,7 @@ export function __resetBootCachedRootFallbackForTest(): void {
   bootCachedRootFallbackKey = null
   bootFallbackReentryPending = false
   bootFallbackFailedVersionId = null
+  repointFollower.agreed()
 }
 
 /** TEST-ONLY: the summary registry window as the bridge itself sees it. Exposed
@@ -2634,6 +2724,13 @@ function pendingDurabilityCount(): number {
  * of how large the overlay grows. */
 const lastWrittenObj = new Map<string, C4Object>()
 const lastWrittenConn = new Map<string, Connection>()
+/** the default-version carry work, the carry's baseline: the LATEST value this tab knew the server held,
+ * whichever came last of its own write, a colleague's value received through
+ * the overlay, and the value hydrated for edit (`ObjectUpsertIntent.carryBaseline`).
+ * The capture's merge baseline keeps its own order (rendered, hydrated, last
+ * written): the flows and the crash replay depend on it. */
+const knownServerObj = new Map<string, C4Object>()
+const knownServerConn = new Map<string, Connection>()
 
 function rebuildEffectiveObjectOverlay(handle: DocHandle<ObjectShard>): void {
   const delta = updateOverlaySegment(
@@ -2652,7 +2749,9 @@ function rebuildEffectiveObjectOverlay(handle: DocHandle<ObjectShard>): void {
     if (dirtyObjectIds.has(id)) continue
     editsObjects.set(id, object)
     lastWrittenObj.set(id, object)
+    knownServerObj.set(id, object)
   }
+  adoptRemoteOverlayValues('object', delta.upserts)
 }
 
 function rebuildEffectiveConnectionOverlay(handle: DocHandle<ConnectionShard>): void {
@@ -2672,6 +2771,65 @@ function rebuildEffectiveConnectionOverlay(handle: DocHandle<ConnectionShard>): 
     if (dirtyConnectionIds.has(id)) continue
     editsConnections.set(id, connection)
     lastWrittenConn.set(id, connection)
+    knownServerConn.set(id, connection)
+  }
+  adoptRemoteOverlayValues('connection', delta.upserts)
+}
+
+/**
+ * A value another tab wrote into the overlay replaces `editsObjects` /
+ * `editsConnections` above. The store must take it too, for an entity it
+ * holds and this tab has not changed (not dirty): `detectEdits` reads any
+ * gap between the store's reference and `editsObjects` as a local edit, and
+ * an entity the projection does not re-render (one this tab created, on a page
+ * with no active diagram) kept its old value. Measured in the browser, two
+ * tabs, Model Objects: on develop, the stale value was journaled as
+ * this tab's own edit while it waited for a new default version (2 runs of 2),
+ * and absent with this function (2 of 2). V1 itself kept the colleague's
+ * rename in every run, and outside any change of version no rename was undone
+ * (0 of 15 on develop, 0 of 10 here); the write-back over V1 is reproduced by
+ * the unit test only (`bridgeRepointCarryQa.test.ts`, « the capture baseline »).
+ * Under `withRemote`: not captured, not an undo step.
+ */
+function adoptRemoteOverlayValues(kind: 'object' | 'connection', upserts: ReadonlyMap<string, C4Object> | ReadonlyMap<string, Connection>): void {
+  if (upserts.size === 0) return
+  // During the boot window the capture is not subscribed yet: an edit lives
+  // only in the store (BootLocalEdits), never marked dirty, and replacing it
+  // would erase it (correctness lens N1, the default-version carry work round 2). The boot's own
+  // projection settles the store once the capture runs.
+  if (bootEditWatch !== null) return
+  const s = useModelStore.getState()
+  if (kind === 'object') {
+    const values = upserts as ReadonlyMap<string, C4Object>
+    const stale = (o: C4Object) => !dirtyObjectIds.has(o.id) && values.has(o.id) && values.get(o.id) !== o
+    if (!s.objects.some(stale)) return
+    withRemote(() => useModelStore.setState({
+      objects: useModelStore.getState().objects.map((o) => (stale(o) ? values.get(o.id)! : o)),
+    }))
+    return
+  }
+  const values = upserts as ReadonlyMap<string, Connection>
+  const stale = (c: Connection) => !dirtyConnectionIds.has(c.id) && values.has(c.id) && values.get(c.id) !== c
+  if (!s.connections.some(stale)) return
+  withRemote(() => useModelStore.setState({
+    connections: useModelStore.getState().connections.map((c) => (stale(c) ? values.get(c.id)! : c)),
+  }))
+}
+/** TEST SEAM: `adoptRemoteOverlayValues`, with
+ * the boot window open (`bootEditWatch` set) when `bootWindow`. Inert in
+ * production: nothing outside a test calls it. The real interleaving (an
+ * overlay change while a boot awaits) is not reproduced by it. */
+export function __adoptRemoteOverlayValuesForTest(
+  kind: 'object' | 'connection',
+  upserts: ReadonlyMap<string, C4Object> | ReadonlyMap<string, Connection>,
+  bootWindow: boolean,
+): void {
+  const opened = bootWindow && bootEditWatch === null
+  if (opened) bootEditWatch = () => {}
+  try {
+    adoptRemoteOverlayValues(kind, upserts)
+  } finally {
+    if (opened) bootEditWatch = null
   }
 }
 // Slice D: OFF-window entities selected for editing (e.g. from the Model Objects /
@@ -3967,6 +4125,7 @@ function carriersDurable(documentIds: readonly string[]): boolean {
 
 function installEpochOverridePorts(): () => void {
   return installEpochOverrides({
+    serverRows: () => epochCapability === true,
     // The profile's journal read AGAIN at each refresh — the design's "actors
     // this browser profile has used". A tab read it at boot only, so the rows
     // of an actor another open tab of Marie recorded since were never offered
@@ -4275,6 +4434,8 @@ function noteEpochCapability(epochs: boolean): void {
     localActorsPersist = { timer: setTimeout(persistLocalActorsNow, 0), store: workspaceKvStore() }
   }
   if (!uninstallEpochOverrides && overridesReady) uninstallEpochOverrides = installEpochOverridePorts()
+  // installed earlier for the repoint rows alone; the server rows join now.
+  else if (uninstallEpochOverrides) void refreshOverrides({ force: true })
   // The boot raises a persisted retired export only when the capability is
   // known then; learned here (its KV write had failed), it is raised now.
   void raisePersistedRetiredExport()
@@ -6424,6 +6585,45 @@ let diagramStubReplayTimer: ReturnType<typeof setTimeout> | null = null
  * (`partitionDurableLedger`): their replay waits for a pool named for the
  * version they now live in (`replayDiagramStubIntents`). Session state. */
 const carriedCreationIds = new Set<string>()
+
+/** ids of override rows this session has seen DURABLY recorded
+ * (`repointOverrides.ts`). A replay pass whose findings are all in it may
+ * write and acknowledge; otherwise it records them first. */
+const recordedOverrideIds = new Set<string>()
+/** After a failed record, the pass that retries waits this long. */
+const OVERRIDE_RECORD_RETRY_MS = 2_000
+
+/**
+ * the default-version carry work (the field-merge and re-apply rules): before a CARRIED replay writes or acknowledges
+ * anything, the typed fields it keeps out (`planCarriedUpsert`) are recorded
+ * for their author. True when every finding is already recorded: the pass goes
+ * on. Otherwise they are recorded now and the answer is false: the caller ENDS
+ * this pass without writing or acknowledging, and schedules another, which plans
+ * afresh — a plan held across this await could be written over a document that
+ * changed meanwhile. A record that does not commit is said (console, timeline)
+ * and nothing is acknowledged: the intents stay journaled, « saving » stays,
+ * and the next pass, at least `OVERRIDE_RECORD_RETRY_MS` later, tries again.
+ */
+async function overridesRecorded(findings: readonly CarriedOverrideFinding[]): Promise<boolean> {
+  if (findings.length === 0) return true
+  const rows = rowsFromFindings(findings, documentsWorkspaceKey() ?? workspaceRefKey(currentRef))
+  if (rows.every((row) => recordedOverrideIds.has(row.id))) return true
+  const epoch = durableAckEpoch
+  try {
+    const pending = await recordRepointOverrides(workspaceKvStore(), rows)
+    // Stopped meanwhile: recorded (it stays in the store), but neither marked
+    // nor published into the next session's review (correctness review).
+    if (epoch !== durableAckEpoch) return false
+    for (const row of rows) recordedOverrideIds.add(row.id)
+    markClientTimeline('workspace.repoint-overrides.recorded', { rows: rows.length, pending: pending.length })
+    publishRepointRows(pending)
+  } catch (error) {
+    markClientTimeline('workspace.repoint-overrides.record-failed', { rows: rows.length })
+    console.error('[repoint] the edits a newer version kept out could not be recorded; nothing of them is acknowledged, retrying', error)
+    await new Promise((resolve) => setTimeout(resolve, OVERRIDE_RECORD_RETRY_MS))
+  }
+  return false
+}
 let offActiveDrainTimer: ReturnType<typeof setTimeout> | null = null
 let diagramAbsenceSweeping = false
 let diagramAbsenceSweepTimer: ReturnType<typeof setTimeout> | null = null
@@ -6515,7 +6715,14 @@ async function replaySmallCollectionIntents(): Promise<void> {
         decisionRecord: asMap(meta.decisionRecords as Record<string, unknown> | undefined),
       },
       deletedDecisionRecordIds: new Set(meta.deletedDecisionRecordIds ?? []),
+      unloaded: new Set(([
+        ['group', meta.groups], ['domain', meta.domains], ['tagSnapshot', meta.tagSnapshots], ['decisionRecord', meta.decisionRecords],
+      ] as const).filter(([, map]) => map === undefined).map(([kind]) => kind)),
     })
+    if (!(await overridesRecorded(plan.overridden))) {
+      if (epoch === durableAckEpoch && started) scheduleSmallCollectionReplay()
+      return
+    }
     // Revision captured BEFORE the durable write — the standing ack contract.
     const revision = pendingEntityIntents.revisionNow
     // The map key is the family's registered id field (`tagId` for tagSnapshot).
@@ -6575,6 +6782,9 @@ async function replaySmallCollectionIntents(): Promise<void> {
           }
         }
       })
+      // Written, in the same task as the change: a second repoint must not take
+      // a replayed field for one that never left (correctness review of v23).
+      for (const kind of SMALL_INTENT_KINDS) pendingEntityIntents.noteWritten(workspaceKey, kind, replayedByKind[kind], revision)
       // A replayed group delete must clean up what `store.deleteGroup` would
       // have: non-active diagrams keep their composition verbatim
       // from the registry shard unless the id is in `tombstoneGroups`, and
@@ -6732,6 +6942,10 @@ async function replayDiagramCollectionIntents(): Promise<void> {
         flow: asMap(doc.flows as Record<string, unknown> | undefined),
       },
     })
+    if (!(await overridesRecorded(plan.overridden))) {
+      if (epoch === durableAckEpoch && started) scheduleDiagramCollectionReplay()
+      return
+    }
     // Revision captured BEFORE the durable write — the standing ack contract.
     // Capturing it inside forgetForMode (after the flush resolved) would ack
     // through revisionNow at THAT moment, erasing an intent the user
@@ -6772,6 +6986,9 @@ async function replayDiagramCollectionIntents(): Promise<void> {
           for (const id of plan.replayDeletes[kind]) delete target[id]
         }
       })
+      // Written, in the same task as the change: a second repoint must not take
+      // a replayed field for one that never left (correctness review of v23).
+      for (const kind of DIAGRAM_INTENT_KINDS) pendingEntityIntents.noteWritten(workspaceKey, kind, replayedByKind[kind], revision)
       // Same-tick store injection: the slices are windowed to the active
       // diagram, so every replayed value belongs in them. withRemote — never
       // a re-capture; the baselines reseed from the injected values.
@@ -6912,6 +7129,12 @@ async function replayDiagramStubIntents(): Promise<void> {
       // registry with a resident ModelMeta.
       canTombstone: registrySummaryOnly && modelMetaHandle !== null,
     })
+    if (!(await overridesRecorded(plan.overridden))) {
+      // The carried creations this pass took out of the set wait again.
+      for (const intent of intents) if (intent.carried) carriedCreationIds.add(intent.id)
+      if (epoch === durableAckEpoch && started) scheduleDiagramStubReplay()
+      return
+    }
     // A diagram delete journaled before the flush landed (offline, or a hard kill)
     // is RE-EXPRESSED rather than parked. Adopting the ids back into the
     // session set is the whole replay: the next flush's `writeDiagramTombstones`
@@ -7208,6 +7431,14 @@ async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }):
         const value = effectiveConnectionOverlay.get(intent.id)
         if (value) currentConnections.set(intent.id, value)
         else if (serverWitness) witnessConnectionIds.push(intent.id)
+        // Its ends: the planner refuses one that would hang from nothing.
+        if (intent.kind === 'connection' && intent.carried) {
+          for (const end of [intent.snapshot.fromId, intent.snapshot.toId]) {
+            const object = effectiveObjectOverlay.get(end)
+            if (object) currentObjects.set(end, object)
+            else if (serverWitness) witnessObjectIds.push(end)
+          }
+        }
       }
     }
     // BATCHED server witness: one deadlined round trip per ≤500-id chunk pair,
@@ -7272,6 +7503,12 @@ async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }):
       inFlightConnectionIds: new Set([...dirtyConnectionsAtStart, ...dirtyConnectionIds, ...changedSinceCapture('connection')]),
       deletionWins: true,
     })
+    // the plan already outlives awaits below (flush, witnesses); a
+    // pass that had to record ends here, unlatched, and the follow-up plans again.
+    if (!(await overridesRecorded(plan.overridden))) {
+      if (epoch === durableAckEpoch) entityIntentReplayFollowUp ??= options ?? {}
+      return
+    }
     if (plan.satisfied.length) {
       // Batch/overlay proofs were read from handle.doc() — RAM. A mid-session
       // re-entry (head rotation) can race an in-flight adapter save, so the
@@ -7520,6 +7757,10 @@ async function maybeReplayEntityIntentsResident(): Promise<void> {
       deletedConnectionIds: new Set(),
       witnessesReliable: true,
     })
+    if (!(await overridesRecorded(plan.overridden))) {
+      if (epoch === durableAckEpoch) entityIntentResidentFollowUp = true
+      return
+    }
     if (plan.satisfied.length) {
       // Proofs were read from handle.doc() — RAM. Flush the carrying documents
       // before the journal forgets anything.
@@ -7896,6 +8137,7 @@ function writeEditsShards(): void {
       if (!o) continue
       wroteObj.push(o)
       lastWrittenObj.set(id, o)
+      knownServerObj.set(id, o)
       dirtyObjectIds.delete(id)
     }
     objectOverlayWrites += 1
@@ -7906,6 +8148,7 @@ function writeEditsShards(): void {
     // re-asserting our value over whatever synced since.
     pendingEntityIntents.markWritten(
       workspaceRefKey(currentRef), 'object', wroteObj.map((o) => o.id), intentRevision, batchId,
+      documentsWorkspaceKey(),
     )
     persistEntityIntentsNow(durabilityKvStore(), workspaceRefKey(currentRef))
     acknowledgeEntityIntentBatch(
@@ -7942,12 +8185,14 @@ function writeEditsShards(): void {
       if (!c) continue
       wroteConn.push(c)
       lastWrittenConn.set(id, c)
+      knownServerConn.set(id, c)
       dirtyConnectionIds.delete(id)
     }
     connectionOverlayWrites += 1
     void persistOverlayBatchJournal(durabilityKvStore(), workspaceRefKey(currentRef))
     pendingEntityIntents.markWritten(
       workspaceRefKey(currentRef), 'connection', wroteConn.map((c) => c.id), intentRevision, batchId,
+      documentsWorkspaceKey(),
     )
     persistEntityIntentsNow(durabilityKvStore(), workspaceRefKey(currentRef))
     acknowledgeEntityIntentBatch(
@@ -8216,12 +8461,18 @@ function writeDiagramTombstones(): void {
   acknowledgeDeleteIntents()
 }
 
+/** Find by id, indexing the list only once something is looked up. */
+function lookupById<T extends { id: string }>(items: readonly T[]): (id: string) => T | undefined {
+  let index: Map<string, T> | null = null
+  return (id) => (index ??= new Map(items.map((item) => [item.id, item]))).get(id)
+}
+
 /** Slice B/C: capture entities that DIFFER from the last server render (created OR
  * edited — by ref; immer gives an edited entity a new ref) into the durable edits maps.
  * An unchanged rendered entity keeps the render's ref, so it's skipped. A re-appeared id
  * (e.g. a quick undo of a delete, before the tombstone is flushed to meta) is
  * un-tombstoned so it isn't deleted. */
-function detectEdits(): void {
+function detectEdits(previous: ModelStoreSnapshot): void {
   const s = useModelStore.getState()
   const workspaceKey = workspaceRefKey(currentRef)
   // Cost note: the whole capture sweep runs synchronously on EVERY durable
@@ -8236,6 +8487,8 @@ function detectEdits(): void {
   // entity's typing burst would wait out the debounce — a whole entity at risk,
   // not just its last keystrokes.
   let newIntentKey = false
+  const objectBefore = lookupById(previous.objects)
+  const connectionBefore = lookupById(previous.connections)
   for (const o of s.objects) {
     const reAddedObject = tombstoneObjects.delete(o.id)
     if (reAddedObject) { lastWrittenObj.delete(o.id); unTombObjects.add(o.id) } // re-added → un-delete
@@ -8255,7 +8508,9 @@ function detectEdits(): void {
       pendingEntityIntents.recordUpsert(
         workspaceKey, 'object', o.id, o,
         renderedObjects.get(o.id) ?? hydratedForEdit.get(o.id) ?? lastWrittenObj.get(o.id),
+        knownServerObj.get(o.id),
       )
+      pendingEntityIntents.noteTyped(workspaceKey, 'object', o.id, objectBefore(o.id))
       // the one upsert a replay may still lift a tombstone for.
       if (reAddedObject) pendingEntityIntents.markReAdded(workspaceKey, 'object', o.id)
       intentsRecorded = true
@@ -8275,7 +8530,9 @@ function detectEdits(): void {
       pendingEntityIntents.recordUpsert(
         workspaceKey, 'connection', c.id, c,
         renderedConnections.get(c.id) ?? hydratedConnForEdit.get(c.id) ?? lastWrittenConn.get(c.id),
+        knownServerConn.get(c.id),
       )
+      pendingEntityIntents.noteTyped(workspaceKey, 'connection', c.id, connectionBefore(c.id))
       if (reAddedConnection) pendingEntityIntents.markReAdded(workspaceKey, 'connection', c.id)
       intentsRecorded = true
     } else if (reAddedConnection) {
@@ -8461,6 +8718,7 @@ async function hydrateObjForEdit(id: string): Promise<void> {
   if (!s.selectedItems.some((i) => i.type === 'object' && i.id === id)) return // selection moved on
   if (s.objects.some((o) => o.id === id)) return // already present
   hydratedForEdit.set(id, obj)
+  knownServerObj.set(id, obj)
   withRemote(() => useModelStore.setState({ objects: [...useModelStore.getState().objects, obj] }))
 }
 
@@ -8471,6 +8729,7 @@ async function hydrateConnForEdit(id: string): Promise<void> {
   if (!s.selectedItems.some((i) => i.type === 'connection' && i.id === id)) return
   if (s.connections.some((c) => c.id === id)) return
   hydratedConnForEdit.set(id, conn)
+  knownServerConn.set(id, conn)
   withRemote(() => useModelStore.setState({ connections: [...useModelStore.getState().connections, conn] }))
 }
 
@@ -8489,6 +8748,7 @@ export function seedObjectForEdit(obj: C4Object): void {
   if (!bfsActive) return
   if (useModelStore.getState().objects.some((o) => o.id === obj.id)) return // already resident
   hydratedForEdit.set(obj.id, obj)
+  knownServerObj.set(obj.id, obj)
   withRemote(() => useModelStore.setState({ objects: [...useModelStore.getState().objects, obj] }))
 }
 
@@ -8496,6 +8756,7 @@ export function seedConnectionForEdit(conn: Connection): void {
   if (!bfsActive) return
   if (useModelStore.getState().connections.some((c) => c.id === conn.id)) return
   hydratedConnForEdit.set(conn.id, conn)
+  knownServerConn.set(conn.id, conn)
   withRemote(() => useModelStore.setState({ connections: [...useModelStore.getState().connections, conn] }))
 }
 
@@ -11178,6 +11439,8 @@ function acknowledgeDiagramStubsAgainstRegistry(): void {
   const workspace = documentsWorkspaceKey()
   const epoch = durableAckEpoch
   const idsByCarrier = registryCarriersOf(ackPlan.ackIds)
+  // Written, in the same task as the registry change (see acknowledgeEntityIntentBatch).
+  pendingEntityIntents.noteWritten(workspaceKey, 'diagram', ackPlan.ackIds, throughRevision)
   void forgetIntentsOnceDurable(
     () => repo.flush(shardDocIds),
     () => {
@@ -11343,6 +11606,34 @@ async function drainOffActivePlacementIntents(): Promise<void> {
   }
 }
 
+/**
+ * the default-version carry work (G1): the server says the default of this tab's landscape is now
+ * `versionId`. When that is no longer the version the session's documents
+ * belong to, the default moved and this tab has not been told yet: for up to
+ * `REPOINT_RESIDUAL_DRAIN_DELAY_MS` (server, 6 s) a socket that reconnects is
+ * bound to the old version again, and an edit made offline lands there. What
+ * that version confirms from now on is HELD (`holdReleasesIn`: kept, carried by
+ * the follow) instead of forgotten — measured in the browser before this
+ *: the edit was
+ * in the old version only, the new one without it, the badge « ready », nothing
+ * offered. A tab opened on a named version never holds: it does not follow.
+ */
+function noteDefaultVersion(versionId: string): void {
+  if (currentRef.versionId !== CURRENT_VERSION_ID) return
+  const documents = documentsWorkspaceKey()
+  if (documents === null) return
+  const workspaceKey = workspaceRefKey(currentRef)
+  if (documents === `${currentRef.landscapeId}/${versionId}`) {
+    // Back on the documents' version before any follow (architect A1): what
+    // was kept is durable in the default again, and nothing more is kept.
+    if (pendingEntityIntents.holdingFor(workspaceKey) === documents && pendingEntityIntents.forgetHeldIn(workspaceKey, documents) > 0) {
+      persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
+    }
+    return
+  }
+  if (pendingEntityIntents.holdReleasesIn(workspaceKey, documents) > 0) persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
+}
+
 /** `landscapeId/versionId` of the concrete workspace this session's documents
  * belong to, or null when the session cannot name it (`documentsWorkspaceFor`:
  * a root-fetch or root-cache basis for the root this session holds). It tags
@@ -11407,7 +11698,11 @@ function markReplayedSent(
 }
 
 /** Diagram ids grouped by the registry shard that carries each one's meta. An
- * id the index cannot place is carried by every shard: stricter, never wrong. */
+ * id the index cannot place is carried by every shard: stricter for a release
+ * (every shard must hold it), but not for a repoint, where ONE carrier proved
+ * missing forces its typed fields — an unrelated shard lacking its own heads
+ * then forces them too (correctness review m4; rare, recorded in the default-version placement work
+ * measure). */
 function registryCarriersOf(ids: readonly string[]): Map<readonly DocumentId[], string[]> {
   const shardIdByUrl = new Map(shardHandles.map((shardHandle) => [shardHandle.url as string, shardHandle.documentId]))
   const all = shardHandles.map((shardHandle) => shardHandle.documentId)
@@ -11450,6 +11745,9 @@ function acknowledgeEntityIntentBatch(
   const store = durabilityKvStore()
   const workspace = documentsWorkspaceKey()
   const epoch = durableAckEpoch
+  // Written, in the same task as the change: a repoint that detaches from
+  // here on must not take these fields for ones that never left.
+  pendingEntityIntents.noteWritten(workspaceKey, kind, ids, throughRevision)
   // The flush→forget→persist ORDER lives in forgetIntentsOnceDurable, where a
   // unit test pins it. Do not re-inline it.
   void forgetIntentsOnceDurable(
@@ -11628,7 +11926,7 @@ function scheduleStoreChangeWrites(
   // resident history if the workspace is ever sharded later).
   if (bfsActive) {
     if (explicitDeletesChanged) captureExplicitDeletes(state)
-    if (durableSlicesChanged) detectEdits()
+    if (durableSlicesChanged) detectEdits(previous)
   } else if (explicitDeletesChanged) {
     // In whole-model mode the ordinary model write persists the removal; do not
     // retain transient intents that could be replayed if a runtime flag changes.
@@ -11753,6 +12051,102 @@ function startLiveSync(): void {
  * lands meanwhile is handed back and re-offered when the action ends. */
 let repointInFlight = false
 
+/** The default moved and this tab has not followed yet: it has NO sync socket.
+ * The one it had is bound to the new version, where a document created now
+ * would be claimed, and the old version's refused. The tab is simply offline,
+ * and its work is carried like any offline work (`carryRepointedWork`). */
+let repointDetached = false
+/** Documents withheld by the move, to lift if the default comes back. */
+let repointWithheld: DocumentId[] = []
+
+/** Keep what the server has not confirmed off the next socket. */
+function withholdUnconfirmed(): void {
+  const added = durableHeads.snapshot().map(({ documentId }) => documentId)
+    .filter((documentId) => !activeDocumentShare.isWithheld(documentId))
+  activeDocumentShare.withhold(added)
+  repointWithheld.push(...added)
+}
+
+const repointFollower = new RepointFollower({
+  askVersion: () => askCurrentVersion(currentRef),
+  mayAnswerLater: mayUseCachedRootAfter,
+  follow: () => { void followRepoint(currentRef) },
+  reconnect: () => {
+    repointDetached = false
+    void routeWorkspaceNetwork(currentRef, true)
+  },
+  waiting: (delayMs, why) => {
+    const booted = resolvedWorkspaceFor(currentRef)
+    if (!booted) return
+    console.warn(JSON.stringify({
+      event: 'workspace.repoint_waiting', landscapeId: booted.landscapeId, bootedVersionId: booted.versionId, why, delayMs,
+    }))
+    setDurableConnectionState(false)
+    rememberRepointWait(booted.landscapeId, booted.versionId)
+    useAutomergeStatus.getState().noteWorkspacePinnedAfterRepoint(booted, 'server-unreachable')
+  },
+})
+installRepointFollower(repointFollower)
+pendingEntityIntents.trackConnection(hasConnectedSyncPeer)
+// a carried record the user edited
+// again waited apart; it is pending again once the newer record was written.
+// The pass that saw the entity in flight is over, so replay it now (the
+// resident latch included: it is new work for that pass).
+pendingEntityIntents.onCarriedReady(() => {
+  setTimeout(() => {
+    if (!started) return
+    entityIntentsResidentReplayed = false
+    if (bfsActive) void maybeReplayEntityIntents()
+    else void maybeReplayEntityIntentsResident()
+    scheduleSmallCollectionReplay()
+    scheduleDiagramCollectionReplay()
+    scheduleDiagramStubReplay()
+  }, 0)
+})
+
+/** The version a follow has just left, until the next root is known. */
+let followedFrom: WorkspaceBinding | null = null
+/** the default-version carry work (G1, correctness B-1): the hold the last stop ended, and — set only
+ * by a follow — the one its carry must still honour: what the left version
+ * confirmed after the default moved, released by the carry instead of a
+ * release round, is kept and carried, not forgotten. */
+let holdAtStop: string | null = null
+let followHold: string | null = null
+
+/** The root is known: it stands only for the same version, from the cache. A
+ * follow whose root could not be read lands back on the version it left: that
+ * one must not be called the default. */
+function confirmRepointNotice(ref: WorkspaceRef): void {
+  const left = followedFrom
+  followedFrom = null
+  if (left && left.landscapeId === ref.landscapeId && workspaceOfCachedRoot(ref)?.versionId === left.versionId) {
+    rememberRepointWait(left.landscapeId, left.versionId)
+    useAutomergeStatus.getState().noteWorkspacePinnedAfterRepoint(left, 'server-unreachable')
+  }
+  const versionId = ref.versionId === CURRENT_VERSION_ID ? rememberedRepointWait(ref.landscapeId) : null
+  if (!versionId || workspaceOfCachedRoot(ref)?.versionId === versionId) return
+  forgetRepointWait(ref.landscapeId)
+  useAutomergeStatus.getState().clearRepointWait()
+}
+
+/** The menus name the default from this list, read before it moved. */
+async function refreshVersionList(): Promise<void> {
+  const { useWorkspaceStore } = await import('../../stores/workspaceStore')
+  await useWorkspaceStore.getState().load()
+}
+
+/** The socket takes this version's documents: earlier edits may be delivered. */
+function noteIntentsConnected(ref: WorkspaceRef, bound: WorkspaceBinding): void {
+  if (pendingEntityIntents.noteConnected(workspaceRefKey(ref), workspaceRefKey(bound))) persistEntityIntentsNow(durabilityKvStore(), workspaceRefKey(ref))
+}
+
+/** The session, or the move, is over. */
+function endRepoint(): void {
+  repointDetached = false
+  repointWithheld = []
+  useAutomergeStatus.getState().clearRepointWait()
+}
+
 /**
  * The server just named the workspace it bound this socket to. Does it agree
  * with the one this tab's documents belong to?
@@ -11762,7 +12156,8 @@ let repointInFlight = false
  * `workspace-mismatch`, permanently, and everything done afterwards is lost
  * behind a badge that says "Saving…".
  *
- * The answer is to FOLLOW, which is what `'current'` means, and to CARRY what
+ * The answer is to FOLLOW, once the server names the new version
+ * (repointFollower.ts), which is what `'current'` means, and to CARRY what
  * this tab has not got confirmed into the version it follows. That is the
  * product decision of 2026-10-31: unsynced work lands in the new default,
  * whether the tab reloads or stays open, so a user's work is never split
@@ -11837,9 +12232,18 @@ function onWorkspaceBound(bound: WorkspaceBinding, defer: () => void): void {
     // the server DOWN meets its first frame after boot
     // (e2e/boot/repoint-cached-root.spec.ts).
     adoptBindingAsBasis(ref, bound)
+    noteIntentsConnected(ref, bound)
     return
   }
-  if (bound.versionId === booted.versionId) return
+  if (bound.versionId === booted.versionId) {
+    repointFollower.agreed()
+    noteIntentsConnected(ref, bound)
+    activeDocumentShare.release(repointWithheld)
+    if (rememberedRepointWait(booted.landscapeId)) void refreshVersionList()
+    forgetRepointWait(booted.landscapeId)
+    endRepoint()
+    return
+  }
 
   const unsaved = pendingDurabilityCount()
   const bootFallback = useAutomergeStatus.getState().bootFallbackActive
@@ -11865,58 +12269,91 @@ function onWorkspaceBound(bound: WorkspaceBinding, defer: () => void): void {
   // frame on the same socket. Every document the ledger names holds changes
   // the server has not confirmed; the follow's boot decides which of them
   // belong to the version it lands on and lifts those.
-  if (!hold) activeDocumentShare.withhold(durableHeads.snapshot().map(({ documentId }) => documentId))
+  if (!hold) {
+    withholdUnconfirmed()
+    repointDetached = true
+    if (pendingEntityIntents.noteDetached(workspaceRefKey(ref))) persistEntityIntentsNow(durabilityKvStore(), workspaceRefKey(ref))
+    detachWorkspaceNetwork()
+    repointFollower.moved({ workspaceKey: workspaceRefKey(ref), bootedVersionId: booted.versionId })
+    return
+  }
 
   repointInFlight = true
   void (async () => {
     try {
-      if (hold) {
-        // HOLD, by re-routing the TRANSPORT only. The ref is deliberately left
-        // on `'current'`.
-        //
-        // Switching the workspace to the concrete version would orphan the
-        // intent journals, which are keyed by `workspaceRefKey(currentRef)`:
-        // moving the ref from `L/current` to `L/V1` hides the entries the
-        // replay would have found.
-        //
-        // Swapping the adapter changes one thing — the `versionId` on the socket
-        // url — and touches nothing else: the Repo, the store, the projection,
-        // the write scheduler and both journals stay exactly as they are. The
-        // server then binds this socket to the concrete version, so every
-        // document the tab holds is admissible again and the pending writes
-        // drain on their own.
-        //
-        // Nothing is persisted either: a reload puts the tab back on `current`
-        // and the hold simply ends, and the reload is the fallback's retry.
-        const held = { landscapeId: ref.landscapeId, versionId: booted.versionId }
-        useAutomergeStatus.getState().noteWorkspacePinnedAfterRepoint(held, 'boot-fallback')
-        // One value, two consumers: the socket route below, and the HTTP params
-        // that `workspaceSearchParams` builds for every /api/model/* call. Set
-        // BEFORE the route, so no request can be issued against the alias while
-        // the transport is already somewhere else.
-        holdWorkspaceOn(held)
-        await routeWorkspaceNetwork(held, true)
-        return
+      // HOLD, by re-routing the TRANSPORT only. The ref is deliberately left
+      // on `'current'`.
+      //
+      // Switching the workspace to the concrete version would orphan the
+      // intent journals, which are keyed by `workspaceRefKey(currentRef)`:
+      // moving the ref from `L/current` to `L/V1` hides the entries the
+      // replay would have found.
+      //
+      // Swapping the adapter changes one thing — the `versionId` on the socket
+      // url — and touches nothing else: the Repo, the store, the projection,
+      // the write scheduler and both journals stay exactly as they are. The
+      // server then binds this socket to the concrete version, so every
+      // document the tab holds is admissible again and the pending writes
+      // drain on their own.
+      //
+      // The transport hold is not persisted: a reload puts the tab back on
+      // `current` and it ends, the reload being the fallback's retry. What
+      // the journal hold stamps is: records the
+      // held version confirms must survive the reload too.
+      const held = { landscapeId: ref.landscapeId, versionId: booted.versionId }
+      useAutomergeStatus.getState().noteWorkspacePinnedAfterRepoint(held, 'boot-fallback')
+      // the default-version carry work (3): what is typed under the banner is confirmed by the held
+      // version's server and would be forgotten there; it is kept for the
+      // follow instead (`requeueSent` carries it, the field-merge rule decides each field).
+      if (pendingEntityIntents.holdReleasesIn(workspaceRefKey(ref), `${held.landscapeId}/${held.versionId}`) > 0) {
+        persistEntityIntentsNow(durabilityKvStore(), workspaceRefKey(ref))
       }
-      // Clear the basis first — see `forgetResolvedWorkspace`. The reload's
-      // own frame now reaches this handler only after the reload's root fetch
-      // (kept while no handler is installed, deferred while this runs), but a
-      // fetch that reports no key leaves the basis as it was: comparing the new
-      // binding against the stale one would follow again, forever.
-      forgetResolvedWorkspace(ref)
-      // Dynamic import: `switchWorkspace` closes a static cycle through
-      // workspaceStore back into this module, the same reason the dangling-ref
-      // fallback below imports the store rather than naming it at the top.
-      const { reloadWorkspace } = await import('./switchWorkspace')
-      await reloadWorkspace()
+      // One value, two consumers: the socket route below, and the HTTP params
+      // that `workspaceSearchParams` builds for every /api/model/* call. Set
+      // BEFORE the route, so no request can be issued against the alias while
+      // the transport is already somewhere else.
+      holdWorkspaceOn(held)
+      await routeWorkspaceNetwork(held, true)
     } catch (error) {
       console.warn('[workspace-binding] repoint response failed', error)
     } finally {
       repointInFlight = false
-      // A frame handed back while this ran (see the top of this function).
       redeliverWorkspaceBinding()
     }
   })()
+}
+
+/** The server named the version to follow: reload into it. */
+async function followRepoint(ref: WorkspaceRef): Promise<void> {
+  forgetRepointWait(ref.landscapeId)
+  repointInFlight = true
+  try {
+    // Dynamic import: `switchWorkspace` closes a static cycle through
+    // workspaceStore back into this module, the same reason the dangling-ref
+    // fallback below imports the store rather than naming it at the top.
+    const { reloadWorkspace } = await import('./switchWorkspace')
+    await reloadWorkspace(() => {
+      // The stop has just written what the debounce still held (everything,
+      // for someone typing without a pause). Only now may the basis go: those
+      // writes are tagged with it, and an untagged one is taken by the next
+      // session for its own — never carried, « Saving… » for good.
+      followedFrom = resolvedWorkspaceFor(ref)
+      // the default-version carry work (G1, correctness B-1): the hold this stop ended goes on until
+      // the carry has released the version it left (`carryRepointedWork`).
+      followHold = holdAtStop
+      // See `forgetResolvedWorkspace`. A root fetch that reports no key leaves
+      // the basis as it was: comparing the new binding against the stale one
+      // would follow again, forever.
+      forgetResolvedWorkspace(ref)
+    })
+    void refreshVersionList()
+  } catch (error) {
+    console.warn('[workspace-binding] repoint response failed', error)
+  } finally {
+    repointInFlight = false
+    // A frame handed back while this ran (see `onWorkspaceBound`).
+    redeliverWorkspaceBinding()
+  }
 }
 
 /** Reflect transport availability without confusing it with PostgreSQL
@@ -11942,6 +12379,7 @@ function wireConnectionStatus(): void {
   const onDisconnected = () => setDurableConnectionState(false)
   const onOffline = () => setDurableConnectionState(false)
   const onOnline = () => {
+    if (repointDetached) { repointFollower.retryNow(); return }
     setSyncTransportConnected(false)
     setStatus('connecting')
     if (durableHeads.size > 0) scheduleDurableAcknowledgement(0)
@@ -12188,6 +12626,7 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
   // that may be perfectly healthy.
   deniedRecovery.clear()
   setSyncTransportConnected(false)
+  resumeRepointNotice(ref)
   setLocalDocumentChangeListener((handle, before) => {
     lastModelActivityAt = Date.now()
     trackDurableHandle(handle, true, before)
@@ -12199,6 +12638,10 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
   // alias to the concrete version once it is bound, so a value captured here
   // would never match again (seen in e2e: no tab ever learned the capability).
   setEpochCapabilityListener((epochs, params) => { if (params === withWorkspaceParams('')) noteEpochCapability(epochs) })
+  setDefaultVersionListener({
+    wants: () => currentRef.versionId === CURRENT_VERSION_ID,
+    seen: (versionId, params) => { if (params === withWorkspaceParams('')) noteDefaultVersion(versionId) },
+  })
   if (import.meta.env?.DEV && typeof window !== 'undefined') {
     ;(window as unknown as { __epochHop?: typeof epochHopProbe }).__epochHop = epochHopProbe
     ;(window as unknown as { __epochDeferredQueue?: typeof epochDeferredQueueProbe }).__epochDeferredQueue = epochDeferredQueueProbe
@@ -12383,7 +12826,10 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
       // rescue found before the read is ADDED to what is stored —
       // bridgeEpochHop.test.ts, pre-flag pass 10).
       confirmJournalStore(durabilityKvStore(ref))
-      if (!superseded()) partitionDurableLedger()
+      if (!superseded()) {
+        partitionDurableLedger()
+        confirmRepointNotice(ref)
+      }
     } catch (error) {
       finishRoot({ failed: true })
       // Unresolved: the journals are read where the session is bound, as
@@ -12867,7 +13313,10 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
     void hydrateLocalActors().then(() => {
       if (!started || overridesSession !== durableAckEpoch) return
       overridesReady = true
-      if (epochCapability && !uninstallEpochOverrides) uninstallEpochOverrides = installEpochOverridePorts()
+      // installed on every workspace, so the repoint rows (the field-merge rule on a
+      // change of default version) are offered without epochs; the SERVER is
+      // asked only with them (`serverRows`, review A3).
+      if (!uninstallEpochOverrides) uninstallEpochOverrides = installEpochOverridePorts()
       void probeEpochCapability()
     })
     if (activeDiagramId && pendingPlacementIntents.hasPending(workspaceRefKey(currentRef), activeDiagramId)) {
@@ -13156,6 +13605,8 @@ export function stopBridge(): void {
   // No bridge, no projected workspace. Cleared FIRST so nothing waiting on a specific
   // workspace can be satisfied by a session that is being torn down.
   useAutomergeStatus.getState().clearWorkspaceProjection()
+  repointFollower.stop()
+  endRepoint()
   disarmDeferredInitialPick()
   // Before the lifecycle flush: a latch held now must not pause it.
   stopEpochHop()
@@ -13163,8 +13614,14 @@ export function stopBridge(): void {
   uninstallEpochOverrides = null
   overridesReady = false
   setEpochCapabilityListener(null)
+  setDefaultVersionListener(null)
   persistLocalActorsNow()
   localActorIds.clear()
+  // a hold ends with its session (the records it kept stay journaled),
+  // and the next session sees its own override records afresh.
+  holdAtStop = pendingEntityIntents.holdingFor(workspaceRefKey(currentRef))
+  pendingEntityIntents.holdReleasesIn(workspaceRefKey(currentRef), null)
+  recordedOverrideIds.clear()
   // a throw out of this flush (from `writeModelShards`, case 3's fault)
   // used to abort the whole stop — the driver left running, the epoch not
   // bumped, `started` left true so every later `startBridge` returned at once.
@@ -13324,6 +13781,8 @@ export function stopBridge(): void {
   overlayResolving = false
   lastWrittenObj.clear()
   lastWrittenConn.clear()
+  knownServerObj.clear()
+  knownServerConn.clear()
   renderedObjects = new Map()
   renderedConnections = new Map()
   // A group edit staged against the previous workspace/version must not survive

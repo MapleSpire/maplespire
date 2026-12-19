@@ -44,8 +44,13 @@ export async function adoptTabJournalNamespace<T>(options: {
   /** Persist the in-memory journal under OUR current-namespace key. */
   rehome: () => Promise<void>
   contentEquals: (current: T[] | undefined, adoptedAtRead: T[]) => boolean
+  /** the default-version carry work freeze 7: the entries of an adopted key that `hydrate` left to
+   * their (live) owner. They stay under that key instead of being emptied, so
+   * the owner's work is on the disk even if it never persists again (a frozen
+   * then discarded background tab); the registry keeps that tab. */
+  leftToOwner?: (entriesAtRead: T[]) => T[]
 }): Promise<void> {
-  const { store, registryKey, keyOfTab, ownTabId, includeSelf, hydrate, rehome, contentEquals } = options
+  const { store, registryKey, keyOfTab, ownTabId, includeSelf, hydrate, rehome, contentEquals, leftToOwner } = options
   const tabs = await store.get<string[]>(registryKey)
   const registry = Array.isArray(tabs) ? tabs : []
   const tabIds = includeSelf && !registry.includes(ownTabId)
@@ -69,8 +74,9 @@ export async function adoptTabJournalNamespace<T>(options: {
     let didEmpty = false
     await store.update<T[]>(keyOfTab(tabId), (current) => {
       if (contentEquals(current, entriesAtRead)) {
-        didEmpty = true
-        return []
+        const left = leftToOwner?.(entriesAtRead) ?? []
+        didEmpty = left.length === 0
+        return left
       }
       return current ?? []
     })

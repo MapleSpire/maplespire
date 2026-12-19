@@ -48,6 +48,7 @@
 import { StaleSyncCellWriteError, StoragePoolExhaustedError } from '../automergeStorageErrors.js'
 import type { StorageFenceRejectionReason, UnstatedFenceReason } from '../automergeStorageErrors.js'
 import { RedisUnavailableError } from './redisErrors.js'
+import { DefaultVersionBusyError, DefaultVersionUnconfirmedError } from '../syncCells/defaultVersionWrite.js'
 import { WriteAuthorityLostError, WriteAuthorityUnavailableError } from '../syncCells/writeAuthority.js'
 import { WorkspaceRegistryUnavailableError } from '../rbac/workspaceRegistryErrors.js'
 
@@ -200,10 +201,10 @@ export function dependencyOutageResponse(err: unknown): DependencyOutageResponse
   // the two fence classes above do not. A scope refused at open has minted
   // nothing, and a scope that lost its authority mid-graph has had its fork
   // rolled back with every note kept, so nothing durable is claimed and a
-  // repeat starts clean. A bootstrap tool called from the AI agent loops or
-  // `/mcp` is what reaches these branches: the HTTP doors and the direct AI
-  // tool doors are routed to the owner first, and the merge handler maps the
-  // first class itself
+  // repeat starts clean. Every door, the AI agent loops and `/mcp` included,
+  // is routed or relayed to the owner first, so what reaches these branches is
+  // a lease that moved after that decision; the merge handler maps the first
+  // class itself
   // (`syncCells/mergePlacement.ts`, `writeAuthorityRefusal`) before calling
   // here — the two bodies agree field for field and this one adds `code`, the
   // member every response from this module carries.
@@ -229,17 +230,33 @@ export function dependencyOutageResponse(err: unknown): DependencyOutageResponse
     }
   }
 
+  // The change of default version, stopped before its commit.
+  if (err instanceof DefaultVersionBusyError) {
+    return {
+      status: 503,
+      headers: { 'Retry-After': '2' },
+      body: { error: err.message, code: err.code, retryable: true, wrote: 'nothing' },
+      subsystem: 'default version change',
+    }
+  }
+  if (err instanceof DefaultVersionUnconfirmedError) {
+    return {
+      status: 503,
+      headers: { 'Retry-After': '2' },
+      body: { error: err.message, code: err.code, retryable: true, wrote: 'unknown: the answer to the commit was lost' },
+      subsystem: 'default version change',
+    }
+  }
+
   // THE REGISTRY READ THAT CANONICALISES A WORKSPACE REF. `canonicalWorkspaceKey`
   // converts the untyped `pg` failure at the read itself, so there is a class to
   // match on — and an answer other than the 404 "unknown workspace" it used to
   // be read as.
   //
   // NO `retryable: true`, conservatively. Every caller today reaches this read
-  // before it writes anything (the AI tool context's mid-request
-  // `assertWriteOn` re-canonicalises a CONCRETE version, which reads nothing),
-  // but `retryable` promises "safe to repeat" for every future caller too, and
-  // this module cannot see them. 503 + `Retry-After` is enough for a client to
-  // retry a READ (`src/lib/api/retryable.ts`), and that half is always safe.
+  // before it writes anything, but `retryable` promises "safe to repeat" for
+  // every future caller too, and this module cannot see them. 503 +
+  // `Retry-After` is enough for a client to retry a READ (`src/lib/api/retryable.ts`), and that half is always safe.
   if (err instanceof WorkspaceRegistryUnavailableError) {
     return {
       status: 503,
@@ -304,6 +321,10 @@ export interface OutageResponseLike {
  * And they must answer 503 like their neighbours `GET /api/automerge/root` and
  * `POST /api/automerge/durable-heads` do for this exact condition, so a
  * client's answer does not depend on which adjacent route it called.
+ *
+ * Other callers are here for a reason of their own: a registry read, or the
+ * refusals of the change of default version. `scripts/dependency-outage-doors.test.mjs`
+ * pins them.
  *
  * So the mapping stays single and this adds only the SENDING of it. The return
  * value is the point: `false` means "not mine", and the caller keeps its own

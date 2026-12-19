@@ -136,7 +136,7 @@ export function firstRollDate(key: WorkspaceKey, periodDays: number, from: Date 
   return wait === 0 ? from : new Date((day + wait) * DAY_MS)
 }
 
-interface EpochRowsState {
+export interface EpochRowsState {
   any: boolean
   inFlight: boolean
   published: { at: Date | null; kind: string } | null
@@ -144,7 +144,7 @@ interface EpochRowsState {
 
 /** ONE statement: whether the workspace has epoch rows at all, one in flight,
  * and its published epoch. With no row, nothing else of the step runs. */
-async function epochRowsState(db: Queryable, key: WorkspaceKey): Promise<EpochRowsState> {
+export async function epochRowsState(db: Queryable, key: WorkspaceKey): Promise<EpochRowsState> {
   const { rows } = await db.query<{ state: string; kind: string; published_at: Date | null }>(
     `SELECT state, kind, published_at FROM read_model_model_epochs
       WHERE landscape_id = $1 AND version_id = $2
@@ -158,7 +158,7 @@ async function epochRowsState(db: Queryable, key: WorkspaceKey): Promise<EpochRo
   }
 }
 
-function epochDue(key: WorkspaceKey, rows: EpochRowsState, periodDays: number, now: Date): { due: boolean; publishedAt: Date | null } {
+export function epochDue(key: WorkspaceKey, rows: EpochRowsState, periodDays: number, now: Date): { due: boolean; publishedAt: Date | null } {
   const publishedAt = rows.published?.at ?? null
   if (!publishedAt) return { due: firstRollDue(key, periodDays, now), publishedAt: null }
   return { due: now.getTime() - new Date(publishedAt).getTime() >= periodDays * DAY_MS, publishedAt }

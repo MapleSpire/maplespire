@@ -148,6 +148,18 @@ const FORBIDDEN_CHARACTERS = ['\u0000', '/'] as const
  */
 const MAX_ROUTING_HINT = 16_384
 
+export interface NeedsLandscapeDefault {
+  kind: 'needs-landscape-default'
+  landscapeId: string
+  /**
+   * What to do when that default names a version NO cell can own (a merged
+   * draft). Absent: refuse it, as a creation must be. `'local'`: run where the
+   * request landed — only for the change of default version, see
+   * `DEFAULT_VERSION_PATH`.
+   */
+  unownableDefault?: 'local'
+}
+
 export type ExtractedWorkspaceRoute =
   /** The extractor read both halves out of the request. */
   | { kind: 'workspace'; workspace: WorkspaceKey }
@@ -162,7 +174,7 @@ export type ExtractedWorkspaceRoute =
    * default for exactly that reason, so the router must place on the same key
    * or the cell it proxies to refuses what it was sent.
    */
-  | { kind: 'needs-landscape-default'; landscapeId: string }
+  | NeedsLandscapeDefault
   /** The path is one this module knows, and the request did not name a
    *  workspace it can use. NOT the same as "not a workspace path" — the caller
    *  decides whether that is a 400 or a pass-through. */
@@ -344,6 +356,31 @@ export function extractFromMergePath(pathname: string): ExtractedWorkspaceRoute 
 export const DRAFT_CREATE_PATH = /^\/api\/landscapes\/([^/]+)\/drafts\/?$/i
 export const VERSION_CREATE_PATH = /^\/api\/landscapes\/([^/]+)\/versions\/?$/i
 
+/**
+ * THE CHANGE OF DEFAULT VERSION: `PUT /api/landscapes/:landscapeId/default-version`.
+ *
+ * It writes one row, which any cell could do. It is placed because of what
+ * follows the write: the cell that handled it drains ITS OWN sockets of the
+ * version being left (`defaultVersionRepoint.ts`), and those sockets exist only
+ * in the cell that owns that version. Handled elsewhere it answers 200, drains
+ * nothing, and every open tab keeps writing into the old version.
+ *
+ * So the key is the CURRENT default — never the version the body names.
+ *
+ * `unownableDefault: 'local'`: a default can name a draft that was merged
+ * since. No cell can own it any more: the one that did drains its sockets when
+ * its next reconcile retires the lease, so nothing is left to drain here. And
+ * this request is how an administrator repairs that landscape, so
+ * refusing it 404 would leave no way out. Same for a landscape with no default,
+ * which `LandscapeDefaultPlacement` already hands back as `unresolved`.
+ */
+export const DEFAULT_VERSION_PATH = /^\/api\/landscapes\/([^/]+)\/default-version\/?$/i
+
+export function extractFromDefaultVersionPath(pathname: string): ExtractedWorkspaceRoute {
+  const extracted = extractFromLandscapePath(pathname, DEFAULT_VERSION_PATH)
+  return extracted.kind === 'needs-landscape-default' ? { ...extracted, unownableDefault: 'local' } : extracted
+}
+
 /** Same malformed-escape and forbidden-character rules as the merge path. */
 export function extractFromLandscapePath(pathname: string, pattern: RegExp): ExtractedWorkspaceRoute {
   const match = pattern.exec(pathname)
@@ -365,8 +402,9 @@ export function extractFromLandscapePath(pathname: string, pattern: RegExp): Ext
  *
  * ## Why the direct door is placeable
  *
- * `/mcp` cannot be placed at HTTP entry — one JSON-RPC session names a
- * workspace per tool call (`splitMcpArgs`) — nor can `/api/ai/chat` and
+ * `/mcp` is not placed at HTTP entry — one JSON-RPC session names a
+ * workspace per tool call (`splitMcpArgs`), which the tool-call relay places
+ * instead (`aiToolCallRelay.ts`) — nor can `/api/ai/chat` and
  * `/api/ai/run`, where the tool is chosen DURING the agent loop. The direct
  * tool door can: `POST /api/ai/tools/:name` runs ONE tool, named in the path,
  * on the workspace its body names (`resolveAiToolCtx`). The three bootstrap
@@ -430,12 +468,15 @@ export function extractFromLandscapePath(pathname: string, pattern: RegExp): Ext
  */
 export const AI_TOOL_PATH = /^\/api\/ai\/tools\/([^/]+)\/?$/i
 
-export type AiToolDoorKey = 'landscape-default' | 'draft-parent'
+export type AiToolDoorKey = 'landscape-default' | 'version-being-left' | 'draft-parent'
 
 export const AI_TOOL_DOORS: ReadonlyMap<string, AiToolDoorKey> = new Map<string, AiToolDoorKey>([
   ['create_draft', 'landscape-default'],
   ['create_version', 'landscape-default'],
   ['merge_draft', 'draft-parent'],
+  // Not a bootstrap tool: it forks nothing. Same write and same key as the PUT,
+  // for the reason `DEFAULT_VERSION_PATH` gives.
+  ['set_default_version', 'version-being-left'],
 ])
 
 /** The decoded tool name a request to the AI tool door carries, or null when
@@ -487,9 +528,9 @@ export function extractFromAiToolDoor(pathname: string, body: unknown): Extracte
   if (name === null) return { kind: 'absent' }
   const landscapeId = aiToolLandscapeId(body)
   if (!landscapeId) return { kind: 'absent' }
-  if (AI_TOOL_DOORS.get(name) === 'landscape-default') {
-    return { kind: 'needs-landscape-default', landscapeId }
-  }
+  const key = AI_TOOL_DOORS.get(name)
+  if (key === 'landscape-default') return { kind: 'needs-landscape-default', landscapeId }
+  if (key === 'version-being-left') return { kind: 'needs-landscape-default', landscapeId, unownableDefault: 'local' }
   // The merge: `input.draftId`, which the tool's schema types as a bare
   // `z.string()` and passes into `WHERE id = $1` verbatim — NOT trimmed, for
   // the reason `extractFromMergePath` gives. An empty string is one the schema
@@ -530,8 +571,8 @@ export function extractFromAiToolDoor(pathname: string, body: unknown): Extracte
  *
  * ## LAST in the table, and what that ordering carries
  *
- * `extractorFor` returns the FIRST entry whose match hits, so the three
- * bootstrap doors above keep their own keys (`needs-landscape-default`,
+ * `extractorFor` returns the FIRST entry whose match hits, so the four named
+ * doors above keep their own keys (`needs-landscape-default`,
  * `needs-lookup`) and never reach this one. The `AI_TOOL_DOORS` guard below is
  * therefore unreachable through the table — it is there so the function is
  * total for a direct caller, and the ordering is pinned by a test rather than
@@ -560,12 +601,12 @@ export function extractFromAnyAiToolDoor(pathname: string, body: unknown): Extra
  * entry says where that path carries its workspace.
  *
  * A `RegExp` key rather than a string for the merge because its path is
- * parameterised; a PREDICATE for the three AI tool doors because their
+ * parameterised; a PREDICATE for the AI tool doors because their
  * parameter must be decoded before it can be compared (see `AI_TOOL_PATH`);
  * the rest are exact.
  */
 export interface WorkspaceRouteExtractor {
-  method: 'POST'
+  method: 'POST' | 'PUT'
   /** Exact pathname, a pattern for a parameterised route, or a predicate over
    *  the RAW pathname for a route whose parameter needs decoding first. */
   match: string | RegExp | ((pathname: string) => boolean)
@@ -616,7 +657,13 @@ export const WORKSPACE_ROUTE_EXTRACTORS: readonly WorkspaceRouteExtractor[] = [
     match: VERSION_CREATE_PATH,
     extract: (pathname) => extractFromLandscapePath(pathname, VERSION_CREATE_PATH),
   },
-  // The three bootstrap AI tool doors. One entry per tool, so a tool
+  // The change of default version, keyed on the version it LEAVES.
+  {
+    method: 'PUT',
+    match: DEFAULT_VERSION_PATH,
+    extract: (pathname) => extractFromDefaultVersionPath(pathname),
+  },
+  // The AI tool doors with a key of their own. One entry per tool, so a tool
   // dropped from the table is a count the test goes red on rather than a
   // door quietly running locally; the key rule lives in `AI_TOOL_DOORS`.
   {
@@ -634,9 +681,14 @@ export const WORKSPACE_ROUTE_EXTRACTORS: readonly WorkspaceRouteExtractor[] = [
     match: aiToolDoor('merge_draft'),
     extract: (pathname, body) => extractFromAiToolDoor(pathname, body),
   },
+  {
+    method: 'POST',
+    match: aiToolDoor('set_default_version'),
+    extract: (pathname, body) => extractFromAiToolDoor(pathname, body),
+  },
   // ── LAST, AND THE POSITION IS THE RULE ──────────────────────────────────
   // Every other tool the door serves, placed on the workspace its body names.
-  // `extractorFor` returns the FIRST hit, so the three entries above keep their
+  // `extractorFor` returns the FIRST hit, so the four entries above keep their
   // own keys and never reach this one — pinned by `workspaceRouteExtractors.test.ts`,
   // because an entry moved up here would silently re-place the bootstrap family
   // on `{ landscapeId, current }` and break the bootstrap fence's lease key.

@@ -177,6 +177,8 @@ function staticInput(overrides: Partial<Parameters<typeof checkWorkspaceStructur
       verdict: { outcome: 'complete', missing: 0, extra: 0, differing: 0 },
       lastAttempt: { outcome: 'complete', reason: null },
     },
+    // the last compaction pass planned, nothing refused.
+    staticCompaction: { lastRun: { mode: 'report', outcome: 'planned', reason: null, ageMs: 3_600_000 } },
     ...overrides,
   })
 }
@@ -186,6 +188,7 @@ const ORDINARY_STATIC_PLANE_SKIPS = [
   { check: 'static-watermark-coverage', reason: 'ordinary workspace: no static pass stamps a certificate here' },
   { check: 'static-seal-dated', reason: 'ordinary workspace: there is no static cold build' },
   { check: 'static-baseline-complete', reason: 'ordinary workspace: there is no static baseline' },
+  { check: 'static-compaction-fits', reason: 'ordinary workspace: there is no static baseline compaction' },
   { check: 'static-allow-list-growth', reason: 'ordinary workspace: there is no static allow-list' },
 ]
 
@@ -392,7 +395,7 @@ describe('workspace fsck — the document-graph invariants', () => {
       'overlay-head-bounded', 'ordinary-head-actors-bounded', 'overlay-segment-bounded', 'claim-coverage',
       'diagram-tombstone-honoured', 'registry-head-projected', 'registry-head-bounded',
       // a monolith is an ORDINARY workspace — no static plane.
-      'static-watermark-coverage', 'static-seal-dated', 'static-baseline-complete', 'static-allow-list-growth',
+      'static-watermark-coverage', 'static-seal-dated', 'static-baseline-complete', 'static-compaction-fits', 'static-allow-list-growth',
     ])
     // Every skip is a does-not-apply prefix ("monolith workspace" /
     // "uncovered workspace"), which is what lets the caller distinguish
@@ -2116,10 +2119,10 @@ describe('workspace fsck — the static plane', () => {
   it('gatherStaticPlaneFacts: a table the database predates is "could not look" (null, so the checks skip INCOMPLETE); any other error throws', async () => {
     const missing = { query: async () => { throw Object.assign(new Error('relation does not exist'), { code: '42P01' }) } }
     const facts = await gatherStaticPlaneFacts(missing as never, { landscapeId: 'L', versionId: 'V' }, { workspaceAgeMs: 1 })
-    expect(facts).toEqual({ uncoveredWatermarkIds: null, coldBuild: null, allowList: null, baseline: null })
+    expect(facts).toEqual({ uncoveredWatermarkIds: null, coldBuild: null, allowList: null, baseline: null, compaction: null })
     const result = checkWorkspaceStructure(staticInput({
       staticUncoveredWatermarkIds: facts.uncoveredWatermarkIds, staticColdBuild: facts.coldBuild, staticAllowList: facts.allowList,
-      staticBaseline: facts.baseline,
+      staticBaseline: facts.baseline, staticCompaction: facts.compaction,
     }))
     expect(fsckStatusOf(result.findings, result.checksSkipped)).toBe('incomplete')
     const broken = { query: async () => { throw Object.assign(new Error('connection lost'), { code: '08006' }) } }
@@ -2225,6 +2228,37 @@ describe('workspace fsck — the static plane', () => {
       for (const staticBaseline of [undefined, null]) {
         const result = checkWorkspaceStructure(staticInput({ staticBaseline }))
         expect(result.checksRun).not.toContain('static-baseline-complete')
+        expect(fsckStatusOf(result.findings, result.checksSkipped)).toBe('incomplete')
+      }
+    })
+  })
+
+  describe('static-compaction-fits', () => {
+    const withLast = (lastRun: { mode: string; outcome: string; reason: string | null; ageMs: number } | null) =>
+      checkWorkspaceStructure(staticInput({ staticCompaction: { lastRun } }))
+
+    it('a pass refused too-large is a finding that carries its reason; any other outcome, or none, is clean', () => {
+      const refused = withLast({ mode: 'apply', outcome: 'too-large', reason: 'predicted wasm 3936 MiB for 3198 MiB free', ageMs: 7_200_000 })
+      expect(refused.checksRun).toContain('static-compaction-fits')
+      const findings = findingsOf(refused, 'static-compaction-fits')
+      expect(findings).toHaveLength(1)
+      expect(findings[0]!.severity).toBe('degraded')
+      expect(findings[0]!.detail).toContain('refused too-large 2 h ago: predicted wasm 3936 MiB for 3198 MiB free')
+      expect(fsckStatusOf(refused.findings, refused.checksSkipped)).not.toBe('clean')
+      for (const lastRun of [null, { mode: 'apply', outcome: 'applied', reason: null, ageMs: 1 },
+        { mode: 'report', outcome: 'nothing-to-compact', reason: null, ageMs: 1 }]) {
+        const result = withLast(lastRun)
+        expect(result.checksRun).toContain('static-compaction-fits')
+        expect(findingsOf(result, 'static-compaction-fits')).toEqual([])
+      }
+    })
+
+    it('a sparse draft does not apply (clean); facts not gathered or unreadable are incomplete', () => {
+      const draft = checkWorkspaceStructure(staticInput({ staticBaseVersionId: 'V-base', staticColdBuild: { workspaceAgeMs: 1e12, lastRun: null } }))
+      expect(skipOf(draft, 'static-compaction-fits')?.reason).toMatch(/^sparse draft workspace/)
+      for (const staticCompaction of [undefined, null]) {
+        const result = checkWorkspaceStructure(staticInput({ staticCompaction }))
+        expect(result.checksRun).not.toContain('static-compaction-fits')
         expect(fsckStatusOf(result.findings, result.checksSkipped)).toBe('incomplete')
       }
     })

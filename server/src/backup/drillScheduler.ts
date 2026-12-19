@@ -16,6 +16,8 @@ import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { Pool } from 'pg'
 import { guardIdleClientErrors } from '../db/poolErrorGuard.js'
+import { POOL_CONNECT_TIMEOUT_MS } from './backupRestore.js'
+import { createTickCadence, probeDatabase, sleepUntilNextTick, waitForDatabase } from './databaseReadiness.js'
 import {
   BOOT_SWEEP_CEILING_MS,
   runBackupDrill, drillSummary, partialSweepMinimumAgeMs, sweepOrphanedRestoreDatabasesAtBoot,
@@ -47,7 +49,10 @@ import { bundleBudgetBytes, drillHistoryBudgetBytes } from './retention.js'
  *    one will never fix itself.
  *  - **It runs once at boot.** A fresh deployment otherwise spends its first
  *    interval reporting NaN for last-success age, which is indistinguishable
- *    from an installation whose drill has never worked.
+ *    from an installation whose drill has never worked. Boot, and every tick
+ *    after it, first waits for PostgreSQL to ANSWER (`databaseReadiness.ts`): a
+ *    daemon restart starts both containers at once, and a tick spent on a
+ *    cluster that was still starting used to cost a whole interval.
  *  - **An advisory lock, not an assumption.** Two schedulers — a rolling deploy,
  *    a `docker compose up` against a stack that was already running — must not
  *    dump concurrently. The lock is session-scoped and released when the holder
@@ -211,12 +216,11 @@ async function main(): Promise<void> {
   }
 
   let stopping = false
-  let wake: (() => void) | null = null
-  // The in-flight tick's stop. `wake` is only non-null while the loop SLEEPS,
-  // so without this a SIGTERM during a drill would do nothing until the drill
-  // finished on its own — never, if it is wedged — and SIGKILL would take the
-  // container mid-dump. Aborting gives `pg_dump` a chance to die and the drill
-  // a chance to tear down first.
+  // The stop of whatever the loop is doing: a sleep, a wait for the database, or
+  // the in-flight tick. Without the last, a SIGTERM during a drill would do
+  // nothing until the drill finished on its own — never, if it is wedged — and
+  // SIGKILL would take the container mid-dump. Aborting gives `pg_dump` a chance
+  // to die and the drill a chance to tear down first.
   const stopper = new AbortController()
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.on(signal, () => {
@@ -236,9 +240,19 @@ async function main(): Promise<void> {
         heartbeat.enter('stopping')
         stopper.abort(new Error(`received ${signal}`))
       }
-      wake?.()
     })
   }
+
+  const probe = (signal: AbortSignal) => probeDatabase({ databaseUrl, log, signal })
+  // Ahead of the sweep as well as of the tick: it needs the same cluster, it
+  // swallows its own failure, and it runs once per process, so a sweep spent on
+  // a cluster that is still starting is not retried until the next boot.
+  //
+  // `enter` is called once per wait, never per attempt: the phase age has to
+  // keep climbing for `BackupDrillSchedulerWedged` to see a database that does
+  // not come back.
+  heartbeat.enter('waiting_for_database')
+  const atBoot = await waitForDatabase({ probe, signal: stopper.signal, log })
 
   // Before the first tick, and after the signal handlers above — which means the
   // handlers EXIST while it runs, not that the sweep observes them: it cannot be
@@ -257,24 +271,35 @@ async function main(): Promise<void> {
   // dumped, and under `restart: always` become a crash loop with no backups. A
   // janitorial step may not veto the copy — enforced at the call site rather
   // than trusted at the definition.
-  heartbeat.enter('boot_sweep')
-  await sweepOrphanedRestoreDatabasesAtBoot({
-    databaseUrl,
-    // The longest a live drill elsewhere can still own one, under this
-    // deployment's configuration. Passed rather than re-derived inside so the
-    // two numbers cannot drift from the ones printed at boot.
-    maxDrillHoldMs: maxDrillHold,
-    log,
-  }).catch((error: unknown) => {
-    log('backup.drill_boot_sweep_escaped', {
-      detail: 'the boot sweep rejected despite its own guarantee; the drill starts anyway',
-      error: error instanceof Error ? error.message : String(error),
+  if (atBoot === 'ready') {
+    heartbeat.enter('boot_sweep')
+    await sweepOrphanedRestoreDatabasesAtBoot({
+      databaseUrl,
+      // The longest a live drill elsewhere can still own one, under this
+      // deployment's configuration. Passed rather than re-derived inside so the
+      // two numbers cannot drift from the ones printed at boot.
+      maxDrillHoldMs: maxDrillHold,
+      log,
+    }).catch((error: unknown) => {
+      log('backup.drill_boot_sweep_escaped', {
+        detail: 'the boot sweep rejected despite its own guarantee; the drill starts anyway',
+        error: error instanceof Error ? error.message : String(error),
+      })
+      return null
     })
-    return null
-  })
+  }
 
+  const cadence = createTickCadence(interval)
   while (!stopping) {
+    // Every tick, not only the first: the cluster can be restarting when a
+    // later one comes due. Returns at once when the database answers.
+    heartbeat.enter('waiting_for_database')
+    if (await waitForDatabase({ probe, signal: stopper.signal, log }) === 'stopped') break
+    // After the wait, so the interval is counted from the run and not from an
+    // outage that preceded it.
     const startedAt = Date.now()
+    let drillStarted = false
+    let neverStarted = false
     // Set here rather than around `runDrillTick` alone: the pool construction
     // and its `connectionTimeoutMillis` are part of the tick's cost, and a
     // scheduler that cannot reach Postgres at all is precisely a wedge this is
@@ -297,8 +322,8 @@ async function main(): Promise<void> {
       connectionString: databaseUrl,
       max: 2,
       // A ceiling, so an unreachable Postgres is an ERROR rather than a silent
-      // wedge.
-      connectionTimeoutMillis: 30_000,
+      // wedge. Shared with the readiness probe, which must not be less patient.
+      connectionTimeoutMillis: POOL_CONNECT_TIMEOUT_MS,
       // The CLIENT's keepalive — a second line of defence only. The connection
       // sits silent for the drill's whole duration, the shape a stateful
       // firewall or NAT drops without telling either end, but this flag cannot
@@ -332,6 +357,7 @@ async function main(): Promise<void> {
         // easily lost.
         abandon: (report) => { void abandonAndExit(report, startedAt) },
         drill: async (signal) => {
+          drillStarted = true
           const outcome = await runBackupDrill({
             signal,
             databaseUrl,
@@ -370,6 +396,9 @@ async function main(): Promise<void> {
       log('backup.drill_scheduler_error', {
         error: error instanceof Error ? error.message : String(error),
       })
+      // Failed at the lock, so no backup was attempted: the cadence retries
+      // soon instead of spending the interval on it.
+      neverStarted = !drillStarted
     } finally {
       // A ceiling, because `connectionTimeoutMillis` above does NOT cover
       // `end()`: pg-pool's `ending` branch waits for every client to come back
@@ -386,20 +415,9 @@ async function main(): Promise<void> {
     }
 
     if (stopping) break
-    // From the START of the run, so a slow drill does not push the schedule
-    // later every day; a run that overran its interval starts the next one
-    // immediately rather than accumulating drift.
-    const delay = Math.max(60_000, interval - (Date.now() - startedAt))
+    const delay = cadence.delayAfterTick({ elapsedMs: Date.now() - startedAt, neverStarted })
     heartbeat.enter('sleeping')
-    log('backup.drill_scheduler_sleeping', { seconds: Math.round(delay / 1000) })
-    await new Promise<void>((resolveSleep) => {
-      const timer = setTimeout(resolveSleep, delay)
-      wake = () => {
-        clearTimeout(timer)
-        resolveSleep()
-      }
-    })
-    wake = null
+    await sleepUntilNextTick(delay, stopper.signal, log)
   }
   // LAST, so the port answers for as long as this process runs — including the
   // whole teardown, where `phase="stopping"` is the number worth having.

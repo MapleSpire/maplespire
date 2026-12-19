@@ -59,6 +59,8 @@ import {
   readOrdinaryHeadRetirement,
   type RetiredHeadForwardPlan,
 } from './ordinaryHeadForwarding.js'
+import { overlayClearScanStore } from './overlayClearRematerialize.js'
+import { repairClearedEntriesOfRetiredHead } from './staticClearRepair.js'
 import {
   entityValuesAtHeads,
   entityValuesOf,
@@ -169,12 +171,15 @@ import {
   acknowledgeOverlayBatches,
   captureOverlayEntityBases,
   overlayDocumentProjectionCheckpoint,
-  overlaySegmentBase,
+  overlaySegmentForwardBase,
   overlaySegmentSnapshots,
   pendingOverlayBatchIds,
   recordOverlayConflicts,
+  recordOverlaySegmentForwardCandidate,
   recordOverlaySegmentProjection,
+  releaseSupersededLegacyBatches,
   releaseSupersededOverlaySegment,
+  settleOverlaySegmentForwardBase,
   synchronizeOverlayHead,
   synchronizeOverlaySegments,
   OVERLAY_RETENTION_DAYS,
@@ -684,6 +689,29 @@ export function addForwardedBatchIdsInPlace(doc: { forwardedBatchIds?: string[] 
   if (!Array.isArray(doc.forwardedBatchIds)) doc.forwardedBatchIds = []
   rewriteListInPlace(doc.forwardedBatchIds, target)
 }
+
+/** The batch id a fenced forward writes into the overlay head with its values
+ *. One per WRITE, never reused: an id already
+ * settled — by an earlier forward of the same revision whose write was then
+ * lost, say — would read as carried, and a head retired before its own pass
+ * would drop the rewrite exactly as an id-less write was dropped. Pruned from
+ * the head once acknowledged, like every forwarded id. */
+export const fencedForwardBatchId = (documentId: string, receivedRevision: number): string => (
+  `fenced-${documentId}-r${receivedRevision}-${randomUUID()}`
+)
+
+/** the batch id ONE historical forward pass mints for itself,
+ * named by its candidate base and written into the head in the same change
+ * as its values — never ledgered: its first row is the `projected` one the
+ * pass of the head declaring it inserts. Only that write can make it
+ * terminal, so it is what proves the candidate's write landed: the late
+ * write's own ids may be terminal through an EARLIER forward's write, which
+ * did not carry what this candidate claims (architect lens, delta review).
+ * Per pass, fresh: a rerun's candidate replaces this one, and an id never
+ * written leaves no row at all. */
+export const forwardPassBatchId = (documentId: string, sourceRevision: number): string => (
+  `forward-${documentId}-r${sourceRevision}-${randomUUID()}`
+)
 
 /** A head's `forwardedBatchIds` without the `acknowledged` ones; the key
  * goes once none remains. */
@@ -2247,6 +2275,62 @@ export class StaticDeltaProjector {
     await appendReadModelChange(tx, attached, token, { kind: 'objects', upsertIds: repaired, deleteIds: [] })
   }
 
+  /** how long a static epoch roll waits for {@link followModelMetaRepoint}
+   * before going on; writable for tests. */
+  followRepointCeilingMs = 30_000
+
+  /**
+   * the static-plane epoch — the static ModelMeta epoch's "follow now": the allow-list was just
+   * swapped (the new meta `model-meta`, the old one `model-epoch-source`) and
+   * the root repointed. One descriptor reload (which detaches the superseded
+   * meta) and the control documents' hydration (which attaches the new meta,
+   * moves its residency owner and pin, and projects it), queued on the reload
+   * chain like every tick, so it never runs beside one.
+   *
+   * Run by the static compaction AFTER it gives back its `overlay-rotation:`
+   * keys (`deferFollow`, `staticBaselineCompactionApply.ts`), never under
+   * them. Until 2026-12-14 the roll awaited this under the keys, on the
+   * claim that "a reload step that wants a key the roll holds refuses, never
+   * waits" — FALSE: the new ModelMeta's publish takes the rotation key with
+   * a BLOCKING `pg_advisory_xact_lock` (`synchronizeOverlaySegments`), so
+   * the two waited on each other until this ceiling (measured: `false` after
+   * 30 002 ms, and a compaction `contended` meanwhile, CI 20261214T223700Z).
+   * A rotation that appends to the superseded meta between the repoint and
+   * this is a late write, for the epoch forwarder to carry to the new one —
+   * the same window the old code had (wider: it released the keys only at
+   * the ceiling). NOT pinned by a static-plane test (correctness lens): an
+   * inference from the forwarder's adoption rules, not a measurement.
+   * BOUNDED all the same: past
+   * {@link followRepointCeilingMs} it returns `false` and the tick goes on by
+   * itself; the periodic reload follows anyway within `descriptorReloadMs`.
+   */
+  async followModelMetaRepoint(): Promise<boolean> {
+    if (this.stopped) return false
+    const tick = this.reloadTail.then(async () => {
+      if (this.stopped) return
+      await this.reloadDescriptors()
+      await this.hydrateControlDocuments()
+    })
+    // The chain never rejects (the periodic tick's own rule).
+    this.reloadTail = tick.catch((error) => {
+      console.error('[read-model] static ModelMeta follow failed', error)
+    })
+    this.reloadRunsInFlight += 1
+    void this.reloadTail.finally(() => { this.reloadRunsInFlight -= 1 })
+    const followed = tick.then(() => true)
+    // A rejection after the ceiling won would otherwise be unhandled.
+    followed.catch(() => undefined)
+    let timer: NodeJS.Timeout | undefined
+    try {
+      return await Promise.race([
+        followed,
+        new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), this.followRepointCeilingMs) }),
+      ])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
   async stop(): Promise<void> {
     // the reload-tail fix (2): every `start()` still waiting for a previous
     // execution has started nothing (`stopped` is still true): it sees this
@@ -2573,6 +2657,13 @@ export class StaticDeltaProjector {
         entityId: row.entity_id,
         orgId: row.org_id,
       }
+      // a ModelMeta an epoch superseded (`model-meta` → `model-epoch-
+      // source`) is DETACHED: its change listener closes over the descriptor
+      // it was attached with (`attach`), so without this it would keep being
+      // projected as the workspace's meta — its tombstones and lists over the
+      // current meta's. Its late writes are the epoch forwarder's.
+      const previousDescriptor = this.descriptors.get(row.document_id)
+      if (previousDescriptor?.kind === 'model-meta' && descriptor.kind !== 'model-meta') this.detach(row.document_id)
       this.descriptors.set(row.document_id, descriptor)
       const workspace = keyOf(descriptor)
       // RE-CHECKED HERE, not only at the entry. The guard at the top of this
@@ -5384,6 +5475,19 @@ export class StaticDeltaProjector {
     // THEN calls `acknowledgeOnly`, where the SQL gate lives; without this the
     // CRDT write would land and flush before the SQL was refused.
     if (!(await this.holdsStaticPlane(descriptor))) return
+    // the edits an ORDINARY clear erased before the
+    // promotion (`staticClearRepair.ts`). Neither route below can see them —
+    // the retired-head forward's diff has no patch for a write inside a
+    // deleted map, and the snapshot path reads only the keys the segment
+    // still holds — and a segment the clear left with NO retirement row (a
+    // workspace whose rotation never ran: `settleCompactedOrdinarySegments`
+    // writes none) takes the snapshot path. So: here, before both. Not
+    // repaired (ownership, a save that did not commit): return before the
+    // acknowledgement, the queue row stays owed and the pass runs again.
+    {
+      const retiredHandle = handle ?? await this.resolveDocumentHandle<unknown>(descriptor.documentId)
+      if (!(await this.repairClearedEntriesOfRetiredHead(descriptor, kind, retiredHandle, currentDocumentId))) return
+    }
     // the row, read fresh on every historical pass (a late write is
     // rare; one SELECT per such pass is its whole cost on a workspace that
     // was never rotated). `not-retired` from the forward — the row gone or
@@ -5410,14 +5514,49 @@ export class StaticDeltaProjector {
       : [`legacy-${kind}-${descriptor.documentId}-${sourceRevision}`]
     const pendingBatchIds = await pendingOverlayBatchIds(this.db, descriptor, sourceBatchIds)
     if (!pendingBatchIds.length) {
-      await this.acknowledgeOnly(descriptor, sourceRevision)
+      // Every batch the head declares is settled: what it holds was carried
+      // (or projected while it was current). the retired-head merge-base fix: a forward whose own
+      // acknowledgement was lost (a crash after its flush, a quiet refusal)
+      // is rerun once the current head's pass has settled its batches, and
+      // lands here; its base advances here, to the CANDIDATE that forward
+      // recorded — never to this snapshot, which may hold a value written
+      // with no batch id (the model-epoch forwarder's) that nothing carried:
+      // folded into the base, no later write would carry it. Not covered,
+      // both only after a LOST acknowledgement: a pass that reads the base
+      // BEFORE the current head's pass has projected the forward's write
+      // finds its id with no terminal row, merges against the old base, and
+      // can bring back a value the user reverted meanwhile — also when that
+      // projection lands between the read and the first ledger transaction;
+      // and a later pass whose ledger committed but whose write did not
+      // replaces the candidate (a single slot) before it was promotable,
+      // which loses that proof for good (fresh correctness lens, finding 1).
+      // See `whatIsNotCovered` in an internal measurement record. This promotion is
+      // MATERIALISATION only, with no observable effect (an EQUIVALENT mutant,
+      // QA and both lenses): the base read already returns a promotable
+      // candidate, and the next merge pass's ledger promotes it before it
+      // records its own.
+      await this.acknowledgeOnly(descriptor, sourceRevision, (tx) => settleOverlaySegmentForwardBase(
+        tx, descriptor, kind, descriptor.documentId, sourceRevision, null,
+      ).then(() => undefined))
       return
     }
 
-    const base = await overlaySegmentBase(
-      this.db, descriptor, kind, descriptor.documentId,
-    ) as Record<string, ObjectInput | ConnectionInput> | undefined
-    if (!base) {
+    // the base includes the candidate an earlier forward of this
+    // head recorded once every batch it covered is terminal — its write
+    // landed though its own acknowledgement was lost; the first ledger
+    // transaction below promotes it. Without it, a lost acknowledgement
+    // followed by a NEW late write merged against the old base (correctness
+    // lens).
+    const segment = await overlaySegmentForwardBase(
+      this.db, descriptor, kind, descriptor.documentId, sourceRevision,
+    )
+    // `base`: what was already carried, the merge base. `servedBySegment`:
+    // what this head SERVES, its last projection — its layer under the
+    // current value, never the advanced base (a conflict the current value
+    // won would be served over it).
+    const base = segment?.base as Record<string, ObjectInput | ConnectionInput> | undefined
+    const servedBySegment = segment?.served as Record<string, ObjectInput | ConnectionInput> | undefined
+    if (!base || !servedBySegment) {
       const checkpoint = await overlayDocumentProjectionCheckpoint(
         this.db, descriptor, descriptor.documentId,
       )
@@ -5467,15 +5606,15 @@ export class StaticDeltaProjector {
     const servedElsewhere = new Map<string, ObjectInput | ConnectionInput>()
     for (const documentId of orderedIds) {
       if (documentId === currentDocumentId) continue
-      let segment: Record<string, ObjectInput | ConnectionInput> | undefined = documentId === descriptor.documentId
-        ? base
+      let entities: Record<string, ObjectInput | ConnectionInput> | undefined = documentId === descriptor.documentId
+        ? servedBySegment
         : (kind === 'object' ? state.objectSegments : state.connectionSegments).get(documentId)
-      if (!segment) {
+      if (!entities) {
         const handle = await this.resolveDocumentHandle<ObjectOverlayLike | ConnectionOverlayLike>(documentId)
         const doc = plain<ObjectOverlayLike & ConnectionOverlayLike>(handle.doc())
-        segment = (kind === 'object' ? doc.objects : doc.connections) ?? {}
+        entities = (kind === 'object' ? doc.objects : doc.connections) ?? {}
       }
-      for (const [entityId, value] of Object.entries(segment)) servedElsewhere.set(entityId, value)
+      for (const [entityId, value] of Object.entries(entities)) servedElsewhere.set(entityId, value)
     }
 
     // A retired overlay is an append/update journal, not the authoritative
@@ -5549,7 +5688,7 @@ export class StaticDeltaProjector {
     const mergeInto = (
       head: (ObjectOverlayLike & ConnectionOverlayLike) | undefined,
       meta: StaticMetaLike | undefined,
-    ): { writes: Forward[]; conflicts: OverlayConflictInput[] } => {
+    ): { writes: Forward[]; conflicts: OverlayConflictInput[]; carried: Record<string, unknown> } => {
       // ModelMeta tombstones are the authoritative deletion channel. A
       // retired segment can still contain the deleted entity (and even retain
       // nested Automerge conflicts) after its deletion was projected. Those
@@ -5563,8 +5702,15 @@ export class StaticDeltaProjector {
         Record<string, ObjectInput | ConnectionInput> | undefined
       const writes: Forward[] = []
       const conflicts: OverlayConflictInput[] = []
+      // what this merge carries, the base it leaves — the snapshot
+      // without what it skips as tombstoned (not considered, so not carried:
+      // its base stays, should the deletion be undone).
+      const carried: Record<string, unknown> = { ...collectionSnapshot }
       for (const entityId of changedEntityIds) {
-        if (tombstones.has(entityId)) continue
+        if (tombstones.has(entityId)) {
+          delete carried[entityId]
+          continue
+        }
         const before = canonicalJson(live?.[entityId])
         const baseValue = canonicalJson(base[entityId] ?? (before ? undefined : baselineBase.get(entityId)))
         const historicalValue = canonicalJson(collectionSnapshot[entityId])
@@ -5592,7 +5738,7 @@ export class StaticDeltaProjector {
           forwardedValue,
         })
       }
-      return { writes, conflicts }
+      return { writes, conflicts, carried }
     }
 
     // The ledger is committed BEFORE the head changes: the head's own pass
@@ -5603,6 +5749,28 @@ export class StaticDeltaProjector {
     // a conflict the ledger does not name. Each round names at least one more
     // (entity, path), and the late write has finitely many: it ends.
     const ledgered = new Set<string>()
+    let carried: Record<string, unknown> = {}
+    // this pass's own id — see `forwardPassBatchId`. WRITTEN with
+    // the late write's ids, never LEDGERED: with no row it reads not
+    // terminal, and the pass of the head that declares it inserts it
+    // `projected`. A `forwarding` row for it would outlive every exit between
+    // the ledger and the write (a rotation, a fence, a crash): nobody writes
+    // it, the rerun mints another, and the baseline compaction and the
+    // reaper would keep the head it names for good (architect and
+    // correctness lenses, v5 review). Never in the conflict ledger either.
+    // The late write's own ids ARE ledgered: a declared id is declared again
+    // by the rerun, which ledgers it again; a protocol-v1 per-revision id is
+    // not, and the next pass's ledger releases it (see
+    // `releaseSupersededLegacyBatches`).
+    const passBatchId = forwardPassBatchId(descriptor.documentId, sourceRevision)
+    const writtenBatchIds = [...pendingBatchIds, passBatchId]
+    // this pass's per-revision id on a protocol-v1 head, kept
+    // in its candidate with the pass id — what lets the NEXT pass release it
+    // if this one dies between its ledger and its write. A HANDLE for that
+    // release, not part of the proof: the pass id is the proof, and both
+    // turn terminal in the same pass of the head they are written into
+    // (promotion requires all of them, so it is only stricter).
+    const passLegacyId = declaredBatchIds.length ? null : sourceBatchIds[0]!
     for (let recorded = false; ;) {
       const metaHandle = await this.resolveDocumentHandle<StaticMetaLike>(metaDescriptor.documentId)
       const currentHandle = await this.resolveDocumentHandle<ObjectOverlayLike & ConnectionOverlayLike>(currentDocumentId)
@@ -5618,7 +5786,9 @@ export class StaticDeltaProjector {
         if (handle) this.trigger(descriptor, handle)
         return
       }
-      const { writes, conflicts } = mergeInto(currentHandle.doc(), metaHandle.doc())
+      const merge = mergeInto(currentHandle.doc(), metaHandle.doc())
+      const { writes, conflicts } = merge
+      carried = merge.carried
       const paths = conflicts.flatMap(({ entityId, conflictPaths }) => conflictPaths.map((path) => `${entityId}\u0000${path}`))
       if (!recorded || paths.some((path) => !ledgered.has(path))) {
         const committed = await this.transactionOnly(descriptor, async (tx) => {
@@ -5629,6 +5799,29 @@ export class StaticDeltaProjector {
           await acknowledgeOverlayBatches(
             tx, descriptor, kind, currentDocumentId, pendingBatchIds,
             conflicts.length ? 'forwarding_conflict' : 'forwarding', sourceRevision, 0,
+          )
+          // the legacy id the candidate about to be replaced
+          // ledgered — a dead pass of this head while it was protocol-v1 —
+          // that no rerun will ever declare again, also once a later writer
+          // declares ids (mixed writers, B1b). This pass merges the head's
+          // WHOLE snapshot, so it subsumes it. Before the candidate is
+          // replaced below: that is what names it.
+          await releaseSupersededLegacyBatches(
+            tx, descriptor, kind, descriptor.documentId, sourceRevision, passLegacyId,
+          )
+          // the earlier candidate this pass merged against, if
+          // promotable, becomes the base before this pass's own replaces it
+          // (from the second round on, the candidate is this pass's own: its
+          // id has no terminal row until this pass's write is projected, so
+          // it is not promotable).
+          await settleOverlaySegmentForwardBase(
+            tx, descriptor, kind, descriptor.documentId, sourceRevision, null,
+          )
+          // With the ledger, before the head is written — the base a later
+          // pass promotes if this pass's own acknowledgement is lost.
+          await recordOverlaySegmentForwardCandidate(
+            tx, descriptor, kind, descriptor.documentId, sourceRevision, merge.carried,
+            passLegacyId ? [passBatchId, passLegacyId] : [passBatchId],
           )
         })
         // A quiet refusal (ownership, mutex, authority): no document is
@@ -5652,12 +5845,18 @@ export class StaticDeltaProjector {
         // are not new writes on this head. Counting them as local write batches
         // made every post-rotation forward immediately trigger another rotation.
         // In place: the ids already there are not re-created.
-        addForwardedBatchIdsInPlace(mutable, pendingBatchIds)
+        // with this pass's own id, in the same change as the values.
+        addForwardedBatchIdsInPlace(mutable, writtenBatchIds)
       })
       await this.repo.flush([currentHandle.documentId])
       break
     }
-    await this.acknowledgeOnly(descriptor, sourceRevision)
+    // after the flush, with the acknowledgement — the base never
+    // names a forward that is not durable, and is never left behind one that
+    // is. `carried` is the merge just written, the one the head holds.
+    await this.acknowledgeOnly(descriptor, sourceRevision, (tx) => settleOverlaySegmentForwardBase(
+      tx, descriptor, kind, descriptor.documentId, sourceRevision, carried,
+    ).then(() => undefined))
   }
 
   /**
@@ -5773,6 +5972,96 @@ export class StaticDeltaProjector {
     }
     await this.acknowledgeOnly(descriptor, sourceRevision)
     return true
+  }
+
+  /** {@link repairClearedEntriesOfRetiredHead} (`staticClearRepair.ts`) for a
+   * historical overlay segment (a retired ordinary head with or without its
+   * retirement row): into the static write head, under the same ownership
+   * test as the forward, the segment's scan row moved in a static
+   * transaction. True when the repair is done (or nothing was owed). */
+  private async repairClearedEntriesOfRetiredHead(
+    descriptor: StaticDocumentDescriptor,
+    kind: 'object' | 'connection',
+    retired: DocHandle<unknown>,
+    currentDocumentId: string,
+  ): Promise<boolean> {
+    const key = { landscapeId: descriptor.landscapeId, versionId: descriptor.versionId }
+    const workspace = keyOf(descriptor)
+    const outcome = await repairClearedEntriesOfRetiredHead({
+      db: this.db,
+      key,
+      collection: kind,
+      retired: { documentId: retired.documentId, doc: () => retired.doc() },
+      current: async () => {
+        const target = await this.resolveDocumentHandle<unknown>(currentDocumentId)
+        return {
+          documentId: target.documentId,
+          doc: () => target.doc(),
+          change: (callback, message) => { target.change((doc: unknown) => callback(doc as Record<string, unknown>), { message }) },
+        }
+      },
+      // What is served for an entity the write head lacks: the listed
+      // segments and the static baseline, then, as a safety net, the served
+      // row itself. NO measured case reaches the net: in every promoted case
+      // of `promotedClearRematerialize.integration.test.ts` the first lookup
+      // finds the entity (QA lens, B1 fix review, Q20 — disabling the net
+      // fails no test). Kept because a miss here is a silent skip of her
+      // edit ("nothing serves it"), and the served row is what the user sees.
+      servedValue: async (ids, innerIds) => {
+        const served = await this.servedOutsideStaticCurrentHead(descriptor, kind, currentDocumentId, retired, ids, new Map())
+        const missing = ids.filter((id) => !served.has(id))
+        if (missing.length) {
+          const { rows } = await this.db.query<{ id: string; data: Record<string, unknown> }>(
+            `SELECT id, data FROM ${kind === 'object' ? 'ro_objects' : 'ro_connections'}
+              WHERE landscape_id = $1 AND version_id = $2 AND id = ANY($3::text[])`,
+            [key.landscapeId, key.versionId, missing.map((id) => innerIds.get(id) ?? id)])
+          const byInner = new Map(rows.map((row) => [row.id, row.data]))
+          for (const id of missing) {
+            const data = byInner.get(innerIds.get(id) ?? id)
+            if (data && typeof data === 'object') served.set(id, plain(data))
+          }
+        }
+        return served
+      },
+      tombstones: () => {
+        const state = this.overlayState.get(workspace)
+        return (kind === 'object' ? state?.deletedObjectIds : state?.deletedConnectionIds) ?? new Set<string>()
+      },
+      mayWrite: () => !this.stopped && this.ownsWorkspace(descriptor)
+        && this.currentOverlayDocumentIds.get(workspace)?.[kind] === currentDocumentId
+        && this.passMayWrite(),
+      flush: (documentIds) => this.repo.flush(documentIds as DocumentId[]),
+      saveScan: (scan, heldIds) => this.transactionOnly(descriptor, async (tx) => {
+        // A PARKED save (correctness lens, extended fix, B2): her decisions
+        // re-read HERE, FOR SHARE, before the row is written — the lock order
+        // of a resolve (override rows, then the queue). A resolve that
+        // committed before this read is seen, and the head is owed its pass
+        // in this transaction; one that comes after waits for this commit and
+        // then sees the parked row (`owePassToParkedClearEdits`). Without it, a
+        // decision taken during this pass found no parked edit yet, queued
+        // nothing, and the edit stayed parked with nothing left to wake it.
+        let stillPending = true
+        if (heldIds?.length) {
+          const { rows } = await tx.query(
+            `SELECT 1 FROM read_model_model_epoch_overrides
+              WHERE landscape_id = $1 AND version_id = $2 AND entity_kind = $3
+                AND entity_id = ANY($4::text[]) AND state = 'pending'
+              FOR SHARE`,
+            [key.landscapeId, key.versionId, kind, [...heldIds]])
+          stillPending = rows.length > 0
+        }
+        await overlayClearScanStore(tx, key).save(kind, [scan])
+        if (!stillPending) {
+          await tx.query(
+            `UPDATE read_model_static_document_queue
+                SET revision = GREATEST(revision, projected_revision) + 1, enqueued_at = now()
+              WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+            [key.landscapeId, key.versionId, scan.documentId])
+        }
+      }),
+      log: (line) => console.warn(line),
+    })
+    return outcome.kind !== 'not-owner'
   }
 
   /**
@@ -6075,6 +6364,31 @@ export class StaticDeltaProjector {
         return
       }
       if (!this.ownsWorkspace(descriptor)) return
+      // the static-plane epoch (architect lens, 2026-12-14): `metaDescriptor` comes from
+      // `this.descriptors`, which still names the SUPERSEDED ModelMeta from
+      // the moment an epoch roll swaps the allow-list until the follow's
+      // reload. A rotation in that window would list its child on the old
+      // meta only — the epoch forwarder does not adopt overlay lists or heads
+      // (`modelEpochForwarder.ts`) — and edits written to that child would be
+      // served by nothing. Read UNDER this key, which every static roll holds
+      // across its swap (`staticBaselineCompactionApply.ts`, `withTryKeys`):
+      // the allow-list cannot change between this read and the publication.
+      // Not the workspace's `model-meta` any more: stand down, creating
+      // nothing; the reload re-derives the obligation
+      // (`recoverCurrentOverlayRotationObligations`) against the new meta.
+      const { rows: metaKind } = await client.query<{ kind: string }>(
+        `SELECT kind FROM read_model_static_documents
+          WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+        [descriptor.landscapeId, descriptor.versionId, metaDescriptor.documentId])
+      if (metaKind[0]?.kind !== 'model-meta') {
+        console.warn(JSON.stringify({
+          event: 'read_model.static_rotation_superseded_meta',
+          workspace: `${descriptor.landscapeId}/${descriptor.versionId}`,
+          metaDocumentId: metaDescriptor.documentId,
+          kind: metaKind[0]?.kind ?? null,
+        }))
+        return
+      }
       const field = kind === 'object' ? 'editsObjectShardUrl' : 'editsConnectionShardUrl'
       const currentUrl = readMetaUrl(metaHandle.doc(), field)
       if (!currentUrl || documentIdOf(currentUrl) !== descriptor.documentId) return
@@ -7987,6 +8301,17 @@ export class StaticDeltaProjector {
           // Field by field against the value planned from, never
           // a replacement of the entity's map.
           for (const [entityId, { value, before }] of plan.upserts) applyEntityDelta(target, entityId, before, value)
+          // the retired-head merge-base fix (draft review B2): WITH a batch id, in the same change.
+          // Without one, a head retired before its own pass projected this
+          // write declared only settled batches, so the retired head's pass
+          // found nothing pending, acknowledged, and the edit reached neither
+          // the read model nor the next head. Pending, it is carried like any
+          // late write; projected here, the head's pass settles it. A new id
+          // per write (`fencedForwardBatchId`); a replay that finds its values
+          // already there plans no upsert and changes nothing.
+          // `forwardedBatchIds`, never `writeBatchIds`: not a client write,
+          // and not counted toward a rotation.
+          addForwardedBatchIdsInPlace(doc, [fencedForwardBatchId(documentId, row.receivedRevision)])
         })
         flushed.push(currentHandle.documentId)
       }

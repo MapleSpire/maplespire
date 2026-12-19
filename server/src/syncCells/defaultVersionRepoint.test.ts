@@ -32,7 +32,7 @@ interface ArmedTimer {
   fired: boolean
 }
 
-function harness(options: { invalidated?: number; drained?: number } = {}) {
+function harness(options: { invalidated?: number; drained?: number; owns?: boolean } = {}) {
   const invalidations: string[] = []
   const drains: { workspace: WorkspaceKey; reason: string }[] = []
   const logs: Record<string, unknown>[] = []
@@ -49,6 +49,7 @@ function harness(options: { invalidated?: number; drained?: number } = {}) {
       drains.push({ workspace, reason })
       return options.drained ?? 0
     },
+    owns: () => options.owns ?? true,
     log: (line) => { logs.push(JSON.parse(line) as Record<string, unknown>) },
     schedule: (run, delayMs) => {
       const timer: ArmedTimer = { run, delayMs, cancelled: false, fired: false }
@@ -86,6 +87,29 @@ describe('the residual delay', () => {
 })
 
 describe('createDefaultVersionRepointHandler', () => {
+  it('says whether this cell still owned the version when it drained: 0 sockets alone is ambiguous', () => {
+    for (const owns of [true, false]) {
+      const { handler, logs, elapse } = harness({ owns })
+      handler({ landscapeId: 'L', previousVersionId: 'V1', versionId: 'V2' })
+      elapse()
+      expect(logs.at(-1)).toMatchObject({ event: 'sync.cell.default_version_drained', drainedSockets: 0, ownedAtDrain: owns })
+    }
+  })
+
+  it('drains even when nobody can say who owns the version', () => {
+    const drained: string[] = []
+    const logs: string[] = []
+    createDefaultVersionRepointHandler({
+      invalidateRoutes: () => 0,
+      drainSockets: ({ versionId }) => { drained.push(versionId); return 1 },
+      owns: () => { throw new Error('no coordinator') },
+      log: (line) => { logs.push(line) },
+      schedule: (run) => { run(); return () => undefined },
+    })({ landscapeId: 'L', previousVersionId: 'V1', versionId: 'V2' })
+    expect(drained).toEqual(['V1'])
+    expect(logs.join('\n')).toContain('no coordinator')
+  })
+
   it('invalidates the repointed landscape, and only it', () => {
     const { handler, invalidations } = harness()
     handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V2' })
@@ -170,7 +194,9 @@ describe('the drain', () => {
     const { handler, timers, drains, elapse } = harness()
     handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V2' })
     handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V3' })
-    expect(timers).toHaveLength(1)
+    // The wait starts again at the last change: the first timer would fire while
+    // another process may still hold the alias as it was just before it.
+    expect(timers.map((timer) => Boolean(timer.cancelled))).toEqual([true, false])
     elapse()
     expect(drains).toHaveLength(1)
   })
@@ -218,6 +244,7 @@ describe('the drain', () => {
       previousVersionId: 'V1',
       versionId: 'V2',
       drainedSockets: 5,
+      ownedAtDrain: true,
       error: null,
     })
   })
@@ -240,6 +267,7 @@ describe('the drain', () => {
     const handler = createDefaultVersionRepointHandler({
       invalidateRoutes: () => 0,
       drainSockets: () => { throw new Error('registry is gone') },
+      owns: () => true,
       log: (line) => { logs.push(JSON.parse(line) as Record<string, unknown>) },
       schedule: (run) => { armed = run; return () => {} },
     })
@@ -296,6 +324,7 @@ describe('the production default schedule', () => {
     const handler = createDefaultVersionRepointHandler({
       invalidateRoutes: () => 0,
       drainSockets: () => 0,
+      owns: () => true,
       log: () => {},
     })
     handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V2' })
@@ -312,6 +341,7 @@ describe('the production default schedule', () => {
     const handler = createDefaultVersionRepointHandler({
       invalidateRoutes: () => 0,
       drainSockets: (workspace) => { drains.push(workspace); return 0 },
+      owns: () => true,
       log: () => {},
     })
     handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V2' })
@@ -332,6 +362,7 @@ describe('the production default schedule', () => {
     const handler = createDefaultVersionRepointHandler({
       invalidateRoutes: () => 0,
       drainSockets: (workspace) => { drains.push(workspace); return 0 },
+      owns: () => true,
       log: () => {},
     })
     handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V2' })

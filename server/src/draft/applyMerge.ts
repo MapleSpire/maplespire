@@ -20,10 +20,13 @@ import {
   type DocumentId,
 } from '@automerge/automerge-repo'
 import { pool } from '../db.js'
+import { ensureDefaultOrg } from '../auth/schema.js'
+import { upsertVersionScope } from '../rbac/schema.js'
 import { forkRoot, isSummaryOnlyRoot, SUMMARY_FORK_UNSUPPORTED_MESSAGE } from '../forkRoot.js'
 import { createBootstrapDocument } from '../bootstrapMint.js'
 import { openBootstrapScope, type BootstrapScope } from '../bootstrapScope.js'
 import {
+  invalidateAllowedWorkspaceKeysCache,
   notifyWorkspaceCreated,
   notifyWorkspaceDocumentsCreated,
   type WorkspaceKey,
@@ -154,6 +157,9 @@ export interface MergeDurabilityOptions {
   /** the deep-draft merge, deep drafts: the bound on the wait for both workspaces'
    * saved revisions to be projected (`awaitStaticProjection`). */
   projectionWaitMs?: number
+  /** The bound on the wait for the snapshot's scope (default
+   * `SNAPSHOT_SCOPE_DEADLINE_MS`). A test seam. */
+  scopeRegistrationDeadlineMs?: number
 }
 
 function plain<T>(v: T): T {
@@ -811,8 +817,8 @@ async function applyMergeOnce(
   // Changes UI diffed against). If the landscape's default version was repointed away from
   // that parent since the draft forked, merging in place would land on a non-default version
   // — invisible to everyone on 'current'. Block rather than silently mis-merge.
-  const { rows: lrows } = await pool.query<{ default_version_id: string | null }>(
-    'SELECT default_version_id FROM landscapes WHERE id = $1',
+  const { rows: lrows } = await pool.query<{ default_version_id: string | null; org_id: string | null }>(
+    'SELECT default_version_id, org_id FROM landscapes WHERE id = $1',
     [landscapeId]
   )
   if (lrows.length === 0) return null
@@ -871,9 +877,9 @@ async function applyMergeOnce(
   if (blocked) return { ok: false, conflicts: blocked }
 
   // THE AUTHORITY TO WRITE THE PARENT, ASKED HERE TOO. The HTTP handler asks
-  // it first through `placeMergeWrite`, and the direct AI tool door is routed
-  // to the parent's owner, but other callers (an agent loop, `/mcp`) reach
-  // this function with nothing in front of it. A scope
+  // it first through `placeMergeWrite`; the direct AI tool door is routed to
+  // the parent's owner, and an agent loop or `/mcp` relays there. All of them
+  // decide BEFORE this point, and the lease can move in between. A scope
   // refused here has minted nothing — the atomic "wrote: nothing" refusal —
   // and a scope granted here fences every document the merge creates on the
   // parent (diagram copies, registry shards, overlay segments) under the
@@ -997,14 +1003,100 @@ async function applyMergeOnce(
     client.release()
   }
 
+  const snapshot: WorkspaceKey = { landscapeId, versionId: snapshotId }
+  await registerSnapshotScope(lrows[0].org_id, snapshot, durability.scopeRegistrationDeadlineMs ?? SNAPSHOT_SCOPE_DEADLINE_MS)
+
   // Without notifyWorkspaceCreated, sibling displaced scans would stay blind to
   // the snapshot version for the version-list TTL. Notify now that everything
   // is durable; the covered
   // marker (written in the transaction above) makes the registration skip the
-  // priming walk.
-  notifyWorkspaceCreated({ landscapeId, versionId: snapshotId, rootUrl: snapshotRootUrl })
+  // priming walk. AFTER the scope: this also drops the process's access cache,
+  // and a reader that recomputed it before the scope existed would cache the
+  // refusal. Guarded: the merge is durable, so a throwing observer must not
+  // turn its answer into an error.
+  try {
+    notifyWorkspaceCreated({ ...snapshot, rootUrl: snapshotRootUrl })
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'draft.merge.announcement_failed', ...snapshot, error: String(error) }))
+  }
 
   return { ok: true, versionId: snapshotId }
+}
+
+/**
+ * The bound on a merge's wait for its snapshot's scope, all its queries
+ * together. Above the primary pool's 10 s checkout (`DB_CONNECTION_TIMEOUT_MS`
+ * default), so a pool exhausted from the first query is reported as itself
+ * rather than as this deadline; low enough to leave the merge itself 33 of the
+ * 45 s a routed write has in all (`ROUTED_WRITE_HEADER_DEADLINE_MS`).
+ */
+export const SNAPSHOT_SCOPE_DEADLINE_MS = 12_000
+
+/**
+ * The RBAC scope of a merge's snapshot version: without it no org-admin or
+ * landscape grant reaches the version. Same owner rule as the boot backfill
+ * (`ensureScopesForExistingWorkspaces`).
+ *
+ * AFTER the merge's COMMIT and off its client, like the other creation paths:
+ *  - `scopes` is a GLOBAL table and that transaction writes CELL tables (the
+ *    claims, the coverage marker); the home rule allows no new mix of the two;
+ *  - a rolled-back merge, the lost double-merge race included, never gets here.
+ *
+ * Never throws, and never holds the answer past `deadlineMs`: the merge is
+ * durable and its draft `merged`, so an error answer would report a merge that
+ * happened as failed, and a retry short-circuits without coming back here.
+ * Without its scope the version cannot be read or synced by anyone but
+ * platform admins (the REST write gate alone falls back to the landscape
+ * scope) until a server boot runs the backfill, or until the version is made
+ * the default: `setDefaultVersion` (`landscapes.ts`) registers the row in the
+ * transaction that moves the default. The failure event names the version.
+ *
+ * The deadline ends the WAIT, not the queries: `pending: true` says they may
+ * still finish, and `draft.merge.scope_registration_late` then says how. Until
+ * PostgreSQL answers, an abandoned query keeps its pool client. A process that
+ * dies meanwhile emits no second event.
+ *
+ * NOT COVERED:
+ *  - the process dying between the commit and the registration, or the
+ *    COMMIT's answer being lost (the merge then throws although it committed):
+ *    neither emits these events, and the version waits for a boot, or to be
+ *    made the default (see above);
+ *  - the version or its landscape being deleted while the registration is
+ *    pending: a live scope row can remain for it. No access results.
+ */
+async function registerSnapshotScope(orgId: string | null, snapshot: WorkspaceKey, deadlineMs: number): Promise<void> {
+  const registration = (async () => {
+    await upsertVersionScope(pool, orgId ?? (await ensureDefaultOrg(pool)), snapshot.landscapeId, snapshot.versionId)
+  })()
+  let pending = false
+  let timer: NodeJS.Timeout | undefined
+  try {
+    await Promise.race([registration, new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        pending = true
+        reject(new Error(`no answer within ${deadlineMs} ms`))
+      }, deadlineMs)
+    })])
+  } catch (error) {
+    console.error(JSON.stringify({
+      event: 'draft.merge.scope_registration_failed', ...snapshot, pending, error: String(error),
+    }))
+    if (!pending) return
+    const late = (outcome: Record<string, string>) => console.warn(JSON.stringify({
+      event: 'draft.merge.scope_registration_late', ...snapshot, ...outcome,
+    }))
+    void registration.then(
+      () => {
+        // The announcement dropped this process's access cache too early: a
+        // refusal may have been cached since.
+        invalidateAllowedWorkspaceKeysCache()
+        late({ outcome: 'registered' })
+      },
+      (lateError) => late({ outcome: 'failed', error: String(lateError) }),
+    )
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** The production snapshot request: the parent's asynchronous copy with its

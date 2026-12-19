@@ -1017,6 +1017,7 @@ export async function startAutomergeSync(
   const repointHandler = createDefaultVersionRepointHandler({
     invalidateRoutes: (landscapeId) => resolveUpgradeWorkspace.invalidate(landscapeId),
     drainSockets: (workspace, reason) => connectionRegistry.drainWorkspace(workspace, reason),
+    owns: (workspace) => options.ownership?.enabled !== true || options.ownership.owns(workspace),
   })
   const uninstallRepointHandler = installDefaultVersionRepointHandler(repointHandler)
   const unsubscribeOwnershipLoss = options.ownership?.enabled

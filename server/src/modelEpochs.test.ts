@@ -20,8 +20,10 @@ import {
   buildEpochMeta,
   buildEpochShard,
   copyTypedValue,
+  detachTypedValue,
   planEpochMetaLists,
   typedDifference,
+  writeDetachedTypedValue,
 } from './modelEpochs.js'
 import { META_URL_FORMAT_FIELD, metaUrlsAreScalar, readMetaUrl, readMetaUrls, readMetaUrlsUnion } from './modelMetaUrls.js'
 
@@ -225,6 +227,64 @@ function randomShard(seed: number): Doc {
   })
   return doc
 }
+
+describe('a DETACHED typed value writes what copyTypedValue writes', () => {
+  /** Every root key of `doc`, copied into a map `m` both ways; the detached
+   * values are taken first and the SOURCE IS FREED before any is written. */
+  const both = (doc: Doc, heads: A.Heads) => {
+    const keys = Object.keys(A.toJS(doc))
+    const reference = A.change(A.init<Record<string, unknown>>(), (d) => {
+      d.m = {}
+      for (const k of keys) copyTypedValue(doc as A.Doc<unknown>, heads, [k], d.m as Record<string, unknown>, k)
+    })
+    const detached = keys.map((k) => [k, detachTypedValue(doc as A.Doc<unknown>, heads, [k])!] as const)
+    A.free(doc)
+    const written = A.change(A.init<Record<string, unknown>>(), (d) => {
+      d.m = {}
+      for (const [k, value] of detached) writeDetachedTypedValue(d.m as Record<string, unknown>, k, value)
+    })
+    return { reference, written }
+  }
+
+  it('on the rich source, datatype by datatype', () => {
+    const { doc, heads } = richSource()
+    const { reference, written } = both(doc, heads)
+    expect(typedDifference(reference, A.getHeads(reference), written, A.getHeads(written))).toBeNull()
+    expect(A.toJS(written)).toEqual(A.toJS(reference))
+  })
+
+  it('on 25 pseudo-random shards (every datatype, nested, literal and put)', () => {
+    for (let seed = 1; seed <= 25; seed += 1) {
+      const doc = randomShard(seed)
+      const { reference, written } = both(doc, A.getHeads(doc))
+      expect(typedDifference(reference, A.getHeads(reference), written, A.getHeads(written)), `seed ${seed}`).toBeNull()
+    }
+  })
+
+  it('a -0 leaf is written as 0 and SAID so, as copyTypedValue does; an absent path is null', () => {
+    // A nested -0 in a creating literal is stored f64 -0 (a root put stores +0).
+    const doc = A.from<Record<string, unknown>>({ m: { z: -0 } })
+    expect(A.getBackend(doc).getWithType(A.getBackend(doc).getWithType('_root', 'm')![1] as string, 'z'), 'control: a real -0').toEqual(['f64', -0])
+    const detached = detachTypedValue(doc as A.Doc<unknown>, A.getHeads(doc), ['m', 'z'])!
+    let outcome: string | undefined
+    const written = A.change(A.init<Record<string, unknown>>(), (d) => { outcome = writeDetachedTypedValue(d, 'z', detached) })
+    expect(outcome).toBe('negative-zero-as-zero')
+    expect(Object.is((written as Record<string, unknown>).z, 0)).toBe(true)
+    expect(detachTypedValue(doc as A.Doc<unknown>, A.getHeads(doc), ['nope'])).toBeNull()
+  })
+  it('QA-S6-5 a TEXT at the detached path itself is written as copyTypedValue writes it (not only nested in a literal)', () => {
+    const { doc, heads } = richSource()
+    const path = ['objects', 'o1', 'name']
+    expect(A.getBackend(doc).getWithType(A.getBackend(doc).getWithType(A.getBackend(doc).getWithType('_root', 'objects')![1] as string, 'o1')![1] as string, 'name')![0], 'control: a text object').toBe('text')
+    const reference = A.change(A.init<Record<string, unknown>>(), (d) => { copyTypedValue(doc as A.Doc<unknown>, heads, path, d, 'name') })
+    const detached = detachTypedValue(doc as A.Doc<unknown>, heads, path)!
+    A.free(doc)
+    const written = A.change(A.init<Record<string, unknown>>(), (d) => { writeDetachedTypedValue(d, 'name', detached) })
+    expect(typedDifference(reference, A.getHeads(reference), written, A.getHeads(written))).toBeNull()
+    expect(A.toJS(written)).toEqual(A.toJS(reference))
+  })
+
+})
 
 describe('the literal builder equals the proxy-write builder', () => {
   it('on the rich source, datatype by datatype, in one change', () => {

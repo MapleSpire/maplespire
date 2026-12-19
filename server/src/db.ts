@@ -15,6 +15,7 @@
 import { Pool } from 'pg'
 import {
   databasePoolConfig,
+  defaultVersionReadPoolConfig,
   lifecycleApplyDatabasePoolConfig,
   readModelDatabasePoolConfig,
   storageWriteApplicationName,
@@ -28,6 +29,9 @@ import { checkStorageWriteConnection } from './db/storageWriteTag.js'
 
 export const pool = guardIdleClientErrors(new Pool(databasePoolConfig()), 'primary')
 export const readModelPool = guardIdleClientErrors(new Pool(readModelDatabasePoolConfig()), 'read-model')
+/** the default-version carry work (G1): the durable-heads route's default-version read, bounded in its
+ * work (`defaultVersionReadPoolConfig` says how and why). */
+export const defaultVersionPool = guardIdleClientErrors(new Pool(defaultVersionReadPoolConfig()), 'default-version')
 /**
  * The sync-cell coordinator's pool. Separate from `pool` for two
  * reasons, and only the second is about isolation.

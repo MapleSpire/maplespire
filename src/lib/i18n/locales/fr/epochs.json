@@ -32,17 +32,29 @@
       "recreate": {
         "objects": "Recréer l’objet supprimé",
         "connections": "Recréer la connexion supprimée",
-        "groups": "Recréer le groupe supprimé"
+        "groups": "Recréer le groupe supprimé",
+        "comments": "Commentaire supprimé dans la nouvelle version",
+        "flows": "Flux supprimé dans la nouvelle version",
+        "diagrams": "Diagramme supprimé dans la nouvelle version",
+        "domains": "Domaine supprimé dans la nouvelle version",
+        "decisionRecords": "ADR supprimé dans la nouvelle version"
       },
       "wholeEntity": {
         "objects": "Objet entier",
         "connections": "Connexion entière",
-        "groups": "Groupe entier"
+        "groups": "Groupe entier",
+        "comments": "Commentaire entier",
+        "flows": "Flux entier",
+        "diagrams": "Diagramme entier",
+        "domains": "Domaine entier",
+        "decisionRecords": "ADR entier"
       },
       "changedSince": "Modifiée depuis : maintenant {{value}}",
       "endpointDeleted": "Extrémité supprimée",
       "needs": "Nécessite {{object}}",
       "unsupported": "À modifier sur sa propre page",
+      "elsewhere": "Sur le diagramme « {{diagram}} » : ouvrez-le pour la réappliquer",
+      "elsewhereUnnamed": "Sur un autre diagramme : ouvrez-le pour la réappliquer",
       "dismissAll": "Abandonner mes modifications",
       "discardConfirm_one": "Abandonner votre modification remplacée ? La version plus récente est conservée.",
       "discardConfirm_other": "Abandonner vos {{count}} modifications remplacées ? La version plus récente est conservée.",
@@ -67,6 +79,11 @@
         "objects": "Objet",
         "connections": "Connexion",
         "groups": "Groupe",
+        "comments": "Commentaire",
+        "flows": "Flux",
+        "diagrams": "Diagramme",
+        "domains": "Domaine",
+        "decisionRecords": "ADR",
         "other": "Modèle"
       },
       "field": {
@@ -79,7 +96,12 @@
         "scope": "Portée",
         "owners": "Responsables",
         "tags": "Étiquettes",
-        "properties": "Propriétés"
+        "properties": "Propriétés",
+        "text": "Texte",
+        "title": "Titre",
+        "resolved": "Résolu",
+        "summary": "Résumé",
+        "content": "Contenu"
       }
     }
   }

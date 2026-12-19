@@ -17,6 +17,8 @@ import {
   deepEqualPlain,
   mergeChangedFields,
   planCarriedUpsert,
+  noteCarriedOverride,
+  type CarriedOverrideFinding,
   type PendingEntityIntents,
   type SerializedEntityIntent,
 } from './entityIntents'
@@ -118,6 +120,7 @@ export class DiagramStubCapture {
       const base = this.baseline.get(diagram.id)
       if (base === diagram) { this.seen.delete(diagram.id); continue }
       if (this.seen.get(diagram.id) === diagram) continue
+      const before = this.seen.get(diagram.id) ?? journal.userSnapshot(workspaceKey, 'diagram', diagram.id) ?? base
       this.seen.set(diagram.id, diagram)
       if (!canJournal(diagram.id)) continue
       // A pending CREATION re-records on EVERY ref change, as a creation
@@ -139,6 +142,7 @@ export class DiagramStubCapture {
         workspaceKey, 'diagram', diagram.id, diagram,
         stillCreation ? undefined : base,
       )
+      journal.noteTyped(workspaceKey, 'diagram', diagram.id, before, base)
       outcome.recorded = true
     }
     for (const id of [...this.baseline.keys()]) {
@@ -215,6 +219,8 @@ export interface DiagramStubReplayPlan {
    * so the lift is the expression and the recreation rides on it. */
   replayLifts: string[]
   satisfied: Array<{ id: string; revision: number }>
+  /** typed stub fields a carried replay kept out, offered back. */
+  overridden: CarriedOverrideFinding[]
   /** Kept journaled: absent targets whose absence the window cannot prove. */
   remaining: number
 }
@@ -222,7 +228,7 @@ export interface DiagramStubReplayPlan {
 export function planDiagramStubReplay(input: DiagramStubReplayInput): DiagramStubReplayPlan {
   const plan: DiagramStubReplayPlan = {
     replayCreates: [], replayStubPatches: [], replayDeletes: [], replayTombstones: [],
-    replayLifts: [], satisfied: [], remaining: 0,
+    replayLifts: [], satisfied: [], overridden: [], remaining: 0,
   }
   const tombstoned = input.tombstonedIds ?? new Set<string>()
   for (const intent of input.intents) {
@@ -257,7 +263,12 @@ export function planDiagramStubReplay(input: DiagramStubReplayInput): DiagramStu
         current: meta,
         tombstoned: tombstoned.has(intent.id),
         createIfAbsent: intent.createIfAbsent === true,
+        // only what the user typed in it is offered back.
+        typed: intent.carriedTyped,
+        // Past `absenceUnproved`: an absent meta is a complete registry's word.
+        provedAbsent: meta === undefined,
       })
+      noteCarriedOverride(plan.overridden, intent, decision, snapshot)
       if (!decision.write) plan.satisfied.push({ id: intent.id, revision: intent.revision })
       else if (decision.created) plan.replayCreates.push(snapshot)
       else plan.replayStubPatches.push({ id: intent.id, fields: decision.value })

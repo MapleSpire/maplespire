@@ -17,8 +17,12 @@ import { WORKSPACE_ROUTE_CHANGED_CHANNEL } from '../rbac/workspaceCacheInvalidat
 
 /** Installed by the ownership baseline, after landscapes and versions exist.
  * Payloads invalidate cached routes only: readers still obtain canonical keys
- * from SQL. Database triggers cover sibling processes and manual SQL writers;
- * the listener is an acceleration of the resolver's existing TTL fallback. */
+ * from SQL. Database triggers cover sibling processes and manual SQL writers.
+ * For a cell's resolver the notification only shortens a TTL. The router's
+ * directory has no TTL: a commit that fires no trigger leaves it wrong until its
+ * next full reload. This runs at EVERY server boot, beside live writers, so the
+ * triggers are replaced in place and never dropped: a DROP and a CREATE are two
+ * commits, and the writers queued behind the DROP run between them. */
 export async function ensureWorkspaceRouteInvalidationSchema(db: Pick<Pool, 'query'>): Promise<void> {
   await db.query(`
     CREATE OR REPLACE FUNCTION notify_workspace_version_route_changed() RETURNS trigger AS $$
@@ -81,15 +85,13 @@ export async function ensureWorkspaceRouteInvalidationSchema(db: Pick<Pool, 'que
     ['versions', 'version', 'id, landscape_id, status'],
     ['landscapes', 'landscape', 'id, default_version_id'],
   ] as const) {
-    await db.query(`DROP TRIGGER IF EXISTS trg_workspace_${kind}_route_changed ON ${table}`)
     await db.query(`
-      CREATE TRIGGER trg_workspace_${kind}_route_changed
+      CREATE OR REPLACE TRIGGER trg_workspace_${kind}_route_changed
       AFTER INSERT OR UPDATE OF ${columns} OR DELETE ON ${table}
       FOR EACH ROW EXECUTE FUNCTION notify_workspace_${kind}_route_changed()
     `)
-    await db.query(`DROP TRIGGER IF EXISTS trg_workspace_${kind}_routes_truncated ON ${table}`)
     await db.query(`
-      CREATE TRIGGER trg_workspace_${kind}_routes_truncated
+      CREATE OR REPLACE TRIGGER trg_workspace_${kind}_routes_truncated
       AFTER TRUNCATE ON ${table}
       FOR EACH STATEMENT EXECUTE FUNCTION notify_workspace_routes_truncated()
     `)

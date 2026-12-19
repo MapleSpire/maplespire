@@ -329,6 +329,24 @@ describe('index.ts uses wireEpochForwardPasses (source)', () => {
     expect(source).toMatch(/slotQueued: epochPasses\.slotQueued/)
     expect(source).not.toMatch(/createUnyieldingHolds|createMaintenanceFollowUp|createSweepYieldWatch|poolHeavyPasses\.run(Within)?\(/)
   })
+
+  // the static-plane epoch (QA lens, survivors O16 and O17): the sweep's loop over the static
+  // workspaces skips those this cell does not own, and recovers a roll left
+  // in flight before the periodic sweep.
+  it('Owner decision: the epoch sweep recovers an owned static roll in flight, and only an owned one', async () => {
+    const source = (await readFile(path.resolve(import.meta.dirname, '..', 'index.ts'), 'utf8'))
+      .split('\n').filter((line) => !line.trimStart().startsWith('//')).join('\n')
+    const loop = source.match(/for \(const \{ key, inFlight \} of await staticEpochSweepWorkspaces\(pool\)\) \{([\s\S]*?)\n\s*\}/)
+    expect(loop, 'control: the static epoch loop is found').not.toBeNull()
+    const lines = loop![1]!.split('\n').map((line) => line.trim()).filter(Boolean)
+    expect(lines[0], 'the ownership filter comes first').toBe('if (!syncCellOwnership!.owns(key)) continue')
+    expect(lines).toContain('if (inFlight && recoverStaticModelEpoch) await recoverStaticModelEpoch(key)')
+    // The recovery runs under the SAME job lock as the queue's pass, keyed by
+    // its workspace, in recovery mode (parent review of the re-inlining).
+    const recovery = source.match(/recoverStaticModelEpoch = async \(workspace\) => \{([\s\S]*?)\n {6}\}\n/)
+    expect(recovery, 'control: the recovery is found').not.toBeNull()
+    expect(recovery![1]).toMatch(/maintenanceCoordinator!\.run\(STATIC_BASELINE_COMPACTION_JOB,\s*async \(\) => await applyStaticBaselineCompaction\(\{[\s\S]*?recoverOnly: true,[\s\S]*?\}\), \{ workspace \}\)/)
+  })
 })
 
 describe('wireEpochForwardPasses', () => {

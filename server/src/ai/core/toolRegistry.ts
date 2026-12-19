@@ -14,7 +14,8 @@
 
 import { z } from 'zod'
 import type { AiToolCtx } from './toolContext.js'
-import { AiToolError } from './toolContext.js'
+import { AiToolError, assertLandscapeWrite } from './toolContext.js'
+import { MCP_OWN_ARGS, MCP_WORKSPACE_ARGS, mcpOwnArgsOf } from './mcpArgs.js'
 import { relayPlacedAiToolCall, type AiToolRelayOutcome } from '../../syncCells/aiToolCallRelay.js'
 import { readTools } from './tools/readTools.js'
 import { writeTools } from './tools/writeTools.js'
@@ -35,8 +36,9 @@ import { catalogTools } from './tools/catalogTools.js'
  *  - skill generator (GET /api/ai/skill — agent instructions)
  *
  * A tool = name + description + zod input schema + execute(ctx, input).
- * `mode: 'write'` tools are (a) hidden from the model when the caller lacks
- * write access and (b) HARD-gated at execution regardless of what any adapter
+ * `mode: 'write'` tools are (a) hidden from the chat/run model when the caller
+ * lacks write access — on the workspace, or on the landscape for those that
+ * declare `writes: 'landscape'` — and (b) HARD-gated at execution regardless of what any adapter
  * shows — the RBAC decision lives here, not in adapters.
  */
 export interface AiToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
@@ -44,6 +46,10 @@ export interface AiToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
   title: string
   description: string
   mode: 'read' | 'write'
+  /** `'landscape'`: the tool changes the whole landscape, so write on the
+   *  call's own version or draft is not enough. `executeAiTool` then asks the
+   *  REST routes' landscape gates too. */
+  writes?: 'landscape'
   schema: S
   execute: (ctx: AiToolCtx, input: z.infer<S>) => Promise<unknown>
 }
@@ -56,6 +62,7 @@ export function defineAiTool<S extends z.ZodType>(def: {
   title: string
   description: string
   mode: 'read' | 'write'
+  writes?: 'landscape'
   schema: S
   execute: (ctx: AiToolCtx, input: z.output<S>) => Promise<unknown>
 }): AiToolDef {
@@ -65,12 +72,33 @@ export function defineAiTool<S extends z.ZodType>(def: {
 /** MCP tool-name constraint (also a sane guard for LLM tool surfaces). */
 const NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/
 
+/**
+ * A tool whose schema declares `landscapeId` or `versionId` gives a second
+ * meaning to a name every MCP call already uses for its workspace. Undeclared,
+ * the argument would be taken as the workspace and never reach the tool.
+ */
+export function assertMcpArgsDeclared(def: Pick<AiToolDef, 'name' | 'schema'>): void {
+  if (!(def.schema instanceof z.ZodObject)) {
+    throw new Error(`AI tool ${def.name}: the input schema must be a plain object schema`)
+  }
+  const own = mcpOwnArgsOf(def.name)
+  for (const arg of MCP_WORKSPACE_ARGS) {
+    if (Object.hasOwn(def.schema.shape, arg) === Object.hasOwn(own, arg)) continue
+    throw new Error(`AI tool ${def.name}: its own "${arg}" and MCP_OWN_ARGS (mcpArgs.ts) disagree — `
+      + 'an MCP call already names its workspace with it, so declare what it means for this tool')
+  }
+}
+
 function assemble(): Map<string, AiToolDef> {
   const map = new Map<string, AiToolDef>()
   for (const def of [...readTools, ...writeTools, ...catalogTools, ...workflowTools, ...validateTools, ...architectTools]) {
     if (!NAME_RE.test(def.name)) throw new Error(`invalid AI tool name: ${def.name}`)
     if (map.has(def.name)) throw new Error(`duplicate AI tool name: ${def.name}`)
+    assertMcpArgsDeclared(def)
     map.set(def.name, def as AiToolDef)
+  }
+  for (const name of Object.keys(MCP_OWN_ARGS)) {
+    if (!map.has(name)) throw new Error(`MCP_OWN_ARGS (mcpArgs.ts) names an unknown AI tool: ${name}`)
   }
   return map
 }
@@ -82,9 +110,14 @@ export function aiToolRegistry(): Map<string, AiToolDef> {
   return registry
 }
 
-export function listAiTools(opts?: { includeWrite?: boolean; scopes?: readonly string[] }): AiToolDef[] {
+export function listAiTools(opts?: {
+  includeWrite?: boolean
+  includeLandscapeWrite?: boolean
+  scopes?: readonly string[]
+}): AiToolDef[] {
   let all = [...aiToolRegistry().values()]
   if (opts?.includeWrite === false) all = all.filter((t) => t.mode === 'read')
+  if (opts?.includeLandscapeWrite === false) all = all.filter((t) => t.writes !== 'landscape')
   // Hide what the token can never call; `allow-in-draft` stays visible because
   // the workspace can change per call (MCP `versionId`). Execution is still
   // gated by `assertToolInScope` — this only spares the model dead tools.
@@ -141,6 +174,9 @@ export async function executeAiTool(
   if (def.mode === 'write' && !ctx.canWrite) {
     throw new AiToolError('you have read-only access to this workspace — write tools are unavailable', 403)
   }
+  // Before the relay, so nothing hops that the REST route would refuse; the
+  // owner asks again when it runs the call through its own door.
+  if (def.writes === 'landscape') await assertLandscapeWrite(ctx)
   const parsed = def.schema.safeParse(rawInput ?? {})
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ')
@@ -153,19 +189,21 @@ export async function executeAiTool(
   // any bootstrap scope is opened on this cell. The RAW input crosses, not
   // the parsed one: the owner validates exactly what the model produced, as
   // the direct door does.
-  // WRITE TOOLS ONLY, since the cost of a relayed READ inside a loop is not
-  // measured. The generic extractor entry places every name the door serves,
-  // so without this line a conversation that makes forty read calls would
-  // make forty cross-cell hops. The door
-  // itself still places reads (a hop, not a wrong answer); this is the LOOP,
-  // where the multiplier lives. The registry is already loaded here, which is
-  // why the filter is on this side and not in the extractor (that import would
-  // close a cycle).
-  if (ctx.relay && def.mode === 'write') {
+  // WRITES ALWAYS, READS ONLY WHEN THE INSTALLER ASKS (`AiToolRelayCalls`).
+  // The cost of a relayed READ inside a loop is not measured. The generic
+  // extractor entry places every name the door serves, so without this line a
+  // conversation that makes forty read calls would make forty cross-cell hops.
+  // The door itself still places reads (a hop, not a wrong answer), and so
+  // does `/mcp`, where each tool call is one message; the multiplier lives in the LOOP.
+  // The registry is already loaded here, which is why the filter is on this
+  // side and not in the extractor (that import would close a cycle —
+  // an internal measurement record, finding A6).
+  if (ctx.relay && (def.mode === 'write' || ctx.relay.calls === 'all')) {
     const outcome = await relayPlacedAiToolCall({
       db: ctx.db,
       relay: ctx.relay,
       tool: def.name,
+      mode: def.mode,
       workspace: ctx.workspace,
       rawInput: rawInput ?? {},
       signal: options.signal,
@@ -181,7 +219,9 @@ export async function executeAiTool(
  * status — a View user refused by the owner reads the exact text the local
  * gate produces, a merge of a merged draft reads the owner's 404, a lease that
  * moved between the decision and the hop reads the route-loop 503. The two
- * transport failures read the proxy's own wordings.
+ * transport failures read the proxy's own wordings, plus `TRY_AGAIN`, or `MAYBE_APPLIED` on a
+ * write whose request reached the owner: a model or an MCP agent told only
+ * "unavailable" repeats the call, and a repeated creation is a duplicate.
  */
 function answerFromRelay(ctx: AiToolCtx, def: AiToolDef, outcome: Exclude<AiToolRelayOutcome, { kind: 'local' }>): unknown {
   switch (outcome.kind) {
@@ -190,17 +230,25 @@ function answerFromRelay(ctx: AiToolCtx, def: AiToolDef, outcome: Exclude<AiTool
       if (outcome.status >= 200 && outcome.status < 300) {
         // The door answers `{ result }` and nothing else; a 2xx shaped
         // otherwise is not a result the model should be handed as one.
-        if (!body || !('result' in body)) throw new AiToolError('workspace owner answered malformed', 502)
+        if (!body || !('result' in body)) {
+          if (def.mode === 'write') ctx.session.invalidate()
+          throw new AiToolError('workspace owner answered malformed' + (def.mode === 'write' ? MAYBE_APPLIED : ''), 502)
+        }
         // A relayed write changed what this cell's session may have cached —
         // the same invalidation the local execute performs after its write.
         if (def.mode === 'write') ctx.session.invalidate()
         return body.result
       }
-      const error = body && typeof body.error === 'string' && body.error ? body.error : `workspace owner answered ${outcome.status}`
-      throw new AiToolError(error, outcome.status)
+      if (body && typeof body.error === 'string' && body.error) {
+        throw new AiToolError(body.error + (body.retryable === true ? TRY_AGAIN : ''), outcome.status)
+      }
+      // Not the door's answer: something between the cells spoke instead, and
+      // the owner may have applied the call behind it (a gateway's 504).
+      if (def.mode === 'write') ctx.session.invalidate()
+      throw new AiToolError(`workspace owner answered ${outcome.status}` + (def.mode === 'write' ? MAYBE_APPLIED : ''), outcome.status)
     }
     case 'refused':
-      throw new AiToolError(outcome.error, outcome.status)
+      throw new AiToolError(outcome.error + (outcome.retryable ? TRY_AGAIN : ''), outcome.status)
     case 'owner-unavailable':
     case 'malformed':
       // The hop may have been SENT and applied by the owner before it timed
@@ -209,10 +257,28 @@ function answerFromRelay(ctx: AiToolCtx, def: AiToolDef, outcome: Exclude<AiTool
       // for nothing, which costs one re-materialisation and hides no state.
       if (def.mode === 'write') ctx.session.invalidate()
       throw new AiToolError(
-        outcome.kind === 'owner-unavailable' ? 'workspace owner unavailable' : 'workspace owner answered malformed',
+        (outcome.kind === 'owner-unavailable' ? 'workspace owner unavailable' : 'workspace owner answered malformed')
+          + (def.mode === 'write' && reachedTheOwner(outcome) ? MAYBE_APPLIED : passesByItself(outcome) ? TRY_AGAIN : ''),
         outcome.kind === 'owner-unavailable' ? 503 : 502,
       )
   }
+}
+
+/** Right after `create_draft`, or while a lease moves, no cell owns the
+ * workspace yet. The refusal is the correct answer and it passes by itself. */
+const TRY_AGAIN = ' — try again in a few seconds'
+
+const MAYBE_APPLIED = ' — this write may already have been applied: read the workspace before trying again'
+
+/** Was the request handed to a connected owner? Then its outcome is unknown. */
+function reachedTheOwner(outcome: Extract<AiToolRelayOutcome, { kind: 'owner-unavailable' | 'malformed' }>): boolean {
+  return outcome.kind === 'malformed' || outcome.reason === 'answer-timeout' || outcome.reason === 'answer-cut'
+}
+
+/** An answer too large or not JSON, and a bad configured address, are the same
+ * on the next attempt. */
+function passesByItself(outcome: Extract<AiToolRelayOutcome, { kind: 'owner-unavailable' | 'malformed' }>): boolean {
+  return outcome.kind === 'owner-unavailable' && outcome.reason !== 'bad-advertise-url'
 }
 
 // ---------------------------------------------------------------------------
@@ -245,24 +311,14 @@ const MCP_WORKSPACE_PARAMS = {
     ),
 }
 
+/** The tool's schema plus the workspace params it does not declare itself: a
+ * tool's own `versionId` keeps its description and stays required
+ * (`splitMcpArgs`, mcpArgs.ts, hands it over the same way). */
 export function mcpToolSchema(def: AiToolDef): z.ZodTypeAny {
   const obj = def.schema as unknown as z.ZodObject<z.ZodRawShape>
-  if (typeof obj.extend !== 'function') return def.schema
-  return obj.extend(MCP_WORKSPACE_PARAMS)
-}
-
-/** Split MCP call args into the workspace override + the tool's own input. */
-export function splitMcpArgs(args: Record<string, unknown> | undefined): {
-  landscapeId?: string
-  versionId?: string
-  input: Record<string, unknown>
-} {
-  const { landscapeId, versionId, ...input } = args ?? {}
-  return {
-    ...(typeof landscapeId === 'string' && landscapeId ? { landscapeId } : {}),
-    ...(typeof versionId === 'string' && versionId ? { versionId } : {}),
-    input,
-  }
+  // Only the missing ones: zod refuses to overwrite a key of a refined object.
+  const missing = Object.entries(MCP_WORKSPACE_PARAMS).filter(([name]) => !Object.hasOwn(obj.shape, name))
+  return obj.extend(Object.fromEntries(missing))
 }
 
 export type ToolSpecFormat = 'json' | 'openai' | 'anthropic' | 'mcp'

@@ -1,0 +1,623 @@
+{
+  "schemaVersion": 1,
+  "decidedOn": "2026-12-14",
+  "gate": "scripts/pg-homes.mjs, run by scripts/pg-homes.test.mjs inside test:ci-diagnostics (ci:local).",
+  "homes": {
+    "GLOBAL": "The shared control-plane database: catalogue, identity, RBAC, tag and technology catalogues, placement.",
+    "CELL": "Every cell database: the rows of its resident workspaces.",
+    "SPLIT": "One logical table that becomes a GLOBAL part plus a CELL part (versions only). The detector treats it as GLOBAL.",
+    "PER_DB": "Every database has its own instance (migration ledgers). Never crosses anything."
+  },
+  "tables": {
+    "ai_api_tokens": {
+      "home": "GLOBAL",
+      "why": "AI configuration and credentials, per org."
+    },
+    "ai_conversations": {
+      "home": "GLOBAL",
+      "why": "Resolved GLOBAL: no FK, plain-text workspace keys, no join with workspace data."
+    },
+    "ai_oauth_clients": {
+      "home": "GLOBAL",
+      "why": "AI configuration and credentials, per org."
+    },
+    "ai_oauth_codes": {
+      "home": "GLOBAL",
+      "why": "AI configuration and credentials, per org."
+    },
+    "audit_log": {
+      "home": "GLOBAL",
+      "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
+    },
+    "auth_epochs": {
+      "home": "GLOBAL",
+      "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
+    },
+    "auth_global_epochs": {
+      "home": "GLOBAL",
+      "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
+    },
+    "auth_trigger_schema": {
+      "home": "GLOBAL",
+      "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
+    },
+    "auth_user_epochs": {
+      "home": "GLOBAL",
+      "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
+    },
+    "automerge_document_workspace": {
+      "home": "CELL",
+      "why": "Document storage and admission, resolved CELL: the fenced write joins mapping, fence, mutation and the read-model queue in ONE statement (automergeStorage.ts executeFencedMutation)."
+    },
+    "automerge_meta": {
+      "home": "GLOBAL",
+      "why": "Legacy root anchor read by boot and GC; the legacy root is also a versions row."
+    },
+    "automerge_storage": {
+      "home": "CELL",
+      "why": "Document storage and admission, resolved CELL: the fenced write joins mapping, fence, mutation and the read-model queue in ONE statement (automergeStorage.ts executeFencedMutation)."
+    },
+    "backup_drill_runs": {
+      "home": "GLOBAL",
+      "why": "The fleet's drill record; needs a database column once drills run per database."
+    },
+    "backup_retired_documents": {
+      "home": "CELL",
+      "why": "Backup exclusions; backup is per database."
+    },
+    "backup_retired_workspaces": {
+      "home": "CELL",
+      "why": "Backup exclusions; backup is per database."
+    },
+    "capacity_seed_declaration": {
+      "home": "GLOBAL",
+      "why": "Decided here (scripts/ only): one declaration of what the capacity bench seeded into the whole deployment; read by the bench, never joined with workspace rows (server/scripts/capacity-tier-templates.mjs)."
+    },
+    "draft_sparse_base_entities": {
+      "home": "CELL",
+      "why": "Resolved CELL of the affinity group (6 AMBIGUOUS / 1 WORKSPACE): written by the parent's projector for sparse drafts (F1) and by self-capture for deep drafts."
+    },
+    "email_verification_tokens": {
+      "home": "GLOBAL",
+      "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
+    },
+    "entities": {
+      "home": "GLOBAL",
+      "why": "Sharing, themes and legacy tables, keyed by link/org/client, not by workspace."
+    },
+    "impersonations": {
+      "home": "GLOBAL",
+      "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
+    },
+    "invite_teams": {
+      "home": "GLOBAL",
+      "why": "RBAC: scopes carry landscape/version ids only as grant targets."
+    },
+    "landscape_versions": {
+      "home": "GLOBAL",
+      "why": "Workspace catalogue keyed by landscape; cell readers of landscape_versions (GC pins) are inventoried couplings that must fail closed."
+    },
+    "landscapes": {
+      "home": "GLOBAL",
+      "why": "Workspace catalogue keyed by landscape; cell readers of landscape_versions (GC pins) are inventoried couplings that must fail closed."
+    },
+    "local_auth_credentials": {
+      "home": "GLOBAL",
+      "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
+    },
+    "maintenance_due_work": {
+      "home": "CELL",
+      "why": "Maintenance claim domain per database: the fence is asserted inside the delete transactions of GC and the reapers."
+    },
+    "maintenance_job_fence": {
+      "home": "CELL",
+      "why": "Maintenance claim domain per database: the fence is asserted inside the delete transactions of GC and the reapers."
+    },
+    "maintenance_job_status": {
+      "home": "CELL",
+      "why": "Maintenance claim domain per database: the fence is asserted inside the delete transactions of GC and the reapers."
+    },
+    "org_ai_config": {
+      "home": "GLOBAL",
+      "why": "AI configuration and credentials, per org."
+    },
+    "org_allowed_idp_tenants": {
+      "home": "GLOBAL",
+      "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
+    },
+    "org_invites": {
+      "home": "GLOBAL",
+      "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
+    },
+    "org_members": {
+      "home": "GLOBAL",
+      "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
+    },
+    "org_tag_settings": {
+      "home": "GLOBAL",
+      "why": "Tag catalogue, per org; read-model joins into ro_* are inventoried couplings to rewrite as id arrays."
+    },
+    "orgs": {
+      "home": "GLOBAL",
+      "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
+    },
+    "platform_admin_bootstrap_token_uses": {
+      "home": "GLOBAL",
+      "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
+    },
+    "platform_settings": {
+      "home": "GLOBAL",
+      "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
+    },
+    "read_model_adopt_state": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_adopt_watermarks": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_change_events": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_diagram_render_generations": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_document_watermarks": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_fenced_changes": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_fenced_documents": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_fenced_forward_sources": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_model_epoch_discards": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_model_epoch_dismissals": {
+      "home": "CELL",
+      "why": "The dismissals the epoch-override prune moves out of read_model_model_epoch_overrides, keyed by (landscape_id, version_id) like the table it is moved from, read in one statement with it (declinedOverrideWrites) and dropped with the workspace (EPOCH_WORKSPACE_USER_TABLES). Same home as read_model_model_epoch_overrides."
+    },
+    "read_model_model_epoch_docs": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_model_epoch_forward_writes": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_model_epoch_forwards": {
+      "home": "CELL",
+      "why": "Resolved CELL (27 WORKSPACE / 2 AMBIGUOUS): the forwarder is single-workspace; the ambiguity was the GC-roots join with versions, an inventoried coupling."
+    },
+    "read_model_model_epoch_override_actors": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_model_epoch_overrides": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_model_epochs": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_ordinary_chain_folds": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_ordinary_head_retirements": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_overlay_batch_acks": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_overlay_clear_scans": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_overlay_conflicts": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_overlay_entity_bases": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_overlay_rotations": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_overlay_segments": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_projection_state": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_registry_fold_progress": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_registry_fold_sources": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_registry_folds": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_registry_head_rotations": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_schema_migrations": {
+      "home": "PER_DB",
+      "why": "Migration ledger: every database keeps its own, and its own migration lock."
+    },
+    "read_model_sealed_product_entities": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_sealed_product_extracts": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_static_baseline_checks": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_static_baseline_entities": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_static_baseline_folds": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_static_baseline_seeds": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_static_cold_builds": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_static_compaction_runs": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_static_diagram_catchups": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_static_document_queue": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_static_document_state": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_static_documents": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_static_membership_deltas": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_static_reaped_documents": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_static_reaper_runs": {
+      "home": "CELL",
+      "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_static_workspaces": {
+      "home": "CELL",
+      "why": "Static-plane workspace row; base_version_id names the sparse parent, valid under F1 only."
+    },
+    "read_model_version_copies": {
+      "home": "CELL",
+      "why": "Copy ledger, resolved CELL under affinity group F2: the BEFORE DELETE trigger on the source's automerge_storage writes the copy's chunks, so they share the source's database."
+    },
+    "read_model_version_copy_chunks": {
+      "home": "CELL",
+      "why": "Copy ledger, resolved CELL under affinity group F2: the BEFORE DELETE trigger on the source's automerge_storage writes the copy's chunks, so they share the source's database."
+    },
+    "read_model_version_copy_documents": {
+      "home": "CELL",
+      "why": "Copy ledger, resolved CELL under affinity group F2: the BEFORE DELETE trigger on the source's automerge_storage writes the copy's chunks, so they share the source's database."
+    },
+    "read_model_version_copy_pins": {
+      "home": "CELL",
+      "why": "Copy ledger, resolved CELL under affinity group F2: the BEFORE DELETE trigger on the source's automerge_storage writes the copy's chunks, so they share the source's database."
+    },
+    "ro_connection_flows": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_connection_stats": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_connections": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_decision_records": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_diagram_connections": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_diagram_flow_index": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_diagram_groups": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_diagram_objects": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_diagram_summaries": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_diagrams": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_flow_objects": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_flows": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_group_objects": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_group_tags": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_group_technologies": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_groups": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_object_child_stats": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_object_tags": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_object_teams": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_object_technologies": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_objects": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "ro_workspace_stats": {
+      "home": "CELL",
+      "why": "Read-model projection rows keyed by (landscape_id, version_id)."
+    },
+    "schema_migrations": {
+      "home": "PER_DB",
+      "why": "Migration ledger: every database keeps its own, and its own migration lock."
+    },
+    "scope_ancestors": {
+      "home": "GLOBAL",
+      "why": "RBAC: scopes carry landscape/version ids only as grant targets."
+    },
+    "scopes": {
+      "home": "GLOBAL",
+      "why": "RBAC: scopes carry landscape/version ids only as grant targets."
+    },
+    "shared_links": {
+      "home": "GLOBAL",
+      "why": "Sharing, themes and legacy tables, keyed by link/org/client, not by workspace."
+    },
+    "summary_birth_requests": {
+      "home": "GLOBAL",
+      "why": "Resolved GLOBAL: each of its transactions mixes it only with GLOBAL tables (landscapes, versions, audit_log)."
+    },
+    "sync_placement_history_coverage": {
+      "home": "GLOBAL",
+      "why": "Placement and topology: the fleet-wide map and its contract."
+    },
+    "sync_placement_proposals": {
+      "home": "GLOBAL",
+      "why": "Placement and topology: the fleet-wide map and its contract."
+    },
+    "sync_state": {
+      "home": "GLOBAL",
+      "why": "Sharing, themes and legacy tables, keyed by link/org/client, not by workspace."
+    },
+    "sync_topology_contract": {
+      "home": "GLOBAL",
+      "why": "Placement and topology: the fleet-wide map and its contract."
+    },
+    "sync_workspace_ownership": {
+      "home": "CELL",
+      "why": "Resolved CELL (15 GLOBAL / 10 WORKSPACE / 8 AMBIGUOUS) on four pieces of code: executeFencedMutation, persistLease, claimEpochResolveWriteFence, assertPlaneAndOwnership all fence in the same statement or transaction as cell writes."
+    },
+    "sync_workspace_placement_moves": {
+      "home": "GLOBAL",
+      "why": "Placement history read by the GLOBAL proposer. Written today by a trigger on the CELL table sync_workspace_ownership: that trigger is an inventoried crossing (allowlist), to be replaced by a per-cell export."
+    },
+    "t_sum_2_pass_log": {
+      "home": "CELL",
+      "why": "Decided here (scripts/ only): a measurement log written by a trigger on read_model_static_document_queue (CELL) in the measured database; it must live beside that table (server/scripts/t-sum-2-absence-measure.mjs)."
+    },
+    "tag_groups": {
+      "home": "GLOBAL",
+      "why": "Tag catalogue, per org; read-model joins into ro_* are inventoried couplings to rewrite as id arrays."
+    },
+    "tag_idempotency_keys": {
+      "home": "GLOBAL",
+      "why": "Tag catalogue, per org; read-model joins into ro_* are inventoried couplings to rewrite as id arrays."
+    },
+    "tag_operation_events": {
+      "home": "GLOBAL",
+      "why": "Tag catalogue, per org; read-model joins into ro_* are inventoried couplings to rewrite as id arrays."
+    },
+    "tag_rate_limit_buckets": {
+      "home": "GLOBAL",
+      "why": "Tag catalogue, per org; read-model joins into ro_* are inventoried couplings to rewrite as id arrays."
+    },
+    "tag_redirects": {
+      "home": "GLOBAL",
+      "why": "Tag catalogue, per org; read-model joins into ro_* are inventoried couplings to rewrite as id arrays."
+    },
+    "tags": {
+      "home": "GLOBAL",
+      "why": "Tag catalogue, per org; read-model joins into ro_* are inventoried couplings to rewrite as id arrays."
+    },
+    "team_members": {
+      "home": "GLOBAL",
+      "why": "RBAC: scopes carry landscape/version ids only as grant targets."
+    },
+    "team_scope_permissions": {
+      "home": "GLOBAL",
+      "why": "RBAC: scopes carry landscape/version ids only as grant targets."
+    },
+    "teams": {
+      "home": "GLOBAL",
+      "why": "RBAC: scopes carry landscape/version ids only as grant targets."
+    },
+    "technology_assets": {
+      "home": "GLOBAL",
+      "why": "Technology catalogue, per org; read-model joins into ro_* are inventoried couplings."
+    },
+    "technology_audit": {
+      "home": "GLOBAL",
+      "why": "Technology catalogue, per org; read-model joins into ro_* are inventoried couplings."
+    },
+    "technology_identities": {
+      "home": "GLOBAL",
+      "why": "Technology catalogue, per org; read-model joins into ro_* are inventoried couplings."
+    },
+    "technology_org_overrides": {
+      "home": "GLOBAL",
+      "why": "Technology catalogue, per org; read-model joins into ro_* are inventoried couplings."
+    },
+    "technology_org_policies": {
+      "home": "GLOBAL",
+      "why": "Technology catalogue, per org; read-model joins into ro_* are inventoried couplings."
+    },
+    "technology_redirects": {
+      "home": "GLOBAL",
+      "why": "Technology catalogue, per org; read-model joins into ro_* are inventoried couplings."
+    },
+    "technology_revision_workflows": {
+      "home": "GLOBAL",
+      "why": "Technology catalogue, per org; read-model joins into ro_* are inventoried couplings."
+    },
+    "technology_revisions": {
+      "home": "GLOBAL",
+      "why": "Technology catalogue, per org; read-model joins into ro_* are inventoried couplings."
+    },
+    "theme_plugins": {
+      "home": "GLOBAL",
+      "why": "Sharing, themes and legacy tables, keyed by link/org/client, not by workspace."
+    },
+    "user_effective_permissions": {
+      "home": "GLOBAL",
+      "why": "RBAC: scopes carry landscape/version ids only as grant targets."
+    },
+    "users": {
+      "home": "GLOBAL",
+      "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
+    },
+    "versions": {
+      "home": "SPLIT",
+      "why": "Catalogue row (id, landscape, label, kind, user-visible status, lineage) is GLOBAL; root_url, data-plane status, base_manifest become a per-cell descriptor. Treated as GLOBAL by the detector until the split: every join with a CELL table is an inventoried coupling."
+    },
+    "workspace_claim_coverage": {
+      "home": "CELL",
+      "why": "Per-workspace claim coverage; its FK to versions is an inventoried crossing to drop."
+    },
+    "workspace_fsck_finding": {
+      "home": "CELL",
+      "why": "Maintenance claim domain per database: the fence is asserted inside the delete transactions of GC and the reapers."
+    },
+    "workspace_placement": {
+      "home": "GLOBAL",
+      "why": "Placement and topology: the fleet-wide map and its contract."
+    }
+  },
+  "channels": {
+    "auth_epoch": {
+      "home": "GLOBAL",
+      "why": "Org session epoch bump, emitted by triggers on GLOBAL auth/RBAC tables (auth/wsAuth.ts)."
+    },
+    "auth_user_epoch": {
+      "home": "GLOBAL",
+      "why": "Per-user session epoch bump, emitted by triggers on GLOBAL auth tables (auth/wsAuth.ts)."
+    },
+    "auth_global_epoch": {
+      "home": "GLOBAL",
+      "why": "Platform-wide session epoch bump, emitted by triggers on GLOBAL auth tables (auth/wsAuth.ts)."
+    },
+    "workspace_access_changed": {
+      "home": "GLOBAL",
+      "why": "RBAC change on GLOBAL permission tables (rbac/schema.ts, auth/wsAuth.ts)."
+    },
+    "workspace_placement_changed": {
+      "home": "GLOBAL",
+      "why": "Change of the GLOBAL workspace_placement map (syncCells/ownership.ts)."
+    },
+    "workspace_version_created": {
+      "home": "GLOBAL",
+      "why": "Insert into the GLOBAL versions catalogue (syncCells/ownership.ts trigger on versions)."
+    },
+    "workspace_route_changed": {
+      "home": "GLOBAL",
+      "why": "Route invalidation emitted by triggers on the GLOBAL versions and landscapes tables (syncCells/workspaceRouteInvalidationSchema.ts)."
+    },
+    "read_model_change_event": {
+      "home": "CELL",
+      "why": "Low-latency wake-up emitted inside the projection transaction beside read_model_change_events (readModel/changeFeed.ts); listeners must listen on the cell database."
+    },
+    "workspace_coverage_changed": {
+      "home": "CELL",
+      "why": "Change of the CELL workspace_claim_coverage marker (syncCells/ownership.ts); listeners must listen on the cell database."
+    }
+  }
+}

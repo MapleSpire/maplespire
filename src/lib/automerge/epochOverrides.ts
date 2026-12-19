@@ -54,12 +54,36 @@ export interface OverrideRow {
   targetDoc: string
   state: string
   createdAt: string
+  /** a comment's or a flow's diagram (repoint rows only). */
+  diagramId?: string
 }
 
 /** The store slice an override's document path addresses. */
-export type OverrideCollection = 'objects' | 'connections' | 'groups'
+export type OverrideCollection =
+  | 'objects' | 'connections' | 'groups'
+  | 'comments' | 'flows' | 'diagrams' | 'domains' | 'decisionRecords'
 
-const STORE_COLLECTIONS: Record<string, OverrideCollection> = { objects: 'objects', connections: 'connections', groups: 'groups' }
+const STORE_COLLECTIONS: Record<string, OverrideCollection> = {
+  objects: 'objects', connections: 'connections', groups: 'groups',
+  comments: 'comments', flows: 'flows', diagrams: 'diagrams', domains: 'domains', decisionRecords: 'decisionRecords',
+}
+
+/**
+ * the default-version carry work: what the review can re-apply. The epoch overrides of the
+ * server name objects, connections and groups only; the edits a change of
+ * default version kept out (`repointOverrides.ts`) also name comments, flows,
+ * a diagram's own fields, domains and ADRs. Tags stay shown, not re-applied
+ * (`unsupported`).
+ *
+ * Only objects, connections and groups are in the canvas undo history
+ * (`UNDOABLE_ACTIONS`, modelStore.ts): a re-apply of theirs is ONE undoable
+ * step, and its undo offers the rows again. The others have their own editors
+ * and no canvas undo: their re-apply is written and decided for good, and
+ * does not need the canvas. Only the first three can be RE-CREATED when the
+ * current version deleted them (`restoreDeletedEntities`).
+ */
+export const UNDOABLE_OVERRIDE_COLLECTIONS: ReadonlySet<OverrideCollection> = new Set(['objects', 'connections', 'groups'])
+export const RECREATABLE_OVERRIDE_COLLECTIONS = UNDOABLE_OVERRIDE_COLLECTIONS
 
 /** Rebuild a value the server rendered JSON-safe (`renderValue`) as the plain
  * value the store holds: the store keeps strings, numbers and plain
@@ -125,6 +149,9 @@ export function writeAt<T>(entity: T, path: OverridePath, value: unknown): T {
 
 export interface ReplicaView {
   entity(collection: OverrideCollection, id: string): Record<string, unknown> | undefined
+  /** The diagram whose comments and flows the replica holds (the window
+   * holds the open diagram's alone). Absent: unknown, nothing is inferred. */
+  activeDiagramId?: string | null
 }
 
 export type RowStatus =
@@ -135,6 +162,10 @@ export type RowStatus =
    * pending entity rows: bundled with ALL of them. */
   | { kind: 'needs'; rowIds: string[]; entityIds: string[] }
   | { kind: 'unsupported' }
+  /** a comment or flow of ANOTHER diagram than the open one: not in
+   * the window, so neither judged nor written here. Kept checked and left
+   * pending by a re-apply; open that diagram to re-apply it. */
+  | { kind: 'elsewhere'; diagramId: string }
 
 /**
  * Each row's status against the replica, at Re-apply (or render) time.
@@ -161,6 +192,9 @@ export function rowStatuses(rows: readonly OverrideRow[], replica: ReplicaView):
     const entity = replica.entity(t.collection, t.entityId)
     if (t.field.length === 0) {
       if (entity) { out.set(row.id, { kind: 'changed-since', now: entity }); continue }
+      // a comment, flow, diagram, domain or ADR the current version
+      // deleted is shown with what was typed in it, never re-created here.
+      if (!RECREATABLE_OVERRIDE_COLLECTIONS.has(t.collection)) { out.set(row.id, { kind: 'unsupported' }); continue }
       if (t.collection === 'connections') {
         const late = plainOf(row.lateValue) as { fromId?: string; toId?: string } | null
         const missing = [...new Set([late?.fromId, late?.toId].filter((id): id is string => !!id && !endpointExists(id)))]
@@ -175,7 +209,12 @@ export function rowStatuses(rows: readonly OverrideRow[], replica: ReplicaView):
       out.set(row.id, { kind: 'ready' })
       continue
     }
-    if (!entity) { out.set(row.id, { kind: 'changed-since', now: null }); continue }
+    if (!entity) {
+      const away = (t.collection === 'comments' || t.collection === 'flows') && row.diagramId !== undefined
+        && replica.activeDiagramId !== undefined && row.diagramId !== replica.activeDiagramId
+      out.set(row.id, away ? { kind: 'elsewhere', diagramId: row.diagramId! } : { kind: 'changed-since', now: null })
+      continue
+    }
     const now = readAt(entity, t.field)
     out.set(row.id, sameValue(now, plainOf(row.currentValueAtForward)) ? { kind: 'ready' } : { kind: 'changed-since', now })
   }
@@ -183,11 +222,12 @@ export function rowStatuses(rows: readonly OverrideRow[], replica: ReplicaView):
 }
 
 /** Default selection: EVERY row checked — except the ones that cannot
- * be applied as they stand (changed since, endpoint deleted, unsupported). */
+ * be applied as they stand (changed since, endpoint deleted, unsupported).
+ * A row `elsewhere` stays checked: it is applied once its diagram is open. */
 export function defaultChecked(rows: readonly OverrideRow[], statuses: ReadonlyMap<string, RowStatus>): Set<string> {
   return new Set(rows.filter((r) => {
     const s = statuses.get(r.id)?.kind ?? 'ready'
-    return s === 'ready' || s === 'needs'
+    return s === 'ready' || s === 'needs' || s === 'elsewhere'
   }).map((r) => r.id))
 }
 
@@ -263,7 +303,7 @@ export function planReapply(
       continue
     }
     const status = statuses.get(row.id)!
-    if (status.kind === 'changed-since' || status.kind === 'endpoint-deleted' || status.kind === 'unsupported') {
+    if (status.kind === 'changed-since' || status.kind === 'endpoint-deleted' || status.kind === 'unsupported' || status.kind === 'elsewhere') {
       plan.pulled.push(row.id)
       continue
     }

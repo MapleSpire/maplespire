@@ -967,6 +967,28 @@ describe.skipIf(!TEST_DATABASE_URL)('workspace fsck (live Postgres + real storag
       }
     })
 
+    it('QA-S6-6 static-compaction-fits end to end: a too-large row in the runs table is a finding with its reason; a later pass clears it; scoped to the version', async () => {
+      const { key, rootUrl } = await staticWorkspace('L-compaction-fits')
+      const recordRun = (versionId: string, mode: string, outcome: string, reason: string | null) => db.pool.query(
+        `INSERT INTO read_model_static_compaction_runs (landscape_id, version_id, run_id, mode, outcome, reason, report, started_at, finished_at)
+         VALUES ($1, $2, gen_random_uuid()::text, $3, $4, $5, '{}'::jsonb, now() - interval '2 hours', now() - interval '2 hours')
+         ON CONFLICT (landscape_id, version_id) DO UPDATE SET mode = EXCLUDED.mode, outcome = EXCLUDED.outcome,
+           reason = EXCLUDED.reason, finished_at = EXCLUDED.finished_at`,
+        [key.landscapeId, versionId, mode, outcome, reason])
+      expect((await fsckFindings(key, rootUrl, 'static-compaction-fits')).findings, 'no pass ever ran: clean').toEqual([])
+      await recordRun(key.versionId, 'apply', 'too-large', 'predicted wasm 3936 MiB for 3198 MiB free')
+      const refused = await fsckFindings(key, rootUrl, 'static-compaction-fits')
+      expect(refused.findings).toHaveLength(1)
+      expect(refused.findings[0].detail).toContain('refused too-large 2 h ago: predicted wasm 3936 MiB for 3198 MiB free')
+      await recordRun(key.versionId, 'apply', 'applied', null)
+      expect((await fsckFindings(key, rootUrl, 'static-compaction-fits')).findings, 'a later pass overwrote it').toEqual([])
+      // Another version's refusal does not judge this one.
+      await db.pool.query(
+        `INSERT INTO read_model_static_workspaces (landscape_id, version_id, source) VALUES ($1, 'V2', 'promoted') ON CONFLICT DO NOTHING`, [key.landscapeId])
+      await recordRun('V2', 'apply', 'too-large', 'another version')
+      expect((await fsckFindings(key, rootUrl, 'static-compaction-fits')).findings).toEqual([])
+    })
+
     it('static-seal-dated: never built, stale, and DIFFERS are reported with the queue on; a fresh seal is clean and dated in the headline', async () => {
       const previous = process.env.STATIC_COLD_BUILD_QUEUE
       process.env.STATIC_COLD_BUILD_QUEUE = 'on'

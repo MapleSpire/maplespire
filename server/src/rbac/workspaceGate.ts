@@ -67,6 +67,51 @@ export async function canonicalWorkspaceKey(pool: Pool, key: WorkspaceKey): Prom
   return vid ? { landscapeId: key.landscapeId, versionId: vid } : null
 }
 
+/**
+ * the default-version carry work (G1): the landscape's default version, for a durable-heads ask that
+ * says `default=1` (a tab that follows the default; it names its documents'
+ * version, never the alias). For up to REPOINT_RESIDUAL_DRAIN_DELAY_MS after a
+ * repoint its socket can be bound to the old version again, and what that
+ * version confirms meanwhile is held for the follow only if the tab learns here
+ * that the default moved. Undefined when not asked, when the landscape has no
+ * default, and on an error: the acknowledgement stands without it.
+ */
+export async function askedDefaultVersion(
+  pool: Pool,
+  query: Record<string, unknown>,
+  landscapeId: string,
+  deadlineMs: number = ASKED_DEFAULT_DEADLINE_MS,
+): Promise<string | undefined> {
+  // Never inside a latch ask (its tab has input blocked).
+  if (query.default !== '1' || query.latch === '1') return undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<'deadline'>((resolve) => {
+    timer = setTimeout(() => resolve('deadline'), deadlineMs)
+    timer.unref?.()
+  })
+  // The deadline bounds the WAIT only: a read still running keeps its pool
+  // client until the database answers, and its late result is dropped.
+  const read = canonicalWorkspaceKey(pool, { landscapeId, versionId: 'current' })
+  try {
+    const outcome = await Promise.race([read, deadline])
+    if (outcome === 'deadline') {
+      read.catch(() => undefined)
+      console.warn(JSON.stringify({ event: 'durable_heads.default_version_omitted', reason: 'deadline', deadlineMs, landscapeId }))
+      return undefined
+    }
+    return outcome?.versionId
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'durable_heads.default_version_omitted', reason: 'error', landscapeId, error: String(error) }))
+    return undefined
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** How long a durability answer waits for the default (`askedDefaultVersion`):
+ * a choice, not a measurement — well under the 6 s window it protects. */
+export const ASKED_DEFAULT_DEADLINE_MS = 500
+
 /** Whether `checkWorkspaceAccess` can REFUSE this request: stage 'on' with a
  * session. Below that it allows every key (see the module doc), so a root that
  * no check ran on discloses nothing a check would have withheld. */
@@ -295,6 +340,53 @@ export async function requireVersionWrite(
   opts: WriteGateOptions = {}
 ): Promise<boolean> {
   return requireWorkspaceWrite(pool, req, res, { landscapeId, versionId }, opts)
+}
+
+/**
+ * THE GATES OF THE LANDSCAPE MUTATIONS THE AI TOOLS MIRROR: create a version,
+ * create a draft, set the default version, merge a draft. `requireLandscapeInOrg`,
+ * then `requireLandscapeWrite` — or, with `parentVersionId`, `requireVersionWrite`
+ * on it, the merge route's rule when the draft has a parent.
+ *
+ * One function for the four routes (`index.ts`) and the four tools
+ * (`landscapeWriteRefusal` below), so the two cannot compose the gates apart.
+ * Returns null when every gate passes; otherwise the gate that refused, having
+ * written its answer to `res`.
+ */
+export async function refuseLandscapeMutation(
+  pool: Pool,
+  req: Request,
+  res: Response,
+  landscapeId: string,
+  parentVersionId?: string | null,
+): Promise<'org' | 'write' | null> {
+  if (!(await requireLandscapeInOrg(pool, req, res, landscapeId))) return 'org'
+  const canWrite = parentVersionId
+    ? await requireVersionWrite(pool, req, res, landscapeId, parentVersionId)
+    : await requireLandscapeWrite(pool, req, res, landscapeId)
+  return canWrite ? null : 'write'
+}
+
+/**
+ * `refuseLandscapeMutation` for a caller that has no response to write to (the
+ * AI tools). Null when every gate passes, else which gate refused and the
+ * answer it wrote. The staged semantics are the gates' own: at 'dual' this
+ * warns and allows, unlike `canWriteVersion`.
+ */
+export async function landscapeWriteRefusal(
+  pool: Pool,
+  req: Request,
+  landscapeId: string,
+  parentVersionId?: string | null,
+): Promise<{ gate: 'org' | 'write'; status: number; error: string } | null> {
+  // A gate that refuses without writing an answer still reads as a 403.
+  const answer = { status: 403, error: 'forbidden' }
+  const res = {
+    status(code: number) { answer.status = code; return res },
+    json(body: { error: string }) { answer.error = body.error; return res },
+  } as unknown as Response
+  const gate = await refuseLandscapeMutation(pool, req, res, landscapeId, parentVersionId)
+  return gate ? { gate, ...answer } : null
 }
 
 /**

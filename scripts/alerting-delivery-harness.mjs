@@ -126,6 +126,18 @@ export async function runDeliveryArm({ arm, signal: parentSignal }) {
     }
     throw new Error(message)
   }
+  // The collector timestamps use wall time. A guest clock correction can
+  // leave that clock short of the observation window when a timer fires.
+  // Preserve the full timer and both wall-time assertions under the same
+  // execution deadline and cancellation signal.
+  const observeFor = async (start, durationMs) => {
+    let remaining = durationMs
+    do {
+      check()
+      await sleep(remaining, undefined, { signal })
+      remaining = Math.min(durationMs, start + durationMs - Date.now())
+    } while (remaining > 0)
+  }
   const postAlert = async (alertname, deployment = owner) => {
     const now = Date.now()
     await request('http://alertmanager:9093/api/v2/alerts', { method: 'POST',
@@ -218,7 +230,7 @@ export async function runDeliveryArm({ arm, signal: parentSignal }) {
     if (arm === 'without-alerting') {
       const discovery = await json('http://prometheus:9090/api/v1/alertmanagers')
       assert.equal(discovery.data.activeAlertmanagers.length, 0)
-      await sleep(80000, undefined, { signal })
+      await observeFor(observedReadyAt, 80000)
       await alive()
       assert.ok(Date.now() - observedReadyAt >= 80000, 'Silent-arm exposure shorter than 80 seconds')
       const witness = await query('ALERTS{alertname="Watchdog",alertstate="firing"}')
@@ -291,7 +303,7 @@ export async function runDeliveryArm({ arm, signal: parentSignal }) {
         return groups.length === 1 && groups[0].name === 'maplespire-alert-delivery'
       }, 15000, 'Watchdog removal was not loaded')
       record('watchdog-removed', { requestedAt: removedAt })
-      await sleep(140000, undefined, { signal })
+      await observeFor(Date.parse(removedAt), 140000)
       await alive()
       const expired = await sink()
       const priorBeats = beats(expired)

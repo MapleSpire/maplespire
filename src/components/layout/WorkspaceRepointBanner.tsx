@@ -15,9 +15,10 @@
 /**
  * An admin repointed this landscape's default version while the tab was open,
  * and the tab was HELD on the version it was already editing instead of
- * following the new one — because this session booted from its cached root
- * after the new default's did not arrive (`notice.reason`; the button is a
- * retry of that boot). Unsaved work is no reason to hold any more: it is
+ * following the new one (`notice.reason`) — because this session booted from
+ * its cached root after the new default's did not arrive (the button is a retry
+ * of that boot), or because the server cannot name the new default yet (the tab
+ * works offline and follows by itself; the button asks at once). Unsaved work is no reason to hold any more: it is
  * carried into the new default (bridge.ts `onWorkspaceBound`, the product
  * decision of 2026-10-31).
  *
@@ -26,9 +27,12 @@
  * edits a version that is no longer the default while colleagues who boot land
  * on the new one — invisible on screen until their work stops meeting.
  *
- * Same shape as `WorkspaceContractBanner` (fixed strip + in-flow spacer, below
- * `ImpersonationBanner`, `role="status"` + `aria-live="polite"`) because it
- * appears mid-session on a remote event. Unlike that banner, the corrective
+ * `role="status"` + `aria-live="polite"`, like `WorkspaceContractBanner`,
+ * because it appears mid-session on a remote event. Unlike that banner, it is
+ * IN the page flow and as tall as its text: the end of the sentence says where
+ * the user's changes will go, and one line of 2.25 rem cut it at 1280 px. The
+ * page below gives up that height (`.workspace-repoint-strip` in index.css)
+ * instead of being pushed past the bottom of the window. The corrective
  * action (the hold) has already happened by the time this renders; the button
  * offers the move the user might still want, not a repair.
  *
@@ -41,16 +45,14 @@ import { GitBranch, X } from 'lucide-react'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { reloadWorkspace } from '../../lib/automerge/switchWorkspace'
-import { useAuthStore } from '../../stores/authStore'
+import { followNewDefaultNow } from '../../lib/automerge/repointFollower'
 import { CURRENT_VERSION_ID } from '../../lib/automerge/workspace'
-import { cn } from '../../lib/utils'
 
 export function WorkspaceRepointBanner() {
   const { t } = useTranslation()
   const notice = useAutomergeStatus((s) => s.workspaceRepointNotice)
   const dismiss = useAutomergeStatus((s) => s.dismissWorkspaceRepointNotice)
   const ref = useWorkspaceStore((s) => s.ref)
-  const stackedUnderImpersonation = useAuthStore((s) => !!s.impersonation)
 
   // Only while the tab is still following the alias in this landscape. The hold
   // never moved the ref — it re-pointed the transport — so "still on `current`
@@ -60,24 +62,28 @@ export function WorkspaceRepointBanner() {
   if (ref.landscapeId !== notice.landscapeId || ref.versionId !== CURRENT_VERSION_ID) return null
 
   return (
-    <>
-      <div
-        data-testid="workspace-repoint-banner"
-        data-reason={notice.reason}
-        role="status"
-        aria-live="polite"
-        className={cn(
-          'fixed inset-x-0 z-[9998] flex h-9 items-center justify-center gap-3 bg-info-bg px-4 text-info-text shadow-md',
-          stackedUnderImpersonation ? 'top-9' : 'top-0',
-        )}
-      >
-        <GitBranch className="h-3.5 w-3.5 shrink-0" />
-        <span className="truncate text-[12.5px] font-medium">
-          {t('workspace.repointed.messageBootFallback')}
+    <div
+      data-testid="workspace-repoint-banner"
+      data-reason={notice.reason}
+      role="status"
+      aria-live="polite"
+      className="workspace-repoint-strip relative z-[9998] flex min-h-9 shrink-0 items-center justify-center gap-3 bg-info-bg px-4 py-1 text-info-text shadow-md"
+    >
+      <GitBranch className="h-3.5 w-3.5 shrink-0" />
+      <div className="flex min-w-0 flex-col items-start gap-x-3 gap-y-1 md:flex-row md:items-center">
+        <span data-testid="workspace-repoint-message" className="min-w-0 text-[12.5px] font-medium leading-[1.35]">
+          {t(notice.reason === 'boot-fallback'
+            ? 'workspace.repointed.messageBootFallback' : 'workspace.repointed.messageServerUnreachable')}
         </span>
         <button
           data-testid="workspace-repoint-follow"
           onClick={() => {
+            // Ask now; the notice stays until the server answers. Nothing to
+            // ask about yet: load again, which asks for the root.
+            if (notice.reason === 'server-unreachable') {
+              if (!followNewDefaultNow()) void reloadWorkspace()
+              return
+            }
             dismiss()
             // `reloadWorkspace`, not `switchTo`: the ref is ALREADY `'current'`
             // — the hold never moved it — and `switchWorkspace` early-returns on
@@ -85,21 +91,19 @@ export function WorkspaceRepointBanner() {
             // this, "re-resolve what `current` points at now".
             void reloadWorkspace()
           }}
-          className="rounded-md border border-info-text/30 bg-info-text/10 px-2.5 py-1 text-[11.5px] font-semibold text-info-text transition-colors hover:bg-info-text/20"
+          className="shrink-0 whitespace-nowrap rounded-md border border-info-text/30 bg-info-text/10 px-2.5 py-1 text-[11.5px] font-semibold text-info-text transition-colors hover:bg-info-text/20"
         >
           {t('workspace.repointed.follow')}
         </button>
-        <button
-          data-testid="workspace-repoint-dismiss"
-          aria-label={t('workspace.repointed.dismiss')}
-          onClick={dismiss}
-          className="rounded-md p-1 text-info-text/70 transition-colors hover:bg-info-text/10 hover:text-info-text"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
       </div>
-      {/* Spacer so the fixed banner never overlaps app content underneath it. */}
-      <div aria-hidden className="h-9 shrink-0" />
-    </>
+      <button
+        data-testid="workspace-repoint-dismiss"
+        aria-label={t('workspace.repointed.dismiss')}
+        onClick={dismiss}
+        className="shrink-0 rounded-md p-1 text-info-text/70 transition-colors hover:bg-info-text/10 hover:text-info-text"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
   )
 }

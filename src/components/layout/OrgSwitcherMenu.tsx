@@ -35,6 +35,7 @@ import { cn } from '../../lib/utils'
 import { CURRENT_VERSION_ID } from '../../lib/automerge/workspace'
 import { useUIStore } from '../../stores/uiStore'
 import { useModelStore } from '../../stores/modelStore'
+import { useHeldVersionId } from '../../stores/automergeStatusStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { ViewerGlyph } from '../model-viewer/ViewerGlyph'
@@ -120,7 +121,8 @@ export function OrgSwitcherMenu() {
   // Version subline (design rule 5: the header shows landscape + VERSION, never
   // the company) — same derivation as WorkspaceMenu's active-version logic.
   const followingDefault = workspaceRef.versionId === CURRENT_VERSION_ID
-  const activeVersionId = followingDefault ? activeLandscape?.defaultVersionId : workspaceRef.versionId
+  const heldVersionId = useHeldVersionId(workspaceRef)
+  const activeVersionId = heldVersionId ?? (followingDefault ? activeLandscape?.defaultVersionId : workspaceRef.versionId)
   const versionLabel =
     activeLandscape?.versions.find((v) => v.id === activeVersionId)?.label ?? t('layoutNav.orgSwitcher.currentVersion')
 
@@ -193,7 +195,7 @@ export function OrgSwitcherMenu() {
           </span>
           <span className="truncate text-[10.5px] text-fg-subtle">
             {versionLabel}
-            {followingDefault ? ` · ${t('layoutNav.orgSwitcher.defaultSuffix')}` : ''}
+            {followingDefault && !heldVersionId ? ` · ${t('layoutNav.orgSwitcher.defaultSuffix')}` : ''}
           </span>
         </span>
       </button>

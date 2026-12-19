@@ -84,6 +84,9 @@
         "offline": "Hors ligne",
         "error": "Erreur de synchronisation",
         "synced": "Synchronisé",
+        "review": "Modifications à revoir",
+        "reviewTitle_one": "{{count}} de vos modifications n’a pas été reprise dans la nouvelle version par défaut. Cliquez pour la revoir.",
+        "reviewTitle_other": "{{count}} de vos modifications n’ont pas été reprises dans la nouvelle version par défaut. Cliquez pour les revoir.",
         "localFallback": "Contenu local — serveur indisponible"
       },
       "viewOnly": "Lecture seule",

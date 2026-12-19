@@ -193,13 +193,13 @@ describe('collectReadiness (the probes)', () => {
   })
 })
 
-describe('routerReadinessReport (pure) — the owner-aware router answers the probe, nothing else', () => {
-  const inputs = { partitionCount: 2, configuredGeneration: 'gen-1', effectiveGeneration: 'gen-1.ce1461953e2b8ac2', topologyGeneration: 'gen-1.ce1461953e2b8ac2', topology: { state: 'pending' } }
+describe('routerReadinessReport (pure) — the owner-aware router answers the probe and its first routing load', () => {
+  const inputs = { partitionCount: 2, configuredGeneration: 'gen-1', effectiveGeneration: 'gen-1.ce1461953e2b8ac2', topologyGeneration: 'gen-1.ce1461953e2b8ac2', topology: { state: 'pending' }, routingLoaded: true, directory: { state: 'confirmed' } }
 
   it('Redis reachable → 200 with the probe in the body and the topology published beside it', () => {
     const report = routerReadinessReport({ ...inputs, reachable: true })
     expect(report.status).toBe(200)
-    expect(report.body).toEqual({ ready: true, checks: { redis: true }, role: 'owner-aware-ws-router', partitionCount: 2, configuredGeneration: 'gen-1', effectiveGeneration: 'gen-1.ce1461953e2b8ac2', topologyGeneration: 'gen-1.ce1461953e2b8ac2', topology: { state: 'pending' } })
+    expect(report.body).toEqual({ ready: true, checks: { redis: true, routingLoaded: true }, role: 'owner-aware-ws-router', partitionCount: 2, configuredGeneration: 'gen-1', effectiveGeneration: 'gen-1.ce1461953e2b8ac2', topologyGeneration: 'gen-1.ce1461953e2b8ac2', topology: { state: 'pending' }, directory: { state: 'confirmed' } })
   })
 
   it('D48: Redis unreachable → 503, whatever the topology says — a QA mutant that ignored the probe survived the source pin alone', () => {
@@ -208,6 +208,18 @@ describe('routerReadinessReport (pure) — the owner-aware router answers the pr
     expect(report.body.ready).toBe(false)
     expect(report.body.checks.redis).toBe(false)
     expect(report.body.topology).toEqual({ state: 'confirmed' })
+  })
+
+  it('the router workspace directory: routing never loaded → 503 with Redis up, and the body says which check', () => {
+    const report = routerReadinessReport({ ...inputs, reachable: true, routingLoaded: false, directory: { state: 'loading' } })
+    expect(report.status).toBe(503)
+    expect(report.body).toMatchObject({ ready: false, checks: { redis: true, routingLoaded: false }, directory: { state: 'loading' } })
+  })
+
+  it('the router workspace directory: a directory that loaded once and lost PostgreSQL stays ready', () => {
+    const report = routerReadinessReport({ ...inputs, reachable: true, directory: { state: 'unconfirmed' } })
+    expect(report.status).toBe(200)
+    expect(report.body.directory).toEqual({ state: 'unconfirmed' })
   })
 })
 
@@ -430,6 +442,8 @@ describe('the two readiness doors use this module and the probe', () => {
     const handler = routerSource.match(/request\.url === '\/api\/ready'[\s\S]*?\n\s+return\n/)?.[0] ?? ''
     expect(handler).toMatch(/redisRuntime\.probe\(\)\s*\.then\(\(reachable\) => routerReadinessReport\(\{/)
     expect(handler).toMatch(/reachable,/)
+    expect(handler).toMatch(/routingLoaded: workspaces\.loaded && \(partition\.placementMode !== 'placed' \|\| resolver\.loaded\)/)
+    expect(handler).toMatch(/directory: workspaces\.snapshot\(\)/)
     expect(handler).toMatch(/response\.writeHead\(report\.status,/)
     expect(handler).toMatch(/response\.end\(JSON\.stringify\(report\.body\)\)/)
     expect(handler).toMatch(/\.catch\(/)

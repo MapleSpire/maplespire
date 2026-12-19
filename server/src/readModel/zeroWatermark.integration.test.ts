@@ -402,11 +402,20 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     const plain = repo.find.bind(repo)
     const finding = repo as unknown as { find: (...args: unknown[]) => Promise<DocHandle<unknown>> }
     let done = false
-    /** `caller`: the call chain of the find that loaded it. */
-    const state = { replayed: false, started: false, caller: '' }
+    /** `caller`: the call chain of the find that loaded it. `finds`: the FULL
+     * call chain of EVERY find of it, in order — carried by the control's
+     * failure message, so a red control names the caller that came first
+     * (ci:local 20261215T040721Z: red once under the full suite, unattributed:
+     * vitest cut `caller` after its first frame). */
+    const state = { replayed: false, started: false, caller: '', finds: [] as string[] }
     finding.find = async (...args: unknown[]) => {
       const caller = new Error().stack ?? ''
+      const limit = Error.stackTraceLimit
+      Error.stackTraceLimit = 80
+      const full = new Error().stack ?? ''
+      Error.stackTraceLimit = limit
       const handle = await (plain as (...args: unknown[]) => Promise<DocHandle<unknown>>)(...args)
+      if (String(handle.documentId) === documentId) state.finds.push(full)
       if (!done && String(handle.documentId) === documentId) {
         done = true
         state.caller = caller
@@ -1432,7 +1441,8 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
       try {
         await gate.reached.promise
         expect(load.state.replayed, 'control: the hydration loaded the retired head and its change event was heard').toBe(true)
-        expect(load.state.caller, 'control: the find was the segment hydration\'s').toContain('hydrateOverlayDocuments')
+        expect(load.state.caller, `control: the find was the segment hydration's — every find of the retired head, in order:\n${
+          load.state.finds.map((stack, index) => `#${index + 1}\n${stack}`).join('\n')}\n`).toContain('hydrateOverlayDocuments')
         // Measured before the fix: [] — the retired head's pass unleased.
         await until(`under the recovery lease (${JSON.stringify(leaseOwners(retiredId))})`, () =>
           leaseOwners(retiredId).filter((owner) => owner.startsWith('static-recovery:')).length === 1, 3_000)

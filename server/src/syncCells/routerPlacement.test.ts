@@ -140,25 +140,60 @@ describe('T-10h3 router placement refresh', () => {
     } finally { await refresh.stop() }
   })
 
-  it('rejects an unreadable initial placed snapshot, while shadow still uses its hash', async () => {
+  it('boots on an unreadable initial placed snapshot but routes nothing with it, while shadow still uses its hash', async () => {
     const boom = new Error('placement SELECT failed')
     for (const mode of ['placed', 'shadow']) {
+      vi.useFakeTimers()
       const error = vi.fn()
+      const query = vi.fn(async (): Promise<{ rows: unknown[] }> => { throw boom })
       const refresh = new RouterPlacementRefresh({
-        db: { query: vi.fn(async () => { throw boom }) } as never,
+        db: { query } as never,
         partition: config(mode), onPublished: vi.fn(), onError: error,
         listenerFactory: () => ({ connect: async () => {}, stop: async () => {} }),
       })
       try {
+        await refresh.start()
+        expect(error).toHaveBeenCalledWith(boom)
+        expect(refresh.resolver.loaded).toBe(false)
         if (mode === 'placed') {
-          await expect(refresh.start()).rejects.toBe(boom)
           expect(() => refresh.resolver.partitionOf(workspace, 2)).toThrow('has not loaded')
         } else {
-          await refresh.start()
           expect(refresh.resolver.partitionOf(workspace, 2)).toBe(workspacePartition(workspace, 2))
+        }
+        // The interval is armed even so: the table loads when SQL answers.
+        const selected = 1 - workspacePartition(workspace, 2)
+        query.mockResolvedValue({ rows: [row(selected)] })
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(refresh.resolver.loaded).toBe(true)
+        if (mode === 'placed') expect(refresh.resolver.partitionOf(workspace, 2)).toBe(selected)
+      } finally { await refresh.stop() }
+    }
+  })
+
+  it('re-reads once for a burst of refusals, in placed mode only, and never rejects', async () => {
+    const boom = new Error('SQL down')
+    for (const mode of ['placed', 'shadow']) {
+      const blocked = deferred<{ rows: unknown[] }>()
+      const query = vi.fn(async (): Promise<{ rows: unknown[] }> => ({ rows: [] }))
+      const error = vi.fn()
+      const refresh = new RouterPlacementRefresh({
+        db: { query } as never, partition: config(mode), onPublished: vi.fn(async () => {}), onError: error,
+        listenerFactory: () => ({ connect: async () => {}, stop: async () => {} }),
+      })
+      try {
+        await refresh.start()
+        query.mockImplementationOnce(() => blocked.promise)
+        const burst = Array.from({ length: 20 }, () => refresh.refreshAfterRefusal())
+        await Promise.resolve()
+        for (let n = 0; n < 20; n += 1) burst.push(refresh.refreshAfterRefusal())
+        blocked.resolve({ rows: [] })
+        await Promise.all(burst)
+        expect(query).toHaveBeenCalledTimes(mode === 'placed' ? 2 : 1)
+        if (mode === 'placed') {
+          query.mockRejectedValueOnce(boom)
+          await refresh.refreshAfterRefusal()
           expect(error).toHaveBeenCalledWith(boom)
         }
-        expect(refresh.resolver.loaded).toBe(false)
       } finally { await refresh.stop() }
     }
   })
@@ -281,5 +316,24 @@ describe('T-10h3 router placement refresh', () => {
       await vi.advanceTimersByTimeAsync(1_000)
       expect(query).toHaveBeenCalledTimes(3)
     } finally { await refresh.stop() }
+  })
+
+  it('refusals that arrive while the read runs share it', async () => {
+    const reads: Array<() => void> = []
+    const query = vi.fn(() => new Promise<{ rows: unknown[] }>((resolve) => { reads.push(() => resolve({ rows: [] })) }))
+    const refresh = new RouterPlacementRefresh({
+      db: { query } as never,
+      partition: config(),
+      onPublished: async () => {}, onError: () => {}, listenerFactory: () => ({ connect: async () => {}, stop: async () => {} }),
+    })
+    const first = refresh.refreshAfterRefusal()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(query).toHaveBeenCalledTimes(1)
+    const second = refresh.refreshAfterRefusal()
+    reads[0]!()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(query).toHaveBeenCalledTimes(1)
+    await Promise.all([first, second])
+    await refresh.stop()
   })
 })

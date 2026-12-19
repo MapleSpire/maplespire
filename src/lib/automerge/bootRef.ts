@@ -22,6 +22,7 @@ import {
   setWorkspaceOrgScope,
   type WorkspaceRef,
 } from './workspace'
+import { resumeRepointNotice } from './repointFollower'
 import { readUrlWorkspaceRef, type UrlWorkspaceTarget } from './urlRef'
 
 /**
@@ -32,7 +33,10 @@ import { readUrlWorkspaceRef, type UrlWorkspaceTarget } from './urlRef'
  */
 export function primeBootWorkspaceRef(pathname: string): UrlWorkspaceTarget | null {
   const target = readUrlWorkspaceRef(pathname)
-  if (target) primeActiveWorkspaceRef(target.ref)
+  if (target) {
+    primeActiveWorkspaceRef(target.ref)
+    resumeRepointNotice(target.ref)
+  }
   return target
 }
 

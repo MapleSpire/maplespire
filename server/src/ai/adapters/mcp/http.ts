@@ -17,8 +17,11 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { pool } from '../../../db.js'
 import { authStage } from '../../../auth/middleware.js'
 import { verifyBearerIdentity, type AiIdentity } from '../../core/identity.js'
-import { buildMcpServer, type McpDeps } from './buildServer.js'
+import { buildMcpServer, type McpDeps, type McpToolRunner } from './buildServer.js'
+import { AiToolError } from '../../core/toolContext.js'
 import { requestPublicBaseUrl } from '../publicBaseUrl.js'
+import { relayInstallFor } from '../httpRoutes.js'
+import type { AiToolRelayInstall } from '../../core/toolContext.js'
 
 /**
  * Remote MCP server — Streamable HTTP at `/mcp`, STATELESS mode: one
@@ -74,7 +77,26 @@ export function registerMcpHttpRoutes(app: Express, deps: McpDeps): void {
   })
 }
 
+/**
+ * The tool-call relay of one `/mcp` request. Two differences with the agent
+ * loops': reads hop too (`AiToolRelayCalls`), and only the bearer crosses.
+ * `/mcp` never authenticates a cookie, so forwarding one would let the owner
+ * run the tool as a user this door did not recognise.
+ */
+export function mcpRelayInstallFor(deps: McpDeps, req: Request): AiToolRelayInstall | undefined {
+  const install = relayInstallFor(deps, req)
+  if (!install) return undefined
+  const { authorization } = install.credentials
+  return { ...install, calls: 'all', credentials: authorization ? { authorization } : {} }
+}
+
 async function handleMcp(req: Request, res: Response, deps: McpDeps): Promise<void> {
+  // Listened to BEFORE the first await: `close` is not replayed, and a client
+  // that leaves while its token is verified would never be seen to have left.
+  let left = false
+  const clientLeft = new Promise<void>((resolve) => {
+    res.once('close', () => { left = true; resolve() })
+  })
   const header = req.headers.authorization
   let identity: AiIdentity | null = null
   if (header?.startsWith('Bearer ')) {
@@ -88,7 +110,22 @@ async function handleMcp(req: Request, res: Response, deps: McpDeps): Promise<vo
     return
   }
 
-  const server = buildMcpServer(deps, identity)
+  // A CLIENT THAT LEAVES MUST NOT HOLD THE SHUTDOWN. Once its transport is
+  // closed the SDK never settles `handleRequest` (the JSON answer it waits for
+  // is dropped), and this handler's promise is what the shutdown waits on. So
+  // wait for the answer OR the close — then for the tools that are still
+  // running, which may be writing.
+  if (left) return
+  const running = new Set<Promise<unknown>>()
+  const runTool: McpToolRunner = (work) => {
+    if (left) return Promise.reject(new AiToolError('the client disconnected before the tool started', 499))
+    const tool = work()
+    running.add(tool)
+    const done = () => { running.delete(tool) }
+    tool.then(done, done)
+    return tool
+  }
+  const server = buildMcpServer(deps, identity, mcpRelayInstallFor(deps, req), runTool)
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined, // stateless — no session tracking
     enableJsonResponse: true,
@@ -107,5 +144,9 @@ async function handleMcp(req: Request, res: Response, deps: McpDeps): Promise<vo
   sdkReq.auth = identity
     ? { token: 'verified', clientId: identity.tokenId ?? identity.userId, scopes: identity.scopes }
     : undefined
-  await transport.handleRequest(sdkReq, res, req.body)
+  try {
+    await Promise.race([transport.handleRequest(sdkReq, res, req.body), clientLeft])
+  } finally {
+    while (running.size) await Promise.allSettled(running)
+  }
 }

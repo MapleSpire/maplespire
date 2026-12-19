@@ -14,6 +14,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
+import { createServer as createTcpServer, type AddressInfo } from 'node:net'
 import { readFile } from 'node:fs/promises'
 import type { Pool } from 'pg'
 import { Repo } from '@automerge/automerge-repo'
@@ -106,6 +107,7 @@ const CREDENTIALS = { cookie: 'session=s3cret-cookie', authorization: 'Bearer bv
 
 function relayTo(ownerPort: number, overrides: Partial<AiToolRelayCapability> = {}): AiToolRelayCapability {
   return {
+    calls: 'writes',
     ownership: () => ownership({
       resolveOwner: async () => ({ cellId: 'owner', token: '7', partition: 1, advertiseUrl: `http://127.0.0.1:${ownerPort}` }),
     }),
@@ -256,7 +258,7 @@ describe('relayPlacedAiToolCall — the decision and the hop', () => {
     expect(aiToolRelaySnapshot().relayed).toBe(0)
   })
 
-  it('EVERY tool the registry serves hops, and the three doors keep their own key', async () => {
+  it('EVERY tool the registry serves hops, and the keyed doors keep their own key', async () => {
     const owner = fakeOwner((_seen, response) => json(response, 200, { result: {} }))
     servers.push(owner.server)
     const port = await listen(owner.server)
@@ -268,7 +270,7 @@ describe('relayPlacedAiToolCall — the decision and the hop', () => {
       if (outcome.kind === 'relayed') hopped.push(def.name)
     }
     expect(hopped.sort(), 'every registry tool is placed by the door').toEqual(listAiTools().map((d) => d.name).sort())
-    // And the three bootstrap names are still keyed by a LOOKUP, not by the
+    // And the names of `AI_TOOL_DOORS` are still keyed by a LOOKUP, not by the
     // body: their `resolvers` are the only ones this fixture makes answer, so
     // a fork silently re-keyed on `{workspace}` would show up as a hop that
     // never asked them.
@@ -313,7 +315,7 @@ describe('relayPlacedAiToolCall — the decision and the hop', () => {
       const outcome = await relayPlacedAiToolCall({
         db: noDb, relay: relayTo(port, overrides), tool, workspace: WORKSPACE, rawInput: { label: 'x', draftId: 'D9' },
       })
-      expect(outcome, label).toEqual({ kind: 'refused', status, error })
+      expect(outcome, label).toEqual({ kind: 'refused', status, error, retryable: status === 503 })
     }
     expect(owner.seen).toHaveLength(0)
     expect(aiToolRelaySnapshot().refusedByRouter).toBe(cases.length)
@@ -338,7 +340,7 @@ describe('relayPlacedAiToolCall — the decision and the hop', () => {
       const outcome = await relayPlacedAiToolCall({
         db: noDb, relay: relayTo(port, overrides), tool, workspace: WORKSPACE, rawInput: { label: 'x', draftId: 'D9' },
       })
-      expect(outcome, label).toEqual({ kind: 'refused', status: 503, error: 'workspace routing unavailable' })
+      expect(outcome, label).toEqual({ kind: 'refused', status: 503, error: 'workspace routing unavailable', retryable: true })
     }
     expect(owner.seen, 'a chain that could not decide must not hop').toHaveLength(0)
     expect(aiToolRelaySnapshot().routingUnavailable).toBe(throwing.length)
@@ -590,7 +592,6 @@ describe('executeAiTool with the relay installed — what the loop’s tool resu
       userId: null,
       userLabel: 'Test AI',
       session: new ModelSession(repo, rootUrl),
-      assertWriteOn: async () => {},
       ...(relay ? { relay } : {}),
     }
   }
@@ -653,7 +654,7 @@ describe('executeAiTool with the relay installed — what the loop’s tool resu
     expect(failure).toMatchObject({ status: 403, message: 'you have read-only access to this workspace — write tools are unavailable' })
   })
 
-  it('the owner’s 404 and the route-loop 503 read as the door reads them', async () => {
+  it('the owner’s 404 and the route-loop 503 read as the door reads them, and only a `retryable` one says to try again', async () => {
     const answers = [
       [404, { error: 'no draft with id "D9"' }],
       [503, { error: 'workspace owner unavailable', retryable: true }],
@@ -664,15 +665,105 @@ describe('executeAiTool with the relay installed — what the loop’s tool resu
       servers.push(owner.server)
       const port = await listen(owner.server)
       const ctx = await ctxWith(relayTo(port))
-      await expect(executeAiTool(ctx, 'merge_draft', { draftId: 'D9' })).rejects.toMatchObject({ status, message: body.error })
+      await expect(executeAiTool(ctx, 'merge_draft', { draftId: 'D9' })).rejects.toMatchObject({
+        status, message: 'retryable' in body ? `${body.error} — try again in a few seconds` : body.error,
+      })
     }
+  })
+
+  it('a write whose request REACHED the owner says it may have been applied; a read, and a connection never made, do not', async () => {
+    const silent = createServer(() => { /* connected, never answers */ })
+    const reset = createServer((request) => { request.on('end', () => request.socket.destroy()); request.resume() })
+    servers.push(silent, reset)
+    const silentPort = await listen(silent)
+    const resetPort = await listen(reset)
+    const maybe = 'workspace owner unavailable — this write may already have been applied: read the workspace before trying again'
+
+    await expect(executeAiTool(await ctxWith(relayTo(silentPort, { timeoutMs: 200 })), 'create_draft', { label: 'x' }))
+      .rejects.toMatchObject({ status: 503, message: maybe })
+    await expect(executeAiTool(await ctxWith(relayTo(resetPort)), 'create_draft', { label: 'x' }))
+      .rejects.toMatchObject({ status: 503, message: maybe })
+    await expect(executeAiTool(await ctxWith(relayTo(resetPort, { calls: 'all' })), 'get_model_stats', {}))
+      .rejects.toMatchObject({ status: 503, message: 'workspace owner unavailable — try again in a few seconds' })
+    silent.closeAllConnections()
+  })
+
+  it('a READ hops only for an installer that asks for `all`', async () => {
+    const owner = fakeOwner((_seen, response) => json(response, 200, { result: { from: 'owner' } }))
+    servers.push(owner.server)
+    const port = await listen(owner.server)
+    expect(await executeAiTool(await ctxWith(relayTo(port, { calls: 'all' })), 'get_model_stats', {})).toEqual({ from: 'owner' })
+    expect(owner.seen).toHaveLength(1)
+    expect(await executeAiTool(await ctxWith(relayTo(port)), 'get_model_stats', {})).not.toEqual({ from: 'owner' })
+    expect(owner.seen, 'the loops keep their reads local').toHaveLength(1)
+  })
+
+  it('a read of a workspace no cell can lease runs here, uncounted; a write of it is refused', async () => {
+    const relay = relayTo(1, { calls: 'all', resolvers: { resolveWorkspace: async () => null } })
+    expect(await executeAiTool(await ctxWith(relay), 'get_model_stats', {})).toBeTruthy()
+    expect(aiToolRelaySnapshot().refusedByRouter).toBe(0)
+    await expect(executeAiTool(await ctxWith(relay), 'update_model_object', { id: 'x', name: 'y' }))
+      .rejects.toMatchObject({ status: 404, message: 'workspace not found' })
+    expect(aiToolRelaySnapshot().refusedByRouter).toBe(1)
+  })
+
+  it('a READ the placement refuses is refused: only a workspace nobody can lease runs here', async () => {
+    const again = ' — try again in a few seconds'
+    const cases: Array<[string, Partial<AiToolRelayCapability>, number, string]> = [
+      ['no owner route', { ownership: () => ownership({ resolveOwner: async () => null }) }, 503, `workspace owner unavailable${again}`],
+      ['warming up', { ownership: () => null }, 503, `sync-cell ownership warming up${again}`],
+      ['already routed', { alreadyRouted: true }, 503, `workspace owner unavailable${again}`],
+      ['forbidden', { authorize: async () => false }, 403, 'forbidden'],
+    ]
+    for (const [label, overrides, status, message] of cases) {
+      await expect(executeAiTool(await ctxWith(relayTo(1, { calls: 'all', ...overrides })), 'get_model_stats', {}), label)
+        .rejects.toMatchObject({ status, message })
+    }
+  })
+
+  it('a write that never left this cell says so: bad owner address, connection never accepted, TLS refused', async () => {
+    const notSent = 'workspace owner unavailable — try again in a few seconds'
+    const at = (advertiseUrl: string): Partial<AiToolRelayCapability> => ({
+      connectTimeoutMs: 150,
+      ownership: () => ownership({ resolveOwner: async () => ({ cellId: 'owner', token: '7', partition: 1, advertiseUrl }) }),
+    })
+    // Accepts TCP, then drops the TLS hello: no request was ever sent.
+    const noTls = createTcpServer((socket) => { socket.on('error', () => undefined); socket.once('data', () => socket.destroy()) })
+    noTls.listen(0, '127.0.0.1')
+    await once(noTls, 'listening')
+    const tlsPort = (noTls.address() as AddressInfo).port
+    try {
+      // 192.0.2.0/24 is reserved for documentation: nothing answers there.
+      for (const [url, message] of [
+        ['ftp://owner', 'workspace owner unavailable'],
+        ['http://192.0.2.1:9', notSent],
+        [`https://127.0.0.1:${tlsPort}`, notSent],
+      ] as const) {
+        await expect(executeAiTool(await ctxWith(relayTo(1, at(url))), 'create_draft', { label: 'x' }), url)
+          .rejects.toMatchObject({ status: 503, message })
+      }
+    } finally {
+      await new Promise<void>((resolve) => noTls.close(() => resolve()))
+    }
+  })
+
+  it('a tool slower than the CONNECT bound is still answered', async () => {
+    const slow = fakeOwner((_seen, response) => { setTimeout(() => json(response, 200, { result: { slow: true } }), 400) })
+    servers.push(slow.server)
+    const port = await listen(slow.server)
+    expect(await executeAiTool(await ctxWith(relayTo(port, { connectTimeoutMs: 150 })), 'create_draft', { label: 'x' })).toEqual({ slow: true })
   })
 
   it('a 2xx without `result`, an unreachable owner and a prose answer are errors with the proxy’s wordings — never a silent `undefined` result', async () => {
     const noResult = fakeOwner((_seen, response) => json(response, 200, { ok: true }))
     servers.push(noResult.server)
     const noResultPort = await listen(noResult.server)
-    await expect(executeAiTool(await ctxWith(relayTo(noResultPort)), 'create_draft', { label: 'x' }))
+    const noResultCtx = await ctxWith(relayTo(noResultPort))
+    const noResultInvalidate = vi.spyOn(noResultCtx.session, 'invalidate')
+    await expect(executeAiTool(noResultCtx, 'create_draft', { label: 'x' }))
+      .rejects.toMatchObject({ status: 502, message: 'workspace owner answered malformed — this write may already have been applied: read the workspace before trying again' })
+    expect(noResultInvalidate, 'it may have been applied: the local cache is dropped').toHaveBeenCalledTimes(1)
+    await expect(executeAiTool(await ctxWith(relayTo(noResultPort, { calls: 'all' })), 'get_model_stats', {}))
       .rejects.toMatchObject({ status: 502, message: 'workspace owner answered malformed' })
 
     const probe = createServer()
@@ -681,7 +772,7 @@ describe('executeAiTool with the relay installed — what the loop’s tool resu
     const unreachableCtx = await ctxWith(relayTo(closedPort))
     const invalidate = vi.spyOn(unreachableCtx.session, 'invalidate')
     await expect(executeAiTool(unreachableCtx, 'create_draft', { label: 'x' }))
-      .rejects.toMatchObject({ status: 503, message: 'workspace owner unavailable' })
+      .rejects.toMatchObject({ status: 503, message: 'workspace owner unavailable — try again in a few seconds' })
     // A write whose hop failed after it MAY have been sent does not keep its
     // local cache: the owner may have applied it.
     expect(invalidate).toHaveBeenCalledTimes(1)
@@ -690,22 +781,29 @@ describe('executeAiTool with the relay installed — what the loop’s tool resu
     servers.push(prose.server)
     const prosePort = await listen(prose.server)
     await expect(executeAiTool(await ctxWith(relayTo(prosePort)), 'create_draft', { label: 'x' }))
+      .rejects.toMatchObject({ status: 502, message: expect.stringMatching(/^workspace owner answered malformed — this write may already have been applied/) })
+    await expect(executeAiTool(await ctxWith(relayTo(prosePort, { calls: 'all' })), 'get_model_stats', {}))
       .rejects.toMatchObject({ status: 502, message: 'workspace owner answered malformed' })
   })
 
   it('the router’s own refusal is the tool’s error too — and so is a placement chain that throws, at the middleware’s wording', async () => {
     const ctx = await ctxWith(relayTo(1, { ownership: () => null, ownershipRequired: () => true }))
-    await expect(executeAiTool(ctx, 'create_draft', { label: 'x' })).rejects.toMatchObject({ status: 503, message: 'sync-cell ownership warming up' })
+    await expect(executeAiTool(ctx, 'create_draft', { label: 'x' })).rejects.toMatchObject({ status: 503, message: 'sync-cell ownership warming up — try again in a few seconds' })
     const throwing = await ctxWith(relayTo(1, { resolvers: { resolveLandscapeDefault: async () => { throw new Error('pg: timeout exceeded when trying to connect') } } }))
-    await expect(executeAiTool(throwing, 'create_draft', { label: 'x' })).rejects.toMatchObject({ status: 503, message: 'workspace routing unavailable' })
-    // An HTML 503 from a proxy in front of the owner reads as the owner's 503.
+    await expect(executeAiTool(throwing, 'create_draft', { label: 'x' })).rejects.toMatchObject({ status: 503, message: 'workspace routing unavailable — try again in a few seconds' })
+    // An HTML 503 from a proxy in front of the owner keeps its status, and says
+    // nothing about what the owner did.
     const html = fakeOwner((_seen, response) => { response.statusCode = 503; response.end('<html>down</html>') })
     servers.push(html.server)
     const htmlPort = await listen(html.server)
-    await expect(executeAiTool(await ctxWith(relayTo(htmlPort)), 'create_draft', { label: 'x' })).rejects.toMatchObject({ status: 503, message: 'workspace owner answered 503' })
+    const htmlCtx = await ctxWith(relayTo(htmlPort))
+    const htmlInvalidate = vi.spyOn(htmlCtx.session, 'invalidate')
+    await expect(executeAiTool(htmlCtx, 'create_draft', { label: 'x' })).rejects.toMatchObject({ status: 503, message: 'workspace owner answered 503 — this write may already have been applied: read the workspace before trying again' })
+    expect(htmlInvalidate).toHaveBeenCalledTimes(1)
+    await expect(executeAiTool(await ctxWith(relayTo(htmlPort, { calls: 'all' })), 'get_model_stats', {})).rejects.toMatchObject({ status: 503, message: 'workspace owner answered 503' })
   })
 
-  it('without the capability every tool executes where it landed — the shape the direct door and /mcp keep', async () => {
+  it('without the capability every tool executes where it landed — the shape the direct door keeps', async () => {
     const ctx = await ctxWith(undefined)
     // `create_draft` would need a database here; a read proves the path.
     const stats = await executeAiTool(ctx, 'get_model_stats', {})
@@ -718,7 +816,7 @@ describe('executeAiTool with the relay installed — what the loop’s tool resu
     servers.push(owner.server)
     const port = await listen(owner.server)
     const ctx = await ctxWith(relayTo(port))
-    const tools = buildAiSdkTools(ctx)
+    const tools = buildAiSdkTools(ctx, true)
     const controller = new AbortController()
     controller.abort(new Error('client went away'))
     const answer = await tools.create_draft!.execute!({ label: 'x' }, { toolCallId: 'c1', messages: [], abortSignal: controller.signal })

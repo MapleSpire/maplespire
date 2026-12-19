@@ -206,7 +206,13 @@ suite('read-model queries (Postgres integration, txn-isolated)', () => {
       [WS.landscapeId, WS.versionId, ['terraform']],
     )
     const plan = explain.rows.map((row) => row['QUERY PLAN']).join('\n')
-    expect(plan).toContain('Index Scan using idx_ro_group_technologies_')
+    // An Index Scan OR an Index Only Scan of one of the table's own indexes,
+    // and nothing else. Which of the two the planner takes depends on the
+    // visibility map, not on the query: on an all-visible table (vacuumed under
+    // load, ci:local 2026-12-18 report 20261218T181923Z) it reads the covering
+    // index alone. A Seq Scan, or a Bitmap scan (printed "Bitmap Index Scan on",
+    // never "using"), still fails.
+    expect(plan).toMatch(/(?:^|\s)Index (?:Only )?Scan using idx_ro_group_technologies_\w+ on ro_group_technologies\b/m)
     expect(plan).not.toContain('Seq Scan on ro_group_technologies')
   })
 

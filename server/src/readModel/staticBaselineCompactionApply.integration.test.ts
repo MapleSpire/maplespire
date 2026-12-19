@@ -24,8 +24,9 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import pg from 'pg'
+import { randomBytes } from 'node:crypto'
 import * as A from '@automerge/automerge'
-import { Repo, type AutomergeUrl, type DocHandle } from '@automerge/automerge-repo'
+import { Repo, type AutomergeUrl, type DocHandle, type DocumentId } from '@automerge/automerge-repo'
 
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
 import { guardIdleClientErrors } from '../db/poolErrorGuard.js'
@@ -50,8 +51,26 @@ import {
   lifecycleRotationEdges, modelEpochRotationEdges, projectionInboundEdges, unknownAdvisoryKeys, type LockEdgeCall,
 } from './lockEdgeScan.js'
 import { decodeFencedChanges, recordFencedChanges } from './fencedForward.js'
+import { runStaticPlaneReaper } from './staticPlaneReaper.js'
+import { ensureMaintenanceSchema } from '../maintenance/schema.js'
+import { gcOrphanedDocs } from '../gc.js'
+import { acknowledgeDurableHeads } from '../durableHeads.js'
 import { storageDurableHeads } from './modelEpochStore.js'
 import type { WorkspaceKey } from './projector.js'
+import { AutomergeResidencyLeases } from '../automergeResidency.js'
+import { STATIC_COMPACTION_MEMORY_MODEL, estimateStaticCompactionMemory, type CompactionMemoryUsage } from './staticCompactionMemory.js'
+import { cachedHandles } from '../automergeRepoCompat.js'
+import { OVERLAY_CLEAR_MESSAGE } from './overlayClearRematerialize.js'
+import { insertOverrides } from './modelEpochOverrides.js'
+
+/** the release as index.ts wires it (the residency's `evict`), and
+ * room enough that the memory guard never refuses here: the guard's own
+ * cases are below and in `staticCompactionMemory.test.ts`. */
+const releaseThrough = (repo: Repo) => {
+  const residency = new AutomergeResidencyLeases(repo)
+  return (documentId: string, handle: DocHandle<unknown>) => residency.evict(documentId, handle)
+}
+const roomy = (): CompactionMemoryUsage => ({ wasmBytes: 0, heapUsedBytes: 0, heapLimitBytes: 64 * 1024 ** 3 })
 
 const CONNECTION = process.env.TEST_DATABASE_URL
 const ORG = 'org-compaction-apply'
@@ -109,6 +128,12 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
       registered_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
     await database.pool.query(`CREATE TABLE IF NOT EXISTS scopes (
       kind TEXT NOT NULL, landscape_id TEXT, version_id TEXT, org_id TEXT)`)
+    // Step 5: what GC reads.
+    await database.pool.query(`CREATE TABLE IF NOT EXISTS automerge_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`)
+    await database.pool.query(`CREATE TABLE IF NOT EXISTS landscape_versions (
+      id TEXT PRIMARY KEY, landscape_id TEXT NOT NULL, label TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'named', manifest JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
+    await ensureMaintenanceSchema(database.pool)
     storage = new PostgresStorageAdapter({ db: database.pool, trackStaticReadModel: true })
     plan = new PerformanceSeedPlan({
       scale: TEST_PERFORMANCE_SEED_SCALE,
@@ -269,7 +294,7 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
 
   const apply = (world: Live, extra: Partial<StaticCompactionApplyOptions> = {}) => applyStaticBaselineCompaction({
     db: database.pool, storage, repo: world.repo, workspace: key,
-    staticFence: () => world.internal.modelEpochFence(key), instanceId: 'cell-a', sealedAt: 3, minSealed: 2, ...extra,
+    staticFence: () => world.internal.modelEpochFence(key), release: releaseThrough(world.repo), memoryUsage: roomy, instanceId: 'cell-a', sealedAt: 3, minSealed: 2, ...extra,
   })
 
   const allowList = async () => new Map((await q<{ document_id: string; kind: string }>(
@@ -536,8 +561,161 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
     }
   }, 120_000)
 
+  // ── exit (2) of the static-plane ageing work: the dismissal rule and the clear-scan rule on the static plane (design §5 item 10) ──
+  //
+  // On the ORDINARY plane the compaction CLEARS a folded overlay entry, and the
+  // server re-materialises the offline edits that clear erased: the clear-scan rule says from
+  // which point a segment is scanned for them, the dismissal rule that a write she declined is
+  // never written back. The STATIC fold clears nothing: P's segments keep their
+  // content and their kind, and `forwardHistoricalOverlay` carries a late write
+  // into them. "the dismissal rule and the clear-scan rule apply as they stand" is therefore pinned here as
+  // what the user can observe on THIS fixture, a born-summary workspace:
+  // nothing she wrote is lost to the static fold however late it arrives
+  //, and nothing she declined
+  // comes back. NOT covered here: a workspace PROMOTED from the ordinary
+  // plane whose segments an ordinary clear erased before the promotion — the
+  // ordinary repair steps aside once the workspace is static (correctness lens
+  // B1, exit (2); see an internal measurement record).
+
+  // Two entities of the oldest segment: one the seed also holds, and one BORN
+  // in P (`brand-new`, no seed value). For the second the forward's merge base
+  // can only be P's own projection: a fold that reclaimed P's snapshot would
+  // lose her edit there and not on the seeded one (QA lens, mutant Q4).
   it.each([
-    ['built', 'apply'], ['created', 'apply'], ['committed', 'apply'], ['meta-changed', 'apply'],
+    ['a seeded entity', () => plan.objectAt(2).id, 'Round 0'], // `Round 0` only: held by the oldest segment
+    ['an entity born in P', () => 'brand-new', 'Brand new'],
+  ] as const)('exit (2), the clear-scan rule on the static plane (%s): the fold clears nothing, so an edit made offline inside a P entry BEFORE the fold and received after it is served — and no scan starting point is owed', async (_which, idOf, name) => {
+    const world = await live()
+    try {
+      const listed = await ready(world)
+      const object = { id: idOf() }
+      const segment = await world.find<{ objects: Record<string, Json> }>(`automerge:${listed[0]}`)
+      // Marie's tab took the segment before the fold and edits it offline.
+      const offline = A.change(A.clone(segment.doc()!, randomBytes(16).toString('hex')), (doc) => {
+        doc.objects[object.id]!.description = 'Marie, offline across the fold'
+      })
+      const headsBefore = [...A.getHeads(segment.doc()!)].sort()
+
+      const result = await apply(world)
+      expect(result.outcome).toBe('applied')
+      expect(result.folded.object, 'control: the segment is in P').toContain(listed[0])
+
+      for (const id of result.folded.object) {
+        const doc = (await world.find<unknown>(`automerge:${id}`)).doc() as A.Doc<unknown>
+        const clears = A.getAllChanges(doc).map((change) => A.decodeChange(change).message)
+          .filter((message) => message === OVERLAY_CLEAR_MESSAGE)
+        expect(clears, `no overlay clear in the folded segment ${id}`).toEqual([])
+      }
+      expect([...A.getHeads(segment.doc()!)].sort(), 'the fold wrote nothing into a folded segment').toEqual(headsBefore)
+      expect(segment.doc()!.objects[object.id], 'its entry is still there').toBeDefined()
+      expect(await q(`SELECT document_id FROM read_model_overlay_clear_scans WHERE landscape_id = $1 AND version_id = $2`),
+        'nothing is cleared, so no first sighting is recorded and none can fail to be').toEqual([])
+
+      // She reconnects: her change reaches the server after the fold.
+      segment.update((doc) => A.merge(doc, offline))
+      await world.settle()
+      expect(await row(object.id), 'served: nothing she wrote was lost to the fold')
+        .toEqual({ name, description: 'Marie, offline across the fold' })
+    } finally {
+      await world.stop()
+    }
+  }, 120_000)
+
+  it('exit (2), the dismissal rule on the static plane: a write she DECLINED is never written back by the fold, the value that beat it stays, and her later re-edit of the field is folded like any other', async () => {
+    const world = await live()
+    try {
+      await ready(world)
+      const object = plan.objectAt(1) // `Round 0` (another user's value) is served and folded
+      const holder = await holderOf(world, object.id)
+      expect(holder, 'control: a base holds the object').not.toBeNull()
+      // An inherited epoch forward found her late rename beaten by the current
+      // value (the field-merge rule); in the batch re-apply she UNCHECKED it (the re-apply rule).
+      // The declined value lives ONLY in the override row: on this plane the
+      // losing late write is stored in no document the fold reads (the fold
+      // takes P from what is SERVED, `last_projected_snapshot`), so what this
+      // pins is "the fold writes back only what is served" — the guard against
+      // a future fold that re-materialises from the override rows the way the
+      // ordinary pass does without honouring `dismissed` (mutant M4). The row
+      // is shaped by `insertOverrides`; its target and its resolution (a raw
+      // UPDATE, not `resolveOverrides`) are not read on this path.
+      await insertOverrides(database.pool, key, [{
+        journalId: 'journal-d75-static', sourceDoc: 'old-epoch-base', targetDoc: holder!.id,
+        override: { target: ['objects', object.id, 'name'], late: 'Marie, declined', current: 'Round 0', reason: 'leaf' },
+        currentHeadsAtForward: [], lateActors: ['marie-actor'],
+      }])
+      await q(`UPDATE read_model_model_epoch_overrides SET state = 'dismissed', batch_id = 'batch-d75', resolved_at = now(), resolved_by = 'marie'
+        WHERE landscape_id = $1 AND version_id = $2 AND journal_id = 'journal-d75-static'`)
+      const declined = 'Marie, declined'
+
+      const first = await apply(world)
+      expect(first.outcome).toBe('applied')
+      await world.settle()
+      expect((await row(object.id))?.name, 'served: the value that beat her write').toBe('Round 0')
+      const [table] = await q<{ name: string }>(
+        `SELECT data->>'name' AS name FROM read_model_static_baseline_entities
+          WHERE landscape_id = $1 AND version_id = $2 AND collection = 'object' AND entity_id = $3`,
+        [key.landscapeId, key.versionId, object.id])
+      expect(table?.name, 'the baseline table').toBe('Round 0')
+      for (const [id, kind] of await allowList()) {
+        if (kind !== 'object-base' && kind !== 'object-overlay') continue
+        const doc = (await world.find<{ objects?: Record<string, Json> }>(`automerge:${id}`)).doc()!
+        for (const value of Object.values(doc.objects ?? {})) {
+          if (value?.id === object.id) expect(value.name, `${kind} ${id} never holds the declined value`).not.toBe(declined)
+        }
+      }
+      expect(await q(`SELECT state FROM read_model_model_epoch_overrides WHERE landscape_id = $1 AND version_id = $2 AND journal_id = 'journal-d75-static'`))
+        .toEqual([{ state: 'dismissed' }])
+
+      // Three new sealed segments (three entities each: `sealedAt`), `name`
+      // set on the object in the oldest by `author`, then a fold.
+      const meta = await metaOf(world)
+      const tableName = async () => (await q<{ name: string }>(
+        `SELECT data->>'name' AS name FROM read_model_static_baseline_entities
+          WHERE landscape_id = $1 AND version_id = $2 AND collection = 'object' AND entity_id = $3`,
+        [key.landscapeId, key.versionId, object.id]))[0]?.name
+      let filler = 20
+      const renameThenFold = async (name: string) => {
+        for (let round = 0; round < 3; round += 1) {
+          const headUrl = readMetaUrl(meta.doc() as never, 'editsObjectShardUrl')!
+          const head = await world.find<{ objects: Record<string, Json> }>(headUrl)
+          head.change((doc) => {
+            if (round === 0) doc.objects[object.id] = JSON.parse(JSON.stringify({ ...object, name }))
+            for (let n = 0; n < 3; n += 1, filler += 1) {
+              const other = plan.objectAt(filler)
+              doc.objects[other.id] = JSON.parse(JSON.stringify({ ...other, name: `Colleague ${filler}` }))
+            }
+          })
+          await world.settle()
+          await world.internal.rotateOverlayHead(world.internal.descriptors.get(headUrl.slice('automerge:'.length))!, 'object')
+          await world.settle()
+        }
+        expect((await row(object.id))?.name, `control: ${name} is served`).toBe(name)
+        expect((await witnessStaticBaseline({ db: database.pool, storage, workspace: key })).outcome).toBe('complete')
+        expect((await report()).outcome, 'control: a fold is planned').toBe('planned')
+        expect((await apply(world)).outcome).toBe('applied')
+        await world.settle()
+      }
+
+      // third clause: a colleague's rename of the same field AFTER her
+      // decline stays — the declined value does not cover it.
+      await renameThenFold('Paul, after the decline')
+      expect(await tableName(), 'the colleague\'s later value is folded').toBe('Paul, after the decline')
+      expect((await row(object.id))?.name).toBe('Paul, after the decline')
+
+      // The decline covers THAT write, not the field: her new rename is served
+      // and the next fold carries it into the baseline.
+      await renameThenFold('Marie, again')
+      expect(await tableName(), 'her re-edit is folded').toBe('Marie, again')
+      expect((await row(object.id))?.name).toBe('Marie, again')
+    } finally {
+      await world.stop()
+    }
+  }, 180_000)
+
+  it.each([
+    // `base-created` crashes after the FIRST base is claimed, durable
+    // and released, with the others not yet built (the streamed order).
+    ['built', 'apply'], ['base-created', 'apply'], ['created', 'apply'], ['committed', 'apply'], ['meta-changed', 'apply'],
     // Architect lens B3: the `report` mode finishes a committed fold too.
     ['committed', 'report'], ['meta-changed', 'report'],
   ] as Array<[StaticCompactionApplyPhase, 'apply' | 'report']>)(
@@ -665,6 +843,82 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
     }
   }, 120_000)
 
+  it('Owner decision: a pass that would not fit in this process: too-large BEFORE the locks, recorded for fsck, logged, nothing written', async () => {
+    const world = await live()
+    try {
+      await ready(world)
+      const before = await worldOf()
+      const phases: StaticCompactionApplyPhase[] = []
+      const lines: string[] = []
+      // No wasm left past the margin: any planned fold is refused.
+      const full = (): CompactionMemoryUsage => ({
+        wasmBytes: STATIC_COMPACTION_MEMORY_MODEL.wasmCeilingBytes - STATIC_COMPACTION_MEMORY_MODEL.marginBytes,
+        heapUsedBytes: 0, heapLimitBytes: 64 * 1024 ** 3,
+      })
+      const result = await apply(world, { memoryUsage: full, onPhase: (phase) => { phases.push(phase) }, log: (line) => { lines.push(line) } })
+      expect(result.outcome).toBe('too-large')
+      // The SHAPE of the refusal only. The 192 MiB fixed term alone matches
+      // this regex, so it cannot show the estimate read real bytes: QA-S6-3
+      // and QA-S6-4 check the estimator's inputs (QA lens, mutants M24-M27).
+      expect(result.reason).toMatch(/^\d+ document\(s\), .* predicted wasm [1-9]\d* MiB for 0 MiB free/)
+      expect(phases, 'refused before the locks: not even `planned`').toEqual([])
+      expect(lines.filter((line) => line.includes(': too-large: '))).toHaveLength(1)
+      const [recorded] = await q(`SELECT mode, outcome, reason FROM read_model_static_compaction_runs WHERE landscape_id = $1 AND version_id = $2`)
+      expect(recorded, 'what fsck static-compaction-fits reads').toEqual({ mode: 'apply', outcome: 'too-large', reason: result.reason })
+      expect(await worldOf()).toEqual(before)
+      // Control: the same plan, with room, folds.
+      expect((await apply(world)).outcome).toBe('applied')
+    } finally {
+      await world.stop()
+    }
+  }, 120_000)
+
+  it('Owner decision: every base the pass created goes back through `release` and none stays resident; a resident ModelMeta is left alone', async () => {
+    const world = await live()
+    try {
+      await ready(world)
+      const before = await served()
+      const metaId = String((await metaOf(world)).documentId)
+      const residency = new AutomergeResidencyLeases(world.repo)
+      const released: string[] = []
+      const result = await apply(world, {
+        release: async (documentId, handle) => { released.push(documentId); return residency.evict(documentId, handle) },
+      })
+      expect(result.outcome).toBe('applied')
+      const created = [...result.rewritten.map((entry) => entry.to), ...result.added]
+      expect(created.length, 'control: the pass created bases').toBeGreaterThan(0)
+      expect([...released].sort()).toEqual([...created].sort())
+      expect(released, 'resident before the pass: not ours to release').not.toContain(metaId)
+      const resident = cachedHandles(world.repo)
+      for (const id of created) expect(resident[id as DocumentId], `${id} released`).toBeUndefined()
+      // Released, not lost: durable at the heads the pass built, and served.
+      for (const id of created) expect(await storageDurableHeads(database.pool, id)).not.toBeNull()
+      await world.settle()
+      expect(await served(), 'nothing a user sees moved').toEqual(before)
+    } finally {
+      await world.stop()
+    }
+  }, 120_000)
+
+  it('Owner decision: a release the residency refuses leaves the handle resident and is LOGGED; the fold still lands', async () => {
+    const world = await live()
+    try {
+      await ready(world)
+      const lines: string[] = []
+      const result = await apply(world, { release: async () => false, log: (line) => { lines.push(line) } })
+      expect(result.outcome).toBe('applied')
+      const created = [...result.rewritten.map((entry) => entry.to), ...result.added]
+      for (const id of created) expect(lines).toContain(`[static-baseline-compaction] ${id}: left resident (the residency refused its release)`)
+    } finally {
+      await world.stop()
+    }
+  }, 120_000)
+
+  it('Owner decision: a caller without `release` is a TypeError, never a silent leak (vitest does not typecheck)', async () => {
+    const options = { db: database.pool, storage, repo: {} as Repo, workspace: key, staticFence: () => null }
+    await expect(applyStaticBaselineCompaction(options as never)).rejects.toThrow('`release` is required')
+  })
+
   it('the lock stream of an applied pass: every key registered, every edge a TRY in a registered order, nothing taken inside a projection transaction', async () => {
     const world = await live()
     try {
@@ -700,7 +954,7 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
       } as unknown as pg.Pool
       const result = await applyStaticBaselineCompaction({
         db: recording, storage, repo: world.repo, workspace: key,
-        staticFence: () => world.internal.modelEpochFence(key), sealedAt: 3, minSealed: 2,
+        staticFence: () => world.internal.modelEpochFence(key), release: releaseThrough(world.repo), memoryUsage: roomy, sealedAt: 3, minSealed: 2,
       })
       expect(result.outcome).toBe('applied')
       const stream = calls.map(({ sql, params }) => ({ sql, params }))
@@ -781,7 +1035,7 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
       } as unknown as pg.Pool
       await expect(applyStaticBaselineCompaction({
         db: flaky, storage, repo: world.repo, workspace: key,
-        staticFence: () => world.internal.modelEpochFence(key), sealedAt: 3, minSealed: 2,
+        staticFence: () => world.internal.modelEpochFence(key), release: releaseThrough(world.repo), memoryUsage: roomy, sealedAt: 3, minSealed: 2,
       })).rejects.toThrow(/simulated/)
       // From OUTSIDE the pool (a pooled session would be granted its own key
       // again): every key of the pass is free.
@@ -927,6 +1181,13 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
         `SELECT label, data->>'status' AS status FROM ro_connections WHERE landscape_id = $1 AND version_id = $2 AND id = $3`,
         [key.landscapeId, key.versionId, target.id])
       expect(row).toEqual({ label: 'CRound 0', status: 'down' })
+
+      // Step 5: a superseded CONNECTION base is reaped too, once 30 days old.
+      await q(`UPDATE read_model_static_baseline_folds SET committed_at = committed_at - interval '31 days'
+                WHERE landscape_id = $1 AND version_id = $2 AND fold_id = $3`, [key.landscapeId, key.versionId, result.foldId])
+      const reapReport = await runStaticPlaneReaper({ db: database.pool, storage, workspace: key, reapSupersededBases: true })
+      expect(reapReport.candidates.find((c) => c.documentId === holder!.id), 'a 30-day-old superseded connection base')
+        .toMatchObject({ collection: 'connection' })
     } finally {
       await world.stop()
     }
@@ -1143,7 +1404,7 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
     }
   }, 120_000)
 
-  it('QA5-K3 two entities of P under ONE map key in a new base: blocked, nothing committed', async () => {
+  it('QA5-K3 two entities of P under ONE map key in a new base: blocked BEFORE anything is created (lenses B1), nothing committed', async () => {
     const world = await live()
     try {
       const meta = await metaOf(world)
@@ -1165,9 +1426,52 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
       expect((await witnessStaticBaseline({ db: database.pool, storage, workspace: key })).outcome).toBe('complete')
       expect((await report()).outcome, 'control: the plan').toBe('planned')
       await world.settle()
-      const result = await apply(world)
+      const claims = async () => (await q<{ n: string }>(
+        `SELECT count(*)::text AS n FROM automerge_document_workspace WHERE landscape_id = $1 AND version_id = $2`))[0]!.n
+      const claimedBefore = await claims()
+      const phases: string[] = []
+      const result = await apply(world, { onPhase: (phase) => { phases.push(phase) } })
       expect(result.outcome).toBe('blocked')
+      // Streamed, a base is created before the next is built: the refusal
+      // must come before the first, or each daily retry leaves orphans.
+      expect(phases, 'refused in the read phase').not.toContain('base-created')
+      expect(phases).not.toContain('built')
+      expect(await claims(), 'no document claimed').toBe(claimedBefore)
       expect(await q(`SELECT 1 FROM read_model_static_baseline_folds WHERE landscape_id = $1 AND version_id = $2`)).toEqual([])
+    } finally {
+      await world.stop()
+    }
+  }, 120_000)
+
+  it('a base that gets a change between the read and its rewrite is rebuilt AT the heads it was read at (correctness lens N3)', async () => {
+    const world = await live()
+    try {
+      await ready(world)
+      const bases = [...(await allowList())].filter(([, kind]) => kind === 'object-base').map(([id]) => id)
+      expect(bases.length, 'control: object bases exist').toBeGreaterThan(0)
+      const phases: string[] = []
+      const result = await apply(world, {
+        onPhase: async (phase) => {
+          phases.push(phase)
+          if (phase !== 'built') return
+          // After every key was read, before any base is rebuilt: each base
+          // gets a new change (a root key the fold does not read).
+          for (const id of bases) (await world.find<Json>(`automerge:${id}`)).change((doc) => { doc.movedAfterRead = true })
+          await world.repo.flush()
+        },
+      })
+      // The old fold read each base once and rebuilt that; streamed, the keys
+      // and the rebuild come from two loads, and the rebuild is pinned to the
+      // first load's heads. A write landing meanwhile is a late write to a
+      // fenced baseline document, not the fold's to carry.
+      expect(result.outcome).toBe('applied')
+      expect(phases, 'control: the change landed after the read phase').toContain('built')
+      expect(result.rewritten.length, 'control: bases were rebuilt').toBeGreaterThan(0)
+      for (const { from, to } of result.rewritten) {
+        expect(bases, 'control: a base the hook changed').toContain(from)
+        expect(((await world.find<Json>(`automerge:${from}`)).doc() as Json).movedAfterRead, 'control: the old base has the change').toBe(true)
+        expect(((await world.find<Json>(`automerge:${to}`)).doc() as Json).movedAfterRead, 'rebuilt at the read heads').toBeUndefined()
+      }
     } finally {
       await world.stop()
     }
@@ -1190,7 +1494,7 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
       } as unknown as pg.Pool
       const result = await applyStaticBaselineCompaction({
         db: watching, storage, repo: world.repo, workspace: key,
-        staticFence: () => world.internal.modelEpochFence(key), sealedAt: 3, minSealed: 2,
+        staticFence: () => world.internal.modelEpochFence(key), release: releaseThrough(world.repo), memoryUsage: roomy, sealedAt: 3, minSealed: 2,
         onPhase: (phase) => { if (phase === 'created') lockSession!.emit('error', new Error('terminating connection (simulated)')) },
       })
       expect(result.outcome).toBe('inconclusive')
@@ -1274,7 +1578,7 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
       } as unknown as pg.Pool
       const result = await applyStaticBaselineCompaction({
         db: racing, storage, repo: world.repo, workspace: key,
-        staticFence: () => world.internal.modelEpochFence(key), sealedAt: 3, minSealed: 2,
+        staticFence: () => world.internal.modelEpochFence(key), release: releaseThrough(world.repo), memoryUsage: roomy, sealedAt: 3, minSealed: 2,
       })
       expect(written, 'control: the race was run').toBe(true)
       expect(result.outcome).toBe('plan-moved')
@@ -1318,13 +1622,609 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
       } as unknown as pg.Pool
       const result = await applyStaticBaselineCompaction({
         db: watching, storage, repo: world.repo, workspace: key,
-        staticFence: () => world.internal.modelEpochFence(key), sealedAt: 3, minSealed: 2,
+        staticFence: () => world.internal.modelEpochFence(key), release: releaseThrough(world.repo), memoryUsage: roomy, sealedAt: 3, minSealed: 2,
       })
       expect(emitted, 'control: the loss was injected inside the transaction').toBe(true)
       expect(result.outcome).toBe('inconclusive')
       expect(result.reason).toMatch(/lost before the commit/)
       expect(await q(`SELECT 1 FROM read_model_static_baseline_folds WHERE landscape_id = $1 AND version_id = $2`)).toEqual([])
       expect([...(await allowList()).values()].filter((kind) => kind.startsWith('superseded'))).toEqual([])
+    } finally {
+      await world.stop()
+    }
+  }, 120_000)
+
+  // ── Step 5 (the superseded-base rule): a superseded base is kept by AGE, then reaped ──────
+  // The step 5 tests drive the base reaping that the base-reaping hold keeps OFF in production
+  // (`reapSupersededBases`, held until the superseded-base retirement); the default is pinned below.
+  const reap = (extra: Partial<Parameters<typeof runStaticPlaneReaper>[0]> = {}) => runStaticPlaneReaper({
+    db: database.pool, storage, workspace: key, reapSupersededBases: true,
+    coldBuild: async () => runStaticColdBuild({ db: database.pool, storage: new PostgresStorageAdapter({ db: database.pool }), workspace: key }),
+    ...extra,
+  })
+  /** The fold committed `days` ago (its journal names the superseded bases). */
+  const ageFold = async (foldId: string, days: number) => {
+    await q(`UPDATE read_model_static_baseline_folds
+                SET committed_at = committed_at - make_interval(days => $3), done_at = done_at - make_interval(days => $3)
+              WHERE landscape_id = $1 AND version_id = $2 AND fold_id = $4`, [key.landscapeId, key.versionId, days, foldId])
+  }
+  const reapGc = async (options: { reportOnly: boolean; expectedCandidateDigest?: string }) => {
+    const repo = new Repo({ storage: new PostgresStorageAdapter({ db: database.pool }), network: [] })
+    try {
+      return await gcOrphanedDocs(repo, {
+        db: database.pool, minimumAgeMs: 24 * 60 * 60 * 1_000, includeCandidateDocumentIds: options.reportOnly, ...options,
+      })
+    } finally {
+      await repo.shutdown().catch(() => undefined)
+    }
+  }
+
+  it('step 5 — the superseded-base rule: a superseded base is kept 30 days from its fold, then reaped: tombstoned, answered `overlayReaped`, freed by GC, nothing served moves', async () => {
+    const world = await live()
+    try {
+      await ready(world)
+      const result = await apply(world)
+      expect(result.outcome).toBe('applied')
+      const superseded = result.rewritten.map(({ from }) => from).sort()
+      expect(superseded.length, 'control: the fold replaced bases').toBeGreaterThan(0)
+      const before = await served()
+
+      // Within the window: kept, by age.
+      const young = await reap()
+      expect(young.outcome).toMatch(/^(reported|nothing-to-reap)$/)
+      for (const id of superseded) expect(young.candidates.map((c) => c.documentId), `kept young: ${id}`).not.toContain(id)
+      expect(young.kept.retained ?? 0, 'control: kept as retained').toBeGreaterThanOrEqual(superseded.length)
+
+      // A superseded base NO fold names (its age is unknown): kept for ever.
+      const stray = '2p8m7Uy1nZstrayNoFoldXXXXXX'
+      await q(`INSERT INTO read_model_static_documents (landscape_id, version_id, document_id, kind) VALUES ($1, $2, $3, 'superseded-object-base')`,
+        [key.landscapeId, key.versionId, stray])
+      await ageFold(result.foldId!, 31)
+
+      // the base-reaping hold — PRODUCTION (the option unset): every 30-day-old superseded base
+      // is HELD, reported as `superseded-held`, and an apply leaves it listed.
+      const held = await reap({ reapSupersededBases: undefined })
+      for (const id of superseded) expect(held.candidates.map((c) => c.documentId), `held by the base-reaping hold: ${id}`).not.toContain(id)
+      expect(held.kept['superseded-held'] ?? 0, 'counted, never silent').toBe(superseded.length)
+      const heldApply = await reap({ reapSupersededBases: undefined, apply: true, ...(held.digest ? { expectedDigest: held.digest } : {}) })
+      expect(heldApply.outcome, JSON.stringify({ reason: heldApply.reason })).toMatch(/^(applied|nothing-to-reap)$/)
+      const stillListed = await allowList()
+      for (const id of superseded) expect(stillListed.get(id), `still listed after a production apply: ${id}`).toBe('superseded-object-base')
+
+      // With the reaping ENABLED (the path the superseded-base retirement will turn on):
+      const report = await reap()
+      expect(report.outcome).toBe('reported')
+      expect(report.candidates.map((c) => c.documentId), 'no fold names it: kept').not.toContain(stray)
+      const candidates = report.candidates.filter((c) => superseded.includes(c.documentId))
+      expect(candidates.map((c) => c.documentId).sort(), 'every superseded base is a candidate once 30 days old').toEqual(superseded)
+      expect(candidates.every((c) => c.collection === 'object')).toBe(true)
+      const [fold] = await q<{ until: string }>(
+        `SELECT (committed_at + make_interval(days => 30))::text AS until FROM read_model_static_baseline_folds
+          WHERE landscape_id = $1 AND version_id = $2 AND fold_id = $3`, [key.landscapeId, key.versionId, result.foldId])
+      for (const c of candidates) expect(new Date(c.retainUntil).getTime(), 'retain_until = the fold + 30 days').toBe(new Date(fold!.until).getTime())
+
+      const applied = await reap({ apply: true, expectedDigest: report.digest! })
+      expect(applied.outcome, JSON.stringify({ reason: applied.reason, witness: applied.witness })).toBe('applied')
+      expect(applied.witness).toEqual({ before: 'equal', after: 'equal' })
+      const kinds = await allowList()
+      for (const id of superseded) expect(kinds.has(id), `off the allow-list: ${id}`).toBe(false)
+      expect(await q(`SELECT document_id FROM automerge_document_workspace WHERE document_id = ANY($1::text[])`, [superseded]),
+        'no admission names them').toEqual([])
+      const tombstones = await q<{ document_id: string; collection: string; released: boolean }>(
+        `SELECT document_id, collection, released_at IS NOT NULL AS released FROM read_model_static_reaped_documents
+          WHERE landscape_id = $1 AND version_id = $2 AND document_id = ANY($3::text[]) ORDER BY document_id`,
+        [key.landscapeId, key.versionId, superseded])
+      expect(tombstones).toEqual(superseded.map((id) => ({ document_id: id, collection: 'object', released: true })))
+
+      // A client returning after the reap is answered, never left waiting.
+      const answers = await acknowledgeDurableHeads(world.repo, database.pool, key,
+        superseded.map((documentId) => ({ documentId, heads: ['c'.repeat(64)] })))
+      for (const id of superseded) expect(answers.find((a) => a.documentId === id)).toMatchObject({ durable: false, overlayReaped: true })
+
+      // GC frees their storage (aged past its own minimum age first).
+      await q(`UPDATE automerge_storage SET updated_at = now() - interval '2 days' WHERE split_part(key, '/', 1) = ANY($1::text[])`, [superseded])
+      const gcReport = await reapGc({ reportOnly: true })
+      expect(gcReport.aborted).toBe(false)
+      for (const id of superseded) expect(gcReport.candidateDocumentIds ?? [], `GC frees ${id}`).toContain(id)
+
+      expect(await coldBuildEqual()).toBe('equal')
+      expect(await served(), 'nothing a user sees moved').toEqual(before)
+      await world.settle()
+      expect(await served(), 'nor after the next projection').toEqual(before)
+    } finally {
+      await world.stop()
+    }
+  }, 180_000)
+
+  it('step 5 — a superseded base is KEPT past 30 days while a fenced forward is owed, or while its fold is not done', async () => {
+    const world = await live()
+    try {
+      await ready(world)
+      const object = plan.objectAt(1)
+      const holder = await holderOf(world, object.id)
+      const result = await apply(world)
+      expect(result.outcome).toBe('applied')
+      expect(result.rewritten.map(({ from }) => from)).toContain(holder!.id)
+      await ageFold(result.foldId!, 31)
+      const control = await reap()
+      expect(control.candidates.map((c) => c.documentId), 'control: reapable when nothing is owed').toContain(holder!.id)
+
+      // A late write recorded on the fence, not yet forwarded.
+      const edited = A.change(holder!.stale, (doc) => { doc.objects[holder!.mapKey]!.description = 'Owed forward' })
+      expect(await recordFencedChanges(database.pool, holder!.id, decodeFencedChanges(A.getChanges(holder!.stale, edited))))
+        .toMatchObject({ status: 'recorded' })
+      const owed = await reap()
+      expect(owed.candidates.map((c) => c.documentId), 'a forward is owed: kept').not.toContain(holder!.id)
+      expect(owed.kept.forwarding ?? 0).toBeGreaterThan(0)
+      expect(await world.internal.forwardFencedDocumentNow(key, holder!.id)).toBe(true)
+      await world.settle()
+      expect(await row(object.id), 'control: the forward landed').toMatchObject({ description: 'Owed forward' })
+      expect((await reap()).candidates.map((c) => c.documentId), 'forwarded: reapable again').toContain(holder!.id)
+
+      // The fold's journal not `done` (a crash between the commit and the ModelMeta change).
+      await q(`UPDATE read_model_static_baseline_folds SET state = 'committed' WHERE landscape_id = $1 AND version_id = $2 AND fold_id = $3`,
+        [key.landscapeId, key.versionId, result.foldId])
+      const pending = await reap()
+      expect(pending.candidates.map((c) => c.documentId), 'its fold is not done: kept').not.toContain(holder!.id)
+      expect(pending.kept['protocol-row'] ?? 0).toBeGreaterThan(0)
+
+      // Done again: reaped, and its fence state goes with it (kept in `restore`
+      // until the after-witness releases the tombstone).
+      await q(`UPDATE read_model_static_baseline_folds SET state = 'done' WHERE landscape_id = $1 AND version_id = $2 AND fold_id = $3`,
+        [key.landscapeId, key.versionId, result.foldId])
+      expect(await q(`SELECT 1 FROM read_model_fenced_documents WHERE document_id = $1`, [holder!.id]),
+        'control: the fence recorded state for it').not.toEqual([])
+      const report = await reap()
+      const applied = await reap({ apply: true, expectedDigest: report.digest! })
+      expect(applied.outcome).toBe('applied')
+      expect(await q(`SELECT 1 FROM read_model_fenced_documents WHERE document_id = $1`, [holder!.id]), 'no fence state left').toEqual([])
+      expect(await q(`SELECT 1 FROM read_model_fenced_changes WHERE document_id = $1`, [holder!.id]), 'no fenced change left').toEqual([])
+      expect(await q(`SELECT 1 FROM read_model_static_reaped_documents WHERE document_id = $1 AND released_at IS NOT NULL`, [holder!.id]))
+        .toHaveLength(1)
+    } finally {
+      await world.stop()
+    }
+  }, 180_000)
+
+  it('step 5 — lenses B1 (a): a fenced record IN PROGRESS when a page reaps its base: the page waits, sees the owed forward, and keeps the base', async () => {
+    const world = await live()
+    try {
+      await ready(world)
+      const holder = await holderOf(world, plan.objectAt(1).id)
+      const result = await apply(world)
+      expect(result.outcome).toBe('applied')
+      await ageFold(result.foldId!, 31)
+      // A forwarded change first: the fence row exists, nothing owed.
+      const edited = A.change(holder!.stale, (doc) => { doc.objects[holder!.mapKey]!.description = 'Forwarded' })
+      await fencedWrite(world, holder!.id, holder!.stale, edited)
+      const report = await reap()
+      expect(report.candidates.map((c) => c.documentId), 'control: reapable').toContain(holder!.id)
+
+      // A record in progress: it holds the fence row and bumps the revision,
+      // uncommitted, while the page runs.
+      const recorder = await database.pool.connect()
+      let applied: Awaited<ReturnType<typeof reap>> | null = null
+      try {
+        await recorder.query('BEGIN')
+        await recorder.query(`UPDATE read_model_fenced_documents SET received_revision = received_revision + 1
+                               WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`, [key.landscapeId, key.versionId, holder!.id])
+        const running = reap({ apply: true, expectedDigest: report.digest! }).then((r) => { applied = r; return r })
+        await new Promise((resolve) => setTimeout(resolve, 1_500))
+        expect(applied, 'the page waits on the record').toBeNull()
+        await recorder.query('COMMIT')
+        await running
+      } finally {
+        recorder.release()
+      }
+      expect((await allowList()).get(holder!.id), 'kept: a forward is owed on it').toBe('superseded-object-base')
+      expect(await q(`SELECT 1 FROM read_model_fenced_documents WHERE document_id = $1 AND received_revision > forwarded_revision`, [holder!.id]),
+        'the owed forward is still there').toHaveLength(1)
+    } finally {
+      await world.stop()
+    }
+  }, 180_000)
+
+  it('step 5 — lenses B1 (b): a fenced record that read the allow-list BEFORE a reap and writes after it records nothing (gone: the writer reconnects)', async () => {
+    const world = await live()
+    try {
+      await ready(world)
+      const holder = await holderOf(world, plan.objectAt(1).id)
+      const result = await apply(world)
+      expect(result.outcome).toBe('applied')
+      await ageFold(result.foldId!, 31)
+      const report = await reap()
+      expect(report.candidates.map((c) => c.documentId), 'control: reapable').toContain(holder!.id)
+
+      // The record's first read (outside its transaction) finds the base
+      // listed; the reap commits right after it, before the record's transaction.
+      let reaped = false
+      const pool = database.pool
+      const racing = {
+        connect: pool.connect.bind(pool),
+        query: async (sql: string, params?: unknown[]) => {
+          const answer = await pool.query(sql, params)
+          if (!reaped && sql.includes('FROM read_model_static_documents document')) {
+            reaped = true
+            expect((await reap({ apply: true, expectedDigest: report.digest! })).outcome, 'control: reaped in between').toBe('applied')
+          }
+          return answer
+        },
+      } as unknown as pg.Pool
+      const edited = A.change(holder!.stale, (doc) => { doc.objects[holder!.mapKey]!.description = 'Too late' })
+      const outcome = await recordFencedChanges(racing, holder!.id, decodeFencedChanges(A.getChanges(holder!.stale, edited)))
+      expect(reaped, 'control: the race ran').toBe(true)
+      expect(outcome).toEqual({ status: 'gone', key })
+      expect(await q(`SELECT 1 FROM read_model_fenced_documents WHERE document_id = $1`, [holder!.id]), 'no orphan owed row').toEqual([])
+      expect(await q(`SELECT 1 FROM read_model_fenced_changes WHERE document_id = $1`, [holder!.id])).toEqual([])
+    } finally {
+      await world.stop()
+    }
+  }, 180_000)
+
+  // ── QA8 (step 5 QA lens): the restore path and the keep reasons the step 5 tests do not drive ──
+  it('QA8 — a failed after-witness puts a reaped superseded BASE back whole (allow-list kind, admission, fence state); its tombstone carries the fold window', async () => {
+    const world = await live()
+    try {
+      await ready(world)
+      const object = plan.objectAt(1)
+      const holder = await holderOf(world, object.id)
+      const result = await apply(world)
+      expect(result.outcome).toBe('applied')
+      const base = holder!.id
+      expect(result.rewritten.map(({ from }) => from)).toContain(base)
+      // Fence state with a recorded change, forwarded: nothing owed, rows present.
+      const edited = A.change(holder!.stale, (doc) => { doc.objects[holder!.mapKey]!.description = 'QA8 forwarded' })
+      await fencedWrite(world, base, holder!.stale, edited)
+      await ageFold(result.foldId!, 31)
+      const snapshot = async () => ({
+        allow: await q(`SELECT kind, entity_id FROM read_model_static_documents WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+          [key.landscapeId, key.versionId, base]),
+        admission: await q(`SELECT landscape_id, version_id FROM automerge_document_workspace WHERE document_id = $1`, [base]),
+        fencedDocuments: await q(`SELECT kind, received_revision::text AS received, forwarded_revision::text AS forwarded
+                                    FROM read_model_fenced_documents WHERE document_id = $1`, [base]),
+        fencedChanges: await q(`SELECT change_hash, encode(change, 'hex') AS change FROM read_model_fenced_changes
+                                  WHERE document_id = $1 ORDER BY change_hash`, [base]),
+      })
+      const before = await snapshot()
+      expect(before.allow, 'control: allow-listed as a superseded base').toMatchObject([{ kind: 'superseded-object-base' }])
+      expect(before.admission, 'control: admitted').toHaveLength(1)
+      expect(before.fencedDocuments, 'control: fence state').toHaveLength(1)
+      expect(before.fencedChanges.length, 'control: fenced changes').toBeGreaterThan(0)
+      const [fold] = await q<{ committed_at: Date; until: Date }>(
+        `SELECT committed_at, committed_at + make_interval(days => 30) AS until FROM read_model_static_baseline_folds
+          WHERE landscape_id = $1 AND version_id = $2 AND fold_id = $3`, [key.landscapeId, key.versionId, result.foldId])
+      const report = await reap()
+      expect(report.candidates.map((c) => c.documentId), 'control: a candidate').toContain(base)
+
+      let calls = 0
+      let tombstone: { collection: string; retired_at: Date | null; retain_until: Date | null; released: boolean } | undefined
+      let allowDuringRun: unknown[] = []
+      const failingAfter = async () => {
+        calls += 1
+        const witness = await runStaticColdBuild({ db: database.pool, storage: new PostgresStorageAdapter({ db: database.pool }), workspace: key })
+        if (calls === 1) return witness
+        tombstone = (await q<NonNullable<typeof tombstone>>(
+          `SELECT collection, retired_at, retain_until, released_at IS NOT NULL AS released FROM read_model_static_reaped_documents
+            WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`, [key.landscapeId, key.versionId, base]))[0]
+        allowDuringRun = await q(`SELECT 1 FROM read_model_static_documents WHERE document_id = $1`, [base])
+        return { outcome: 'differs', reason: 'QA8 injected after-witness failure' }
+      }
+      const failed = await reap({ apply: true, expectedDigest: report.digest!, coldBuild: failingAfter })
+      expect(failed.outcome, JSON.stringify(failed.reason)).toBe('witness-failed')
+      expect(allowDuringRun, 'control: the page did reap it').toEqual([])
+      expect(tombstone, 'the tombstone, unreleased, names the collection').toMatchObject({ collection: 'object', released: false })
+      expect(tombstone!.retired_at?.getTime(), 'retired_at = the fold commit').toBe(fold!.committed_at.getTime())
+      expect(tombstone!.retain_until?.getTime(), 'retain_until = the fold + 30 days').toBe(fold!.until.getTime())
+      expect(await snapshot(), 'put back whole').toEqual(before)
+      expect(await q(`SELECT 1 FROM read_model_static_reaped_documents WHERE document_id = $1`, [base]), 'no tombstone left').toEqual([])
+    } finally {
+      await world.stop()
+    }
+  }, 180_000)
+
+  it('QA8 — a 30-day-old superseded base is KEPT while queued unprojected, admitted by another workspace, allow-listed by another workspace, or named by a root', async () => {
+    const world = await live()
+    try {
+      await ready(world)
+      const object = plan.objectAt(1)
+      const holder = await holderOf(world, object.id)
+      const result = await apply(world)
+      expect(result.outcome).toBe('applied')
+      const base = holder!.id
+      await ageFold(result.foldId!, 31)
+      const ids = async () => (await reap()).candidates.map((c) => c.documentId)
+      expect(await ids(), 'control: reapable').toContain(base)
+
+      // Unprojected: a queue revision above the projected one.
+      const queued = await q(`SELECT 1 FROM read_model_static_document_queue WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+        [key.landscapeId, key.versionId, base])
+      if (queued.length) {
+        await q(`UPDATE read_model_static_document_queue SET revision = projected_revision + 1 WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+          [key.landscapeId, key.versionId, base])
+      } else {
+        await q(`INSERT INTO read_model_static_document_queue (landscape_id, version_id, document_id, revision, projected_revision) VALUES ($1, $2, $3, 2, 1)`,
+          [key.landscapeId, key.versionId, base])
+      }
+      const unprojected = await reap()
+      expect(unprojected.candidates.map((c) => c.documentId), 'queued unprojected: kept').not.toContain(base)
+      expect(unprojected.kept.unprojected ?? 0).toBeGreaterThan(0)
+      await q(`UPDATE read_model_static_document_queue SET projected_revision = revision WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+        [key.landscapeId, key.versionId, base])
+      expect(await ids(), 'control: projected, reapable again').toContain(base)
+
+      // Foreign admission: the document's admission names another workspace.
+      await q(`UPDATE automerge_document_workspace SET landscape_id = 'qa8-other' WHERE document_id = $1`, [base])
+      const foreign = await reap()
+      expect(foreign.candidates.map((c) => c.documentId), 'admitted elsewhere: kept').not.toContain(base)
+      expect(foreign.kept['foreign-admission'] ?? 0).toBeGreaterThan(0)
+      await q(`UPDATE automerge_document_workspace SET landscape_id = $1 WHERE document_id = $2`, [key.landscapeId, base])
+      expect(await ids(), 'control: admission back').toContain(base)
+
+      // Another workspace allow-lists the same document.
+      await q(`INSERT INTO read_model_static_workspaces (landscape_id, version_id, source) VALUES ('qa8-other', 'qa8-v', 'qa8') ON CONFLICT DO NOTHING`, [])
+      await q(`INSERT INTO read_model_static_documents (landscape_id, version_id, document_id, kind) VALUES ('qa8-other', 'qa8-v', $1, 'object-base')`, [base])
+      const shared = await reap()
+      expect(shared.candidates.map((c) => c.documentId), 'allow-listed elsewhere: kept').not.toContain(base)
+      expect(shared.kept['unexpected-kind'] ?? 0).toBeGreaterThan(0)
+      await q(`DELETE FROM read_model_static_documents WHERE landscape_id = 'qa8-other'`, [])
+      await q(`DELETE FROM read_model_static_workspaces WHERE landscape_id = 'qa8-other'`, [])
+
+      // A superseded base a named SNAPSHOT still names: the plan keeps it
+      // (`snapshot`, a JS-side root the page's SQL re-check does not repeat),
+      // and no page may reap it while reaping the others.
+      // (A second superseded base, journalled by the same aged fold.)
+      const named = '2p8m7Uy1nZqa8SnapshotNamedX'
+      await q(`INSERT INTO read_model_static_documents (landscape_id, version_id, document_id, kind) VALUES ($1, $2, $3, 'superseded-object-base')`,
+        [key.landscapeId, key.versionId, named])
+      await q(`UPDATE read_model_static_baseline_folds
+                  SET journal = jsonb_set(journal, '{rewritten}', (journal->'rewritten') || jsonb_build_array(jsonb_build_object('from', $3::text)))
+                WHERE landscape_id = $1 AND version_id = $2 AND fold_id = $4`, [key.landscapeId, key.versionId, named, result.foldId])
+      expect(await ids(), 'control: the second base is reapable before the snapshot names it').toContain(named)
+      await q(`INSERT INTO landscape_versions (id, landscape_id, label, manifest) VALUES ('qa8-snapshot', $1, 'qa8', $2::jsonb)`,
+        [key.landscapeId, JSON.stringify({ documents: [`automerge:${named}`] })])
+      const listed = await reap()
+      expect(listed.candidates.map((c) => c.documentId), 'named by a snapshot: kept').not.toContain(named)
+      expect(listed.kept.snapshot ?? 0).toBeGreaterThan(0)
+      expect(listed.candidates.map((c) => c.documentId), 'control: the others are reapable').toContain(base)
+      let namedDuringRun: unknown[] = []
+      let calls = 0
+      const probe = async () => {
+        calls += 1
+        if (calls > 1) namedDuringRun = await q(`SELECT 1 FROM read_model_static_documents WHERE document_id = $1`, [named])
+        return { outcome: 'equal' }
+      }
+      await reap({ apply: true, expectedDigest: listed.digest!, coldBuild: probe })
+      expect(calls, 'control: the run reached its after-witness').toBe(2)
+      expect(namedDuringRun, 'a root-named base is not reaped by the page that reaps the others').toHaveLength(1)
+    } finally {
+      await world.stop()
+    }
+  }, 180_000)
+
+  // ── QA9 (step 5 QA lens, round 2): the B1 lock ORDER with the REAL record and the REAL page ──
+  /** A pool whose checked-out clients stop AFTER the first statement `match`
+   * accepts, until `open()`. `reached` resolves when one stopped there. */
+  // Every gate is opened in the test's finally (correctness lens, r3, note 1):
+  // a red assertion before `open()` must not leave a client parked holding locks.
+  const parkedGates: Array<() => void> = []
+  const openGates = () => { for (const open of parkedGates.splice(0)) open() }
+  function gatedPool(match: (sql: string) => boolean) {
+    let reach!: () => void
+    const reached = new Promise<void>((resolve) => { reach = resolve })
+    let open!: () => void
+    const gate = new Promise<void>((resolve) => { open = resolve })
+    let fired = false
+    const pool = database.pool
+    const wrapped = {
+      query: pool.query.bind(pool),
+      connect: async () => {
+        const client = await pool.connect()
+        const original = client.query.bind(client) as (sql: unknown, params?: unknown) => Promise<unknown>
+        return new Proxy(client, {
+          get(target, prop) {
+            if (prop === 'query') {
+              return async (sql: unknown, params?: unknown) => {
+                const answer = await original(sql, params)
+                if (!fired && typeof sql === 'string' && match(sql)) {
+                  fired = true
+                  reach()
+                  await gate
+                }
+                return answer
+              }
+            }
+            const value = Reflect.get(target, prop) as unknown
+            return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
+          },
+        })
+      },
+    } as unknown as pg.Pool
+    parkedGates.push(open)
+    return { pool: wrapped, reached, open }
+  }
+  const within = <T>(promise: Promise<T>, ms: number, what: string) => Promise.race([
+    promise, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`timed out: ${what}`)), ms)),
+  ])
+  /** Some backend waits on a row lock (the race is engaged), or `settled` won first. */
+  async function lockWaitOr(settled: Promise<unknown>): Promise<'waiting' | 'settled'> {
+    let done = false
+    void settled.then(() => { done = true }, () => { done = true })
+    for (let i = 0; i < 100; i += 1) {
+      if (done) return 'settled'
+      const [waiting] = await q<{ n: string }>(`SELECT count(*)::text AS n FROM pg_locks WHERE NOT granted`, [])
+      if (Number(waiting!.n) > 0) return 'waiting'
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    return done ? 'settled' : 'waiting'
+  }
+
+  for (const stop of ['after its fence-row lock', 'after its allow-list re-read'] as const) {
+    it(`QA9 — a REAL fenced record stopped ${stop} while a REAL page reaps its base: no deadlock, the record lands, the page keeps the base`, async () => {
+      const world = await live()
+      try {
+        await ready(world)
+        const holder = await holderOf(world, plan.objectAt(1).id)
+        const result = await apply(world)
+        expect(result.outcome).toBe('applied')
+        await ageFold(result.foldId!, 31)
+        // A forwarded change first: the fence row exists (the page has one to lock), nothing owed.
+        const first = A.change(holder!.stale, (doc) => { doc.objects[holder!.mapKey]!.description = 'QA9 forwarded' })
+        await fencedWrite(world, holder!.id, holder!.stale, first)
+        const report = await reap()
+        expect(report.candidates.map((c) => c.documentId), 'control: reapable').toContain(holder!.id)
+
+        const gated = gatedPool(stop === 'after its fence-row lock'
+          ? (sql) => sql.includes('FROM read_model_fenced_documents') && sql.includes('FOR UPDATE')
+          : (sql) => sql.includes('read_model_static_documents'))
+        const second = A.change(first, (doc) => { doc.objects[holder!.mapKey]!.description = 'QA9 in flight' })
+        const recording = recordFencedChanges(gated.pool, holder!.id, decodeFencedChanges(A.getChanges(first, second)))
+        void recording.catch(() => undefined)
+        await within(gated.reached, 10_000, 'the record reached its stop')
+        const paging = reap({ apply: true, expectedDigest: report.digest! })
+        void paging.catch(() => undefined)
+        expect(await lockWaitOr(paging), 'control: the page waits on the record').toBe('waiting')
+        gated.open()
+        const [recorded, paged] = await Promise.allSettled([within(recording, 30_000, 'record'), within(paging, 60_000, 'page')])
+        expect(recorded, 'the record lands (no deadlock victim)').toMatchObject({ status: 'fulfilled', value: { status: 'recorded' } })
+        expect(paged.status, `the page completes: ${paged.status === 'rejected' ? String(paged.reason) : ''}`).toBe('fulfilled')
+        expect((await allowList()).get(holder!.id), 'kept: a forward is owed on it').toBe('superseded-object-base')
+        expect(await q(`SELECT 1 FROM read_model_fenced_documents WHERE document_id = $1 AND received_revision > forwarded_revision`, [holder!.id]),
+          'the owed forward is there').toHaveLength(1)
+      } finally {
+        openGates()
+        await world.stop()
+      }
+    }, 180_000)
+  }
+
+  it('QA9 — a REAL page stopped after its allow-list lock; a REAL record of a base with NO fence row yet waits, then records nothing (gone: the writer reconnects)', async () => {
+    const world = await live()
+    try {
+      await ready(world)
+      const holder = await holderOf(world, plan.objectAt(1).id)
+      const result = await apply(world)
+      expect(result.outcome).toBe('applied')
+      await ageFold(result.foldId!, 31)
+      expect(await q(`SELECT 1 FROM read_model_fenced_documents WHERE document_id = $1`, [holder!.id]), 'control: no fence row').toEqual([])
+      const report = await reap()
+      expect(report.candidates.map((c) => c.documentId), 'control: reapable').toContain(holder!.id)
+
+      const gated = gatedPool((sql) => sql.includes('FROM read_model_static_documents') && sql.includes('FOR UPDATE') && sql.includes('ANY($3'))
+      const paging = reap({ db: gated.pool, apply: true, expectedDigest: report.digest! })
+      void paging.catch(() => undefined)
+      await within(gated.reached, 30_000, 'the page reached its allow-list lock')
+      const edited = A.change(holder!.stale, (doc) => { doc.objects[holder!.mapKey]!.description = 'QA9 too late' })
+      const recording = recordFencedChanges(database.pool, holder!.id, decodeFencedChanges(A.getChanges(holder!.stale, edited)))
+      void recording.catch(() => undefined)
+      expect(await lockWaitOr(recording), 'the record waits on the page (its allow-list re-read)').toBe('waiting')
+      gated.open()
+      const [paged, recorded] = await Promise.allSettled([within(paging, 60_000, 'page'), within(recording, 30_000, 'record')])
+      expect(paged).toMatchObject({ status: 'fulfilled', value: { outcome: 'applied' } })
+      expect(recorded).toMatchObject({ status: 'fulfilled', value: { status: 'gone', key } })
+      expect((await allowList()).has(holder!.id), 'control: reaped').toBe(false)
+      expect(await q(`SELECT 1 FROM read_model_fenced_documents WHERE document_id = $1`, [holder!.id]), 'no orphan owed row').toEqual([])
+      expect(await q(`SELECT 1 FROM read_model_fenced_changes WHERE document_id = $1`, [holder!.id])).toEqual([])
+    } finally {
+      openGates()
+      await world.stop()
+    }
+  }, 180_000)
+
+  // ── QA lens, step 6: what the suite could not fail on ──
+  it('QA-S6-1 a ModelMeta the pass made resident goes back through `release` once, and none stays resident (fold path)', async () => {
+    const world = await live()
+    const cold = new Repo({ storage, network: [], saveDebounceRate: 0 })
+    try {
+      await ready(world)
+      const metaId = String((await metaOf(world)).documentId)
+      expect(cachedHandles(cold)[metaId as DocumentId], 'control: the cold repo does not hold the ModelMeta').toBeUndefined()
+      const residency = new AutomergeResidencyLeases(cold)
+      const released: string[] = []
+      const result = await apply(world, {
+        repo: cold,
+        release: async (documentId, handle) => { released.push(documentId); return residency.evict(documentId, handle) },
+      })
+      expect(result.outcome).toBe('applied')
+      expect(released.filter((id) => id === metaId), 'made resident by the pass: released, once').toHaveLength(1)
+      expect(cachedHandles(cold)[metaId as DocumentId], 'not left resident').toBeUndefined()
+    } finally {
+      await cold.shutdown().catch(() => undefined)
+      await world.stop()
+    }
+  }, 120_000)
+
+  it('QA-S6-2 a committed fold finished by a repo that does not hold the ModelMeta releases it (recovery path)', async () => {
+    const world = await live()
+    const cold = new Repo({ storage, network: [], saveDebounceRate: 0 })
+    try {
+      await ready(world)
+      const metaId = String((await metaOf(world)).documentId)
+      const crash = new Error('crash at committed')
+      await expect(apply(world, { onPhase: (at) => { if (at === 'committed') throw crash } })).rejects.toBe(crash)
+      const residency = new AutomergeResidencyLeases(cold)
+      const released: string[] = []
+      const next = await apply(world, {
+        repo: cold, recoverOnly: true,
+        release: async (documentId, handle) => { released.push(documentId); return residency.evict(documentId, handle) },
+      })
+      expect(next.outcome, 'control: the recovery path ran').toBe('recovered')
+      expect(released).toEqual([metaId])
+      expect(cachedHandles(cold)[metaId as DocumentId]).toBeUndefined()
+    } finally {
+      await cold.shutdown().catch(() => undefined)
+      await world.stop()
+    }
+  }, 120_000)
+
+  it('QA-S6-3 the guard counts a ModelMeta replay only when the live repo does not hold it', async () => {
+    const world = await live()
+    const cold = new Repo({ storage, network: [], saveDebounceRate: 0 })
+    try {
+      await ready(world)
+      const full = (): CompactionMemoryUsage => ({
+        wasmBytes: STATIC_COMPACTION_MEMORY_MODEL.wasmCeilingBytes - STATIC_COMPACTION_MEMORY_MODEL.marginBytes,
+        heapUsedBytes: 0, heapLimitBytes: 64 * 1024 ** 3,
+      })
+      const held = await apply(world, { memoryUsage: full })
+      expect(held.outcome).toBe('too-large')
+      expect(held.reason, 'the live repo holds it: no replay').not.toContain('to replay')
+      const notHeld = await apply(world, { repo: cold, memoryUsage: full })
+      expect(notHeld.outcome).toBe('too-large')
+      expect(notHeld.reason, 'not held: its replay counted').toContain('to replay')
+    } finally {
+      await cold.shutdown().catch(() => undefined)
+      await world.stop()
+    }
+  }, 120_000)
+
+  it('QA-S6-4 the memory estimate reads each folded document\'s stored bytes, the largest NON-meta one, and P\'s snapshots', async () => {
+    const world = await live()
+    try {
+      await ready(world)
+      // The ModelMeta made the heaviest document (incompressible padding, a
+      // root key nothing reads), so a largest that counted it would show.
+      const meta = await metaOf(world)
+      meta.change((doc) => { doc.qaPadding = randomBytes(300_000).toString('base64') })
+      await world.repo.flush()
+      const pre = await report()
+      const estimate = await estimateStaticCompactionMemory(database.pool, key, pre)
+      // Independently of the estimator's SQL: the adapter's own range read.
+      const sizeOf = async (id: string) => (await storage.loadRange([id])).reduce((sum, chunk) => sum + (chunk.data?.byteLength ?? 0), 0)
+      const segments = [...(pre.object?.prefix ?? []), ...(pre.connection?.prefix ?? [])]
+      const kinds = (['object', 'connection'] as const).filter((c) => (pre[c]?.prefix.length ?? 0) > 0).map((c) => `${c}-base`)
+      const bases = [...(await allowList())].filter(([, kind]) => kinds.includes(kind)).map(([id]) => id)
+      const segmentSizes = await Promise.all(segments.map(sizeOf))
+      const baseSizes = await Promise.all(bases.map(sizeOf))
+      const metaId = String((await metaOf(world)).documentId)
+      expect(segments.length && bases.length, 'control: segments and bases to size').toBeTruthy()
+      expect(estimate.segmentBytes).toBe(segmentSizes.reduce((a, b) => a + b, 0))
+      expect(estimate.baseBytes).toBe(baseSizes.reduce((a, b) => a + b, 0))
+      expect(estimate.metaDocumentId).toBe(metaId)
+      expect(estimate.metaBytes).toBe(await sizeOf(metaId))
+      expect(estimate.largestBytes).toBe(Math.max(...segmentSizes, ...baseSizes))
+      expect(estimate.metaBytes, 'control: the ModelMeta outweighs the rest, so a largest counting it would show').toBeGreaterThan(estimate.largestBytes)
+      expect(estimate.snapshotBytes, 'P\'s snapshots are counted').toBeGreaterThan(0)
+      expect(estimate.documents).toBe(1 + segments.length + bases.length)
     } finally {
       await world.stop()
     }

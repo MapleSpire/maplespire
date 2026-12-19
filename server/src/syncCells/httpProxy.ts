@@ -16,6 +16,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import https from 'node:https'
 import { endEventStreamForShutdown, type InFlightHandlers, type LongLivedResponses } from '../httpShutdown.js'
 import {
+  DEFAULT_VERSION_PATH,
   DRAFT_CREATE_PATH,
   expressMatchablePath,
   isAiToolDoorPath,
@@ -24,7 +25,7 @@ import {
 } from './workspaceRouteExtractors.js'
 
 /**
- * POSTs whose body must be REBUILT for the owner.
+ * Requests whose body must be REBUILT for the owner.
  *
  * Each is a bounded JSON contract the owner re-validates: the landing cell
  * re-serialises `req.body` and the owning cell's handler applies its own limits
@@ -139,6 +140,8 @@ export const ROUTED_WRITE_PATHS = new Set([
  * short scalars (`label`, optionally `forkFromVersionId`), bounded by the same
  * app-wide limit as the merge's.
  *
+ * AND THE CHANGE OF DEFAULT VERSION, the one PUT: its body is one id.
+ *
  * AND THE AI TOOL DOORS, which are NOT in this array: they
  * are matched by a predicate on the DECODED tool name (`isAiToolDoorPath`,
  * `workspaceRouteExtractors.ts`), because a `RegExp` on the raw path cannot
@@ -148,10 +151,12 @@ export const ROUTED_WRITE_PATHS = new Set([
  * same caller-supplied map as the HTTP merge's, under the same app-wide limit,
  * re-validated by the owner's own `executeAiTool` schema parse.
  */
-export const ROUTED_WRITE_PATTERNS: readonly RegExp[] = [MERGE_PATH, DRAFT_CREATE_PATH, VERSION_CREATE_PATH]
+export const ROUTED_WRITE_PATTERNS: readonly RegExp[] = [
+  MERGE_PATH, DRAFT_CREATE_PATH, VERSION_CREATE_PATH, DEFAULT_VERSION_PATH,
+]
 
 /**
- * Does this POST path have a body the proxy knows how to rebuild?
+ * Does this path have a body the proxy knows how to rebuild?
  *
  * A SUPERSET of what the router admits, and that direction is deliberate: the
  * proxy must be able to rebuild anything it could ever be handed. The invariant
@@ -170,7 +175,8 @@ export function rebuildsJsonBody(pathname: string): boolean {
 
 /**
  * Is this one of the write families the router places — the body-keyed
- * platform writes, the merge, the two creation doors, the AI tool doors?
+ * platform writes, the merge, the two creation doors, the change of default
+ * version, the AI tool doors?
  *
  * Asked by the router to decide the header deadline: these compute their whole
  * result before writing a header, so they get `ROUTED_WRITE_HEADER_DEADLINE_MS`
@@ -286,7 +292,9 @@ export const CONNECT_DEADLINE_MS = 5_000
  * total request deadline. That window is distinct
  * from this relay's connect bound and the 45-second write-header bound below.
  * A 503 after submission belongs to the client to handle; nginx must not
- * silently replay an already submitted mutation on another cell.
+ * silently replay an already submitted mutation on another cell. The change of
+ * default version is a PUT, which nginx does count as idempotent: a replay
+ * writes the same default again, over one chosen in between if there was one.
  */
 export const ROUTED_WRITE_HEADER_DEADLINE_MS = 45_000
 
@@ -362,7 +370,8 @@ export function proxyWorkspaceHttpRequest(options: {
     headers.host = target.host
     headers[SYNC_HTTP_ROUTED_HEADER] = sourceCellId
     let serializedBody: string | undefined
-    if (request.method === 'POST' && rebuildsJsonBody(target.pathname)) {
+    const mayCarryBody = request.method === 'POST' || request.method === 'PUT'
+    if (mayCarryBody && rebuildsJsonBody(target.pathname)) {
       // express.json() consumed the inbound stream on the landing cell. Rebuild
       // only these bounded, validated-at-owner JSON contracts for the owning
       // cell — the set is declared beside the allowlist that admits them, so a
@@ -370,7 +379,7 @@ export function proxyWorkspaceHttpRequest(options: {
       serializedBody = JSON.stringify(request.body ?? {})
       headers['content-type'] = 'application/json'
       headers['content-length'] = String(Buffer.byteLength(serializedBody))
-    } else if (request.method === 'POST') {
+    } else if (mayCarryBody) {
       // Maintenance POSTs are bodyless; never forward their stale length.
       delete headers['content-length']
       delete headers['content-type']
@@ -567,8 +576,9 @@ export type OwnerJsonAnswer =
    *  `malformed`, because a result the door never produced must not be handed
    *  to the model as one. */
   | { kind: 'answered'; status: number; route: string | null; body: unknown }
-  /** Never got a complete answer: `answer-cut` is a connection that dropped
-   *  AFTER the request was sent — the owner may have applied it. */
+  /** Never got a complete answer. `connection-error` is a connection that was
+   *  never established, so nothing was sent; `answer-cut` is one that dropped
+   *  after it was, so the owner may have applied the request. */
   | { kind: 'unreachable'; reason: 'bad-advertise-url' | 'connect-timeout' | 'answer-timeout' | 'connection-error' | 'answer-cut' }
   | { kind: 'malformed'; reason: 'not-json' | 'too-large' }
   | { kind: 'aborted'; reason: unknown }
@@ -617,6 +627,7 @@ export function requestWorkspaceOwnerJson(options: OwnerJsonRequest): Promise<Ow
     })
 
     let settled = false
+    let connected = false
     const connectTimer = setTimeout(() => finish({ kind: 'unreachable', reason: 'connect-timeout' }), connectTimeoutMs)
     const answerTimer = setTimeout(() => finish({ kind: 'unreachable', reason: 'answer-timeout' }), timeoutMs)
     connectTimer.unref?.()
@@ -634,15 +645,19 @@ export function requestWorkspaceOwnerJson(options: OwnerJsonRequest): Promise<Ow
     }
 
     upstream.once('socket', (socket) => {
-      if (!socket.connecting) {
+      const onConnected = (): void => {
+        connected = true
         clearTimeout(connectTimer)
+      }
+      if (!socket.connecting) {
+        onConnected()
         return
       }
-      const connected = (): void => clearTimeout(connectTimer)
-      socket.once('connect', connected)
-      socket.once('secureConnect', connected)
+      // Over TLS nothing is sent before the handshake ends: a refused
+      // certificate is a connection that was never established.
+      socket.once(target.protocol === 'https:' ? 'secureConnect' : 'connect', onConnected)
     })
-    upstream.once('error', () => finish({ kind: 'unreachable', reason: 'connection-error' }))
+    upstream.once('error', () => finish({ kind: 'unreachable', reason: connected ? 'answer-cut' : 'connection-error' }))
     upstream.once('response', (response) => {
       if (settled) {
         response.destroy()

@@ -33,6 +33,7 @@ import {
   redeliverWorkspaceBinding,
   rememberResolvedWorkspace,
   resolvedWorkspaceFor,
+  workspaceOfCachedRoot,
 } from './workspaceBinding'
 
 const CURRENT = { landscapeId: 'L1', versionId: 'current' }
@@ -83,6 +84,13 @@ describe('the comparison basis', () => {
   it('ignores a concrete ref — comparing V1 against V1 answers nothing', () => {
     rememberResolvedWorkspace({ landscapeId: 'L1', versionId: 'V1' }, { landscapeId: 'L1', versionId: 'V1' }, ROOT_FETCH)
     expect(resolvedWorkspaceFor({ landscapeId: 'L1', versionId: 'V1' })).toBeNull()
+  })
+
+  it('only a root read from the cache is a cached root: an answer of the server is not', () => {
+    rememberResolvedWorkspace(CURRENT, { landscapeId: 'L1', versionId: 'V1' }, ROOT_FETCH)
+    expect(workspaceOfCachedRoot(CURRENT), 'the server named it').toBeNull()
+    rememberResolvedWorkspace(CURRENT, { landscapeId: 'L1', versionId: 'V1' }, { from: 'root-cache', rootUrl: 'automerge:root-1' })
+    expect(workspaceOfCachedRoot(CURRENT)).toEqual({ landscapeId: 'L1', versionId: 'V1' })
   })
 
   it('ignores a server that sends no canonical key, leaving the detector unarmed', () => {

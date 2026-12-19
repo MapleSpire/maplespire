@@ -12,7 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workspacePartition } from './assignment.js'
 import { createOwnerAwareWsUpgradeHandler, type OwnerAwareWsRouterOptions } from './ownerAwareWsRouter.js'
 
@@ -25,6 +26,7 @@ function socket() {
   return {
     writes,
     destroyed: false,
+    on() { return this },
     write(value: string) { writes.push(value); return true },
     destroy() { this.destroyed = true; return this },
   }
@@ -49,7 +51,7 @@ describe('owner-aware WebSocket router', () => {
     }))
     const proxyUpgrade = vi.fn(async () => true)
     const handler = createOwnerAwareWsUpgradeHandler({
-      db: {} as never,
+      residentOwner: () => null, refreshPlacement: async () => {},
       partitionCount,
       resolveWorkspace: vi.fn(async () => canonical),
       resolveOwner,
@@ -79,7 +81,7 @@ describe('owner-aware WebSocket router', () => {
     const resolveOwner = vi.fn()
     const target = socket()
     const handler = createOwnerAwareWsUpgradeHandler({
-      db: {} as never,
+      residentOwner: () => null, refreshPlacement: async () => {},
       partitionCount: 2,
       resolveWorkspace,
       resolveOwner,
@@ -97,7 +99,7 @@ describe('owner-aware WebSocket router', () => {
     const target = socket()
     const resolveOwner = vi.fn()
     const handler = createOwnerAwareWsUpgradeHandler({
-      db: {} as never,
+      residentOwner: () => null, refreshPlacement: async () => {},
       partitionCount: 2,
       resolveWorkspace: vi.fn(async () => null),
       resolveOwner,
@@ -117,7 +119,7 @@ describe('owner-aware WebSocket router', () => {
     const target = socket()
     const proxyUpgrade = vi.fn()
     const handler = createOwnerAwareWsUpgradeHandler({
-      db: {} as never,
+      residentOwner: () => null, refreshPlacement: async () => {},
       partitionCount: 2,
       resolveWorkspace: vi.fn(async () => ({ landscapeId: 'L1', versionId: 'V1' })),
       resolveOwner: vi.fn(async () => null),
@@ -141,7 +143,7 @@ describe('owner-aware WebSocket router', () => {
     }
     const resolveOwner = vi.fn(async () => owner)
     const handler = createOwnerAwareWsUpgradeHandler({
-      db: {} as never,
+      residentOwner: () => null, refreshPlacement: async () => {},
       partitionCount: 1,
       ownerRecheckMs: 60_000,
       ownerRouteCacheMs: 50,
@@ -175,7 +177,7 @@ describe('owner-aware WebSocket router', () => {
         cellId: 'cell-b', token: '8', advertiseUrl: 'http://cell-b:3001', partition: 0,
       })
     const handler = createOwnerAwareWsUpgradeHandler({
-      db: {} as never,
+      residentOwner: () => null, refreshPlacement: async () => {},
       partitionCount: 1,
       ownerRouteCacheMs: 50,
       resolveWorkspace: vi.fn(async () => ({ landscapeId: 'L1', versionId: 'V1' })),
@@ -193,7 +195,7 @@ describe('owner-aware WebSocket router', () => {
     const target = socket()
     const proxyUpgrade = vi.fn()
     const handler = createOwnerAwareWsUpgradeHandler({
-      db: {} as never,
+      residentOwner: () => null, refreshPlacement: async () => {},
       partitionCount: 2,
       resolveWorkspace: vi.fn(async () => ({ landscapeId: 'L1', versionId: 'V1' })),
       resolveOwner: vi.fn(async (partition) => ({
@@ -218,7 +220,7 @@ describe('owner-aware WebSocket router', () => {
       cellId: 'cell-a', token: '7', advertiseUrl: 'http://cell-a:3001', partition: 0,
     }
     const handler = createOwnerAwareWsUpgradeHandler({
-      db: {} as never,
+      residentOwner: () => null, refreshPlacement: async () => {},
       partitionCount: 1,
       ownerRecheckMs: 60_000,
       resolveWorkspace: vi.fn(async () => ({ landscapeId: 'L1', versionId: 'V1' })),
@@ -254,7 +256,7 @@ describe('owner-aware WebSocket router', () => {
     try {
       let owner = { cellId: 'cell-a', token: '7', advertiseUrl: 'http://cell-a:3001', partition: 0 }
       const handler = createOwnerAwareWsUpgradeHandler({
-        db: {} as never,
+        residentOwner: () => null, refreshPlacement: async () => {},
         partitionCount: 1,
         ownerRecheckMs: 60_000,
         resolveWorkspace: vi.fn(async () => ({ landscapeId: 'L1', versionId: 'V1' })),
@@ -295,7 +297,7 @@ describe('owner-aware WebSocket router', () => {
     }
     let observedSignal: AbortSignal | undefined
     const handler = createOwnerAwareWsUpgradeHandler({
-      db: {} as never,
+      residentOwner: () => null, refreshPlacement: async () => {},
       partitionCount: 1,
       ownerRecheckMs: 60_000,
       resolveWorkspace: vi.fn(async () => ({ landscapeId: 'L1', versionId: 'V1' })),
@@ -328,11 +330,11 @@ describe('T-10h3 router placement and shutdown races', () => {
     partition, cellId: `cell-${partition}`, token: '7', advertiseUrl: `http://cell-${partition}:3001`,
   })
   const defaults = (): OwnerAwareWsRouterOptions => ({
-    db: {} as never,
+    residentOwner: () => null, refreshPlacement: async () => {},
     partitionCount: 2,
     ownerRecheckMs: 60_000,
     ownerRouteCacheMs: 0,
-    resolveWorkspace: async (_, requested) => requested.versionId === 'current' ? workspace : requested,
+    resolveWorkspace: async (requested) => requested.versionId === 'current' ? workspace : requested,
     resolveOwner: async (partition) => owner(partition),
   })
   const incoming = () => request('/automerge?landscapeId=L1&versionId=current')
@@ -540,5 +542,63 @@ describe('T-10h3 router placement and shutdown races', () => {
       await first
       expect(resolveOwner).toHaveBeenCalledTimes(4)
     } finally { await handler.stop(); vi.useRealTimers() }
+  })
+})
+
+describe('the retry after a refusal by the cell', () => {
+  const cleanups: Array<() => unknown> = []
+  afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
+  const route = (cellId: string, token: string, partition = 0) => ({ partition, cellId, token, advertiseUrl: `http://${cellId}:1` })
+  const socket = () => Object.assign(new EventEmitter(), { destroyed: false, written: [] as string[],
+    write(this: { written: string[] }, text: string) { this.written.push(text); return true }, destroy(this: { destroyed: boolean }) { this.destroyed = true } })
+  const request = () => ({ url: '/automerge?landscapeId=L1&versionId=V1', headers: {} }) as never
+  const build = (options: Partial<OwnerAwareWsRouterOptions>) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const handler = createOwnerAwareWsUpgradeHandler({ partitionCount: 1, ownerRecheckMs: 60_000, resolveWorkspace: (requested) => requested,
+      residentOwner: () => null, resolveOwner: async () => null, refreshPlacement: async () => {}, ...options })
+    cleanups.push(() => handler.stop())
+    return handler
+  }
+  it('a placement that moves during the fresh owner read refuses', async () => {
+    let partition = 0
+    const tried: string[] = []
+    const handler = build({ partitionCount: 2, partitionOf: () => partition, residentOwner: () => route('a', '1'),
+      refreshPlacement: async () => { partition = 1 }, resolveOwner: async () => { partition = 0; return route('b', '2', 1) },
+      proxyUpgrade: async (input) => { tried.push(input.advertiseUrl); input.onRetryableFailure?.(); return false } })
+    await handler(request(), socket() as never, Buffer.alloc(0))
+    expect(tried).toHaveLength(1)
+    expect(handler.metricsSnapshot().reroutes).toBe(0)
+  })
+
+  it('a browser that left is not sent to another owner', async () => {
+    const browser = socket()
+    const tried: string[] = []
+    const handler = build({ residentOwner: () => route('a', '1'), refreshPlacement: async () => { browser.destroyed = true }, resolveOwner: async () => route('b', '2'),
+      proxyUpgrade: async (input) => { tried.push(input.advertiseUrl); input.onRetryableFailure?.(); return false } })
+    await handler(request(), browser as never, Buffer.alloc(0))
+    expect(tried).toHaveLength(1)
+  })
+
+  it('the retry does not read the admission cache', async () => {
+    let current = route('a', '1')
+    const tried: string[] = []
+    const handler = build({ ownerRouteCacheMs: 250, now: () => 0, resolveOwner: async () => current,
+      proxyUpgrade: async (input) => { tried.push(input.advertiseUrl); if (tried.length === 1) { current = route('b', '2'); input.onRetryableFailure?.(); return false } return true } })
+    await handler(request(), socket() as never, Buffer.alloc(0))
+    expect(tried).toEqual(['http://a:1', 'http://b:1'])
+  })
+
+  it('a rerouted tunnel survives the next owner recheck and follows the next change', async () => {
+    let current = route('b', '2')
+    const close = vi.fn()
+    let attempts = 0
+    const handler = build({ residentOwner: () => route('a', '1'), resolveOwner: async () => current,
+      proxyUpgrade: async (input) => { attempts += 1; if (attempts === 1) { input.onRetryableFailure?.(); return false } input.onConnected?.({ close }); return true } })
+    await handler(request(), socket() as never, Buffer.alloc(0))
+    await handler.reconcileOwners()
+    expect(close).not.toHaveBeenCalled()
+    current = route('c', '3')
+    await handler.reconcileOwners()
+    expect(close).toHaveBeenCalledTimes(1)
   })
 })

@@ -85,6 +85,44 @@ export function readModelDatabasePoolConfig(
 }
 
 /**
+ * the default-version carry work (G1): the pool of the durable-heads route's question « which version
+ * is the default now? » (`askedDefaultVersion`, `rbac/workspaceGate.ts`).
+ *
+ * The question rides on every durability acknowledgement of a tab that
+ * follows the default, so it must neither hold the answer nor exhaust a shared
+ * pool when the database is slow, locked or silent. On the primary pool (no
+ * `statement_timeout`, a 10 s `connectionTimeoutMillis`) a hung read kept its
+ * client until PostgreSQL answered: the route's 500 ms deadline bounded the
+ * WAIT, not the work. Here the work is bounded three ways:
+ *   - `statement_timeout` and `lock_timeout`, in the connection's startup
+ *     packet: PostgreSQL cancels the statement itself, and these two ceilings
+ *     add no session `SET` for the next borrower to inherit. (The connection
+ *     still runs the one `SET` every guarded pool issues at connect, the
+ *     read-model protocol marker of `db/poolErrorGuard.ts`; the default-version carry work QA 3 read
+ *     the earlier wording, "none is issued", as false, and it was.);
+ *   - `query_timeout`: a database that does not answer at all — node-postgres
+ *     fails the query, `pool.query` releases the client WITH the error, and
+ *     pg-pool removes it (`release(err)` → `_remove`), so the slot comes back;
+ *   - two connections of its own: whatever happens here cannot take a
+ *     connection the HTTP routes or Automerge storage need.
+ * The numbers are choices, not measurements: the read is a primary-key lookup
+ * on `landscapes`, and anything past a second is a database in trouble, when
+ * the right answer is to omit the field (the tab then forgets what V1 confirms,
+ * as it did before the default-version carry work).
+ */
+export function defaultVersionReadPoolConfig(
+  env: DatabaseEnvironment = process.env,
+): PoolConfig {
+  return {
+    ...databasePoolConfig({ ...env, DB_POOL_MAX: env.DEFAULT_VERSION_DB_POOL_MAX ?? '2' }),
+    connectionTimeoutMillis: positiveInteger(env.DEFAULT_VERSION_DB_CONNECTION_TIMEOUT_MS, 1_000),
+    statement_timeout: positiveInteger(env.DEFAULT_VERSION_STATEMENT_TIMEOUT_MS, 750),
+    lock_timeout: positiveInteger(env.DEFAULT_VERSION_LOCK_TIMEOUT_MS, 500),
+    query_timeout: positiveInteger(env.DEFAULT_VERSION_QUERY_TIMEOUT_MS, 1_000),
+  }
+}
+
+/**
  * The sync-cell coordinator's own pool, bounded by PostgreSQL itself.
  *
  * ── WHY A SECOND BULKHEAD ───────────────────────────────────────────────────

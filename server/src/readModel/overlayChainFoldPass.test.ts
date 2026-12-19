@@ -167,6 +167,13 @@ function harness(options: {
       const mine = asked[0] === 'land' && asked[1] === 'version'
       return { rows: [{ present: mine }], rowCount: 1 }
     }
+    // the static-plane epoch: the rotation reads its ModelMeta's allow-list kind
+    // under its key and stands down unless it is `model-meta`. Answered
+    // from this fixture's own rows, by document id.
+    if (text.includes('SELECT kind FROM read_model_static_documents')) {
+      const row = descriptors.find((descriptor) => descriptor.document_id === (params ?? [])[2])
+      return { rows: row ? [{ kind: row.kind }] : [], rowCount: row ? 1 : 0 }
+    }
     if (text.includes('LEFT JOIN read_model_static_documents document')) {
       return { rows: descriptors, rowCount: descriptors.length }
     }
@@ -1181,6 +1188,13 @@ describe('D3 — la passe ne retient pas le pool, et il n en tourne qu une', () 
       if (text.includes('read_model_static_workspaces')
         && !text.includes('read_model_static_documents')) {
         return { rows: [{ present: true }], rowCount: 1 }
+      }
+      // the static-plane epoch: the rotation reads its ModelMeta's allow-list kind
+      // under its key and stands down unless it is `model-meta`. Answered
+      // from this fixture's own rows, by document id.
+      if (text.includes('SELECT kind FROM read_model_static_documents')) {
+        const row = descriptors.find((descriptor) => descriptor.document_id === (params ?? [])[2])
+        return { rows: row ? [{ kind: row.kind }] : [], rowCount: row ? 1 : 0 }
       }
       if (text.includes('LEFT JOIN read_model_static_documents document')) {
         return { rows: descriptors, rowCount: descriptors.length }

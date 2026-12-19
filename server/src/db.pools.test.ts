@@ -32,10 +32,19 @@
  * that skips is indistinguishable from one that passes in the summary line.
  */
 import { describe, expect, it } from 'vitest'
-import { lifecycleApplyPool, pool, readModelPool, storageWriteApplication, storageWritePool, syncCellPool } from './db.js'
+import { defaultVersionPool, lifecycleApplyPool, pool, readModelPool, storageWriteApplication, storageWritePool, syncCellPool } from './db.js'
 
-describe('the five module-scope pools are five different pools', () => {
-  const pools = { pool, readModelPool, syncCellPool, lifecycleApplyPool, storageWritePool }
+describe('the six module-scope pools are six different pools', () => {
+  const pools = { pool, readModelPool, syncCellPool, lifecycleApplyPool, storageWritePool, defaultVersionPool }
+
+  it('the default-version pool bounds its work: PostgreSQL ceilings, a client-side read timeout, two connections', () => {
+    const options = (defaultVersionPool as unknown as { options: Record<string, unknown> }).options
+    expect(options.max).toBe(2)
+    expect(options.statement_timeout).toBe(750)
+    expect(options.lock_timeout).toBe(500)
+    expect(options.query_timeout).toBe(1_000)
+    expect(options.connectionTimeoutMillis).toBe(1_000)
+  })
 
   it('is not an alias of any other pool', () => {
     // Pairwise, not just against `pool`: aliasing the lifecycle pool onto the

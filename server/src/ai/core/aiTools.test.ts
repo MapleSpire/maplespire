@@ -15,6 +15,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Repo } from '@automerge/automerge-repo'
 import type { Pool } from 'pg'
+import { z } from 'zod'
 import { ModelSession, findDiagram } from './modelOps.js'
 import type { AiToolCtx } from './toolContext.js'
 import { AiToolError } from './toolContext.js'
@@ -22,8 +23,9 @@ import { TagRepository } from '../../tags/repository.js'
 import { TechnologyRepository } from '../../technologies/repository.js'
 import { buildSystemPrompt } from './systemPrompt.js'
 import {
-  aiToolRegistry, executeAiTool, exportToolSpecs, mcpToolSchema, splitMcpArgs, toolInputJsonSchema,
+  aiToolRegistry, assertMcpArgsDeclared, executeAiTool, exportToolSpecs, listAiTools, mcpToolSchema, toolInputJsonSchema,
 } from './toolRegistry.js'
+import { splitMcpArgs } from './mcpArgs.js'
 import { objects } from './tools/shapes.js'
 
 /**
@@ -136,7 +138,6 @@ function ctxFor(repo: Repo, rootUrl: string, overrides: Partial<AiToolCtx> = {})
     userId: null,
     userLabel: 'Test AI',
     session: new ModelSession(repo, rootUrl),
-    assertWriteOn: async () => {},
     ...overrides,
   }
 }
@@ -242,12 +243,97 @@ describe('ai tool registry', () => {
   })
 
   it('splitMcpArgs separates workspace overrides from tool input', () => {
-    expect(splitMcpArgs({ landscapeId: 'L', versionId: 'V', id: 'x' })).toEqual({
+    expect(splitMcpArgs('get_diagram', { landscapeId: 'L', versionId: 'V', id: 'x' })).toEqual({
       landscapeId: 'L', versionId: 'V', input: { id: 'x' },
     })
-    expect(splitMcpArgs(undefined)).toEqual({ input: {} })
+    expect(splitMcpArgs('get_diagram', undefined)).toEqual({ input: {} })
+    // A blank or non-string override names no workspace, and is not input either.
+    expect(splitMcpArgs('get_diagram', { landscapeId: '', versionId: 7, id: 'x' })).toEqual({ input: { id: 'x' } })
     const schema = mcpToolSchema([...aiToolRegistry().values()].find((d) => d.name === 'get_diagram')!)
     expect(schema.safeParse({ id: 'D1', landscapeId: 'L', versionId: 'V' }).success).toBe(true)
+  })
+
+  it('splitMcpArgs hands a tool the versionId it declares, and only switch_workspace runs where it points', () => {
+    const args = { landscapeId: 'L', versionId: 'V' }
+    expect(splitMcpArgs('set_default_version', args)).toEqual({ landscapeId: 'L', input: { versionId: 'V' } })
+    expect(splitMcpArgs('switch_workspace', args)).toEqual({ landscapeId: 'L', versionId: 'V', input: args })
+    expect(args, 'the client’s arguments are not modified').toEqual({ landscapeId: 'L', versionId: 'V' })
+  })
+
+  it('a tool that declares landscapeId or versionId must say what it means on /mcp', () => {
+    const own = z.object({ versionId: z.string() })
+    expect(() => assertMcpArgsDeclared({ name: 'future_tool', schema: own })).toThrow(/future_tool.*"versionId"/)
+    expect(() => assertMcpArgsDeclared({ name: 'future_tool', schema: z.object({ landscapeId: z.string().optional() }) }))
+      .toThrow(/future_tool.*"landscapeId"/)
+    // A declaration that outlives its argument is refused too: the workspace
+    // name would be withheld from a tool that has no other use for it.
+    expect(() => assertMcpArgsDeclared({ name: 'set_default_version', schema: z.object({ target: z.string() }) })).toThrow(/"versionId"/)
+    // A schema whose fields cannot be read could hide a collision.
+    expect(() => assertMcpArgsDeclared({ name: 'future_tool', schema: own.transform((v) => v) })).toThrow(/plain object schema/)
+    expect(() => assertMcpArgsDeclared({ name: 'future_tool', schema: z.object({ id: z.string() }) })).not.toThrow()
+    expect(() => assertMcpArgsDeclared({ name: 'set_default_version', schema: own })).not.toThrow()
+  })
+
+  it('a tool that owns a workspace name may refine its schema: /mcp still lists it, and keeps the rule', () => {
+    const refined = {
+      name: 'switch_workspace', title: 'T', description: 'D', mode: 'read' as const, execute: async () => ({}),
+      schema: z.object({ landscapeId: z.string().optional(), versionId: z.string() })
+        .refine((v) => v.versionId !== v.landscapeId, 'same id'),
+    }
+    const both = mcpToolSchema(refined)
+    expect(both.safeParse({ landscapeId: 'L', versionId: 'V' }).success).toBe(true)
+    expect(both.safeParse({ landscapeId: 'L', versionId: 'L' }).success).toBe(false)
+    const one = mcpToolSchema({
+      ...refined, name: 'set_default_version', schema: z.object({ versionId: z.string() }).refine((v) => v.versionId !== 'no', 'no'),
+    })
+    expect(one.safeParse({ landscapeId: 'L', versionId: 'V' })).toEqual({ success: true, data: { landscapeId: 'L', versionId: 'V' } })
+    expect(one.safeParse({ versionId: 'no' }).success).toBe(false)
+    expect(one.safeParse({ landscapeId: 'L' }).success, 'its own argument stays required').toBe(false)
+  })
+
+  it('the registry refuses to build when the table names a tool that is gone', async () => {
+    vi.doMock('./tools/workflowTools.js', () => ({ workflowTools: [] }))
+    vi.resetModules()
+    try {
+      const fresh = await import('./toolRegistry.js')
+      expect(() => fresh.aiToolRegistry()).toThrow(/unknown AI tool: set_default_version/)
+    } finally {
+      vi.doUnmock('./tools/workflowTools.js')
+      vi.resetModules()
+    }
+  })
+
+  it('…and the registry refuses to build with one that does not', async () => {
+    vi.doMock('./tools/validateTools.js', () => ({
+      validateTools: [{
+        name: 'future_tool', title: 'Future tool', description: 'Owns a versionId and says nothing about it', mode: 'read',
+        schema: z.object({ versionId: z.string() }), execute: async () => ({}),
+      }],
+    }))
+    vi.resetModules()
+    try {
+      const fresh = await import('./toolRegistry.js')
+      expect(() => fresh.aiToolRegistry()).toThrow(/future_tool.*"versionId"/)
+    } finally {
+      vi.doUnmock('./tools/validateTools.js')
+      vi.resetModules()
+    }
+  })
+
+  it('every write tool is classified: which ones change the whole landscape', () => {
+    // A new write tool lands here: if its REST route asks for write on the
+    // landscape, it needs `writes: 'landscape'`.
+    const writes = (scope: 'landscape' | undefined) =>
+      listAiTools().filter((def) => def.mode === 'write' && def.writes === scope).map((def) => def.name).sort()
+    expect(writes('landscape')).toEqual(['create_draft', 'create_version', 'set_default_version'])
+    expect(writes(undefined)).toEqual([
+      'assign_tags', 'assign_technology', 'create_architecture', 'create_connection', 'create_decision_record',
+      'create_diagram', 'create_domain', 'create_group', 'create_model_object', 'delete_connection',
+      'delete_decision_record', 'delete_diagram', 'delete_group', 'delete_model_object', 'merge_draft',
+      'remove_tags', 'remove_technology', 'reply_to_comment', 'resolve_comment', 'set_object_scope_on_diagram',
+      'update_connection', 'update_decision_record', 'update_diagram', 'update_domain', 'update_group', 'update_model_object',
+    ])
+    expect(listAiTools().filter((def) => def.mode === 'read' && def.writes), 'a read tool writes nothing').toEqual([])
   })
 
   it('rejects write tools without write access (hard gate)', async () => {
@@ -1082,7 +1168,7 @@ describe('icons, groups, domains, audit', () => {
   it('instructs small local models to select governed ids and preserve description semantics', async () => {
     const repo = new Repo({})
     const rootUrl = await seedMonolith(repo, richSeed)
-    const prompt = await buildSystemPrompt(ctxFor(repo, rootUrl))
+    const prompt = await buildSystemPrompt(ctxFor(repo, rootUrl), undefined, true)
     expect(prompt).toContain('shortDescription is the compact')
     expect(prompt).toContain('NEVER invent an id')
     expect(prompt).toContain('search_tag_catalog / search_technology_catalog')

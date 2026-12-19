@@ -28,6 +28,7 @@ import {
   SYNC_HTTP_ROUTE_HEADER,
 } from './httpProxy.js'
 import { aiToolNameFor, expressMatchablePath, extractorFor } from './workspaceRouteExtractors.js'
+import type { NeedsLandscapeDefault } from './workspaceRouteExtractors.js'
 import {
   resolveLandscapeDefaultWorkspace,
   resolveMergeParentWorkspace,
@@ -53,11 +54,11 @@ export type ParsedWorkspaceHttpRoute =
    */
   | { kind: 'needs-lookup'; landscapeId: string; draftId: string }
   /**
-   * The request CREATES a version or a draft of `landscapeId`;
-   * the workspace it is placed on is the landscape's DEFAULT version — a
-   * database read the middleware performs.
+   * The request CREATES a version or a draft of `landscapeId`, or moves its
+   * default; the workspace it is placed on is the landscape's DEFAULT version —
+   * a database read the middleware performs.
    */
-  | { kind: 'needs-landscape-default'; landscapeId: string }
+  | NeedsLandscapeDefault
 
 /** A parse that names something to place — the three members `decideWorkspaceRoute` accepts. */
 export type PlaceableWorkspaceHttpRoute = Exclude<ParsedWorkspaceHttpRoute, { kind: 'not-workspace' | 'invalid' }>
@@ -160,7 +161,8 @@ export interface WorkspaceRoutePlacement {
  * FOUR ANSWERS, and each maps to exactly one thing the middleware does:
  *   `pass-through` — `next()` with no route header (ownership absent and not
  *                    required, ownership disabled, a draft with no row, a
- *                    landscape with no default). The handler answers.
+ *                    landscape with no default, a change of default that
+ *                    leaves a version no cell can own). The handler answers.
  *   `owner`        — `next()` under `x-maplespire-sync-route: owner`.
  *   `refuse`       — `status` and `body`, verbatim what the middleware wrote.
  *   `proxy`        — the owner to forward to, and the placement for the log.
@@ -195,7 +197,7 @@ export interface WorkspaceRouteDecisionDeps {
 }
 
 export type WorkspaceRouteDecision =
-  | { kind: 'pass-through'; reason: 'ownership-absent' | 'ownership-disabled' | 'no-such-draft' | 'unresolved-landscape' }
+  | { kind: 'pass-through'; reason: 'ownership-absent' | 'ownership-disabled' | 'no-such-draft' | 'unresolved-landscape' | 'unownable-default' }
   | { kind: 'owner'; workspace: WorkspaceKey }
   | {
       kind: 'refuse'
@@ -256,9 +258,11 @@ export async function decideWorkspaceRoute(
     requested = placement.workspace
   } else if (parsed.kind === 'needs-landscape-default') {
     // THE TWO CREATION DOORS and the two AI creation tools, placed on the landscape's default version — the lease the
-    // bootstrap fence keys them on. An unresolved landscape is handed back
-    // to the handler, which is safe: every one of them answers 404 before
-    // creating anything, see `LandscapeDefaultPlacement`.
+    // bootstrap fence keys them on — and the change of default version, placed
+    // there because that is the version it leaves. An unresolved landscape is
+    // handed back to the handler, which is safe: a creation answers 404 before
+    // creating anything (`LandscapeDefaultPlacement`), and a change of default
+    // leaves no version, so it has no socket to drain.
     const placement = await deps.resolveLandscapeDefault(deps.db, parsed.landscapeId)
     if (placement.kind === 'unresolved') return { kind: 'pass-through', reason: 'unresolved-landscape' }
     requested = placement.workspace
@@ -268,6 +272,9 @@ export async function decideWorkspaceRoute(
 
   const workspace = await deps.resolveWorkspace(deps.db, requested)
   if (!workspace) {
+    if (parsed.kind === 'needs-landscape-default' && parsed.unownableDefault === 'local') {
+      return { kind: 'pass-through', reason: 'unownable-default' }
+    }
     return { kind: 'refuse', status: 404, body: { error: 'workspace not found' }, reason: 'workspace-not-found' }
   }
   if (!(await deps.authorize(workspace))) {

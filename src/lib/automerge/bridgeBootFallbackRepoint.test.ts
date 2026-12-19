@@ -55,19 +55,22 @@ import {
   rememberResolvedWorkspace,
   resolvedWorkspaceFor,
 } from './workspaceBinding'
+import { followNewDefaultNow } from './repointFollower'
 import { useModelStore } from '../../stores/modelStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 
+// Writes are recorded (what the fallback hold puts on the disk).
+const kvWrites = vi.hoisted(() => [] as Array<{ key: string, value: unknown }>)
 vi.mock('../modelQuery/kvStore', () => ({
   workspaceKvStore: () => ({
     get: async () => undefined,
-    set: async () => undefined,
+    set: async (key: string, value: unknown) => { kvWrites.push({ key, value }) },
     del: async () => undefined,
     update: async () => undefined,
   }),
 }))
 
-vi.mock('./switchWorkspace', () => ({ reloadWorkspace: vi.fn(async () => undefined) }))
+vi.mock('./switchWorkspace', () => ({ reloadWorkspace: vi.fn(async (afterStop?: () => void) => { afterStop?.() }) }))
 
 // Unsaved work, on demand: `pendingDurabilityCount()` sums these debts, and the
 // policy reads it when the frame is delivered. Pass-through by default.
@@ -175,7 +178,7 @@ describe('a binding frame that arrived during the boot', () => {
     })
     useAutomergeStatus.setState({
       status: 'connecting', ready: false, visualReady: false, editReady: false,
-      projectedWorkspace: null, error: null, bootFallbackActive: false, workspaceRepointNotice: null,
+      projectedWorkspace: null, error: null, bootFallbackActive: false, workspaceRepointNotice: null, heldVersion: null,
     })
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
@@ -183,6 +186,7 @@ describe('a binding frame that arrived during the boot', () => {
     vi.spyOn(repoModule, 'getModelHandle').mockResolvedValue(modelHandle)
     vi.spyOn(repoModule, 'getRegistryShardHandles').mockResolvedValue([shardHandle])
     vi.spyOn(repoModule, 'preferCachedRootForNextResolve').mockReturnValue(undefined)
+    vi.spyOn(repoModule, 'askCurrentVersion').mockResolvedValue('V2')
     vi.spyOn(repoModule, 'forgetWorkspaceHandles').mockReturnValue(undefined)
     vi.spyOn(repoModule, 'cachedRootUrlFor').mockReturnValue('automerge:v1-root')
     vi.spyOn(repoModule, 'lastAttemptedRootUrlFor').mockReturnValue('automerge:v2-root')
@@ -241,9 +245,16 @@ describe('a binding frame that arrived during the boot', () => {
     const seen: string[] = []
     fallbackBoot(getRoot, cachedV1Graph().rootHandle, { name: 'boot socket' }, seen)
     const { reloadWorkspace } = await import('./switchWorkspace')
+    const { pendingEntityIntents } = await import('./entityIntents')
+    const holds = vi.spyOn(pendingEntityIntents, 'holdReleasesIn')
 
     const { startBridge } = await import('./bridge')
     await startBridge(REF)
+
+    // the default-version carry work (3): what the held version's server confirms from now on is kept
+    // for the follow, not forgotten — the hold is told to the queue, on the
+    // ref the tab follows and the version it is held on.
+    expect(holds).toHaveBeenCalledWith('L1/current', 'L1/V1')
 
     // The precondition this whole test is about: the frame met no handler.
     expect(seen).toEqual(['frame noted, handler installed: false'])
@@ -258,6 +269,37 @@ describe('a binding frame that arrived during the boot', () => {
     expect(useAutomergeStatus.getState().workspaceRepointNotice).toEqual({
       landscapeId: 'L1', pinnedVersionId: 'V1', reason: 'boot-fallback',
     })
+
+    // The session ends (the follow reloads through stopBridge): the hold ends
+    // with it, so a later session's confirmations are released as usual.
+    holds.mockClear()
+    const { stopBridge } = await import('./bridge')
+    stopBridge()
+    expect(holds).toHaveBeenCalledWith('L1/current', null)
+  })
+
+  it('the fallback hold puts its stamps on the disk at once: a crash under the banner keeps them', async () => {
+    vi.spyOn(repoModule, 'routeWorkspaceNetwork').mockResolvedValue(undefined)
+    const getRoot = vi.spyOn(repoModule, 'getRootHandle')
+    fallbackBoot(getRoot, cachedV1Graph().rootHandle, { name: 'boot socket' }, [])
+    const { pendingEntityIntents } = await import('./entityIntents')
+    // SENT to V1 before the fallback: V1 has not confirmed it yet.
+    pendingEntityIntents.recordUpsert('L1/current', 'object', 'o-fallback', { id: 'o-fallback', name: 'Sent before the fallback', type: 'system', description: '' } as any)
+    pendingEntityIntents.markSent('L1/current', 'object', ['o-fallback'], pendingEntityIntents.revisionNow,
+      { workspace: 'L1/V1', carriers: [{ documentId: 'doc-fallback', heads: ['h1'] }] })
+    kvWrites.length = 0
+    try {
+      const { startBridge } = await import('./bridge')
+      await startBridge(REF)
+      expect(useAutomergeStatus.getState().bootFallbackActive, 'void-run guard: the fallback held').toBe(true)
+      expect(pendingEntityIntents.serialize('L1/current').find((record) => record.id === 'o-fallback'), 'void-run guard: stamped in memory')
+        .toMatchObject({ keptByHold: true })
+      const stamped = () => kvWrites.some(({ key, value }) => key.startsWith('pending-entity-intents:v4:tab:')
+        && Array.isArray(value) && value.some((record: { id?: string, keptByHold?: true }) => record.id === 'o-fallback' && record.keptByHold === true))
+      await vi.waitFor(() => expect(stamped(), 'stamped on the disk').toBe(true), { timeout: 3_000 })
+    } finally {
+      pendingEntityIntents.__forgetInMemoryForTest('L1/current')
+    }
   })
 
   it('a fallback session holds only for the version that failed: a LATER repoint elsewhere follows', async () => {
@@ -280,6 +322,8 @@ describe('a binding frame that arrived during the boot', () => {
         return rootHandle
       })
     const { reloadWorkspace } = await import('./switchWorkspace')
+    const { pendingEntityIntents } = await import('./entityIntents')
+    const holds = vi.spyOn(pendingEntityIntents, 'holdReleasesIn')
     const { startBridge } = await import('./bridge')
     await startBridge(REF)
     expect(useAutomergeStatus.getState().bootFallbackActive).toBe(true)
@@ -289,6 +333,9 @@ describe('a binding frame that arrived during the boot', () => {
 
     await vi.waitFor(() => expect(reloadWorkspace).toHaveBeenCalledTimes(1))
     expect(heldWorkspace()).toBeNull()
+    // the default-version carry work (3): a session that follows was never held — no confirmation is
+    // kept back from release.
+    expect(holds.mock.calls.filter(([, workspace]) => workspace !== null)).toEqual([])
     expect(useAutomergeStatus.getState().workspaceRepointNotice).toBeNull()
   })
 
@@ -338,6 +385,170 @@ describe('a binding frame that arrived during the boot', () => {
     expect(heldWorkspace()).toBeNull()
     // The follow cleared the basis first (`forgetResolvedWorkspace`).
     expect(resolvedWorkspaceFor(REF)).toBeNull()
+  })
+
+  /** A live tab on V1, and the socket it got bound to V2. */
+  async function liveTabMoved() {
+    const route = vi.spyOn(repoModule, 'routeWorkspaceNetwork').mockResolvedValue(undefined)
+    const detach = vi.spyOn(repoModule, 'detachWorkspaceNetwork')
+    const { rootHandle } = cachedV1Graph()
+    vi.spyOn(repoModule, 'getRootHandle').mockImplementation(async () => {
+      rememberResolvedWorkspace(REF, V1, { from: 'root-cache', rootUrl: 'automerge:v1-root' })
+      return rootHandle as any
+    })
+    const { reloadWorkspace } = await import('./switchWorkspace')
+    const { startBridge } = await import('./bridge')
+    await startBridge(REF)
+    noteWorkspaceBinding(V1, { name: 'first socket' })
+    route.mockClear()
+    noteWorkspaceBinding(V2, { name: 'reconnected socket' })
+    return { route, detach, reload: vi.mocked(reloadWorkspace) }
+  }
+
+  it('REST unreachable: no reload, no socket, and the tab says where it is', async () => {
+    const ask = vi.mocked(repoModule.askCurrentVersion).mockRejectedValue(new Error('502'))
+    const { detach, reload, route } = await liveTabMoved()
+    expect(detach, 'at once: the handshake follows the frame').toHaveBeenCalledTimes(1)
+    const status = useAutomergeStatus.getState
+    await vi.waitFor(() => expect(status().workspaceRepointNotice).toEqual({
+      landscapeId: 'L1', pinnedVersionId: 'V1', reason: 'server-unreachable',
+    }))
+    expect(status()).toMatchObject({ status: 'offline', heldVersion: V1 })
+    expect(heldWorkspace(), 'not a hold: nothing is sent to V1 either').toBeNull()
+
+    // A notice the user closed does not come back at each attempt.
+    status().dismissWorkspaceRepointNotice()
+    await vi.waitFor(() => expect(ask.mock.calls.length).toBeGreaterThan(1), { timeout: 3_000 })
+    expect(status()).toMatchObject({ workspaceRepointNotice: null, heldVersion: V1 })
+    expect(reload).not.toHaveBeenCalled()
+    expect(route).not.toHaveBeenCalled()
+
+    ask.mockResolvedValue('V2')
+    followNewDefaultNow()
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+  })
+
+  it('the default that comes back is joined again without a reload, and what was withheld leaves', async () => {
+    const ask = vi.mocked(repoModule.askCurrentVersion).mockResolvedValue('V1')
+    const withhold = vi.spyOn(repoModule.activeDocumentShare, 'withhold')
+    const release = vi.spyOn(repoModule.activeDocumentShare, 'release')
+    const { reload, route } = await liveTabMoved()
+    await vi.waitFor(() => expect(route).toHaveBeenCalledWith(REF, true), { timeout: 3_000 })
+    expect(ask).toHaveBeenCalledTimes(2)
+    // Reconnected: the tab is no longer detached, so the network coming back
+    // is an ordinary reconnection, not one more question.
+    window.dispatchEvent(new Event('online'))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(ask, 'not detached any more once reconnected').toHaveBeenCalledTimes(2)
+    const releasedBefore = release.mock.calls.length
+    noteWorkspaceBinding(V1, { name: 'the new socket' })
+    expect(useAutomergeStatus.getState()).toMatchObject({ workspaceRepointNotice: null, heldVersion: null })
+    // Released by the frame itself (the list may be empty in this harness: the
+    // call is what is checked, then what it names).
+    expect(release.mock.calls.length, 'released at the frame').toBe(releasedBefore + 1)
+    expect(release).toHaveBeenLastCalledWith(withhold.mock.calls.flatMap(([ids]) => [...ids]))
+    // The follower is done: nothing is waited for any more, the button asks nothing.
+    expect(followNewDefaultNow(), 'nothing waited for after the default came back').toBe(false)
+    expect(ask).toHaveBeenCalledTimes(2)
+    expect(reload).not.toHaveBeenCalled()
+  })
+
+  it('a wait is remembered per landscape: another one of the same tab is not said to wait', async () => {
+    const { rememberRepointWait, rememberedRepointWait, forgetRepointWait } = await import('./repointFollower')
+    rememberRepointWait('landscape-a', 'V1')
+    try {
+      expect(rememberedRepointWait('landscape-a')).toBe('V1')
+      expect(rememberedRepointWait('landscape-b')).toBeNull()
+    } finally {
+      forgetRepointWait('landscape-a')
+    }
+    expect(rememberedRepointWait('landscape-a')).toBeNull()
+  })
+
+  it('the network coming back asks at once, without waiting for the next attempt', async () => {
+    const ask = vi.mocked(repoModule.askCurrentVersion).mockRejectedValue(new Error('502'))
+    await liveTabMoved()
+    await vi.waitFor(() => expect(ask.mock.calls.length).toBeGreaterThan(1), { timeout: 3_000 })
+    const asked = ask.mock.calls.length
+    window.dispatchEvent(new Event('online'))
+    await vi.waitFor(() => expect(ask.mock.calls.length).toBe(asked + 1), { timeout: 300 })
+  })
+
+  it('reloaded by the user while it waits: the notice is back at boot, and leaves with the wait', async () => {
+    const ask = vi.mocked(repoModule.askCurrentVersion).mockRejectedValue(new Error('502'))
+    await liveTabMoved()
+    const status = useAutomergeStatus.getState
+    await vi.waitFor(() => expect(status().heldVersion).toMatchObject(V1))
+    const { startBridge, stopBridge } = await import('./bridge')
+    stopBridge()
+    expect(status().heldVersion, 'void-run guard').toBeNull()
+
+    // The boot asks the server for the root first, for 40 s and more when it is
+    // down: the page must not say « default » meanwhile.
+    const answered = vi.mocked(repoModule.getRootHandle).getMockImplementation()!
+    const root = deferred<void>()
+    vi.mocked(repoModule.getRootHandle).mockImplementation(async (...args) => { await root.promise; return answered(...args) })
+    const booting = startBridge(REF)
+    expect(status(), 'said before the root is known').toMatchObject({ heldVersion: V1, workspaceRepointNotice: { reason: 'server-unreachable' } })
+    root.resolve()
+    await booting
+    expect(status()).toMatchObject({ heldVersion: V1, workspaceRepointNotice: { reason: 'server-unreachable' } })
+
+    // The default came back: nothing is left for the next reload.
+    const { useWorkspaceStore } = await import('../../stores/workspaceStore')
+    const load = vi.spyOn(useWorkspaceStore.getState(), 'load').mockResolvedValue(undefined)
+    noteWorkspaceBinding(V1, { name: 'after the reload' })
+    expect(status().heldVersion).toBeNull()
+    await vi.waitFor(() => expect(load, 'the menus still name the default that left').toHaveBeenCalledTimes(1))
+    stopBridge()
+    await startBridge(REF)
+    expect(status().heldVersion).toBeNull()
+    expect(ask).toHaveBeenCalled()
+  })
+
+  it('a page that opens on a remembered wait says it from its address, before any request', async () => {
+    const { rememberRepointWait } = await import('./repointFollower')
+    const { primeBootWorkspaceRef } = await import('./bootRef')
+    rememberRepointWait('L1', 'V1')
+    primeBootWorkspaceRef('/app/landscape/L1/version/V2/model')
+    expect(useAutomergeStatus.getState().heldVersion, 'a tab on a named version is not held').toBeNull()
+    primeBootWorkspaceRef('/app/landscape/L1/version/current/model')
+    expect(useAutomergeStatus.getState()).toMatchObject({ heldVersion: V1, workspaceRepointNotice: { reason: 'server-unreachable' } })
+  })
+
+  it('reloaded once the server answers: what was remembered does not outlive the new root', async () => {
+    const { rememberRepointWait, rememberedRepointWait } = await import('./repointFollower')
+    rememberRepointWait('L1', 'V1')
+    vi.spyOn(repoModule, 'routeWorkspaceNetwork').mockResolvedValue(undefined)
+    const { rootHandle } = cachedV1Graph()
+    vi.spyOn(repoModule, 'getRootHandle').mockImplementation(async () => {
+      rememberResolvedWorkspace(REF, V2, { from: 'root-fetch', rootUrl: 'automerge:v2-root' })
+      return rootHandle as any
+    })
+    const { startBridge } = await import('./bridge')
+    await startBridge(REF)
+    expect(useAutomergeStatus.getState()).toMatchObject({ heldVersion: null, workspaceRepointNotice: null })
+    expect(rememberedRepointWait('L1')).toBeNull()
+  })
+
+  it('the follow reads the list of versions again: the menus name the default from it', async () => {
+    const { useWorkspaceStore } = await import('../../stores/workspaceStore')
+    const load = vi.spyOn(useWorkspaceStore.getState(), 'load').mockResolvedValue(undefined)
+    const { reload } = await liveTabMoved()
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1))
+    expect(reload.mock.invocationCallOrder[0]).toBeLessThan(load.mock.invocationCallOrder[0])
+  })
+
+  it('a session that stops asks nothing more and leaves no notice', async () => {
+    const ask = vi.mocked(repoModule.askCurrentVersion).mockRejectedValue(new Error('502'))
+    await liveTabMoved()
+    await vi.waitFor(() => expect(useAutomergeStatus.getState().heldVersion).toMatchObject(V1))
+    const { stopBridge } = await import('./bridge')
+    stopBridge()
+    expect(useAutomergeStatus.getState()).toMatchObject({ workspaceRepointNotice: null, heldVersion: null })
+    const asked = ask.mock.calls.length
+    await new Promise((resolve) => setTimeout(resolve, 1_700))
+    expect(ask).toHaveBeenCalledTimes(asked)
   })
 
   it('a FOLLOW whose own boot falls back: that boot\'s frame waits out the follow, then HOLDS', async () => {

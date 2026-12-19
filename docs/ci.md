@@ -304,7 +304,8 @@ INSIDE the `/api/ai/chat` and `/api/ai/run` agent loops hop to the owner
 too** — the tool call alone, through the owner's direct door, with the caller's
 credentials; the conversation stays on the landing cell
 (`syncCells/aiToolCallRelay.ts`, proven by `aiToolLoopRelay.integration.test.ts`
-on the same two-cell fixture). `/mcp` still executes where it lands.
+on the same two-cell fixture). **Since the default-version bench `/mcp` does the same**, for reads as
+well as writes (`mcpToolRelay.integration.test.ts`).
 
 Only the `smoke` mode of the load gate is wired. Its `soak` (2 h minimum) and
 `endurance` (8 h) modes stay manual and are not a capacity qualification; those

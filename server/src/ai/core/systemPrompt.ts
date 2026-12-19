@@ -34,9 +34,10 @@ export interface AiUiContext {
  * The chat agent's system prompt: who it is, what the workspace contains,
  * how to use tools safely. Kept compact — small local models (gemma-12b via
  * LM Studio) follow short, imperative instructions far better than walls of
- * text.
+ * text. `landscapeWrite` false: the landscape tools are not offered
+ * (`agentSurface`, agent.ts), so the prompt must not recommend them.
  */
-export async function buildSystemPrompt(ctx: AiToolCtx, uiContext?: AiUiContext): Promise<string> {
+export async function buildSystemPrompt(ctx: AiToolCtx, uiContext: AiUiContext | undefined, landscapeWrite: boolean): Promise<string> {
   const m = await ctx.session.snapshot()
   const landscape = await getLandscape(ctx.workspace.landscapeId).catch(() => null)
   const versionLabel =
@@ -80,8 +81,10 @@ export async function buildSystemPrompt(ctx: AiToolCtx, uiContext?: AiUiContext)
     '- Tags and Technologies are governed catalog data. NEVER invent an id, name, raw assignment, snapshot, Tag, or Technology and NEVER create catalog entries. Search with search_tag_catalog / search_technology_catalog, then assign only returned ids with assign_tags / assign_technology.',
     '- Connections may carry Tags and Technologies, but a connection Technology MUST have the governed protocol default role/category. search_technology_catalog with targetType="connection" enforces this filter; assign_technology rejects every non-protocol result.',
     '- Data quality: create complete entities with both descriptions, an icon, meaningful existing Tags, and a domainId when domains exist. `search_icons` is only for visual icons and is unrelated to Technology assignment.',
-    '- Prefer small, reviewable changes. For sweeping changes, suggest create_draft first so the user can review a diff before merging.',
-    '- Destructive tools (delete_*, merge_draft, set_default_version) ONLY when the user explicitly asked for that action.',
+    landscapeWrite
+      ? '- Prefer small, reviewable changes. For sweeping changes, suggest create_draft first so the user can review a diff before merging.'
+      : '- Prefer small, reviewable changes. You cannot create drafts or versions, or change the default version, for this user: that needs write access to the whole landscape. Do not offer it.',
+    `- Destructive tools (delete_*, merge_draft${landscapeWrite ? ', set_default_version' : ''}) ONLY when the user explicitly asked for that action.`,
     '',
     ...C4_RULEBOOK
   )

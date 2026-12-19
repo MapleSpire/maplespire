@@ -502,6 +502,23 @@ describe('a write into a container the document does not hold yet', () => {
     expect((meta.doc() as any).groups?.[id]).toMatchObject({ id, name: 'Payments' })
   })
 
+  it('a replayed GROUP is flagged written by the replay itself (correctness review of v23)', async () => {
+    // Session 2 is resident: nothing but the replay expresses the group, so a
+    // noteWritten for it can only come from the replay's own write.
+    const { meta } = classicFixture()
+    let noted: { mock: { calls: unknown[][] } } | undefined
+    const { id } = await crashThenReplay({
+      act: () => useModelStore.getState().addGroup({ name: 'Payments', color: '#336699', objectIds: [] } as any),
+      kind: 'group',
+      wound: () => {
+        meta.change((m: any) => { delete m.groups })
+        noted = vi.spyOn(pendingEntityIntents, 'noteWritten')
+      },
+      container: () => (meta.doc() as any).groups,
+    })
+    expect(noted!.mock.calls.some(([, kind, ids]) => kind === 'group' && (ids as string[]).includes(id))).toBe(true)
+  })
+
   it('a replayed DOMAIN lands in a ModelMeta that has no `domains` map', async () => {
     const { meta } = classicFixture()
     const { id, carriedWhenForgotten, containerWhenForgotten, forgotten } = await crashThenReplay({
@@ -566,6 +583,36 @@ describe('a write into a container the document does not hold yet', () => {
     expect(forgotten).toBe(true)
     expect(carriedWhenForgotten, containerWhenForgotten).toMatchObject({ id, text: 'Split this service' })
     expect((diagramDoc.doc() as any).comments?.[id]).toMatchObject({ id, text: 'Split this service' })
+  })
+
+  it('a replayed COMMENT is flagged written in the task of the replay write (correctness review of v23)', async () => {
+    // A later flushWrite re-expresses the comment and flags it too: what is
+    // checked is that the flag is set before that, in the replay's own task.
+    const { diagramDoc } = classicFixture()
+    let flaggedInTheTask: boolean | undefined
+    const { id } = await crashThenReplay({
+      act: () => useModelStore.getState().addComment({
+        diagramId: CLASSIC, type: 'idea', text: 'Split this service',
+        position: { x: 10, y: 20 }, author: 'You', resolved: false, pinned: false, replies: [],
+      } as any),
+      kind: 'comment',
+      wound: () => {
+        diagramDoc.change((d: any) => { delete d.comments })
+        const noted = vi.spyOn(pendingEntityIntents, 'noteWritten')
+        const onChange = () => {
+          const ids = Object.keys((diagramDoc.doc() as any).comments ?? {})
+          if (!ids.length || flaggedInTheTask !== undefined) return
+          queueMicrotask(() => {
+            flaggedInTheTask = noted.mock.calls.some(([, kind, written]) => kind === 'comment' && ids.every((id) => written.includes(id)))
+          })
+        }
+        diagramDoc.on('change', onChange)
+      },
+      container: () => (diagramDoc.doc() as any).comments,
+    })
+    expect(id).toBeTruthy()
+    expect(flaggedInTheTask, 'the replay wrote the comment').toBeDefined()
+    expect(flaggedInTheTask).toBe(true)
   })
 
   it('a replayed FLOW lands in a DiagramDoc that has no `flows` map before its intent is forgotten', async () => {

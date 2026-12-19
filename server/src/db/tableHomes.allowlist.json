@@ -1,0 +1,2185 @@
+{
+  "schemaVersion": 1,
+  "about": "Violations of the PostgreSQL home rule that already existed when this gate was added, 2026-12-14. Counts are exact: a new site fails the gate, and so does a fixed one whose entry was not lowered or removed. Fixing these is later work, not this gate.",
+  "entries": [
+    {
+      "rule": "mix",
+      "file": "server/scripts/audit-global-gc.ts",
+      "key": {
+        "tables": [
+          "automerge_document_workspace",
+          "automerge_storage",
+          "landscape_versions",
+          "read_model_overlay_segments",
+          "read_model_static_documents",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Operator script on one pool; GC audit joins the versions catalogue with cell storage. Two pools after the split."
+    },
+    {
+      "rule": "mix",
+      "file": "server/scripts/b25a-redis-outage-bench.mjs",
+      "key": {
+        "tables": [
+          "automerge_document_workspace",
+          "automerge_storage",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Bench script on one pool (storage + admission + versions). Two pools after the split."
+    },
+    {
+      "rule": "txn",
+      "file": "server/scripts/remove-workspace-alias.ts",
+      "key": {
+        "tables": [
+          "landscapes",
+          "sync_workspace_ownership",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Alias removal: one transaction deletes catalogue rows and the cell fence/claims. Becomes an ordered saga."
+    },
+    {
+      "rule": "mix",
+      "file": "server/scripts/repair-missing-diagram-documents.ts",
+      "key": {
+        "tables": [
+          "automerge_document_workspace",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Repair script deriving the workspace from a versions join. Two pools after the split."
+    },
+    {
+      "rule": "mix",
+      "file": "server/scripts/repair-overlay-heads.ts",
+      "key": {
+        "tables": [
+          "automerge_document_workspace",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Repair script deriving the workspace from a versions join. Two pools after the split."
+    },
+    {
+      "rule": "mix",
+      "file": "server/scripts/repair-performance-decision-records.ts",
+      "key": {
+        "tables": [
+          "landscapes",
+          "read_model_static_workspaces",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Performance-fixture repair script, one pool. Two pools after the split."
+    },
+    {
+      "rule": "mix",
+      "file": "server/scripts/repair-performance-overlay-heads.ts",
+      "key": {
+        "tables": [
+          "read_model_static_workspaces",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Performance-fixture repair script, one pool. Two pools after the split."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/scripts/retire-workspace.ts",
+      "key": {
+        "probe": "via:listRetiredWorkspaces"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/scripts/retire-workspace.ts",
+      "key": {
+        "probe": "via:listRetiredDocuments"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/scripts/slim-performance-model-meta.ts",
+      "key": {
+        "tables": [
+          "read_model_static_workspaces",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Performance-fixture script, one pool (hidden slim-performance-model-meta.ts:48)."
+    },
+    {
+      "rule": "mix",
+      "file": "server/scripts/upgrade-performance-phase14.ts",
+      "key": {
+        "tables": [
+          "ro_connections",
+          "ro_diagram_connections",
+          "ro_diagram_objects",
+          "ro_object_tags",
+          "ro_object_technologies",
+          "ro_objects",
+          "team_members"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Performance-fixture upgrade, one pool (hidden upgrade-performance-phase14.ts:386,543,589)."
+    },
+    {
+      "rule": "mix",
+      "file": "server/scripts/upgrade-performance-phase14.ts",
+      "key": {
+        "tables": [
+          "landscapes",
+          "org_members",
+          "read_model_static_workspaces",
+          "users",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Performance-fixture upgrade, one pool (hidden upgrade-performance-phase14.ts:386,543,589)."
+    },
+    {
+      "rule": "mix",
+      "file": "server/scripts/verify-performance-static.ts",
+      "key": {
+        "tables": [
+          "landscapes",
+          "org_members",
+          "read_model_static_documents",
+          "ro_connections",
+          "ro_decision_records",
+          "ro_diagram_connections",
+          "ro_diagram_objects",
+          "ro_diagrams",
+          "ro_objects",
+          "teams",
+          "users"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Verification script, one pool (hidden verify-performance-static.ts:33)."
+    },
+    {
+      "rule": "mix",
+      "file": "server/scripts/verify-retained-documents.ts",
+      "key": {
+        "tables": [
+          "read_model_static_workspaces",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Verification script joining the catalogue with the static plane, one pool."
+    },
+    {
+      "rule": "mix",
+      "file": "server/scripts/verify-retained-documents.ts",
+      "key": {
+        "tables": [
+          "read_model_static_documents",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Verification script joining the catalogue with the static plane, one pool."
+    },
+    {
+      "rule": "mix",
+      "file": "server/scripts/verify-retained-documents.ts",
+      "key": {
+        "tables": [
+          "ro_diagrams",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Verification script joining the catalogue with the static plane, one pool."
+    },
+    {
+      "rule": "mix",
+      "file": "server/scripts/verify-sync-cell-load-soak.mjs",
+      "key": {
+        "tables": [
+          "read_model_static_workspaces",
+          "ro_objects",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Soak verification script, one pool."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/auth/wsAuth.ts",
+      "key": {
+        "probe": "via:ensureTrigger"
+      },
+      "count": 5,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/auth/wsAuth.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "trigger",
+      "file": "server/src/auth/wsAuth.ts",
+      "key": {
+        "table": "__expr__",
+        "fn": "__expr__",
+        "unchecked": true
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Trigger created by ensureTrigger() with table and function passed in; read by hand on 2026-12-14: its callers pass GLOBAL authorization tables (teams, org_members, team_members, team_scope_permissions and the scope tables) and GLOBAL auth_* functions. A new caller is not checked by this gate."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/assetArchive.ts",
+      "key": {
+        "probe": "tableExists:technology_assets"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/assetArchive.ts",
+      "key": {
+        "probe": "tableExists:technology_revisions"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/assetArchive.ts",
+      "key": {
+        "probe": "via:tableExists"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/assetArchive.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/backupRestore.ts",
+      "key": {
+        "probe": "relationExists:automerge_storage"
+      },
+      "count": 3,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/backupRestore.ts",
+      "key": {
+        "probe": "relationExists:versions"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/backupRestore.ts",
+      "key": {
+        "probe": "relationExists:backup_retired_workspaces"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/backupRestore.ts",
+      "key": {
+        "probe": "relationExists:backup_retired_documents"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/backupRestore.ts",
+      "key": {
+        "probe": "relationExists:read_model_static_documents"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/backupRestore.ts",
+      "key": {
+        "probe": "relationExists:automerge_document_workspace"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/backupRestore.ts",
+      "key": {
+        "probe": "relationExists:read_model_version_copy_documents"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/backupRestore.ts",
+      "key": {
+        "probe": "via:relationExists"
+      },
+      "count": 11,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/backupRestore.ts",
+      "key": {
+        "probe": "via:listRetiredWorkspaces"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/backupRestore.ts",
+      "key": {
+        "probe": "via:listRetiredDocuments"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/backupRestore.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/backupRestore.ts",
+      "key": {
+        "probe": "catalogue:(computed)"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/backup/backupRestore.ts",
+      "key": {
+        "tables": [
+          "backup_retired_workspaces",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Backup/restore census reads the catalogue and the retirement tables together; becomes one snapshot per database plus a reconciliation census."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/coldApi.ts",
+      "key": {
+        "probe": "to_regclass:ro_objects"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/coldApi.ts",
+      "key": {
+        "probe": "to_regclass:read_model_static_workspaces"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/coldApi.ts",
+      "key": {
+        "probe": "to_regclass:technology_assets"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/backup/coldApi.ts",
+      "key": {
+        "tables": [
+          "landscapes",
+          "ro_objects",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Cold-load gate reads catalogue and projection together; per-database census after the split."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/backup/coldApi.ts",
+      "key": {
+        "tables": [
+          "landscapes",
+          "read_model_static_workspaces",
+          "ro_objects",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Cold-load gate reads catalogue and projection together; per-database census after the split."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/drillReport.ts",
+      "key": {
+        "probe": "42P01"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/drillReport.ts",
+      "key": {
+        "probe": "to_regclass:backup_drill_runs"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/workspaceRetirement.ts",
+      "key": {
+        "probe": "to_regclass:backup_retired_workspaces"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/backup/workspaceRetirement.ts",
+      "key": {
+        "probe": "to_regclass:backup_retired_documents"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/db/schemaMigrations.ts",
+      "key": {
+        "probe": "via:reportStaticMembershipHeadIndex"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/draft/sparse.ts",
+      "key": {
+        "tables": [
+          "draft_sparse_base_entities",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Sparse draft (affinity group F1): discovery of children through the versions join moves to the cell descriptor."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/durableHeads.ts",
+      "key": {
+        "probe": "via:reapedOverlayDocuments"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/durableHeads.ts",
+      "key": {
+        "probe": "via:currentEpochForwardTargets"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/durableHeads.ts",
+      "key": {
+        "probe": "via:epochDocumentStates"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/durableHeads.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/durableHeads.ts",
+      "key": {
+        "probe": "42P01"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/gc.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 5,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/gc.ts",
+      "key": {
+        "tables": [
+          "read_model_static_workspaces",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "GC mark joins versions for every root class (destructive under a stale catalogue); rewritten per database from catalogue ∩ residency."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/gc.ts",
+      "key": {
+        "tables": [
+          "read_model_overlay_segments",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "GC mark joins versions for every root class (destructive under a stale catalogue); rewritten per database from catalogue ∩ residency."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/gc.ts",
+      "key": {
+        "tables": [
+          "read_model_ordinary_head_retirements",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "GC mark joins versions for every root class (destructive under a stale catalogue); rewritten per database from catalogue ∩ residency."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/gc.ts",
+      "key": {
+        "tables": [
+          "read_model_static_reaped_documents",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "GC mark joins versions for every root class (destructive under a stale catalogue); rewritten per database from catalogue ∩ residency."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/gc.ts",
+      "key": {
+        "tables": [
+          "read_model_ordinary_chain_folds",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "GC mark joins versions for every root class (destructive under a stale catalogue); rewritten per database from catalogue ∩ residency."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/index.ts",
+      "key": {
+        "probe": "via:epochMetaDocumentIds"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/index.ts",
+      "key": {
+        "probe": "via:epochResolveAcquisitionGuard"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/index.ts",
+      "key": {
+        "probe": "via:modelEpochRowsExist"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/landscapes.ts",
+      "key": {
+        "probe": "via:deleteEpochUserRowsOfWorkspace"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/landscapes.ts",
+      "key": {
+        "probe": "to_regclass:read_model_version_copies"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "txn",
+      "file": "server/src/landscapes.ts",
+      "key": {
+        "tables": [
+          "read_model_version_copies",
+          "read_model_version_copy_chunks",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Version/copy discard: catalogue DELETE and copy-ledger rows in one transaction; becomes an ordered saga."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/maintenance/degenerateRootRepair.ts",
+      "key": {
+        "tables": [
+          "read_model_static_workspaces",
+          "ro_diagrams",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Degenerate-root repair: root_url read/CAS on versions with cell rows; moves to the cell descriptor."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/maintenance/modelEpochFsck.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 4,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/maintenance/modelEpochFsck.ts",
+      "key": {
+        "probe": "42P01"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/maintenance/promoteSummaryWorkspace.ts",
+      "key": {
+        "probe": "via:countModelEpochBlockers"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/maintenance/promoteSummaryWorkspace.ts",
+      "key": {
+        "probe": "via:listStaticEpochLateWriteSources"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/maintenance/promoteSummaryWorkspace.ts",
+      "key": {
+        "tables": [
+          "read_model_static_workspaces",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Promotion/demotion: the only GLOBAL contact is versions (claim join / root_url); moves to the descriptor."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/maintenance/referenceIntegrityRepair.ts",
+      "key": {
+        "tables": [
+          "read_model_static_workspaces",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Reference repair: root_url subselect on versions; moves to the descriptor."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/maintenance/regimeRecommendation.ts",
+      "key": {
+        "tables": [
+          "landscapes",
+          "read_model_static_workspaces",
+          "ro_workspace_stats",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Regime recommendation, fleet read across catalogue and projections; scatter-gather after the split."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/maintenance/registryReferenceRepair.ts",
+      "key": {
+        "tables": [
+          "read_model_static_workspaces",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Registry repair: root_url / static-plane join with versions; moves to the descriptor."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/maintenance/staticManifestRepair.ts",
+      "key": {
+        "tables": [
+          "automerge_document_workspace",
+          "automerge_storage",
+          "read_model_static_documents",
+          "read_model_static_workspaces",
+          "ro_diagrams",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Manifest repair: catalogue join with storage and static plane; moves to the descriptor."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/maintenance/staticRegistryReferenceRepair.ts",
+      "key": {
+        "tables": [
+          "read_model_static_workspaces",
+          "ro_diagrams",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Static registry repair: root_url / static-plane join with versions; moves to the descriptor."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/maintenance/summaryRegistryMigration.ts",
+      "key": {
+        "tables": [
+          "read_model_static_workspaces",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Registry migration: claim join with versions; moves to the descriptor."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/maintenance/versionCopyQueue.ts",
+      "key": {
+        "tables": [
+          "read_model_version_copies",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Copy-ledger orphan sweep DELETE … NOT EXISTS (versions) (destructive under a stale catalogue); per-database rewrite."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/maintenance/workspaceFsck.ts",
+      "key": {
+        "probe": "via:overlayHeadQuietForMs"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/maintenance/workspaceFsck.ts",
+      "key": {
+        "probe": "via:tolerateMissing"
+      },
+      "count": 5,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/maintenance/workspaceFsck.ts",
+      "key": {
+        "probe": "via:versionCopyPendingState"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/maintenance/workspaceFsck.ts",
+      "key": {
+        "probe": "42P01"
+      },
+      "count": 11,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/mintedOrphanReaper.ts",
+      "key": {
+        "tables": [
+          "automerge_document_workspace",
+          "automerge_storage",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Minted-orphan reaper NOT EXISTS (versions root_url); per-database rewrite."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/rbac/docScope.ts",
+      "key": {
+        "probe": "via:isUndefinedTableError"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/rbac/docScope.ts",
+      "key": {
+        "probe": "42P01"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/rbac/docScope.ts",
+      "key": {
+        "tables": [
+          "automerge_document_workspace",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Claim and displaced-scan joins with versions; join the cell descriptor instead."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/rbac/docScope.ts",
+      "key": {
+        "tables": [
+          "automerge_document_workspace",
+          "read_model_static_documents",
+          "read_model_static_workspaces",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Claim and displaced-scan joins with versions; join the cell descriptor instead."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/rbac/documentClaims.ts",
+      "key": {
+        "tables": [
+          "automerge_document_workspace",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "ClaimWorkspaceDocuments derives (landscape, version) from a JOIN versions; rewrite on the descriptor, uniqueness per database."
+    },
+    {
+      "rule": "unresolved-channel",
+      "file": "server/src/rbac/workspaceCacheInvalidation.ts",
+      "key": {
+        "kind": "listen"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "One LISTEN client per process whose channel names come from callers; per-database listeners after the split."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/epochHopTelemetry.ts",
+      "key": {
+        "probe": "42P01"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/epochStuckRows.ts",
+      "key": {
+        "probe": "via:stuckRepointingRows"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/epochStuckRows.ts",
+      "key": {
+        "probe": "42P01"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/epochStuckRows.ts",
+      "key": {
+        "tables": [
+          "read_model_model_epochs",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Epoch stuck-row sampler: fleet sample with EXISTS (versions); scatter-gather after the split."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/health.ts",
+      "key": {
+        "probe": "42P01"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/health.ts",
+      "key": {
+        "tables": [
+          "automerge_document_workspace",
+          "automerge_storage",
+          "landscapes",
+          "read_model_projection_state",
+          "scopes",
+          "versions"
+        ]
+      },
+      "count": 3,
+      "since": "2026-12-14",
+      "why": "Org health rollup joins scopes/landscapes/versions with projection and storage; scatter-gather after the split."
+    },
+    {
+      "rule": "fk",
+      "file": "server/src/readModel/modelEpochOverrides.ts",
+      "key": {
+        "from": "read_model_model_epoch_override_actors",
+        "to": "users"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Epoch-override actors: FK to users and DELETE … NOT EXISTS (users); replaced by a code-side fan-out on user deletion."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/modelEpochOverrides.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/modelEpochOverrides.ts",
+      "key": {
+        "tables": [
+          "read_model_model_epoch_override_actors",
+          "users"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Epoch-override actors: FK to users and DELETE … NOT EXISTS (users); replaced by a code-side fan-out on user deletion."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/modelEpochQuarantine.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/modelEpochResolveGuard.ts",
+      "key": {
+        "probe": "to_regclass:sync_workspace_ownership"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/modelEpochResolveGuard.ts",
+      "key": {
+        "probe": "to_regclass:read_model_projection_state"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/modelEpochRetire.ts",
+      "key": {
+        "probe": "via:pinOf"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/modelEpochRetire.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/modelEpochStore.ts",
+      "key": {
+        "probe": "via:modelEpochForwardPending"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/modelEpochStore.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 8,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/modelEpochStore.ts",
+      "key": {
+        "probe": "42P01"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/modelEpochStore.ts",
+      "key": {
+        "tables": [
+          "read_model_model_epoch_forwards",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Epoch GC roots joined with versions; becomes a descriptor read."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/modelEpochStore.ts",
+      "key": {
+        "tables": [
+          "read_model_model_epochs",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Epoch GC roots joined with versions; becomes a descriptor read."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/modelEpochStore.ts",
+      "key": {
+        "tables": [
+          "read_model_model_epoch_docs",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Epoch GC roots joined with versions; becomes a descriptor read."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/modelEpochSweep.ts",
+      "key": {
+        "probe": "via:modelEpochRowsExist"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/ordinaryChainFoldWriter.ts",
+      "key": {
+        "probe": "via:modelEpochForwardPending"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/overlayClearRematerialize.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 4,
+      "since": "2026-12-15",
+      "why": "Reviewed one by one on 2026-12-15: every table probed here is CELL, as is every table the statement reads, and all are created by ensureModelEpochOverrideSchema in one pass, so an absent table holds no rows and the fallback answers what the table would. usersOfActors (override_actors absent: no user known, so the dismissal rule judges by value only and the write stays DECLINED, the refusing side, as the NULL users branch of declinedOverrideWrites does); declinedOverrideWrites present/recorded/mapped (overrides absent: AM_MODEL_EPOCHS never on, no decision exists; dismissals absent: the prune that fills it never ran, so no moved row can be missed; actors absent: users NULL, declined by value)."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/overlayClearRematerialize.ts",
+      "key": {
+        "probe": "via:usersOfActors"
+      },
+      "count": 1,
+      "since": "2026-12-15",
+      "why": "Reviewed one by one on 2026-12-15: every table probed here is CELL, as is every table the statement reads, and all are created by ensureModelEpochOverrideSchema in one pass, so an absent table holds no rows and the fallback answers what the table would. Absent override_actors: an empty user map, so declineVerdict's sameAuthor answers true and the late write stays DECLINED: the refusing side, never a write against her dismissal."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/projectorService.ts",
+      "key": {
+        "probe": "42P01"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/queries.ts",
+      "key": {
+        "tables": [
+          "ro_group_technologies",
+          "technology_redirects"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Model Objects tag/technology redirect closure joined into ro_* queries; resolve the closure in GLOBAL, pass an id array."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/redundantIndexDropRetry.ts",
+      "key": {
+        "probe": "via:inspectRedundantTrigramIndexes"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/redundantIndexDropRetry.ts",
+      "key": {
+        "probe": "catalogue:(computed)"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/schema.ts",
+      "key": {
+        "probe": "via:warnIfSearchIndexInvalid"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/schema.ts",
+      "key": {
+        "probe": "via:validity"
+      },
+      "count": 4,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/schema.ts",
+      "key": {
+        "probe": "via:hasLegacySchema"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/schema.ts",
+      "key": {
+        "probe": "via:currentSchemaHasColumn"
+      },
+      "count": 7,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/schema.ts",
+      "key": {
+        "probe": "via:ensureAdoptProtocolTrigger"
+      },
+      "count": 8,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/schema.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 14,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/schema.ts",
+      "key": {
+        "probe": "to_regclass:read_model_static_documents"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/schema.ts",
+      "key": {
+        "probe": "catalogue:idx_ro_objects_search_trgm"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/schema.ts",
+      "key": {
+        "probe": "to_regclass:automerge_document_workspace"
+      },
+      "count": 4,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/schema.ts",
+      "key": {
+        "probe": "catalogue:(computed)"
+      },
+      "count": 3,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "trigger",
+      "file": "server/src/readModel/schema.ts",
+      "key": {
+        "table": "__expr__",
+        "fn": "read_model_adopt_protocol_refresh",
+        "unchecked": true
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "ensureAdoptProtocolTrigger() takes the table as a typed parameter; read by hand on 2026-12-14: read_model_ordinary_head_retirements and read_model_ordinary_chain_folds, both CELL, running read_model_adopt_protocol_refresh() on CELL tables."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/staticBaselineCompaction.ts",
+      "key": {
+        "tables": [
+          "read_model_static_baseline_checks",
+          "read_model_static_workspaces",
+          "read_model_version_copies",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Root_url subselect on versions inside the compaction statement; moves to the descriptor."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/staticBaselineCompactionApply.ts",
+      "key": {
+        "probe": "via:modelEpochForwardPending"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/staticBaselineCompactionApply.ts",
+      "key": {
+        "tables": [
+          "read_model_static_baseline_seeds",
+          "read_model_static_workspaces",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Root_url subselect on versions inside the compaction apply; moves to the descriptor."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/staticBaselineSeed.ts",
+      "key": {
+        "probe": "to_regclass:read_model_static_baseline_entities"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/staticBaselineSeed.ts",
+      "key": {
+        "tables": [
+          "read_model_static_workspaces",
+          "read_model_version_copies",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Root_url subselect on versions inside the baseline seed; moves to the descriptor."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/staticClearRepair.ts",
+      "key": {
+        "probe": "via:usersOfActors"
+      },
+      "count": 1,
+      "since": "2026-12-15",
+      "why": "Reviewed one by one on 2026-12-15: every table probed here is CELL, as is every table the statement reads, and all are created by ensureModelEpochOverrideSchema in one pass, so an absent table holds no rows and the fallback answers what the table would. Absent override_actors: an empty user map, so declineVerdict's sameAuthor answers true and the late write stays DECLINED: the refusing side, never a write against her dismissal."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/staticColdBuild.ts",
+      "key": {
+        "probe": "via:liveSchemaOf"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/staticColdBuild.ts",
+      "key": {
+        "probe": "via:createShadow"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/staticColdBuild.ts",
+      "key": {
+        "probe": "to_regclass:ro_objects"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/staticColdBuild.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/staticColdBuild.ts",
+      "key": {
+        "tables": [
+          "read_model_projection_state",
+          "read_model_static_workspaces",
+          "read_model_version_copies",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Root_url subselect on versions inside the cold build; moves to the descriptor."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/staticDeltaProjector.ts",
+      "key": {
+        "tables": [
+          "read_model_overlay_rotations",
+          "read_model_overlay_segments",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Rotation closure of inactive versions, status anti-join on versions (destructive under a stale catalogue); per-database rewrite on the descriptor status."
+    },
+    {
+      "rule": "txn",
+      "file": "server/src/readModel/staticDeltaProjector.ts",
+      "key": {
+        "tables": [
+          "read_model_overlay_rotations",
+          "read_model_overlay_segments",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Rotation closure of inactive versions, status anti-join on versions (destructive under a stale catalogue); per-database rewrite on the descriptor status."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/staticPlaneMetrics.ts",
+      "key": {
+        "probe": "via:isMissingRelation"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/staticPlaneMetrics.ts",
+      "key": {
+        "probe": "42P01"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/staticPlaneReaper.ts",
+      "key": {
+        "probe": "relationExists:read_model_static_baseline_folds"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/staticPlaneReaper.ts",
+      "key": {
+        "probe": "via:relationExists"
+      },
+      "count": 1,
+      "since": "2026-12-15",
+      "why": "Reviewed one by one on 2026-12-15: the one probe left in the reaper is supersededBaseVerdicts' relationExists(read_model_static_baseline_folds) (CELL, same home as the reaper). Absent, it returns no superseded-base verdict, so NO base is reaped: the CONSERVING side (a base is reaped only through those verdicts). The five probes that fed a KEEP signal (clear scans, the three protocol_row tables, the GLOBAL landscape_versions snapshot witness) answered on the DELETING side and were removed, not allowlisted."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/staticPlaneReaper.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 1,
+      "since": "2026-12-15",
+      "why": "Reviewed on 2026-12-15: this is the to_regclass inside the relationExists helper itself, counted once where it is written; its one remaining call (read_model_static_baseline_folds, conserving side) carries its own entry under via:relationExists."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/staticPlaneReaper.ts",
+      "key": {
+        "tables": [
+          "read_model_static_workspaces",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Static-plane reaper root witness joins versions; witness keeps co-located kin, remote forks ask the owning cell."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/staticWorkspace.ts",
+      "key": {
+        "tables": [
+          "automerge_document_workspace",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "RegisterDocumentWorkspaceAssignments: admission insert with JOIN versions; CELL once the descriptor exists."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/versionCopy.ts",
+      "key": {
+        "tables": [
+          "read_model_version_copies",
+          "read_model_version_copy_chunks",
+          "read_model_version_copy_pins",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Copy job publish/fail: catalogue status with copy-ledger rows (F2); catalogue fields move to descriptor plus outbox."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/versionCopyFork.ts",
+      "key": {
+        "probe": "via:isMissingRelation"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/versionCopyFork.ts",
+      "key": {
+        "probe": "42P01"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/versionCopyRequest.ts",
+      "key": {
+        "tables": [
+          "read_model_projection_state",
+          "read_model_static_workspaces",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Copy cut sourceFacts reads catalogue and plane together (F2); saga with the catalogue row first."
+    },
+    {
+      "rule": "txn",
+      "file": "server/src/readModel/versionCopyRequest.ts",
+      "key": {
+        "tables": [
+          "read_model_version_copies",
+          "versions"
+        ],
+        "via": "inTransaction"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Copy cut sourceFacts reads catalogue and plane together (F2); saga with the catalogue row first."
+    },
+    {
+      "rule": "txn",
+      "file": "server/src/readModel/versionCopyRequest.ts",
+      "key": {
+        "tables": [
+          "automerge_document_workspace",
+          "read_model_static_workspaces",
+          "read_model_version_copies",
+          "read_model_version_copy_chunks",
+          "versions"
+        ],
+        "via": "inTransaction"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Copy cut sourceFacts reads catalogue and plane together (F2); saga with the catalogue row first."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/versionCopySchema.ts",
+      "key": {
+        "probe": "to_regclass:automerge_storage"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/versionCopySchema.ts",
+      "key": {
+        "probe": "to_regclass:read_model_version_copy_pins"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/workspaceCompaction.ts",
+      "key": {
+        "probe": "via:modelEpochRowsExist"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/workspaceCompaction.ts",
+      "key": {
+        "probe": "via:modelEpochForwardPending"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/syncCells/activityWitness.ts",
+      "key": {
+        "tables": [
+          "automerge_document_workspace",
+          "automerge_storage",
+          "versions",
+          "workspace_claim_coverage"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Activity witness reads coverage, storage, admission and versions in one statement; descriptor read after the split."
+    },
+    {
+      "rule": "fk",
+      "file": "server/src/syncCells/ownership.ts",
+      "key": {
+        "from": "sync_workspace_ownership",
+        "to": "versions"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Ownership schema: cell tables (ownership, admission, coverage) carry FKs to versions/landscapes ON DELETE CASCADE, and the placement-move trigger writes the GLOBAL history from the CELL ownership table; delete saga and per-cell export replace them."
+    },
+    {
+      "rule": "fk",
+      "file": "server/src/syncCells/ownership.ts",
+      "key": {
+        "from": "automerge_document_workspace",
+        "to": "landscapes"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Ownership schema: cell tables (ownership, admission, coverage) carry FKs to versions/landscapes ON DELETE CASCADE, and the placement-move trigger writes the GLOBAL history from the CELL ownership table; delete saga and per-cell export replace them."
+    },
+    {
+      "rule": "fk",
+      "file": "server/src/syncCells/ownership.ts",
+      "key": {
+        "from": "automerge_document_workspace",
+        "to": "versions"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Ownership schema: cell tables (ownership, admission, coverage) carry FKs to versions/landscapes ON DELETE CASCADE, and the placement-move trigger writes the GLOBAL history from the CELL ownership table; delete saga and per-cell export replace them."
+    },
+    {
+      "rule": "fk",
+      "file": "server/src/syncCells/ownership.ts",
+      "key": {
+        "from": "workspace_claim_coverage",
+        "to": "versions"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Ownership schema: cell tables (ownership, admission, coverage) carry FKs to versions/landscapes ON DELETE CASCADE, and the placement-move trigger writes the GLOBAL history from the CELL ownership table; delete saga and per-cell export replace them."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/syncCells/ownership.ts",
+      "key": {
+        "probe": "to_regclass:read_model_projection_state"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/syncCells/ownership.ts",
+      "key": {
+        "tables": [
+          "sync_workspace_ownership",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Ownership schema: cell tables (ownership, admission, coverage) carry FKs to versions/landscapes ON DELETE CASCADE, and the placement-move trigger writes the GLOBAL history from the CELL ownership table; delete saga and per-cell export replace them."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/syncCells/ownership.ts",
+      "key": {
+        "tables": [
+          "sync_workspace_ownership",
+          "sync_workspace_placement_moves"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Ownership schema: cell tables (ownership, admission, coverage) carry FKs to versions/landscapes ON DELETE CASCADE, and the placement-move trigger writes the GLOBAL history from the CELL ownership table; delete saga and per-cell export replace them."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/syncCells/ownership.ts",
+      "key": {
+        "tables": [
+          "automerge_document_workspace",
+          "landscapes",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Ownership schema: cell tables (ownership, admission, coverage) carry FKs to versions/landscapes ON DELETE CASCADE, and the placement-move trigger writes the GLOBAL history from the CELL ownership table; delete saga and per-cell export replace them."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/syncCells/ownership.ts",
+      "key": {
+        "tables": [
+          "versions",
+          "workspace_claim_coverage"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Ownership schema: cell tables (ownership, admission, coverage) carry FKs to versions/landscapes ON DELETE CASCADE, and the placement-move trigger writes the GLOBAL history from the CELL ownership table; delete saga and per-cell export replace them."
+    },
+    {
+      "rule": "trigger",
+      "file": "server/src/syncCells/ownership.ts",
+      "key": {
+        "table": "sync_workspace_ownership",
+        "fn": "record_sync_placement_move"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Ownership schema: cell tables (ownership, admission, coverage) carry FKs to versions/landscapes ON DELETE CASCADE, and the placement-move trigger writes the GLOBAL history from the CELL ownership table; delete saga and per-cell export replace them."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/syncCells/placementInvalidation.ts",
+      "key": {
+        "probe": "to_regclass:workspace_placement"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "unresolved-channel",
+      "file": "server/src/syncCells/placementInvalidation.ts",
+      "key": {
+        "kind": "listen"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Placement LISTEN on a channel held in a field; per-database listeners after the split."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/syncCells/placementProposerRole.ts",
+      "key": {
+        "probe": "catalogue:(computed)"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/syncCells/placementProposerRole.ts",
+      "key": {
+        "tables": [
+          "automerge_storage",
+          "sync_placement_proposals"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "The placement proposer role is granted reads on cell storage beside its GLOBAL proposal table; the proposer census is exported per cell."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/syncCells/placementProposerSchema.ts",
+      "key": {
+        "probe": "catalogue:(computed)"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/syncCells/placementProposerSchema.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/syncCells/repoFreshness.ts",
+      "key": {
+        "tables": [
+          "automerge_document_workspace",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Repo freshness reads admission/static plane with versions; descriptor read after the split."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/syncCells/repoFreshness.ts",
+      "key": {
+        "tables": [
+          "read_model_static_workspaces",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Repo freshness reads admission/static plane with versions; descriptor read after the split."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/syncCells/restoreRoutingReset.ts",
+      "key": {
+        "probe": "to_regclass:sync_workspace_ownership"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/syncCells/restoreRoutingReset.ts",
+      "key": {
+        "probe": "to_regclass:sync_topology_contract"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/syncCells/restoreRoutingReset.ts",
+      "key": {
+        "tables": [
+          "sync_topology_contract",
+          "sync_workspace_ownership"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Restore routing reset: one CTE clears GLOBAL sync_topology_contract and releases CELL ownership; becomes a per-database reset plus a separate global clear."
+    },
+    {
+      "rule": "trigger",
+      "file": "server/src/syncCells/workspaceRouteInvalidationSchema.ts",
+      "key": {
+        "table": "__expr__",
+        "fn": "notify_workspace___expr___route_changed",
+        "unchecked": true
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Route triggers looped over versions and landscapes (GLOBAL); read by hand on 2026-12-14: their functions only pg_notify workspace_route_changed, a GLOBAL channel."
+    },
+    {
+      "rule": "trigger",
+      "file": "server/src/syncCells/workspaceRouteInvalidationSchema.ts",
+      "key": {
+        "table": "__expr__",
+        "fn": "notify_workspace_routes_truncated",
+        "unchecked": true
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Route triggers looped over versions and landscapes (GLOBAL); read by hand on 2026-12-14: their functions only pg_notify workspace_route_changed, a GLOBAL channel."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/tags/repository.ts",
+      "key": {
+        "probe": "to_regclass:ro_object_tags"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/tags/repository.ts",
+      "key": {
+        "probe": "to_regclass:ro_group_tags"
+      },
+      "count": 2,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/tags/repository.ts",
+      "key": {
+        "probe": "to_regclass:ro_objects"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/tags/repository.ts",
+      "key": {
+        "probe": "to_regclass:ro_groups"
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "An inventoried missing-relation probe (36 42P01 catches, 77 to_regclass probes, 18 relationExists calls counted there; the gate also counts catalogue lookups by name and every call of a short helper that holds a probe). Not reviewed one by one: a later step makes those on a table of the OTHER home loud; until then a new probe needs its own entry and reason."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/tags/repository.ts",
+      "key": {
+        "tables": [
+          "landscapes",
+          "ro_group_tags",
+          "ro_groups",
+          "ro_object_tags",
+          "ro_objects",
+          "versions"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Org-wide tag usage joins tag catalogue / catalogue rows with ro_*; scatter-gather after the split."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/tags/repository.ts",
+      "key": {
+        "tables": [
+          "ro_group_tags",
+          "ro_object_tags",
+          "tag_redirects",
+          "tags"
+        ]
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Org-wide tag usage joins tag catalogue / catalogue rows with ro_*; scatter-gather after the split."
+    },
+    {
+      "rule": "trigger",
+      "file": "server/src/technologies/schema.ts",
+      "key": {
+        "table": "__expr__",
+        "fn": "technology_immutable_row",
+        "unchecked": true
+      },
+      "count": 1,
+      "since": "2026-12-14",
+      "why": "Append-only triggers looped over technology_revisions, technology_redirects and technology_audit (GLOBAL); read by hand on 2026-12-14: technology_immutable_row() only raises."
+    }
+  ]
+}

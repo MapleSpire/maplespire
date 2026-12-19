@@ -66,11 +66,13 @@ import type { WorkspaceKey } from '../rbac/docScope.js'
  * ## Why the drain WAITS, and where the delay comes from
  *
  * `invalidate` is local to this process by construction, and
- * `syncCells/routerMain.ts` runs its own resolver in its own process — it
+ * `syncCells/routerMain.ts` holds its own directory in its own process — it
  * rewrites the upgrade url to the version IT resolved
  * (`canonicalizeWorkspaceUrl`). A socket drained at once comes back in 50-200 ms
- * (`reconnectDelayMs`, 1012), well inside that other process's burst window, and
- * would be canonicalised straight back onto the OLD default. The client would
+ * (`reconnectDelayMs`, 1012). The router's directory normally follows the commit
+ * within milliseconds, but a half-open LISTEN leaves it on the old default for
+ * up to `DIRECTORY_CURRENT_MAX_AGE_MS`, and another cell's burst cache has its own
+ * window: inside either, the socket would be canonicalised straight back onto the OLD default. The client would
  * then see a binding it AGREES with, do nothing, and the drain would have spent
  * the one reconnect it gets for nothing.
  *
@@ -98,19 +100,35 @@ import type { WorkspaceKey } from '../rbac/docScope.js'
  *
  * ## What neither half reaches, said plainly
  *
- * Both run in the process that HANDLED the repoint. The drain therefore reaches
- * only the sockets bound to this process: in a multi-cell deployment, a tab held
- * by another cell learns nothing until its own next reconnect. That gap closes
- * the same way the invalidation's would — `rbac/workspaceCacheInvalidation.ts`
- * is the pattern.
+ * Both run in the process that HANDLED the repoint, and the drain reaches only
+ * the sockets bound to this process. That is enough because the request is
+ * PLACED on the cell that owns the version being left, the only one that can
+ * hold its sockets: see `DEFAULT_VERSION_PATH` (`workspaceRouteExtractors.ts`),
+ * which covers the PUT and the AI tool.
  *
- * And the router's own resolver, above. The bound is
- * `MAX_ROUTE_BURST_CACHE_TTL_MS` (5 s), applied where the TTL is read, so no
- * process can hold an alias longer than that whatever it configured.
- * `rbac/workspaceCacheInvalidation.ts` is the pattern for closing it properly,
- * at the cost of a channel, its DDL trigger and a listener in the router.
- * `compose.maplespire.yml` runs no router today; `infra/compose/sync-cell-failover.yml`
- * does.
+ * The write itself is tied to that ownership: `defaultVersionWrite.ts` holds
+ * the lease's durable row until the commit, so no other cell can start serving
+ * the version before the new default is readable — unless the connection that
+ * holds the row dies in the instant before the commit
+ * (`default_version_hold_lost`), or the catalogue's connection dies while the
+ * server is committing, which no line reports. The change is announced all the
+ * same.
+ *
+ * AFTER the commit, if this cell stops or loses the version before the drain
+ * runs, its sockets are closed anyway (`onOwnershipLost`, or the shutdown) and
+ * come back without the delay above. They land on the new default unless the
+ * router, or the next cell, still holds the old alias because its notification
+ * was lost; such a tab then stays on the old version until its next reconnect.
+ * The log cannot say whether one did: `ownedAtDrain: false` on the drain's line
+ * means the sockets had left this cell, and a `default_version_repointed` line
+ * with no `default_version_drained` line means the process stopped first, or the
+ * same version was left again within the delay, which starts the wait again.
+ *
+ * The standalone router does learn of it, from the same commit
+ * (`syncCells/workspaceDirectory.ts`); the bound that must hold when its
+ * notifications are silently lost is `DIRECTORY_CURRENT_MAX_AGE_MS`, which a test
+ * keeps at or below `MAX_ROUTE_BURST_CACHE_TTL_MS` (5 s), the ceiling applied
+ * where each cell's alias TTL is read.
  *
  * NOT COVERED: the production CALL SITE. Changing
  * `installDefaultVersionRepointHandler(...)` to `(null)` in
@@ -151,6 +169,9 @@ export interface DefaultVersionRepointDeps {
    * still reports success.
    */
   drainSockets: (workspace: WorkspaceKey, reason: string) => number
+  /** Does this process still own the workspace? Only reported: it separates
+   *  "nobody was watching" from "the sockets are no longer here". */
+  owns: (workspace: WorkspaceKey) => boolean
   log?: (line: string) => void
   /**
    * Arm a one-shot timer; returns its canceller. Injected so a test can drive
@@ -195,18 +216,22 @@ export function createDefaultVersionRepointHandler(
     // No previous default means no socket can have resolved the alias to a
     // concrete version, so there is nothing bound to move. Invalidating was
     // still worth doing: a CONCRETE entry for this landscape can exist.
-    const armed = previousVersionId !== null && !pending.has(`${landscapeId}/${previousVersionId}`)
+    const armed = previousVersionId !== null
     if (armed) {
-      const key = `${landscapeId}/${previousVersionId as string}`
+      const key = `${landscapeId}/${previousVersionId}`
+      // Left twice within the delay: the wait starts again at the LAST change,
+      // whose alias caches are the ones to outlive. Going back and forth faster
+      // than the delay puts the drain off until it stops.
+      pending.get(key)?.()
       const cancel = schedule(() => {
         pending.delete(key)
+        const left = { landscapeId, versionId: previousVersionId }
         let drainedSockets = 0
+        let ownedAtDrain: boolean | null = null
         let error: string | null = null
         try {
-          drainedSockets = deps.drainSockets(
-            { landscapeId, versionId: previousVersionId as string },
-            DRAIN_REASON,
-          )
+          drainedSockets = deps.drainSockets(left, DRAIN_REASON)
+          ownedAtDrain = deps.owns(left)
         } catch (err) {
           // A throw here is on a TIMER, so it would take the process down
           // rather than the request that caused it — and the repoint itself
@@ -219,6 +244,7 @@ export function createDefaultVersionRepointHandler(
           previousVersionId,
           versionId,
           drainedSockets,
+          ownedAtDrain,
           error,
         }))
       }, REPOINT_RESIDUAL_DRAIN_DELAY_MS)
@@ -234,7 +260,8 @@ export function createDefaultVersionRepointHandler(
       // The drain is DEFERRED, so this line cannot carry its count and must not
       // pretend to: it reports what was armed. The count arrives on
       // `sync.cell.default_version_drained`, and its absence is itself a fact —
-      // a repoint with no matching drain line means the process went away first.
+      // a repoint with no matching drain line means the process went away first,
+      // or the same version was left again within the delay (one drain for both).
       drainArmed: armed,
       drainDelayMs: armed ? REPOINT_RESIDUAL_DRAIN_DELAY_MS : null,
     }))

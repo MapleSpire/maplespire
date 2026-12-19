@@ -99,8 +99,8 @@ export async function resolveWorkspaceRoute(
  * touches `status` is scoped `WHERE kind = 'draft'` (`draft/applyMerge.ts`,
  * `landscapes.ts`), and `createDraft` sets
  * `parent_version_id` to the landscape's
- * `default_version_id`, which is never a draft. So the parent this returns is
- * always `active`, and `resolveWorkspaceRoute` — which DOES filter on
+ * `default_version_id`, normally an ordinary version. So the parent this
+ * returns is normally `active`, and `resolveWorkspaceRoute` — which DOES filter on
  * `status = 'active'` — resolves it.
  *
  * ## It throws rather than returning null on a database failure
@@ -176,8 +176,8 @@ export async function resolveMergeParentWorkspace(
 export type MergeParentResolver = typeof resolveMergeParentWorkspace
 
 /**
- * THE LANDSCAPE DEFAULT READ — where `POST /drafts` and `POST /versions` are
- * placed.
+ * THE LANDSCAPE DEFAULT READ — where `POST /drafts`, `POST /versions` and the
+ * change of default version are placed.
  *
  * Two answers, not three: a landscape with no row, or with a NULL default, is
  * `unresolved`, and the router hands the request back to Express. That is safe
@@ -186,7 +186,8 @@ export type MergeParentResolver = typeof resolveMergeParentWorkspace
  * returns null on a missing landscape and opens an UNFENCED scope on a null
  * default (a legacy shape with no lease-able key), and both handlers answer
  * 404 — neither calls `ensureCanonicalWorkspaceRoot`, so there is no
- * `unplaceable` case here as there is for the merge.
+ * `unplaceable` case here as there is for the merge. The change of default does
+ * write on a NULL default: it leaves no version, so any cell may serve it.
  *
  * Like `resolveMergeParentWorkspace`, this throws on a database failure rather
  * than folding it into `unresolved`: a `catch` here would convert every
@@ -243,9 +244,10 @@ const DEFAULT_ROUTE_BURST_CACHE_TTL_MS = 500
 /**
  * The hard ceiling on how long ANY process in this deployment may keep a
  * `current` alias warm. Exported because a repoint has to outlast the caches it
- * cannot reach: `syncCells/routerMain.ts` runs its own resolver in its own
- * process, so `invalidate()` below is local by construction, and the only bound
- * that holds across the process line is this number. See
+ * cannot reach: `invalidate()` below is local by construction, and the only bound
+ * that holds across the process line is this number. The standalone router keeps
+ * a directory instead of this cache; its own bound is tested against this one
+ * (`workspaceDirectory.test.ts`). See
  * `REPOINT_RESIDUAL_DRAIN_DELAY_MS` (`defaultVersionRepoint.ts`), which is
  * derived from it rather than restating it.
  */

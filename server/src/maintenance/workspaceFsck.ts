@@ -115,6 +115,8 @@ export const FSCK_CHECKS = {
   'static-allow-list-growth': 'The static allow-list (the GC retention set) holds no more dead rows than live documents.',
   // the static baseline table is the complete baseline.
   'static-baseline-complete': 'A summary workspace\'s static baseline table is seeded, and a witness of its CURRENT seed found it equal to its base documents.',
+  // an in-process compaction pass refused for memory.
+  'static-compaction-fits': 'The last static baseline compaction pass was not refused `too-large`: its fold fits in the sync server\'s memory.',
   // the model-epoch design, design §7.4 (`modelEpochFsck.ts`).
   ...MODEL_EPOCH_FSCK_CHECKS,
 } as const
@@ -662,6 +664,15 @@ export interface StructureCheckInput {
       differing: number
     } | null
     lastAttempt: { outcome: string; reason: string | null } | null
+  } | null
+  /**
+   * the last row of `read_model_static_compaction_runs` (one
+   * per workspace, overwritten by each pass, `report` or `apply`); null
+   * inside when no pass ever ran. The whole field null when the table could
+   * not be read.
+   */
+  staticCompaction?: {
+    lastRun: { mode: string; outcome: string; reason: string | null; ageMs: number } | null
   } | null
   /**
    * Every allow-list row of this workspace with its kind and whether its
@@ -2067,6 +2078,36 @@ export function checkWorkspaceStructure(input: StructureCheckInput): {
     }
   }
 
+  // ── static-compaction-fits ────────────────────────────────
+  // An in-process `apply` that would not fit in the sync server's memory is
+  // refused `too-large` rather than run (an out-of-memory there takes live
+  // sync down). The refusal is safe but not a pass: the overlay chain the
+  // fold would have shortened keeps growing, so it is a finding, never
+  // silence. Judged on the LAST pass only: a later `report` pass overwrites
+  // the row and plans nothing to refuse.
+  const compactionFacts = input.staticCompaction
+  if (input.staticSource === null) {
+    skip('static-compaction-fits', 'ordinary workspace: there is no static baseline compaction')
+  } else if (input.staticBaseVersionId === undefined || compactionFacts === undefined) {
+    skip('static-compaction-fits', 'the static compaction facts were not gathered')
+  } else if (input.staticBaseVersionId !== null) {
+    skip('static-compaction-fits', 'sparse draft workspace: it reads its base version\'s baseline')
+  } else if (compactionFacts === null) {
+    skip('static-compaction-fits', 'the static compaction facts could not be read')
+  } else {
+    ran('static-compaction-fits')
+    const last = compactionFacts.lastRun
+    if (last?.outcome === 'too-large') {
+      findings.push({
+        check: 'static-compaction-fits',
+        severity: 'degraded',
+        detail: `the static baseline compaction was refused too-large ${hours(last.ageMs)} h ago: ${last.reason ?? 'no reason recorded'}. `
+          + 'Nothing was changed; the listed overlay chain is not shortened and keeps growing. An out-of-process catch-up does not exist yet.',
+        documentUrl: input.rootUrl,
+      })
+    }
+  }
+
   // ── static-allow-list-growth ──────────────────────────────────
   // `read_model_static_documents` only grows (the reaper is its one pruner,
   // segments only), and GC marks the WHOLE list as reachable on a static
@@ -2430,6 +2471,7 @@ export async function gatherStaticPlaneFacts(
   coldBuild: NonNullable<StructureCheckInput['staticColdBuild']> | null
   allowList: { documentId: string; kind: string; present: boolean }[] | null
   baseline: NonNullable<StructureCheckInput['staticBaseline']> | null
+  compaction: NonNullable<StructureCheckInput['staticCompaction']> | null
 }> {
   const tolerateMissing = async <T>(read: () => Promise<T>): Promise<T | null> => {
     try {
@@ -2529,7 +2571,21 @@ export async function gatherStaticPlaneFacts(
     lastAttempt: baselineRow.attempt_outcome === null ? null
       : { outcome: baselineRow.attempt_outcome, reason: baselineRow.attempt_reason },
   }
-  return { uncoveredWatermarkIds, coldBuild, allowList, baseline }
+  // the static-plane ageing work.
+  const compactionRows = await tolerateMissing(async () => (await db.query<{
+    mode: string; outcome: string; reason: string | null; age_ms: string
+  }>(
+    `SELECT mode, outcome, reason, (extract(epoch FROM now() - finished_at) * 1000)::bigint::text AS age_ms
+       FROM read_model_static_compaction_runs WHERE landscape_id = $1 AND version_id = $2`,
+    [key.landscapeId, key.versionId],
+  )).rows)
+  const compaction = compactionRows === null ? null : {
+    lastRun: compactionRows[0] ? {
+      mode: compactionRows[0].mode, outcome: compactionRows[0].outcome, reason: compactionRows[0].reason,
+      ageMs: Math.max(0, Number(compactionRows[0].age_ms)),
+    } : null,
+  }
+  return { uncoveredWatermarkIds, coldBuild, allowList, baseline, compaction }
 }
 
 /**
@@ -3008,6 +3064,7 @@ export async function fsckWorkspace(
     staticColdBuildQueueOn: staticColdBuildQueueEnabled(),
     staticAllowList: staticPlane?.allowList ?? null,
     staticBaseline: staticPlane?.baseline ?? null,
+    staticCompaction: staticPlane?.compaction ?? null,
   })
 
   // the model epoch checks.

@@ -54,7 +54,7 @@ function pools(unlockAnswer: boolean) {
 
 const run = ({ db, lockDb }: { db: Pool; lockDb: Pool }) => applyStaticBaselineCompaction({
   db, lockDb, storage: {} as never, repo: {} as Repo, workspace: { landscapeId: 'l', versionId: 'v' },
-  staticFence: () => (() => (async () => undefined) as never) as never, recoverOnly: true,
+  staticFence: () => (() => (async () => undefined) as never) as never, recoverOnly: true, release: async () => false,
 })
 
 describe('QA6: the r3 delta of the static baseline compaction pass', () => {

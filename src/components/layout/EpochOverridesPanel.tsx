@@ -81,6 +81,10 @@ function StatusNote({ status, row }: { status: RowStatus | undefined; row: Overr
     return <span className="block text-[11px] text-fg-muted">{t('epochs.overrides.needs', { object: status.entityIds.map(entityName).join(', ') })}</span>
   }
   if (status.kind === 'unsupported') return <span className="block text-[11px] text-fg-muted">{t('epochs.overrides.unsupported')}</span>
+  if (status.kind === 'elsewhere') {
+    const diagram = useModelStore.getState().diagrams.find((d) => d.id === status.diagramId)?.name
+    return <span data-testid={`override-elsewhere-${row.id}`} className="block text-[11px] font-medium text-warning-text">{diagram ? t('epochs.overrides.elsewhere', { diagram }) : t('epochs.overrides.elsewhereUnnamed')}</span>
+  }
   return null
 }
 
@@ -115,6 +119,10 @@ export function EpochOverridesPanel() {
   const objects = useModelStore((s) => s.objects)
   const connections = useModelStore((s) => s.connections)
   const modelGroups = useModelStore((s) => s.groups)
+  // a comment or flow of another diagram becomes ready when it opens.
+  const modelComments = useModelStore((s) => s.comments)
+  const modelFlows = useModelStore((s) => s.flows)
+  const openDiagramId = useModelStore((s) => s.currentDiagramId)
   const groups = useMemo(() => groupByEntity(rows), [rows])
   const besideInspector = useUIStore((s) => s.rightSidebarOpen)
   const listOpen = useUIStore((s) => s.leftSidebarOpen)
@@ -152,7 +160,7 @@ export function EpochOverridesPanel() {
 
   // The replica moves under the panel (another user's edit lands): the
   // "changed since" marks follow it while the panel is open.
-  useEffect(() => { if (panelOpen) recomputeStatuses() }, [panelOpen, objects, connections, modelGroups])
+  useEffect(() => { if (panelOpen) recomputeStatuses() }, [panelOpen, objects, connections, modelGroups, modelComments, modelFlows, openDiagramId])
 
   // Into the panel when it opens; back to the pill when Escape closed it.
   useEffect(() => {

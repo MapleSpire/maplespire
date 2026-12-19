@@ -84,6 +84,9 @@
         "offline": "Offline",
         "error": "Sync error",
         "synced": "Synced",
+        "review": "Edits to review",
+        "reviewTitle_one": "{{count}} of your edits was kept out of the new default version. Click to review it.",
+        "reviewTitle_other": "{{count}} of your edits were kept out of the new default version. Click to review them.",
         "localFallback": "Local content — server unavailable"
       },
       "viewOnly": "View only",

@@ -27,6 +27,7 @@ import { ensureTagSchema } from '../tags/schema.js'
 import { ensureTechnologySchema } from '../technologies/schema.js'
 import { initSchema } from '../db.js'
 import type { Migration } from './migrations.js'
+import { addVersionsRootUrlUnique } from './versionsRootUrlUnique.js'
 
 /**
  * The migration list, in application order.
@@ -177,6 +178,21 @@ export function schemaMigrations(pool: Pool): Migration[] {
       transactional: false,
       run: async (client) => {
         await dropStaticEntityDeltas(client)
+      },
+    },
+    {
+      // `versions.root_url` UNIQUE, only after the fsck
+      // `shared-root` park check reads zero twins under a lock that holds
+      // writers off until the constraint exists. With a twin it THROWS and
+      // deletes nothing; the boot does not start until the twin is removed.
+      // A lock wait past its bound DEFERS to the next boot instead of failing
+      // it. REPEATABLE (a catalogue lookup once the constraint exists) so a
+      // deferral is retried; transactional, so the check and the constraint
+      // commit together (`versionsRootUrlUnique.ts`).
+      id: '0010-versions-root-url-unique',
+      repeatable: true,
+      run: async (client) => {
+        await addVersionsRootUrlUnique(client)
       },
     },
   ]

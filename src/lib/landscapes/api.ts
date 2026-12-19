@@ -91,6 +91,9 @@ export async function createVersion(
   return ((await res.json()) as { version: VersionInfo }).version
 }
 
+/** `workspaceStore.error` value the menu translates (like `version-preparing`). */
+export const DEFAULT_VERSION_UNCONFIRMED = 'default-version-unconfirmed'
+
 export async function setDefaultVersion(landscapeId: string, versionId: string): Promise<void> {
   const res = await apiFetch(
     `${API_BASE}/api/landscapes/${encodeURIComponent(landscapeId)}/default-version`,
@@ -100,6 +103,9 @@ export async function setDefaultVersion(landscapeId: string, versionId: string):
       body: JSON.stringify({ versionId }),
     }
   )
+  // Retryable, and possibly applied: a relayed write that ran past its deadline
+  // is answered 503 while the owner finishes it. The caller reloads the list.
+  if (res.status === 503) throw new Error(DEFAULT_VERSION_UNCONFIRMED)
   if (!res.ok) throw new Error(await errorMessage(res, 'set default version'))
 }
 

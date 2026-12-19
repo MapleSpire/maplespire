@@ -17,6 +17,7 @@ import type { WorkspaceKey } from '../rbac/docScope.js'
 import type { MetricSample } from '../runtime/metrics.js'
 import type { SyncCellOwnership } from './ownership.js'
 import { requestWorkspaceOwnerJson, ROUTED_WRITE_HEADER_DEADLINE_MS } from './httpProxy.js'
+import type { OwnerJsonAnswer } from './httpProxy.js'
 import { decideWorkspaceRoute, parseWorkspaceHttpRoute } from './workspaceHttpRoute.js'
 import type { WorkspaceRouteDecision } from './workspaceHttpRoute.js'
 import {
@@ -27,7 +28,7 @@ import {
 import type { LandscapeDefaultResolver, MergeParentResolver, WorkspaceRouteResolver } from './workspaceRoute.js'
 
 /**
- * THE TOOL-CALL RELAY: a bootstrap tool decided INSIDE the agent loop reaches
+ * THE TOOL-CALL RELAY: a write tool decided INSIDE the agent loop reaches
  * the owner of its key, and the conversation does not move.
  *
  * ## Why
@@ -76,8 +77,9 @@ import type { LandscapeDefaultResolver, MergeParentResolver, WorkspaceRouteResol
  * An owner that cannot be reached reads `workspace owner unavailable`, the
  * text the proxy's `fail` writes; a placement chain that THROWS (a database
  * or Redis failure while deciding) reads `workspace routing unavailable`, the
- * text the middleware's own catch writes. The relaying cell never invents a
- * wording.
+ * text the middleware's own catch writes. The relaying cell never invents
+ * the cause; `executeAiTool` appends what the caller may do next, because a
+ * tool result carries a text only, not the door's `retryable` member.
  *
  * ## What it does NOT relay
  *
@@ -85,14 +87,28 @@ import type { LandscapeDefaultResolver, MergeParentResolver, WorkspaceRouteResol
  * are keyed by a lookup; the generic entry places every other name the door
  * serves on its body's workspace. Because this module asks the extractor
  * rather than a list of names, it follows the extractor without a change here.
- * Which calls are worth a hop at all is `executeAiTool`'s decision. `/mcp`
- * installs no relay capability (one workspace per tool call,
- * `splitMcpArgs`) and the direct door installs none either — on the
- * owner it executes, and on a non-owner the middleware has already proxied
- * the request before the handler runs.
+ * Which calls are worth a hop at all is `executeAiTool`'s decision, on the
+ * installer's `calls`. The direct door installs no capability — on the owner
+ * it executes, and on a non-owner the middleware has already proxied the
+ * request before the handler runs. `/mcp` installs one per HTTP request
+ * (`adapters/mcp/http.ts`): its workspace is named inside the JSON-RPC
+ * message, so nothing has routed it before the tool runs.
  */
 
+/**
+ * Which tool calls may hop.
+ *  - `writes` — the agent loops. One request can make dozens of read calls,
+ *    and the cost of a hop per read there is not measured; a read may
+ *    therefore answer from what the landing cell has cached.
+ *  - `all` — `/mcp`. A JSON-RPC call runs one tool, and a read served by a
+ *    cell without the lease can answer the state from before the agent's own
+ *    write, which the agent then repeats.
+ */
+export type AiToolRelayCalls = 'writes' | 'all'
+
 export interface AiToolRelayCapability {
+  /** No default: an adapter that installs the relay says which calls hop. */
+  calls: AiToolRelayCalls
   ownership: () => SyncCellOwnership | null
   ownershipRequired: () => boolean
   /** Read access on the PLACED workspace, as the router checks it — for a
@@ -120,12 +136,12 @@ export interface AiToolRelayCapability {
 
 export type AiToolRelayOutcome =
   /** Not placed, or placed here: execute where it landed. */
-  | { kind: 'local'; reason: 'not-placed' | Extract<WorkspaceRouteDecision, { kind: 'pass-through' }>['reason'] | 'owner' }
+  | { kind: 'local'; reason: 'not-placed' | 'ownerless-read' | Extract<WorkspaceRouteDecision, { kind: 'pass-through' }>['reason'] | 'owner' }
   /** The router's own refusal — what the direct door would have answered. */
-  | { kind: 'refused'; status: number; error: string }
+  | { kind: 'refused'; status: number; error: string; retryable: boolean }
   /** The owner answered; `body` is the door's JSON at `status`. */
   | { kind: 'relayed'; status: number; route: string | null; body: unknown }
-  | { kind: 'owner-unavailable'; reason: string }
+  | { kind: 'owner-unavailable'; reason: Extract<OwnerJsonAnswer, { kind: 'unreachable' }>['reason'] }
   | { kind: 'malformed'; reason: string }
 
 export const AI_TOOL_RELAY_EVENT = 'sync.cell.ai_tool_relay'
@@ -188,7 +204,7 @@ export function aiToolRelayMetricSamples(): MetricSample[] {
   return [
     {
       name: 'maplespire_ai_tool_relays_total',
-      help: 'AI tool calls decided inside the /api/ai/chat or /api/ai/run agent loop that were RELAYED to the owning cell and answered by it, at any status (task B2-10b), by tool — bounded by the registry, since only a name the registry resolved reaches the relay. Non-zero is normal on a multi-partition fleet; on a single-cell deployment it means the loop believes another cell owns a workspace.',
+      help: 'AI tool calls decided inside the /api/ai/chat or /api/ai/run agent loop, or received on /mcp, that were RELAYED to the owning cell and answered by it, at any status, by tool — bounded by the registry, since only a name the registry resolved reaches the relay. Non-zero is normal on a multi-partition fleet; on a single-cell deployment it means the loop believes another cell owns a workspace.',
       type: 'counter',
       values: [...relayedByTool.entries()].map(([tool, value]) => ({ value, labels: { tool } })),
     },
@@ -220,6 +236,7 @@ export async function relayPlacedAiToolCall(call: {
   db: Pool
   relay: AiToolRelayCapability
   tool: string
+  mode: 'read' | 'write'
   workspace: WorkspaceKey
   rawInput: unknown
   signal?: AbortSignal
@@ -258,10 +275,20 @@ export async function relayPlacedAiToolCall(call: {
     routingUnavailable += 1
     console.error('[sync-cell] AI tool relay: route resolution failed:', error)
     console.warn(JSON.stringify({ event: AI_TOOL_RELAY_EVENT, tool, route: 'routing-unavailable', status: 503 }))
-    return { kind: 'refused', status: 503, error: 'workspace routing unavailable' }
+    return { kind: 'refused', status: 503, error: 'workspace routing unavailable', retryable: true }
   }
   if (decision.kind === 'pass-through') return { kind: 'local', reason: decision.reason }
   if (decision.kind === 'owner') return { kind: 'local', reason: 'owner' }
+  // A READ OF A WORKSPACE NO CELL CAN LEASE RUNS WHERE IT LANDED. Placement only
+  // resolves ACTIVE versions, so a merged draft is `workspace-not-found` here,
+  // while `resolveAiToolCtx` has resolved and authorised it. It has no owner to
+  // ask; refusing would make merged drafts unreadable. LIMIT: a copy this cell
+  // cached before another cell's last edits can be older than PostgreSQL, and
+  // nothing evicts it. A write keeps the 404: the storage fence would refuse
+  // it after the caller was told it succeeded.
+  if (call.mode === 'read' && decision.kind === 'refuse' && decision.reason === 'workspace-not-found') {
+    return { kind: 'local', reason: 'ownerless-read' }
+  }
   if (decision.kind === 'refuse') {
     refusedByRouter += 1
     console.warn(JSON.stringify({
@@ -274,7 +301,12 @@ export async function relayPlacedAiToolCall(call: {
         ? { assignedPartition: decision.placement.assignedPartition, localPartition: decision.placement.localPartition }
         : {}),
     }))
-    return { kind: 'refused', status: decision.status, error: String(decision.body.error ?? 'workspace routing refused') }
+    return {
+      kind: 'refused',
+      status: decision.status,
+      error: String(decision.body.error ?? 'workspace routing refused'),
+      retryable: decision.body.retryable === true,
+    }
   }
 
   const answer = await requestWorkspaceOwnerJson({

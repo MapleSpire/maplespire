@@ -142,6 +142,12 @@ export function resolvedWorkspaceFor(ref: WorkspaceRef): WorkspaceBinding | null
   return resolved.get(workspaceRefKey(ref))?.binding ?? null
 }
 
+/** The basis, when it came with a root the server did NOT just name. */
+export function workspaceOfCachedRoot(ref: WorkspaceRef): WorkspaceBinding | null {
+  const entry = resolved.get(workspaceRefKey(ref))
+  return entry?.provenance.from === 'root-cache' ? entry.binding : null
+}
+
 /**
  * The CONCRETE workspace that the documents this session booted for `ref`
  * belong to, or null when that cannot be stated.

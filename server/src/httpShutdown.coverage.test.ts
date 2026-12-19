@@ -154,10 +154,31 @@ function droppedPromises(body: ts.Block): number {
     && ts.isVoidExpression(statement.expression)).length
 }
 
+/** The list above names a factory, not a module: a file that declares its OWN
+ * factory of a listed name answers for that body (the AI door's
+ * `route` dropped its promise under the name of the one that returns it). */
+function localFactoryProblem(name: string, source: ts.SourceFile): string | null {
+  for (const statement of source.statements) {
+    if (ts.isVariableStatement(statement)
+      && statement.declarationList.declarations.some((declaration) => declaration.name.getText(source) === name)) {
+      return `this file's \`${name}\` is not a function declaration, the one form checked here`
+    }
+    if (!ts.isFunctionDeclaration(statement) || statement.name?.text !== name) continue
+    const last = statement.body?.statements.at(-1)
+    if (!last || !ts.isReturnStatement(last) || !last.expression) return `this file's \`${name}\` returns nothing`
+    const problem = isFunction(last.expression)
+      ? handlerProblem(last.expression, source)
+      : isWorkCall(last.expression) ? null : 'it does not return a handler'
+    return problem ? `this file's \`${name}\`: ${problem}` : null
+  }
+  return null
+}
+
 function handlerProblem(handler: ts.Expression, source: ts.SourceFile): string | null {
   if (ts.isCallExpression(handler)) {
     const callee = handler.expression.getText(source)
-    return PROMISE_RETURNING[callee] ? null : `factory \`${callee}(…)\` not listed in PROMISE_RETURNING`
+    if (!PROMISE_RETURNING[callee]) return `factory \`${callee}(…)\` not listed in PROMISE_RETURNING`
+    return localFactoryProblem(callee, source)
   }
   if (ts.isIdentifier(handler)) {
     return PROMISE_RETURNING[handler.text] ? null : `handler \`${handler.text}\` not listed in PROMISE_RETURNING`
@@ -318,6 +339,8 @@ describe('the diagram-definition fixes — every mutating route holds its handle
       ['a Router bound to app', `const app = express.Router()\napp.post('/api/x', async (req, res) => { await work(req) })`],
       ['a router receiver', `router.post('/api/x', async (req, res) => { await work(req) })`],
       ['an unlisted factory', `app.post('/api/x', wrapped(async (req, res) => { await work(req) }))`],
+      ['a local factory under a listed name that drops its promise', `function route(handler) { return (req, res) => { handler(req, res).catch(() => undefined) } }\napp.post('/api/x', route(async (req, res) => { await work(req) }))`],
+      ['a local factory under a listed name, declared as a const', `const route = (handler) => (req, res) => { handler(req, res) }\napp.post('/api/x', route(async (req, res) => { await work(req) }))`],
       // A middleware on EVERY request answers every method.
       ['an inline function mounted with a path-less app.use', `app.use(async (req, res, next) => { if (req.method === 'POST') { await work(req); res.end() } else next() })`],
       ['a named handler mounted with a path-less app.use', `app.use(writeEverything)`],
@@ -342,6 +365,7 @@ describe('the diagram-definition fixes — every mutating route holds its handle
       for (const text of [
         `app.post('/api/x', async (req, res) => { await work(req); res.json({}) })`,
         `app.post('/api/x', route(async (req, res) => { await work(req) }))`,
+        `function route(handler) { return (req, res) => { return handler(req, res).catch(() => undefined) } }\napp.post('/api/x', route(async (req, res) => { await work(req) }))`,
         `app.post('/api/x', (req, res) => { return (async () => { await work(req) })().catch(() => undefined) })`,
         `app.post('/api/x', (req, res) => handle(req, res).catch(() => undefined))`,
         `export function register(app: Express) {\n  app.post('/api/x', async (req, res) => { await work(req) })\n}`,

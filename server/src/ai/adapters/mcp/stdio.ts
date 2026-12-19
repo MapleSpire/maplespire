@@ -16,10 +16,11 @@
  * Local MCP server (stdio) — for agents without remote-MCP support (or that
  * prefer a local process): Claude Code, codex, Gemini CLI, etc.
  *
- * A thin PROXY over the MapleSpire tool REST API — zero business logic here,
- * so local and remote MCP can never diverge: tools come from
+ * A thin PROXY over the MapleSpire tool REST API: tools come from
  * `GET /api/ai/tools?format=mcp`, calls forward to `POST /api/ai/tools/:name`
- * with the configured bearer token.
+ * with the configured bearer token. The one rule it holds itself is which
+ * arguments name the workspace (`core/mcpArgs.ts`): a proxy older than its
+ * server can split the arguments of a newer tool wrongly.
  *
  * Run:
  *   MAPLESPIRE_URL=http://localhost:3001 MAPLESPIRE_TOKEN=bvr_… \
@@ -32,6 +33,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { splitMcpArgs } from '../../core/mcpArgs.js'
 
 /** MAPLESPIRE_URL, parsed once: an http(s) origin plus an optional path prefix. */
 const BASE = parseBaseUrl(process.env.MAPLESPIRE_URL ?? 'http://localhost:3001')
@@ -94,28 +96,24 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
   const name = req.params.name
-  const args = (req.params.arguments ?? {}) as Record<string, unknown>
-  const { landscapeId, versionId, ...input } = args
+  // `{ landscapeId?, versionId?, input }` IS the tool door's body.
+  const body = splitMcpArgs(name, req.params.arguments)
   // Encoded into ONE path segment before it meets the URL: the tool name comes
   // from the MCP client and must never reach the host or add a path segment.
   const toolSegment = encodeURIComponent(name)
   const res = await fetch(apiUrl(`/api/ai/tools/${toolSegment}`), {
     method: 'POST',
     headers: headers(),
-    body: JSON.stringify({
-      input,
-      ...(typeof landscapeId === 'string' ? { landscapeId } : {}),
-      ...(typeof versionId === 'string' ? { versionId } : {}),
-    }),
+    body: JSON.stringify(body),
   })
-  const body = (await res.json().catch(() => ({}))) as { result?: unknown; error?: string }
+  const answer = (await res.json().catch(() => ({}))) as { result?: unknown; error?: string }
   if (!res.ok) {
     return {
-      content: [{ type: 'text' as const, text: body.error ?? `HTTP ${res.status}` }],
+      content: [{ type: 'text' as const, text: answer.error ?? `HTTP ${res.status}` }],
       isError: true,
     }
   }
-  const text = typeof body.result === 'string' ? body.result : JSON.stringify(body.result, null, 1)
+  const text = typeof answer.result === 'string' ? answer.result : JSON.stringify(answer.result, null, 1)
   return { content: [{ type: 'text' as const, text }] }
 })
 

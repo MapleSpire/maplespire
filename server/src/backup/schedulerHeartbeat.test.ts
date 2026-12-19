@@ -49,6 +49,7 @@ describe('the phase budgets, derived from the deployment and never written down'
     // 300 000, and so on — computed once, by hand, on purpose.
     expect(schedulerPhaseBudgets(BUDGET_INPUT)).toEqual({
       starting: 360_000,
+      waiting_for_database: 900_000,
       boot_sweep: 390_000,
       running: 22_200_000,
       sleeping: 86_700_000,
@@ -132,8 +133,8 @@ describe('the heartbeat', () => {
   })
 
   it('emits ONLY the current phase, so `age > budget` matches exactly one pair', () => {
-    // Emitting all five with zeros for the inactive ones would make the rule
-    // compare four healthy pairs beside the one that matters, and a reader of
+    // Emitting all six with zeros for the inactive ones would make the rule
+    // compare five healthy pairs beside the one that matters, and a reader of
     // the firing alert could not tell which phase it came from.
     const { heartbeat } = fixture()
     heartbeat.enter('sleeping')

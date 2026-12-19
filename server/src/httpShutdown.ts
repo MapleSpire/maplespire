@@ -151,8 +151,11 @@ interface InFlightToken {
  * A request is counted from the middleware (mounted first) until it SETTLES:
  *  - a HELD request ({@link hold}: every mutating registration of the app,
  *    `holdMutatingRoutes`; the `route()` wrapper; the cross-cell relay): when
- *    the LAST promise holding it settles, whatever its response or socket did
- *    — the handler stopped running then, not before;
+ *    the LAST promise holding it AND its response have settled. A closed
+ *    socket settles the response, never a handler that still runs. LIMITS: a
+ *    tool the chat's stream still runs after its client left is not held; a
+ *    response still streaming at the deadline, whose handler settled after
+ *    the single `cutUnheld` pass, refuses the step (the leases are kept);
  *  - any other (a read): when its response settles — ended, finished, or its
  *    socket CLOSED. Before that fix the close did not
  *    release it, so a relayed SSE the client dropped (a tab hidden) stayed in
@@ -267,8 +270,8 @@ export class InFlightHandlers {
     }
   }
 
-  /** Count `req` until `running` settles — and until every other hold of it
-   * has (a relay held by the router, then a `route()` behind it). */
+  /** Count `req` until `running` AND its response settle — and until every
+   * other hold of it has (a relay held by the router, then a `route()` behind it). */
   hold<T>(req: unknown, running: Promise<T>): Promise<T> {
     const token = (req as Record<symbol, InFlightToken | undefined>)[IN_FLIGHT]
     if (!token) return running
@@ -278,9 +281,12 @@ export class InFlightHandlers {
     // uncounted. A hold puts it back: the handler runs, so it counts.
     if (!this.open.has(token)) this.open.add(token)
     token.holds += 1
+    // A handler may settle while its response still streams (`/api/ai/chat`
+    // pipes the stream and returns): the response then ends the count, as it
+    // does for a handler that returns nothing, and `cutUnheld` still sees it.
     return running.finally(() => {
       token.holds -= 1
-      if (token.holds === 0) token.end()
+      if (token.holds === 0 && token.responseSettled) token.end()
     })
   }
 

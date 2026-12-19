@@ -21,6 +21,8 @@ import { pool } from '../../db.js'
 import {
   canonicalWorkspaceKey,
   checkWorkspaceAccess,
+  landscapeWriteRefusal,
+  workspaceAccessEnforced,
   workspaceAccessForRequest,
 } from '../../rbac/workspaceGate.js'
 import { resolveRootUrl } from '../../landscapes.js'
@@ -74,18 +76,15 @@ export interface AiToolCtx {
   /** Display author for comments/ADRs created by the assistant. */
   userLabel: string
   session: ModelSession
-  /** Effective-write check on ANOTHER workspace (same staged semantics as
-   * this ctx's own `canWrite`) — workflow tools use it to gate e.g. a draft
-   * merge on the PARENT version's scope. */
-  assertWriteOn: (key: { landscapeId: string; versionId: string }) => Promise<void>
   /**
-   * THE TOOL-CALL RELAY, installed by the adapters whose tool is
-   * chosen DURING a loop — `/api/ai/chat` and `/api/ai/run` — and by nobody
-   * else. With it, `executeAiTool` asks the router's own placement before
-   * running a bootstrap tool and carries the call to the owning cell when the
-   * key belongs to a neighbour; without it, every tool executes where it
-   * landed, which is what the direct door wants (the middleware has already
-   * routed it) and what `/mcp` still does.
+   * THE TOOL-CALL RELAY, installed by the adapters whose workspace the HTTP
+   * router could not read: the two agent loops (`/api/ai/chat`, `/api/ai/run`,
+   * the tool is chosen during the loop) and `/mcp` (the workspace is inside
+   * the JSON-RPC message). With it, `executeAiTool` asks the router's own
+   * placement before running a tool and carries the call to the owning cell
+   * when the key belongs to a neighbour; without it, every tool executes where
+   * it landed, which is what the direct door wants (the middleware has already
+   * routed it).
    */
   relay?: AiToolRelayCapability
 }
@@ -114,6 +113,47 @@ function pseudoReq(identity: AiIdentity | null): Request {
   return (identity ? { auth: identityToClaims(identity) } : {}) as Request
 }
 
+/**
+ * The REST routes' right to change the call's LANDSCAPE, which `canWrite` does
+ * not give: `canWrite` is about the one version or draft the call runs in. With
+ * `parentVersionId`, the rule of a merge: write on that version.
+ *
+ * Reads the ctx's own `db` and identity rather than a callback on it, so a ctx
+ * built without the check cannot exist.
+ */
+export async function assertLandscapeWrite(
+  ctx: Pick<AiToolCtx, 'db' | 'identity' | 'workspace'>,
+  parentVersionId?: string | null,
+): Promise<void> {
+  const { landscapeId } = ctx.workspace
+  const refusal = await landscapeWriteRefusal(ctx.db, pseudoReq(ctx.identity), landscapeId, parentVersionId)
+  if (!refusal) return
+  if (refusal.status !== 403) throw new AiToolError(refusal.error, refusal.status)
+  // Only a caller who can read this workspace has a ctx, so naming its landscape
+  // tells them nothing new; which organization owns it is not said.
+  if (refusal.gate === 'org') {
+    throw new AiToolError(`the organization of this session or token does not own the landscape ${landscapeId}`, 403)
+  }
+  throw new AiToolError(parentVersionId
+    ? `you do not have write access to workspace ${landscapeId}/${parentVersionId}`
+    : `you do not have write access to the landscape ${landscapeId} — write access to one of its versions or drafts is not enough for this tool`, 403)
+}
+
+/**
+ * Whether to OFFER the landscape tools to a model: the same decision, asked
+ * without an attempt. Below stage 'on' the gates refuse nobody, and at 'dual'
+ * they would log a refusal nobody met, so they are not asked. A check that
+ * cannot be made hides nothing: `executeAiTool` is the gate.
+ */
+export async function offersLandscapeWrite(
+  ctx: Pick<AiToolCtx, 'db' | 'identity' | 'workspace' | 'canWrite'>,
+): Promise<boolean> {
+  if (!ctx.canWrite) return false
+  const req = pseudoReq(ctx.identity)
+  if (!workspaceAccessEnforced(req)) return true
+  return (await landscapeWriteRefusal(ctx.db, req, ctx.workspace.landscapeId))?.status !== 403
+}
+
 export interface ResolveCtxOpts {
   /**
    * The REAL repo, and this is the one place it enters.
@@ -131,7 +171,7 @@ export interface ResolveCtxOpts {
   landscapeId?: string
   versionId?: string
   userLabel?: string
-  /** See `AiToolCtx.relay`. Omitted by the direct door and by `/mcp`. */
+  /** See `AiToolCtx.relay`. Omitted by the direct door only. */
   relay?: AiToolRelayInstall
 }
 
@@ -161,17 +201,6 @@ export async function resolveAiToolCtx(opts: ResolveCtxOpts): Promise<AiToolCtx>
   const access = await workspaceAccessForRequest(pool, req, canonical)
   const canWrite = access.enforced ? access.canWrite : true
 
-  const assertWriteOn = async (key: { landscapeId: string; versionId: string }): Promise<void> => {
-    const target = (await canonicalWorkspaceKey(pool, key)) ?? key
-    const a = await workspaceAccessForRequest(pool, req, target)
-    if (a.enforced && !a.canWrite) {
-      throw new AiToolError(
-        `you do not have write access to workspace ${target.landscapeId}/${target.versionId}`,
-        403
-      )
-    }
-  }
-
   return {
     repo: opts.repo,
     db: pool,
@@ -183,7 +212,6 @@ export async function resolveAiToolCtx(opts: ResolveCtxOpts): Promise<AiToolCtx>
     userId: opts.identity?.userId ?? null,
     userLabel: opts.userLabel ?? opts.identity?.label ?? 'AI Assist',
     session: new ModelSession(opts.repo, rootUrl),
-    assertWriteOn,
     // The relay authorises the PLACED workspace the way the middleware does —
     // `checkWorkspaceAccess` on the same claims carrier the gates above read.
     ...(opts.relay

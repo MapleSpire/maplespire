@@ -340,6 +340,9 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       }
       set({ busy: false })
     } catch (err) {
+      // The change may have been applied although its answer was lost: show the
+      // list as it is now. `load` clears the error, so it is set afterwards.
+      await get().load()
       set({ busy: false, error: (err as Error).message })
     }
   },
