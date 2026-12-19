@@ -14,6 +14,7 @@
 
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { useTranslation } from 'react-i18next'
+import { AlignHorizontalJustifyCenter } from 'lucide-react'
 import { useShallow } from 'zustand/shallow'
 import { cn } from '../../lib/utils'
 import { useModelStore, getDiagramIndex } from '../../stores/modelStore'
@@ -26,6 +27,7 @@ import { resolveTheme3d, themeFor3d } from '../../plugins/theme3d'
 import { resolveSceneDecor } from '../../canvas3d/decor/decorSpec'
 import { DecorPopover } from './DecorPopover'
 import { CameraControls } from './CameraControls'
+import { bindScenePreferences } from './scenePreferences'
 import { WebglFallback } from './WebglFallback'
 import { measureCanvasSafeInsets } from './canvasSafeArea'
 import type { Scene3D } from '../../canvas3d'
@@ -147,6 +149,7 @@ export function Canvas3DView({
   const cameraPreset = useUIStore((s) => s.cameraPreset)
   const setCameraPreset = useUIStore((s) => s.setCameraPreset)
   const cameraResetRequestId = useUIStore((s) => s.cameraResetRequestId)
+  const leftSidebarOpen = useUIStore((s) => s.leftSidebarOpen)
   const rightSidebarOpen = useUIStore((s) => s.rightSidebarOpen)
   const setCanvasViewMode = useUIStore((s) => s.setCanvasViewMode)
 
@@ -179,6 +182,7 @@ export function Canvas3DView({
     if (!canvas || !wrap) return
     let disposed = false
     let scene: Scene3D | null = null
+    let unbindPreferences: (() => void) | undefined
 
     import('../../canvas3d')
       .then(({ Scene3D }) => {
@@ -255,6 +259,7 @@ export function Canvas3DView({
 
     function configure(target: Scene3D): void {
       target.batch(() => {
+        unbindPreferences = bindScenePreferences(target)
         target.setResolvedTheme(useThemeStore.getState().resolved)
         target.setReadonly(isReadonly)
         target.setSize(wrap!.clientWidth, wrap!.clientHeight)
@@ -330,6 +335,7 @@ export function Canvas3DView({
     return () => {
       disposed = true
       observer.disconnect()
+      unbindPreferences?.()
       sceneRef.current = null
       if (sharedSceneRef) sharedSceneRef.current = null
       scene?.dispose()
@@ -522,7 +528,7 @@ export function Canvas3DView({
           lives at bottom-3.5; stack above it). Crossfades with the canvas. */}
       <div
         className={cn(
-          'absolute bottom-[60px] z-30 transition-opacity duration-150 motion-reduce:transition-none',
+          'absolute bottom-[68px] z-30 transition-opacity duration-150 motion-reduce:transition-none',
           rightSidebarOpen ? 'right-[338px]' : 'right-3',
           (faded || leaving) && 'pointer-events-none opacity-0'
         )}
@@ -531,6 +537,7 @@ export function Canvas3DView({
           preset={cameraPreset}
           onPresetChange={(p) => setCameraPreset(p, currentDiagramId)}
           onReset={() => sceneRef.current?.resetCamera()}
+          className={leftSidebarOpen && rightSidebarOpen ? 'max-lg:w-[222px] max-lg:justify-center' : undefined}
         >
           {!isReadonly && currentDiagramId && <DecorPopover diagramId={currentDiagramId} />}
           {!isReadonly && currentDiagram?.layouts3d && (
@@ -543,11 +550,12 @@ export function Canvas3DView({
               }}
               title={t('canvasViewChrome.camera.alignTitle')}
               className={cn(
-                'ml-0.5 flex h-8 items-center justify-center rounded-lg px-2.5 text-[11px] font-semibold',
+                'ml-0.5 flex h-8 items-center justify-center rounded-lg px-2.5 text-[11px] font-semibold max-xl:w-8 max-xl:px-0',
                 'text-fg-secondary hover:bg-surface-50'
               )}
             >
-              {t('canvasViewChrome.camera.align')}
+              <AlignHorizontalJustifyCenter aria-hidden="true" className="h-3.5 w-3.5 xl:hidden" />
+              <span className="max-xl:sr-only">{t('canvasViewChrome.camera.align')}</span>
             </button>
           )}
         </CameraControls>

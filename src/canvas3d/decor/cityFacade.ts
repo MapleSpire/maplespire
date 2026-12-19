@@ -13,19 +13,13 @@
 // GNU Affero General Public License for more details.
 
 import * as THREE from 'three'
+import { disposeStudioRelief } from './studioRelief'
 
 /**
- * The CITY FACADE ATLAS — one shared 512-px set of maps (colour, roughness,
- * relief) that dresses every building of the city world, the civic plaza
- * podium under the board and the river, in the SAME program as the desk
- * (MeshStandardMaterial with map + roughnessMap + normalMap + vertex
- * colours — Scene3D's desk material): no shader is linked for it, ever.
- *
- * Why (blind critic, tp2-final-dpr1/city-wide.png): "untextured boxes have
- * no windows or roof detail at mid range". The old window cells were 2-tri
- * planes on near/mid blocks only (~100 triangles a block); the far field had
- * none. A texture costs no triangles, so EVERY block now wears a window grid
- * and floor bands, and the freed triangles fund the roofs.
+ * The shared 512-pixel colour, roughness and normal maps supply the city,
+ * the board podium and the river. On buildings the shader in studioRelief.ts
+ * uses the same UVs to address a separate, higher-resolution Blender bake.
+ * A whole wall still fits in a quad, including on the most distant blocks.
  *
  * Layout (texel coordinates, v = row from the BOTTOM — a DataTexture is not
  * flipped):
@@ -42,14 +36,15 @@ import * as THREE from 'three'
  *
  * A wall maps u across a whole number of bays (≤ 14) of its column and v up
  * a whole number of floors from its variant's ground floor, so a facade is
- * one quad whatever its size. Everything that is not a facade samples ONE
- * plain-white texel (FACADE_WHITE_UV): its vertex colour shows verbatim, the
- * relief there is flat and the roughness is the material's own.
+ * one quad whatever its size. Untextured parts sample FACADE_WHITE_UV.
+ * The neutral strip above the roof also carries a finish index and local
+ * coordinates for mouldings, individual pieces of roof equipment and masonry.
  *
  * Values are sRGB albedo MULTIPLIERS of the vertex tone (a wall ~0.86, a
  * flat roof ~0.7, trims and cornices the plain 1.0).
- * Deterministic (own LCG), built once per page in slices (facadeAtlasSteps)
- * so no task ever holds the main thread for it.
+ * Sunlit scenes and cards use just the 64-pixel strip for paving, water
+ * and neutral texels. The full procedural windows remain available when
+ * the city is built without a sun.
  */
 
 export const FACADE_PX = 512
@@ -105,8 +100,10 @@ export interface FacadeAtlasData {
   normal: Uint8Array
 }
 
-let atlasData: FacadeAtlasData | null = null
-let atlasTex: { map: THREE.DataTexture; roughnessMap: THREE.DataTexture; normalMap: THREE.DataTexture } | null = null
+export type CityAtlas = 'full' | 'strip'
+type CityTextures = { map: THREE.DataTexture; roughnessMap: THREE.DataTexture; normalMap: THREE.DataTexture }
+const atlasData: Partial<Record<CityAtlas, FacadeAtlasData>> = {}
+const atlasTex: Partial<Record<CityAtlas, CityTextures>> = {}
 
 /** Integer hash → [0, 1). */
 function h2(a: number, b: number, c = 0): number {
@@ -269,16 +266,16 @@ function office(t: Texel, bx: number, fy: number, bay: number, floor: number): v
 /** Curtain wall: glass panels on a mullion/transom grid, each panel its own
  * reflection. */
 function tower(t: Texel, bx: number, fy: number, bay: number, floor: number): void {
-  if (bx === 0 || fy === 0) {
+  if (bx <= 1 || fy === 0 || fy === 15) {
     t.r = t.g = t.b = bx === 0 && fy === 0 ? 0.7 : 0.76
     t.rough = 0.5
     if (fy === 0) t.ny = 0.25
     return
   }
   const k = h2(bay, floor, 5)
-  t.r = 0.2 + k * 0.14
-  t.g = 0.25 + k * 0.14
-  t.b = 0.31 + k * 0.14
+  t.r = 0.24 + k * 0.13
+  t.g = 0.29 + k * 0.14
+  t.b = 0.36 + k * 0.14
   if (fy >= 11) {
     t.r += 0.04
     t.g += 0.05
@@ -357,21 +354,21 @@ function texel(x: number, y: number, t: Texel): void {
   else (upper ? tower : office)(t, bx, fy, bay, floor)
 }
 
-/** The atlas, built in ROW STRIPS: each `yield` follows 32 rows (~16 k
- * texels). The city's own sliced build drains it first, so picking the City
- * background never spends one long task on it; the result is cached for the
- * page. */
-export function* facadeAtlasSteps(): Generator<void, FacadeAtlasData, void> {
-  if (atlasData) return atlasData
+/** Yield every 32 rows when the sliced geometry build is the first caller.
+ * A synchronously created card or podium can populate the cache first. */
+export function* facadeAtlasSteps(mode: CityAtlas = 'full'): Generator<void, FacadeAtlasData, void> {
+  if (atlasData[mode]) return atlasData[mode]
   const S = FACADE_PX
-  const color = new Uint8Array(S * S * 4)
-  const rough = new Uint8Array(S * S * 4)
-  const normal = new Uint8Array(S * S * 4)
+  const start = mode === 'strip' ? 2 * COL_PX : 0
+  const width = S - start
+  const color = new Uint8Array(width * S * 4)
+  const rough = new Uint8Array(width * S * 4)
+  const normal = new Uint8Array(width * S * 4)
   const t: Texel = { r: 1, g: 1, b: 1, rough: 1, nx: 0, ny: 0 }
   for (let y = 0; y < S; y++) {
-    for (let x = 0; x < S; x++) {
+    for (let x = start; x < S; x++) {
       texel(x, y, t)
-      const o = (y * S + x) * 4
+      const o = (y * width + x - start) * 4
       color[o] = Math.round(Math.min(1, Math.max(0, t.r)) * 255)
       color[o + 1] = Math.round(Math.min(1, Math.max(0, t.g)) * 255)
       color[o + 2] = Math.round(Math.min(1, Math.max(0, t.b)) * 255)
@@ -390,14 +387,14 @@ export function* facadeAtlasSteps(): Generator<void, FacadeAtlasData, void> {
     if (y % 32 === 31) yield
   }
   // a concurrent drain may have finished first — keep ONE copy
-  if (!atlasData) atlasData = { color, rough, normal }
-  return atlasData
+  atlasData[mode] ??= { color, rough, normal }
+  return atlasData[mode]
 }
 
 /** The atlas data, built synchronously when no sliced build ran first. */
-export function facadeAtlasData(): FacadeAtlasData {
-  if (atlasData) return atlasData
-  const it = facadeAtlasSteps()
+export function facadeAtlasData(mode: CityAtlas = 'full'): FacadeAtlasData {
+  if (atlasData[mode]) return atlasData[mode]
+  const it = facadeAtlasSteps(mode)
   for (;;) {
     const r = it.next()
     if (r.done) return r.value
@@ -405,7 +402,11 @@ export function facadeAtlasData(): FacadeAtlasData {
 }
 
 function dataTex(arr: Uint8Array, srgb: boolean): THREE.DataTexture {
-  const tex = new THREE.DataTexture(arr, FACADE_PX, FACADE_PX, THREE.RGBAFormat)
+  const width = arr.length / (4 * FACADE_PX)
+  const tex = new THREE.DataTexture(arr, width, FACADE_PX, THREE.RGBAFormat)
+  // Preserve the original UVs of every mesh, including the podium.
+  tex.repeat.x = FACADE_PX / width
+  tex.offset.x = 1 - tex.repeat.x
   // u stays inside one column (clamped); v climbs floors (repeats)
   tex.wrapS = THREE.ClampToEdgeWrapping
   tex.wrapT = THREE.RepeatWrapping
@@ -418,20 +419,17 @@ function dataTex(arr: Uint8Array, srgb: boolean): THREE.DataTexture {
   return tex
 }
 
-/** The three shared maps (one upload per page). */
-export function cityFacadeTextures(): { map: THREE.DataTexture; roughnessMap: THREE.DataTexture; normalMap: THREE.DataTexture } {
-  if (atlasTex) return atlasTex
-  const d = facadeAtlasData()
-  atlasTex = { map: dataTex(d.color, true), roughnessMap: dataTex(d.rough, false), normalMap: dataTex(d.normal, false) }
-  return atlasTex
+/** Share all three maps between meshes using the same atlas layout. */
+export function cityFacadeTextures(mode: CityAtlas = 'full'): CityTextures {
+  if (atlasTex[mode]) return atlasTex[mode]
+  const d = facadeAtlasData(mode)
+  atlasTex[mode] = { map: dataTex(d.color, true), roughnessMap: dataTex(d.rough, false), normalMap: dataTex(d.normal, false) }
+  return atlasTex[mode]
 }
 
-/** Dress a city material with the atlas: the desk's exact feature set (map +
- * roughness map + normal map; the vertex colours are the caller's), so the
- * city links the program the desk already linked. `relief` is a uniform. */
-export function dressCityMaterial(mat: THREE.Material, relief = 0.7): void {
+export function dressCityMaterial(mat: THREE.Material, mode: CityAtlas, relief = 0.7): void {
   if (!(mat instanceof THREE.MeshStandardMaterial)) return
-  const t = cityFacadeTextures()
+  const t = cityFacadeTextures(mode)
   mat.map = t.map
   mat.roughnessMap = t.roughnessMap
   mat.normalMap = t.normalMap
@@ -441,11 +439,15 @@ export function dressCityMaterial(mat: THREE.Material, relief = 0.7): void {
 
 /** Drop the shared maps (scene dispose); the data stays for the next scene. */
 export function disposeCityFacadeTextures(): void {
-  if (!atlasTex) return
-  atlasTex.map.dispose()
-  atlasTex.roughnessMap.dispose()
-  atlasTex.normalMap.dispose()
-  atlasTex = null
+  disposeStudioRelief()
+  for (const mode of ['strip', 'full'] as const) {
+    const cached = atlasTex[mode]
+    if (!cached) continue
+    cached.map.dispose()
+    cached.roughnessMap.dispose()
+    cached.normalMap.dispose()
+    delete atlasTex[mode]
+  }
 }
 
 /** Set every vertex of `geo` to the plain-white texel (or another single
@@ -478,16 +480,17 @@ export function facadeBoxUV(
   /** First floor shown at the foot (1 = start above the ground-floor row —
    * a rooftop storey has no shopfront or door). */
   startFloor = 0,
+  startBay = 0,
 ): void {
   const uv = box.getAttribute('uv') as THREE.BufferAttribute
   const o = FACADE_STYLE_ORIGIN[style]
-  const u0 = o.u0
+  const u0 = o.u0 + startBay * FACADE_BAY_U
   const fl = Math.max(1, Math.min(FACADE_STYLE_FLOORS - startFloor, Math.round(floors)))
   const v0 = o.v0 + startFloor * FACADE_FLOOR_V
   const R = FACADE_ROOF_UV
   for (let face = 0; face < 6; face++) {
     const fw = face < 2 ? d : w
-    const bays = Math.max(1, Math.min(FACADE_COL_BAYS, Math.round(fw / bayW)))
+    const bays = Math.max(1, Math.min(FACADE_COL_BAYS - startBay, Math.round(fw / bayW)))
     for (let k = 0; k < 4; k++) {
       const i = face * 4 + k
       if (face === 2) uv.setXY(i, R.u0 + uv.getX(i) * (R.u1 - R.u0), R.v0 + uv.getY(i) * (R.v1 - R.v0))

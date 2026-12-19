@@ -34,16 +34,25 @@ export const cyberpunkSkin: SkinConfig = {
     bg: '#0B0B0F',
     grid: '#1A1A22',
   },
-  // 3D board (declarative layer): night-city slab with a neon
-  // underglow instead of a natural shadow, under a deep vertical-gradient sky.
+  // A graphite instrument panel with warm key light and cool reflections.
   three: {
-    floorBg: '#0E0E15',
-    floorGrid: '#232336',
-    floorBorder: '#31314A',
-    shadowColor: 'rgba(0, 240, 255, 0.16)',
+    floorBg: '#544F50',
+    floorGrid: '#211C22',
+    floorBorder: '#686163',
+    shadowColor: 'rgba(14, 8, 19, 0.50)',
     environment: {
       background: { top: '#14141F', bottom: '#040407' },
       shading: { wallMix: 1.25 },
+      lighting: {
+        preset: 'studio',
+        exposure: 1.05,
+        sun: { color: '#FFD7A8', intensity: 2.42, azimuthDeg: -126, elevationDeg: 36 },
+        ambient: { skyColor: '#CABDF9', groundColor: '#8D668E', intensity: .36 },
+        ibl: { intensity: .25 },
+        shadows: { enabled: true, opacity: .9, mapSize: 2048 },
+        material: { roughness: .48, metalness: .12, clearcoat: .35 },
+        bloom: { strength: .36, threshold: 1 },
+      },
     },
   },
   objects: {

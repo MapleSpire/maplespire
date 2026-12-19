@@ -27,6 +27,7 @@ import { ViewerCanvas } from './ViewerCanvas'
 import { ViewerDetailsPanel } from './ViewerDetailsPanel'
 import { ViewerFlowPanel } from './ViewerFlowPanel'
 import { CameraControls } from '../components/diagram/CameraControls'
+import { useScenePlayback } from '../components/diagram/scenePreferences'
 import { ViewerPerspectiveBar } from './ViewerPerspectiveBar'
 import type { Scene3D } from '../canvas3d'
 import { useThemeStore } from '../stores/themeStore'
@@ -145,11 +146,9 @@ export function ShareViewer({ token, mode }: ShareViewerProps) {
   const [view, setView] = useState<'2d' | '3d'>(() => (readUrlViewMode() === '3d' ? '3d' : '2d'))
   const [cameraPreset, setCameraPreset] = useState<'tilt' | 'iso'>('iso')
   const [cameraResetSignal, setCameraResetSignal] = useState(0)
-  // Showcase mode: slow auto-orbit for presentations/embeds. The toggle
-  // is hidden under reduced motion (Scene3D.setShowcase also no-ops there).
+  // Retain the requested orbit while playback is paused.
   const [showcase, setShowcase] = useState(false)
-  const reducedMotion =
-    typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  const { playing, reduced } = useScenePlayback()
   const engineRef = useRef<CanvasEngine | null>(null)
   const sceneRef = useRef<Scene3D | null>(null)
   const onRendererReady = useCallback(() => {
@@ -280,7 +279,7 @@ export function ShareViewer({ token, mode }: ShareViewerProps) {
       view={allow3d ? view : '2d'}
       cameraPreset={cameraPreset}
       cameraResetSignal={cameraResetSignal}
-      showcase={showcase}
+      showcase={showcase && playing}
       onExitTo2d={() => setView('2d')}
     />
   )
@@ -389,14 +388,15 @@ export function ShareViewer({ token, mode }: ShareViewerProps) {
           : 'right-[308px]',
       )}
     >
-      {!reducedMotion && (
+      {!reduced && (
         <button
           data-testid="viewer-showcase"
+          disabled={!playing}
           aria-pressed={showcase}
           onClick={() => setShowcase((s) => !s)}
-          title={t('view3d.showcase.toggle')}
+          title={playing ? t('view3d.showcase.toggle') : t('canvasViewChrome.camera.play')}
           className={
-            'ml-0.5 flex h-8 w-8 items-center justify-center rounded-lg transition-colors ' +
+            'ml-0.5 flex h-8 w-8 items-center justify-center rounded-lg transition-colors disabled:opacity-50 ' +
             (showcase ? 'bg-inverse text-on-inverse' : 'text-fg-secondary hover:bg-surface-50')
           }
         >
@@ -503,6 +503,7 @@ export function ShareViewer({ token, mode }: ShareViewerProps) {
           sceneRef={sceneRef}
           leftSidebarOpen={flowSidebarOpen}
           rightSidebarOpen={detailsSidebarOpen}
+          cameraVisible={allow3d && view === '3d'}
           rendererVersion={rendererVersion}
         />
       </div>

@@ -13,11 +13,13 @@
 // GNU Affero General Public License for more details.
 
 import * as THREE from 'three'
+import { miniatureMesh } from './miniatureMesh'
+import { dressPlanting } from './foliage'
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { CAMERA_PRESETS } from '../presets'
 import type { PlacedProp } from './placement'
 import type { DecorPackMeta } from './registry'
-import { decorAsset, decorAssetsVersion } from './glbAssets'
+import { assetForProp, decorAsset, type DecorAsset } from './glbAssets'
 
 /**
  * Decor mesh construction: ONE InstancedMesh per archetype (voxel-scatter
@@ -282,7 +284,7 @@ function bandYaw(rotY: number, band: { centres: readonly number[]; spread: numbe
 // layered trees. Deterministic, dependency-free, and swap-compatible with a
 // future GLB pack behind the same archetype ids.
 
-const geomCache = new Map<string, ArchetypeGeom>()
+const geomCache = new Map<string, ArchetypeGeom & { asset: DecorAsset | null }>()
 
 /** Bake a flat color into a part (pre-merge). */
 function tint(geo: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
@@ -441,106 +443,15 @@ function personGeom(pose: PersonPose): THREE.BufferGeometry {
     // the B variant (other shirt, other lean) breaks the clone read
     one(0, CLAY.shirtB, -0.05, 'stand')
   } else if (pose === 'walking') {
-    one(0, CLAY.shirtA, 0, 'walk')
+    one(0, '#587970', 0, 'walk')
   } else if (pose === 'carrying') {
-    one(0, CLAY.shirtB, 0, 'carry')
+    one(0, '#BA7837', 0, 'carry')
   } else {
     one(0, pose === 'pointing' ? CLAY.shirtB : CLAY.shirtA, pose === 'standing' ? 0.03 : 0, pose === 'pointing' ? 'point' : 'stand')
   }
   return mergeParts(parts)
 }
 
-function serverRackGeom(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [tint(new THREE.BoxGeometry(16, 25, 10), CLAY.chassis)]
-  parts[0].translate(0, 13.5, 0)
-  // slot blades on the front face + accent LED strip
-  for (let i = 0; i < 5; i++) {
-    const blade = tint(new THREE.BoxGeometry(13, 2.2, 0.9), CLAY.slot)
-    blade.translate(0, 5.5 + i * 4.2, 5.2)
-    parts.push(blade)
-  }
-  const led = tint(new THREE.BoxGeometry(1.4, 18, 0.5), CLAY.accent)
-  led.translate(-6.2, 13.5, 5.3)
-  parts.push(led)
-  const feet = tint(new THREE.BoxGeometry(17, 1, 11), CLAY.slot)
-  feet.translate(0, 0.5, 0)
-  parts.push(feet)
-  return mergeParts(parts)
-}
-
-function cableSpoolGeom(): THREE.BufferGeometry {
-  const parts = [
-    tint(new THREE.CylinderGeometry(8, 8, 1.8, 18), CLAY.wood),
-    tint(new THREE.CylinderGeometry(4.2, 4.2, 7.4, 14), CLAY.woodDark),
-    // wound cable — its own deep cocoa, NOT CLAY.accent: the torus is the
-    // biggest orange mass in frame and would compete with the UI accent; the
-    // rack's LED sliver keeps the accent
-    tint(new THREE.TorusGeometry(5.6, 1.5, 8, 20), '#B8663A'),
-    tint(new THREE.CylinderGeometry(8, 8, 1.8, 18), CLAY.wood),
-  ]
-  parts[0].translate(0, 0.9, 0)
-  parts[1].translate(0, 5.5, 0)
-  parts[2].rotateX(Math.PI / 2)
-  parts[2].translate(0, 5.5, 0)
-  parts[3].translate(0, 10.1, 0)
-  return mergeParts(parts)
-}
-
-function crateGeom(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [tint(new THREE.BoxGeometry(13, 10.5, 13), CLAY.crate)]
-  parts[0].translate(0, 5.25, 0)
-  const lid = tint(new THREE.BoxGeometry(14, 1.4, 14), CLAY.crateEdge)
-  lid.translate(0, 11.2, 0)
-  parts.push(lid)
-  for (const dz of [-6.2, 6.2]) {
-    const rib = tint(new THREE.BoxGeometry(14, 1.6, 1.6), CLAY.crateEdge)
-    rib.translate(0, 3, dz)
-    parts.push(rib)
-  }
-  return mergeParts(parts)
-}
-
-function treeGeom(tall: boolean): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = []
-  const trunk = tint(new THREE.CylinderGeometry(1.5, 2.1, tall ? 10 : 6, 10), CLAY.trunk)
-  trunk.translate(0, tall ? 5 : 3, 0)
-  parts.push(trunk)
-  if (tall) {
-    // layered conifer: three cones, darker toward the base
-    const tiers: [number, number, number, string][] = [
-      [7.2, 8, 11, CLAY.leafB],
-      [5.6, 7, 17, CLAY.leafA],
-      [3.8, 6.5, 22.5, CLAY.leafB],
-    ]
-    for (const [r, h, y, col] of tiers) {
-      const cone = tint(new THREE.ConeGeometry(r, h, 12), col)
-      cone.translate(0, y, 0)
-      parts.push(cone)
-    }
-  } else {
-    const crownA = tint(new THREE.SphereGeometry(7.2, 14, 12), CLAY.leafA)
-    crownA.translate(0, 11.5, 0)
-    const crownB = tint(new THREE.SphereGeometry(4.6, 12, 10), CLAY.leafB)
-    crownB.translate(3.4, 14.6, 1.8)
-    parts.push(crownA, crownB)
-  }
-  return mergeParts(parts)
-}
-
-function planterGeom(): THREE.BufferGeometry {
-  const parts = [
-    tint(new THREE.CylinderGeometry(5.2, 4.2, 4.8, 14), CLAY.pot),
-    tint(new THREE.TorusGeometry(5, 0.8, 8, 16), CLAY.crateEdge),
-    tint(new THREE.SphereGeometry(5.2, 12, 10), CLAY.leafA),
-    tint(new THREE.SphereGeometry(3.4, 10, 8), CLAY.leafB),
-  ]
-  parts[0].translate(0, 2.4, 0)
-  parts[1].rotateX(Math.PI / 2)
-  parts[1].translate(0, 4.8, 0)
-  parts[2].translate(0, 8.2, 0)
-  parts[3].translate(2.6, 10.4, 1.4)
-  return mergeParts(parts)
-}
 
 // ── workbench props (desk zone) — REAL-scale objects beside the maquette ──
 
@@ -1481,13 +1392,12 @@ function flattenCapNormals(geo: THREE.BufferGeometry, axis: 'x' | 'y' | 'z'): TH
 // `size`. Every footprint, clearance and scatter rule written against
 // LEAF_RADIUS therefore holds unchanged for the new blade.
 
-let unitBladeCache: { version: number; geometry: THREE.BufferGeometry; zMin: number; zMax: number } | null = null
+let unitBladeCache: { asset: DecorAsset; geometry: THREE.BufferGeometry; zMin: number; zMax: number } | null = null
 
 function unitAssetBlade(): { geometry: THREE.BufferGeometry; zMin: number; zMax: number } | null {
   const asset = decorAsset('maple-leaf')
   if (!asset) return null
-  const v = decorAssetsVersion()
-  if (unitBladeCache && unitBladeCache.version === v) return unitBladeCache
+  if (unitBladeCache?.asset === asset) return unitBladeCache
   const g = asset.geometry.clone()
   g.computeBoundingBox()
   const bb = g.boundingBox!
@@ -1500,7 +1410,7 @@ function unitAssetBlade(): { geometry: THREE.BufferGeometry; zMin: number; zMax:
   const s = LEAF_RADIUS / r
   g.scale(s, s, s)
   g.computeBoundingBox()
-  unitBladeCache = { version: v, geometry: g, zMin: g.boundingBox!.min.z, zMax: g.boundingBox!.max.z }
+  unitBladeCache = { asset, geometry: g, zMin: g.boundingBox!.min.z, zMax: g.boundingBox!.max.z }
   return unitBladeCache
 }
 
@@ -2495,12 +2405,12 @@ const SILHOUETTES: Record<string, () => ArchetypeGeom> = {
   'person-standing-b': () => ({ geometry: personGeom('standing-b'), color: '#FFFFFF', groundOffset: 0 }),
   'person-pointing': () => ({ geometry: personGeom('pointing'), color: '#FFFFFF', groundOffset: 0 }),
   'person-pair': () => ({ geometry: personGeom('pair'), color: '#FFFFFF', groundOffset: 0 }),
-  'server-rack': () => ({ geometry: serverRackGeom(), color: '#FFFFFF', groundOffset: 0 }),
-  'cable-spool': () => ({ geometry: cableSpoolGeom(), color: '#FFFFFF', groundOffset: 0 }),
-  'supply-crate': () => ({ geometry: crateGeom(), color: '#FFFFFF', groundOffset: 0 }),
-  'tree-round': () => ({ geometry: treeGeom(false), color: '#FFFFFF', groundOffset: 0 }),
-  'tree-tall': () => ({ geometry: treeGeom(true), color: '#FFFFFF', groundOffset: 0 }),
-  'planter-shrub': () => ({ geometry: planterGeom(), color: '#FFFFFF', groundOffset: 0 }),
+  'server-rack': () => ({ geometry: miniatureMesh('cabinet'), color: '#FFFFFF', groundOffset: 0 }),
+  'cable-spool': () => ({ geometry: miniatureMesh('spool'), color: '#FFFFFF', groundOffset: 0 }),
+  'supply-crate': () => ({ geometry: miniatureMesh('crate'), color: '#FFFFFF', groundOffset: 0 }),
+  'tree-round': () => ({ geometry: miniatureMesh('maple'), color: '#FFFFFF', groundOffset: 0 }),
+  'tree-tall': () => ({ geometry: miniatureMesh('fir'), color: '#FFFFFF', groundOffset: 0 }),
+  'planter-shrub': () => ({ geometry: miniatureMesh('planter'), color: '#FFFFFF', groundOffset: 0 }),
   // quality pass "cntower" ("chunky faceted hex, flat untextured ferrule,
   // plain eraser"): the Blender pencil (desk_tools_assets.py) — a bevelled
   // hex with a stamped top flat, a crimped brass ferrule, a pink eraser and
@@ -2510,7 +2420,8 @@ const SILHOUETTES: Record<string, () => ArchetypeGeom> = {
   // no new shader program.
   'desk-pencil': () => {
     const asset = decorAsset('desk-pencil')
-    if (asset) return { geometry: asset.geometry, color: '#FFFFFF', groundOffset: 0.05, roughness: asset.roughness, map: asset.map }
+    if (asset) return { geometry: asset.geometry, color: '#FFFFFF', groundOffset: 0.05, roughness: asset.roughness, map: asset.map,
+      metalRoughMap: asset.metalRoughMap, metalness: asset.metalness }
     return { geometry: pencilGeom(), color: '#FFFFFF', groundOffset: 3.4 }
   },
   // ×DESK_PROP_GROWTH (loop 4: "the coil is a grey ring at (1210,355)")
@@ -2523,7 +2434,8 @@ const SILHOUETTES: Record<string, () => ArchetypeGeom> = {
   // under the same 36 footprint) and centred the same way.
   'desk-cable-coil': () => {
     const asset = decorAsset('desk-cable-coil')
-    if (asset) return { geometry: asset.geometry, color: '#FFFFFF', groundOffset: 0.05, roughness: asset.roughness, map: asset.map }
+    if (asset) return { geometry: asset.geometry, color: '#FFFFFF', groundOffset: 0.05, roughness: asset.roughness, map: asset.map,
+      metalRoughMap: asset.metalRoughMap, metalness: asset.metalness }
     return {
       geometry: centreXZ(cableCoilGeom().scale(DESK_PROP_GROWTH, DESK_PROP_GROWTH, DESK_PROP_GROWTH)),
       color: '#FFFFFF',
@@ -2721,7 +2633,8 @@ const SILHOUETTES: Record<string, () => ArchetypeGeom> = {
   // on a granite plinth; 123.4 tall (was 281). Same print × COLOR_0 contract.
   'cn-tower': () => {
     const asset = decorAsset('cn-tower')
-    if (asset) return { geometry: asset.geometry, color: '#FFFFFF', groundOffset: 0.05, roughness: asset.roughness, map: asset.map }
+    if (asset) return { geometry: asset.geometry, color: '#FFFFFF', groundOffset: 0.05, roughness: asset.roughness, map: asset.map,
+      metalRoughMap: asset.metalRoughMap, metalness: asset.metalness }
     return { geometry: cnTowerGeom(), color: '#FFFFFF', groundOffset: 0.05, roughness: 0.6 }
   },
   'compass': () => ({ geometry: compassGeom(), color: '#FFFFFF', groundOffset: 0 }),
@@ -2731,23 +2644,17 @@ const SILHOUETTES: Record<string, () => ArchetypeGeom> = {
 /** Every buildable archetype id (test gate: registry ids ⊆ this catalog). */
 export const SILHOUETTE_IDS: readonly string[] = Object.keys(SILHOUETTES)
 
-let geomCacheAssetVersion = -1
-
+/** A late asset invalidates only its own procedural fallback. Keep the
+ * remaining buffers warm when a different pack arrives for the first time. */
 function archetypeGeom(id: string): ArchetypeGeom | null {
-  if (geomCacheAssetVersion !== decorAssetsVersion()) {
-    // a Blender asset arrived: every silhouette built from the fallback is
-    // stale. The previous build's meshes are torn down by the same rebuild
-    // that asks for the new silhouettes, so releasing their GPU buffers here
-    // is safe (a stray render would simply re-upload).
-    for (const [, g] of geomCache) g.geometry.dispose()
-    geomCache.clear()
-    geomCacheAssetVersion = decorAssetsVersion()
-  }
+  const source = assetForProp(id)
+  const asset = source ? decorAsset(source) : null
   const hit = geomCache.get(id)
-  if (hit) return hit
+  if (hit && hit.asset === asset) return hit
   const make = SILHOUETTES[id]
   if (!make) return null
-  const made = make()
+  const made = { ...make(), asset }
+  if (hit && hit.geometry !== made.geometry) hit.geometry.dispose()
   geomCache.set(id, made)
   return made
 }
@@ -3056,6 +2963,9 @@ export function buildDecorMeshes(
           map: src.map ?? null,
           side,
         })
+    if (a.id.startsWith('tree-') || a.id === 'planter-shrub') {
+      dressPlanting(material)
+    }
     materials.push(material)
     const mesh = new THREE.InstancedMesh(src.geometry, material, items.length)
     // the scatter pose re-seats every instance EXACTLY (see below), which needs
@@ -3188,9 +3098,14 @@ export function buildDecorMeshes(
 /** How far under a prop's lowest point its blob is drawn. */
 const CONTACT_BLOB_UNDER = 0.12
 
-/** Dispose a build's materials and its own (non-cached) geometry. */
-export function disposeDecorBuild(result: DecorBuildResult): void {
-  for (const m of result.materials) m.dispose()
+/** Instance attributes are owned by the mesh, even when the silhouette
+ * is cached. Only the renderer can defer retiring a compiled material. */
+export function disposeDecorBuild(result: DecorBuildResult, retire?: (materials: THREE.Material[]) => void): void {
+  result.group.traverse((object) => {
+    if (object instanceof THREE.InstancedMesh) object.dispose()
+  })
+  if (retire) retire(result.materials)
+  else for (const m of result.materials) m.dispose()
   for (const g of result.geometries) g.dispose()
 }
 

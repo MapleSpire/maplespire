@@ -17,8 +17,7 @@
  * routing (CanvasEngine.getConnectionGeometry and friends) so both views draw
  * the SAME paths for the same data: 12-anchor table, edge-point fallback,
  * face-normal control points, Catmull-Rom through waypoints, arrow-trimmed
- * ends. Works entirely in 2D world coordinates; the scene lays the result flat
- * on the board.
+ * ends. The scene can lift these world coordinates into a cable profile.
  */
 
 import type { Connection, ConnectionShape, Position } from '../types'
@@ -121,7 +120,7 @@ const FACE_NORMALS: Record<Face, { x: number; y: number }> = {
 }
 
 /** CanvasEngine.computeConnectionControlPoints. */
-function controlPoints(fromEdge: EdgePoint, toEdge: EdgePoint, shape: ConnectionShape) {
+function controlPoints(fromEdge: EdgePoint, toEdge: EdgePoint, shape: ConnectionShape, cable: boolean) {
   if (shape === 'straight') {
     const dx = toEdge.x - fromEdge.x
     const dy = toEdge.y - fromEdge.y
@@ -133,9 +132,15 @@ function controlPoints(fromEdge: EdgePoint, toEdge: EdgePoint, shape: Connection
     }
   }
   const dist = Math.hypot(toEdge.x - fromEdge.x, toEdge.y - fromEdge.y)
-  const controlDist = Math.min(Math.max(dist * 0.4, 30), 150)
   const fn = FACE_NORMALS[fromEdge.face]
   const tn = FACE_NORMALS[toEdge.face]
+  let controlDist = Math.min(Math.max(dist * 0.4, 30), 150)
+  if (cable && fn.x === -tn.x && fn.y === -tn.y) {
+    // The flat route's minimum handle length can push a plug straight
+    // through the opposite wall on a tightly spaced pair.
+    const gap = (toEdge.x - fromEdge.x) * fn.x + (toEdge.y - fromEdge.y) * fn.y
+    if (gap >= 0) controlDist = Math.min(controlDist, gap * .45)
+  }
   return {
     cp1x: fromEdge.x + fn.x * controlDist,
     cp1y: fromEdge.y + fn.y * controlDist,
@@ -151,9 +156,10 @@ function buildSegments(
   toEdge: EdgePoint,
   waypoints: Position[],
   shape: ConnectionShape,
+  cable = false,
 ): CubicSeg[] {
   if (waypoints.length === 0) {
-    const cp = controlPoints(fromEdge, toEdge, shape)
+    const cp = controlPoints(fromEdge, toEdge, shape, cable)
     return [{ x0: fromEdge.x, y0: fromEdge.y, ...cp, x1: toEdge.x, y1: toEdge.y }]
   }
   const pts: Position[] = [{ x: fromEdge.x, y: fromEdge.y }, ...waypoints, { x: toEdge.x, y: toEdge.y }]
@@ -201,6 +207,11 @@ function buildSegments(
  * arrow) at the target.
  */
 export function connectionPath(conn: Connection, fromRect: Rect, toRect: Rect): PathGeometry {
+  const { fromEdge, toEdge } = connectionEdges(conn, fromRect, toRect)
+  return pathFromEdges(fromEdge, toEdge, conn.waypoints ?? [], conn.shape ?? 'curved')
+}
+
+function connectionEdges(conn: Connection, fromRect: Rect, toRect: Rect) {
   const locked = conn.lockedToAnchors === true
   const fromEdge =
     locked && conn.fromAnchor !== undefined
@@ -211,7 +222,30 @@ export function connectionPath(conn: Connection, fromRect: Rect, toRect: Rect): 
       ? anchorPoint(toRect, conn.toAnchor)
       : edgePoint(toRect, fromRect.x + fromRect.w / 2, fromRect.y + fromRect.h / 2)
 
-  return pathFromEdges(fromEdge, toEdge, conn.waypoints ?? [], conn.shape ?? 'curved')
+  return { fromEdge, toEdge }
+}
+
+/** Use the same anchors and waypoints as the flat route. The tube terminates
+ * inside both sockets, so it needs the full untrimmed spline. */
+export function cablePath(
+  conn: Connection, from: Rect, to: Rect, fromRadius?: number, toRadius?: number,
+): PathGeometry {
+  const { fromEdge, toEdge } = connectionEdges(conn, from, to)
+  const socket = (p: EdgePoint, r: Rect, radius?: number): EdgePoint => {
+    if (!radius) return p
+    const x = r.x + r.w / 2
+    const y = r.y + r.h / 2
+    const d = Math.hypot(p.x - x, p.y - y) || 1
+    return { x: x + (p.x - x) * radius / d, y: y + (p.y - y) * radius / d, face: p.face }
+  }
+  const start = socket(fromEdge, from, fromRadius)
+  const end = socket(toEdge, to, toRadius)
+  const segments = buildSegments(start, end, conn.waypoints ?? [], conn.shape ?? 'curved', true)
+  const last = segments[segments.length - 1]
+  return {
+    segments, fromEdge: start, toEdge: end,
+    arrowTip: { x: end.x, y: end.y, angle: Math.atan2(end.y - last.cp2y, end.x - last.cp2x) },
+  }
 }
 
 /** The route between two edge points (the 2D engine's segments, its ends

@@ -61,7 +61,11 @@ const NORTHWIND_DSL = `workspace "Northwind" {
     }
     views {
         systemContext storefront { include *  autoLayout }
-        container storefront { include *  autoLayout }
+        container storefront {
+            include *
+            include api
+            autoLayout
+        }
     }
 }`
 
@@ -217,8 +221,13 @@ test.describe('Model viewer', () => {
     await expect(connPanel).toContainText('Web app')
     await expect(connPanel).toContainText('Orders API')
     await expect(connPanel).toContainText('Submits order')
-    // the direct edge lives in the generated System Context diagram
-    await expect(connPanel.locator('[data-testid="mv-conn-diagram"]')).toHaveCount(2)
+    // The direct relationship is in System Context. Explicitly including
+    // api above puts web → api in Containers too. A wildcard alone rolls
+    // that external container up to its parent system.
+    const occurrences = connPanel.locator('[data-testid="mv-conn-diagram"]')
+    await expect(occurrences).toHaveCount(2)
+    await expect(occurrences.filter({ hasText: 'Storefront - System Context' })).toHaveCount(1)
+    await expect(occurrences.filter({ hasText: 'Storefront - Containers' })).toHaveCount(1)
   })
 
   test('2D: level warm-up follows intent — a sweep is free, a dwell warms one level, the drill needs no request', async ({ page }) => {

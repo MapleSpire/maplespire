@@ -64,6 +64,17 @@ describe('camera math (design-kit CSS → three conversion)', () => {
     expect(zoomForDistance(d, 950, fov)).toBeCloseTo(1.25, 9)
   })
 
+  it('keeps the cap and its inset distinct at a distant fit, then restores the close clip plane', () => {
+    const cam = new THREE.PerspectiveCamera(30, 1.5, 10, 200_000)
+    const pose = { polar: 55, azimuth: 40, distance: 10_000, targetX: 0, targetZ: 0, fov: 30 }
+    applyPose(cam, pose)
+    cam.updateMatrixWorld()
+    const depth24 = (y: number) => (new THREE.Vector3(0, y, 0).project(cam).z + 1) * 0.5 * 0xffffff
+    expect(depth24(30) - depth24(30.15)).toBeGreaterThan(1)
+    applyPose(cam, { ...pose, distance: 120 })
+    expect(cam.near).toBe(10)
+  })
+
   it('fitPoseToPoints puts every projected corner inside the canvas minus the chrome', () => {
     // the run.mjs board's shape: a wide row of cards at the iso yaw, in a
     // 1600x1000 editor with both panels, the tool pill and the bottom bars

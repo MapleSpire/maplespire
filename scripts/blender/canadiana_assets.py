@@ -48,6 +48,7 @@ import bmesh
 import bpy
 import numpy as np
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 from mathutils.geometry import delaunay_2d_cdt
 
 # ── args ─────────────────────────────────────────────────────────────────────
@@ -265,14 +266,23 @@ def flag_texture():
     leaf = [(w / 2 + px * sx, strip + ph / 2 + py * sy) for px, py in official_leaf_polygon()]
     cov = polygon_coverage(leaf, w, h, ss=4)[..., None]
     img = img * (1 - cov) + red * cov
+    # Folded hem with a lockstitch. The central emblem keeps its exact
+    # construction. Long, uniformly coloured runs compress well in PNG.
+    y, x = np.ogrid[:ph, :w]
+    selvage = np.minimum(x, w - 1 - x)
+    hem = np.minimum(y, ph - 1 - y)
+    seam = np.minimum(hem, selvage)
+    thread = np.where(hem <= selvage, x, y) % 10
+    img[strip:] *= np.where(seam < 10, .945, 1.0)[..., None]
+    img[strip:][(seam == 11) | (seam == 12)] *= .78
+    stitches = (seam >= 7) & (seam <= 8) & (thread < 7)
+    img[strip:][stitches] = img[strip:][stitches] * .76 + .24
     # GUARD: the banner's top hem samples exactly v = PRINT_V1, i.e. the seam
     # between the strip and the print, where bilinear filtering takes half of
     # each. The strip rows nearest the print repeat the print's top row, so
     # the hem keeps its colour; the parts sample row ~15 (STRIP_V), still white.
     guard = strip // 3
     img[strip - guard:strip] = img[strip]
-    # flat colour on purpose: the folds carry the cloth read, and a flat
-    # three-colour print compresses to a few kB (a 2-px weave tripled the GLB)
     return np.clip(img, 0, 1)
 
 
@@ -291,6 +301,10 @@ def flag_mr_texture():
     img[..., 0] = 1.0  # R unused (no occlusion channel)
     img[:, :, 1] = CLOTH_RM[0]
     img[:, :, 2] = CLOTH_RM[1]
+    # Alternating warp and weft modulate the breadth of the highlight.
+    # A repeated twill weave in the finish atlas avoids a colour moiré.
+    y, x = np.ogrid[:h, :w]
+    img[..., 1] += np.where((x + 2 * y) % 5 < 2, -.075, .05)
     u = (np.arange(w) + 0.5) / w
     # the strip defaults to steel, then each finish owns its column band
     img[:strip, :, 1], img[:strip, :, 2] = FINISHES["steel"][1]
@@ -318,6 +332,39 @@ def set_vertex_colors(obj, rgb_fn):
             c = srgb_to_linear(rgb_fn(v.co))
             attr.data[li].color = (c[0], c[1], c[2], 1.0)
     me.color_attributes.active_color = attr
+
+
+def contact_shading(obj, reach, strength, include=lambda uv: True):
+    """Bake short-range visibility into existing vertex colours.
+
+    Cast a cosine-weighted hemisphere around each vertex. Only nearby
+    surfaces contribute, so the renderer can still light the whole prop
+    from either side. Keep the result continuous across UV seams.
+    """
+    mesh = obj.data
+    tree = BVHTree.FromPolygons([v.co[:] for v in mesh.vertices], [p.vertices[:] for p in mesh.polygons])
+    directions = []
+    for i in range(48):
+        r = math.sqrt((i + .5) / 48)
+        az = i * math.pi * (3 - math.sqrt(5))
+        directions.append(Vector((r * math.cos(az), r * math.sin(az), math.sqrt(1 - r * r))))
+    visibility = []
+    for vertex in mesh.vertices:
+        rot = Vector((0, 0, 1)).rotation_difference(vertex.normal)
+        origin = vertex.co + vertex.normal * (.004 * reach)
+        obscured = 0.0
+        for sample in directions:
+            distance = tree.ray_cast(origin, rot @ sample, reach)[3]
+            if distance is not None:
+                obscured += (1 - distance / reach) ** 2
+        visibility.append(1 - strength * obscured / len(directions))
+    colours = mesh.color_attributes['Color'].data
+    uvs = mesh.uv_layers.active.data
+    for loop in mesh.loops:
+        if include(uvs[loop.index].uv):
+            rgb = colours[loop.index].color
+            k = visibility[loop.vertex_index]
+            colours[loop.index].color = (rgb[0] * k, rgb[1] * k, rgb[2] * k, rgb[3])
 
 
 def set_uv_constant(obj, uv):
@@ -384,24 +431,35 @@ def build_flag():
         (F["BASE_R"] - 0.4, F["RING_H"]), (F["BASE_R"] - 0.9, F["RING_H"] + 0.25),
         (F["BASE_R"] - 1.4, F["RING_H"] + F["BASE_H"] * 0.85),
         (F["BASE_R"] - 2.2, F["RING_H"] + F["BASE_H"]),
+        (11.3, 3.69), (11.0, 3.47), (10.6, 3.73),
         (F["RING_R"], F["RING_H"] + F["BASE_H"] + 0.15),
         (F["RING_R"] * 0.62, F["RING_H"] + F["BASE_H"] + 0.9),
         (F["POLE_R"] * 1.6, F["RING_H"] + F["BASE_H"] + 1.7),
         (0.0, F["RING_H"] + F["BASE_H"] + 1.7),
     ]
-    foot = lathe("foot", foot_profile, 36)  # smooth-shaded: 36 facets read round
+    foot = lathe("foot", foot_profile, 28)
     ring_top = F["RING_H"]
     # a turned BRASS plate on a dark contact ring (was steel on steel-dark —
     # "a plain matte disc"): the finish is per vertex through the strip UV
-    set_vertex_colors(foot, lambda co: steel_dark if co.z < ring_top * 0.95 else brass)
+    def turned_brass(co):
+        radius = math.hypot(co.x, co.y)
+        if co.z < ring_top * .95:
+            return steel_dark
+        if abs(radius - 11.0) < .08:
+            return brass * .52  # shadow of the engraved ring
+        return brass * (1.1 if 10 < radius < 11.5 else .89 if radius < 6 else 1)
+
+    set_vertex_colors(foot, turned_brass)
     set_uv_by(foot, lambda co: DARK_UV if co.z < ring_top * 0.95 else BRASS_UV)
 
     foot_top = F["RING_H"] + F["BASE_H"] + 1.7
-    pole_profile = [(0.0, foot_top - 0.5), (F["POLE_R"], foot_top - 0.5), (F["POLE_R"], F["POLE_TOP"]),
+    pole_profile = [(0.0, foot_top - 0.5), (3.9, foot_top - .5), (3.5, 5.85), (2.55, 6.37),
+                    (2.3, 9.25), (2.5, 9.58), (2.15, 10), (F["POLE_R"], 10),
+                    (F["POLE_R"], F["POLE_TOP"]),
                     (F["POLE_R"] * 0.7, F["POLE_TOP"] + 0.3), (0.0, F["POLE_TOP"] + 0.3)]
-    pole = lathe("pole", pole_profile, 14)
-    set_vertex_colors(pole, lambda co: steel)
-    set_uv_constant(pole, STEEL_UV)
+    pole = lathe("pole", pole_profile, 12)
+    set_vertex_colors(pole, lambda co: steel if co.z >= 10 else brass * (.72 if 6 < co.z < 9.5 else 1.12))
+    set_uv_by(pole, lambda co: STEEL_UV if co.z >= 10 else BRASS_UV)
 
     # brass ball CENTRED at POLE_TOP + 0.6, like the procedural prop: its top
     # is exactly FLAG_HEIGHT (= POLE_TOP + 0.6 + FINIAL_R), which the leaf
@@ -420,10 +478,10 @@ def build_flag():
     # two hoist clips
     clips = []
     for dz in (-F["SHEET_H"] / 2 + 1.6, F["SHEET_H"] / 2 - 1.6):
-        clip = lathe("clip", [(0, -0.9), (F["POLE_R"] + 0.55, -0.9), (F["POLE_R"] + 0.55, 0.9), (0, 0.9)], 10)
+        clip = lathe("clip", [(0, -.95), (1.92, -.95), (2.13, -.48), (2.13, .48), (1.92, .95), (0, .95)], 10)
         clip.location.z = F["SHEET_Y"] + dz
-        set_vertex_colors(clip, lambda co: steel_dark)
-        set_uv_constant(clip, DARK_UV)
+        set_vertex_colors(clip, lambda co: brass if abs(co.z) < .5 else steel_dark)
+        set_uv_by(clip, lambda co: BRASS_UV if abs(co.z) < .5 else DARK_UV)
         clips.append(clip)
 
     banner = simulate_banner()
@@ -821,6 +879,18 @@ def leaf_maps():
     for (tx, ty), k, (qx, qy) in branches:
         px, py = origin[0] + (tx - origin[0]) * k, origin[1] + (ty - origin[1]) * k
         vein(px, py, qx, qy, 0.008, 0.55)
+    # Offset the veins on opposite sides. Each pair subdivides the blade
+    # into smaller regions toward the tip, following the five main lobes.
+    for tx, ty in tips:
+        dx, dy = tx, ty - origin[1]
+        for side in (-1, 1):
+            for k in range(4):
+                f = .22 + .166 * k + side * .025
+                px, py = dx * f, origin[1] + dy * f
+                spread = (.27 - .17 * f) * side
+                qx = px + dx * .162 - dy * spread
+                qy = py + dy * .162 + dx * spread
+                vein(px, py, qx, qy, .0062, .48)
     assert teeth  # the lobe points the branches above reach (LEAF_TEETH)
     # cross veinlets: a faint fixed lattice (sum of sines), never a noise seed
     # (relief only: in the DETAIL map this high-frequency term cost 70 kB of
@@ -830,9 +900,16 @@ def leaf_maps():
 
     outline = leaf_outline()
     cov = polygon_coverage([(leaf_uv(x, y)[0] * n, (1 - leaf_uv(x, y)[1]) * n) for x, y in outline], n, n, ss=2)
-    # darker rim at the margin (a drying edge) — the coverage ramp drawn inward
-    rim = np.clip((0.55 - cov) * 3.0, 0.0, 1.0) * (cov > 0.01)
-    detail = detail * (1.0 - 0.12 * rim)
+    # Drying starts at the margin. A few nested bands of pigment model
+    # moisture loss without putting random noise into the mip chain.
+    interior = cov > .5
+    rim = np.zeros_like(cov)
+    for width in (2, 5, 9):
+        neighbours = [np.roll(interior, offset, axis) for axis in (0, 1) for offset in (-width, width)]
+        rim += (~np.logical_and.reduce(neighbours)) / 3
+    mottling = (np.sin(lx * 14 + ly * 5) + .65 * np.sin(21 * ly - 8 * lx)
+                + .42 * np.cos(36 * lx + 28 * ly) + .34 * np.sin(55 * ly - 41 * lx))
+    detail = np.clip(detail * (.985 + .043 * np.round(mottling) - .19 * rim), 0, 1)
     detail = np.where(cov > 0.001, detail, 1.0)       # pure white outside the blade
     height = np.where(cov > 0.001, height, 0.0)
     # the PETIOLE's own island (see PETIOLE_UV): a solid stalk tone with a
@@ -860,7 +937,10 @@ def leaf_maps():
     normal = normal.reshape(n // 2, 2, n // 2, 2, 3).mean(axis=(1, 3))
     normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
     normal = normal * 0.5 + 0.5
-    det_rgb = np.stack([detail, detail * 0.985, detail * 0.94], axis=-1)  # veins a touch warmer
+    # The component shader tints every leaf. Keep the centre nearly neutral
+    # with a warmer pigment near the fringe and pale, raised midrib.
+    yellow = np.where(cov > .5, rim * .23 + .14 * (height > .23), 0)
+    det_rgb = np.stack([detail, detail * (.985 - yellow * .35), detail * (.94 - yellow)], axis=-1)
     return np.clip(det_rgb, 0, 1), normal
 
 

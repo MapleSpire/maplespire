@@ -44,6 +44,7 @@ interface PaperSpec {
   grid: string
   /** Draw the graph grid? (the board's grid toggle swaps textures). */
   showGrid: boolean
+  isometric?: boolean
   /** Deterministic seed for the tooth noise. */
   seed?: number
 }
@@ -60,7 +61,7 @@ function lcg(seed: number): () => number {
 }
 
 export function paperBoardTextures(spec: PaperSpec): PaperBoardTextures {
-  const key = `${spec.base}|${spec.grid}|${spec.showGrid}|${spec.seed ?? 1}`
+  const key = `${spec.base}|${spec.grid}|${spec.showGrid}|${spec.seed ?? 1}|${!!spec.isometric}`
   const hit = cache.get(key)
   if (hit) return hit
 
@@ -84,7 +85,23 @@ export function paperBoardTextures(spec: PaperSpec): PaperBoardTextures {
     ctx.fillRect(x, y, 1 + rnd() * 1.4, 1 + rnd() * 1.4)
   }
 
-  if (spec.showGrid) {
+  if (spec.showGrid && spec.isometric) {
+    // Three families of lines at 2:1. A whole number of periods across
+    // each edge keeps the technical grid seamless under mipmapping.
+    ctx.strokeStyle = spec.grid
+    for (let i = -PAPER_TILE_CELLS; i <= 3 * PAPER_TILE_CELLS; i++) {
+      const p = i * CELL_PX
+      ctx.lineWidth = i % PAPER_TILE_CELLS === 0 ? 2.4 : 1.35
+      ctx.beginPath()
+      ctx.moveTo(p, 0)
+      ctx.lineTo(p, TILE_PX)
+      ctx.moveTo(0, p * .5)
+      ctx.lineTo(TILE_PX, (p + TILE_PX) * .5)
+      ctx.moveTo(0, p * .5)
+      ctx.lineTo(TILE_PX, (p - TILE_PX) * .5)
+      ctx.stroke()
+    }
+  } else if (spec.showGrid) {
     ctx.strokeStyle = spec.grid
     // minor hairlines at every cell — strong enough to read as drafting
     // paper at the design framing (mipmapping eats faint 1px lines fast)

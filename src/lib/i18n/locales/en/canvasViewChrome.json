@@ -29,6 +29,13 @@
     },
     "camera": {
       "label": "3D style",
+      "connections": "Connection style on this device",
+      "cables": "3D cables",
+      "lines": "2D lines",
+      "motion": "Animate the 3D scene",
+      "pause": "Pause scene animations",
+      "play": "Resume scene animations",
+      "reduced": "Scene animations are paused by your device’s reduced motion setting",
       "preset": {
         "tilt": "Tilt",
         "iso": "Iso"

@@ -15,11 +15,8 @@
 /**
  * Vertical profile of a connection under its label (pure math — no three).
  *
- * The lit board draws its connections as flat ink lines since 2026-10-12
- * (inkLine.ts): Scene3D now hands connLabelPlacement a LEVEL profile
- * (`cableProfileFor(0, 0, 0, total)`). The shaped profile below is what the
- * retired cable tubes followed; connLabelPlacement still reads any profile
- * (its tests exercise the shaped one), so the math stays with it.
+ * Flat lines use a level profile. The 3D sweep and its labels share the
+ * same height function, including on unevenly spaced waypoint segments.
  *
  * The reference maquette's cables PLUG into the slab walls and LIE on
  * whatever the shapes stand on: they leave the wall horizontally at plug
@@ -37,6 +34,11 @@ export interface CableProfile {
   yRest: number
   /** Arc length of the routed span (world px). */
   total: number
+  /** Cumulative distance at equally spaced path parameters. */
+  distances?: ArrayLike<number>
+  /** Tight spans rise to a bridge between the roofs instead of lying
+   * behind the front wall. The shoulders keep both ferrules horizontal. */
+  bridge?: { height: number; weight: number }
 }
 
 function smootherstep01(x: number): number {
@@ -61,10 +63,21 @@ function shoulderFraction(total: number): number {
   return Math.min(0.42, 55 / Math.max(total, 1))
 }
 
-/** Cable height at normalized arc position t ∈ [0, 1] (layer-local). */
+/** Cable height at spline parameter t, or arc fraction without a distance table. */
 export function cableYAt(p: CableProfile, t: number): number {
+  const distances = p.distances
+  if (distances && distances.length > 1 && p.total > 0) {
+    const i = Math.min(1, Math.max(0, t)) * (distances.length - 1)
+    const k = Math.min(Math.floor(i), distances.length - 2)
+    t = (distances[k] + (i - k) * (distances[k + 1] - distances[k])) / p.total
+  }
+  const d = Math.min(t, 1 - t)
+  const socket = t < .5 ? p.yFrom : p.yTo
   const s = shoulderFraction(p.total)
-  if (t < s) return p.yFrom + (p.yRest - p.yFrom) * smootherstep01(t / s)
-  if (t > 1 - s) return p.yTo + (p.yRest - p.yTo) * smootherstep01((1 - t) / s)
-  return p.yRest
+  const low = d >= s ? p.yRest : socket + (p.yRest - socket) * smootherstep01(d / s)
+  if (!p.bridge) return low
+  const rise = p.bridge.height - socket
+  const shoulder = Math.min(.4, .26 + Math.max(0, rise - 12) * .008)
+  const high = socket + rise * smootherstep01((d - .08) / shoulder)
+  return low + (high - low) * p.bridge.weight
 }

@@ -260,20 +260,22 @@ export const studioSkinDark: SkinConfig = {
     tagColors: [],
   },
   connectionAnimation: CLEAN_ANIM,
-  // LIT (PBR) flagship, night-studio variant: a dimmer, slightly cooler key
-  // over the dark stone board; fill stays warm so the maquette never goes cold.
+  // The paper starts near surface-300. Ease its chroma because the low
+  // key and ACES both deepen the warm tint in the toe of the curve.
   three: {
-    floorBg: '#242019',
-    floorGrid: '#413828',
+    floorBg: '#343231',
+    floorGrid: '#6E6960',
+    platformFill: 'rgba(42, 39, 36, 0.4)',
     environment: {
-      background: { top: '#2A2521', bottom: '#171412' },
+      // The backdrop passes through filmic tone mapping with the board.
+      background: { top: '#393735', bottom: '#302F2D' },
       lighting: {
         preset: 'studio',
         exposure: 1.05,
-        sun: { color: '#FFD3A0', intensity: 1.7, azimuthDeg: -55, elevationDeg: 38 },
-        ambient: { skyColor: '#3A342C', groundColor: '#191410', intensity: 0.68 },
+        sun: { color: '#FFFCF8', intensity: 1.12, azimuthDeg: -55, elevationDeg: 38 },
+        ambient: { skyColor: '#FFFFFF', groundColor: '#B4AFA7', intensity: 0.66 },
         ibl: { intensity: 0.3 },
-        shadows: { enabled: true, opacity: 0.66, mapSize: 2048 },
+        shadows: { enabled: true, opacity: 0.58, mapSize: 2048 },
         material: { roughness: 0.62, metalness: 0, clearcoat: 0.22 },
         bloom: { strength: 0.4, threshold: 0.85 },
       },

@@ -126,8 +126,8 @@ export interface Scene3dDecorInfo {
 export interface Scene3dArrowhead {
   connId: string
   toId: string
-  kind: 'flat'
-  /** The lit ink line (inkLine.ts); false: an unlit ribbon. */
+  kind: 'flat' | 'cable'
+  /** True only for flat ink lines on a lit board. */
   ink: boolean
   drawn: boolean
   /** World tip / back-edge centre, at the drawn scale. */
@@ -220,8 +220,11 @@ export interface Scene3dConnLayer {
   inkMeshes: number
   inkCores: number
   shadowCasters: number
-  /** The lit ink set picked against the board (null: unlit). */
+  /** Ink set picked against the board for flat lines on a lit surface. */
   inkSet: 'darkInk' | 'lightInk' | null
+  cables: number
+  signalSeconds: number
+  sceneSeconds: number
 }
 
 /** Dev-only introspection installed by `Scene3D.mount()` under
@@ -380,6 +383,8 @@ export interface Scene3dProbe {
   /** Showcase auto-orbit: on, and currently held by a pointer? */
   showcaseInfo(): { on: boolean; holding: boolean }
   nodeWorldPos(id: string): { x: number; y: number } | null
+  /** The 12 endpoint drop targets sit on the shape's own top face. */
+  anchorHeight(id: string): number
   /** Client-px bounding box of each node's projected 3D box (the 8 corners
    * fit-to-screen frames — card slab + plinth, drum + pad + name tag). */
   nodeScreenBoxes(): { id: string; x: number; y: number; w: number; h: number }[]

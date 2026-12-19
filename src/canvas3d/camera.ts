@@ -226,6 +226,10 @@ export function posePosition(pose: CameraPose): THREE.Vector3 {
 
 export function applyPose(camera: THREE.PerspectiveCamera, pose: CameraPose): void {
   camera.fov = pose.fov
+  // At city scale a fixed near plane quantises the cap and its inset fill
+  // to the same depth. Keep precision around the orbit target as we zoom
+  // out, retaining the original near limit for close inspection.
+  camera.near = Math.max(10, pose.distance * 0.04)
   camera.position.copy(posePosition(pose))
   camera.up.set(0, 1, 0)
   camera.lookAt(pose.targetX, 0, pose.targetZ)
@@ -313,11 +317,11 @@ export class CameraRig {
 
   constructor(
     onChange: () => void,
-    reducedMotion: () => boolean = () =>
-      typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches,
+    reducedMotion?: () => boolean,
   ) {
     this.onChange = onChange
-    this.reducedMotion = reducedMotion
+    const query = !reducedMotion && typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
+    this.reducedMotion = reducedMotion ?? (() => query?.matches ?? false)
     this.camera = new THREE.PerspectiveCamera(30, 1, 10, 200_000)
     this.pose = {
       polar: CAMERA_PRESETS.iso.rx,
