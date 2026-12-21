@@ -157,7 +157,7 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('a stale router and two c
 
   const upgrade = (port: number) => new Promise<number>((resolve, reject) => {
     const request = http.request({ host: '127.0.0.1', port, agent: false, path: `/automerge?landscapeId=${landscapeId}&versionId=current`,
-      headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'cmMyLXRlc3Qta2V5LTAwMQ==' } })
+      headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': randomBytes(16).toString('base64') } })
     request.on('upgrade', (_response, socket) => { socket.on('error', () => {}); socket.destroy(); resolve(101) })
     request.on('response', (response) => { response.resume(); resolve(response.statusCode ?? 0) })
     request.on('error', reject)

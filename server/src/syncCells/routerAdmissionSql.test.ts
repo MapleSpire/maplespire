@@ -22,6 +22,7 @@
  * succeed. `workspaceDirectory.integration.test.ts` counts on a real server.
  */
 
+import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import http from 'node:http'
@@ -90,7 +91,7 @@ function upgrade(port: number, landscapeId = 'L1', versionId = 'current') {
     const request = http.request({
       host: '127.0.0.1', port, agent: false,
       path: `/automerge?landscapeId=${landscapeId}&versionId=${versionId}`,
-      headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'cmMyLXRlc3Qta2V5LTAwMQ==' },
+      headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': randomBytes(16).toString('base64') },
     })
     request.on('upgrade', (response, socket) => {
       socket.on('error', () => socket.destroy())

@@ -42,6 +42,7 @@
  * The database must be disposable: the script drops its tables.
  */
 
+import { randomBytes } from 'node:crypto'
 import http from 'node:http'
 import net, { type AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
@@ -195,7 +196,7 @@ function upgrade(client: net.Socket, landscape: string, version: string): Promis
       path: `/automerge?landscapeId=${landscape}&versionId=${version}`,
       headers: {
         Connection: 'Upgrade', Upgrade: 'websocket',
-        'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'cmMyLWJhc2VsaW5lLWtleQ==',
+        'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': randomBytes(16).toString('base64'),
       },
     })
     request.on('upgrade', (_response, socket) => {

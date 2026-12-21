@@ -61,12 +61,13 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('the router process and P
     return free
   }
   const ready = async () => {
+    // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- the router under test listens on loopback only
     const response = await fetch(`http://127.0.0.1:${port}/api/ready`)
     return { status: response.status, body: await response.json() as { checks: unknown; directory: { state: string; misses: unknown } } }
   }
   const upgrade = (versionId: string, landscapeId = 'L1') => new Promise<{ status: number; retryAfter?: string }>((resolve, reject) => {
     const request = http.request({ host: '127.0.0.1', port, agent: false, path: `/automerge?landscapeId=${landscapeId}&versionId=${versionId}`,
-      headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'cmMyLXRlc3Qta2V5LTAwMQ==' } })
+      headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': randomBytes(16).toString('base64') } })
     request.on('upgrade', (_response, socket) => { socket.on('error', () => {}); socket.destroy(); resolve({ status: 101 }) })
     request.on('response', (response) => {
       response.resume()
