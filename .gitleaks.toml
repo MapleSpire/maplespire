@@ -70,3 +70,11 @@ regexes = ['''^compatibleWith$''']
 [[allowlists]]
 description = "Minted-id reserve storage key name"
 regexes = ['''^mintedIds/cursor$''']
+
+# Two fixed `Sec-WebSocket-Key` nonces the router tests and the router
+# directory baseline once sent (base64 of a 16-byte test label), read as
+# generic API keys. The tests now send random bytes; the values stay in the
+# git history, which gitleaks scans.
+[[allowlists]]
+description = "Former fixed WebSocket handshake nonces in the router tests"
+regexes = ['''^cmMyLWJhc2VsaW5lLWtleQ==$''', '''^cmMyLXRlc3Qta2V5LTAwMQ==$''']
