@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/tour-00-cover.jpg" alt="One living C4 model for every architecture diagram: the same FoodDash container diagram in the 2D editor and as a 3D board" width="900">
+  <img src="docs/screenshots/tour-00-cover.jpg" alt="One living C4 model for every architecture diagram: the same FoodDash container diagram in the 2D editor and as a 3D city" width="900">
 </p>
 
 ## Watch the 2½-minute tour
@@ -53,7 +53,7 @@ what, and keep the decisions that shaped it right next to it.
 - C4 modelling: System Context → Container → Component, with drill-down between levels
 - A fast canvas editor with automatic layout (ELK) and readable edge routing
 - Model Objects, Connections and Dependencies pages: the whole model as searchable tables
-- Read-only Model Viewer in 2D or an interactive **3D** board
+- Any diagram, and the read-only Model Viewer, in 2D or as an interactive **3D** board; themes bring their own 3D scenery
 
 **Work together**
 - Real-time collaboration on the same diagram, with presence and comments
@@ -97,11 +97,17 @@ what, and keep the decisions that shaped it right next to it.
   </tr>
   <tr>
     <td><img src="docs/screenshots/tour-06-adr.jpg" alt="An architecture decision record drafted by the AI assistant, linked to the elements it affects"></td>
-    <td><img src="docs/screenshots/tour-07-3d.jpg" alt="The FoodDash diagram as an interactive 3D board with scenery"></td>
+    <td><img src="docs/screenshots/tour-07-3d.jpg" alt="The FoodDash container diagram as a 3D city: services as buildings, data stores as drums, a river, bridges and a park around the board"></td>
   </tr>
   <tr>
     <td><b>Decision records</b> — let the AI draft the ADR from your model; the "why" stays linked to the architecture.</td>
-    <td><b>3D board</b> — present any diagram in 3D, with themes, skins and decorations.</td>
+    <td><b>3D board</b> — present any diagram as a living city, aligned with your 2D layout, with decorations.</td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/tour-08-worlds.jpg" alt="The same diagram in 3D under four themes: Neon City, 8-Bit Retro, Street Sketch and C4 Model, each with its own scenery"></td>
+  </tr>
+  <tr>
+    <td colspan="2"><b>One diagram, many worlds</b> — Neon City, 8-Bit Retro, Street Sketch, C4 Model: pick a theme and the 3D board, its city and its lights follow.</td>
   </tr>
 </table>
 
