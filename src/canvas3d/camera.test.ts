@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 import {
   CameraRig,
@@ -287,6 +288,110 @@ describe('2D↔3D framing identity (§5 morph)', () => {
 
     rig.goToPresetWithInsets('iso', bounds, { left: 340 }, true)
     expect(rig.getPose().targetX).not.toBeCloseTo(bounds.cx, 3)
+  })
+})
+
+describe('the shot of a world with its own lens', () => {
+  const look = { polar: 66, azimuth: 45, fov: 52, shift: { x: 0, y: 0.1 } }
+  const bounds = { cx: 300, cz: -200, width: 900, height: 600 }
+  const corners = [-450, 450].flatMap((x) => [-300, 300].flatMap((z) => [0, 60].map((y) => ({ x: 300 + x, y, z: -200 + z }))))
+  const rigWith = (reduced = false) => {
+    const rig = new CameraRig(() => {}, () => reduced)
+    rig.setViewport(1200, 800)
+    rig.look = look
+    return rig
+  }
+
+  it('fits the content between the panels and still turns about its centre', () => {
+    const rig = rigWith()
+    const insets = { top: 200, bottom: 170, left: 340, right: 20 }
+    rig.goToPresetFitting('iso', bounds, corners, insets, true)
+    const pose = rig.getPose()
+    expect([pose.targetX, pose.targetZ]).toEqual([300, -200])
+    rig.camera.updateMatrixWorld()
+    for (const { x, y, z } of corners) {
+      const p = new Vector3(x, y, z).project(rig.camera)
+      const sx = ((p.x + 1) / 2) * 1200, sy = ((1 - p.y) / 2) * 800
+      expect(sx).toBeGreaterThan(insets.left)
+      expect(sx).toBeLessThan(1200 - insets.right)
+      expect(sy).toBeGreaterThan(insets.top)
+      expect(sy).toBeLessThan(800 - insets.bottom)
+    }
+  })
+
+  it('gives the lens back to a pose without shift', () => {
+    const rig = rigWith()
+    rig.goToPreset('iso', bounds, true)
+    expect(rig.camera.view?.enabled).toBe(true)
+    rig.look = null
+    rig.goToPreset('iso', bounds, true)
+    expect(rig.camera.view?.enabled).toBe(false)
+    expect(rig.getPose().azimuth).toBe(CAMERA_PRESETS.iso.rz)
+  })
+
+  it('leans towards the pointer without touching the pose', () => {
+    const rig = rigWith()
+    rig.goToPreset('iso', bounds, true)
+    const pose = rig.getPose(), home = rig.camera.position.clone()
+    expect(rig.lean(1, -1, 48, 1 / 60)).toBe(true)
+    for (let i = 0; i < 600 && rig.lean(1, -1, 48, 1 / 60); i++);
+    expect(rig.lean(1, -1, 48, 1 / 60)).toBe(false)
+    expect(rig.camera.position.distanceTo(home)).toBeGreaterThan(10)
+    expect(rig.getPose()).toEqual(pose)
+    rig.lean(0, 0, 48, 0, true)
+    expect(rig.camera.position.distanceTo(home)).toBeLessThan(1e-6)
+  })
+
+  it('follows the hand with weight, lands on a diagonal, and then rests', () => {
+    const rig = rigWith()
+    rig.goToPreset('iso', bounds, true)
+    let now = performance.now()
+    rig.hold(true)
+    // 254 px is 88.9 degrees: a degree away from the opposite diagonal
+    rig.orbitBy(254, 0)
+    expect(rig.getPose().azimuth).toBe(45)
+    rig.step((now += 16))
+    expect(rig.getPose().azimuth).toBeLessThan(45)
+    expect(rig.getPose().azimuth).toBeGreaterThan(-44)
+    for (let i = 0; i < 200; i++) rig.step((now += 16))
+    expect(rig.isAnimating()).toBe(true)
+    rig.hold(false)
+    rig.step(now + 16)
+    expect(rig.getPose().azimuth).toBe(-45)
+    expect(rig.isAnimating()).toBe(false)
+  })
+
+  it('stays above the roofs, whether zoom or tilt leads down', () => {
+    const rig = rigWith(true)
+    rig.goToPreset('iso', bounds, true)
+    rig.dollyBy(1e-6)
+    expect(rig.getPose().distance).toBe(120)
+    rig.clearance = 90
+    rig.dollyBy(1e-6)
+    expect(rig.camera.position.y).toBeCloseTo(90)
+    rig.orbitBy(0, -1000)
+    expect(rig.getPose().polar).toBe(78)
+    expect(rig.camera.position.y).toBeCloseTo(90)
+  })
+
+  it('keeps the lean over a large board above the ground when close', () => {
+    const rig = rigWith(true)
+    rig.goToPreset('iso', bounds, true)
+    rig.clearance = 90
+    rig.dollyBy(1e-6)
+    for (const y of [-1, 1]) {
+      rig.lean(1, y, 1800, 0, true)
+      expect(rig.camera.position.y).toBeGreaterThan(75)
+      expect(rig.camera.position.y).toBeLessThan(105)
+    }
+  })
+
+  it('answers the hand at once under reduced motion', () => {
+    const rig = rigWith(true)
+    rig.goToPreset('iso', bounds, true)
+    rig.orbitBy(100, 0)
+    expect(rig.getPose().azimuth).toBeCloseTo(10)
+    expect(rig.isAnimating()).toBe(false)
   })
 })
 

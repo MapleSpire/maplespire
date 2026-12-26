@@ -497,7 +497,7 @@ function planting(m: Miniatures, x: number, z: number, green: number, height: nu
   m.piece(streetTree, x, 2.4, z, radius, (height + 14) / 29, radius, green)
 }
 
-function plantStrip(m: Miniatures, length: number, side: number) {
+function plantStrip(m: Miniatures, length: number, side: number, bare: boolean) {
   let seed = 711 + 31 * side
   const random = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
@@ -510,7 +510,7 @@ function plantStrip(m: Miniatures, length: number, side: number) {
     for (let i = -2; i <= 2; i++) {
       m.piece(display, crossing + i * 3.8, .34, 0, 2.4, 12, 1, 0xede5d4, -Math.PI / 2)
     }
-    for (const sign of [-1, 1]) {
+    if (!bare) for (const sign of [-1, 1]) {
       m.piece(box, crossing + sign * 11, 2.4, 12, 1.4, 4.8, 1.4, GRAPHITE)
       m.piece(box, crossing + sign * 11, 4.6, 12, 1.6, .95, 1.6, 0xe7b262)
     }
@@ -523,6 +523,7 @@ function plantStrip(m: Miniatures, length: number, side: number) {
     m.piece(display, x, .36, 14, .5, 8, 1, 0x8f8276, -Math.PI / 2)
   }
 
+  if (bare) return
   for (let i = 0; i < n; i++) {
     const x = (i - (n - 1) / 2) * spacing + (random() - .5) * 13
     const kind = (i + side) % 3
@@ -542,19 +543,20 @@ function plantStrip(m: Miniatures, length: number, side: number) {
   }
 }
 
-export function avenue(w: number, h: number) {
+/** `bare` leaves the paving and its markings: no trees, benches, lamps or cars. */
+export function avenue(w: number, h: number, bare = false) {
   const m = new Miniatures()
   const path = circuit(w, h)
   const total = path.getLength()
   pave(m, path)
   m.face(w / 2, TRACK_INSET, 0)
-  plantStrip(m, w, 0)
+  plantStrip(m, w, 0, bare)
   m.face(TRACK_INSET, h / 2, Math.PI / 2)
-  plantStrip(m, h, 1)
+  plantStrip(m, h, 1, bare)
   m.face(w - TRACK_INSET, h / 2, -Math.PI / 2)
-  plantStrip(m, h, 2)
+  plantStrip(m, h, 2, bare)
   m.face(w / 2, h - TRACK_INSET, Math.PI)
-  plantStrip(m, w, 3)
+  plantStrip(m, w, 3, bare)
   const streets = m.finish()
   dressPlanting(streets.material)
   const car = new Miniatures()
@@ -572,7 +574,7 @@ export function avenue(w: number, h: number) {
     }
   }
   const model = car.finish()
-  const count = Math.min(14, Math.max(4, Math.ceil(total / 310)))
+  const count = bare ? 0 : Math.min(14, Math.max(4, Math.ceil(total / 310)))
   const cars = new THREE.InstancedMesh(model.geometry, model.material, count)
   const matrix = new THREE.Matrix4()
   const a = new THREE.Vector2()
@@ -583,6 +585,7 @@ export function avenue(w: number, h: number) {
   cars.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
   cars.boundingSphere = new THREE.Sphere(new THREE.Vector3(w / 2, 0, h / 2), Math.hypot(w / 2, h / 2))
   cars.receiveShadow = true
+  cars.visible = !bare
   // The dark contact plate moves with the car. Casting into the static
   // directional shadow map would leave a shadow behind after it moved.
   cars.castShadow = false

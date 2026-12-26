@@ -139,40 +139,7 @@ async function pinUnlitSkin(page: Page) {
 /** World point (on the lifted card face) → viewport css px, from the live pose.
  * Mirrors camera.ts posePosition/lookAt so drags aim at real screen pixels. */
 async function worldToScreen(page: Page, wx: number, lift: number, wz: number) {
-  return page.evaluate(
-    ([wx, lift, wz]) => {
-      const pose = window.__scene3d!.getPose()
-      const D = Math.PI / 180
-      const cam = {
-        x: pose.targetX + pose.distance * Math.sin(pose.polar * D) * Math.sin(pose.azimuth * D),
-        y: pose.distance * Math.cos(pose.polar * D),
-        z: pose.targetZ + pose.distance * Math.sin(pose.polar * D) * Math.cos(pose.azimuth * D),
-      }
-      const sub = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z })
-      const dot = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => a.x * b.x + a.y * b.y + a.z * b.z
-      const cross = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => ({
-        x: a.y * b.z - a.z * b.y,
-        y: a.z * b.x - a.x * b.z,
-        z: a.x * b.y - a.y * b.x,
-      })
-      const norm = (a: { x: number; y: number; z: number }) => {
-        const l = Math.hypot(a.x, a.y, a.z)
-        return { x: a.x / l, y: a.y / l, z: a.z / l }
-      }
-      const zc = norm(sub(cam, { x: pose.targetX, y: 0, z: pose.targetZ }))
-      const xc = norm(cross({ x: 0, y: 1, z: 0 }, zc))
-      const yc = cross(zc, xc)
-      const v = sub({ x: wx, y: lift, z: wz }, cam)
-      const zd = -dot(v, zc)
-      const t = Math.tan((pose.fov / 2) * D)
-      const aspect = innerWidth / innerHeight
-      return {
-        x: ((dot(v, xc) / (zd * t * aspect) + 1) / 2) * innerWidth,
-        y: ((1 - dot(v, yc) / (zd * t)) / 2) * innerHeight,
-      }
-    },
-    [wx, lift, wz] as [number, number, number],
-  )
+  return page.evaluate(([x, y, z]) => window.__scene3d!.projectWorld([{ x, y, z }])[0], [wx, lift, wz] as [number, number, number])
 }
 
 /** Use a visible point on a live source card. Its elevation and the panel
@@ -819,106 +786,18 @@ test.describe('3D board', () => {
     try {
       await equip('cyberpunk')
       await enter3d(page)
-
-      // the pack's full surface: gradient sky (environment), neon rims on every
-      // card (object3d), instrument lights driven by the scene clock
-      await page.waitForFunction(() => window.__scene3d!.theme3dInfo().hasTheme, undefined, { timeout: 10000 })
-      const info = await page.evaluate(() => window.__scene3d!.theme3dInfo())
-      expect(info.bgIsGradient, 'environment background gradient applied').toBe(true)
-      expect(info.glowCount, 'edge-glow rim per card (4 cards in the storefront)').toBe(4)
-      expect(info.motionCount, 'no moving shadow casters').toBe(0)
+      // each pack wears its own district (view3d-sky.spec.ts has the details)
+      const wears = (theme: number) => page.waitForFunction((theme) => {
+        const sky = window.__scene3d!.skyInfo()
+        return sky?.theme === theme && !sky.waving && window.__scene3d!.theme3dInfo().hasTheme
+      }, theme, { timeout: 60000 })
+      await wears(1)
       expect(await page.evaluate(() => window.__scene3d!.sceneStats().renderProfile)).toBe('lit')
       const startTime = await page.evaluate(() => window.__scene3d!.connLayerInfo().sceneSeconds)
       await page.waitForFunction(t => window.__scene3d!.connLayerInfo().sceneSeconds > t, startTime)
-
-      // the 8-bit pack: pixel-art equirect SKY (the first theme art-directing
-      // the environment background), dithered floorTexture, flat grid fracture
-      // dissolving the board edges — all from embedded meta.assets + specs
       await equip('eightbit')
-      await page.waitForFunction(() => {
-        const a = window.__scene3d!.assetInfo()
-        return a.bgIsEquirect && a.floorTextured && a.voxels > 0
-      }, undefined, { timeout: 10000 })
-      // the skin swap rebuilds the board and links its programs before the
-      // next frame (Scene3D.scheduleCompile) — aim only at a settled board
-      await page.waitForFunction(() => !window.__scene3d!.isCameraAnimating(), undefined, { timeout: 15000 })
-      // The previous preset framed the nodes. Expose the loose tiles beyond
-      // the board perimeter before testing a drag on the new theme.
-      await page.getByTestId('canvas-zoom-fit').click()
-      await page.waitForFunction(() => !window.__scene3d!.isCameraAnimating())
-      await page.getByTestId('canvas-zoom-out').click()
-      await page.waitForFunction(() => !window.__scene3d!.isCameraAnimating())
-
-      const voxelInfo = await page.evaluate(() => window.__scene3d!.voxelInfo())
-      expect(voxelInfo.count).toBe(120)
-      expect(voxelInfo.interactive).toBe(true)
-      expect(voxelInfo.displaced).toBe(0)
-      const board = await page.evaluate(() => window.__scene3d!.boardInfo()!)
-      // At rest the tiles belong on the 36-unit rim and the 48-unit verge.
-      // The first road starts beyond it. A drag can still cross that line.
-      const furthest = Math.max(...voxelInfo.fragments.map(({ x, z }) =>
-        Math.max(board.x - x, x - board.x - board.w, board.z - z, z - board.z - board.h)))
-      expect(furthest, 'no loose tiles spawned in traffic').toBeLessThan(36 + 48)
-
-      // Aim at a REAL visible instance (the instanced mesh exposes an id per
-      // raycast hit), then drag it through the canvas like a user would.
-      let target: { id: string; x: number; y: number; world: { x: number; y: number; z: number } } | null = null
-      for (const fragment of voxelInfo.fragments) {
-        const screen = await worldToScreen(page, fragment.x, fragment.y, fragment.z)
-        // Pointer events land at CSS pixel coordinates, including beside floating panels.
-        screen.x = Math.round(screen.x)
-        screen.y = Math.round(screen.y)
-        if (screen.x < 0 || screen.y < 0 || screen.x > page.viewportSize()!.width || screen.y > page.viewportSize()!.height) continue
-        const probe = await page.evaluate(([x, y]) => ({
-          hit: window.__scene3d!.pickAt(x, y),
-          hitsCanvas: document.elementFromPoint(x, y) === document.querySelector('[data-testid="canvas-3d"] canvas'),
-        }), [screen.x, screen.y] as [number, number])
-        if (probe.hitsCanvas && probe.hit?.kind === 'voxel' && probe.hit.id === fragment.id) {
-          target = { id: fragment.id, x: screen.x, y: screen.y, world: fragment }
-          break
-        }
-      }
-      expect(target, 'at least one loose edge fragment is visible and pickable').not.toBeNull()
-
-      const selectionBefore = await page.evaluate(() => window.__scene3d!.selectionIds())
-      const canvas = page.locator('[data-testid="canvas-3d"] canvas')
-      await canvas.hover({ position: { x: target!.x, y: target!.y } })
-      await page.evaluate(() => new Promise(requestAnimationFrame))
+      await wears(2)
       expect(errors).toEqual([])
-      await expect(canvas).toHaveCSS('cursor', 'grab')
-      // The fragment grabbed is whatever the pointer hits AT THE PRESS — in a
-      // full suite run fragments can still be settling between the scan above
-      // and here, so re-resolve the id at the exact press point instead of
-      // assuming the scanned one (the assertion stays: that fragment moves).
-      const before = await page.evaluate(([x, y]) => {
-        const hit = window.__scene3d!.pickAt(x, y)
-        const all = window.__scene3d!.voxelInfo().fragments
-        return { id: hit?.kind === 'voxel' ? hit.id : null, all }
-      }, [target!.x, target!.y] as [number, number])
-      expect(before.id, 'the press lands on a loose fragment').not.toBeNull()
-      const start = before.all.find((f) => f.id === before.id)!
-      await page.mouse.down()
-      await page.mouse.move(target!.x + 42, target!.y + 18, { steps: 8 })
-      await page.mouse.up()
-
-      await expect.poll(() => page.evaluate(() => window.__scene3d!.voxelInfo().displaced)).toBeGreaterThan(0)
-      const moved = await page.evaluate((id) => window.__scene3d!.voxelInfo().fragments.find((f) => f.id === id)!, before.id!)
-      expect(Math.hypot(moved.x - start.x, moved.z - start.z), `${before.id} follows the drag`).toBeGreaterThan(1)
-      expect(await page.evaluate(() => window.__scene3d!.selectionIds())).toEqual(selectionBefore)
-
-      // Scene interaction is deliberately ephemeral: a new Scene3D instance
-      // reconstructs the deterministic fracture and starts with no offsets.
-      await page.reload()
-      if (!(await page.evaluate(() => !!window.__scene3d))) await enter3d(page)
-      else {
-        await page.waitForFunction(
-          () => !!window.__scene3d && !window.__scene3d.isCameraAnimating() && window.__scene3d.nodeCount() > 0,
-          undefined,
-          { timeout: 30000 },
-        )
-      }
-      await page.waitForFunction(() => window.__scene3d!.voxelInfo().interactive, undefined, { timeout: 10000 })
-      expect(await page.evaluate(() => window.__scene3d!.voxelInfo().displaced)).toBe(0)
 
       // A surface-free skin removes the whole pack (derived look). The unlit
       // baseline 'default' is the reference here — NOT 'studio', which ships
@@ -930,6 +809,7 @@ test.describe('3D board', () => {
       expect(restored.glowCount).toBe(0)
       expect(restored.motionCount).toBe(0)
       expect(restored.bgIsGradient).toBe(false)
+      expect(await page.evaluate(() => window.__scene3d!.skyInfo())).toBeNull()
       const cleared = await page.evaluate(() => window.__scene3d!.assetInfo())
       expect(cleared.bgIsEquirect).toBe(false)
       expect(cleared.voxels).toBe(0)

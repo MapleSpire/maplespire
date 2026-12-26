@@ -91,14 +91,14 @@ async function enter3d(page: Page) {
 
 /** Pin the test diagram to the LIT flagship (studio) via the real settings
  * panel — per-diagram override on a fresh diagram, nothing to restore. */
-async function pinStudioSkin(page: Page) {
+async function pinSkin(page: Page, skin: 'studio' | 'slate') {
   const current = await page.evaluate(() => window.__canvasEngine!.skin?.id)
-  if (current === 'studio') return
+  if (current === skin) return
   await page.keyboard.press('Escape')
   const select = page.locator('[data-testid="diagram-skin-select"]')
   await select.waitFor({ state: 'visible', timeout: 10000 })
-  await select.selectOption('studio')
-  await page.waitForFunction(() => window.__canvasEngine!.skin?.id === 'studio', undefined, { timeout: 10000 })
+  await select.selectOption(skin)
+  await page.waitForFunction((id) => window.__canvasEngine!.skin?.id === id, skin, { timeout: 10000 })
   await page.waitForTimeout(400)
 }
 
@@ -106,12 +106,53 @@ const NODES = 200
 
 test.describe.configure({ mode: 'serial' })
 
-test.describe('3D lit perf gate (Studio, tier medium)', () => {
-  test(`lit draw-call + frame budgets + idle rAF at ${NODES} nodes`, async ({ page }) => {
+test.describe('3D lit perf gate (Studio, Slate)', () => {
+  test(`sky: draw-call budget + idle rAF at ${NODES} nodes`, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('maplespire:3d-motion', 'paused'))
     await loginIfNeeded(page)
     await importDsl(page, bigDsl(NODES))
-    await pinStudioSkin(page)
+    await pinSkin(page, 'studio')
+    await enter3d(page)
+    const stats = await page.evaluate(() => window.__scene3d!.sceneStats())
+    const frames = () => page.evaluate(() => window.__scene3d!.rendererInfo().frame)
+    const drawnIn = async (ms: number) => {
+      const before = await frames()
+      await page.waitForTimeout(ms)
+      return (await frames()) - before
+    }
+    // the sliced placement of the labels ends with one frame of its own, after
+    // the entrance; a scene that never rests never gets past this line
+    await expect.poll(() => drawnIn(600), { message: 'the scene comes to rest', timeout: 15000 }).toBe(0)
+    const idle = await drawnIn(1100)
+    console.log('[SKY PERF]', JSON.stringify({ stats, idle }))
+    expect(await page.evaluate(() => window.__scene3d!.decorInfo().world)).toBe('sky')
+    expect(stats.nodes).toBeGreaterThanOrEqual(NODES - 5)
+    // the district is a few merged meshes: what grows with the diagram is
+    // the names and the cables
+    expect(stats.calls).toBeLessThan(400)
+    expect(idle, 'no idle render churn').toBe(0)
+
+    // grown to stay legible, 67 name plates hid a board seen from afar; they
+    // come back up close, where the zoom ends above the roofs
+    const names = () => page.evaluate(() => window.__scene3d!.labelScreenInfo().labels.length)
+    expect(await names()).toBe(0)
+    await page.mouse.move(720, 420)
+    await expect.poll(async () => {
+      await page.mouse.wheel(0, -300)
+      await page.waitForTimeout(700)
+      return names()
+    }, { message: 'the names come back up close', timeout: 30000 }).toBeGreaterThan(0)
+  })
+
+  test(`city: draw-call + frame budgets + idle rAF at ${NODES} nodes (tier medium)`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('maplespire:3d-motion', 'paused'))
+    await loginIfNeeded(page)
+    await importDsl(page, bigDsl(NODES))
+    await pinSkin(page, 'slate')
+    await page.evaluate(() => {
+      const model = window.__modelStore!.getState()
+      model.setDiagramSceneDecor(model.currentDiagramId!, { background: 'city' })
+    })
     await enter3d(page)
 
     // SwiftShader lands on 'medium' by the tier heuristic — assert it so the

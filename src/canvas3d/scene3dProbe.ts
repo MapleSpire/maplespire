@@ -68,6 +68,24 @@
  * of a three.js import it does not need.
  */
 
+/** What the effects of the sky world are doing. */
+export interface SkyInfo {
+  /** 0 Studio, 1 Neon City, 2 8-Bit Retro. */
+  theme: number
+  dark: boolean
+  build: number | null
+  rise: number | null
+  veil: number | null
+  wave: number | null
+  flash: number | null
+  waving: boolean | null
+  /** What stands on the board beside the shapes. */
+  trees: number
+  cars: boolean
+  open: { id: string; value: number }[]
+  cursor: { x: number; z: number; strength: number }
+}
+
 /** Camera framing, as the orbit rig reports it. */
 export interface Scene3dPose {
   polar: number
@@ -359,6 +377,9 @@ export interface Scene3dProbe {
     r: number
     corners: [number, number, number][]
   }[]
+  /** State of the sky world's effects: assembly (1.3 = landed), theme wave,
+   * opened floors and the lift around the pointer. Null in other worlds. */
+  skyInfo(): SkyInfo | null
   /** The last built slab: world x/z of its top-left corner, its size, the
    * slab top's height and the desk plane's (view3d quality loop 4 r4: the
    * harness samples board vs desk luminance on it). Null before a floor. */
@@ -501,6 +522,8 @@ export interface Scene3dProbe {
    *  asserting progress on it is robust to path length and frame pacing. */
   flowInfo(): {
     units: number
+    /** Effects painted flat on the board: none along the 3D cables. */
+    flat: number
     kinds: string[]
     dotPos: { x: number; z: number } | null
     phase: number | null

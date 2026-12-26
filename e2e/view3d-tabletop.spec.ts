@@ -22,7 +22,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/tabletop-test')
 })
 
-test('Studio and C4 buildings keep level roofs across IDs, types, selection and camera presets', async ({ page }) => {
+test('Studio, Slate and C4 buildings keep level roofs across IDs, types, selection and camera presets', async ({ page }) => {
   const heights = await page.evaluate(async () => {
     const moduleAt = (path: string) => import(path)
     const { Scene3D } = await moduleAt('/src/canvas3d/Scene3D.ts')
@@ -36,7 +36,7 @@ test('Studio and C4 buildings keep level roofs across IDs, types, selection and 
     }))
     const result: Record<string, number[]> = {}
     try {
-      for (const theme of ['studio', 'c4']) {
+      for (const theme of ['studio', 'slate', 'c4']) {
         for (const preset of ['iso', 'tilt']) {
           const skin = skinVariants[theme][preset === 'iso' ? 'light' : 'dark']
           s.batch(() => {
@@ -61,7 +61,9 @@ test('Studio and C4 buildings keep level roofs across IDs, types, selection and 
     }
   })
   for (const [state, roofs] of Object.entries(heights)) {
-    expect.soft(roofs, state).toEqual([36, 36, 36, 36, 36])
+    // two floors and their roof in the district of Studio, the plates of the others
+    const height = state.startsWith('studio') ? 56.544 : 36
+    expect.soft(roofs.map((h) => Number(h.toFixed(3))), state).toEqual(Array(5).fill(height))
   }
 })
 
@@ -147,7 +149,8 @@ test('Neon City orbit, printed lines, type badges and playback without tray butt
     const planes = await scene.evaluate(s => {
       const pose = s.rig.getPose()
       s.setCableMode(false)
-      s.rig.setPose({ ...pose, distance: pose.distance * 1.55 })
+      // near enough for the type to join the name on the roof (sky/roof.ts)
+      s.rig.setPose({ ...pose, distance: pose.distance * .6 })
       s.updateNodeLod()
       const chips = ['n0','n1'].map(id => {
         const unit = s.nodeGroups.get(id)
@@ -192,14 +195,15 @@ test('Neon City orbit, printed lines, type badges and playback without tray butt
     expect(planes.y).toBeLessThan(1)
     expect(planes.count).toBe(2)
     expect(planes.picked).toEqual({ kind: 'connection', id: 'a' })
-    expect(planes.raised).toBeGreaterThan(planes.y)
+    // in a district the group stays an area of the pavement
+    expect(planes.raised).toBe(planes.platform)
     expect(planes.cables).toBe(2)
     expect(planes.markers).toContain(true)
     expect(planes.markers).toContain(false)
     for (const chip of planes.chips) {
       expect(chip.visible).toBe(true)
       expect(chip.gap).toBeGreaterThan(3)
-      expect(chip.scale).toBeGreaterThan(1)
+      expect(chip.scale).toBeGreaterThanOrEqual(1)
     }
 
     const buttons = await scene.evaluate(s =>

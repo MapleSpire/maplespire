@@ -25,6 +25,7 @@
  */
 
 import * as THREE from 'three'
+import { alignDrag } from './sky/layout'
 import {
   CAMERA_PRESETS,
   CAMERA_TWEEN_BEZIER,
@@ -50,7 +51,14 @@ export interface CameraPose {
   targetZ: number
   /** Vertical fov in degrees. */
   fov: number
+  /** Where the target sits away from the middle of the view, right and down,
+   * in parts of the view height. As with a shift lens, the horizon shows
+   * without tilting the camera and the board still turns about its centre. */
+  shift?: { x: number; y: number }
 }
+
+/** The angles and lens of a shot. A world may bring its own. */
+export type CameraLook = Pick<CameraPose, 'polar' | 'azimuth' | 'fov' | 'shift'>
 
 export interface CameraViewportInsets {
   left?: number
@@ -115,23 +123,26 @@ export function presetPose(
   presetId: CameraPresetId,
   bounds: { cx: number; cz: number; width: number; height: number },
   viewport: { width: number; height: number },
+  look: CameraLook | null = null,
 ): CameraPose {
   const p = CAMERA_PRESETS[presetId]
-  const fov = fovForPersp(p.persp)
+  const angle: CameraLook = look ?? { polar: p.rx, azimuth: p.rz, fov: fovForPersp(p.persp) }
+  const fov = angle.fov
   // Fit the content with breathing room; the depth axis foreshortens by cos(rx)
   // so the board reads wider than tall — fit against both axes. Kit framing is
   // tight (cards dominate the shot), so keep the margin lean.
   const margin = 1.14
   const zoomX = viewport.width / Math.max(1, bounds.width * margin)
-  const zoomY = viewport.height / Math.max(1, bounds.height * margin * Math.cos(p.rx * DEG) + 120)
+  const zoomY = viewport.height / Math.max(1, bounds.height * margin * Math.cos(angle.polar * DEG) + 120)
   const zoom = Math.min(zoomX, zoomY) * p.scale
   return {
-    polar: p.rx,
-    azimuth: p.rz,
+    polar: angle.polar,
+    azimuth: angle.azimuth,
     distance: distanceForZoom(zoom, viewport.height, fov),
     targetX: bounds.cx,
     targetZ: bounds.cz,
     fov,
+    ...(angle.shift ? { shift: { ...angle.shift } } : null),
   }
 }
 
@@ -170,7 +181,7 @@ export function fitPoseToPoints(
   const safeCy = top + safeH / 2
   const cam = new THREE.PerspectiveCamera(start.fov, vw / vh, 1, 1e7)
   const v = new THREE.Vector3()
-  const pose = { ...start }
+  const pose = { ...start, ...(start.shift ? { shift: { ...start.shift } } : null) }
   for (let iter = 0; iter < 24; iter++) {
     applyPose(cam, pose)
     cam.updateMatrixWorld()
@@ -201,6 +212,12 @@ export function fitPoseToPoints(
     const dx = (minX + maxX) / 2 - safeCx
     const dy = (minY + maxY) / 2 - safeCy
     if (Math.abs(scale - 1) < 0.002 && Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) break
+    if (pose.shift) {
+      // the lens moves, not the target: the pivot stays put
+      pose.shift = { x: pose.shift.x - dx / vh, y: pose.shift.y - dy / vh }
+      pose.distance = Math.min(80_000, Math.max(120, pose.distance * scale))
+      continue
+    }
     // pan so the hull centre lands on the safe centre (CameraRig.panBy's
     // screen→floor mapping, sign flipped: move the CONTENT by −dx, −dy)
     const worldPerPx = 1 / zoomForDistance(pose.distance, vh, pose.fov)
@@ -233,7 +250,10 @@ export function applyPose(camera: THREE.PerspectiveCamera, pose: CameraPose): vo
   camera.position.copy(posePosition(pose))
   camera.up.set(0, 1, 0)
   camera.lookAt(pose.targetX, 0, pose.targetZ)
-  camera.updateProjectionMatrix()
+  // both calls also update the projection
+  if (pose.shift) camera.setViewOffset(camera.aspect, 1, -pose.shift.x, -pose.shift.y, camera.aspect, 1)
+  else if (camera.view?.enabled) camera.clearViewOffset()
+  else camera.updateProjectionMatrix()
 }
 
 // ── css cubic-bezier easing (the kit's cubic-bezier(.3,.72,.15,1)) ───────────
@@ -280,6 +300,9 @@ export function lerpPose(a: CameraPose, b: CameraPose, t: number): CameraPose {
     targetX: lerp(a.targetX, b.targetX, t),
     targetZ: lerp(a.targetZ, b.targetZ, t),
     fov: lerp(a.fov, b.fov, t),
+    ...(a.shift || b.shift
+      ? { shift: { x: lerp(a.shift?.x ?? 0, b.shift?.x ?? 0, t), y: lerp(a.shift?.y ?? 0, b.shift?.y ?? 0, t) } }
+      : null),
   }
 }
 
@@ -300,6 +323,12 @@ export class CameraRig {
   readonly camera: THREE.PerspectiveCamera
   private pose: CameraPose
   private viewport = { width: 1, height: 1 }
+  /** Height the camera keeps above the ground: the roofs of a world whose
+   * shapes stand tall. 0 = free down to MIN_DISTANCE. */
+  clearance = 0
+  private nearest(): number {
+    return Math.max(MIN_DISTANCE, this.clearance / Math.cos((this.pose.polar * Math.PI) / 180))
+  }
   /** Wheel glide in flight: the distance it is easing to (see dollySmooth). */
   private glide: { distance: number; last: number } | null = null
   private tween: {
@@ -309,6 +338,13 @@ export class CameraRig {
     duration: number
     onComplete?: () => void
   } | null = null
+  /** Angles that replace the iso preset's while a world asks for them. */
+  look: CameraLook | null = null
+  /** An eased orbit in flight: where the hand is, where the camera goes. */
+  private spin: { hand: number; azimuth: number; polar: number; last: number } | null = null
+  /** The camera leans a little towards the pointer (`lean`), on top of the
+   * pose: nothing that reads the pose ever sees it. */
+  private sway = { x: 0, y: 0, unit: 0 }
   /** True once the user orbited/panned/zoomed away from the preset pose. */
   dirty = false
 
@@ -331,13 +367,51 @@ export class CameraRig {
       targetZ: 0,
       fov: fovForPersp(CAMERA_PRESETS.iso.persp),
     }
-    applyPose(this.camera, this.pose)
+    this.place()
+  }
+
+  private lookAt(preset: CameraPresetId): CameraLook | null {
+    return preset === 'iso' ? this.look : null
+  }
+
+  private place(): void {
+    // never down among the walls, whichever of zoom and tilt leads there
+    if (this.clearance) this.pose.distance = Math.max(this.pose.distance, this.nearest())
+    const { x, y, unit } = this.sway
+    if (!x && !y) {
+      applyPose(this.camera, this.pose)
+      return
+    }
+    applyPose(this.camera, {
+      ...this.pose,
+      azimuth: this.pose.azimuth - 5.1 * x,
+      polar: Math.min(POLAR_MAX_DEG + 2, this.pose.polar + 2.2 * y),
+    })
+    // the step of the site belongs to the whole board seen from afar; closer,
+    // it shrinks with the view, or a large board throws the camera underground
+    const step = Math.min(unit, this.pose.distance / 20)
+    this.camera.translateX(-0.2 * x * step)
+    this.camera.translateY(0.14 * y * step)
+  }
+
+  /** Lean towards the pointer: `x` and `y` run from -1 to 1 across the view,
+   * `unit` is the size of one unit of the landscape. Angles and pace are
+   * those of maplespire.ca. Returns true while the camera still moves. */
+  lean(x: number, y: number, unit: number, dt: number, instant = false): boolean {
+    const { sway } = this
+    const near = (value: number, goal: number) =>
+      instant || Math.abs(value - goal) < 0.0008 ? goal : THREE.MathUtils.damp(value, goal, 3.2, dt)
+    const next = { x: near(sway.x, x), y: near(sway.y, y), unit }
+    if (next.x === sway.x && next.y === sway.y && (unit === sway.unit || (!next.x && !next.y))) return false
+    this.sway = next
+    this.place()
+    return next.x !== x || next.y !== y
   }
 
   setViewport(width: number, height: number): void {
     this.viewport = { width: Math.max(1, width), height: Math.max(1, height) }
     this.camera.aspect = this.viewport.width / this.viewport.height
-    applyPose(this.camera, this.pose)
+    this.place()
   }
 
   getPose(): CameraPose {
@@ -357,20 +431,21 @@ export class CameraRig {
     points: readonly { x: number; y: number; z: number }[],
     insets: CameraViewportInsets,
   ): CameraPose {
-    return fitPoseToPoints(presetPose(presetId, bounds, this.viewport), points, this.viewport, insets)
+    return fitPoseToPoints(presetPose(presetId, bounds, this.viewport, this.lookAt(presetId)), points, this.viewport, insets)
   }
 
   setPose(pose: CameraPose): void {
     // an explicit pose wins over a wheel glide still easing toward a target
     // the caller never saw (enter morph, showcase step, preset jump-cut)
     this.glide = null
+    this.spin = null
     this.pose = { ...pose }
-    applyPose(this.camera, this.pose)
+    this.place()
     this.onChange()
   }
 
   isAnimating(): boolean {
-    return this.tween !== null || this.glide !== null
+    return this.tween !== null || this.glide !== null || this.spin !== null
   }
 
   prefersReducedMotion(): boolean {
@@ -389,18 +464,20 @@ export class CameraRig {
       return
     }
     this.glide = null
+    this.spin = null
     this.tween = { from: this.getPose(), to, start: performance.now(), duration, onComplete }
     this.onChange()
   }
 
   /** Advance the running tween and the wheel glide; true while either runs. */
   step(now: number): boolean {
+    const spinning = this.stepSpin(now)
     const gliding = this.stepGlide(now)
-    if (!this.tween) return gliding
+    if (!this.tween) return gliding || spinning
     const { from, to, start, duration, onComplete } = this.tween
     const t = Math.min(1, (now - start) / duration)
     this.pose = lerpPose(from, to, designEase(t))
-    applyPose(this.camera, this.pose)
+    this.place()
     if (t >= 1) {
       this.tween = null
       onComplete?.()
@@ -413,7 +490,7 @@ export class CameraRig {
     presetId: CameraPresetId,
     bounds: { cx: number; cz: number; width: number; height: number },
   ): CameraPose {
-    return presetPose(presetId, bounds, this.viewport)
+    return presetPose(presetId, bounds, this.viewport, this.lookAt(presetId))
   }
 
   /** Frame `bounds` at `presetId` (tween unless `immediate`). */
@@ -422,7 +499,7 @@ export class CameraRig {
     bounds: { cx: number; cz: number; width: number; height: number },
     immediate = false,
   ): void {
-    const to = presetPose(presetId, bounds, this.viewport)
+    const to = presetPose(presetId, bounds, this.viewport, this.lookAt(presetId))
     this.dirty = false
     if (immediate) this.setPose(to)
     else this.tweenTo(to)
@@ -445,7 +522,7 @@ export class CameraRig {
       width: Math.max(1, this.viewport.width - left - right),
       height: Math.max(1, this.viewport.height - top - bottom),
     }
-    const to = presetPose(presetId, bounds, visible)
+    const to = presetPose(presetId, bounds, visible, this.lookAt(presetId))
     const dx = left + visible.width / 2 - this.viewport.width / 2
     const dy = top + visible.height / 2 - this.viewport.height / 2
     const worldPerPx = 1 / zoomForDistance(to.distance, this.viewport.height, to.fov)
@@ -483,10 +560,49 @@ export class CameraRig {
   orbitBy(dxPx: number, dyPx: number): void {
     this.tween = null
     this.dirty = true
+    if (this.look && !this.reducedMotion()) {
+      // The camera follows the hand with a little weight, and rests on the
+      // faces and diagonals of the board like the model of the site.
+      const spin = this.spin ?? { hand: this.pose.azimuth, azimuth: this.pose.azimuth, polar: this.pose.polar, last: performance.now() }
+      spin.hand -= dxPx * 0.35
+      spin.azimuth = alignDrag(spin.hand)
+      spin.polar = Math.min(POLAR_MAX_DEG, Math.max(POLAR_MIN_DEG, spin.polar - dyPx * 0.25))
+      this.spin = spin
+      this.onChange()
+      return
+    }
     this.pose.azimuth = (this.pose.azimuth - dxPx * 0.35) % 360
     this.pose.polar = Math.min(POLAR_MAX_DEG, Math.max(POLAR_MIN_DEG, this.pose.polar - dyPx * 0.25))
-    applyPose(this.camera, this.pose)
+    this.place()
     this.onChange()
+  }
+
+  private held = false
+  /** The hand holds the board: an orbit keeps its place while it rests. */
+  hold(held: boolean): void {
+    this.held = held
+    if (!held && this.spin) this.onChange()
+  }
+
+  private stepSpin(now: number): boolean {
+    const spin = this.spin
+    if (!spin) return false
+    const dt = Math.min(0.08, Math.max(0, now - spin.last) / 1000)
+    spin.last = now
+    const near = (value: number, goal: number) =>
+      Math.abs(goal - value) < 0.02 ? goal : THREE.MathUtils.damp(value, goal, 16, dt)
+    const { pose } = this
+    const azimuth = near(pose.azimuth, spin.azimuth), polar = near(pose.polar, spin.polar)
+    const moved = azimuth !== pose.azimuth || polar !== pose.polar
+    pose.azimuth = azimuth
+    pose.polar = polar
+    if (moved) this.place()
+    if (azimuth === spin.azimuth && polar === spin.polar && !this.held) {
+      pose.azimuth %= 360
+      this.spin = null
+      return false
+    }
+    return moved
   }
 
   /** Pan: translate the target on the floor plane, screen-relative. */
@@ -503,7 +619,7 @@ export class CameraRig {
     const upScale = 1 / Math.max(0.2, Math.cos(this.pose.polar * DEG))
     this.pose.targetX -= (dxPx * rx + dyPx * -fx * upScale) * worldPerPx
     this.pose.targetZ -= (dxPx * rz + dyPx * -fz * upScale) * worldPerPx
-    applyPose(this.camera, this.pose)
+    this.place()
     this.onChange()
   }
 
@@ -521,7 +637,7 @@ export class CameraRig {
     this.dirty = true
     const base = this.glide?.distance ?? this.pose.distance
     this.glide = {
-      distance: Math.min(MAX_DISTANCE, Math.max(MIN_DISTANCE, base * factor)),
+      distance: Math.min(MAX_DISTANCE, Math.max(this.nearest(), base * factor)),
       last: this.glide?.last ?? now,
     }
     this.onChange()
@@ -541,7 +657,7 @@ export class CameraRig {
     } else {
       this.pose.distance = Math.exp(from + (to - from) * k)
     }
-    applyPose(this.camera, this.pose)
+    this.place()
     return this.glide !== null
   }
 
@@ -549,8 +665,8 @@ export class CameraRig {
     this.tween = null
     this.glide = null
     this.dirty = true
-    this.pose.distance = Math.min(MAX_DISTANCE, Math.max(MIN_DISTANCE, this.pose.distance * factor))
-    applyPose(this.camera, this.pose)
+    this.pose.distance = Math.min(MAX_DISTANCE, Math.max(this.nearest(), this.pose.distance * factor))
+    this.place()
     this.onChange()
   }
 }

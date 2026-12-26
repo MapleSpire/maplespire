@@ -25,6 +25,7 @@ import {
   fitLabel,
   labelAbbreviations,
   litLabelPlacement,
+  hoverLabel,
   resolveScreenLabels,
   type ScreenLabel,
   occluderBox,
@@ -384,6 +385,34 @@ describe('crowded wires: a label with no free spot is abbreviated, else hidden (
     // trailing spaces are not kept before the ellipsis
     expect(labelAbbreviations('read all logs')).toContain(`read${LABEL_ELLIPSIS}`)
     expect(labelAbbreviations('read all logs')).not.toContain(`read ${LABEL_ELLIPSIS}`)
+  })
+
+  it('hoverLabel shows the wire under the pointer whole, hides what it covers and leaves the rest', () => {
+    const card = rect(80, 80, 120, 120)
+    const labels = [
+      { id: 'under', text: 'searches', spots: 1, hullFor: plate(100, 100) },
+      { id: 'near', text: 'reads', spots: 1, hullFor: plate(150, 100) },
+      { id: 'far', text: 'writes', spots: 1, hullFor: plate(400, 100) },
+    ]
+    const shows = resolveScreenLabels(labels, [card], GAP)
+    expect([...shows].map(([id, s]) => [id, s.state])).toEqual(expect.arrayContaining([['under', 'hidden'], ['near', 'full'], ['far', 'full']]))
+    const hovered = hoverLabel(labels, shows, 'under', GAP)
+    expect(hovered.get('under')).toMatchObject({ state: 'full', text: 'searches' })
+    expect(hovered.get('near')).toMatchObject({ state: 'hidden', text: null })
+    expect(hovered.get('far')).toBe(shows.get('far'))
+    // the pointer leaves: the framing's own decision, untouched
+    expect(shows.get('near')).toMatchObject({ state: 'full' })
+    expect(hoverLabel(labels, shows, null, GAP)).toBe(shows)
+    expect(hoverLabel(labels, shows, 'gone', GAP)).toBe(shows)
+  })
+
+  it('hoverLabel leaves a selected label whole beside the hovered one', () => {
+    const labels = [
+      { id: 'a', text: 'searches', forced: true, spots: 1, hullFor: plate(100, 100) },
+      { id: 'b', text: 'reads', spots: 1, hullFor: plate(110, 100) },
+    ]
+    const shows = resolveScreenLabels(labels, [], GAP)
+    expect(hoverLabel(labels, shows, 'b', GAP).get('a')).toMatchObject({ state: 'full', text: 'searches' })
   })
 
   it('fitLabel keeps the longest reading that fits, else hides', () => {

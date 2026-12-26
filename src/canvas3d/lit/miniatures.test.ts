@@ -75,6 +75,17 @@ describe('Studio perimeter', () => {
     release(cars)
   })
 
+  it('leaves only its paving on an empty board', () => {
+    const { streets, cars } = avenue(1030, 834, true)
+    expect(cars.count).toBe(0)
+    streets.geometry.computeBoundingBox()
+    // planted, its lamps stand 24 high
+    expect(streets.geometry.boundingBox!.max.y).toBeLessThan(1)
+    const planted = avenue(1030, 834).streets.geometry
+    planted.computeBoundingBox()
+    expect(planted.boundingBox!.max.y).toBeGreaterThan(20)
+  })
+
   it('moves and turns actual instance matrices smoothly across the loop seam, then returns to the initial pose', () => {
     const { streets, cars, advance } = avenue(360, 240)
     const buffer = cars.instanceMatrix

@@ -16,6 +16,9 @@
 import * as THREE from 'three'
 
 import canopy from './canopy.json'
+import { graphite } from '../lit/sketch'
+import { mixColors, type Palette3d } from '../palette'
+import type { SkinConfig } from '../../skins/types'
 
 /** The two adjacent crown tiles share one 4-bit bake. Value zero is a gap.
  * Expand it only for a scene that needs trees. Mipmaps average the light
@@ -95,4 +98,52 @@ export function shadeCanopy(shader: THREE.WebGLProgramParametersWithUniforms): v
 export function dressPlanting(mat: THREE.Material): void {
   mat.customProgramCacheKey = () => 'woodland'
   mat.onBeforeCompile = shadeCanopy
+}
+
+/** What the plants of a board are made of. Slate keeps the natural trees of
+ * its avenue, Graffiti draws them, and every other theme cuts them out of the
+ * material of its own shapes: blue for C4, white card for the plain theme.
+ * The themes of the district plant their own trees (sky/district.ts). */
+export type Foliage = { kind: 'natural' } | { kind: 'drawn'; night: boolean } | { kind: 'cut'; shade: string; light: string }
+
+export function foliageOf(skin: SkinConfig | null | undefined, palette: Palette3d | null | undefined): Foliage {
+  if (!skin || !palette || skin.id === 'slate') return { kind: 'natural' }
+  if (skin.id === 'graffiti') return { kind: 'drawn', night: palette.dark }
+  const { fill } = skin.objects.app
+  const matter = mixColors(fill, palette.floorBg, 0.2)
+  return palette.dark
+    ? { kind: 'cut', shade: mixColors(matter, '#000000', 0.55), light: mixColors(matter, '#FFFFFF', 0.28) }
+    : { kind: 'cut', shade: mixColors(matter, palette.wallMixPole, 0.55), light: mixColors(matter, '#FFFFFF', 0.45) }
+}
+
+/** Repaint a plant with the matter of its theme. The light it received only
+ * chooses the tone, so crowns keep their relief. Works on lit and unlit
+ * materials, after whatever `onBeforeCompile` the material already has. */
+export function wearFoliage(mat: THREE.Material, foliage: Foliage): void {
+  if (foliage.kind === 'natural') return
+  const before = mat.onBeforeCompile.bind(mat), key = mat.customProgramCacheKey.bind(mat)
+  const drawn = foliage.kind === 'drawn'
+  mat.customProgramCacheKey = () => key() + '-' + foliage.kind
+  mat.onBeforeCompile = (shader, renderer) => {
+    before(shader, renderer)
+    if (foliage.kind === 'drawn') shader.uniforms.plantNight = new THREE.Uniform(foliage.night ? 1 : 0)
+    else {
+      shader.uniforms.plantShade = new THREE.Uniform(new THREE.Color(foliage.shade))
+      shader.uniforms.plantLight = new THREE.Uniform(new THREE.Color(foliage.light))
+    }
+    shader.vertexShader = 'varying vec3 vPlant;\n' + shader.vertexShader.replace('#include <project_vertex>', `
+      #include <project_vertex>
+      vec4 plantAt = vec4(transformed, 1.);
+      #ifdef USE_INSTANCING
+        plantAt = instanceMatrix * plantAt;
+      #endif
+      vPlant = (modelMatrix * plantAt).xyz;`)
+    shader.fragmentShader = 'varying vec3 vPlant;\n' + (drawn ? 'uniform float plantNight;\n' + graphite : 'uniform vec3 plantShade, plantLight;\n')
+      + shader.fragmentShader.replace('#include <opaque_fragment>', drawn ? `
+        outgoingLight = drawTown(outgoingLight, vPlant, plantNight);
+        #include <opaque_fragment>` : `
+        float plantTone = sqrt(max(0., dot(outgoingLight, vec3(.24, .64, .12))));
+        outgoingLight = mix(plantShade, plantLight, smoothstep(.12, .72, plantTone));
+        #include <opaque_fragment>`)
+  }
 }

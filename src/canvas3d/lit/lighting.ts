@@ -196,7 +196,8 @@ export function disposeLightRig(scene: THREE.Scene, rig: LightRig | null): void 
  * (dispose residue gates).
  */
 interface RoomEnvEntry {
-  texture: THREE.Texture
+  /** The target owns the memory: `texture.dispose()` alone frees nothing. */
+  target: THREE.WebGLRenderTarget
   refs: number
 }
 
@@ -206,16 +207,16 @@ export function acquireRoomEnvironment(renderer: THREE.WebGLRenderer): THREE.Tex
   const cached = roomEnvCache.get(renderer)
   if (cached) {
     cached.refs++
-    return cached.texture
+    return cached.target.texture
   }
   const pmrem = new THREE.PMREMGenerator(renderer)
   const room = new RoomEnvironment()
-  const texture = pmrem.fromScene(room, 0.04).texture
+  const target = pmrem.fromScene(room, 0.04)
   // The generator's internal resources are one-shot; the texture keeps living.
   pmrem.dispose()
   disposeSceneDeep(room)
-  roomEnvCache.set(renderer, { texture, refs: 1 })
-  return texture
+  roomEnvCache.set(renderer, { target, refs: 1 })
+  return target.texture
 }
 
 /** PMREM internals the warm-up reaches for. Private three API: every access
@@ -252,7 +253,7 @@ export function acquireRoomEnvironmentAsync(renderer: THREE.WebGLRenderer): Prom
   const cached = roomEnvCache.get(renderer)
   if (cached) {
     cached.refs++
-    return Promise.resolve(cached.texture)
+    return Promise.resolve(cached.target.texture)
   }
   const pending = pendingRoomEnv.get(renderer)
   if (pending) {
@@ -289,17 +290,17 @@ export function acquireRoomEnvironmentAsync(renderer: THREE.WebGLRenderer): Prom
     .catch(() => {})
     .then(() => {
       warmTarget.dispose()
-      let texture: THREE.Texture
+      let target: THREE.WebGLRenderTarget
       try {
-        texture = pmrem.fromScene(room, 0.04).texture
+        target = pmrem.fromScene(room, 0.04)
       } finally {
         pmrem.dispose()
         disposeSceneDeep(room)
         pendingRoomEnv.delete(renderer)
       }
-      if (entry.refs > 0) roomEnvCache.set(renderer, { texture, refs: entry.refs })
-      else texture.dispose() // every holder let go while it was building
-      return texture
+      if (entry.refs > 0) roomEnvCache.set(renderer, { target, refs: entry.refs })
+      else target.dispose() // every holder let go while it was building
+      return target.texture
     })
   pendingRoomEnv.set(renderer, entry)
   return entry.promise
@@ -314,7 +315,7 @@ export function releaseRoomEnvironment(renderer: THREE.WebGLRenderer): void {
   }
   entry.refs--
   if (entry.refs <= 0) {
-    entry.texture.dispose()
+    entry.target.dispose()
     roomEnvCache.delete(renderer)
   }
 }

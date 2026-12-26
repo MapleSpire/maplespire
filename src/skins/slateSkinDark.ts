@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from './types'
+import { studioSkinDark } from './studioSkinDark'
 import { SLATE_ANIM } from './connectionAnimation'
 
 /**
@@ -254,6 +255,8 @@ export const slateSkinDark: SkinConfig = {
     tagColors: [],
   },
   connectionAnimation: SLATE_ANIM,
+  // the paper board, the brick buildings and the warm light of its 3D view
+  three: studioSkinDark.three,
   renderStyle: {
     mode: 'default',
     fontFamily: 'Inter',

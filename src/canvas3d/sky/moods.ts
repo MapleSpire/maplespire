@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Olivier Albertini
+//
+// This file is part of MapleSpire.
+// MapleSpire is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published
+// by the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// MapleSpire is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU Affero General Public License for more details.
+
+import { Color } from 'three';
+
+// A mood lights the sky, the sea of clouds, the land and the city together.
+// Studio follows the hour of the page. Neon City and 8-Bit Retro each keep
+// a light of their own, with a darker variant for the night chapters.
+const tints = ['zenith', 'horizon', 'halo', 'sun', 'lit', 'shade', 'deep', 'haze', 'glow', 'accent', 'sky', 'ground'] as const;
+type Tint = (typeof tints)[number];
+const levels = ['key', 'fill', 'night', 'stars', 'neon', 'retro', 'fog', 'disc'] as const;
+type Level = (typeof levels)[number];
+export type Mood = { colors: Record<Tint, Color>; levels: Record<Level, number> };
+
+type Recipe = Record<Tint, string> & Partial<Record<Level, number>>;
+
+const recipes = {
+  dawn: {
+    zenith: '#8fb0cf', horizon: '#ffd9bf', halo: '#ff9d7d', sun: '#ffd2ae',
+    lit: '#fff0e4', shade: '#cfa3ab', deep: '#8d7396', haze: '#f6cfbf',
+    glow: '#ffb066', accent: '#ffb27a', sky: '#ffeef0', ground: '#e8b9a6',
+    key: 2.5, fill: 1.42, night: 0.12, fog: 0.0125,
+  },
+  day: {
+    zenith: '#7db4da', horizon: '#f0f4ee', halo: '#fff0cd', sun: '#fff3da',
+    lit: '#ffffff', shade: '#b7cadb', deep: '#7f9cb8', haze: '#dbe8ee',
+    glow: '#ffd9a0', accent: '#ffb27a', sky: '#fbfdff', ground: '#dcd0c0',
+    key: 2.62, fill: 1.58, night: 0, fog: 0.0105,
+  },
+  golden: {
+    zenith: '#a9c7d8', horizon: '#ffe9cf', halo: '#ffab66', sun: '#ffdfb2',
+    lit: '#fffaf0', shade: '#dfb9a9', deep: '#a98390', haze: '#f7dcc4',
+    glow: '#ffb566', accent: '#ff9b4d', sky: '#fff3e6', ground: '#edc5a4',
+    key: 2.9, fill: 1.44, night: 0.05, fog: 0.012,
+  },
+  dusk: {
+    zenith: '#39406f', horizon: '#f39c78', halo: '#ff7345', sun: '#ffab78',
+    lit: '#f2b3a2', shade: '#75587f', deep: '#39325c', haze: '#a86f85',
+    glow: '#ffa552', accent: '#ff9b4d', sky: '#c9b2d6', ground: '#a96f64',
+    key: 1.75, fill: 1.02, night: 0.72, stars: 0.35, fog: 0.0135,
+  },
+  night: {
+    zenith: '#090d1f', horizon: '#333258', halo: '#5b4a6e', sun: '#a9bdf0',
+    lit: '#6c7aa8', shade: '#262e52', deep: '#0c1022', haze: '#232746',
+    glow: '#ff9d45', accent: '#ffb060', sky: '#7f90c8', ground: '#4a3c4c',
+    key: 0.95, fill: 0.74, night: 1, stars: 1, fog: 0.0135,
+  },
+  neon: {
+    zenith: '#0a0524', horizon: '#7d2aa8', halo: '#ff4fb0', sun: '#b49bff',
+    lit: '#8a5fe0', shade: '#2c1762', deep: '#0b0528', haze: '#3e1a78',
+    glow: '#ff45c4', accent: '#38ecff', sky: '#a08dff', ground: '#6b2d86',
+    key: 1.32, fill: 1.12, night: 1, stars: 1, neon: 1, fog: 0.0128,
+  },
+  retro: {
+    zenith: '#5fbfc4', horizon: '#ffe08a', halo: '#ff9a4a', sun: '#fff0b8',
+    lit: '#fff6d2', shade: '#f3ab76', deep: '#c96a7c', haze: '#ffdc98',
+    glow: '#ffc64d', accent: '#ff7a59', sky: '#fff6dc', ground: '#e6bf90',
+    key: 2.55, fill: 1.55, night: 0.05, retro: 1, fog: 0.0122, disc: 1,
+  },
+  arcade: {
+    zenith: '#141433', horizon: '#c1476a', halo: '#ff8a4a', sun: '#ffcf8a',
+    lit: '#a4639a', shade: '#3c2a63', deep: '#181538', haze: '#59346a',
+    glow: '#ffc64d', accent: '#57e0a8', sky: '#9a86d0', ground: '#7b3f58',
+    key: 1.2, fill: 0.95, night: 1, stars: 1, retro: 1, fog: 0.013, disc: 1,
+  },
+} satisfies Record<string, Recipe>;
+
+export type Hour = keyof typeof recipes;
+
+function mix(recipe: Recipe): Mood {
+  return {
+    colors: Object.fromEntries(tints.map(name => [name, new Color(recipe[name])])) as Mood['colors'],
+    levels: Object.fromEntries(levels.map(name => [name, recipe[name] ?? 0])) as Mood['levels'],
+  };
+}
+
+export const moods = Object.fromEntries(Object.entries(recipes).map(([name, recipe]) => [name, mix(recipe)])) as Record<Hour, Mood>;
+
+export const emptyMood = () => mix(recipes.day);
+
+// Accumulate in place. Moods blend every frame during a change of chapter.
+export function blendMoods(out: Mood, parts: { hour: Hour; weight: number }[]) {
+  const total = parts.reduce((sum, { weight }) => sum + weight, 0) || 1;
+  for (const name of tints) {
+    const color = out.colors[name].setRGB(0, 0, 0);
+    for (const { hour, weight } of parts) {
+      const source = moods[hour].colors[name], share = weight / total;
+      color.r += source.r * share;
+      color.g += source.g * share;
+      color.b += source.b * share;
+    }
+  }
+  for (const name of levels) {
+    out.levels[name] = parts.reduce((sum, { hour, weight }) => sum + moods[hour].levels[name] * weight / total, 0);
+  }
+  return out;
+}
+
+// Uniform layout shared by every shader of the world.
+export const moodTints = tints;
+export const moodColors = (mood: Mood) => tints.map(name => mood.colors[name]);
+export const moodGlsl = tints.map((name, i) => `#define ${name.toUpperCase()} ${i}`).join('\n')
+  + `\nconst int TINTS = ${tints.length};\n`;

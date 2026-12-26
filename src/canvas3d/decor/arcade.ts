@@ -149,8 +149,8 @@ const fragment = /* glsl */ `
     c *= lit * mix(vec3(1.),vec3(.54,.61,.81)+lamp,uNight);
     float fog = smoothstep(1650.,3700.,length(cameraPosition - vLocal));
     c = mix(c, mix(vec3(.55,.74,.86),vec3(.09,.1,.24),uNight), .35*fog);
-    // This is the same display-space palette as the unlit voxel walls.
-    gl_FragColor = vec4(c,uAlpha);
+    // a display-space palette, for a stage that works in linear light
+    gl_FragColor = vec4(pow(c,vec3(2.2)),uAlpha);
   }
 `
 
