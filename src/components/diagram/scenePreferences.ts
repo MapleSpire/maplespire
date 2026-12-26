@@ -40,6 +40,8 @@ function remember(key: string, value: string) {
 interface ScenePreferences {
   cables: boolean
   motion: boolean
+  lights: boolean
+  setLights: (enabled: boolean) => void
   setCables: (enabled: boolean) => void
   setMotion: (enabled: boolean) => void
 }
@@ -47,6 +49,8 @@ interface ScenePreferences {
 export const useScenePreferences = create<ScenePreferences>((set) => ({
   cables: read(CONNECTIONS) !== '2d',
   motion: read(MOTION) !== 'paused',
+  lights: true,
+  setLights: (lights) => set({ lights }),
   setCables(cables) {
     remember(CONNECTIONS, cables ? '3d' : '2d')
     set({ cables })
@@ -71,10 +75,11 @@ export function useScenePlayback() {
   return { playing: motion && !reduced, reduced }
 }
 
-/** Apply before the first build, then follow both settings for this scene's lifetime. */
-export function bindScenePreferences(scene: Pick<Scene3D, 'setCableMode' | 'setSceneMotion'>) {
+/** Apply before the first build, then follow the display settings for this scene's lifetime. */
+export function bindScenePreferences(scene: Pick<Scene3D, 'setCableMode' | 'setSceneMotion' | 'setDecorLights'>) {
   const update = () => {
-    const { cables, motion } = useScenePreferences.getState()
+    const { cables, motion, lights } = useScenePreferences.getState()
+    scene.setDecorLights(lights)
     scene.setCableMode(cables)
     scene.setSceneMotion(motion && !prefersReduced())
   }

@@ -44,7 +44,10 @@ class Miniatures {
   private matrix = new THREE.Matrix4()
   private normalMatrix = new THREE.Matrix3()
 
-  constructor(time?: THREE.IUniform<number>) {
+  private readonly power: THREE.IUniform<number>
+
+  constructor(time?: THREE.IUniform<number>, power = { value: 1 }) {
+    this.power = power
     this.time = time
     if (time) this.controls = []
   }
@@ -94,7 +97,7 @@ class Miniatures {
   }
 
   finish() {
-    const time = this.time
+    const { time, power } = this
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3))
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.normals, 3))
@@ -106,12 +109,13 @@ class Miniatures {
       g.setAttribute('display', new THREE.Float32BufferAttribute(this.controls, 4))
       m.onBeforeCompile = shader => {
         shader.uniforms.uDisplayTime = time
+        shader.uniforms.uDisplayPower = power
         shader.vertexShader = 'attribute vec4 display; varying vec4 vDisplay;\n' + shader.vertexShader.replace(
           '#include <begin_vertex>', '#include <begin_vertex>\nvDisplay = display;')
-        shader.fragmentShader = 'uniform float uDisplayTime; varying vec4 vDisplay;\n' + shader.fragmentShader.replace(
+        shader.fragmentShader = 'uniform float uDisplayTime, uDisplayPower; varying vec4 vDisplay;\n' + shader.fragmentShader.replace(
           '#include <emissivemap_fragment>', displayShader)
       }
-      m.customProgramCacheKey = () => 'instrument-display-3'
+      m.customProgramCacheKey = () => 'instrument-display-4'
     }
     const mesh = new THREE.Mesh(g, m)
     mesh.castShadow = mesh.receiveShadow = true
@@ -168,7 +172,7 @@ const displayShader = /* glsl */ `
       led = step(floor(cell.y), level) * step(.2, fract(cell.x)) * step(.24, fract(cell.y));
       if (cell.y > 6.) phosphor = amber;
     }
-    totalEmissiveRadiance += phosphor * (led * 1.45 + .02);
+    totalEmissiveRadiance += phosphor * (led * 1.45 + .02) * uDisplayPower;
     diffuseColor.rgb *= .045;
   }
 `
@@ -345,8 +349,8 @@ export function trayHardware(w: number, h: number, depth: number, variant: TrayF
 }
 
 /** Positive z faces the board interior. Keep the tall displays off the near edges. */
-export function instrumentRail(w: number, h: number, time: THREE.IUniform<number>) {
-  const m = new Miniatures(time)
+export function instrumentRail(w: number, h: number, time: THREE.IUniform<number>, power?: THREE.IUniform<number>) {
+  const m = new Miniatures(time, power)
   const strip = (span: number, rear: boolean, side: number) => {
     const count = Math.min(4, Math.max(1, Math.floor((span - 100) / 207)))
     const width = Math.min(188, (span - 110) / count - 12)
@@ -370,8 +374,8 @@ export function instrumentRail(w: number, h: number, time: THREE.IUniform<number
 
 /** Larger instruments sit on the desk, beyond the board and its focal plane.
  * Keep the foreground low so the controls never hide a nearby card. */
-export function deskHardware(w: number, h: number, time: THREE.IUniform<number>, gap = 0) {
-  const m = new Miniatures(time)
+export function deskHardware(w: number, h: number, time: THREE.IUniform<number>, gap = 0, power?: THREE.IUniform<number>) {
+  const m = new Miniatures(time, power)
   for (const [x, z, yaw, span, variant] of [
     [w / 2, -183 - gap, 0, w, FAN_RACK],
     [-160 - gap, h / 2, Math.PI / 2, h, STEREO_METER],

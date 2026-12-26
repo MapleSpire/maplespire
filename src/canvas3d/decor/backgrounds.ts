@@ -545,7 +545,7 @@ export function buildCityGeometrySliced(
 export function assembleCityBackground(
   geom: CityGeometry,
   makeMat: MakeMat,
-  opts: { sharedGeometry?: boolean; evening?: boolean; style?: string } = {},
+  opts: { sharedGeometry?: boolean; evening?: boolean; style?: string; power?: THREE.IUniform<number> } = {},
 ): BackgroundBuild {
   const group = new THREE.Group()
   // ONE vertex-colored matte material serves every part, the river included
@@ -556,7 +556,7 @@ export function assembleCityBackground(
   // The river's gloss is its water texel in either atlas layout.
   const cityMat = cityMaterial(makeMat, geom.shade ? 'strip' : 'full')
   if (geom.shade) {
-    applyCityShade(cityMat, geom.shade, false, opts.evening, opts.style)
+    applyCityShade(cityMat, geom.shade, false, opts.evening, opts.style, opts.power)
     if (!opts.sharedGeometry) cityMat.addEventListener('dispose', () => geom.shade?.map.dispose())
   } else {
     dressPlanting(cityMat)

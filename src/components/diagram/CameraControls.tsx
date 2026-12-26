@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { Cable, ChevronDown, MoveRight, Pause, Play, RotateCcw } from 'lucide-react'
+import { Cable, ChevronDown, Lightbulb, LightbulbOff, MoveRight, Pause, Play, RotateCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../lib/utils'
 import type { CanvasCameraPreset } from '../../stores/uiStore'
@@ -36,11 +36,12 @@ export function CameraControls({
   children?: React.ReactNode
 }) {
   const { t } = useTranslation()
-  const { cables, setCables, setMotion } = useScenePreferences()
+  const { cables, setCables, setMotion, lights, setLights } = useScenePreferences()
   const { playing, reduced } = useScenePlayback()
   const motionTitle = reduced
     ? t('canvasViewChrome.camera.reduced')
     : playing ? t('canvasViewChrome.camera.pause') : t('canvasViewChrome.camera.play')
+  const LightIcon = lights ? Lightbulb : LightbulbOff
   const LinkIcon = cables ? Cable : MoveRight
   const MotionIcon = playing ? Pause : Play
   const presets: { id: CanvasCameraPreset; label: string }[] = [
@@ -110,6 +111,17 @@ export function CameraControls({
           className="flex h-8 w-8 items-center justify-center rounded-lg text-fg-secondary transition-colors enabled:hover:bg-surface-50 disabled:text-fg-subtle"
         >
           <MotionIcon aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
+        </button>
+        <button
+          type="button"
+          data-testid="camera-lights"
+          title={t(lights ? 'canvasViewChrome.camera.lightsOff' : 'canvasViewChrome.camera.lightsOn')}
+          aria-label={t('canvasViewChrome.camera.lights')}
+          aria-pressed={lights}
+          onClick={() => setLights(!lights)}
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-fg-secondary transition-colors hover:bg-surface-50"
+        >
+          <LightIcon aria-hidden="true" className="h-4 w-4" />
         </button>
       </div>
       {children}

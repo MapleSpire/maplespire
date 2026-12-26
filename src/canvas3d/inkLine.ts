@@ -685,6 +685,8 @@ export interface InkGeometryInput {
   /** Centreline samples (plan x / y = world z), the route as Clean draws it. */
   pts: readonly { x: number; y: number }[]
   head: InkHead | null
+  /** Reserve a second, normally hidden, triangle for an obscured endpoint. */
+  inlineDirection?: boolean
   /** Core width (world px, total) and its projected floor (css px). */
   width: number
   minCss: number
@@ -806,7 +808,7 @@ export function buildInkGeometry(input: InkGeometryInput): THREE.BufferGeometry 
       [-INK_HEAD_LEN, -INK_HEAD_HALF_W],
     ]
     const cased = input.casing > 0 || soft > 0
-    for (const outer of soft > 0 ? [0, 1] : [0]) {
+    for (const outer of soft > 0 ? [0, 1] : input.inlineDirection ? [0, 0] : [0]) {
       corners.forEach((c, k) => {
         pos.push(head.x, head.y, head.z)
         dir.push(ax, az)
@@ -821,6 +823,7 @@ export function buildInkGeometry(input: InkGeometryInput): THREE.BufferGeometry 
       })
     }
     index.push(base, base + 1, base + 2)
+    if (input.inlineDirection && !soft) index.push(base + 3, base + 4, base + 5)
     // a soft head: three bands between the hard triangle and its grown copy
     if (soft > 0) for (let k = 0; k < 3; k++) {
       const k1 = (k + 1) % 3
@@ -840,6 +843,7 @@ export function buildInkGeometry(input: InkGeometryInput): THREE.BufferGeometry 
   geo.setAttribute('aSoft', new THREE.Float32BufferAttribute(softs, 1))
   geo.setAttribute('aEnd', new THREE.Float32BufferAttribute(ends, 2))
   geo.setIndex(index)
+  if (input.inlineDirection && head && !soft) geo.setDrawRange(0, index.length - 3)
   // the shader pushes vertices out by a few px (more where the floor binds):
   // a sphere round the anchors alone would cull a line at the screen edge
   geo.computeBoundingSphere()

@@ -166,7 +166,8 @@ const detail = /* glsl */ `
 
 `
 
-export function applyCityShade(material: THREE.Material, shade: CityShade, ground = false, evening = false, style = ''): void {
+export function applyCityShade(material: THREE.Material, shade: CityShade, ground = false, evening = false,
+  style = '', power?: THREE.IUniform<number>): void {
   material.customProgramCacheKey = () => (ground ? 'city-street' : 'city-skyline') + style
   material.onBeforeCompile = (program) => {
     program.uniforms.cityHeight = new THREE.Uniform(shade.map)
@@ -175,7 +176,7 @@ export function applyCityShade(material: THREE.Material, shade: CityShade, groun
     program.uniforms.cityLight = new THREE.Uniform(shade.projection)
     if (!ground) {
       shadeCanopy(program)
-      shadeArchitecture(program, evening)
+      shadeArchitecture(program, evening, false, power)
     }
     const point = ground ? 'vec3(position.x, 0., -position.y)' : 'position - cityOrigin'
     program.vertexShader = 'varying vec3 town; uniform vec3 cityOrigin;\n' + program.vertexShader

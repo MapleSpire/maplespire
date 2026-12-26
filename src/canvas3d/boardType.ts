@@ -142,7 +142,7 @@ export interface TitleSpace {
   compactBottom: number
 }
 
-/** At fit zoom, spend the space released by the description and type row
+/** At fit zoom, spend the space released by the description
  * on the name. A small vertical bias offsets the board's foreshortening.
  * Only the mesh transform changes as the camera moves. */
 export function titleTransform(box: TitleSpace, pxPerUnit: number, details: boolean) {
