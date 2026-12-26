@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Olivier Albertini
+//
+// This file is part of MapleSpire.
+// MapleSpire is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published
+// by the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// MapleSpire is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU Affero General Public License for more details.
+
+import { expect, test, type Page } from '@playwright/test'
+import { enterAppWorkspace } from './support/devLogin'
+
+/**
+ * The world of maplespire.ca around the diagram (Studio, Neon City, 8-Bit
+ * Retro): theme wave, what the pointer does to a building, orbit.
+ *
+ *   E2E_3D_URL=http://localhost:5191 npx playwright test e2e/view3d-sky.spec.ts --project=view3d
+ */
+
+const DSL = `workspace "Sky" {
+  model {
+    shop = softwareSystem "Shop" "System" {
+      web = container "Web app" "Pages" "React"
+      app = container "Mobile app" "Screens" "Swift"
+      api = container "API" "Core" "Go"
+      db = container "Orders" "Storage" "PostgreSQL"
+    }
+    web -> api "calls"
+    app -> api "calls"
+    api -> db "reads"
+  }
+  views {
+    container shop { include * autoLayout }
+  }
+}`
+
+async function landed(page: Page) {
+  await page.waitForFunction(() => {
+    const scene = window.__scene3d
+    const sky = scene?.skyInfo()
+    return !!scene && !scene.isCameraAnimating() && scene.nodeCount() > 0 && !!sky && sky.build! >= 1.3 && !sky.waving
+  }, undefined, { timeout: 60_000 })
+}
+
+const pickTheme = (page: Page, theme: string) => page.getByTestId('diagram-skin-select').selectOption(theme)
+
+async function openSky(page: Page, tag: string) {
+  await enterAppWorkspace(page, `e2e-sky-${tag}-${Date.now()}@example.com`)
+  await page.getByTestId('nav-menu').click()
+  await page.getByTestId('nav-diagrams').click()
+  await page.getByTestId('create-diagram-button').click()
+  await page.getByTestId('create-import').click()
+  await page.getByTestId('import-textarea').fill(DSL)
+  await page.getByTestId('import-parse').click()
+  await page.getByTestId('import-generate').click()
+  await page.waitForURL('**/diagram/**', { timeout: 60_000 })
+  await page.getByTestId('view-3d').click()
+  await pickTheme(page, 'studio')
+  await landed(page)
+  // coming from another world, the camera takes the opening shot of this one
+  const { azimuth, polar, fov } = await page.evaluate(() => window.__scene3d!.getPose())
+  expect([azimuth, polar, fov].map(Math.round)).toEqual([45, 66, 52])
+}
+
+/** The middle of a shape as the pointer meets it, and an empty place. */
+async function places(page: Page) {
+  const found = await page.evaluate(() => {
+    const shapes: Record<string, [number, number][]> = {}
+    let empty: [number, number] | null = null
+    for (let y = 90; y < innerHeight - 200; y += 6) {
+      for (let x = 350; x < innerWidth - 360; x += 6) {
+        if (!document.elementFromPoint(x, y)?.closest('[data-testid="canvas-3d"]')) continue
+        const hit = window.__scene3d!.pickAt(x, y)
+        if (hit?.kind === 'object') shapes[hit.id] = [...(shapes[hit.id] ?? []), [x, y]]
+        else if (!hit) empty ??= [x, y]
+      }
+    }
+    const [id, points] = Object.entries(shapes).sort((a, b) => b[1].length - a[1].length)[0] ?? []
+    if (!points || !empty) return null
+    const mean = (k: 0 | 1) => points.reduce((sum, p) => sum + p[k], 0) / points.length
+    return { id, x: mean(0), y: mean(1), empty }
+  })
+  if (!found) throw new Error('no shape or no empty place under the pointer')
+  return found
+}
+
+test('another theme arrives by a wave that keeps drawing', async ({ page }) => {
+  await openSky(page, 'wave')
+  await pickTheme(page, 'cyberpunk')
+  await page.waitForFunction(() => window.__scene3d!.skyInfo()?.waving === true, undefined, { timeout: 10_000 })
+  // Shadows move during the whole wave. The first composed frame used to wait
+  // for a frame without any, and the view stayed blank until the wave ended.
+  await page.waitForFunction(() => {
+    const scene = window.__scene3d!
+    return !scene.perfInfo().postFirstPending && scene.skyInfo()?.waving === true
+  }, undefined, { timeout: 10_000 })
+  await landed(page)
+  expect(await page.evaluate(() => window.__scene3d!.skyInfo()!.theme)).toBe(1)
+})
+
+test('a building opens under the pointer and shows its note, then closes', async ({ page }) => {
+  await openSky(page, 'hover')
+  const { id, x, y, empty } = await places(page)
+  await page.mouse.move(x - 2, y)
+  await page.mouse.move(x, y)
+  await expect.poll(() => page.evaluate((id) => window.__scene3d!.skyInfo()!.open.find((o) => o.id === id)?.value ?? 0, id)).toBeGreaterThan(0.9)
+  const name = await page.evaluate((id) => window.__modelStore!.getState().objects.find((o) => o.id === id)!.name, id)
+  await expect(page.getByTestId('sky-tag-name')).toHaveText(name)
+  await expect(page.locator('.sky-tag')).toHaveAttribute('data-shown', 'true')
+  await page.mouse.move(empty[0], empty[1])
+  await expect.poll(() => page.evaluate(() => window.__scene3d!.skyInfo()!.open.length)).toBe(0)
+  await expect(page.locator('.sky-tag')).toHaveAttribute('data-shown', 'false')
+})
+
+test('a selection keeps one 3D signal per cable, in the style of the diagram', async ({ page }) => {
+  await openSky(page, 'signals')
+  const flow = () => page.evaluate(() => window.__scene3d!.flowInfo())
+  const source = await page.evaluate(() => {
+    const board = new Set(window.__scene3d!.connectionIds())
+    const out = window.__modelStore!.getState().connections.filter((c) => board.has(c.id))
+    return { id: out[0].fromId, count: out.filter((c) => c.fromId === out[0].fromId).length }
+  })
+  for (const style of ['traveling-dot', 'strands', 'lightning', 'none']) {
+    await page.getByTestId(`anim-style-${style}`).click()
+    await page.evaluate((id) => window.__modelStore!.getState().selectObjects([id]), source.id)
+    // the flat dot of the 2D canvas used to run beside the pearl of the cable
+    await expect.poll(async () => (await flow()).units).toBe(style === 'none' ? 0 : source.count)
+    const { flat, kinds, phase } = await flow()
+    expect(flat).toBe(0)
+    if (style !== 'none') {
+      expect(kinds[0]).toBe(style)
+      await expect.poll(async () => (await flow()).phase).not.toBe(phase)
+    }
+    await page.evaluate(() => window.__modelStore!.getState().clearSelection())
+  }
+})
+
+test('the mark and the name of a roof show from afar, whatever the zoom', async ({ page }) => {
+  await openSky(page, 'roofs')
+  const faces = () => page.evaluate(() => window.__scene3d!.nodeFaces())
+  const pose = await page.evaluate(() => window.__scene3d!.getPose())
+  let closer = 0
+  for (const factor of [1, 0.5, 0.25]) {
+    await page.evaluate((next) => window.__scene3d!.setPose(next), { ...pose, distance: pose.distance * factor })
+    const all = await faces()
+    expect(all.length).toBeGreaterThan(0)
+    for (const { id, title, badge } of all) {
+      expect(title?.visible, `${id} at ${factor}`).toBe(true)
+      expect(badge?.visible, `${id} at ${factor}`).toBe(true)
+    }
+    // the mark leaves room for the type and the description up close
+    const card = all.find((f) => f.kind === 'card')!.badge!.scale
+    if (closer) expect(card).toBeLessThanOrEqual(closer)
+    else expect(card).toBeGreaterThan(1.8)
+    closer = card
+  }
+})
+
+/** The colour of the board where its picture is taken, on a grid of places. */
+async function boardColours(page: Page) {
+  const at = await page.evaluate(() => {
+    const scene = window.__scene3d!, board = scene.boardInfo()!
+    const grid: { x: number; y: number; z: number }[] = []
+    for (let i = 1; i < 24; i++) for (let k = 1; k < 16; k++) grid.push({ x: board.x + (board.w * i) / 24, y: 0, z: board.z + (board.h * k) / 16 })
+    return scene.projectWorld(grid).filter(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-testid="canvas-3d"]'))
+  })
+  expect(at.length).toBeGreaterThan(80)
+  const picture = (await page.screenshot()).toString('base64')
+  return page.evaluate(async ({ at, picture }) => {
+    const image = new Image()
+    image.src = `data:image/png;base64,${picture}`
+    await image.decode()
+    const canvas = Object.assign(document.createElement('canvas'), { width: innerWidth, height: innerHeight })
+    const pen = canvas.getContext('2d', { willReadFrequently: true })!
+    pen.drawImage(image, 0, 0, innerWidth, innerHeight)
+    return at.map(({ x, y }) => {
+      const { data } = pen.getImageData(Math.round(x) - 1, Math.round(y) - 1, 3, 3)
+      return [0, 1, 2].map((c) => data.reduce((sum, v, i) => sum + (i % 4 === c ? v : 0), 0) / 9)
+    })
+  }, { at, picture })
+}
+
+test('the background never changes the shapes nor the board: only the theme does', async ({ page }) => {
+  test.setTimeout(300_000)
+  await page.addInitScript(() => localStorage.setItem('maplespire:3d-motion', 'paused'))
+  await openSky(page, 'background')
+  const seen: Record<string, number[][]> = {}
+  for (const theme of ['studio', 'slate']) {
+    await pickTheme(page, theme)
+    await page.waitForFunction((own) => !!window.__scene3d!.skyInfo() === own, theme === 'studio', { timeout: 60_000 })
+    let first: { colours: number[][]; board: unknown; pose: unknown } | null = null
+    for (const background of ['sky', 'city', 'workbench', 'studio', 'void'] as const) {
+      await page.evaluate((background) => {
+        const model = window.__modelStore!.getState()
+        model.setDiagramSceneDecor(model.currentDiagramId!, { background })
+      }, background)
+      await page.waitForFunction((name) => {
+        const scene = window.__scene3d!
+        return scene.decorInfo().world === name && !scene.isCameraAnimating()
+      }, background, { timeout: 60_000 })
+      // the scene comes to rest: programs linked, city built, names placed
+      const frame = () => page.evaluate(() => window.__scene3d!.rendererInfo().frame)
+      await expect.poll(async () => {
+        const before = await frame()
+        await page.waitForTimeout(1500)
+        return (await frame()) - before
+      }, { timeout: 60_000 }).toBe(0)
+      const now = await page.evaluate(() => {
+        const { x, z, w, h, topY } = window.__scene3d!.boardInfo()!
+        return { board: { x, z, w, h, topY }, pose: window.__scene3d!.getPose() }
+      })
+      const colours = await boardColours(page)
+      if (!first) {
+        first = { ...now, colours }
+        seen[theme] = colours
+        continue
+      }
+      expect(now, `${theme} on ${background}`).toEqual({ board: first.board, pose: first.pose })
+      const drift = colours.map((c, i) => Math.max(...c.map((v, k) => Math.abs(v - first!.colours[i][k])))).sort((a, b) => a - b)
+      console.log('[BOARD]', theme, background, JSON.stringify({ median: drift[drift.length >> 1], p95: drift[Math.floor(drift.length * 0.95)] }))
+      expect(drift[Math.floor(drift.length * 0.95)], `${theme} on ${background}`).toBeLessThan(8)
+    }
+  }
+  // the measure sees a change of look: the two themes are far apart
+  const apart = seen.studio.slice(0, seen.slate.length).map((c, i) => Math.abs(c[0] - seen.slate[i][0])).sort((a, b) => a - b)
+  expect(apart[apart.length >> 1]).toBeGreaterThan(8)
+})
+
+test('the world comes back after the graphics context is lost', async ({ page }) => {
+  await openSky(page, 'context')
+  /** Different colours on a grid over the whole view: a blank one has a single one. */
+  const colours = () => page.evaluate(() => {
+    const seen = new Set<string>()
+    for (let y = 80; y < innerHeight - 190; y += 40) {
+      for (let x = 350; x < innerWidth - 360; x += 40) {
+        const { r, g, b } = window.__scene3d!.readPixel(x, y)
+        seen.add([r, g, b].map((v) => v >> 4).join())
+      }
+    }
+    return seen.size
+  })
+  const before = await colours()
+  expect(before).toBeGreaterThan(10)
+  await page.evaluate(() => window.__scene3d!.forceContextLoss())
+  await page.waitForFunction(() => window.__scene3d!.contextInfo().lost)
+  await page.evaluate(() => window.__scene3d!.forceContextRestore())
+  await page.waitForFunction(() => !window.__scene3d!.contextInfo().lost && window.__scene3d!.contextInfo().restores >= 1)
+  await landed(page)
+  await expect.poll(colours).toBeGreaterThan(before / 2)
+})
+
+test('an orbit rests on a face or a diagonal and keeps the board in place', async ({ page }) => {
+  await openSky(page, 'orbit')
+  const { empty } = await places(page)
+  const before = await page.evaluate(() => window.__scene3d!.getPose())
+  await page.mouse.move(empty[0], empty[1])
+  await page.mouse.down()
+  // 131 px is 45.85 degrees: within the landing zone of the next face
+  await page.mouse.move(empty[0] + 131, empty[1], { steps: 10 })
+  await page.mouse.up()
+  await expect.poll(() => page.evaluate(() => window.__scene3d!.isCameraAnimating())).toBe(false)
+  const after = await page.evaluate(() => window.__scene3d!.getPose())
+  expect(after.azimuth).toBeCloseTo(before.azimuth - 45, 5)
+  expect([after.targetX, after.targetZ]).toEqual([before.targetX, before.targetZ])
+})
+
+test('a diagram opened straight in 3D can be edited', async ({ page }) => {
+  await openSky(page, 'edit')
+  await page.waitForTimeout(1500) // the skin reaches the server
+  await page.reload()
+  await landed(page)
+  await expect(page.getByTestId('view-3d')).toBeEnabled()
+  const { id, x, y } = await places(page)
+  const at = () => page.evaluate((id) => window.__scene3d!.nodeWorldPos(id)!, id)
+  const before = await at()
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 70, y + 20, { steps: 8 })
+  await page.mouse.up()
+  // it used to turn the board: the scene had kept the read-only state of the
+  // moment when the diagram was still loading
+  await expect.poll(async () => {
+    const now = await at()
+    return Math.hypot(now.x - before.x, now.y - before.y)
+  }).toBeGreaterThan(20)
+})
+
+test('nothing is drawn while the scene is paused and the pointer rests', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('maplespire:3d-motion', 'paused'))
+  await openSky(page, 'pause')
+  const frames = () => page.evaluate(() => window.__scene3d!.rendererInfo().frame)
+  await expect.poll(async () => {
+    const before = await frames()
+    await page.waitForTimeout(700)
+    return (await frames()) - before
+  }).toBe(0)
+})
+
+test('themes, worlds and 2D/3D trips give back what they allocate', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('maplespire:3d-motion', 'paused'))
+  await openSky(page, 'leak')
+  const held = () => page.evaluate(() => {
+    const { geometries, textures } = window.__scene3d!.sceneStats()
+    return { geometries, textures }
+  })
+  const decor = (background: 'city' | 'default') => page.evaluate((background) => {
+    const model = window.__modelStore!.getState()
+    model.setDiagramSceneDecor(model.currentDiagramId!, { background })
+  }, background)
+  const world = (name: string) => page.waitForFunction((name) => {
+    const scene = window.__scene3d!
+    return scene.decorInfo().world === name && !scene.isCameraAnimating()
+  }, name, { timeout: 30_000 })
+  /** Every theme once, the city and back: the caches are full after one. */
+  const tour = async () => {
+    for (const theme of ['cyberpunk', 'eightbit', 'studio']) {
+      await pickTheme(page, theme)
+      await landed(page)
+    }
+    await decor('city')
+    await world('city')
+    await decor('default')
+    await world('sky')
+    await landed(page)
+  }
+  await tour()
+  const base = await held()
+  await tour()
+  await tour()
+  expect(await held()).toEqual(base)
+
+  const residues: { geometries: number; textures: number }[] = []
+  for (let i = 0; i < 3; i++) {
+    await page.getByTestId('view-2d').click()
+    await page.waitForFunction(() => !window.__scene3d && !!window.__scene3dDisposeResidue, undefined, { timeout: 15_000 })
+    residues.push((await page.evaluate(() => window.__scene3dDisposeResidue))!)
+    await page.getByTestId('view-3d').click()
+    await landed(page)
+  }
+  console.log('[SKY LEAK]', JSON.stringify({ base, residues }))
+  for (const { geometries, textures } of residues) {
+    expect(geometries).toBeLessThanOrEqual(10)
+    expect(textures).toBeLessThanOrEqual(10)
+  }
+  // it may shrink (the first trip had visited the city), never climb
+  expect(residues[2].geometries).toBeLessThanOrEqual(residues[1].geometries)
+  expect(residues[2].textures).toBeLessThanOrEqual(residues[1].textures)
+})

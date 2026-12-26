@@ -14,7 +14,7 @@
 
 import * as THREE from 'three'
 import { miniatureMesh } from './miniatureMesh'
-import { dressPlanting } from './foliage'
+import { dressPlanting, wearFoliage, type Foliage } from './foliage'
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { CAMERA_PRESETS } from '../presets'
 import type { PlacedProp } from './placement'
@@ -2903,7 +2903,7 @@ function pushContactBlob(
 export function buildDecorMeshes(
   pack: DecorPackMeta,
   placed: PlacedProp[],
-  opts: { lit: boolean; platformLift?: number; deskLift?: number },
+  opts: { lit: boolean; platformLift?: number; deskLift?: number; foliage?: Foliage },
 ): DecorBuildResult {
   const group = new THREE.Group()
   const counts: Record<string, number> = {}
@@ -2966,6 +2966,8 @@ export function buildDecorMeshes(
     if (a.id.startsWith('tree-') || a.id === 'planter-shrub') {
       dressPlanting(material)
     }
+    // the greenery belongs to the theme, its fallen leaves included
+    if (pack.id === 'greenery' && opts.foliage && !a.id.startsWith('desk-')) wearFoliage(material, opts.foliage)
     materials.push(material)
     const mesh = new THREE.InstancedMesh(src.geometry, material, items.length)
     // the scatter pose re-seats every instance EXACTLY (see below), which needs

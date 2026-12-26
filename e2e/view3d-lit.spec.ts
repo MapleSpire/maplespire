@@ -83,33 +83,38 @@ async function enter3d(page: Page) {
   await page.waitForTimeout(1200) // let the enter morph fully settle
 }
 
-/** Pin the test diagram to the LIT flagship skin ('studio') via the real
+/** Pin the test diagram to the LIT flagship skin ('slate') via the real
  * diagram-settings panel — per-diagram override on a fresh test diagram, so
  * nothing to restore and the shared workspace's global skin stays untouched. */
-async function pinStudioSkin(page: Page) {
+async function pinSlateSkin(page: Page) {
   const current = await page.evaluate(() => window.__canvasEngine!.skin?.id)
-  if (current === 'studio') return
+  if (current === 'slate') return
   await page.keyboard.press('Escape')
   const select = page.locator('[data-testid="diagram-skin-select"]')
   await select.waitFor({ state: 'visible', timeout: 10000 })
-  await select.selectOption('studio')
-  await page.waitForFunction(() => window.__canvasEngine!.skin?.id === 'studio', undefined, { timeout: 10000 })
+  await select.selectOption('slate')
+  await page.waitForFunction(() => window.__canvasEngine!.skin?.id === 'slate', undefined, { timeout: 10000 })
   await page.waitForTimeout(400) // the skin swap rebuilds the board — let it settle
 }
 
 test.describe.configure({ mode: 'serial' })
 
-test.describe('3D lit profile (Studio flagship)', () => {
+test.describe('3D lit profile (Slate)', () => {
   test('studio renders lit: rig mounted, shadows on, IBL env, tone mapping — and unlit stays clean after switching back', async ({ page }) => {
     await loginIfNeeded(page)
     await importDsl(page, DSL)
-    await pinStudioSkin(page)
+    await pinSlateSkin(page)
+    // Slate's own background; the district of Studio has its spec (view3d-sky)
+    await page.evaluate(() => {
+      const model = window.__modelStore!.getState()
+      model.setDiagramSceneDecor(model.currentDiagramId!, { background: 'city' })
+    })
     await enter3d(page)
 
     // Profile structure — data → GL wiring, honest and screenshot-free.
     const stats = await page.evaluate(() => window.__scene3d!.sceneStats())
     expect(stats.renderProfile, 'studio is the lit flagship').toBe('lit')
-    expect(stats.lightsCount, 'sun, hemisphere and city fill').toBe(3)
+    expect(stats.lightsCount, 'sun, hemisphere and the light of the board').toBe(3)
     expect(stats.shadowMapEnabled, 'PCFSoft shadow map on').toBe(true)
     expect(stats.envMap, 'PMREM room environment attached').toBe(true)
     expect(stats.shadowCasters, 'slabs/drums/floor cast (capped)').toBeGreaterThan(0)
@@ -133,12 +138,16 @@ test.describe('3D lit profile (Studio flagship)', () => {
     }, before)
     await page.getByTestId('camera-motion').click()
     await expect(page.getByTestId('camera-motion')).toHaveAttribute('aria-pressed', 'false')
-    await page.waitForTimeout(500)
-    // Pausing both clocks returns the renderer to its on-demand path.
-    const frameBefore = await page.evaluate(() => window.__scene3d!.rendererInfo().frame)
-    await page.waitForTimeout(1100)
-    const frameAfter = await page.evaluate(() => window.__scene3d!.rendererInfo().frame)
-    expect(frameAfter - frameBefore, 'no render churn while nothing animates').toBe(0)
+    // Pausing both clocks returns the renderer to its on-demand path. The
+    // sliced placement of the labels may still end with a frame of its own; a
+    // scene that never rests never gets past the first line.
+    const drawnIn = async (ms: number) => {
+      const before = await page.evaluate(() => window.__scene3d!.rendererInfo().frame)
+      await page.waitForTimeout(ms)
+      return (await page.evaluate(() => window.__scene3d!.rendererInfo().frame)) - before
+    }
+    await expect.poll(() => drawnIn(600), { message: 'the scene comes to rest', timeout: 15000 }).toBe(0)
+    expect(await drawnIn(1100), 'no render churn while nothing animates').toBe(0)
 
     // Luminance ORDERING (robust to lighting tweaks — no exact hex under tone
     // mapping): some board pixel hugging a card must sit in that card's shadow
@@ -146,27 +155,7 @@ test.describe('3D lit profile (Studio flagship)', () => {
     // open board far from any caster at the same lattice phase.
     const shading = await page.evaluate(() => {
       const s = window.__scene3d!
-      const pose = s.getPose()
-      const D = Math.PI / 180
-      const cam = {
-        x: pose.targetX + pose.distance * Math.sin(pose.polar * D) * Math.sin(pose.azimuth * D),
-        y: pose.distance * Math.cos(pose.polar * D),
-        z: pose.targetZ + pose.distance * Math.sin(pose.polar * D) * Math.cos(pose.azimuth * D),
-      }
-      const sub = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z })
-      const dot = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => a.x * b.x + a.y * b.y + a.z * b.z
-      const cross = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x })
-      const norm = (a: { x: number; y: number; z: number }) => { const l = Math.hypot(a.x, a.y, a.z); return { x: a.x / l, y: a.y / l, z: a.z / l } }
-      const zc = norm(sub(cam, { x: pose.targetX, y: 0, z: pose.targetZ }))
-      const xc = norm(cross({ x: 0, y: 1, z: 0 }, zc))
-      const yc = cross(zc, xc)
-      const proj = (wx: number, wz: number) => {
-        const v = sub({ x: wx, y: 0, z: wz }, cam)
-        const zd = -dot(v, zc)
-        const t = Math.tan((pose.fov / 2) * D)
-        const aspect = innerWidth / innerHeight
-        return { x: ((dot(v, xc) / (zd * t * aspect) + 1) / 2) * innerWidth, y: ((1 - dot(v, yc) / (zd * t)) / 2) * innerHeight }
-      }
+      const proj = (x: number, z: number) => s.projectWorld([{ x, y: 0, z }])[0]
       const lum = (px: { r: number; g: number; b: number }) => px.r + px.g + px.b
       const clear = (pt: { x: number; y: number }) => pt.x > 10 && pt.x < innerWidth - 10 && pt.y > 10 && pt.y < innerHeight - 10
       // RING-LOCAL contrast around one caster: the shadowed arc of a card's
@@ -286,7 +275,7 @@ test.describe('3D lit profile (Studio flagship)', () => {
     await page.waitForFunction(() => window.__scene3d!.sceneStats().composerPasses > 0, undefined, { timeout: 15000 })
     const restored = await page.evaluate(() => window.__scene3d!.sceneStats())
     expect(restored.renderProfile, 'profile survives the restore').toBe('lit')
-    expect(restored.lightsCount, 'rig + workbench practical survive the restore').toBe(3)
+    expect(restored.lightsCount, 'the rig, the light of the board and the desk lamp survive the restore').toBe(4)
     expect(restored.envMap, 'PMREM regenerated on the new context').toBe(true)
     expect(restored.shadowMapEnabled).toBe(true)
 

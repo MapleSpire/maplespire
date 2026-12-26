@@ -12,6 +12,7 @@
       "button": "Décorer",
       "title": "Décoration de la scène",
       "pack": {
+        "auto": "Auto",
         "none": "Aucune",
         "maquette-people": "Personnages de maquette",
         "datacenter": "Centre de données",
@@ -36,6 +37,7 @@
       "bgLabel": "Arrière-plan",
       "bg": {
         "default": "Auto",
+        "sky": "Ciel",
         "workbench": "Établi",
         "city": "Ville",
         "studio": "Studio",

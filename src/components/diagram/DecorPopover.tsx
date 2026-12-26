@@ -19,16 +19,23 @@ import { cn } from '../../lib/utils'
 import { FloatingPicker } from '../ui/floating-picker'
 import { useModelStore } from '../../stores/modelStore'
 import { DECOR_PACKS } from '../../canvas3d/decor/registry'
-import { BACKGROUNDS_3D, BOARD_STYLES_3D } from '../../canvas3d/decor/decorSpec'
+import { BACKGROUNDS_3D, BOARD_STYLES_3D, EMPTY_BOARD } from '../../canvas3d/decor/decorSpec'
 import type { SceneDecor3D } from '../../canvas3d/decor/decorSpec'
+
+const packs: { id: string; packId: string | null; nameKey: string }[] = [
+  { id: 'auto', packId: null, nameKey: 'view3d.decor.pack.auto' },
+  { id: 'none', packId: EMPTY_BOARD, nameKey: 'view3d.decor.pack.none' },
+  ...DECOR_PACKS.map(({ id, nameKey }) => ({ id, packId: id, nameKey })),
+]
 
 /**
  * "Decorate scene" — the 3D chrome popover choosing the diagram's decoration
  * pack + density, plus the tray (board style) and background
  * as independent free choices. Writes the SHARED `Diagram.sceneDecor` through
  * the dedicated store action, so the whole team (and share viewers) see the
- * same dressed board live. 'default' tray/background means the theme's own
- * look and is persisted by OMITTING the key (never an explicit value).
+ * same dressed board live. 'Auto' (pack, tray or background) means the theme's
+ * own look and is persisted by OMITTING the key (never an explicit value);
+ * the pack 'None' is a choice of its own: an empty board.
  */
 export function DecorPopover({ diagramId }: { diagramId: string }) {
   const { t } = useTranslation()
@@ -44,6 +51,7 @@ export function DecorPopover({ diagramId }: { diagramId: string }) {
     triggerRef.current?.focus()
   }
   const density = sceneDecor?.density ?? 'normal'
+  const picked = sceneDecor?.packId ?? null
   // A decor doc must carry at least one of the three free choices — an empty
   // husk is cleared to null so the doc field disappears entirely.
   const commit = (next: SceneDecor3D) => {
@@ -56,7 +64,7 @@ export function DecorPopover({ diagramId }: { diagramId: string }) {
     // and shuffle keep it open for quick tuning
     close()
     if (!packId) {
-      // 'None' removes ONLY the pack — tray/background choices survive
+      // 'Auto' removes ONLY the pack — tray/background choices survive
       const next: SceneDecor3D = { ...(sceneDecor ?? {}) }
       delete next.packId
       commit(next)
@@ -106,33 +114,20 @@ export function DecorPopover({ diagramId }: { diagramId: string }) {
       >
         {open && <div className="min-h-0 overflow-y-auto p-3">
           <div className="grid grid-cols-2 gap-1.5">
-            <button
-              data-testid="decor-pack-none"
-              data-autofocus={!sceneDecor?.packId || undefined}
-              onClick={() => pick(null)}
-              className={cn(
-                'rounded-lg border px-2.5 py-2 text-left text-[12px] transition-all',
-                !sceneDecor?.packId
-                  ? 'border-accent bg-accent-subtle ring-1 ring-accent'
-                  : 'border-line bg-surface-100 hover:bg-surface-50',
-              )}
-            >
-              {t('view3d.decor.pack.none')}
-            </button>
-            {DECOR_PACKS.map((pack) => (
+            {packs.map(({ id, packId, nameKey }) => (
               <button
-                key={pack.id}
-                data-testid={`decor-pack-${pack.id}`}
-                data-autofocus={sceneDecor?.packId === pack.id || undefined}
-                onClick={() => pick(pack.id)}
+                key={id}
+                data-testid={`decor-pack-${id}`}
+                data-autofocus={packId === picked || undefined}
+                onClick={() => pick(packId)}
                 className={cn(
                   'rounded-lg border px-2.5 py-2 text-left text-[12px] transition-all',
-                  sceneDecor?.packId === pack.id
+                  packId === picked
                     ? 'border-accent bg-accent-subtle ring-1 ring-accent'
                     : 'border-line bg-surface-100 hover:bg-surface-50',
                 )}
               >
-                {t(pack.nameKey)}
+                {t(nameKey)}
               </button>
             ))}
           </div>
@@ -176,7 +171,7 @@ export function DecorPopover({ diagramId }: { diagramId: string }) {
               </button>
             ))}
           </div>
-          {sceneDecor?.packId && (
+          {sceneDecor?.packId && sceneDecor.packId !== EMPTY_BOARD && (
             <>
               <div className="mt-3 mb-1 text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">
                 {t('view3d.decor.densityLabel')}

@@ -38,9 +38,13 @@ export interface SceneDecorPropOverride {
   scale?: number
 }
 
+/** The pack id of an explicit "None": nothing stands on the board, not even
+ * the greenery a theme brings along. No pack at all means "Auto". */
+export const EMPTY_BOARD = 'none'
+
 export interface SceneDecor3D {
-  /** Decor pack id (registry key, e.g. 'maquette-people'). Optional — a
-   * diagram may carry only a tray or background choice, no props. */
+  /** Decor pack id (registry key, e.g. 'maquette-people'), or EMPTY_BOARD.
+   * Absent = "Auto": the theme's own board, with its greenery if it has one. */
   packId?: string
   /** Placement density (default 'normal'). */
   density?: 'sparse' | 'normal' | 'rich'
@@ -48,7 +52,7 @@ export interface SceneDecor3D {
    * UI persists 'default' by OMITTING the key, never writing it). */
   boardStyle?: 'default' | 'paper-grid' | 'clay' | 'wood' | 'museum'
   /** World around the board ('default' likewise persisted by omission). */
-  background?: 'default' | 'workbench' | 'city' | 'studio' | 'void'
+  background?: 'default' | 'sky' | 'workbench' | 'city' | 'studio' | 'void'
   /** Placement seed (uint32). Absent = derived from the diagram id. The
    * background city consumes it too, so it rides without a packId. */
   seed?: number
@@ -57,7 +61,7 @@ export interface SceneDecor3D {
 }
 
 export const BOARD_STYLES_3D = ['default', 'paper-grid', 'wood', 'museum', 'clay'] as const
-export const BACKGROUNDS_3D = ['default', 'workbench', 'city', 'studio', 'void'] as const
+export const BACKGROUNDS_3D = ['default', 'sky', 'workbench', 'city', 'studio', 'void'] as const
 
 /** FNV-1a — the default placement seed derives from the diagram id so two
  * diagrams sharing a pack never share placements. */
@@ -71,13 +75,13 @@ export function fnv1a(s: string): number {
 
 /** Resolve a diagram's decor for the engine: sanitize the persisted value and
  * default the seed from the diagram id. Hosts (editor, share viewer) call
- * this instead of trusting the doc payload. */
+ * this instead of trusting the doc payload. An undecorated diagram has its
+ * seed too: its first tray or background pick must not plant other trees. */
 export function resolveSceneDecor(
   diagram: { id: string; sceneDecor?: unknown } | null | undefined,
 ): SceneDecor3D | null {
-  if (!diagram?.sceneDecor) return null
-  const clean = sanitizeSceneDecor(diagram.sceneDecor)
-  if (!clean) return null
+  if (!diagram) return null
+  const clean = sanitizeSceneDecor(diagram.sceneDecor) ?? {}
   if (clean.seed === undefined) clean.seed = fnv1a(diagram.id)
   return clean
 }

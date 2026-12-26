@@ -30,6 +30,7 @@ import { CameraControls } from './CameraControls'
 import { bindScenePreferences } from './scenePreferences'
 import { WebglFallback } from './WebglFallback'
 import { measureCanvasSafeInsets } from './canvasSafeArea'
+import './skyView.css'
 import type { Scene3D } from '../../canvas3d'
 import { undoHistory } from '../../lib/history/undoHistory'
 import type { C4Object, Connection, Group } from '../../types'
@@ -474,9 +475,11 @@ export function Canvas3DView({
   useEffect(() => {
     if (ready) sceneRef.current?.setShowGrid(showGrid)
   }, [ready, showGrid])
+  // `ready` matters: a diagram opened straight in 3D is read-only while it
+  // loads, and the scene was configured with that first value.
   useEffect(() => {
-    sceneRef.current?.setReadonly(isReadonly)
-  }, [isReadonly])
+    if (ready) sceneRef.current?.setReadonly(isReadonly)
+  }, [ready, isReadonly])
 
   // Camera preset chips + the reset request (pill's "3D again = reset").
   useEffect(() => {

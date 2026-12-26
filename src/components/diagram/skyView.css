@@ -1,0 +1,107 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (c) 2026 Olivier Albertini
+ *
+ * The hover note of maplespire.ca, over the 3D board. */
+
+/* Neon City and 8-Bit Retro also change the lettering of what floats over
+ * the scene, as on the site. A file is only fetched once its theme is on;
+ * other scripts keep the font of the app. */
+@font-face {
+  font-family: 'Sky Neon';
+  src: url('@fontsource/rajdhani/files/rajdhani-latin-500-normal.woff2') format('woff2');
+  font-weight: 1 570;
+  font-display: swap;
+  size-adjust: 113%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122;
+}
+@font-face {
+  font-family: 'Sky Neon';
+  src: url('@fontsource/rajdhani/files/rajdhani-latin-700-normal.woff2') format('woff2');
+  font-weight: 571 1000;
+  font-display: swap;
+  size-adjust: 113%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122;
+}
+@font-face {
+  font-family: 'Sky Retro';
+  src: url('@fontsource/jersey-10/files/jersey-10-latin-400-normal.woff2') format('woff2');
+  font-weight: 1 1000;
+  font-display: swap;
+  size-adjust: 122%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122;
+}
+.sky-tag[data-lettering='1'] { font-family: 'Sky Neon', var(--font-sans, 'Inter'), sans-serif; }
+.sky-tag[data-lettering='2'] { font-family: 'Sky Retro', var(--font-sans, 'Inter'), sans-serif; }
+
+/* C4 notation over the building under the pointer (canvas3d/sky/tag.ts). */
+.sky-tag {
+  --rise: 58px;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 25;
+  width: 0;
+  color: #fff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+.sky-tag::before {
+  position: absolute;
+  bottom: 4px;
+  left: 0;
+  width: 1px;
+  height: var(--rise);
+  background: currentcolor;
+  content: '';
+  transform: scaleY(0);
+  transform-origin: bottom;
+  transition: transform 260ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.sky-tag::after {
+  position: absolute;
+  bottom: 1px;
+  left: -3px;
+  width: 7px;
+  height: 7px;
+  border: 1px solid currentcolor;
+  border-radius: 50%;
+  content: '';
+}
+/* What moves is a variable that the clip follows: Chromium 156 can crash
+ * when clip-path itself is animated (same note in the site's diagram.css). */
+@property --sky-fold {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+.sky-tag p {
+  position: absolute;
+  bottom: calc(var(--rise) - 6px);
+  left: 0;
+  display: grid;
+  gap: 3px;
+  width: max-content;
+  max-width: 340px;
+  margin: 0;
+  padding: 10px 14px 11px;
+  border-left: 1px solid currentcolor;
+  background: rgb(24 21 30 / 66%);
+  -webkit-backdrop-filter: blur(9px);
+  backdrop-filter: blur(9px);
+  clip-path: inset(0 var(--sky-fold) 0 0);
+  transition: --sky-fold 340ms 90ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  --sky-fold: 100%;
+}
+.sky-tag b { font-size: 16px; font-weight: 660; letter-spacing: -0.02em; line-height: 1.2; overflow-wrap: anywhere; }
+.sky-tag span { font: 500 11px/1.45 ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace; opacity: 0.8; white-space: pre-wrap; }
+.sky-tag[data-shown='true'] { opacity: 1; }
+.sky-tag[data-shown='true']::before { transform: none; }
+.sky-tag[data-shown='true'] p { --sky-fold: 0%; }
+.sky-tag[data-left] p { right: 0; left: auto; border-right: 1px solid currentcolor; border-left: 0; clip-path: inset(0 0 0 var(--sky-fold)); }
+.sky-tag[data-below]::before { top: 5px; bottom: auto; transform-origin: top; }
+.sky-tag[data-below] p { top: calc(var(--rise) - 6px); bottom: auto; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-tag, .sky-tag::before, .sky-tag p { transition: none; }
+}

@@ -537,3 +537,27 @@ export function resolveScreenLabels(
   }
   return out
 }
+
+/**
+ * The labels of a framing once the pointer rests on a connection: its own
+ * shows whole where it sits, whatever it covers, and the plates it would
+ * cover make room. The others keep what `resolveScreenLabels` gave them.
+ */
+export function hoverLabel(
+  labels: readonly ScreenLabel[],
+  shows: Map<string, ScreenLabelShow>,
+  id: string | null,
+  gap: number,
+): Map<string, ScreenLabelShow> {
+  const hovered = id === null ? undefined : labels.find((l) => l.id === id)
+  if (!hovered) return shows
+  const out = new Map(shows)
+  out.set(hovered.id, { state: 'full', text: hovered.text, spot: 0 })
+  const hull = hovered.hullFor(hovered.text, 0)
+  for (const l of labels) {
+    const show = shows.get(l.id)
+    if (l === hovered || l.forced || !show || show.text === null) continue
+    if (convexOverlap(l.hullFor(show.text, show.spot), hull, gap)) out.set(l.id, { state: 'hidden', text: null, spot: 0 })
+  }
+  return out
+}

@@ -159,10 +159,11 @@ const fragment = /* glsl */ `
 /** At low angles the camera sees past the last row of towers. A single
  * ground plane continues the road grid out to the haze, using the same
  * switch as the signs. Fade subpixel details before they can shimmer. */
-export function neonGround(span: number, dark: boolean, power: THREE.IUniform<number>) {
+/** `far` is the colour the streets dissolve into. */
+export function neonGround(span: number, dark: boolean, power: THREE.IUniform<number>, far: THREE.IUniform<THREE.Color>) {
   const material = new THREE.ShaderMaterial({
     name: 'District horizon',
-    uniforms: { uPower: power, uSpan: { value: span }, uAlpha: { value: 1 }, uNight: { value: Number(dark) } },
+    uniforms: { uPower: power, uSpan: { value: span }, uAlpha: { value: 1 }, uNight: { value: Number(dark) }, uFar: far },
     vertexShader: /* glsl */ `
       varying vec2 vGround;
       varying float vDepth;
@@ -175,6 +176,7 @@ export function neonGround(span: number, dark: boolean, power: THREE.IUniform<nu
     `,
     fragmentShader: /* glsl */ `
       uniform float uAlpha, uNight, uPower, uSpan;
+      uniform vec3 uFar;
       varying vec2 vGround;
       varying float vDepth;
       void main() {
@@ -191,8 +193,7 @@ export function neonGround(span: number, dark: boolean, power: THREE.IUniform<nu
         vec3 light = mix(vec3(.036,.36,.81),vec3(.64,.05,.32),step(.74,seed));
         float road = 1. - smoothstep(.003,.003+max(aa.x,aa.y),abs(edge-.442));
         tile += light * uPower * (.32 * road + .06 * street);
-        vec3 fog = mix(vec3(.47,.59,.69),vec3(.043,.031,.099),uNight);
-        vec3 c = mix(mix(base,tile,detail),fog,smoothstep(1.1,4.,vDepth / uSpan));
+        vec3 c = mix(mix(base,tile,detail),uFar,smoothstep(1.1,4.,vDepth / uSpan));
         gl_FragColor = vec4(c,uAlpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

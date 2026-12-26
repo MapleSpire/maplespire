@@ -12,6 +12,7 @@
       "button": "Decorate",
       "title": "Scene decoration",
       "pack": {
+        "auto": "Auto",
         "none": "None",
         "maquette-people": "Maquette people",
         "datacenter": "Data center",
@@ -36,6 +37,7 @@
       "bgLabel": "Background",
       "bg": {
         "default": "Auto",
+        "sky": "Sky",
         "workbench": "Workbench",
         "city": "City",
         "studio": "Studio",

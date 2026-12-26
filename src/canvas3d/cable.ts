@@ -44,7 +44,14 @@ export interface CableOptions {
   neon: boolean
   sketch?: boolean
   lit: boolean
+  /** Lit by the hour of the sky world and drawn like the pipes of the site. */
+  sky?: SkyWire
 }
+
+/** Uniforms every cable of one sky world shares. */
+export type SkyWire = Record<
+  'uKey' | 'uKeyColor' | 'uSkyColor' | 'uGroundColor' | 'uPower' | 'uJoin' | 'uFitting', THREE.IUniform
+>
 
 type Station = {
   point: THREE.Vector3
@@ -101,7 +108,7 @@ class Sweep {
   private coords: number[] = []
   private index: number[] = []
 
-  tube(route: Station[], radius: number, offset: number, role: number, sides: number, endRadius = radius) {
+  tube(route: Station[], radius: number, offset: number, role: number, sides: number, endRadius = radius, rise = 0) {
     const start = this.positions.length / 3
     const n = new THREE.Vector3()
     // Bevel normals tilt along the actual socket axis. At the destination
@@ -115,9 +122,9 @@ class Sweep {
         const a = Math.PI * 2 * j / sides
         n.copy(s.up).multiplyScalar(Math.cos(a)).addScaledVector(s.side, Math.sin(a))
         this.positions.push(
-          s.point.x + n.x * r + s.side.x * offset,
-          s.point.y + n.y * r,
-          s.point.z + n.z * r + s.side.z * offset,
+          s.point.x + n.x * r + s.side.x * offset + s.up.x * rise,
+          s.point.y + n.y * r + s.up.y * rise,
+          s.point.z + n.z * r + s.side.z * offset + s.up.z * rise,
         )
         if (tilt) n.addScaledVector(s.along, tilt).normalize()
         this.normals.push(n.x, n.y, n.z)
@@ -133,10 +140,10 @@ class Sweep {
 
   /** Follow the actual shoulder of the cable. The exact same sloping triangle
    * goes to the picker and the screen-space label solver. */
-  arrow(route: Station[], tip: number, length: number, halfW: number, height: number, role: number) {
+  arrow(route: Station[], tip: number, length: number, halfW: number, height: number, role: number, notch = 0.72) {
     const k = this.positions.length / 3
     const corners = []
-    for (const [dx, dz] of [[0, 0], [-length, halfW], [-length * 0.72, 0], [-length, -halfW]]) {
+    for (const [dx, dz] of [[0, 0], [-length, halfW], [-length * notch, 0], [-length, -halfW]]) {
       const s = atDistance(route, tip + dx)
       const { x, y, z } = s.point.addScaledVector(s.side, dz).addScaledVector(s.up, height)
       this.positions.push(x, y, z, x, y - 1.6, z)
@@ -229,13 +236,39 @@ const fragmentShader = /* glsl */ `
   }
 `
 
+// The pipes of the site: a painted casing, an inlaid filament and a broad V.
+// They take the light of the hour, and reach their service once both
+// buildings stand.
+const skyFragmentShader = /* glsl */ `
+  varying vec2 vWire;
+  varying vec3 vNormalW;
+  varying vec3 vEye;
+  uniform vec3 uJacket, uSignal, uKey, uKeyColor, uSkyColor, uGroundColor, uFitting;
+  uniform float uAlpha, uPower, uJoin, uTotal;
+  uniform vec2 uDash;
+  void main() {
+    float d = vWire.x, role = vWire.y;
+    if (d > uTotal * uJoin || uJoin <= 0.) discard;
+    vec3 n = normalize(vNormalW);
+    vec3 eye = normalize(vEye);
+    if (!gl_FrontFacing) n = -n;
+    vec3 light = mix(uGroundColor, uSkyColor, .5 + .5 * n.y) + uKeyColor * max(0., dot(n, uKey));
+    vec3 c = (role < .5 ? uFitting : uJacket) * light * .318;
+    c += .16 * uSkyColor * pow(1. - abs(dot(n, eye)), 3.);
+    float dash = uDash.x == 0. ? 1. : 1. - smoothstep(uDash.x - .45, uDash.x + .45, mod(d, max(1., uDash.x + uDash.y)));
+    if (role > .5 && role < 1.5) c = mix(c * .5, uSignal * uPower, dash);
+    if (role > 2.5) c = uSignal * uPower;
+    gl_FragColor = vec4(c, uAlpha);
+  }
+`
+
 // A bend or node drag changes only incident routes. Reuse the others,
 // including their GPU buffers. At most one entry is held per live edge.
 export function sameCable(a: CableOptions, b: CableOptions): boolean {
   return a.fromY === b.fromY && a.toY === b.toY && a.fromTop === b.fromTop && a.toTop === b.toTop &&
     a.supportY === b.supportY && a.signal === b.signal && a.jacket === b.jacket && a.clock === b.clock &&
     a.phase === b.phase && a.opacity === b.opacity && a.highlighted === b.highlighted &&
-    a.compact === b.compact && a.neon === b.neon && a.sketch === b.sketch && a.lit === b.lit &&
+    a.compact === b.compact && a.neon === b.neon && a.sketch === b.sketch && a.lit === b.lit && a.sky === b.sky &&
     a.dash?.[0] === b.dash?.[0] && a.dash?.[1] === b.dash?.[1] &&
     a.pts.length === b.pts.length && a.pts.every((p, i) => p.x === b.pts[i].x && p.y === b.pts[i].y)
 }
@@ -248,11 +281,11 @@ export function buildCable(o: CableOptions) {
   }
   const total = distances[pts.length - 1]
   if (!Number.isFinite(total) || total < 0.01) return null
-  const radius = (highlighted ? 4.8 : 3.9) * Math.min(1, Math.max(.45, total / 55))
+  const radius = (highlighted ? 4.8 : o.sky ? 4.3 : 3.9) * Math.min(1, Math.max(.45, total / 55))
   const profile = cableProfileFor(o.fromY, o.toY, o.supportY + radius + 0.6, total)
   // On a close pair the face in front would hide the whole run. Move the
   // sockets up the walls and bridge the gap without moving either shape.
-  const range = o.neon ? 132 : 210
+  const range = o.sky ? 0 : o.neon ? 132 : 210
   if (total < range) {
     const f = THREE.MathUtils.smoothstep(range - total, 0, range * .55)
     profile.yFrom += Math.max(0, o.fromTop - 7 - o.fromY) * f
@@ -263,7 +296,21 @@ export function buildCable(o: CableOptions) {
   const route = stations(pts, profile, distances)
   if (route.length < 2) return null
   const sweep = new Sweep()
-  if (compact || total < 35) {
+  if (o.sky) {
+    const sides = compact ? 7 : 12
+    const fit = Math.min(1, total / 60)
+    sweep.tube(route, radius, 0, 2, sides)
+    sweep.tube(route, radius * .57, 0, 1, compact ? 5 : 8, radius * .57, radius * .66)
+    for (const end of [false, true]) {
+      const anchor = end ? total : 0, dir = end ? -1 : 1
+      const ring = (a: number, b: number, r: number, role: number) => {
+        const p = atDistance(route, anchor + dir * a * fit), q = atDistance(route, anchor + dir * b * fit)
+        sweep.tube(end ? [q, p] : [p, q], r, 0, role, sides)
+      }
+      ring(-1.5, 7.2, radius * 1.76, 0)
+      if (!compact) ring(7, 9.6, radius * 1.58, 3)
+    }
+  } else if (compact || total < 35) {
     sweep.tube(route, radius * .72, 0, 1, 7)
   } else {
     const offset = radius * (o.sketch ? 1.24 : o.neon ? 1.14 : .92)
@@ -308,11 +355,15 @@ export function buildCable(o: CableOptions) {
   const approach = atDistance(route, total - base).along.dot(towardCamera)
   const clearance = Math.max(base, Math.min(total * .41, rise * farRun * approach))
   const tip = THREE.MathUtils.lerp(total - clearance, total * .675, profile.bridge?.weight ?? 0)
-  const triangle = sweep.arrow(route, tip, arrowLength, halfW, radius * .78, 5)
-  sweep.arrow(route, tip - .12 * arrowLength, arrowLength * .7, halfW * .7, radius * .92, 4)
+  const triangle = o.sky
+    ? sweep.arrow(route, tip, arrowLength, halfW, radius * 1.32, 4, .5)
+    : sweep.arrow(route, tip, arrowLength, halfW, radius * .78, 5)
+  if (!o.sky) sweep.arrow(route, tip - .12 * arrowLength, arrowLength * .7, halfW * .7, radius * .92, 4)
   const material = new THREE.ShaderMaterial({
-    name: 'Signal cable',
+    name: o.sky ? 'Sky cable' : 'Signal cable',
     uniforms: {
+      ...o.sky,
+      uTotal: { value: total },
       uClock: o.clock,
       uSignal: { value: new THREE.Color(o.signal) },
       uJacket: { value: new THREE.Color(o.jacket) },
@@ -322,7 +373,7 @@ export function buildCable(o: CableOptions) {
       uPeriod: { value: Math.min(155, Math.max(42, total)) },
       uPhase: { value: o.phase },
     },
-    vertexShader, fragmentShader,
+    vertexShader, fragmentShader: o.sky ? skyFragmentShader : fragmentShader,
     opacity: o.opacity, transparent: o.opacity < 1, depthWrite: o.opacity === 1, side: THREE.DoubleSide,
   })
   const mesh = new THREE.Mesh(sweep.geometry(), material)

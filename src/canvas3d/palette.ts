@@ -213,7 +213,7 @@ export function resolve3dPalette(skin: SkinConfig): Palette3d {
   // Studio's warm stone ramp is shared by all object types. Raise the
   // albedo above the board to retain the UI's elevation under PBR light.
   const stone = skin.objects.system
-  const studioNight = dark && skin.id === 'studio' ? {
+  const studioNight = dark && (skin.id === 'studio' || skin.id === 'slate') ? {
     face: mixColors(stone.strokeHover, stone.description, .38),
     external: stone.strokeHover,
     edge: stone.description,

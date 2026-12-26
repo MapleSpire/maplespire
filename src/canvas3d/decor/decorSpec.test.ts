@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { describe, expect, it } from 'vitest'
-import { sanitizeSceneDecor } from './decorSpec'
+import { EMPTY_BOARD, resolveSceneDecor, sanitizeSceneDecor } from './decorSpec'
 
 describe('sanitizeSceneDecor (decor persistence boundary)', () => {
   it('drops anything without at least one valid free choice', () => {
@@ -38,6 +38,19 @@ describe('sanitizeSceneDecor (decor persistence boundary)', () => {
     expect(sanitizeSceneDecor({ background: 'city', seed: 7 })).toEqual({ background: 'city', seed: 7 })
     // a malformed packId is dropped as a FIELD; the entry survives on the tray
     expect(sanitizeSceneDecor({ packId: 'a/b', boardStyle: 'museum' })).toEqual({ boardStyle: 'museum' })
+  })
+
+  it('keeps an explicit empty board: "None" is a choice, "Auto" is the absence of one', () => {
+    expect(sanitizeSceneDecor({ packId: EMPTY_BOARD })).toEqual({ packId: EMPTY_BOARD })
+  })
+
+  it('gives a diagram the same seed whatever it has picked: a background never plants other trees', () => {
+    const bare = resolveSceneDecor({ id: 'd1' })!
+    expect(bare).toEqual({ seed: expect.any(Number) })
+    expect(resolveSceneDecor({ id: 'd1', sceneDecor: { background: 'city' } })).toEqual({ background: 'city', seed: bare.seed })
+    expect(resolveSceneDecor({ id: 'd1', sceneDecor: { boardStyle: 'lava' } })).toEqual(bare)
+    expect(resolveSceneDecor({ id: 'd2' })!.seed).not.toBe(bare.seed)
+    expect(resolveSceneDecor(null)).toBeNull()
   })
 
   it('gates enums, floors the seed to a uint32, drops unknown keys', () => {

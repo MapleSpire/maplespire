@@ -189,10 +189,10 @@ test.describe('scene decoration (real UI)', () => {
     expect(after.textures).toBe(warmed.textures)
     void base
 
-    // "None" clears everything
+    // "None" empties the board
     await page.locator('[data-testid="decor-open"]').click()
     await page.locator('[data-testid="decor-pack-none"]').click()
-    await page.waitForFunction(() => window.__scene3d!.decorInfo().packId === null, undefined, { timeout: 10000 })
+    await page.waitForFunction(() => window.__scene3d!.decorInfo().packId === 'none', undefined, { timeout: 10000 })
     const cleared = await page.evaluate(() => window.__scene3d!.decorInfo())
     expect(cleared.archetypes).toEqual([])
   })
@@ -240,7 +240,7 @@ test.describe('scene decoration (real UI)', () => {
     await page.locator('[data-testid="decor-pack-none"]').click()
     await page.waitForFunction(() => {
       const d = window.__scene3d!.decorInfo()
-      return d.packId === null && d.boardStyle === 'museum' && d.background === 'city' && d.world === 'city'
+      return d.packId === 'none' && d.boardStyle === 'museum' && d.background === 'city' && d.world === 'city'
     }, undefined, { timeout: 10000 })
     await page.keyboard.press('Escape')
 
@@ -260,5 +260,60 @@ test.describe('scene decoration (real UI)', () => {
       const d = window.__scene3d!.decorInfo()
       return d.boardStyle === 'museum' && d.background === 'city' && d.world === 'city'
     }, undefined, { timeout: 10000 })
+  })
+
+  test('greenery is the theme\'s own: "Auto" plants it, "None" empties the board, "Greenery" plants the same trees', async ({ page }) => {
+    await loginIfNeeded(page)
+    await importDsl(page, DSL)
+    await page.keyboard.press('Escape')
+    const skin = page.locator('[data-testid="diagram-skin-select"]')
+    await skin.selectOption('cyberpunk')
+    await enter3d(page)
+    const pick = async (pack: string) => {
+      await page.locator('[data-testid="decor-open"]').click()
+      await page.locator(`[data-testid="decor-pack-${pack}"]`).click()
+      await page.waitForFunction((id) => window.__scene3d!.decorInfo().packId === id, pack === 'auto' ? null : pack)
+    }
+    const onBoard = () => page.evaluate(() => {
+      const { trees, cars } = window.__scene3d!.skyInfo()!
+      return { trees, cars, props: window.__scene3d!.decorInfo().archetypes.length }
+    })
+    const settled = (wanted: 'some' | 'none') => page.waitForFunction((w) => {
+      const s = window.__scene3d!.skyInfo()
+      return !!s && (s.trees > 0) === (w === 'some')
+    }, wanted)
+
+    await settled('some')
+    const auto = await onBoard()
+    expect(auto).toMatchObject({ cars: true, props: 0 })
+    await page.locator('[data-testid="decor-open"]').click()
+    await expect(page.locator('[data-testid="decor-pack-auto"]')).toHaveClass(/border-accent/)
+    await page.keyboard.press('Escape')
+
+    // reported 2026-12-25: "None" left the trees of the theme standing…
+    await pick('none')
+    await settled('none')
+    expect(await onBoard()).toEqual({ trees: 0, cars: false, props: 0 })
+
+    // …and "Greenery" put generic green props in a neon district
+    await pick('greenery')
+    await settled('some')
+    const own = await onBoard()
+    expect(own).toMatchObject({ cars: true, props: 0 })
+    expect(Math.abs(own.trees - auto.trees), 'the same parks').toBeLessThanOrEqual(3)
+    await page.locator('[data-testid="decor-open"]').click()
+    await page.locator('[data-testid="decor-density-sparse"]').click()
+    await page.waitForFunction((n) => window.__scene3d!.skyInfo()!.trees < n, own.trees)
+    await page.keyboard.press('Escape')
+
+    await pick('auto')
+    await page.waitForFunction((n) => Math.abs(window.__scene3d!.skyInfo()!.trees - n) <= 3, auto.trees)
+
+    // a theme without a district plants props, and "None" removes them too
+    await skin.selectOption('c4')
+    await pick('greenery')
+    await page.waitForFunction(() => window.__scene3d!.decorInfo().archetypes.some((a) => a.id.startsWith('tree-') && a.count > 0))
+    await pick('none')
+    await page.waitForFunction(() => window.__scene3d!.decorInfo().archetypes.length === 0)
   })
 })

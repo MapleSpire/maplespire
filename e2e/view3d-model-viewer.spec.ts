@@ -386,40 +386,7 @@ test.describe('Model viewer', () => {
     const target = await page.evaluate((id) => {
       // node centre (its position is the tile's top-left; tiles are 170×150)
       const p = window.__scene3d!.nodeWorldPos(id)!
-      const pose = window.__scene3d!.getPose()
-      const D = Math.PI / 180
-      const wx = p.x + 85
-      const wz = p.y + 75
-      // Unlike the editor, the viewer's canvas does NOT span the window (it
-      // sits below the pill band) — project into the canvas rect, then offset.
-      const rect = document.querySelector('[data-testid="mv-canvas-3d"] canvas')!.getBoundingClientRect()
-      const cam = {
-        x: pose.targetX + pose.distance * Math.sin(pose.polar * D) * Math.sin(pose.azimuth * D),
-        y: pose.distance * Math.cos(pose.polar * D),
-        z: pose.targetZ + pose.distance * Math.sin(pose.polar * D) * Math.cos(pose.azimuth * D),
-      }
-      const sub = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z })
-      const dot = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => a.x * b.x + a.y * b.y + a.z * b.z
-      const cross = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => ({
-        x: a.y * b.z - a.z * b.y,
-        y: a.z * b.x - a.x * b.z,
-        z: a.x * b.y - a.y * b.x,
-      })
-      const norm = (a: { x: number; y: number; z: number }) => {
-        const l = Math.hypot(a.x, a.y, a.z)
-        return { x: a.x / l, y: a.y / l, z: a.z / l }
-      }
-      const zc = norm(sub(cam, { x: pose.targetX, y: 0, z: pose.targetZ }))
-      const xc = norm(cross({ x: 0, y: 1, z: 0 }, zc))
-      const yc = cross(zc, xc)
-      const v = sub({ x: wx, y: 10, z: wz }, cam)
-      const zd = -dot(v, zc)
-      const t = Math.tan((pose.fov / 2) * D)
-      const aspect = rect.width / rect.height
-      return {
-        x: rect.left + ((dot(v, xc) / (zd * t * aspect) + 1) / 2) * rect.width,
-        y: rect.top + ((1 - dot(v, yc) / (zd * t)) / 2) * rect.height,
-      }
+      return window.__scene3d!.projectWorld([{ x: p.x + 85, y: 10, z: p.y + 75 }])[0]
     }, storefrontId)
     const before = await page.evaluate(() => window.__scene3d!.getPose())
     await page.mouse.dblclick(target.x, target.y)
