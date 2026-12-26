@@ -35,6 +35,10 @@
       "motion": "Animer la scène 3D",
       "pause": "Mettre les animations de la scène en pause",
       "play": "Reprendre les animations de la scène",
+      "lights": "Éclairage du décor",
+      "lightsOff": "Éteindre les lumières du décor",
+      "lightsOn": "Allumer les lumières du décor",
+      "dragProp": "Glisser pour déplacer · Double-cliquer pour remettre en place",
       "reduced": "La réduction des animations est activée sur votre appareil",
       "preset": {
         "tilt": "Incliné",

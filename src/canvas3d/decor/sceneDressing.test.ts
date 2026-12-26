@@ -236,10 +236,18 @@ describe('city light', () => {
     expect(tex.image.data!.some((h) => h > 30)).toBe(true)
     const release = vi.fn()
     tex.addEventListener('dispose', release)
-    const view = assembleCityBackground(city, () => new THREE.MeshStandardMaterial(), { sharedGeometry: true })
+    const power = { value: 1 }
+    const view = assembleCityBackground(city, () => new THREE.MeshStandardMaterial(), { sharedGeometry: true, evening: true, power })
     expect(city.parts.length).toBeLessThanOrEqual(6)
     expect(city.parts.reduce((n, p) => n + (p.geometry.index ?? p.geometry.attributes.position).count / 3, 0)).toBeLessThanOrEqual(60000)
     const mat = (view.group.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.Material>).material
+    const shader = {
+      uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    } as THREE.WebGLProgramParametersWithUniforms
+    mat.onBeforeCompile(shader, {} as THREE.WebGLRenderer)
+    power.value = 0
+    expect(shader.uniforms.uWindowPower.value).toBe(0)
+    expect(shader.uniforms.uStudioNight.value).toBe(1)
     mat.dispose()
     expect(release).not.toHaveBeenCalled()
     disposeCityGeometry(city)

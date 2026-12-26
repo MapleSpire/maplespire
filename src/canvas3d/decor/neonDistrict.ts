@@ -47,6 +47,7 @@ const fragment = /* glsl */ `
   varying vec3 vStreet;
   uniform float uSeconds;
   uniform float uNight;
+  uniform float uPower;
   uniform float uAlpha;
   float hash(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * vec3(.1031,.1079,.1313));
@@ -61,8 +62,12 @@ const fragment = /* glsl */ `
     float seed = vBlock.z;
     vec3 neon = vBlock.y < .5 ? vec3(.015,1.2,1.85) : vBlock.y < 1.5 ? vec3(2.1,.027,.38) :
       vBlock.y < 2.5 ? vec3(1.9,.59,.052) : vec3(.42,.17,2.);
-    neon *= mix(.76,1.15,uNight);
-    vec2 p = vUv * vSize;
+    neon *= mix(.76,1.15,uNight) * uPower;
+    // On a grazing face an MSAA pixel centre can be outside the triangle.
+    // Extrapolated UVs turn the edge falloff into exponential gain and
+    // overflow the half-float bloom chain across neighbouring tiles.
+    vec2 faceUV = clamp(vUv, 0., 1.);
+    vec2 p = faceUV * vSize;
     vec2 rim = min(vSize-p,p);
     float edge = min(rim.x,rim.y);
     float up = max(0.,vNormalW.y);
@@ -81,7 +86,7 @@ const fragment = /* glsl */ `
       float louvers = smoothstep(.34,.46,inside.y) * detail;
       c *= 1. - louvers*.58;
       if (face > .5 && up < .5) {
-        c += (neon*.25+vec3(.17,.11,.092))*mix(.045,lit*panes,detail);
+        c += (neon*.25+vec3(.17,.11,.092)*uPower)*mix(.045,lit*panes,detail);
         c += neon * .08 * exp(-rim.x*.13);
       } else if (up > .5) {
         c *= .9 + detail * (.14*k-.37*step(.455, max(inside.x,inside.y)));
@@ -89,14 +94,14 @@ const fragment = /* glsl */ `
       }
       c += vec3(.12,.18,.28)*band(edge,.25,filterWidth*.26);
     } else if (face < 2.5) {
-      c = neon * (.49 + .12 * sin(seed*11.+uSeconds)) + vec3(.09);
+      c = neon * (.49 + .12 * sin(seed*11.+uSeconds)) + mix(steel * light, vec3(.09), uPower);
       if (up > .5 && min(vSize.x,vSize.y) > 9.) {
         c = steel * (.66 + .14 * seed) + neon * .11 * exp(-edge * .38);
       }
     } else if (face < 3.5) {
       // Light boxes. A slatted setting sun, chevrons and a stack of
       // geometric monograms are drawn analytically at any resolution.
-      vec2 q = vUv-.5;
+      vec2 q = faceUV-.5;
       float beam = fract(q.y*3. + uSeconds*.14);
       float scan = .79 + .21 * cos(p.y * 3.14) * (1.-smoothstep(.4,1.6,aa.y));
       float mark;
@@ -119,13 +124,13 @@ const fragment = /* glsl */ `
         mark = band(fract((q.y - .65*abs(q.x)) * 4. + uSeconds*.22)-.5,.12,.036)
              * (1. - step(.34,abs(q.x)));
       }
-      c = (neon * (.092 + .084*beam + .68*mark) + vec3(.23)*mark) * scan;
+      c = (neon * (.092 + .084*beam + .68*mark) + vec3(.23)*mark*uPower) * scan + (1.-uPower)*steel*.4;
       c += neon*.7*band(edge,1.,.5*filterWidth);
     } else if (face < 4.5) {
       float travel = mod(p.x - uSeconds * 64. + seed * 290., 335.);
       float train = 1. - smoothstep(34.,36.,travel);
       c += neon * (.21 + train * (.57 + .61 * step(.35,fract(travel*.16))));
-      c += vec3(1.)*band(travel-33.,1.,filterWidth);
+      c += vec3(uPower)*band(travel-33.,1.,filterWidth);
     } else if (face > 5.5) {
       vec2 grid = p / 13.;
       vec2 seam = abs(fract(grid) - .5);
@@ -141,6 +146,8 @@ const fragment = /* glsl */ `
       c += vec3(.5,.39,.19) * band(p.y - .5*vSize.y,.6,.5*aa.y) * step(.45,fract(p.x*.046));
       c += neon*.56*band(rim.y-2.,.55,.45*aa.y);
     }
+    // Keep the moonlit edges and window relief when the signs go dark.
+    c += (1.-uPower) * steel * (.28+.26*light);
     float haze = smoothstep(230.,1080.,vBlock.w);
     c = mix(c, mix(vec3(.37,.46,.62),vec3(.043,.019,.084),uNight), haze*.79);
     gl_FragColor = vec4(c,uAlpha);
@@ -149,9 +156,57 @@ const fragment = /* glsl */ `
   }
 `
 
+/** At low angles the camera sees past the last row of towers. A single
+ * ground plane continues the road grid out to the haze, using the same
+ * switch as the signs. Fade subpixel details before they can shimmer. */
+export function neonGround(span: number, dark: boolean, power: THREE.IUniform<number>) {
+  const material = new THREE.ShaderMaterial({
+    name: 'District horizon',
+    uniforms: { uPower: power, uSpan: { value: span }, uAlpha: { value: 1 }, uNight: { value: Number(dark) } },
+    vertexShader: /* glsl */ `
+      varying vec2 vGround;
+      varying float vDepth;
+      void main() {
+        vGround = position.xy;
+        vec4 p = modelViewMatrix * vec4(position, 1.);
+        vDepth = -p.z;
+        gl_Position = projectionMatrix * p;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uAlpha, uNight, uPower, uSpan;
+      varying vec2 vGround;
+      varying float vDepth;
+      void main() {
+        vec2 uv = vGround / vec2(162.,118.);
+        vec2 cell = floor(uv);
+        vec2 p = abs(fract(uv) - .5);
+        vec2 aa = max(vec2(.0001),fwidth(uv));
+        float detail = 1. - smoothstep(.09,.47,max(aa.x,aa.y));
+        float seed = fract(dot(mod(cell,37.),vec2(.637,.357)));
+        float edge = max(p.x,p.y);
+        float street = smoothstep(.36,.46,edge);
+        vec3 base = mix(vec3(.19,.25,.36),vec3(.031,.042,.098),uNight);
+        vec3 tile = base * (.85 + .45*seed - .56*street);
+        vec3 light = mix(vec3(.036,.36,.81),vec3(.64,.05,.32),step(.74,seed));
+        float road = 1. - smoothstep(.003,.003+max(aa.x,aa.y),abs(edge-.442));
+        tile += light * uPower * (.32 * road + .06 * street);
+        vec3 fog = mix(vec3(.47,.59,.69),vec3(.043,.031,.099),uNight);
+        vec3 c = mix(mix(base,tile,detail),fog,smoothstep(1.1,4.,vDepth / uSpan));
+        gl_FragColor = vec4(c,uAlpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  })
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(span * 12, span * 12), material)
+  ground.rotation.x = -Math.PI / 2
+  return ground
+}
+
 /** Rows of stepped towers, aerials, light boxes and an elevated express line.
  * One draw and one clock, including all animated signage and rail traffic. */
-export function neonDistrict(w: number, h: number, seed: number, dark: boolean, time: THREE.IUniform<number>) {
+export function neonDistrict(w: number, h: number, seed: number, dark: boolean, time: THREE.IUniform<number>, power = { value: 1 }) {
   const field = new BlockField()
   let state = seed >>> 0
   const roll = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296
@@ -227,7 +282,7 @@ export function neonDistrict(w: number, h: number, seed: number, dark: boolean, 
   }
   const mesh = field.mesh(new THREE.ShaderMaterial({
     name: 'Electric district',
-    uniforms: { uSeconds: time, uNight: { value: dark ? 1 : 0 }, uAlpha: { value: 1 } },
+    uniforms: { uSeconds: time, uPower: power, uNight: { value: dark ? 1 : 0 }, uAlpha: { value: 1 } },
     vertexShader: vertex, fragmentShader: fragment,
   }))
   mesh.name = 'neon-district'

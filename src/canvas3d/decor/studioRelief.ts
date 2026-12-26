@@ -55,7 +55,7 @@ export function finishUV(finish: StudioFinish, u: number, v: number): [number, n
 
 const library = /* glsl */ `
   uniform highp sampler2DArray uStudioRelief;
-  uniform float uStudioNight;
+  uniform float uStudioNight, uWindowPower;
   float roomKey(vec2 cell, float salt) {
     vec3 q = fract((cell.xyx + salt) * vec3(.1031, .1030, .0973));
     q += dot(q, q.yzx + 33.33);
@@ -137,16 +137,18 @@ const surface = /* glsl */ `
         solid = mix(solid, pane * light, glazing);
         totalEmissiveRadiance += glazing * light *
           (vec3(.73,.82,.93) * sheen * (1. - .79*uStudioNight) +
-           uStudioNight * mix(.12,smoothstep(.66,.82,room),clarity) * vec3(.95,.49,.175) * (.45+blind*.38));
+           uWindowPower * uStudioNight * mix(.12,smoothstep(.66,.82,room),clarity) * vec3(.95,.49,.175) * (.45+blind*.38));
       }
       diffuseColor.rgb = solid;
     }
   #endif
 `
 
-export function shadeArchitecture(shader: THREE.WebGLProgramParametersWithUniforms, night: boolean, card = false): void {
+export function shadeArchitecture(shader: THREE.WebGLProgramParametersWithUniforms, night: boolean,
+  card = false, power: THREE.IUniform<number> = { value: 1 }): void {
   shader.uniforms.uStudioRelief = new THREE.Uniform(studioRelief())
   shader.uniforms.uStudioNight = new THREE.Uniform(night ? 1 : 0)
+  shader.uniforms.uWindowPower = power
   if (!card) {
     // Hash the wall plane, so occupancy never changes partway across a pane.
     const varying = 'flat varying float vStreetSeed;\n'

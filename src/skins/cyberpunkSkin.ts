@@ -41,7 +41,7 @@ export const cyberpunkSkin: SkinConfig = {
     floorBorder: '#686163',
     shadowColor: 'rgba(14, 8, 19, 0.50)',
     environment: {
-      background: { top: '#14141F', bottom: '#040407' },
+      background: { top: '#302948', bottom: '#161831' },
       shading: { wallMix: 1.25 },
       lighting: {
         preset: 'studio',

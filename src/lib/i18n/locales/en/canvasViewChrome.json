@@ -35,6 +35,10 @@
       "motion": "Animate the 3D scene",
       "pause": "Pause scene animations",
       "play": "Resume scene animations",
+      "lights": "Scenery lights",
+      "lightsOff": "Turn off scenery lights",
+      "lightsOn": "Turn on scenery lights",
+      "dragProp": "Drag to move · Double-click to put back",
       "reduced": "Scene animations are paused by your device’s reduced motion setting",
       "preset": {
         "tilt": "Tilt",

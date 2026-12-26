@@ -200,7 +200,7 @@ describe('themeFor3d (official plugin → sanitized Theme3dSource)', () => {
 
   it('cyberpunk: lit instruments and rim light with stationary shadow casters', () => {
     const t = themeFor3d(cyberpunkSkin)!
-    expect(t.environment?.background).toEqual({ top: '#14141F', bottom: '#040407' })
+    expect(t.environment?.background).toEqual({ top: '#302948', bottom: '#161831' })
     expect(t.environment?.shading?.wallMix).toBeCloseTo(1.25, 6)
     const card = t.objectSpec({
       id: 'a', type: 'app', name: 'API', fill: '#101014',

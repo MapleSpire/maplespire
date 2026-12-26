@@ -34,7 +34,7 @@ function setReduced(matches: boolean) {
 }
 
 function mount() {
-  const scene = { setCableMode: vi.fn(), setSceneMotion: vi.fn() }
+  const scene = { setCableMode: vi.fn(), setSceneMotion: vi.fn(), setDecorLights: vi.fn() }
   function Host() {
     useEffect(() => bindScenePreferences(scene), [])
     return <CameraControls preset="iso" onPresetChange={vi.fn()} onReset={vi.fn()} />
@@ -72,7 +72,7 @@ describe('personal 3D display controls', () => {
 
     vi.resetModules()
     const reloaded = await import('./scenePreferences')
-    const fresh = { setCableMode: vi.fn(), setSceneMotion: vi.fn() }
+    const fresh = { setCableMode: vi.fn(), setSceneMotion: vi.fn(), setDecorLights: vi.fn() }
     const release = reloaded.bindScenePreferences(fresh)
     release()
     expect(fresh.setCableMode).toHaveBeenCalledWith(false)
@@ -102,6 +102,20 @@ describe('personal 3D display controls', () => {
     useScenePreferences.getState().setCables(false)
     expect(scene.setSceneMotion).not.toHaveBeenCalled()
     expect(scene.setCableMode).not.toHaveBeenCalled()
+  })
+
+  it('keeps toolbar lighting independent of reduced motion', () => {
+    const { scene, motion } = mount()
+    const lights = screen.getByRole('button', { name: 'Scenery lights' })
+    setReduced(true)
+    fireEvent.click(lights)
+    expect(lights.getAttribute('aria-pressed')).toBe('false')
+    expect(scene.setDecorLights).toHaveBeenLastCalledWith(false)
+    fireEvent.click(lights)
+    expect(lights.getAttribute('aria-pressed')).toBe('true')
+    expect(scene.setDecorLights).toHaveBeenLastCalledWith(true)
+    expect(motion.disabled).toBe(true)
+    expect(scene.setSceneMotion).toHaveBeenLastCalledWith(false)
   })
 
   it('keeps the toolbar functional in an embed that blocks local storage', () => {

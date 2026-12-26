@@ -92,6 +92,7 @@ const vertex = /* glsl */ `
 const fragment = /* glsl */ `
   uniform float uSeconds;
   uniform float uNight;
+  uniform float uPower;
   uniform float uAlpha;
   varying vec3 vLocal;
   varying vec3 vParams;
@@ -122,7 +123,7 @@ const fragment = /* glsl */ `
       vec2 pane = mod(cell,vec2(4.,5.));
       if (pane.x > .5 && pane.x < 2.5 && pane.y > .5 && pane.y < 4. && vN.y<.5) {
         float room = rand(floor(cell/vec2(4.,5.))+vParams.z);
-        bool on = room > .47 + .09*sin(floor(uSeconds*.64)*.83+room*3.);
+        bool on = uPower > .5 && room > .47 + .09*sin(floor(uSeconds*.64)*.83+room*3.);
         c = on ? mix(vec3(1.,.83,.49),vec3(1.55,1.28,.52),uNight) : ink;
         lamp = on ? .5 : 0.;
         if (pane.y == 1.) c *= .57;
@@ -142,7 +143,8 @@ const fragment = /* glsl */ `
       if (vN.y > .5 && cell.y == floor(.5*round(vCells.y)) && mod(cell.x,7.)<4.) c = vec3(.99,.82,.46);
     } else {
       c = vec3(1.5,1.28,.74);
-      lamp = .72;
+      lamp = .72 * uPower;
+      c = mix(ink,c,uPower);
     }
     c *= lit * mix(vec3(1.),vec3(.54,.61,.81)+lamp,uNight);
     float fog = smoothstep(1650.,3700.,length(cameraPosition - vLocal));
@@ -157,7 +159,7 @@ export const ARCADE_VERGE = 48
 
 /** Canal houses, stepped trees and lamp posts. No per-window geometry or
  * textures and no additional picking targets among the loose edge tiles. */
-export function arcadeTown(w: number, h: number, seed: number, night: boolean, clock: THREE.IUniform<number>) {
+export function arcadeTown(w: number, h: number, seed: number, night: boolean, clock: THREE.IUniform<number>, power = { value: 1 }) {
   const field = new BlockField()
   let state = seed >>> 0
   const roll = () => (state = (Math.imul(1664525,state)+1013904223) >>> 0) / 4294967296
@@ -216,7 +218,7 @@ export function arcadeTown(w: number, h: number, seed: number, night: boolean, c
     }
   }
   const mesh = field.mesh(new THREE.ShaderMaterial({
-    name: 'Pixel canal', uniforms: { uSeconds: clock, uNight: { value: night ? 1 : 0 }, uAlpha: { value: 1 } },
+    name: 'Pixel canal', uniforms: { uSeconds: clock, uPower: power, uNight: { value: night ? 1 : 0 }, uAlpha: { value: 1 } },
     vertexShader: vertex, fragmentShader: fragment,
   }))
   mesh.name = 'arcade-town'
