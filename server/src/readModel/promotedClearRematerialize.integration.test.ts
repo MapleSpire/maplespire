@@ -61,6 +61,7 @@ import { PostgresStorageAdapter } from '../automergeStorage.js'
 import { openBootstrapScope } from '../bootstrapScope.js'
 import { guardIdleClientErrors } from '../db/poolErrorGuard.js'
 import { readMetaUrl, readMetaUrls } from '../modelMetaUrls.js'
+import { OVERLAY_SEGMENT_SIZE } from '../overlaySegments.js'
 import { coverWorkspace } from '../rbac/claimCoverage.js'
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
 import { protocolFixtureDb, withProtocolFixture } from '../testing/protocolFixture.js'
@@ -443,7 +444,7 @@ describe.skipIf(!CONNECTION)('an edit inside a cleared overlay entry, across a s
       }
     }
     return {
-      repo, settle,
+      internal: internal as unknown, repo, settle,
       failNextScanSave: () => { failNextScanSave = true },
       beforeScanSave: (hook: () => Promise<void>) => { beforeScanSave = hook },
       afterDeclinedRead: (hook: () => Promise<void>) => { afterDeclinedRead = hook },
@@ -1666,6 +1667,141 @@ describe.skipIf(!CONNECTION)('an edit inside a cleared overlay entry, across a s
   })
 
   // CONNECTIONS (Q8/Q9 survived every object case).
+  /**
+   * The same defect for the repair's write: her edit was PARKED on a
+   * pending decision while its own batch settled, so once decided, the repair
+   * alone carries it into the write head. That head retired before its own
+   * pass declared settled batches only: the edit was served by nobody, held by
+   * no later head, with no conflict, and nothing was owed.
+   *
+   * The ORDER is forced (only the segment's pass runs before the rotation, its
+   * debounce cut); the repair, the rotation and the passes are the shipped ones.
+   */
+  it.each([
+    ['the head rotated', { declares: true, rotates: true, edited: false }],
+    ['the head rotated, the next one already editing another field', { declares: true, rotates: true, edited: true }],
+    ['control: not rotated', { declares: true, rotates: false, edited: false }],
+    ['a head that declares no batch, rotated', { declares: false, rotates: true, edited: false }],
+    ['after a refusal to record the bases', { declares: true, rotates: true, edited: false, fault: 'refused' }],
+    ['after the authority was lost once the bases were recorded', { declares: true, rotates: true, edited: false, fault: 'lost after' }],
+  ] as [string, { declares: boolean; rotates: boolean; edited: boolean; fault?: 'refused' | 'lost after' }][])('a parked edit, decided, written by the repair: served and carried on (%s)', async (name, { declares, rotates, edited, fault }) => {
+    const key = { landscapeId: `L-repair-${slug(name).replace(/[^a-z-]/g, '').slice(0, 40)}`, versionId: 'V1' }
+    const w = await provision(key, 'rotated before')
+    const segId = String(w.seg.documentId)
+    let plane: Awaited<ReturnType<typeof staticPlane>> | undefined
+    try {
+      expect((await ordinaryPass(key, w, 0)).objectsFolded).toBe(1)
+      expect((await promote(key, w.repo)).blockers).toEqual([])
+      await w.repo.flush()
+      await w.repo.shutdown().catch(() => undefined)
+      plane = await staticPlane(key, w.rootUrl)
+      await plane.settle()
+      const live = plane
+      const headUrl = async () => readMetaUrl((await find<Json>(live.repo, w.meta.url)).doc(), 'editsObjectShardUrl')!
+      const head = await find<ObjShard & { forwardedBatchIds?: string[] }>(live.repo, await headUrl())
+      expect(String(head.documentId), 'control: the head is not her segment').not.toBe(segId)
+      // A client fills the head: a rotation is owed, its batch is settled.
+      head.change((d) => {
+        if (!d.objects) d.objects = {}
+        for (let n = 0; n < OVERLAY_SEGMENT_SIZE; n += 1) d.objects[`f${n}`] = { id: `f${n}`, type: 'system', name: `F ${n}` }
+        if (declares) { if (!d.writeBatchIds) d.writeBatchIds = []; d.writeBatchIds.push('b-fill') }
+      })
+      await live.settle()
+      expect(await served(key, 'f0'), 'control: the head is projected').toMatchObject({ name: 'F 0' })
+      // Her edit is parked on a pending decision; its batch settles meanwhile.
+      const seg = await find<ObjShard>(live.repo, w.seg.url)
+      await insertOverrides(database.pool, key, [{
+        journalId: `journal-${key.landscapeId}`, sourceDoc: segId, targetDoc: segId,
+        override: { target: ['objects', 'o1', 'name'], late: 'hers', current: 'v1', reason: 'leaf' },
+        currentHeadsAtForward: [], lateActors: await herSource(key, w),
+      }])
+      seg.update((doc) => A.merge(doc, marieWrites(key, w, 'b-marie', (d) => { d.objects.o1!.name = 'hers'; d.objects.o1!.description = 'hers too' })))
+      await live.settle()
+      expect(await served(key, 'o1'), 'control: parked').toMatchObject({ name: 'v1', description: 'd' })
+      const client = await database.pool.connect()
+      try {
+        const { rows: [override] } = await client.query('SELECT id FROM read_model_model_epoch_overrides WHERE landscape_id = $1', [key.landscapeId])
+        await client.query('BEGIN')
+        await resolveOverrides(client, key, { batchId: randomUUID(), reapplied: [], dismissed: [override.id] }, 'marie')
+        await client.query('COMMIT')
+      } finally { client.release() }
+      await live.repo.flush()
+
+      const internal = live.internal as {
+        project(descriptor: Json, handle: DocHandle<unknown>): Promise<void>
+        overlayRotationQuietMs: number; overlayRotationMaxDelayMs: number
+        recoverCurrentOverlayRotationObligations(): Promise<void>
+        transactionOnly(...args: unknown[]): Promise<boolean>
+        stopped: boolean
+      }
+      const repair = () => internal.project({ ...key, documentId: segId, kind: 'object-overlay', entityId: null, orgId: null }, seg as DocHandle<unknown>)
+      if (fault) {
+        const { transactionOnly } = internal
+        let asked = 0
+        internal.transactionOnly = async function (...args) {
+          asked += 1
+          if (fault === 'refused') return false
+          const recorded = await transactionOnly.apply(this, args)
+          internal.stopped = true
+          return recorded
+        }
+        await repair()
+        internal.transactionOnly = transactionOnly
+        internal.stopped = false
+        expect(asked, 'control: the bases were asked').toBeGreaterThan(0)
+        expect(head.doc()!.objects.o1, 'nothing is written').toBeUndefined()
+      }
+      await repair()
+      expect(head.doc()!.objects.o1, 'control: the repair wrote the head').toMatchObject({ name: 'v1', description: 'hers too' })
+      expect(await served(key, 'o1'), 'control: not served yet').toMatchObject({ description: 'd' })
+      const given = [...(head.doc()!.forwardedBatchIds ?? [])]
+      const ids = given.length
+      // One per write: a second repair must not find the first one's settled.
+      for (const id of given) expect(id).toMatch(new RegExp(`^clear-repair-${segId}-[0-9a-f-]{36}$`))
+
+      let next = await headUrl()
+      if (rotates) {
+        internal.overlayRotationQuietMs = 0
+        internal.overlayRotationMaxDelayMs = 0
+        await internal.recoverCurrentOverlayRotationObligations()
+        for (let n = 0; n < 200 && next === head.url; n += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 25))
+          next = await headUrl()
+        }
+        expect(next, 'control: the head was rotated').not.toBe(head.url)
+      }
+      if (edited) {
+        // A colleague, on what is served: another field of the same object.
+        const nextHead = await find<ObjShard>(live.repo, next)
+        nextHead.change(asClient('b-paul', (d) => { d.objects.o1 = { id: 'o1', type: 'system', name: 'Paul', description: 'd' } }))
+      }
+      const state = async (of: { repo: Repo }) => {
+        const { rows } = await database.pool.query(
+          'SELECT 1 FROM read_model_static_document_queue WHERE landscape_id = $1 AND revision > projected_revision', [key.landscapeId])
+        const { rows: conflicts } = await database.pool.query(
+          'SELECT entity_id, conflict_paths FROM read_model_overlay_conflicts WHERE landscape_id = $1', [key.landscapeId])
+        const pick = (o?: Obj) => o && { name: o.name, description: o.description }
+        return {
+          served: pick(await served(key, 'o1')), head: pick((await find<ObjShard>(of.repo, next)).doc()!.objects?.o1),
+          owed: rows.length, conflicts,
+        }
+      }
+      await live.settle()
+      const first = await state(live)
+      await live.stop()
+      plane = await staticPlane(key, w.rootUrl)
+      await plane.settle()
+      const both = { name: edited ? 'Paul' : 'v1', description: 'hers too' }
+      const expected = { served: both, head: both, owed: 0, conflicts: [] }
+      expect({ first, afterRestart: await state(plane) }).toEqual({ first: expected, afterRestart: expected })
+      // A protocol-v1 head keeps taking one id per revision: none is added.
+      expect(ids).toBe(declares ? 1 : 0)
+    } finally {
+      await plane?.stop()
+      await w.repo.shutdown().catch(() => undefined)
+    }
+  }, 90_000)
+
   it.each(REGIMES)('promoted (%s): a CONNECTION edited inside a cleared entry is served', async (regime) => {
     const key = { landscapeId: `L-pcr-qaconn-${slug(regime)}`, versionId: 'V1' }
     const w = await provision(key, regime)

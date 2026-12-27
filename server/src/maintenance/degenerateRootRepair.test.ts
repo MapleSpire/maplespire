@@ -411,6 +411,7 @@ describe.skipIf(!TEST_DATABASE_URL)('repairDegenerateRoots — sparse-draft rota
     await db.pool.query(`CREATE TABLE IF NOT EXISTS automerge_document_workspace (
       document_id TEXT PRIMARY KEY, landscape_id TEXT NOT NULL, version_id TEXT NOT NULL,
       registered_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
+    await db.pool.query('CREATE TABLE IF NOT EXISTS automerge_storage (key TEXT PRIMARY KEY, data BYTEA NOT NULL)')
   })
 
   afterAll(async () => { await db?.teardown() })

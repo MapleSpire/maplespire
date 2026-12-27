@@ -317,6 +317,18 @@ describe('PostgresStorageAdapter static read-model queue', () => {
     }
   })
 
+  it('fences the bytes a save sets aside like the document rows they come from', async () => {
+    const query = vi.fn(async (sql: string) => (sql.includes('WITH document_mapping')
+      ? { rows: [{ mapped: true, fence_valid: false, permitted: false }] }
+      : { rows: [{ landscape_id: 'landscape-1', version_id: 'version-1' }] }))
+    const adapter = new PostgresStorageAdapter({ db: queryOnlyPool(query), ownership: { fencingToken: () => '7' } })
+    const repo = new Repo({ network: [] })
+    const { documentId } = repo.create({})
+    await expect(adapter.save([documentId, 'unreadable', 'snapshot-aa'], new Uint8Array([1])))
+      .rejects.toMatchObject<Partial<StaleSyncCellWriteError>>({ reason: 'fence-mismatch' })
+    await repo.shutdown()
+  })
+
   it('classifies an exact storage-mutation retry as repeated without exposing its identifier', async () => {
     const query = vi.fn(async (sql: string) => {
       if (!sql.includes('WITH document_mapping')) {

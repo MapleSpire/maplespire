@@ -104,7 +104,7 @@ describe('migrationExitCode (the CLI exit code)', () => {
 })
 
 describe('the CLI interlocks (refused before any database is reached)', () => {
-  const run = (...args: string[]) => spawnSync('npx', ['tsx', 'scripts/migrate-summary-registry-heads.ts', ...args], {
+  const run = (...args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', 'scripts/migrate-summary-registry-heads.ts', ...args], {
     cwd: path.resolve(import.meta.dirname, '../..'),
     encoding: 'utf8',
     env: { ...process.env, DATABASE_URL: 'postgres://nobody@127.0.0.1:1/none' },

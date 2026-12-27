@@ -17,23 +17,27 @@ import { defineAiTool, type AiToolDef } from '../toolRegistry.js'
 import type { AiToolCtx } from '../toolContext.js'
 import { AiToolError } from '../toolContext.js'
 import {
-  upsertModelEntities, deleteModelEntities, upsertInlineEntities, deleteInlineEntities,
-  createDiagramDoc, updateDiagramDoc, deleteDiagramDoc, stripIdsFromAllDiagrams,
-  mutateComment, newEntityId,
+  createModelEntities, deleteModelEntities, writeInlineEntities, deleteInlineEntities,
+  createDiagramDoc, updateDiagramDoc, deleteDiagramDoc, diagramFields, stripIdsFromAllDiagrams, stripIdsFromGroups,
+  mutateComment, clonePlain, type DiagramDocLike,
 } from '../modelOps.js'
+import { updateEntity } from '../entityUpdates.js'
+import { assertNotChangedSince, fieldChanges, replacedValues, withChanges, type FieldChange } from '../fieldChanges.js'
 import {
   objects, connections, groups, domains, adrs, nameOf,
-  type ObjView, type GroupView, type DomainView,
+  type AdrView, type ConnView, type ObjView, type GroupView, type DomainView,
 } from './shapes.js'
 import { requireIcon, resolveIconOrWarn } from './icons.js'
+import { operationIdParam, runOperation } from '../operations.js'
 import { nameTypeWarning } from '../c4Rules.js'
 import type { FullModel } from '../../../draft/materialize.js'
 
 /**
  * Write tools — create/update/delete on model objects, connections, decision
- * records, diagrams, plus comment resolution. Every execute is
- * read-modify-write against the session snapshot, writes through modelOps
- * (edits-overlay/tombstone semantics), and ends with `session.invalidate()`.
+ * records, diagrams, plus comment resolution. Creations and deletions write
+ * through modelOps (edits-overlay/tombstone semantics); a change of an existing
+ * element goes through `updateEntity`, on its live value and its changed fields
+ * only. Every execute ends with `session.invalidate()`.
  *
  * RBAC: `executeAiTool` hard-gates all of these on `ctx.canWrite`.
  */
@@ -52,6 +56,26 @@ function requireObject(m: FullModel, id: string, what = 'object'): ObjView {
   const o = objects(m)[id]
   if (!o) throw new AiToolError(`no model ${what} with id "${id}" — use search_model or list_model_objects to find the right id`, 404)
   return o
+}
+
+/**
+ * An end of a connection: an object or a group. A group that is only the
+ * boundary of an object is refused: a connection to it would be missing from
+ * that object's dependencies.
+ */
+function requireConnectionEnd(m: FullModel, id: string, what: string): void {
+  const group = groups(m)[id]
+  if (!group) { requireObject(m, id, `object or group (${what})`); return }
+  const parentId = group.parentObjectId as string | undefined
+  if (parentId && objects(m)[parentId]) {
+    throw new AiToolError(`group "${group.name ?? id}" is only the boundary of "${nameOf(m, parentId)}" — use its id "${parentId}" as ${what} instead`)
+  }
+}
+
+/** What a connection can end on, on this diagram: its objects and its groups. */
+function connectionEndsOn(d: FullModel['diagrams'][string]): Set<string> {
+  const listed = (field: 'objectIds' | 'groupIds') => d.detail?.[field] ?? ((d.meta[field] as string[] | undefined) ?? [])
+  return new Set([...listed('objectIds'), ...listed('groupIds')])
 }
 
 /**
@@ -157,6 +181,52 @@ async function done(ctx: AiToolCtx, result: Record<string, unknown>): Promise<Re
   return result
 }
 
+/** What an update tool adds to its answer about the values it replaced. */
+const replacedNote = (replaced: Record<string, unknown> | undefined) => (replaced ? { replaced } : {})
+
+const diagramGone = (id: string) =>
+  new AiToolError(`diagram "${id}" was deleted since you read it — nothing was written, and it is not brought back`, 409)
+
+/** `updateDiagramDoc`'s check, by the rule of `updateEntity`: a field somebody
+ * changed since the AI read it is not overwritten. */
+function diagramCheck(ctx: AiToolCtx, m: FullModel, id: string, set: {
+  settings?: Record<string, unknown>
+  positions?: Record<string, unknown>
+  scopes?: Record<string, unknown>
+  /** Put on the diagram, taken off it, by the same call. */
+  added?: string[]
+  removed?: string[]
+}) {
+  const ids = Object.keys(set.positions ?? {})
+  const { detail } = m.diagrams[id] ?? {}
+  const read = diagramFields(detail?.settings, detail?.layouts)
+  let changes: FieldChange[] = []
+  const check = (live: DiagramDocLike): void => {
+    const shown = new Set([...(live.objectIds ?? []), ...(live.groupIds ?? []), ...(set.added ?? [])])
+    for (const gone of set.removed ?? []) shown.delete(gone)
+    const missing = [...ids, ...Object.keys(set.scopes ?? {})].filter((target) => !shown.has(target))
+    if (missing.length) {
+      ctx.session.laid(id, Object.fromEntries(missing.map((target) => [target, undefined]))) // told that they have no place
+      throw new AiToolError(`not on diagram "${id}": ${missing.join(', ')} — nothing was written; add it (update_diagram addObjectIds; for a group, update_group addToDiagramId) only if it still belongs there`, 409)
+    }
+    const current = diagramFields(live, live.layouts ?? {}, ids)
+    const next = clonePlain({
+      ...current,
+      ...Object.fromEntries(Object.entries(set.settings ?? {}).map(([key, value]) => [key, value ?? undefined])),
+      position: { ...current.position, ...set.positions },
+      scope: Object.fromEntries(Object.entries({ ...current.scope, ...set.scopes }).filter(([, scope]) => scope !== null)),
+    })
+    changes = fieldChanges(current, next)
+    assertNotChangedSince(ctx, 'diagrams', id, read, current, changes)
+  }
+  /** Once written: for the answer. */
+  const written = () => {
+    ctx.session.learnWritten('diagrams', id, withChanges(changes))
+    return replacedNote(replacedValues(changes))
+  }
+  return { check, written }
+}
+
 export const writeTools: AiToolDef[] = [
   defineAiTool({
     name: 'create_model_object',
@@ -179,8 +249,9 @@ export const writeTools: AiToolDef[] = [
       addToDiagramId: z.string().optional().describe('Also place the new object on this diagram'),
       position: z.object({ x: z.number(), y: z.number() }).optional()
         .describe('Position when placing on the diagram (auto-placed if omitted)'),
+      operationId: operationIdParam,
     }),
-    execute: async (ctx, input) => {
+    execute: (ctx, input) => runOperation(ctx, 'create_model_object', input, async (op) => {
       const m = await ctx.session.snapshot()
       if (input.parentId) requireObject(m, input.parentId, 'object (parentId)')
       assertC4Structure(m, input.type, input.parentId)
@@ -203,7 +274,7 @@ export const writeTools: AiToolDef[] = [
           ? `${input.type}s usually live inside a system — set parentId to the owning system, or model it as a system if it stands alone`
           : undefined
       const namingWarning = nameTypeWarning(input.name, input.type)
-      const id = newEntityId()
+      const id = op.id('objects')
       const entity: ObjView = {
         id,
         type: input.type,
@@ -221,7 +292,7 @@ export const writeTools: AiToolDef[] = [
         status: input.status ?? 'live',
         properties: {},
       }
-      await upsertModelEntities(ctx.repo, ctx.rootUrl, 'objects', { [id]: entity }, ctx.workspace)
+      await createModelEntities(ctx.repo, ctx.rootUrl, 'objects', ctx.session.created('objects', await op.missing('objects', { [id]: entity })), ctx.workspace)
       let placed = false
       if (input.addToDiagramId) {
         const placement = input.position
@@ -230,6 +301,8 @@ export const writeTools: AiToolDef[] = [
         placed = await updateDiagramDoc(ctx.repo, ctx.rootUrl, input.addToDiagramId, {
           addObjectIds: [id],
           layoutUpserts: placement,
+          keepLayouts: op.replay,
+          session: ctx.session,
         })
       }
       return done(ctx, {
@@ -239,7 +312,7 @@ export const writeTools: AiToolDef[] = [
         ...(structureWarning ? { structureWarning } : {}),
         ...(namingWarning ? { namingWarning } : {}),
       })
-    },
+    }),
   }),
   defineAiTool({
     name: 'update_model_object',
@@ -264,63 +337,65 @@ export const writeTools: AiToolDef[] = [
     }),
     execute: async (ctx, input) => {
       const m = await ctx.session.snapshot()
-      const current = requireObject(m, input.id)
+      requireObject(m, input.id)
       if (input.parentId) requireObject(m, input.parentId, 'object (parentId)')
       if (input.parentId === input.id) throw new AiToolError('an object cannot be its own parent')
       if (input.parentId) assertNoParentCycle(m, input.id, input.parentId)
-      // Structural rules against the EFFECTIVE post-patch type/parent.
-      const effType = input.type ?? current.type
-      const effParent = input.parentId === null ? undefined : (input.parentId ?? current.parentId)
-      if (effType) assertC4Structure(m, effType, effParent)
       if (input.domainId && !domains(m)[input.domainId]) {
         throw new AiToolError(`no domain with id "${input.domainId}" — see list_domains`, 404)
       }
-      const next: ObjView = { ...current }
-      if (input.name !== undefined) next.name = input.name
-      // null stores '' rather than deleting the key: an absent key puts the
-      // object back in the legacy shape, where `description` IS the card label
-      // and is hidden from the Documentation field (src/lib/objectDescription.ts).
-      if (input.shortDescription !== undefined) {
-        if (input.shortDescription === null) next.shortDescription = ''
-        else next.shortDescription = input.shortDescription
-      }
-      if (input.description !== undefined) {
-        // Materialize the legacy label only when this call does not set one.
-        if (input.shortDescription === undefined
-          && !Object.prototype.hasOwnProperty.call(current, 'shortDescription')) {
-          next.shortDescription = current.description ?? ''
+      const { entity: next, replaced } = await updateEntity<ObjView>(ctx, m, 'objects', input.id, (current) => {
+        // Structural rules against the EFFECTIVE post-patch type/parent.
+        const effType = input.type ?? current.type
+        const effParent = input.parentId === null ? undefined : (input.parentId ?? current.parentId)
+        if (effType) assertC4Structure(m, effType, effParent)
+        const next: ObjView = { ...current }
+        if (input.name !== undefined) next.name = input.name
+        // null stores '' rather than deleting the key: an absent key puts the
+        // object back in the legacy shape, where `description` IS the card label
+        // and is hidden from the Documentation field (src/lib/objectDescription.ts).
+        if (input.shortDescription !== undefined) {
+          if (input.shortDescription === null) next.shortDescription = ''
+          else next.shortDescription = input.shortDescription
         }
-        if (input.description === null) delete next.description
-        else next.description = input.description
-      }
-      if (input.type !== undefined) next.type = input.type
-      if (input.domainId !== undefined) {
-        if (input.domainId === null) delete next.domainId
-        else next.domainId = input.domainId
-      }
-      if (input.parentId !== undefined) {
-        if (input.parentId === null) delete next.parentId
-        else next.parentId = input.parentId
-      }
-      if (input.scope !== undefined) next.scope = input.scope
-      if (input.status !== undefined) next.status = input.status
-      if (input.icon !== undefined) {
-        // Same as the editor's icon picker: choosing replaces any assignment
-        // (a technology-supplied one included), clearing removes both.
-        if (input.icon === null) {
-          delete next.icon
-          delete next.iconAssignment
-        } else Object.assign(next, requireIcon(input.icon, next.type ?? current.type ?? 'app'))
-      }
-      if (input.properties) next.properties = { ...(current.properties ?? {}), ...input.properties }
-
-      await upsertModelEntities(ctx.repo, ctx.rootUrl, 'objects', { [input.id]: next }, ctx.workspace)
+        if (input.description !== undefined) {
+          // Materialize the legacy label only when this call does not set one.
+          if (input.shortDescription === undefined
+            && !Object.prototype.hasOwnProperty.call(current, 'shortDescription')) {
+            next.shortDescription = current.description ?? ''
+          }
+          if (input.description === null) delete next.description
+          else next.description = input.description
+        }
+        if (input.type !== undefined) next.type = input.type
+        if (input.domainId !== undefined) {
+          if (input.domainId === null) delete next.domainId
+          else next.domainId = input.domainId
+        }
+        if (input.parentId !== undefined) {
+          if (input.parentId === null) delete next.parentId
+          else next.parentId = input.parentId
+        }
+        if (input.scope !== undefined) next.scope = input.scope
+        if (input.status !== undefined) next.status = input.status
+        if (input.icon !== undefined) {
+          // Same as the editor's icon picker: choosing replaces any assignment
+          // (a technology-supplied one included), clearing removes both.
+          if (input.icon === null) {
+            delete next.icon
+            delete next.iconAssignment
+          } else Object.assign(next, requireIcon(input.icon, next.type ?? current.type ?? 'app'))
+        }
+        if (input.properties) next.properties = { ...(current.properties ?? {}), ...input.properties }
+        return next
+      })
       const namingWarning =
         input.name !== undefined || input.type !== undefined
           ? nameTypeWarning(next.name ?? '', next.type)
           : undefined
       return done(ctx, {
         updated: { id: input.id, name: next.name },
+        ...replacedNote(replaced),
         ...(namingWarning ? { namingWarning } : {}),
       })
     },
@@ -346,9 +421,10 @@ export const writeTools: AiToolDef[] = [
         throw new AiToolError(`not on diagram "${input.diagramId}": ${missing.join(', ')}`, 404)
       }
       const scopeUpserts = Object.fromEntries(input.objectIds.map((id) => [id, input.scope]))
-      const ok = await updateDiagramDoc(ctx.repo, ctx.rootUrl, input.diagramId, { scopeUpserts })
-      if (!ok) throw new AiToolError(`could not open diagram "${input.diagramId}"`, 404)
-      return done(ctx, { diagramId: input.diagramId, objectIds: input.objectIds, scope: input.scope })
+      const { check, written } = diagramCheck(ctx, m, input.diagramId, { scopes: scopeUpserts })
+      const ok = await updateDiagramDoc(ctx.repo, ctx.rootUrl, input.diagramId, { scopeUpserts }, check)
+      if (!ok) throw diagramGone(input.diagramId)
+      return done(ctx, { diagramId: input.diagramId, objectIds: input.objectIds, scope: input.scope, ...written() })
     },
   }),
   defineAiTool({
@@ -362,7 +438,7 @@ export const writeTools: AiToolDef[] = [
       deleteChildren: z.boolean().optional().describe('Also delete all nested children (default false)'),
     }),
     execute: async (ctx, input) => {
-      const m = await ctx.session.snapshot()
+      const m = await ctx.session.current()
       requireObject(m, input.id)
       const targets = withDescendants(m, input.id)
       if (targets.length > 1 && !input.deleteChildren) {
@@ -380,14 +456,7 @@ export const writeTools: AiToolDef[] = [
       if (connIds.length) await deleteModelEntities(ctx.repo, ctx.rootUrl, 'connections', connIds)
       await stripIdsFromAllDiagrams(ctx.repo, ctx.rootUrl, [...targets, ...connIds])
 
-      // Reverse-index maintenance: groups + tags that referenced the deleted ids.
-      const groupUpserts: Record<string, unknown> = {}
-      for (const g of Object.values(groups(m))) {
-        if ((g.objectIds ?? []).some((oid) => targetSet.has(oid))) {
-          groupUpserts[g.id] = { ...g, objectIds: (g.objectIds ?? []).filter((oid) => !targetSet.has(oid)) }
-        }
-      }
-      if (Object.keys(groupUpserts).length) await upsertInlineEntities(ctx.repo, ctx.rootUrl, 'groups', groupUpserts)
+      await stripIdsFromGroups(ctx.repo, ctx.rootUrl, targets)
       return done(ctx, {
         deletedObjects: targets.length,
         deletedConnections: connIds.length,
@@ -398,7 +467,7 @@ export const writeTools: AiToolDef[] = [
     name: 'create_connection',
     title: 'Create connection',
     description:
-      'Create a directed connection between two model objects. It is automatically shown on every diagram that displays both endpoints (a diagram only renders connections attached to it); pass addToDiagramId to restrict it to one diagram instead.',
+      'Create a directed connection between two model objects or groups. It is automatically shown on every diagram that displays both endpoints (a diagram only renders connections attached to it); pass addToDiagramId to restrict it to one diagram instead.',
     mode: 'write',
     schema: z.object({
       fromId: z.string(),
@@ -409,13 +478,24 @@ export const writeTools: AiToolDef[] = [
       status: objectStatus.optional(),
       addToDiagramId: z.string().optional()
         .describe('Attach ONLY to this diagram (default: every diagram showing both endpoints)'),
+      operationId: operationIdParam,
     }),
-    execute: async (ctx, input) => {
-      const m = await ctx.session.snapshot()
-      requireObject(m, input.fromId, 'object (fromId)')
-      requireObject(m, input.toId, 'object (toId)')
+    execute: (ctx, input) => runOperation(ctx, 'create_connection', input, async (op) => {
+      const m = await ctx.session.current() // an end may have been deleted since the AI's read
+      requireConnectionEnd(m, input.fromId, 'fromId')
+      requireConnectionEnd(m, input.toId, 'toId')
       if (input.fromId === input.toId) throw new AiToolError('fromId and toId must differ')
-      const id = newEntityId()
+      if (input.addToDiagramId) { // before the connection exists: a refusal leaves nothing behind
+        const d = m.diagrams[input.addToDiagramId]
+        if (!d) throw new AiToolError(`no diagram with id "${input.addToDiagramId}"`, 404)
+        const onDiagram = connectionEndsOn(d)
+        if (!onDiagram.has(input.fromId) || !onDiagram.has(input.toId)) {
+          throw new AiToolError(
+            'both endpoints must already be on that diagram — add them with update_diagram first'
+          )
+        }
+      }
+      const id = op.id('connections')
       const entity = {
         id,
         fromId: input.fromId,
@@ -426,39 +506,27 @@ export const writeTools: AiToolDef[] = [
         kind: 'direct',
         ...(input.status ? { status: input.status } : {}),
       }
-      await upsertModelEntities(ctx.repo, ctx.rootUrl, 'connections', { [id]: entity }, ctx.workspace)
+      await createModelEntities(ctx.repo, ctx.rootUrl, 'connections', ctx.session.created('connections', await op.missing('connections', { [id]: entity })), ctx.workspace)
 
       // Diagrams only render connections in their composition (the client's
       // sync pass skips pairs whose endpoints are both directly visible on the
       // assumption the direct connection is already attached) — so a model-only
       // write would show up on the Model Connections page but never on canvas.
-      const onDiagramIds = (d: (typeof m.diagrams)[string]): string[] =>
-        d.detail?.objectIds ?? ((d.meta.objectIds as string[] | undefined) ?? [])
       const added: string[] = []
       if (input.addToDiagramId) {
-        const d = m.diagrams[input.addToDiagramId]
-        if (!d) throw new AiToolError(`no diagram with id "${input.addToDiagramId}"`, 404)
-        const onDiagram = new Set(onDiagramIds(d))
-        if (!onDiagram.has(input.fromId) || !onDiagram.has(input.toId)) {
-          throw new AiToolError(
-            'both endpoints must already be on that diagram — add them with update_diagram first'
-          )
-        }
-        await updateDiagramDoc(ctx.repo, ctx.rootUrl, input.addToDiagramId, { addConnectionIds: [id] })
-        added.push(input.addToDiagramId)
+        if (await updateDiagramDoc(ctx.repo, ctx.rootUrl, input.addToDiagramId, { addConnectionIds: [id] })) added.push(input.addToDiagramId)
       } else {
         for (const d of Object.values(m.diagrams)) {
-          const onDiagram = new Set(onDiagramIds(d))
+          const onDiagram = connectionEndsOn(d)
           if (!onDiagram.has(input.fromId) || !onDiagram.has(input.toId)) continue
-          await updateDiagramDoc(ctx.repo, ctx.rootUrl, d.id, { addConnectionIds: [id] })
-          added.push(d.id)
+          if (await updateDiagramDoc(ctx.repo, ctx.rootUrl, d.id, { addConnectionIds: [id] })) added.push(d.id)
         }
       }
       return done(ctx, {
         created: { id, from: nameOf(m, input.fromId), to: nameOf(m, input.toId), label: input.label },
         addedToDiagrams: added.map((did) => ({ id: did, name: m.diagrams[did]?.meta.name })),
       })
-    },
+    }),
   }),
   defineAiTool({
     name: 'update_connection',
@@ -475,30 +543,33 @@ export const writeTools: AiToolDef[] = [
       toId: z.string().optional(),
     }),
     execute: async (ctx, input) => {
-      const m = await ctx.session.snapshot()
-      const current = connections(m)[input.id]
-      if (!current) throw new AiToolError(`no connection with id "${input.id}"`, 404)
-      if (input.fromId) requireObject(m, input.fromId, 'object (fromId)')
-      if (input.toId) requireObject(m, input.toId, 'object (toId)')
-      const next = { ...current }
-      if (input.label !== undefined) {
-        if (input.label === null) delete next.label
-        else next.label = input.label
-      }
-      if (input.description !== undefined) {
-        if (input.description === null) delete next.description
-        else next.description = input.description
-      }
-      if (input.type !== undefined) next.type = input.type
-      if (input.status !== undefined) {
-        if (input.status === null) delete next.status
-        else next.status = input.status
-      }
-      if (input.fromId) next.fromId = input.fromId
-      if (input.toId) next.toId = input.toId
-      if (next.fromId === next.toId) throw new AiToolError('fromId and toId must differ')
-      await upsertModelEntities(ctx.repo, ctx.rootUrl, 'connections', { [input.id]: next }, ctx.workspace)
-      return done(ctx, { updated: { id: input.id } })
+      // An end may have been deleted since the AI's read.
+      const m = await (input.fromId || input.toId ? ctx.session.current() : ctx.session.snapshot())
+      const read = connections(m)[input.id]
+      if (!read) throw new AiToolError(`no connection with id "${input.id}"`, 404)
+      if (input.fromId && input.fromId !== read.fromId) requireConnectionEnd(m, input.fromId, 'fromId')
+      if (input.toId && input.toId !== read.toId) requireConnectionEnd(m, input.toId, 'toId')
+      const { replaced } = await updateEntity<ConnView>(ctx, m, 'connections', input.id, (current) => {
+        const next = { ...current }
+        if (input.label !== undefined) {
+          if (input.label === null) delete next.label
+          else next.label = input.label
+        }
+        if (input.description !== undefined) {
+          if (input.description === null) delete next.description
+          else next.description = input.description
+        }
+        if (input.type !== undefined) next.type = input.type
+        if (input.status !== undefined) {
+          if (input.status === null) delete next.status
+          else next.status = input.status
+        }
+        if (input.fromId) next.fromId = input.fromId
+        if (input.toId) next.toId = input.toId
+        if (next.fromId === next.toId) throw new AiToolError('fromId and toId must differ')
+        return next
+      })
+      return done(ctx, { updated: { id: input.id }, ...replacedNote(replaced) })
     },
   }),
   defineAiTool({
@@ -508,7 +579,7 @@ export const writeTools: AiToolDef[] = [
     mode: 'write',
     schema: z.object({ id: z.string() }),
     execute: async (ctx, input) => {
-      const m = await ctx.session.snapshot()
+      const m = await ctx.session.current()
       if (!connections(m)[input.id]) throw new AiToolError(`no connection with id "${input.id}"`, 404)
       await deleteModelEntities(ctx.repo, ctx.rootUrl, 'connections', [input.id])
       await stripIdsFromAllDiagrams(ctx.repo, ctx.rootUrl, [input.id])
@@ -529,8 +600,9 @@ export const writeTools: AiToolDef[] = [
       icon: z.string().optional().describe('Icon catalog name (search_icons with compatibleWith=group)'),
       domainId: z.string().optional().describe('Domain id (see list_domains)'),
       addToDiagramId: z.string().optional().describe('Attach ONLY to this diagram instead of the default'),
+      operationId: operationIdParam,
     }),
-    execute: async (ctx, input) => {
+    execute: (ctx, input) => runOperation(ctx, 'create_group', input, async (op) => {
       const m = await ctx.session.snapshot()
       for (const oid of input.objectIds ?? []) requireObject(m, oid)
       if (input.domainId && !domains(m)[input.domainId]) {
@@ -543,7 +615,7 @@ export const writeTools: AiToolDef[] = [
       const { warning: iconWarning, ...iconFields } = input.icon
         ? resolveIconOrWarn(input.icon, 'group')
         : { warning: undefined }
-      const id = newEntityId()
+      const id = op.id('groups')
       const entity: GroupView = {
         id,
         name: input.name,
@@ -556,7 +628,7 @@ export const writeTools: AiToolDef[] = [
         ...(input.domainId ? { domainId: input.domainId } : {}),
         ...(input.description ? { description: input.description } : {}),
       }
-      await upsertInlineEntities(ctx.repo, ctx.rootUrl, 'groups', { [id]: entity })
+      await writeInlineEntities(ctx.repo, ctx.rootUrl, 'groups', ctx.session.created('groups', await op.missing('groups', { [id]: entity })))
 
       const memberSet = new Set(input.objectIds ?? [])
       const onDiagramIds = (d: (typeof m.diagrams)[string]): string[] =>
@@ -573,6 +645,8 @@ export const writeTools: AiToolDef[] = [
         const n = Object.keys(d.detail?.layouts ?? {}).length
         const ok = await updateDiagramDoc(ctx.repo, ctx.rootUrl, d.id, {
           addGroupIds: [id],
+          keepLayouts: op.replay,
+          session: ctx.session,
           ...(hasMemberOnDiagram
             ? {}
             : {
@@ -594,7 +668,7 @@ export const writeTools: AiToolDef[] = [
           ? { note: 'group is not attached to any diagram yet — groups only render on attached diagrams (update_group addToDiagramId)' }
           : {}),
       })
-    },
+    }),
   }),
   defineAiTool({
     name: 'update_group',
@@ -616,8 +690,7 @@ export const writeTools: AiToolDef[] = [
     }),
     execute: async (ctx, input) => {
       const m = await ctx.session.snapshot()
-      const current = groups(m)[input.id]
-      if (!current) throw new AiToolError(`no group with id "${input.id}" — see list_groups`, 404)
+      if (!groups(m)[input.id]) throw new AiToolError(`no group with id "${input.id}" — see list_groups`, 404)
       for (const oid of input.addObjectIds ?? []) requireObject(m, oid)
       if (input.domainId && !domains(m)[input.domainId]) {
         throw new AiToolError(`no domain with id "${input.domainId}" — see list_domains`, 404)
@@ -625,36 +698,44 @@ export const writeTools: AiToolDef[] = [
       for (const did of [input.addToDiagramId, input.removeFromDiagramId]) {
         if (did && !m.diagrams[did]) throw new AiToolError(`no diagram with id "${did}" — see list_diagrams`, 404)
       }
-      const next: GroupView = { ...current }
-      if (input.name !== undefined) next.name = input.name
-      if (input.description !== undefined) {
-        if (input.description === null) delete next.description
-        else next.description = input.description
-      }
-      if (input.color !== undefined) next.color = input.color
-      if (input.icon !== undefined) {
-        if (input.icon === null) {
-          delete next.icon
-          delete next.iconAssignment
-        } else Object.assign(next, requireIcon(input.icon, 'group'))
-      }
-      if (input.domainId !== undefined) {
-        if (input.domainId === null) delete next.domainId
-        else next.domainId = input.domainId
-      }
-      const members = new Set(current.objectIds ?? [])
-      for (const oid of input.addObjectIds ?? []) members.add(oid)
-      for (const oid of input.removeObjectIds ?? []) members.delete(oid)
-      next.objectIds = [...members]
-      await upsertInlineEntities(ctx.repo, ctx.rootUrl, 'groups', { [input.id]: next })
+      const { entity: next, replaced } = await updateEntity<GroupView>(ctx, m, 'groups', input.id, (current) => {
+        const next: GroupView = { ...current }
+        if (input.name !== undefined) next.name = input.name
+        if (input.description !== undefined) {
+          if (input.description === null) delete next.description
+          else next.description = input.description
+        }
+        if (input.color !== undefined) next.color = input.color
+        if (input.icon !== undefined) {
+          if (input.icon === null) {
+            delete next.icon
+            delete next.iconAssignment
+          } else Object.assign(next, requireIcon(input.icon, 'group'))
+        }
+        if (input.domainId !== undefined) {
+          if (input.domainId === null) delete next.domainId
+          else next.domainId = input.domainId
+        }
+        if (input.addObjectIds?.length || input.removeObjectIds?.length) {
+          const members = new Set(current.objectIds ?? [])
+          for (const oid of input.addObjectIds ?? []) members.add(oid)
+          for (const oid of input.removeObjectIds ?? []) members.delete(oid)
+          next.objectIds = [...members]
+        }
+        return next
+      })
+      const memberIds = next.objectIds ?? []
+      const deletedDiagrams: string[] = []
 
       if (input.addToDiagramId) {
         const d = m.diagrams[input.addToDiagramId]
         const onDiagram = new Set(d.detail?.objectIds ?? ((d.meta.objectIds as string[] | undefined) ?? []))
-        const hasMemberOnDiagram = next.objectIds.some((oid) => onDiagram.has(oid))
+        const hasMemberOnDiagram = memberIds.some((oid) => onDiagram.has(oid))
         const n = Object.keys(d.detail?.layouts ?? {}).length
-        await updateDiagramDoc(ctx.repo, ctx.rootUrl, d.id, {
+        const ok = await updateDiagramDoc(ctx.repo, ctx.rootUrl, d.id, {
           addGroupIds: [input.id],
+          keepLayouts: true,
+          session: ctx.session,
           ...(hasMemberOnDiagram
             ? {}
             : {
@@ -666,14 +747,23 @@ export const writeTools: AiToolDef[] = [
                 },
               }),
         })
+        if (!ok) deletedDiagrams.push(d.id)
       }
       if (input.removeFromDiagramId) {
-        await updateDiagramDoc(ctx.repo, ctx.rootUrl, input.removeFromDiagramId, {
+        // As they are now: a colleague may have drawn one to it since the AI's read.
+        const now = await ctx.session.current()
+        const ok = await updateDiagramDoc(ctx.repo, ctx.rootUrl, input.removeFromDiagramId, {
           removeGroupIds: [input.id],
+          // Nothing left there to draw them to, as in the client's
+          // `removeGroupFromDiagram`. They stay in the model.
+          removeConnectionIds: Object.values(connections(now))
+            .filter((c) => c.fromId === input.id || c.toId === input.id).map((c) => c.id),
           layoutDeletes: [input.id],
+          session: ctx.session,
         })
+        if (!ok) deletedDiagrams.push(input.removeFromDiagramId)
       }
-      return done(ctx, { updated: { id: input.id, name: next.name, members: next.objectIds.length } })
+      return done(ctx, { updated: { id: input.id, name: next.name, members: memberIds.length }, ...(deletedDiagrams.length ? { deletedDiagrams } : {}), ...replacedNote(replaced) })
     },
   }),
   defineAiTool({
@@ -684,7 +774,7 @@ export const writeTools: AiToolDef[] = [
     mode: 'write',
     schema: z.object({ id: z.string() }),
     execute: async (ctx, input) => {
-      const m = await ctx.session.snapshot()
+      const m = await ctx.session.current()
       if (!groups(m)[input.id]) throw new AiToolError(`no group with id "${input.id}"`, 404)
       // A connection endpoint may be a GROUP, not just an object. Leaving those
       // behind is what makes Model Connections show `Unknown → Unknown`; the
@@ -714,16 +804,17 @@ export const writeTools: AiToolDef[] = [
       description: z.string().optional(),
       color: z.string().optional().describe('Hex color; defaults from a palette'),
       parentId: z.string().optional().describe('Parent domain id (for sub-domains)'),
+      operationId: operationIdParam,
     }),
-    execute: async (ctx, input) => {
+    execute: (ctx, input) => runOperation(ctx, 'create_domain', input, async (op) => {
       const m = await ctx.session.snapshot()
-      const existing = Object.values(domains(m))
+      const id = op.id('domains')
+      const existing = Object.values(domains(m)).filter((d) => d.id !== id)
       const dup = existing.find((d) => (d.name ?? '').toLowerCase() === input.name.toLowerCase())
       if (dup) throw new AiToolError(`domain "${dup.name}" already exists (id ${dup.id}) — reuse it`)
       if (input.parentId && !domains(m)[input.parentId]) {
         throw new AiToolError(`no domain with id "${input.parentId}" — see list_domains`, 404)
       }
-      const id = newEntityId()
       const entity: DomainView = {
         id,
         name: input.name,
@@ -731,9 +822,9 @@ export const writeTools: AiToolDef[] = [
         ...(input.description ? { description: input.description } : {}),
         ...(input.parentId ? { parentId: input.parentId } : {}),
       }
-      await upsertInlineEntities(ctx.repo, ctx.rootUrl, 'domains', { [id]: entity })
+      await writeInlineEntities(ctx.repo, ctx.rootUrl, 'domains', ctx.session.created('domains', await op.missing('domains', { [id]: entity })))
       return done(ctx, { created: { id, name: input.name } })
-    },
+    }),
   }),
   defineAiTool({
     name: 'update_domain',
@@ -749,8 +840,7 @@ export const writeTools: AiToolDef[] = [
     }),
     execute: async (ctx, input) => {
       const m = await ctx.session.snapshot()
-      const current = domains(m)[input.id]
-      if (!current) throw new AiToolError(`no domain with id "${input.id}" — see list_domains`, 404)
+      if (!domains(m)[input.id]) throw new AiToolError(`no domain with id "${input.id}" — see list_domains`, 404)
       if (input.name) {
         const dup = Object.values(domains(m)).find(
           (d) => d.id !== input.id && (d.name ?? '').toLowerCase() === input.name!.toLowerCase()
@@ -768,19 +858,21 @@ export const writeTools: AiToolDef[] = [
           seen.add(p)
         }
       }
-      const next: DomainView = { ...current }
-      if (input.name !== undefined) next.name = input.name
-      if (input.description !== undefined) {
-        if (input.description === null) delete next.description
-        else next.description = input.description
-      }
-      if (input.color !== undefined) next.color = input.color
-      if (input.parentId !== undefined) {
-        if (input.parentId === null) delete next.parentId
-        else next.parentId = input.parentId
-      }
-      await upsertInlineEntities(ctx.repo, ctx.rootUrl, 'domains', { [input.id]: next })
-      return done(ctx, { updated: { id: input.id, name: next.name } })
+      const { entity: next, replaced } = await updateEntity<DomainView>(ctx, m, 'domains', input.id, (current) => {
+        const next: DomainView = { ...current }
+        if (input.name !== undefined) next.name = input.name
+        if (input.description !== undefined) {
+          if (input.description === null) delete next.description
+          else next.description = input.description
+        }
+        if (input.color !== undefined) next.color = input.color
+        if (input.parentId !== undefined) {
+          if (input.parentId === null) delete next.parentId
+          else next.parentId = input.parentId
+        }
+        return next
+      })
+      return done(ctx, { updated: { id: input.id, name: next.name }, ...replacedNote(replaced) })
     },
   }),
   defineAiTool({
@@ -794,12 +886,13 @@ export const writeTools: AiToolDef[] = [
       summary: z.string().optional().describe('One-paragraph summary shown in lists'),
       content: z.string().optional().describe('Full markdown body'),
       status: adrStatus.optional().describe('Default in-progress'),
+      operationId: operationIdParam,
     }),
-    execute: async (ctx, input) => {
+    execute: (ctx, input) => runOperation(ctx, 'create_decision_record', input, async (op) => {
       const m = await ctx.session.snapshot()
       const existing = Object.values(adrs(m))
-      const number = existing.reduce((mx, a) => Math.max(mx, a.number ?? 0), 0) + 1
-      const id = newEntityId()
+      const id = op.id('decisionRecords')
+      const number = adrs(m)[id]?.number ?? existing.reduce((mx, a) => Math.max(mx, a.number ?? 0), 0) + 1
       const now = new Date().toISOString()
       const status = input.status ?? 'in-progress'
       const record = {
@@ -818,9 +911,9 @@ export const writeTools: AiToolDef[] = [
         related: [],
         history: [{ status, date: now }],
       }
-      await upsertInlineEntities(ctx.repo, ctx.rootUrl, 'decisionRecords', { [id]: record })
+      await writeInlineEntities(ctx.repo, ctx.rootUrl, 'decisionRecords', ctx.session.created('decisionRecords', await op.missing('decisionRecords', { [id]: record })))
       return done(ctx, { created: { id, number, title: input.title, status } })
-    },
+    }),
   }),
   defineAiTool({
     name: 'update_decision_record',
@@ -836,19 +929,20 @@ export const writeTools: AiToolDef[] = [
     }),
     execute: async (ctx, input) => {
       const m = await ctx.session.snapshot()
-      const current = adrs(m)[input.id]
-      if (!current) throw new AiToolError(`no decision record with id "${input.id}"`, 404)
+      if (!adrs(m)[input.id]) throw new AiToolError(`no decision record with id "${input.id}"`, 404)
       const now = new Date().toISOString()
-      const next = { ...current, updatedAt: now }
-      if (input.title !== undefined) next.title = input.title
-      if (input.summary !== undefined) next.summary = input.summary
-      if (input.content !== undefined) next.content = input.content
-      if (input.status !== undefined && input.status !== current.status) {
-        next.status = input.status
-        next.history = [...(current.history ?? []), { status: input.status, date: now }]
-      }
-      await upsertInlineEntities(ctx.repo, ctx.rootUrl, 'decisionRecords', { [input.id]: next })
-      return done(ctx, { updated: { id: input.id, number: next.number, status: next.status } })
+      const { entity: next, replaced } = await updateEntity<AdrView>(ctx, m, 'decisionRecords', input.id, (current) => {
+        const next: AdrView = { ...current, updatedAt: now }
+        if (input.title !== undefined) next.title = input.title
+        if (input.summary !== undefined) next.summary = input.summary
+        if (input.content !== undefined) next.content = input.content
+        if (input.status !== undefined && input.status !== current.status) {
+          next.status = input.status
+          next.history = [...(current.history ?? []), { status: input.status, date: now }]
+        }
+        return next
+      })
+      return done(ctx, { updated: { id: input.id, number: next.number, status: next.status }, ...replacedNote(replaced) })
     },
   }),
   defineAiTool({
@@ -858,7 +952,7 @@ export const writeTools: AiToolDef[] = [
     mode: 'write',
     schema: z.object({ id: z.string() }),
     execute: async (ctx, input) => {
-      const m = await ctx.session.snapshot()
+      const m = await ctx.session.current()
       const record = adrs(m)[input.id]
       if (!record) throw new AiToolError(`no decision record with id "${input.id}"`, 404)
       // The assistant must not be a way around a rule the UI enforces. An
@@ -893,8 +987,9 @@ export const writeTools: AiToolDef[] = [
       parentObjectId: z.string().optional().describe('The object this diagram zooms into'),
       domainId: z.string().optional(),
       objectIds: z.array(z.string()).optional().describe('Objects to show initially'),
+      operationId: operationIdParam,
     }),
-    execute: async (ctx, input) => {
+    execute: (ctx, input) => runOperation(ctx, 'create_diagram', input, async (op) => {
       const m = await ctx.session.snapshot()
       if (input.parentObjectId) requireObject(m, input.parentObjectId, 'object (parentObjectId)')
       if (input.domainId && !domains(m)[input.domainId]) {
@@ -906,7 +1001,12 @@ export const writeTools: AiToolDef[] = [
       const connectionIds = Object.values(connections(m))
         .filter((c) => (c.kind ?? 'direct') === 'direct' && seedSet.has(c.fromId) && seedSet.has(c.toId))
         .map((c) => c.id)
-      const id = await createDiagramDoc(ctx.repo, ctx.rootUrl, {
+      const id = op.id('diagrams')
+      const isMissing = Object.keys(await op.missing('diagrams', { [id]: true })).length > 0
+      const layouts = gridPlacements(m, seed)
+      if (isMissing) ctx.session.created('diagrams', { [id]: diagramFields({ name: input.name, description: input.description }, layouts) })
+      if (isMissing) await createDiagramDoc(ctx.repo, ctx.rootUrl, {
+        id,
         name: input.name,
         type: input.type,
         description: input.description,
@@ -914,7 +1014,7 @@ export const writeTools: AiToolDef[] = [
         domainId: input.domainId,
         objectIds: seed,
         connectionIds,
-        layouts: gridPlacements(m, seed),
+        layouts,
       }, ctx.workspace)
       const diagramWarnings: string[] = []
       if ((input.type === 'container' || input.type === 'component') && !input.parentObjectId) {
@@ -927,7 +1027,7 @@ export const writeTools: AiToolDef[] = [
         created: { id, name: input.name, type: input.type, objects: seed.length, connections: connectionIds.length },
         ...(diagramWarnings.length ? { diagramWarnings } : {}),
       })
-    },
+    }),
   }),
   defineAiTool({
     name: 'update_diagram',
@@ -947,14 +1047,13 @@ export const writeTools: AiToolDef[] = [
         .describe('Explicit positions keyed by object id (world coordinates)'),
     }),
     execute: async (ctx, input) => {
-      const m = await ctx.session.snapshot()
+      // What goes with a removed object includes what a colleague just connected to it.
+      const m = await (input.removeObjectIds?.length ? ctx.session.current() : ctx.session.snapshot())
       const d = m.diagrams[input.id]
       if (!d) throw new AiToolError(`no diagram with id "${input.id}"`, 404)
       for (const oid of input.addObjectIds ?? []) requireObject(m, oid)
-      const onDiagram = new Set([
-        ...(d.detail?.objectIds ?? ((d.meta.objectIds as string[] | undefined) ?? [])),
-        ...(input.addObjectIds ?? []),
-      ])
+      const onDiagram = connectionEndsOn(d)
+      for (const oid of input.addObjectIds ?? []) onDiagram.add(oid)
       for (const rid of input.removeObjectIds ?? []) onDiagram.delete(rid)
       for (const cid of input.addConnectionIds ?? []) {
         const c = connections(m)[cid]
@@ -964,14 +1063,9 @@ export const writeTools: AiToolDef[] = [
         }
       }
 
-      const layoutUpserts: Record<string, unknown> = {}
-      const placed = new Set<string>()
-      for (const [oid, pos] of Object.entries(input.placements ?? {})) {
-        layoutUpserts[oid] = { position: pos, size: objects(m)[oid]?.size ?? DEFAULT_SIZE }
-        placed.add(oid)
-      }
-      const autoIds = (input.addObjectIds ?? []).filter((oid) => !placed.has(oid))
-      Object.assign(layoutUpserts, nextPlacements(m, input.id, autoIds))
+      const placements = Object.fromEntries(Object.entries(input.placements ?? {})
+        .map(([oid, position]) => [oid, { position, size: objects(m)[oid]?.size ?? DEFAULT_SIZE }]))
+      const layoutUpserts = nextPlacements(m, input.id, (input.addObjectIds ?? []).filter((oid) => !placements[oid]))
 
       const settings: Record<string, unknown> = {}
       if (input.name !== undefined) settings.name = input.name
@@ -986,17 +1080,22 @@ export const writeTools: AiToolDef[] = [
           })
         : []
 
+      const { check, written } = diagramCheck(ctx, m, input.id, {
+        settings, positions: input.placements, added: input.addObjectIds, removed: input.removeObjectIds,
+      })
       const ok = await updateDiagramDoc(ctx.repo, ctx.rootUrl, input.id, {
         ...(Object.keys(settings).length ? { settings } : {}),
         addObjectIds: input.addObjectIds,
         removeObjectIds: input.removeObjectIds,
         addConnectionIds: input.addConnectionIds,
         removeConnectionIds: [...(input.removeConnectionIds ?? []), ...danglingConns],
-        ...(Object.keys(layoutUpserts).length ? { layoutUpserts } : {}),
+        ...(Object.keys(layoutUpserts).length ? { layoutUpserts, keepLayouts: true } : {}),
+        ...(input.placements ? { placements } : {}),
         layoutDeletes: input.removeObjectIds,
-      })
-      if (!ok) throw new AiToolError(`failed to update diagram "${input.id}"`, 500)
-      return done(ctx, { updated: { id: input.id } })
+        session: ctx.session,
+      }, check)
+      if (!ok) throw diagramGone(input.id)
+      return done(ctx, { updated: { id: input.id }, ...written() })
     },
   }),
   defineAiTool({
@@ -1020,15 +1119,16 @@ export const writeTools: AiToolDef[] = [
       diagramId: z.string(),
       commentId: z.string(),
       reply: z.string().optional().describe('Reply text posted before resolving'),
+      operationId: operationIdParam,
     }),
-    execute: async (ctx, input) => {
+    execute: (ctx, input) => runOperation(ctx, 'resolve_comment', input, async (op) => {
       const ok = await mutateComment(ctx.repo, ctx.rootUrl, input.diagramId, input.commentId, {
         resolve: true,
-        ...(input.reply ? { reply: { text: input.reply, author: ctx.userLabel, authorId: ctx.userId } } : {}),
+        ...(input.reply ? { reply: { text: input.reply, author: ctx.userLabel, authorId: ctx.userId, id: op.id('replies') } } : {}),
       })
-      if (!ok) throw new AiToolError(`comment "${input.commentId}" not found on diagram "${input.diagramId}"`, 404)
+      if (!ok) throw new AiToolError(`comment "${input.commentId}" not found on diagram "${input.diagramId}" — one of them may have been deleted`, 404)
       return done(ctx, { resolved: input.commentId })
-    },
+    }),
   }),
   defineAiTool({
     name: 'reply_to_comment',
@@ -1039,13 +1139,14 @@ export const writeTools: AiToolDef[] = [
       diagramId: z.string(),
       commentId: z.string(),
       text: z.string().min(1),
+      operationId: operationIdParam,
     }),
-    execute: async (ctx, input) => {
+    execute: (ctx, input) => runOperation(ctx, 'reply_to_comment', input, async (op) => {
       const ok = await mutateComment(ctx.repo, ctx.rootUrl, input.diagramId, input.commentId, {
-        reply: { text: input.text, author: ctx.userLabel, authorId: ctx.userId },
+        reply: { text: input.text, author: ctx.userLabel, authorId: ctx.userId, id: op.id('replies') },
       })
-      if (!ok) throw new AiToolError(`comment "${input.commentId}" not found on diagram "${input.diagramId}"`, 404)
+      if (!ok) throw new AiToolError(`comment "${input.commentId}" not found on diagram "${input.diagramId}" — one of them may have been deleted`, 404)
       return done(ctx, { replied: input.commentId })
-    },
+    }),
   }),
 ]

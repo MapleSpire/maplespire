@@ -72,13 +72,13 @@ function assertHashes(hashes, paths) {
 }
 
 const topologyProbe = (compiled = false) => [
-  `import { syncCellPartitionConfig, MAPPING_FINGERPRINT } from './${compiled ? 'dist/syncCells/assignment.js' : 'src/syncCells/assignment.ts'}'`,
+  `import { syncCellPartitionConfig, mappingFingerprintFor } from './${compiled ? 'dist/syncCells/assignment.js' : 'src/syncCells/assignment.ts'}'`,
   "import { readFileSync } from 'node:fs'",
   "import { createHash } from 'node:crypto'",
   'const input = JSON.parse(process.argv[1])',
   'const config = syncCellPartitionConfig(input.environment ?? process.env)',
   'const { partitionCount, configuredGeneration, effectiveGeneration, topologyGeneration } = config',
-  'const topology = { partitionCount, configuredGeneration, effectiveGeneration, topologyGeneration, mappingFingerprint: MAPPING_FINGERPRINT }',
+  'const topology = { partitionCount, configuredGeneration, effectiveGeneration, topologyGeneration, mappingFingerprint: mappingFingerprintFor(partitionCount) }',
   "const modules = Object.fromEntries((input.modules ?? []).map(path => [path, createHash('sha256').update(readFileSync(path)).digest('hex')]))",
   "process.stdout.write(JSON.stringify({ topology, modules }) + '\\n')",
 ].join('\n')

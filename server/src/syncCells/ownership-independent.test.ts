@@ -17,7 +17,7 @@
 // transport semantics are qualified by this file.
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
-import { SyncCellOwnershipCoordinator, syncCellOwnershipConfig, syncCellOwnershipMetricSamples } from './ownership.js'
+import { SyncCellOwnershipCoordinator, configuredCellId, syncCellOwnershipConfig, syncCellOwnershipMetricSamples } from './ownership.js'
 
 function held<T>() {
   let resolve!: (value: T) => void
@@ -199,5 +199,15 @@ describe('independent an earlier change ownership lifetime controls', () => {
       await f.internals.acquirePartitionIfMissing()
       expect(f.internals.partitionStore.acquire).toHaveBeenCalledTimes(1)
     } finally { reply.resolve(true); await pruning; await f.coordinator.stop() }
+  })
+})
+
+describe('the id a cell announces in its probes', () => {
+  it('is the configured one, spelled as in its leases, and never the generated one', () => {
+    const env = { SYNC_CELL_ID: ' Home B ' }
+    expect(configuredCellId(env)).toBe('home-b')
+    expect(configuredCellId(env)).toBe(syncCellOwnershipConfig(env).cellId)
+    // The generated id carries the host's name, and the probes answer anyone.
+    for (const none of [{ HOSTNAME: 'host' }, { HOSTNAME: 'host', SYNC_CELL_ID: ' ' }]) expect(configuredCellId(none)).toBeNull()
   })
 })

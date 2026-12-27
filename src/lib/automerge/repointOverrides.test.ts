@@ -173,7 +173,7 @@ describe('typed under the « held » banner (the default-version carry work (3))
   }
   const replay = (journal: PendingEntityIntents, current: C4Object | undefined) => planEntityIntentReplay({
     intents: journal.pending(WS), currentObjects: new Map(current ? [['o', current]] : []), currentConnections: new Map(),
-    deletedObjectIds: new Set(), deletedConnectionIds: new Set(), objectBatchIds: new Set(), connectionBatchIds: new Set(),
+    deletedObjectIds: new Set(), deletedConnectionIds: new Set(), objectBatchIds: new Set(), connectionBatchIds: new Set(), currentGroupIds: new Set(),
   })
 
   it('what V1 confirms is kept, not forgotten, and only while held', () => {
@@ -216,8 +216,7 @@ describe('typed under the « held » banner (the default-version carry work (3))
     journal.trackConnection(() => true)
     journal.holdReleasesIn(WS, V1)
     // The store saw a colleague's description in V1, then the user renamed.
-    const r = journal.recordUpsert(WS, 'object', 'o', object('typed', 'colleague in V1'), object('seen', 'seen'))
-    journal.noteTyped(WS, 'object', 'o', object('seen', 'colleague in V1'))
+    const r = journal.recordTyped(WS, 'object', 'o', object('typed', 'colleague in V1'), object('seen', 'colleague in V1'), object('seen', 'seen'))
     journal.markSent(WS, 'object', ['o'], r, { workspace: V1, carriers: [] })
     journal.releaseSent(WS, V1, () => true)
     journal.requeueSent(WS, V2)

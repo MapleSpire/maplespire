@@ -267,6 +267,21 @@ describe('openDiagramPlacement', () => {
     expect(releaseDocumentRequest).toHaveBeenCalledWith(VALID_URL, role)
   })
 
+  it('answers the document\'s routes once a read reached it, as copies', async () => {
+    const route = { waypoints: [{ x: 1, y: 2 }] }
+    const snapshot = doc({ lowerRouting: { 'a→b': { fromAnchor: 3 } }, 'route:c1': route, 'route3d:c1': { fromAnchor3d: 5 } } as Partial<DiagramDoc>)
+    fetchDiagramMeta.mockResolvedValue({ meta: meta({ docUrl: VALID_URL }), diagram: meta(), comments: [], flows: [] })
+    findDiagramHandle.mockResolvedValue(liveHandle(snapshot))
+
+    const session = openDiagramPlacement('dg1')
+    expect(session.routes()).toBeUndefined()
+    await session.read()
+    expect(session.routes()).toEqual({ c1: { ...route, fromAnchor3d: 5 }, 'a→b': { fromAnchor: 3 } })
+    expect(session.routes()!.c1.waypoints).not.toBe(route.waypoints)
+    session.close()
+    expect(session.routes()).toBeUndefined()
+  })
+
   // QA lens, round 2: the lease is one token per role, not counted — two
   // sessions on one document shared it, and the first close released both.
   it('two sessions on one document hold, and give back, a lease EACH', async () => {

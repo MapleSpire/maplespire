@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { ensureIncompleteDocumentSchema } from './incompleteDocumentSchema.js'
 import { ensureVersionCopySchema } from './versionCopySchema.js'
 import type { PoolClient } from 'pg'
 import type { Queryable } from './types.js'
@@ -690,8 +691,8 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
   // `forward_base_candidate*`: the base a forward WILL have reached, recorded
   // in its ledger transaction before it writes the head, with the batches it
   // carries, and promoted only once those batches are all terminal (its write
-  // landed). Never the head's live content: a write with no batch id (the
-  // model-epoch forwarder's) must not be folded into a base it was never
+  // landed). Never the head's live content: a write with no batch id (an AI
+  // write, `ai/core/modelOps.ts`) must not be folded into a base it was never
   // carried from.
   await db.query(`ALTER TABLE read_model_overlay_segments
     ADD COLUMN IF NOT EXISTS forward_base_snapshot JSONB`)
@@ -703,6 +704,11 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
     ADD COLUMN IF NOT EXISTS forward_base_candidate_revision BIGINT NOT NULL DEFAULT 0`)
   await db.query(`ALTER TABLE read_model_overlay_segments
     ADD COLUMN IF NOT EXISTS forward_base_candidate_batch_ids TEXT[] NOT NULL DEFAULT '{}'::text[]`)
+  // The merge bases of the entities the model-epoch forwarder or the
+  // clear repair copied into the segment (`recordEpochForwardEntityBases`),
+  // under its own base.
+  await db.query(`ALTER TABLE read_model_overlay_segments
+    ADD COLUMN IF NOT EXISTS epoch_forward_bases JSONB`)
   await db.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_read_model_overlay_segments_current
     ON read_model_overlay_segments (landscape_id, version_id, collection)
     WHERE is_current`)
@@ -1833,6 +1839,7 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
   // the asynchronous summary copy's tables and its copy-on-delete
   // trigger (`versionCopySchema.ts`).
   await ensureVersionCopySchema(db)
+  await ensureIncompleteDocumentSchema(db)
   const migration = await db.query<{ applied: boolean }>(
     `SELECT EXISTS (
        SELECT 1 FROM read_model_schema_migrations WHERE name = $1

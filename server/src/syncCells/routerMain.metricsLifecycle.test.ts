@@ -31,11 +31,11 @@ it.each(['metrics-bind', 'connections'] as const)('joins %s before closing the r
   const listener = { port: 9464, address: '0.0.0.0', stop: vi.fn(async () => { timeline.push('metrics-closed') }) }
   const query = vi.fn(async () => ({ rows: [] }))
   const signals = new Map<string, () => void>()
-  const once = process.once.bind(process)
-  vi.spyOn(process, 'once').mockImplementation(((event: string, callback: () => void) => {
+  const on = process.on.bind(process)
+  vi.spyOn(process, 'on').mockImplementation(((event: string, callback: () => void) => {
     if (event === 'SIGTERM' || event === 'SIGINT') { signals.set(event, callback); return process }
-    return once(event, callback)
-  }) as typeof process.once)
+    return on(event, callback)
+  }) as typeof process.on)
   vi.spyOn(process, 'exit').mockImplementation((code) => {
     exited.resolve(typeof code === 'number' ? code : undefined)
     return undefined as never

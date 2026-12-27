@@ -86,7 +86,11 @@ describe('B2-5 — the draft-merge handler still asks for its placement', () => 
     // intact while disarming the branch.
     const body = await routeBody(MERGE)
     expect(body).toContain('if (err instanceof WriteAuthorityUnavailableError) {')
-    expect(body).toContain('writeAuthorityRefusal(err)')
+    // `applyMerge` asks again AFTER the root loop: the handler keeps what that
+    // loop rotated, for both refusals that can still follow.
+    expect(body).toContain('onRotated: (half) => { rotated ??= half },')
+    expect(body).toContain('writeAuthorityRefusal(err, rotated)')
+    expect(body).toContain('code: result.code, retryable: false, wrote: wroteBeforeRefusal(rotated)')
   })
 
   it('is not green-washed — no branch in this handler is disarmed in place', async () => {
@@ -107,6 +111,23 @@ describe('B2-5 — the draft-merge handler still asks for its placement', () => 
     const body = await routeBody(MERGE)
     expect(body).toContain('onUnownedRotation')
     expect(body).toContain('sync.cell.merge_root_rotated_unowned')
+  })
+})
+
+describe('the draft diff asks for its placement before it reads or repairs', () => {
+  it('status, placement, refusal, and only then a document', async () => {
+    const body = await routeBody("app.get('/api/landscapes/:landscapeId/drafts/:draftId/changes'")
+    const order = [
+      'requireLandscapeInOrg(', "draftRow?.status === 'active'", 'placeDraftChanges({',
+      "if (placement.kind === 'refuse') { sendOwnershipRefusal(res, placement.body); return }",
+      'if (draftRoot && placement.repair) await ensureCanonicalWorkspaceRoot(', 'computeDraftChanges(',
+    ].map((step) => body.indexOf(step))
+    expect(order.every((at) => at > -1), JSON.stringify(order)).toBe(true)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+  })
+
+  it('the merge tells the placement whether the draft is still to be merged', async () => {
+    expect(await routeBody(MERGE)).toContain("draftActive: draftRows[0]?.status === 'active',")
   })
 })
 

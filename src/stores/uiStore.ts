@@ -130,6 +130,8 @@ interface UIState {
   showGrid: boolean
   /** Bumped to ask the canvas to zoom-to-fit (e.g. after Auto-layout). */
   fitRequestId: number
+  /** The last request leaves a view the user has moved since the previous fit. */
+  fitKeepsMovedView: boolean
 
   // 2D/3D canvas view (per-user preference; remembered per diagram)
   canvasViewMode: CanvasViewMode
@@ -264,7 +266,7 @@ interface UIState {
   zoomIn: () => void
   zoomOut: () => void
   zoomFit: () => void
-  requestFit: () => void
+  requestFit: (options?: { keepMovedView?: boolean }) => void
   toggleGrid: () => void
   /** Switch 2D/3D; remembers per diagram when `diagramId` is given. */
   setCanvasViewMode: (mode: CanvasViewMode, diagramId?: string | null) => void
@@ -357,6 +359,7 @@ export const useUIStore = create<UIState>()(
     zoom: 1,
     showGrid: true,
     fitRequestId: 0,
+    fitKeepsMovedView: false,
     canvasViewMode: '2d',
     cameraPreset: 'iso',
     cameraResetRequestId: 0,
@@ -488,9 +491,10 @@ export const useUIStore = create<UIState>()(
         state.zoom = 1
       }),
 
-    requestFit: () =>
+    requestFit: (options) =>
       set((state) => {
         state.fitRequestId += 1
+        state.fitKeepsMovedView = options?.keepMovedView ?? false
       }),
 
     toggleGrid: () =>

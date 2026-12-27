@@ -65,7 +65,7 @@ describe('auto-layout — disconnected component field', () => {
     }
 
     // Hard structural gates still hold over the combined page.
-    const { metrics } = measureDiagram(d, { objects, connections: res.connections, groups: [] })
+    const { metrics } = measureDiagram(d, ctx)
     expect(metrics.nodeOverlaps).toBe(0)
     expect(metrics.minGap).toBeGreaterThan(0)
     expect(metrics.edgeNodeOverlaps).toBe(0)
@@ -113,6 +113,30 @@ describe('auto-layout — disconnected component field', () => {
   })
 })
 
+describe('auto-layout — each diagram keeps its own routes', () => {
+  it('lays out two diagrams sharing a line without touching the line, and measures each on its own route', async () => {
+    const objects = ['a', 'b', 'c'].map(obj)
+    const connections = [conn('shared', 'a', 'b'), conn('e2', 'b', 'c'), conn('e3', 'a', 'c')]
+    const before = structuredClone(connections)
+    const of = (id: string, objectIds: string[], connectionIds: string[]): Diagram =>
+      ({ id, name: id, type: 'container', objectIds, connectionIds, groupIds: [] })
+    const ctx: LayoutContext = { objects, connections, groups: [] }
+    const { diagrams: [d1, d2] } = await applyAutoLayout([of('d1', ['a', 'b'], ['shared']), of('d2', ['a', 'b', 'c'], ['shared', 'e2', 'e3'])], ctx)
+
+    expect(connections).toEqual(before)
+    expect(Object.keys(d1.lowerRouting!)).toEqual(['shared'])
+    expect(Object.keys(d2.lowerRouting!).sort()).toEqual(['e2', 'e3', 'shared'])
+
+    // The measure reads the stored route: bend d1's line, and only d1's changes.
+    const points = (d: Diagram) => measureDiagram(d, ctx).edges.find((e) => e.id === 'shared')!.points
+    const straight = points(d1)
+    const bent = { ...d1, lowerRouting: { shared: { shape: 'straight' as const, waypoints: [{ x: 5000, y: 5000 }] } } }
+    expect(points(bent)).toContainEqual(expect.objectContaining({ x: 5000, y: 5000 }))
+    expect(points(d1)).toEqual(straight)
+    expect(straight.some((p) => p.x > 4000)).toBe(false)
+  })
+})
+
 describe('auto-layout — re-layout owns connection anchor state', () => {
   it('clears stale anchors the new layout does not assign', async () => {
     const objects = ['a', 'b'].map(obj)
@@ -125,7 +149,7 @@ describe('auto-layout — re-layout owns connection anchor state', () => {
       id: 'd', name: 'D', type: 'container', objectIds: ['a', 'b'], connectionIds: ['e1'], groupIds: [],
     }
     const res = await applyAutoLayout([diagram], { objects, connections, groups: [] })
-    const c = res.connections.find((x) => x.id === 'e1')!
+    const c = res.diagrams[0].lowerRouting!.e1
     // A 1:1 edge stays fully unlocked — and the stale ports are GONE, not kept for
     // the next partial lock to resurrect.
     expect(c.lockedToAnchors).toBe(false)

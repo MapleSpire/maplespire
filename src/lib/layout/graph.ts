@@ -45,6 +45,7 @@ import {
   headerBandRect,
   headerTextWidth,
   labelRect,
+  polylineExtent,
   rectsOverlap,
   segmentIntersectsRect,
   type BoundaryBox,
@@ -356,9 +357,9 @@ export function snapAlignBoxes(
  *   the agent") is ranked actor → system, so people are SOURCES of the ranking graph
  *   and an unwrapped layered layout puts them in its first layer (top in DOWN, left
  *   in RIGHT) — the canonical C4 context arrangement. Ranking on arrow direction put
- *   a notified person BELOW the system and split the people across rows (SAOE
- *   `FSSystemContext`: Inspecteur and Agent ended up under Microsoft Power Platform,
- *   Répartiteur and Employé above it). This is a ranking input, not a guarantee:
+ *   a notified person BELOW the system and split the people across rows (PRET
+ *   `FSSystemContext`: Animatrice and Agent ended up under Microsoft Power Platform,
+ *   Programmeur and Employé above it). This is a ranking input, not a guarantee:
  *   row wrapping or a compound can still move a person, and no score term rewards
  *   people-first, so such a candidate can win.
  * - A reciprocal pair (A→B and B→A) is one relationship for placement. Keeping both
@@ -433,7 +434,7 @@ export function buildLayoutGraph(
         edges[existing] = { id: c.id, fromId: vf, toId: vt, real: true }
       }
       // A second connection DRAWN on the same pair — typically a direct connection and
-      // the store's rolled-up `lower` twin (SAOE permit containers: Angular Web App -
+      // the store's rolled-up `lower` twin (PRET permit containers: Angular Web App -
       // Employé → Node.js API, twice) — is its own line on the canvas. Dropping it here
       // left it un-laid-out: never anchored, never re-routed, drawn over its twin with
       // whatever routing it last had. Kept as a parallel edge, it gets its own lane.
@@ -509,11 +510,20 @@ export function repairRoute(
     .map((r) => ({ id: r.id, x: r.x + 2, y: r.y + 2, width: r.width - 4, height: r.height - 4 }))
     .filter((r) => r.width > 0 && r.height > 0)
   const clipCountOf = (pl: Pt[]): number => {
-    const hit = new Set<string>()
-    for (let k = 0; k + 1 < pl.length; k++) {
-      for (const r of shrunk) if (!hit.has(r.id) && segmentIntersectsRect(pl[k], pl[k + 1], r)) hit.add(r.id)
+    // Once a shape is in the way, 145 candidates and more are counted against every
+    // shape of the diagram, and few of the shapes are anywhere near one candidate.
+    const [x0, y0, x1, y1] = polylineExtent(pl)
+    let n = 0
+    for (const r of shrunk) {
+      if (r.x > x1 || r.x + r.width < x0 || r.y > y1 || r.y + r.height < y0) continue
+      for (let k = 0; k + 1 < pl.length; k++) {
+        if (segmentIntersectsRect(pl[k], pl[k + 1], r)) {
+          n++
+          break
+        }
+      }
     }
-    return hit.size
+    return n
   }
   // Soft zones (e.g. a boundary's bottom description band) aren't hard obstacles — an
   // edge may pass through them — but a detour that avoids them reads cleaner (the
@@ -860,6 +870,49 @@ export function placeLabels(
   }
   return out
 }
+
+/** Beyond this, a label may still go under a shape: the columns would drift too far apart. */
+const LABEL_ROOM_MAX = 260
+
+/**
+ * Moves columns apart, in place, where the label of a connection is wider than the
+ * space between its two shapes: the canvas draws shapes over labels, so both ends of
+ * such a label are hidden. The order of the shapes and their rows do not change.
+ *
+ * Done on the positions, before group boxes and routes are derived from them. ELK's
+ * own spacing is not the lever: see the note on the root values in elk/elkConfig.ts.
+ * Gives how much wider the whole became.
+ */
+export function makeRoomForLabels(
+  boxes: Map<string, Box>, edges: ReadonlyArray<{ id: string; fromId: string; toId: string }>, labelById: ReadonlyMap<string, string>,
+): number {
+  let added = 0
+  const sideBySide = edges.flatMap(({ id, fromId, toId }) => {
+    const label = labelById.get(id), from = boxes.get(fromId), to = boxes.get(toId)
+    if (!label || !from || !to) return []
+    const [left, right] = from.x <= to.x ? [from, to] : [to, from]
+    // Far enough apart in height, the label sits between the rows.
+    const apart = Math.abs(left.y + left.height / 2 - right.y - right.height / 2)
+    if (left.x + left.width > right.x || apart > Math.max(left.height, right.height) + LABEL_HEIGHT) return []
+    return [{ id, left, right, needed: Math.min(LABEL_ROOM_MAX, labelWidth(label) + 2 * LABEL_CLEARANCE) }]
+  }).sort((a, b) => a.left.x - b.left.x || a.right.x - b.right.x || (a.id < b.id ? -1 : 1))
+  for (const { left, right, needed } of sideBySide) {
+    const missing = Math.ceil(needed - (right.x - left.x - left.width))
+    if (missing <= 0) continue
+    // Where no shape stands, on any row: nothing is cut in two, and what is aligned stays so.
+    let cut = left.x + left.width
+    for (const box of [...boxes.values()].sort((a, b) => a.x - b.x)) if (box.x < cut && box.x + box.width > cut) cut = box.x + box.width
+    if (cut > right.x) continue
+    for (const box of boxes.values()) if (box.x >= cut) box.x += missing
+    added += missing
+  }
+  return added
+}
+
+/** As the canvas draws it: 10 px text, 8 px of padding on each side. `labelRect` (metrics.ts), which scores the layouts, stops at 168 px. */
+const labelWidth = (label: string): number => Math.max(...label.split('\n').map((line) => line.length)) * 5.5 + 16
+const LABEL_HEIGHT = 20
+const LABEL_CLEARANCE = 6
 
 /**
  * Faithful measurement: build the real canvas geometry for each edge, place its label

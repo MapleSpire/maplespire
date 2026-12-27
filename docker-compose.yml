@@ -99,6 +99,9 @@ services:
       AI_ALLOWED_BASE_URLS: ${AI_ALLOWED_BASE_URLS:-}
       AI_KEY_SECRET: ${AI_KEY_SECRET:-}
       AUTH_SECRET: ${AUTH_SECRET:-}
+      # Former values, comma-separated: without them, a rotation refuses the
+      # documents created before it.
+      AUTH_SECRET_PREVIOUS: ${AUTH_SECRET_PREVIOUS:-}
     ports:
       - "3001:3001"
     depends_on:

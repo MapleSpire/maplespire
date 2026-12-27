@@ -27,6 +27,7 @@ import { envNumber } from './envNumber.js'
 import { enumerateMaintainableWorkspaces } from './maintenance/maintainableWorkspaces.js'
 import { foldedArrivalPendingSql } from './readModel/ordinaryFoldedArrivals.js'
 import { readMetaUrlsUnion } from './modelMetaUrls.js'
+import { loadedShort, withContentSetAside } from './readModel/incompleteDocumentGuards.js'
 import { modelEpochGcRoots } from './readModel/modelEpochStore.js'
 import { reapedLateWriteSql, storageHasArrivalSeq } from './readModel/staticPlaneReaper.js'
 
@@ -80,6 +81,9 @@ export interface GcResult {
   /** Reaped static overlay segments kept because a write reached their
    * storage after the reap. Should be 0; the reaper names them. */
   reapedKeptLateWrite: number
+  /** Unreachable from what is left of an incomplete root, ModelMeta or
+   * registry, so perhaps not orphans: kept. */
+  keptBehindIncomplete: number
   /** Old, unreachable documents that an apply run would delete. */
   proposedDeletions: number
   /** Stable fingerprint over sorted proposed document ids. */
@@ -155,6 +159,13 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
   }
   let complete = true
   let foldedKeptPending = 0
+  // Marked from a document that lost changes, the reachable set lacks
+  // whatever it named. Every other document this walk reads (segments, diagram
+  // bodies) names none, and is not read.
+  const incompleteMarks = new Set<string>()
+  const markedFrom = new Set<string>()
+  const openIncidents = new Set((await db.query<{ incomplete_id: string }>(
+    'SELECT document_id AS incomplete_id FROM read_model_incomplete_documents WHERE resolved_at IS NULL')).rows.map((row) => row.incomplete_id))
   const add = (url?: string) => {
     if (url && isValidAutomergeUrl(url)) reachable.add(docIdOf(url))
   }
@@ -170,6 +181,9 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
       // documents can spend a minute on each while holding the maintenance
       // lock — the conservative trade-off.
       const handle = await findReadyDocument(repo, url, BATCH_READ_TIMEOUT_MS)
+      markedFrom.add(docIdOf(url))
+      // Now, and again at the end: it may be read short here and be whole then.
+      if (loadedShort().has(docIdOf(url))) incompleteMarks.add(docIdOf(url))
       return handle.doc()
     } catch (err) {
       complete = false // a referenced doc we couldn't read → can't trust the orphan set
@@ -560,6 +574,7 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
       deferredYoung: 0,
       foldedKeptPending,
       reapedKeptLateWrite,
+      keptBehindIncomplete: 0,
       proposedDeletions: 0,
       candidateDigest: null,
       incompleteReasons,
@@ -576,12 +591,32 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
   const inMemory = new Set(Object.values(cachedHandles(repo)).map((h) => docIdOf(h.url)))
   let skippedInMemory = 0
   let deferredYoung = 0
-  const candidates: string[] = []
+  let candidates: string[] = []
   for (const { doc, updated_at: updatedAt } of srows) {
     if (reachable.has(doc)) continue
     if (inMemory.has(doc)) { skippedInMemory++; continue }
     if (new Date(updatedAt).getTime() > cutoff.getTime()) { deferredYoung++; continue }
     candidates.push(doc)
+  }
+
+  for (const id of markedFrom) if (loadedShort().has(id) || openIncidents.has(id)) incompleteMarks.add(id)
+  for (const id of await withContentSetAside(db, [...markedFrom].filter((id) => !incompleteMarks.has(id)))) incompleteMarks.add(id)
+  let keptBehindIncomplete = 0
+  if (incompleteMarks.size && candidates.length) {
+    const claimed = new Map((await db.query<{ claimed_id: string; workspace: string }>(
+      `SELECT document_id AS claimed_id, landscape_id || '/' || version_id AS workspace
+       FROM automerge_document_workspace WHERE document_id = ANY($1::text[])`,
+      [[...incompleteMarks, ...candidates]],
+    )).rows.map((row) => [row.claimed_id, row.workspace]))
+    const workspaces = new Set([...incompleteMarks].map((id) => claimed.get(id)))
+    // One that no workspace claims could have named anything.
+    const kept = candidates.filter((id) => workspaces.has(undefined) || !claimed.has(id) || workspaces.has(claimed.get(id)))
+    keptBehindIncomplete = kept.length
+    const keep = new Set(kept)
+    candidates = candidates.filter((id) => !keep.has(id))
+    if (kept.length) {
+      console.warn(JSON.stringify({ event: 'maintenance.refused_incomplete_document', operation: 'gc', documents: [...incompleteMarks], kept: kept.length }))
+    }
   }
 
   candidates.sort()
@@ -631,6 +666,10 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
         [batch],
       )
       await client.query(
+        `UPDATE read_model_incomplete_documents SET resolved_at = now() WHERE document_id = ANY($1::text[]) AND resolved_at IS NULL`,
+        [batch],
+      )
+      await client.query(
         `DELETE FROM read_model_sealed_product_extracts WHERE product_document_id = ANY($1::text[])`,
         [batch],
       )
@@ -653,6 +692,7 @@ export async function gcOrphanedDocs(repo: Repo, options: GcOptions = {}): Promi
     deferredYoung,
     foldedKeptPending,
     reapedKeptLateWrite,
+    keptBehindIncomplete,
     proposedDeletions: candidates.length,
     candidateDigest,
     ...(options.includeCandidateDocumentIds ? { candidateDocumentIds: candidates } : {}),

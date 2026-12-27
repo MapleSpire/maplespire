@@ -15,6 +15,7 @@
 import { getHistory, view } from '@automerge/automerge'
 import { isValidAutomergeUrl } from '@automerge/automerge-repo'
 import type { SealedRepo } from '../rbac/sealedRepo.js'
+import { gatherRoutes } from '../routeFields.js'
 import { findReadyDocument } from '../automergeRepoCompat.js'
 import { emptyMonolithModel } from '../modelCollections.js'
 import { withMetaUrlView } from '../modelMetaUrls.js'
@@ -47,6 +48,8 @@ export interface DiagramDetail {
   groupIds: string[]
   /** Per-entity position/size overrides on THIS diagram (a "move" lands here, not on the object). */
   layouts: Record<string, unknown>
+  /** How the diagram routes its lines, by `connectionRouteKey`. */
+  lowerRouting: Record<string, unknown>
   flows: Record<string, unknown>
 }
 
@@ -107,6 +110,7 @@ interface DiagramDocLike {
   connectionIds?: string[]
   groupIds?: string[]
   layouts?: Record<string, unknown>
+  lowerRouting?: Record<string, unknown>
   flows?: Record<string, unknown>
   comments?: unknown
   checkpoints?: unknown
@@ -186,7 +190,7 @@ export function withoutEmptyObjectScopes(settings: Record<string, unknown>): Rec
 
 /** Partition a DiagramDoc into its diff dimensions (drops comments + checkpoints). */
 function splitDiagramDoc(doc: DiagramDocLike): DiagramDetail {
-  const { objectIds, connectionIds, groupIds, layouts, flows, comments, checkpoints, ...settings } = doc
+  const { objectIds, connectionIds, groupIds, layouts, lowerRouting, flows, comments, checkpoints, ...settings } = gatherRoutes(doc)
   void comments
   void checkpoints
   return {
@@ -195,6 +199,7 @@ function splitDiagramDoc(doc: DiagramDocLike): DiagramDetail {
     connectionIds: connectionIds ?? [],
     groupIds: groupIds ?? [],
     layouts: layouts ?? {},
+    lowerRouting: lowerRouting ?? {},
     flows: flows ?? {},
   }
 }
@@ -202,7 +207,9 @@ function splitDiagramDoc(doc: DiagramDocLike): DiagramDetail {
 export async function materializeFullModel(
   repo: SealedRepo,
   rootUrl: string,
-  atHeads?: HeadsMap
+  atHeads?: HeadsMap,
+  /** `diagrams: false` leaves `diagrams` empty and reads no diagram document. */
+  options: { diagrams?: boolean } = {}
 ): Promise<FullModel> {
   const missing: MissingDoc[] = []
   const empty = (): FullModel => ({ ...emptyMonolithModel(), diagrams: {}, missing })
@@ -256,7 +263,7 @@ export async function materializeFullModel(
   }
 
   // --- Registry shards (CRITICAL) → diagrams (+ each DiagramDoc body, fail-safe) ---
-  for (const shardUrl of root.shardUrls ?? []) {
+  for (const shardUrl of options.diagrams === false ? [] : root.shardUrls ?? []) {
     const shard = await materializeDoc<RegistryShardLike & object>(repo, shardUrl, atHeads, missing, 'registryShard', true)
     if (!shard?.diagrams) continue
     for (const [id, dmeta] of Object.entries(shard.diagrams)) {

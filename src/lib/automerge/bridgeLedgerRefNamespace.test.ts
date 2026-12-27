@@ -44,10 +44,11 @@ import { createMemoryKvStore, workspaceKvStore, __setWorkspaceKvBaseForTest } fr
 import {
   ALIAS_DURABILITY_HISTORY_KEY,
   ALIAS_DURABILITY_POINTER_KEY,
+  ALIAS_LEDGER_NAMESPACES_KEY,
   __resetDurabilityNamespacesForTest,
   durabilityNamespaceFor,
 } from './durabilityNamespace'
-import { ENTITY_INTENT_JOURNAL_LAYOUTS } from './entityIntents'
+import { ENTITY_INTENT_JOURNAL_LAYOUTS, pendingEntityIntents } from './entityIntents'
 import { useModelStore } from '../../stores/modelStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { apiFetch } from '../api/http'
@@ -354,6 +355,31 @@ describe('the durability-journal namespace fix — the durability ledger follows
     await booted
     await settleWrites()
     expect(await activeDocumentShare.shareConfig.access(peer, oldDocId as DocumentId), 'V1\'s document reached V2\'s socket').toBe(false)
+  })
+
+  // Rolled back, the older build follows V1 to V2 without seeing the v5
+  // records. Back on this build, they are taken from where it left them.
+  it('a delete an older build left in V1 while it followed the default to V2 comes along with this one', async () => {
+    await boot(versionGraph(), MENU, 'V1')
+    await settleWrites()
+    const legacy = workspaceKvStore('default/current')
+    expect(await legacy.get(ALIAS_LEDGER_NAMESPACES_KEY), 'this build noted where its journals are').toEqual(['default/V1'])
+    const { stopBridge } = await import('./bridge')
+    stopBridge()
+    await settleWrites()
+    resetStores()
+    const KEY = 'default/current'
+    pendingEntityIntents.__forgetInMemoryForTest(KEY)
+    await workspaceKvStore('default/V1').set('pending-entity-intents:v5:tab:gone', [{
+      v: 5, workspaceKey: KEY, kind: 'object', op: 'delete', id: 'left-behind', origin: 'default/V1', tab: 'gone',
+      revision: 1, recordedAt: 1_000, at: 1_000, outs: [], seen: { id: 'left-behind', type: 'system', name: 'Left behind' },
+    }])
+    await workspaceKvStore('default/V1').set('pending-entity-intents:v5:tabs', ['gone'])
+    await legacy.set(ALIAS_DURABILITY_POINTER_KEY, 'default/V2')
+    await boot(versionGraph(), MENU, 'V2')
+    await vi.waitFor(() => expect(pendingEntityIntents.folded(KEY).map(({ op, id }) => [op, id])).toEqual([['delete', 'left-behind']]), { timeout: 5_000 })
+    await vi.waitFor(async () => expect(await legacy.get(ALIAS_LEDGER_NAMESPACES_KEY)).toEqual(['default/V2']), { timeout: 5_000 })
+    pendingEntityIntents.__forgetInMemoryForTest(KEY)
   })
 
   it('an untagged entry in an earlier version\'s ledger is withheld as that version\'s, not presented as the resolved one\'s (QA M19)', async () => {

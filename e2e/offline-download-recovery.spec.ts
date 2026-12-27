@@ -21,6 +21,10 @@ declare global {
   }
 }
 
+/** A download's rows go under a key of its own, above every server
+ * generation; `serverGeneration` says which one it holds. */
+const FIRST_LOCAL_KEY = 2 ** 40
+
 async function waitForGate(page: Page): Promise<void> {
   await page.waitForFunction(() => document.documentElement.dataset.offlineDownloadRecoveryGateReady === 'true')
 }
@@ -99,8 +103,10 @@ test('keeps the previous generation active, survives reload, and resumes at the 
   expect(paused.activeGeneration).toBe(41)
   expect(paused.coverage).toBe('full')
   expect(paused.pinned).toBe(true)
+  const target = paused.offlineDownload!.generation
+  expect(target).toBeGreaterThan(FIRST_LOCAL_KEY)
   expect(paused.offlineDownload).toMatchObject({
-    generation: 42,
+    serverGeneration: 42,
     status: 'paused',
     phase: 'objects',
     nextCursor: 'object-2',
@@ -114,7 +120,7 @@ test('keeps the previous generation active, survives reload, and resumes at the 
   const resumed = await page.evaluate(() => window.__offlineDownloadRecoveryGate!.resumeAfterRestart())
   expect(resumed.objectBatches).toEqual([['object-3', 'object-4']])
   expect(resumed.meta).toMatchObject({
-    activeGeneration: 42,
+    activeGeneration: target,
     serverGeneration: 42,
     coverage: 'full',
     pinned: true,
@@ -130,8 +136,10 @@ test('takes over an ungracefully interrupted running job after a document restar
   await page.evaluate(() => window.__offlineDownloadRecoveryGate!.reset())
   await page.evaluate(() => window.__offlineDownloadRecoveryGate!.seedPreviousGeneration())
   const running = await page.evaluate(() => window.__offlineDownloadRecoveryGate!.interruptAfterFirstPage())
+  const target = running.offlineDownload!.generation
+  expect(target).toBeGreaterThan(FIRST_LOCAL_KEY)
   expect(running.offlineDownload).toMatchObject({
-    generation: 42,
+    serverGeneration: 42,
     status: 'running',
     phase: 'objects',
     nextCursor: 'object-2',
@@ -142,7 +150,7 @@ test('takes over an ungracefully interrupted running job after a document restar
   await waitForGate(page)
   const resumed = await page.evaluate(() => window.__offlineDownloadRecoveryGate!.resumeAfterRestart())
   expect(resumed.objectBatches).toEqual([['object-3', 'object-4']])
-  expect(resumed.meta).toMatchObject({ activeGeneration: 42, coverage: 'full', pinned: true })
+  expect(resumed.meta).toMatchObject({ activeGeneration: target, serverGeneration: 42, coverage: 'full', pinned: true })
   expect(resumed.meta.offlineDownload).toBeUndefined()
 })
 
@@ -155,15 +163,20 @@ test('quota blocking preserves the old copy and abandoning removes only the targ
   expect(blocked.activeGeneration).toBe(41)
   expect(blocked.coverage).toBe('full')
   expect(blocked.offlineDownload).toMatchObject({
-    generation: 42, status: 'blocked-quota', nextCursor: 'object-2', objectCount: 2,
+    serverGeneration: 42, status: 'blocked-quota', nextCursor: 'object-2', objectCount: 2,
   })
+
+  const target = blocked.offlineDownload!.generation
+  expect(target).toBeGreaterThan(FIRST_LOCAL_KEY)
+  // The witness that there was something to remove.
+  expect(blocked.generationStats[String(target)]).toBeDefined()
 
   const afterDiscard = await page.evaluate(() => window.__offlineDownloadRecoveryGate!.discard())
   expect(afterDiscard).toMatchObject({
     activeGeneration: 41, coverage: 'full', pinned: true, objectCount: 1,
   })
   expect(afterDiscard?.offlineDownload).toBeUndefined()
-  expect(afterDiscard?.generationStats['42']).toBeUndefined()
+  expect(afterDiscard?.generationStats[String(target)]).toBeUndefined()
 })
 
 // The feed used to carry a reset/all for every registry, flow and metadata
@@ -233,6 +246,8 @@ test('an exact page updates manifests in place and drops the renders built from 
   // Page 2, the diagram went: no memo, and nothing to rebuild from.
   expect(result.memoAfterDelete).toBeNull()
   expect(result.rebuiltAfterDelete).toBeNull()
-  // Applied in place: no re-download, the same generation, the feed advanced.
-  expect(result.meta).toMatchObject({ activeGeneration: 42, serverGeneration: 44 })
+  // Applied in place: no re-download, the same copy, the feed advanced.
+  expect(result.downloaded?.serverGeneration).toBe(42)
+  expect(result.downloaded!.activeGeneration).toBeGreaterThan(FIRST_LOCAL_KEY)
+  expect(result.meta).toMatchObject({ activeGeneration: result.downloaded!.activeGeneration, serverGeneration: 44 })
 })

@@ -13,8 +13,8 @@
 // GNU Affero General Public License for more details.
 
 /**
- * USER REPORT 2026-10-21 (SAOE, FSSystemContext): after Auto-layout the
- * reciprocal pair Inspecteur ↔ Power Platform — two derived (`kind: 'lower'`)
+ * USER REPORT 2026-10-21 (PRET, FSSystemContext): after Auto-layout the
+ * reciprocal pair Animatrice ↔ Power Platform — two derived (`kind: 'lower'`)
  * connections — drew as one braided double line. Reproduced on an isolated
  * stack: the routing Auto-layout wrote to the lowers was gone within ~2 s, by
  * this path: the scheduled flush writes a model shard → its 'change' listener →
@@ -37,6 +37,7 @@ import * as repoModule from './repo'
 import { DEFAULT_WORKSPACE_REF } from './workspace'
 import { useModelStore } from '../../stores/modelStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
+import { useUIStore } from '../../stores/uiStore'
 import { filterAndMergeDiagramData } from '../viewLayouts'
 import type { Connection } from '../../types'
 
@@ -64,8 +65,8 @@ function connectionEntity(id: string, fromId: string, toId: string) {
 }
 
 // On d1: systems S and P (their containers s1/p1 talk both ways, so d1 rolls up
-// the reciprocal lowers S→P and P→S) and X, whose DIRECT edge to S is what
-// makes an Auto-layout write a model shard — the trigger of the re-projection.
+// the reciprocal lowers S→P and P→S) and X, whose DIRECT edge to S makes a
+// label edit write a model shard — the trigger of the re-projection.
 function workspace() {
   const repo = repoModule.repo
   const objectIds = ['S', 'P', 'X']
@@ -166,7 +167,7 @@ async function start(): Promise<void> {
 }
 
 /** Auto-layout's result: the reciprocal pair on DIFFERENT ports, and X's direct
- * edge re-routed (which is what makes the flush write a model shard). */
+ * edge re-routed. All of it is routing of d1: nothing is written on the model. */
 function autoLayout(): void {
   state().applyDiagramLayout(
     'd1',
@@ -188,6 +189,7 @@ describe('lower routing through the real bridge (sharded classic workspace)', ()
     const { __resetBootCachedRootFallbackForTest } = await import('./bridge')
     __resetBootCachedRootFallbackForTest()
     resetStores()
+    useUIStore.setState({ canvasViewMode: '2d' })
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     vi.spyOn(repoModule, 'routeWorkspaceNetwork').mockResolvedValue(undefined)
@@ -207,10 +209,15 @@ describe('lower routing through the real bridge (sharded classic workspace)', ()
     const idsBeforeFlush = lowers().map((c) => c.id).sort()
 
     autoLayout()
+    state().updateConnection('cX', { label: 'reads' })
     // The scheduled flush, with the bridge running: the model shard write
-    // (cX's anchors) re-projects through the shard listener. The DiagramDoc is
+    // (cX's label) re-projects through the shard listener. The DiagramDoc is
     // written later in the SAME synchronous flush.
-    await vi.waitFor(() => expect(read(ws.connectionShard).connections.cX.fromAnchor).toBe(0), { timeout: 3_000 })
+    await vi.waitFor(() => expect(read(ws.connectionShard).connections.cX.label).toBe('reads'), { timeout: 3_000 })
+    // The model carries the label and no routing: that is d1's.
+    expect(JSON.parse(JSON.stringify(read(ws.connectionShard).connections.cX))).toEqual({
+      ...connectionEntity('cX', 'X', 'S'), label: 'reads',
+    })
 
     // Witness that the re-projection RAN: the shard merge dropped the lowers
     // and the roll-up minted new objects. Without it this test proves nothing.
@@ -228,9 +235,28 @@ describe('lower routing through the real bridge (sharded classic workspace)', ()
       'S→P': { fromAnchor: 4, toAnchor: 10, lockedToAnchors: true, waypoints: [{ x: 400, y: -60 }] },
       'P→S': { fromAnchor: 8, toAnchor: 2, lockedToAnchors: true },
     })
+    expect(read(ws.d1)).toHaveProperty(['route:cX'], { fromAnchor: 0, toAnchor: 6, lockedToAnchors: true, shape: 'curved' })
     expect(Object.keys(read(ws.connectionShard).connections).sort()).toEqual(['c1', 'c2', 'cX'])
     expect([...read(ws.d1).connectionIds]).toEqual(['cX'])
     expect([...read(ws.shard).diagrams.d1.connectionIds]).toEqual(['cX'])
+  })
+
+  // QA lens, 2026-12-25: the write that saves every place of the board saved these copies too.
+  it('a shape moved in 3D for the first time saves every place of the board, and no 3D route of a derived line', async () => {
+    const ws = workspace()
+    spyResolvers(ws)
+    await start()
+    autoLayout()
+    await vi.waitFor(() => expect(read(ws.d1).lowerRouting?.['S→P']?.fromAnchor).toBe(4), { timeout: 3_000 })
+    const saved = JSON.parse(JSON.stringify(read(ws.d1).lowerRouting))
+    useUIStore.setState({ canvasViewMode: '3d' })
+    state().moveObject('S', { x: 50, y: 50 })
+    await vi.waitFor(() => expect(read(ws.d1).layouts3d?.X?.position).toEqual({ x: 0, y: 400 }), { timeout: 3_000 })
+    expect(JSON.parse(JSON.stringify(read(ws.d1).lowerRouting))).toEqual(saved)
+    // The screen says what the document does: the board follows the next 2D edit, as before 2026-12-24.
+    useUIStore.setState({ canvasViewMode: '2d' })
+    state().updateConnection(lowerFor('S', 'P')!.id, { fromAnchor: 1 })
+    expect(state().diagrams.find((d) => d.id === 'd1')?.lowerRouting?.['S→P']).toEqual({ ...saved['S→P'], fromAnchor: 1 })
   })
 
   it('a reload draws the lowers with the routing the DiagramDoc carries', async () => {

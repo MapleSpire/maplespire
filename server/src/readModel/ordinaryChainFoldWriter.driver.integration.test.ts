@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { loadedShort } from './incompleteDocumentGuards.js'
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import * as A from '@automerge/automerge'
 import { Repo, type AutomergeUrl, type DocHandle } from '@automerge/automerge-repo'
@@ -145,6 +146,7 @@ suite('foldOrdinaryChain driven directly — PostgreSQL, in-memory documents', (
     // The fold-row sweep asks storage whether a source holds an uncarried
     // late write (`foldedArrivalPendingSql`). The documents here live in
     // memory, so the table stays empty: nothing is ever pending.
+    await db.pool.query('CREATE TABLE automerge_document_workspace (document_id TEXT PRIMARY KEY, landscape_id TEXT NOT NULL, version_id TEXT NOT NULL)')
     await db.pool.query(`CREATE TABLE automerge_storage (
       key TEXT PRIMARY KEY, data BYTEA NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -168,6 +170,18 @@ suite('foldOrdinaryChain driven directly — PostgreSQL, in-memory documents', (
     for (const h of f.heads) expect(await status(h)).toBe('folded')
     expect(f.flush).toHaveBeenCalledWith([f.meta.documentId])
     expect(await idleInTransaction()).toBe(0)
+  })
+
+  it('a source found short while the product is built: nothing recorded, nothing published', async () => {
+    const f = await fixture(3)
+    const before = JSON.stringify(f.meta.doc())
+    const args = f.args()
+    try {
+      const result = await foldOrdinaryChain({ ...args, createProduct: async (...a) => { loadedShort().add(f.heads[1]!.documentId); return args.createProduct(...a) } })
+      expect(result).toMatchObject({ outcome: 'superseded', stage: 'before-record' })
+      expect(JSON.stringify(f.meta.doc())).toBe(before)
+      for (const h of f.heads) expect(await status(h)).toBe('retired')
+    } finally { loadedShort().clear() }
   })
 
   // F1: the lock licence.

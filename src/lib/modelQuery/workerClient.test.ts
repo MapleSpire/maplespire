@@ -61,7 +61,7 @@ describe('ModelReadCacheWorkerClient', () => {
     const worker = new FakeWorker()
     const client = new ModelReadCacheWorkerClient(worker as unknown as Worker)
     const promise = client.beginOfflineDownload({
-      workspaceKey: 'ls::v1', generation: 4, serverGeneration: 4,
+      workspaceKey: 'ls::v1', serverGeneration: 4,
       pinned: true, ownerId: 'tab-1',
     })
     const request = worker.posted[0] as { id: number }

@@ -26,6 +26,7 @@ import { readDerivedEdges, readEdgeEnds, type EdgeEnds } from '../../lib/diagram
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 
 type Layouts = NonNullable<Diagram['layouts']>
+type Routes = Diagram['lowerRouting']
 type Composition = Pick<Diagram, 'objectIds' | 'connectionIds'> & Partial<Pick<Diagram, 'groupIds'>>
 
 /** What `syncEngineFromStore` reads for the planner's lookup. */
@@ -36,6 +37,8 @@ export interface ExpandedContents {
   connectionIds: Map<string, string[]>
   /** `null` = unreadable (grid); absent = not read yet ('pending'). */
   layouts: Map<string, Layouts | null>
+  /** Per target: how it routes its lines, read with its placement. */
+  routes: Map<string, Routes>
 }
 
 /**
@@ -54,6 +57,8 @@ export interface TargetRead {
    *  they land, so a slow render never holds the expansion back. */
   lateDerived?: Promise<Connection[] | undefined>
   layouts: Layouts | null
+  /** Read with `layouts`: meaningful only when that is not `null`. */
+  routes?: Routes
 }
 
 /** How long the rest of a read waits for the derived edges before going ahead
@@ -111,11 +116,14 @@ export const defaultExpansionTargetSource: ExpansionTargetSource = {
     const placement = openDiagramPlacement(diagramId)
     return {
       load: async (composition, { contents }) => {
-        const layouts = placement.read().catch((error: unknown) => {
-          console.warn(`inline expansion: placement of ${diagramId} unreadable`, error)
-          return null
-        })
-        if (!contents) return { layouts: await layouts }
+        const placed = placement.read().then(
+          (layouts): Pick<TargetRead, 'layouts' | 'routes'> => (layouts ? { layouts, routes: placement.routes() } : { layouts }),
+          (error: unknown) => {
+            console.warn(`inline expansion: placement of ${diagramId} unreadable`, error)
+            return { layouts: null }
+          },
+        )
+        if (!contents) return await placed
         const derived = readDerivedEdges(diagramId, composition)
         try {
           const query = getModelQuery()
@@ -133,13 +141,13 @@ export const defaultExpansionTargetSource: ExpansionTargetSource = {
           return {
             objects,
             connections: [...connections.values()],
-            layouts: await layouts,
+            ...await placed,
             ...await derivedOrLate(derived),
           }
         } catch (error) {
           // Unknown this time, not empty: what an earlier read found stays.
           console.warn(`inline expansion: contents of ${diagramId} unavailable`, error)
-          return { layouts: await layouts, ...await derivedOrLate(derived) }
+          return { ...await placed, ...await derivedOrLate(derived) }
         }
       },
       subscribe: (onChange) => placement.subscribe(onChange),
@@ -215,6 +223,7 @@ interface CacheEntry {
   membership: string[]
   derived: Connection[]
   layouts: Layouts | null
+  routes: Routes
   /** The composition this was loaded for; a different one means reload. */
   signature: string
   /** What is out of date. Still shown until the reload lands. */
@@ -278,7 +287,7 @@ export function useInlineExpansionContents(
   source: ExpansionTargetSource = defaultExpansionTargetSource,
 ): { contentsRef: MutableRefObject<ExpandedContents>; version: number } {
   const contentsRef = useRef<ExpandedContents>({
-    objects: new Map(), connections: new Map(), connectionIds: new Map(), layouts: new Map(),
+    objects: new Map(), connections: new Map(), connectionIds: new Map(), layouts: new Map(), routes: new Map(),
   })
   const [version, setVersion] = useState(0)
   const cacheRef = useRef(new Map<string, CacheEntry>())
@@ -297,14 +306,16 @@ export function useInlineExpansionContents(
     const connections = new Map<string, Connection>()
     const connectionIds = new Map<string, string[]>()
     const layouts = new Map<string, Layouts | null>()
+    const routes = new Map<string, Routes>()
     for (const [diagramId, entry] of cacheRef.current) {
       for (const object of entry.objects) objects.set(object.id, object)
       const drawn = [...entry.connections, ...entry.derived]
       for (const connection of drawn) connections.set(connection.id, connection)
       connectionIds.set(diagramId, [...new Set([...entry.membership, ...entry.derived.map((connection) => connection.id)])])
       layouts.set(diagramId, entry.layouts)
+      routes.set(diagramId, entry.routes)
     }
-    contentsRef.current = { objects, connections, connectionIds, layouts }
+    contentsRef.current = { objects, connections, connectionIds, layouts, routes }
     setVersion((v) => v + 1)
   }, [])
 
@@ -515,6 +526,7 @@ export function useInlineExpansionContents(
           // that got them is the whole set, one that did not keeps the last.
           const derived = read.derived ?? previous?.derived ?? []
           const layouts = read.layouts ?? previous?.layouts ?? null
+          const routes = read.layouts ? read.routes : previous?.routes
           // Marked stale while this was loading: kept (better than nothing on
           // screen) but left stale, so the reload already asked for runs. And
           // if the composition moved on meanwhile (A -> B -> A), this data is
@@ -522,8 +534,8 @@ export function useInlineExpansionContents(
           const outOfDate = compositionSignature(source.composition(diagramId)) !== signature
           const stale: Staleness = outOfDate ? 'all' : superseded ? (previous?.stale || 'all') : false
           const membership = [...composition.connectionIds]
-          const fingerprint = JSON.stringify([objects, connections, derived, layouts])
-          const entry: CacheEntry = { objects, connections, membership, derived, layouts, signature, stale, fingerprint }
+          const fingerprint = JSON.stringify([objects, connections, derived, layouts, routes])
+          const entry: CacheEntry = { objects, connections, membership, derived, layouts, routes, signature, stale, fingerprint }
           cacheRef.current.set(diagramId, entry)
           if (outOfDate && !superseded) setReloadTick((t) => t + 1)
           if (fingerprint !== previous?.fingerprint) publish()
@@ -532,7 +544,7 @@ export function useInlineExpansionContents(
           void read.lateDerived?.then((late) => {
             if (!late || cacheRef.current.get(diagramId) !== entry) return
             entry.derived = late
-            entry.fingerprint = JSON.stringify([objects, connections, late, layouts])
+            entry.fingerprint = JSON.stringify([objects, connections, late, layouts, routes])
             publish()
           })
         },

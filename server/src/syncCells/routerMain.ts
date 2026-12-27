@@ -21,8 +21,13 @@ import { startMetricsListener, type MetricsListener } from '../runtime/metricsLi
 import { syncCellPartitionConfig } from './assignment.js'
 import { FencedPartitionLeaseStore } from './ownership.js'
 import { startRouterTopologyGuard, SyncCellRouterTopologyMismatchError } from './routerTopology.js'
-import { createOwnerAwareWsUpgradeHandler, type OwnerAwareWsUpgradeHandler } from './ownerAwareWsRouter.js'
+import { createFreshOwnerResolver, createOwnerAwareWsUpgradeHandler, type OwnerAwareWsUpgradeHandler } from './ownerAwareWsRouter.js'
 import { OwnerRouteMap } from './ownerRouteMap.js'
+import { DraftParentLookup, draftParentLookupLimit } from './draftParentLookup.js'
+import { drainRouter, ROUTER_DRAIN } from './routerDrain.js'
+import { CellPool, parseRouterCells } from './routerCellPool.js'
+import { LoopDelay, syncRouterHttpMetricSamples, topologyFingerprint } from './routerHttpMetrics.js'
+import { createRouterHttpHandler, ROUTER_HTTP_LIMITS, type RouterHttpHandler } from './routerHttpProxy.js'
 import { RouterPlacementRefresh } from './routerPlacement.js'
 import { syncRouterMetricSamples } from './routerMetrics.js'
 import { WorkspaceDirectory } from './workspaceDirectory.js'
@@ -31,10 +36,15 @@ const port = Number(process.env.PORT ?? 3010)
 if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
   throw new Error('PORT must be an integer between 1 and 65535')
 }
+/** Between `/api/ready` saying 503 and the close of the port. Zero where nothing
+ * routes by readiness (Compose): it would only make every stop longer. */
+const DRAIN_ANNOUNCE_MS = envNumber('SYNC_ROUTER_DRAIN_DELAY_MS', { fallback: 0, minimum: 0, maximum: 30_000, integer: true })
+const RELAY_ERROR_LOG_MS = 5_000
 /** One MGET at this cadence, whatever the connection rate. A route older
  * than three of them is not served: admission then asks Redis itself. */
 const OWNER_MAP_REFRESH_MS = 100
 const partition = syncCellPartitionConfig()
+const routerCells = parseRouterCells(process.env.SYNC_ROUTER_CELLS)
 /** Every statement of this process that names no timeout of its own, before the
  * first connection exists. `connectionTimeoutMillis` ends with the handshake, and
  * the pool then awaits `poolErrorGuard`'s SET before handing the client over: a
@@ -59,22 +69,37 @@ let metricsListener: MetricsListener | null = null
 let topologyMismatch = false
 let topologyState: () => 'pending' | 'confirmed' = () => 'pending'
 let handleUpgrade: OwnerAwareWsUpgradeHandler | null = null
+let handleHttp: RouterHttpHandler | null = null
 let placement: RouterPlacementRefresh | null = null
 let directory: WorkspaceDirectory | null = null
 let owners: OwnerRouteMap | null = null
+let cells: CellPool | null = null
+const loopDelay = new LoopDelay()
+const fingerprint = topologyFingerprint({ ...partition, cells: routerCells })
 let stopTopology = () => {}
 let stopping = false
+/** The port is open: from here a signal drains before it stops anything. */
+let serving = false
+/** Ends the waits of a drain that must not go on. */
+const drainCut = new AbortController()
 let stopFlight: Promise<void> | null = null
 let startupFlight: Promise<void> | null = null
 
 async function start(): Promise<void> {
+  loopDelay.start()
   metricsListener = await startMetricsListener({
     port: envNumber('SYNC_ROUTER_METRICS_PORT', { fallback: 9464, minimum: 1, maximum: 65_535, integer: true }),
     token: process.env.METRICS_TOKEN,
-    collect: () => syncRouterMetricSamples(
-      topologyMismatch ? 'mismatch' : topologyState(), handleUpgrade?.metricsSnapshot(),
-      directory?.snapshot(), owners?.readSnapshot().sampleAgeMs,
-    ),
+    collect: () => [
+      ...syncRouterMetricSamples(
+        topologyMismatch ? 'mismatch' : topologyState(), handleUpgrade?.metricsSnapshot(),
+        directory?.snapshot(), owners?.readSnapshot().sampleAgeMs,
+      ),
+      ...syncRouterHttpMetricSamples({
+        loop: loopDelay.snapshot(), fingerprint, http: handleHttp?.metrics(), waiting: handleHttp?.snapshot().waitingHeaders,
+        waitingLimit: ROUTER_HTTP_LIMITS.waitingPerCell, pool: cells?.metrics(),
+      }),
+    ],
     log: (event, fields) => console.error(JSON.stringify({ event: `sync.router.${event}`, ...fields })),
   })
   if (stopping) return
@@ -92,6 +117,7 @@ async function start(): Promise<void> {
     db: pool,
     onFatal: (error) => {
       topologyMismatch = true
+      drainCut.abort()
       console.error(JSON.stringify({ event: 'sync.router.topology_mismatch_after_boot', detail: error.message }))
       void stop('topology-mismatch').then(() => process.exit(1), (cleanupError) => {
         console.error('[sync-router] fatal shutdown failed:', cleanupError)
@@ -131,6 +157,10 @@ async function start(): Promise<void> {
     ownerMapFailing = true
   })
   owners = residentOwners
+  const cellPool = new CellPool(routerCells, {
+    log: (event, fields) => console.warn(JSON.stringify({ event: `sync.router.${event}`, ...fields })),
+  })
+  cells = cellPool
   handleUpgrade = createOwnerAwareWsUpgradeHandler({
     partitionCount: partition.partitionCount,
     partitionOf: (workspace, count) => resolver.partitionOf(workspace, count),
@@ -138,7 +168,31 @@ async function start(): Promise<void> {
     residentOwner: (partitionIndex) => residentOwners.resolve(partitionIndex),
     resolveOwner: (partitionIndex) => ownerStore.resolve(partitionIndex),
     refreshPlacement: () => routerPlacement.refreshAfterRefusal(),
+    addresses: cellPool,
   })
+  let relayErrorLoggedAt = -Infinity
+  let relayErrorsUnlogged = 0
+  // HTTP: what the shipped nginx relays to the routers (`docker/nginx/nginx.conf`).
+  const relay = createRouterHttpHandler({
+    directory: workspaces,
+    draftParents: new DraftParentLookup({ db: pool, limit: draftParentLookupLimit(pool.options?.max ?? 10) }),
+    partitionOf: (workspace) => resolver.partitionOf(workspace, partition.partitionCount),
+    sampleOwner: (partitionIndex) => residentOwners.sample(partitionIndex),
+    freshOwner: createFreshOwnerResolver((partitionIndex) => ownerStore.resolve(partitionIndex)),
+    refreshPlacement: () => routerPlacement.refreshAfterRefusal(),
+    pool: cellPool,
+    liveness: cellPool,
+    log: (event, fields) => console.warn(JSON.stringify({ event: `sync.router.${event}`, ...fields })),
+    // One per request while PostgreSQL or Redis is down, and anyone can send requests.
+    onError: (error) => {
+      if (performance.now() - relayErrorLoggedAt < RELAY_ERROR_LOG_MS) { relayErrorsUnlogged += 1; return }
+      relayErrorLoggedAt = performance.now()
+      console.error(`[sync-router] HTTP relay (${relayErrorsUnlogged} more since the last line):`, error)
+      relayErrorsUnlogged = 0
+    },
+  })
+  handleHttp = relay
+  cellPool.start()
   // PostgreSQL is read by these refreshes, not by an upgrade whose key is held
   // (a cell's refusal does ask for one shared placement read). They are not
   // awaited: a PostgreSQL that accepts and never answers must leave the port
@@ -164,8 +218,11 @@ async function start(): Promise<void> {
           topology: topologyGuard.snapshot(),
           routingLoaded: workspaces.loaded && (partition.placementMode !== 'placed' || resolver.loaded),
           directory: workspaces.snapshot(),
+          draining: stopping,
         }))
         .then((report) => {
+          // A prober that keeps its connection must find the port closed.
+          if (stopping) response.shouldKeepAlive = false
           response.writeHead(report.status, { 'content-type': 'application/json' })
           response.end(JSON.stringify(report.body))
         })
@@ -175,8 +232,7 @@ async function start(): Promise<void> {
         })
       return
     }
-    response.writeHead(404, { 'content-length': '0' })
-    response.end()
+    relay(request, response)
   })
   httpServer = server
   const upgrade = handleUpgrade
@@ -185,54 +241,73 @@ async function start(): Promise<void> {
     server.once('error', reject)
     server.listen(port, '0.0.0.0', () => {
       server.removeListener('error', reject)
+      serving = true
       resolve()
     })
   })
   if (stopping) return
   console.log(JSON.stringify({
     // The port is open; `/api/ready` says whether routing data is loaded.
-    event: 'sync.router.ready', routingLoaded: workspaces.loaded, port, partitionCount: partition.partitionCount,
+    event: 'sync.router.ready', cells: routerCells.map((cell) => cell.id), routingLoaded: workspaces.loaded, port, partitionCount: partition.partitionCount,
     placementMode: partition.placementMode, configuredGeneration: partition.configuredGeneration,
     reservedPartitions: partition.reservedPartitions,
     effectiveGeneration: partition.effectiveGeneration, topologyGeneration: partition.topologyGeneration,
   }))
 }
 
+/** The port and the tunnels first, then the requests in
+ * progress, and only then what they were using. */
 function stop(signal: string): Promise<void> {
   if (stopFlight) return stopFlight
   stopping = true
   console.log(JSON.stringify({ event: 'sync.router.stopping', signal }))
-  // Calling these before joining startup also breaks a LISTEN blocked during
-  // boot and aborts upgrades already pending on the target cell.
-  const topologyStopped = Promise.resolve().then(() => stopTopology())
-  const placementStopped = Promise.resolve().then(() => placement?.stop())
-  const directoryStopped = Promise.resolve().then(() => directory?.stop())
-  const ownersStopped = Promise.resolve().then(() => owners?.stop())
-  const upgradesStopped = Promise.resolve().then(() => handleUpgrade?.stop())
+  setTimeout(() => {
+    console.error(JSON.stringify({ event: 'sync.router.forced_exit', signal }))
+    process.exit(1)
+  }, DRAIN_ANNOUNCE_MS + ROUTER_DRAIN.forcedExitMs).unref()
   stopFlight = (async () => {
-    const results = await Promise.allSettled([
-      topologyStopped, placementStopped, directoryStopped, ownersStopped, upgradesStopped,
-      // Startup's primary error is reported by the top-level catch below.
-      startupFlight?.catch(() => undefined),
-    ])
-    const server = httpServer
-    // Re-read after joining startup: stop may have arrived while bind was in
-    // flight, before metricsListener had received its handle.
-    results.push(...await Promise.allSettled([metricsListener?.stop()]))
-    if (server?.listening) {
-      results.push(...await Promise.allSettled([new Promise<void>((resolve, reject) => {
-        server.close((error) => error ? reject(error) : resolve())
-      })]))
-    }
-    results.push(...await Promise.allSettled([redisRuntime.stop(), pool.end()]))
-    const errors = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
-    if (errors.length) throw new AggregateError(errors.map((result) => result.reason), 'Router shutdown failed')
+    const drained = httpServer && handleHttp && handleUpgrade && serving
+      ? await Promise.allSettled([drainRouter({
+        server: httpServer, http: handleHttp, upgrades: handleUpgrade, announceMs: DRAIN_ANNOUNCE_MS, signal: drainCut.signal,
+        log: (event, fields) => console.log(JSON.stringify({ event: `sync.router.${event}`, ...fields })),
+      })])
+      : []
+    await release(drained)
   })()
   return stopFlight
 }
 
+/** Everything at once: nobody uses any of it any more, or boot was interrupted. */
+async function release(drained: PromiseSettledResult<unknown>[]): Promise<void> {
+  // Calling these before joining startup also breaks a LISTEN blocked during
+  // boot and aborts upgrades already pending on the target cell.
+  const results = [...drained, ...await Promise.allSettled([
+    ...[
+      () => stopTopology(), () => placement?.stop(), () => directory?.stop(), () => owners?.stop(), () => cells?.stop(),
+      () => handleUpgrade?.stop(), () => handleHttp?.stop(),
+    ].map((end) => Promise.resolve().then(end)),
+    // Startup's primary error is reported by the top-level catch below.
+    startupFlight?.catch(() => undefined),
+  ])]
+  // Re-read after joining startup: stop may have arrived while bind was in
+  // flight, before metricsListener had received its handle.
+  results.push(...await Promise.allSettled([metricsListener?.stop()]))
+  const server = httpServer
+  if (server?.listening) {
+    // Not drained: the port opened after the signal, or the drain failed.
+    results.push(...await Promise.allSettled([new Promise<void>((resolve) => {
+      server.close(() => resolve())
+      server.closeAllConnections()
+    })]))
+  }
+  results.push(...await Promise.allSettled([redisRuntime.stop(), pool.end()]))
+  const errors = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+  if (errors.length) throw new AggregateError(errors.map((result) => result.reason), 'Router shutdown failed')
+}
+
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.once(signal, () => {
+  // Not `once`: a second signal would then find no handler, and kill the drain.
+  process.on(signal, () => {
     void stop(signal).then(() => process.exit(0), (error) => {
       console.error('[sync-router] shutdown failed:', error)
       process.exit(1)

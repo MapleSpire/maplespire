@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { incompleteDocumentsOf } from '../readModel/incompleteDocumentGuards.js'
 import {
   isValidAutomergeUrl,
   type AutomergeUrl,
@@ -438,6 +439,11 @@ export async function repairDegenerateRoots(
       preferredRegistryWriteUrl: root.registryWriteUrl,
     })
     if (unavailable.length > 0) plan.issues.push(`mapped-document-unavailable:${unavailable.length}`)
+    // The new root, and a draft's copies, would be made from what is
+    // left. A root nobody can open is the case this repair is for.
+    const incomplete = [...await incompleteDocumentsOf(db, { landscapeId: version.landscape_id, versionId: version.id })]
+      .filter((id) => [...(rootUnavailable ? [] : [version.root_url]), plan.modelUrl, plan.modelMetaUrl, ...plan.shardUrls].includes(`automerge:${id}` as AutomergeUrl))
+    if (incomplete.length > 0) plan.issues.push(`stored-document-incomplete:${incomplete.join(',')}`)
     workspaces.push({
       ...plan,
       landscapeId: version.landscape_id,

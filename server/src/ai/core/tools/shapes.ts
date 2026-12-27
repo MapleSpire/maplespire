@@ -237,6 +237,6 @@ export function detailedDescriptionOf(object: Pick<ObjView, 'shortDescription' |
 }
 
 export function nameOf(m: FullModel, id: string): string {
-  const o = objects(m)[id]
+  const o = objects(m)[id] ?? groups(m)[id]
   return (o?.name as string | undefined) ?? id
 }

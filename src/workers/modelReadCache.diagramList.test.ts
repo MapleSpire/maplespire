@@ -300,18 +300,20 @@ describe('the copy keeps no DiagramDoc bytes and dates itself', () => {
 
   it('a completed download stamps `completedAt`; a later working-set generation clears it', async () => {
     const before = Date.now()
-    await send({ op: 'beginOfflineDownload', workspaceKey: WORKSPACE, generation: GENERATION, serverGeneration: GENERATION, pinned: true, ownerId: 'owner' })
+    const { offlineDownload } = await send<ModelCacheWorkspaceMeta>({ op: 'beginOfflineDownload', workspaceKey: WORKSPACE, serverGeneration: GENERATION, pinned: true, ownerId: 'owner' })
     await send({
-      op: 'upsertDiagramManifests', workspaceKey: WORKSPACE, generation: GENERATION, items: [manifest('dg-a', 'A')],
+      op: 'upsertDiagramManifests', workspaceKey: WORKSPACE, generation: offlineDownload!.generation, items: [manifest('dg-a', 'A')],
       downloadCheckpoint: {
-        ownerId: 'owner', generation: GENERATION, expectedPhase: 'objects', expectedCursor: null,
+        ownerId: 'owner', generation: offlineDownload!.generation, expectedPhase: 'objects', expectedCursor: null,
         phase: 'verifying', nextCursor: null, objectCount: 0, connectionCount: 0, diagramCount: 1,
       },
     })
-    const meta = await send<ModelCacheWorkspaceMeta>({ op: 'completeOfflineDownload', workspaceKey: WORKSPACE, ownerId: 'owner', generation: GENERATION })
+    const meta = await send<ModelCacheWorkspaceMeta>({ op: 'completeOfflineDownload', workspaceKey: WORKSPACE, ownerId: 'owner', generation: offlineDownload!.generation })
     expect(meta.coverage).toBe('full')
     expect(meta.completedAt).toBeGreaterThanOrEqual(before)
     const page = await list()
+    // The server's number, not the key.
+    expect(page.generation).toBe(GENERATION)
     expect(page.completedAt).toBe(meta.completedAt)
 
     const next = await send<ModelCacheWorkspaceMeta>({

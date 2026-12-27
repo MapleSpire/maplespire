@@ -27,7 +27,7 @@ import type { ModelReadCacheApi } from './modelReadCacheProtocol'
 import { getModelReadCacheWorker } from './workerClient'
 import type { ModelQuery } from './types'
 import { isServerReadModelEnabled } from './tierFlag'
-import { isAuthoritativeReadModelRefusal, serverModelQuery } from './server'
+import { isAuthoritativeReadModelRefusal, serverConnection, serverGroup, serverModelQuery, serverObject } from './server'
 import { residentObjectSearchPage, residentObjectTreePage } from './objectExplorerFallback'
 import { workerObjectSearchPage, workerObjectTreePage } from './objectExplorerWorker'
 import { workerConnectionPage } from './connectionExplorerWorker'
@@ -53,7 +53,7 @@ import type { RelatedDiagramsOptions, RelatedDiagramsResult } from './types'
  * NOT every method here has the server → worker/index → resident ladder (the gaps
  * are invisible at a glance and each one is a different promise):
  *
- *  - `connection`, `connectionCount`, `descendants`, `incoming`, `outgoing`,
+ *  - `connectionCount`, `descendants`, `incoming`, `outgoing`,
  *    `search`, `connectionRows`, `pickerEntries`, `modelObjectRows`,
  *    `modelObjectFacets` go STRAIGHT to the persisted index — no server rung and
  *    no resident rung. Under the summary contract that index is never filled
@@ -102,6 +102,57 @@ export function __setPagedEntityCacheForTest(cache: EntityCache | null): void {
  *  must not hang a lookup the index used to answer at once (paged.ts's callers
  *  leave rejections unhandled — see `stopsFallback`). */
 const COMPLETE_COPY_DEADLINE_MS = 3_000
+
+/** How long a point lookup (`object`, `group`, `connection`) gives the
+ *  server before its local floor. The request is ABORTED then, not left in
+ *  flight. A bound chosen, not measured: it is not a latency figure, and a
+ *  workspace moving between cells (503 retried by `workspaceApiFetch`) can take
+ *  longer, in which case the floor answers and the next index change re-asks
+ *  (RightSidebar re-runs on `indexVersion`). Previously these lookups had no
+ *  bound at all. */
+export const POINT_LOOKUP_DEADLINE_MS = 10_000
+let pointLookupDeadlineMs = POINT_LOOKUP_DEADLINE_MS
+
+/** Test hook: shorten the deadline (null restores it). */
+export function __setPointLookupDeadlineForTest(ms: number | null): void {
+  pointLookupDeadlineMs = ms ?? POINT_LOOKUP_DEADLINE_MS
+}
+
+/**
+ * One point lookup: the server first, then the local floor.
+ *
+ *  - The server ANSWERED (an entity, or a 404 as `undefined`): a miss stays
+ *    index-only (see `localLookupMany`) — a stale offline copy cannot bring
+ *    back what the server deleted.
+ *  - The server failed, or the deadline passed (its request aborted): the
+ *    local floor, as offline.
+ *  - The CALLER aborted (`caller`, e.g. the selection moved on): `undefined`
+ *    at once, the request aborted and the floor not asked — the answer is no
+ *    longer wanted. Resolved, never rejected: these callers leave rejections
+ *    unhandled (see `stopsFallback`).
+ */
+async function pointLookup<T>(
+  id: string,
+  server: (id: string, signal: AbortSignal) => Promise<T | undefined>,
+  index: (s: KvStore, id: string) => Promise<T | undefined>,
+  floor: (id: string) => Promise<T | undefined>,
+  caller?: AbortSignal,
+): Promise<T | undefined> {
+  if (caller?.aborted) return undefined
+  if (isServerReadModelEnabled() && (typeof navigator === 'undefined' || navigator.onLine)) {
+    try {
+      // Inside the try: a browser without AbortSignal.timeout/any takes the
+      // local floor instead of rejecting.
+      const deadline = AbortSignal.timeout(pointLookupDeadlineMs)
+      const remote = await server(id, caller ? AbortSignal.any([caller, deadline]) : deadline)
+      return remote ?? await index(store(), id)
+    } catch {
+      if (caller?.aborted) return undefined
+      // Offline-first fallback below.
+    }
+  }
+  return floor(id)
+}
 
 /**
  * The OFFLINE floor under the legacy index: the Worker model cache, but ONLY
@@ -172,6 +223,12 @@ async function localGroup(id: string): Promise<Group | undefined> {
   if (indexed) return indexed
   const entity = (await completeCopy([id], [])).entities.find((e) => e.id === id)
   return entity && !('type' in entity) ? entity as Group : undefined
+}
+
+async function localConnection(id: string): Promise<Connection | undefined> {
+  const indexed = await indexConnection(store(), id)
+  if (indexed) return indexed
+  return (await completeCopy([], [id])).connections.find((c) => c.id === id)
 }
 
 /** Test hook: back the paged query with an in-memory store (pass null to restore
@@ -365,33 +422,18 @@ export const pagedModelQuery: ModelQuery = {
   },
   incoming: (focusId) => indexIncoming(store(), focusId),
   outgoing: (focusId) => indexOutgoing(store(), focusId),
-  object: async (id) => {
+  object: (id) => {
     // Canvas drops and whole-model sidebars can reference an entity outside the
     // resident/indexed working set. Resolve it from the server tier first so the
     // caller can seed it into the editable window, then fall back offline.
-    if (isServerReadModelEnabled() && (typeof navigator === 'undefined' || navigator.onLine)) {
-      try {
-        const remote = await serverModelQuery.object(id)
-        // The server ANSWERED: a miss stays index-only (see localLookupMany).
-        return remote ?? await indexObject(store(), id)
-      } catch {
-        // Offline-first fallback below.
-      }
-    }
-    return localObject(id)
+    return pointLookup(id, serverObject, indexObject, localObject)
   },
-  group: async (id) => {
-    if (isServerReadModelEnabled() && (typeof navigator === 'undefined' || navigator.onLine)) {
-      try {
-        const remote = await serverModelQuery.group(id)
-        return remote ?? await indexGroup(store(), id)
-      } catch {
-        // Offline-first fallback below.
-      }
-    }
-    return localGroup(id)
-  },
-  connection: (id) => indexConnection(store(), id),
+  group: (id) => pointLookup(id, serverGroup, indexGroup, localGroup),
+  // The same ladder as `object`/`group`. The side panel resolves the
+  // connection selected on Model Connections or Dependencies through here, and
+  // a connection made elsewhere (a colleague's tab, the AI) is in no local
+  // index — index-only, it opened the diagram's settings instead.
+  connection: (id, signal) => pointLookup(id, serverConnection, indexConnection, localConnection, signal),
   connectionsMany: async (ids) => {
     // Same tiering as `lookupMany`: the server knows connections the local
     // index (a working set) may not; the index answers offline and fills gaps.

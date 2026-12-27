@@ -23,9 +23,11 @@ import { collectReadiness, readinessReport, routerReadinessReport, type Readines
 const here = dirname(fileURLToPath(import.meta.url))
 
 const healthy: ReadinessInputs = {
+  cellId: 'cell-a',
   database: true,
   automerge: true,
   readModel: true,
+  routes: true,
   shuttingDown: false,
   redis: { configured: true, required: true, reachable: true },
   renderCacheRedis: { configured: true, reachable: true },
@@ -38,9 +40,20 @@ describe('readinessReport (pure)', () => {
     expect(report.status).toBe(200)
     expect(report.body).toEqual({
       status: 'ready',
-      checks: { database: true, automerge: true, readModel: true, redis: true, renderCacheRedis: true, syncCellOwnership: true, syncCellConverged: true },
+      cellId: 'cell-a',
+      checks: { database: true, automerge: true, readModel: true, routes: true, redis: true, renderCacheRedis: true, syncCellOwnership: true, syncCellConverged: true },
       shuttingDown: false,
     })
+  })
+
+  it('says who answers, ready or not', async () => {
+    expect(readinessReport({ ...healthy, database: false }).body).toMatchObject({ status: 'not-ready', cellId: 'cell-a' })
+    const report = await collectReadiness({
+      ...healthy, cellId: 'cell-b', database: async () => true,
+      redis: { configured: false, required: false, reachable: async () => true },
+      renderCacheRedis: { configured: false, reachable: async () => true },
+    })
+    expect(report.body.cellId).toBe('cell-b')
   })
 
   it('D48: a REQUIRED Redis that does not answer makes the cell not ready, and the body says which check', () => {
@@ -102,17 +115,23 @@ describe('readinessReport (pure)', () => {
     expect(readinessReport({ ...healthy, database: false }).status).toBe(503)
     expect(readinessReport({ ...healthy, automerge: false }).status).toBe(503)
     expect(readinessReport({ ...healthy, readModel: false }).status).toBe(503)
+    // A cell whose routes were not all found in the shared table is
+    // about to refuse to start; it must not answer ready first.
+    expect(readinessReport({ ...healthy, routes: false }).status).toBe(503)
+    expect(readinessReport({ ...healthy, routes: false }).body.checks.routes).toBe(false)
   })
 })
 
 describe('collectReadiness (the probes)', () => {
   it('runs the probes, never lets one throw past the door, and keeps `null` for what is not configured', async () => {
     const report = await collectReadiness({
+      cellId: null,
       database: async () => true,
       redis: { configured: true, required: true, reachable: async () => { throw new Error('probe blew up') } },
       renderCacheRedis: { configured: false, reachable: async () => true },
       automerge: true,
       readModel: true,
+      routes: true,
       shuttingDown: false,
       ownership: null,
     })
@@ -122,13 +141,31 @@ describe('collectReadiness (the probes)', () => {
     expect(report.body.checks.syncCellOwnership).toBeNull()
   })
 
+  it('a cell whose routes were not read back is 503 through the probes too', async () => {
+    const report = await collectReadiness({
+      cellId: null,
+      database: async () => true,
+      redis: { configured: false, required: false, reachable: async () => true },
+      renderCacheRedis: { configured: false, reachable: async () => true },
+      automerge: true,
+      readModel: true,
+      routes: false,
+      shuttingDown: false,
+      ownership: null,
+    })
+    expect(report.status).toBe(503)
+    expect(report.body.checks.routes).toBe(false)
+  })
+
   it('a database probe that rejects is `false`, not a thrown 500', async () => {
     const report = await collectReadiness({
+      cellId: null,
       database: async () => { throw new Error('connection refused') },
       redis: { configured: false, required: false, reachable: async () => true },
       renderCacheRedis: { configured: false, reachable: async () => true },
       automerge: true,
       readModel: true,
+      routes: true,
       shuttingDown: false,
       ownership: null,
     })
@@ -141,11 +178,13 @@ describe('collectReadiness (the probes)', () => {
   it('an unconfigured Redis is not probed at all — the collector does not call `reachable`', async () => {
     let probed = 0
     await collectReadiness({
+      cellId: null,
       database: async () => true,
       redis: { configured: false, required: false, reachable: async () => { probed += 1; return true } },
       renderCacheRedis: { configured: false, reachable: async () => { probed += 1; return true } },
       automerge: true,
       readModel: true,
+      routes: true,
       shuttingDown: false,
       ownership: null,
     })
@@ -157,11 +196,13 @@ describe('collectReadiness (the probes)', () => {
     // rejections.
     const syncThrow = (() => { throw new Error('sync') }) as unknown as () => Promise<boolean>
     const report = await collectReadiness({
+      cellId: null,
       database: syncThrow,
       redis: { configured: true, required: true, reachable: syncThrow },
       renderCacheRedis: { configured: true, reachable: syncThrow },
       automerge: true,
       readModel: true,
+      routes: true,
       shuttingDown: false,
       ownership: null,
     })
@@ -175,11 +216,13 @@ describe('collectReadiness (the probes)', () => {
       const after = (ms: number) => () => new Promise<boolean>((settle) => setTimeout(() => settle(true), ms))
       let report: Awaited<ReturnType<typeof collectReadiness>> | null = null
       void collectReadiness({
+      cellId: null,
         database: after(100),
         redis: { configured: true, required: true, reachable: after(100) },
         renderCacheRedis: { configured: true, reachable: after(100) },
         automerge: true,
         readModel: true,
+        routes: true,
         shuttingDown: false,
         ownership: null,
       }).then((value) => { report = value })
@@ -194,12 +237,18 @@ describe('collectReadiness (the probes)', () => {
 })
 
 describe('routerReadinessReport (pure) — the owner-aware router answers the probe and its first routing load', () => {
-  const inputs = { partitionCount: 2, configuredGeneration: 'gen-1', effectiveGeneration: 'gen-1.ce1461953e2b8ac2', topologyGeneration: 'gen-1.ce1461953e2b8ac2', topology: { state: 'pending' }, routingLoaded: true, directory: { state: 'confirmed' } }
+  const inputs = { partitionCount: 2, configuredGeneration: 'gen-1', effectiveGeneration: 'gen-1.e49bb6c60e8bf816', topologyGeneration: 'gen-1.e49bb6c60e8bf816', topology: { state: 'pending' }, routingLoaded: true, directory: { state: 'confirmed' }, draining: false }
 
   it('Redis reachable → 200 with the probe in the body and the topology published beside it', () => {
     const report = routerReadinessReport({ ...inputs, reachable: true })
     expect(report.status).toBe(200)
-    expect(report.body).toEqual({ ready: true, checks: { redis: true, routingLoaded: true }, role: 'owner-aware-ws-router', partitionCount: 2, configuredGeneration: 'gen-1', effectiveGeneration: 'gen-1.ce1461953e2b8ac2', topologyGeneration: 'gen-1.ce1461953e2b8ac2', topology: { state: 'pending' }, directory: { state: 'confirmed' } })
+    expect(report.body).toEqual({ ready: true, checks: { redis: true, routingLoaded: true }, role: 'owner-aware-ws-router', partitionCount: 2, configuredGeneration: 'gen-1', effectiveGeneration: 'gen-1.e49bb6c60e8bf816', topologyGeneration: 'gen-1.e49bb6c60e8bf816', topology: { state: 'pending' }, directory: { state: 'confirmed' }, draining: false })
+  })
+
+  it('a router that is leaving says 503 while everything it uses still answers', () => {
+    const report = routerReadinessReport({ ...inputs, reachable: true, draining: true })
+    expect(report.status).toBe(503)
+    expect(report.body).toMatchObject({ ready: false, checks: { redis: true, routingLoaded: true }, draining: true })
   })
 
   it('D48: Redis unreachable → 503, whatever the topology says — a QA mutant that ignored the probe survived the source pin alone', () => {
@@ -305,6 +354,7 @@ describe('a cell whose Redis went silent after connecting (the paused-container 
     renderCacheRedis: { configured: false, reachable: async () => true },
     automerge: true,
     readModel: true,
+    routes: true,
     shuttingDown: false,
     ownership: null,
   })
@@ -427,11 +477,13 @@ describe('the two readiness doors use this module and the probe', () => {
   it('index.ts answers /api/ready from collectReadiness with EVERY gate wired — both Redis runtimes probed, the database asked, ownership and shutdown carried', () => {
     const handler = indexSource.match(/app\.get\('\/api\/ready',[\s\S]*?\n\}\)\n/)?.[0] ?? ''
     expect(handler).toMatch(/const report = await collectReadiness\(\{/)
+    expect(handler).toMatch(/cellId: announcedCellId/)
     expect(handler).toMatch(/database: \(\) => pool\.query\('SELECT 1'\)/)
     expect(handler).toMatch(/redis: readinessSourceOf\(redisRuntime\)/)
     expect(handler).toMatch(/renderCacheRedis: readinessSourceOf\(redisRenderCacheRuntime\)/)
     expect(handler).toMatch(/automerge: readiness\.automerge/)
     expect(handler).toMatch(/readModel: readiness\.readModel/)
+    expect(handler).toMatch(/routes: readiness\.routes/)
     expect(handler).toMatch(/shuttingDown: readiness\.shuttingDown/)
     expect(handler).toMatch(/ownership: syncCellOwnership\?\.readSnapshot\(\) \?\? null/)
     expect(handler).toMatch(/res\.status\(report\.status\)\.json\(report\.body\)/)

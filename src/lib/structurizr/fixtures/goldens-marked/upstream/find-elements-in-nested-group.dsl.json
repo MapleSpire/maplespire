@@ -1,0 +1,107 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "id" : "1",
+      "name" : "User 1",
+      "properties" : {
+        "structurizr.dsl.identifier" : "user1",
+        "maplespire.at.0" : "upstream/find-elements-in-nested-group.dsl:8"
+      },
+      "relationships" : [ {
+        "description" : "Uses",
+        "destinationId" : "3",
+        "id" : "6",
+        "properties" : {
+          "maplespire.at.6" : "upstream/find-elements-in-nested-group.dsl:26"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Uses",
+        "destinationId" : "4",
+        "id" : "7",
+        "properties" : {
+          "maplespire.at.6" : "upstream/find-elements-in-nested-group.dsl:26"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Uses",
+        "destinationId" : "5",
+        "id" : "8",
+        "properties" : {
+          "maplespire.at.6" : "upstream/find-elements-in-nested-group.dsl:26"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Person"
+    }, {
+      "id" : "2",
+      "name" : "User 2",
+      "properties" : {
+        "structurizr.dsl.identifier" : "user2",
+        "maplespire.at.1" : "upstream/find-elements-in-nested-group.dsl:9"
+      },
+      "relationships" : [ {
+        "description" : "Uses",
+        "destinationId" : "3",
+        "id" : "9",
+        "properties" : {
+          "maplespire.at.8" : "upstream/find-elements-in-nested-group.dsl:30"
+        },
+        "sourceId" : "2",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Person"
+    } ],
+    "properties" : {
+      "structurizr.groupSeparator" : "/"
+    },
+    "softwareSystems" : [ {
+      "documentation" : { },
+      "group" : "Department 1/Team 1",
+      "id" : "3",
+      "name" : "A",
+      "properties" : {
+        "maplespire.at.7" : "upstream/find-elements-in-nested-group.dsl:29",
+        "maplespire.at.5" : "upstream/find-elements-in-nested-group.dsl:25",
+        "maplespire.at.2" : "upstream/find-elements-in-nested-group.dsl:13"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "group" : "Department 1/Team 2",
+      "id" : "4",
+      "name" : "B",
+      "properties" : {
+        "maplespire.at.3" : "upstream/find-elements-in-nested-group.dsl:17",
+        "maplespire.at.5" : "upstream/find-elements-in-nested-group.dsl:25"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "group" : "Department 1/Team 3",
+      "id" : "5",
+      "name" : "C",
+      "properties" : {
+        "maplespire.at.4" : "upstream/find-elements-in-nested-group.dsl:21",
+        "maplespire.at.5" : "upstream/find-elements-in-nested-group.dsl:25"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

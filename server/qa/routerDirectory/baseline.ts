@@ -120,6 +120,8 @@ async function seed(): Promise<void> {
     CREATE TABLE versions (
       id TEXT PRIMARY KEY,
       landscape_id TEXT NOT NULL REFERENCES landscapes(id) ON DELETE CASCADE,
+      parent_version_id TEXT,
+      kind TEXT NOT NULL DEFAULT 'version',
       status TEXT NOT NULL DEFAULT 'active',
       base_manifest JSONB
     );

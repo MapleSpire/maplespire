@@ -116,6 +116,8 @@ export interface ModelCacheDiagramListPage {
   coverage: OfflineCoverage
   /** When the copy was promoted (epoch ms), if known. */
   completedAt?: number
+  /** The copy is known not to match the server any more. */
+  outdated?: true
   /** Of the request's `probeIds`, those the copy holds (whatever the filter):
    * lets the page count the cards it has that the copy does not. */
   probePresent: string[]
@@ -130,7 +132,7 @@ export interface ModelCacheDiagramManifest {
 
 export type ModelReadCacheRequest =
   | { id: number; op: 'activateGeneration'; workspaceKey: string; generation: number; serverGeneration: number; coverage: OfflineCoverage; pinned?: boolean; preserveFull?: boolean }
-  | { id: number; op: 'beginOfflineDownload'; workspaceKey: string; generation: number; serverGeneration: number; pinned: boolean; ownerId: string }
+  | { id: number; op: 'beginOfflineDownload'; workspaceKey: string; serverGeneration: number; mark?: string; baseServerGeneration?: number; pinned: boolean; ownerId: string }
   | { id: number; op: 'upsertObjects'; workspaceKey: string; generation: number; items: CachedModelEntityInput[]; assumeAbsent?: boolean; downloadCheckpoint?: ModelCacheOfflineDownloadCheckpoint }
   | { id: number; op: 'upsertConnections'; workspaceKey: string; generation: number; items: CachedConnectionInput[]; assumeAbsent?: boolean; downloadCheckpoint?: ModelCacheOfflineDownloadCheckpoint }
   | { id: number; op: 'upsertDiagramManifests'; workspaceKey: string; generation: number; items: CachedDiagramManifestInput[]; downloadCheckpoint?: ModelCacheOfflineDownloadCheckpoint }
@@ -143,14 +145,18 @@ export type ModelReadCacheRequest =
   | { id: number; op: 'getDiagramManifest'; workspaceKey: string; diagramId: string }
   | { id: number; op: 'listDiagramManifestIds'; workspaceKey: string }
   | { id: number; op: 'deleteEntities'; workspaceKey: string; generation?: number; objectIds?: string[]; connectionIds?: string[]; diagramIds?: string[]; dropRenders?: boolean }
-  | { id: number; op: 'commitServerGeneration'; workspaceKey: string; serverGeneration: number }
+  | { id: number; op: 'commitServerGeneration'; workspaceKey: string; serverGeneration: number; activeGeneration: number }
+  | { id: number; op: 'announceIncrement'; workspaceKey: string; activeGeneration: number; from: number; readMark: string | undefined; readUpTo: number; mark?: string }
+  | { id: number; op: 'dropReplacedCopies'; workspaceKey: string }
+  | { id: number; op: 'markCopyOutdated'; workspaceKey: string; activeGeneration: number }
+  | { id: number; op: 'documentsPublished'; workspaceKey: string; stage: string }
   | { id: number; op: 'putDiagramRender'; record: CachedDiagramRenderRecord }
   | { id: number; op: 'getDiagramRender'; workspaceKey: string; diagramId: string; generation?: number; allowLatest?: boolean }
   | { id: number; op: 'buildDiagramRender'; workspaceKey: string; diagramId: string }
   | { id: number; op: 'getEntities'; workspaceKey: string; ids: string[]; connectionIds: string[] }
   | { id: number; op: 'setOfflineDownloadState'; workspaceKey: string; ownerId: string; status: Exclude<OfflineDownloadStatus, 'running'>; errorCode?: string; errorMessage?: string }
   | { id: number; op: 'completeOfflineDownload'; workspaceKey: string; ownerId: string; generation: number }
-  | { id: number; op: 'discardOfflineDownload'; workspaceKey: string }
+  | { id: number; op: 'discardOfflineDownload'; workspaceKey: string; keepJob?: true }
   | { id: number; op: 'setWorkspacePolicy'; workspaceKey: string; pinned: boolean }
   | { id: number; op: 'evictDerived'; bytesToFree: number; protectWorkspaceKey?: string; maxGenerations?: number }
   | { id: number; op: 'storageStatus'; workspaceKey?: string }
@@ -170,6 +176,8 @@ export type ModelReadCacheResponse =
 
 export interface ModelReadCacheApi {
   activateGeneration(input: Omit<Extract<ModelReadCacheCommand, { op: 'activateGeneration' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<ModelCacheWorkspaceMeta>
+  /** The returned `offlineDownload.generation` is the key to write the rows
+   * under, never the server's generation. */
   beginOfflineDownload(input: Omit<Extract<ModelReadCacheCommand, { op: 'beginOfflineDownload' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<ModelCacheWorkspaceMeta>
   upsertObjects(input: Omit<Extract<ModelReadCacheCommand, { op: 'upsertObjects' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<{ count: number }>
   upsertConnections(input: Omit<Extract<ModelReadCacheCommand, { op: 'upsertConnections' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<{ count: number }>
@@ -186,6 +194,19 @@ export interface ModelReadCacheApi {
   listDiagramManifestIds(input: Omit<Extract<ModelReadCacheCommand, { op: 'listDiagramManifestIds' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<{ generation: number; ids: string[] }>
   deleteEntities(input: Omit<Extract<ModelReadCacheCommand, { op: 'deleteEntities' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<{ objectsDeleted: number; connectionsDeleted: number; diagramsDeleted: number }>
   commitServerGeneration(input: Omit<Extract<ModelReadCacheCommand, { op: 'commitServerGeneration' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<ModelCacheWorkspaceMeta>
+  /** Before the rows of an increment are written, says which point of the
+   * server's history they come from. `accepted: false` = the copy has been
+   * replaced, flagged, advanced past `from`, or given another mark than
+   * `readMark` since: nothing may be written. */
+  announceIncrement(input: Omit<Extract<ModelReadCacheCommand, { op: 'announceIncrement' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<{ accepted: boolean }>
+  /** Deletes every row of the workspace that belongs neither to the active
+   * copy nor to the current download. */
+  dropReplacedCopies(input: Omit<Extract<ModelReadCacheCommand, { op: 'dropReplacedCopies' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<{ dropped: number[] }>
+  /** Flags the complete copy stored under `activeGeneration`, if it is still
+   * the active one (`marked: false` = another tab has replaced it). */
+  markCopyOutdated(input: Omit<Extract<ModelReadCacheCommand, { op: 'markCopyOutdated' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<{ marked: boolean }>
+  /** The DiagramDocs of `stage` are in place. */
+  documentsPublished(input: Omit<Extract<ModelReadCacheCommand, { op: 'documentsPublished' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<ModelCacheWorkspaceMeta>
   putDiagramRender(input: Omit<Extract<ModelReadCacheCommand, { op: 'putDiagramRender' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<{ stored: true }>
   getDiagramRender(input: Omit<Extract<ModelReadCacheCommand, { op: 'getDiagramRender' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<CachedDiagramRenderRecord | null>
   buildDiagramRender(input: Omit<Extract<ModelReadCacheCommand, { op: 'buildDiagramRender' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<CachedDiagramRenderRecord | null>
@@ -194,6 +215,7 @@ export interface ModelReadCacheApi {
   getEntities(input: Omit<Extract<ModelReadCacheCommand, { op: 'getEntities' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<ModelCacheEntities>
   setOfflineDownloadState(input: Omit<Extract<ModelReadCacheCommand, { op: 'setOfflineDownloadState' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<ModelCacheWorkspaceMeta>
   completeOfflineDownload(input: Omit<Extract<ModelReadCacheCommand, { op: 'completeOfflineDownload' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<ModelCacheWorkspaceMeta>
+  /** `keepJob`: only its rows go; it stays as a failure, to begin again from the first page. */
   discardOfflineDownload(input: Omit<Extract<ModelReadCacheCommand, { op: 'discardOfflineDownload' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<{ discarded: boolean }>
   setWorkspacePolicy(input: Omit<Extract<ModelReadCacheCommand, { op: 'setWorkspacePolicy' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<ModelCacheWorkspaceMeta>
   evictDerived(input: Omit<Extract<ModelReadCacheCommand, { op: 'evictDerived' }>, 'id' | 'op'>, signal?: AbortSignal): Promise<ModelCacheEvictionResult>

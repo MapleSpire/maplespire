@@ -1,0 +1,4 @@
+{
+  "error" : "Extends via HTTPS are not permitted (feature structurizr.feature.dsl.https is not enabled) at line 1 of <corpus>/upstream/extend/extend-workspace-from-json-url.dsl: workspace extends https://raw.githubusercontent.com/structurizr/dsl/master/src/test/dsl/extend/workspace.json {",
+  "line" : 1
+}

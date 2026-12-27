@@ -20,6 +20,8 @@ import {
   installDefaultVersionRepointHandler,
 } from './defaultVersionRepoint.js'
 import { MAX_ROUTE_BURST_CACHE_TTL_MS } from './workspaceRoute.js'
+import { decode } from 'cbor-x'
+import { WORKSPACE_REPOINTED_TYPE } from './repointAnnouncement.js'
 import type { WorkspaceKey } from '../rbac/docScope.js'
 
 interface ArmedTimer {
@@ -32,8 +34,9 @@ interface ArmedTimer {
   fired: boolean
 }
 
-function harness(options: { invalidated?: number; drained?: number; owns?: boolean } = {}) {
+function harness(options: { invalidated?: number; drained?: number; owns?: boolean; announced?: number; announceThrows?: boolean } = {}) {
   const invalidations: string[] = []
+  const announcements: { workspace: WorkspaceKey; frame: Record<string, unknown> }[] = []
   const drains: { workspace: WorkspaceKey; reason: string }[] = []
   const logs: Record<string, unknown>[] = []
   const timers: ArmedTimer[] = []
@@ -48,6 +51,12 @@ function harness(options: { invalidated?: number; drained?: number; owns?: boole
       invalidations.push(`drain:${workspace.landscapeId}/${workspace.versionId}`)
       drains.push({ workspace, reason })
       return options.drained ?? 0
+    },
+    announceSockets: (workspace, frame) => {
+      invalidations.push(`announce:${workspace.landscapeId}/${workspace.versionId}`)
+      if (options.announceThrows) throw new Error('registry is gone')
+      announcements.push({ workspace, frame: decode(frame) as Record<string, unknown> })
+      return options.announced ?? 0
     },
     owns: () => options.owns ?? true,
     log: (line) => { logs.push(JSON.parse(line) as Record<string, unknown>) },
@@ -66,7 +75,7 @@ function harness(options: { invalidated?: number; drained?: number; owns?: boole
       timer.run()
     }
   }
-  return { handler, invalidations, drains, logs, timers, elapse }
+  return { handler, invalidations, drains, logs, timers, elapse, announcements }
 }
 
 describe('the residual delay', () => {
@@ -113,7 +122,7 @@ describe('createDefaultVersionRepointHandler', () => {
   it('invalidates the repointed landscape, and only it', () => {
     const { handler, invalidations } = harness()
     handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V2' })
-    expect(invalidations).toEqual(['L1'])
+    expect(invalidations.filter((entry) => !entry.startsWith('announce:'))).toEqual(['L1'])
   })
 
   it('does nothing at all when the named version is already the default', () => {
@@ -169,7 +178,7 @@ describe('the drain', () => {
     const { handler, invalidations, elapse } = harness()
     handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V2' })
     elapse()
-    expect(invalidations).toEqual(['L1', 'drain:L1/V1'])
+    expect(invalidations).toEqual(['L1', 'announce:L1/V1', 'drain:L1/V1'])
   })
 
   it('carries a reason a browser console can attribute', () => {
@@ -222,7 +231,7 @@ describe('the drain', () => {
   })
 
   it('reports the count as a fact of its own, on its own line', () => {
-    const { handler, logs, elapse } = harness({ invalidated: 3, drained: 5 })
+    const { handler, logs, elapse } = harness({ invalidated: 3, drained: 5, announced: 4 })
     handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V2' })
 
     expect(logs).toEqual([{
@@ -231,6 +240,10 @@ describe('the drain', () => {
       previousVersionId: 'V1',
       versionId: 'V2',
       invalidatedRoutes: 3,
+      // Not deferred: the announcement went out while this line was written.
+      announcedSockets: 4,
+      announceError: null,
+      announceSkipped: null,
       // Deferred: this line reports what was ARMED and must not imply a count
       // it cannot know yet.
       drainArmed: true,
@@ -279,6 +292,80 @@ describe('the drain', () => {
       drainedSockets: 0,
       error: 'registry is gone',
     })
+  })
+})
+
+describe('the announcement', () => {
+  it('goes out AT ONCE, while the drain is still only armed', () => {
+    // The whole point of the announcement: the tab is told on the socket it already has,
+    // not ~6 s later by the binding of its next one.
+    const { handler, announcements, drains, timers } = harness()
+    handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V2' })
+    expect(announcements).toHaveLength(1)
+    expect(drains).toEqual([])
+    expect(timers).toHaveLength(1)
+  })
+
+  it('reaches the sockets of the version LEFT and names both versions and the window', () => {
+    const { handler, announcements } = harness()
+    handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V2' })
+    expect(announcements[0].workspace).toEqual({ landscapeId: 'L1', versionId: 'V1' })
+    expect(announcements[0].frame).toEqual({
+      type: WORKSPACE_REPOINTED_TYPE,
+      landscapeId: 'L1',
+      previousVersionId: 'V1',
+      versionId: 'V2',
+      // The bound the drain waits out, not a second number that could drift.
+      settleMs: REPOINT_RESIDUAL_DRAIN_DELAY_MS,
+    })
+  })
+
+  it('follows the invalidation: a tab told first could reconnect into the stale alias', () => {
+    const { handler, invalidations } = harness()
+    handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V2' })
+    expect(invalidations).toEqual(['L1', 'announce:L1/V1'])
+  })
+
+  it('is NOT sent for a change whose commit answer was lost, which is still drained', () => {
+    // The database may still name V1: announced, every alias tab would sit
+    // detached for the whole window asking for a V2 that may never come.
+    const { handler, announcements, timers, drains, elapse, logs } = harness({ drained: 3 })
+    handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V2', confirmed: false })
+    expect(announcements).toEqual([])
+    expect(timers).toHaveLength(1)
+    expect(logs[0]).toMatchObject({ announcedSockets: 0, announceSkipped: 'unconfirmed', drainArmed: true })
+    elapse()
+    expect(drains).toEqual([{ workspace: { landscapeId: 'L1', versionId: 'V1' }, reason: expect.any(String) }])
+    // Control: the same change, confirmed, is announced.
+    const confirmed = harness()
+    confirmed.handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V2', confirmed: true })
+    expect(confirmed.announcements).toHaveLength(1)
+    expect(confirmed.logs[0]).toMatchObject({ announceSkipped: null })
+  })
+
+  it('is not sent when there was no previous default, nor when nothing moved', () => {
+    const { handler, announcements } = harness()
+    handler({ landscapeId: 'L1', previousVersionId: null, versionId: 'V1' })
+    handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V1' })
+    expect(announcements).toEqual([])
+  })
+
+  it('is sent again for every change, even one that restarts the drain', () => {
+    const { handler, announcements, timers } = harness()
+    handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V2' })
+    handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V3' })
+    expect(announcements.map((a) => a.frame.versionId)).toEqual(['V2', 'V3'])
+    expect(timers.filter((timer) => !timer.cancelled)).toHaveLength(1)
+  })
+
+  it('that throws is logged, and the drain is armed all the same: it is the safety net', () => {
+    const { handler, logs, timers, drains, elapse } = harness({ announceThrows: true, drained: 2 })
+    expect(() => handler({ landscapeId: 'L1', previousVersionId: 'V1', versionId: 'V2' })).not.toThrow()
+    expect(logs[0].announcedSockets).toBe(0)
+    expect(logs[0].announceError).toBe('registry is gone')
+    expect(timers).toHaveLength(1)
+    elapse()
+    expect(drains).toHaveLength(1)
   })
 })
 

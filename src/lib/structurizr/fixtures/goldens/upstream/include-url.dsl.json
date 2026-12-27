@@ -1,0 +1,4 @@
+{
+  "error" : "Includes via HTTPS are not permitted (feature structurizr.feature.dsl.https is not enabled) at line 4 of <corpus>/upstream/include-url.dsl: !include https://raw.githubusercontent.com/structurizr/java/refs/heads/master/structurizr-dsl/src/test/resources/dsl/include/model.dsl",
+  "line" : 4
+}

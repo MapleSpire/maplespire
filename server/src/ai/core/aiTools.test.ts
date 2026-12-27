@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { describe, expect, it, vi } from 'vitest'
-import { Repo } from '@automerge/automerge-repo'
+import { Repo, type AutomergeUrl } from '@automerge/automerge-repo'
 import type { Pool } from 'pg'
 import { z } from 'zod'
 import { ModelSession, findDiagram } from './modelOps.js'
@@ -27,6 +27,7 @@ import {
 } from './toolRegistry.js'
 import { splitMcpArgs } from './mcpArgs.js'
 import { objects } from './tools/shapes.js'
+import { OVERLAY_SEGMENT_SIZE } from '../../overlaySegments.js'
 
 /**
  * Shared-core tool tests against a REAL in-memory Automerge repo (fixture
@@ -69,6 +70,7 @@ interface Seed {
     type?: string
     objectIds?: string[]
     connectionIds?: string[]
+    groupIds?: string[]
     layouts?: Record<string, unknown>
     comments?: Record<string, unknown>
     flows?: Record<string, unknown>
@@ -90,14 +92,14 @@ async function seedMonolith(repo: Repo, seed: Seed): Promise<string> {
   for (const d of seed.diagrams ?? []) {
     const doc = repo.create<Record<string, unknown>>({
       name: d.name, type: d.type ?? 'context',
-      objectIds: d.objectIds ?? [], connectionIds: d.connectionIds ?? [], groupIds: [],
+      objectIds: d.objectIds ?? [], connectionIds: d.connectionIds ?? [], groupIds: d.groupIds ?? [],
       layouts: d.layouts ?? {}, flows: d.flows ?? {}, comments: d.comments ?? {}, checkpoints: [],
       ...(d.parentObjectId ? { parentObjectId: d.parentObjectId } : {}),
     })
     await doc.whenReady()
     reg[d.id] = {
       id: d.id, name: d.name, type: d.type ?? 'context', docUrl: doc.url,
-      objectIds: d.objectIds ?? [], connectionIds: d.connectionIds ?? [], groupIds: [],
+      objectIds: d.objectIds ?? [], connectionIds: d.connectionIds ?? [], groupIds: d.groupIds ?? [],
       ...(d.parentObjectId ? { parentObjectId: d.parentObjectId } : {}),
     }
   }
@@ -782,6 +784,41 @@ describe('write tools (sharded model)', () => {
     const after = (await executeAiTool(ctx, 'list_model_objects', {})) as { total: number }
     expect(after.total).toBe(2)
   })
+
+  // The head-write rule changed the static plane only (`staticHeadWrite.ts`).
+  it('ordinary workspace: no batch id, no merge base, and a full head still makes the write create the next one', async () => {
+    type Head = { objects: Record<string, { name?: string }>; writeBatchIds?: string[]; forwardedBatchIds?: string[] }
+    const repo = new Repo({})
+    const rootUrl = await seedSharded(repo, { a: obj('a', 'A') })
+    const root = await repo.find<{ modelMetaUrl: string }>(rootUrl as AutomergeUrl)
+    const meta = await repo.find<{ objectShardUrls: string[]; editsObjectShardUrl?: string }>(root.doc()!.modelMetaUrl as AutomergeUrl)
+    const head = repo.create<Head>({ objects: {}, writeBatchIds: ['from-a-browser'] })
+    meta.change((doc) => { doc.objectShardUrls.push(head.url); doc.editsObjectShardUrl = head.url })
+    const ctx = ctxFor(repo, rootUrl) // its `db` is null: a query would throw
+
+    await executeAiTool(ctx, 'update_model_object', { id: 'a', name: 'A2' })
+    expect(meta.doc()!.editsObjectShardUrl).toBe(head.url)
+    expect(head.doc()).toMatchObject({ objects: { a: { name: 'A2' } }, writeBatchIds: ['from-a-browser'] })
+    expect(head.doc()).not.toHaveProperty('forwardedBatchIds')
+
+    head.change((doc) => { for (let i = 0; i < OVERLAY_SEGMENT_SIZE; i += 1) doc.objects[`f${i}`] = { name: `F${i}` } })
+    const { created } = (await executeAiTool(ctx, 'create_model_object', { type: 'app', name: 'Next' })) as { created: { id: string } }
+    expect(head.doc()!.objects[created.id]).toBeUndefined()
+    expect(meta.doc()!.editsObjectShardUrl).not.toBe(head.url)
+    const next = await repo.find<Head>(meta.doc()!.editsObjectShardUrl as AutomergeUrl)
+    expect(next.doc()!.objects[created.id]?.name).toBe('Next')
+    expect(next.doc()).not.toHaveProperty('forwardedBatchIds')
+  })
+
+  it('static workspace with no overlay head yet: the write makes one, as before', async () => {
+    const repo = new Repo({})
+    const rootUrl = await seedSharded(repo, { a: obj('a', 'A') })
+    const root = await repo.find<{ registrySummaryOnly?: boolean }>(rootUrl as AutomergeUrl)
+    root.change((doc) => { doc.registrySummaryOnly = true })
+    await executeAiTool(ctxFor(repo, rootUrl), 'update_model_object', { id: 'a', name: 'A2' })
+    const { objects: after } = await new ModelSession(repo, rootUrl).snapshot()
+    expect((after as Record<string, { name?: string }>).a?.name).toBe('A2')
+  })
 })
 
 describe('icons, groups, domains, audit', () => {
@@ -1247,6 +1284,71 @@ describe('icons, groups, domains, audit', () => {
     expect(warnKinds).toContain('connection-unlabeled') // cpc has no label
   })
 
+  it('a connection can end on a group: created, shown, named, valid', async () => {
+    const repo = new Repo({})
+    const rootUrl = await seedMonolith(repo, {
+      ...richSeed,
+      groups: {
+        primary: { id: 'primary', name: 'Primary DB', objectIds: [], tagAssignments: {}, tagOrder: [] },
+        standby: { id: 'standby', name: 'Standby DB', objectIds: [], tagAssignments: {}, tagOrder: [] },
+        orphanBoundary: { id: 'orphanBoundary', name: 'Orphan', parentObjectId: 'gone', objectIds: [], tagAssignments: {}, tagOrder: [] },
+        boundary: { id: 'boundary', name: 'Payments boundary', parentObjectId: 'sysA', objectIds: ['appA1'], tagAssignments: {}, tagOrder: [] },
+      },
+      diagrams: [
+        ...richSeed.diagrams!,
+        { id: 'D2', name: 'Deployment', objectIds: ['sysB'], groupIds: ['primary', 'standby'] },
+      ],
+      connections: { ...richSeed.connections, old: { id: 'old', fromId: 'sysB', toId: 'boundary', type: 'solid', kind: 'direct' } },
+    })
+    const ctx = ctxFor(repo, rootUrl)
+    const made = (await executeAiTool(ctx, 'create_connection', { fromId: 'primary', toId: 'standby', label: 'replicates to' })) as {
+      created: { id: string; from: string; to: string }
+      addedToDiagrams: { id: string }[]
+    }
+    expect(made.created).toMatchObject({ from: 'Primary DB', to: 'Standby DB' })
+    expect(made.addedToDiagrams.map((d) => d.id)).toEqual(['D2'])
+
+    await executeAiTool(ctx, 'update_connection', { id: made.created.id, toId: 'sysB' })
+    await executeAiTool(ctx, 'update_connection', { id: made.created.id, toId: 'standby', fromId: 'sysB' })
+    await executeAiTool(ctx, 'update_connection', { id: made.created.id, fromId: 'primary' })
+    // Taken off the diagram, then put back on it.
+    await executeAiTool(ctx, 'update_diagram', { id: 'D2', removeConnectionIds: [made.created.id] })
+    await executeAiTool(ctx, 'update_diagram', { id: 'D2', addConnectionIds: [made.created.id] })
+
+    // Taken off with one of its frames; still in the model.
+    await executeAiTool(ctx, 'update_group', { id: 'primary', removeFromDiagramId: 'D2' })
+    const after = await ctx.session.snapshot()
+    expect(after.diagrams.D2.detail?.connectionIds).toEqual([])
+    expect(Object.keys(after.connections)).toContain(made.created.id)
+
+    // An object leaving in the same call is no longer an end there.
+    const mixed = (await executeAiTool(ctx, 'create_connection', { fromId: 'sysB', toId: 'standby', addToDiagramId: 'D2' })) as { created: { id: string } }
+    await expect(executeAiTool(ctx, 'update_diagram', { id: 'D2', removeObjectIds: ['sysB'], addConnectionIds: [mixed.created.id] })).rejects.toThrow(/not both on the diagram/)
+
+    // A system's own boundary is that system.
+    await expect(executeAiTool(ctx, 'create_connection', { fromId: 'primary', toId: 'boundary' })).rejects.toThrow(/use its id "sysA"/)
+    // The boundary of a system that is gone is a plain frame.
+    await executeAiTool(ctx, 'create_connection', { fromId: 'primary', toId: 'orphanBoundary' })
+    // An end already there is not refused when it is sent again.
+    await executeAiTool(ctx, 'update_connection', { id: 'old', toId: 'boundary', label: 'said again' })
+    await expect(executeAiTool(ctx, 'create_connection', { fromId: 'primary', toId: 'ghost' })).rejects.toThrow(/no model object or group/)
+
+    const lint = async () => ((await executeAiTool(ctx, 'validate_architecture', {})) as { errors: { kind: string; ids: string[] }[] })
+      .errors.filter((e) => e.kind === 'connection-dangling').flatMap((e) => e.ids)
+    expect(await lint()).toEqual([])
+  })
+
+  it('validate_architecture still reports a connection whose end is neither an object nor a group', async () => {
+    const repo = new Repo({})
+    const rootUrl = await seedMonolith(repo, {
+      ...richSeed,
+      groups: { g1: { id: 'g1', name: 'Zone', objectIds: [], tagAssignments: {}, tagOrder: [] } },
+      connections: { lost: { id: 'lost', fromId: 'g1', toId: 'ghost', type: 'solid', kind: 'direct' } },
+    })
+    const { errors } = (await executeAiTool(ctxFor(repo, rootUrl), 'validate_architecture', {})) as { errors: { kind: string; ids: string[] }[] }
+    expect(errors.filter((e) => e.kind === 'connection-dangling').flatMap((e) => e.ids)).toEqual(['lost'])
+  })
+
   it('audit_model_completeness reports per-entity gaps', async () => {
     const repo = new Repo({})
     const rootUrl = await seedMonolith(repo, richSeed)
@@ -1272,6 +1374,27 @@ describe('icons, groups, domains, audit', () => {
     expect(audit.summary.connectionsUnlabeled).toBe(0)
     // the icon-less group is flagged
     expect(audit.groups.some((g) => g.missing.includes('icon'))).toBe(true)
+  })
+})
+
+describe('the routes of a diagram\'s lines', () => {
+  it('a deleted connection takes its route along, and no other', async () => {
+    const repo = new Repo({})
+    const rootUrl = await seedMonolith(repo, richSeed)
+    const ctx = ctxFor(repo, rootUrl)
+    const connect = async (label: string) => ((await executeAiTool(ctx, 'create_connection', {
+      fromId: 'sysA', toId: 'sysB', label,
+    })) as { created: { id: string } }).created.id
+    const [kept, dropped] = [await connect('kept'), await connect('dropped')]
+    const id = ((await executeAiTool(ctx, 'create_diagram', {
+      name: 'Flat', type: 'context', objectIds: ['sysA', 'sysB'], connectionIds: [kept, dropped],
+    })) as { created: { id: string } }).created.id
+    const found = (await findDiagram(repo as unknown as Parameters<typeof findDiagram>[0], rootUrl, id))!
+    const handle = await repo.find<Record<string, unknown>>(found.stub.docUrl as AutomergeUrl)
+    handle.change((d) => { d[`route:${kept}`] = { fromAnchor: 1 }; d[`route:${dropped}`] = { fromAnchor: 2 }; d[`route3d:${dropped}`] = {} })
+    await executeAiTool(ctx, 'delete_connection', { id: dropped })
+    expect(handle.doc()).toHaveProperty([`route:${kept}`], { fromAnchor: 1 })
+    expect(Object.keys(handle.doc()!).filter((key) => key.includes(dropped))).toEqual([])
   })
 })
 

@@ -23,7 +23,7 @@ const valid = () => ({
   SYNC_CELL_PLACEMENT_PROPOSER_DATABASE_URL: 'postgres://proposer:fixture@127.0.0.1:5498/test',
   SYNC_CELL_PLACEMENT_PROPOSER_ROLE: 'proposer',
   SYNC_CELL_PLACEMENT_PROPOSER_SCHEMA: 'test_fixture',
-  SYNC_CELL_PLACEMENT_PROPOSER_TOPOLOGY: 'v1.ce1461953e2b8ac2|2|v1|mode=placed|reserved=',
+  SYNC_CELL_PLACEMENT_PROPOSER_TOPOLOGY: 'v1.e49bb6c60e8bf816|2|v1|mode=placed|reserved=',
 })
 afterEach(() => { vi.restoreAllMocks() })
 describe('dedicated proposer executable configuration', () => {

@@ -1109,6 +1109,9 @@
           "automerge_document_workspace",
           "automerge_storage",
           "landscapes",
+          "read_model_adopt_watermarks",
+          "read_model_document_watermarks",
+          "read_model_incomplete_documents",
           "read_model_projection_state",
           "scopes",
           "versions"
@@ -1116,7 +1119,7 @@
       },
       "count": 3,
       "since": "2026-12-14",
-      "why": "Org health rollup joins scopes/landscapes/versions with projection and storage; scatter-gather after the split."
+      "why": "Org health rollup joins scopes/landscapes/versions with projection and storage; scatter-gather after the split. 2026-12-23 adds read_model_incomplete_documents to the same three statements: CELL, read beside the projection state it explains, so it moves with that half. 2026-12-25 adds the two certificate tables, for the same reason."
     },
     {
       "rule": "fk",
@@ -2180,6 +2183,59 @@
       "count": 1,
       "since": "2026-12-14",
       "why": "Append-only triggers looped over technology_revisions, technology_redirects and technology_audit (GLOBAL); read by hand on 2026-12-14: technology_immutable_row() only raises."
+    },
+    {
+      "rule": "mix",
+      "file": "server/src/readModel/incompleteDocumentGauge.ts",
+      "key": {
+        "tables": [
+          "read_model_incomplete_documents",
+          "versions"
+        ]
+      },
+      "count": 2,
+      "since": "2026-12-23",
+      "why": "The gauge and `--list`, which names what the gauge counts, leave out the incidents of deleted versions (the incidents have no foreign key to the catalogue). Same coupling as the epoch stuck-row sampler; scatter-gather after the split."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/maintenance/checkStoredDocuments.ts",
+      "key": {
+        "probe": "to_regclass:(computed)"
+      },
+      "count": 1,
+      "since": "2026-12-23",
+      "why": "Reviewed one by one (2026-12-23): the probe inside the `exists` helper itself, counted once where it is written; its two calls carry their own entry under via:exists."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/maintenance/checkStoredDocuments.ts",
+      "key": {
+        "probe": "via:exists"
+      },
+      "count": 2,
+      "since": "2026-12-23",
+      "why": "Reviewed one by one (2026-12-23): the check runs BEFORE an upgrade, on a schema an older version made. Both tables are CELL, like automerge_storage, which the check reads first and without a probe: on a database of the other home it fails there, exit 2, never an all clear. read_model_static_workspaces absent: no summary workspace, and a damaged document is reported as refusing its workspace, the alarming side. read_model_version_copy_documents absent: no lazy copy was ever requested, so none is left unread."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/rebuildPreview.ts",
+      "key": {
+        "probe": "via:liveSchemaOf"
+      },
+      "count": 1,
+      "since": "2026-12-23",
+      "why": "Reviewed one by one (2026-12-23): the preview of the unblock command borrows the cold build's shadow. Every table named is CELL (ro_*). liveSchemaOf THROWS when ro_objects does not resolve: the preview fails, it never compares with nothing."
+    },
+    {
+      "rule": "missing-relation",
+      "file": "server/src/readModel/rebuildPreview.ts",
+      "key": {
+        "probe": "via:createShadow"
+      },
+      "count": 1,
+      "since": "2026-12-23",
+      "why": "Reviewed one by one (2026-12-23): the preview of the unblock command borrows the cold build's shadow. Every table named is CELL (ro_*). createShadow THROWS unless every name resolves to the session's temporary table: a missing one stops the preview before any write."
     }
   ]
 }

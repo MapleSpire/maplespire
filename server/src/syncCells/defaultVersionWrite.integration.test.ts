@@ -27,6 +27,7 @@ import type { RedisRuntime } from '../runtime/redis.js'
 import { dependencyOutageResponse } from '../runtime/dependencyOutageResponse.js'
 import { watchCheckedOutClients } from '../testing/checkedOutClients.js'
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
+import { installPlacementGroupSchema } from '../testing/placementGroupSchema.js'
 import { workspacePartition } from './assignment.js'
 import { DefaultVersionBusyError, DefaultVersionUnconfirmedError, writeDefaultVersion, type DefaultVersionWrite } from './defaultVersionWrite.js'
 import { ensureSyncCellOwnershipSchema, SyncCellOwnershipCoordinator, syncCellOwnershipConfig } from './ownership.js'
@@ -47,6 +48,8 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('writeDefaultVersion hold
   const cells: SyncCellOwnershipCoordinator[] = []
   let partition = 0
   let moved: Array<string | null> = []
+  /** Whether each `moved` was a COMMIT that answered (only those are announced). */
+  let confirmed: boolean[] = []
   const allGivenBack: Array<() => Promise<void>> = []
 
   beforeAll(async () => {
@@ -63,10 +66,12 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('writeDefaultVersion hold
         label TEXT NOT NULL, root_url TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'version', status TEXT NOT NULL DEFAULT 'active');
     `)
     await ensureSyncCellOwnershipSchema(db.pool)
+    await installPlacementGroupSchema(db.pool)
   }, 120_000)
 
   beforeEach(async () => {
     moved = []
+    confirmed = []
     partition = 0
     await db.pool.query('DELETE FROM landscapes')
     await db.pool.query(`INSERT INTO landscapes VALUES ($1, 'L', $2)`, [L, V1])
@@ -126,7 +131,7 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('writeDefaultVersion hold
     // The real one is driven by `landscapes.defaultAccess.integration.test.ts`.
     registerAccess: async () => undefined,
     authorityOver: (workspace) => requireWriteAuthority(owner, workspace, { required: owner !== null }),
-    onMoved: (previous) => { moved.push(previous) },
+    onMoved: (previous, answered) => { moved.push(previous); confirmed.push(answered) },
     ...options,
   })
 
@@ -180,6 +185,7 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('writeDefaultVersion hold
     expect(destination.owns(left), 'VACUITY: the successor never took over').toBe(true)
     expect(defaultWhenServed).toBe(V2)
     expect(moved).toEqual([V1])
+    expect(confirmed).toEqual([true])
   }, 30_000)
 
   it('a cell that lost the version before the write is refused: nothing written, nothing announced', async () => {
@@ -234,8 +240,11 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('writeDefaultVersion hold
     })).resolves.toBe('refused')
     expect(await currentDefault()).toBe(V2)
     expect(moved).toEqual([V1])
+    // Drained, but not announced on the open sockets.
+    expect(confirmed).toEqual([false])
     await expect(change(null, V2)).resolves.toBe(true)
     expect(moved, 'the retry names the new default as left, which the handler ignores').toEqual([V1, V2])
+    expect(confirmed).toEqual([false, true])
   })
 
   it('a failure BEFORE the commit announces nothing', async () => {
@@ -286,9 +295,11 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('writeDefaultVersion hold
     })).rejects.toBeInstanceOf(DefaultVersionUnconfirmedError)
     expect(db.pool.totalCount).toBeLessThanOrEqual(before)
     expect(await currentDefault(), 'rolled back by the server').toBe(V1)
-    // Announced although it did not happen: the commit had been sent as far as
-    // this function can tell. It costs the tabs of V1 one reconnect.
+    // Reported although it did not happen: the commit had been sent as far as
+    // this function can tell. Unconfirmed, so it is drained (one reconnect for
+    // the tabs of V1) and not announced on their sockets.
     expect(moved).toEqual([V1])
+    expect(confirmed).toEqual([false])
   }, 15_000)
 
   it('a hold lost before the commit refuses the change; lost during it, the change is announced', async () => {

@@ -21,7 +21,7 @@ import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolat
 import type { RedisRuntime } from '../runtime/redis.js'
 import {
   FencedPartitionLeaseStore,
-  OWNABLE_WORKSPACES_SQL,
+  OWNABLE_WORKSPACES_WITH_GROUP_SQL,
   SyncCellOwnershipCoordinator,
   ensureSyncCellOwnershipSchema,
   syncCellOwnershipConfig,
@@ -122,7 +122,7 @@ describe('an earlier change reserved successor options (pure)', () => {
         commands.push([...args])
         if (args[0] === 'GET' && args[1] === topologyKey) return topology as T
         if (args[0] === 'MGET') {
-          const firstKey = /^reserved-successor-unit:sync-cell:partition:(gen-(?:old|next)\.ce1461953e2b8ac2):0:owner$/.exec(args[1] ?? '')
+          const firstKey = /^reserved-successor-unit:sync-cell:partition:(gen-(?:old|next)\.e49bb6c60e8bf816):0:owner$/.exec(args[1] ?? '')
           expect(firstKey).not.toBeNull()
           expect(args).toEqual(['MGET', ...Array.from({ length: 4 }, (_, partition) =>
             `${prefix}:sync-cell:partition:${firstKey![1]}:${partition}:owner`)])
@@ -137,7 +137,7 @@ describe('an earlier change reserved successor options (pure)', () => {
           return 2 as T
         }
         const key = args[0] === 'GET' ? args[1]! : args[3]!
-        expect(key).toMatch(/^reserved-successor-unit:sync-cell:partition:gen-(?:old|next)\.ce1461953e2b8ac2:1:owner$/)
+        expect(key).toMatch(/^reserved-successor-unit:sync-cell:partition:gen-(?:old|next)\.e49bb6c60e8bf816:1:owner$/)
         if (args[0] === 'GET') return (owners.get(key) ?? null) as T
         if (args[0] === 'EVAL' && args[2] === '2') {
           expect(args).toHaveLength(8)
@@ -184,7 +184,7 @@ describe('an earlier change reserved successor options (pure)', () => {
           return sql.includes('count(*)')
             ? { rows: [{ count: '0' }], rowCount: 1 } : { rows: [], rowCount: 0 }
         }
-        if (sql === OWNABLE_WORKSPACES_SQL || sql.includes('FROM workspace_placement')) {
+        if (sql === OWNABLE_WORKSPACES_WITH_GROUP_SQL || sql.includes('FROM workspace_placement')) {
           return { rows: [], rowCount: 0 }
         }
         throw new Error('Unexpected pure successor SQL')
@@ -217,7 +217,7 @@ describe('an earlier change reserved successor options (pure)', () => {
       rewrite(reserved: '1,3' | '1,2') {
         // Explicit external topology transition, not a product reassertion.
         // Both witnesses change; the real successor still passes its boot gate.
-        topology = `gen-next.ce1461953e2b8ac2|4|v1|mode=shadow|reserved=${reserved}`
+        topology = `gen-next.e49bb6c60e8bf816|4|v1|mode=shadow|reserved=${reserved}`
         mirror = topology
       },
       async stop() {

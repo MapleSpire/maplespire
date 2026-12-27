@@ -1,0 +1,266 @@
+{
+  "configuration" : { },
+  "description" : "An example of all shapes available in Structurizr.",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "id" : "14",
+      "name" : "Person",
+      "properties" : {
+        "maplespire.at.13" : "upstream/shapes.dsl:17"
+      },
+      "tags" : "Element,Person"
+    } ],
+    "softwareSystems" : [ {
+      "documentation" : { },
+      "id" : "1",
+      "name" : "Box",
+      "properties" : {
+        "maplespire.at.0" : "upstream/shapes.dsl:4"
+      },
+      "tags" : "Element,Software System,Box"
+    }, {
+      "documentation" : { },
+      "id" : "2",
+      "name" : "RoundedBox",
+      "properties" : {
+        "maplespire.at.1" : "upstream/shapes.dsl:5"
+      },
+      "tags" : "Element,Software System,RoundedBox"
+    }, {
+      "documentation" : { },
+      "id" : "3",
+      "name" : "Diamond",
+      "properties" : {
+        "maplespire.at.2" : "upstream/shapes.dsl:6"
+      },
+      "tags" : "Element,Software System,Diamond"
+    }, {
+      "documentation" : { },
+      "id" : "4",
+      "name" : "Circle",
+      "properties" : {
+        "maplespire.at.3" : "upstream/shapes.dsl:7"
+      },
+      "tags" : "Element,Software System,Circle"
+    }, {
+      "documentation" : { },
+      "id" : "5",
+      "name" : "Ellipse",
+      "properties" : {
+        "maplespire.at.4" : "upstream/shapes.dsl:8"
+      },
+      "tags" : "Element,Software System,Ellipse"
+    }, {
+      "documentation" : { },
+      "id" : "6",
+      "name" : "Hexagon",
+      "properties" : {
+        "maplespire.at.5" : "upstream/shapes.dsl:9"
+      },
+      "tags" : "Element,Software System,Hexagon"
+    }, {
+      "documentation" : { },
+      "id" : "7",
+      "name" : "Folder",
+      "properties" : {
+        "maplespire.at.6" : "upstream/shapes.dsl:10"
+      },
+      "tags" : "Element,Software System,Folder"
+    }, {
+      "documentation" : { },
+      "id" : "8",
+      "name" : "Cylinder",
+      "properties" : {
+        "maplespire.at.7" : "upstream/shapes.dsl:11"
+      },
+      "tags" : "Element,Software System,Cylinder"
+    }, {
+      "documentation" : { },
+      "id" : "9",
+      "name" : "Pipe",
+      "properties" : {
+        "maplespire.at.8" : "upstream/shapes.dsl:12"
+      },
+      "tags" : "Element,Software System,Pipe"
+    }, {
+      "documentation" : { },
+      "id" : "10",
+      "name" : "WebBrowser",
+      "properties" : {
+        "maplespire.at.9" : "upstream/shapes.dsl:13"
+      },
+      "tags" : "Element,Software System,Web Browser"
+    }, {
+      "documentation" : { },
+      "id" : "11",
+      "name" : "Mobile Device Portrait",
+      "properties" : {
+        "maplespire.at.10" : "upstream/shapes.dsl:14"
+      },
+      "tags" : "Element,Software System,Mobile Device Portrait"
+    }, {
+      "documentation" : { },
+      "id" : "12",
+      "name" : "Mobile Device Landscape",
+      "properties" : {
+        "maplespire.at.11" : "upstream/shapes.dsl:15"
+      },
+      "tags" : "Element,Software System,Mobile Device Landscape"
+    }, {
+      "documentation" : { },
+      "id" : "13",
+      "name" : "Component",
+      "properties" : {
+        "maplespire.at.12" : "upstream/shapes.dsl:16"
+      },
+      "tags" : "Element,Software System,Component"
+    }, {
+      "documentation" : { },
+      "id" : "15",
+      "name" : "Robot",
+      "properties" : {
+        "maplespire.at.14" : "upstream/shapes.dsl:18"
+      },
+      "tags" : "Element,Software System,Robot"
+    } ]
+  },
+  "name" : "Shapes",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : {
+        "elements" : [ {
+          "shape" : "Box",
+          "tag" : "Box"
+        }, {
+          "shape" : "Circle",
+          "tag" : "Circle"
+        }, {
+          "shape" : "Component",
+          "tag" : "Component"
+        }, {
+          "shape" : "Cylinder",
+          "tag" : "Cylinder"
+        }, {
+          "shape" : "Diamond",
+          "tag" : "Diamond"
+        }, {
+          "background" : "#438dd5",
+          "color" : "#ffffff",
+          "description" : false,
+          "fontSize" : 34,
+          "height" : 400,
+          "metadata" : false,
+          "tag" : "Element",
+          "width" : 650
+        }, {
+          "shape" : "Ellipse",
+          "tag" : "Ellipse"
+        }, {
+          "shape" : "Folder",
+          "tag" : "Folder"
+        }, {
+          "shape" : "Hexagon",
+          "tag" : "Hexagon"
+        }, {
+          "shape" : "MobileDeviceLandscape",
+          "tag" : "Mobile Device Landscape"
+        }, {
+          "height" : 650,
+          "shape" : "MobileDevicePortrait",
+          "tag" : "Mobile Device Portrait",
+          "width" : 400
+        }, {
+          "shape" : "Person",
+          "tag" : "Person",
+          "width" : 550
+        }, {
+          "shape" : "Pipe",
+          "tag" : "Pipe"
+        }, {
+          "shape" : "Robot",
+          "tag" : "Robot",
+          "width" : 550
+        }, {
+          "shape" : "RoundedBox",
+          "tag" : "RoundedBox"
+        }, {
+          "shape" : "WebBrowser",
+          "tag" : "Web Browser"
+        } ]
+      },
+      "terminology" : { }
+    },
+    "systemLandscapeViews" : [ {
+      "description" : "An example of all shapes available in Structurizr.",
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "3",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "4",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "5",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "6",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "8",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "9",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "10",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "11",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "12",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "13",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "14",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "15",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "enterpriseBoundaryVisible" : true,
+      "key" : "shapes",
+      "name" : "System Landscape View",
+      "order" : 1
+    } ]
+  }
+}

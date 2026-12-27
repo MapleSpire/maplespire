@@ -19,12 +19,15 @@
  * never do is call a skipped, empty or retried run green.
  */
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it } from 'node:test'
 
-import { isProvisioningBootRefusal, judgeBornFacts, judgeDeepMerge, judgeObjectFacts, judgeReport, judgeServerFacts, parseArgs, USAGE } from './e2e-summary-visibility.mjs'
+import { findFreePorts, isPortFree, PORT_RANGE } from './free-ports.mjs'
+import { choosePorts, ForeignServerError, isProvisioningBootRefusal, judgeBornFacts, judgeDeepMerge, judgeObjectFacts, judgeReport, judgeServerFacts, parseArgs, readyAnswer, USAGE } from './e2e-summary-visibility.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const stats = (over) => ({ stats: { expected: 1, skipped: 0, unexpected: 0, flaky: 0, ...over } })
@@ -393,7 +396,8 @@ describe('the offline-copy suite (the complete offline copy exit (3))', () => {
     }
   })
   it('opens the control endpoint the spec stops the server through', () => {
-    assert.match(harness, /args\.suite === 'version-copy' \|\| args\.suite === 'offline-copy' \|\| args\.suite === 'ledger-ref'\) \{\n\s*const running/)
+    assert.match(harness, /const CONTROL_SUITES = \[[^\]]*'version-copy', 'offline-copy', 'ledger-ref'\]/)
+    assert.match(harness, /if \(CONTROL_SUITES\.includes\(args\.suite\)\) \{\n\s*const running/)
   })
 })
 
@@ -422,5 +426,94 @@ describe('the ledger-ref suite (the durability-journal namespace fix exit (2))',
     const body = harness.slice(seed, harness.indexOf('\n      }\n', seed))
     assert.match(body, /offlineWorkspaces\.target = await seedOrdinaryLandscape\(db, paul\)/)
     assert.match(body, /offlineWorkspaces\.other = await seedOrdinaryLandscape\(db, paul\)/)
+  })
+})
+
+describe('the seed-written suite', () => {
+  const harness = readFileSync(path.join(ROOT, 'scripts', 'e2e-summary-visibility.mjs'), 'utf8')
+  it('is accepted, runs its own spec with its twelve tests counted, and may compact both versions', () => {
+    assert.equal(parseArgs(['--suite=seed-written']).suite, 'seed-written')
+    assert.match(harness, /const SEED_WRITTEN_TESTS = 12\n/)
+    const start = harness.indexOf("} else if (args.suite === 'seed-written') {")
+    const branch = harness.slice(start, harness.indexOf('} else if', start + 10))
+    assert.ok(branch.includes("E2E_SUMMARY_SPEC: 'seed-written-fields.spec.ts'") && branch.includes('}, SEED_WRITTEN_TESTS))'))
+    assert.ok(harness.includes('`${ws.landscapeId}/${ws.versionId}`, `${ws.landscapeId}/${ws.nextVersionId}`'))
+  })
+})
+
+describe('two runs on one machine do not share a server', () => {
+  const listenOn = (host) => new Promise((resolve, reject) => {
+    const server = http.createServer((_request, response) => response.end('{"status":"ready","cellId":null}'))
+    server.once('error', reject)
+    server.listen(0, host, () => resolve(server))
+  })
+  const free = { findFree: async () => [21_000, 21_001, 21_002, 21_003], isFree: async () => true }
+
+  const offline = { suite: 'offline', client: 'both' }
+  const visibility = { suite: 'visibility', client: 'both' }
+
+  it('a held port is not free, whichever address holds it; a released one is', async () => {
+    for (const host of [undefined, '127.0.0.1']) {
+      const server = await listenOn(host)
+      const { port } = server.address()
+      assert.equal(await isPortFree(port), false, `held on ${host}`)
+      await new Promise((resolve) => server.close(resolve))
+      assert.equal(await isPortFree(port), true, `released on ${host}`)
+    }
+  })
+  it('skips a run of ports with one held, stays in the range, and gives up loudly', async () => {
+    const places = [0, 0.5]
+    const ports = await findFreePorts(2, { random: () => places.shift(), isFree: async (port) => port !== PORT_RANGE.from + 1 })
+    assert.equal(ports[1], ports[0] + 1)
+    assert.ok(ports[0] > PORT_RANGE.from + 1)
+    assert.equal((await findFreePorts(4, { random: () => 0.999999, isFree: async () => true })).at(-1), PORT_RANGE.to)
+    await assert.rejects(findFreePorts(2, { attempts: 3, isFree: async () => false }), /no 2 consecutive free ports/)
+  })
+  it('takes free ports by default and keeps the ones the environment names', async () => {
+    assert.deepEqual(await choosePorts({}, offline, free), { server: '21000', vite: '21001', vite2: '21002', control: '21003' })
+    assert.deepEqual(
+      await choosePorts({ SUMMARY_E2E_SERVER_PORT: '3587', SUMMARY_E2E_VITE_PORT: '5587', SUMMARY_E2E_CONTROL_PORT: '3589' }, offline, free),
+      { server: '3587', vite: '5587', vite2: '5588', control: '3589' },
+    )
+  })
+  it('refuses a named port that is held, not a port, or used twice', async () => {
+    const held = { ...free, isFree: async (port) => port !== 5588 }
+    assert.match((await choosePorts({ SUMMARY_E2E_VITE_PORT: '5587' }, offline, held)).error, /port 5588 \(vite2\) is already in use/)
+    assert.match((await choosePorts({ SUMMARY_E2E_SERVER_PORT: 'abc' }, visibility, free)).error, /"abc" is not a port number/)
+    assert.match((await choosePorts({ SUMMARY_E2E_SERVER_PORT: '5588', SUMMARY_E2E_VITE_PORT: '5587' }, offline, free)).error, /two roles share one port/)
+  })
+  it('leaves alone a port this suite does not open', async () => {
+    const env = { SUMMARY_E2E_SERVER_PORT: '5588', SUMMARY_E2E_VITE_PORT: '5587', SUMMARY_E2E_CONTROL_PORT: '3589' }
+    const heldControl = { ...free, isFree: async (port) => port !== 3589 }
+    assert.equal((await choosePorts(env, visibility, heldControl)).server, '5588')
+    assert.match((await choosePorts(env, { suite: 'switch-down', client: 'both' }, heldControl)).error, /port 3589 \(control\) is already in use/)
+  })
+  it('accepts ready only from the server it started', () => {
+    assert.equal(readyAnswer(200, { cellId: 'mine' }, 'mine', 'u'), true)
+    assert.equal(readyAnswer(503, { cellId: 'mine' }, 'mine', 'u'), false)
+    assert.equal(readyAnswer(200, null, 'mine', 'u'), false)
+    for (const cellId of ['other', null]) assert.throws(() => readyAnswer(200, { cellId }, 'mine', 'u'), ForeignServerError)
+  })
+  it('the script itself exits 2 on a held port, before it touches the database', async () => {
+    const server = await listenOn(undefined)
+    const { port } = server.address()
+    try {
+      const run = await new Promise((resolve) => {
+        execFile(process.execPath, ['scripts/e2e-summary-visibility.mjs'], {
+          cwd: ROOT, timeout: 20_000,
+          // Port 1 answers nothing: reaching the database would be exit 1.
+          env: { ...process.env, TEST_DATABASE_URL: 'postgres://nobody@127.0.0.1:1/none', SUMMARY_E2E_ADMIN_DATABASE_URL: 'postgres://nobody@127.0.0.1:1/none', SUMMARY_E2E_SERVER_PORT: String(port) },
+        }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stderr }))
+      })
+      assert.match(run.stderr, new RegExp(`VOID: port ${port} \\(server\\) is already in use`))
+      assert.equal(run.code, 2)
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+  it('ci-local gives the fire drill free ports of its own', () => {
+    const ciLocal = readFileSync(path.join(ROOT, 'scripts', 'ci-local.mjs'), 'utf8')
+    assert.match(ciLocal, /EVICTION_DRILL_PORT_BASE \|\| String\(\(await findFreePorts\(2\)\)\[0\]\)/)
+    assert.match(ciLocal, /env: \{ \.\.\.env, EVICTION_DRILL_PORT_BASE: drillPort \}/)
   })
 })

@@ -150,10 +150,10 @@ import '../src/wasmMemoryGauge.install.js'
  *
  *  - `boot` — a CELL BOOT: a real `server/src/index.ts` process against the
  *    copy, timed from spawn to the line index.ts prints right after
- *    `readiness.readModel = true` (in index.ts), corroborated by
+ *    `readiness.readModel = true`, corroborated by
  *    `GET /api/ready`. The copy is RE-KEYED first so the corpus is the
- *    default workspace the boot attaches (`readModelFleet.ensure(default)`
- *    in index.ts): landscape `l-g416f` becomes `default` (version id
+ *    default workspace the boot attaches (`readModelFleet.ensure(default)`):
+ *    landscape `l-g416f` becomes `default` (version id
  *    kept, `landscapes.default_version_id` set to it), in every table that
  *    carries `landscape_id`, and `automerge_meta.root_url` names the corpus
  *    root. Read-model rows are KEPT (a restart of the owner keeps its rows).

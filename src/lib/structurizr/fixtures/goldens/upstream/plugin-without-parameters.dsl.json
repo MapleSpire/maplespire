@@ -1,0 +1,4 @@
+{
+  "error" : "!plugin is not permitted (feature structurizr.feature.dsl.plugins is not enabled) at line 3 of <corpus>/upstream/plugin-without-parameters.dsl: !plugin com.example.ExampleStructurizrDslPlugin",
+  "line" : 3
+}

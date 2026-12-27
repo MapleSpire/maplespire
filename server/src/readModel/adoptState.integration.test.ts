@@ -782,19 +782,28 @@ suite('G4-16f C2 — adopt watermarks and adopt state, writers only (real projec
     }
   }, 60_000)
 
-  it('A8: an adopt proof preparation that fails (root/ModelMeta undecodable) stamps 0 and leaves the projection and the other stamps alone', async () => {
+  it.each(['once', 'always'] as const)('the preparation of the control documents fails %s: once, they are stamped 0 and the projection and the other stamps go on; always, whether they are whole is unknown and the build is refused', async (times) => {
     const ws = await workspace(storageRepo())
     const refused = new Set([String(ws.root.documentId), String(ws.meta.documentId)])
     durableHeadsMemo.clear()
     const real = durableHeadsDecoder.decode.bind(durableHeadsDecoder)
+    let failures = 0
     const spy = vi.spyOn(durableHeadsDecoder, 'decode').mockImplementation(async (documentId, chunks) => {
-      if (refused.has(documentId)) throw new Error('test: the strict decoder refuses this control document')
+      if (refused.has(documentId) && (times === 'always' || failures === 0)) {
+        failures += 1
+        throw new Error('test: the decoder gives no answer for this control document')
+      }
       return real(documentId, chunks)
     })
     let stop: (() => void) | null = null
     try {
+      if (times === 'always') {
+        await expect(startReadModelProjector(ws.repo, ws.root.url, db.pool, WS)).rejects.toThrow('gives no answer')
+        expect((await db.pool.query('SELECT 1 FROM ro_objects WHERE landscape_id = $1', [WS.landscapeId])).rowCount).toBe(0)
+        return
+      }
       stop = await startReadModelProjector(ws.repo, ws.root.url, db.pool, WS)
-      expect(spy.mock.calls.some(([id]) => refused.has(id))).toBe(true)
+      expect(failures).toBe(1)
       expect((await db.pool.query('SELECT 1 FROM ro_objects WHERE landscape_id = $1 AND id = $2', [WS.landscapeId, 'b'])).rowCount).toBe(1)
       // The whole preparation failed, so every control document is stamped 0 ...
       expect(await adoptWatermark(String(ws.root.documentId))).toBe('0')

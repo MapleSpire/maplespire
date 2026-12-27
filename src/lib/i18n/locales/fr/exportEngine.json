@@ -50,6 +50,8 @@
       "modelIncomplete": "Le landscape complet n'a pas pu être lu : cet export omettrait {{objects}} objets et {{connections}} connexions utilisés par ses diagrammes. Reconnectez-vous ou rechargez la page, ou exportez uniquement le diagramme courant."
     },
     "warnings": {
+      "frameConnections_one": "{{count}} connexion finit sur un cadre, ce que ce format ne sait pas écrire. Elle a été omise : {{names}}.",
+      "frameConnections_other": "{{count}} connexions finissent sur un cadre, ce que ce format ne sait pas écrire. Elles ont été omises : {{names}}.",
       "missingReferences": "{{objects}} objets et {{connections}} connexions référencés par les diagrammes exportés sont absents du modèle et ont été omis."
     }
   }

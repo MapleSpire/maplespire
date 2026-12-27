@@ -50,6 +50,7 @@ import type { StorageFenceRejectionReason, UnstatedFenceReason } from '../autome
 import { RedisUnavailableError } from './redisErrors.js'
 import { DefaultVersionBusyError, DefaultVersionUnconfirmedError } from '../syncCells/defaultVersionWrite.js'
 import { WriteAuthorityLostError, WriteAuthorityUnavailableError } from '../syncCells/writeAuthority.js'
+import { REPEAT_OPERATION, UnconfirmedWriteError } from '../durableWrites.js'
 import { WorkspaceRegistryUnavailableError } from '../rbac/workspaceRegistryErrors.js'
 
 export interface DependencyOutageResponse {
@@ -172,6 +173,21 @@ export function dependencyOutageResponse(err: unknown): DependencyOutageResponse
     }
   }
 
+  // The write is in memory and not known to be stored. NO `retryable`,
+  // for the fence's reason above: it may still land, so a repeat can do it
+  // twice, unless the call named its operation.
+  if (err instanceof UnconfirmedWriteError) {
+    const fenced = err.cause instanceof StaleSyncCellWriteError
+    return {
+      status: 503,
+      headers: { 'Retry-After': fenced ? FENCE_RETRY_AFTER_SECONDS : '2' },
+      body: err.repeatable
+        ? { error: `The write could not be confirmed as saved. ${REPEAT_OPERATION}`, code: err.code, reason: err.reason, retryable: true, wrote: 'unknown' }
+        : { error: err.message, code: err.code, reason: err.reason, wrote: 'unknown' },
+      subsystem: fenced ? 'sync-cell ownership' : 'document storage',
+    }
+  }
+
   if (err instanceof StoragePoolExhaustedError) {
     // The storage adapter converts the untyped `pg` pool timeout into this
     // typed refusal at the acquisition site (`automergeStorage.ts`'s
@@ -280,7 +296,7 @@ export function dependencyOutageResponse(err: unknown): DependencyOutageResponse
         error: err.message,
         code: 'sync-cell-write-authority-lost',
         retryable: true,
-        wrote: 'no version; nothing written after the lease moved is durable, and documents an earlier lease admitted are fenced under a lease this cell no longer holds',
+        wrote: err.kept ?? 'no version; nothing written after the lease moved is durable, and documents an earlier lease admitted are fenced under a lease this cell no longer holds',
       },
       subsystem: 'sync-cell ownership',
     }

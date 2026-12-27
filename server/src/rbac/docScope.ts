@@ -168,6 +168,20 @@ export function hasWorkspaceDocumentsRegistration(): boolean {
   return documentsRegistration !== null
 }
 
+let rootClaim: ((key: WorkspaceKey) => Promise<void>) | null = null
+
+/**
+ * Claim the documents of a published workspace from its root, as its first
+ * opening does, and wait for it: for a creation found half-way by its repeat,
+ * whose list of documents died with the call that made it. Rejects if a
+ * document that names others could not be read. Nothing to do once covered.
+ *
+ * NEVER from a sync gate: the walk may wait for the very peer the gate holds.
+ */
+export async function claimDocumentsFromRoot(key: WorkspaceKey): Promise<void> {
+  await rootClaim?.(key)
+}
+
 /** TEST SEAM for suites that need the bootstrap family to mint without
  *  constructing a `WorkspaceDocIndex` (which needs a live Postgres). The
  *  production registration is written once by that constructor; this replaces
@@ -943,6 +957,16 @@ export class WorkspaceDocIndex {
         console.warn('[docScope] failed to prime newly created workspace:', keyOf({ landscapeId, versionId }), err)
       })
     })
+    rootClaim = async (key) => {
+      if (!this.durable || await isWorkspaceCoveredCached(this.pool, key, this.clock)) return
+      // Observed before the walk, as in `scheduleWorkspaceRouteBackfill`. A walk that
+      // began before this read proves nothing about a marker withdrawn since.
+      const observed = await readWorkspaceCoverageInvalidations(this.pool, key)
+      const earlier = this.routeBackfills.has(keyOf(key))
+      await this.walkWithinDeadline(this.backfillWorkspaceRoute(key), keyOf(key))
+      if (earlier) return
+      this.coverAfterCompleteWalk(key, observed)
+    }
     documentsRegistration = ({ landscapeId, versionId, rootUrl, documentIds }) => {
       const entry = this.ensureEntry({ landscapeId, versionId }, rootUrl)
       return this.claimDocumentsBatch(entry, documentIds)

@@ -579,6 +579,21 @@ describe('relationship provenance', () => {
     expect(relationships.has('55 -> 52 : Delivers to the customer\'s web browser')).toBe(true)
   })
 
+  it('names the relationship of its own import when two of them carried the same number', () => {
+    const bundle = emptyBundle({
+      objects: [object('a', { name: 'A' }), object('b', { name: 'B' })],
+      connections: [
+        connection('c1', 'a', 'b', { label: 'Reads', properties: { 'structurizr.id': '5' } }),
+        connection('c2', 'a', 'b', { label: 'Writes', properties: { 'structurizr.id': '5' } }),
+        connection('c3', 'a', 'b', { label: 'Repeats', properties: { 'structurizr.id': '6', 'structurizr.linkedRelationshipId': '5', 'structurizr.linkedConnection': 'c2' } }),
+      ],
+    })
+    const relationships = buildWireModel(buildExportContext(bundle, { now: 'now' })).softwareSystems![0]!.relationships!
+    const byLabel = (label: string) => relationships.find(({ description }) => description === label)!
+    expect(byLabel('Repeats').linkedRelationshipId).toBe(byLabel('Writes').id)
+    expect(byLabel('Repeats').properties?.['structurizr.linkedConnection']).toBeUndefined()
+  })
+
   it('drops a linked-relationship pointer whose target is gone rather than dangling it', () => {
     // A dangling `linkedRelationshipId` is a hard read failure upstream (rule 16).
     const bundle = emptyBundle({

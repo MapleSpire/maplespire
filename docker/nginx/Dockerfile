@@ -2,7 +2,7 @@ FROM node:22-alpine AS web-build
 
 WORKDIR /app
 COPY package.json package-lock.json ./
-COPY server/patch-automerge-peer-sync-state.mjs server/patch-automerge-change-observers.mjs server/patch-automerge-document-saves.mjs server/patch-automerge-cooperative-events.mjs server/patch-automerge-inflight-fanout.mjs server/patch-automerge-sync-state-lifetime.mjs server/patch-automerge-compaction-latch.mjs server/patch-automerge-strict-decode.mjs ./server/
+COPY server/patch-automerge-peer-sync-state.mjs server/patch-automerge-change-observers.mjs server/patch-automerge-document-saves.mjs server/patch-automerge-cooperative-events.mjs server/patch-automerge-inflight-fanout.mjs server/patch-automerge-sync-state-lifetime.mjs server/patch-automerge-compaction-latch.mjs server/patch-automerge-strict-decode.mjs server/patch-automerge-chunk-coverage.mjs server/patch-automerge-stored-heads.mjs ./server/
 RUN npm ci
 
 COPY index.html vite.config.ts tsconfig.json tsconfig.app.json tsconfig.node.json tsconfig.image.json ./
@@ -53,22 +53,34 @@ ENV VITE_CLIENT_PERF_DIAGNOSTICS=${VITE_CLIENT_PERF_DIAGNOSTICS}
 RUN npm run build:image
 RUN if grep -R -E "(http|ws)://localhost:3001" dist; then exit 1; fi
 
+# The latest, on purpose (owner, 2026-12-23): nginx.conf relies on no default.
+# An old image left in a local cache must not pass for it. 1.27.3 brought
+# `resolve`; `keepalive 0` is refused by 1.27.5, and it is from 1.29.7 on, where
+# connections are kept by default, that it is needed.
 FROM nginx:alpine
+RUN nginx -v 2>&1 | awk -F/ '/nginx\// { split($2, v, "."); ok = v[1] * 1000000 + v[2] * 1000 + v[3] >= 1029007 } END { if (!ok) print "nginx 1.29.7 or later is required: docker pull nginx:alpine"; exit !ok }'
 
 # The official nginx entrypoint renders /etc/nginx/templates/*.template with
 # envsubst. This keeps the same image usable in Compose (`backend`) and in a
 # cloud sidecar (`127.0.0.1`) without baking an environment hostname into it.
 # The four defaults below are independent literal values. A single-cell
-# manifest overriding BACKEND_* must also set SYNC_WS_* to that API endpoint.
-# A manifest running an owner-aware router sets SYNC_WS_* to that router
-# instead; changing BACKEND_* does not update SYNC_WS_*.
+# manifest overriding BACKEND_* must also set SYNC_WS_* to that API endpoint;
+# changing BACKEND_* does not update SYNC_WS_*. A manifest running owner-aware
+# routers sets SYNC_ROUTER_UPSTREAMS to all of them, and neither pair is read
+# (16-edge-upstreams.envsh).
 ENV BACKEND_HOST=backend \
     BACKEND_PORT=3001 \
     SYNC_WS_HOST=backend \
-    SYNC_WS_PORT=3001
+    SYNC_WS_PORT=3001 \
+    NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+COPY --chmod=755 docker/nginx/16-edge-upstreams.envsh /docker-entrypoint.d/
 COPY docker/nginx/nginx.conf /etc/nginx/templates/default.conf.template
 # Off unless MS_IDENTITY_ASSOCIATION_APP_ID is set; see the script.
 COPY --chmod=755 docker/nginx/40-microsoft-identity-association.sh /docker-entrypoint.d/40-microsoft-identity-association.sh
+# nginx reads both forms of the file here, so that one it would refuse is never
+# an image. No text gate knows its grammar.
+RUN SYNC_ROUTER_UPSTREAMS="router-a:3010 router-b:3010" /docker-entrypoint.sh nginx -t \
+    && BACKEND_HOST=127.0.0.1 SYNC_WS_HOST=127.0.0.1 /docker-entrypoint.sh nginx -t
 COPY --from=web-build /app/dist /usr/share/nginx/html
 COPY docker/icons /usr/share/nginx/html/icons
 # Non-root (uid 101, `nginx`), as Kubernetes already runs it (run_as_user 101,
@@ -76,7 +88,10 @@ COPY docker/icons /usr/share/nginx/html/icons
 # net.ipv4.ip_unprivileged_port_start=0 in the container's network namespace.
 # The entrypoint renders templates into conf.d, and the association script
 # writes .well-known, so both are owned by nginx; so are the cache and pid file.
+# The cells write the icons on this volume (uid 1000); while it is empty, Docker
+# gives it the owner this directory has HERE, and a cell cannot start on root's.
 RUN mkdir -p /var/lib/maplespire/assets/technologies /usr/share/nginx/html/.well-known \
+    && chown 1000:1000 /var/lib/maplespire/assets/technologies \
     && touch /var/run/nginx.pid \
     && chown -R nginx:nginx /var/cache/nginx /etc/nginx/conf.d /var/run/nginx.pid /usr/share/nginx/html/.well-known
 USER nginx

@@ -15,7 +15,7 @@
 import { createServer, type Server } from 'node:http'
 import { once } from 'node:events'
 import { afterEach, describe, expect, it } from 'vitest'
-import { proxyWorkspaceHttpRequest } from './httpProxy.js'
+import { proxyWorkspaceHttpRequest, syncCellHttpRelayMetricSamples } from './httpProxy.js'
 
 async function listen(server: Server): Promise<number> {
   server.listen(0, '127.0.0.1')
@@ -56,8 +56,11 @@ describe('proxyWorkspaceHttpRequest', () => {
     })
     servers.push(landing)
     const landingPort = await listen(landing)
+    const relays = () => syncCellHttpRelayMetricSamples()[0]!.values[0]!.value
+    const before = relays()
 
     const response = await fetch(`http://127.0.0.1:${landingPort}/api/model/cache/events`)
+    expect(relays()).toBe(before + 1)
     expect(response.status).toBe(200)
     expect(response.headers.get('x-maplespire-sync-route')).toBe('proxied')
     const body = await response.text()

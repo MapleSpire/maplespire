@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { C4Object, Connection, Group, Tag, Diagram, ObjectScope } from '../../types'
+import { cloneLowerRoutingMap } from '../diagrams/lowerRouting'
 import { parentLookup, resolveObjectScope } from '../diagrams/objectScope'
 import type { ShareDiagram, ShareSnapshot } from './types'
 
@@ -23,6 +24,22 @@ export interface ShareModelInput {
   connections: Connection[]
   groups: Group[]
   tags: Tag[]
+}
+
+/** The routes of the lines `dg` can draw: a direct connection it lists, or a
+ * derived one between two of its shapes. An entry left behind by a removed line
+ * would publish an id of something that is not shared. */
+function drawnRoutes(dg: Diagram): Diagram['lowerRouting'] {
+  if (!dg.lowerRouting) return undefined
+  const connections = new Set(dg.connectionIds)
+  const shapes = [...dg.objectIds, ...dg.groupIds]
+  const ends = new Set(shapes)
+  const drawn = Object.entries(cloneLowerRoutingMap(dg.lowerRouting) ?? {}).filter(([key]) => {
+    if (connections.has(key)) return true
+    const at = key.indexOf('→')
+    return at >= 0 && ends.has(key.slice(0, at)) && ends.has(key.slice(at + 1))
+  })
+  return drawn.length > 0 ? Object.fromEntries(drawn) : undefined
 }
 
 /**
@@ -47,8 +64,10 @@ export function toShareDiagram(dg: Diagram): ShareDiagram {
   if (dg.connectionAnimationsEnabled !== undefined) sd.connectionAnimationsEnabled = dg.connectionAnimationsEnabled
   if (dg.defaultConnectionShape !== undefined) sd.defaultConnectionShape = dg.defaultConnectionShape
   // The 3D board layer rides so the viewer's 3D toggle shows the author's
-  // perfected arrangement (connection `*3d` routing rides on the connections).
+  // perfected arrangement (the lines' `*3d` routing rides in `lowerRouting`).
   if (dg.layouts3d !== undefined) sd.layouts3d = dg.layouts3d
+  const routes = drawnRoutes(dg)
+  if (routes) sd.lowerRouting = routes
   // Scene decoration rides too — the shared link shows the dressed board.
   if (dg.sceneDecor !== undefined) sd.sceneDecor = dg.sceneDecor
   if (dg.objectScopes !== undefined) sd.objectScopes = { ...dg.objectScopes }

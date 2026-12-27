@@ -27,16 +27,17 @@ import { DRAFT_MODEL_COLLECTION_NAMES, DRAFT_MODEL_COLLECTIONS, type DraftModelC
  * value, or only one side changed) are NOT conflicts.
  *
  * "updated" = a durable-content field changed; transient/derived fields are ignored
- * (object/group position+size, connection waypoints/anchors, decisionRecord.updatedAt).
+ * (object/group position+size, decisionRecord.updatedAt).
  * A move on a diagram lands in `diagram.layouts`, so it surfaces as a per-diagram LAYOUT
- * change, not a model-object change.
+ * change, not a model-object change; a line re-routed on it lands in
+ * `diagram.lowerRouting` and surfaces as a per-diagram ROUTE change.
  */
 
 export type ChangeKind = 'created' | 'updated' | 'deleted'
 /** 'object' | 'connection' | 'group' | 'domain' | 'tag' | 'decisionRecord' —
  * from `modelCollections.ts`, compared against the entity-family registry. */
 export type ModelCollection = DraftModelCollection
-export type ChangeCollection = ModelCollection | 'diagram' | 'layout' | 'flow'
+export type ChangeCollection = ModelCollection | 'diagram' | 'layout' | 'route' | 'flow'
 export type ConflictKind = 'update/update' | 'update/delete' | 'delete/update' | 'unresolved'
 
 export interface DraftChange {
@@ -110,9 +111,10 @@ function strip(v: Val, ignore: readonly string[]): Val {
  * autoSize IS durable (a real group setting); *At stamps are audit churn. */
 const IGNORE: Record<ModelCollection, readonly string[]> = {
   object: ['position', 'size'],
-  // Routing currently lives on the model connection. Ignoring it made an
-  // auto-layout merge data-dependent: a route-only edit vanished, while the
-  // same route survived when another connection field also changed.
+  // The routing fields a connection still carries are what a diagram without a
+  // route of its own draws, so they are content: a client from before 2026-12-24
+  // writes them, and ignoring them made its merge data-dependent (a route-only
+  // edit vanished, the same one survived beside another changed field).
   connection: [],
   group: ['position', 'size'],
   domain: [],
@@ -219,6 +221,7 @@ function diagramBodyEq(a: DiagramDetail, b: DiagramDetail): boolean {
     eqWithout(a.settings, b.settings, SETTINGS_IGNORE) &&
     compositionKey(a) === compositionKey(b) &&
     canonical(a.layouts) === canonical(b.layouts) &&
+    canonical(a.lowerRouting) === canonical(b.lowerRouting) &&
     canonical(a.flows) === canonical(b.flows)
   )
 }
@@ -229,9 +232,9 @@ function diagramName(d: FullDiagram | undefined): string {
   return ((d?.meta?.name as string) || (d?.detail?.settings?.name as string) || d?.id) ?? '?'
 }
 
-/** Per-id sub-diff of a diagram's layouts or flows (carrying diagramId). */
+/** Per-id sub-diff of a diagram's layouts, routes or flows (carrying diagramId). */
 function diffSubMap(
-  coll: 'layout' | 'flow',
+  coll: 'layout' | 'route' | 'flow',
   diagramId: string,
   base: Dict,
   ours: Dict | undefined,
@@ -316,16 +319,18 @@ function diffDiagrams(base: FullModel, ours: FullModel, theirs: FullModel, out: 
         out.conflicts.push({ kind: 'update/update', collection: 'diagram', id, label, diagramId: id, details: detailsFor(td.detail.settings, od!.detail.settings, []) })
       }
     } else if (ourDeleted) {
-      // Draft changed only layouts/flows (settings/composition equal) while the live
+      // Draft changed only layouts/routes/flows (settings/composition equal) while the live
       // model deleted the diagram — reached only when the draft did change the body.
       out.conflicts.push({ kind: 'update/delete', collection: 'diagram', id, label, diagramId: id, details: [{ field: '(presence)', mine: 'edited in draft', live: 'deleted in live' }] })
     }
 
-    // Per-id layout + flow sub-diffs (skip conflict side when the diagram was deleted —
+    // Per-id layout + route + flow sub-diffs (skip conflict side when the diagram was deleted —
     // the diagram-level update/delete above already records that collision).
     const ourLayouts = ourDeleted ? undefined : od!.detail!.layouts
     const ourFlows = ourDeleted ? undefined : od!.detail!.flows
     diffSubMap('layout', id, bd.detail.layouts, ourLayouts, td.detail.layouts, out)
+    const ourRoutes = ourDeleted ? undefined : od!.detail!.lowerRouting
+    diffSubMap('route', id, bd.detail.lowerRouting, ourRoutes, td.detail.lowerRouting, out)
     diffSubMap('flow', id, bd.detail.flows, ourFlows, td.detail.flows, out)
   }
 }
@@ -397,7 +402,7 @@ export function resolveConflicts(
 
   // 'live' = keep the live model's value → drop the draft's change for that id. A
   // DIAGRAM-level conflict resolved 'live' covers the whole diagram (its settings,
-  // composition, layouts, and flows), whose sub-changes carry different keys.
+  // composition, layouts, routes and flows), whose sub-changes carry different keys.
   const liveKeys = new Set(diff.conflicts.filter((c) => choice(conflictKey(c)) === 'live').map(conflictKey))
   const liveDiagramIds = new Set(
     diff.conflicts.filter((c) => c.collection === 'diagram' && choice(conflictKey(c)) === 'live').map((c) => c.id)

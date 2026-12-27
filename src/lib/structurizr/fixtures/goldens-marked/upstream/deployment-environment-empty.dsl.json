@@ -1,0 +1,4 @@
+{
+  "error" : "Unexpected tokens (expected: group, deploymentGroup, deploymentNode, ->) at line 6 of <corpus>/upstream/deployment-environment-empty.dsl: properties {",
+  "line" : 6
+}

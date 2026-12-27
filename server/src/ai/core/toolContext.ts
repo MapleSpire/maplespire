@@ -76,6 +76,8 @@ export interface AiToolCtx {
   /** Display author for comments/ADRs created by the assistant. */
   userLabel: string
   session: ModelSession
+  /** The session's `clock` when the running tool call began (`executeAiTool`). */
+  begunAt?: number
   /**
    * THE TOOL-CALL RELAY, installed by the adapters whose workspace the HTTP
    * router could not read: the two agent loops (`/api/ai/chat`, `/api/ai/run`,

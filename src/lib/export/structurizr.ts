@@ -12,8 +12,9 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import type { C4Object, Diagram } from '../../types'
+import type { C4Object, Connection, Diagram } from '../../types'
 import { SOURCE_IDENTIFIER_PROPERTY } from '../structurizr/mapper'
+import { LITERAL_BACKSLASHES_MARKER } from '../structurizr/tokenizer'
 import { objectLinkUrl } from '../objectLinks'
 import { absoluteIconUrl, artworkOf } from './structurizrArtwork'
 import { DATASTORE_STYLE_TAG } from './structurizrJson/styles'
@@ -63,11 +64,44 @@ import { maplespireConnectionProperties, maplespireObjectProperties } from './st
 
 const IDENT_RE = /[^a-zA-Z0-9_]/g
 
+/**
+ * The DSL has two escapes, `\"` and `\n`; any other backslash is itself, so
+ * doubling one stores two. A backslash before an `n` or at the end of the value
+ * therefore has no spelling, and becomes the slash closest to it.
+ */
 function escapeDsl(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ')
+  return s.replace(/\r?\n/g, ' ').replace(/\\(?=n|$)/g, '/').replace(/"/g, '\\"')
 }
 
 const q = (s: string) => `"${escapeDsl(s)}"`
+
+/**
+ * `web -> bank "uses"` makes Structurizr derive `shop -> bank "uses"` for the
+ * system around `web`, and it then refuses an authored one below it. So each
+ * relationship goes after those it implies; the others keep their place, and a
+ * file that was already accepted does not change.
+ */
+function impliedFirst(connections: Connection[], ctx: ExportContext): Connection[] {
+  const keyOf = (fromId: string, toId: string, label = '') => JSON.stringify([fromId, toId, escapeDsl(label)])
+  const byKey = new Map<string, Connection[]>()
+  for (const c of connections) {
+    const key = keyOf(c.fromId, c.toId, c.label)
+    byKey.set(key, [...(byKey.get(key) ?? []), c])
+  }
+  const outermostFirst = (id: string): string[] => {
+    const parent = ctx.wireParentByObjectId.get(id)
+    return parent === undefined ? [id] : [...outermostFirst(parent), id]
+  }
+  const ordered = new Set<Connection>()
+  for (const c of connections) {
+    for (const fromId of outermostFirst(c.fromId)) {
+      for (const toId of outermostFirst(c.toId)) {
+        for (const implied of byKey.get(keyOf(fromId, toId, c.label)) ?? []) ordered.add(implied)
+      }
+    }
+  }
+  return [...ordered]
+}
 
 /** Assign every object a unique, DSL-safe identifier derived from its name. */
 function buildIdentifiers(objects: C4Object[]): Map<string, string> {
@@ -241,12 +275,13 @@ export function buildStructurizrDsl(
   }
 
   if (bundle.connections.length) push(2, '')
-  for (const c of bundle.connections) {
-    // Structurizr derives implied relationships itself; writing one makes it authored.
-    if (c.properties?.[IMPLIED_RELATIONSHIP_PROPERTY] === 'true') continue
+  // Structurizr derives implied relationships and roll-ups itself; writing one makes it authored.
+  const authored = bundle.connections.filter((c) =>
+    c.kind !== 'lower' && c.properties?.[IMPLIED_RELATIONSHIP_PROPERTY] !== 'true' &&
+    identById.has(c.fromId) && identById.has(c.toId))
+  for (const c of impliedFirst(authored, ctx)) {
     const from = identById.get(c.fromId)
     const to = identById.get(c.toId)
-    if (!from || !to) continue
     // `a -> b "description" "technology" { tags / url / properties }`. Only the
     // label went out before: technology, tags, url, properties, status, owners
     // and the Markdown were all dropped on every DSL export.
@@ -368,5 +403,6 @@ export function buildStructurizrDsl(
 
   push(1, '}')
   push(0, '}')
-  return lines.join('\n') + '\n'
+  const dsl = lines.join('\n') + '\n'
+  return dsl.replaceAll('\\"', '').includes('\\') ? `${LITERAL_BACKSLASHES_MARKER}\n${dsl}` : dsl
 }

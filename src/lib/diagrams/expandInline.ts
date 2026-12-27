@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { C4Object, Connection, Diagram, Group, Position } from '../../types'
+import { resolveConnectionRouting } from './lowerRouting'
 import { parentLookup, resolveObjectScope } from './objectScope'
 import {
   PARENT_WRAPPER_MAX_MIN_WIDTH,
@@ -167,6 +168,11 @@ export interface ExpansionLookup {
    * Omitted, `target.layouts` is used as given.
    */
   layouts?: (diagramId: string) => Layouts | null | undefined
+  /**
+   * How the target diagram routes its lines, read from the same document as
+   * `layouts`. Omitted or `undefined`: the routing the connections carry.
+   */
+  routes?: (diagramId: string) => Diagram['lowerRouting']
   /**
    * The narrowest box the engine will draw this wrapper at (its header text is
    * measured on a canvas: `CanvasEngine.inlineWrapperMinWidth`). Omitted, the
@@ -538,9 +544,10 @@ export function expandDiagramsInline(
     // boot-from-server the stub's `connectionIds` never lists the derived
     // (lower) edges, and on an import those are most of a container view's edges.
     const candidates: Connection[] = []
+    const routes = lookup.routes?.(expansion.diagramId)
     for (const connectionId of lookup.connectionIds?.(expansion.diagramId) ?? target.connectionIds) {
       const connection = lookup.connection(connectionId)
-      if (connection) candidates.push(connection)
+      if (connection) candidates.push(resolveConnectionRouting(connection, routes))
     }
 
     const block: Block = {

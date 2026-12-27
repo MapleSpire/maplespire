@@ -76,7 +76,7 @@ export async function setDraftStatus(
 export type ChangeKind = 'created' | 'updated' | 'deleted'
 export type ChangeCollection =
   | 'object' | 'connection' | 'group' | 'domain' | 'tag' | 'decisionRecord'
-  | 'diagram' | 'layout' | 'flow'
+  | 'diagram' | 'layout' | 'route' | 'flow'
 export type ConflictKind = 'update/update' | 'update/delete' | 'delete/update' | 'unresolved'
 
 export interface DraftChange {

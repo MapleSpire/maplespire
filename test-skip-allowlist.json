@@ -1,6 +1,8 @@
 {
-  "_comment": "Every skip CI is allowed to have, with a reason. Checked by scripts/check-test-skips.mjs. An entry that stops skipping is an ERROR, not a warning — remove it. A value may be a reason string, or { reason, requiresEnv } — with requiresEnv, the skip is allowed only while that variable is unset, and the file MUST run when it is set.",
+  "_comment": "Every skip CI is allowed to have, with a reason. Checked by scripts/check-test-skips.mjs. An entry that stops skipping is an ERROR, not a warning — remove it. A value may be a reason string, or { reason, requiresEnv } — with requiresEnv, the skip is allowed only while that variable is unset, and the file MUST run when it is set. A test entry may be { name, platform, reason }: the skip is allowed on that process.platform only, and is no entry at all elsewhere.",
   "files": {
+    "server/src/gitSync/gitSync.integration.test.ts": "The Git sync from end to end: PostgreSQL, real Automerge documents, a Bitbucket in memory and the OFFICIAL Structurizr parser, which runs in its own container (scripts/structurizr-parser.mjs). CI has no such service yet, so CI does NOT run this file: run it by hand with TEST_DATABASE_URL and STRUCTURIZR_PARSER_URL before a change to the sync is committed.",
+    "src/lib/structurizr/sync/gitSync.parser.test.ts": "Edits every item of the fixture workspaces and asks the OFFICIAL Structurizr parser what the result means. Same service as gitSync.integration.test.ts: not run by CI, to be run by hand before a change to cst/edit.ts or sync/gitSync.ts is committed.",
     "server/src/syncCells/placementProposerHealth.integration.test.ts": {
       "reason": "T-14e runs the real proposer entry, ActivityWitness, authenticated HTTP metrics and signal loss/recovery against an isolated PostgreSQL schema and restricted LOGIN. CI supplies TEST_DATABASE_URL; missing fixture privileges fail setup.",
       "requiresEnv": "TEST_DATABASE_URL"
@@ -22,6 +24,14 @@
       "reason": "Task T-B4q's exit witness. It needs BOTH Postgres and Redis: the ceilings are applied by the server (statement_timeout/lock_timeout in the connection's startup packet) and a fake cannot honestly raise 55P03 on a schedule of its own choosing. WITH the variables set this entry becomes the assertion that it RAN — which matters more here than usual: a QA lens measured that reverting the whole remedy leaves every one of the 269 unit tests green, and typecheck too, because Pool is structurally a Queryable. This file is the only thing that fails.",
       "requiresEnv": "TEST_DATABASE_URL"
     },
+    "server/src/backup/restoredGenerations.integration.test.ts": {
+      "reason": "A real pg_dump/pg_restore into a scratch database, then the generations and history marks a browser's offline copy is compared with. Same client-binary and CREATEDB needs as backupRestore.integration.test.ts, so opt-in via BACKUP_RESTORE_TEST_DATABASE_URL; CI and `npm run ci:local` set it, and with it set this entry asserts that the drill RAN.",
+      "requiresEnv": "BACKUP_RESTORE_TEST_DATABASE_URL"
+    },
+    "server/src/readModel/historyMark.integration.test.ts": {
+      "reason": "The history mark is a PostgreSQL date compared at microsecond precision across failed, overlapping and restarted projections; a fake cannot say when that date changes. Requires TEST_DATABASE_URL; CI supplies it.",
+      "requiresEnv": "TEST_DATABASE_URL"
+    },
     "server/src/backup/restoreDatabaseCommand.integration.test.ts": {
       "reason": "Task B4-6a. Spawns the REAL `scripts/restore-database.ts` through tsx against real scratch databases and a real pg_dump/pg_restore, so it carries the same client-binary and CREATEDB needs as its two siblings and stays opt-in via BACKUP_RESTORE_TEST_DATABASE_URL for a bare `npm test`. Both CI and `npm run ci:local` set it. It has to drive the SCRIPT rather than the library: the task's second mutant is 'delete the call from restore-database.ts', and every in-process harness stays green against it.",
       "requiresEnv": "BACKUP_RESTORE_TEST_DATABASE_URL"
@@ -40,8 +50,14 @@
     }
   },
   "tests": {
-    "src/lib/automerge/bridgeRepointCarryQa.test.ts": [
-      "repoint carry — the cases the first battery could not reach (QA lens) the capture baseline (stale baseline, measured in the browser) a later change: a colleague rename landing while this tab has an unwritten edit of ANOTHER field survives the flush (QA2-P1)"
+    "server/src/backup/assetArchive.test.ts": [
+      { "name": "technology asset archive writes the archived blobs 0600 inside a 0700 assets directory", "platform": "win32", "reason": "Windows keeps no owner/group/other mode bits." }
+    ],
+    "server/src/backup/backupRestore.integration.test.ts": [
+      { "name": "real PostgreSQL backup and restore drill writes the bundle owner-only: directories 0700, dump and manifest 0600", "platform": "win32", "reason": "Windows keeps no owner/group/other mode bits." }
+    ],
+    "server/src/backup/bundleOwner.test.ts": [
+      { "name": "readBundleOwner / writeBundleOwner writes the claim file 0600", "platform": "win32", "reason": "Windows keeps no owner/group/other mode bits." }
     ]
   }
 }

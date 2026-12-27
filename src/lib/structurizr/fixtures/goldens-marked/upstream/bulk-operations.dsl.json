@@ -1,0 +1,412 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "id" : "1",
+      "name" : "User",
+      "properties" : {
+        "structurizr.dsl.identifier" : "user",
+        "maplespire.at.0" : "upstream/bulk-operations.dsl:4"
+      },
+      "relationships" : [ {
+        "description" : "Uses 1",
+        "destinationId" : "4",
+        "id" : "8",
+        "properties" : {
+          "maplespire.at.8" : "upstream/bulk-operations.dsl:19"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Uses 1",
+        "destinationId" : "3",
+        "id" : "9",
+        "linkedRelationshipId" : "8",
+        "sourceId" : "1"
+      }, {
+        "description" : "Uses 1",
+        "destinationId" : "2",
+        "id" : "10",
+        "linkedRelationshipId" : "8",
+        "sourceId" : "1"
+      }, {
+        "description" : "Uses 1",
+        "destinationId" : "5",
+        "id" : "11",
+        "properties" : {
+          "maplespire.at.8" : "upstream/bulk-operations.dsl:19"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Uses 1",
+        "destinationId" : "6",
+        "id" : "12",
+        "properties" : {
+          "maplespire.at.8" : "upstream/bulk-operations.dsl:19"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Uses",
+        "destinationId" : "22",
+        "id" : "26",
+        "properties" : {
+          "maplespire.at.19" : "upstream/bulk-operations.dsl:45"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Uses",
+        "destinationId" : "21",
+        "id" : "27",
+        "linkedRelationshipId" : "26",
+        "sourceId" : "1"
+      }, {
+        "description" : "Uses",
+        "destinationId" : "20",
+        "id" : "28",
+        "linkedRelationshipId" : "26",
+        "sourceId" : "1"
+      }, {
+        "description" : "Uses",
+        "destinationId" : "23",
+        "id" : "29",
+        "properties" : {
+          "maplespire.at.19" : "upstream/bulk-operations.dsl:45"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Uses",
+        "destinationId" : "24",
+        "id" : "30",
+        "properties" : {
+          "maplespire.at.19" : "upstream/bulk-operations.dsl:45"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Person"
+    } ],
+    "softwareSystems" : [ {
+      "containers" : [ {
+        "components" : [ {
+          "documentation" : { },
+          "id" : "4",
+          "name" : "ComponentA",
+          "properties" : {
+            "maplespire.at.7" : "upstream/bulk-operations.dsl:17",
+            "maplespire.at.3" : "upstream/bulk-operations.dsl:10",
+            "maplespire.at.10" : "upstream/bulk-operations.dsl:25"
+          },
+          "relationships" : [ {
+            "description" : "Uses 1",
+            "destinationId" : "7",
+            "id" : "13",
+            "properties" : {
+              "maplespire.at.9" : "upstream/bulk-operations.dsl:20"
+            },
+            "sourceId" : "4",
+            "tags" : "Relationship,Tag"
+          }, {
+            "description" : "Uses 2",
+            "destinationId" : "7",
+            "id" : "17",
+            "properties" : {
+              "maplespire.at.11" : "upstream/bulk-operations.dsl:26"
+            },
+            "sourceId" : "4",
+            "tags" : "Relationship,Tag"
+          } ],
+          "tags" : "Element,Component,Tag 1"
+        }, {
+          "documentation" : { },
+          "id" : "5",
+          "name" : "ComponentB",
+          "properties" : {
+            "maplespire.at.7" : "upstream/bulk-operations.dsl:17",
+            "maplespire.at.4" : "upstream/bulk-operations.dsl:11",
+            "maplespire.at.10" : "upstream/bulk-operations.dsl:25"
+          },
+          "relationships" : [ {
+            "description" : "Uses 1",
+            "destinationId" : "7",
+            "id" : "15",
+            "properties" : {
+              "maplespire.at.9" : "upstream/bulk-operations.dsl:20"
+            },
+            "sourceId" : "5",
+            "tags" : "Relationship,Tag"
+          }, {
+            "description" : "Uses 2",
+            "destinationId" : "7",
+            "id" : "18",
+            "properties" : {
+              "maplespire.at.11" : "upstream/bulk-operations.dsl:26"
+            },
+            "sourceId" : "5",
+            "tags" : "Relationship,Tag"
+          } ],
+          "tags" : "Element,Component,Tag 1"
+        }, {
+          "documentation" : { },
+          "id" : "6",
+          "name" : "ComponentC",
+          "properties" : {
+            "maplespire.at.7" : "upstream/bulk-operations.dsl:17",
+            "maplespire.at.5" : "upstream/bulk-operations.dsl:12",
+            "maplespire.at.10" : "upstream/bulk-operations.dsl:25"
+          },
+          "relationships" : [ {
+            "description" : "Uses 1",
+            "destinationId" : "7",
+            "id" : "16",
+            "properties" : {
+              "maplespire.at.9" : "upstream/bulk-operations.dsl:20"
+            },
+            "sourceId" : "6",
+            "tags" : "Relationship,Tag"
+          }, {
+            "description" : "Uses 2",
+            "destinationId" : "7",
+            "id" : "19",
+            "properties" : {
+              "maplespire.at.11" : "upstream/bulk-operations.dsl:26"
+            },
+            "sourceId" : "6",
+            "tags" : "Relationship,Tag"
+          } ],
+          "tags" : "Element,Component,Tag 1"
+        } ],
+        "documentation" : { },
+        "id" : "3",
+        "name" : "Application",
+        "properties" : {
+          "structurizr.dsl.identifier" : "application1",
+          "maplespire.at.2" : "upstream/bulk-operations.dsl:9"
+        },
+        "relationships" : [ {
+          "description" : "Uses 1",
+          "destinationId" : "7",
+          "id" : "14",
+          "linkedRelationshipId" : "13",
+          "sourceId" : "3"
+        } ],
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "id" : "7",
+        "name" : "Database Schema",
+        "properties" : {
+          "structurizr.dsl.identifier" : "databaseSchema1",
+          "maplespire.at.6" : "upstream/bulk-operations.dsl:15"
+        },
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "2",
+      "name" : "Software System 1",
+      "properties" : {
+        "structurizr.dsl.identifier" : "softwareSystem1",
+        "maplespire.at.1" : "upstream/bulk-operations.dsl:8"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "containers" : [ {
+        "components" : [ {
+          "documentation" : { },
+          "id" : "22",
+          "name" : "ComponentA",
+          "properties" : {
+            "maplespire.at.23" : "upstream/bulk-operations.dsl:57",
+            "maplespire.at.14" : "upstream/bulk-operations.dsl:36",
+            "maplespire.at.25" : "upstream/bulk-operations.dsl:63",
+            "maplespire.at.18" : "upstream/bulk-operations.dsl:43",
+            "maplespire.at.21" : "upstream/bulk-operations.dsl:51"
+          },
+          "relationships" : [ {
+            "description" : "Uses 1",
+            "destinationId" : "25",
+            "id" : "31",
+            "properties" : {
+              "maplespire.at.20" : "upstream/bulk-operations.dsl:46"
+            },
+            "sourceId" : "22",
+            "tags" : "Relationship,Tag"
+          }, {
+            "description" : "Uses 2",
+            "destinationId" : "25",
+            "id" : "35",
+            "properties" : {
+              "maplespire.at.22" : "upstream/bulk-operations.dsl:52"
+            },
+            "sourceId" : "22",
+            "tags" : "Relationship,Tag"
+          }, {
+            "description" : "Uses 3",
+            "destinationId" : "25",
+            "id" : "38",
+            "properties" : {
+              "maplespire.at.24" : "upstream/bulk-operations.dsl:58"
+            },
+            "sourceId" : "22",
+            "tags" : "Relationship,Tag"
+          }, {
+            "description" : "Uses 4",
+            "destinationId" : "25",
+            "id" : "41",
+            "properties" : {
+              "maplespire.at.26" : "upstream/bulk-operations.dsl:64"
+            },
+            "sourceId" : "22",
+            "tags" : "Relationship,Tag"
+          } ],
+          "tags" : "Element,Component,Tag 1"
+        }, {
+          "documentation" : { },
+          "id" : "23",
+          "name" : "ComponentB",
+          "properties" : {
+            "maplespire.at.23" : "upstream/bulk-operations.dsl:57",
+            "maplespire.at.15" : "upstream/bulk-operations.dsl:37",
+            "maplespire.at.25" : "upstream/bulk-operations.dsl:63",
+            "maplespire.at.18" : "upstream/bulk-operations.dsl:43",
+            "maplespire.at.21" : "upstream/bulk-operations.dsl:51"
+          },
+          "relationships" : [ {
+            "description" : "Uses 1",
+            "destinationId" : "25",
+            "id" : "33",
+            "properties" : {
+              "maplespire.at.20" : "upstream/bulk-operations.dsl:46"
+            },
+            "sourceId" : "23",
+            "tags" : "Relationship,Tag"
+          }, {
+            "description" : "Uses 2",
+            "destinationId" : "25",
+            "id" : "36",
+            "properties" : {
+              "maplespire.at.22" : "upstream/bulk-operations.dsl:52"
+            },
+            "sourceId" : "23",
+            "tags" : "Relationship,Tag"
+          }, {
+            "description" : "Uses 3",
+            "destinationId" : "25",
+            "id" : "39",
+            "properties" : {
+              "maplespire.at.24" : "upstream/bulk-operations.dsl:58"
+            },
+            "sourceId" : "23",
+            "tags" : "Relationship,Tag"
+          }, {
+            "description" : "Uses 4",
+            "destinationId" : "25",
+            "id" : "42",
+            "properties" : {
+              "maplespire.at.26" : "upstream/bulk-operations.dsl:64"
+            },
+            "sourceId" : "23",
+            "tags" : "Relationship,Tag"
+          } ],
+          "tags" : "Element,Component,Tag 1"
+        }, {
+          "documentation" : { },
+          "id" : "24",
+          "name" : "ComponentC",
+          "properties" : {
+            "maplespire.at.23" : "upstream/bulk-operations.dsl:57",
+            "maplespire.at.25" : "upstream/bulk-operations.dsl:63",
+            "maplespire.at.16" : "upstream/bulk-operations.dsl:38",
+            "maplespire.at.18" : "upstream/bulk-operations.dsl:43",
+            "maplespire.at.21" : "upstream/bulk-operations.dsl:51"
+          },
+          "relationships" : [ {
+            "description" : "Uses 1",
+            "destinationId" : "25",
+            "id" : "34",
+            "properties" : {
+              "maplespire.at.20" : "upstream/bulk-operations.dsl:46"
+            },
+            "sourceId" : "24",
+            "tags" : "Relationship,Tag"
+          }, {
+            "description" : "Uses 2",
+            "destinationId" : "25",
+            "id" : "37",
+            "properties" : {
+              "maplespire.at.22" : "upstream/bulk-operations.dsl:52"
+            },
+            "sourceId" : "24",
+            "tags" : "Relationship,Tag"
+          }, {
+            "description" : "Uses 3",
+            "destinationId" : "25",
+            "id" : "40",
+            "properties" : {
+              "maplespire.at.24" : "upstream/bulk-operations.dsl:58"
+            },
+            "sourceId" : "24",
+            "tags" : "Relationship,Tag"
+          }, {
+            "description" : "Uses 4",
+            "destinationId" : "25",
+            "id" : "43",
+            "properties" : {
+              "maplespire.at.26" : "upstream/bulk-operations.dsl:64"
+            },
+            "sourceId" : "24",
+            "tags" : "Relationship,Tag"
+          } ],
+          "tags" : "Element,Component,Tag 1"
+        } ],
+        "documentation" : { },
+        "id" : "21",
+        "name" : "Application",
+        "properties" : {
+          "structurizr.dsl.identifier" : "softwareSystem2.application2",
+          "maplespire.at.13" : "upstream/bulk-operations.dsl:35"
+        },
+        "relationships" : [ {
+          "description" : "Uses 1",
+          "destinationId" : "25",
+          "id" : "32",
+          "linkedRelationshipId" : "31",
+          "sourceId" : "21"
+        } ],
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "id" : "25",
+        "name" : "Database Schema",
+        "properties" : {
+          "structurizr.dsl.identifier" : "softwareSystem2.databaseSchema2",
+          "maplespire.at.17" : "upstream/bulk-operations.dsl:41"
+        },
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "20",
+      "name" : "Software System 2",
+      "properties" : {
+        "structurizr.dsl.identifier" : "softwareSystem2",
+        "maplespire.at.12" : "upstream/bulk-operations.dsl:34"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

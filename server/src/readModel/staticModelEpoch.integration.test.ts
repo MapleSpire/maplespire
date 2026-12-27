@@ -25,10 +25,10 @@
  * allow-list: the root never names a meta the allow-list does not.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import pg from 'pg'
 import * as A from '@automerge/automerge'
-import { Repo, type AutomergeUrl, type DocHandle, type DocumentId } from '@automerge/automerge-repo'
+import { generateAutomergeUrl, parseAutomergeUrl, Repo, type AutomergeUrl, type DocHandle, type DocumentId } from '@automerge/automerge-repo'
 
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
 import { guardIdleClientErrors } from '../db/poolErrorGuard.js'
@@ -1124,6 +1124,7 @@ describe.skipIf(!CONNECTION)('the static-plane epoch — the ModelMeta epoch on 
 
   it('the roll\'s durability check reads storage: heads it does not hold, or a document it never stored, are NOT durable', async () => {
     const world = await live()
+    let refused: MockInstance<typeof storage.save> | undefined
     try {
       await ready(world)
       const meta = await metaOf(world)
@@ -1136,9 +1137,20 @@ describe.skipIf(!CONNECTION)('the static-plane epoch — the ModelMeta epoch on 
       const heads = A.getHeads(meta.doc() as A.Doc<unknown>)
       expect(await ports.verifyDurable([{ documentId: meta.documentId, heads }]), 'control: stored at its heads').toBe(true)
       expect(await ports.verifyDurable([{ documentId: meta.documentId, heads: ['0'.repeat(64)] }]), 'other heads').toBe(false)
-      const unsaved = world.repo.create({ never: 'flushed' })
+      // Kept out of storage for certain: this Repo saves a new document by
+      // itself, at once, so "not flushed yet" was only a matter of speed.
+      const { documentId: neverStored } = parseAutomergeUrl(generateAutomergeUrl())
+      const save = storage.save.bind(storage)
+      refused = vi.spyOn(storage, 'save').mockImplementation(async (chunk, data) => {
+        if (chunk[0] !== neverStored) await save(chunk, data)
+      })
+      const unsaved = world.repo.import<Json>(A.save(A.from({ never: 'stored' })), { docId: neverStored })
+      await world.repo.flush([neverStored])
+      expect(refused.mock.calls.some(([chunk]) => chunk[0] === neverStored), 'control: the Repo did try to save it').toBe(true)
+      expect((await database.pool.query(`SELECT 1 FROM automerge_storage WHERE split_part(key, '/', 1) = $1`, [neverStored])).rows).toEqual([])
       expect(await ports.verifyDurable([{ documentId: unsaved.documentId, heads: A.getHeads(unsaved.doc()!) }]), 'never stored').toBe(false)
     } finally {
+      refused?.mockRestore()
       await world.stop()
     }
   }, 180_000)

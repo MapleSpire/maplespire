@@ -57,7 +57,7 @@ const OWN_SNAPSHOT_RECORDS = 50_000
 
 export type SnapshotCompactionSkip =
   | 'invalid-document' | 'missing-deps' | 'empty-document' | 'no-rows' | 'already-compact'
-  | 'nothing-covered' | 'not-written'
+  | 'nothing-covered' | 'own-key-not-covered' | 'not-written'
 
 /** What `compactToSnapshot` did to one document's rows. */
 export interface SnapshotCompactionOutcome {
@@ -141,7 +141,10 @@ export function isDocumentStorageKey(key: StorageKey | string): boolean {
   return prefix !== undefined && prefix !== '' && !NON_DOCUMENT_STORAGE_KEY_PREFIXES.has(prefix)
 }
 
-const DOCUMENT_CHUNK_TYPES = new Set(['snapshot', 'incremental', 'sync-state'])
+/** `unreadable`: bytes a full save set aside because they do not decode
+ * (`patch-automerge-chunk-coverage.mjs`). Fenced like the document's other
+ * rows, never content: not loaded, no arrival sequence. */
+const DOCUMENT_CHUNK_TYPES = new Set(['snapshot', 'incremental', 'sync-state', 'unreadable'])
 
 export { DOCUMENT_CONTENT_CHUNK_TYPES, documentContentChunkFilter } from './documentContent.js'
 
@@ -1344,9 +1347,12 @@ export class PostgresStorageAdapter implements StorageAdapterInterface {
     }))
     const { covered, kept: notCovered } = partitionCoveredRows(doc, heads, candidates, own)
     if (!covered.length) return skipped('nothing-covered', rows.length)
-    const bytes = A.save(doc)
     const key = snapshotStorageKey(documentId, heads)
     const keyText = keyToText(key)
+    // The upsert below would erase what that row holds and `doc` lacks: a
+    // change waiting for a dependency, or bytes that do not decode.
+    if (notCovered.some((row) => row.key === keyText)) return skipped('own-key-not-covered', rows.length)
+    const bytes = A.save(doc)
     // The snapshot's own key is upserted, never deleted.
     const deletions = covered.filter((row) => row.key !== keyText)
     const result = await this.withFencedMutation(key, {

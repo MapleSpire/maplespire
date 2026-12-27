@@ -44,6 +44,7 @@ import { Repo } from '@automerge/automerge-repo'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Client as PgClient } from 'pg'
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
 import type { SyncCellOwnership } from '../syncCells/ownership.js'
 import type { AiToolCtx } from './core/toolContext.js'
@@ -169,7 +170,14 @@ describe.skipIf(!TEST_DATABASE_URL)('AI tools that change a whole landscape (liv
     `)
     await (await import('../syncCells/ownership.js')).ensureSyncCellOwnershipSchema(db.pool)
     await (await import('../readModel/schema.js')).ensureReadModelSchema(db.pool)
-    await (await import('./core/schema.js')).ensureAiSchema(db.pool)
+    // The incomplete documents are asked of storage.
+    await db.pool.query(`CREATE TABLE IF NOT EXISTS automerge_storage (
+      key TEXT PRIMARY KEY, data BYTEA NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      arrival_seq BIGINT DEFAULT nextval('automerge_arrival_seq'))`)
+    const aiSchema = await import('./core/schema.js')
+    await aiSchema.ensureAiSchema(db.pool)
+    await aiSchema.ensureAiOperationsSchema(db.pool)
 
     landscapes = await import('../landscapes.js')
     bootstrapScope = await import('../bootstrapScope.js')
@@ -192,7 +200,7 @@ describe.skipIf(!TEST_DATABASE_URL)('AI tools that change a whole landscape (liv
         const cell = cells.getStore()
         if (!cell) return null
         const owns = cell === 'owner'
-        return { enabled: true, owns: () => owns, fencingToken: () => (owns ? '7' : null) }
+        return { enabled: true, owns: () => owns, ownsPartition: () => owns, fencingToken: () => (owns ? '7' : null) }
       },
     })
 
@@ -975,5 +983,171 @@ describe.skipIf(!TEST_DATABASE_URL)('AI tools that change a whole landscape (liv
         await client.close()
       }
     }, 60_000)
+  })
+
+  // The other creations: `core/operations.test.ts`.
+  describe('a draft or a version asked for twice under one operationId', () => {
+    let world: World
+    beforeAll(async () => { world = await makeWorld() }, 60_000)
+
+    const rows = async (label: string) => (await db.pool.query<{ id: string }>(
+      'SELECT id FROM versions WHERE landscape_id = $1 AND label = $2', [world.landscapeId, label])).rows.map(({ id }) => id)
+    const createdId = (result: unknown) => {
+      const { draft, version } = result as { draft?: { id: string }; version?: { id: string } }
+      return (draft ?? version)!.id
+    }
+    const ask = async (cell: Cell, tool: string, input: Record<string, unknown>) => {
+      const answer = await direct(cell, world.callers.landscapeWriter.token, tool, {
+        landscapeId: world.landscapeId, versionId: world.defaultVersionId, input,
+      })
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200)
+      return answer.body.result as Record<string, unknown>
+    }
+
+    it.each(['create_draft', 'create_version'])('%s: one, on both cells and both doors', async (tool) => {
+      const input = { label: rid('once'), operationId: rid('operation') }
+      const first = await ask('owner', tool, input)
+      expect(await ask('relay', tool, input)).toEqual({ ...first, replayed: true })
+      const { isError, text } = await mcp('relay', world.callers.landscapeWriter.token, tool, {
+        landscapeId: world.landscapeId, versionId: world.defaultVersionId, ...input,
+      })
+      expect({ isError, answer: JSON.parse(text) as unknown }).toEqual({ isError: false, answer: { ...first, replayed: true } })
+      expect(await rows(input.label)).toEqual([createdId(first)])
+    }, 30_000)
+
+    it.each(['create_draft', 'create_version'])('%s: a repeat after an answer that never came finds the first one', async (tool) => {
+      const input = { label: rid('lost'), operationId: rid('operation') }
+      const id = createdId(await ask('owner', tool, input))
+      // The process stopped between the version's row and the operation's.
+      await db.pool.query('UPDATE ai_operations SET outcome = NULL')
+      const before = await state(world.landscapeId)
+      expect(createdId(await ask('owner', tool, input))).toBe(id)
+      expect(await rows(input.label)).toEqual([id])
+      expect(await state(world.landscapeId), 'the workspace was forked again for nothing').toEqual(before)
+    }, 30_000)
+
+    // The limit written in the tool's description.
+    it.each(['create_draft', 'create_version'])('%s: a repeat after its row was pruned, seven days later, makes another', async (tool) => {
+      const input = { label: rid('pruned'), operationId: rid('operation') }
+      const id = createdId(await ask('owner', tool, input))
+      await db.pool.query('DELETE FROM ai_operations')
+      expect(createdId(await ask('owner', tool, input))).not.toBe(id)
+      expect(await rows(input.label)).toHaveLength(2)
+    }, 30_000)
+
+    // The first call published, then stopped before its answer; then a deletion.
+    it.each(['create_draft', 'create_version'] as const)('%s: deleted before it was ever answered, every door says to choose a new operationId, and not to retry', async (tool) => {
+      const input = { label: rid('vanished'), operationId: rid('operation') }
+      const id = createdId(await ask('owner', tool, input))
+      await db.pool.query('UPDATE ai_operations SET outcome = NULL WHERE made_version_id = $1', [id])
+      await db.pool.query('DELETE FROM versions WHERE id = $1', [id])
+      const at = { landscapeId: world.landscapeId, versionId: world.defaultVersionId }
+      const { token } = world.callers.landscapeWriter
+      const said = (await direct('owner', token, tool, { ...at, input })).body.error!
+      expect(said).toMatch(/not created again.*repeating this call will not help.*wait one minute.*choose a new operationId/)
+      for (const cell of ['owner', 'relay'] as const) {
+        const response = await fetch(`http://127.0.0.1:${ports[cell]}/api/ai/tools/${tool}`, {
+          method: 'POST', headers: { 'content-type': 'application/json', ...bearer(token) }, body: JSON.stringify({ ...at, input }),
+        })
+        expect({ status: response.status, retryAfter: response.headers.get('retry-after'), body: await response.json() as unknown }, cell)
+          .toEqual({ status: 409, retryAfter: null, body: { error: said } })
+        const answer = await mcp(cell, token, tool, { ...at, ...input })
+        expect(answer.isError, cell).toBe(true)
+        expect(answer.text, cell).toContain(said)
+        expect(answer.text, cell).not.toMatch(/try again|Repeat the same call|may have been applied/i)
+      }
+      for (const loop of ['run', 'chat'] as const) {
+        const { outputs } = await turn(loop, await ctxFor('owner', world, 'landscapeWriter'), { name: tool, input })
+        expect(JSON.stringify(outputs), loop).toContain(said)
+      }
+      expect(await rows(input.label)).toEqual([])
+    }, 60_000)
+
+    it.each(['create_draft', 'create_version'])('%s: two calls at once make one', async (tool) => {
+      const input = { label: rid('both'), operationId: rid('operation') }
+      const [left, right] = await Promise.all([ask('owner', tool, input), ask('owner', tool, input)])
+      expect(createdId(right)).toBe(createdId(left))
+      expect(await rows(input.label)).toHaveLength(1)
+    }, 30_000)
+
+    // Nothing the process sends afterwards reaches PostgreSQL, and no cell
+    // starts again: a start registers the missing rights of every version.
+    describe.each(['before', 'after'] as const)('the process stops right %s the row of the version is written', (moment) => {
+      it.each(['create_draft', 'create_version'])('%s: what is there can be used, and the repeat makes one', async (tool) => {
+        const input = { label: rid('stopped'), operationId: rid('operation') }
+        const query = PgClient.prototype.query as (...args: unknown[]) => unknown
+        const gone = new Error('the process stopped')
+        let dead = false
+        vi.spyOn(PgClient.prototype, 'query').mockImplementation(function (this: PgClient, ...args: unknown[]) {
+          const callback = args.findLast((arg) => typeof arg === 'function') as ((error: Error) => void) | undefined
+          const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string }).text ?? ''
+          const row = text.includes('INSERT INTO versions')
+          if (row && moment === 'before') dead = true
+          if (dead) return callback ? process.nextTick(callback, gone) : Promise.reject(gone)
+          const answer = query.apply(this, args)
+          if (row) dead = true
+          return answer
+        } as never)
+        const answer = await direct('owner', world.callers.landscapeWriter.token, tool, {
+          landscapeId: world.landscapeId, versionId: world.defaultVersionId, input,
+        }).catch(() => null)
+        vi.restoreAllMocks()
+        expect(dead).toBe(true)
+        expect(answer?.status).not.toBe(200)
+
+        const usable = async (id: string) => {
+          await holdOnOwner(world.landscapeId, id)
+          const read = await direct('owner', world.callers.landscapeWriter.token, 'list_diagrams', {
+            landscapeId: world.landscapeId, versionId: id, input: {},
+          })
+          expect(read.status, JSON.stringify(read.body)).toBe(200)
+          const other = await direct('owner', world.callers.otherOrgAdmin.token, 'list_diagrams', {
+            landscapeId: world.landscapeId, versionId: id, input: {},
+          })
+          expect(other.status).toBe(403)
+        }
+        for (const id of await rows(input.label)) await usable(id)
+        const id = createdId(await ask('owner', tool, input))
+        expect(await rows(input.label)).toEqual([id])
+        await usable(id)
+      }, 30_000)
+    })
+
+    it('leave no row when their version, then their landscape, is deleted', async () => {
+      const other = await makeWorld()
+      const left = async () => (await db.pool.query<{ version_id: string }>(
+        'SELECT version_id FROM ai_operations WHERE landscape_id = $1 ORDER BY 1', [other.landscapeId])).rows.map((r) => r.version_id)
+      for (const versionId of [other.defaultVersionId, other.versionId]) {
+        await db.pool.query(
+          `INSERT INTO ai_operations (landscape_id, version_id, user_id, operation_digest, fingerprint) VALUES ($1, $2, '', 'd', 'f')`,
+          [other.landscapeId, versionId])
+      }
+      expect(await landscapes.deleteVersion(other.landscapeId, other.versionId)).toEqual({ ok: true })
+      expect(await left()).toEqual([other.defaultVersionId])
+      await db.pool.query('UPDATE landscapes SET org_id = $2 WHERE id = $1', [other.landscapeId, world.orgId])
+      await db.pool.query('CREATE TABLE IF NOT EXISTS shared_links (id TEXT PRIMARY KEY, landscape_id TEXT)')
+      expect(await landscapes.deleteLandscape(other.landscapeId)).toEqual({ ok: true })
+      expect(await left()).toEqual([])
+    }, 60_000)
+
+    it('a draft removed since is not made again', async () => {
+      const input = { label: rid('gone'), operationId: rid('operation') }
+      const id = createdId(await ask('owner', 'create_draft', input))
+      await db.pool.query('DELETE FROM versions WHERE id = $1', [id])
+      expect(await ask('owner', 'create_draft', input)).toMatchObject({ replayed: true, deletedSince: { versions: [id] } })
+      expect(await rows(input.label)).toEqual([])
+    }, 30_000)
+
+    it('without it, on /mcp, each call makes its own', async () => {
+      const label = rid('plain')
+      for (let call = 0; call < 2; call += 1) {
+        const { isError, text } = await mcp('relay', world.callers.landscapeWriter.token, 'create_draft', {
+          landscapeId: world.landscapeId, versionId: world.defaultVersionId, label,
+        })
+        expect(isError, text).toBe(false)
+        expect(JSON.parse(text)).not.toHaveProperty('replayed')
+      }
+      expect(await rows(label)).toHaveLength(2)
+    }, 30_000)
   })
 })

@@ -16,7 +16,7 @@ import { z } from 'zod'
 import { defineAiTool, type AiToolDef } from '../toolRegistry.js'
 import { AiToolError, assertLandscapeWrite } from '../toolContext.js'
 import {
-  createDraft, listDrafts, getLandscape, createVersion, setDefaultVersion,
+  createDraft, finishVersion, listDrafts, getLandscape, createVersion, setDefaultVersion,
   type VersionRow,
 } from '../../../landscapes.js'
 import { computeDraftChanges } from '../../../draft/changes.js'
@@ -24,6 +24,7 @@ import { applyMerge } from '../../../draft/applyMerge.js'
 import { DraftCannotBeDefaultError } from '../../../syncCells/defaultVersionWrite.js'
 import type { Repo } from '@automerge/automerge-repo'
 import type { AiToolCtx } from '../toolContext.js'
+import { operationIdParam, runOperation } from '../operations.js'
 
 /**
  * THE BOUNDARY WITH THE BOOTSTRAP FAMILY.
@@ -109,9 +110,15 @@ export const workflowTools: AiToolDef[] = [
       'Create a draft — an isolated fork of the live model to make changes safely, review them, then merge. After creating, make your edits INSIDE the draft (web: switch workspace; MCP: pass versionId=<draft id> on subsequent tool calls).',
     mode: 'write',
     writes: 'landscape',
-    schema: z.object({ label: z.string().min(1).describe('Draft name, e.g. "AI: add payments service"') }),
-    execute: async (ctx, input) => {
-      const draft = await createDraft(bootstrapRepo(ctx), ctx.workspace.landscapeId, input.label)
+    schema: z.object({
+      label: z.string().min(1).describe('Draft name, e.g. "AI: add payments service"'),
+      operationId: operationIdParam,
+    }),
+    execute: (ctx, input) => runOperation(ctx, 'create_draft', input, async (op) => {
+      const { landscapeId } = ctx.workspace
+      const draft = await op.version(
+        (operation) => createDraft(bootstrapRepo(ctx), landscapeId, input.label, { operation }),
+        (id) => finishVersion(landscapeId, id))
       if (!draft) throw new AiToolError('landscape or its default version not found', 404)
       return {
         draft: draftRow(draft),
@@ -121,7 +128,7 @@ export const workflowTools: AiToolDef[] = [
           `Draft "${input.label}" created. Work inside it by using versionId="${draft.id}".`
         ),
       }
-    },
+    }),
   }),
   defineAiTool({
     name: 'get_draft_changes',
@@ -159,7 +166,7 @@ export const workflowTools: AiToolDef[] = [
       const result = await applyMerge(bootstrapRepo(ctx), ctx.workspace.landscapeId, input.draftId, input.resolutions ?? {})
       if (!result) throw new AiToolError('draft not found or not mergeable (discarded/archived?)', 404)
       if (!result.ok) {
-        if ('blocked' in result) return { merged: false, blocked: result.blocked }
+        if ('blocked' in result) return { merged: false, blocked: result.blocked, ...(result.code ? { code: result.code, retryable: false } : {}) }
         return {
           merged: false,
           conflicts: result.conflicts,
@@ -206,9 +213,13 @@ export const workflowTools: AiToolDef[] = [
     schema: z.object({
       label: z.string().min(1),
       forkFromVersionId: z.string().optional(),
+      operationId: operationIdParam,
     }),
-    execute: async (ctx, input) => {
-      const version = await createVersion(bootstrapRepo(ctx), ctx.workspace.landscapeId, input.label, input.forkFromVersionId)
+    execute: (ctx, input) => runOperation(ctx, 'create_version', input, async (op) => {
+      const { landscapeId } = ctx.workspace
+      const version = await op.version(
+        (operation) => createVersion(bootstrapRepo(ctx), landscapeId, input.label, input.forkFromVersionId, operation),
+        (id) => finishVersion(landscapeId, id))
       if (!version) throw new AiToolError('landscape or source version not found', 404)
       // a copy of a summary workspace is prepared asynchronously; it
       // cannot be entered before it is published, so no switch is offered.
@@ -227,7 +238,7 @@ export const workflowTools: AiToolDef[] = [
           `Version "${input.label}" created. Work inside it by using versionId="${version.id}".`
         ),
       }
-    },
+    }),
   }),
   defineAiTool({
     name: 'set_default_version',

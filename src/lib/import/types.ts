@@ -91,6 +91,13 @@ export interface ImportSource {
    */
   mergesById?: boolean
   /**
+   * The server runs this import: "Generate" sends the SOURCE
+   * text with this format and follows the job's progress; nothing is written
+   * by the client. Absent = the local import. The server owns the parse, so
+   * the local `run` stays a preview only.
+   */
+  serverFormat?: 'structurizr-dsl'
+  /**
    * Parse + map + auto-layout the pasted text. Async because layout (ELK) runs
    * off the main thread. Throws on fatal parse errors (message shown to the
    * user). Only defined for `available` sources.

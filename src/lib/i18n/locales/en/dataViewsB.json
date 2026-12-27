@@ -16,7 +16,12 @@
         "component": "Component"
       },
       "rowMenu": {
-        "duplicate": "Duplicate"
+        "duplicate": "Duplicate",
+        "add": {
+          "app": "Add an app",
+          "store": "Add a store",
+          "component": "Add a component"
+        }
       },
       "dropHint": "Move to a compatible object",
       "rootDropHint": "Drop here to move to the root",

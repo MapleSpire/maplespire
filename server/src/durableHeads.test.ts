@@ -257,7 +257,8 @@ describe('durable Automerge head acknowledgements', () => {
         { documentId: stored.documentId, heads },
       ])
       expect(result).toEqual([{ documentId: stored.documentId, durable: true }])
-      expect(flush).toHaveBeenCalledWith([stored.documentId])
+      // Read from storage a moment ago: there is nothing to wait for.
+      expect(flush).not.toHaveBeenCalled()
     }, 15_000)
 
     it('does not acknowledge stored content missing the requested heads', async () => {

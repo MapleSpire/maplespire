@@ -28,8 +28,9 @@ import {
 } from './helpers'
 
 // Model Connections page against the boot-from-server stack. We select an EXISTING (persisted)
-// connection on the canvas, then drive its visual edits (shape/line/anchor-lock) from the Model
-// Connections table → RightSidebar, and prove they persist via the server read model + reload.
+// connection on the canvas, then edit from the Model Connections table → RightSidebar what every
+// diagram shares (label, line type), and prove it persists via the server read model + reload.
+// The shape and the anchor lock belong to each diagram: this page shows none, so it offers neither.
 //
 // GAP (observation, not tested): editing a connection's SOURCE/TARGET (reconnecting endpoints)
 // is NOT a capability the app currently has — Sender/Receiver in the connection editor are
@@ -38,7 +39,7 @@ import {
 // the windowed store needs dedicated work), so it was reverted rather than ship half-working UI.
 
 test.describe('model connections page — edit a connection', () => {
-  test('change SHAPE, LINE and ANCHOR-LOCK from the table, persists across a reload', async ({ page }) => {
+  test('change LABEL and LINE from the table, persists across a reload; no per-diagram control', async ({ page }) => {
     await enterBootApp(page)
     const id = await clickConnectionOnCanvas(page, 0) // an existing, persisted connection
     expect(await serverConnection(page, id)).toBeTruthy()
@@ -46,34 +47,27 @@ test.describe('model connections page — edit a connection', () => {
     await gotoConnections(page)
     await selectConnectionInTable(page, id)
 
-    const wasLocked = (await storeConnection(page, id))?.lockedToAnchors === true
-    // Drive each edit with clickUntilStore: selecting via the table re-resolves through the seam,
+    // Drive the edit with clickUntilStore: selecting via the table re-resolves through the seam,
     // so the editor re-renders between clicks and a click can be dropped under load. clickUntilStore
-    // re-clicks ONLY while the store hasn't reflected the change yet, so it's deterministic (and a
-    // toggle is never double-fired — a landed click reflects immediately).
-    await clickUntilStore(page, 'connection-shape-straight', async () => (await storeConnection(page, id))?.shape === 'straight')
+    // re-clicks ONLY while the store hasn't reflected the change yet, so it's deterministic.
     await clickUntilStore(page, 'connection-line-dashed', async () => (await storeConnection(page, id))?.type === 'dashed')
-    await clickUntilStore(page, 'connection-anchor-lock', async () => ((await storeConnection(page, id))?.lockedToAnchors === true) === !wasLocked)
+    await expect(page.getByTestId('connection-shape-straight')).toHaveCount(0)
+    await expect(page.getByTestId('connection-anchor-lock')).toHaveCount(0)
+    const label = `E2E-TABLE-${Date.now()}`
+    await page.getByTestId('connection-label').fill(label)
+    await page.getByTestId('connection-label').blur()
 
-    // Poll until the server read model reflects ALL THREE edits together. shape/type/anchor-lock
-    // are written into the SAME overlay connection but can flush+project in separate round-trips
-    // (the 3rd edit lands last), so polling one field and reading the others immediately races the
-    // tail of the last projection. One combined poll is deterministic.
-    await expect
-      .poll(
-        async () => {
-          const c = await serverConnection(page, id)
-          return !!c && c.shape === 'straight' && c.type === 'dashed' && (c.lockedToAnchors === true) === !wasLocked
-        },
-        { timeout: 25_000 }
-      )
-      .toBe(true)
+    // Poll until the server read model reflects BOTH edits together: they are written into the
+    // SAME overlay connection but can flush+project in separate round-trips, so polling one field
+    // and reading the other immediately races the tail of the last projection.
+    const both = async () => {
+      const c = await serverConnection(page, id)
+      return { label: c?.label, type: c?.type }
+    }
+    await expect.poll(both, { timeout: 25_000 }).toEqual({ label, type: 'dashed' })
 
     await reloadBootApp(page)
-    const srv2 = await serverConnection(page, id)
-    expect(srv2?.shape).toBe('straight')
-    expect(srv2?.type).toBe('dashed')
-    expect(srv2?.lockedToAnchors === true).toBe(!wasLocked)
+    expect(await both()).toEqual({ label, type: 'dashed' })
   })
 
   test('delete an OFF-WINDOW connection via the table ⋯ menu — persists across a reload', async ({ page }) => {

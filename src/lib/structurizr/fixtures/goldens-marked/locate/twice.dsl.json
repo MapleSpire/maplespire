@@ -1,0 +1,64 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "softwareSystems" : [ {
+      "containers" : [ {
+        "documentation" : { },
+        "id" : "2",
+        "name" : "Cache",
+        "properties" : {
+          "structurizr.dsl.identifier" : "a.cache",
+          "maplespire.at.1" : "locate/twice/cache.dsl:1"
+        },
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "1",
+      "name" : "A",
+      "properties" : {
+        "structurizr.dsl.identifier" : "a",
+        "maplespire.at.0" : "locate/twice.dsl:5"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "containers" : [ {
+        "documentation" : { },
+        "id" : "4",
+        "name" : "Cache",
+        "properties" : {
+          "structurizr.dsl.identifier" : "b.cache",
+          "maplespire.at.1" : "locate/twice/cache.dsl:1"
+        },
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "id" : "5",
+        "name" : "Only in B",
+        "properties" : {
+          "maplespire.at.4" : "locate/twice.dsl:12"
+        },
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "3",
+      "name" : "B",
+      "properties" : {
+        "structurizr.dsl.identifier" : "b",
+        "maplespire.at.3" : "locate/twice.dsl:11",
+        "maplespire.at.2" : "locate/twice.dsl:8"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "The same file, twice in one model",
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

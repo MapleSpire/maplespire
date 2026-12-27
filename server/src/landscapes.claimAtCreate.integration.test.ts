@@ -146,6 +146,11 @@ describe.skipIf(!TEST_DATABASE_URL)('É4-F — claim-at-create bootstrap publish
     await ownership.ensureSyncCellOwnershipSchema(realPool)
     const readModelSchema = await import('./readModel/schema.js')
     await readModelSchema.ensureReadModelSchema(realPool)
+    // The incomplete documents are asked of storage.
+    await realPool.query(`CREATE TABLE IF NOT EXISTS automerge_storage (
+      key TEXT PRIMARY KEY, data BYTEA NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      arrival_seq BIGINT DEFAULT nextval('automerge_arrival_seq'))`)
 
     landscapes = await import('./landscapes.js')
     docScope = await import('./rbac/docScope.js')
@@ -415,7 +420,7 @@ describe.skipIf(!TEST_DATABASE_URL)('É4-F — claim-at-create bootstrap publish
       const ownsFn = typeof owns === 'function' ? owns : () => owns
       uninstall = bootstrapScopeModule.installBootstrapOwnership({
         required: () => true,
-        current: () => ({ enabled: true, owns: ownsFn, fencingToken: (w) => (ownsFn(w) ? '7' : null) }),
+        current: () => ({ enabled: true, owns: ownsFn, ownsPartition: () => true, fencingToken: (w) => (ownsFn(w) ? '7' : null) }),
       })
     }
 
@@ -431,8 +436,10 @@ describe.skipIf(!TEST_DATABASE_URL)('É4-F — claim-at-create bootstrap publish
       const claimsBefore = (await realPool.query('SELECT count(*)::int AS n FROM automerge_document_workspace WHERE landscape_id = $1', [landscape.id])).rows[0]!.n
 
       install(false)
+      const openedBefore = bootstrapScopeModule.bootstrapScopeSnapshot().opened
       await expect(applyMergeModule.applyMerge(repo, landscape.id, draft!.id))
         .rejects.toBeInstanceOf(writeAuthorityModule.WriteAuthorityUnavailableError)
+      expect(bootstrapScopeModule.bootstrapScopeSnapshot().opened - openedBefore, 'a refused attempt is an attempt').toBe(1)
       await expect(applyMergeModule.applyMerge(repo, landscape.id, draft!.id)).rejects.toMatchObject({ reason: 'not-owner' })
       // The two creation doors refuse the same way, BEFORE any document: a
       // draft keyed on its parent, a version keyed on the landscape default.

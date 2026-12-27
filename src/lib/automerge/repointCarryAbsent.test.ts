@@ -91,7 +91,7 @@ describe('QA F1: a carried PATCH of an entity the new version deleted (no tombst
     const intents = carried('object', 'o', seen, { ...seen, name: 'typed' })
     const plan = planEntityIntentReplay({
       intents, currentObjects: new Map(), currentConnections: new Map(), deletedObjectIds: new Set(), deletedConnectionIds: new Set(),
-      objectBatchIds: new Set(), connectionBatchIds: new Set(), witnessesReliable: true, deletionWins: true,
+      objectBatchIds: new Set(), connectionBatchIds: new Set(), currentGroupIds: new Set(), witnessesReliable: true, deletionWins: true,
     })
     expect(lost(plan, 'o')).toBe(false)
   })
@@ -105,7 +105,7 @@ describe('QA F3: a carried PATCH of an off-window object, the witness unable to 
     // projection lags (`absenceProvable: false`): absence proves nothing.
     const plan = planEntityIntentReplay({
       intents, currentObjects: new Map(), currentConnections: new Map(), deletedObjectIds: new Set(), deletedConnectionIds: new Set(),
-      objectBatchIds: new Set(), connectionBatchIds: new Set(), witnessesReliable: false, deletionWins: true,
+      objectBatchIds: new Set(), connectionBatchIds: new Set(), currentGroupIds: new Set(), witnessesReliable: false, deletionWins: true,
     })
     expect(plan.satisfied.map(({ id }) => id), 'acknowledged: the journal forgets the typed name').not.toContain('o')
   })
@@ -127,7 +127,7 @@ describe('QA F2:a carried creation, edited before its confirmation, that the new
     j.requeueSent(WS, V2)
     const plan = planEntityIntentReplay({
       intents: j.pending(WS), currentObjects: new Map(), currentConnections: new Map(), deletedObjectIds: new Set(['o']),
-      deletedConnectionIds: new Set(), objectBatchIds: new Set(), connectionBatchIds: new Set(),
+      deletedConnectionIds: new Set(), objectBatchIds: new Set(), connectionBatchIds: new Set(), currentGroupIds: new Set(),
     })
     expect(plan.replayObjects, 'a later delete wins').toEqual([])
     expect(lost(plan, 'o'), 'the typed creation is acknowledged with no row').toBe(false)

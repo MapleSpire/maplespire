@@ -1,0 +1,254 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "deploymentNodes" : [ {
+      "containerInstances" : [ {
+        "containerId" : "2",
+        "deploymentGroups" : [ "Default" ],
+        "environment" : "Live",
+        "group" : "Service 1",
+        "id" : "9",
+        "instanceId" : 1,
+        "properties" : { },
+        "relationships" : [ {
+          "description" : "Reads from and writes to",
+          "destinationId" : "10",
+          "id" : "11",
+          "linkedRelationshipId" : "4",
+          "sourceId" : "9"
+        } ],
+        "tags" : "Container Instance"
+      }, {
+        "containerId" : "3",
+        "deploymentGroups" : [ "Default" ],
+        "environment" : "Live",
+        "group" : "Service 1",
+        "id" : "10",
+        "instanceId" : 1,
+        "properties" : { },
+        "tags" : "Container Instance"
+      } ],
+      "environment" : "Live",
+      "group" : "Servers",
+      "id" : "8",
+      "instances" : "1",
+      "name" : "Server 1",
+      "properties" : { },
+      "tags" : "Element,Deployment Node"
+    }, {
+      "containerInstances" : [ {
+        "containerId" : "5",
+        "deploymentGroups" : [ "Default" ],
+        "environment" : "Live",
+        "group" : "Service 2",
+        "id" : "13",
+        "instanceId" : 1,
+        "properties" : { },
+        "relationships" : [ {
+          "description" : "Reads from and writes to",
+          "destinationId" : "14",
+          "id" : "15",
+          "linkedRelationshipId" : "7",
+          "sourceId" : "13"
+        } ],
+        "tags" : "Container Instance"
+      }, {
+        "containerId" : "6",
+        "deploymentGroups" : [ "Default" ],
+        "environment" : "Live",
+        "group" : "Service 2",
+        "id" : "14",
+        "instanceId" : 1,
+        "properties" : { },
+        "tags" : "Container Instance"
+      } ],
+      "environment" : "Live",
+      "group" : "Servers",
+      "id" : "12",
+      "instances" : "1",
+      "name" : "Server 2",
+      "properties" : { },
+      "tags" : "Element,Deployment Node"
+    } ],
+    "softwareSystems" : [ {
+      "containers" : [ {
+        "documentation" : { },
+        "group" : "Service 1",
+        "id" : "2",
+        "name" : "Service 1 API",
+        "properties" : {
+          "structurizr.dsl.identifier" : "service1Api",
+          "maplespire.at.1" : "upstream/groups.dsl:6"
+        },
+        "relationships" : [ {
+          "description" : "Reads from and writes to",
+          "destinationId" : "3",
+          "id" : "4",
+          "properties" : {
+            "maplespire.at.3" : "upstream/groups.dsl:9"
+          },
+          "sourceId" : "2",
+          "tags" : "Relationship"
+        }, {
+          "description" : "Uses",
+          "destinationId" : "5",
+          "id" : "16",
+          "properties" : {
+            "maplespire.at.7" : "upstream/groups.dsl:36"
+          },
+          "sourceId" : "2",
+          "tags" : "Relationship"
+        } ],
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "group" : "Service 1",
+        "id" : "3",
+        "name" : "Service 1 Database",
+        "properties" : {
+          "structurizr.dsl.identifier" : "service1Database",
+          "maplespire.at.2" : "upstream/groups.dsl:7"
+        },
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "group" : "Service 2",
+        "id" : "5",
+        "name" : "Service 2 API",
+        "properties" : {
+          "structurizr.dsl.identifier" : "service2Api",
+          "maplespire.at.4" : "upstream/groups.dsl:12"
+        },
+        "relationships" : [ {
+          "description" : "Reads from and writes to",
+          "destinationId" : "6",
+          "id" : "7",
+          "properties" : {
+            "maplespire.at.6" : "upstream/groups.dsl:15"
+          },
+          "sourceId" : "5",
+          "tags" : "Relationship"
+        } ],
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "group" : "Service 2",
+        "id" : "6",
+        "name" : "Service 2 Database",
+        "properties" : {
+          "structurizr.dsl.identifier" : "service2Database",
+          "maplespire.at.5" : "upstream/groups.dsl:13"
+        },
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "1",
+      "name" : "Software System",
+      "properties" : {
+        "structurizr.dsl.identifier" : "softwareSystem",
+        "maplespire.at.0" : "upstream/groups.dsl:4"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    },
+    "containerViews" : [ {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "TopBottom",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "elements" : [ {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "3",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "5",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "6",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalSoftwareSystemBoundariesVisible" : false,
+      "generatedKey" : true,
+      "key" : "Container-001",
+      "name" : "Container View: Software System",
+      "order" : 1,
+      "relationships" : [ {
+        "id" : "16"
+      }, {
+        "id" : "4"
+      }, {
+        "id" : "7"
+      } ],
+      "softwareSystemId" : "1"
+    } ],
+    "deploymentViews" : [ {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "TopBottom",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "elements" : [ {
+        "id" : "8",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "9",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "10",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "12",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "13",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "14",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "environment" : "Live",
+      "generatedKey" : true,
+      "key" : "Deployment-001",
+      "name" : "Deployment View: Software System - Live",
+      "order" : 2,
+      "relationships" : [ {
+        "id" : "11"
+      }, {
+        "id" : "15"
+      } ],
+      "softwareSystemId" : "1"
+    } ]
+  }
+}

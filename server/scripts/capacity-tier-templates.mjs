@@ -143,7 +143,7 @@ async function seedTier(definition, scenario, tier, generation) {
   } else if (spec.seeder === 'performance') {
     const orgId = await withDatabase(url, async (client) => (await client.query(`SELECT id FROM orgs WHERE status = 'active' ORDER BY created_at, id LIMIT 1`)).rows[0]?.id)
     if (!orgId) throw new Error(`${generation} has no active organization`)
-    result = await runChild(process.execPath, ['--import', 'tsx', 'scripts/seed-performance.ts', '--profile', 'tier', '--objects', String(spec.objects), '--connections', String(spec.connections), '--org-id', orgId, '--declare', declarationPath], {
+    result = await runChild(process.execPath, ['--import', 'tsx', 'scripts/seed-performance.ts', '--profile', 'tier', '--objects', String(spec.objects), '--connections', String(spec.connections), `--org-id=${orgId}`, '--declare', declarationPath], {
       cwd: SERVER_DIR,
       timeoutMs: SEED_TIMEOUT_MS,
       env: { ...env, PERFORMANCE_SEED: 'on' },

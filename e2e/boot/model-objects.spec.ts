@@ -12,6 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 import { test, expect } from '@playwright/test'
 import {
   enterBootApp,
@@ -20,7 +22,11 @@ import {
   moAddTopLevel,
   moSelectRow,
   moExpandRow,
+  moExpectRowsUnder,
   moAddChild,
+  moAddChildFromMenu,
+  moReveal,
+  moRevealRow,
   moDeleteRow,
   sidebarDeleteTreeNode,
   editObjectNameDesc,
@@ -85,12 +91,13 @@ test.describe('model objects — create + edit', () => {
     await editObjectNameDesc(page, name, desc)
 
     await expect.poll(async () => (await serverObject(page, id))?.name, { timeout: 30_000 }).toBe(name)
-    expect((await serverObject(page, id))?.description).toBe(desc)
+    // The panel's compact field is `shortDescription`; `description` is the detailed one.
+    expect((await serverObject(page, id))?.shortDescription).toBe(desc)
 
     await reloadBootApp(page)
     // Server is authoritative; a model-only object may be off-window after reload.
     expect((await serverObject(page, id))?.name).toBe(name)
-    expect((await serverObject(page, id))?.description).toBe(desc)
+    expect((await serverObject(page, id))?.shortDescription).toBe(desc)
     if (await isResident(page, id)) {
       expect((await storeObject(page, id))?.name).toBe(name)
     }
@@ -100,37 +107,45 @@ test.describe('model objects — create + edit', () => {
     await enterBootApp(page)
     await gotoModelObjects(page)
 
-    // System (top-level). The whole-model table is virtualized, so to interact with a specific
-    // row deterministically we SEARCH to pin it: searching a parent's name renders it AND its
-    // entire expanded subtree (children render via expansion regardless of their own name —
-    // heavyViews addRow), so the family stays in the DOM as a tiny, non-virtualized set.
+    // A System (top-level), renamed. It has no child, so no disclosure: the first
+    // child comes from its row menu. Search pins the row while it is childless.
     const sysId = await moAddTopLevel(page, 'system')
     const ts = Date.now()
     const sysName = 'E2E-NEST-SYS-' + ts
     await page.getByTestId('mo-search').fill('New system') // narrow to freshly-created systems
     await moSelectRow(page, sysId)
     await editObjectNameDesc(page, sysName, 'system desc')
-    await page.getByTestId('mo-search').fill(sysName) // now the system is the sole match → pinned
+    // Reload for a fresh tree: a change made during a search is not followed by a
+    // tree request once the search is cleared (older than this test).
+    await expect.poll(async () => (await serverObject(page, sysId))?.name, { timeout: 30_000 }).toBe(sysName)
+    await reloadBootApp(page)
+    await gotoModelObjects(page)
+    await moRevealRow(page, sysId)
+    await expect(page.getByTestId(`mo-expand-${sysId}`)).toHaveCount(0)
 
-    // App + Store inside the System (children render under the expanded, pinned system).
-    await moExpandRow(page, sysId)
-    const appId = await moAddChild(page, sysId, 'app')
-    await moSelectRow(page, appId)
+    // First App from the menu: the System opens on it.
+    const appId = await moAddChildFromMenu(page, sysId, 'app')
+    await moRevealRow(page, sysId)
+    await expect(page.getByTestId(`mo-expand-${sysId}`)).toHaveAttribute('aria-expanded', 'true')
+    await moRevealRow(page, appId)
     await editObjectNameDesc(page, 'E2E-NEST-APP-' + ts, 'app desc')
+
+    // Store from the inline add row, which the System now has.
+    await moReveal(page, `mo-inline-add-store-${sysId}`)
     const storeId = await moAddChild(page, sysId, 'store')
     await moSelectRow(page, storeId)
     await editObjectNameDesc(page, 'E2E-NEST-STORE-' + ts, 'store desc')
 
-    // Component inside the App.
-    await moExpandRow(page, appId)
-    const compId = await moAddChild(page, appId, 'component')
-    await moSelectRow(page, compId)
+    // First Component inside the childless App, again from the menu.
+    await moRevealRow(page, appId)
+    const compId = await moAddChildFromMenu(page, appId, 'component')
+    await moRevealRow(page, compId)
     await editObjectNameDesc(page, 'E2E-NEST-COMP-' + ts, 'component desc')
 
     // The parent/child chain is on the server.
     await expect.poll(async () => (await serverObject(page, appId))?.parentId, { timeout: 30_000 }).toBe(sysId)
-    expect((await serverObject(page, storeId))?.parentId).toBe(sysId)
-    expect((await serverObject(page, compId))?.parentId).toBe(appId)
+    await expect.poll(async () => (await serverObject(page, storeId))?.parentId, { timeout: 30_000 }).toBe(sysId)
+    await expect.poll(async () => (await serverObject(page, compId))?.parentId, { timeout: 30_000 }).toBe(appId)
 
     // Reload → the nesting persists on the server AND re-renders in the table.
     await reloadBootApp(page)
@@ -138,18 +153,22 @@ test.describe('model objects — create + edit', () => {
     expect((await serverObject(page, appId))?.parentId).toBe(sysId)
     expect((await serverObject(page, storeId))?.parentId).toBe(sysId)
     expect((await serverObject(page, compId))?.parentId).toBe(appId)
-    await page.getByTestId('mo-search').fill(sysName)
-    await moExpandRow(page, sysId)
-    await expect(page.getByTestId(`mo-row-${appId}`)).toBeVisible()
-    await expect(page.getByTestId(`mo-row-${storeId}`)).toBeVisible()
+    // The expanded state is not kept across a reload: open each level.
+    for (const [parent, children] of [[sysId, [appId, storeId]], [appId, [compId]]] as const) {
+      await moRevealRow(page, parent)
+      const disclosure = page.getByTestId(`mo-expand-${parent}`)
+      if ((await disclosure.getAttribute('aria-expanded')) !== 'true') await moExpandRow(page, parent)
+      for (const child of children) {
+        await moRevealRow(page, child)
+        await expect(page.getByTestId(`mo-row-${child}`)).toBeVisible()
+      }
+    }
   })
 
-  test('search finds a component NESTED inside a System, with its ancestors (BUG 1)', async ({ page }) => {
+  test('search finds a component NESTED inside a System, with its location (BUG 1)', async ({ page }) => {
     // The reported bug: on the Model Objects page, searching a component that lives inside a System
-    // returned nothing (the page only matched top-level names). It must now behave like the left
-    // sidebar — surface the nested match WITH its System → App ancestor chain. Build a fresh
-    // System > App > Component with UNIQUE names (no reload — the fresh objects are reflected in the
-    // index via the edits overlay, and unique names avoid substring-match virtualization noise).
+    // returned nothing. Results are flat (no ancestor rows), so the match itself must say where it
+    // lives: System › App. Fresh, uniquely named System > App > Component.
     await enterBootApp(page)
     await gotoModelObjects(page)
     const ts = Date.now()
@@ -159,25 +178,55 @@ test.describe('model objects — create + edit', () => {
     const sysName = 'E2E-FIND-SYS-' + ts
     await editObjectNameDesc(page, sysName, 'nested-search parent system')
     await page.getByTestId('mo-search').fill(sysName)
-    await moExpandRow(page, sysId)
-    const appId = await moAddChild(page, sysId, 'app')
-    await moSelectRow(page, appId)
-    await editObjectNameDesc(page, 'E2E-FIND-APP-' + ts, 'nested-search parent app')
-    await page.getByTestId('mo-search').fill(sysName)
-    await moExpandRow(page, appId)
-    const compId = await moAddChild(page, appId, 'component')
-    await moSelectRow(page, compId)
+
+    // Adding from a search result works too: the new child is selected for naming.
+    const appId = await moAddChildFromMenu(page, sysId, 'app')
+    const appName = 'E2E-FIND-APP-' + ts
+    await editObjectNameDesc(page, appName, 'nested-search parent app')
+    await page.getByTestId('mo-search').fill(appName)
+    await expect(page.getByTestId(`mo-path-${appId}`)).toHaveText(sysName)
+    const compId = await moAddChildFromMenu(page, appId, 'component')
     const compName = 'E2E-FIND-COMP-' + ts
     await editObjectNameDesc(page, compName, 'the nested component to find')
 
-    // Collapse the System so nothing is expanded — this is the PURE search the user did. On the old
-    // code the table only matched top-level names, so the System (whose name ≠ the component's) was
-    // skipped and the whole subtree never walked → empty result. Now the nested component surfaces.
-    await moExpandRow(page, sysId) // toggle → collapsed
     await page.getByTestId('mo-search').fill(compName)
     await expect(page.getByTestId(`mo-row-${compId}`), 'the nested component must be found by search').toBeVisible({ timeout: 10_000 })
-    await expect(page.getByTestId(`mo-row-${sysId}`), 'its System ancestor must show above it').toBeVisible()
-    await expect(page.getByTestId(`mo-row-${appId}`), 'its App ancestor must show above it').toBeVisible()
+    await expect(page.getByTestId(`mo-path-${compId}`)).toHaveText(`${sysName} › ${appName}`)
+
+    // And from the server alone, once everything is off the active diagram.
+    await expect.poll(async () => (await serverObject(page, compId))?.parentId, { timeout: 30_000 }).toBe(appId)
+    await reloadBootApp(page)
+    await gotoModelObjects(page)
+    await page.getByTestId('mo-search').fill(compName)
+    await expect(page.getByTestId(`mo-path-${compId}`)).toHaveText(`${sysName} › ${appName}`)
+  })
+
+  test('a childless System that is off the active diagram gets its first Store, persists', async ({ page }) => {
+    await enterBootApp(page)
+    await gotoModelObjects(page)
+    const sysId = await moAddTopLevel(page, 'system')
+    const sysName = 'E2E-OFFWIN-SYS-' + Date.now()
+    await page.getByTestId('mo-search').fill('New system')
+    await moSelectRow(page, sysId)
+    await editObjectNameDesc(page, sysName, 'first child while off-window')
+    await expect.poll(async () => (await serverObject(page, sysId))?.name, { timeout: 30_000 }).toBe(sysName)
+
+    await reloadBootApp(page)
+    await gotoModelObjects(page)
+    expect(await isResident(page, sysId), 'the parent must be off-window for this test').toBe(false)
+    await page.getByTestId('mo-search').fill(sysName)
+    const storeId = await moAddChildFromMenu(page, sysId, 'store')
+    await expect.poll(async () => (await serverObject(page, storeId))?.parentId, { timeout: 30_000 }).toBe(sysId)
+
+    await reloadBootApp(page)
+    await gotoModelObjects(page)
+    await page.getByTestId('mo-search').fill(sysName)
+    await expect(page.getByTestId(`mo-row-${sysId}`)).toBeVisible()
+    await page.getByTestId('mo-search').fill('')
+    await moRevealRow(page, sysId)
+    await moExpandRow(page, sysId)
+    await moRevealRow(page, storeId)
+    await expect(page.getByTestId(`mo-row-${storeId}`)).toBeVisible()
   })
 
   test('remove a group and a shape, persists across a reload', async ({ page }) => {
@@ -259,5 +308,109 @@ test.describe('model objects — create + edit', () => {
     await expect.poll(async () => await serverObject(page, off.id), { timeout: 30_000 }).toBeFalsy()
     await reloadBootApp(page)
     expect(await serverObject(page, off.id)).toBeFalsy()
+  })
+
+  test('a first child added OFFLINE under an off-window System shows under it at once', async ({ page, context }) => {
+    await enterBootApp(page)
+    await gotoModelObjects(page)
+    const sysId = await moAddTopLevel(page, 'system')
+    const sysName = 'E2E-OFFLINE-SYS-' + Date.now()
+    await page.getByTestId('mo-search').fill('New system')
+    await moSelectRow(page, sysId)
+    await editObjectNameDesc(page, sysName, 'first child while offline')
+    await expect.poll(async () => (await serverObject(page, sysId))?.name, { timeout: 30_000 }).toBe(sysName)
+
+    await reloadBootApp(page)
+    await gotoModelObjects(page)
+    expect(await isResident(page, sysId), 'the parent must be off-window for this test').toBe(false)
+    await page.getByTestId('mo-search').fill(sysName)
+    await expect(page.getByTestId(`mo-row-${sysId}`)).toBeVisible()
+    await page.getByTestId('mo-search').fill('')
+    await moRevealRow(page, sysId)
+
+    await context.setOffline(true)
+    const appId = await moAddChildFromMenu(page, sysId, 'app')
+    await moRevealRow(page, sysId)
+    await expect(page.getByTestId(`mo-expand-${sysId}`)).toHaveAttribute('aria-expanded', 'true')
+    await moRevealRow(page, appId)
+    await expect(page.getByTestId(`mo-row-${appId}`)).toBeVisible()
+    // A second click on the same menu entry: one more child, and both show.
+    await moRevealRow(page, sysId)
+    const secondAppId = await moAddChildFromMenu(page, sysId, 'app')
+    expect(secondAppId).not.toBe(appId)
+    for (const id of [appId, secondAppId]) {
+      await moRevealRow(page, id)
+      await expect(page.getByTestId(`mo-row-${id}`)).toHaveCount(1)
+    }
+    const children = await page.evaluate((pid) => (window as any).__modelStore.getState().objects
+      .filter((o: any) => o.parentId === pid).map((o: any) => o.id).sort(), sysId)
+    expect(children).toEqual([appId, secondAppId].sort())
+    await moExpectRowsUnder(page, sysId, [appId, secondAppId])
+    // A third child from the inline row the System now has, still offline.
+    await moReveal(page, `mo-inline-add-store-${sysId}`)
+    const storeId = await moAddChild(page, sysId, 'store')
+    await moRevealRow(page, storeId)
+    await expect(page.getByTestId(`mo-row-${storeId}`)).toBeVisible()
+    await moExpectRowsUnder(page, sysId, [appId, secondAppId, storeId])
+
+    await context.setOffline(false)
+    await expect.poll(async () => (await serverObject(page, appId))?.parentId, { timeout: 60_000 }).toBe(sysId)
+    await expect.poll(async () => (await serverObject(page, storeId))?.parentId, { timeout: 60_000 }).toBe(sysId)
+    await expect.poll(async () => (await serverObject(page, secondAppId))?.parentId, { timeout: 60_000 }).toBe(sysId)
+  })
+
+  test('an app grouped then moved OFFLINE shows once, where it now is', async ({ page, context }) => {
+    await enterBootApp(page)
+    await gotoModelObjects(page)
+    const ts = Date.now()
+    // Names that sort first, so the three rows sit near the top of the table.
+    const named = async (name: string) => {
+      const id = await moAddTopLevel(page, 'system')
+      await page.getByTestId('mo-search').fill('New system')
+      await moSelectRow(page, id)
+      await editObjectNameDesc(page, name, 'group and move')
+      await page.getByTestId('mo-search').fill('')
+      await expect.poll(async () => (await serverObject(page, id))?.name, { timeout: 30_000 }).toBe(name)
+      return id
+    }
+    const fromId = await named(`AAA-FROM-${ts}`)
+    const toId = await named(`AAA-TO-${ts}`)
+    const groupId: string = await page.evaluate((name) => (window as any).__modelStore.getState()
+      .addGroup({ name, color: '#E0DBD2', objectIds: [] }), `AAA-GROUP-${ts}`)
+    await expect.poll(async () => await serverGroup(page, groupId), { timeout: 30_000 }).toBeTruthy()
+    await reloadBootApp(page)
+    await gotoModelObjects(page)
+    await moRevealRow(page, fromId)
+    const appId = await moAddChildFromMenu(page, fromId, 'app')
+    await expect.poll(async () => (await serverObject(page, appId))?.parentId, { timeout: 30_000 }).toBe(fromId)
+
+    await context.setOffline(true)
+    await page.evaluate(([app, group, to]) => {
+      const state = (window as any).__modelStore.getState()
+      state.addObjectToGroup(app, group)
+      state.updateObject(app, { parentId: to })
+    }, [appId, groupId, toId] as const)
+    // Grouped: under the group and nowhere else.
+    await moRevealRow(page, fromId)
+    await expect(page.getByTestId(`mo-expand-${fromId}`)).toHaveCount(0)
+    await moRevealRow(page, toId)
+    await expect(page.getByTestId(`mo-expand-${toId}`)).toHaveCount(0)
+    await moRevealRow(page, groupId)
+    await moExpandRow(page, groupId)
+    await moExpectRowsUnder(page, groupId, [appId], { addLine: false })
+
+    // Out of the group: under the parent it was moved to, once.
+    await page.evaluate(([app, group]) => (window as any).__modelStore.getState()
+      .removeObjectFromGroup(app, group), [appId, groupId] as const)
+    await moRevealRow(page, groupId)
+    await expect(page.getByTestId(`mo-expand-${groupId}`)).toHaveCount(0)
+    await moRevealRow(page, toId)
+    await moExpandRow(page, toId)
+    await moExpectRowsUnder(page, toId, [appId])
+    await moRevealRow(page, fromId)
+    await expect(page.getByTestId(`mo-expand-${fromId}`)).toHaveCount(0)
+
+    await context.setOffline(false)
+    await expect.poll(async () => (await serverObject(page, appId))?.parentId, { timeout: 60_000 }).toBe(toId)
   })
 })

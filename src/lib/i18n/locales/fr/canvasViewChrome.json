@@ -1,5 +1,15 @@
 {
   "canvasViewChrome": {
+    "autoLayout": {
+      "searching": "Recherche d’une meilleure disposition (étape {{step}} sur {{total}})",
+      "stop": "Arrêter",
+      "better": "Une meilleure disposition a été trouvée et appliquée.",
+      "same": "Pas de meilleure disposition trouvée : celle-ci reste.",
+      "stopped": "La recherche d’une meilleure disposition s’est arrêtée : le diagramme était en cours de modification.",
+      "refused": "La disposition n’a pas été appliquée : le diagramme était en cours de modification.",
+      "failed": "La recherche d’une meilleure disposition a échoué : celle-ci reste."
+    },
+    "incompleteDiagram": "Une partie de ce diagramme est manquante. Prévenez votre administrateur. Vous pouvez continuer à le modifier.",
     "bootFailed": {
       "title": "Ce paysage n’a pas fini de charger",
       "body": "L’espace de travail se synchronisait encore quand le chargement a abandonné. Rien n’est perdu — réessayez, ou rechargez la page.",

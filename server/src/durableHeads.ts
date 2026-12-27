@@ -23,7 +23,7 @@ import {
 } from '@automerge/automerge-repo'
 import type { WorkspaceKey } from './readModel/projector.js'
 import { requestLateRetiringRevival } from './readModel/modelEpochRetire.js'
-import { syncedHandle } from './automergeRepoCompat.js'
+import { storeHeads } from './durableWrites.js'
 
 const CHANGE_HASH = /^[0-9a-f]{64}$/
 export const MAX_DURABLE_DOCUMENTS = 64
@@ -207,26 +207,27 @@ export async function acknowledgeDurableHeads(
     }
   }))
 
-  const documentIds = [...satisfied.values()].map(({ documentId }) => documentId)
+  // `Repo.flush` SKIPS, silently, any id whose query is no longer cached,
+  // and idle eviction or a freshness
+  // drop can remove one while the others are awaited. Measured
+  // 2026-10-18: an id evicted 20 ms into the request answered
+  // `durable:true` while a cold Repo on the same storage found no document at
+  // all. `storeHeads` answers false then, which the client retries. It also
+  // answers at once for heads already stored: an acknowledgement does not wait
+  // for somebody else's slow write to the same document.
   const flushStartedAt = Date.now()
-  if (documentIds.length > 0) await repo.flush(documentIds)
+  const stored = new Set<string>()
+  await Promise.all(requested.map(async ({ documentId, heads }) => {
+    const handle = satisfied.get(documentId)
+    if (handle && await storeHeads(repo, handle, heads)) stored.add(documentId)
+  }))
   const statesStartedAt = Date.now()
 
-  // `Repo.flush` SKIPS, silently, any id whose query is no longer cached
-  // (automerge-repo 2.6, `Repo.flush`). The heads check above and the
-  // flush are separated by every other document's wait, and idle eviction or a
-  // freshness drop can `removeFromCache` in between without saving. Measured
-  // 2026-10-18 on the pre-fix code: an id evicted 20 ms
-  // into the request answered `durable:true` while a cold Repo on the same
-  // storage found no document at all. So acknowledge only a handle still cached
-  // AFTER the flush: a re-created query carries a NEW handle, so identity proves
-  // this one was never removed and the flush saw it. `syncedHandle` errs only
-  // towards `false` (see its docblock), which the client retries.
   const epochs = await epochDocumentStates(db, workspace, requestedIds)
   const revive: string[] = []
   const results = requested.map(({ documentId, heads }): DurableHeadResult => {
     const handle = satisfied.get(documentId)
-    const durable = handle !== undefined && syncedHandle(repo, documentId) === handle
+    const durable = stored.has(documentId)
     if (reaped.has(documentId)) return { documentId, durable: false, overlayReaped: true }
     const epoch = epochs.get(documentId)
     // Not an epoch source: the answer is unchanged, and an absent `forwarded`

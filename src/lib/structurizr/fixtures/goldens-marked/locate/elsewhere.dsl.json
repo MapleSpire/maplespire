@@ -1,0 +1,161 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "id" : "1",
+      "name" : "Complete",
+      "properties" : {
+        "structurizr.dsl.identifier" : "user",
+        "maplespire.at.0" : "locate/elsewhere.dsl:15"
+      },
+      "relationships" : [ {
+        "description" : "Uses",
+        "destinationId" : "2",
+        "id" : "14",
+        "perspectives" : [ {
+          "description" : "TLS 1.3",
+          "name" : "Security"
+        } ],
+        "properties" : {
+          "maplespire.at.13" : "locate/elsewhere.dsl:48"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship",
+        "technology" : "HTTPS"
+      } ],
+      "tags" : "Element,Person"
+    } ],
+    "softwareSystems" : [ {
+      "documentation" : { },
+      "group" : "Retail",
+      "id" : "2",
+      "name" : "Moved to a group",
+      "properties" : {
+        "structurizr.dsl.identifier" : "moved",
+        "maplespire.at.7" : "locate/elsewhere.dsl:36",
+        "maplespire.at.1" : "locate/elsewhere.dsl:16"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "Written here",
+      "documentation" : { },
+      "id" : "3",
+      "name" : "From an archetype, then changed",
+      "properties" : {
+        "structurizr.dsl.identifier" : "late",
+        "maplespire.at.8" : "locate/elsewhere.dsl:38"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "containers" : [ {
+        "components" : [ {
+          "documentation" : { },
+          "group" : "Core",
+          "id" : "6",
+          "name" : "Group from a file",
+          "properties" : {
+            "maplespire.at.4" : "locate/elsewhere.dsl:21"
+          },
+          "tags" : "Element,Component"
+        } ],
+        "documentation" : { },
+        "id" : "5",
+        "name" : "Inherits",
+        "properties" : {
+          "maplespire.at.3" : "locate/elsewhere.dsl:20"
+        },
+        "tags" : "Element,Container,From the default archetype",
+        "technology" : "Java"
+      } ],
+      "description" : "Shared by both",
+      "documentation" : { },
+      "id" : "4",
+      "name" : "First with the shared body",
+      "properties" : {
+        "structurizr.dsl.identifier" : "first",
+        "maplespire.at.2" : "locate/elsewhere.dsl:18"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "Shared by both",
+      "documentation" : { },
+      "id" : "7",
+      "name" : "Second with the shared body",
+      "properties" : {
+        "structurizr.dsl.identifier" : "second",
+        "maplespire.at.5" : "locate/elsewhere.dsl:26"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "id" : "8",
+      "name" : "Shared properties",
+      "properties" : {
+        "structurizr.dsl.identifier" : "third",
+        "owner" : "team A",
+        "maplespire.at.6" : "locate/elsewhere.dsl:29"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "id" : "9",
+      "name" : "Named like a keyword",
+      "properties" : {
+        "structurizr.dsl.identifier" : "component",
+        "maplespire.at.9" : "locate/elsewhere.dsl:41"
+      },
+      "relationships" : [ {
+        "description" : "Inherits too",
+        "destinationId" : "1",
+        "id" : "13",
+        "properties" : {
+          "maplespire.at.12" : "locate/elsewhere.dsl:47"
+        },
+        "sourceId" : "9",
+        "tags" : "Relationship",
+        "technology" : "HTTPS"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "containers" : [ {
+        "components" : [ {
+          "documentation" : { },
+          "id" : "12",
+          "name" : "Made by an archetype",
+          "properties" : {
+            "structurizr.dsl.identifier" : "x"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Go"
+        } ],
+        "documentation" : { },
+        "id" : "11",
+        "name" : "Parent of an archetype",
+        "properties" : {
+          "maplespire.at.11" : "locate/elsewhere.dsl:43"
+        },
+        "tags" : "Element,Container,From the default archetype",
+        "technology" : "Java"
+      } ],
+      "documentation" : { },
+      "id" : "10",
+      "name" : "Only its child comes from a file",
+      "properties" : {
+        "structurizr.dsl.identifier" : "parent",
+        "maplespire.at.10" : "locate/elsewhere.dsl:42"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Items that their own statement does not fully describe",
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

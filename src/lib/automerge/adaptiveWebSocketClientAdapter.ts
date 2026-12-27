@@ -20,6 +20,7 @@ import {
   type PeerMetadata,
 } from '@automerge/automerge-repo/slim'
 import { forgetWorkspaceBindingFrom, noteWorkspaceBinding, parseWorkspaceBindingFrame } from './workspaceBinding'
+import { forgetRepointAnnouncementFrom, noteRepointAnnouncement, parseRepointAnnouncementFrame } from './repointAnnouncement'
 
 const SERVICE_RESTART_CODES = new Set([1012, 1013])
 
@@ -125,7 +126,18 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
  * the upstream wire contract, but replaces the fixed 5 s retry interval with a
  * fast jittered 1012/1013 retry and bounded exponential backoff for outages. */
 export class AdaptiveWebSocketClientAdapter extends NetworkAdapter {
+  /** The URL of the FIRST socket. A reconnect asks `resolveUrl` when there is
+   * one, so this is not necessarily the URL of the socket open now. */
   readonly url: string
+  /** Asked again at EVERY socket this adapter opens, reconnects included. The
+   * router passes one so that a route decided for a limited time (the alias
+   * pin of an announced move — `networkRoute.ts`) ends when its time
+   * does, instead of living as long as the adapter: with the URL fixed at
+   * construction, a tab that followed one announcement asked for that version
+   * BY NAME at every later reconnect, so the drain of a later move bound it
+   * back to the version it already had and it never followed (found by the
+   * review, red in `adaptiveWebSocketClientAdapter.test.ts`). */
+  private readonly resolveUrl: (() => string) | undefined
   private readonly delayOptions: ReconnectDelayOptions
   private socket: WebSocket | undefined
   private remotePeerId: PeerId | undefined
@@ -149,9 +161,10 @@ export class AdaptiveWebSocketClientAdapter extends NetworkAdapter {
    * to parse still counts as the server being alive. */
   private inboundBytesTotal = 0
 
-  constructor(url: string, delayOptions: ReconnectDelayOptions = {}) {
+  constructor(url: string, delayOptions: ReconnectDelayOptions = {}, resolveUrl?: () => string) {
     super()
     this.url = url
+    this.resolveUrl = resolveUrl
     this.delayOptions = delayOptions
     this.readyPromise = new Promise<void>((resolve) => { this.resolveReady = resolve })
     if (import.meta.env.DEV) liveAdaptersForTest.add(this)
@@ -274,7 +287,7 @@ export class AdaptiveWebSocketClientAdapter extends NetworkAdapter {
     if (previous && (previous.readyState === WebSocket.OPEN || previous.readyState === WebSocket.CONNECTING)) {
       previous.close(1000, 'Replacing connection')
     }
-    const socket = new WebSocket(this.url)
+    const socket = new WebSocket(this.resolveUrl ? this.resolveUrl() : this.url)
     this.socket = socket
     this.socketOpened = false
     socket.binaryType = 'arraybuffer'
@@ -297,6 +310,7 @@ export class AdaptiveWebSocketClientAdapter extends NetworkAdapter {
     // A binding frame this socket sent and no handler took describes a socket
     // that is gone; the reconnect will send its own (workspaceBinding.ts).
     forgetWorkspaceBindingFrom(this)
+    forgetRepointAnnouncementFrom(this)
     // `ready` is a fact about a SOCKET, and this one is gone. Leaving it set
     // would make `handshakePending()` false while the transport is busy getting
     // a peer back. `whenReady()` is unaffected: its promise stays resolved, and
@@ -346,6 +360,13 @@ export class AdaptiveWebSocketClientAdapter extends NetworkAdapter {
     const binding = parseWorkspaceBindingFrame(message)
     if (binding) {
       noteWorkspaceBinding(binding, this)
+      return
+    }
+    // The default moved, said on this open socket (repointAnnouncement.ts).
+    // Filtered here for the binding's reasons.
+    const announcement = parseRepointAnnouncementFrame(message)
+    if (announcement) {
+      noteRepointAnnouncement(announcement, this)
       return
     }
     const peer = peerWireMessage(message)
@@ -402,4 +423,11 @@ export class AdaptiveWebSocketClientAdapter extends NetworkAdapter {
     clearTimeout(this.reconnectTimer)
     this.reconnectTimer = undefined
   }
+}
+
+/** The adapter the workspace router builds in production (`repo.ts`): it asks
+ * the router's `resolveUrl` at every socket it opens. One factory, so the test
+ * that a timed route ends with its time runs the production wiring. */
+export function routedWebSocketAdapter(url: string, resolveUrl: () => string): AdaptiveWebSocketClientAdapter {
+  return new AdaptiveWebSocketClientAdapter(url, {}, resolveUrl)
 }

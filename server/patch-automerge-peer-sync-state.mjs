@@ -20,6 +20,8 @@ import { patchDocumentSaveBarrierSource, patchDocumentSaveBarrierTypesSource, pa
 import { patchCooperativeEventsSource } from './patch-automerge-cooperative-events.mjs'
 import { patchStorageSubsystemCompactionLatchSource } from './patch-automerge-compaction-latch.mjs'
 import { patchStorageSubsystemStrictDecodeSource } from './patch-automerge-strict-decode.mjs'
+import { patchStorageSubsystemChunkCoverageSource } from './patch-automerge-chunk-coverage.mjs'
+import { patchStorageSubsystemStoredHeadsSource, patchStorageSubsystemStoredHeadsTypesSource, verifyStoredHeadsRepoVersion } from './patch-automerge-stored-heads.mjs'
 import { patchInFlightFanoutSource, verifyInFlightSdkVersion } from './patch-automerge-inflight-fanout.mjs'
 import { prepareSyncStateLifetimePatch, applySyncStateLifetimePatch } from './patch-automerge-sync-state-lifetime.mjs'
 
@@ -2036,12 +2038,12 @@ const bulkLoadAfter = `        // ${bulkLoadSentinel}.
         // identical for snapshot-only, snapshot+incremental, duplicated-chunk,
         // concurrent-branch and empty documents.
         //
-        // The fallback is REQUIRED, but it is NOT a cure for damaged storage:
-        // it only rescues the shapes where A.load is STRICTER than
-        // loadIncremental (e.g. trailing garbage, which A.load rejects with
-        // "Invalid magic bytes" and loadIncremental accepts). Shapes that BOTH
-        // reject — a truncated chunk, leading garbage — still throw out of
-        // loadDoc exactly as they did before this patch. StorageSource.attach
+        // The fallback is REQUIRED, but it is NOT a cure for damaged storage.
+        // loadIncremental rejects when its FIRST chunk is unreadable or when
+        // two changes contradict each other; damage anywhere later makes it silently ignore EVERYTHING after the
+        // first chunk, healthy increments included (executed on 3.2.6). What
+        // it ignores is recovered and kept by the chunk-coverage patch. An
+        // unreadable first chunk still throws out of loadDoc: StorageSource.attach
         // attaches no .catch(), so those remain a pending-forever query; that
         // hang is pre-existing and unchanged, not introduced and not fixed here.
         let newDoc;
@@ -2085,7 +2087,15 @@ function patchInstalledStorageSubsystemSource(source) {
   const barrier = patchDocumentSaveBarrierSource(existing.source)
   const latch = patchStorageSubsystemCompactionLatchSource(barrier.source)
   const strict = patchStorageSubsystemStrictDecodeSource(latch.source)
-  return { source: strict.source, changed: existing.changed || barrier.changed || latch.changed || strict.changed }
+  const coverage = patchStorageSubsystemChunkCoverageSource(strict.source)
+  const stored = patchStorageSubsystemStoredHeadsSource(coverage.source)
+  return { source: stored.source, changed: existing.changed || barrier.changed || latch.changed || strict.changed || coverage.changed || stored.changed }
+}
+
+function patchInstalledStorageSubsystemTypesSource(source) {
+  const barrier = patchDocumentSaveBarrierTypesSource(source)
+  const stored = patchStorageSubsystemStoredHeadsTypesSource(barrier.source)
+  return { source: stored.source, changed: barrier.changed || stored.changed }
 }
 
 function patchInstalledStorageSource(source) {
@@ -2143,6 +2153,7 @@ export async function applyAutomergePeerSyncStatePatch(
   urlPath = dependencyPaths().urlPath,
 ) {
   verifyInFlightSdkVersion(JSON.parse(await readFile(resolve(dirname(docPath), '../../../automerge/package.json'), 'utf8')))
+  verifyStoredHeadsRepoVersion(JSON.parse(await readFile(resolve(dirname(docPath), '../../package.json'), 'utf8')))
   const docPatched = patchDocSynchronizerSource(await readFile(docPath, 'utf8'))
   const collectionPatched = patchCollectionSynchronizerSource(await readFile(collectionPath, 'utf8'))
   const repoPatched = patchRepoBackgroundSaveSource(await readFile(repoPath, 'utf8'))
@@ -2159,7 +2170,7 @@ export async function applyAutomergePeerSyncStatePatch(
   const throttlePatched = patchAsyncThrottleSource(await readFile(throttlePath, 'utf8'))
   const documentPatched = patchDocumentObservedDiffSource(await readFile(documentPath, 'utf8'))
   const registryPatched = patchRegistryChangeObserversSource(await readFile(registryPath, 'utf8'))
-  const storageTypesPatched = patchDocumentSaveBarrierTypesSource(await readFile(storageSubsystemTypesPath, 'utf8'))
+  const storageTypesPatched = patchInstalledStorageSubsystemTypesSource(await readFile(storageSubsystemTypesPath, 'utf8'))
   const urlPatched = patchAutomergeUrlEncodeHeadsSource(await readFile(urlPath, 'utf8'))
   if (docPatched.changed) await writeFile(docPath, docPatched.source, 'utf8')
   if (collectionPatched.changed) await writeFile(collectionPath, collectionPatched.source, 'utf8')
@@ -2204,6 +2215,7 @@ export async function verifyAutomergePatchesAtInstallRoot(installRoot = scriptDi
   const sdkPlans = await prepareSyncStateLifetimePatch(installRoot)
   const paths = dependencyPaths(installRoot)
   verifyInFlightSdkVersion(JSON.parse(await readFile(resolve(installRoot, 'node_modules/@automerge/automerge/package.json'), 'utf8')))
+  verifyStoredHeadsRepoVersion(JSON.parse(await readFile(resolve(installRoot, 'node_modules/@automerge/automerge-repo/package.json'), 'utf8')))
   const results = [
     ['DocSynchronizer.js', patchDocSynchronizerSource(await readFile(paths.docPath, 'utf8'))],
     ['CollectionSynchronizer.js', patchCollectionSynchronizerSource(await readFile(paths.collectionPath, 'utf8'))],
@@ -2215,7 +2227,7 @@ export async function verifyAutomergePatchesAtInstallRoot(installRoot = scriptDi
     ['helpers/throttle.js', patchAsyncThrottleSource(await readFile(paths.throttlePath, 'utf8'))],
     ['Document.js', patchDocumentObservedDiffSource(await readFile(paths.documentPath, 'utf8'))],
     ['HandleRegistry.js', patchRegistryChangeObserversSource(await readFile(paths.registryPath, 'utf8'))],
-    ['StorageSubsystem.d.ts', patchDocumentSaveBarrierTypesSource(await readFile(paths.storageSubsystemTypesPath, 'utf8'))],
+    ['StorageSubsystem.d.ts', patchInstalledStorageSubsystemTypesSource(await readFile(paths.storageSubsystemTypesPath, 'utf8'))],
     ['AutomergeUrl.js', patchAutomergeUrlEncodeHeadsSource(await readFile(paths.urlPath, 'utf8'))],
   ]
   const stale = results.filter(([, result]) => result.changed).map(([name]) => name)

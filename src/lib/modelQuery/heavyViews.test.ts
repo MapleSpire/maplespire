@@ -77,6 +77,21 @@ describe('connectionRowsFromStore', () => {
     // domain d2 only touches b → c1 (a→b) + c2 (b→c)
     expect(connectionRowsFromStore({ domainId: 'd2' }).total).toBe(2)
   })
+
+  it('names a frame at the end of a connection, finds it, and follows its rename', () => {
+    useModelStore.setState((s) => ({
+      connections: [...s.connections, conn('c4', 'a', 'g1', { label: 'hosts' }), conn('c5', 'g1', 'b')],
+      groups: [{ ...grp('g1', 'Group One'), icon: 'k8s', domainId: 'd9' }],
+    }))
+    const row = () => connectionRowsFromStore({}).rows.find((r) => r.connection.id === 'c4')!
+    expect(row()).toMatchObject({ fromType: 'app', toName: 'Group One', toType: 'group', toIcon: 'k8s', toDomainId: 'd9' })
+    expect(connectionRowsFromStore({ search: 'group one' }).total).toBe(2)
+    expect(connectionRowsFromStore({ domainId: 'd9' }).total).toBe(2)
+    // Only `groups` changes: the cached rows must not be served again.
+    row()
+    useModelStore.setState({ groups: [grp('g1', 'Renamed')] })
+    expect(row().toName).toBe('Renamed')
+  })
 })
 
 describe('pickerEntriesFromStore', () => {
@@ -204,10 +219,12 @@ describe('modelObjectRowsFromStore', () => {
 // groups + diagrams + flows from the resident store).
 describe('heavy views — index-backed == store-backed (windowing agreement)', () => {
   it('connectionRows: index == store across search / domain / sort / paging', async () => {
+    useModelStore.setState((state) => ({ connections: [...state.connections, conn('c4', 'a', 'g1', { label: 'hosts' })] }))
     const s = useModelStore.getState()
     const store = createMemoryKvStore()
     await buildModelIndex(store, { objects: s.objects, connections: s.connections, groups: s.groups, diagrams: s.diagrams })
     const cases: Parameters<typeof connectionRowsFromStore>[0][] = [
+      { search: 'group one' },
       { sortBy: 'name', sortAsc: true },
       { sortBy: 'sender', sortAsc: false },
       { sortBy: 'diagrams', sortAsc: true },
@@ -222,6 +239,9 @@ describe('heavy views — index-backed == store-backed (windowing agreement)', (
       expect(fromIndex.total).toBe(fromStore.total)
       expect(fromIndex.rows).toEqual(fromStore.rows)
     }
+    // The store is windowed: a rename of a frame moves only its `groups`.
+    useModelStore.setState({ groups: [grp('g1', 'Renamed')] })
+    expect((await connectionRowsFromIndex(store, { search: 'renamed' })).total).toBe(1)
   })
 
   it('modelObjectRows: index == store (tree, counts, expansion, filters)', async () => {

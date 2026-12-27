@@ -72,6 +72,7 @@ ${C4_RULEBOOK.join('\n')}
 2. Read before you write: fetch the object/diagram you are about to change.
 3. For sweeping changes, create_draft → edit inside it (versionId=<draft id>) → get_draft_changes → merge_draft.
 4. Destructive tools (delete_*, merge_draft, set_default_version) only on explicit user instruction.
+5. To be able to repeat a creation safely, give it an operationId (a new UUID per operation). If the call fails or its answer is lost, repeat it with the same arguments and the same operationId within 7 days: nothing is created twice. If the answer asks for a new operationId, the repeat cannot succeed: check what exists first.
 
 ## Tools
 

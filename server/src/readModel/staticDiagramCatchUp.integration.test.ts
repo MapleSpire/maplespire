@@ -65,6 +65,7 @@ import {
 } from './staticDiagramCatchUp.js'
 import { toDiagramEditorMeta, toFirstPaintDiagramMeta } from './diagramMetaViews.js'
 import { roDiagramMeta } from './queries.js'
+import { roDiagramListPage } from './diagramList.js'
 import { verifyWorkspaceIntegrity } from './projectionIntegrity.js'
 import type { WorkspaceKey } from './projector.js'
 
@@ -72,6 +73,10 @@ const CONNECTION = process.env.TEST_DATABASE_URL
 const ORG = 'org-catchup'
 
 type Json = Record<string, unknown>
+
+/** A direct line's routes, as each DiagramDoc holds them and as its row does. */
+const ROUTE_FIELDS = { 'route:line': { fromAnchor: 2 }, 'route3d:line': { fromAnchor3d: 3 } }
+const ROUTES = { line: { fromAnchor: 2, fromAnchor3d: 3 } }
 
 describe.skipIf(!CONNECTION)('a promoted workspace\'s DiagramDocs projected into ro_diagrams.data (Postgres)', () => {
   let database: IsolatedSchemaDb
@@ -136,6 +141,10 @@ describe.skipIf(!CONNECTION)('a promoted workspace\'s DiagramDocs projected into
     run += 1
     const key = { landscapeId: `ls-catchup-${run}`, versionId: 'v1' }
     const { rootUrl, createdDocumentIds } = await createSeedWorkspaceRoot(repo, generateSeedModel(ORG))
+    for (const id of createdDocumentIds) {
+      const handle = await find<Json>(`automerge:${id}`)
+      if ('layouts' in handle.doc()!) handle.change((d) => { Object.assign(d, ROUTE_FIELDS) })
+    }
     await database.pool.query(`INSERT INTO versions (landscape_id, id, root_url) VALUES ($1, $2, $3)`,
       [key.landscapeId, key.versionId, rootUrl])
     await database.pool.query(
@@ -250,7 +259,10 @@ describe.skipIf(!CONNECTION)('a promoted workspace\'s DiagramDocs projected into
       }
       const before = await coldBuild(key)
       expect(before.outcome, describeDiffs(before)).toBe('differs')
-      expect(before.diffs.map((diff) => [diff.table, diff.liveOnly])).toEqual([['ro_diagrams', 3]])
+      // The summary row keeps what `ro_diagrams.data` holds besides placements,
+      // members, comments, flows and checkpoints: a diagram's routes too, so both
+      // tables lack them until the catch-up.
+      expect(before.diffs.map((diff) => [diff.table, diff.liveOnly])).toEqual([['ro_diagrams', 3], ['ro_diagram_summaries', 3]])
 
       // The catch-up, the way production runs it.
       const coordinator = new MaintenanceCoordinator(database.pool)
@@ -277,11 +289,17 @@ describe.skipIf(!CONNECTION)('a promoted workspace\'s DiagramDocs projected into
         const row = (await roDiagramMeta(database.pool, key, id))!
         expect(row.layouts, `${id}: layouts`).toEqual(doc.layouts)
         const firstPaint = toFirstPaintDiagramMeta(row)
+        expect([row.lowerRouting, firstPaint.lowerRouting], `${id}: its routes, in one map`).toEqual([ROUTES, ROUTES])
+        expect(Object.keys(row).filter((field) => field.startsWith('route'))).toEqual([])
         expect(firstPaint.layouts, `${id}: the first-paint view`).toEqual(doc.layouts)
         const editor = toDiagramEditorMeta(row)
         expect([editor.comments, editor.flows, editor.checkpoints], `${id}: the editor view`)
           .toEqual([doc.comments, doc.flows, doc.checkpoints])
       }
+      // The list of diagrams answers without every route of each.
+      const listed = await roDiagramListPage(database.pool, key, { limit: 50 })
+      expect(listed.items).toHaveLength(docUrls.size)
+      for (const item of listed.items) expect(item).not.toHaveProperty('lowerRouting')
       const after = await coldBuild(key)
       expect(after.outcome, describeDiffs(after)).toBe('equal')
       expect(after.rowsOutOfStep).toBe(0)

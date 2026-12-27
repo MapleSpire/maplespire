@@ -14,6 +14,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useModelStore } from './modelStore'
+import { resolveConnectionRouting } from '../lib/diagrams/lowerRouting'
 import type { C4Object, Connection, Diagram } from '../types'
 
 // Regression guard for the perf fix: updateConnection must roll up "lower" connections
@@ -65,8 +66,10 @@ describe('updateConnection — lower roll-up gated on endpoint change', () => {
     update('c1', { lockedToAnchors: true })
 
     expect(spy).not.toHaveBeenCalled()
-    const c = useModelStore.getState().connections.find((x) => x.id === 'c1')!
-    expect(c).toMatchObject({ shape: 'straight', type: 'dashed', label: 'calls', status: 'down', lockedToAnchors: true })
+    const { connections, diagrams } = useModelStore.getState()
+    const c = connections.find((x) => x.id === 'c1')!
+    expect(c).toMatchObject({ type: 'dashed', label: 'calls', status: 'down' })
+    expect(resolveConnectionRouting(c, diagrams[0].lowerRouting)).toMatchObject({ shape: 'straight', lockedToAnchors: true })
   })
 
   it('DOES roll up lowers when an endpoint (fromId/toId) changes', () => {

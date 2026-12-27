@@ -187,10 +187,12 @@ async function incrementalManifestPages(): Promise<{
   rebuiltAfterUpsert: string[] | null
   memoAfterDelete: string[] | null
   rebuiltAfterDelete: string[] | null
+  downloaded: ModelCacheWorkspaceMeta | null
   meta: ModelCacheWorkspaceMeta | null
 }> {
   const worker = getModelReadCacheWorker()
   await downloadWorkspaceForOffline({ workspace })
+  const downloaded = await status()
   // The server tier is switched on by the spec BEFORE the page loads:
   // `setServerReadModel` reloads the page, which aborts whatever is in flight.
   setActiveWorkspaceRef(workspace)
@@ -207,7 +209,7 @@ async function incrementalManifestPages(): Promise<{
   await pollCurrentWorkspaceChangeFeed()
   const memoAfterDelete = await memo()
   const rebuiltAfterDelete = await rebuild()
-  return { memoBefore, memoAfterUpsert, rebuiltAfterUpsert, memoAfterDelete, rebuiltAfterDelete, meta: await status() }
+  return { memoBefore, memoAfterUpsert, rebuiltAfterUpsert, memoAfterDelete, rebuiltAfterDelete, downloaded, meta: await status() }
 }
 
 async function discard(): Promise<ModelCacheWorkspaceMeta | null> {

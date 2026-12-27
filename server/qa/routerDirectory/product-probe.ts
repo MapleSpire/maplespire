@@ -71,7 +71,7 @@ try {
   await db.pool.query(`
     CREATE TABLE landscapes (id TEXT PRIMARY KEY, default_version_id TEXT, name TEXT);
     CREATE TABLE versions (id TEXT PRIMARY KEY, landscape_id TEXT NOT NULL REFERENCES landscapes(id) ON DELETE CASCADE,
-      status TEXT NOT NULL DEFAULT 'active', base_manifest JSONB);
+      parent_version_id TEXT, kind TEXT NOT NULL DEFAULT 'version', status TEXT NOT NULL DEFAULT 'active', base_manifest JSONB);
     CREATE INDEX versions_landscape_idx ON versions(landscape_id);`)
   await db.pool.query(`INSERT INTO landscapes(id, default_version_id) SELECT 'landscape-' || n, 'version-' || n || '-a' FROM generate_series(0, ${LANDSCAPES - 1}) n`)
   await db.pool.query(`INSERT INTO versions(id, landscape_id) SELECT 'version-' || n || '-' || v, 'landscape-' || n

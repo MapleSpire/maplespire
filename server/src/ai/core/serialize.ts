@@ -15,6 +15,7 @@
 import { AiToolError } from './toolContext.js'
 import { isAiConfigInputError, isInvalidSavedAiConfigError } from './config.js'
 import { safeProviderError } from './providerErrors.js'
+import { PartialWriteError, REPEAT_OPERATION } from '../../durableWrites.js'
 import { dependencyOutageResponse } from '../../runtime/dependencyOutageResponse.js'
 
 /**
@@ -57,6 +58,16 @@ export interface NormalizedToolError {
 }
 
 export function normalizeToolError(err: unknown): NormalizedToolError {
+  if (err instanceof PartialWriteError) {
+    // The cause goes through this same contract: its internals stay inside.
+    const cause = normalizeToolError(err.cause)
+    const error = `${cause.error} — part of the operation was already applied. ${
+      err.repeatable ? REPEAT_OPERATION : 'Read the workspace before trying again.'}`
+    if (!cause.body) return { ...cause, error }
+    // `retryable` means "safe to repeat": once part was applied, only a named operation is.
+    const { retryable: _retryable, ...body } = cause.body
+    return { ...cause, error, body: { ...body, error, wrote: 'part', ...(err.repeatable ? { retryable: true } : {}) } }
+  }
   if (err instanceof AiToolError) return { error: err.message, status: err.status }
   if (isAiConfigInputError(err)) return { error: err.message, status: 400 }
   if (isInvalidSavedAiConfigError(err)) return { error: err.message, status: 409 }

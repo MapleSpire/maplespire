@@ -1,0 +1,3781 @@
+{
+  "configuration" : { },
+  "description" : "Architecture d'intégration entre l'application CAT et Microsoft Field Service",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "description" : "Animatrice terrain utilisant Field Service",
+      "id" : "1",
+      "name" : "Animatrice",
+      "properties" : {
+        "structurizr.dsl.identifier" : "animatrice",
+        "maplespire.at.0" : "pret.dsl:7"
+      },
+      "relationships" : [ {
+        "description" : "Effectue les activités sur le terrain ",
+        "destinationId" : "78",
+        "id" : "102",
+        "properties" : {
+          "maplespire.at.101" : "pret.dsl:161"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "Effectue les activités sur le terrain ",
+        "destinationId" : "59",
+        "id" : "103",
+        "linkedRelationshipId" : "102",
+        "sourceId" : "1",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "Modifie la planification",
+        "destinationId" : "83",
+        "id" : "104",
+        "properties" : {
+          "maplespire.at.102" : "pret.dsl:162"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship",
+        "technology" : "HTTPS"
+      } ],
+      "tags" : "Element,Person,Utilisateur"
+    }, {
+      "description" : "Planifie le travail en utilisant Field Service Web",
+      "id" : "2",
+      "name" : "Programmeur",
+      "properties" : {
+        "structurizr.dsl.identifier" : "programmeur",
+        "maplespire.at.1" : "pret.dsl:8"
+      },
+      "relationships" : [ {
+        "description" : "Planifie le travail",
+        "destinationId" : "83",
+        "id" : "105",
+        "properties" : {
+          "maplespire.at.103" : "pret.dsl:163"
+        },
+        "sourceId" : "2",
+        "tags" : "Relationship",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "Planifie le travail",
+        "destinationId" : "59",
+        "id" : "106",
+        "linkedRelationshipId" : "105",
+        "sourceId" : "2",
+        "technology" : "HTTPS"
+      } ],
+      "tags" : "Element,Person,Utilisateur"
+    }, {
+      "description" : "gère les opérations",
+      "id" : "3",
+      "name" : "Agent",
+      "properties" : {
+        "structurizr.dsl.identifier" : "agent",
+        "maplespire.at.2" : "pret.dsl:9"
+      },
+      "tags" : "Element,Person,Utilisateur"
+    }, {
+      "description" : "Collection externe désirant un livret",
+      "id" : "4",
+      "name" : "Organisation",
+      "properties" : {
+        "structurizr.dsl.identifier" : "organization",
+        "maplespire.at.3" : "pret.dsl:10"
+      },
+      "relationships" : [ {
+        "description" : "dépose/consulte les détails de la demande ou du livret",
+        "destinationId" : "45",
+        "id" : "110",
+        "properties" : {
+          "maplespire.at.106" : "pret.dsl:166"
+        },
+        "sourceId" : "4",
+        "tags" : "Relationship",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "dépose/consulte les détails de la demande ou du livret",
+        "destinationId" : "40",
+        "id" : "111",
+        "linkedRelationshipId" : "110",
+        "sourceId" : "4",
+        "technology" : "HTTPS"
+      } ],
+      "tags" : "Element,Person,Utilisateur"
+    }, {
+      "description" : "approuve pour le directeur",
+      "id" : "5",
+      "name" : "Secretaire",
+      "properties" : {
+        "structurizr.dsl.identifier" : "secretaire",
+        "maplespire.at.4" : "pret.dsl:11"
+      },
+      "tags" : "Element,Person,Utilisateur"
+    }, {
+      "description" : "approuve",
+      "id" : "6",
+      "name" : "Directeur",
+      "properties" : {
+        "structurizr.dsl.identifier" : "directeur",
+        "maplespire.at.5" : "pret.dsl:12"
+      },
+      "tags" : "Element,Person,Utilisateur"
+    }, {
+      "description" : "Gère les opérations PRET",
+      "id" : "7",
+      "name" : "Employé",
+      "properties" : {
+        "structurizr.dsl.identifier" : "employeeSiege",
+        "maplespire.at.6" : "pret.dsl:13"
+      },
+      "relationships" : [ {
+        "description" : "Consulte/dépose le livret final",
+        "destinationId" : "41",
+        "id" : "107",
+        "properties" : {
+          "maplespire.at.104" : "pret.dsl:164"
+        },
+        "sourceId" : "7",
+        "tags" : "Relationship",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "Consulte/dépose le livret final",
+        "destinationId" : "40",
+        "id" : "108",
+        "linkedRelationshipId" : "107",
+        "sourceId" : "7",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "consulte les détails de la demande ou du livret",
+        "destinationId" : "41",
+        "id" : "109",
+        "properties" : {
+          "maplespire.at.105" : "pret.dsl:165"
+        },
+        "sourceId" : "7",
+        "tags" : "Relationship",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "consulte les données reliées à l'établissement",
+        "destinationId" : "83",
+        "id" : "112",
+        "properties" : {
+          "maplespire.at.107" : "pret.dsl:167"
+        },
+        "sourceId" : "7",
+        "tags" : "Relationship",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "consulte les données reliées à l'établissement",
+        "destinationId" : "59",
+        "id" : "113",
+        "linkedRelationshipId" : "112",
+        "sourceId" : "7",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "signe les livret",
+        "destinationId" : "38",
+        "id" : "114",
+        "properties" : {
+          "maplespire.at.108" : "pret.dsl:168"
+        },
+        "sourceId" : "7",
+        "tags" : "Relationship",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "traite les demandes de livret",
+        "destinationId" : "83",
+        "id" : "115",
+        "properties" : {
+          "maplespire.at.109" : "pret.dsl:169"
+        },
+        "sourceId" : "7",
+        "tags" : "Relationship",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "saisie les dossiers",
+        "destinationId" : "83",
+        "id" : "116",
+        "properties" : {
+          "maplespire.at.110" : "pret.dsl:170"
+        },
+        "sourceId" : "7",
+        "tags" : "Relationship",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "Utilise",
+        "destinationId" : "11",
+        "id" : "117",
+        "properties" : {
+          "maplespire.at.111" : "pret.dsl:180"
+        },
+        "sourceId" : "7",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Utilise",
+        "destinationId" : "10",
+        "id" : "118",
+        "linkedRelationshipId" : "117",
+        "sourceId" : "7"
+      }, {
+        "description" : "Utilise",
+        "destinationId" : "25",
+        "id" : "119",
+        "properties" : {
+          "maplespire.at.112" : "pret.dsl:181"
+        },
+        "sourceId" : "7",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Utilise",
+        "destinationId" : "24",
+        "id" : "120",
+        "linkedRelationshipId" : "119",
+        "sourceId" : "7"
+      }, {
+        "description" : "Utilise",
+        "destinationId" : "28",
+        "id" : "121",
+        "properties" : {
+          "maplespire.at.113" : "pret.dsl:182"
+        },
+        "sourceId" : "7",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Utilise",
+        "destinationId" : "26",
+        "id" : "122",
+        "linkedRelationshipId" : "121",
+        "sourceId" : "7"
+      }, {
+        "description" : "Utilise",
+        "destinationId" : "30",
+        "id" : "123",
+        "properties" : {
+          "maplespire.at.114" : "pret.dsl:183"
+        },
+        "sourceId" : "7",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Utilise",
+        "destinationId" : "29",
+        "id" : "124",
+        "linkedRelationshipId" : "123",
+        "sourceId" : "7"
+      } ],
+      "tags" : "Element,Person,Utilisateur"
+    }, {
+      "description" : "approuve et analyse les demandes",
+      "id" : "8",
+      "name" : "Acquéreur",
+      "properties" : {
+        "structurizr.dsl.identifier" : "acquereur",
+        "maplespire.at.7" : "pret.dsl:14"
+      },
+      "tags" : "Element,Person,Utilisateur"
+    }, {
+      "description" : "Employé utilisant l'application web",
+      "id" : "9",
+      "name" : "Utilisateur",
+      "properties" : {
+        "structurizr.dsl.identifier" : "utilisateurCAT",
+        "maplespire.at.8" : "pret.dsl:15"
+      },
+      "tags" : "Element,Person,Utilisateur"
+    } ],
+    "softwareSystems" : [ {
+      "containers" : [ {
+        "components" : [ {
+          "description" : "Gestion des établissements qui inclue les contacts",
+          "documentation" : { },
+          "id" : "12",
+          "name" : "Module établissements",
+          "properties" : {
+            "structurizr.dsl.identifier" : "etabModule",
+            "maplespire.at.11" : "pret.dsl:20"
+          },
+          "relationships" : [ {
+            "description" : "énumère, planifie",
+            "destinationId" : "13",
+            "id" : "150",
+            "properties" : {
+              "maplespire.at.122" : "pret.dsl:194"
+            },
+            "sourceId" : "12",
+            "tags" : "Relationship"
+          }, {
+            "description" : "génère",
+            "destinationId" : "14",
+            "id" : "151",
+            "properties" : {
+              "maplespire.at.123" : "pret.dsl:195"
+            },
+            "sourceId" : "12",
+            "tags" : "Relationship"
+          }, {
+            "description" : "possède",
+            "destinationId" : "17",
+            "id" : "152",
+            "properties" : {
+              "maplespire.at.124" : "pret.dsl:196"
+            },
+            "sourceId" : "12",
+            "tags" : "Relationship"
+          }, {
+            "description" : "soumet",
+            "destinationId" : "15",
+            "id" : "153",
+            "properties" : {
+              "maplespire.at.125" : "pret.dsl:197"
+            },
+            "sourceId" : "12",
+            "tags" : "Relationship"
+          }, {
+            "description" : "possède",
+            "destinationId" : "16",
+            "id" : "154",
+            "properties" : {
+              "maplespire.at.126" : "pret.dsl:198"
+            },
+            "sourceId" : "12",
+            "tags" : "Relationship"
+          }, {
+            "description" : "possède",
+            "destinationId" : "18",
+            "id" : "155",
+            "properties" : {
+              "maplespire.at.127" : "pret.dsl:199"
+            },
+            "sourceId" : "12",
+            "tags" : "Relationship"
+          }, {
+            "description" : "est soumis",
+            "destinationId" : "20",
+            "id" : "156",
+            "properties" : {
+              "maplespire.at.128" : "pret.dsl:200"
+            },
+            "sourceId" : "12",
+            "tags" : "Relationship"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Component"
+        }, {
+          "description" : "Gestion des activités (Avis, Visites, acquisition, etc..)",
+          "documentation" : { },
+          "id" : "13",
+          "name" : "Module activités",
+          "properties" : {
+            "structurizr.dsl.identifier" : "activitybModule",
+            "maplespire.at.12" : "pret.dsl:21"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Component"
+        }, {
+          "description" : "Gestion des dossiers",
+          "documentation" : { },
+          "id" : "14",
+          "name" : "Module dossiers",
+          "properties" : {
+            "structurizr.dsl.identifier" : "caseModule",
+            "maplespire.at.13" : "pret.dsl:22"
+          },
+          "relationships" : [ {
+            "description" : "contient",
+            "destinationId" : "13",
+            "id" : "161",
+            "properties" : {
+              "maplespire.at.133" : "pret.dsl:205"
+            },
+            "sourceId" : "14",
+            "tags" : "Relationship"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Component"
+        }, {
+          "description" : "Gestion des demandes",
+          "documentation" : { },
+          "id" : "15",
+          "name" : "Module demande de livret",
+          "properties" : {
+            "structurizr.dsl.identifier" : "catModule",
+            "maplespire.at.14" : "pret.dsl:23"
+          },
+          "relationships" : [ {
+            "description" : "reliée a",
+            "destinationId" : "16",
+            "id" : "157",
+            "properties" : {
+              "maplespire.at.129" : "pret.dsl:201"
+            },
+            "sourceId" : "15",
+            "tags" : "Relationship"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Component"
+        }, {
+          "description" : "Gestion des livret",
+          "documentation" : { },
+          "id" : "16",
+          "name" : "Module livret",
+          "properties" : {
+            "structurizr.dsl.identifier" : "ptModule",
+            "maplespire.at.15" : "pret.dsl:24"
+          },
+          "relationships" : [ {
+            "description" : "possède",
+            "destinationId" : "17",
+            "id" : "158",
+            "properties" : {
+              "maplespire.at.130" : "pret.dsl:202"
+            },
+            "sourceId" : "16",
+            "tags" : "Relationship"
+          }, {
+            "description" : "contient",
+            "destinationId" : "13",
+            "id" : "159",
+            "properties" : {
+              "maplespire.at.131" : "pret.dsl:203"
+            },
+            "sourceId" : "16",
+            "tags" : "Relationship"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Component"
+        }, {
+          "description" : "Gestion des documents",
+          "documentation" : { },
+          "id" : "17",
+          "name" : "Module documents",
+          "properties" : {
+            "structurizr.dsl.identifier" : "docModule",
+            "maplespire.at.16" : "pret.dsl:25"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Component"
+        }, {
+          "description" : "Gestion des acquisitions",
+          "documentation" : { },
+          "id" : "18",
+          "name" : "Module Acquisition",
+          "properties" : {
+            "structurizr.dsl.identifier" : "catAcqsModule",
+            "maplespire.at.17" : "pret.dsl:26"
+          },
+          "relationships" : [ {
+            "description" : "contient des",
+            "destinationId" : "19",
+            "id" : "160",
+            "properties" : {
+              "maplespire.at.132" : "pret.dsl:204"
+            },
+            "sourceId" : "18",
+            "tags" : "Relationship"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Component"
+        }, {
+          "description" : "Gestion des reclassification",
+          "documentation" : { },
+          "id" : "19",
+          "name" : "Module de classifications",
+          "properties" : {
+            "structurizr.dsl.identifier" : "classModule",
+            "maplespire.at.18" : "pret.dsl:27"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Component"
+        }, {
+          "description" : "Gestion des sanctions",
+          "documentation" : { },
+          "id" : "20",
+          "name" : "Module sanctions",
+          "properties" : {
+            "structurizr.dsl.identifier" : "sanctionsModule",
+            "maplespire.at.19" : "pret.dsl:28"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Component"
+        }, {
+          "description" : "Génération des rapports",
+          "documentation" : { },
+          "id" : "21",
+          "name" : "Module de rapport",
+          "properties" : {
+            "structurizr.dsl.identifier" : "reportModule",
+            "maplespire.at.20" : "pret.dsl:29"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Component"
+        }, {
+          "description" : "Impression de documents",
+          "documentation" : { },
+          "id" : "22",
+          "name" : "Module d'impression",
+          "properties" : {
+            "structurizr.dsl.identifier" : "printModule",
+            "maplespire.at.21" : "pret.dsl:30"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Component"
+        } ],
+        "documentation" : { },
+        "id" : "11",
+        "name" : "Oracle Form",
+        "properties" : {
+          "structurizr.dsl.identifier" : "of",
+          "maplespire.at.10" : "pret.dsl:19"
+        },
+        "relationships" : [ {
+          "description" : "lit de et écrit à",
+          "destinationId" : "23",
+          "id" : "125",
+          "properties" : {
+            "maplespire.at.115" : "pret.dsl:185"
+          },
+          "sourceId" : "11",
+          "tags" : "Relationship"
+        }, {
+          "description" : "sauvegarde/lit les fichiers déposés",
+          "destinationId" : "33",
+          "id" : "126",
+          "properties" : {
+            "maplespire.at.116" : "pret.dsl:186"
+          },
+          "sourceId" : "11",
+          "tags" : "Relationship"
+        }, {
+          "description" : "sauvegarde/lit les fichiers déposés",
+          "destinationId" : "31",
+          "id" : "127",
+          "linkedRelationshipId" : "126",
+          "sourceId" : "11"
+        } ],
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "id" : "23",
+        "name" : "Database Oracle",
+        "properties" : {
+          "structurizr.dsl.identifier" : "db",
+          "maplespire.at.22" : "pret.dsl:32"
+        },
+        "tags" : "Element,Container,Database"
+      } ],
+      "documentation" : { },
+      "id" : "10",
+      "name" : "Système FIC",
+      "properties" : {
+        "structurizr.dsl.identifier" : "ssfic",
+        "maplespire.at.9" : "pret.dsl:18"
+      },
+      "relationships" : [ {
+        "description" : "sauvegarde/lit les fichiers déposés",
+        "destinationId" : "33",
+        "id" : "128",
+        "linkedRelationshipId" : "126",
+        "sourceId" : "10"
+      }, {
+        "description" : "sauvegarde/lit les fichiers déposés",
+        "destinationId" : "31",
+        "id" : "129",
+        "linkedRelationshipId" : "126",
+        "sourceId" : "10"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "containers" : [ {
+        "documentation" : { },
+        "id" : "25",
+        "name" : "Répertoires",
+        "properties" : {
+          "structurizr.dsl.identifier" : "reps",
+          "maplespire.at.24" : "pret.dsl:37"
+        },
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "24",
+      "name" : "Système de répertoires partagés S",
+      "properties" : {
+        "structurizr.dsl.identifier" : "ssreps",
+        "maplespire.at.23" : "pret.dsl:36"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "containers" : [ {
+        "documentation" : { },
+        "id" : "27",
+        "name" : "scripts",
+        "properties" : {
+          "structurizr.dsl.identifier" : "scripts",
+          "maplespire.at.26" : "pret.dsl:40"
+        },
+        "relationships" : [ {
+          "description" : "le script met à jour les dates des activités",
+          "destinationId" : "23",
+          "id" : "130",
+          "properties" : {
+            "maplespire.at.117" : "pret.dsl:188"
+          },
+          "sourceId" : "27",
+          "tags" : "Relationship"
+        }, {
+          "description" : "le script met à jour les dates des activités",
+          "destinationId" : "10",
+          "id" : "131",
+          "linkedRelationshipId" : "130",
+          "sourceId" : "27"
+        }, {
+          "description" : "lit les activités des fichiers Excels",
+          "destinationId" : "32",
+          "id" : "134",
+          "properties" : {
+            "maplespire.at.118" : "pret.dsl:190"
+          },
+          "sourceId" : "27",
+          "tags" : "Relationship"
+        }, {
+          "description" : "lit les activités des fichiers Excels",
+          "destinationId" : "31",
+          "id" : "135",
+          "linkedRelationshipId" : "134",
+          "sourceId" : "27"
+        } ],
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "id" : "28",
+        "name" : "fichiers Excels",
+        "properties" : {
+          "structurizr.dsl.identifier" : "excels",
+          "maplespire.at.27" : "pret.dsl:41"
+        },
+        "relationships" : [ {
+          "description" : "Les fichiers sont sauvegardés manuellement dans",
+          "destinationId" : "32",
+          "id" : "138",
+          "properties" : {
+            "maplespire.at.119" : "pret.dsl:191"
+          },
+          "sourceId" : "28",
+          "tags" : "Relationship"
+        }, {
+          "description" : "Les fichiers sont sauvegardés manuellement dans",
+          "destinationId" : "31",
+          "id" : "139",
+          "linkedRelationshipId" : "138",
+          "sourceId" : "28"
+        } ],
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "26",
+      "name" : "Système d'interclassement en dehors de FIC",
+      "properties" : {
+        "structurizr.dsl.identifier" : "ssinterc",
+        "maplespire.at.25" : "pret.dsl:39"
+      },
+      "relationships" : [ {
+        "description" : "le script met à jour les dates des activités",
+        "destinationId" : "23",
+        "id" : "132",
+        "linkedRelationshipId" : "130",
+        "sourceId" : "26"
+      }, {
+        "description" : "le script met à jour les dates des activités",
+        "destinationId" : "10",
+        "id" : "133",
+        "linkedRelationshipId" : "130",
+        "sourceId" : "26"
+      }, {
+        "description" : "lit les activités des fichiers Excels",
+        "destinationId" : "32",
+        "id" : "136",
+        "linkedRelationshipId" : "134",
+        "sourceId" : "26"
+      }, {
+        "description" : "lit les activités des fichiers Excels",
+        "destinationId" : "31",
+        "id" : "137",
+        "linkedRelationshipId" : "134",
+        "sourceId" : "26"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "containers" : [ {
+        "documentation" : { },
+        "id" : "30",
+        "name" : "fichiers Excels, PDF, Words",
+        "properties" : {
+          "structurizr.dsl.identifier" : "files",
+          "maplespire.at.29" : "pret.dsl:44"
+        },
+        "relationships" : [ {
+          "description" : "engendre des mises à jours manuelles",
+          "destinationId" : "13",
+          "id" : "140",
+          "properties" : {
+            "maplespire.at.120" : "pret.dsl:192"
+          },
+          "sourceId" : "30",
+          "tags" : "Relationship"
+        }, {
+          "description" : "engendre des mises à jours manuelles",
+          "destinationId" : "11",
+          "id" : "141",
+          "linkedRelationshipId" : "140",
+          "sourceId" : "30"
+        }, {
+          "description" : "engendre des mises à jours manuelles",
+          "destinationId" : "10",
+          "id" : "142",
+          "linkedRelationshipId" : "140",
+          "sourceId" : "30"
+        }, {
+          "description" : "les fichiers sont entreposés dans",
+          "destinationId" : "25",
+          "id" : "146",
+          "properties" : {
+            "maplespire.at.121" : "pret.dsl:193"
+          },
+          "sourceId" : "30",
+          "tags" : "Relationship"
+        }, {
+          "description" : "les fichiers sont entreposés dans",
+          "destinationId" : "24",
+          "id" : "147",
+          "linkedRelationshipId" : "146",
+          "sourceId" : "30"
+        } ],
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "29",
+      "name" : "Système d'expositions en dehors de FIC",
+      "properties" : {
+        "structurizr.dsl.identifier" : "ssexpo",
+        "maplespire.at.28" : "pret.dsl:43"
+      },
+      "relationships" : [ {
+        "description" : "engendre des mises à jours manuelles",
+        "destinationId" : "13",
+        "id" : "143",
+        "linkedRelationshipId" : "140",
+        "sourceId" : "29"
+      }, {
+        "description" : "engendre des mises à jours manuelles",
+        "destinationId" : "11",
+        "id" : "144",
+        "linkedRelationshipId" : "140",
+        "sourceId" : "29"
+      }, {
+        "description" : "engendre des mises à jours manuelles",
+        "destinationId" : "10",
+        "id" : "145",
+        "linkedRelationshipId" : "140",
+        "sourceId" : "29"
+      }, {
+        "description" : "les fichiers sont entreposés dans",
+        "destinationId" : "25",
+        "id" : "148",
+        "linkedRelationshipId" : "146",
+        "sourceId" : "29"
+      }, {
+        "description" : "les fichiers sont entreposés dans",
+        "destinationId" : "24",
+        "id" : "149",
+        "linkedRelationshipId" : "146",
+        "sourceId" : "29"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "containers" : [ {
+        "documentation" : { },
+        "id" : "32",
+        "name" : "PUBLIC",
+        "properties" : {
+          "structurizr.dsl.identifier" : "reppublic",
+          "maplespire.at.31" : "pret.dsl:47"
+        },
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "id" : "33",
+        "name" : "PRIVE",
+        "properties" : {
+          "structurizr.dsl.identifier" : "repprivate",
+          "maplespire.at.32" : "pret.dsl:48"
+        },
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "31",
+      "name" : "Système de répertoires partagés G",
+      "properties" : {
+        "structurizr.dsl.identifier" : "ssrepg",
+        "maplespire.at.30" : "pret.dsl:46"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "Source officielle des données d'collections",
+      "documentation" : { },
+      "id" : "34",
+      "name" : "Registre des Collections du Réseau",
+      "properties" : {
+        "structurizr.dsl.identifier" : "registreCAT",
+        "maplespire.at.33" : "pret.dsl:52"
+      },
+      "tags" : "Element,Software System,External"
+    }, {
+      "description" : "Services cloud Microsoft Azure",
+      "documentation" : { },
+      "id" : "35",
+      "name" : "Azure Services",
+      "properties" : {
+        "structurizr.dsl.identifier" : "azure",
+        "maplespire.at.34" : "pret.dsl:53"
+      },
+      "tags" : "Element,Software System,External"
+    }, {
+      "description" : "Microsoft Power Platform (Dataverse, Power Automate)",
+      "documentation" : { },
+      "id" : "36",
+      "name" : "Power Platform",
+      "properties" : {
+        "structurizr.dsl.identifier" : "powerPlatform",
+        "maplespire.at.35" : "pret.dsl:54"
+      },
+      "tags" : "Element,Software System,External"
+    }, {
+      "description" : "Services cloud AWS",
+      "documentation" : { },
+      "id" : "37",
+      "name" : "AWS Services",
+      "properties" : {
+        "structurizr.dsl.identifier" : "aws",
+        "maplespire.at.36" : "pret.dsl:55"
+      },
+      "tags" : "Element,Software System,External"
+    }, {
+      "description" : "Gestion des signatures",
+      "documentation" : { },
+      "id" : "38",
+      "name" : "Paraphes",
+      "properties" : {
+        "structurizr.dsl.identifier" : "paraphes",
+        "maplespire.at.37" : "pret.dsl:56"
+      },
+      "relationships" : [ {
+        "description" : "notifie quand le livret est signé",
+        "destinationId" : "46",
+        "id" : "204",
+        "properties" : {
+          "maplespire.at.159" : "pret.dsl:251"
+        },
+        "sourceId" : "38",
+        "tags" : "Relationship",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "notifie quand le livret est signé",
+        "destinationId" : "40",
+        "id" : "205",
+        "linkedRelationshipId" : "204",
+        "sourceId" : "38",
+        "technology" : "HTTPS"
+      } ],
+      "tags" : "Element,Software System,External"
+    }, {
+      "description" : "Dossiers lecteurs intégrés",
+      "documentation" : { },
+      "id" : "39",
+      "name" : "DLU",
+      "properties" : {
+        "structurizr.dsl.identifier" : "dlu",
+        "maplespire.at.38" : "pret.dsl:57"
+      },
+      "tags" : "Element,Software System,External"
+    }, {
+      "containers" : [ {
+        "components" : [ {
+          "description" : "Gestion des collections",
+          "documentation" : { },
+          "id" : "42",
+          "name" : "Collection Module",
+          "properties" : {
+            "structurizr.dsl.identifier" : "collectionModule",
+            "maplespire.at.41" : "pret.dsl:64"
+          },
+          "relationships" : [ {
+            "description" : "GET/POST/PUT collections",
+            "destinationId" : "47",
+            "id" : "208",
+            "properties" : {
+              "maplespire.at.161" : "pret.dsl:256"
+            },
+            "sourceId" : "42",
+            "tags" : "Relationship",
+            "technology" : "HTTPS/REST"
+          }, {
+            "description" : "GET/POST/PUT collections",
+            "destinationId" : "46",
+            "id" : "209",
+            "linkedRelationshipId" : "208",
+            "sourceId" : "42",
+            "technology" : "HTTPS/REST"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Angular Component"
+        }, {
+          "description" : "Gestion des rayonnage",
+          "documentation" : { },
+          "id" : "43",
+          "name" : "Bookcase Module",
+          "properties" : {
+            "structurizr.dsl.identifier" : "bookcaseModule",
+            "maplespire.at.42" : "pret.dsl:65"
+          },
+          "relationships" : [ {
+            "description" : "GET/POST/PUT bookcases",
+            "destinationId" : "48",
+            "id" : "211",
+            "properties" : {
+              "maplespire.at.162" : "pret.dsl:257"
+            },
+            "sourceId" : "43",
+            "tags" : "Relationship",
+            "technology" : "HTTPS/REST"
+          }, {
+            "description" : "GET/POST/PUT bookcases",
+            "destinationId" : "46",
+            "id" : "212",
+            "linkedRelationshipId" : "211",
+            "sourceId" : "43",
+            "technology" : "HTTPS/REST"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Angular Component"
+        }, {
+          "description" : "Gestion des documents",
+          "documentation" : { },
+          "id" : "44",
+          "name" : "Document Module",
+          "properties" : {
+            "structurizr.dsl.identifier" : "documentModule",
+            "maplespire.at.43" : "pret.dsl:66"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Angular Component"
+        } ],
+        "description" : "Application web Angular pour le module livret",
+        "documentation" : { },
+        "id" : "41",
+        "name" : "Angular Web App - Employé",
+        "properties" : {
+          "structurizr.dsl.identifier" : "angularEmployeeApp",
+          "maplespire.at.40" : "pret.dsl:63"
+        },
+        "relationships" : [ {
+          "description" : "Appelle API",
+          "destinationId" : "46",
+          "id" : "162",
+          "properties" : {
+            "maplespire.at.134" : "pret.dsl:208"
+          },
+          "sourceId" : "41",
+          "tags" : "Relationship",
+          "technology" : "HTTPS/REST"
+        }, {
+          "description" : "GET/POST/PUT collections",
+          "destinationId" : "47",
+          "id" : "210",
+          "linkedRelationshipId" : "208",
+          "sourceId" : "41",
+          "technology" : "HTTPS/REST"
+        }, {
+          "description" : "GET/POST/PUT bookcases",
+          "destinationId" : "48",
+          "id" : "213",
+          "linkedRelationshipId" : "211",
+          "sourceId" : "41",
+          "technology" : "HTTPS/REST"
+        } ],
+        "tags" : "Element,Container,Web Browser",
+        "technology" : "Angular 17, TypeScript"
+      }, {
+        "description" : "Application web Angular pour le module livret",
+        "documentation" : { },
+        "id" : "45",
+        "name" : "Angular Web App - Lecteur",
+        "properties" : {
+          "structurizr.dsl.identifier" : "angularReadersApp",
+          "maplespire.at.44" : "pret.dsl:68"
+        },
+        "relationships" : [ {
+          "description" : "Appelle API",
+          "destinationId" : "46",
+          "id" : "163",
+          "properties" : {
+            "maplespire.at.135" : "pret.dsl:209"
+          },
+          "sourceId" : "45",
+          "tags" : "Relationship",
+          "technology" : "HTTPS/REST"
+        }, {
+          "description" : "redirige vers le tunnel",
+          "destinationId" : "39",
+          "id" : "164",
+          "properties" : {
+            "maplespire.at.136" : "pret.dsl:210"
+          },
+          "sourceId" : "45",
+          "tags" : "Relationship",
+          "technology" : "HTTPS/REST"
+        } ],
+        "tags" : "Element,Container,Web Browser",
+        "technology" : "Angular 17, TypeScript"
+      }, {
+        "components" : [ {
+          "description" : "Endpoints collections",
+          "documentation" : { },
+          "id" : "47",
+          "name" : "Collection Controller",
+          "properties" : {
+            "structurizr.dsl.identifier" : "collectionController",
+            "maplespire.at.46" : "pret.dsl:71"
+          },
+          "relationships" : [ {
+            "description" : "CRUD",
+            "destinationId" : "52",
+            "id" : "214",
+            "properties" : {
+              "maplespire.at.163" : "pret.dsl:260"
+            },
+            "sourceId" : "47",
+            "tags" : "Relationship",
+            "technology" : "Sequelize ORM"
+          }, {
+            "description" : "CRUD",
+            "destinationId" : "51",
+            "id" : "215",
+            "linkedRelationshipId" : "214",
+            "sourceId" : "47",
+            "technology" : "Sequelize ORM"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Express Controller"
+        }, {
+          "description" : "Endpoints rayonnage",
+          "documentation" : { },
+          "id" : "48",
+          "name" : "Bookcase Controller",
+          "properties" : {
+            "structurizr.dsl.identifier" : "bookcaseController",
+            "maplespire.at.47" : "pret.dsl:72"
+          },
+          "relationships" : [ {
+            "description" : "CRUD",
+            "destinationId" : "53",
+            "id" : "217",
+            "properties" : {
+              "maplespire.at.164" : "pret.dsl:261"
+            },
+            "sourceId" : "48",
+            "tags" : "Relationship",
+            "technology" : "Sequelize ORM"
+          }, {
+            "description" : "CRUD",
+            "destinationId" : "51",
+            "id" : "218",
+            "linkedRelationshipId" : "217",
+            "sourceId" : "48",
+            "technology" : "Sequelize ORM"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Express Controller"
+        }, {
+          "description" : "Endpoints des lieux",
+          "documentation" : { },
+          "id" : "49",
+          "name" : "Places Controller",
+          "properties" : {
+            "structurizr.dsl.identifier" : "placesController",
+            "maplespire.at.48" : "pret.dsl:73"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Express Controller"
+        }, {
+          "description" : "Réception notifications changements",
+          "documentation" : { },
+          "id" : "50",
+          "name" : "Webhook Controller",
+          "properties" : {
+            "structurizr.dsl.identifier" : "webhookController",
+            "maplespire.at.49" : "pret.dsl:74"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Express Controller"
+        } ],
+        "description" : "API REST pour opérations CAT",
+        "documentation" : { },
+        "id" : "46",
+        "name" : "Node.js API",
+        "properties" : {
+          "structurizr.dsl.identifier" : "nodeAPI",
+          "maplespire.at.45" : "pret.dsl:70"
+        },
+        "relationships" : [ {
+          "description" : "Lit/Écrit données",
+          "destinationId" : "51",
+          "id" : "166",
+          "properties" : {
+            "maplespire.at.137" : "pret.dsl:211"
+          },
+          "sourceId" : "46",
+          "tags" : "Relationship",
+          "technology" : "TCP/5432"
+        }, {
+          "description" : "recherche dans les données",
+          "destinationId" : "57",
+          "id" : "167",
+          "properties" : {
+            "maplespire.at.138" : "pret.dsl:212"
+          },
+          "sourceId" : "46",
+          "tags" : "Relationship",
+          "technology" : "HTTPS/REST"
+        }, {
+          "description" : "valide le profil",
+          "destinationId" : "39",
+          "id" : "168",
+          "properties" : {
+            "maplespire.at.139" : "pret.dsl:213"
+          },
+          "sourceId" : "46",
+          "tags" : "Relationship",
+          "technology" : "HTTPS/REST"
+        }, {
+          "description" : "CRUD",
+          "destinationId" : "52",
+          "id" : "216",
+          "linkedRelationshipId" : "214",
+          "sourceId" : "46",
+          "technology" : "Sequelize ORM"
+        }, {
+          "description" : "CRUD",
+          "destinationId" : "53",
+          "id" : "219",
+          "linkedRelationshipId" : "217",
+          "sourceId" : "46",
+          "technology" : "Sequelize ORM"
+        } ],
+        "tags" : "Element,Container,API",
+        "technology" : "Node.js 20, Express, TypeScript"
+      }, {
+        "components" : [ {
+          "description" : "Table collections",
+          "documentation" : { },
+          "id" : "52",
+          "name" : "collections",
+          "properties" : {
+            "structurizr.dsl.identifier" : "collectionsTable",
+            "maplespire.at.51" : "pret.dsl:79"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Table"
+        }, {
+          "description" : "Table rayonnage",
+          "documentation" : { },
+          "id" : "53",
+          "name" : "bookcases",
+          "properties" : {
+            "structurizr.dsl.identifier" : "bookcasesTable",
+            "maplespire.at.52" : "pret.dsl:80"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Table"
+        }, {
+          "description" : "Table lieux",
+          "documentation" : { },
+          "id" : "54",
+          "name" : "places",
+          "properties" : {
+            "structurizr.dsl.identifier" : "placesTable",
+            "maplespire.at.53" : "pret.dsl:81"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Table"
+        }, {
+          "description" : "Table contacts",
+          "documentation" : { },
+          "id" : "55",
+          "name" : "contacts",
+          "properties" : {
+            "structurizr.dsl.identifier" : "contactsTable",
+            "maplespire.at.54" : "pret.dsl:82"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Table"
+        }, {
+          "description" : "Log synchronisation",
+          "documentation" : { },
+          "id" : "56",
+          "name" : "music_service_sync_log",
+          "properties" : {
+            "structurizr.dsl.identifier" : "syncLogTable",
+            "maplespire.at.55" : "pret.dsl:83"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Table"
+        } ],
+        "description" : "Stockage données CAT",
+        "documentation" : { },
+        "id" : "51",
+        "name" : "PostgreSQL Database",
+        "properties" : {
+          "structurizr.dsl.identifier" : "postgresql",
+          "maplespire.at.50" : "pret.dsl:78"
+        },
+        "tags" : "Element,Container,Database",
+        "technology" : "PostgreSQL 15"
+      }, {
+        "description" : "Recherche les demandes et les livret",
+        "documentation" : { },
+        "id" : "57",
+        "name" : "Elasticsearch",
+        "properties" : {
+          "structurizr.dsl.identifier" : "elasticsearch",
+          "maplespire.at.56" : "pret.dsl:85"
+        },
+        "tags" : "Element,Container,Database",
+        "technology" : "Elasticsearch"
+      }, {
+        "description" : "Worker de synchronisation asynchrone",
+        "documentation" : { },
+        "id" : "58",
+        "name" : "Sync Worker",
+        "properties" : {
+          "structurizr.dsl.identifier" : "syncWorker",
+          "maplespire.at.57" : "pret.dsl:87"
+        },
+        "relationships" : [ {
+          "description" : "CRUD données complètes",
+          "destinationId" : "51",
+          "id" : "169",
+          "properties" : {
+            "maplespire.at.140" : "pret.dsl:219"
+          },
+          "sourceId" : "58",
+          "tags" : "Relationship",
+          "technology" : "TCP/5432"
+        }, {
+          "description" : "Pour les opérations standards",
+          "destinationId" : "46",
+          "id" : "170",
+          "properties" : {
+            "maplespire.at.141" : "pret.dsl:220"
+          },
+          "sourceId" : "58",
+          "tags" : "Relationship",
+          "technology" : "TCP/5432"
+        }, {
+          "description" : "Index les données",
+          "destinationId" : "57",
+          "id" : "171",
+          "properties" : {
+            "maplespire.at.142" : "pret.dsl:221"
+          },
+          "sourceId" : "58",
+          "tags" : "Relationship",
+          "technology" : "HTTPS/REST"
+        }, {
+          "description" : "Importe mises à jour",
+          "destinationId" : "34",
+          "id" : "189",
+          "properties" : {
+            "maplespire.at.153" : "pret.dsl:245"
+          },
+          "sourceId" : "58",
+          "tags" : "Relationship",
+          "technology" : "https/csv"
+        }, {
+          "description" : "Consomme messages",
+          "destinationId" : "97",
+          "id" : "191",
+          "properties" : {
+            "maplespire.at.154" : "pret.dsl:246"
+          },
+          "sourceId" : "58",
+          "tags" : "Relationship",
+          "technology" : "https"
+        }, {
+          "description" : "Consomme messages",
+          "destinationId" : "96",
+          "id" : "192",
+          "linkedRelationshipId" : "191",
+          "sourceId" : "58",
+          "technology" : "https"
+        }, {
+          "description" : "acknowledge",
+          "destinationId" : "99",
+          "id" : "195",
+          "properties" : {
+            "maplespire.at.155" : "pret.dsl:247"
+          },
+          "sourceId" : "58",
+          "tags" : "Relationship",
+          "technology" : "https"
+        }, {
+          "description" : "Envoie données via ODATA",
+          "destinationId" : "60",
+          "id" : "197",
+          "properties" : {
+            "maplespire.at.156" : "pret.dsl:248"
+          },
+          "sourceId" : "58",
+          "tags" : "Relationship",
+          "technology" : "HTTPS"
+        }, {
+          "description" : "Envoie données via ODATA",
+          "destinationId" : "59",
+          "id" : "198",
+          "linkedRelationshipId" : "197",
+          "sourceId" : "58",
+          "technology" : "HTTPS"
+        }, {
+          "description" : "Envoi le livret pour signature",
+          "destinationId" : "38",
+          "id" : "201",
+          "properties" : {
+            "maplespire.at.157" : "pret.dsl:249"
+          },
+          "sourceId" : "58",
+          "tags" : "Relationship",
+          "technology" : "HTTPS"
+        } ],
+        "tags" : "Element,Container,Worker",
+        "technology" : "Node.js, AWS SDK"
+      } ],
+      "description" : "Application de dépôt des demandes PRET",
+      "documentation" : { },
+      "id" : "40",
+      "name" : "PRET Livret",
+      "properties" : {
+        "structurizr.dsl.identifier" : "catSystem",
+        "maplespire.at.39" : "pret.dsl:60"
+      },
+      "relationships" : [ {
+        "description" : "redirige vers le tunnel",
+        "destinationId" : "39",
+        "id" : "165",
+        "linkedRelationshipId" : "164",
+        "sourceId" : "40",
+        "technology" : "HTTPS/REST"
+      }, {
+        "description" : "Importe mises à jour",
+        "destinationId" : "34",
+        "id" : "190",
+        "linkedRelationshipId" : "189",
+        "sourceId" : "40",
+        "technology" : "https/csv"
+      }, {
+        "description" : "Consomme messages",
+        "destinationId" : "97",
+        "id" : "193",
+        "linkedRelationshipId" : "191",
+        "sourceId" : "40",
+        "technology" : "https"
+      }, {
+        "description" : "Consomme messages",
+        "destinationId" : "96",
+        "id" : "194",
+        "linkedRelationshipId" : "191",
+        "sourceId" : "40",
+        "technology" : "https"
+      }, {
+        "description" : "acknowledge",
+        "destinationId" : "99",
+        "id" : "196",
+        "linkedRelationshipId" : "195",
+        "sourceId" : "40",
+        "technology" : "https"
+      }, {
+        "description" : "Envoie données via ODATA",
+        "destinationId" : "60",
+        "id" : "199",
+        "linkedRelationshipId" : "197",
+        "sourceId" : "40",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "Envoie données via ODATA",
+        "destinationId" : "59",
+        "id" : "200",
+        "linkedRelationshipId" : "197",
+        "sourceId" : "40",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "Envoi le livret pour signature",
+        "destinationId" : "38",
+        "id" : "202",
+        "linkedRelationshipId" : "201",
+        "sourceId" : "40",
+        "technology" : "HTTPS"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "containers" : [ {
+        "components" : [ {
+          "description" : "Collections CAT (read-only)",
+          "documentation" : { },
+          "id" : "61",
+          "name" : "account (parent)",
+          "properties" : {
+            "structurizr.dsl.identifier" : "catCollections",
+            "maplespire.at.60" : "pret.dsl:95"
+          },
+          "relationships" : [ {
+            "description" : "0:N relation",
+            "destinationId" : "62",
+            "id" : "238",
+            "properties" : {
+              "maplespire.at.172" : "pret.dsl:279"
+            },
+            "sourceId" : "61",
+            "tags" : "Relationship",
+            "technology" : "Lookup"
+          }, {
+            "description" : "0:N relation",
+            "destinationId" : "64",
+            "id" : "240",
+            "properties" : {
+              "maplespire.at.174" : "pret.dsl:281"
+            },
+            "sourceId" : "61",
+            "tags" : "Relationship",
+            "technology" : "Lookup"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Standard Table"
+        }, {
+          "description" : "Rayonnage CAT (read-only)",
+          "documentation" : { },
+          "id" : "62",
+          "name" : "account (child)",
+          "properties" : {
+            "structurizr.dsl.identifier" : "catBookcases",
+            "maplespire.at.61" : "pret.dsl:96"
+          },
+          "relationships" : [ {
+            "description" : "0:N relation",
+            "destinationId" : "63",
+            "id" : "239",
+            "properties" : {
+              "maplespire.at.173" : "pret.dsl:280"
+            },
+            "sourceId" : "62",
+            "tags" : "Relationship",
+            "technology" : "Lookup"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Standard Table"
+        }, {
+          "description" : "Lieux CAT (read-only)",
+          "documentation" : { },
+          "id" : "63",
+          "name" : "msdyn_functionallocation",
+          "properties" : {
+            "structurizr.dsl.identifier" : "catPlaces",
+            "maplespire.at.62" : "pret.dsl:97"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Standard Table"
+        }, {
+          "description" : "Contacts CAT (read-only)",
+          "documentation" : { },
+          "id" : "64",
+          "name" : "contact",
+          "properties" : {
+            "structurizr.dsl.identifier" : "catContacts",
+            "maplespire.at.63" : "pret.dsl:98"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Standard Table"
+        }, {
+          "description" : "Métadonnées documents rattachés à la réponse de formulaire",
+          "documentation" : { },
+          "id" : "65",
+          "name" : "msdyn_inspectionattachment",
+          "properties" : {
+            "structurizr.dsl.identifier" : "expositionAttachment",
+            "maplespire.at.64" : "pret.dsl:99"
+          },
+          "relationships" : [ {
+            "description" : "1:1 relation",
+            "destinationId" : "70",
+            "id" : "246",
+            "properties" : {
+              "maplespire.at.180" : "pret.dsl:287"
+            },
+            "sourceId" : "65",
+            "tags" : "Relationship",
+            "technology" : "Lookup"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Standard Table"
+        }, {
+          "description" : "Configuration des questions des formulaires",
+          "documentation" : { },
+          "id" : "66",
+          "name" : "msfp_question",
+          "properties" : {
+            "structurizr.dsl.identifier" : "question",
+            "maplespire.at.65" : "pret.dsl:100"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Standard Table"
+        }, {
+          "description" : "réponses aux expositions",
+          "documentation" : { },
+          "id" : "67",
+          "name" : "msfp_surveyresponse",
+          "properties" : {
+            "structurizr.dsl.identifier" : "surveyResponse",
+            "maplespire.at.66" : "pret.dsl:101"
+          },
+          "relationships" : [ {
+            "description" : "1:N relation",
+            "destinationId" : "68",
+            "id" : "243",
+            "properties" : {
+              "maplespire.at.177" : "pret.dsl:284"
+            },
+            "sourceId" : "67",
+            "tags" : "Relationship",
+            "technology" : "Lookup"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Standard Table"
+        }, {
+          "description" : "Réponse individuel pour chaque question des formulaires d'exposition",
+          "documentation" : { },
+          "id" : "68",
+          "name" : "msfp_questionresponse",
+          "properties" : {
+            "structurizr.dsl.identifier" : "questionResponse",
+            "maplespire.at.67" : "pret.dsl:102"
+          },
+          "relationships" : [ {
+            "description" : "1:1 relation",
+            "destinationId" : "66",
+            "id" : "244",
+            "properties" : {
+              "maplespire.at.178" : "pret.dsl:285"
+            },
+            "sourceId" : "68",
+            "tags" : "Relationship",
+            "technology" : "Lookup"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Standard Table"
+        }, {
+          "description" : "Contenu du formulaire sous format JSON",
+          "documentation" : { },
+          "id" : "69",
+          "name" : "msdyn_inspectionresponse",
+          "properties" : {
+            "structurizr.dsl.identifier" : "expositionResponse",
+            "maplespire.at.68" : "pret.dsl:103"
+          },
+          "relationships" : [ {
+            "description" : "1:N relation",
+            "destinationId" : "67",
+            "id" : "242",
+            "properties" : {
+              "maplespire.at.176" : "pret.dsl:283"
+            },
+            "sourceId" : "69",
+            "tags" : "Relationship",
+            "technology" : "Lookup"
+          }, {
+            "description" : "0:N relation",
+            "destinationId" : "65",
+            "id" : "245",
+            "properties" : {
+              "maplespire.at.179" : "pret.dsl:286"
+            },
+            "sourceId" : "69",
+            "tags" : "Relationship",
+            "technology" : "Lookup"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Standard Table"
+        }, {
+          "description" : "Contenu du document",
+          "documentation" : { },
+          "id" : "70",
+          "name" : "annotation",
+          "properties" : {
+            "structurizr.dsl.identifier" : "remarque",
+            "maplespire.at.69" : "pret.dsl:104"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Standard Table"
+        }, {
+          "description" : "Ordres de travail",
+          "documentation" : { },
+          "id" : "71",
+          "name" : "msdyn_workorder",
+          "properties" : {
+            "structurizr.dsl.identifier" : "workOrders",
+            "maplespire.at.70" : "pret.dsl:105"
+          },
+          "relationships" : [ {
+            "description" : "0:N relation",
+            "destinationId" : "69",
+            "id" : "241",
+            "properties" : {
+              "maplespire.at.175" : "pret.dsl:282"
+            },
+            "sourceId" : "71",
+            "tags" : "Relationship",
+            "technology" : "through msdyn_taskrelativeworkorders"
+          }, {
+            "description" : "1:1 relation",
+            "destinationId" : "62",
+            "id" : "247",
+            "properties" : {
+              "maplespire.at.181" : "pret.dsl:288"
+            },
+            "sourceId" : "71",
+            "tags" : "Relationship",
+            "technology" : "Lookup"
+          }, {
+            "description" : "Exposition découlant de la dossier",
+            "destinationId" : "72",
+            "id" : "250",
+            "properties" : {
+              "maplespire.at.184" : "pret.dsl:293"
+            },
+            "sourceId" : "71",
+            "tags" : "Relationship",
+            "technology" : "Lookup"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Standard Table"
+        }, {
+          "description" : "Table des dossiers (Case)",
+          "documentation" : { },
+          "id" : "72",
+          "name" : "incident",
+          "properties" : {
+            "structurizr.dsl.identifier" : "incident",
+            "maplespire.at.71" : "pret.dsl:106"
+          },
+          "relationships" : [ {
+            "description" : "Lié à l'établissement",
+            "destinationId" : "61",
+            "id" : "248",
+            "properties" : {
+              "maplespire.at.182" : "pret.dsl:291"
+            },
+            "sourceId" : "72",
+            "tags" : "Relationship",
+            "technology" : "Lookup"
+          }, {
+            "description" : "Lié au demandeur",
+            "destinationId" : "64",
+            "id" : "249",
+            "properties" : {
+              "maplespire.at.183" : "pret.dsl:292"
+            },
+            "sourceId" : "72",
+            "tags" : "Relationship",
+            "technology" : "Lookup"
+          }, {
+            "description" : "Lié au lieu d'activité",
+            "destinationId" : "63",
+            "id" : "251",
+            "properties" : {
+              "maplespire.at.185" : "pret.dsl:294"
+            },
+            "sourceId" : "72",
+            "tags" : "Relationship",
+            "technology" : "Lookup"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Standard Table"
+        } ],
+        "description" : "Base de données Dynamics 365",
+        "documentation" : { },
+        "id" : "60",
+        "name" : "Dataverse",
+        "properties" : {
+          "structurizr.dsl.identifier" : "dataverse",
+          "maplespire.at.59" : "pret.dsl:94"
+        },
+        "relationships" : [ {
+          "description" : "Contient les documents sur les collections et établissement",
+          "destinationId" : "100",
+          "id" : "181",
+          "properties" : {
+            "maplespire.at.146" : "pret.dsl:227"
+          },
+          "sourceId" : "60",
+          "tags" : "Relationship",
+          "technology" : "SharePoint REST API"
+        }, {
+          "description" : "Envoie mises à jour",
+          "destinationId" : "78",
+          "id" : "183",
+          "properties" : {
+            "maplespire.at.148" : "pret.dsl:232"
+          },
+          "sourceId" : "60",
+          "tags" : "Relationship",
+          "technology" : "Dataverse Offline Sync"
+        }, {
+          "description" : "notifie lors du changement de statut (webhooks)",
+          "destinationId" : "46",
+          "id" : "206",
+          "properties" : {
+            "maplespire.at.160" : "pret.dsl:252"
+          },
+          "sourceId" : "60",
+          "tags" : "Relationship",
+          "technology" : "HTTPS"
+        }, {
+          "description" : "notifie lors du changement de statut (webhooks)",
+          "destinationId" : "40",
+          "id" : "207",
+          "linkedRelationshipId" : "206",
+          "sourceId" : "60",
+          "technology" : "HTTPS"
+        } ],
+        "tags" : "Element,Container,Database",
+        "technology" : "Dataverse"
+      }, {
+        "components" : [ {
+          "description" : "Synchronise données CAT",
+          "documentation" : { },
+          "id" : "74",
+          "name" : "CAT Sync Flow",
+          "properties" : {
+            "structurizr.dsl.identifier" : "syncFlow",
+            "maplespire.at.73" : "pret.dsl:111"
+          },
+          "relationships" : [ {
+            "description" : "Upsert collections",
+            "destinationId" : "61",
+            "id" : "220",
+            "properties" : {
+              "maplespire.at.165" : "pret.dsl:264"
+            },
+            "sourceId" : "74",
+            "tags" : "Relationship",
+            "technology" : "Dataverse API"
+          }, {
+            "description" : "Upsert collections",
+            "destinationId" : "60",
+            "id" : "221",
+            "linkedRelationshipId" : "220",
+            "sourceId" : "74",
+            "technology" : "Dataverse API"
+          }, {
+            "description" : "Upsert rayonnage",
+            "destinationId" : "62",
+            "id" : "223",
+            "properties" : {
+              "maplespire.at.166" : "pret.dsl:265"
+            },
+            "sourceId" : "74",
+            "tags" : "Relationship",
+            "technology" : "Dataverse API"
+          }, {
+            "description" : "Upsert lieux",
+            "destinationId" : "63",
+            "id" : "225",
+            "properties" : {
+              "maplespire.at.167" : "pret.dsl:266"
+            },
+            "sourceId" : "74",
+            "tags" : "Relationship",
+            "technology" : "Dataverse API"
+          }, {
+            "description" : "Upsert contacts",
+            "destinationId" : "64",
+            "id" : "227",
+            "properties" : {
+              "maplespire.at.168" : "pret.dsl:267"
+            },
+            "sourceId" : "74",
+            "tags" : "Relationship",
+            "technology" : "Dataverse API"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Cloud Flow"
+        }, {
+          "description" : "Archive vers SharePoint",
+          "documentation" : { },
+          "id" : "75",
+          "name" : "Archive Documents Flow",
+          "properties" : {
+            "structurizr.dsl.identifier" : "archiveFlow",
+            "maplespire.at.74" : "pret.dsl:112"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Scheduled Flow"
+        }, {
+          "description" : "Notifie changements",
+          "documentation" : { },
+          "id" : "76",
+          "name" : "Notification Flow",
+          "properties" : {
+            "structurizr.dsl.identifier" : "notificationFlow",
+            "maplespire.at.75" : "pret.dsl:113"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Cloud Flow"
+        }, {
+          "description" : "Gère les délais 24h/10j et notifications",
+          "documentation" : { },
+          "id" : "77",
+          "name" : "Booklists SLA Flow",
+          "properties" : {
+            "structurizr.dsl.identifier" : "booklistsSLAFlow",
+            "maplespire.at.76" : "pret.dsl:114"
+          },
+          "relationships" : [ {
+            "description" : "Surveille création/Met à jour statut",
+            "destinationId" : "72",
+            "id" : "229",
+            "properties" : {
+              "maplespire.at.169" : "pret.dsl:270"
+            },
+            "sourceId" : "77",
+            "tags" : "Relationship",
+            "technology" : "Dataverse API"
+          }, {
+            "description" : "Surveille création/Met à jour statut",
+            "destinationId" : "60",
+            "id" : "230",
+            "linkedRelationshipId" : "229",
+            "sourceId" : "77",
+            "technology" : "Dataverse API"
+          }, {
+            "description" : "Notifie (Courriel)",
+            "destinationId" : "3",
+            "id" : "232",
+            "properties" : {
+              "maplespire.at.170" : "pret.dsl:271"
+            },
+            "sourceId" : "77",
+            "tags" : "Relationship",
+            "technology" : "Exchange"
+          }, {
+            "description" : "Notifie (Courriel)",
+            "destinationId" : "1",
+            "id" : "235",
+            "properties" : {
+              "maplespire.at.171" : "pret.dsl:272"
+            },
+            "sourceId" : "77",
+            "tags" : "Relationship",
+            "technology" : "Exchange"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Cloud Flow"
+        } ],
+        "description" : "Flux d'automatisation",
+        "documentation" : { },
+        "id" : "73",
+        "name" : "Power Automate Flows",
+        "properties" : {
+          "structurizr.dsl.identifier" : "powerAutomate",
+          "maplespire.at.72" : "pret.dsl:110"
+        },
+        "relationships" : [ {
+          "description" : "Crée/Met à jour entités",
+          "destinationId" : "60",
+          "id" : "172",
+          "properties" : {
+            "maplespire.at.143" : "pret.dsl:224"
+          },
+          "sourceId" : "73",
+          "tags" : "Relationship",
+          "technology" : "Dataverse Web API"
+        }, {
+          "description" : "Crée dossiers/fichiers",
+          "destinationId" : "101",
+          "id" : "173",
+          "properties" : {
+            "maplespire.at.144" : "pret.dsl:225"
+          },
+          "sourceId" : "73",
+          "tags" : "Relationship",
+          "technology" : "HTTPS"
+        }, {
+          "description" : "Crée dossiers/fichiers",
+          "destinationId" : "100",
+          "id" : "174",
+          "linkedRelationshipId" : "173",
+          "sourceId" : "73",
+          "technology" : "HTTPS"
+        }, {
+          "description" : "notifie des changements",
+          "destinationId" : "46",
+          "id" : "177",
+          "properties" : {
+            "maplespire.at.145" : "pret.dsl:226"
+          },
+          "sourceId" : "73",
+          "tags" : "Relationship"
+        }, {
+          "description" : "notifie des changements",
+          "destinationId" : "40",
+          "id" : "178",
+          "linkedRelationshipId" : "177",
+          "sourceId" : "73"
+        }, {
+          "description" : "Upsert collections",
+          "destinationId" : "61",
+          "id" : "222",
+          "linkedRelationshipId" : "220",
+          "sourceId" : "73",
+          "technology" : "Dataverse API"
+        }, {
+          "description" : "Upsert rayonnage",
+          "destinationId" : "62",
+          "id" : "224",
+          "linkedRelationshipId" : "223",
+          "sourceId" : "73",
+          "technology" : "Dataverse API"
+        }, {
+          "description" : "Upsert lieux",
+          "destinationId" : "63",
+          "id" : "226",
+          "linkedRelationshipId" : "225",
+          "sourceId" : "73",
+          "technology" : "Dataverse API"
+        }, {
+          "description" : "Upsert contacts",
+          "destinationId" : "64",
+          "id" : "228",
+          "linkedRelationshipId" : "227",
+          "sourceId" : "73",
+          "technology" : "Dataverse API"
+        }, {
+          "description" : "Surveille création/Met à jour statut",
+          "destinationId" : "72",
+          "id" : "231",
+          "linkedRelationshipId" : "229",
+          "sourceId" : "73",
+          "technology" : "Dataverse API"
+        }, {
+          "description" : "Notifie (Courriel)",
+          "destinationId" : "3",
+          "id" : "233",
+          "linkedRelationshipId" : "232",
+          "sourceId" : "73",
+          "technology" : "Exchange"
+        }, {
+          "description" : "Notifie (Courriel)",
+          "destinationId" : "1",
+          "id" : "236",
+          "linkedRelationshipId" : "235",
+          "sourceId" : "73",
+          "technology" : "Exchange"
+        } ],
+        "tags" : "Element,Container,Microsoft Azure - Workflow",
+        "technology" : "Power Automate"
+      }, {
+        "components" : [ {
+          "description" : "Cache local SQLite",
+          "documentation" : { },
+          "id" : "79",
+          "name" : "Offline Database",
+          "properties" : {
+            "structurizr.dsl.identifier" : "offlineDb",
+            "maplespire.at.78" : "pret.dsl:119"
+          },
+          "relationships" : [ {
+            "description" : "Sync offline",
+            "destinationId" : "61",
+            "id" : "252",
+            "properties" : {
+              "maplespire.at.186" : "pret.dsl:297"
+            },
+            "sourceId" : "79",
+            "tags" : "Relationship",
+            "technology" : "Dataverse Offline"
+          }, {
+            "description" : "Sync offline",
+            "destinationId" : "60",
+            "id" : "253",
+            "linkedRelationshipId" : "252",
+            "sourceId" : "79",
+            "technology" : "Dataverse Offline"
+          }, {
+            "description" : "Sync offline",
+            "destinationId" : "62",
+            "id" : "255",
+            "properties" : {
+              "maplespire.at.187" : "pret.dsl:298"
+            },
+            "sourceId" : "79",
+            "tags" : "Relationship",
+            "technology" : "Dataverse Offline"
+          }, {
+            "description" : "Sync offline",
+            "destinationId" : "71",
+            "id" : "257",
+            "properties" : {
+              "maplespire.at.188" : "pret.dsl:299"
+            },
+            "sourceId" : "79",
+            "tags" : "Relationship",
+            "technology" : "Dataverse Offline"
+          }, {
+            "description" : "Sync offline (Dossiers assignées)",
+            "destinationId" : "72",
+            "id" : "259",
+            "properties" : {
+              "maplespire.at.189" : "pret.dsl:302"
+            },
+            "sourceId" : "79",
+            "tags" : "Relationship",
+            "technology" : "Dataverse Offline"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "SQLite"
+        }, {
+          "description" : "Composant visualisation documents",
+          "documentation" : { },
+          "id" : "80",
+          "name" : "Document Viewer PCF",
+          "properties" : {
+            "structurizr.dsl.identifier" : "pcfDocViewer",
+            "maplespire.at.79" : "pret.dsl:120"
+          },
+          "relationships" : [ {
+            "description" : "Télécharge fichiers actifs",
+            "destinationId" : "60",
+            "id" : "184",
+            "properties" : {
+              "maplespire.at.149" : "pret.dsl:234"
+            },
+            "sourceId" : "80",
+            "tags" : "Relationship",
+            "technology" : "Dataverse File API"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "PCF Component"
+        }, {
+          "description" : "Formulaire ordre de travail",
+          "documentation" : { },
+          "id" : "81",
+          "name" : "Work Order Form",
+          "properties" : {
+            "structurizr.dsl.identifier" : "workOrderForm",
+            "maplespire.at.80" : "pret.dsl:121"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Model-driven Form"
+        }, {
+          "description" : "Formulaire de consultation dossier",
+          "documentation" : { },
+          "id" : "82",
+          "name" : "Booklists Form",
+          "properties" : {
+            "structurizr.dsl.identifier" : "booklistsForm",
+            "maplespire.at.81" : "pret.dsl:122"
+          },
+          "relationships" : [ {
+            "description" : "Lit/Modifie",
+            "destinationId" : "79",
+            "id" : "266",
+            "properties" : {
+              "maplespire.at.192" : "pret.dsl:307"
+            },
+            "sourceId" : "82",
+            "tags" : "Relationship",
+            "technology" : "Local Access"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Model-driven Form"
+        } ],
+        "description" : "Application mobile pour les activités sur le terrain",
+        "documentation" : { },
+        "id" : "78",
+        "name" : "Application mobile d'exposition",
+        "properties" : {
+          "structurizr.dsl.identifier" : "fsMobile",
+          "maplespire.at.77" : "pret.dsl:118"
+        },
+        "relationships" : [ {
+          "description" : "Synchronise données",
+          "destinationId" : "60",
+          "id" : "182",
+          "properties" : {
+            "maplespire.at.147" : "pret.dsl:230"
+          },
+          "sourceId" : "78",
+          "tags" : "Relationship",
+          "technology" : "Dataverse Offline Sync"
+        }, {
+          "description" : "Sync offline",
+          "destinationId" : "61",
+          "id" : "254",
+          "linkedRelationshipId" : "252",
+          "sourceId" : "78",
+          "technology" : "Dataverse Offline"
+        }, {
+          "description" : "Sync offline",
+          "destinationId" : "62",
+          "id" : "256",
+          "linkedRelationshipId" : "255",
+          "sourceId" : "78",
+          "technology" : "Dataverse Offline"
+        }, {
+          "description" : "Sync offline",
+          "destinationId" : "71",
+          "id" : "258",
+          "linkedRelationshipId" : "257",
+          "sourceId" : "78",
+          "technology" : "Dataverse Offline"
+        }, {
+          "description" : "Sync offline (Dossiers assignées)",
+          "destinationId" : "72",
+          "id" : "260",
+          "linkedRelationshipId" : "259",
+          "sourceId" : "78",
+          "technology" : "Dataverse Offline"
+        } ],
+        "tags" : "Element,Container,Mobile",
+        "technology" : "Power Apps Mobile"
+      }, {
+        "components" : [ {
+          "description" : "Demandes de livret",
+          "documentation" : { },
+          "id" : "84",
+          "name" : "Process ticket request",
+          "properties" : {
+            "structurizr.dsl.identifier" : "demandeLivret",
+            "maplespire.at.83" : "pret.dsl:127"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Gestion des demandes"
+        }, {
+          "description" : "Module de saisie et suivi des dossiers",
+          "documentation" : { },
+          "id" : "85",
+          "name" : "Gestion des Dossiers",
+          "properties" : {
+            "structurizr.dsl.identifier" : "gestionDossiers",
+            "maplespire.at.84" : "pret.dsl:128"
+          },
+          "relationships" : [ {
+            "description" : "CRUD Dossiers",
+            "destinationId" : "72",
+            "id" : "261",
+            "properties" : {
+              "maplespire.at.190" : "pret.dsl:305"
+            },
+            "sourceId" : "85",
+            "tags" : "Relationship",
+            "technology" : "Dataverse Web API"
+          }, {
+            "description" : "CRUD Dossiers",
+            "destinationId" : "60",
+            "id" : "262",
+            "linkedRelationshipId" : "261",
+            "sourceId" : "85",
+            "technology" : "Dataverse Web API"
+          }, {
+            "description" : "CRUD Collections/Établissements",
+            "destinationId" : "61",
+            "id" : "264",
+            "properties" : {
+              "maplespire.at.191" : "pret.dsl:306"
+            },
+            "sourceId" : "85",
+            "tags" : "Relationship",
+            "technology" : "Dataverse Web API"
+          } ],
+          "tags" : "Element,Component",
+          "technology" : "Model-driven App Module"
+        }, {
+          "description" : "Planification",
+          "documentation" : { },
+          "id" : "86",
+          "name" : "Scheduling Board",
+          "properties" : {
+            "structurizr.dsl.identifier" : "schedulingBoard",
+            "maplespire.at.85" : "pret.dsl:129"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Schedule Board"
+        } ],
+        "description" : "Portail web pour la gestion des activités (Demandes, Dossiers, Collections, Planifications, etc.)",
+        "documentation" : { },
+        "id" : "83",
+        "name" : "PRET Gestion Web",
+        "properties" : {
+          "structurizr.dsl.identifier" : "pretWeb",
+          "maplespire.at.82" : "pret.dsl:126"
+        },
+        "relationships" : [ {
+          "description" : "CRUD opérations",
+          "destinationId" : "60",
+          "id" : "185",
+          "properties" : {
+            "maplespire.at.150" : "pret.dsl:238"
+          },
+          "sourceId" : "83",
+          "tags" : "Relationship",
+          "technology" : "Dataverse Web API"
+        }, {
+          "description" : "CRUD Dossiers",
+          "destinationId" : "72",
+          "id" : "263",
+          "linkedRelationshipId" : "261",
+          "sourceId" : "83",
+          "technology" : "Dataverse Web API"
+        }, {
+          "description" : "CRUD Collections/Établissements",
+          "destinationId" : "61",
+          "id" : "265",
+          "linkedRelationshipId" : "264",
+          "sourceId" : "83",
+          "technology" : "Dataverse Web API"
+        } ],
+        "tags" : "Element,Container,Web Browser",
+        "technology" : "Power Apps"
+      } ],
+      "description" : "Réside les applications de gestion pour les employés",
+      "documentation" : { },
+      "id" : "59",
+      "name" : "Microsoft Power Platform PRET",
+      "properties" : {
+        "structurizr.dsl.identifier" : "powerPlatformSystem",
+        "maplespire.at.58" : "pret.dsl:91"
+      },
+      "relationships" : [ {
+        "description" : "Crée dossiers/fichiers",
+        "destinationId" : "101",
+        "id" : "175",
+        "linkedRelationshipId" : "173",
+        "sourceId" : "59",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "Crée dossiers/fichiers",
+        "destinationId" : "100",
+        "id" : "176",
+        "linkedRelationshipId" : "173",
+        "sourceId" : "59",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "notifie des changements",
+        "destinationId" : "46",
+        "id" : "179",
+        "linkedRelationshipId" : "177",
+        "sourceId" : "59"
+      }, {
+        "description" : "notifie des changements",
+        "destinationId" : "40",
+        "id" : "180",
+        "linkedRelationshipId" : "177",
+        "sourceId" : "59"
+      }, {
+        "description" : "Envoie la télémetrie",
+        "destinationId" : "88",
+        "id" : "186",
+        "properties" : {
+          "maplespire.at.151" : "pret.dsl:241"
+        },
+        "sourceId" : "59",
+        "tags" : "Relationship",
+        "technology" : "https"
+      }, {
+        "description" : "Envoie la télémetrie",
+        "destinationId" : "87",
+        "id" : "187",
+        "linkedRelationshipId" : "186",
+        "sourceId" : "59",
+        "technology" : "https"
+      }, {
+        "description" : "Notifie (Courriel)",
+        "destinationId" : "3",
+        "id" : "234",
+        "linkedRelationshipId" : "232",
+        "sourceId" : "59",
+        "technology" : "Exchange"
+      }, {
+        "description" : "Notifie (Courriel)",
+        "destinationId" : "1",
+        "id" : "237",
+        "linkedRelationshipId" : "235",
+        "sourceId" : "59",
+        "technology" : "Exchange"
+      } ],
+      "tags" : "Element,Software System,Microsoft Azure - Power Platform"
+    }, {
+      "containers" : [ {
+        "components" : [ {
+          "description" : "Gestion des logues",
+          "documentation" : { },
+          "id" : "89",
+          "name" : "Logue",
+          "properties" : {
+            "structurizr.dsl.identifier" : "LogModule",
+            "maplespire.at.88" : "pret.dsl:136"
+          },
+          "tags" : "Element,Component,Microsoft Azure - Activity Log",
+          "technology" : "Component"
+        }, {
+          "description" : "Gestion des alertes",
+          "documentation" : { },
+          "id" : "90",
+          "name" : "Alerte",
+          "properties" : {
+            "structurizr.dsl.identifier" : "alertModule",
+            "maplespire.at.89" : "pret.dsl:137"
+          },
+          "relationships" : [ {
+            "description" : "Analyse les logues",
+            "destinationId" : "89",
+            "id" : "188",
+            "properties" : {
+              "maplespire.at.152" : "pret.dsl:242"
+            },
+            "sourceId" : "90",
+            "tags" : "Relationship",
+            "technology" : "https"
+          } ],
+          "tags" : "Element,Component,Microsoft Azure - Alerts",
+          "technology" : "Component"
+        } ],
+        "description" : "Observe et surveille",
+        "documentation" : { },
+        "id" : "88",
+        "name" : "Microsoft App insights",
+        "properties" : {
+          "structurizr.dsl.identifier" : "appInsights",
+          "maplespire.at.87" : "pret.dsl:135"
+        },
+        "tags" : "Element,Container,Microsoft Azure - Application Insights",
+        "technology" : "Microsoft Azure - Application Insights"
+      } ],
+      "description" : "Infrastructure cloud Azure",
+      "documentation" : { },
+      "id" : "87",
+      "name" : "Azure Infrastructure Siege",
+      "properties" : {
+        "structurizr.dsl.identifier" : "azureInfraSystem",
+        "maplespire.at.86" : "pret.dsl:134"
+      },
+      "tags" : "Element,Software System,Microsoft Azure - Azure Deployment Environments"
+    }, {
+      "containers" : [ {
+        "description" : "Observe et surveille",
+        "documentation" : { },
+        "id" : "92",
+        "name" : "Jaeger",
+        "properties" : {
+          "structurizr.dsl.identifier" : "jaeger",
+          "maplespire.at.91" : "pret.dsl:142"
+        },
+        "tags" : "Element,Container,Interne",
+        "technology" : "Jaeger"
+      }, {
+        "description" : "Observe et surveille les tableaux de bords",
+        "documentation" : { },
+        "id" : "93",
+        "name" : "Grafana",
+        "properties" : {
+          "structurizr.dsl.identifier" : "grafana",
+          "maplespire.at.92" : "pret.dsl:143"
+        },
+        "tags" : "Element,Container,Interne",
+        "technology" : "Grafana"
+      }, {
+        "description" : "Observe et surveille les logues",
+        "documentation" : { },
+        "id" : "94",
+        "name" : "Loki",
+        "properties" : {
+          "structurizr.dsl.identifier" : "loki",
+          "maplespire.at.93" : "pret.dsl:144"
+        },
+        "tags" : "Element,Container,Interne",
+        "technology" : "Loki"
+      }, {
+        "description" : "Gestion des alertes en fonction des métriques",
+        "documentation" : { },
+        "id" : "95",
+        "name" : "Prometheus",
+        "properties" : {
+          "structurizr.dsl.identifier" : "prometheus",
+          "maplespire.at.94" : "pret.dsl:145"
+        },
+        "tags" : "Element,Container,Interne",
+        "technology" : "Prometheus"
+      } ],
+      "description" : "Infrastructure Siege",
+      "documentation" : { },
+      "id" : "91",
+      "name" : "Infrastructure Siege",
+      "properties" : {
+        "structurizr.dsl.identifier" : "centraleInfraSystem",
+        "maplespire.at.90" : "pret.dsl:141"
+      },
+      "tags" : "Element,Software System,Interne"
+    }, {
+      "containers" : [ {
+        "description" : "Queue de messages pour sync asynchrone",
+        "documentation" : { },
+        "id" : "97",
+        "name" : "AWS Queue Service",
+        "properties" : {
+          "structurizr.dsl.identifier" : "sqs",
+          "maplespire.at.96" : "pret.dsl:150"
+        },
+        "tags" : "Element,Container,Queue",
+        "technology" : "Queue Standard"
+      }, {
+        "description" : "Stockage fichiers (backend)",
+        "documentation" : { },
+        "id" : "98",
+        "name" : "AWS S3",
+        "properties" : {
+          "structurizr.dsl.identifier" : "s3",
+          "maplespire.at.97" : "pret.dsl:151"
+        },
+        "tags" : "Element,Container,Storage",
+        "technology" : "AWS Storage"
+      }, {
+        "description" : "Orchestration de workers",
+        "documentation" : { },
+        "id" : "99",
+        "name" : "AWS Step function",
+        "properties" : {
+          "structurizr.dsl.identifier" : "stepfunction",
+          "maplespire.at.98" : "pret.dsl:152"
+        },
+        "relationships" : [ {
+          "description" : "Envoie les données",
+          "destinationId" : "97",
+          "id" : "203",
+          "properties" : {
+            "maplespire.at.158" : "pret.dsl:250"
+          },
+          "sourceId" : "99",
+          "tags" : "Relationship"
+        } ],
+        "tags" : "Element,Container,SaaS",
+        "technology" : "Step functions"
+      } ],
+      "description" : "Infrastructure cloud AWS",
+      "documentation" : { },
+      "id" : "96",
+      "name" : "AWS Infrastructure",
+      "properties" : {
+        "structurizr.dsl.identifier" : "awsInfraSystem",
+        "maplespire.at.95" : "pret.dsl:149"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "containers" : [ {
+        "description" : "Bibliothèque documents CAT",
+        "documentation" : { },
+        "id" : "101",
+        "name" : "CAT Documents Library",
+        "properties" : {
+          "structurizr.dsl.identifier" : "documentLibrary",
+          "maplespire.at.100" : "pret.dsl:157"
+        },
+        "tags" : "Element,Container,Storage",
+        "technology" : "SharePoint Library"
+      } ],
+      "description" : "Stockage documents. À valider",
+      "documentation" : { },
+      "id" : "100",
+      "name" : "SharePoint Online",
+      "properties" : {
+        "structurizr.dsl.identifier" : "sharePoint",
+        "maplespire.at.99" : "pret.dsl:156"
+      },
+      "tags" : "Element,Software System,SharePoint"
+    } ]
+  },
+  "name" : "[BM] PRET",
+  "properties" : { },
+  "views" : {
+    "componentViews" : [ {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "TopBottom",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "containerId" : "11",
+      "description" : "Vues Oracle dans FIC",
+      "elements" : [ {
+        "id" : "12",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "13",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "14",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "15",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "16",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "17",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "18",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "19",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "20",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "21",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "22",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "29",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalContainerBoundariesVisible" : false,
+      "key" : "VuesDesFormulairesOracle",
+      "name" : "Component View: Système FIC - Oracle Form",
+      "order" : 7,
+      "relationships" : [ {
+        "id" : "143"
+      }, {
+        "id" : "150"
+      }, {
+        "id" : "151"
+      }, {
+        "id" : "152"
+      }, {
+        "id" : "153"
+      }, {
+        "id" : "154"
+      }, {
+        "id" : "155"
+      }, {
+        "id" : "156"
+      }, {
+        "id" : "157"
+      }, {
+        "id" : "158"
+      }, {
+        "id" : "159"
+      }, {
+        "id" : "160"
+      }, {
+        "id" : "161"
+      } ]
+    }, {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "TopBottom",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "containerId" : "60",
+      "description" : "Tables custom Dataverse pour CAT et Dossiers",
+      "elements" : [ {
+        "id" : "61",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "62",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "63",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "64",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "65",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "66",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "67",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "68",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "69",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "70",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "71",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "72",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "73",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "78",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "83",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalContainerBoundariesVisible" : false,
+      "key" : "DataverseComponents",
+      "name" : "Component View: Microsoft Power Platform PRET - Dataverse",
+      "order" : 13,
+      "relationships" : [ {
+        "id" : "222"
+      }, {
+        "id" : "224"
+      }, {
+        "id" : "226"
+      }, {
+        "id" : "228"
+      }, {
+        "id" : "231"
+      }, {
+        "id" : "238"
+      }, {
+        "id" : "239"
+      }, {
+        "id" : "240"
+      }, {
+        "id" : "241"
+      }, {
+        "id" : "242"
+      }, {
+        "id" : "243"
+      }, {
+        "id" : "244"
+      }, {
+        "id" : "245"
+      }, {
+        "id" : "246"
+      }, {
+        "id" : "247"
+      }, {
+        "id" : "248"
+      }, {
+        "id" : "249"
+      }, {
+        "id" : "250"
+      }, {
+        "id" : "251"
+      }, {
+        "id" : "254"
+      }, {
+        "id" : "256"
+      }, {
+        "id" : "258"
+      }, {
+        "id" : "260"
+      }, {
+        "id" : "263"
+      }, {
+        "id" : "265"
+      } ]
+    }, {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "LeftRight",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "containerId" : "88",
+      "description" : "Flux utilisation TI",
+      "elements" : [ {
+        "id" : "89",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "90",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalContainerBoundariesVisible" : false,
+      "key" : "ObservabilityFlow",
+      "name" : "Component View: Azure Infrastructure Siege - Microsoft App insights",
+      "order" : 20,
+      "relationships" : [ {
+        "id" : "188"
+      } ]
+    } ],
+    "configuration" : {
+      "branding" : { },
+      "styles" : {
+        "elements" : [ {
+          "background" : "#ee5a6f",
+          "color" : "#ffffff",
+          "tag" : "API"
+        }, {
+          "background" : "#999999",
+          "tag" : "Admin"
+        }, {
+          "background" : "#438dd5",
+          "color" : "#ffffff",
+          "shape" : "Cylinder",
+          "tag" : "Database"
+        }, {
+          "background" : "#999999",
+          "color" : "#ffffff",
+          "tag" : "External"
+        }, {
+          "background" : "#0abde3",
+          "color" : "#ffffff",
+          "shape" : "MobileDevicePortrait",
+          "tag" : "Mobile"
+        }, {
+          "background" : "#2d8cff",
+          "color" : "#ffffff",
+          "shape" : "WebBrowser",
+          "tag" : "Model-driven App Module"
+        }, {
+          "background" : "#00d2d3",
+          "color" : "#ffffff",
+          "tag" : "PaaS"
+        }, {
+          "background" : "#08427b",
+          "color" : "#ffffff",
+          "shape" : "Person",
+          "tag" : "Person"
+        }, {
+          "background" : "#ff6b6b",
+          "color" : "#ffffff",
+          "shape" : "Pipe",
+          "tag" : "Queue"
+        }, {
+          "background" : "#feca57",
+          "color" : "#000000",
+          "shape" : "Folder",
+          "tag" : "Storage"
+        }, {
+          "background" : "#08427b",
+          "tag" : "Utilisateur"
+        }, {
+          "background" : "#0abde3",
+          "color" : "#ffffff",
+          "shape" : "WebBrowser",
+          "tag" : "Web Browser"
+        }, {
+          "background" : "#c44569",
+          "color" : "#ffffff",
+          "tag" : "Worker"
+        } ]
+      },
+      "terminology" : { },
+      "themes" : [ "https://static.structurizr.com/themes/microsoft-azure-2023.01.24/theme.json" ]
+    },
+    "containerViews" : [ {
+      "elements" : [ {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "10",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "27",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "28",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "31",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalSoftwareSystemBoundariesVisible" : false,
+      "key" : "DiagramLevel2Interclassement",
+      "name" : "Container View: Système d'interclassement en dehors de FIC",
+      "order" : 3,
+      "relationships" : [ {
+        "id" : "118"
+      }, {
+        "id" : "121"
+      }, {
+        "id" : "129"
+      }, {
+        "id" : "131"
+      }, {
+        "id" : "135"
+      }, {
+        "id" : "139"
+      } ],
+      "softwareSystemId" : "26"
+    }, {
+      "elements" : [ {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "10",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "24",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "30",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalSoftwareSystemBoundariesVisible" : false,
+      "key" : "DiagramLevel2Expositions",
+      "name" : "Container View: Système d'expositions en dehors de FIC",
+      "order" : 4,
+      "relationships" : [ {
+        "id" : "118"
+      }, {
+        "id" : "120"
+      }, {
+        "id" : "123"
+      }, {
+        "id" : "142"
+      }, {
+        "id" : "147"
+      } ],
+      "softwareSystemId" : "29"
+    }, {
+      "elements" : [ {
+        "id" : "10",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "26",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "32",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "33",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalSoftwareSystemBoundariesVisible" : false,
+      "key" : "DiagramLevel2RepG",
+      "name" : "Container View: Système de répertoires partagés G",
+      "order" : 5,
+      "relationships" : [ {
+        "id" : "128"
+      }, {
+        "id" : "133"
+      }, {
+        "id" : "136"
+      } ],
+      "softwareSystemId" : "31"
+    }, {
+      "elements" : [ {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "11",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "23",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "26",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "29",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "31",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalSoftwareSystemBoundariesVisible" : false,
+      "key" : "DiagramLevel2FIC",
+      "name" : "Container View: Système FIC",
+      "order" : 6,
+      "relationships" : [ {
+        "id" : "117"
+      }, {
+        "id" : "122"
+      }, {
+        "id" : "124"
+      }, {
+        "id" : "125"
+      }, {
+        "id" : "127"
+      }, {
+        "id" : "132"
+      }, {
+        "id" : "137"
+      }, {
+        "id" : "144"
+      } ],
+      "softwareSystemId" : "10"
+    }, {
+      "description" : "Architecture conteneurs du système PRET Livret",
+      "elements" : [ {
+        "id" : "4",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "34",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "38",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "39",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "41",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "45",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "46",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "51",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "57",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "58",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "59",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "96",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalSoftwareSystemBoundariesVisible" : false,
+      "key" : "PRETTicketContainers",
+      "name" : "Container View: PRET Livret",
+      "order" : 10,
+      "relationships" : [ {
+        "id" : "107"
+      }, {
+        "id" : "109"
+      }, {
+        "id" : "110"
+      }, {
+        "id" : "113"
+      }, {
+        "id" : "114"
+      }, {
+        "id" : "162"
+      }, {
+        "id" : "163"
+      }, {
+        "id" : "164"
+      }, {
+        "id" : "166"
+      }, {
+        "id" : "167"
+      }, {
+        "id" : "168"
+      }, {
+        "id" : "169"
+      }, {
+        "id" : "170"
+      }, {
+        "id" : "171"
+      }, {
+        "id" : "179"
+      }, {
+        "id" : "189"
+      }, {
+        "id" : "192"
+      }, {
+        "id" : "198"
+      }, {
+        "id" : "201"
+      }, {
+        "id" : "204"
+      } ],
+      "softwareSystemId" : "40"
+    }, {
+      "description" : "Architecture conteneurs de Field Service",
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "3",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "40",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "60",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "73",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "83",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "100",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalSoftwareSystemBoundariesVisible" : false,
+      "key" : "FSContainers",
+      "name" : "Container View: Microsoft Power Platform PRET",
+      "order" : 11,
+      "relationships" : [ {
+        "id" : "104"
+      }, {
+        "id" : "105"
+      }, {
+        "id" : "108"
+      }, {
+        "id" : "112"
+      }, {
+        "id" : "115"
+      }, {
+        "id" : "116"
+      }, {
+        "id" : "172"
+      }, {
+        "id" : "174"
+      }, {
+        "id" : "178"
+      }, {
+        "id" : "181"
+      }, {
+        "id" : "185"
+      }, {
+        "id" : "199"
+      }, {
+        "id" : "207"
+      }, {
+        "id" : "233"
+      }, {
+        "id" : "236"
+      } ],
+      "softwareSystemId" : "59"
+    }, {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "LeftRight",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "description" : "Flux utilisation TI",
+      "elements" : [ {
+        "id" : "59",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "88",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalSoftwareSystemBoundariesVisible" : false,
+      "key" : "AzureObservabilityFlow",
+      "name" : "Container View: Azure Infrastructure Siege",
+      "order" : 18,
+      "relationships" : [ {
+        "id" : "186"
+      } ],
+      "softwareSystemId" : "87"
+    }, {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "LeftRight",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "description" : "Flux utilisation TI",
+      "elements" : [ {
+        "id" : "92",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "93",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "94",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "95",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalSoftwareSystemBoundariesVisible" : false,
+      "key" : "SiegeObservabilityFlow",
+      "name" : "Container View: Infrastructure Siege",
+      "order" : 19,
+      "softwareSystemId" : "91"
+    } ],
+    "dynamicViews" : [ {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "TopBottom",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "elementId" : "59",
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "60",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "73",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "83",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "100",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalBoundariesVisible" : false,
+      "key" : "ExpositionFlow",
+      "name" : "Dynamic View: Microsoft Power Platform PRET",
+      "order" : 12,
+      "relationships" : [ {
+        "description" : "Modifie la planification",
+        "id" : "104",
+        "order" : "1",
+        "response" : false
+      }, {
+        "description" : "Planifie le travail",
+        "id" : "105",
+        "order" : "2",
+        "response" : false
+      }, {
+        "description" : "Crée/Met à jour entités",
+        "id" : "172",
+        "order" : "3",
+        "response" : false
+      }, {
+        "description" : "Contient les documents sur les collections et établissement",
+        "id" : "181",
+        "order" : "4",
+        "response" : false
+      }, {
+        "description" : "CRUD opérations",
+        "id" : "185",
+        "order" : "5",
+        "response" : false
+      } ]
+    }, {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "TopBottom",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "description" : "Flux de synchronisation CAT vers Field Service",
+      "elementId" : "40",
+      "elements" : [ {
+        "id" : "4",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "45",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "46",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "51",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "58",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "60",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "73",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "78",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "97",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "99",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalBoundariesVisible" : false,
+      "key" : "SynchronizationFlow",
+      "name" : "Dynamic View: PRET Livret",
+      "order" : 14,
+      "relationships" : [ {
+        "description" : "soumet une demande",
+        "id" : "110",
+        "order" : "1",
+        "response" : false
+      }, {
+        "description" : "POST ../submission",
+        "id" : "163",
+        "order" : "2",
+        "response" : false
+      }, {
+        "description" : "CREATE/UPDATE/READ tables",
+        "id" : "166",
+        "order" : "3",
+        "response" : false
+      }, {
+        "description" : "Synchronise",
+        "id" : "169",
+        "order" : "4",
+        "response" : false
+      }, {
+        "description" : "Queue message",
+        "id" : "191",
+        "order" : "5",
+        "response" : false
+      }, {
+        "description" : "POST $batch",
+        "id" : "197",
+        "order" : "6",
+        "response" : false
+      }, {
+        "description" : "ack",
+        "id" : "195",
+        "order" : "7",
+        "response" : false
+      }, {
+        "description" : "8. Upsert account",
+        "id" : "172",
+        "order" : "8",
+        "response" : false
+      }, {
+        "description" : "récupère les données/notifie des changements (accounts, contacts, emplacements) ou GCO??????",
+        "id" : "177",
+        "order" : "9",
+        "response" : false
+      }, {
+        "description" : "9. Offline sync (prochaine connexion)",
+        "id" : "183",
+        "order" : "10",
+        "response" : false
+      }, {
+        "description" : "notifie lors du changement de statut (webhooks)",
+        "id" : "206",
+        "order" : "11",
+        "response" : false
+      } ]
+    }, {
+      "description" : "Flux de gestion des collections",
+      "elementId" : "59",
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "60",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "73",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "83",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalBoundariesVisible" : false,
+      "key" : "CollectionFlow",
+      "name" : "Dynamic View: Microsoft Power Platform PRET",
+      "order" : 15,
+      "relationships" : [ {
+        "description" : "Saisie un nouvel établissement (Module Collection)",
+        "id" : "112",
+        "order" : "1",
+        "response" : false
+      }, {
+        "description" : "Met à jour une adresse, un contact d'un établissement",
+        "id" : "112",
+        "order" : "2",
+        "response" : false
+      }, {
+        "description" : "Consulte les données reliées à l'établissement",
+        "id" : "112",
+        "order" : "3",
+        "response" : false
+      }, {
+        "description" : "Consulte les données reliées à l'établissement",
+        "id" : "104",
+        "order" : "4",
+        "response" : false
+      }, {
+        "description" : "Crée/Met à jour un Compte (via API)",
+        "id" : "185",
+        "order" : "5",
+        "response" : false
+      }, {
+        "description" : "Déclenche flux pour obtenir les données du CAT (sur création)",
+        "id" : "172",
+        "order" : "6",
+        "response" : false
+      } ]
+    }, {
+      "description" : "Flux de gestion d'une dossier",
+      "elementId" : "59",
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "60",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "73",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "83",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalBoundariesVisible" : false,
+      "key" : "IncidentFlow",
+      "name" : "Dynamic View: Microsoft Power Platform PRET",
+      "order" : 16,
+      "relationships" : [ {
+        "description" : "Saisie nouvelle dossier (Module Dossier)",
+        "id" : "112",
+        "order" : "1",
+        "response" : false
+      }, {
+        "description" : "Crée incident (via API)",
+        "id" : "185",
+        "order" : "2",
+        "response" : false
+      }, {
+        "description" : "Déclenche flux SLA (sur création)",
+        "id" : "172",
+        "order" : "3",
+        "response" : false
+      }, {
+        "description" : "Notifie réception (Courriel)",
+        "id" : "236",
+        "order" : "4",
+        "response" : false
+      }, {
+        "description" : "Consulte les données de la dossier",
+        "id" : "104",
+        "order" : "5",
+        "response" : false
+      } ]
+    }, {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "LeftRight",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "description" : "Flux utilisation mobile offline",
+      "elementId" : "59",
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "60",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "78",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalBoundariesVisible" : false,
+      "key" : "MobileOfflineFlow",
+      "name" : "Dynamic View: Microsoft Power Platform PRET",
+      "order" : 17,
+      "relationships" : [ {
+        "description" : "1. Ouvre app mobile (mode offline)",
+        "id" : "102",
+        "order" : "1",
+        "response" : false
+      }, {
+        "description" : "2. Consulte collections/rayonnage (cache local SQLite)",
+        "id" : "102",
+        "order" : "2",
+        "response" : false
+      }, {
+        "description" : "4. Crée/modifie ordre de travail (sauvegarde locale)",
+        "id" : "102",
+        "order" : "3",
+        "response" : false
+      }, {
+        "description" : "5. Se reconnecte au réseau WiFi/4G",
+        "id" : "102",
+        "order" : "4",
+        "response" : false
+      }, {
+        "description" : "6. Synchronisation bidirectionnelle des données",
+        "id" : "182",
+        "order" : "5",
+        "response" : false
+      }, {
+        "description" : "7. Télécharge nouvelles données et documents",
+        "id" : "183",
+        "order" : "6",
+        "response" : false
+      }, {
+        "description" : "8. Notifie synchronisation terminée",
+        "id" : "102",
+        "order" : "7",
+        "response" : true
+      } ]
+    } ],
+    "systemContextViews" : [ {
+      "elements" : [ {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "10",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "26",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "29",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "31",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "enterpriseBoundaryVisible" : true,
+      "key" : "DiagramContextFIC",
+      "name" : "System Context View: Système FIC",
+      "order" : 1,
+      "relationships" : [ {
+        "id" : "118"
+      }, {
+        "id" : "122"
+      }, {
+        "id" : "124"
+      }, {
+        "id" : "129"
+      }, {
+        "id" : "133"
+      }, {
+        "id" : "137"
+      }, {
+        "id" : "145"
+      } ],
+      "softwareSystemId" : "10"
+    }, {
+      "elements" : [ {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "24",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "29",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "enterpriseBoundaryVisible" : true,
+      "key" : "DiagramContextRepS",
+      "name" : "System Context View: Système de répertoires partagés S",
+      "order" : 2,
+      "relationships" : [ {
+        "id" : "120"
+      }, {
+        "id" : "124"
+      }, {
+        "id" : "149"
+      } ],
+      "softwareSystemId" : "24"
+    }, {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "TopBottom",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "description" : "Vue contextuelle du système CAT et ses intégrations",
+      "elements" : [ {
+        "id" : "4",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "34",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "38",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "39",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "40",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "59",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "96",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "enterpriseBoundaryVisible" : true,
+      "key" : "SystemContext",
+      "name" : "System Context View: PRET Livret",
+      "order" : 8,
+      "relationships" : [ {
+        "id" : "108"
+      }, {
+        "id" : "111"
+      }, {
+        "id" : "113"
+      }, {
+        "id" : "114"
+      }, {
+        "id" : "165"
+      }, {
+        "id" : "180"
+      }, {
+        "id" : "190"
+      }, {
+        "id" : "194"
+      }, {
+        "id" : "200"
+      }, {
+        "id" : "202"
+      }, {
+        "id" : "205"
+      } ],
+      "softwareSystemId" : "40"
+    }, {
+      "description" : "Vue contextuelle de Microsoft Field Service",
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "3",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "40",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "59",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "87",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "100",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "enterpriseBoundaryVisible" : true,
+      "key" : "FSSystemContext",
+      "name" : "System Context View: Microsoft Power Platform PRET",
+      "order" : 9,
+      "relationships" : [ {
+        "id" : "103"
+      }, {
+        "id" : "106"
+      }, {
+        "id" : "108"
+      }, {
+        "id" : "113"
+      }, {
+        "id" : "176"
+      }, {
+        "id" : "180"
+      }, {
+        "id" : "187"
+      }, {
+        "id" : "200"
+      }, {
+        "id" : "234"
+      }, {
+        "id" : "237"
+      } ],
+      "softwareSystemId" : "59"
+    } ]
+  }
+}

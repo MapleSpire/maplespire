@@ -27,6 +27,8 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
  * (`server.shutdown_trace outcome=forced-exit`). Without a browser: ~110 ms.
  *
  * So this step:
+ *  0. lets each connection bring one more request at most, and waits 100 ms
+ *     for the busy relays of the other cells to give theirs back;
  *  1. stops accepting (`server.close`);
  *  2. ENDS every registered long-lived response at once — the route's own
  *     cleanup first, so nothing writes after the end (the cell's SSE route,
@@ -394,11 +396,22 @@ export interface CloseHttpServerOutcome {
   elapsedMs: number
 }
 
+/** `server.close` cuts the idle connections, with the requests just arriving on
+ * them; a busy relay gives a connection back by itself after its next answer,
+ * within this delay when its requests are short (measured). */
+const RELAY_DRAIN_MS = 100
+
 export async function closeHttpServer(server: Server, options: CloseHttpServerOptions = {}): Promise<CloseHttpServerOutcome> {
   const startedAt = performance.now()
   const log = options.log ?? ((line: string) => console.log(line))
   const deadlineAt = options.handlerDeadlineAt ?? startedAt + 20_000
   let forcedConnections = false
+  // The relays of the other cells keep their connections and refill
+  // them at once, so the poll below never finds them idle: from now on each
+  // connection brings at most one more request, answered `Connection: close`.
+  // Without this a cell under relayed writes never drains.
+  server.maxRequestsPerSocket = 1
+  await new Promise((resolve) => setTimeout(resolve, RELAY_DRAIN_MS))
   const closed = new Promise<CloseHttpServerOutcome>((resolve) => {
     let poll: NodeJS.Timeout | null = null
     let grace: NodeJS.Timeout | null = null
@@ -416,10 +429,10 @@ export async function closeHttpServer(server: Server, options: CloseHttpServerOp
     // only what is idle AT THAT INSTANT. A connection whose response ends a
     // moment later (a write finishing, a stream just ended above whose
     // `finish` has not been processed yet) is busy now and idle in a tick; a
-    // single call races it and leaves it open to the grace cut. The race the
-    // other way is harmless: a request that arrives on a connection between
-    // two polls is served (the connection is busy, so it is not closed), and
-    // the poll after its response takes the connection.
+    // single call races it and leaves it open to the grace cut. The other way,
+    // a request read between two polls is served (the connection is busy, so it
+    // is not closed). One that has arrived and is not read yet goes with its
+    // connection: it never ran, and a relay reports it as an unknown outcome.
     server.closeIdleConnections()
     poll = setInterval(() => server.closeIdleConnections(), options.idlePollMs ?? 50)
     poll.unref()

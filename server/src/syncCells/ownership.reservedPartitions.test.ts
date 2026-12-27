@@ -19,6 +19,7 @@ import type { RedisRuntime } from '../runtime/redis.js'
 import {
   FencedPartitionLeaseStore, SyncCellOwnershipCoordinator, SyncCellTopologyMismatchError,
   syncCellOwnershipConfig,
+  OWNABLE_WORKSPACES_WITH_GROUP_SQL,
 } from './ownership.js'
 
 const ENV = {
@@ -89,6 +90,8 @@ function databaseFixture(initialMirror: string | null = null) {
         if (sql.includes('count(*)')) return { rows: [{ count: '0' }], rowCount: 1 }
         return { rows: [], rowCount: 0 }
       }
+      // A standby reads the census too: it routes, so it must know the drafts' groups.
+      if (sql === OWNABLE_WORKSPACES_WITH_GROUP_SQL || sql.includes('FROM workspace_placement')) return { rows: [], rowCount: 0 }
       if (sql.includes("current_setting('statement_timeout')")) {
         return { rows: [{ statement_timeout: '30s', lock_timeout: '5s' }], rowCount: 1 }
       }
@@ -138,7 +141,7 @@ describe('an earlier change ownership configuration and its acquisition consumer
     const supplied = [7, 1, 3]
     const config = { ...syncCellOwnershipConfig(ENV), reservedPartitions: supplied, role: 'pool' as const }
     const coordinator = new SyncCellOwnershipCoordinator(db.db, redis.runtime, config, () => 1_000)
-    const value = 'v1.ce1461953e2b8ac2|8|v1|mode=shadow|reserved=1,3,7'
+    const value = 'v1.e49bb6c60e8bf816|8|v1|mode=shadow|reserved=1,3,7'
     try {
       supplied.splice(0, supplied.length, 0, 2, 4, 6)
       expect(config.reservedPartitions).toEqual([0, 2, 4, 6])
@@ -189,8 +192,8 @@ describe('an earlier change ownership configuration and its acquisition consumer
         ownerRouteMap: { enabled: true, usable: true, entries: 0, refreshErrorCount: 0 } })
       expect(acquire.mock.calls.map(args => args[0])).toEqual(expected)
       const expectedValue = reserved === ''
-        ? 'v1.ce1461953e2b8ac2|8'
-        : `v1.ce1461953e2b8ac2|8|v1|mode=shadow|reserved=${reserved}`
+        ? 'v1.e49bb6c60e8bf816|8'
+        : `v1.e49bb6c60e8bf816|8|v1|mode=shadow|reserved=${reserved}`
       expect(redis.shared.topology).toBe(expectedValue)
       expect(db.published).toEqual([expectedValue])
       acquire.mockClear()
@@ -216,14 +219,14 @@ describe('an earlier change ownership configuration and its acquisition consumer
       await expect(second.start()).rejects.toBeInstanceOf(SyncCellTopologyMismatchError)
       expect(acquire).not.toHaveBeenCalled()
       expect(second.snapshot()).toMatchObject({ partitionIndex: null, topologyConfirmed: false })
-      expect(shared.topology).toBe('v1.ce1461953e2b8ac2|8|v1|mode=shadow|reserved=1')
+      expect(shared.topology).toBe('v1.e49bb6c60e8bf816|8|v1|mode=shadow|reserved=1')
       expect(secondRedis.commands.filter(args => args[0] === 'EVAL')).toHaveLength(1)
       expect(secondDb.published).toEqual([])
     } finally { await Promise.all([first.stop(), second.stop()]) }
   })
 
   it('the durable mirror refuses a reservation mismatch before any Redis command', async () => {
-    const mirror = 'v1.ce1461953e2b8ac2|8|v1|mode=shadow|reserved=1'
+    const mirror = 'v1.e49bb6c60e8bf816|8|v1|mode=shadow|reserved=1'
     const db = databaseFixture(mirror), redis = redisFixture()
     const acquire = vi.spyOn(FencedPartitionLeaseStore.prototype, 'acquire').mockResolvedValue(null)
     const coordinator = new SyncCellOwnershipCoordinator(db.db, redis.runtime,
@@ -254,7 +257,7 @@ describe('an earlier change ownership configuration and its acquisition consumer
       expect(acquire.mock.calls.map(args => args[0])).toEqual([0, 2, 5, 4, 6])
       expect(first.snapshot().errorCount).toBe(0)
       expect(second.snapshot().errorCount).toBe(0)
-      const value = 'v1.ce1461953e2b8ac2|8|v1|mode=shadow|reserved=1,3,7'
+      const value = 'v1.e49bb6c60e8bf816|8|v1|mode=shadow|reserved=1,3,7'
       expect(shared.topology).toBe(value)
       expect(db.published).toEqual([value])
       const routerRedis = redisFixture(shared)

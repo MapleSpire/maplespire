@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import type { SelectedItem } from '../../types'
+import type { Connection, SelectedItem } from '../../types'
 import type { Direction } from './applyDiff'
 import { composeDiffs, diffModel, isContinuation, subtractKeys, type DiffableState, type ModelDiff } from './modelDiff'
 
@@ -72,14 +72,20 @@ export interface HistoryHost {
   /** Apply a diff backwards (undo) or forwards (redo) as ONE local edit and
    * restore `selection`. Returns what was really applied. */
   apply(diff: ModelDiff, direction: Direction, selection: readonly SelectedItem[]): ApplyOutcome
-  /** Some changes of the entry could not be applied (a peer changed them). */
-  onPartial?(skipped: number, direction: Direction): void
+}
+
+export interface NeededEntities {
+  objects: ReadonlySet<string>
+  connections: ReadonlySet<string>
 }
 
 interface Stack {
   undo: HistoryEntry[]
   redo: HistoryEntry[]
 }
+
+/** Told when part of a step, or all of it, was refused (`planApply`). */
+export type NotAppliedListener = (skipped: number, direction: Direction) => void
 
 export interface UndoAvailability {
   canUndo: boolean
@@ -97,12 +103,17 @@ export class UndoHistory {
   private remoteKeys: Set<string> | null = null
   private readonly listeners = new Set<() => void>()
   private readonly taggedStepListeners = new Set<TaggedStepListener>()
+  private readonly notAppliedListeners = new Set<NotAppliedListener>()
   private snapshot: UndoAvailability = { canUndo: false, canRedo: false }
+  private needed: NeededEntities | null = null
   /** Set by the canvas while a pointer button is held (a drag in progress). */
   pointerHeld = false
   /** True while a text field has focus: one field session is one undo step
    * however long the user pauses (leaving the field seals it). Set by the canvas. */
   editingField: () => boolean = () => false
+  /** True while the user is in the middle of something on the canvas that the store
+   * does not hold yet: a drag, or a title being edited in place. Set by the canvas. */
+  busyOnCanvas: () => boolean = () => false
   /** Injectable clock, for tests. */
   now: () => number = () => Date.now()
 
@@ -213,6 +224,28 @@ export class UndoHistory {
     return scope === null ? null : this.stacks.get(scope)?.undo.at(-1) ?? null
   }
 
+  /** The entry redo would bring back in the current scope (identity only), or null. */
+  nextRedo(): object | null {
+    const scope = this.host?.scope() ?? null
+    return scope === null ? null : this.stacks.get(scope)?.redo.at(-1) ?? null
+  }
+
+  /** Run `edit` so that what it records joins `step`, a `top()` read earlier: one undo
+   * takes both back. False, with nothing run, when `step` is no longer on top. */
+  extend(step: object, edit: () => void): boolean {
+    const scope = this.host?.scope() ?? null
+    const entry = scope === null ? undefined : this.stacks.get(scope)?.undo.at(-1)
+    if (scope === null || !entry || entry !== step) return false
+    this.open = { scope, entry, task: this.task, lastAt: this.now() }
+    try { edit() } finally { this.seal() }
+    return true
+  }
+
+  /** The stack edits go to right now, or null when they are not recorded. */
+  get scope(): string | null {
+    return this.host?.scope() ?? null
+  }
+
   /** Whether edits are recorded right now (a scope exists). */
   get recordable(): boolean {
     return (this.host?.scope() ?? null) !== null
@@ -221,6 +254,43 @@ export class UndoHistory {
   onTaggedStep(listener: TaggedStepListener): () => void {
     this.taggedStepListeners.add(listener)
     return () => { this.taggedStepListeners.delete(listener) }
+  }
+
+  onNotApplied(listener: NotAppliedListener): () => void {
+    this.notAppliedListeners.add(listener)
+    return () => { this.notAppliedListeners.delete(listener) }
+  }
+
+  /**
+   * The entities some step, on any diagram, needs in the store to be undone or
+   * redone. `planApply` reads one that is missing as deleted by a peer; under
+   * boot-from-server the store is a window, so the bridge keeps these resident
+   * once they leave the diagram. Groups are not listed: ModelMeta
+   * holds them all.
+   */
+  neededEntities(): NeededEntities {
+    if (this.needed) return this.needed
+    const objects = new Set<string>()
+    const connections = new Set<string>()
+    for (const { undo, redo } of this.stacks.values()) {
+      for (const { diff } of [...undo, ...redo]) {
+        for (const change of diff.values()) {
+          if (change.type === 'membership') {
+            if (change.field === 'objectIds') objects.add(change.id)
+            else if (change.field === 'connectionIds') connections.add(change.id)
+          } else if (change.type === 'groupMember') objects.add(change.id)
+          else if (change.type === 'entity' && change.kind === 'object') objects.add(change.id)
+          else if (change.type === 'entity' && change.kind === 'connection') {
+            connections.add(change.id)
+            for (const side of [change.before, change.after] as Array<Connection | undefined>) {
+              if (side) objects.add(side.fromId).add(side.toId)
+            }
+          }
+        }
+      }
+    }
+    this.needed = { objects, connections }
+    return this.needed
   }
 
   undo(): boolean {
@@ -245,12 +315,14 @@ export class UndoHistory {
       const entry = source.pop()!
       const selection = direction === 'undo' ? entry.selectionBefore : entry.selectionAfter
       const outcome = this.suppress(() => host.apply(entry.diff, direction, selection))
+      if (outcome.skipped > 0) {
+        for (const listener of this.notAppliedListeners) listener(outcome.skipped, direction)
+      }
       // Nothing of it left to apply (peers changed all of it): it is dropped
       // and the next entry is tried, so one keypress always does something.
       if (outcome.applied.size === 0) continue
       const moved: HistoryEntry = { ...entry, diff: outcome.applied }
       target.push(moved)
-      if (outcome.skipped > 0) host.onPartial?.(outcome.skipped, direction)
       if (entry.tag !== undefined) {
         for (const listener of this.taggedStepListeners) {
           // A listener that throws must not cut the step short before
@@ -285,6 +357,7 @@ export class UndoHistory {
 
   /** Recompute availability for the current scope and tell subscribers. */
   notify(): void {
+    this.needed = null
     const scope = this.host?.scope() ?? null
     const stack = scope === null ? undefined : this.stacks.get(scope)
     const canUndo = (stack?.undo.length ?? 0) > 0

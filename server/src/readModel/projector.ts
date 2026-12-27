@@ -1811,9 +1811,11 @@ async function insertObjectValueRows(
  *      - A duplicate ACROSS SHARDS (one inner id in two object shards, or two
  *        connection shards) is resolved here and by the client to the later
  *        shard's copy, but the per-shard delta path sees one shard at a time
- *        and has no cross-shard ownership index (deliberately not built). So
- *        a later delta of the shard holding the DROPPED copy, including the
- *        immediate gap projection of an extraction-seeded shard at boot
+ *        and has no cross-shard ownership index (deliberately not built); it
+ *        only leaves alone, by map KEY, what a shard ranked above holds and it
+ *        did not change itself (`ordinaryShardPrecedence.ts`). Under two
+ *        different map keys that does not see the duplicate, so a later
+ *        delta of the shard holding the DROPPED copy, including the immediate gap projection of an extraction-seeded shard at boot
  *        (`watchObjectShard`, when the live heads differ from the
  *        extraction's), either OVERWRITES the kept row with the dropped
  *        copy's values, or DELETES it: `applyObjectShardDelta` deletes the
@@ -1884,7 +1886,7 @@ export async function coldBuildReadModel(
     // P3p: the pending lists merged once, at the end, when no other
     // workspace can be writing these indexes (`COLD_BUILD_GIN_PENDING_LIST_LIMIT`).
     const priorPendingListLimit = await deferGinPendingListMergesWhenAlone(tx, key, timings)
-    await timedPhase(timings, 'deletesMs', () => deleteWorkspaceRows(tx, params))
+    await timedPhase(timings, 'deletesMs', () => deleteWorkspaceRows(tx, params, diagrams))
     const minGroupOf = await writeGroupRows(tx, key, orgId, groups, timings)
     await timedPhase(timings, 'objectsInsertMs', () => insertObjectRows(tx, key, orgId, objects, objectIds, minGroupOf))
     await timedPhase(timings, 'objectPostingsMs', async () => {
@@ -2061,7 +2063,7 @@ export async function coldBuildReadModelByDeltas(
   const timings = options.timings
   await withPoolTransaction(db, async (tx) => {
     const params = [key.landscapeId, key.versionId]
-    await timedPhase(timings, 'deletesMs', () => deleteWorkspaceRows(tx, params))
+    await timedPhase(timings, 'deletesMs', () => deleteWorkspaceRows(tx, params, diagrams))
     // THE ONE caller that asks for the ANALYZE — see `UpsertObjectsOptions`.
     // A cold build has just DELETEd every `ro_objects` row for this workspace
     // and is about to insert them all back, so the planner's statistics for
@@ -2079,19 +2081,33 @@ export async function coldBuildReadModelByDeltas(
 
 /** Every row of one workspace's projected tables, children before parents
  * (no FK declares it, but the order keeps any future one satisfied). */
-async function deleteWorkspaceRows(tx: Queryable, params: string[]): Promise<void> {
+async function deleteWorkspaceRows(tx: Queryable, params: string[], diagrams: readonly DiagramInput[]): Promise<void> {
   for (const table of COLD_BUILD_DELETED_TABLES) {
     await tx.query(`DELETE FROM ${table} WHERE landscape_id = $1 AND version_id = $2`, params)
   }
+  // A cold build does not read the diagram documents. What it knows of
+  // their flows is left for the pass that reads each one to replace: deleted
+  // here, the flows of a diagram document that lost changes would be gone
+  // before anything looked at it. Their coverage witness is deleted above, so
+  // until that pass they are reported as unknown, not as complete.
+  for (const table of DIAGRAM_FLOW_ROW_TABLES) {
+    await tx.query(
+      `DELETE FROM ${table} flow WHERE landscape_id = $1 AND version_id = $2
+         AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS listed(id) WHERE listed.id = flow.diagram_id)`,
+      // Without a document, no pass will ever replace them.
+      [...params, diagrams.filter((diagram) => diagram.docUrl).map((diagram) => diagram.id)],
+    )
+  }
 }
+
+const DIAGRAM_FLOW_ROW_TABLES = ['ro_connection_flows', 'ro_flows', 'ro_flow_objects'] as const
 
 /** What a cold build deletes, in this order — every projected table it
  * rewrites (`ro_decision_records` is not one: decision records have their
  * own projection, and `rebuildWorkspaceStats` counts them as they are). */
 const COLD_BUILD_DELETED_TABLES = [
   'ro_object_technologies', 'ro_group_technologies', 'ro_object_tags', 'ro_group_tags', 'ro_object_teams',
-  'ro_group_objects', 'ro_diagram_objects', 'ro_diagram_groups', 'ro_diagram_connections', 'ro_connection_flows',
-  ...DIAGRAM_FLOW_INDEX_TABLES,
+  'ro_group_objects', 'ro_diagram_objects', 'ro_diagram_groups', 'ro_diagram_connections', 'ro_diagram_flow_index',
   'ro_objects', 'ro_connections', 'ro_groups', 'ro_diagrams',
   'ro_diagram_summaries', 'ro_connection_stats', 'ro_object_child_stats', 'ro_workspace_stats',
 ] as const

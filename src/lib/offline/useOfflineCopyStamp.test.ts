@@ -49,6 +49,14 @@ describe('useOfflineCopyStamp', () => {
     expect(mocks.storageStatus).toHaveBeenCalledWith({ workspaceKey: 'L/V' })
   })
 
+  it('an outdated copy says so, under the generation it was downloaded at', async () => {
+    mocks.storageStatus.mockResolvedValue([{
+      coverage: 'full', activeGeneration: 901, lineage: { activeGeneration: 901, downloadedGeneration: 500, outdatedSince: 5 },
+    }])
+    const { result } = renderHook(() => useOfflineCopyStamp('full'))
+    await waitFor(() => expect(result.current).toEqual({ generation: 500, outdated: true }))
+  })
+
   it('nothing for a working set, a server page (no coverage), or off the server tier', async () => {
     for (const coverage of ['working-set', undefined] as const) {
       const { result } = renderHook(() => useOfflineCopyStamp(coverage))

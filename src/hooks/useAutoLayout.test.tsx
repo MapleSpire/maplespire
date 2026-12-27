@@ -19,6 +19,7 @@ import type { Diagram } from '../types'
 import { useModelStore } from '../stores/modelStore'
 import { useUIStore } from '../stores/uiStore'
 import { optimizeDiagram } from '../lib/layout'
+import type { LayoutSolution } from '../lib/layout/graph'
 import { useAutoLayout } from './useAutoLayout'
 
 vi.mock('../lib/layout', () => ({ optimizeDiagram: vi.fn() }))
@@ -47,10 +48,7 @@ describe('useAutoLayout', () => {
   })
 
   it('does not apply a delayed result to a diagram after the user navigated away', async () => {
-    let resolveLayout!: (value: {
-      layouts: Record<string, never>
-      connPatches: Record<string, never>
-    }) => void
+    let resolveLayout!: (value: Awaited<ReturnType<typeof optimizeDiagram>>) => void
     vi.mocked(optimizeDiagram).mockReturnValue(new Promise((resolve) => {
       resolveLayout = resolve
     }) as ReturnType<typeof optimizeDiagram>)
@@ -62,7 +60,7 @@ describe('useAutoLayout', () => {
     act(() => { run = result.current.autoLayout() })
     await waitFor(() => expect(optimizeDiagram).toHaveBeenCalledOnce())
     act(() => useModelStore.setState({ currentDiagramId: 'B' }))
-    resolveLayout({ layouts: {}, connPatches: {} })
+    resolveLayout({ layouts: {}, connPatches: {}, solution: {} as LayoutSolution })
     await act(async () => { await run })
 
     expect(applyDiagramLayout).not.toHaveBeenCalled()

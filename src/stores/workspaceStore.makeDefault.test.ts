@@ -33,6 +33,8 @@ describe('makeDefault, refused', () => {
 
   for (const [status, body, error] of [
     [503, { error: 'workspace owner unavailable', retryable: true }, DEFAULT_VERSION_UNCONFIRMED],
+    [502, { error: 'the answer was lost', retryable: false, outcome: 'unknown' }, DEFAULT_VERSION_UNCONFIRMED],
+    [504, { error: 'the answer was lost', retryable: false, outcome: 'unknown' }, DEFAULT_VERSION_UNCONFIRMED],
     [404, { error: 'Version not found in landscape' }, 'Version not found in landscape'],
   ] as const) {
     it(`${status}: keeps « ${error} » and the list the server has now`, async () => {

@@ -1,0 +1,4 @@
+{
+  "error" : "!components is not permitted (feature structurizr.feature.dsl.componentfinder is not enabled) at line 23 of <corpus>/upstream/spring-petclinic/workspace.dsl: !components {",
+  "line" : 23
+}

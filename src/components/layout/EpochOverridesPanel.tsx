@@ -19,9 +19,9 @@ import { useEpochOverridesStore } from '../../stores/epochOverridesStore'
 import { useEpochHopStore } from '../../stores/epochHopStore'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
-import { groupByEntity, overrideTarget, type OverrideRow, type RowStatus } from '../../lib/automerge/epochOverrides'
+import { groupByEntity, heldDeleteOf, memberOf, missingDiagramOf, overrideTarget, type OverrideRow, type RowStatus } from '../../lib/automerge/epochOverrides'
 import {
-  closeReview, dismissAll, entityLabel, entityName, expandReview, openDiagramForReapply, openReview, reapplyChecked, recomputeStatuses,
+  closeReview, dismissAll, entityLabel, entityName, expandReview, heldConnectionsShown, openDiagramForReapply, openReview, reapplyChecked, recomputeStatuses,
   setAllChecked, setRowChecked, showInDiagram, undoDiscard,
 } from '../../lib/automerge/epochOverridesController'
 import { cn } from '../../lib/utils'
@@ -70,9 +70,18 @@ function rowField(row: OverrideRow): string {
   return !target || target.field.length === 0 ? '*' : target.field.map(String).join('.')
 }
 
+function connectionNames(connections: ReturnType<typeof heldConnectionsShown>): string {
+  return connections.map((c) => `${entityName(c.fromId)} → ${entityName(c.toId)}${c.label ? ` (${c.label})` : ''}`).join(', ')
+}
+
 function StatusNote({ status, row }: { status: RowStatus | undefined; row: OverrideRow }) {
   const { t } = useTranslation()
-  if (!status) return null
+  // Its own text already says there is nothing to re-apply.
+  if (!status || missingDiagramOf(row)) return null
+  if (memberOf(row)) {
+    return status.kind !== 'changed-since' ? null
+      : <span data-testid={`override-member-done-${row.id}`} className="block text-[11px] text-fg-muted">{t('epochs.overrides.member.done')}</span>
+  }
   if (status.kind === 'changed-since') {
     return <span data-testid={`override-changed-${row.id}`} className="block text-[11px] font-medium text-warning-text">{t('epochs.overrides.changedSince', { value: displayValue(status.now) })}</span>
   }
@@ -317,23 +326,29 @@ export function EpochOverridesPanel() {
           <section key={group.key} data-testid={`override-group-${group.entityId ?? group.key}`} className="border-b border-line px-4 py-3">
             <div className="mb-2 flex items-center gap-2">
               <span className="rounded bg-surface-200 px-1.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-fg-muted">
-                {t(`epochs.overrides.kind.${group.collection ?? 'other'}`)}
+                {t(`epochs.overrides.kind.${group.collection ?? (group.rows.some(missingDiagramOf) ? `${group.rows[0]!.entityKind}s` : 'other')}`)}
               </span>
               <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-fg">{entityLabel(group)}</span>
-              <button
-                data-testid={`override-show-${group.entityId ?? group.key}`}
-                onClick={() => showInDiagram(group)}
-                className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-orange-text hover:underline"
-              >
-                <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
-                {t('epochs.overrides.showInDiagram')}
-              </button>
+              {!group.rows.some(missingDiagramOf) && (
+                <button
+                  data-testid={`override-show-${group.entityId ?? group.key}`}
+                  onClick={() => showInDiagram(group)}
+                  className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-orange-text hover:underline"
+                >
+                  <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
+                  {t('epochs.overrides.showInDiagram')}
+                </button>
+              )}
             </div>
             <ul className="space-y-2">
               {group.rows.map((row) => {
                 const status = statuses.get(row.id)
                 const disabled = readOnly || status?.kind === 'endpoint-deleted' || status?.kind === 'unsupported'
-                const whole = overrideTarget(row)?.field.length === 0
+                const held = heldDeleteOf(row)
+                const missing = missingDiagramOf(row)
+                const member = memberOf(row)
+                const leaving = member ? heldConnectionsShown(row) : []
+                const whole = !held && overrideTarget(row)?.field.length === 0
                 const isChecked = checked.has(row.id)
                 return (
                   <li key={row.id} className={cn('rounded-md border border-line p-2', pulled.has(row.id) && 'border-warning-border bg-warning-bg/40')}>
@@ -350,9 +365,40 @@ export function EpochOverridesPanel() {
                       />
                       <span className="min-w-0 flex-1">
                         <span className="block text-[12px] font-medium text-fg-strong">
-                          {whole ? t(`epochs.overrides.recreate.${group.collection ?? 'objects'}`) : fieldLabel(rowField(row), group.collection, t)}
+                          {missing ? t('epochs.overrides.missingDiagram.title')
+                            : member ? t(`epochs.overrides.member.${member.present ? 'putOn' : 'takeOff'}`)
+                            : held ? t(`epochs.overrides.heldDelete.${group.collection === 'connections' ? 'titleConnection' : 'title'}`)
+                            : whole ? t(`epochs.overrides.recreate.${group.collection ?? 'objects'}`) : fieldLabel(rowField(row), group.collection, t)}
                         </span>
-                        {!whole && (
+                        {missing && (
+                          <span data-testid={`override-missing-diagram-${row.id}`} className="mt-1 block text-[11.5px] text-fg-secondary">
+                            {t(missing.diagramName ? 'epochs.overrides.missingDiagram.body' : 'epochs.overrides.missingDiagram.bodyUnnamed', {
+                              diagram: missing.diagramName,
+                            })}
+                          </span>
+                        )}
+                        {member && (
+                          <span data-testid={`override-member-${row.id}`} className="mt-1 block text-[11.5px] text-fg-secondary">
+                            {t(`epochs.overrides.member.${member.why === 'unknown-copy' ? `unknown-copy-${member.present ? 'on' : 'off'}` : member.why}`, {
+                              object: entityLabel(group), diagram: member.diagramName,
+                            })}
+                          </span>
+                        )}
+                        {leaving.length > 0 && (
+                          <span data-testid={`override-member-with-${row.id}`} className="mt-1 block text-[11.5px] text-fg-secondary">
+                            {t('epochs.overrides.member.with', { count: leaving.length, connections: connectionNames(leaving) })}
+                          </span>
+                        )}
+                        {held && (
+                          <span data-testid={`override-held-${row.id}`} className="mt-1 block text-[11.5px] text-fg-secondary">
+                            {t(`epochs.overrides.heldDelete.${!held.changed ? 'body' : group.collection === 'connections' ? 'changedConnection' : 'changed'}`, {
+                              count: heldConnectionsShown(row).length,
+                              object: entityName(row.entityId ?? ''),
+                              connections: connectionNames(heldConnectionsShown(row)),
+                            })}
+                          </span>
+                        )}
+                        {!whole && !held && !missing && !member && (
                           <span className="mt-1 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-0.5 text-[11.5px]">
                             <span className="text-fg-muted">{t('epochs.overrides.current')}</span>
                             <span

@@ -46,8 +46,9 @@ scrape_configs:
         refresh_interval: 30s
     scrape_timeout: 5s
 
-  # The public WebSocket tier has its own process-local snapshot. A scrape does
-  # not resolve owners or probe Redis/PostgreSQL.
+  # The routers have their own process-local snapshot. A scrape does not resolve
+  # owners or probe Redis/PostgreSQL. ONE TARGET PER ROUTER, NAMED: behind a
+  # shared name two routers look like one, and one that dies like none.
   - job_name: sync-ws-router
     metrics_path: /metrics
     scheme: http
@@ -55,7 +56,7 @@ scrape_configs:
       type: Bearer
       credentials_file: /etc/prometheus/metrics-token
     static_configs:
-      - targets: ['sync-ws-router:9464']
+      - targets: ['sync-ws-router:9464', 'sync-ws-router-b:9464']
     scrape_timeout: 5s
 
   - job_name: maplespire-api

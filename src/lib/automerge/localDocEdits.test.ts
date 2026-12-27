@@ -160,11 +160,18 @@ describe('localDocEdits: only what this session changed is written', () => {
     const w = [{ x: 1, y: 1 }]
     const before = { layouts: { a: box(1) }, lowerRouting: { p: { waypoints: w } } }
     const forkCopy = { layouts: before.layouts, layouts3d: { a: box(1) }, lowerRouting: { p: { waypoints: w, waypoints3d: [{ x: 1, y: 1 }] } } }
-    const fieldsOf = (owed: unknown) => {
+    const fieldsOf = (owed: unknown, key = 'p') => {
       const routing = (owed as { children: Map<string, { children?: Map<string, { children?: Map<string, unknown> }> }> }).children.get('lowerRouting')
-      return [...(routing?.children?.get('p')?.children?.keys() ?? [])]
+      return [...(routing?.children?.get(key)?.children?.keys() ?? [])]
     }
     expect(fieldsOf(diffDiagramDoc(before, forkCopy))).toEqual([])
+    // The copy of a direct line without bends says "no bends". A derived one's
+    // does not: there it is an edit (a 3D layout).
+    for (const [key, edits] of [['p', []], ['a→b', ['waypoints3d']]] as const) {
+      const straight = { ...before, lowerRouting: { [key]: { fromAnchor: 1 } } }
+      const copy = { ...forkCopy, lowerRouting: { [key]: { fromAnchor: 1, fromAnchor3d: 1, waypoints3d: [] } } }
+      expect(fieldsOf(diffDiagramDoc(straight, copy), key)).toEqual(edits)
+    }
     const realRoute = { ...forkCopy, lowerRouting: { p: { waypoints: w, waypoints3d: [{ x: 7, y: 7 }] } } }
     expect(fieldsOf(diffDiagramDoc(before, realRoute))).toEqual(['waypoints3d'])
     // Not a fork tick (the 3D layer already held): an edit, even equal to 2D.

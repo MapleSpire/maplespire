@@ -18,6 +18,7 @@
  * safe: a later `repo.find` MERGES it with whatever the store already held —
  * an edit this browser made offline is never replaced by the server's copy.
  */
+import 'fake-indexeddb/auto'
 import { describe, expect, it, vi } from 'vitest'
 import * as A from '@automerge/automerge'
 import {
@@ -29,6 +30,7 @@ import {
   type StorageKey,
 } from '@automerge/automerge-repo'
 import { storeDocumentChunkIn } from './repo'
+import { LocalDocumentStorage } from './localDocumentStorage'
 
 class MemoryStorageAdapter implements StorageAdapterInterface {
   readonly saved = new Map<string, Uint8Array>()
@@ -134,5 +136,142 @@ describe('storeDocumentChunkIn — the copied DiagramDoc beside the local chunks
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('the copy chunk replaced by one from a restored server', () => {
+  let databases = 0
+  /** The browser's real store; 500 is the backup, 900 what the restore undid. */
+  async function browser() {
+    const storage = new LocalDocumentStorage(`rc40-${databases += 1}`)
+    const { documentId } = parseAutomergeUrl(generateAutomergeUrl())
+    const at500 = A.from<Layouts>({ layouts: { a: 500 } })
+    const at900 = A.change(A.clone(at500), (doc) => { doc.layouts.undone = 900 })
+    await storeDocumentChunkIn(storage, documentId, A.save(at900))
+    const open = async () => {
+      const repo = new Repo({ network: [], storage })
+      const handle = await repo.find<Layouts>(`automerge:${documentId}` as never)
+      return { repo, handle, layouts: () => ({ ...handle.doc()!.layouts }) }
+    }
+    const keys = async () => (await storage.loadRange([documentId])).map(({ key }) => key.slice(1).join('/'))
+    return { storage, documentId, at500, at900, open, keys }
+  }
+
+  it('without a local edit, the diagram opens as the restored server has it', async () => {
+    const { storage, documentId, at500, open, keys } = await browser()
+    await storeDocumentChunkIn(storage, documentId, A.save(at500))
+    const tab = await open()
+    expect(tab.layouts()).toEqual({ a: 500 })
+    expect(await keys()).toEqual(['incremental/offline-copy'])
+    await tab.repo.shutdown()
+  })
+
+  it('an unsent offline edit made on the old chunk is still there', async () => {
+    const { storage, documentId, at500, open } = await browser()
+    const before = await open()
+    before.handle.change((doc) => { doc.layouts.unsent = 1 })
+    await before.repo.flush()
+    await before.repo.shutdown()
+    const own = async () => (await storage.loadRange([documentId]))
+      .filter(({ key }) => !key[2]!.startsWith('offline-copy')).map(({ key, data }) => [key, [...data!]])
+    const stored = await own()
+    expect(stored).toHaveLength(1)
+
+    await storeDocumentChunkIn(storage, documentId, A.save(at500))
+    // Byte for byte, and readable.
+    expect(await own()).toEqual(stored)
+    const after = await open()
+    expect(after.layouts()).toMatchObject({ a: 500, unsent: 1 })
+    await after.repo.shutdown()
+  })
+
+  it('so is one made AFTER the replacement, by a tab that had opened the old chunk', async () => {
+    const { storage, documentId, at500, open } = await browser()
+    const early = await open()
+    await storeDocumentChunkIn(storage, documentId, A.save(at500))
+    early.handle.change((doc) => { doc.layouts.unsent = 1 })
+    await early.repo.flush()
+    await early.repo.shutdown()
+    const after = await open()
+    expect(after.layouts()).toMatchObject({ a: 500, unsent: 1 })
+    await after.repo.shutdown()
+  })
+
+  it('an edit made on the NEW chunk does not bring the undone work back', async () => {
+    const { storage, documentId, at500, open } = await browser()
+    await storeDocumentChunkIn(storage, documentId, A.save(at500))
+    const tab = await open()
+    tab.handle.change((doc) => { doc.layouts.fresh = 1 })
+    await tab.repo.flush()
+    await tab.repo.shutdown()
+    const after = await open()
+    expect(after.layouts()).toEqual({ a: 500, fresh: 1 })
+    await after.repo.shutdown()
+  })
+
+  it('an edit with a large document and several chunks of its own still finds its history', async () => {
+    const { storage, documentId, at500, at900, open } = await browser()
+    // Beyond 1 KB the snapshot is not rewritten at each edit: increments stay.
+    const big = A.change(A.clone(at900), (doc) => { for (let i = 0; i < 400; i += 1) doc.layouts[`n${i}`] = i })
+    await storeDocumentChunkIn(storage, documentId, A.save(big))
+    const mine = A.change(A.clone(big), (doc) => { doc.layouts.unsent = 1 })
+    await storage.save([documentId, 'incremental', '0-local'], A.saveSince(mine, A.getHeads(big)))
+    await storeDocumentChunkIn(storage, documentId, A.save(at500))
+    const after = await open()
+    expect(after.layouts()).toMatchObject({ a: 500, unsent: 1, n399: 399 })
+    await after.repo.shutdown()
+  })
+
+  it('a history set aside later is not removed by a tab that had loaded an earlier one', async () => {
+    const { storage, documentId, at500, at900 } = await browser()
+    await storeDocumentChunkIn(storage, documentId, A.save(at500))
+    const onFirst = A.change(A.clone(at900), (doc) => { doc.layouts.one = 1 })
+    await storage.save([documentId, 'incremental', '0-one'], A.saveSince(onFirst, A.getHeads(at900)))
+    const loaded = (await storage.loadRange([documentId])).map(({ key }) => key)
+    // Meanwhile: the server moves to 700, an edit on it, then a second restore.
+    const at700 = A.change(A.clone(at500), (doc) => { doc.layouts.other = 700 })
+    await storeDocumentChunkIn(storage, documentId, A.save(at700))
+    const onSecond = A.change(A.clone(at700), (doc) => { doc.layouts.two = 2 })
+    await storage.save([documentId, 'incremental', '0-two'], A.saveSince(onSecond, A.getHeads(at700)))
+    await storeDocumentChunkIn(storage, documentId, A.save(at500))
+    // What a compaction by the first tab deletes: the keys it had loaded.
+    await storage.save([documentId, 'snapshot', 'first-tab'], A.save(onFirst))
+    for (const key of loaded) await storage.remove(key)
+    const after = (await storage.loadRange([documentId]))
+      .reduce((doc, { data }) => A.loadIncremental(doc, data!), A.init<Layouts>())
+    expect({ ...after.layouts }).toMatchObject({ a: 500, one: 1, two: 2 })
+  })
+
+  it('a compaction does not remove a copy chunk written since the tab loaded the document', async () => {
+    const { storage, documentId, at500, open } = await browser()
+    const early = await open()
+    // What an edit on the NEW chunk needs is in that chunk alone.
+    const at600 = A.change(A.clone(at500), (doc) => { doc.layouts.newer = 600 })
+    await storeDocumentChunkIn(storage, documentId, A.save(at600))
+    const mine = A.change(A.clone(at600), (doc) => { doc.layouts.unsent = 1 })
+    await storage.save([documentId, 'incremental', '0-other-tab'], A.saveSince(mine, A.getHeads(at600)))
+    early.handle.change((doc) => { doc.layouts.early = 1 })
+    await early.repo.flush()
+    await early.repo.shutdown()
+    // Control: the early tab did compact.
+    expect((await storage.loadRange([documentId, 'snapshot']))).toHaveLength(1)
+    const after = await open()
+    expect(after.layouts()).toMatchObject({ a: 500, newer: 600, unsent: 1, early: 1 })
+    await after.repo.shutdown()
+  })
+
+  it('keeps the history of two restores in a row', async () => {
+    const { storage, documentId, at500, open } = await browser()
+    const early = await open()
+    await storeDocumentChunkIn(storage, documentId, A.save(at500))
+    const other = A.change(A.clone(at500), (doc) => { doc.layouts.other = 700 })
+    await storeDocumentChunkIn(storage, documentId, A.save(other))
+    await storeDocumentChunkIn(storage, documentId, A.save(at500))
+    early.handle.change((doc) => { doc.layouts.unsent = 1 })
+    await early.repo.flush()
+    await early.repo.shutdown()
+    const after = await open()
+    expect(after.layouts()).toMatchObject({ a: 500, unsent: 1, undone: 900 })
+    await after.repo.shutdown()
   })
 })

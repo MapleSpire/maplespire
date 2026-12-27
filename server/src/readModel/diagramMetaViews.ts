@@ -12,6 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { gatherRoutes } from '../routeFields.js'
+
 type Json = Record<string, unknown>
 
 const FIRST_PAINT_FIELDS = [
@@ -27,6 +29,7 @@ function pick(source: Json, fields: readonly string[]): Json {
 }
 
 /** The layout maps are paint-critical; comments, flows, checkpoints and the
- * diagram description are intentionally left to the lazy editor view. */
-export const toFirstPaintDiagramMeta = (diagram: Json): Json => pick(diagram, FIRST_PAINT_FIELDS)
+ * diagram description are intentionally left to the lazy editor view. Gathered: a
+ * row a server from before the route fields projected holds them as they were. */
+export const toFirstPaintDiagramMeta = (diagram: Json): Json => pick(gatherRoutes(diagram), FIRST_PAINT_FIELDS)
 export const toDiagramEditorMeta = (diagram: Json): Json => pick(diagram, EDITOR_FIELDS)

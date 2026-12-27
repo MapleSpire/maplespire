@@ -25,6 +25,18 @@ const UINT64_MASK = (1n << 64n) - 1n
  * coordinated rollout/rollback across every cell and router. */
 export const MAPPING_FINGERPRINT = 'ce1461953e2b8ac2'
 
+/** The same identity above one partition, where a draft follows its group
+ * (`placementGroup.ts`): the corpus adds drafts and their slots. A cell or
+ * a router that hashes a draft by its own id therefore has ANOTHER effective
+ * generation: refused at boot, and neither takes a lease of the other. */
+export const GROUPED_MAPPING_FINGERPRINT = 'e49bb6c60e8bf816'
+
+/** One partition has no mapping to disagree about: its generation, and so its
+ * contract, stay those of the binaries before drafts followed their group. */
+export function mappingFingerprintFor(partitionCount: number): string {
+  return partitionCount > 1 ? GROUPED_MAPPING_FINGERPRINT : MAPPING_FINGERPRINT
+}
+
 export interface SyncCellPartitionConfig {
   partitionCount: number
   placementMode: TopologyContract['placementMode']
@@ -64,7 +76,7 @@ export class SyncCellTopologyGenerationError extends Error {
  * fail boot instead of silently falling back to a different topology. */
 export function syncCellPartitionConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
-  mappingFingerprint: string = MAPPING_FINGERPRINT,
+  fingerprintOverride?: string,
 ): SyncCellPartitionConfig {
   const rawCount = env.SYNC_CELL_PARTITION_COUNT?.trim() || '1'
   const partitionCount = Number(rawCount)
@@ -88,6 +100,7 @@ export function syncCellPartitionConfig(
   const configuredGeneration = env.SYNC_CELL_TOPOLOGY_GENERATION?.trim().toLowerCase() || 'v1'
   if (!isTopologyGeneration(configuredGeneration)) throw new SyncCellTopologyGenerationError('configured-invalid')
   // Explicit parameter for testing distinct builds; deliberately no operator env override.
+  const mappingFingerprint = fingerprintOverride ?? mappingFingerprintFor(partitionCount)
   if (typeof mappingFingerprint !== 'string' || !/^[a-f0-9]{16}$/.test(mappingFingerprint)) {
     throw new SyncCellTopologyGenerationError('fingerprint-invalid')
   }

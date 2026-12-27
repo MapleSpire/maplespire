@@ -57,7 +57,13 @@
  * production flags and a classic one (boot-from-server off) — with four fresh
  * ordinary workspaces each.
  *
- * Ports (overridable, none a dev stack's): server 3587, clients 5587 (+1).
+ * Ports: four free ones picked at each run (`scripts/free-ports.mjs`), so two
+ * runs on one machine do not share a server. `SUMMARY_E2E_SERVER_PORT`,
+ * `SUMMARY_E2E_VITE_PORT` (the offline suite's second client takes the next
+ * one) and `SUMMARY_E2E_CONTROL_PORT` fix them. A port already in use is
+ * refused before anything starts (exit 2), and so is a server that answers
+ * without being the one this run started. Two runs still need two Postgres
+ * servers: the database name is fixed, and a second run is refused (exit 2).
  *
  * `--suite=replay` (NOT in CI either — the arrival-watermark work) runs
  * `summary-replay-after-crash.spec.ts` on the fixture arm, with the server
@@ -79,7 +85,7 @@
  * (one SIGTERM to its process group, then the same command and environment —
  * the same `AUTH_SECRET`, so the browser's session survives the restart)
  * through a control endpoint only this suite opens, on 127.0.0.1
- * (`SUMMARY_E2E_CONTROL_PORT`, default 3589): `POST /server/stop`,
+ * (`SUMMARY_E2E_CONTROL_PORT`): `POST /server/stop`,
  * `POST /server/start`.
  *
  * `--suite=registry-concurrency` (NOT in CI — the server-owned registry exit (6)) runs
@@ -164,11 +170,19 @@
  * from the menu (`current`), must reach the server once it is back from a
  * session entered the OTHER way, and the badge must not say Synced before.
  *
+ * `--suite=seed-written` (NOT in CI)
+ * runs `seed-written-fields.spec.ts`
+ * on two ordinary org-demo landscapes, one per entity kind, each with entities
+ * made and a version forked BEFORE the restart that names all four versions in
+ * `COMPACTION_WORKSPACE_ALLOWLIST` (read at boot). `SUMMARY_E2E_CLIENT_ROOT`
+ * builds the client from another checkout: the negative control.
+ *
  * Usage:
- *   node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down|registry-concurrency|ordinary-concurrency|doc-fields-concurrency|rotated-promotion|rotated-ordinary|version-copy|deep-draft-merge|born|offline-copy|ledger-ref] [--arm=fixture|promoted|both] [--stack-only] [-- <playwright args>]
+ *   node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down|registry-concurrency|ordinary-concurrency|doc-fields-concurrency|rotated-promotion|rotated-ordinary|version-copy|deep-draft-merge|seed-written|born|offline-copy|ledger-ref] [--arm=fixture|promoted|both] [--stack-only] [-- <playwright args>]
  *
  * Exit: 0 GREEN, 1 RED (a test failed, or a report is not what a full run
- * produces), 2 VOID (no database to run against, or bad arguments).
+ * produces), 2 VOID (no database to run against, the database or a port in use,
+ * or bad arguments).
  */
 
 import { spawn, spawnSync } from 'node:child_process'
@@ -179,24 +193,24 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { findFreePorts, isPortFree } from './free-ports.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SERVER_DIR = path.join(ROOT, 'server')
-const PORTS = {
-  server: process.env.SUMMARY_E2E_SERVER_PORT ?? '3587',
-  vite: process.env.SUMMARY_E2E_VITE_PORT ?? '5587',
-  control: process.env.SUMMARY_E2E_CONTROL_PORT ?? '3589',
-}
-const SUITES = ['visibility', 'offline', 'replay', 'resurrection', 'switch-down', 'registry-concurrency', 'ordinary-concurrency', 'doc-fields-concurrency', 'rotated-promotion', 'rotated-ordinary', 'version-copy', 'deep-draft-merge', 'born', 'offline-copy', 'ledger-ref']
+const SUITES = ['visibility', 'offline', 'replay', 'resurrection', 'switch-down', 'registry-concurrency', 'ordinary-concurrency', 'doc-fields-concurrency', 'rotated-promotion', 'rotated-ordinary', 'version-copy', 'deep-draft-merge', 'seed-written', 'born', 'offline-copy', 'ledger-ref']
 const DB_NAME = 'maplespire_summary_e2e'
 const PAUL = 'paul@summary.e2e.test'
 const MARIE = 'marie@summary.e2e.test'
 const FIXTURE_NAME = 'Summary e2e fixture (smoke)'
-const SERVER = `http://localhost:${PORTS.server}`
+/** Both set by `main` before anything uses them: see {@link choosePorts}. */
+let PORTS = { server: '', vite: '', vite2: '', control: '' }
+let SERVER = ''
 const OFFLINE_CELLS = 4
+/** The suites that stop and restart the server (`startServerControl`). */
+const CONTROL_SUITES = ['switch-down', 'registry-concurrency', 'version-copy', 'offline-copy', 'ledger-ref']
 
 export const USAGE = `Usage:
-  node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down|registry-concurrency|ordinary-concurrency|doc-fields-concurrency|rotated-promotion|rotated-ordinary|version-copy|deep-draft-merge|born|offline-copy|ledger-ref] [--arm=fixture|promoted|both] [--client=bfs|classic|both] [--stack-only] [-- <playwright args>]`
+  node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down|registry-concurrency|ordinary-concurrency|doc-fields-concurrency|rotated-promotion|rotated-ordinary|version-copy|deep-draft-merge|seed-written|born|offline-copy|ledger-ref] [--arm=fixture|promoted|both] [--client=bfs|classic|both] [--stack-only] [-- <playwright args>]`
 
 export function parseArgs(argv) {
   const dash = argv.indexOf('--')
@@ -220,6 +234,50 @@ export function parseArgs(argv) {
     } else return { error: `Unknown argument: ${arg}` }
   }
   return parsed
+}
+
+/**
+ * This run's ports: the ones the environment names, and free ones for the
+ * rest. `{ error }` names every named port that is already in use (or is not
+ * a port), so a run never starts beside another one's server. Only the ports
+ * this suite opens are judged.
+ */
+export async function choosePorts(env, { suite, client }, { findFree = findFreePorts, isFree = isPortFree } = {}) {
+  const [server, vite, vite2, control] = (await findFree(4)).map(String)
+  const named = {
+    server: env.SUMMARY_E2E_SERVER_PORT || null,
+    vite: env.SUMMARY_E2E_VITE_PORT || null,
+    vite2: env.SUMMARY_E2E_VITE_PORT ? String(Number(env.SUMMARY_E2E_VITE_PORT) + 1) : null,
+    control: env.SUMMARY_E2E_CONTROL_PORT || null,
+  }
+  const used = ['server', 'vite']
+  if (suite === 'offline' && client !== 'bfs') used.push('vite2')
+  if (CONTROL_SUITES.includes(suite)) used.push('control')
+  const problems = []
+  for (const role of used) {
+    const port = named[role]
+    if (port === null) continue
+    const number = Number(port)
+    if (!Number.isInteger(number) || number < 1 || number > 65_535) problems.push(`the ${role} port ${JSON.stringify(port)} is not a port number`)
+    else if (!await isFree(number)) problems.push(`port ${port} (${role}) is already in use`)
+  }
+  if (problems.length > 0) return { error: `${problems.join('; ')}. Another run or a dev stack holds it: free it, or unset SUMMARY_E2E_*_PORT to let this run pick free ports.` }
+  const chosen = { server: named.server ?? server, vite: named.vite ?? vite, vite2: named.vite2 ?? vite2, control: named.control ?? control }
+  if (new Set(used.map((role) => Number(chosen[role]))).size < used.length) return { error: `two roles share one port: ${JSON.stringify(chosen)}` }
+  return chosen
+}
+
+/** What answers on our port is not what we started. Never retried. */
+export class ForeignServerError extends Error {}
+
+/** True once `/api/ready` is 200 FROM the server announcing `cellId`; throws
+ * when another one answers. */
+export function readyAnswer(status, body, cellId, url) {
+  if (typeof body?.cellId !== 'string' && body?.cellId !== null) return false
+  if (body.cellId !== cellId) {
+    throw new ForeignServerError(`another server answers on ${url} (cell ${JSON.stringify(body.cellId)}, expected ${JSON.stringify(cellId)}): two runs share this port`)
+  }
+  return status === 200
 }
 
 /**
@@ -642,6 +700,11 @@ function spawnAndCapture(command, args, options) {
 
 function stopChild(child) {
   if (child.exitCode !== null || child.signalCode !== null) return
+  // Windows has no process group to signal: the tree is ended, not asked to stop.
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+    return
+  }
   try { process.kill(-child.pid, 'SIGTERM') } catch { /* already gone */ }
 }
 
@@ -649,18 +712,26 @@ async function waitFor(label, probe, timeoutMs, child) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     if (child && child.exitCode !== null) throw new Error(`${label}: the process exited (${child.exitCode}) before it was ready`)
-    if (await probe().catch(() => false)) return
+    const answered = await probe().catch((error) => {
+      if (error instanceof ForeignServerError) throw error
+      return false
+    })
+    if (answered) return
     await new Promise((resolve) => setTimeout(resolve, 500))
   }
   throw new Error(`${label} not ready after ${timeoutMs / 1000} s`)
 }
 
-const httpOk = (url) => async () => (await fetch(url)).ok
+const httpOkAs = (url, headers) => async () => (await fetch(url, { headers })).ok
 
 /** The tests `workspace-switch-server-down.spec.ts` declares (judged exactly). */
 const SWITCH_DOWN_TESTS = 4
 /** deep link → menu, menu → deep link. */
 const LEDGER_REF_TESTS = 2
+/** The tests `seed-written-fields.spec.ts` declares: six cases, two kinds. */
+const SEED_WRITTEN_TESTS = 12
+/** Its carried case uses one forked entity per trial (the spec's maximum). */
+const SEED_WRITTEN_ENTITIES = 5
 /** The tests `summary-registry-concurrency.spec.ts` declares: one per arm. */
 const REGISTRY_CONCURRENCY_TESTS = 2
 /** The registry head ceiling of that suite's server: its 100 creations fill
@@ -704,6 +775,16 @@ function startServerControl(port, actions) {
   })
 }
 
+/** Wait until THIS child serves: another run's server on the same port
+ * announces another cell id. */
+function serverReady(label, child) {
+  const url = `${SERVER}/api/ready`
+  return waitFor(label, async () => {
+    const response = await fetch(url)
+    return readyAnswer(response.status, await response.json().catch(() => null), child.cellId, url)
+  }, 180_000, child)
+}
+
 async function stopAndWait(child, label) {
   stopChild(child)
   await waitFor(`${label} stop`, async () => child.exitCode !== null || child.signalCode !== null, 30_000)
@@ -714,6 +795,29 @@ function databaseUrl(adminUrl, name) {
   const url = new URL(adminUrl)
   url.pathname = `/${name}`
   return url.toString()
+}
+
+/** Held until this process exits: the connection that keeps every other run
+ * off this server's `DB_NAME`. */
+let databaseLock = null
+
+/** The connection holding the lock, or null when another run holds it. */
+async function lockDatabase(pg, adminUrl) {
+  // An advisory lock belongs to one DATABASE: always the same one, whichever
+  // the admin URL names, or two runs would each hold their own.
+  const client = new pg.Client({ connectionString: databaseUrl(adminUrl, 'postgres') })
+  // Losing it mid-run only reopens the door to a second run: say so, go on.
+  client.on('error', (error) => console.error(`[summary-e2e] the database lock is lost: ${error.message}`))
+  try {
+    await client.connect()
+    const { rows } = await client.query('SELECT pg_try_advisory_lock(hashtext($1)) AS held', [DB_NAME])
+    if (rows[0].held) return client
+  } catch (error) {
+    await client.end().catch(() => {})
+    throw error
+  }
+  await client.end()
+  return null
 }
 
 async function freshDatabase(pg, adminUrl) {
@@ -776,11 +880,41 @@ async function seedOrdinaryLandscape(db, paul) {
   return { landscapeId: result.landscapeId, versionId: rows[0].default_version_id }
 }
 
+/** `count` entities of `kind` made by Paul through the AI tools, on the
+ * read model, then the version forked: both versions hold them. */
+async function seedForkedEntities(db, paul, kind, count) {
+  const ws = await seedOrdinaryLandscape(db, paul)
+  const headers = { cookie: paul.cookie, 'content-type': 'application/json', origin: `http://localhost:${PORTS.vite}` }
+  const post = async (url, body) => {
+    const response = await fetch(`${SERVER}${url}`, { method: 'POST', headers, body: JSON.stringify(body) })
+    if (!response.ok) throw new Error(`POST ${url}: ${response.status} ${(await response.text()).slice(0, 300)}`)
+    return response.json()
+  }
+  const create = async (tool, input) => (await post(`/api/ai/tools/${tool}`, { ...ws, input })).result.created.id
+  const entities = []
+  for (let n = 0; n < count; n += 1) {
+    const token = `rc18${kind}${Date.now().toString(36)}${n}`
+    let id
+    if (kind === 'object') id = await create('create_model_object', { type: 'system', name: `${token} made`, description: 'made by Paul' })
+    else {
+      const fromId = await create('create_model_object', { type: 'system', name: `${token} from` })
+      const toId = await create('create_model_object', { type: 'system', name: `${token} to` })
+      id = await create('create_connection', { fromId, toId, label: `${token} made`, description: 'made by Paul' })
+    }
+    entities.push({ id, token })
+  }
+  for (const { id } of entities) {
+    await waitFor(`${kind} ${id} on the read model`, httpOkAs(`${SERVER}/api/model/${kind}/${encodeURIComponent(id)}?${new URLSearchParams(ws)}`, headers), 60_000)
+  }
+  const forked = await post(`/api/landscapes/${encodeURIComponent(ws.landscapeId)}/versions`, { label: 'rc18-next', forkFromVersionId: ws.versionId })
+  return { ...ws, nextVersionId: forked.version.id, entities }
+}
+
 function buildClient(name, flags, logDir, viteBin) {
   const outDir = path.join(logDir, `client-${name}`)
   return new Promise((resolve) => {
     const build = spawn(process.execPath, [viteBin, 'build', '--mode', 'development', '--outDir', outDir, '--emptyOutDir'], {
-      cwd: ROOT, env: { ...process.env, ...flags, NODE_ENV: 'development' }, stdio: ['ignore', 'pipe', 'pipe'],
+      cwd: process.env.SUMMARY_E2E_CLIENT_ROOT ?? ROOT, env: { ...process.env, ...flags, NODE_ENV: 'development' }, stdio: ['ignore', 'pipe', 'pipe'],
     })
     children.add(build)
     const log = createWriteStream(path.join(logDir, `vite-build-${name}.log`))
@@ -808,7 +942,14 @@ async function main() {
   }
   const started = Date.now()
   const timings = {}
-  const runId = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
+  const ports = await choosePorts(process.env, args)
+  if ('error' in ports) {
+    console.error(`[summary-e2e] VOID: ${ports.error}`)
+    return 2
+  }
+  PORTS = ports
+  SERVER = `http://localhost:${PORTS.server}`
+  const runId = `${new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}-${process.pid}`
   const logDir = path.join(ROOT, 'reports', 'e2e-summary-visibility', runId)
   mkdirSync(logDir, { recursive: true })
   const serverRequire = createRequire(path.join(SERVER_DIR, 'package.json'))
@@ -827,6 +968,12 @@ async function main() {
   }
   try {
     let phase = Date.now()
+    databaseLock = await lockDatabase(pg, adminUrl)
+    if (!databaseLock) {
+      console.error(`[summary-e2e] VOID: another run is using the database ${DB_NAME} on this Postgres server, and this one would drop it. `
+        + 'Wait for it, or point SUMMARY_E2E_ADMIN_DATABASE_URL at another server.')
+      return 2
+    }
     await freshDatabase(pg, adminUrl)
     const serverEnv = {
       PORT: PORTS.server,
@@ -852,7 +999,14 @@ async function main() {
       // (100 creations against a ceiling of 25).
       ...(args.suite === 'registry-concurrency' ? { AM_REGISTRY_HEAD_CEILING: REGISTRY_CONCURRENCY_CEILING } : {}),
     }
-    const startServer = () => startChild('server', process.execPath, [tsx, 'src/index.ts'], { cwd: SERVER_DIR, logDir, env: serverEnv })
+    // A new id per start, as a server without SYNC_CELL_ID generates one.
+    const startServer = () => {
+      const cellId = `summary-e2e-${randomBytes(8).toString('hex')}`
+      return Object.assign(
+        startChild('server', process.execPath, [tsx, 'src/index.ts'], { cwd: SERVER_DIR, logDir, env: { ...serverEnv, SYNC_CELL_ID: cellId } }),
+        { cellId },
+      )
+    }
 
     // The client builds run WHILE the server creates its schema: neither
     // depends on the other, and a build is the longest single step.
@@ -864,7 +1018,7 @@ async function main() {
     const production = { ...common, VITE_BOOT_FROM_SERVER: 'true', VITE_SERVER_READ_MODEL: 'true' }
     const classic = { ...common, VITE_BOOT_FROM_SERVER: 'false', VITE_SERVER_READ_MODEL: 'false' }
     const clientSpecs = args.suite === 'offline'
-      ? [['bfs', production, PORTS.vite], ['classic', classic, String(Number(PORTS.vite) + 1)]]
+      ? [['bfs', production, PORTS.vite], ['classic', classic, PORTS.vite2]]
         .filter(([name]) => args.client === 'both' || args.client === name)
       : [['bfs', production, PORTS.vite]]
     const builds = Promise.all(clientSpecs.map(([name, flags, port]) =>
@@ -874,7 +1028,7 @@ async function main() {
     // `/api/ready`, not `/api/health`: liveness answers while the Automerge
     // repo and the read model are still warming. Still not sufficient for the
     // dev login (see `devLogin`).
-    await waitFor('server', httpOk(`${SERVER}/api/ready`), 180_000, server)
+    await serverReady('server', server)
     timings.schemaMs = Date.now() - phase
     phase = Date.now()
 
@@ -903,7 +1057,7 @@ async function main() {
         // 10 000-diagram profile.
         await stopAndWait(server, 'server')
         const profileName = args.suite === 'offline-copy' ? 'offline' : 'smoke'
-        const seed = spawnSync(process.execPath, [tsx, 'scripts/seed-performance.ts', '--profile', profileName, '--org-id', paulOrg, '--name', FIXTURE_NAME], {
+        const seed = spawnSync(process.execPath, [tsx, 'scripts/seed-performance.ts', '--profile', profileName, `--org-id=${paulOrg}`, '--name', FIXTURE_NAME], {
           cwd: SERVER_DIR, env: { ...process.env, DATABASE_URL, PERFORMANCE_SEED: 'on' }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
         })
         writeFileSync(path.join(logDir, 'seed-performance.log'), `${seed.stdout}\n${seed.stderr}`)
@@ -912,7 +1066,7 @@ async function main() {
         if (rows.length !== 1) throw new Error(`expected one landscape named ${FIXTURE_NAME}, found ${rows.length}`)
         fixture = { landscapeId: rows[0].id, versionId: rows[0].default_version_id }
         server = startServer()
-        await waitFor('server (after seed)', httpOk(`${SERVER}/api/ready`), 180_000, server)
+        await serverReady('server (after seed)', server)
       }
       if ((args.suite === 'visibility' && args.arm !== 'fixture') || args.suite === 'switch-down' || args.suite === 'registry-concurrency' || args.suite === 'ordinary-concurrency' || args.suite === 'doc-fields-concurrency' || args.suite === 'version-copy') ordinary = await seedOrdinaryLandscape(db, paul)
       if (args.suite === 'resurrection') {
@@ -924,7 +1078,20 @@ async function main() {
         await stopAndWait(server, 'server')
         Object.assign(serverEnv, { COMPACTION_WORKSPACE_ALLOWLIST: `${ordinary.landscapeId}/${ordinary.versionId}` })
         server = startServer()
-        await waitFor('server (compaction allow-list)', httpOk(`${SERVER}/api/ready`), 180_000, server)
+        await serverReady('server (compaction allow-list)', server)
+      }
+      if (args.suite === 'seed-written') {
+        offlineWorkspaces.seedWritten = {
+          object: await seedForkedEntities(db, paul, 'object', SEED_WRITTEN_ENTITIES),
+          connection: await seedForkedEntities(db, paul, 'connection', SEED_WRITTEN_ENTITIES),
+        }
+        await stopAndWait(server, 'server')
+        Object.assign(serverEnv, {
+          COMPACTION_WORKSPACE_ALLOWLIST: Object.values(offlineWorkspaces.seedWritten)
+            .flatMap((ws) => [`${ws.landscapeId}/${ws.versionId}`, `${ws.landscapeId}/${ws.nextVersionId}`]).join(','),
+        })
+        server = startServer()
+        await serverReady('server (compaction allow-list)', server)
       }
       if (args.suite === 'rotated-promotion' || args.suite === 'rotated-ordinary') {
         const rotated = []
@@ -939,7 +1106,7 @@ async function main() {
           AM_ORDINARY_HEAD_ROTATION_MAX_CHANGES: ROTATION_MAX_CHANGES,
         })
         server = startServer()
-        await waitFor('server (ordinary head rotation on)', httpOk(`${SERVER}/api/ready`), 180_000, server)
+        await serverReady('server (ordinary head rotation on)', server)
       }
       if (args.suite === 'ledger-ref') {
         // the landscape the debt is left in, and the one a
@@ -974,17 +1141,25 @@ async function main() {
     const clients = await builds
     for (const built of clients) {
       if (built.code !== 0) throw new Error(`vite build (${built.name}) failed (see ${path.relative(ROOT, logDir)}/vite-build-${built.name}.log)`)
-      startChild(`vite-${built.name}`, process.execPath, [viteBin, 'preview', '--outDir', built.outDir, '--port', built.port, '--strictPort'], {
+      const preview = startChild(`vite-${built.name}`, process.execPath, [viteBin, 'preview', '--outDir', built.outDir, '--port', built.port, '--strictPort'], {
         cwd: ROOT, logDir, env: { ...built.flags, NODE_ENV: 'development' },
       })
-      await waitFor(`vite preview (${built.name})`, httpOk(`http://localhost:${built.port}/`), 120_000)
+      // Our build's page, byte for byte: every build names its own ports, so
+      // another run's client has other asset names.
+      const page = readFileSync(path.join(built.outDir, 'index.html'), 'utf8')
+      await waitFor(`vite preview (${built.name})`, async () => {
+        const url = `http://localhost:${built.port}/`
+        const response = await fetch(url)
+        if (await response.text() !== page) throw new ForeignServerError(`another client answers on ${url}: two runs share this port`)
+        return response.ok
+      }, 120_000, preview)
     }
     timings.clientMs = Date.now() - phase
     console.log(`[summary-e2e] stack up; logs in ${path.relative(ROOT, logDir)}/`)
 
     // the switch-down suite stops and restarts THIS server.
     let controlUrl = null
-    if (args.suite === 'switch-down' || args.suite === 'registry-concurrency' || args.suite === 'version-copy' || args.suite === 'offline-copy' || args.suite === 'ledger-ref') {
+    if (CONTROL_SUITES.includes(args.suite)) {
       const running = () => server.exitCode === null && server.signalCode === null
       control = await startServerControl(PORTS.control, {
         // Idempotent both ways: a stop of a stopped server, or a start of a
@@ -1000,7 +1175,7 @@ async function main() {
           if (running()) return { ms: 0, alreadyRunning: true }
           const at = Date.now()
           server = startServer()
-          await waitFor('server (restart)', httpOk(`${SERVER}/api/ready`), 180_000, server)
+          await serverReady('server (restart)', server)
           return { ms: Date.now() - at }
         },
       })
@@ -1335,6 +1510,14 @@ async function main() {
         DATABASE_URL,
         E2E_LEDGER_REF_OBSERVATIONS: path.join(logDir, 'ledger-ref-observations.jsonl'),
       }, LEDGER_REF_TESTS))
+    } else if (args.suite === 'seed-written') {
+      verdicts.push(await runSpec('seed-written', {
+        E2E_BOOT_URL: bfsUrl,
+        E2E_SUMMARY_SPEC: 'seed-written-fields.spec.ts',
+        E2E_SEED_WRITTEN_WORKSPACES: JSON.stringify(offlineWorkspaces.seedWritten),
+        E2E_SEED_WRITTEN_OBSERVATIONS: path.join(logDir, 'seed-written-observations.jsonl'),
+        E2E_SEED_WRITTEN_IMAGE: process.env.SUMMARY_E2E_CLIENT_ROOT ? 'before' : 'after',
+      }, SEED_WRITTEN_TESTS))
     } else if (args.suite === 'resurrection') {
       verdicts.push(await runSpec('resurrection', {
         E2E_BOOT_URL: bfsUrl,

@@ -16,6 +16,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { guardIdleClientErrors } from '../db/poolErrorGuard.js'
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from './isolatedSchema.js'
+import { installPlacementGroupSchema } from './placementGroupSchema.js'
 import { ensureSyncCellOwnershipSchema } from '../syncCells/ownership.js'
 import { ensurePlacementProposerSchema } from '../syncCells/placementProposerSchema.js'
 import { placementProposerConfig, type ProposerConfig } from '../syncCells/placementProposerConfig.js'
@@ -23,7 +24,7 @@ import { placementProposerGrants } from '../syncCells/placementProposerRole.js'
 import { readPlacementProposerSnapshot, type ProposerSnapshot } from '../syncCells/placementProposerSnapshot.js'
 import type { PlacementObservation } from '../syncCells/placementHysteresis.js'
 
-export const PROPOSER_FIXTURE_TOPOLOGY = 'v1.ce1461953e2b8ac2|2|v1|mode=placed|reserved='
+export const PROPOSER_FIXTURE_TOPOLOGY = 'v1.e49bb6c60e8bf816|2|v1|mode=placed|reserved='
 
 /** Synthetic catalogue/claim/content rows, using the shipped ownership and
  * proposer DDL. Not an Automerge boot or a certificate of six hours elapsed.
@@ -61,6 +62,7 @@ export async function createPlacementProposerFixture(connectionString: string, n
         status TEXT NOT NULL, PRIMARY KEY(landscape_id,version_id));
     `)
     await ensureSyncCellOwnershipSchema(db.pool)
+    await installPlacementGroupSchema(db.pool)
     const client = await db.pool.connect()
     let destroy = false
     try {
@@ -98,11 +100,11 @@ export async function createPlacementProposerFixture(connectionString: string, n
       await db.pool.query(`INSERT INTO orgs VALUES ('org','active');
         INSERT INTO landscapes(id,tier,org_id) VALUES ('subject','standard','org'),('one','standard','org'),
           ('two','standard','org'),('three','standard','org');
-        INSERT INTO versions(id,landscape_id,kind) VALUES ('s1','subject','version'),
-          ('s2','subject','draft'),('s3','subject','version'),
-          ('one-v','one','version'),('two-v','two','version'),('three-v','three','version');
+        INSERT INTO versions(id,landscape_id,kind,parent_version_id) VALUES ('s1','subject','version',NULL),
+          ('s2','subject','draft','s1'),('s3','subject','version',NULL),
+          ('one-v','one','version',NULL),('two-v','two','version',NULL),('three-v','three','version',NULL);
         INSERT INTO workspace_placement(landscape_id,version_id,partition,topology_generation)
-          SELECT landscape_id,id,CASE WHEN id='s3' THEN 1 ELSE 0 END,'v1.ce1461953e2b8ac2' FROM versions;
+          SELECT landscape_id,id,CASE WHEN id='s3' THEN 1 ELSE 0 END,'v1.e49bb6c60e8bf816' FROM versions;
         INSERT INTO workspace_claim_coverage(landscape_id,version_id,covered,protocol)
           SELECT landscape_id,id,true,1 FROM versions;
         INSERT INTO automerge_document_workspace(document_id,landscape_id,version_id)

@@ -14,6 +14,7 @@
 
 import { useModelStore, getDiagramIndex } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
+import { LOWER_CONNECTION_ID_PREFIX } from '../diagrams/lowerRouting'
 import type { DraftChange, DraftConflict } from './api'
 
 /**
@@ -70,6 +71,13 @@ export function focusChange(change: DraftChange | DraftConflict): boolean {
       if (!change.diagramId) return false
       const isGroup = idx.groupToDiagramIds.has(change.id)
       go(change.diagramId, () => (isGroup ? model.selectGroup(change.id) : model.selectObjects([change.id])))
+      return true
+    }
+    case 'route': {
+      // change.id is the connection's id, or the pair of ends of a derived one.
+      if (!change.diagramId) return false
+      const id = change.id.includes('→') ? `${LOWER_CONNECTION_ID_PREFIX}${change.id}` : change.id
+      go(change.diagramId, () => model.selectConnection(id))
       return true
     }
     case 'flow':

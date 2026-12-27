@@ -63,7 +63,32 @@
         "container": "L2 · Container",
         "component": "L3 · Component"
       },
-      "mintShortfall": "{{count}} of the imported items could not reserve a synchronization id, so they were created with a temporary one. They are here — keep this tab open for a few seconds, and reload the page if any of them are missing afterwards."
+      "mintShortfall": "{{count}} of the imported items could not reserve a synchronization id, so they were created with a temporary one. They are here — keep this tab open for a few seconds, and reload the page if any of them are missing afterwards.",
+      "server": {
+        "bannerTitle": "Import",
+        "phase": {
+          "queued": "Waiting to start…",
+          "parsing": "Reading the DSL…",
+          "layout": "Laying out the diagrams",
+          "writing": "Writing the model",
+          "projecting": "Indexing for the views",
+          "done": "Done"
+        },
+        "count": "{{done}} / {{total}}",
+        "applied": "Imported — {{count}} diagrams",
+        "appliedIndexing": "Imported — indexing is finishing",
+        "failed": "The import failed",
+        "layoutFallbacks": "{{count}} diagram(s) used the fallback layout.",
+        "closeHint": "The import runs on the server: you can close this window, its progress stays in the banner.",
+        "alreadyRunning": "An import is already running in this workspace. Wait for it to finish before importing another one — its progress is below. Nothing new was started.",
+        "waitOver": "The import you were waiting for has finished. Your pasted content is still here: you can import it now.",
+        "versionNotActive": "This version cannot take an import right now: its copy is still being prepared, or the copy failed. Nothing was started.",
+        "queueOff": "The server is not running imports right now.",
+        "importLocally": "Import in this tab instead",
+        "startFailed": "The import could not be started: {{message}}",
+        "offline": "The server cannot be reached, so the import was not sent. Try again once you are back online.",
+        "unresolved": "This workspace’s version is not known yet. Wait for it to finish loading, then try again."
+      }
     },
     "settings": {
       "title": "Settings",
@@ -115,6 +140,7 @@
         "removeFailed": "The offline copy could not be removed.",
         "cancelled": "The download was paused at its last durable page.",
         "busyElsewhere": "Another tab is already downloading this version.",
+        "outdatedCopy": "This copy no longer matches the server's data. It stays available until it is replaced.",
         "quotaPaused": "The last complete copy remains available. Free browser storage, then resume from the last durable page.",
         "insufficientStorage": "This browser cannot safely store the complete version. Required: {{required}}; safe cache budget: {{available}}.",
         "phases": {

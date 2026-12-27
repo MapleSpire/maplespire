@@ -31,6 +31,7 @@ import {
   ArrowLeft,
   ChevronRight,
   FileInput,
+  FolderGit2,
   FilePlus2,
   Loader2,
 } from 'lucide-react'
@@ -40,9 +41,11 @@ import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useDraftsStore } from '../../stores/draftsStore'
 import { useAuthStore } from '../../stores/authStore'
 import { ChangesDropdown } from '../drafts/ChangesDropdown'
+import { GitSyncModal } from '../git/GitSyncModal'
 import { ImportModal } from '../modals/ImportModal'
 import { cn } from '../../lib/utils'
 import { undoHistory } from '../../lib/history/undoHistory'
+import { UndoNotice } from './UndoNotice'
 import { isMacPlatform, shortcutLabel } from './canvasShortcuts'
 
 /** Theme shop button visibility in the pill — hidden for now, the shop itself is intact. */
@@ -148,6 +151,7 @@ export function EditorToolPill({ editReady = true }: EditorToolPillProps) {
   const [addMenuStep, setAddMenuStep] = useState<'choices' | 'draft'>('choices')
   const [draftName, setDraftName] = useState('')
   const [importOpen, setImportOpen] = useState(false)
+  const [gitOpen, setGitOpen] = useState(false)
   const addMenuRef = useRef<HTMLDivElement>(null)
 
   const closeAddMenu = useCallback(() => {
@@ -206,6 +210,7 @@ export function EditorToolPill({ editReady = true }: EditorToolPillProps) {
 
   return (
     <>
+    <UndoNotice />
     <div className="absolute left-1/2 top-3.5 z-30 flex -translate-x-1/2 items-center gap-1 rounded-[15px] border border-line bg-surface-100 p-1.5 shadow-xl">
       {tools.map(({ mode, Icon, title }) => (
         <button
@@ -453,6 +458,21 @@ export function EditorToolPill({ editReady = true }: EditorToolPillProps) {
                       <span className="block text-[12px] font-semibold text-fg">{t('diagramChrome.toolPill.addMenu.importTitle')}</span>
                       <span className="mt-0.5 block text-[10.5px] leading-4 text-fg-subtle">{t('diagramChrome.toolPill.addMenu.importSubtitle')}</span>
                     </button>
+                    <button
+                      data-testid="add-git-option"
+                      type="button"
+                      onClick={() => {
+                        closeAddMenu()
+                        setGitOpen(true)
+                      }}
+                      className="group col-span-2 flex items-center gap-2.5 rounded-[10px] border border-transparent p-2.5 text-left transition-all hover:-translate-y-0.5 hover:border-line hover:bg-surface-50 hover:shadow-sm"
+                    >
+                      <FolderGit2 className="h-[18px] w-[18px] shrink-0 text-accent" />
+                      <span>
+                        <span className="block text-[12px] font-semibold text-fg">{t('gitSync.menuTitle')}</span>
+                        <span className="mt-0.5 block text-[10.5px] leading-4 text-fg-subtle">{t('gitSync.menuSubtitle')}</span>
+                      </span>
+                    </button>
                   </div>
                 </div>
               </>
@@ -520,6 +540,7 @@ export function EditorToolPill({ editReady = true }: EditorToolPillProps) {
       </div>
     </div>
     <ImportModal open={importOpen} onClose={() => setImportOpen(false)} />
+    {gitOpen && <GitSyncModal onClose={() => setGitOpen(false)} />}
     </>
   )
 }

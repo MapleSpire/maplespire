@@ -55,12 +55,13 @@ test.describe('dependencies page — edit a shape', () => {
     await editObjectNameDesc(page, newName, newDesc)
 
     await expect.poll(async () => (await serverObject(page, win.id))?.name, { timeout: 30_000 }).toBe(newName)
-    expect((await serverObject(page, win.id))?.description).toBe(newDesc)
+    // The panel's compact field is `shortDescription`; `description` is the detailed one.
+    expect((await serverObject(page, win.id))?.shortDescription).toBe(newDesc)
 
     await reloadBootApp(page)
     const srv2 = await serverObject(page, win.id)
     expect(srv2?.name).toBe(newName)
-    expect(srv2?.description).toBe(newDesc)
+    expect(srv2?.shortDescription).toBe(newDesc)
     // win.id is in the active diagram, so it's resident again after reload.
     await expect.poll(async () => (await storeObject(page, win.id))?.name, { timeout: 15_000 }).toBe(newName)
   })

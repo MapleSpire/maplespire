@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { Queryable } from './types.js'
+import { readHistoryMark } from './changeFeed.js'
 import type { WorkspaceKey } from './projector.js'
 import {
   decodeReadModelCursor,
@@ -389,7 +390,15 @@ export async function roObjectCachePage(
   db: Queryable,
   key: WorkspaceKey,
   opts: { after?: string | null; limit?: number } = {},
-): Promise<{ projectionGeneration: number; items: ObjectCacheInput[]; nextCursor: string | null; total?: number }> {
+): Promise<{
+  projectionGeneration: number
+  /** The history mark of `projectionGeneration`, on the FIRST page only —
+   * the one a complete download starts from and verifies against. */
+  mark?: string | null
+  items: ObjectCacheInput[]
+  nextCursor: string | null
+  total?: number
+}> {
   const limit = Math.min(500, Math.max(1, Number.isFinite(opts.limit) ? Math.floor(opts.limit!) : 500))
   const queryHash = readModelQueryHash({
     kind: 'object-cache', landscapeId: key.landscapeId, versionId: key.versionId,
@@ -451,6 +460,7 @@ export async function roObjectCachePage(
   ])
   return {
     projectionGeneration: generation,
+    ...(after ? {} : { mark: await readHistoryMark(db, key, generation) }),
     items: page.map(mapObjectCacheRow),
     nextCursor: rows.length > limit && last
       ? encodeReadModelCursor({ kind: 'object-cache', queryHash, sortOrder: Number(last.sort_order), id: last.id })

@@ -1,0 +1,242 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "deploymentNodes" : [ {
+      "containerInstances" : [ {
+        "containerId" : "2",
+        "deploymentGroups" : [ "Default" ],
+        "environment" : "Live",
+        "id" : "6",
+        "instanceId" : 1,
+        "properties" : {
+          "structurizr.dsl.identifier" : "webappInstance"
+        },
+        "relationships" : [ {
+          "destinationId" : "7",
+          "id" : "8",
+          "linkedRelationshipId" : "4",
+          "sourceId" : "6"
+        } ],
+        "tags" : "Container Instance"
+      }, {
+        "containerId" : "3",
+        "deploymentGroups" : [ "Default" ],
+        "environment" : "Live",
+        "id" : "7",
+        "instanceId" : 1,
+        "properties" : {
+          "structurizr.dsl.identifier" : "dbInstance"
+        },
+        "tags" : "Container Instance"
+      } ],
+      "environment" : "Live",
+      "id" : "5",
+      "instances" : "1",
+      "name" : "Deployment Node",
+      "properties" : {
+        "structurizr.dsl.identifier" : "dn"
+      },
+      "tags" : "Element,Deployment Node"
+    } ],
+    "softwareSystems" : [ {
+      "containers" : [ {
+        "documentation" : { },
+        "id" : "2",
+        "name" : "Web Application",
+        "properties" : {
+          "structurizr.dsl.identifier" : "webapp"
+        },
+        "relationships" : [ {
+          "destinationId" : "3",
+          "id" : "4",
+          "sourceId" : "2",
+          "tags" : "Relationship"
+        } ],
+        "tags" : "Element,Container,UI"
+      }, {
+        "documentation" : { },
+        "id" : "3",
+        "name" : "Database Schema",
+        "properties" : {
+          "structurizr.dsl.identifier" : "db"
+        },
+        "tags" : "Element,Container,DB"
+      } ],
+      "documentation" : { },
+      "id" : "1",
+      "name" : "Software System",
+      "properties" : {
+        "structurizr.dsl.identifier" : "ss"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    },
+    "deploymentViews" : [ {
+      "animations" : [ {
+        "elements" : [ "5", "6" ],
+        "order" : 1
+      }, {
+        "elements" : [ "7" ],
+        "order" : 2,
+        "relationships" : [ "8" ]
+      } ],
+      "elements" : [ {
+        "id" : "5",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "6",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "environment" : "Live",
+      "generatedKey" : true,
+      "key" : "Deployment-001",
+      "name" : "Deployment View: Software System - Live",
+      "order" : 1,
+      "relationships" : [ {
+        "id" : "8"
+      } ],
+      "softwareSystemId" : "1"
+    }, {
+      "animations" : [ {
+        "elements" : [ "5", "6" ],
+        "order" : 1
+      }, {
+        "elements" : [ "7" ],
+        "order" : 2,
+        "relationships" : [ "8" ]
+      } ],
+      "elements" : [ {
+        "id" : "5",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "6",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "environment" : "Live",
+      "generatedKey" : true,
+      "key" : "Deployment-002",
+      "name" : "Deployment View: Software System - Live",
+      "order" : 2,
+      "relationships" : [ {
+        "id" : "8"
+      } ],
+      "softwareSystemId" : "1"
+    }, {
+      "animations" : [ {
+        "elements" : [ "5", "6" ],
+        "order" : 1
+      }, {
+        "elements" : [ "7" ],
+        "order" : 2,
+        "relationships" : [ "8" ]
+      } ],
+      "elements" : [ {
+        "id" : "5",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "6",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "environment" : "Live",
+      "generatedKey" : true,
+      "key" : "Deployment-003",
+      "name" : "Deployment View: Software System - Live",
+      "order" : 3,
+      "relationships" : [ {
+        "id" : "8"
+      } ],
+      "softwareSystemId" : "1"
+    }, {
+      "animations" : [ {
+        "elements" : [ "5", "6" ],
+        "order" : 1
+      }, {
+        "elements" : [ "7" ],
+        "order" : 2,
+        "relationships" : [ "8" ]
+      } ],
+      "elements" : [ {
+        "id" : "5",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "6",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "environment" : "Live",
+      "generatedKey" : true,
+      "key" : "Deployment-004",
+      "name" : "Deployment View: Software System - Live",
+      "order" : 4,
+      "relationships" : [ {
+        "id" : "8"
+      } ],
+      "softwareSystemId" : "1"
+    }, {
+      "animations" : [ {
+        "elements" : [ "5", "6" ],
+        "order" : 1
+      }, {
+        "elements" : [ "7" ],
+        "order" : 2,
+        "relationships" : [ "8" ]
+      } ],
+      "elements" : [ {
+        "id" : "5",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "6",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "environment" : "Live",
+      "generatedKey" : true,
+      "key" : "Deployment-005",
+      "name" : "Deployment View: Software System - Live",
+      "order" : 5,
+      "relationships" : [ {
+        "id" : "8"
+      } ],
+      "softwareSystemId" : "1"
+    } ]
+  }
+}

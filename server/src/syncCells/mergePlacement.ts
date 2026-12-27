@@ -13,10 +13,10 @@
 // GNU Affero General Public License for more details.
 
 import type { WorkspaceKey } from '../rbac/docScope.js'
+import { MergeTwoOwnersError, requireMergeOwners, type MergeOwnersQuery } from './mergeOwners.js'
 import {
   requireWriteAuthority,
   WriteAuthorityUnavailableError,
-  type WriteAuthority,
   type WriteAuthorityOwnership,
 } from './writeAuthority.js'
 
@@ -34,7 +34,9 @@ import {
  *
  *   1. Take the authority for the PARENT — the workspace `applyMerge` claims
  *      its documents into — BEFORE the root loop. A refusal here is genuinely
- *      atomic, because nothing has run.
+ *      atomic, because nothing has run. For a draft still to be merged, the
+ *      DRAFT must be here too (`mergeOwners.ts`): its content is what gets
+ *      merged, and a cell that does not hold it reads an old copy.
  *   2. Walk `[draft, parent]` and let each half's root be repaired. The DRAFT
  *      comes first, which is why the rotation witness is OR-ed rather than
  *      assigned: a witness set only by the last iteration would report "nothing
@@ -60,17 +62,23 @@ import {
 export type MergeHalf = 'draft' | 'parent'
 
 export interface MergePlacementRefusal {
-  status: 503
-  retryAfterSeconds: string
+  /** 409 only for two owners: waiting changes nothing, so no `Retry-After`. */
+  status: 503 | 409
+  retryAfterSeconds: string | null
   body: {
     error: string
-    retryable: true
+    code?: string
+    retryable: boolean
     /** `'nothing'`, or what step 2 durably wrote before this refusal fired. */
     wrote: string
   }
 }
 
 export interface MergePlacementOptions {
+  db: MergeOwnersQuery
+  /** Is the draft still to be merged? One already merged, discarded or being
+   *  prepared has its own answer, whoever holds it. */
+  draftActive: boolean
   /** `null` is the boot window; `requireWriteAuthority` answers `warming-up`. */
   ownership: WriteAuthorityOwnership | null
   landscapeId: string
@@ -87,6 +95,8 @@ export interface MergePlacementOptions {
    *  when it published a fresh root and swapped `versions.root_url` — not when
    *  it merely returned a healthy one. */
   ensureCanonicalRoot: (key: WorkspaceKey, url: string, observe: { onRotated: () => void }) => Promise<unknown>
+  /** A root was rotated: the caller keeps it for a refusal that comes later. */
+  onRotated?: (half: MergeHalf) => void
   /** Emitted when a root was rotated on a workspace this cell does NOT own.
    *  Reported, never refused — see `sync.cell.merge_root_rotated_unowned` at the
    *  call site for why refusing is not available to us. */
@@ -104,9 +114,28 @@ export interface MergePlacementOptions {
  */
 export async function placeMergeWrite(options: MergePlacementOptions): Promise<MergePlacementRefusal | null> {
   const { landscapeId, draftId, parentVersionId } = options
-  const authority: WriteAuthority | null = parentVersionId
-    ? requireWriteAuthority(options.ownership, { landscapeId, versionId: parentVersionId })
-    : null
+  let stillHeld = (): boolean => true
+  if (parentVersionId) {
+    const parent = { landscapeId, versionId: parentVersionId }
+    try {
+      if (options.draftActive) {
+        const owners = await requireMergeOwners({
+          db: options.db, ownership: options.ownership, parent, draft: { landscapeId, versionId: draftId },
+        })
+        stillHeld = () => owners.lost() === null
+      } else {
+        const authority = requireWriteAuthority(options.ownership, parent)
+        stillHeld = () => authority.stillHeld()
+      }
+    } catch (error) {
+      if (!(error instanceof MergeTwoOwnersError)) throw error
+      return {
+        status: 409,
+        retryAfterSeconds: null,
+        body: { error: error.message, code: error.code, retryable: false, wrote: 'nothing' },
+      }
+    }
+  }
 
   let rotated: MergeHalf | null = null
   for (const versionId of [draftId, parentVersionId].filter((id): id is string => Boolean(id))) {
@@ -120,6 +149,7 @@ export async function placeMergeWrite(options: MergePlacementOptions): Promise<M
         // erase a draft-side rotation the moment the parent iteration ran
         // cleanly — reporting "nothing written" for the case that needs it.
         rotated ??= half
+        options.onRotated?.(half)
         if (options.ownership?.enabled && !options.ownership.owns(key)) {
           options.onUnownedRotation?.({ half, key })
         }
@@ -127,18 +157,21 @@ export async function placeMergeWrite(options: MergePlacementOptions): Promise<M
     })
   }
 
-  if (!authority || authority.stillHeld()) return null
+  if (stillHeld()) return null
   return {
     status: 503,
     retryAfterSeconds: '1',
     body: {
       error: 'workspace owner changed while the merge was being prepared',
       retryable: true,
-      wrote: rotated === null
-        ? 'nothing'
-        : `a ${rotated} workspace root was rotated before this refusal`,
+      wrote: wroteBeforeRefusal(rotated),
     },
   }
+}
+
+/** What a merge refused after the root loop must say it wrote. */
+export function wroteBeforeRefusal(rotated: MergeHalf | null): string {
+  return rotated === null ? 'nothing' : `a ${rotated} workspace root was rotated before this refusal`
 }
 
 /**
@@ -152,15 +185,20 @@ export async function placeMergeWrite(options: MergePlacementOptions): Promise<M
  * `classifyWorkspaceRefusal` the same way: `owns() = false` yields 503 +
  * `retryable`.
  *
- * `wrote: 'nothing'` is unqualified here, and that is a property of WHERE the
- * throw comes from: step 1 of `placeMergeWrite`, before the root loop.
+ * Thrown by step 1 of `placeMergeWrite`, nothing has been written. Thrown by
+ * `applyMerge`, which asks again, a root may have been rotated in between: the
+ * caller passes what it saw.
  */
-export function writeAuthorityRefusal(error: WriteAuthorityUnavailableError): MergePlacementRefusal & {
+export function writeAuthorityRefusal(
+  error: WriteAuthorityUnavailableError,
+  rotated: MergeHalf | null = null,
+): MergePlacementRefusal & {
+  retryAfterSeconds: string
   body: { reason: string }
 } {
   return {
     status: 503,
     retryAfterSeconds: error.retryable ? '2' : '1',
-    body: { error: error.message, reason: error.reason, retryable: true, wrote: 'nothing' },
+    body: { error: error.message, reason: error.reason, retryable: true, wrote: wroteBeforeRefusal(rotated) },
   }
 }

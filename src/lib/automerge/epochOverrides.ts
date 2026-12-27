@@ -15,6 +15,7 @@
 import { apiFetch } from '../api/http'
 import { API_BASE } from '../api/base'
 import { withWorkspaceParams } from '../modelQuery/workspaceParams'
+import type { MemberRowValue, MissingDiagram } from './entityIntents'
 
 /**
  * RE-APPLYING OVERRIDDEN OFFLINE EDITS —
@@ -85,6 +86,72 @@ const STORE_COLLECTIONS: Record<string, OverrideCollection> = {
 export const UNDOABLE_OVERRIDE_COLLECTIONS: ReadonlySet<OverrideCollection> = new Set(['objects', 'connections', 'groups'])
 export const RECREATABLE_OVERRIDE_COLLECTIONS = UNDOABLE_OVERRIDE_COLLECTIONS
 
+/**
+ * A row that offers an object DELETE back to its author. The
+ * user deleted the object while the default moved; the new version holds
+ * connections to it the user never saw, so the delete was held instead of
+ * applied (`planEntityIntentReplay`). `lateValue` is a {@link HeldDeleteValue}.
+ * Re-applied: the object goes, with every connection of the new version that
+ * touches it (none left hanging). Discarded: the object stays.
+ * Rule A, `changed`: held, for an object or a connection, because
+ * someone changed it since, or another tab typed in it: in doubt it stays.
+ */
+export const HELD_DELETE_REASON = 'delete-held'
+
+export interface HeldDeleteValue {
+  connections: Array<{ id: string; fromId: string; toId: string; label?: string }>
+  /** The connections the user had not deleted themselves. */
+  unseen: string[]
+  changed?: true
+}
+
+export function heldDeleteOf(row: OverrideRow): HeldDeleteValue | null {
+  if (row.reason !== HELD_DELETE_REASON) return null
+  const value = row.lateValue as Partial<HeldDeleteValue> | null
+  const connections = Array.isArray(value?.connections)
+    ? value.connections.filter((c): c is HeldDeleteValue['connections'][number] =>
+      !!c && typeof c.id === 'string' && typeof c.fromId === 'string' && typeof c.toId === 'string')
+    : []
+  const unseen = Array.isArray(value?.unseen) ? value.unseen.filter((id): id is string => typeof id === 'string') : []
+  return { connections, unseen, ...(value?.changed === true ? { changed: true as const } : {}) }
+}
+
+/**
+ * An object or a connection created offline is in this version's
+ * model, but the diagram its author put it on is not (deleted by a colleague,
+ * or created offline too). `lateValue` is a {@link MissingDiagram}. Its path
+ * names no store collection, so nothing can re-apply it (`unsupported`): the
+ * row says which diagram is missing, and discarding acknowledges it.
+ */
+export const MISSING_DIAGRAM_REASON = 'diagram-missing'
+export const MISSING_DIAGRAM_PATH = 'placements'
+
+export function missingDiagramOf(row: OverrideRow): MissingDiagram | null {
+  if (row.reason !== MISSING_DIAGRAM_REASON) return null
+  const value = row.lateValue as Partial<MissingDiagram> | null
+  const text = (v: unknown): string => (typeof v === 'string' ? v : '')
+  return { diagramId: text(value?.diagramId), diagramName: text(value?.diagramName), entityName: text(value?.entityName) }
+}
+
+/**
+ * Something the user put on, or took off, a diagram while the
+ * default moved, that the new version contradicts. `lateValue` is a
+ * {@link MemberRowValue}. Re-applied: done on that diagram, as a gesture of
+ * now, with the connections that leave with it. Discarded: the diagram stays.
+ */
+export const MEMBER_REASON = 'diagram-member'
+export const MEMBER_PATH = 'members'
+export const MEMBER_COLLECTIONS = { objectIds: 'objects', connectionIds: 'connections', groupIds: 'groups' } as const
+
+export function memberOf(row: OverrideRow): MemberRowValue | null {
+  if (row.reason !== MEMBER_REASON) return null
+  const value = row.lateValue as MemberRowValue | null
+  return value && MEMBER_COLLECTIONS[value.list] ? value : null
+}
+
+/** What the current version no longer has room for: said, never re-applied. */
+const MEMBER_SAID_ONLY: ReadonlySet<string> = new Set(['end-off', 'entity-deleted'])
+
 /** Rebuild a value the server rendered JSON-safe (`renderValue`) as the plain
  * value the store holds: the store keeps strings, numbers and plain
  * structures — an `ImmutableString` is a string to it, a date its ISO text. */
@@ -152,6 +219,8 @@ export interface ReplicaView {
   /** The diagram whose comments and flows the replica holds (the window
    * holds the open diagram's alone). Absent: unknown, nothing is inferred. */
   activeDiagramId?: string | null
+  /** What a diagram lists now, when this tab can tell. */
+  members?(diagramId: string): Record<MemberRowValue['list'], readonly string[]> | undefined
 }
 
 export type RowStatus =
@@ -183,13 +252,28 @@ export function rowStatuses(rows: readonly OverrideRow[], replica: ReplicaView):
   const deletedEndpointRows = new Map<string, string>()
   for (const row of rows) {
     const t = overrideTarget(row)
-    if (t && t.field.length === 0 && (t.collection === 'objects' || t.collection === 'groups')) deletedEndpointRows.set(t.entityId, row.id)
+    // (A held DELETE is no re-creation: nothing can need it.)
+    if (t && t.field.length === 0 && row.reason !== HELD_DELETE_REASON
+      && (t.collection === 'objects' || t.collection === 'groups')) deletedEndpointRows.set(t.entityId, row.id)
   }
   const endpointExists = (id: string) => !!replica.entity('objects', id) || !!replica.entity('groups', id)
   for (const row of rows) {
+    const member = memberOf(row)
+    if (member && row.entityId) {
+      const listed = replica.members?.(member.diagramId)?.[member.list]
+      out.set(row.id, MEMBER_SAID_ONLY.has(member.why) ? { kind: 'unsupported' }
+        : listed && listed.includes(row.entityId) === member.present ? { kind: 'changed-since', now: null } : { kind: 'ready' })
+      continue
+    }
     const t = overrideTarget(row)
     if (!t) { out.set(row.id, { kind: 'unsupported' }); continue }
     const entity = replica.entity(t.collection, t.entityId)
+    if (row.reason === HELD_DELETE_REASON) {
+      // A held delete is ready while its object exists; gone (someone
+      // deleted it since), there is nothing left to delete.
+      out.set(row.id, entity ? { kind: 'ready' } : { kind: 'changed-since', now: null })
+      continue
+    }
     if (t.field.length === 0) {
       if (entity) { out.set(row.id, { kind: 'changed-since', now: entity }); continue }
       // a comment, flow, diagram, domain or ADR the current version
@@ -258,7 +342,8 @@ export interface EntityGroup {
 export function groupByEntity(rows: readonly OverrideRow[]): EntityGroup[] {
   const groups = new Map<string, EntityGroup>()
   for (const row of rows) {
-    const t = overrideTarget(row)
+    const member = memberOf(row)
+    const t = member && row.entityId ? { collection: MEMBER_COLLECTIONS[member.list], entityId: row.entityId } : overrideTarget(row)
     const key = t ? `${t.collection}:${t.entityId}` : `${String(row.path[0])}:${row.entityId ?? row.id}`
     let group = groups.get(key)
     if (!group) {
@@ -282,6 +367,11 @@ export interface ReapplyPlan {
   updates: Array<{ collection: OverrideCollection; id: string; patch: Record<string, unknown> }>
   /** Whole entities re-created (the current epoch deleted them). */
   recreate: Array<{ collection: OverrideCollection; entity: Record<string, unknown> }>
+  /** Objects deleted, each with the connections that go with it. */
+  deletes: Array<{ id: string; connectionIds: string[]; alone?: true }>
+  /** Members put on, or taken off, a diagram, each with the connections
+   * that leave with it. */
+  members: Array<{ rowId: string; id: string; value: MemberRowValue; connectionIds: string[] }>
 }
 
 /**
@@ -293,7 +383,7 @@ export function planReapply(
   rows: readonly OverrideRow[], checked: ReadonlySet<string>, replica: ReplicaView, batchId: string,
 ): ReapplyPlan {
   const statuses = rowStatuses(rows, replica)
-  const plan: ReapplyPlan = { batchId, reapplied: [], dismissed: [], pulled: [], updates: [], recreate: [] }
+  const plan: ReapplyPlan = { batchId, reapplied: [], dismissed: [], pulled: [], updates: [], recreate: [], deletes: [], members: [] }
   const patches = new Map<string, { collection: OverrideCollection; id: string; entity: Record<string, unknown>; fields: Set<string> }>()
   for (const row of rows) {
     if (!checked.has(row.id)) {
@@ -311,7 +401,20 @@ export function planReapply(
     // be resolved "reapplied" without being written (`restoreDeletedEntities`
     // skips it): pulled out instead.
     if (status.kind === 'needs' && !status.rowIds.every((id) => checked.has(id))) { plan.pulled.push(row.id); continue }
+    const member = memberOf(row)
+    if (member) {
+      plan.members.push({ rowId: row.id, id: row.entityId!, value: member, connectionIds: member.connections.map(({ id }) => id) })
+      plan.reapplied.push(row.id)
+      continue
+    }
     const t = overrideTarget(row)!
+    const held = heldDeleteOf(row)
+    if (held) {
+      plan.deletes.push(t.collection === 'connections' ? { id: t.entityId, connectionIds: [t.entityId], alone: true }
+        : { id: t.entityId, connectionIds: held.connections.map(({ id }) => id) })
+      plan.reapplied.push(row.id)
+      continue
+    }
     const late = plainOf(row.lateValue)
     if (t.field.length === 0) {
       plan.recreate.push({ collection: t.collection, entity: late as Record<string, unknown> })

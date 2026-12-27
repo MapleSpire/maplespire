@@ -92,7 +92,7 @@ suite('roDiagramRender (read model → render-ready diagram)', () => {
 
     const conns = render!.connections as { id: string; fromId: string; toId: string; kind?: string }[]
     // The direct edge (full data), and no roll-up beside it: deep rolls up to
-    // A→B, which the diagram already draws (saoe.dsl IncidentFlow, 2026-10-21).
+    // A→B, which the diagram already draws (pret.dsl IncidentFlow, 2026-10-21).
     expect(conns.find((c) => c.id === 'direct')?.kind).toBeUndefined()
     expect(conns.filter((c) => c.kind === 'lower')).toEqual([])
 

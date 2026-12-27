@@ -20,11 +20,13 @@ import {
   workspaceRefKey,
   type WorkspaceRef,
 } from '../automerge/workspace'
+import { appliedGeneration, copyLineage, isOlderBuildCopy, markGeneration } from './idbSchema'
 import type {
   CachedConnectionInput, CachedDiagramManifestInput, CachedModelEntityInput, ModelCacheWorkspaceMeta,
 } from './idbSchema'
-import { downloadWorkspaceForOffline } from './modelReadCacheBootstrap'
+import { dropReplacedCopies, publishPendingDocuments } from './modelReadCacheBootstrap'
 import { storeCopiedDiagramDocs, type CopiedDiagramDoc } from '../offline/copiedDiagramDocs'
+import { automaticReplacementStopped, replaceWorkspaceOfflineCopy } from '../offline/workspaceOfflineAvailability'
 import { isServerReadModelEnabled } from './tierFlag'
 import { getModelReadCacheWorker } from './workerClient'
 import { subscribeCurrentWorkspaceInvalidations } from './workspaceInvalidation'
@@ -66,6 +68,11 @@ interface ChangeFeedPage {
   nextGeneration: number
   hasMore: boolean
   resetRequired: boolean
+  /** Absent from an older server: the history mark at `nextGeneration`,
+   * and whether the mark this browser sent is in the server's history (null =
+   * it cannot tell). */
+  mark?: string | null
+  sameHistory?: boolean | null
 }
 
 interface ObjectByIdsPage {
@@ -153,24 +160,34 @@ const BEYOND_ANY_GENERATION = Number.MAX_SAFE_INTEGER
 /** The read model's current generation for a workspace — the baseline a
  *  consumer of `changedIdsSince` starts from. */
 export async function currentServerGeneration(workspace: WorkspaceRef, signal?: AbortSignal): Promise<number> {
+  return (await currentServerPoint(workspace, signal)).projectionGeneration
+}
+
+async function currentServerPoint(workspace: WorkspaceRef, signal?: AbortSignal, mark?: string | null): Promise<ChangeFeedPage> {
   const params = workspaceParams(workspace)
   params.set('afterGeneration', String(BEYOND_ANY_GENERATION))
+  if (mark) params.set('mark', mark)
   params.set('limit', '1')
   const page = await getJson<ChangeFeedPage>('/api/model/cache/changes', params, signal)
   if (!Number.isSafeInteger(page.projectionGeneration)) throw new Error('read model answered no generation')
-  return page.projectionGeneration
+  return page
 }
 
-function requireGeneration(actual: number, expected: number): void {
-  if (!Number.isFinite(actual) || actual < expected) {
-    throw new Error(`read-model cache endpoint is behind the change feed (${actual} < ${expected})`)
+/** What the reads of an increment must reach, and how far they went: the rows
+ * are read after the page, and the server may have moved on. */
+interface ReadPoint { atLeast: number; upTo: number }
+
+function requireGeneration(actual: number, point: ReadPoint): void {
+  if (!Number.isFinite(actual) || actual < point.atLeast) {
+    throw new Error(`read-model cache endpoint is behind the change feed (${actual} < ${point.atLeast})`)
   }
+  point.upTo = Math.max(point.upTo, actual)
 }
 
 async function fetchChangedObjects(
   workspace: WorkspaceRef,
   ids: string[],
-  expectedGeneration: number,
+  point: ReadPoint,
   signal?: AbortSignal,
 ): Promise<CachedModelEntityInput[]> {
   const result: CachedModelEntityInput[] = []
@@ -178,7 +195,7 @@ async function fetchChangedObjects(
     const params = workspaceParams(workspace)
     params.set('ids', batch.join(','))
     const page = await getJson<ObjectByIdsPage>('/api/model/cache/objects/by-ids', params, signal)
-    requireGeneration(page.projectionGeneration, expectedGeneration)
+    requireGeneration(page.projectionGeneration, point)
     result.push(...page.items.map((item) => ({
       ...item,
       payload: item.payload as unknown as C4Object | Group,
@@ -190,7 +207,7 @@ async function fetchChangedObjects(
 async function fetchChangedConnections(
   workspace: WorkspaceRef,
   ids: string[],
-  expectedGeneration: number,
+  point: ReadPoint,
   signal?: AbortSignal,
 ): Promise<CachedConnectionInput[]> {
   const result: CachedConnectionInput[] = []
@@ -198,7 +215,7 @@ async function fetchChangedConnections(
     const params = workspaceParams(workspace)
     params.set('ids', batch.join(','))
     const page = await getJson<ConnectionByIdsPage>('/api/model/cache/connections/by-ids', params, signal)
-    requireGeneration(page.projectionGeneration, expectedGeneration)
+    requireGeneration(page.projectionGeneration, point)
     result.push(...page.items.map((item) => ({
       ...item,
       connection: item.connection as unknown as Connection,
@@ -215,10 +232,10 @@ interface DiagramByIdsPage {
 async function fetchChangedDiagrams(
   workspace: WorkspaceRef,
   ids: string[],
-  expectedGeneration: number,
+  point: ReadPoint,
   signal?: AbortSignal,
-): Promise<CachedDiagramManifestInput[]> {
-  const result: CachedDiagramManifestInput[] = []
+): Promise<DiagramByIdsPage['items']> {
+  const result: DiagramByIdsPage['items'] = []
   for (const batch of chunks(ids, ID_BATCH)) {
     const params = workspaceParams(workspace)
     params.set('ids', batch.join(','))
@@ -226,9 +243,8 @@ async function fetchChangedDiagrams(
     // like the ones the download brought.
     params.set('include', 'docs')
     const page = await getJson<DiagramByIdsPage>('/api/model/cache/diagrams/by-ids', params, signal)
-    requireGeneration(page.projectionGeneration, expectedGeneration)
-    await storeFeedDiagramDocs(workspace, page.items, signal)
-    result.push(...page.items.map(({ doc: _doc, docDeferred: _deferred, ...manifest }) => manifest))
+    requireGeneration(page.projectionGeneration, point)
+    result.push(...page.items)
   }
   return result
 }
@@ -242,13 +258,22 @@ async function fetchChangedDiagrams(
  * answering the list, and only that diagram stays not-editable offline
  *. A cancellation still stops everything.
  */
-async function storeFeedDiagramDocs(
-  workspace: WorkspaceRef,
-  items: ReadonlyArray<CachedDiagramManifestInput & CopiedDiagramDoc & { docDeferred?: true }>,
-  signal?: AbortSignal,
-): Promise<void> {
+async function storeFeedDiagramDocs(items: ReadonlyArray<CopiedDiagramDoc>): Promise<void> {
   try {
     await storeCopiedDiagramDocs(items)
+  } catch (error) {
+    console.error('[model-read-cache] the DiagramDocs of a feed page were not stored; those diagrams are not editable offline', error)
+  }
+}
+
+/** With the documents too large to travel in a page, asked for one by one. */
+async function withDeferredDocs(
+  workspace: WorkspaceRef,
+  items: DiagramByIdsPage['items'],
+  signal?: AbortSignal,
+): Promise<DiagramByIdsPage['items']> {
+  const result = [...items]
+  try {
     for (const item of items) {
       if (!item.docDeferred) continue
       throwIfAborted(signal)
@@ -256,12 +281,13 @@ async function storeFeedDiagramDocs(
       params.set('ids', item.diagramId)
       params.set('include', 'docs')
       const alone = await getJson<DiagramByIdsPage>('/api/model/cache/diagrams/by-ids', params, signal)
-      await storeCopiedDiagramDocs(alone.items.filter((one) => one.diagramId === item.diagramId))
+      result.push(...alone.items.filter((one) => one.diagramId === item.diagramId))
     }
   } catch (error) {
     if (signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error
-    console.error('[model-read-cache] the DiagramDocs of a feed page were not stored; those diagrams are not editable offline', error)
+    console.error('[model-read-cache] the DiagramDocs of a feed page were not read; those diagrams are not editable offline', error)
   }
+  return result
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -280,9 +306,9 @@ function throwIfAborted(signal?: AbortSignal): void {
 async function refreshAllDiagramManifests(
   workspace: WorkspaceRef,
   workspaceKey: string,
-  expectedGeneration: number,
+  point: ReadPoint,
   signal?: AbortSignal,
-): Promise<{ upserted: CachedDiagramManifestInput[]; deleted: string[] }> {
+): Promise<{ upserted: CachedDiagramManifestInput[]; deleted: string[]; gained: DiagramByIdsPage['items'] }> {
   const worker = getModelReadCacheWorker()
   const before = new Set((await worker.listDiagramManifestIds({ workspaceKey }, signal)).ids)
   const upserted: CachedDiagramManifestInput[] = []
@@ -293,17 +319,17 @@ async function refreshAllDiagramManifests(
     params.set('limit', String(UPSERT_BATCH))
     if (after) params.set('after', after)
     const page: DiagramCachePageResponse = await getJson<DiagramCachePageResponse>('/api/model/cache/diagrams', params, signal)
-    requireGeneration(page.projectionGeneration, expectedGeneration)
+    requireGeneration(page.projectionGeneration, point)
     upserted.push(...page.items)
     after = page.nextCursor
     if (!after) break
   }
   const seen = new Set(upserted.map((item) => item.diagramId))
-  const gained = upserted.filter((item) => !before.has(item.diagramId)).map((item) => item.diagramId)
+  const gainedIds = upserted.filter((item) => !before.has(item.diagramId)).map((item) => item.diagramId)
   // Only the documents the copy lacks: a known diagram's document is already
   // in the local store (layout drift after the copy is a known limit).
-  if (gained.length) await fetchChangedDiagrams(workspace, gained, expectedGeneration, signal)
-  return { upserted, deleted: [...before].filter((id) => !seen.has(id)) }
+  const gained = await fetchChangedDiagrams(workspace, gainedIds, point, signal)
+  return { upserted, gained, deleted: [...before].filter((id) => !seen.has(id)) }
 }
 
 interface DiagramCachePageResponse {
@@ -315,7 +341,7 @@ interface DiagramCachePageResponse {
 async function fetchAdjacentConnections(
   workspace: WorkspaceRef,
   endpointIds: string[],
-  expectedGeneration: number,
+  point: ReadPoint,
   signal?: AbortSignal,
 ): Promise<CachedConnectionInput[]> {
   const byId = new Map<string, CachedConnectionInput>()
@@ -327,7 +353,7 @@ async function fetchAdjacentConnections(
       params.set('limit', String(UPSERT_BATCH))
       if (after) params.set('after', after)
       const page = await getJson<ConnectionByIdsPage>('/api/model/cache/connections/by-endpoints', params, signal)
-      requireGeneration(page.projectionGeneration, expectedGeneration)
+      requireGeneration(page.projectionGeneration, point)
       for (const item of page.items) {
         const connection = item.connection as unknown as Connection
         byId.set(connection.id, { ...item, connection })
@@ -363,13 +389,24 @@ async function upsertConnectionBatches(
   }
 }
 
+/** One tab writes its rows at a time: two of them read at different moments, and
+ * the older rows must not land over the newer ones. Only local writes are made
+ * under it, so nobody waits for a network. */
+async function withIncrementLock<T>(
+  workspaceKey: string, signal: AbortSignal | undefined, write: () => Promise<T>,
+): Promise<T> {
+  if (typeof navigator === 'undefined' || !navigator.locks?.request) return write()
+  return navigator.locks.request(`maplespire:offline-increment:${workspaceKey}`, { signal }, write)
+}
+
 async function applyChangePage(
   workspace: WorkspaceRef,
   meta: ModelCacheWorkspaceMeta,
   page: ChangeFeedPage,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<ModelCacheWorkspaceMeta | null> {
   const workspaceKey = workspaceRefKey(workspace)
+  const point: ReadPoint = { atLeast: page.nextGeneration, upTo: page.projectionGeneration }
   const objectActions = coalesce(page.events, 'objects')
   const connectionActions = coalesce(page.events, 'connections')
   const diagramActions = coalesce(page.events, 'diagrams')
@@ -381,15 +418,17 @@ async function applyChangePage(
   // manifest instead of the exact path (`refreshAllDiagramManifests`).
   const diagramsReset = page.events.some((event) => isRealReset(event) && event.kind === 'reset' && event.scope === 'diagrams')
   const [objects, changedConnections, adjacentConnections, exactDiagrams, refreshed] = await Promise.all([
-    fetchChangedObjects(workspace, objectUpsertIds, page.nextGeneration, signal),
-    fetchChangedConnections(workspace, connectionUpsertIds, page.nextGeneration, signal),
-    fetchAdjacentConnections(workspace, [...objectActions.keys()], page.nextGeneration, signal),
-    diagramsReset ? Promise.resolve([]) : fetchChangedDiagrams(workspace, diagramUpsertIds, page.nextGeneration, signal),
+    fetchChangedObjects(workspace, objectUpsertIds, point, signal),
+    fetchChangedConnections(workspace, connectionUpsertIds, point, signal),
+    fetchAdjacentConnections(workspace, [...objectActions.keys()], point, signal),
+    diagramsReset ? Promise.resolve([]) : fetchChangedDiagrams(workspace, diagramUpsertIds, point, signal),
     diagramsReset
-      ? refreshAllDiagramManifests(workspace, workspaceKey, page.nextGeneration, signal)
+      ? refreshAllDiagramManifests(workspace, workspaceKey, point, signal)
       : Promise.resolve(null),
   ])
-  const diagrams = refreshed ? refreshed.upserted : exactDiagrams
+  const diagrams = refreshed
+    ? refreshed.upserted
+    : exactDiagrams.map(({ doc: _doc, docDeferred: _deferred, ...manifest }) => manifest)
 
   const returnedObjectIds = new Set(objects.map((item) => item.id))
   const returnedConnectionIds = new Set(changedConnections.map((item) => item.connection.id))
@@ -413,54 +452,148 @@ async function applyChangePage(
   const connectionById = new Map<string, CachedConnectionInput>()
   for (const item of adjacentConnections) connectionById.set(item.connection.id, item)
   for (const item of changedConnections) connectionById.set(item.connection.id, item)
-  await upsertObjectBatches(workspaceKey, meta.activeGeneration, objects, signal)
-  await upsertConnectionBatches(workspaceKey, meta.activeGeneration, [...connectionById.values()], signal)
-  for (const batch of chunks(diagrams, UPSERT_BATCH)) {
-    await getModelReadCacheWorker().upsertDiagramManifests(
-      { workspaceKey, generation: meta.activeGeneration, items: batch }, signal)
-  }
-  await getModelReadCacheWorker().deleteEntities({
-    workspaceKey,
-    generation: meta.activeGeneration,
-    objectIds: [...objectDeletes],
-    connectionIds: [...connectionDeletes],
-    diagramIds: [...diagramDeletes],
-    // A render this cache built offline is a function of the rows and
-    // manifests just changed, at the same generation: it must be rebuilt.
-    dropRenders: objectActions.size + connectionActions.size + diagramActions.size > 0,
-  }, signal)
-  // Commit last. A crash before this line replays harmlessly; a committed
-  // generation therefore always means every cache mutation is durable.
-  await getModelReadCacheWorker().commitServerGeneration({
-    workspaceKey,
-    serverGeneration: page.nextGeneration,
-  }, signal)
+  const documents = await withDeferredDocs(workspace, refreshed?.gained ?? exactDiagrams, signal)
+  // The rows just read may be newer than the page. Say how far they go before the
+  // first one is written: interrupted after it, the copy holds rows its committed
+  // generation does not tell of, from a point a restored server may not have.
+  const now = await currentServerPoint(workspace, signal, page.mark)
+  // Restored while the rows were being read: nothing is written, the next poll
+  // compares again.
+  if (now.sameHistory === false || now.projectionGeneration < point.upTo) return null
+  const mark = now.mark ?? page.mark
+  const committed = await withIncrementLock(workspaceKey, signal, async () => {
+    const { accepted } = await getModelReadCacheWorker().announceIncrement({
+      workspaceKey, activeGeneration: meta.activeGeneration, from: appliedGeneration(meta), readMark: copyLineage(meta)?.mark, readUpTo: now.projectionGeneration, ...(mark ? { mark } : {}),
+    }, signal)
+    if (!accepted) return null
+    await storeFeedDiagramDocs(documents)
+    await upsertObjectBatches(workspaceKey, meta.activeGeneration, objects, signal)
+    await upsertConnectionBatches(workspaceKey, meta.activeGeneration, [...connectionById.values()], signal)
+    for (const batch of chunks(diagrams, UPSERT_BATCH)) {
+      await getModelReadCacheWorker().upsertDiagramManifests(
+        { workspaceKey, generation: meta.activeGeneration, items: batch }, signal)
+    }
+    await getModelReadCacheWorker().deleteEntities({
+      workspaceKey,
+      generation: meta.activeGeneration,
+      objectIds: [...objectDeletes],
+      connectionIds: [...connectionDeletes],
+      diagramIds: [...diagramDeletes],
+      // A render this cache built offline is a function of the rows and
+      // manifests just changed, at the same generation: it must be rebuilt.
+      dropRenders: objectActions.size + connectionActions.size + diagramActions.size > 0,
+    }, signal)
+    // Commit last. A crash before this line replays harmlessly; a committed
+    // generation therefore always means every cache mutation is durable.
+    return getModelReadCacheWorker().commitServerGeneration({
+      workspaceKey,
+      serverGeneration: page.nextGeneration,
+      activeGeneration: meta.activeGeneration,
+    }, signal)
+  })
+  if (!committed) return null
   notifyModelIndexChanged({ objectIds: [...objectActions.keys()], connectionIds: [...connectionActions.keys()] })
+  return committed
+}
+
+/**
+ * The copy belongs to another history than the server's — a restored
+ * backup, a read model started again. Its numbers mean nothing there, so no
+ * increment may be applied to it.
+ *
+ * `meta` was read BEFORE the request: on one history generations only grow, so
+ * a server answering a lower one has gone back. Generation 0 is a server that
+ * has projected nothing yet, and proves nothing.
+ */
+function copyIsOutdated(meta: ModelCacheWorkspaceMeta, page: ChangeFeedPage): boolean {
+  const lineage = copyLineage(meta)
+  return lineage?.outdatedSince !== undefined
+    || page.sameHistory === false
+    || (page.projectionGeneration > 0
+      && page.projectionGeneration < Math.max(meta.serverGeneration, lineage?.readUpTo ?? 0))
+}
+
+/** How long after a failed replacement the feed tries it again by itself. */
+const REPLACEMENT_RETRY_MS = 5 * 60_000
+
+/** Replaces a copy that stays readable meanwhile. Each attempt may download it
+ * whole, for nothing when there is no room for two copies or when the server
+ * moves faster than the download: failures are spaced. One that the server can
+ * still complete goes on from its last page, at once. */
+async function replaceCopy(
+  workspace: WorkspaceRef, meta: ModelCacheWorkspaceMeta, page: ChangeFeedPage, signal?: AbortSignal,
+): Promise<void> {
+  if (automaticReplacementStopped(meta.workspaceKey)) return
+  const job = meta.offlineDownload
+  const resumes = job?.status === 'interrupted' && job.serverGeneration === page.projectionGeneration
+  // A date in the future is a clock set back since: it says nothing.
+  const age = Date.now() - (job?.updatedAt ?? 0)
+  if (job && job.status !== 'running' && !resumes && age >= 0 && age < REPLACEMENT_RETRY_MS) return
+  await replaceWorkspaceOfflineCopy({ signal, workspace })
 }
 
 async function runPoll(workspace: WorkspaceRef, signal?: AbortSignal): Promise<void> {
   if (!isServerReadModelEnabled()) return
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return
   const workspaceKey = workspaceRefKey(workspace)
   const statuses = await getModelReadCacheWorker().storageStatus({ workspaceKey }, signal)
   let meta = statuses[0]
   // Partial working sets are refreshed opportunistically by their bounded API
   // reads. The durable feed is only promised for an explicit complete copy.
   if (!meta || !meta.pinned || meta.coverage !== 'full') return
+  // First: putting documents in place needs room, which these rows take.
+  await dropReplacedCopies(workspaceKey)
+  // Offline too: the copy is complete, only its documents are not in place.
+  meta = await publishPendingDocuments(meta)
+  // Another tab may have removed it meanwhile.
+  if (!meta.pinned || meta.coverage !== 'full') return
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return
 
   for (let pageIndex = 0; pageIndex < 100_000; pageIndex += 1) {
+    const olderBuild = isOlderBuildCopy(meta)
+    const mark = copyLineage(meta)?.mark
+    const from = appliedGeneration(meta)
     const params = workspaceParams(workspace)
-    params.set('afterGeneration', String(meta.serverGeneration))
+    params.set('afterGeneration', String(from))
     params.set('limit', String(FEED_LIMIT))
+    if (mark) params.set('mark', mark)
     const page = await getJson<ChangeFeedPage>('/api/model/cache/changes', params, signal)
-    if (page.resetRequired || page.events.some((event) => isRealReset(event) && event.kind === 'reset' && event.scope === 'all')) {
-      await downloadWorkspaceForOffline({ signal, workspace })
+    if (copyIsOutdated(meta, page)) {
+      if (page.projectionGeneration <= 0) return
+      const { marked } = await getModelReadCacheWorker().markCopyOutdated(
+        { workspaceKey, activeGeneration: meta.activeGeneration }, signal)
+      // Not marked: another tab has replaced it. The next poll reads the new one.
+      if (marked) await replaceCopy(workspace, meta, page, signal)
       return
     }
-    if (!page.events.length) return
-    await applyChangePage(workspace, meta, page, signal)
-    meta = { ...meta, serverGeneration: page.nextGeneration }
-    if (!page.hasMore) return
+    if (page.resetRequired || page.events.some((event) => isRealReset(event) && event.kind === 'reset' && event.scope === 'all')) {
+      try {
+        await replaceCopy(workspace, meta, page, signal)
+      } finally {
+        // Its changes cannot be followed one by one: not replaced, it is out of
+        // date. Replaced, this names a copy that is not the active one any more.
+        await getModelReadCacheWorker().markCopyOutdated({ workspaceKey, activeGeneration: meta.activeGeneration })
+      }
+      return
+    }
+    if (!page.events.length) {
+      if (olderBuild) {
+        // Replaced, not adopted, and not called out of date: that is not known.
+        // Only once caught up: until its replacement succeeds, it is followed.
+        if (page.projectionGeneration > 0) await replaceCopy(workspace, meta, page, signal)
+      } else if (page.mark && page.nextGeneration === from
+        && (!mark || (page.sameHistory === true && markGeneration(mark) < from))) {
+        // A copy without the mark of the point it is at takes it: a server may
+        // have given none for a while.
+        await getModelReadCacheWorker().announceIncrement({
+          workspaceKey, activeGeneration: meta.activeGeneration, from, readMark: mark, readUpTo: from, mark: page.mark,
+        }, signal)
+      }
+      return
+    }
+    const active = meta.activeGeneration
+    const applied = await applyChangePage(workspace, meta, page, signal)
+    if (!applied || applied.activeGeneration !== active || !(page.hasMore || olderBuild)) return
+    meta = applied
   }
   throw new Error('read-model change feed exceeded its safety page limit')
 }

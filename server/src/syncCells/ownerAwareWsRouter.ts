@@ -14,16 +14,19 @@
 
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
+import { setTimeout as pause } from 'node:timers/promises'
 import type { WorkspaceKey } from '../rbac/docScope.js'
 import { rejectUpgrade } from '../auth/wsAuth.js'
 import { workspacePartition } from './assignment.js'
 import type { SyncCellOwnerRoute } from './ownership.js'
+import type { RouterCellPool } from './routerCellPool.js'
 import {
   proxyWorkspaceUpgrade,
   type ProxiedWorkspaceTunnel,
   type UpgradeSocket,
 } from './upgradeProxy.js'
 import { WorkspaceDirectoryLoadingError } from './workspaceDirectory.js'
+import { PlacementGroupUnknownError } from './placementGroup.js'
 import { WorkspacePlacementLoadingError } from './workspacePlacement.js'
 import { parseWorkspaceRoute } from './workspaceRoute.js'
 import { createRouterMetrics, type RouterAdmissionOutcome, type RouterMetricsSnapshot } from './routerMetrics.js'
@@ -42,6 +45,8 @@ export interface OwnerAwareWsRouterOptions {
   resolveOwner: (partition: number) => Promise<SyncCellOwnerRoute | null>
   /** Re-reads placement after a cell refused a routed upgrade; never rejects. */
   refreshPlacement: () => Promise<void>
+  /** The addresses the HTTP relay uses too: no resolution per connection. */
+  addresses?: Pick<RouterCellPool, 'lookupFor' | 'unreached'>
   proxyUpgrade?: typeof proxyWorkspaceUpgrade
   ownerRecheckMs?: number
   ownerRouteCacheMs?: number
@@ -54,6 +59,7 @@ export interface OwnerAwareWsRouterOptions {
  * with the one it has: PostgreSQL being down must not hold the browser for the
  * pool's whole connection timeout. */
 const PLACEMENT_REFRESH_WAIT_MS = 1_000
+const DRAIN_SLICE_MS = 50
 
 async function waitAtMost(work: Promise<void>, milliseconds: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -86,7 +92,7 @@ function sameOwner(left: SyncCellOwnerRoute | null, right: SyncCellOwnerRoute): 
 
 /** The refused upgrade needs an answer newer than the one it was sent with, so
  * this one has no cache; refusals that arrive together share one read. */
-function createFreshOwnerResolver(
+export function createFreshOwnerResolver(
   resolveOwner: (partition: number) => Promise<SyncCellOwnerRoute | null>,
 ): (partition: number) => Promise<SyncCellOwnerRoute | null> {
   const inFlight = new Map<number, Promise<SyncCellOwnerRoute | null>>()
@@ -249,13 +255,29 @@ export class OwnerRouteTunnelTracker {
     }
   }
 
-  stop(): Promise<void> {
-    this.stopped = true
-    this.dirty = false
+  private abortPending(): void {
     for (const entries of this.pending.values()) {
       for (const entry of entries) entry.abort()
     }
     this.pending.clear()
+  }
+
+  /** Closes what is open in equal slices over `spreadMs`: closed together, every
+   * browser would come back together. The owners go on being followed. */
+  async drain(spreadMs: number): Promise<void> {
+    this.abortPending()
+    const tunnels = [...this.active.values()].flatMap((entries) => [...entries])
+    const size = Math.ceil(tunnels.length * DRAIN_SLICE_MS / Math.max(spreadMs, DRAIN_SLICE_MS))
+    for (let from = 0; from < tunnels.length; from += size) {
+      if (from > 0) await pause(DRAIN_SLICE_MS)
+      for (const { tunnel } of tunnels.slice(from, from + size)) tunnel.close(1012, 'Router stopping')
+    }
+  }
+
+  stop(): Promise<void> {
+    this.stopped = true
+    this.dirty = false
+    this.abortPending()
     for (const entries of this.active.values()) {
       for (const entry of entries) entry.tunnel.close(1012, 'Router stopping')
     }
@@ -266,7 +288,13 @@ export class OwnerRouteTunnelTracker {
 
 export type OwnerAwareWsUpgradeHandler = (
   (request: IncomingMessage, socket: Duplex, head: Buffer) => Promise<void>
-) & { reconcileOwners(): Promise<void>; stop(): Promise<void>; metricsSnapshot(): RouterMetricsSnapshot }
+) & {
+  reconcileOwners(): Promise<void>
+  /** Before `stop`: accepts nothing more and closes the tunnels over `spreadMs`. */
+  drain(spreadMs: number): Promise<void>
+  stop(): Promise<void>
+  metricsSnapshot(): RouterMetricsSnapshot
+}
 
 function canonicalizeWorkspaceUrl(request: IncomingMessage, workspace: WorkspaceKey): void {
   const url = new URL(request.url ?? '/automerge', 'http://sync.invalid')
@@ -394,7 +422,8 @@ export function createOwnerAwareWsUpgradeHandler(options: OwnerAwareWsRouterOpti
       }))
       return outcome
     } catch (error) {
-      if (error instanceof WorkspaceDirectoryLoadingError || error instanceof WorkspacePlacementLoadingError) {
+      if (error instanceof WorkspaceDirectoryLoadingError || error instanceof WorkspacePlacementLoadingError
+        || error instanceof PlacementGroupUnknownError) {
         // Reported by the refresh that failed, not once per browser.
         rejectUpgrade(upgradeSocket, 503, 1)
         return 'rejected'
@@ -429,6 +458,8 @@ export function createOwnerAwareWsUpgradeHandler(options: OwnerAwareWsRouterOpti
           advertiseUrl: owner.advertiseUrl ?? '',
           sourceCellId: sourceId,
           signal: pendingController.signal,
+          lookup: options.addresses?.lookupFor(owner.advertiseUrl ?? ''),
+          onUnreached: (since) => options.addresses?.unreached(owner.advertiseUrl ?? '', since),
           onConnected: (tunnel) => {
             unregisterPending()
             if (stopped || pendingController.signal.aborted || partitionOf(workspace, options.partitionCount) !== partition) {
@@ -467,6 +498,10 @@ export function createOwnerAwareWsUpgradeHandler(options: OwnerAwareWsRouterOpti
   }) as OwnerAwareWsUpgradeHandler
   upgradeHandler.reconcileOwners = reconcileOwners
   upgradeHandler.metricsSnapshot = () => metrics.snapshot()
+  upgradeHandler.drain = (spreadMs) => {
+    stopped = true
+    return tracker.drain(spreadMs)
+  }
   upgradeHandler.stop = () => {
     if (stopFlight) return stopFlight
     stopped = true

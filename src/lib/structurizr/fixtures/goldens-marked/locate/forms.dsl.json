@@ -1,0 +1,301 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "customElements" : [ {
+      "id" : "3",
+      "metadata" : "Hardware",
+      "name" : "Custom",
+      "properties" : {
+        "maplespire.at.2" : "locate/forms.dsl:13"
+      },
+      "tags" : "Element"
+    } ],
+    "people" : [ {
+      "id" : "1",
+      "name" : "No block",
+      "properties" : {
+        "maplespire.at.0" : "locate/forms.dsl:10"
+      },
+      "tags" : "Element,Person"
+    }, {
+      "id" : "2",
+      "name" : "Empty block",
+      "properties" : {
+        "structurizr.dsl.identifier" : "user",
+        "maplespire.at.1" : "locate/forms.dsl:11"
+      },
+      "relationships" : [ {
+        "description" : "Explicit, to this",
+        "destinationId" : "5",
+        "id" : "11",
+        "properties" : {
+          "maplespire.at.10" : "locate/forms.dsl:45"
+        },
+        "sourceId" : "2",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Reads",
+        "destinationId" : "6",
+        "id" : "16",
+        "properties" : {
+          "maplespire.at.14" : "locate/forms.dsl:57"
+        },
+        "sourceId" : "2",
+        "tags" : "Relationship",
+        "technology" : "A technology\non two lines"
+      }, {
+        "description" : "Last line of the model",
+        "destinationId" : "4",
+        "id" : "19",
+        "properties" : {
+          "maplespire.at.17" : "locate/forms.dsl:63"
+        },
+        "sourceId" : "2",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Person"
+    } ],
+    "properties" : {
+      "structurizr.groupSeparator" : "/"
+    },
+    "softwareSystems" : [ {
+      "description" : "Bare last word",
+      "documentation" : { },
+      "group" : "Outer/Inner",
+      "id" : "4",
+      "name" : "Grouped",
+      "properties" : {
+        "structurizr.dsl.identifier" : "shop",
+        "maplespire.at.3" : "locate/forms.dsl:17"
+      },
+      "tags" : "Element,Software System,retail"
+    }, {
+      "containers" : [ {
+        "description" : "Continued on the next line",
+        "documentation" : { },
+        "group" : "Containers",
+        "id" : "6",
+        "name" : "Payments web",
+        "properties" : {
+          "structurizr.dsl.identifier" : "bank.web",
+          "maplespire.at.5" : "locate/forms.dsl:24"
+        },
+        "relationships" : [ {
+          "destinationId" : "7",
+          "id" : "13",
+          "properties" : {
+            "maplespire.at.12" : "locate/forms.dsl:52"
+          },
+          "sourceId" : "6",
+          "tags" : "Relationship"
+        } ],
+        "tags" : "Element,Container",
+        "technology" : "Java"
+      }, {
+        "description" : "First \"quoted\" line\nSecond line",
+        "documentation" : { },
+        "group" : "Containers",
+        "id" : "7",
+        "name" : "Text block, no block",
+        "properties" : {
+          "structurizr.dsl.identifier" : "bank.api",
+          "maplespire.at.6" : "locate/forms.dsl:27"
+        },
+        "relationships" : [ {
+          "description" : "With an identifier",
+          "destinationId" : "10",
+          "id" : "14",
+          "properties" : {
+            "structurizr.dsl.identifier" : "named",
+            "maplespire.at.13" : "locate/forms.dsl:53"
+          },
+          "sourceId" : "7",
+          "tags" : "Relationship,Async",
+          "technology" : "HTTPS"
+        }, {
+          "description" : "With an identifier",
+          "destinationId" : "9",
+          "id" : "15",
+          "linkedRelationshipId" : "14",
+          "sourceId" : "7",
+          "technology" : "HTTPS"
+        } ],
+        "tags" : "Element,Container"
+      }, {
+        "description" : "Ends with \\",
+        "documentation" : { },
+        "group" : "Containers",
+        "id" : "8",
+        "name" : "Text block that cannot take a mark",
+        "properties" : {
+          "structurizr.dsl.identifier" : "bank.store"
+        },
+        "tags" : "Element,Container"
+      }, {
+        "components" : [ {
+          "description" : "->",
+          "documentation" : { },
+          "id" : "10",
+          "name" : "Run",
+          "properties" : {
+            "structurizr.dsl.identifier" : "bank.jobs.run",
+            "maplespire.at.9" : "locate/forms.dsl:42"
+          },
+          "tags" : "Element,Component,{,}",
+          "technology" : "="
+        } ],
+        "description" : "{",
+        "documentation" : { },
+        "group" : "Containers",
+        "id" : "9",
+        "name" : "Text block, then a block",
+        "properties" : {
+          "structurizr.dsl.identifier" : "bank.jobs",
+          "maplespire.at.8" : "locate/forms.dsl:34"
+        },
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "group" : "Outer",
+      "id" : "5",
+      "name" : "Has properties",
+      "properties" : {
+        "structurizr.dsl.identifier" : "bank",
+        "owner" : "team \"A\"",
+        "maplespire.at.4" : "locate/forms.dsl:19"
+      },
+      "relationships" : [ {
+        "description" : "Implicit",
+        "destinationId" : "4",
+        "id" : "12",
+        "properties" : {
+          "sla" : "99",
+          "maplespire.at.11" : "locate/forms.dsl:46"
+        },
+        "sourceId" : "5",
+        "tags" : "Relationship,One"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "id" : "17",
+      "name" : "Named like a field",
+      "properties" : {
+        "structurizr.dsl.identifier" : "url",
+        "maplespire.at.15" : "locate/forms.dsl:61"
+      },
+      "relationships" : [ {
+        "description" : "Reads from",
+        "destinationId" : "4",
+        "id" : "18",
+        "properties" : {
+          "maplespire.at.16" : "locate/forms.dsl:62"
+        },
+        "sourceId" : "17",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Every way to write a declaration",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : {
+        "elements" : [ {
+          "shape" : "Box",
+          "tag" : "Element"
+        } ]
+      },
+      "terminology" : { }
+    },
+    "containerViews" : [ {
+      "elements" : [ {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "6",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "8",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "9",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalSoftwareSystemBoundariesVisible" : false,
+      "key" : "containers",
+      "name" : "Container View: Has properties",
+      "order" : 2,
+      "relationships" : [ {
+        "id" : "13"
+      }, {
+        "id" : "15"
+      }, {
+        "id" : "16"
+      } ],
+      "softwareSystemId" : "5"
+    } ],
+    "dynamicViews" : [ {
+      "elementId" : "5",
+      "elements" : [ {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "6",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalBoundariesVisible" : false,
+      "key" : "steps",
+      "name" : "Dynamic View: Has properties",
+      "order" : 3,
+      "relationships" : [ {
+        "description" : "Same shape as a relationship of the model",
+        "id" : "16",
+        "order" : "1",
+        "response" : false
+      } ]
+    } ],
+    "systemContextViews" : [ {
+      "elements" : [ {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "4",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "5",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "enterpriseBoundaryVisible" : true,
+      "key" : "context",
+      "name" : "System Context View: Has properties",
+      "order" : 1,
+      "relationships" : [ {
+        "id" : "11"
+      }, {
+        "id" : "12"
+      }, {
+        "id" : "19"
+      } ],
+      "softwareSystemId" : "5"
+    } ]
+  }
+}

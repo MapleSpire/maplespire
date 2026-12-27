@@ -1,0 +1,25 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : { },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "properties" : {
+        "plantuml.url" : "https://plantuml.com/plantuml"
+      },
+      "styles" : { },
+      "terminology" : { }
+    },
+    "imageViews" : [ {
+      "content" : "https://plantuml.com/plantuml/svg/SoWkIImgAStDuUAoAIwfp4cruohApozHgEPI00AdnEJizAByqhmKv_oS_28h1UKqCB3cgkMoqOUgvqhEIImkLl2jT0RHN0wfUIb0ym00",
+      "contentType" : "image/svg+xml",
+      "key" : "image",
+      "order" : 1
+    } ]
+  }
+}

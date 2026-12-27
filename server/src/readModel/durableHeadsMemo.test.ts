@@ -211,6 +211,7 @@ describe('prepareDocumentWatermarkProofs with a memo', () => {
     const query = async (sql: string) => {
       statements.push(sql)
       if (sql.includes('nextval')) return { rows: [{ w: '100' }] }
+      if (sql.includes('read_model_incomplete_documents')) return { rows: [] }
       if (sql.includes('octet_length')) return { rows: meta }
       return { rows: data }
     }
@@ -233,12 +234,12 @@ describe('prepareDocumentWatermarkProofs with a memo', () => {
     const decode = vi.spyOn(durableHeadsDecoder, 'decode')
     const miss = database(meta, rows)
     expect((await prepareDocumentWatermarkProofs(miss.db, [target('a')], memo)).durableHeadsById.get('a')).toEqual(f.heads1)
-    expect(miss.statements).toHaveLength(3)
+    expect(miss.statements).toHaveLength(4)
     expect(decode).toHaveBeenCalledTimes(1)
     expect(memo.size).toBe(1)
     const hit = database(meta, rows)
     expect((await prepareDocumentWatermarkProofs(hit.db, [target('a')], memo)).durableHeadsById.get('a')).toEqual(f.heads1)
-    expect(hit.statements).toHaveLength(2)
+    expect(hit.statements).toHaveLength(3)
     expect(decode).toHaveBeenCalledTimes(1)
   })
 

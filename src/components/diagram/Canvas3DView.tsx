@@ -23,6 +23,7 @@ import { useSkinStore } from '../../stores/skinStore'
 import { useThemeStore } from '../../stores/themeStore'
 import { filterAndMergeDiagramData } from '../../lib/viewLayouts'
 import { parentLookup } from '../../lib/diagrams/objectScope'
+import { hasRoutes3d } from '../../lib/diagrams/lowerRouting'
 import { resolveTheme3d, themeFor3d } from '../../plugins/theme3d'
 import { resolveSceneDecor } from '../../canvas3d/decor/decorSpec'
 import { DecorPopover } from './DecorPopover'
@@ -393,10 +394,11 @@ export function Canvas3DView({
     }
   }, [active])
 
-  // Data / skin / selection / readonly follow the stores.
+  // Data / skin / selection / readonly follow the stores. `lowerRouting` holds
+  // the lines' routes: an edited bend changes nothing else in this list.
   useEffect(() => {
     if (ready) syncData()
-  }, [ready, syncData, objects, connections, groups, currentDiagram?.layouts, currentDiagram?.layouts3d])
+  }, [ready, syncData, objects, connections, groups, currentDiagram?.layouts, currentDiagram?.layouts3d, currentDiagram?.lowerRouting])
   useEffect(() => {
     if (ready && resolvedSkin) {
       sceneRef.current?.setSkin(resolvedSkin)
@@ -543,7 +545,7 @@ export function Canvas3DView({
           className={leftSidebarOpen && rightSidebarOpen ? 'max-lg:w-[222px] max-lg:justify-center' : undefined}
         >
           {!isReadonly && currentDiagramId && <DecorPopover diagramId={currentDiagramId} />}
-          {!isReadonly && currentDiagram?.layouts3d && (
+          {!isReadonly && (currentDiagram?.layouts3d || hasRoutes3d(currentDiagram?.lowerRouting)) && (
             <button
               data-testid="camera-align-2d"
               onClick={() => {

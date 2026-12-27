@@ -31,6 +31,8 @@ import {
   syncCellOwnershipMetricSamples,
   type SyncCellOwnershipConfig,
   type PlacementResolver,
+  OWNABLE_WORKSPACES_SQL,
+  OWNABLE_WORKSPACES_WITH_GROUP_SQL,
 } from './ownership.js'
 
 class FakeRedis {
@@ -235,7 +237,7 @@ function fakePool(
         topologyValue = value
         return { rows: [{ value }], rowCount: 1 }
       }
-      if (text.includes('SELECT landscape_id, id FROM versions')) {
+      if (text === OWNABLE_WORKSPACES_SQL || text === OWNABLE_WORKSPACES_WITH_GROUP_SQL) {
         return { rows: workspaces }
       }
       if (text.includes('SELECT fencing_token FROM sync_workspace_ownership')) {
@@ -784,7 +786,7 @@ describe('SyncCellOwnershipCoordinator', () => {
         try {
           await expect(second.start()).rejects.toBeInstanceOf(SyncCellTopologyMismatchError)
           const contractCalls = send.mock.calls.map(([args]) => args).filter(args => args[0] === 'EVAL' && args[3] === 'test:sync-cell:topology')
-          const expected = secondMode === 'shadow' ? 'v1.ce1461953e2b8ac2|2' : 'v1.ce1461953e2b8ac2|2|v1|mode=placed|reserved='
+          const expected = secondMode === 'shadow' ? 'v1.e49bb6c60e8bf816|2' : 'v1.e49bb6c60e8bf816|2|v1|mode=placed|reserved='
           expect(contractCalls).toHaveLength(1)
           expect(contractCalls[0][4]).toBe(expected)
         } finally { send.mockRestore() }
@@ -812,7 +814,7 @@ describe('SyncCellOwnershipCoordinator', () => {
       expect(first.snapshot().topologyKeyCreatedAtBoot).toBe(true)
       await expect(second.start()).rejects.toMatchObject({
         name: 'SyncCellTopologyMismatchError',
-        durableContract: { expected: 'v1.ce1461953e2b8ac2|2|v1|mode=placed|reserved=', found: 'v1.ce1461953e2b8ac2|2' },
+        durableContract: { expected: 'v1.e49bb6c60e8bf816|2|v1|mode=placed|reserved=', found: 'v1.e49bb6c60e8bf816|2' },
       })
       expect(send).not.toHaveBeenCalled()
       expect(worker.acquired).toEqual([])
@@ -847,6 +849,9 @@ describe('SyncCellOwnershipCoordinator', () => {
       for (let index = 0; index < 1_000; index++) {
         const workspace = { landscapeId: `landscape-${index}`, versionId: `version-${index % 17}` }
         const expected = workspacePartition(workspace, 2)
+        // A workspace nobody read has no slot, rather than its own hash's.
+        expect([shadow.partitionFor(workspace), placed.partitionFor(workspace)]).toEqual([null, null])
+        for (const cell of [shadow, placed]) cell.placementGroups!.learn({ ...workspace, kind: 'version', group: null })
         expect(shadow.partitionFor(workspace)).toBe(expected)
         expect(placed.partitionFor(workspace)).toBe(expected)
         seen.add(expected)
@@ -881,8 +886,8 @@ describe('SyncCellOwnershipCoordinator', () => {
       await second.start()
       const firstSnapshot = first.snapshot()
       const secondSnapshot = second.snapshot()
-      expect(firstSnapshot).toMatchObject({ ready: true, partitionCount: 2, discoveredWorkspaceCount: 24, topologyKeyCreatedAtBoot: true, topologyGeneration: 'v1.ce1461953e2b8ac2' })
-      expect(secondSnapshot).toMatchObject({ ready: true, partitionCount: 2, discoveredWorkspaceCount: 24, topologyKeyCreatedAtBoot: false, topologyGeneration: 'v1.ce1461953e2b8ac2' })
+      expect(firstSnapshot).toMatchObject({ ready: true, partitionCount: 2, discoveredWorkspaceCount: 24, topologyKeyCreatedAtBoot: true, topologyGeneration: 'v1.e49bb6c60e8bf816' })
+      expect(secondSnapshot).toMatchObject({ ready: true, partitionCount: 2, discoveredWorkspaceCount: 24, topologyKeyCreatedAtBoot: false, topologyGeneration: 'v1.e49bb6c60e8bf816' })
       expect(firstSnapshot.partitionIndex).not.toBe(secondSnapshot.partitionIndex)
       expect(firstSnapshot.expectedWorkspaceCount + secondSnapshot.expectedWorkspaceCount).toBe(24)
       for (const row of workspaces) {
@@ -1845,6 +1850,21 @@ describe('SyncCellOwnershipCoordinator — workspace_version_created (hash mode)
       await expect.poll(() => coordinator.owns(CREATED_ELSEWHERE)).toBe(true)
     } finally {
       log.mockRestore()
+      await coordinator.stop()
+    }
+  })
+
+  it.each([[1, false], [2, true]])('placed mode, %i slot(s): creations are listened to, %s (a draft has no placement row)', async (partitionCount, expected) => {
+    const { coordinator, listens } = harness({ placementMode: 'placed', partitionCount })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await coordinator.start().catch(() => undefined)
+      await expect.poll(() => listens).toContain('LISTEN workspace_placement_changed')
+      expect(listens.includes('LISTEN workspace_version_created')).toBe(expected)
+    } finally {
+      log.mockRestore()
+      error.mockRestore()
       await coordinator.stop()
     }
   })

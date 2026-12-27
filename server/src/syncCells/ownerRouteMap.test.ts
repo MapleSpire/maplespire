@@ -74,6 +74,21 @@ describe('an earlier change owner routing from a timer sample', () => {
     } finally { next.resolve(new Map()); await map.stop() }
   })
 
+  it('says "too old" and "no owner" apart', async () => {
+    vi.useFakeTimers()
+    let clock = 0
+    const map = new OwnerRouteMap(async () => new Map([[0, A], [1, { ...A, partition: 1 }], [2, { ...B, partition: 2 }]]), ownerRouteMapConfig({}), vi.fn(), () => clock)
+    expect(map.sample(0)).toBeUndefined()
+    try {
+      await map.start()
+      expect(map.sample(0)).toEqual(A)
+      expect(map.sample(9)).toBeNull()
+      clock = 3_001
+      expect(map.sample(0)).toBeUndefined()
+      expect(map.sample(9)).toBeUndefined()
+    } finally { await map.stop() }
+  })
+
   it('expires a prior sample even while all later refreshes fail', async () => {
     vi.useFakeTimers()
     let clock = 0

@@ -816,6 +816,9 @@ export function evaluatePromotionPreconditions(facts: PromotionFacts): Promotion
         block('fsck-not-clean', `fsck skipped ${check}, so the durable write-head invariant was never established`)
       }
     }
+    if (!facts.fsck.checksRun.includes('stored-document-complete')) {
+      block('fsck-not-clean', 'fsck skipped stored-document-complete, so a stored document may be incomplete')
+    }
   }
 
   // ── 2. read model complete and SEALED ─────────────────────────────────────

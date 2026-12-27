@@ -23,6 +23,7 @@
 import { describe, expect, it } from 'vitest'
 import { route, routeErrorResponse } from './routeErrors.js'
 import { LifecycleApplyRefusedError } from './maintenance/lifecycleApplyLock.js'
+import { IncompleteStoredDocumentsError } from './readModel/arrivalWatermark.js'
 import { ReadModelCursorError } from './readModel/cursor.js'
 import {
   DocumentPermanentlyUnavailableError,
@@ -45,6 +46,14 @@ describe('routeErrorResponse', () => {
       status: 503,
       headers: { 'Retry-After': '2' },
       body: { error: 'document not available yet', retryable: true },
+    })
+  })
+
+  it('answers 503 with its own code for a workspace whose stored document is incomplete', () => {
+    expect(routeErrorResponse(new IncompleteStoredDocumentsError([]))).toEqual({
+      status: 503,
+      headers: { 'Retry-After': '30' },
+      body: { error: 'a stored document of this workspace is incomplete', code: 'document_history_incomplete', retryable: true },
     })
   })
 

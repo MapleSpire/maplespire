@@ -16,11 +16,19 @@
 import { parentPort } from 'node:worker_threads'
 import * as Automerge from '@automerge/automerge'
 import { decodeFailureResponse } from './durableDecodeFailure.mjs'
+import { inspectStoredRows } from './storedDocumentState.mjs'
 
 if (!parentPort) throw new Error('durable heads worker requires a parent port')
 const port = parentPort
-port.on('message', /** @param {{ id: number, documentId: string, bytes: Uint8Array, field?: string }} request */ request => {
+port.on('message', /** @param {{ id: number, documentId: string, bytes: Uint8Array, field?: string, inspect?: { rows: Array<{ key: string, length: number }>, aside: Array<{ key: string, data: Uint8Array }>, lost: string[] } }} request */ request => {
   try {
+    if (request.inspect) {
+      let at = 0
+      const rows = request.inspect.rows.map(({ key, length }) => ({ key, data: request.bytes.subarray(at, at += length) }))
+      const { heads, ...state } = inspectStoredRows(rows, request.inspect.aside, request.inspect.lost)
+      port.postMessage({ id: request.id, documentId: request.documentId, heads, state })
+      return
+    }
     const durable = Automerge.load(request.bytes)
     let heads
     /** @type {string | undefined} */
@@ -49,9 +57,8 @@ port.on('message', /** @param {{ id: number, documentId: string, bytes: Uint8Arr
     } finally {
       Automerge.free(durable)
     }
-    port.postMessage(json === undefined
-      ? { id: request.id, documentId: request.documentId, heads }
-      : { id: request.id, documentId: request.documentId, heads, json })
+    port.postMessage({ id: request.id, documentId: request.documentId, heads,
+      ...(json === undefined ? {} : { json }) })
   } catch (error) {
     // `refused`, `serialize` or `transient`, and whether the module
     // trapped — `durableDecodeFailure.mjs`, `decodeFailureResponse`.

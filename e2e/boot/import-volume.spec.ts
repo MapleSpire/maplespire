@@ -66,7 +66,7 @@
  *  - a generated 30-view DSL: twice the block. MEASURED against a mutant with
  *    the pre-provision removed — 15 minted and 15 RANDOM, both attempts — which
  *    is a real loss surface, rather than the margin of ONE that the repo's
- *    largest committed fixture happens to give (saoe parses to 15 diagrams
+ *    largest committed fixture happens to give (pret parses to 15 diagrams
  *    against 15 ids in hand).
  *
  * That mutant run is what makes this spec worth having: the witness volume

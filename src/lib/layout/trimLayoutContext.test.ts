@@ -24,27 +24,27 @@ import { mapWorkspace as mapJson } from '../structurizr/json/mapWorkspace'
 import { bestLayout, type LayoutContext } from './index'
 import { trimLayoutContext } from './graph'
 import type { Diagram } from '../../types'
-import saoe from '../structurizr/fixtures/saoe.dsl?raw'
+import pret from '../structurizr/fixtures/pret.dsl?raw'
 import bigBankJson from '../structurizr/fixtures/json/big-bank-plc.json?raw'
 
 describe('trimLayoutContext — the part of the model a layout worker is sent', () => {
   let n = 0
-  const dsl = mapWorkspace(parseWorkspace(saoe), { idFactory: () => `id${++n}` })
+  const dsl = mapWorkspace(parseWorkspace(pret), { idFactory: () => `id${++n}` })
   const json = mapJson(parseWorkspaceJson(bigBankJson))
   const cases: Array<[string, Diagram, LayoutContext]> = [
-    ...dsl.diagrams.map((d) => [`saoe/${d.name}`, d, { objects: dsl.objects, connections: dsl.connections, groups: dsl.groups }] as [string, Diagram, LayoutContext]),
+    ...dsl.diagrams.map((d) => [`pret/${d.name}`, d, { objects: dsl.objects, connections: dsl.connections, groups: dsl.groups }] as [string, Diagram, LayoutContext]),
     ...json.diagrams.filter((d) => /Deployment/.test(d.name)).map((d) =>
       [`big-bank/${d.name}`, d, { objects: json.objects, connections: json.connections, groups: json.groups, groupDepths: json.groupDepths }] as [string, Diagram, LayoutContext]),
   ]
 
   it('drops most of the model', () => {
-    // DiagramLevel2GAE keeps 20 of saoe's 101 objects and 21 of its 93
+    // DiagramLevel2FIC keeps 20 of pret's 101 objects and 21 of its 93
     // connections: its 6 shapes plus the descendants whose connections roll up
     // onto them (measured 2026-10-29). FSSystemContext used to be the example,
-    // but since view scoping follows C4 it shows SAOE Permis and the Azure
+    // but since view scoping follows C4 it shows PRET Livret and the Azure
     // infrastructure too, i.e. the two largest systems, and keeps 46/101 and
     // 60/93 — no longer a view that "drops most of the model".
-    const [, d, ctx] = cases.find(([name]) => name === 'saoe/DiagramLevel2GAE')!
+    const [, d, ctx] = cases.find(([name]) => name === 'pret/DiagramLevel2FIC')!
     const trimmed = trimLayoutContext(d, ctx)
     expect(trimmed.objects.length).toBeLessThan(ctx.objects.length / 2)
     expect(trimmed.connections.length).toBeLessThan(ctx.connections.length / 2)

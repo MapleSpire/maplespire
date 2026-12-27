@@ -14,64 +14,38 @@
 
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import path from 'node:path'
 import { test as base, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 
 export type Theme = 'light' | 'dark'
 
 const require = createRequire(import.meta.url)
 
+/** The font files the app serves for plain Latin text, with the weights of src/fonts.css. */
+const LATIN_FONTS = [
+  { family: 'Inter', weights: [400, 500, 600, 700], file: '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2' },
+  { family: 'JetBrains Mono', weights: [400, 500], file: '@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2' },
+]
+
 /**
- * The app loads Inter and JetBrains Mono from Google Fonts (index.html). A visual run must not
- * depend on the network or on whichever font version Google serves that day, so those two hosts
- * are answered locally from the `@fontsource` packages the repo already ships. Press Start 2P
- * (a theme-shop novelty font) is not part of the gallery and is left to fall back.
+ * The app's fonts as self-contained CSS, for a page that is NOT the app: an exported SVG names
+ * `Inter` and carries no font. Inside the app nothing is needed, it serves its own files.
  */
-const FONT_FILES: Record<string, { pkg: string; file: string; family: string; weight: number }> = {
-  'inter-400': { pkg: '@fontsource/inter', file: 'inter-latin-400-normal.woff2', family: 'Inter', weight: 400 },
-  'inter-500': { pkg: '@fontsource/inter', file: 'inter-latin-500-normal.woff2', family: 'Inter', weight: 500 },
-  'inter-600': { pkg: '@fontsource/inter', file: 'inter-latin-600-normal.woff2', family: 'Inter', weight: 600 },
-  'inter-700': { pkg: '@fontsource/inter', file: 'inter-latin-700-normal.woff2', family: 'Inter', weight: 700 },
-  'mono-400': { pkg: '@fontsource/jetbrains-mono', file: 'jetbrains-mono-latin-400-normal.woff2', family: 'JetBrains Mono', weight: 400 },
-  'mono-500': { pkg: '@fontsource/jetbrains-mono', file: 'jetbrains-mono-latin-500-normal.woff2', family: 'JetBrains Mono', weight: 500 },
-}
-
-function fontCss(): string {
-  return Object.entries(FONT_FILES)
-    .map(
-      ([id, f]) =>
-        `@font-face{font-family:'${f.family}';font-style:normal;font-weight:${f.weight};font-display:block;` +
-        `src:url(https://fonts.gstatic.com/__visual/${id}.woff2) format('woff2');}`,
+export function standaloneFontCss(): string {
+  return LATIN_FONTS.flatMap(({ family, weights, file }) => {
+    const data = readFileSync(require.resolve(file)).toString('base64')
+    return weights.map(
+      (weight) =>
+        `@font-face{font-family:'${family}';font-style:normal;font-weight:${weight};font-display:block;` +
+        `src:url(data:font/woff2;base64,${data}) format('woff2');}`,
     )
-    .join('\n')
-}
-
-const fontBytes = new Map<string, Buffer>()
-function fontFile(id: string): Buffer | null {
-  const f = FONT_FILES[id]
-  if (!f) return null
-  if (!fontBytes.has(id)) {
-    const pkgJson = require.resolve(`${f.pkg}/package.json`)
-    fontBytes.set(id, readFileSync(path.join(path.dirname(pkgJson), 'files', f.file)))
-  }
-  return fontBytes.get(id)!
+  }).join('\n')
 }
 
 /** CSS injected into every document: no transitions, no animations, no caret, no smooth scroll. */
 const FREEZE_CSS = `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}`
 
-/** Fonts, theme and frozen motion for one context. Call before the first navigation. */
+/** Theme and frozen motion for one context. Call before the first navigation. */
 export async function installDeterminism(context: BrowserContext, theme: Theme): Promise<void> {
-  await context.route('https://fonts.googleapis.com/**', (route) =>
-    route.fulfill({ status: 200, contentType: 'text/css', body: fontCss() }),
-  )
-  await context.route('https://fonts.gstatic.com/**', (route) => {
-    const id = /\/__visual\/([a-z0-9-]+)\.woff2$/.exec(route.request().url())?.[1]
-    const bytes = id ? fontFile(id) : null
-    return bytes
-      ? route.fulfill({ status: 200, contentType: 'font/woff2', body: bytes })
-      : route.abort()
-  })
   await context.addInitScript(
     ({ themeName, css }) => {
       try {

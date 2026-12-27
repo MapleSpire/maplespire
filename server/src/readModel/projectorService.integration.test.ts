@@ -144,8 +144,8 @@ suite('read-model projector wiring (in-process Automerge → Postgres)', () => {
     objects.o1 = { id: 'o1', name: 'N1', parentId: 'o0' }
     const os0 = repo.create({ objects })
     // A second shard carrying `x` too — a base shard and an overlay head both
-    // hold an entity after a fold. The last shard written wins the ROW, which
-    // is what makes a per-shard snapshot diff unsound here.
+    // hold an entity after a fold. The other shard can move the ROW, which is
+    // what makes a per-shard snapshot diff unsound here.
     // And `p`, a parent living in another shard than the child added below: it
     // is a candidate only because it is named as a parent.
     const os1 = repo.create({ objects: { x: { id: 'x', name: 'overlay' }, p: { id: 'p', name: 'P' } } })
@@ -190,23 +190,28 @@ suite('read-model projector wiring (in-process Automerge → Postgres)', () => {
       const orphaned = await objectsEventsOf(() => os0.change((d: Shard) => { delete d.objects.o0 }))
       expect(orphaned).toEqual([{ generation: expect.any(Number), upsertIds: ['o1', 'o9'], deleteIds: ['o0'] }])
 
-      // A shared id whose row another shard last wrote: os0 now writes `x`
-      // (unchanged in os0's own eyes) over os1's value, so the served row
-      // changes and the feed must say so. A diff against os0's previous
-      // snapshot would not list `x`, and a cache would keep `overlay`.
+      // A shared id whose row another shard moved: os1 (listed later) drops its
+      // `x`, which deletes the row, and os0's next pass puts its own `x` back —
+      // unchanged in os0's own eyes, but the served row appears and the feed
+      // must say so. A diff against os0's previous snapshot would not list it.
       await objectsEventsOf(() => os0.change((d: Shard) => { d.objects.x = { id: 'x', name: 'base' } }))
       await objectsEventsOf(() => os1.change((d: Shard) => { d.objects.x.name = 'overlay2' }))
-      // "Listed iff its served row changed" — NOT which shard should win: the
-      // ordinary path's last-shard-written-wins is its own (pre-existing)
-      // question, and this arm must not pin an answer to it.
       const servedX = async () => JSON.stringify((await roObjectCacheByIds(pool!, WS, ['x'])).items)
+      // While os1 holds `x`, os0's pass leaves the row alone, and lists only
+      // what it moved (`ordinaryShardPrecedence.ts`).
+      const held = await objectsEventsOf(() => os0.change((d: Shard) => { d.objects.o6.name = 'five and a half' }))
+      expect((await roObject(pool!, WS, 'x'))?.name).toBe('overlay2')
+      expect(held).toEqual([{ generation: expect.any(Number), upsertIds: ['o6'], deleteIds: [] }])
+      await objectsEventsOf(() => os1.change((d: Shard) => { delete d.objects.x }))
       const xBefore = await servedX()
       const shared = await objectsEventsOf(() => os0.change((d: Shard) => { d.objects.o6.name = 'six' }))
       const xMoved = (await servedX()) !== xBefore
-      // Today it does move; if precedence is ever fixed this arm keeps its
-      // meaning and only the vacuity guard below needs a new fixture.
       expect(xMoved, 'fixture no longer moves the shared row; the arm would be vacuous').toBe(true)
       expect(shared).toEqual([{ generation: expect.any(Number), upsertIds: ['o6', 'x'], deleteIds: [] }])
+      // `x` in both shards again, its row last written by os0 (a CHANGE is
+      // published whoever else holds the entity): os1's next pass moves it.
+      await objectsEventsOf(() => os1.change((d: Shard) => { d.objects.x = { id: 'x', name: 'overlay3' } }))
+      await objectsEventsOf(() => os0.change((d: Shard) => { d.objects.x.name = 'base2' }))
 
       // A shard attached after boot goes through the initial apply, the other
       // writer of this feed: its new rows, and the parent they land under.

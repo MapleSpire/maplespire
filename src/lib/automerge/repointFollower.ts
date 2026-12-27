@@ -41,7 +41,23 @@ export interface Repoint {
   workspaceKey: string
   /** The version this tab's documents belong to. */
   bootedVersionId: string
+  /**
+   * Set when the server ANNOUNCED the move on the open socket (see
+   * repointAnnouncement.ts): `Date.now()` until which an answer naming
+   * `bootedVersionId`, the version left, may come from a cache that has not
+   * caught up. Inside it such an answer is asked again soon, and the socket is
+   * NOT reopened: a router or cell still holding the alias would bind it
+   * straight back to the version left. An answer naming another version is
+   * followed at once, and the reload's socket asks for THAT version until the
+   * window is over, for the same reason (`deps.follow`'s `told`). Past it, the
+   * answer is believed.
+   */
+  settlesAt?: number
 }
+
+/** How soon a stale answer inside the window is asked again. Short, because
+ * a tab detached by an announcement is offline until it follows. */
+export const ANNOUNCED_RECHECK_MS = 300
 
 export interface RepointFollowerDeps {
   /** The version the server names now, never from a cache; null when it names
@@ -49,8 +65,11 @@ export interface RepointFollowerDeps {
   askVersion(): Promise<string | null>
   /** Is this failure « no answer yet », rather than a refusal? */
   mayAnswerLater(error: unknown): boolean
-  /** Reload the workspace. */
-  follow(): void
+  /** Reload the workspace. `told` is set only inside an announced window: the
+   * version the server just named, and the end of the window, so the reload's
+   * socket can ask for that version rather than an alias a late router still
+   * resolves to the version left (`networkRoute.ts` `pinAliasRoute`). */
+  follow(told?: { versionId: string; until: number }): void
   /** Open the sync socket again: only it can say that the default came back. */
   reconnect(): void
   /** The tab stays where it is until the next attempt. */
@@ -129,17 +148,28 @@ export class RepointFollower {
       return
     }
     if (question !== this.question) return
-    if (version !== repoint.bootedVersionId) this.follow()
+    if (version !== repoint.bootedVersionId) {
+      const inWindow = repoint.settlesAt !== undefined && Date.now() < repoint.settlesAt
+      this.follow(inWindow && version !== null ? { versionId: version, until: repoint.settlesAt! } : undefined)
+    } else if (repoint.settlesAt !== undefined && Date.now() < repoint.settlesAt) this.recheck(repoint.settlesAt)
     // Late cell, or a default that came back? The socket tells, but only after
     // a delay: a late cell would otherwise make it reconnect in a loop.
     else if (scheduled) this.deps.reconnect()
     else this.wait('same-version')
   }
 
-  private follow(): void {
+  private follow(told?: { versionId: string; until: number }): void {
     this.current = null
     this.unconfirmed += 1
-    this.deps.follow()
+    this.deps.follow(told)
+  }
+
+  /** Inside an announced window: ask again, no sooner than the window allows
+   * to be over, with no banner (the tab is moving, not stuck). Scheduled, so
+   * the first answer past the window asks the socket rather than waiting. */
+  private recheck(settlesAt: number): void {
+    const delayMs = Math.max(1, Math.min(ANNOUNCED_RECHECK_MS, settlesAt - Date.now()))
+    this.timer = setTimeout(() => void this.ask(true), delayMs)
   }
 
   private wait(why: 'no-answer' | 'same-version'): void {

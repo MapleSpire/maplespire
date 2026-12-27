@@ -81,6 +81,8 @@ interface FakeDbOptions {
   /** Flips what the projection row reports after a re-attach, to model a stale
    *  row being healed. */
   onRefresh?: () => void
+  /** The documents with an open incident. */
+  incomplete?: () => string[]
   /** the model-epoch design guard (g): a model epoch forward journal is open. */
   forwardJournalOpen?: boolean
   /** Dismissed override rows (entity_id, path, late_value). */
@@ -159,7 +161,16 @@ function fakeDb(opts: FakeDbOptions, scanRows = new Map<string, string[]>(),
           .map(([k, h]) => ({ document_id: k.slice(collection.length + 1), scanned_heads: h, late_seen: scanLateSeen.get(k) ?? {} }))
         return { rows: rows as unknown as R[], rowCount: rows.length }
       }
+      // The claimed documents with bytes set aside, or loaded short. None here.
+      if (text.includes('FROM automerge_document_workspace claim')) {
+        expect(params, OTHER_KEY_PARAMS).toEqual([KEY.landscapeId, KEY.versionId, []])
+        return { rows: [] as unknown as R[], rowCount: 0 }
+      }
       expect(params, OTHER_KEY_PARAMS).toEqual([KEY.landscapeId, KEY.versionId])
+      if (text.includes('read_model_incomplete_documents')) {
+        const ids = opts.incomplete?.() ?? []
+        return { rows: ids.map((incomplete_id) => ({ incomplete_id })) as unknown as R[], rowCount: ids.length }
+      }
       if (text.includes('read_model_static_workspaces')) {
         staticReads += 1
         const value = typeof opts.isStatic === 'function' ? opts.isStatic() : (opts.isStatic ?? false)

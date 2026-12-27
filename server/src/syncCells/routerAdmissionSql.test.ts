@@ -115,7 +115,7 @@ function poolThatFailsAfterLoad() {
     if (config.text.startsWith('LISTEN') || config.text.includes('pg_notify')) return { rows: [] }
     reads += 1
     if (reads > 1) throw new Error('PostgreSQL asked on the admission path')
-    return { rows: [{ id: 'L1', default_version_id: 'V1', active: ['V1'] }] }
+    return { rows: [{ id: 'L1', default_version_id: 'V1', active: ['V1'], parents: null }] }
   }
   return {
     reads: () => reads,

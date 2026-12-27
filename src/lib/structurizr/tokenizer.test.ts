@@ -120,13 +120,32 @@ describe('tokenizer — strings', () => {
     expect(pairs("'hello world'")).toEqual([['string', 'hello world']])
   })
 
-  it('decodes \\n, \\t and \\" escape sequences', () => {
-    // Source: "a\nb\t\"q"  → value: a<newline>b<tab>"q
+  it('decodes \\n and \\", the only two escapes Structurizr has', () => {
+    // Source: "a\nb\t\"q"  → value: a<newline>b\t"q
     const src = '"a\\nb\\t\\"q"'
     const toks = tokenize(src).filter((t) => t.type !== 'eof')
     expect(toks).toHaveLength(1)
     expect(toks[0].type).toBe('string')
-    expect(toks[0].value).toBe('a\nb\t"q')
+    expect(toks[0].value).toBe('a\nb\\t"q')
+  })
+
+  const strings = (source: string) => tokenize(source).filter((t) => t.type === 'string').map((t) => t.value)
+
+  it('reads any other backslash as itself', () => {
+    expect(strings(String.raw`"C:\data" "\\server\share"`)).toEqual([String.raw`C:\data`, String.raw`\\server\share`])
+  })
+
+  it('joins a string continued on the next line by a final backslash', () => {
+    for (const eol of ['\n', '\r\n']) {
+      const toks = tokenize(`"Software \\${eol}\t  System" next`)
+      expect(toks.map((t) => [t.value, t.line])).toEqual([['Software System', 1], ['next', 2], ['', 2]])
+    }
+  })
+
+  it('undoes the doubled backslashes of our older exports', () => {
+    expect(strings(String.raw`"C:\\new" "\\\\server\\share" "[\"Al \\\"Ace\\\"\"]" "end\\"`)).toEqual([
+      String.raw`C:\new`, String.raw`\\server\share`, String.raw`["Al \"Ace\""]`, 'end\\',
+    ])
   })
 
   it('throws a precise error on an unterminated string (correct line, clear message)', () => {

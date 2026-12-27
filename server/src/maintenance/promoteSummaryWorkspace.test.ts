@@ -205,7 +205,7 @@ function cleanFsck(): WorkspaceFsckReport {
     rootUrl: 'automerge:x',
     status: 'clean',
     findings: [],
-    checksRun: ['root-structure', 'summary-static-coherence', 'model-write-head', 'write-head-version',
+    checksRun: ['root-structure', 'summary-static-coherence', 'model-write-head', 'write-head-version', 'stored-document-complete',
       'document-present', 'document-admitted', 'document-orphaned', 'claim-coverage'],
     checksSkipped: [],
     reachableDocuments: 12,
@@ -287,6 +287,9 @@ describe('evaluatePromotionPreconditions', () => {
     // reports how far it got, not that the invariant holds.
     expect(codes(promotableFacts({
       fsck: { ...cleanFsck(), checksRun: cleanFsck().checksRun.filter((c) => c !== 'model-write-head') },
+    }))).toContain('fsck-not-clean')
+    expect(codes(promotableFacts({
+      fsck: { ...cleanFsck(), checksRun: cleanFsck().checksRun.filter((c) => c !== 'stored-document-complete') },
     }))).toContain('fsck-not-clean')
   })
 

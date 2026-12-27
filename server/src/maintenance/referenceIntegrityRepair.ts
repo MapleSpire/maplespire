@@ -13,10 +13,11 @@
 // GNU Affero General Public License for more details.
 
 import type { Pool } from 'pg'
-import type { DocumentId, Repo } from '@automerge/automerge-repo'
+import type { Repo } from '@automerge/automerge-repo'
 import type { Queryable } from '../readModel/types.js'
 import { isValidAutomergeUrl } from '@automerge/automerge-repo'
 import { findReadyDocument } from '../automergeRepoCompat.js'
+import { changeNoted, withWriteLedger } from '../durableWrites.js'
 import { deleteDiagramDoc, findDiagram, stripIdsFromAllDiagrams, updateDiagramDoc } from '../ai/core/modelOps.js'
 import {
   linkTypesForKind,
@@ -252,7 +253,7 @@ interface MetaLike { groups?: Record<string, { parentObjectId?: string; objectId
 /**
  * Repair the group references that live in `ModelMeta`.
  *
- * Written here rather than through `upsertInlineEntities` on purpose: that helper
+ * Written here rather than through `writeInlineEntities` on purpose: that helper
  * assigns the WHOLE group object, which would clobber a concurrent edit to any
  * other field of the same group. A repair must touch only what it is repairing —
  * the same minimal-op discipline the client's reconciler follows.
@@ -262,7 +263,6 @@ async function repairGroupReferences(
   rootUrl: string,
   clearParent: ReadonlySet<string>,
   dropMembers: ReadonlyMap<string, ReadonlySet<string>>,
-  touched?: Set<DocumentId>,
   documentTimeoutMs = 5_000,
 ): Promise<void> {
   if (clearParent.size === 0 && dropMembers.size === 0) return
@@ -270,8 +270,7 @@ async function repairGroupReferences(
   const metaUrl = root?.modelMetaUrl && isValidAutomergeUrl(root.modelMetaUrl) ? root.modelMetaUrl : root?.modelUrl
   if (!metaUrl || !isValidAutomergeUrl(metaUrl)) throw new Error(`workspace ${rootUrl} has no model document`)
   const handle = await findReadyDocument<MetaLike>(repo, metaUrl, documentTimeoutMs)
-  touched?.add(handle.documentId)
-  handle.change((meta) => {
+  changeNoted(handle, (meta) => {
     for (const groupId of clearParent) {
       const group = meta.groups?.[groupId]
       if (group && 'parentObjectId' in group) delete group.parentObjectId
@@ -296,7 +295,6 @@ async function repairDecisionRecordLinks(
   repo: Repo,
   rootUrl: string,
   removals: readonly AdrLinkRemoval[],
-  touched?: Set<DocumentId>,
   documentTimeoutMs = 5_000,
   maxRecordShards = 24,
 ): Promise<ReturnType<typeof removeDecisionRecordLinks>> {
@@ -304,7 +302,6 @@ async function repairDecisionRecordLinks(
   const metaUrl = root?.modelMetaUrl && isValidAutomergeUrl(root.modelMetaUrl) ? root.modelMetaUrl : root?.modelUrl
   if (!metaUrl || !isValidAutomergeUrl(metaUrl)) throw new Error(`workspace ${rootUrl} has no model document`)
   const handle = await findReadyDocument<AdrMetaLike & { decisionRecordShardUrls?: string[] }>(repo, metaUrl, documentTimeoutMs)
-  touched?.add(handle.documentId)
 
   // Only for ids with no overlay entry — that is the sole case needing a seed,
   // and the value must be the MATERIALIZED record so nothing edited since the
@@ -336,7 +333,7 @@ async function repairDecisionRecordLinks(
   }
 
   let results: ReturnType<typeof removeDecisionRecordLinks> = []
-  handle.change((draft) => {
+  changeNoted(handle, (draft) => {
     results = removeDecisionRecordLinks(draft, removals, baselineById)
   })
   return results
@@ -611,14 +608,12 @@ async function repairLayoutKeys(
   repo: Repo,
   rootUrl: string,
   byDiagram: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>,
-  touched?: Set<DocumentId>,
 ): Promise<void> {
   if (byDiagram.size === 0) return
   for (const [diagramId, byLayer] of byDiagram) {
     const found = await findDiagram(repo, rootUrl, diagramId)
     if (!found) continue
-    touched?.add(found.doc.documentId)
-    found.doc.change((doc) => {
+    changeNoted(found.doc, (doc) => {
       for (const [layer, keys] of byLayer) {
         const layouts = (doc as Record<string, unknown>)[layer] as Record<string, unknown> | undefined
         if (!layouts) continue
@@ -1019,7 +1014,8 @@ export async function repairReferenceIntegrity(
   const startedAt = Date.now()
   const outcome = await withLifecycleApplyLock(db, { landscapeId, versionId }, async (lockedSession) => {
     await assertWorkspaceHeldStill(lockedSession, repo, landscapeId, versionId, fingerprint)
-    const applied = await applyRepairPlans(repo, rootUrl, withinBound)
+    const applied = await withWriteLedger(repo,
+      (confirm) => applyRepairPlans(repo, rootUrl, withinBound, confirm), null)
     await options.onStep?.('applied')
     // THE EXIT HEALTH CHECK, on the carrying session. `assertWorkspaceHeldStill`
     // asks this same question on the way IN, where it is a refusal; here it is a
@@ -1107,13 +1103,12 @@ async function applyRepairPlans(
   repo: Repo,
   rootUrl: string,
   actionable: ReferenceRepairPlan[],
+  confirm: () => Promise<void>,
 ): Promise<number> {
-  // Every document this apply CHANGES, so the flush below can name them.
-  const touched = new Set<DocumentId>()
   const strip = [...new Set(
     actionable.filter((p) => p.action === 'strip-composition').map((p) => p.finding.targetId),
   )]
-  if (strip.length > 0) await stripIdsFromAllDiagrams(repo, rootUrl, strip, touched)
+  if (strip.length > 0) await stripIdsFromAllDiagrams(repo, rootUrl, strip)
 
   const clearParent = [...new Set(
     actionable.filter((p) => p.action === 'clear-parent-object').map((p) => p.finding.sourceId),
@@ -1121,7 +1116,7 @@ async function applyRepairPlans(
   for (const diagramId of clearParent) {
     // `settings.parentObjectId = null` deletes the key and syncs the registry
     // stub, so the diagram stops being a drill-down in BOTH places.
-    await updateDiagramDoc(repo, rootUrl, diagramId, { settings: { parentObjectId: null } }, touched)
+    await updateDiagramDoc(repo, rootUrl, diagramId, { settings: { parentObjectId: null } })
   }
 
   const clearGroupParent = new Set(
@@ -1134,7 +1129,7 @@ async function applyRepairPlans(
     drop.add(plan.finding.targetId)
     dropMembers.set(plan.finding.sourceId, drop)
   }
-  await repairGroupReferences(repo, rootUrl, clearGroupParent, dropMembers, touched)
+  await repairGroupReferences(repo, rootUrl, clearGroupParent, dropMembers)
 
   const layoutKeys = new Map<string, Map<string, Set<string>>>()
   for (const plan of actionable) {
@@ -1147,7 +1142,7 @@ async function applyRepairPlans(
     byLayer.set(layer, keys)
     layoutKeys.set(plan.finding.sourceId, byLayer)
   }
-  await repairLayoutKeys(repo, rootUrl, layoutKeys, touched)
+  await repairLayoutKeys(repo, rootUrl, layoutKeys)
 
   const dropEntries = [...new Set(
     actionable.filter((p) => p.action === 'drop-registry-entry').map((p) => p.finding.sourceId),
@@ -1155,7 +1150,7 @@ async function applyRepairPlans(
   for (const diagramId of dropEntries) {
     // Removes the stub from whichever registry shard holds it. The DiagramDoc it
     // named is already absent from storage — that is the precondition.
-    await deleteDiagramDoc(repo, rootUrl, diagramId, touched)
+    await deleteDiagramDoc(repo, rootUrl, diagramId)
   }
 
   const linkPlans = actionable.filter((p) => p.action === 'strip-adr-link')
@@ -1176,7 +1171,7 @@ async function applyRepairPlans(
       else byKey.set(key, { removal: { adrId: plan.finding.sourceId, targetId: plan.finding.targetId, types }, plans: [plan] })
     }
     const grouped = [...byKey.values()]
-    const outcomes = await repairDecisionRecordLinks(repo, rootUrl, grouped.map((entry) => entry.removal), touched)
+    const outcomes = await repairDecisionRecordLinks(repo, rootUrl, grouped.map((entry) => entry.removal))
     // Count EFFECTS, not intentions: reporting the plan count is exactly how a
     // repair in this module already claimed success while changing nothing.
     outcomes.forEach((result, index) => {
@@ -1194,26 +1189,11 @@ async function applyRepairPlans(
     })
   }
 
-  // Durability before the caller is told it worked. The save debounce is long in
-  // some deployments, so returning without this would report a repair that a
-  // crash could still lose.
-  //
-  // SCOPED, because this call is inside the workspace's apply lock.
-  // `repo.flush()` with no argument waits on EVERY document resident in the
-  // process, including other workspaces' and documents this repair never
-  // opened, while the sibling doors are refused for its whole duration.
-  //
-  // THE RISK RUNS ONE WAY, so the completeness of `touched` is not left to
-  // inspection: a document that changed and is NOT named here is reported as
-  // durable while living only in memory, which a crash then loses. Every helper
-  // above adds what it changes, and `referenceIntegrityRepair.test.ts` diffs
-  // document HEADS across an apply and fails when anything changed that this
-  // set does not name.
-  //
-  // An empty set means nothing was changed — `flush([])` rather than `flush()`
-  // is deliberate, since the no-argument form would then wait on the whole
-  // process for a run that wrote nothing.
-  await repo.flush([...touched])
+  // Durability before the caller is told it worked. SCOPED to what this repair
+  // changed (`withWriteLedger`), because this call is inside the workspace's
+  // apply lock: `repo.flush()` waits on every document resident in the process.
+  // No bound, as before: the lock's own ceilings apply.
+  await confirm()
 
   // Every other action is unconditional once planned; only the ADR-link strip
   // can plan safely and then find nothing to remove.

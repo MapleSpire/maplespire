@@ -34,6 +34,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { useUIStore } from '../../stores/uiStore'
 import { useModelStore } from '../../stores/modelStore'
+import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { cn } from '../../lib/utils'
 import { getModelQuery, residentModelQuery } from '../../lib/modelQuery'
 import { seedObjectForEdit, tombstoneObjectOffWindow } from '../../lib/automerge/bridge'
@@ -76,20 +77,25 @@ type RowData = ModelObjectRow & {
   loadMoreTreeKey?: string
   loadedChildCount?: number
   childCoverage?: 'working-set' | 'full'
+  path?: string
+}
+
+type ChildType = 'app' | 'store' | 'component'
+
+/** The types a row may receive as children (see `canReparentObject`). */
+function childTypes(parentType: string): ChildType[] {
+  if (parentType === 'system') return ['app', 'store']
+  return parentType === 'app' || parentType === 'store' ? ['component'] : []
 }
 
 function inlineAddRow(parent: ExplorerVisualRow): RowData | null {
-  const addTypes = parent.type === 'system'
-    ? ['app', 'store'] as const
-    : parent.type === 'app' || parent.type === 'store'
-      ? ['component'] as const
-      : []
+  const addTypes = childTypes(parent.type)
   if (!addTypes.length) return null
   return {
     id: `inline-add-${parent.id}`, name: '', type: addTypes[0], level: parent.level + 1,
     childCount: 0, isExpandable: false, appCount: 0, storeCount: 0, componentCount: 0,
     connectionCount: 0, diagramCount: 0, isGroup: false, isInlineAdd: true,
-    parentId: parent.id, addTypes: [...addTypes],
+    parentId: parent.id, addTypes,
   }
 }
 
@@ -127,6 +133,11 @@ function explorerRowsToTableRows(explorerRows: ExplorerVisualRow[], searchMode: 
       parentId: row.parentId ?? undefined,
       icon: row.icon,
       iconAssignment: row.iconAssignment,
+      // Search results are flat: say where a nested one lives. The tree already
+      // shows it by indentation.
+      ...(searchMode && row.breadcrumb.length
+        ? { path: row.breadcrumb.map((step) => step.name).join(' › ') }
+        : {}),
       loadMoreTreeKey: row.loadMoreTreeKey,
       loadedChildCount: row.loadedChildCount,
       childCoverage: row.childCoverage,
@@ -200,6 +211,31 @@ export function ModelObjectsTable({
   useEffect(() => {
     if (explorerTotal !== undefined) onTotals?.({ total: explorerTotal })
   }, [explorerTotal, onTotals])
+
+  const addChild = useCallback((parentId: string, type: ChildType) => addObjectToModel({
+    type,
+    name: `New ${type}`,
+    description: '',
+    position: { x: 100 + Math.random() * 200, y: 100 + Math.random() * 200 },
+    size: defaultShapeSize(),
+    tagAssignments: {},
+    tagOrder: [],
+    links: [],
+    scope: 'internal',
+    status: 'draft',
+    properties: {},
+    parentId,
+    domainId: domainId || getDefaultDomain()?.id,
+  }), [addObjectToModel, domainId, getDefaultDomain])
+
+  // The row menu is the way to a row's FIRST child: with none, it has no
+  // disclosure. Open the parent on the new child and select it, so it shows
+  // in the side panel even when the list is a flat search result.
+  const addChildFromMenu = useCallback((parentId: string, type: ChildType) => {
+    const id = addChild(parentId, type)
+    if (!useUIStore.getState().modelObjectsExpandedIds.includes(parentId)) toggleExpanded(parentId)
+    selectObjects([id])
+  }, [addChild, selectObjects, toggleExpanded])
 
   const handleRowClick = useCallback((row: RowData) => {
     if (row.isInlineAdd) return
@@ -475,23 +511,7 @@ export function ModelObjectsTable({
                               data-testid={`mo-inline-add-${addType}-${row.parentId}`}
                               onClick={(e) => {
                                 e.stopPropagation()
-                                if (row.parentId) {
-                                  addObjectToModel({
-                                    type: addType,
-                                    name: `New ${addType}`,
-                                    description: '',
-                                    position: { x: 100 + Math.random() * 200, y: 100 + Math.random() * 200 },
-                                    size: defaultShapeSize(),
-                                    tagAssignments: {},
-                                    tagOrder: [],
-                                    links: [],
-                                    scope: 'internal',
-                                    status: 'draft',
-                                    properties: {},
-                                    parentId: row.parentId,
-                                    domainId: domainId || getDefaultDomain()?.id,
-                                  })
-                                }
+                                if (row.parentId) addChild(row.parentId, addType as ChildType)
                               }}
                               className="flex items-center gap-1 px-2 py-1 text-[11px] text-fg-subtle bg-surface-50 border border-line rounded hover:bg-surface-200 hover:text-fg-secondary transition-colors"
                             >
@@ -617,7 +637,14 @@ export function ModelObjectsTable({
                           style={{ color: typeIconColors[row.type] ?? 'var(--color-fg-subtle)' }}
                         />
                       )}
-                      <span className={cn('min-w-0 truncate text-[13px]', selected ? 'text-accent font-medium' : 'text-fg')}>{row.name}</span>
+                      <span className="flex min-w-0 flex-col">
+                        <span className={cn('truncate text-[13px]', selected ? 'text-accent font-medium' : 'text-fg')}>{row.name}</span>
+                        {row.path && (
+                          <span data-testid={`mo-path-${row.id}`} title={row.path} className="truncate text-[10.5px] text-fg-subtle">
+                            {row.path}
+                          </span>
+                        )}
+                      </span>
                       {!row.isInlineAdd && <OverrideRowMarker entityId={row.id} testIdPrefix="mo-override" />}
                       <span className="shrink-0 text-[10px] text-fg-muted bg-surface-200 px-1.5 py-0.5 rounded capitalize max-[1080px]:hidden">{row.type}</span>
                       {row.scope && (
@@ -660,7 +687,7 @@ export function ModelObjectsTable({
                     />
                   </td>
                   <td style={{ paddingRight: 'var(--pad-r)' }} className="pl-2 py-2.5 text-center">
-                    <RowActions row={row} onDelete={() => {
+                    <RowActions row={row} onAddChild={(type) => addChildFromMenu(row.id, type)} onDelete={() => {
                       if (row.isGroup) { deleteGroup(row.id); return }   // groups are fully resident
                       // Off-window object (the common case on this whole-model page): deleteObject
                       // only splices the resident store, so it's a no-op + the bridge's diff-based
@@ -704,8 +731,16 @@ export function ModelObjectsTable({
   )
 }
 
-function RowActions({ row, onDelete }: { row: RowData; onDelete: () => void }) {
+function RowActions({ row, onDelete, onAddChild }: {
+  row: RowData
+  onDelete: () => void
+  onAddChild: (type: ChildType) => void
+}) {
   const { t } = useTranslation()
+  // Not before the bridge has wired the store to this workspace's documents: an
+  // object created then reaches no document (as for the page's Add control).
+  const projected = useAutomergeStatus((s) => s.projectedWorkspace !== null)
+  const addTypes = projected && !row.isGroup ? childTypes(row.type) : []
   const [open, setOpen] = useState(false)
   const addObjectToModel = useModelStore((s) => s.addObjectToModel)
   // Duplicate/delete are model writes the sync gate drops for a view-only
@@ -748,7 +783,18 @@ function RowActions({ row, onDelete }: { row: RowData; onDelete: () => void }) {
       {open && (
         <>
           <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 top-full mt-1 w-40 bg-surface-100 border border-line rounded-lg shadow-xl z-30 py-1">
+          <div className="absolute right-0 top-full mt-1 w-52 bg-surface-100 border border-line rounded-lg shadow-xl z-30 py-1 text-left">
+            {addTypes.map((type) => (
+              <button
+                key={type}
+                data-testid={`mo-row-add-${type}-${row.id}`}
+                onClick={(e) => { e.stopPropagation(); onAddChild(type); setOpen(false) }}
+                className="flex items-center gap-2 w-full px-3 py-2 text-[12px] text-fg-secondary hover:bg-surface-200"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {t(`dataViewsB.table.rowMenu.add.${type}`)}
+              </button>
+            ))}
             <button
               onClick={(e) => { e.stopPropagation(); handleDuplicate() }}
               className="flex items-center gap-2 w-full px-3 py-2 text-[12px] text-fg-secondary hover:bg-surface-200"

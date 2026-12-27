@@ -79,6 +79,7 @@ const CORE_SERVICES = [
   'sync-cell-a',
   'sync-cell-b',
   'sync-ws-router',
+  'sync-ws-router-b',
   'router',
 ]
 
@@ -971,7 +972,7 @@ function assertGateInventory() {
  * what will run, not what was typed.
  */
 function assertTopologyResolves(config, leg) {
-  for (const name of ['sync-cell-a', 'sync-cell-b', 'sync-ws-router']) {
+  for (const name of ['sync-cell-a', 'sync-cell-b', 'sync-ws-router', 'sync-ws-router-b']) {
     const declared = config.services?.[name]?.environment?.SYNC_CELL_PARTITION_COUNT
     if (String(declared) !== String(leg.partitionCount)) {
       fail(`${name} resolves SYNC_CELL_PARTITION_COUNT=${declared}, but this leg needs ${leg.partitionCount}`)
@@ -983,7 +984,7 @@ function assertTopologyResolves(config, leg) {
  * That the stack is SERVING, which is not what `up --wait` proves.
  *
  * WHAT `up --wait` DOES NOT ESTABLISH. Of the services a leg starts, only
- * `sync-cell-a` and `sync-ws-router` declare a compose-level healthcheck;
+ * `sync-cell-a` and the two routers declare a compose-level healthcheck;
  * `sync-cell-b` and `sync-cell-c` declare none, so `--wait` returns for them as
  * soon as they are RUNNING. A cell that boots the wrong entrypoint and never
  * calls `app.listen` satisfies that — e.g. with `target:` missing from a build

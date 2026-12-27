@@ -50,10 +50,13 @@ visual metrics — the best candidate wins. `src/lib/layout/`:
   network-simplex / Brandes-Köpf placement, **compound boundary nodes** (system/
   container boundary contains its members; externals stay outside), aspect-ratio
   targeting + edge-wrapping (no thin slivers), and high-degree-node treatment.
-- `ports.ts` — distributes each node's edges across its **12 border ports** so a
-  hub fans its connections instead of spraying from one point.
-- `graph.ts` — obstacle-avoiding edge routing (`repairRoute`) + faithful
-  measurement (`measureLaidOut`) that mirrors the canvas's bézier geometry.
+- `router.ts` — routes all of a diagram's connections **together**, on the lines the
+  canvas can draw: straight wherever nothing is in the way, a curve round what is,
+  with the fewest crossings and no two lines on top of one another. A diagram's own
+  default connection shape, when set, is kept for every line.
+- `graph.ts` — faithful measurement (`measureLaidOut`) that mirrors the canvas's
+  bézier geometry, and `repairRoute`, the router's last resort for a connection no
+  short detour can free.
 - `geometry.ts` — a faithful re-implementation of the canvas connection geometry,
   shared by the metrics and the SVG preview so the numbers match the pixels.
 - The dependency-free custom Sugiyama engine remains as a synchronous fallback.
@@ -63,7 +66,7 @@ button in the diagram toolbar (`TopBar`) — it runs the same engine on the curr
 diagram and re-fits the view (`modelStore.applyDiagramLayout`).
 
 The layout is held to **objective quality gates** (`src/lib/layout/metrics.ts`),
-enforced by tests on real-world fixtures (Big Bank plc + the full SAOE workspace):
+enforced by tests on large fixtures (Big Bank plc + `pret.dsl`, a real workspace with invented names):
 
 - **0 overlapping shapes**
 - **positive spacing** between every pair of shapes

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { C4Object, Connection, Diagram, Group } from '../types'
-import { resolveLowerRouting } from './diagrams/lowerRouting'
+import { resolveConnectionRouting } from './diagrams/lowerRouting'
 import { parentLookup, withEffectiveScope, type ParentOf } from './diagrams/objectScope'
 
 /**
@@ -93,13 +93,13 @@ export function filterAndMergeDiagramData(
       const placed = layout ? { ...o, position: layout.position, size: layout.size } : o
       return withEffectiveScope(placed, diagram, lookup)
     })
-  // A lower's routing is the diagram's (`lowerRouting`), merged first so the
-  // 3D read rule then applies to it like to any connection.
+  // A line's routing is the diagram's (`lowerRouting`), merged first so the 3D
+  // read rule then applies to it.
   const lowerRouting = diagram?.lowerRouting
   const filteredConnections = connections
     .filter((c) => diagramConnectionIds.has(c.id))
     .map((c) => {
-      const routed = resolveLowerRouting(c, lowerRouting)
+      const routed = resolveConnectionRouting(c, lowerRouting)
       return use3d ? resolveConnectionFor3d(routed) : routed
     })
   const filteredGroups = groups

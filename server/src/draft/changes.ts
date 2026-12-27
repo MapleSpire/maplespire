@@ -31,8 +31,9 @@ export const MODEL_COLLECTIONS: ReadonlySet<string> = new Set(DRAFT_MODEL_COLLEC
 /**
  * Simplify the diff FOR DISPLAY (the merge still applies the full changeset — applyMerge
  * re-diffs). Drops layout created/deleted rows that are implied by an object/group
- * create/delete (the user sees those as one change), relabels remaining layout + connection
- * rows to friendly entity names instead of raw ids, and recomputes the counts to match.
+ * create/delete, and route rows implied by a connection's (the user sees those as one
+ * change), relabels remaining layout, route + connection rows to friendly entity names
+ * instead of raw ids, and recomputes the counts to match.
  */
 export function presentForDisplay(diff: DiffResult, theirs: FullModel, ours: FullModel): DiffResult {
   const nameOf = (id: string): string | undefined => {
@@ -40,9 +41,20 @@ export function presentForDisplay(diff: DiffResult, theirs: FullModel, ours: Ful
     const g = (theirs.groups[id] ?? ours.groups[id]) as { name?: string } | undefined
     return o?.name ?? g?.name
   }
+  const endsName = (fromId: string, toId: string): string => `${nameOf(fromId) ?? fromId} → ${nameOf(toId) ?? toId}`
+  // A route is keyed by its connection's id, or by the pair of ends of a derived one.
+  const routeName = (key: string): string => {
+    const conn = (theirs.connections[key] ?? ours.connections[key]) as { label?: string; fromId?: string; toId?: string } | undefined
+    if (conn?.label) return conn.label
+    if (conn?.fromId && conn.toId) return endsName(conn.fromId, conn.toId)
+    const at = key.indexOf('→')
+    return at < 0 ? key : endsName(key.slice(0, at), key.slice(at + 1))
+  }
   // An object/group created or deleted implies its diagram layout was too — redundant to show.
   const impliedLayout = new Set<string>()
+  const impliedRoute = new Set<string>()
   for (const c of diff.changes) {
+    if (c.collection === 'connection' && (c.kind === 'created' || c.kind === 'deleted')) impliedRoute.add(`${c.id}:${c.kind}`)
     if ((c.collection === 'object' || c.collection === 'group') && (c.kind === 'created' || c.kind === 'deleted')) {
       impliedLayout.add(`${c.id}:${c.kind}`)
     }
@@ -54,10 +66,15 @@ export function presentForDisplay(diff: DiffResult, theirs: FullModel, ours: Ful
       changes.push({ ...c, label: nameOf(c.id) ?? c.label }) // a move — show the entity name
       continue
     }
+    if (c.collection === 'route') {
+      if (impliedRoute.has(`${c.id}:${c.kind}`)) continue // redundant with the connection row
+      changes.push({ ...c, label: routeName(c.id) })
+      continue
+    }
     if (c.collection === 'connection') {
       const conn = (theirs.connections[c.id] ?? ours.connections[c.id]) as { label?: string; fromId?: string; toId?: string } | undefined
       if (conn && !conn.label && conn.fromId && conn.toId) {
-        changes.push({ ...c, label: `${nameOf(conn.fromId) ?? conn.fromId} → ${nameOf(conn.toId) ?? conn.toId}` })
+        changes.push({ ...c, label: endsName(conn.fromId, conn.toId) })
         continue
       }
     }
@@ -70,7 +87,7 @@ export function presentForDisplay(diff: DiffResult, theirs: FullModel, ours: Ful
   }
   return {
     changes,
-    conflicts: diff.conflicts,
+    conflicts: diff.conflicts.map((c) => (c.collection === 'route' ? { ...c, label: routeName(c.id) } : c)),
     counts: {
       model: changes.filter((c) => MODEL_COLLECTIONS.has(c.collection)).length,
       diagrams: touched.size,

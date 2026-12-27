@@ -71,6 +71,9 @@ export interface SparseDraftDiagramBase {
 export interface SparseDraftManifest {
   schema: 2
   mode: 'sparse-static'
+  /** The draft's own documents at birth, when an `operationId` named it, so that
+   * a repeat can finish it (`landscapes.ts`, finishSparseDraft). */
+  documents?: Array<{ documentId: string; kind: string }>
   createdAt: string
   rootUrl: string
   parentVersionId: string

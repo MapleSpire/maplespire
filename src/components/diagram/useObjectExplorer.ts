@@ -14,6 +14,8 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { getModelQuery } from '../../lib/modelQuery'
+import { localTreePlacement } from '../../lib/modelQuery/objectExplorerFallback'
+import { useModelStore } from '../../stores/modelStore'
 import type { C4Type } from '../../types'
 import type { ModelObjectFilter, ObjectExplorerPage, ObjectExplorerRow } from '../../lib/modelQuery/types'
 
@@ -271,16 +273,6 @@ export function useObjectExplorer({
     void loadTreePage(null, 'replace')
   }, [loadTreePage])
 
-  // Reload any still-expanded branch once its row becomes visible after refresh.
-  useEffect(() => {
-    const visibleIds = new Set(Object.values(treePages).flatMap((page) => page.items.map((item) => item.id)))
-    for (const id of effectiveExpandedIds) {
-      if (visibleIds.has(id) && !treePages[keyForParent(id)]?.loaded && !treePages[keyForParent(id)]?.loading) {
-        void loadTreePage(id)
-      }
-    }
-  }, [effectiveExpandedIds, loadTreePage, treePages])
-
   const loadSearch = useCallback(async (mode: PageLoadMode = 'replace') => {
     const previous = searchPageRef.current
     const append = mode === 'append'
@@ -445,29 +437,71 @@ export function useObjectExplorer({
     })
   }, [controlledExpandedIds, effectiveExpandedIds, loadTreePage, onToggleExpanded])
 
+  const localObjects = useModelStore((state) => state.objects)
+  const localGroups = useModelStore((state) => state.groups)
   const treeRows = useMemo(() => {
+    // A page held since before a local move or grouping still lists the object
+    // at its old place, and lacks it at the new one.
+    const placement = localTreePlacement(localObjects, localGroups, diagramId)
+    // An entry is dropped from its old place only when the new one will show
+    // the object: a row at a stale place is better than a row nowhere. Nothing
+    // is added at the root, and a partly loaded page gets no local rows.
+    const listed = new Set(Object.values(treePages).flatMap((page) => page.items.map((item) => item.id)))
+    for (const id of listed) {
+      if (treePages[keyForParent(id)]?.nextCursor) continue
+      for (const member of placement.members(id)) listed.add(member.id)
+    }
+    const shownElsewhere = (itemId: string, containerId: string | null) => {
+      const place = placement.placeOf(itemId)
+      if (place === undefined || place === null || place === containerId || !listed.has(place)) return false
+      const page = treePages[keyForParent(place)]
+      return !page?.error && (!page?.nextCursor || page.items.some((item) => item.id === itemId))
+    }
+    const stillIn = (containerId: string | null, items: ObjectExplorerRow[]) =>
+      items.filter((item) => item.kind !== 'object' || !shownElsewhere(item.id, containerId))
     const result: ExplorerVisualRow[] = []
     const visited = new Set<string>()
     const walk = (parentId: string | null, level: number) => {
       if (level > 64) return
       const page = treePages[keyForParent(parentId)]
       if (!page) return
-      page.items.forEach((item, index) => {
+      // A complete child page gets the children only this tab knows about.
+      let items = stillIn(parentId, page.items)
+      if (parentId !== null && page.nextCursor === null) {
+        const listed = new Set(items.map((item) => item.id))
+        items = [...items, ...placement.rows(parentId, listed)]
+      }
+      items.forEach((item, index) => {
         if (visited.has(item.id)) return
         visited.add(item.id)
         const childPage = treePages[keyForParent(item.id)]
-        const disclosure = reconciledChildDisclosure(item, childPage)
+        let disclosure = reconciledChildDisclosure(
+          item,
+          childPage && { ...childPage, items: stillIn(item.id, childPage.items) },
+        )
+        let counts = {}
+        const local = placement.members(item.id)
+        if (local.length > 0) {
+          disclosure = { childCount: Math.max(local.length, disclosure.childCount), hasChildren: true }
+          const ofType = (type: string) => local.filter((child) => child.type === type).length
+          counts = {
+            appCount: Math.max(ofType('app'), item.appCount),
+            storeCount: Math.max(ofType('store'), item.storeCount),
+            componentCount: Math.max(ofType('component'), item.componentCount),
+          }
+        }
         const expanded = disclosure.hasChildren && effectiveExpandedIds.has(item.id)
         result.push({
           ...item,
           ...disclosure,
+          ...counts,
           level,
           expanded,
           childLoading: expanded && Boolean(childPage?.loading),
           childError: expanded && Boolean(childPage?.error),
           loadedChildCount: childPage?.items.length ?? 0,
           childCoverage: childPage?.coverage,
-          ...(index === page.items.length - 1 && page.nextCursor
+          ...(index === items.length - 1 && page.nextCursor
             ? { loadMoreTreeKey: keyForParent(parentId) }
             : {}),
         })
@@ -476,7 +510,20 @@ export function useObjectExplorer({
     }
     walk(null, 0)
     return result
-  }, [effectiveExpandedIds, treePages])
+  }, [diagramId, effectiveExpandedIds, localGroups, localObjects, treePages])
+
+  // Reload any still-expanded branch once its row becomes visible after refresh.
+  useEffect(() => {
+    const visibleIds = new Set(Object.values(treePages).flatMap((page) => page.items.map((item) => item.id)))
+    // Rows only this tab knows are not retried on their own after a failure: the
+    // failure changes the pages, which would ask again at once, without end.
+    const localOnly = new Set(treeRows.map((row) => row.id).filter((id) => !visibleIds.has(id)))
+    for (const id of effectiveExpandedIds) {
+      const childPage = treePages[keyForParent(id)]
+      if (childPage?.loaded || childPage?.loading) continue
+      if (visibleIds.has(id) || (localOnly.has(id) && !childPage?.error)) void loadTreePage(id)
+    }
+  }, [effectiveExpandedIds, loadTreePage, treePages, treeRows])
 
   const rows: ExplorerVisualRow[] = searchMode
     ? searchPage.items.map((item) => ({

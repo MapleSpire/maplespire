@@ -137,8 +137,9 @@ export interface ReadModelWorkspaceHealth {
   degradedSince: string | null
   degradedKind: ReadModelDegradationKind | null
   degradedErrorCode: string | null
-  /** Newest durable chunk write across the workspace's documents, read from
-   * storage rather than from the projector's own counters. */
+  /** Newest durable content write across the workspace's documents that no
+   * certificate proves projected, read from storage rather than from the
+   * projector's own counters. Null when there is none. */
   newestDurableWriteAt: string | null
 }
 

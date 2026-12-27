@@ -1,0 +1,94 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "customElements" : [ {
+      "id" : "2",
+      "name" : "B",
+      "properties" : {
+        "structurizr.dsl.identifier" : "b",
+        "maplespire.at.1" : "upstream/custom-view-animation.dsl:5"
+      },
+      "tags" : "Element"
+    }, {
+      "id" : "1",
+      "name" : "A",
+      "properties" : {
+        "structurizr.dsl.identifier" : "a",
+        "maplespire.at.0" : "upstream/custom-view-animation.dsl:4"
+      },
+      "relationships" : [ {
+        "destinationId" : "2",
+        "id" : "3",
+        "properties" : {
+          "maplespire.at.2" : "upstream/custom-view-animation.dsl:7"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    },
+    "customViews" : [ {
+      "animations" : [ {
+        "elements" : [ "1" ],
+        "order" : 1
+      }, {
+        "elements" : [ "2" ],
+        "order" : 2,
+        "relationships" : [ "3" ]
+      } ],
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "generatedKey" : true,
+      "key" : "Custom-001",
+      "name" : "Custom View: ",
+      "order" : 1,
+      "relationships" : [ {
+        "id" : "3"
+      } ]
+    }, {
+      "animations" : [ {
+        "elements" : [ "1" ],
+        "order" : 1
+      }, {
+        "elements" : [ "2" ],
+        "order" : 2,
+        "relationships" : [ "3" ]
+      } ],
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "generatedKey" : true,
+      "key" : "Custom-002",
+      "name" : "Custom View: ",
+      "order" : 2,
+      "relationships" : [ {
+        "id" : "3"
+      } ]
+    } ]
+  }
+}

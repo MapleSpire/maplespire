@@ -326,7 +326,8 @@ describe.skipIf(!TEST_DATABASE_URL)('real PostgreSQL backup and restore drill', 
     expect(await readdir(bundleDirectory)).not.toContain(BUNDLE_OWNER_FILE)
   })
 
-  it('writes the bundle owner-only: directories 0700, dump and manifest 0600', async () => {
+  // Windows keeps no owner/group/other mode bits: `stat` answers 0o666 whatever was asked.
+  it.skipIf(process.platform === 'win32')('writes the bundle owner-only: directories 0700, dump and manifest 0600', async () => {
     // A fresh intermediate directory too, so the parent `mkdir` is covered.
     const parent = join(temporaryDirectory, 'perm-parent')
     const bundleDirectory = join(parent, 'bundle')
@@ -1319,6 +1320,31 @@ describe.skipIf(!TEST_DATABASE_URL)('#56 contentless mapped documents', () => {
       expect(census.otherChunkKinds).toEqual({ 'some-future-chunk': 1 })
     } finally {
       await pool.query(`DELETE FROM automerge_storage WHERE key = $1`, [`${noRowsId}/some-future-chunk/1`])
+    }
+  })
+
+  it('counts bytes a save set aside, without failing the census or passing them off as content', async () => {
+    // A full save moves bytes that do not decode under `unreadable`.
+    // Beside a healthy document they are a recognised row; alone, they are a
+    // document nobody can open, on both candidate branches.
+    await pool.query(
+      `INSERT INTO automerge_storage (key, data) SELECT id || '/unreadable/snapshot-aa', $2 FROM unnest($1::text[]) AS id`,
+      [[healthyUrl.replace('automerge:', ''), syncStateOnlyId, noRowsId], Buffer.from([1])],
+    )
+    try {
+      const census = await collectDocumentCensus(pool)
+      expect(census).toMatchObject({
+        status: 'complete', otherChunkKinds: {}, unreadableChunks: 3, withChunks: 1, unretiredViolations: 2,
+      })
+      const report = await collectDocumentProbes(pool)
+      expect(report.probes.map((probe) => probe.url)).toEqual([healthyUrl])
+      expect(report.failures).toEqual([])
+      // The source's verdict names them; with nothing else wrong they are enough.
+      const summary = summariseSourceIntegrity({ documentCensus: { ...census, unretiredViolations: 0 } } as never)
+      expect(summary).toMatchObject({ verdict: 'violations', detail: expect.stringContaining('3 storage row(s) set aside as unreadable') })
+      expect(summariseSourceIntegrity({ documentCensus: { ...census, unretiredViolations: 0, unreadableChunks: 1 } } as never).verdict).toBe('violations')
+    } finally {
+      await pool.query(`DELETE FROM automerge_storage WHERE split_part(key, '/', 2) = 'unreadable'`)
     }
   })
 

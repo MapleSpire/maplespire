@@ -13,18 +13,31 @@
 // GNU Affero General Public License for more details.
 
 import type { Connection, LowerConnectionRouting, Position } from '../../types'
+import { isDerivedKey } from '../automerge/routeFields'
 
 /**
- * The routing of a derived (`kind: 'lower'`) connection is VIEW state of one
- * diagram, exactly like a shape's position, so it lives where positions live:
- * `Diagram.lowerRouting`, keyed by the lower's endpoint pair, persisted in the
- * DiagramDoc, and merged onto the lower when the diagram is drawn.
+ * How a connection is ROUTED (bends, anchors, line shape, label place) is VIEW
+ * state of one diagram, exactly like a shape's position, so it lives where
+ * positions live: `Diagram.lowerRouting`, persisted in the DiagramDoc and merged
+ * onto the connection when the diagram is drawn. The field keeps the name it was
+ * persisted under when it held derived connections only; its key says which:
+ * the endpoint pair of a derived (`kind: 'lower'`) connection, the `id` of a
+ * direct one (`connectionRouteKey`). In the DiagramDoc the routes of direct ones
+ * are fields of their own (`automerge/routeFields.ts`).
  *
- * It used to live on the lower Connection object, which nothing persists: the
+ * DIRECT connections (since 2026-12-24). Their routing used to be written on the
+ * shared Connection, so laying out one diagram re-routed the line on every other
+ * diagram showing it, with bends that are world coordinates of the first. The
+ * routing fields a Connection still carries are now only the FALLBACK of a
+ * diagram that has no entry for it: documents written before that date draw as
+ * they did, and nothing migrates them. An edit made on a diagram writes that
+ * diagram's entry, starting from what was drawn, and never the connection.
+ *
+ * DERIVED connections. Their routing used to live on the lower Connection object, which nothing persists: the
  * bridge filters lowers out of every model write, and a projection that
  * replaces `connections` (any model-doc change, the server render) drops them,
  * after which `syncLowerConnections` derives fresh ones. Measured 2026-10-21 on
- * an isolated stack (SAOE import, FSSystemContext, Auto-layout): the routing
+ * an isolated stack (PRET import, FSSystemContext, Auto-layout): the routing
  * Auto-layout wrote to the lowers was gone within ~2 s, so a reciprocal pair
  * (A→B and B→A, both lower) drew as one braided double line, and after a reload
  * every lower was unrouted.
@@ -80,6 +93,11 @@ export function lowerConnectionId(fromId: string, toId: string): string {
  * state a projection leaves `connectionIds` in until the roll-up runs. */
 export function isLowerConnectionId(id: string): boolean {
   return id.startsWith(LOWER_CONNECTION_ID_PREFIX)
+}
+
+/** The key of `connection` in `Diagram.lowerRouting`. */
+export function connectionRouteKey(connection: Pick<Connection, 'id' | 'kind' | 'fromId' | 'toId'>): string {
+  return connection.kind === 'lower' ? lowerPairKey(connection.fromId, connection.toId) : connection.id
 }
 
 /** A lower named by an edit: its pair, its endpoints, and its object when the
@@ -147,6 +165,32 @@ export function cleanLowerRouting(source: Partial<Record<string, unknown>> | und
   return out as LowerConnectionRouting
 }
 
+const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+const isPoint = (value: unknown): boolean =>
+  typeof value === 'object' && value !== null
+  && isFiniteNumber((value as Position).x) && isFiniteNumber((value as Position).y)
+
+function validRoutingValue(field: RoutingField, value: unknown): boolean {
+  switch (field) {
+    case 'waypoints': case 'waypoints3d': return Array.isArray(value) && value.every(isPoint)
+    case 'lockedToAnchors': case 'lockedToAnchors3d': return typeof value === 'boolean'
+    case 'shape': case 'shape3d': return value === 'curved' || value === 'straight'
+    default: return isFiniteNumber(value)
+  }
+}
+
+/** The well-formed routing fields of an UNTRUSTED record (a pasted payload, an
+ * imported file); a malformed one is dropped, the others are kept. */
+export function validatedLowerRouting(source: unknown): LowerConnectionRouting {
+  const out: Record<string, unknown> = {}
+  if (typeof source !== 'object' || source === null) return out as LowerConnectionRouting
+  for (const field of LOWER_ROUTING_FIELDS) {
+    const value = (source as Record<string, unknown>)[field]
+    if (value !== undefined && validRoutingValue(field, value)) out[field] = cloneValue(field, value)
+  }
+  return out as LowerConnectionRouting
+}
+
 /** Deep copy of a whole `lowerRouting` map (a DiagramDoc proxy must never be
  * aliased into another document). */
 export function cloneLowerRoutingMap(
@@ -159,18 +203,17 @@ export function cloneLowerRoutingMap(
 }
 
 /**
- * The connection as `routes`' diagram draws it. A lower with an entry has its
- * routing fields REPLACED by the entry — absolute, so a field the entry does not
- * hold is cleared and an anchor left on the shared object can never show
- * through. A lower without an entry, and every direct connection, is returned
- * as the same reference.
+ * The connection as `routes`' diagram draws it. A connection with an entry has
+ * its routing fields REPLACED by the entry — absolute, so a field the entry does
+ * not hold is cleared and an anchor left on the shared object can never show
+ * through. A connection without an entry is returned as the same reference:
+ * it is drawn with the routing it carries itself.
  */
-export function resolveLowerRouting(
+export function resolveConnectionRouting(
   connection: Connection,
   routes: Record<string, LowerConnectionRouting> | undefined,
 ): Connection {
-  if (connection.kind !== 'lower' || !routes) return connection
-  const entry = routes[lowerPairKey(connection.fromId, connection.toId)]
+  const entry = routes?.[connectionRouteKey(connection)]
   if (!entry) return connection
   // Same (object, entry) -> same result object, so a consumer that compares by
   // reference does not see a change on every sync where there is none.
@@ -256,6 +299,20 @@ export function withLowerRoutingForSpace(
   return out as LowerConnectionRouting
 }
 
+/** `entry` drawn on the 3D board as `shown` (a route in the 2D fields), its 2D
+ * half untouched. A 3D field left out shows the 2D one, so the bends and the
+ * anchor lock `shown` does not have are said (`[]`, `false`), as in
+ * `applyLayoutRoutingPatch`. Returns a fresh entry. */
+export function withRouteShownIn3d(entry: LowerConnectionRouting, shown: LowerConnectionRouting): LowerConnectionRouting {
+  const out = withLowerRoutingForSpace(entry, {}, '3d') as Record<string, unknown>
+  LOWER_ROUTING_FIELDS_2D.forEach((field, index) => {
+    const none = field === 'waypoints' ? [] : field === 'lockedToAnchors' && out[field] !== undefined ? false : undefined
+    const value = shown[field] ?? none
+    if (value !== undefined) out[LOWER_ROUTING_FIELDS_3D[index]] = cloneValue(field, value)
+  })
+  return out as LowerConnectionRouting
+}
+
 /** The 3D fork of one entry (`ensureFork3d`'s connection copy, for a lower): an
  * entry with no 3D field yet gets its 2D values copied into the twins, so a
  * later 2D edit can no longer move it on the board. */
@@ -269,6 +326,108 @@ export function forkLowerRouting3d(entry: LowerConnectionRouting): LowerConnecti
     if (value !== undefined) out[LOWER_ROUTING_FIELDS_3D[index]] = cloneValue(field, value)
   })
   return out as LowerConnectionRouting
+}
+
+/** What the 3D twin of the 2D field `index` holds in the copy made for the route
+ * `key`. A direct line's says "no bends" (`[]`): left out, the next 2D bend shows
+ * on the board. A derived one's does not, as before 2026-12-24. */
+export function valueCopiedTo3d(key: string, entry: object, index: number): unknown {
+  const field = LOWER_ROUTING_FIELDS_2D[index]
+  return (entry as Record<string, unknown>)[field] ?? (field === 'waypoints' && !isDerivedKey(key) ? [] : undefined)
+}
+
+/** `forkLowerRouting3d` for the route `key`: see `valueCopiedTo3d`. */
+export function forkRoute3d(key: string, entry: LowerConnectionRouting): LowerConnectionRouting {
+  const out = forkLowerRouting3d(entry)
+  if (!isDerivedKey(key) && !routingFieldsOf(entry, '3d')) out.waypoints3d ??= []
+  return out
+}
+
+/** Does any line of a diagram have a route of its own on the 3D board? */
+export function hasRoutes3d(routes: Record<string, LowerConnectionRouting> | undefined): boolean {
+  return routes !== undefined && Object.values(routes).some((entry) => routingFieldsOf(entry, '3d'))
+}
+
+function routingFieldsOf(entry: LowerConnectionRouting | undefined, space: LowerRoutingSpace): boolean {
+  return entry !== undefined
+    && lowerRoutingFields(space).some((field) => (entry as Record<string, unknown>)[field] !== undefined)
+}
+
+/** True when the 3D fields of `entry`, the route `key`, say nothing its 2D ones do
+ * not: there are none, or they are the copies `forkRoute3d` made. */
+export function mirrors2d(key: string, entry: LowerConnectionRouting): boolean {
+  return LOWER_ROUTING_FIELDS_3D.every((field, index) => {
+    const value = (entry as Record<string, unknown>)[field]
+    return value === undefined || JSON.stringify(value) === JSON.stringify(valueCopiedTo3d(key, entry, index))
+  })
+}
+
+/** What an edit of a diagram's route starts from, and what it plans. */
+export interface RouteEditBase {
+  /** The entry to edit: the diagram's own, or what is drawn in its absence. */
+  entry: LowerConnectionRouting
+  /** For the record of the edit: does the OTHER space's half of the resulting
+   * entry exist only because of this edit? See `PendingLowerRoutePlacement.other`. */
+  carriesOther: boolean
+}
+
+/**
+ * The entry an edit of `space` starts from on a diagram: its own (`stored`), or
+ * — a first edit — the routing drawn until now, `drawnWithout` (the connection's
+ * own fields), so that one edited field does not reset the others.
+ *
+ * The other space must not move because of the edit:
+ *  - 3D, the diagram's board being `forked` (it has a `layouts3d`): an entry with
+ *    no 3D half of its own mirrors 2D, so the 2D values go into it first, "no
+ *    bends" included. Any other field the 2D half does not have (an anchor) has no
+ *    such value: the board keeps following 2D for it;
+ *  - 3D, the board not forked: the board mirrors 2D, and 3D fields found on the
+ *    shared connection come from ANOTHER diagram's board, so they are dropped.
+ *
+ * A DERIVED line keeps the rule it had: its fields are separate in the document,
+ * so an edit writes its own space alone. The copy of the other one would replace,
+ * field by field, the route a colleague gives it there (QA lens, 2026-12-25).
+ */
+export function routeEditBase(
+  key: string,
+  stored: LowerConnectionRouting | undefined,
+  drawnWithout: Partial<Record<string, unknown>> | undefined,
+  space: LowerRoutingSpace,
+  forked: boolean,
+): RouteEditBase {
+  if (isDerivedKey(key)) {
+    const base = cleanLowerRouting(stored ?? drawnWithout)
+    return { entry: space === '3d' && !forked ? forkLowerRouting3d(base) : base, carriesOther: false }
+  }
+  if (space === '3d') {
+    return { entry: forkRoute3d(key, stored ?? cleanLowerRouting(drawnWithout)), carriesOther: stored === undefined }
+  }
+  if (!forked) {
+    return { entry: stored ? cleanLowerRouting(stored) : withoutLowerRouting3d(cleanLowerRouting(drawnWithout)), carriesOther: false }
+  }
+  const source = stored ?? cleanLowerRouting(drawnWithout)
+  return { entry: forkRoute3d(key, source), carriesOther: stored === undefined || mirrors2d(key, stored) }
+}
+
+/** The half of `entry` in the space `space` is not, when it holds any field. */
+export function otherSpaceRouting(
+  entry: LowerConnectionRouting,
+  space: LowerRoutingSpace,
+): LowerConnectionRouting | undefined {
+  const other = space === '3d' ? '2d' : '3d'
+  return routingFieldsOf(entry, other) ? lowerRoutingForSpace(entry, other) : undefined
+}
+
+/** `entry` with `other` (the routing of the space `space` is not) wherever the
+ * entry holds no field of that space. Returns the same entry otherwise. */
+export function withOtherSpaceRouting(
+  entry: LowerConnectionRouting | undefined,
+  other: LowerConnectionRouting | undefined,
+  space: LowerRoutingSpace,
+): LowerConnectionRouting | undefined {
+  const otherSpace = space === '3d' ? '2d' : '3d'
+  if (!other || routingFieldsOf(entry, otherSpace)) return entry
+  return withLowerRoutingForSpace(entry, other, otherSpace)
 }
 
 /** Entry minus every 3D field ("Align 3D with 2D"). */

@@ -235,6 +235,11 @@ describe.skipIf(!TEST_DATABASE_URL)('B2-10b — a bootstrap tool decided in the 
     await ownership.ensureSyncCellOwnershipSchema(db.pool)
     const readModelSchema = await import('../readModel/schema.js')
     await readModelSchema.ensureReadModelSchema(db.pool)
+    // The incomplete documents are asked of storage.
+    await db.pool.query(`CREATE TABLE IF NOT EXISTS automerge_storage (
+      key TEXT PRIMARY KEY, data BYTEA NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      arrival_seq BIGINT DEFAULT nextval('automerge_arrival_seq'))`)
     const aiSchema = await import('../ai/core/schema.js')
     await aiSchema.ensureAiSchema(db.pool)
 
@@ -263,7 +268,7 @@ describe.skipIf(!TEST_DATABASE_URL)('B2-10b — a bootstrap tool decided in the 
         const cell = cells.getStore()
         if (!cell) return null
         const owns = cell === 'owner'
-        return { enabled: true, owns: () => owns, fencingToken: () => (owns ? '7' : null) }
+        return { enabled: true, owns: () => owns, ownsPartition: () => owns, fencingToken: () => (owns ? '7' : null) }
       },
     })
 

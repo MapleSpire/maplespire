@@ -385,6 +385,27 @@ export class ConnectionRegistry {
     return { boundToWorkspace, unrouted }
   }
 
+  /** Send one frame on every OPEN socket bound to one canonical workspace,
+   * closing none (`syncCells/repointAnnouncement.ts`). Same reach as
+   * `drainWorkspace`, pre-join sockets included: the frame is a hint, and a
+   * socket not yet joined gets the drain later anyway. A socket whose send
+   * throws is skipped and not counted; it cannot stop the others. */
+  announceToWorkspace(workspace: WorkspaceKey, frame: Uint8Array): number {
+    let announced = 0
+    for (const ws of this.liveSockets) {
+      const bound = this.workspaceBySocket.get(ws)
+      if (!bound || bound.landscapeId !== workspace.landscapeId || bound.versionId !== workspace.versionId) continue
+      if (ws.readyState !== 1) continue
+      try {
+        ws.send(frame)
+        announced += 1
+      } catch {
+        // Counted out; the drain still reaches this socket.
+      }
+    }
+    return announced
+  }
+
   /** Ask every socket bound to one canonical workspace to reconnect through
    * the public router. The live-socket set intentionally includes upgrades
    * that have not announced an Automerge peer id yet. */

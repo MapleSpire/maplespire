@@ -1,0 +1,59 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "softwareSystems" : [ {
+      "documentation" : {
+        "sections" : [ {
+          "content" : "## Heading\n\nText...",
+          "filename" : "section.md",
+          "format" : "Markdown",
+          "order" : 1,
+          "title" : ""
+        } ]
+      },
+      "id" : "1",
+      "name" : "Software System 1",
+      "properties" : { },
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : {
+        "sections" : [ {
+          "content" : "## Heading\n\nText...",
+          "filename" : "section.md",
+          "format" : "Markdown",
+          "order" : 1,
+          "title" : ""
+        } ]
+      },
+      "id" : "2",
+      "name" : "Software System 2",
+      "properties" : { },
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : {
+        "sections" : [ {
+          "content" : "## Heading\n\nText...",
+          "filename" : "section.md",
+          "format" : "Markdown",
+          "order" : 1,
+          "title" : ""
+        } ]
+      },
+      "id" : "3",
+      "name" : "Software System 3",
+      "properties" : { },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

@@ -20,6 +20,8 @@ import type { RedisRuntime } from '../runtime/redis.js'
 import {
   FencedPartitionLeaseStore,
   FencedWorkspaceLeaseStore,
+  OWNABLE_WORKSPACES_SQL,
+  OWNABLE_WORKSPACES_WITH_GROUP_SQL,
   SyncCellOwnershipCoordinator,
   syncCellOwnershipConfig,
   type SyncCellOwnershipConfig,
@@ -57,7 +59,7 @@ describe.skipIf(!TEST_REDIS_URL)('sync-cell partition ownership (live Redis)', (
         topologyValue = value
         return { rows: [{ value }], rowCount: 1 }
       }
-      if (text.includes('SELECT landscape_id, id FROM versions')) return { rows: workspaces, rowCount: workspaces.length }
+      if (text === OWNABLE_WORKSPACES_SQL || text === OWNABLE_WORKSPACES_WITH_GROUP_SQL) return { rows: workspaces, rowCount: workspaces.length }
       if (text.includes('INSERT INTO sync_workspace_ownership')) {
         persisted.set(`${String(values?.[0])}/${String(values?.[1])}`, {
           token: String(values?.[3]),
@@ -132,11 +134,11 @@ describe.skipIf(!TEST_REDIS_URL)('sync-cell partition ownership (live Redis)', (
   it.each(['mode=placed|reserved=', 'mode=shadow|reserved=0'])(
     'B3d2 Lua compares the complete value when only %s differs', async fields => {
       const effective = config('cell-fixture').effectiveGeneration
-      expect(effective).toBe('integration-v1.ce1461953e2b8ac2')
+      expect(effective).toBe('integration-v1.e49bb6c60e8bf816')
       const scoped = { ...runtime, prefix: `${prefix}:full-contract:${fields}` } as RedisRuntime
       const store = new FencedPartitionLeaseStore(scoped, effective)
       const key = `${scoped.prefix}:sync-cell:topology`
-      const short = 'integration-v1.ce1461953e2b8ac2|2'
+      const short = 'integration-v1.e49bb6c60e8bf816|2'
       await expect(store.ensureTopology(2)).resolves.toEqual({ agreed: true, created: true })
       await expect(store.ensureTopology(2)).resolves.toEqual({ agreed: true, created: false })
       expect(await client.sendCommand(['GET', key])).toBe(short)

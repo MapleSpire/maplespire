@@ -1,0 +1,155 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "softwareSystems" : [ {
+      "documentation" : { },
+      "id" : "1",
+      "name" : "A",
+      "properties" : {
+        "structurizr.dsl.identifier" : "a",
+        "maplespire.at.0" : "upstream/parallel2.dsl:4"
+      },
+      "relationships" : [ {
+        "destinationId" : "2",
+        "id" : "6",
+        "properties" : {
+          "maplespire.at.5" : "upstream/parallel2.dsl:10"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "id" : "2",
+      "name" : "B",
+      "properties" : {
+        "structurizr.dsl.identifier" : "b",
+        "maplespire.at.1" : "upstream/parallel2.dsl:5"
+      },
+      "relationships" : [ {
+        "destinationId" : "3",
+        "id" : "7",
+        "properties" : {
+          "maplespire.at.6" : "upstream/parallel2.dsl:11"
+        },
+        "sourceId" : "2",
+        "tags" : "Relationship"
+      }, {
+        "destinationId" : "4",
+        "id" : "8",
+        "properties" : {
+          "maplespire.at.7" : "upstream/parallel2.dsl:12"
+        },
+        "sourceId" : "2",
+        "tags" : "Relationship"
+      }, {
+        "destinationId" : "5",
+        "id" : "9",
+        "properties" : {
+          "maplespire.at.8" : "upstream/parallel2.dsl:13"
+        },
+        "sourceId" : "2",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "id" : "3",
+      "name" : "C",
+      "properties" : {
+        "structurizr.dsl.identifier" : "c",
+        "maplespire.at.2" : "upstream/parallel2.dsl:6"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "id" : "4",
+      "name" : "D",
+      "properties" : {
+        "structurizr.dsl.identifier" : "d",
+        "maplespire.at.3" : "upstream/parallel2.dsl:7"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "id" : "5",
+      "name" : "E",
+      "properties" : {
+        "structurizr.dsl.identifier" : "e",
+        "maplespire.at.4" : "upstream/parallel2.dsl:8"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    },
+    "dynamicViews" : [ {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "TopBottom",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "3",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "4",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "5",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalBoundariesVisible" : false,
+      "generatedKey" : true,
+      "key" : "Dynamic-001",
+      "name" : "Dynamic View",
+      "order" : 1,
+      "relationships" : [ {
+        "description" : "Makes a request to",
+        "id" : "6",
+        "order" : "1",
+        "response" : false
+      }, {
+        "description" : "Gets data from",
+        "id" : "7",
+        "order" : "2",
+        "response" : false
+      }, {
+        "description" : "Gets data from",
+        "id" : "8",
+        "order" : "2",
+        "response" : false
+      }, {
+        "description" : "Sends data to",
+        "id" : "9",
+        "order" : "3",
+        "response" : false
+      } ]
+    } ]
+  }
+}

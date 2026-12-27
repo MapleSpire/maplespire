@@ -544,6 +544,13 @@ export function seededTechnologyUsages(
   }))
 }
 
+/** The usages and their order, which neither Automerge nor PostgreSQL keeps in a map. */
+export function seededTechnologies(ownerId: string, names: readonly (string | SeededTechnologySpec)[]): Pick<C4Object, 'technologyUsages' | 'technologyUsageOrder'> {
+  const technologyUsages = seededTechnologyUsages(ownerId, names)
+  const order = Object.keys(technologyUsages)
+  return { technologyUsages, ...(order.length > 1 ? { technologyUsageOrder: order } : {}) }
+}
+
 export function technologyUsagesOf(
   object: Pick<C4Object, 'technologyUsages' | 'technologyUsageOrder'>,
 ): TechnologyUsage[] {

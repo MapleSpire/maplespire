@@ -18,22 +18,45 @@ import {
   applyLayoutRoutingPatch,
   cleanLowerRouting,
   forkLowerRouting3d,
+  forkRoute3d,
   isLowerConnectionId,
   lowerConnectionId,
   lowerPairsOf,
   lowerRoutingForSpace,
   mergeLowerRouting,
-  resolveLowerRouting,
+  mirrors2d,
+  resolveConnectionRouting,
   withLowerRoutingForSpace,
+  withRouteShownIn3d,
 } from './lowerRouting'
 
 const lower = (over: Partial<Connection> = {}): Connection =>
   ({ id: 'lower:S→P', fromId: 'S', toId: 'P', kind: 'lower', type: 'dashed', label: '', ...over })
 
-describe('resolveLowerRouting', () => {
+describe('withRouteShownIn3d', () => {
+  it('leaves nothing of the 3D route that was there, and says no more than needed', () => {
+    expect(withRouteShownIn3d({ waypoints3d: [{ x: 2, y: 2 }], lockedToAnchors3d: true, fromAnchor3d: 9 }, { shape: 'curved' }))
+      .toEqual({ shape3d: 'curved', waypoints3d: [] })
+  })
+
+  it('says "no bends" always, and "not locked" where the 2D route is', () => {
+    const flat = { waypoints: [{ x: 1, y: 1 }], lockedToAnchors: true }
+    expect(withRouteShownIn3d(flat, { shape: 'curved' }))
+      .toEqual({ ...flat, shape3d: 'curved', waypoints3d: [], lockedToAnchors3d: false })
+  })
+
+  it('copies the bends, it does not share them', () => {
+    const shown = { waypoints: [{ x: 1, y: 1 }] }
+    const out = withRouteShownIn3d({}, shown)
+    expect(out.waypoints3d).toEqual(shown.waypoints)
+    expect(out.waypoints3d).not.toBe(shown.waypoints)
+  })
+})
+
+describe('resolveConnectionRouting', () => {
   it('replaces a lower\'s routing with the diagram\'s entry — ABSOLUTE, so a field the entry lacks is cleared', () => {
     const shared = lower({ fromAnchor: 9, waypoints: [{ x: 1, y: 1 }], label: 'kept' })
-    const resolved = resolveLowerRouting(shared, { 'S→P': { toAnchor: 2, lockedToAnchors: true } })
+    const resolved = resolveConnectionRouting(shared, { 'S→P': { toAnchor: 2, lockedToAnchors: true } })
     expect(resolved).toEqual({ ...lower({ label: 'kept' }), toAnchor: 2, lockedToAnchors: true })
     expect(shared.fromAnchor).toBe(9) // never mutates the shared object
   })
@@ -41,15 +64,15 @@ describe('resolveLowerRouting', () => {
   it('returns the SAME reference for a direct connection, a lower without an entry, and no map', () => {
     const direct: Connection = { id: 'c1', fromId: 'S', toId: 'P', type: 'solid' }
     const unrouted = lower()
-    expect(resolveLowerRouting(direct, { 'S→P': { fromAnchor: 1 } })).toBe(direct)
-    expect(resolveLowerRouting(unrouted, { 'P→S': { fromAnchor: 1 } })).toBe(unrouted)
-    expect(resolveLowerRouting(unrouted, undefined)).toBe(unrouted)
+    expect(resolveConnectionRouting(direct, { 'S→P': { fromAnchor: 1 } })).toBe(direct)
+    expect(resolveConnectionRouting(unrouted, { 'P→S': { fromAnchor: 1 } })).toBe(unrouted)
+    expect(resolveConnectionRouting(unrouted, undefined)).toBe(unrouted)
   })
 
   it('keys by DIRECTED pair: the two lines of a reciprocal pair resolve independently', () => {
     const routes = { 'S→P': { fromAnchor: 4 }, 'P→S': { fromAnchor: 8 } }
-    expect(resolveLowerRouting(lower(), routes).fromAnchor).toBe(4)
-    expect(resolveLowerRouting(lower({ id: 'lower:P→S', fromId: 'P', toId: 'S' }), routes).fromAnchor).toBe(8)
+    expect(resolveConnectionRouting(lower(), routes).fromAnchor).toBe(4)
+    expect(resolveConnectionRouting(lower({ id: 'lower:P→S', fromId: 'P', toId: 'S' }), routes).fromAnchor).toBe(8)
   })
 })
 
@@ -98,6 +121,20 @@ describe('entry arithmetic', () => {
     expect(forkLowerRouting3d({ fromAnchor: 1, shape: 'straight' }))
       .toEqual({ fromAnchor: 1, shape: 'straight', fromAnchor3d: 1, shape3d: 'straight' })
     expect(forkLowerRouting3d({ fromAnchor: 1, toAnchor3d: 7 })).toEqual({ fromAnchor: 1, toAnchor3d: 7 })
+  })
+
+  it('forkRoute3d: the copy of a direct line without bends says so, a derived one\'s does not', () => {
+    expect(forkRoute3d('c', { fromAnchor: 1 })).toEqual({ fromAnchor: 1, fromAnchor3d: 1, waypoints3d: [] })
+    expect(forkRoute3d('c', { waypoints: [{ x: 1, y: 1 }] })).toEqual({ waypoints: [{ x: 1, y: 1 }], waypoints3d: [{ x: 1, y: 1 }] })
+    expect(forkRoute3d('c', { fromAnchor: 1, toAnchor3d: 7 })).toEqual({ fromAnchor: 1, toAnchor3d: 7 })
+    expect(forkRoute3d('S→P', { fromAnchor: 1 })).toEqual({ fromAnchor: 1, fromAnchor3d: 1 })
+  })
+
+  it('mirrors2d: the copy of a line without bends says nothing more than its 2D route', () => {
+    const copy = forkRoute3d('c', { fromAnchor: 1 })
+    expect(mirrors2d('c', copy)).toBe(true)
+    expect(mirrors2d('c', { ...copy, waypoints: [{ x: 1, y: 1 }] })).toBe(false)
+    expect(mirrors2d('c', { fromAnchor: 1, waypoints3d: [{ x: 1, y: 1 }] })).toBe(false)
   })
 
   it('applyLayoutRoutingPatch clears the end the layout did not pin (the layout owns its anchor state)', () => {

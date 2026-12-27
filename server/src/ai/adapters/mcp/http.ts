@@ -110,6 +110,19 @@ async function handleMcp(req: Request, res: Response, deps: McpDeps): Promise<vo
     return
   }
 
+  // No stream for a server that never speaks first: stateless, it would
+  // stay silent and open, and hold the shutdown of this process. The MCP
+  // specification has clients take 405 as "no stream here". After the 401
+  // above, which is what starts a client's sign-in.
+  if (req.method === 'GET') {
+    res.status(405).setHeader('Allow', 'POST').json({
+      jsonrpc: '2.0',
+      error: { code: -32000, message: 'Method not allowed: this server opens no event stream' },
+      id: null,
+    })
+    return
+  }
+
   // A CLIENT THAT LEAVES MUST NOT HOLD THE SHUTDOWN. Once its transport is
   // closed the SDK never settles `handleRequest` (the JSON answer it waits for
   // is dropped), and this handler's promise is what the shutdown waits on. So

@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { incompleteDocumentsOf } from './incompleteDocumentGuards.js'
 import type { DocumentId, Repo } from '@automerge/automerge-repo'
 import { createClaimedDocumentFromBinary } from '../rbac/docScope.js'
 import { assertReadModelWriteFence } from './health.js'
@@ -200,6 +201,7 @@ function rollPorts(key: WorkspaceKey, deps: ModelEpochStepDeps): RollPorts {
     key,
     rootUrl: deps.rootUrl,
     instanceId: deps.instanceId,
+    incompleteDocuments: () => incompleteDocumentsOf(deps.db, key),
     rows: sqlEpochRowStore(fencedOn(deps.rowClient, key, deps.fenceHolder), key),
     lock: modelEpochLock({ connect: deps.connect as never }, key),
     createFromBinary: (binary) => createClaimedDocumentFromBinary(deps.repo, key, deps.rootUrl, binary),

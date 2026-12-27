@@ -147,7 +147,7 @@ describe('buildLocalDiagramRender — render from the local index', () => {
     const lower = render!.connections.filter((c) => c.kind === 'lower')
     expect(direct.map((c) => c.id)).toEqual(['direct1'])
     // deep1 (a1c→b1c) rolls up to A→B, which the diagram already draws with
-    // direct1: no second line beside it (saoe.dsl IncidentFlow, 2026-10-21).
+    // direct1: no second line beside it (pret.dsl IncidentFlow, 2026-10-21).
     expect(lower).toEqual([])
   })
 

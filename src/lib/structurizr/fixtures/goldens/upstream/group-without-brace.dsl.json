@@ -1,0 +1,4 @@
+{
+  "error" : "Expected: group <name> { at line 4 of <corpus>/upstream/group-without-brace.dsl: group \"Name\"",
+  "line" : 4
+}

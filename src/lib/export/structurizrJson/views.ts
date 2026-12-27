@@ -46,7 +46,7 @@
 
 import type { C4Object, Connection, Diagram, Flow, Group, MessageStep, Position, Size } from '../../../types'
 import { scaleFactorFor } from '../../structurizr/json/layoutPolicy'
-import { resolveLowerRouting } from '../../diagrams/lowerRouting'
+import { resolveConnectionRouting } from '../../diagrams/lowerRouting'
 import { orderedFlowSteps } from '../../flows/stepOrder'
 import { upstreamSizeOf } from './styles'
 import { ENVIRONMENT_PROPERTY, SOURCE_ID_PROPERTY, SOURCE_INSTANCE_OF_PROPERTY } from '../../structurizr/json/provenance'
@@ -303,7 +303,7 @@ function edgeGeometry(
 ): Pick<WireRelationshipView, 'vertices' | 'routing' | 'position'> {
   // A derived (lower) edge is routed by THIS diagram (`lowerRouting`), not by
   // the shared lower object.
-  const connection = resolveLowerRouting(stored, diagram.lowerRouting)
+  const connection = resolveConnectionRouting(stored, diagram.lowerRouting)
   const waypoints = connection.waypoints ?? []
   const shape = connection.shape ?? diagram.defaultConnectionShape ?? 'curved'
   return {

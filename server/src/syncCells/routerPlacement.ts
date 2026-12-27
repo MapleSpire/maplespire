@@ -14,6 +14,7 @@
 
 import type { Pool } from 'pg'
 import type { SyncCellPartitionConfig } from './assignment.js'
+import { createPlacementGroups } from './placementGroup.js'
 import { PlacementInvalidationListener } from './placementInvalidation.js'
 import { readWorkspacePlacement, StoredPlacementResolver } from './workspacePlacement.js'
 
@@ -48,7 +49,9 @@ export class RouterPlacementRefresh {
     if (!Number.isSafeInteger(this.intervalMs) || this.intervalMs < 1_000 || this.intervalMs > 300_000) {
       throw new Error('SYNC_CELL_RECONCILE_INTERVAL_MS must be an integer between 1000 and 300000 for the router')
     }
-    this.resolver = new StoredPlacementResolver(options.partition.placementMode)
+    this.resolver = new StoredPlacementResolver(options.partition.placementMode,
+      // Taught by the directory, which reads through the same pool.
+      createPlacementGroups(options.db, options.partition.partitionCount))
     const invalidate = () => { void this.refresh().catch(options.onError) }
     this.listener = options.listenerFactory?.(invalidate, options.onError)
       ?? (options.partition.placementMode === 'placed'

@@ -12,11 +12,14 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import type { C4Object, Connection, Diagram, Flow, Group, SelectedItem } from '../../types'
+import type { C4Object, Connection, Diagram, Flow, Group, LowerConnectionRouting, SelectedItem } from '../../types'
+import { cleanLowerRouting, otherSpaceRouting, withLowerRoutingForSpace } from '../diagrams/lowerRouting'
 import {
   changedFields,
+  connectionsByRouteKey,
   deepEqual,
   diagramFieldValue,
+  drawnRoute,
   entityKey,
   resolvedConnectionField,
   CONNECTION_3D_TWINS,
@@ -88,7 +91,11 @@ export interface ApplyPlan {
   groupMember: Array<{ groupId: string; id: string; present: boolean }>
   /** `value: undefined` removes the key. */
   layout: Array<{ diagramId: string; space: LayoutSpace; id: string; value?: Placement }>
+  /** The whole new entry; `undefined` removes the key. */
+  route: Array<{ diagramId: string; key: string; entry?: LowerConnectionRouting }>
   diagramField: Array<{ diagramId: string; field: string; value: unknown }>
+  /** The journal records of `route`, one per (diagram, space, key). */
+  routeWrites: Array<{ diagramId: string; space: LayoutSpace; key: string; value: LowerConnectionRouting; other?: LowerConnectionRouting }>
   placementWrites: PlacementWrite[]
   /** What was applied, in the recorded (before → after) orientation. */
   applied: ModelDiff
@@ -112,8 +119,8 @@ function fieldMatches(kind: EntityKind, current: object, expected: object, field
 
 export function planApply(diff: ModelDiff, direction: Direction, state: ApplyState): ApplyPlan {
   const plan: ApplyPlan = {
-    restore: [], remove: [], update: [], membership: [], groupMember: [], layout: [], diagramField: [],
-    placementWrites: [], applied: new Map(), skipped: 0, endpoints: new Set(),
+    restore: [], remove: [], update: [], membership: [], groupMember: [], layout: [], route: [], diagramField: [],
+    routeWrites: [], placementWrites: [], applied: new Map(), skipped: 0, endpoints: new Set(),
   }
   const undo = direction === 'undo'
   const indexes = new Map<EntityKind, Map<string, { id: string }>>()
@@ -126,6 +133,9 @@ export function planApply(diff: ModelDiff, direction: Direction, state: ApplySta
     return index.get(id)
   }
   const diagramById = new Map(state.diagrams.map((diagram) => [diagram.id, diagram]))
+  const connectionOf = connectionsByRouteKey(state.connections)
+  /** Routes planned so far: both spaces of one line may change in one step. */
+  const plannedRoutes = new Map<string, ApplyPlan['route'][number]>()
   const groupIds = new Set(state.groups.map((group) => group.id))
 
   // What this apply removes / restores, so cross-references between changes of
@@ -133,6 +143,8 @@ export function planApply(diff: ModelDiff, direction: Direction, state: ApplySta
   const removing = new Set<string>()
   const restoring = new Set<string>()
   const leavingDiagram = new Set<string>()
+  /** Put on a diagram by the step, and no longer there: a peer took it off. */
+  const takenOff = new Set<string>()
   const connectionRestores: Connection[] = []
   for (const [key, change] of diff) {
     if (change.type === 'entity') {
@@ -145,7 +157,11 @@ export function planApply(diff: ModelDiff, direction: Direction, state: ApplySta
       }
     } else if (change.type === 'membership') {
       const toPresent = undo ? !change.present : change.present
-      if (!toPresent) leavingDiagram.add(`${change.diagramId}:${change.field}:${change.id}`)
+      if (!toPresent) {
+        leavingDiagram.add(`${change.diagramId}:${change.field}:${change.id}`)
+        const diagram = diagramById.get(change.diagramId)
+        if (undo && diagram && !diagram[change.field].includes(change.id)) takenOff.add(change.id)
+      }
     }
   }
   /** A shape that will exist once this step is applied. */
@@ -173,6 +189,9 @@ export function planApply(diff: ModelDiff, direction: Direction, state: ApplySta
     (state.flows ?? []).some((flow) => flow.steps.some((step) => Object.values(step).includes(id)))
 
   const removable = (kind: EntityKind, id: string): boolean => {
+    // The history keeps it in the store, and what a peer does with it
+    // on another diagram may be out of this window.
+    if (takenOff.has(id)) return false
     if (kind === 'connection') {
       // Drawn on a diagram this step does not take it off (a peer added it there).
       for (const diagram of state.diagrams) {
@@ -266,7 +285,14 @@ export function planApply(diff: ModelDiff, direction: Direction, state: ApplySta
         if (toPresent) {
           const kind: EntityKind = change.field === 'connectionIds' ? 'connection'
             : change.field === 'groupIds' ? 'group' : 'object'
-          if (!lookup(kind, change.id) && !restoring.has(change.id)) {
+          const held = lookup(kind, change.id)
+          if (!held && !restoring.has(change.id)) {
+            plan.skipped++
+            break
+          }
+          // Nor a line whose end is not here (deleted, or off this window): it cannot be drawn or selected.
+          if (held && kind === 'connection'
+            && !(shapeWillExist((held as Connection).fromId) && shapeWillExist((held as Connection).toId))) {
             plan.skipped++
             break
           }
@@ -312,6 +338,45 @@ export function planApply(diff: ModelDiff, direction: Direction, state: ApplySta
             isGroup: groupIds.has(change.id) || (restoring.has(change.id) && diff.has(entityKey('group', change.id))),
             value,
           })
+        }
+        plan.applied.set(key, change)
+        break
+      }
+      case 'route': {
+        const diagram = diagramById.get(change.diagramId)
+        if (!diagram) { plan.skipped++; break }
+        const from = undo ? change.after : change.before
+        const to = undo ? change.before : change.after
+        // `from` undefined: the step left no line here, so no route. Two things can be
+        // drawn all the same, and nobody chose either: the shared connection's own
+        // routing, when the redo of the deletion spared a connection still in use, and
+        // an empty route, when a colleague's route of the other view arrived. The route
+        // goes back over both. (An EMPTY `from` that is gone is another case: the line
+        // went with it.)
+        const shown = drawnRoute(diagram, change.key, from ? connectionOf : () => undefined, change.space)
+        if (!deepEqual(from ? shown : shown ?? {}, from ?? {})) { plan.skipped++; break }
+        const at = `${change.diagramId}:${change.key}`
+        let planned = plannedRoutes.get(at)
+        if (!planned) {
+          const stored = diagram.lowerRouting?.[change.key]
+          const connection = connectionOf(change.key)
+          planned = {
+            diagramId: change.diagramId,
+            key: change.key,
+            entry: stored ?? (connection && cleanLowerRouting(connection as unknown as Record<string, unknown>)),
+          }
+          plannedRoutes.set(at, planned)
+          plan.route.push(planned)
+        }
+        if (to) {
+          planned.entry = withLowerRoutingForSpace(planned.entry, to, change.space)
+          plan.routeWrites.push({
+            diagramId: change.diagramId, space: change.space, key: change.key, value: to,
+            // Only a line this diagram has no route for yet needs its other half.
+            other: diagram.lowerRouting?.[change.key] ? undefined : otherSpaceRouting(planned.entry, change.space),
+          })
+        } else {
+          planned.entry = undefined
         }
         plan.applied.set(key, change)
         break
@@ -409,6 +474,12 @@ export function executePlan(draft: ApplyDraft, plan: ApplyPlan): void {
       if (map) delete map[id]
     }
   }
+  for (const { diagramId, key, entry } of plan.route) {
+    const diagram = diagramById.get(diagramId)
+    if (!diagram) continue
+    if (entry) diagram.lowerRouting = { ...(diagram.lowerRouting ?? {}), [key]: entry }
+    else if (diagram.lowerRouting && key in diagram.lowerRouting) delete diagram.lowerRouting[key]
+  }
   for (const { diagramId, field, value } of plan.diagramField) {
     const diagram = diagramById.get(diagramId)
     if (diagram) assign(diagram, { [field]: value })
@@ -445,6 +516,9 @@ export function executePlan(draft: ApplyDraft, plan: ApplyPlan): void {
       for (const id of shapeIds) {
         if (diagram.layouts?.[id]) delete diagram.layouts[id]
         if (diagram.layouts3d?.[id]) delete diagram.layouts3d[id]
+      }
+      for (const id of ids.connection) {
+        if (diagram.lowerRouting?.[id]) delete diagram.lowerRouting[id]
       }
     }
     if (ids.object.size) {

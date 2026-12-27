@@ -25,6 +25,7 @@
  */
 
 import { LifecycleApplyRefusedError } from './maintenance/lifecycleApplyLock.js'
+import { IncompleteStoredDocumentsError } from './readModel/arrivalWatermark.js'
 import {
   DocumentPermanentlyUnavailableError,
   DocumentTemporarilyUnavailableError,
@@ -51,6 +52,14 @@ export function routeErrorResponse(err: unknown): RouteErrorResponse {
       status: 503,
       headers: { 'Retry-After': '2' },
       body: { error: 'document not available yet', retryable: true },
+    }
+  }
+  if (err instanceof IncompleteStoredDocumentsError) {
+    // The same answer as the read routes (`warmupOutcome.ts`).
+    return {
+      status: 503,
+      headers: { 'Retry-After': '30' },
+      body: { error: 'a stored document of this workspace is incomplete', code: err.code, retryable: true },
     }
   }
   if (err instanceof WorkspacePreparingError) {

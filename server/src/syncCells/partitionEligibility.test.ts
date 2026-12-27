@@ -86,12 +86,9 @@ describe('a cell can be made ineligible for partition ownership', () => {
       ineligible.length,
       'every cell is ineligible — no cell can acquire the partition, so nothing is owned or served',
     ).toBeLessThan(cells.length)
-    // REST is still pinned by hostname, so whichever cell nginx names must be
-    // able to own. An ineligible `api` would be the outage in its purest form.
-    expect(compose).toMatch(/BACKEND_HOST:\s*api\s*$/m)
-    const apiCell = cells.find((block) => /SYNC_CELL_ID:\s*maplespire-home\s*$/m.test(block))
-    expect(apiCell, 'the cell nginx sends REST to is gone').toBeDefined()
-    expect(apiCell).not.toMatch(/^[ \t]+SYNC_CELL_PARTITION_ELIGIBLE:[ \t]*"off"/m)
+    // nginx names no cell any more (`scripts/nginx-edge.test.mjs`): any
+    // eligible cell will do, and the loop above found one.
+    expect(compose).toMatch(/SYNC_ROUTER_UPSTREAMS: sync-ws-router:3010 sync-ws-router-b:3010$/m)
   })
 
   it('a config that OMITS the field is eligible — the guard reads `=== false`', () => {

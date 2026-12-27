@@ -1,0 +1,140 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "id" : "1",
+      "name" : "Complete",
+      "properties" : {
+        "structurizr.dsl.identifier" : "user"
+      },
+      "relationships" : [ {
+        "description" : "Uses",
+        "destinationId" : "2",
+        "id" : "14",
+        "perspectives" : [ {
+          "description" : "TLS 1.3",
+          "name" : "Security"
+        } ],
+        "sourceId" : "1",
+        "tags" : "Relationship",
+        "technology" : "HTTPS"
+      } ],
+      "tags" : "Element,Person"
+    } ],
+    "softwareSystems" : [ {
+      "documentation" : { },
+      "group" : "Retail",
+      "id" : "2",
+      "name" : "Moved to a group",
+      "properties" : {
+        "structurizr.dsl.identifier" : "moved"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "Written here",
+      "documentation" : { },
+      "id" : "3",
+      "name" : "From an archetype, then changed",
+      "properties" : {
+        "structurizr.dsl.identifier" : "late"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "containers" : [ {
+        "components" : [ {
+          "documentation" : { },
+          "group" : "Core",
+          "id" : "6",
+          "name" : "Group from a file",
+          "properties" : { },
+          "tags" : "Element,Component"
+        } ],
+        "documentation" : { },
+        "id" : "5",
+        "name" : "Inherits",
+        "properties" : { },
+        "tags" : "Element,Container,From the default archetype",
+        "technology" : "Java"
+      } ],
+      "description" : "Shared by both",
+      "documentation" : { },
+      "id" : "4",
+      "name" : "First with the shared body",
+      "properties" : {
+        "structurizr.dsl.identifier" : "first"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "Shared by both",
+      "documentation" : { },
+      "id" : "7",
+      "name" : "Second with the shared body",
+      "properties" : {
+        "structurizr.dsl.identifier" : "second"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "id" : "8",
+      "name" : "Shared properties",
+      "properties" : {
+        "structurizr.dsl.identifier" : "third",
+        "owner" : "team A"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "id" : "9",
+      "name" : "Named like a keyword",
+      "properties" : {
+        "structurizr.dsl.identifier" : "component"
+      },
+      "relationships" : [ {
+        "description" : "Inherits too",
+        "destinationId" : "1",
+        "id" : "13",
+        "sourceId" : "9",
+        "tags" : "Relationship",
+        "technology" : "HTTPS"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "containers" : [ {
+        "components" : [ {
+          "documentation" : { },
+          "id" : "12",
+          "name" : "Made by an archetype",
+          "properties" : {
+            "structurizr.dsl.identifier" : "x"
+          },
+          "tags" : "Element,Component",
+          "technology" : "Go"
+        } ],
+        "documentation" : { },
+        "id" : "11",
+        "name" : "Parent of an archetype",
+        "properties" : { },
+        "tags" : "Element,Container,From the default archetype",
+        "technology" : "Java"
+      } ],
+      "documentation" : { },
+      "id" : "10",
+      "name" : "Only its child comes from a file",
+      "properties" : {
+        "structurizr.dsl.identifier" : "parent"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Items that their own statement does not fully describe",
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

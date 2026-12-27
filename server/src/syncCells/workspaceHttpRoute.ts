@@ -28,7 +28,10 @@ import {
   SYNC_HTTP_ROUTE_HEADER,
 } from './httpProxy.js'
 import { aiToolNameFor, expressMatchablePath, extractorFor } from './workspaceRouteExtractors.js'
-import type { NeedsLandscapeDefault } from './workspaceRouteExtractors.js'
+import type { NeedsLandscapeDefault, PlacedWorkspace } from './workspaceRouteExtractors.js'
+import { unrelayedRoute } from './unrelayedRoutes.js'
+import type { UnrelayedRoute } from './unrelayedRoutes.js'
+import { sendOwnershipRefusal } from './ownershipRefusal.js'
 import {
   resolveLandscapeDefaultWorkspace,
   resolveMergeParentWorkspace,
@@ -45,7 +48,7 @@ const DEFAULT_WORKSPACE: WorkspaceKey = { landscapeId: 'default', versionId: 'cu
 export type ParsedWorkspaceHttpRoute =
   | { kind: 'not-workspace' }
   | { kind: 'invalid' }
-  | { kind: 'workspace'; workspace: WorkspaceKey }
+  | PlacedWorkspace
   /**
    * The request named a DRAFT, and the workspace it writes is that draft's
    * PARENT — a database read. `createWorkspaceHttpRouting` resolves it; a
@@ -59,9 +62,11 @@ export type ParsedWorkspaceHttpRoute =
    * a database read the middleware performs.
    */
   | NeedsLandscapeDefault
+  /** Placed by the router, never relayed by a cell: the middleware lets it through. */
+  | UnrelayedRoute
 
 /** A parse that names something to place — the three members `decideWorkspaceRoute` accepts. */
-export type PlaceableWorkspaceHttpRoute = Exclude<ParsedWorkspaceHttpRoute, { kind: 'not-workspace' | 'invalid' }>
+export type PlaceableWorkspaceHttpRoute = Exclude<ParsedWorkspaceHttpRoute, { kind: 'not-workspace' | 'invalid' | 'unrelayed' }>
 
 function isWorkspaceHttpPath(rawPathname: string, method: string): boolean {
   const pathname = expressMatchablePath(rawPathname)
@@ -122,11 +127,10 @@ export function parseWorkspaceHttpRoute(
     // the merge's ids live in its path and must NOT be lowercased while the
     // four literal paths must be — see its docblock.
     const extractor = extractorFor(url.pathname, upperMethod)
-    if (!extractor) return { kind: 'not-workspace' }
+    if (!extractor) return unrelayedRoute(url.pathname, upperMethod, body) ?? { kind: 'not-workspace' }
     const extracted = extractor.extract(url.pathname, body)
     if (extracted.kind === 'absent') return { kind: 'not-workspace' }
-    if (extracted.kind === 'needs-lookup' || extracted.kind === 'needs-landscape-default') return extracted
-    return { kind: 'workspace', workspace: extracted.workspace }
+    return extracted
   }
 
   const landscapes = url.searchParams.getAll('landscapeId')
@@ -141,7 +145,7 @@ export function parseWorkspaceHttpRoute(
 /** Where the request is placed relative to this cell, for the log line and the
  *  bench: the partition the workspace hashes to, and the one this cell holds. */
 export interface WorkspaceRoutePlacement {
-  assignedPartition: number
+  assignedPartition: number | null
   localPartition: number | null
   localCellId: string
 }
@@ -214,6 +218,12 @@ export type WorkspaceRouteDecision =
       placement: WorkspaceRoutePlacement
     }
 
+/** Can a draft sit on another cell than the workspace of the call? Only above
+ * one partition; there a read keyed on a draft is worth a hop. */
+export function placesDrafts(ownership: Pick<SyncCellOwnership, 'readSnapshot'> | null): boolean {
+  return (ownership?.readSnapshot().partitionCount ?? 1) > 1
+}
+
 export async function decideWorkspaceRoute(
   parsed: PlaceableWorkspaceHttpRoute,
   deps: WorkspaceRouteDecisionDeps,
@@ -239,6 +249,7 @@ export async function decideWorkspaceRoute(
   // and BEFORE `resolveWorkspace`, because until this resolves there is no
   // key to canonicalise.
   let requested: WorkspaceKey
+  let otherwise: WorkspaceKey | undefined
   if (parsed.kind === 'needs-lookup') {
     const placement = await deps.resolveMergeParent(deps.db, parsed.landscapeId, parsed.draftId)
     if (placement.kind === 'no-such-draft') {
@@ -267,10 +278,12 @@ export async function decideWorkspaceRoute(
     if (placement.kind === 'unresolved') return { kind: 'pass-through', reason: 'unresolved-landscape' }
     requested = placement.workspace
   } else {
-    requested = parsed.workspace
+    ({ workspace: requested, otherwise } = parsed)
+    if (otherwise && !placesDrafts(ownership)) [requested, otherwise] = [otherwise, undefined]
   }
 
   const workspace = await deps.resolveWorkspace(deps.db, requested)
+    ?? (otherwise ? await deps.resolveWorkspace(deps.db, otherwise) : null)
   if (!workspace) {
     if (parsed.kind === 'needs-landscape-default' && parsed.unownableDefault === 'local') {
       return { kind: 'pass-through', reason: 'unownable-default' }
@@ -306,6 +319,9 @@ export async function decideWorkspaceRoute(
   }
   return { kind: 'proxy', workspace, owner: { ...owner, advertiseUrl: owner.advertiseUrl }, placement }
 }
+
+/** The refusals that say "not this cell", as opposed to "not you" or "no such thing". */
+const OWNERSHIP_REFUSALS: ReadonlySet<string> = new Set(['warming-up', 'route-loop', 'owner-route-unavailable'])
 
 export interface WorkspaceHttpRoutingOptions {
   db: Pool
@@ -367,7 +383,7 @@ export function createWorkspaceHttpRouting(options: WorkspaceHttpRoutingOptions)
     // throw here: `parsed` is not `not-workspace`, which is the answer a URL
     // this constructor rejects would have produced.
     const pathname = (): string => new URL(requestUrl ?? '/', 'http://sync.invalid').pathname
-    if (parsed.kind === 'not-workspace') {
+    if (parsed.kind === 'not-workspace' || parsed.kind === 'unrelayed') {
       next()
       return
     }
@@ -406,6 +422,10 @@ export function createWorkspaceHttpRouting(options: WorkspaceHttpRoutingOptions)
               assignedPartition: decision.placement.assignedPartition,
               localPartition: decision.placement.localPartition,
             }))
+          }
+          if (OWNERSHIP_REFUSALS.has(decision.reason)) {
+            sendOwnershipRefusal(response, decision.body)
+            return
           }
           response.status(decision.status).json(decision.body)
           return

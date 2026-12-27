@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { isLoadedShort } from './incompleteDocumentGuards.js'
 import type { Repo, DocHandle } from '@automerge/automerge-repo'
 import { isValidAutomergeUrl } from '@automerge/automerge-repo'
 import { Float64, getHeads, isCounter, isImmutableString } from '@automerge/automerge'
@@ -279,10 +280,12 @@ export interface CompactionResult {
   /** the step failed (per collection, its error); the fold went on
    * and the next pass reads the same changes again. Absent: no failure. */
   rematerializeFailed?: string[]
+  /** Left alone, an incomplete document is in it. The other one ran. */
+  incompleteCollections?: Array<'objects' | 'connections'>
   /** `projection_not_acknowledged` is deliberately ABSENT: `compactOverlay`
    *  never sets it; it lives on `WorkspaceCompactionSkip`, where the caller
    *  that decides it does. */
-  skippedReason?: 'static_baseline' | 'ownership_lost_mid_fold' | 'rematerialize_cursor_unsaved' | CompactionSegmentRefusal
+  skippedReason?: 'stored_document_incomplete' | 'static_baseline' | 'ownership_lost_mid_fold' | 'rematerialize_cursor_unsaved' | CompactionSegmentRefusal
 }
 
 /** Why `lateWritesPending` refuses a pass: a retired head holds a late write not
@@ -454,6 +457,10 @@ export interface CompactionOptions {
    * Absent (the DB-free suites): nothing.
    */
   compactBaseShardStorage?: (handles: ReadonlyArray<DocHandle<unknown>>) => Promise<void>
+  /** Documents storage does not hold whole. A collection that lists
+   * one is neither folded, cleared nor repaired: what it lost would be missing
+   * from the base shards, and would come back into a cleared segment. */
+  incomplete?: ReadonlySet<string>
   /** TEST SEAM: the pass's single resolution ceiling, default
    * {@link COMPACTION_RESOLVE_DEADLINE_MS}. */
   resolveDeadlineMs?: number
@@ -476,6 +483,18 @@ export async function compactOverlay(repo: Repo, rootUrl: string, opts: Compacti
   if (!root?.modelMetaUrl || !isValidAutomergeUrl(root.modelMetaUrl)) return empty
   const metaHandle = await resolve<MetaLike>(root.modelMetaUrl)
   if (!metaHandle.doc()) return empty
+  // The mark too, and at each question: a document this pass itself loads
+  // short is not in the set asked for before it.
+  const incomplete = (url: string) => opts.incomplete?.has(url.slice('automerge:'.length)) === true || isLoadedShort(url)
+  if (incomplete(rootUrl) || incomplete(root.modelMetaUrl)) return { ...empty, skippedReason: 'stored_document_incomplete' }
+  const listsIncomplete = (current: Parameters<typeof readMetaUrl>[1], ...fields: Array<Parameters<typeof readMetaUrls>[1]>) =>
+    [readMetaUrl(metaHandle.doc(), current), ...fields.flatMap((field) => readMetaUrls(metaHandle.doc(), field) ?? [])]
+      .some((url) => typeof url === 'string' && incomplete(url))
+  const askRefused = () => ({
+    objects: listsIncomplete('editsObjectShardUrl', 'objectShardUrls', 'editsObjectShardUrls'),
+    connections: listsIncomplete('editsConnectionShardUrl', 'connectionShardUrls', 'editsConnectionShardUrls'),
+  })
+  let refused = askRefused()
 
   const claim = opts.workspace ? { workspace: opts.workspace, rootUrl } : undefined
   // the large-workspace read-model work, BEFORE the fold reads its snapshot: an offline edit an earlier
@@ -487,10 +506,10 @@ export async function compactOverlay(repo: Repo, rootUrl: string, opts: Compacti
   // that to a pass's wait.
   const rematerializeDeadlineAt = Date.now() + Math.min(opts.resolveDeadlineMs ?? COMPACTION_RESOLVE_DEADLINE_MS, COMPACTION_RESOLVE_DEADLINE_MS / 4)
   const notRun: RematerializeOutcome = { written: 0 }
-  const remObjects = opts.mode === 'apply'
+  const remObjects = opts.mode === 'apply' && !refused.objects
     ? await rematerializeClearedEdits(repo, resolve, metaHandle, 'objects', 'objectShardUrls', 'editsObjectShardUrl', 'editsObjectShardUrls', 'deletedObjectIds', opts, rematerializeDeadlineAt)
     : notRun
-  const remConnections = opts.mode === 'apply' && !remObjects.ownershipLost
+  const remConnections = opts.mode === 'apply' && !refused.connections && !remObjects.ownershipLost
     ? await rematerializeClearedEdits(repo, resolve, metaHandle, 'connections', 'connectionShardUrls', 'editsConnectionShardUrl', 'editsConnectionShardUrls', 'deletedConnectionIds', opts, rematerializeDeadlineAt)
     : notRun
   const rematerializeFailed = [remObjects.failed, remConnections.failed].filter((f): f is string => !!f)
@@ -519,16 +538,23 @@ export async function compactOverlay(repo: Repo, rootUrl: string, opts: Compacti
   // written base shard (phase-3 review). The connections snapshot is then
   // older than the objects writes; that is the conditional clear's ordinary
   // case (an entry that changed after its snapshot is kept).
-  const objPrepared = await prepareFold(repo, resolve, metaHandle, 'objects', 'objectShardUrls', 'editsObjectShardUrl', 'editsObjectShardUrls', 'deletedObjectIds', shardSize, opts.mode, claim, opts.stillSafeToWrite, opts.lateWritesPending, opts.settleRewrittenSegments, resolveDeadlineAt)
+  const nothing: FoldOutcome = { folded: 0, kept: 0, deleted: 0 }
+  let objPrepared = refused.objects ? nothing : await prepareFold(repo, resolve, metaHandle, 'objects', 'objectShardUrls', 'editsObjectShardUrl', 'editsObjectShardUrls', 'deletedObjectIds', shardSize, opts.mode, claim, opts.stillSafeToWrite, opts.lateWritesPending, opts.settleRewrittenSegments, resolveDeadlineAt)
   // The connections pass is SKIPPED once the objects pass has refused: the
   // predicate said this process may no longer write, and starting a second
   // collection would be writing anyway. Its own guard would catch it, but
   // relying on that would mean resolving every connection shard first, for a
   // pass already known to be refused.
   const refusedEarly = !('apply' in objPrepared) && objPrepared.aborted
-  const connPrepared = refusedEarly
+  let connPrepared = refusedEarly
     ? { folded: 0, kept: 0, deleted: 0, aborted: true as const }
-    : await prepareFold(repo, resolve, metaHandle, 'connections', 'connectionShardUrls', 'editsConnectionShardUrl', 'editsConnectionShardUrls', 'deletedConnectionIds', shardSize, opts.mode, claim, opts.stillSafeToWrite, opts.lateWritesPending, opts.settleRewrittenSegments, resolveDeadlineAt)
+    : refused.connections ? nothing : await prepareFold(repo, resolve, metaHandle, 'connections', 'connectionShardUrls', 'editsConnectionShardUrl', 'editsConnectionShardUrls', 'deletedConnectionIds', shardSize, opts.mode, claim, opts.stillSafeToWrite, opts.lateWritesPending, opts.settleRewrittenSegments, resolveDeadlineAt)
+  // Every document of both collections is loaded now.
+  const loaded = askRefused()
+  if (loaded.objects && 'apply' in objPrepared) objPrepared = nothing
+  if (loaded.connections && 'apply' in connPrepared) connPrepared = nothing
+  refused = { objects: refused.objects || loaded.objects, connections: refused.connections || loaded.connections }
+  const incompleteCollections = (['objects', 'connections'] as const).filter((collection) => refused[collection])
   // A connections refusal found while reading: the objects pass never writes.
   const connRefused = !('apply' in connPrepared) && connPrepared.aborted
   const none = { folded: 0, kept: 0, deleted: 0 }
@@ -572,6 +598,7 @@ export async function compactOverlay(repo: Repo, rootUrl: string, opts: Compacti
     objectsDeleted: obj.deleted,
     connectionsDeleted: conn.deleted,
     ...rematerializedCounts,
+    ...(incompleteCollections.length ? { incompleteCollections } : {}),
   }
 }
 
@@ -746,6 +773,8 @@ async function rematerializeClearedEdits(
       const others = listed.filter((url) => !bySegmentUrl.has(url))
       const resolved = await resolveCompactionShards(resolve, others, `rematerialize ${collKey} shards`, resolveDeadlineAt)
       const byUrl = new Map<string, DocHandle<ShardDoc>>([...bySegmentUrl, ...others.map((url, i) => [url, resolved[i]] as const)])
+      // Loaded short by this step. No write, no scan recorded.
+      if ([...byUrl.keys()].some(isLoadedShort)) return outcome({ written: 0, failed: `${collKey}: stored document incomplete` })
       // Every segment, named or known by its scan row.
       const overlaySet = new Set<string>([...byId.values()].map((handle) => handle.url))
       const head = overlayUrl ? byUrl.get(overlayUrl) : undefined

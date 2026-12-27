@@ -14,6 +14,7 @@
 
 import { MAX_ROUTE_BURST_CACHE_TTL_MS } from './workspaceRoute.js'
 import type { WorkspaceKey } from '../rbac/docScope.js'
+import { encodeWorkspaceRepointed } from './repointAnnouncement.js'
 
 /**
  * A REPOINT MOVES A POINTER SOCKETS ARE STILL FOLLOWING.
@@ -158,6 +159,15 @@ export interface DefaultVersionRepoint {
   /** The default BEFORE the update. Null when the landscape had none. */
   previousVersionId: string | null
   versionId: string
+  /**
+   * False when the COMMIT was sent and its answer lost (`defaultVersionWrite.ts`
+   * `onMoved`): the default may not have moved. Such a change is drained as
+   * before, and NOT announced on the open sockets, whose tabs would
+   * otherwise sit detached for the whole window waiting for a version the
+   * database may never name. Absent means confirmed: every caller but the PUT
+   * reports a change it saw committed.
+   */
+  confirmed?: boolean
 }
 
 export interface DefaultVersionRepointDeps {
@@ -169,6 +179,13 @@ export interface DefaultVersionRepointDeps {
    * still reports success.
    */
   drainSockets: (workspace: WorkspaceKey, reason: string) => number
+  /**
+   * `ConnectionRegistry.announceToWorkspace`: send `frame` on every open socket
+   * of this process bound to `workspace`, closing none; returns how many took
+   * it. REQUIRED for the same reason as `drainSockets`. See
+   * `repointAnnouncement.ts` for the frame's contract.
+   */
+  announceSockets: (workspace: WorkspaceKey, frame: Uint8Array) => number
   /** Does this process still own the workspace? Only reported: it separates
    *  "nobody was watching" from "the sockets are no longer here". */
   owns: (workspace: WorkspaceKey) => boolean
@@ -217,6 +234,29 @@ export function createDefaultVersionRepointHandler(
     // concrete version, so there is nothing bound to move. Invalidating was
     // still worth doing: a CONCRETE entry for this landscape can exist.
     const armed = previousVersionId !== null
+    // Tell the tabs NOW, on the socket they already have. After the
+    // invalidation, so a tab that moves at once meets a fresh alias here; and
+    // before arming the drain, which stays as the net for every tab that does
+    // not act on this frame (a previous client, a frame lost, a tab held by the
+    // boot fallback). The drain does not depend on this succeeding.
+    let announcedSockets = 0
+    let announceError: string | null = null
+    const announceSkipped = armed && repoint.confirmed === false ? 'unconfirmed' : null
+    if (armed && announceSkipped === null) {
+      try {
+        announcedSockets = deps.announceSockets(
+          { landscapeId, versionId: previousVersionId },
+          encodeWorkspaceRepointed({
+            landscapeId,
+            previousVersionId,
+            versionId,
+            settleMs: REPOINT_RESIDUAL_DRAIN_DELAY_MS,
+          }),
+        )
+      } catch (err) {
+        announceError = err instanceof Error ? err.message : String(err)
+      }
+    }
     if (armed) {
       const key = `${landscapeId}/${previousVersionId}`
       // Left twice within the delay: the wait starts again at the LAST change,
@@ -257,6 +297,11 @@ export function createDefaultVersionRepointHandler(
       previousVersionId,
       versionId,
       invalidatedRoutes,
+      // Sent synchronously above, so this count is a fact: sockets the frame was
+      // QUEUED on (ws.send accepted it), not frames received nor tabs that acted.
+      announcedSockets,
+      announceError,
+      announceSkipped,
       // The drain is DEFERRED, so this line cannot carry its count and must not
       // pretend to: it reports what was armed. The count arrives on
       // `sync.cell.default_version_drained`, and its absence is itself a fact —

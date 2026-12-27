@@ -16,6 +16,7 @@ import { Repo, generateAutomergeUrl } from '@automerge/automerge-repo'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { gcOrphanedDocs } from './gc.js'
 import { MaintenanceCoordinator } from './maintenance/coordinator.js'
+import { ensureIncompleteDocumentSchema } from './readModel/incompleteDocumentSchema.js'
 import { ensureMaintenanceSchema } from './maintenance/schema.js'
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from './testing/isolatedSchema.js'
 
@@ -83,6 +84,7 @@ describe.skipIf(!TEST_DATABASE_URL)('fenced global Automerge GC', () => {
     // gc.ordinaryHeads.integration.test.ts, over the real schema.
     await db.pool.query(`CREATE TABLE read_model_adopt_watermarks (document_id TEXT PRIMARY KEY)`)
     await db.pool.query(`CREATE TABLE read_model_sealed_product_extracts (product_document_id TEXT PRIMARY KEY)`)
+    await ensureIncompleteDocumentSchema(db.pool)
     await ensureMaintenanceSchema(db.pool)
     repo = new Repo({ network: [] })
   })

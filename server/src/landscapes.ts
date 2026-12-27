@@ -22,10 +22,11 @@ import { assertForkableSourceRoot, forkRoot } from './forkRoot.js'
 import { isVersionCopySource, requestVersionCopy } from './readModel/versionCopyRequest.js'
 import { captureRootManifest } from './draft/manifest.js'
 import { canCreateSparseDraft, createSparseDraftRoot } from './draft/sparse.js'
-import { markStaticReadModelWorkspace } from './readModel/staticWorkspace.js'
+import { isStaticReadModelWorkspace, markStaticReadModelWorkspace, markStaticReadModelWorkspaceOnce } from './readModel/staticWorkspace.js'
 import { ensureDefaultOrg } from './auth/schema.js'
 import { upsertVersionScope, softDeleteScope } from './rbac/schema.js'
 import {
+  claimDocumentsFromRoot,
   notifyWorkspaceCreated,
   notifyWorkspaceDocumentsCreated,
   invalidateAllowedWorkspaceKeysCache,
@@ -34,6 +35,7 @@ import { coverWorkspace } from './rbac/claimCoverage.js'
 import { announceDefaultVersionRepoint } from './syncCells/defaultVersionRepoint.js'
 import { writeDefaultVersion } from './syncCells/defaultVersionWrite.js'
 import { ensureShareSchema } from './shares.js'
+import { deleteAiOperationsOfWorkspace, OperationAlreadyPublishedError, type OperationKey } from './ai/core/schema.js'
 import { deleteEpochUserRowsOfWorkspace } from './readModel/modelEpochQuarantine.js'
 
 /**
@@ -113,11 +115,30 @@ async function registerWorkspaceScope(
   } catch (err) {
     console.warn('[landscapes] failed to register RBAC scope for', landscapeId, versionId, err)
   }
+  announceWorkspace(landscapeId, versionId, rootUrl)
+}
+
+function announceWorkspace(landscapeId: string, versionId: string, rootUrl: string): void {
   try {
     notifyWorkspaceCreated({ landscapeId, versionId, rootUrl })
   } catch (err) {
     console.warn('[landscapes] failed to notify doc index of new workspace', landscapeId, versionId, err)
   }
+}
+
+/**
+ * For a creation named by `operationId`, the right to open the
+ * version or draft, registered BEFORE its row, and failing the creation. After
+ * it, as for the others (`registerWorkspaceScope`), a process that stopped in
+ * between leaves a draft nobody can open (403) until some cell starts again,
+ * and the repeat would find the row and answer success. What a stop leaves now
+ * is a scope whose version does not exist, which opens nothing. Not one
+ * transaction: `scopes` is GLOBAL, the root in `versions` belongs to a cell.
+ */
+async function registerAccessBeforeRow(orgId: string | null, landscapeId: string, versionId: string): Promise<void> {
+  await upsertVersionScope(pool, orgId ?? (await ensureDefaultOrg(pool)), landscapeId, versionId)
+  // The creator's cached keys predate the scope (see `registerWorkspaceScope`).
+  invalidateAllowedWorkspaceKeysCache()
 }
 
 /**
@@ -504,6 +525,44 @@ export async function createLandscape(
   return (await getLandscape(landscapeId))!
 }
 
+/** One version or draft of the landscape, whatever its status. */
+export async function findVersion(landscapeId: string, id: string): Promise<VersionRow | null> {
+  const { rows } = await pool.query(
+    `SELECT id, landscape_id, label, root_url, parent_version_id, kind, status, created_at
+       FROM versions WHERE id = $1 AND landscape_id = $2`,
+    [id, landscapeId],
+  )
+  return rows.length ? mapVersion(rows[0]) : null
+}
+
+/**
+ * The row that publishes a version or a draft. `params[0]` is its id.
+ *
+ * With `operation`, the same statement records the id in the
+ * operation's row, and only if none is there: of any number of calls under one
+ * `operationId`, on any cell, one publishes. The others throw
+ * `OperationAlreadyPublishedError`. Each call has an id of its own, so an id
+ * never comes back after its version was deleted.
+ */
+async function insertVersion(columns: string, values: string, params: unknown[], operation?: OperationKey) {
+  const returned = 'id, landscape_id, label, root_url, parent_version_id, kind, status, created_at'
+  const at = (i: number) => `$${params.length + i}`
+  const { rows } = operation
+    ? await pool.query(
+      `WITH published AS (
+         UPDATE ai_operations SET made_version_id = $1
+          WHERE landscape_id = ${at(1)} AND version_id = ${at(2)} AND user_id = ${at(3)} AND operation_digest = ${at(4)}
+            AND made_version_id IS NULL
+         RETURNING 1
+       )
+       INSERT INTO versions (${columns}) SELECT ${values} FROM published RETURNING ${returned}`,
+      [...params, ...operation],
+    )
+    : await pool.query(`INSERT INTO versions (${columns}) VALUES (${values}) RETURNING ${returned}`, params)
+  if (!rows.length) throw new OperationAlreadyPublishedError()
+  return rows[0]
+}
+
 /**
  * Add a new version to a landscape. By default it's EMPTY (a fresh root); pass
  * `forkFromVersionId` (a version of the same landscape) to DUPLICATE it instead —
@@ -514,7 +573,9 @@ export async function createVersion(
   repo: Repo,
   landscapeId: string,
   label: string,
-  forkFromVersionId?: string
+  forkFromVersionId?: string,
+  /** Publish at most once for this operation (`insertVersion`). */
+  operation?: OperationKey,
 ): Promise<VersionRow | null> {
   const { rows } = await pool.query<{ org_id: string | null; default_version_id: string | null }>(
     'SELECT org_id, default_version_id FROM landscapes WHERE id = $1',
@@ -527,7 +588,7 @@ export async function createVersion(
   // (`readModel/versionCopy.ts`): the version comes back `preparing` at once,
   // and the queued job publishes it. Nothing is created on the live repo here.
   if (forkFromVersionId && await isVersionCopySource(pool, landscapeId, forkFromVersionId)) {
-    return requestSummaryCopy(orgId, landscapeId, forkFromVersionId, label, 'version')
+    return requestSummaryCopy(orgId, landscapeId, forkFromVersionId, label, 'version', undefined, operation)
   }
 
   // The new version's id BEFORE its documents exist — they are named for it.
@@ -587,23 +648,35 @@ export async function createVersion(
   }
 
   try {
-    const { rows: vrows } = await pool.query(
-      `INSERT INTO versions (id, landscape_id, label, root_url, parent_version_id)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, landscape_id, label, root_url, parent_version_id, kind, status, created_at`,
-      [versionId, landscapeId, label.trim() || 'Untitled version', rootUrl, parentVersionId]
+    if (operation) await registerAccessBeforeRow(orgId, landscapeId, versionId)
+    const row = await insertVersion(
+      'id, landscape_id, label, root_url, parent_version_id', '$1, $2, $3, $4, $5',
+      [versionId, landscapeId, label.trim() || 'Untitled version', rootUrl, parentVersionId], operation,
     )
     // The whole copied graph is claimed for the NEW version (the source's
     // rows stay the source's — first-owner-wins is untouched), then covered.
     await claimAndCoverNewWorkspace(landscapeId, versionId, rootUrl, documentIds)
-    await registerWorkspaceScope(orgId, landscapeId, versionId, rootUrl)
-    return mapVersion(vrows[0])
+    if (operation) announceWorkspace(landscapeId, versionId, rootUrl)
+    else await registerWorkspaceScope(orgId, landscapeId, versionId, rootUrl)
+    return mapVersion(row)
   } catch (error) {
     // The graph is durable and its publisher failed: residue for the reaper,
     // and the notes stay readable so any late save is still fenced.
     scope.retire()
     throw error
   }
+}
+
+/** `insertVersion`'s rule for a summary copy, whose request writes cell tables
+ * in its transaction: the id is recorded just before it. A stop between
+ * the two leaves an operation that made nothing; its repeat is refused. */
+async function reserveCopy(operation: OperationKey, copyId: string): Promise<void> {
+  const { rowCount } = await pool.query(
+    `UPDATE ai_operations SET made_version_id = $5
+      WHERE landscape_id = $1 AND version_id = $2 AND user_id = $3 AND operation_digest = $4 AND made_version_id IS NULL`,
+    [...operation, copyId],
+  )
+  if (!rowCount) throw new OperationAlreadyPublishedError()
 }
 
 /** the asynchronous summary copy's request, and its RBAC scope —
@@ -621,15 +694,24 @@ export async function requestSummaryCopy(
   label: string,
   mode: 'version' | 'draft',
   versionId?: string,
+  /** Request at most once for this operation (`reserveCopy`). */
+  operation?: OperationKey,
 ): Promise<VersionRow | null> {
-  const requested = await requestVersionCopy(pool, { landscapeId, sourceVersionId, label, mode, versionId })
+  const id = operation ? newId() : versionId
+  if (operation) {
+    await registerAccessBeforeRow(orgId, landscapeId, id!)
+    await reserveCopy(operation, id!)
+  }
+  const requested = await requestVersionCopy(pool, { landscapeId, sourceVersionId, label, mode, versionId: id })
   if (!requested) return null
-  try {
-    const owner = orgId ?? (await ensureDefaultOrg(pool))
-    await upsertVersionScope(pool, owner, landscapeId, requested.versionId)
-    invalidateAllowedWorkspaceKeysCache()
-  } catch (err) {
-    console.warn('[landscapes] failed to register RBAC scope for the copy', landscapeId, requested.versionId, err)
+  if (!operation) {
+    try {
+      const owner = orgId ?? (await ensureDefaultOrg(pool))
+      await upsertVersionScope(pool, owner, landscapeId, requested.versionId)
+      invalidateAllowedWorkspaceKeysCache()
+    } catch (err) {
+      console.warn('[landscapes] failed to register RBAC scope for the copy', landscapeId, requested.versionId, err)
+    }
   }
   return {
     id: requested.versionId,
@@ -653,7 +735,8 @@ export async function createDraft(
   repo: Repo,
   landscapeId: string,
   label: string,
-  options: { deep?: boolean } = {},
+  /** `operation`: publish at most once for it (`insertVersion`). */
+  { deep, operation }: { deep?: boolean; operation?: OperationKey } = {},
 ): Promise<VersionRow | null> {
   const { rows: lrows } = await pool.query<{ default_version_id: string | null; org_id: string | null }>(
     'SELECT default_version_id, org_id FROM landscapes WHERE id = $1',
@@ -673,7 +756,7 @@ export async function createDraft(
   // a DEEP draft of a summary parent is its asynchronous copy with
   // the draft flag — independent of the parent's later edits. Without
   // `deep`, a summary parent keeps the sparse draft below.
-  if (options.deep && await isVersionCopySource(pool, landscapeId, parentVersionId)) {
+  if (deep && await isVersionCopySource(pool, landscapeId, parentVersionId)) {
     return requestSummaryCopy(orgId, landscapeId, parentVersionId, label, 'draft')
   }
 
@@ -718,13 +801,17 @@ export async function createDraft(
   const documentIds = sparse?.createdDocumentIds ?? fork!.createdDocumentIds
 
   try {
-    const { rows } = await pool.query(
-      `INSERT INTO versions (id, landscape_id, label, root_url, parent_version_id, kind, status, base_manifest)
-       VALUES ($1, $2, $3, $4, $5, 'draft', 'active', $6)
-       RETURNING id, landscape_id, label, root_url, parent_version_id, kind, status, created_at`,
-      [draftId, landscapeId, label.trim() || 'Untitled draft', rootUrl, parentVersionId, JSON.stringify(baseManifest)]
+    if (operation) await registerAccessBeforeRow(orgId, landscapeId, draftId)
+    // What a repeat needs to finish this draft (`finishSparseDraft`).
+    const kept = operation && sparse ? { ...sparse.manifest, documents: sparse.allowedDocuments } : baseManifest
+    const row = await insertVersion(
+      'id, landscape_id, label, root_url, parent_version_id, kind, status, base_manifest',
+      `$1, $2, $3, $4, $5, 'draft', 'active', $6`,
+      [draftId, landscapeId, label.trim() || 'Untitled draft', rootUrl, parentVersionId, JSON.stringify(kept)],
+      operation,
     )
-    if (sparse) {
+    if (sparse && operation) await finishSparseDraft(landscapeId, draftId)
+    else if (sparse) {
       await markStaticReadModelWorkspace(
         pool,
         { landscapeId, versionId: draftId },
@@ -737,14 +824,48 @@ export async function createDraft(
     // row for a sparse draft, which resolveDurable's static filter reads) →
     // claims → marker. The parent's documents keep the parent's rows.
     await claimAndCoverNewWorkspace(landscapeId, draftId, rootUrl, documentIds)
-    await registerWorkspaceScope(orgId, landscapeId, draftId, rootUrl)
-    return mapVersion(rows[0])
+    if (operation) announceWorkspace(landscapeId, draftId, rootUrl)
+    else await registerWorkspaceScope(orgId, landscapeId, draftId, rootUrl)
+    return mapVersion(row)
   } catch (error) {
     // The graph is durable and its publisher failed: residue for the reaper,
     // and the notes stay readable so any late save is still fenced.
     scope.retire()
     throw error
   }
+}
+
+/**
+ * The static-workspace row of a sparse draft made under an
+ * `operationId`, with the list of its documents and their claims. It follows
+ * the row in `versions`, which the claims need, and is not in its transaction.
+ * A call that finds the draft of another, stopped or still running, does
+ * it before it answers. Once: a call that ends late does not put the list of
+ * the birth back over the documents added since.
+ */
+async function finishSparseDraft(landscapeId: string, draftId: string): Promise<void> {
+  const { rows } = await pool.query<{ parent_version_id: string; documents: Array<{ documentId: string; kind: string }> | null }>(
+    `SELECT parent_version_id, base_manifest->'documents' AS documents FROM versions
+      WHERE id = $1 AND landscape_id = $2 AND base_manifest->>'mode' = 'sparse-static'`,
+    [draftId, landscapeId],
+  )
+  if (!rows[0]?.documents) return
+  await markStaticReadModelWorkspaceOnce(
+    pool, { landscapeId, versionId: draftId }, 'sparse-draft', rows[0].documents, rows[0].parent_version_id)
+}
+
+/**
+ * The version or draft an earlier call under this `operationId` made,
+ * whole before it is answered: that call may have stopped, or still be running,
+ * right after its row. Without the claims the storage checks no lease on a save.
+ * A static workspace, light draft or summary copy, has those of its list with it.
+ */
+export async function finishVersion(landscapeId: string, versionId: string): Promise<VersionRow | null> {
+  const made = await findVersion(landscapeId, versionId)
+  if (!made) return null
+  await finishSparseDraft(landscapeId, versionId)
+  if (!await isStaticReadModelWorkspace(pool, { landscapeId, versionId })) await claimDocumentsFromRoot({ landscapeId, versionId })
+  return made
 }
 
 /** List a landscape's drafts (newest first), excluding nothing — all statuses. */
@@ -799,12 +920,22 @@ export async function setDefaultVersion(landscapeId: string, versionId: string):
       await upsertVersionScope(client, rows[0]!.org_id ?? (await ensureDefaultOrg(client)), landscapeId, versionId)
     },
     authorityOver: installedWriteAuthority,
-    onMoved: (previousVersionId) => {
+    onMoved: (previousVersionId, confirmed) => {
       // As at creation: the cached answers predate the row just registered.
       invalidateAllowedWorkspaceKeysCache()
-      announceDefaultVersionRepoint({ landscapeId, previousVersionId, versionId })
+      announceDefaultVersionRepoint({ landscapeId, previousVersionId, versionId, confirmed })
     },
   })
+}
+
+/** After the commit, which wrote cell tables: if this fails
+ * or the process stops first, the next pruning drops them (`pruneOperations`). */
+async function dropAiOperations(landscapeId: string, versionId?: string): Promise<void> {
+  try {
+    await deleteAiOperationsOfWorkspace(pool, landscapeId, versionId)
+  } catch (err) {
+    console.warn('[landscapes] the operations of a deleted workspace are left to the next pruning', landscapeId, versionId, err)
+  }
 }
 
 /**
@@ -931,6 +1062,7 @@ export async function deleteLandscape(id: string): Promise<DeleteResult> {
   }
 
   await softDeleteScopesFor('landscape', id)
+  await dropAiOperations(id)
   return { ok: true }
 }
 
@@ -994,5 +1126,6 @@ export async function deleteVersion(landscapeId: string, versionId: string): Pro
     client.release(releaseErr)
   }
   await softDeleteScopesFor('version', landscapeId, versionId)
+  await dropAiOperations(landscapeId, versionId)
   return { ok: true }
 }

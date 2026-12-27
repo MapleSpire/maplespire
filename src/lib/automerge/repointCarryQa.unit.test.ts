@@ -62,7 +62,7 @@ describe('entity journal — SENT stage edges', () => {
     journal.recordUpsert(WS, 'object', 'o1', obj('edit 1'), obj('created'))
     journal.markSent(WS, 'object', ['o1'], ALL, mark(V1))
     journal.recordUpsert(WS, 'object', 'o1', obj('edit 2'), obj('edit 1'))
-    expect(journal.pending(WS)[0].createIfAbsent, 'the creation owed by the chain was forgotten').toBe(true)
+    expect(journal.pendingCreation(WS, 'object', 'o1'), 'the creation owed by the chain was forgotten').toBe(true)
   })
 
   it('a newer pending record is never overwritten by its own older SENT copy on a requeue (E15)', () => {

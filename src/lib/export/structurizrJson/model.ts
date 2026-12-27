@@ -59,6 +59,7 @@ import {
   GROUP_SEPARATOR_PROPERTY,
   INSTANCES_PROPERTY,
   INTERACTION_STYLE_PROPERTY,
+  LINKED_CONNECTION_PROPERTY,
   LINKED_RELATIONSHIP_PROPERTY,
   NODE_TECHNOLOGY_PROPERTY,
   PERSPECTIVE_DESCRIPTION_SUFFIX,
@@ -138,6 +139,7 @@ const INVERTED_PROPERTY_KEYS: ReadonlySet<string> = new Set([
   BOUNDARY_FOR_PROPERTY,
   INTERACTION_STYLE_PROPERTY,
   LINKED_RELATIONSHIP_PROPERTY,
+  LINKED_CONNECTION_PROPERTY,
   ...MAPLESPIRE_DERIVED_PROPERTY_KEYS,
 ])
 
@@ -466,8 +468,8 @@ export function buildWireModel(ctx: ExportContext): WireModel {
     const to = ctx.objectById.get(connection.toId)
     if (from === undefined || to === undefined) {
       warn(
-        `The connection "${connection.label || connection.id}" points at a shape that is not in this export, so it ` +
-          `could not be written.`,
+        `The connection "${connection.label || connection.id}" ends on a frame, or on a shape that is not in this ` +
+          `export, so it could not be written.`,
       )
       continue
     }
@@ -524,7 +526,9 @@ export function buildWireModel(ctx: ExportContext): WireModel {
     // (rule 16). So the link is emitted only when the edge it names is in this
     // file too — and under its NEW id, which re-minting may have changed.
     const linkedCarried = trimmed(properties?.[LINKED_RELATIONSHIP_PROPERTY])
-    const linkedConnection = linkedCarried === undefined ? undefined : connectionByCarriedId.get(linkedCarried)
+    // Its id here first: two imports may both have carried that number.
+    const linkedConnection = linkedCarried === undefined ? undefined
+      : ctx.connectionById.get(trimmed(properties?.[LINKED_CONNECTION_PROPERTY]) ?? '') ?? connectionByCarriedId.get(linkedCarried)
     const linkedRelationshipId = linkedConnection === undefined ? undefined : ids.wireId(linkedConnection)
     if (linkedCarried !== undefined && linkedRelationshipId === undefined) {
       warn(

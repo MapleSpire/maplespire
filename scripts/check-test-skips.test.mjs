@@ -23,7 +23,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -67,6 +67,23 @@ function runChecker(files, { allowlist = { files: {}, tests: {} }, reportPaths }
     rmSync(directory, { recursive: true, force: true })
   }
 }
+
+test('--update keeps the exemptions of every platform, and names each other skip', () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'maplespire-skipcheck-'))
+  try {
+    const other = process.platform === 'win32' ? 'linux' : 'win32'
+    const elsewhere = { name: 'elsewhere', platform: other, reason: 'r' }, here = { name: 'here', platform: process.platform, reason: 'r' }
+    const [report, allowlist] = ['report.json', 'allowlist.json'].map((name) => path.join(directory, name))
+    const skipped = (title) => ({ fullName: title, title, status: 'skipped' })
+    writeFileSync(report, JSON.stringify({ testResults: [{ name: path.join(ROOT, 'src/a.test.ts'), status: 'passed', assertionResults: [{ fullName: 'ran', title: 'ran', status: 'passed' }, skipped('here'), skipped('new')] }] }))
+    writeFileSync(allowlist, JSON.stringify({ files: {}, tests: { 'src/a.test.ts': [elsewhere, here, 'old'], 'src/b.test.ts': [elsewhere, 'old'], 'src/c.test.ts': ['old'] } }))
+    const { status, stderr } = spawnSync(process.execPath, [CHECKER, '--report', report, '--allowlist', allowlist, '--update'], { cwd: ROOT, encoding: 'utf8' })
+    assert.equal(status, 0, stderr)
+    assert.deepEqual(JSON.parse(readFileSync(allowlist, 'utf8')).tests, { 'src/a.test.ts': [elsewhere, here, 'new'], 'src/b.test.ts': [elsewhere] })
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
 
 test('a clean run stays green', () => {
   const { status, output } = runChecker([{ name: 'src/example.test.ts' }])
@@ -123,4 +140,19 @@ test('a report that was never written is reported as such, not as a stack trace'
   assert.equal(status, 1)
   assert.match(output, /produced no readable report/)
   assert.doesNotMatch(output, /at Object\./)
+})
+
+test('a skip declared for a platform is allowed there, and is no exemption anywhere else', () => {
+  const name = 'writes the file 0600'
+  const declared = (platform) => ({ files: {}, tests: { 'src/example.test.ts': [{ name, platform, reason: 'no mode bits' }] } })
+  const file = (status) => [{ name: 'src/example.test.ts', tests: [{ title: 'other', status: 'passed' }, { title: name, status }] }]
+
+  assert.equal(runChecker(file('skipped'), { allowlist: declared(process.platform) }).status, 0)
+  // Declared here and it ran: stale, like any other entry.
+  assert.match(runChecker(file('passed'), { allowlist: declared(process.platform) }).output, /but it RAN/)
+  // Declared for another platform: it must run here, and running is not stale.
+  assert.equal(runChecker(file('passed'), { allowlist: declared('another') }).status, 0)
+  const elsewhere = runChecker(file('skipped'), { allowlist: declared('another') })
+  assert.equal(elsewhere.status, 1)
+  assert.match(elsewhere.output, /skipped, and is not in the allowlist/)
 })

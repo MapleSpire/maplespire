@@ -15,16 +15,20 @@
 import type { C4Object, Connection, Group } from '../../types'
 import { workspaceApiFetch } from '../api/http'
 import { currentWorkspaceRef, workspaceRefKey, type WorkspaceRef } from '../automerge/workspace'
+import { copyGeneration, copyLineage, isOlderBuildCopy, markGeneration } from './idbSchema'
 import type {
   CachedConnectionInput,
   CachedDiagramManifestInput,
   CachedModelEntityInput,
   ModelCacheOfflineDownload,
   ModelCacheOfflineDownloadCheckpoint,
+  ModelCacheWorkspaceMeta,
   OfflineDownloadStatus,
 } from './idbSchema'
 import { getModelReadCacheWorker, ModelReadCacheWorkerError } from './workerClient'
 import {
+  discardStagedDiagramDocs,
+  publishStagedDiagramDocs,
   storeCopiedDiagramDocs,
   type CopiedDiagramDoc,
   type CopiedDiagramDocsOutcome,
@@ -35,6 +39,9 @@ const PAGE_SIZE = 500
 
 interface ObjectCachePage {
   projectionGeneration: number
+  /** The server's history mark at that generation (first page only;
+   * null when it has none, absent from an older server). */
+  mark?: string | null
   items: Array<Omit<CachedModelEntityInput, 'payload'> & { payload: Record<string, unknown> }>
   nextCursor: string | null
   total?: number
@@ -70,6 +77,9 @@ interface SnapshotOptions {
   pinned: boolean
   onProgress?: (progress: OfflineCacheProgress) => void
   quotaGuard?: (progress: OfflineCacheProgress) => Promise<void>
+  /** For a download nobody asked for: without room for it, it gives back
+   * what it took, which the user's own edits may need. */
+  releaseRoomOnQuota?: boolean
   workspace?: WorkspaceRef
 }
 
@@ -122,6 +132,31 @@ function workspaceParams(landscapeId: string, versionId: string): URLSearchParam
 
 async function firstObjectPage(landscapeId: string, versionId: string, signal?: AbortSignal): Promise<ObjectCachePage> {
   return getPage('/api/model/cache/objects', workspaceParams(landscapeId, versionId), signal)
+}
+
+/**
+ * Does the complete copy belong to another history than the server's?
+ * `status` was read BEFORE `first`: generations only grow on one history, so a
+ * server that then answers a lower one has gone back.
+ */
+async function copyIsOutdated(
+  status: ModelCacheWorkspaceMeta,
+  first: ObjectCachePage,
+  workspace: WorkspaceRef,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const lineage = copyLineage(status)
+  if (lineage?.outdatedSince !== undefined) return true
+  if (first.projectionGeneration <= 0) return false
+  if (first.projectionGeneration < Math.max(status.serverGeneration, lineage?.readUpTo ?? 0)) return true
+  if (!lineage?.mark) return false
+  if (first.mark && markGeneration(first.mark) === markGeneration(lineage.mark)) return first.mark !== lineage.mark
+  const params = workspaceParams(workspace.landscapeId, workspace.versionId)
+  params.set('afterGeneration', String(first.projectionGeneration))
+  params.set('limit', '1')
+  params.set('mark', lineage.mark)
+  const answer = await getPage<{ sameHistory?: boolean | null }>('/api/model/cache/changes', params, signal)
+  return answer.sameHistory === false
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -185,6 +220,49 @@ async function reportCheckpoint(
   await options.quotaGuard?.(progress)
 }
 
+/** Finish what a completed replacement left staged, before anything else
+ * writes a document of this copy: a staged one would then overwrite a newer. */
+export async function publishPendingDocuments(meta: ModelCacheWorkspaceMeta): Promise<ModelCacheWorkspaceMeta> {
+  const { workspaceKey } = meta
+  const stage = copyLineage(meta)?.stagedDocuments
+  if (!stage) return meta
+  try {
+    await publishStagedDiagramDocs({ workspaceKey, stage })
+  } catch (error) {
+    // The rows of this copy are new and some of its documents are not: nothing
+    // may be added on top. Each poll and each download tries again.
+    console.error('[offline copy] the documents of a completed copy are not in place yet', workspaceKey, error)
+    throw error
+  }
+  return getModelReadCacheWorker().documentsPublished({ workspaceKey, stage })
+}
+
+/**
+ * This build never reads the rows of a replaced copy again, but they take
+ * room, and an older build may write a copy of its own over them. Not right after
+ * the replacement: a query reads the active key first and its rows after, and
+ * one under way would find none.
+ */
+export async function dropReplacedCopies(workspaceKey: string): Promise<void> {
+  try {
+    await getModelReadCacheWorker().dropReplacedCopies({ workspaceKey })
+  } catch (error) {
+    console.error('[offline copy] the replaced copies could not be deleted; tried again later', workspaceKey, error)
+  }
+}
+
+async function releaseDownloadRoom(workspaceKey: string, ownerId: string): Promise<void> {
+  try {
+    const worker = getModelReadCacheWorker()
+    const job = (await worker.storageStatus({ workspaceKey }))[0]?.offlineDownload
+    if (job?.ownerId !== ownerId) return
+    await worker.discardOfflineDownload({ workspaceKey, keepJob: true })
+    if (job.stagedDocuments) await discardStagedDiagramDocs(workspaceKey, (stage) => stage === job.stagedDocuments)
+  } catch (error) {
+    console.error('[offline copy] the room taken by an unfinished copy could not be given back', workspaceKey, error)
+  }
+}
+
 async function buildSnapshot(
   landscapeId: string,
   versionId: string,
@@ -192,19 +270,27 @@ async function buildSnapshot(
   first: ObjectCachePage,
   options: SnapshotOptions,
   ownerId: string,
+  baseServerGeneration: number,
 ): Promise<void> {
   const { signal, onProgress } = options
   const worker = getModelReadCacheWorker()
-  const generation = first.projectionGeneration
+  const serverGeneration = first.projectionGeneration
   const meta = await worker.beginOfflineDownload({
     workspaceKey,
-    generation,
-    serverGeneration: generation,
+    serverGeneration,
+    ...(first.mark ? { mark: first.mark } : {}),
+    baseServerGeneration,
     pinned: options.pinned,
     ownerId,
   })
   let job = meta.offlineDownload
   if (!job) throw new Error('Offline download checkpoint was not created')
+  const staged = job.stagedDocuments ? { workspaceKey, stage: job.stagedDocuments } : undefined
+  await dropReplacedCopies(workspaceKey) // Also the rows of an attempt just given up.
+  // Under the download lock: whatever another download staged will never be used.
+  await discardStagedDiagramDocs(workspaceKey, (stage) => stage !== staged?.stage)
+  // Where the rows go; `serverGeneration` is what the server must keep answering.
+  const generation = job.generation
   onProgress?.(progressForJob(job))
 
   for (let pageIndex = 0; job.phase === 'objects' && pageIndex < 100_000; pageIndex += 1) {
@@ -215,7 +301,7 @@ async function buildSnapshot(
     const page = cursor === null && job.objectCount === 0
       ? first
       : await getPage<ObjectCachePage>('/api/model/cache/objects', params, signal)
-    if (page.projectionGeneration !== generation) {
+    if (page.projectionGeneration !== serverGeneration) {
       throw new ProjectionChangedError('projection changed during object cache build')
     }
     const objectCount = job.objectCount + page.items.length
@@ -250,7 +336,7 @@ async function buildSnapshot(
     const params = workspaceParams(landscapeId, versionId)
     if (job.nextCursor) params.set('after', job.nextCursor)
     const page = await getPage<ConnectionCachePage>('/api/model/cache/connections', params, signal)
-    if (page.projectionGeneration !== generation) {
+    if (page.projectionGeneration !== serverGeneration) {
       throw new ProjectionChangedError('projection changed during connection cache build')
     }
     const connectionCount = job.connectionCount + page.items.length
@@ -285,12 +371,12 @@ async function buildSnapshot(
     // each diagram's DiagramDoc travels with its manifest.
     params.set('include', 'docs')
     const page = await getPage<DiagramCachePage>('/api/model/cache/diagrams', params, signal)
-    if (page.projectionGeneration !== generation) {
+    if (page.projectionGeneration !== serverGeneration) {
       throw new ProjectionChangedError('projection changed during diagram cache build')
     }
     // BEFORE the checkpoint below: a page whose documents did not all land is
     // fetched again on resume (the writes are idempotent, by content hash).
-    const stored = await storeCopiedDiagramDocs(page.items)
+    const stored = await storeCopiedDiagramDocs(page.items, staged)
     docs.stored += stored.stored
     docs.missing += stored.missing
     docs.rejected += stored.rejected
@@ -321,35 +407,40 @@ async function buildSnapshot(
   // Said, never silent: a diagram whose document did not come (a version
   // copy's DiagramDoc not yet forked on the server) opens offline drawn from
   // the copy but cannot be edited there.
-  console.info(JSON.stringify({ event: 'offline_copy.diagram_docs', workspaceKey, generation, ...docs }))
+  console.info(JSON.stringify({ event: 'offline_copy.diagram_docs', workspaceKey, generation: serverGeneration, ...docs }))
 
   throwIfAborted(signal)
   onProgress?.(progressForJob(job))
   const verification = await firstObjectPage(landscapeId, versionId, signal)
-  if (verification.projectionGeneration !== generation) {
+  if (verification.projectionGeneration !== serverGeneration
+    || (verification.mark && first.mark && verification.mark !== first.mark)) {
     throw new ProjectionChangedError('projection changed during cache verification')
   }
   try {
-    await worker.completeOfflineDownload({ workspaceKey, ownerId, generation })
+    await publishPendingDocuments(await worker.completeOfflineDownload({ workspaceKey, ownerId, generation }))
   } catch (error) {
     if (error instanceof ModelReadCacheWorkerError && error.code === 'offline_download_generation_stale') {
       throw new ProjectionChangedError('projection changed before cache promotion')
     }
     throw error
   }
-  readyGeneration.set(workspaceKey, generation)
+  readyGeneration.set(workspaceKey, serverGeneration)
   const completeCount = job.objectCount + job.connectionCount + job.diagramCount
   onProgress?.({ phase: 'complete', processed: completeCount, total: completeCount })
 }
 
+/** By name: a DOMException is not an `Error` of this realm everywhere. */
+function errorName(error: unknown): unknown {
+  return (error as { name?: unknown } | null | undefined)?.name
+}
+
 function isQuotaFailure(error: unknown): boolean {
   return (error instanceof ModelReadCacheWorkerError && error.code === 'quota_exceeded')
-    || (error instanceof Error && (error.name === 'QuotaExceededError'
-      || error.name === 'WorkspaceOfflineCapacityError'))
+    || errorName(error) === 'QuotaExceededError' || errorName(error) === 'WorkspaceOfflineCapacityError'
 }
 
 function failureState(error: unknown, signal?: AbortSignal): Exclude<OfflineDownloadStatus, 'running'> {
-  if (signal?.aborted) return 'paused'
+  if (signal?.aborted || errorName(error) === 'AbortError') return 'paused'
   if (isQuotaFailure(error)) return 'blocked-quota'
   if (error instanceof ProjectionChangedError
     || error instanceof TypeError
@@ -388,12 +479,18 @@ function prepareModelReadCache(options: SnapshotOptions): Promise<void> {
     try {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         throwIfAborted(signal)
-        const first = await firstObjectPage(workspace.landscapeId, workspace.versionId, signal)
         const worker = getModelReadCacheWorker()
+        // Before the server is asked: see `copyIsOutdated`.
         const statuses = await worker.storageStatus({ workspaceKey: key })
-        const status = statuses[0]
-        if (status?.activeGeneration === first.projectionGeneration && status.coverage === 'full') {
-          if (status.offlineDownload) await worker.discardOfflineDownload({ workspaceKey: key })
+        // First: putting documents in place needs room, which these rows take.
+        await dropReplacedCopies(key)
+        const status = statuses[0] && await publishPendingDocuments(statuses[0])
+        const first = await firstObjectPage(workspace.landscapeId, workspace.versionId, signal)
+        const outdated = status?.coverage === 'full' && await copyIsOutdated(status, first, workspace, signal)
+        if (outdated) {
+          await worker.markCopyOutdated({ workspaceKey: key, activeGeneration: status.activeGeneration })
+        } else if (status?.coverage === 'full' && !isOlderBuildCopy(status) && copyGeneration(status) === first.projectionGeneration) {
+          if (status.offlineDownload) await discardWorkspaceOfflineDownload(workspace)
           if (options.pinned && !status.pinned) await worker.setWorkspacePolicy({ workspaceKey: key, pinned: true })
           readyGeneration.set(key, first.projectionGeneration)
           onProgress?.({
@@ -412,6 +509,7 @@ function prepareModelReadCache(options: SnapshotOptions): Promise<void> {
             first,
             options,
             ownerId,
+            status?.serverGeneration ?? 0,
           )
           return
         } catch (error) {
@@ -427,6 +525,8 @@ function prepareModelReadCache(options: SnapshotOptions): Promise<void> {
     } catch (error) {
       if (activeOwner) {
         const state = failureState(error, signal)
+        // Before the state, which needs room too.
+        if (options.releaseRoomOnQuota && state === 'blocked-quota') await releaseDownloadRoom(key, ownerId)
         try {
           await getModelReadCacheWorker().setOfflineDownloadState({
             workspaceKey: key,
@@ -458,6 +558,7 @@ export function downloadWorkspaceForOffline(options: {
   signal?: AbortSignal
   onProgress?: (progress: OfflineCacheProgress) => void
   quotaGuard?: (progress: OfflineCacheProgress) => Promise<void>
+  releaseRoomOnQuota?: boolean
   workspace?: WorkspaceRef
 } = {}): Promise<void> {
   return prepareModelReadCache({ ...options, pinned: true })
@@ -465,7 +566,11 @@ export function downloadWorkspaceForOffline(options: {
 
 export async function discardWorkspaceOfflineDownload(workspace = currentWorkspaceRef()): Promise<boolean> {
   const workspaceKey = workspaceRefKey(workspace)
+  const status = (await getModelReadCacheWorker().storageStatus({ workspaceKey }))[0]
   const result = await getModelReadCacheWorker().discardOfflineDownload({ workspaceKey })
+  // Not discarded: it completed in another tab, and its stage is still needed.
+  const staged = result.discarded && status?.offlineDownload?.stagedDocuments
+  if (staged) await discardStagedDiagramDocs(workspaceKey, (stage) => stage === staged)
   return result.discarded
 }
 

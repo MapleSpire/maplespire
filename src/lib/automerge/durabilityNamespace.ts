@@ -55,6 +55,11 @@ export const ALIAS_DURABILITY_POINTER_KEY = 'durability-namespace:v1'
  * session WITHHOLDS those versions' documents, as the old shared namespace
  * did (`withholdEarlierVersions` in the bridge). */
 export const ALIAS_DURABILITY_HISTORY_KEY = 'durability-namespaces:v1'
+/** The namespaces where a `current` session of THIS build wrote its
+ * journals (same place). An older build follows the default without seeing the
+ * v5 records and leaves them behind; the next session of this one takes them
+ * from there. An older build never writes this key. */
+export const ALIAS_LEDGER_NAMESPACES_KEY = 'entity-ledger-namespaces:v1'
 /** The history's bound: the oldest names fall off past it. */
 export const ALIAS_DURABILITY_HISTORY_MAX = 16
 

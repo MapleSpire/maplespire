@@ -46,6 +46,27 @@ describe('presentForDisplay', () => {
     expect(r.counts.diagrams).toBe(1)
   })
 
+  it('names a re-routed line, and drops the route of a line shown as created', () => {
+    const diff = mk([
+      { kind: 'updated', collection: 'route', id: 'c1', label: 'c1', diagramId: 'D' },
+      { kind: 'updated', collection: 'route', id: 'c2', label: 'c2', diagramId: 'D' },
+      { kind: 'created', collection: 'route', id: 'o1→o2', label: 'o1→o2', diagramId: 'D' },
+      { kind: 'created', collection: 'route', id: 'c3', label: 'c3', diagramId: 'D' }, // redundant
+      { kind: 'created', collection: 'connection', id: 'c3', label: 'new' },
+    ])
+    diff.conflicts = [{ kind: 'update/update', collection: 'route', id: 'c2', label: 'c2', diagramId: 'D' }]
+    const theirs = fm({
+      objects: { o1: { id: 'o1', name: 'Web' }, o2: { id: 'o2', name: 'API' } },
+      connections: { c1: { id: 'c1', fromId: 'o1', toId: 'o2', label: 'Calls' }, c2: { id: 'c2', fromId: 'o2', toId: 'o1' }, c3: { id: 'c3', label: 'new' } },
+    })
+    const r = presentForDisplay(diff, theirs, fm())
+    expect(r.changes.map((c) => `${c.collection} ${c.label}`)).toEqual([
+      'route Calls', 'route API → Web', 'route Web → API', 'connection new',
+    ])
+    expect(r.conflicts[0].label).toBe('API → Web')
+    expect(r.counts).toMatchObject({ model: 1, diagrams: 1 })
+  })
+
   it('relabels an unlabelled connection to its endpoint names', () => {
     const diff = mk([{ kind: 'created', collection: 'connection', id: 'c1', label: 'o1 → o2' }])
     const theirs = fm({

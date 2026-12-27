@@ -39,7 +39,11 @@ import { repo } from './repo'
 import { OVERLAY_WRITE_HEAD_VERSION } from './overlayWriteHead'
 import { DEFAULT_WORKSPACE_REF } from './workspace'
 import { useModelStore } from '../../stores/modelStore'
+import { useUIStore } from '../../stores/uiStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
+import { diffModel } from '../history/modelDiff'
+import { gatherRoutes } from './routeFields'
+import { lowerConnectionId } from '../diagrams/lowerRouting'
 import type { ModelMeta, RegistryShard, RootDoc } from './types'
 
 const kv = new Map<string, unknown>()
@@ -80,6 +84,13 @@ async function settleWrites(): Promise<void> {
   await settle()
   await new Promise((resolve) => setTimeout(resolve, 100))
   await settle()
+}
+
+/** A route edited alone waits 500 ms after the previous write (`minIntervalMs`,
+ * placementWriteScheduler.ts); any other edit does not. */
+async function settleRoute(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  await settleWrites()
 }
 
 const metaOf = (id: string, name = id) => ({ id, name, type: 'container', docUrl: '', objectIds: [], connectionIds: [], groupIds: [] })
@@ -189,6 +200,11 @@ describe('the DiagramDoc field-level writes: a colleague\'s change to the open D
   afterEach(async () => {
     const { stopBridge } = await import('./bridge')
     stopBridge()
+    // No server acknowledges a record here: a SENT one would reach the next test.
+    const { pendingPlacementIntents } = await import('./placementIntents')
+    const journal = pendingPlacementIntents as unknown as Record<'byWorkspace' | 'sentByWorkspace', Map<string, unknown>>
+    journal.byWorkspace.clear()
+    journal.sentByWorkspace.clear()
     vi.restoreAllMocks()
     localStorage.clear()
     kv.clear()
@@ -240,7 +256,7 @@ describe('the DiagramDoc field-level writes: a colleague\'s change to the open D
     expect(Object.keys(doc().comments ?? {})).toEqual(['c-shared'])
     expect([...doc().objectIds]).toEqual(['o-a', 'o-b'])
     expect(doc().layouts['o-a'].position.x).toBe(10)
-    return { f, id, handle, doc }
+    return { f, id, ref, handle, doc }
   }
 
   /** Marie's change lands in the document; this store does not learn it. */
@@ -253,6 +269,27 @@ describe('the DiagramDoc field-level writes: a colleague\'s change to the open D
   async function paulRenames(id: string, name = 'Paul renamed') {
     useModelStore.getState().updateDiagram(id, { description: name } as any)
     await settleWrites()
+  }
+
+  /** What Auto-layout writes: every shape, and the route of a line and of a derived one. */
+  const bent = (x: number) => [{ x, y: 1 }, { x, y: 2 }]
+  function autoLayout(id: string) {
+    useModelStore.setState((s) => ({
+      connections: [
+        ...s.connections.filter((c) => c.id !== 'k-a' && c.id !== 'low-1'),
+        { id: 'k-a', fromId: 'o-a', toId: 'o-b', type: 'solid' } as any,
+        { id: 'low-1', fromId: 'o-b', toId: 'o-a', type: 'solid', kind: 'lower' } as any,
+      ],
+    }))
+    useModelStore.getState().applyDiagramLayout(id, { 'o-a': box(250), 'o-b': box(450) }, [
+      { id: 'k-a', waypoints: bent(300) }, { id: 'low-1', waypoints: bent(350) },
+    ])
+  }
+  const LAID_OUT = [250, 450, bent(300), bent(350)]
+  /** The same four values in the document. */
+  const inDocument = (doc: () => any) => {
+    const routes = JSON.parse(JSON.stringify(gatherRoutes(doc()).lowerRouting ?? {}))
+    return [doc().layouts['o-a'].position.x, doc().layouts['o-b'].position.x, routes['k-a']?.waypoints, routes['o-b→o-a']?.waypoints]
   }
 
   const objectOf = (id: string, x: number) => ({
@@ -276,6 +313,153 @@ describe('the DiagramDoc field-level writes: a colleague\'s change to the open D
       expect(doc().lowerRouting['o-a→o-b'].waypoints3d.length).toBe(1)
       expect(doc().lowerRouting['o-a→o-b'].waypoints?.length).toBe(2)
     })
+
+    for (const pass of ['then a full pass', 'in one full pass'] as const) it(`[${arm}] the first 2D route of a direct connection, on a forked board, keeps the 3D route she gave it (${pass})`, async () => {
+      const { id, handle, doc } = await boot(arm)
+      // A connection carrying its own routing (written before routes were per
+      // diagram), on a diagram whose 3D board he has already forked.
+      useModelStore.setState((s) => ({
+        connections: [...s.connections, { id: 'k-a', fromId: 'o-a', toId: 'o-b', type: 'solid', shape: 'curved', fromAnchor: 1 } as any],
+      }))
+      useModelStore.getState().updateDiagram(id, { layouts3d: { 'o-a': box(500) } } as any)
+      await settleWrites()
+      expect(doc().layouts3d['o-a'].position.x).toBe(500)
+      // Marie routes it in 3D; his store does not learn it.
+      await marie(handle, (d) => {
+        d['route3d:k-a'] = { fromAnchor: 1, waypoints3d: [{ x: 9, y: 9 }, { x: 8, y: 8 }] }
+      })
+      const expected = { shape: 'curved', fromAnchor: 6, waypoints3d: [{ x: 9, y: 9 }, { x: 8, y: 8 }] }
+      const entry = () => JSON.parse(JSON.stringify(gatherRoutes(doc()).lowerRouting['k-a']))
+      useModelStore.getState().updateConnection('k-a', { fromAnchor: 6 })
+      if (pass === 'then a full pass') {
+        // The targeted write, which must not leave its copy of the 3D half owed.
+        await settleWrites()
+        expect(entry()).toEqual(expected)
+      }
+      await paulRenames(id)
+      expect(doc().description).toBe('Paul renamed')
+      expect(entry()).toEqual(expected)
+      // A second edit of the line starts from an entry that is no longer new.
+      useModelStore.getState().updateConnection('k-a', { toAnchor: 7 })
+      await settleWrites()
+      expect(entry()).toEqual({ ...expected, toAnchor: 7 })
+    })
+
+    // Correctness lens of 2026-12-24: the 3D field an undo left, saying nothing, hid
+    // the copy of the board, which then moved with his 2D bend.
+    for (const pass of ['alone', 'with a rename'] as const) it(`[${arm}] a 3D bend, saved, undone, saved: his next 2D bend (${pass}) leaves the board where it was`, async () => {
+      const { id, doc } = await boot(arm)
+      const [A1, B1] = [[{ x: 1, y: 1 }], [{ x: 70, y: 70 }]]
+      useModelStore.setState((s) => ({
+        connections: [...s.connections, { id: 'k-a', fromId: 'o-a', toId: 'o-b', type: 'solid' } as any],
+      }))
+      useModelStore.getState().updateConnection('k-a', { waypoints: A1 })
+      await settleRoute()
+      useModelStore.getState().updateDiagram(id, { layouts3d: { 'o-a': box(500) } } as any)
+      await settleRoute()
+      const entry = () => JSON.parse(JSON.stringify(gatherRoutes(doc()).lowerRouting['k-a']))
+      expect(entry(), 'VOID: the board has a route already').toEqual({ waypoints: A1 })
+      useUIStore.setState({ canvasViewMode: '3d' })
+      const before = useModelStore.getState()
+      before.updateConnection('k-a', { waypoints: B1 })
+      const bend = diffModel(before, useModelStore.getState())
+      await settleRoute()
+      expect(entry().waypoints3d).toEqual(B1)
+      useModelStore.getState().applyHistoryDiff(bend, 'undo', [])
+      await settleRoute()
+      expect(entry().waypoints3d ?? A1).toEqual(A1)
+      useUIStore.setState({ canvasViewMode: '2d' })
+      for (const x of [150, 200]) useModelStore.getState().updateConnection('k-a', { waypoints: [{ x, y: 200 }] })
+      if (pass === 'with a rename') await paulRenames(id)
+      else await settleRoute()
+      expect(entry()).toEqual({ waypoints: [{ x: 200, y: 200 }], waypoints3d: A1 })
+    })
+
+    // QA lens of 2026-12-24: his own 3D edit was written, not confirmed by a server,
+    // and said what 2D says; the copy of the board his 2D edit carries became an
+    // edit, over the 3D route Marie had given the line since.
+    for (const pass of ['alone', 'with a rename'] as const) it(`[${arm}] his 2D edit (${pass}), after a 3D one that is written, keeps the 3D route she gave the line since`, async () => {
+      const { id, handle, doc } = await boot(arm)
+      useModelStore.setState((s) => ({
+        connections: [...s.connections, { id: 'k-a', fromId: 'o-a', toId: 'o-b', type: 'solid', shape: 'curved', fromAnchor: 1 } as any],
+      }))
+      useModelStore.getState().updateDiagram(id, { layouts3d: { 'o-a': box(500) } } as any)
+      await settleRoute()
+      const entry = () => JSON.parse(JSON.stringify(gatherRoutes(doc()).lowerRouting['k-a']))
+      useUIStore.setState({ canvasViewMode: '3d' })
+      for (const fromAnchor of [2, 1]) {
+        useModelStore.getState().updateConnection('k-a', { fromAnchor })
+        await settleRoute()
+        expect(entry().fromAnchor3d).toBe(fromAnchor)
+      }
+      useUIStore.setState({ canvasViewMode: '2d' })
+      const { pendingPlacementIntents } = await import('./placementIntents')
+      const stages = pendingPlacementIntents as unknown as Record<'byWorkspace' | 'sentByWorkspace', Map<string, Map<string, { kind: string; space: string }>>>
+      const holds = (stage: 'byWorkspace' | 'sentByWorkspace') =>
+        [...stages[stage].values()].flatMap((records) => [...records.values()]).some((r) => r.kind === 'lowerRoute' && r.space === '3d')
+      expect([holds('byWorkspace'), holds('sentByWorkspace')], 'VOID: his 3D edit is not written and unconfirmed').toEqual([false, true])
+      await marie(handle, (d) => { d['route3d:k-a'] = { fromAnchor3d: 7 } })
+      const shown = useModelStore.getState().diagrams.find((d) => d.id === id)!.lowerRouting!['k-a']
+      expect(shown.fromAnchor3d, 'VOID: his screen has hers').toBe(1)
+      useModelStore.getState().updateConnection('k-a', { fromAnchor: 6 })
+      if (pass === 'with a rename') await paulRenames(id)
+      else await settleRoute()
+      expect(entry()).toEqual({ shape: 'curved', fromAnchor: 6, fromAnchor3d: 7 })
+    })
+
+    it(`[${arm}] CONTROL: with no route of hers, the board keeps what it drew when he re-routes 2D`, async () => {
+      const { id, doc } = await boot(arm)
+      useModelStore.setState((s) => ({
+        connections: [...s.connections, { id: 'k-a', fromId: 'o-a', toId: 'o-b', type: 'solid', fromAnchor: 1 } as any],
+      }))
+      useModelStore.getState().updateDiagram(id, { layouts3d: { 'o-a': box(500) } } as any)
+      useModelStore.getState().updateConnection('k-a', { fromAnchor: 6 })
+      await paulRenames(id)
+      expect(JSON.parse(JSON.stringify(doc()['route:k-a']))).toEqual({ fromAnchor: 6, fromAnchor3d: 1, waypoints3d: [] })
+    })
+
+    // A document older than `lowerRouting`: he and Marie each route a first line
+    // before their changes meet, and hers comes with a map an older build made.
+    it(`[${arm}] the first routes he and Marie write in an old document are all kept, and his unrelated writes touch none`, async () => {
+      const { id, handle, doc } = await boot(arm)
+      await marie(handle, (d) => { delete d.lowerRouting })
+      const routes = () => JSON.parse(JSON.stringify(gatherRoutes(doc()).lowerRouting ?? {}))
+      let hers = A.clone(doc()) as any
+      const receive = async (edit: (d: any) => void) => {
+        hers = A.change(hers, edit)
+        ;(handle as any).update((d: any) => A.merge(d, A.clone(hers)))
+        await settle()
+      }
+      await paulRenames(id)
+      expect(routes(), 'a rename writes no route').toEqual({})
+      useModelStore.setState((s) => ({
+        connections: [...s.connections, { id: 'k-a', fromId: 'o-a', toId: 'o-b', type: 'solid', shape: 'curved' } as any],
+      }))
+      // A direct line, by the placement write; hers, which he has not received.
+      useModelStore.getState().updateConnection('k-a', { fromAnchor: 6 })
+      await settleWrites()
+      await receive((d) => {
+        d['route:gone'] = { fromAnchor: 2 }
+        d['route:again'] = { fromAnchor: 3 }
+        d.lowerRouting = { 'o-a→o-b': { fromAnchor: 4 } }
+      })
+      const his = { 'k-a': { shape: 'curved', fromAnchor: 6 } }
+      expect(routes()).toEqual({ ...his, gone: { fromAnchor: 2 }, again: { fromAnchor: 3 }, 'o-a→o-b': { fromAnchor: 4 } })
+      // A derived line and a direct one, by the full write: beside what she gave.
+      const routing = useModelStore.getState().diagrams.find((d) => d.id === id)!.lowerRouting ?? {}
+      useModelStore.getState().updateDiagram(id, { lowerRouting: {
+        ...routing, 'o-a→o-b': { ...routing['o-a→o-b'], toAnchor: 5 }, 'k-a': { ...routing['k-a'], toAnchor: 7 },
+      } } as any)
+      await settleWrites()
+      expect(routes()['o-a→o-b']).toMatchObject({ toAnchor: 5 })
+      expect(routes()['k-a']).toEqual({ shape: 'curved', fromAnchor: 6, toAnchor: 7 })
+      // She deletes one and draws one again while he renames the diagram.
+      await paulRenames(id, 'Paul again')
+      await receive((d) => { delete d['route:gone']; d['route:again'] = { fromAnchor: 9 } })
+      await paulRenames(id, 'And again')
+      expect(Object.keys(routes()).sort()).toEqual(['again', 'k-a', 'o-a→o-b'])
+      expect(routes().again).toEqual({ fromAnchor: 9 })
+    }, 30_000)
 
     it(`R2 [${arm}] a colleague's 3D lower routing survives this client's first 3D move (lowerRouting fork of a stale store)`, async () => {
       const { id, handle, doc } = await boot(arm)
@@ -304,6 +488,29 @@ describe('the DiagramDoc field-level writes: a colleague\'s change to the open D
       expect(doc().layouts3d['o-b'].position.x).toBe(600)
       // Her 3D routing of the pair; his fork only copied his 2D waypoints.
       expect(doc().lowerRouting['o-a→o-b'].waypoints3d.length).toBe(2)
+    })
+
+    // QA lens, 2026-12-25: his 2D edit wrote the 3D copies too. Neither had seen the
+    // other's change, and his, the later one, won field by field over her 3D route.
+    for (const bends of [[], [{ x: 3, y: 3 }]]) it(`[${arm}] his 2D bend of a derived line (${bends.length ? 'bent' : 'straight'} so far), on an arranged board, keeps the 3D route she gave it`, async () => {
+      const { id, handle, doc } = await boot(arm)
+      const pair = 'o-a→o-b'
+      useModelStore.getState().updateDiagram(id, {
+        layouts3d: { 'o-a': box(500), 'o-b': box(600) },
+        lowerRouting: { [pair]: { fromAnchor: 1, ...(bends.length ? { waypoints: bends } : {}) } },
+      } as any)
+      await settleWrites()
+      expect(doc().lowerRouting[pair]?.fromAnchor, 'VOID: no route to bend').toBe(1)
+      const hers = { fromAnchor3d: 7, waypoints3d: [{ x: 9, y: 9 }, { x: 8, y: 8 }] }
+      const herCopy = A.change(A.clone(doc()) as any, (d: any) => { Object.assign(d.lowerRouting[pair], JSON.parse(JSON.stringify(hers))) })
+      // His clock runs ahead of hers, so his write is the one that wins.
+      for (const name of ['one', 'two', 'three', 'four']) await paulRenames(id, name)
+      useModelStore.getState().updateConnection(lowerConnectionId('o-a', 'o-b'), { waypoints: [{ x: 5, y: 5 }] })
+      await settleWrites()
+      await paulRenames(id)
+      ;(handle as any).update((d: any) => A.merge(d, A.clone(herCopy)))
+      await settle()
+      expect(JSON.parse(JSON.stringify(doc().lowerRouting[pair]))).toEqual({ fromAnchor: 1, waypoints: [{ x: 5, y: 5 }], ...hers })
     })
 
     it(`R2 [${arm}] a real 3D move to the shape's 2D position is written (not taken for a fork copy)`, async () => {
@@ -460,6 +667,180 @@ describe('the DiagramDoc field-level writes: a colleague\'s change to the open D
       expect(doc().layouts['o-a']).toBeUndefined()
       expect(useModelStore.getState().diagrams.find((d) => d.id === id)?.layouts?.['o-a']).toBeUndefined()
     })
+
+    // Not so in classic mode (same steps, 2026-12-24): the store goes on showing our
+    // placement over a move received before the local save ends, and our next edit
+    // writes it back.
+    it(`[${arm}] a colleague's move right after an auto-layout written now survives, our next edit included`, async () => {
+      const { id, handle, doc } = await boot(arm)
+      const { writeEditsNow } = await import('./bridge')
+      autoLayout(id)
+      writeEditsNow()
+      expect(inDocument(doc)).toEqual(LAID_OUT)
+      await marie(handle, (d) => { d.layouts['o-a'].position.x = 90; d['route:k-a'] = { waypoints: bent(999) } })
+      await settleWrites()
+      await paulRenames(id)
+      expect(doc().description).toBe('Paul renamed')
+      expect(inDocument(doc)).toEqual([90, 450, bent(999), bent(350)])
+    })
+
+    it(`[${arm}] an auto-layout written now takes along the edits still waiting, at their last values, once`, async () => {
+      const { id, doc } = await boot(arm)
+      const { seedObjectForEdit, writeEditsNow } = await import('./bridge')
+      seedObjectForEdit(objectOf('o-a', 10) as any)
+      seedObjectForEdit(objectOf('o-b', 20) as any)
+      await settleWrites()
+      const meta = await repoModule.findModelMetaHandle({} as any)
+      const overlay = await repo.find<any>(meta!.doc()!.editsObjectShardUrl as any)
+      const store = useModelStore.getState()
+      store.updateObject('o-b', { name: 'waiting' })
+      store.updateDiagram(id, { description: 'waiting' } as any)
+      store.moveObject('o-a', { x: 42, y: 0 })
+      autoLayout(id)
+      expect(doc().layouts['o-a'].position.x).toBe(10)
+      writeEditsNow()
+      expect(overlay.doc()?.objects['o-b']?.name).toBe('waiting')
+      expect(doc().description).toBe('waiting')
+      expect(inDocument(doc)).toEqual(LAID_OUT)
+      const heads = A.getHeads(doc())
+      await settleWrites()
+      await settleWrites()
+      expect(A.getHeads(doc())).toEqual(heads)
+    })
+
+    it(`[${arm}] an auto-layout whose write into the document throws stays on screen, unsaved, and our next edit writes it`, async () => {
+      const { id, handle, doc } = await boot(arm)
+      const { writeEditsNow } = await import('./bridge')
+      const shown = () => useModelStore.getState().diagrams.find((d) => d.id === id)?.layouts?.['o-a']?.position.x
+      autoLayout(id)
+      vi.spyOn(handle, 'change').mockImplementationOnce(() => { throw new Error('refused') })
+      expect(() => writeEditsNow()).toThrow('refused')
+      await settleWrites()
+      expect(shown()).toBe(250)
+      expect(inDocument(doc)).toEqual([10, 20, undefined, undefined])
+      // All the user is told, as for a drag: it is not saved.
+      expect(useAutomergeStatus.getState().status).toBe('saving')
+      await paulRenames(id)
+      expect(shown()).toBe(250)
+      expect(inDocument(doc)).toEqual(LAID_OUT)
+    })
+
+    it(`[${arm}] an auto-layout written now and undone goes back in the document too`, async () => {
+      const { id, doc } = await boot(arm)
+      const { writeEditsNow } = await import('./bridge')
+      const { undoHistory } = await import('../history/undoHistory')
+      const shown = () => useModelStore.getState().diagrams.find((d) => d.id === id)?.layouts?.['o-a']?.position.x
+      undoHistory.seal()
+      autoLayout(id)
+      writeEditsNow()
+      expect(inDocument(doc)).toEqual(LAID_OUT)
+      expect(undoHistory.undo()).toBe(true)
+      expect(shown()).toBe(10)
+      await settleWrites()
+      await settleWrites()
+      expect(inDocument(doc)).toEqual([10, 20, undefined, undefined])
+      expect(undoHistory.redo()).toBe(true)
+      await settleWrites()
+      await settleWrites()
+      expect(shown()).toBe(250)
+      expect(inDocument(doc)).toEqual(LAID_OUT)
+    })
+
+    // The line is from an old document: its route, 2D and 3D, is still on the connection, which
+    // two diagrams draw, and neither has one of its own before the first layout.
+    it(`[${arm}] auto-layout undone, redone and undone again, saved each time, gives both boards back and leaves the other diagram alone`, async () => {
+      const { id, doc } = await boot(arm)
+      const { writeEditsNow } = await import('./bridge')
+      const { undoHistory } = await import('../history/undoHistory')
+      const { connectionsByRouteKey, drawnRoute } = await import('../history/modelDiff')
+      useModelStore.setState((s) => ({
+        connections: [
+          { id: 'k-a', fromId: 'o-a', toId: 'o-b', type: 'solid', fromAnchor: 1, waypoints: bent(40), waypoints3d: bent(60) } as any,
+          { id: 'low-1', fromId: 'o-b', toId: 'o-a', type: 'solid', kind: 'lower' } as any,
+        ],
+        diagrams: s.diagrams.some((d) => d.id === 'dg-other') ? s.diagrams : [...s.diagrams, metaOf('dg-other') as any],
+      }))
+      useModelStore.setState((s) => ({
+        diagrams: s.diagrams.map((d) => (d.id === 'dg-other' ? { ...d, objectIds: ['o-a', 'o-b'], connectionIds: ['k-a'], layouts: { 'o-a': box(1), 'o-b': box(2) } } : d)),
+      }))
+      const plain = (value: unknown) => JSON.parse(JSON.stringify(value ?? {}))
+      /** What the two boards of a diagram draw. */
+      const boards = (diagram: any) => {
+        const of = connectionsByRouteKey(useModelStore.getState().connections)
+        return plain(['2d', '3d'].map((space) => [
+          ...['o-a', 'o-b'].map((shape) => ((space === '3d' && diagram.layouts3d?.[shape]) || diagram.layouts[shape]).position.x),
+          ...['k-a', 'o-b→o-a'].map((key) => {
+            const flat = plain(drawnRoute(diagram, key, of, '2d'))
+            if (space === '2d') return flat
+            const own = plain(drawnRoute(diagram, key, of, '3d'))
+            return { fromAnchor: own.fromAnchor3d ?? flat.fromAnchor, waypoints: own.waypoints3d ?? flat.waypoints }
+          }),
+        ]))
+      }
+      const drawn = (which: string) => boards(useModelStore.getState().diagrams.find((d) => d.id === which))
+      const stored = () => boards({ ...plain(doc()), lowerRouting: gatherRoutes(doc()).lowerRouting })
+      const saved = async () => { await settleWrites(); await settleWrites() }
+      const layOut = async (space: '2d' | '3d', x: number) => {
+        undoHistory.seal()
+        useModelStore.getState().applyDiagramLayout(id, { 'o-a': box(x), 'o-b': box(x + 200) }, [
+          { id: 'k-a', waypoints: bent(x + 50), fromAnchor: 6 }, { id: 'low-1', waypoints: bent(x + 100), fromAnchor: 7 },
+        ], space)
+        writeEditsNow()
+        expect(stored()).toEqual(drawn(id))
+        await saved()
+      }
+      const other = drawn('dg-other')
+      const check = async (what: string, step: 'undo' | 'redo', want: unknown) => {
+        expect(undoHistory[step](), what).toBe(true)
+        expect(drawn(id), what).toEqual(want)
+        await saved()
+        expect(drawn(id), `${what}, saved`).toEqual(want)
+        expect(stored(), `${what}, in the document`).toEqual(want)
+        expect(drawn('dg-other'), `${what}, the other diagram`).toEqual(other)
+      }
+      const before = drawn(id)
+      expect([before[0][2].waypoints, before[1][2].waypoints]).toEqual([bent(40), bent(60)])
+      for (const [space, x] of [['2d', 250], ['3d', 700]] as const) {
+        await layOut(space, x)
+        const after = drawn(id)
+        expect(after[1], space).not.toEqual(before[1])
+        if (space === '2d') expect(after[0]).not.toEqual(before[0])
+        else expect(after[0], 'a 3D layout leaves the 2D board').toEqual(before[0])
+        await check(`${space} undo`, 'undo', before)
+        await check(`${space} redo`, 'redo', after)
+        await check(`${space} undo again`, 'undo', before)
+      }
+    }, 30_000)
+
+    // Closed before the local save ended: the journal cannot know it was written. As after
+    // a drag, it goes over a colleague's move of the same shape made meanwhile (2026-12-25).
+    it(`[${arm}] an auto-layout written now, the page closed at once, is written again by the next opening only`, async () => {
+      const { id, ref, doc } = await boot(arm)
+      const { startBridge, stopBridge, writeEditsNow } = await import('./bridge')
+      const { pendingPlacementIntents } = await import('./placementIntents')
+      const { workspaceRefKey } = await import('./workspace')
+      autoLayout(id)
+      writeEditsNow()
+      const comeBack = async () => {
+        window.dispatchEvent(new Event('pagehide'))
+        stopBridge()
+        await settle()
+        // What a closed page forgets: only the journal on disk is left.
+        pendingPlacementIntents.clearWorkspace(workspaceRefKey(ref as any))
+        resetStore()
+        await startBridge(ref)
+        useModelStore.getState().setCurrentDiagram(id)
+        await settleWrites()
+        await settleWrites()
+        return A.getAllChanges(doc()).length
+      }
+      const before = A.getAllChanges(doc()).length
+      const once = await comeBack()
+      expect(once - before).toBe(1)
+      expect(inDocument(doc)).toEqual(LAID_OUT)
+      expect(await comeBack()).toBe(once)
+      expect(inDocument(doc)).toEqual(LAID_OUT)
+    })
   }
 
   // The record's lifetime lines.
@@ -550,6 +931,11 @@ describe('the DiagramDoc field-level writes: a colleague\'s change to the open D
       expect(doc().connectionHighlightStyle).toBe('glow')
       expect(doc().domainId).toBe('dom-marie')
       expect(doc().sceneDecor?.packId).toBe('marie-pack')
+      // Back to "Automatic": the field leaves the document, hers stay.
+      useModelStore.getState().updateDiagram(id, { defaultConnectionShape: undefined })
+      await settleWrites()
+      expect('defaultConnectionShape' in doc()).toBe(false)
+      expect(doc().skinId).toBe('marie-skin')
     })
 
     it(`[${arm}] a colleague's reply, resolve and flow step survive this client's own edits of the same comment and flow`, async () => {

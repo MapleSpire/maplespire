@@ -1,0 +1,4 @@
+{
+  "error" : "Documentation path <corpus>/upstream/docs/docs/workspace does not exist at line 3 of <corpus>/upstream/docs/workspace.dsl: !docs docs/workspace com.structurizr.example.ExampleDocumentationImporter",
+  "line" : 3
+}

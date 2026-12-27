@@ -1,0 +1,55 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "deploymentNodes" : [ {
+      "children" : [ {
+        "environment" : "Environment",
+        "id" : "3",
+        "instances" : "1",
+        "name" : "DN2",
+        "properties" : {
+          "structurizr.dsl.identifier" : "live.dn.ss"
+        },
+        "softwareSystemInstances" : [ {
+          "deploymentGroups" : [ "Default" ],
+          "environment" : "Environment",
+          "id" : "4",
+          "instanceId" : 1,
+          "properties" : { },
+          "softwareSystemId" : "1",
+          "tags" : "Software System Instance"
+        } ],
+        "tags" : "Element,Deployment Node"
+      } ],
+      "environment" : "Environment",
+      "id" : "2",
+      "instances" : "1",
+      "name" : "DN1",
+      "properties" : {
+        "structurizr.dsl.identifier" : "live.dn"
+      },
+      "tags" : "Element,Deployment Node"
+    } ],
+    "softwareSystems" : [ {
+      "documentation" : { },
+      "id" : "1",
+      "name" : "SS",
+      "properties" : {
+        "structurizr.dsl.identifier" : "ss"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

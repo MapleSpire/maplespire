@@ -45,6 +45,7 @@ export const EXCLUDED_DIRECTORIES = new Set([
   'data',
   'dist',
   'node_modules',
+  'target',
 ])
 
 // These root-relative trees are recorded evidence, not maintained source. They

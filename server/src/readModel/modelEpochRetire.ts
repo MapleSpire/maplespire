@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { isStoredIncomplete } from './incompleteDocumentGuards.js'
 import type { WorkspaceKey } from './projector.js'
 import type { FencedTransaction } from './modelEpochStore.js'
 import { pruneOverridesOfRetiredSources } from './modelEpochOverrides.js'
@@ -206,6 +207,8 @@ export async function retireModelEpochDocs(deps: RetireDeps): Promise<RetireRepo
       // pass (the same verdicts as before, without the decode).
       const reason = doc.journal_open ? 'journal-open'
         : !doc.late_quiet ? 'late-write-within-a-period'
+        // Its damaged bytes are all that is left of what it lost.
+        : await isStoredIncomplete(db, doc.document_id) ? 'stored-document-incomplete'
         : await deps.durableHeads(doc.document_id).then((durable) =>
           (durable !== null && !sameHeads(durable, doc.forward_cursor ?? []) ? 'cursor-behind-durable-heads' : null))
       if (reason) {

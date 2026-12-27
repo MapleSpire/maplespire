@@ -17,6 +17,7 @@ import { hostname } from 'node:os'
 import type { Pool } from 'pg'
 import type { Queryable } from '../readModel/types.js'
 import { EPOCH_RESOLVE_FENCE_PREFIX, isActiveEpochResolveFence } from '../readModel/epochResolveFence.js'
+import { detachProjectorOfFormerOwner } from '../readModel/health.js'
 import {
   ceilingIsUnbounded,
   readEffectiveCeilings,
@@ -28,7 +29,6 @@ import type { MetricSample } from '../runtime/metrics.js'
 import { observeWorkspaceCreation, type WorkspaceKey } from '../rbac/docScope.js'
 import { WORKSPACE_VERSION_CREATED_CHANNEL } from '../rbac/workspaceCacheInvalidation.js'
 import {
-  MAPPING_FINGERPRINT,
   partitionProbeOrder,
   syncCellPartitionConfig,
   syncCellRole,
@@ -50,6 +50,7 @@ import {
   publishSyncTopologyContract,
   readSyncTopologyContract,
 } from './topologyMirror.js'
+import { createPlacementGroups, PlacementGroupUnknownError, type PlacementGroups } from './placementGroup.js'
 import { placementDivergence, type PlacementDivergence } from './placementDivergence.js'
 import { PartitionLeaseWorkerClient, type WorkerPartitionLease } from './partitionLeaseWorker.js'
 import { PlacementInvalidationListener } from './placementInvalidation.js'
@@ -134,13 +135,21 @@ function boundedInteger(raw: string | undefined, fallback: number, minimum: numb
   return Number.isSafeInteger(value) && value >= minimum ? Math.min(value, maximum) : fallback
 }
 
-function sanitizedCellId(raw: string): string {
+/** The spelling a cell gives its id everywhere: leases, probes, metrics. */
+export function sanitizedCellId(raw: string): string {
   return raw.toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 96)
+}
+
+/** The id an operator gave this cell, which its probes announce to the routers.
+ * Null without one: the generated id carries the host's name, the probes answer
+ * anyone, and no router can list a name it cannot know in advance. */
+export function configuredCellId(env: Readonly<Record<string, string | undefined>> = process.env): string | null {
+  return sanitizedCellId(env.SYNC_CELL_ID?.trim() ?? '') || null
 }
 
 export function syncCellOwnershipConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
-  mappingFingerprint: string = MAPPING_FINGERPRINT,
+  mappingFingerprint?: string,
 ): SyncCellOwnershipConfig {
   const leaseTtlMs = boundedInteger(env.SYNC_CELL_LEASE_TTL_MS, 15_000, 6_000, 120_000)
   const renewIntervalMs = boundedInteger(env.SYNC_CELL_RENEW_INTERVAL_MS, 5_000, 1_000, 60_000)
@@ -720,6 +729,10 @@ return 0
  */
 export const OWNABLE_WORKSPACES_SQL =
   "SELECT landscape_id, id FROM versions WHERE status = 'active'"
+
+/** The same set above one partition, with what names each one's slot. */
+export const OWNABLE_WORKSPACES_WITH_GROUP_SQL =
+  "SELECT landscape_id, id, kind, placement_group_version_id FROM versions WHERE status = 'active'"
 
 /** Redis is the live lease authority. The sequence key is never expired so a
  * workspace's fencing token is monotonic across releases and cell restarts. */
@@ -1757,7 +1770,8 @@ void EVERY_CAUSE_HAS_A_SERIES
 
 export interface SyncCellOwnership {
   readonly enabled: boolean
-  partitionFor(workspace: WorkspaceKey): number
+  /** Null: this process has not read the workspace yet, so it has no slot here. */
+  partitionFor(workspace: WorkspaceKey): number | null
   ownsPartition(workspace: WorkspaceKey): boolean
   owns(workspace: WorkspaceKey): boolean
   fencingToken(workspace: WorkspaceKey): string | null
@@ -1943,7 +1957,7 @@ function workspaceKey(workspace: WorkspaceKey): string {
  * that already holds row locks, on the hot path of every write.
  *
  * A comment saying "keep this synchronous" would not survive a refactor. The
- * TYPE does: `partitionOf` returns `number` and `partitionFor` returns `number`,
+ * TYPE does: `partitionOf` returns `number` and `partitionFor` `number | null`,
  * and the two named pins in placementSeamIsSynchronous.ts reject a Promise
  * independently of incidental call-site errors. That gate lives on the BUILD
  * rather than in a test deliberately — a test could be satisfied by someone
@@ -2088,6 +2102,10 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
   private readonly db: Queryable
   private readonly placement: PlacementResolver
   private readonly storedPlacement: StoredPlacementResolver
+  /** Null at one partition (`placementGroup.ts`). `index.ts` binds it to the pool of the doors. */
+  readonly placementGroups: PlacementGroups | null
+  private ungroupedDrafts = 0
+  private placedDraftRows = 0
   private readonly placementInvalidation: PlacementInvalidationListener | null
   /** Hash mode's cross-cell creation signal — see the constructor. */
   private readonly versionCreation: PlacementInvalidationListener | null
@@ -2176,7 +2194,8 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
       }
       return this.partitionStore.resolveAll(this.config.partitionCount)
     }, config.routeMap ?? ownerRouteMapConfig({}), error => this.recordError('owner-route-map', error), undefined, now)
-    this.storedPlacement = new StoredPlacementResolver(config.placementMode)
+    this.placementGroups = config.enabled ? createPlacementGroups(pool, config.partitionCount) : null
+    this.storedPlacement = new StoredPlacementResolver(config.placementMode, this.placementGroups)
     this.placement = placement ?? this.storedPlacement
     this.placementInvalidation = config.placementMode === 'placed'
       ? new PlacementInvalidationListener(pool,
@@ -2194,10 +2213,13 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
     // serialized reconciliation placed mode uses for its own channel — so the
     // owner REQUESTS a pass at commit time (queued behind any pass in flight,
     // whose length M2 measures), and the request path stays free of
-    // reconciliation work. A lost LISTEN reconnects at the next pass; until
-    // then admission is back to the timer, which stays the truth. Placed mode is excluded: its creations reach every
-    // cell through the placement channel.
-    this.versionCreation = config.enabled && config.placementMode !== 'placed'
+    // reconciliation work. A lost LISTEN reconnects at
+    // the next pass; until then admission is back to the timer, which stays
+    // the truth. Placed mode is excluded at one partition: its creations
+    // reach every cell through the placement channel. Above one, a draft has no
+    // placement row of its own (it follows its parent's) and announces nothing
+    // there.
+    this.versionCreation = config.enabled && (config.placementMode !== 'placed' || this.placementGroups !== null)
       && (config.versionCreationNotify ?? process.env.SYNC_CELL_VERSION_CREATED_NOTIFY !== 'off')
       ? this.createVersionCreationListener(pool)
       : null
@@ -2208,6 +2230,10 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
    * degrades to timer-only admission and says so instead of failing to boot. */
   private createVersionCreationListener(pool: Pool): PlacementInvalidationListener | null {
     try {
+      const maximum = pool.options?.max
+      if (this.placementInvalidation && typeof maximum === 'number' && maximum < 3) {
+        throw new Error('two LISTEN connections require a PostgreSQL pool max of at least 3')
+      }
       return new PlacementInvalidationListener(pool,
         () => { void this.reconcileNow().catch(error => this.recordError('version-created-notify', error)) },
         error => this.recordError('version-created-listener', error),
@@ -2503,9 +2529,14 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
       const stored = await readWorkspacePlacement(this.db, this.config.topologyGeneration, this.config.partitionCount)
       if (this.stopping) return
       this.storedPlacement.publish(stored)
-      this.placementRowsCompared = workspaces.length
+      const groups = this.placementGroups
+      if (groups) this.reportPlacedDraftRows(workspaces, groups, stored)
+      // A draft has no row of its own to compare.
+      const compared = groups
+        ? workspaces.filter((workspace) => groups.knows(workspace) && groups.of(workspace) === workspace) : workspaces
+      this.placementRowsCompared = compared.length
       this.placementDivergenceCount = placementDivergence(
-        workspaces,
+        compared,
         this.config.partitionCount,
         (workspace) => stored.get(placementWorkspaceKey(workspace)) ?? null,
       )
@@ -2513,6 +2544,43 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
       if (this.config.placementMode === 'placed') throw error
       this.recordError('placement-shadow', error)
     }
+  }
+
+  /** A row written on a draft moves nothing: only its parent's does. Whoever
+   * wrote it is told, once per change of the count. */
+  private reportPlacedDraftRows(
+    workspaces: readonly WorkspaceKey[], groups: PlacementGroups, stored: ReadonlyMap<string, number>,
+  ): void {
+    const ignored = workspaces.filter((workspace) => stored.has(placementWorkspaceKey(workspace))
+      && groups.knows(workspace) && groups.of(workspace) !== workspace)
+    if (ignored.length === this.placedDraftRows) return
+    this.placedDraftRows = ignored.length
+    console.warn(JSON.stringify({
+      event: 'sync.cell.placement_row_on_draft_ignored', cellId: this.config.cellId, count: ignored.length,
+      workspaces: ignored.slice(0, 20).map(({ landscapeId, versionId }) => `${landscapeId}/${versionId}`),
+    }))
+  }
+
+  /** A draft without a group is owned by nobody. It says so once per change of
+   * the count, and the pass goes on for every other workspace. */
+  private learnPlacementGroups(rows: readonly {
+    landscape_id: string; id: string; kind?: string; placement_group_version_id?: string | null
+  }[]): void {
+    if (!this.placementGroups) return
+    const unknown: string[] = []
+    for (const row of rows) {
+      const learned = this.placementGroups.learn({
+        landscapeId: row.landscape_id, versionId: row.id,
+        kind: row.kind ?? 'version', group: row.placement_group_version_id ?? null,
+      })
+      if (!learned) unknown.push(`${row.landscape_id}/${row.id}`)
+    }
+    if (unknown.length === this.ungroupedDrafts) return
+    this.ungroupedDrafts = unknown.length
+    console.warn(JSON.stringify({
+      event: 'sync.cell.draft_without_placement_group',
+      cellId: this.config.cellId, count: unknown.length, workspaces: unknown.slice(0, 20),
+    }))
   }
 
   private async performReconcileWithinDeadline(): Promise<void> {
@@ -2554,12 +2622,14 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
       this.publishFenceDivergence(0, EMPTY_FENCE_DIVERGENCE_CAUSES, 0)
       // A placed standby still routes requests. It needs the same complete
       // snapshot even though it has no partition from which to admit spaces.
-      if (this.config.placementMode !== 'placed') return
+      // So does any standby above one partition: it must know the drafts' groups.
+      if (this.config.placementMode !== 'placed' && !this.placementGroups) return
     }
-    const { rows } = await this.db.query<{ landscape_id: string; id: string }>(
-      OWNABLE_WORKSPACES_SQL,
-    )
+    const { rows } = await this.db.query<{
+      landscape_id: string; id: string; kind?: string; placement_group_version_id?: string | null
+    }>(this.placementGroups ? OWNABLE_WORKSPACES_WITH_GROUP_SQL : OWNABLE_WORKSPACES_SQL)
     this.discoveredWorkspaceCount = rows.length
+    this.learnPlacementGroups(rows)
     // THE SINGLE COMPARISON LINE. Delete it and the shadow reports `null` for
     // ever, which is why the counter is measured here rather than derived
     // somewhere a reader would have to go and find.
@@ -2648,15 +2718,21 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
     if (!this.stopping) await this.refreshLeaseObservations(renewed.filter((lease) => this.leases.get(workspaceKey(lease.workspace)) === lease))
   }
 
-  partitionFor(workspace: WorkspaceKey): number {
-    return this.placement.partitionOf(workspace, this.config.partitionCount)
+  partitionFor(workspace: WorkspaceKey): number | null {
+    try {
+      return this.placement.partitionOf(workspace, this.config.partitionCount)
+    } catch (error) {
+      if (error instanceof PlacementGroupUnknownError) return null
+      throw error
+    }
   }
 
   ownsPartition(workspace: WorkspaceKey): boolean {
     if (!this.enabled) return true
     if (!this.partitionIsLive()) return false
     if (!this.placementIsReady()) return false
-    return this.partitionLease?.partition === this.partitionFor(workspace)
+    const partition = this.partitionFor(workspace)
+    return partition !== null && this.partitionLease?.partition === partition
   }
 
   owns(workspace: WorkspaceKey): boolean {
@@ -2679,6 +2755,7 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
   async resolveOwner(workspace: WorkspaceKey): Promise<SyncCellOwnerRoute | null> {
     if (!this.enabled || this.stopping || !this.redis.ready || !this.topologyConfirmed || this.standDownActive) return null
     const partition = this.partitionFor(workspace)
+    if (partition === null) return null
     return this.ownerRouteMap.readSnapshot().enabled
       ? this.ownerRouteMap.resolve(partition)
       : this.partitionStore.resolve(partition)
@@ -3435,7 +3512,7 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
           return
         }
         try {
-          await this.persistLease(lease, 'acquire')
+          const { readModel } = await this.persistLease(lease, 'acquire')
           if (!stillOwnsPartition()) throw new Error('partition authority changed during workspace admission')
           console.log(JSON.stringify({
             event: 'sync.cell.workspace_fence_persisted',
@@ -3444,6 +3521,10 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
             elapsedMs: this.now() - startedAt,
           }))
           await this.notifyOwnershipAcquired(lease)
+          // LAST, so an admission a listener refuses leaves the row, and its
+          // alert, as they were. `owns()` is still false: none of this
+          // process's projectors attaches before the `set` below.
+          if (readModel) await this.detachFormerProjector(lease)
           if (!stillOwnsPartition()) throw new Error('partition authority changed during workspace admission')
         } catch (error) {
           await this.cleanupUnpublishedWorkspaceLease(lease, true)
@@ -4125,7 +4206,7 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
   private async persistLease(
     lease: LocalLease,
     intent: 'acquire' | 'repair',
-  ): Promise<void> {
+  ): Promise<{ readModel: boolean }> {
     // THE EPOCH-RESOLVE FENCE. While
     // `epoch:resolve-repointing` holds `maintenance:epoch-resolve-repointing:`
     // in `write_fence`, its network-less Repo is rewriting the root: NO lease
@@ -4198,6 +4279,27 @@ export class SyncCellOwnershipCoordinator implements SyncCellOwnership {
       throw new Error(`persistLease wrote ${result.rowCount} rows for one workspace`)
     }
     lease.observedAt = this.now()
+    return { readModel: fenced }
+  }
+
+  /** The projector a former owner left marked attached. ONLY on the
+   * admission path: a recovery or a repair keeps this process's own projector
+   * attached. A failure does not refuse the workspace: it is counted and
+   * logged, and the row keeps reporting whatever it did (an alert that stays
+   * on, never one that goes quiet) until the next admission. */
+  private async detachFormerProjector(lease: LocalLease): Promise<void> {
+    try {
+      const detached = await detachProjectorOfFormerOwner(
+        this.db, lease.workspace, { cellId: this.config.cellId, fencingToken: lease.token })
+      if (!detached) return
+      console.log(JSON.stringify({
+        event: 'sync.cell.former_projector_detached',
+        landscapeId: lease.workspace.landscapeId,
+        versionId: lease.workspace.versionId,
+      }))
+    } catch (error) {
+      this.recordError('former-projector-detach', error)
+    }
   }
 
   /**

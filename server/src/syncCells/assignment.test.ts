@@ -15,12 +15,15 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
+  GROUPED_MAPPING_FINGERPRINT,
   MAPPING_FINGERPRINT,
   SyncCellTopologyGenerationError,
   partitionProbeOrder,
   syncCellPartitionConfig,
   workspacePartition,
 } from './assignment.js'
+import { PlacementGroups } from './placementGroup.js'
+import { StoredPlacementResolver } from './workspacePlacement.js'
 
 describe('syncCellPartitionConfig', () => {
   it('an earlier change: reads, trims and sorts the fleet reservation without changing either generation', () => {
@@ -81,7 +84,7 @@ describe('syncCellPartitionConfig', () => {
       SYNC_CELL_PARTITION_COUNT: '8',
       SYNC_CELL_MULTI_PARTITION: 'on',
       SYNC_CELL_TOPOLOGY_GENERATION: 'Scale-2026-07',
-    })).toEqual({ partitionCount: 8, placementMode: 'shadow', reservedPartitions: [], configuredGeneration: 'scale-2026-07', effectiveGeneration: 'scale-2026-07.ce1461953e2b8ac2', topologyGeneration: 'scale-2026-07.ce1461953e2b8ac2' })
+    })).toEqual({ partitionCount: 8, placementMode: 'shadow', reservedPartitions: [], configuredGeneration: 'scale-2026-07', effectiveGeneration: 'scale-2026-07.e49bb6c60e8bf816', topologyGeneration: 'scale-2026-07.e49bb6c60e8bf816' })
     expect(() => syncCellPartitionConfig({ SYNC_CELL_PARTITION_COUNT: '0' })).toThrow('between 1 and')
     expect(() => syncCellPartitionConfig({ SYNC_CELL_PARTITION_COUNT: '2.5' })).toThrow('between 1 and')
     expect(() => syncCellPartitionConfig({ SYNC_CELL_TOPOLOGY_GENERATION: '../bad' })).toThrow('safe')
@@ -100,7 +103,7 @@ describe('syncCellPartitionConfig', () => {
       NODE_ENV: 'production',
       SYNC_CELL_PARTITION_COUNT: '2',
       SYNC_CELL_MULTI_PARTITION: ' ON ',
-    })).toEqual({ partitionCount: 2, placementMode: 'shadow', reservedPartitions: [], configuredGeneration: 'v1', effectiveGeneration: 'v1.ce1461953e2b8ac2', topologyGeneration: 'v1.ce1461953e2b8ac2' })
+    })).toEqual({ partitionCount: 2, placementMode: 'shadow', reservedPartitions: [], configuredGeneration: 'v1', effectiveGeneration: 'v1.e49bb6c60e8bf816', topologyGeneration: 'v1.e49bb6c60e8bf816' })
 
     // …and only that value. A near miss is not an opt-in: the same shape as
     // `COMPACTION_QUEUE`, and for the same reason — a half-typed flag must not
@@ -316,6 +319,34 @@ describe('workspacePartition', () => {
     // Editing the algorithm, table and literal together can still pass; that
     // relies on review of those changes. partitionProbeOrder is excluded: cellId -> probe
     // order is a separate question from workspace -> partition; its test is below.
+  })
+
+  it('above one partition the fingerprint also covers drafts, each in the slot of its group', () => {
+    const counts = GOLDEN_PARTITION_COUNTS.filter((count) => count > 1)
+    const groups = new PlacementGroups()
+    const resolver = new StoredPlacementResolver('shadow', groups)
+    let apart = 0
+    const rows = GOLDEN_PARTITIONS.map((_, index) => {
+      const parent = { landscapeId: `landscape-${index}`, versionId: `version-${index % 17}` }
+      const draft = { landscapeId: parent.landscapeId, versionId: `draft-${index}` }
+      groups.learn({ ...parent, kind: 'version', group: null })
+      groups.learn({ ...draft, kind: 'draft', group: parent.versionId })
+      const slots = counts.map((count) => resolver.partitionOf(draft, count))
+      expect(slots).toEqual(counts.map((count) => workspacePartition(parent, count)))
+      if (workspacePartition(draft, 2) !== slots[0]) apart += 1
+      return [draft.landscapeId, draft.versionId, parent.versionId, slots]
+    })
+    // Without drafts that hash elsewhere this corpus would prove nothing.
+    expect(apart).toBeGreaterThan(20)
+    const serialized = JSON.stringify(['maplespire-workspace-mapping/v2-draft-follows-group', MAPPING_FINGERPRINT, counts, rows])
+    expect(createHash('sha256').update(serialized, 'utf8').digest('hex').slice(0, 16)).toBe(GROUPED_MAPPING_FINGERPRINT)
+  })
+
+  it('one partition keeps the generation of the binaries before it; two do not', () => {
+    const at = (count: string) => syncCellPartitionConfig({ SYNC_CELL_PARTITION_COUNT: count, SYNC_CELL_MULTI_PARTITION: 'on' })
+    expect(at('1').effectiveGeneration).toBe('v1.ce1461953e2b8ac2')
+    expect(at('2').effectiveGeneration).toBe(`v1.${GROUPED_MAPPING_FINGERPRINT}`)
+    expect(GROUPED_MAPPING_FINGERPRINT).not.toBe(MAPPING_FINGERPRINT)
   })
 
   it('B3d2: effective generation agrees with the fingerprint of the actual mapping corpus', () => {

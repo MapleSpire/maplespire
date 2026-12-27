@@ -77,12 +77,13 @@ vi.mock('../../canvas/engine/CanvasEngine', async (importOriginal) => ({
 const hook = vi.hoisted(() => {
   const state = {
     calls: [] as Array<{ expansions: Record<string, string>; registry: unknown }>,
-    ref: { current: { objects: new Map(), connections: new Map(), connectionIds: new Map(), layouts: new Map() } } as {
+    ref: { current: { objects: new Map(), connections: new Map(), connectionIds: new Map(), layouts: new Map(), routes: new Map() } } as {
       current: {
         objects: Map<string, unknown>
         connections: Map<string, unknown>
         connectionIds: Map<string, string[]>
         layouts: Map<string, unknown>
+        routes: Map<string, unknown>
       }
     },
     version: 0,
@@ -105,6 +106,7 @@ function publish(
   layouts: Record<string, unknown> | null,
   connections: Array<{ id: string }> = [],
   diagramId = 'B',
+  routes: Record<string, unknown> | undefined = undefined,
 ) {
   hook.ref.current = {
     objects: new Map(objects.map((o) => [o.id, o])),
@@ -112,6 +114,7 @@ function publish(
     // As the real hook: every edge it read for the target, derived ones included.
     connectionIds: new Map([[diagramId, connections.map((c) => c.id)]]),
     layouts: new Map([[diagramId, layouts]]),
+    routes: new Map([[diagramId, routes]]),
   }
   act(() => {
     hook.version += 1
@@ -160,7 +163,7 @@ beforeEach(() => {
   engine.callbacks = null
   engine.setData.length = 0
   hook.calls.length = 0
-  hook.ref.current = { objects: new Map(), connections: new Map(), connectionIds: new Map(), layouts: new Map() }
+  hook.ref.current = { objects: new Map(), connections: new Map(), connectionIds: new Map(), layouts: new Map(), routes: new Map() }
   related.mockClear()
   useAutomergeStatus.setState({ status: 'ready', ready: true, visualReady: true, editReady: true, error: null })
   useModelStore.setState({
@@ -212,6 +215,44 @@ describe('CanvasView ↔ inline expansion wires', () => {
     publish([obj('inner'), obj('inner2')], PLACED, [{ id: 'c-in', fromId: 'inner', toId: 'inner2' } as never])
     const drawnConnections = (engine.setData.at(-1)![1] as Array<{ id: string }>).map((c) => c.id)
     expect(drawnConnections).toContain('c-in')
+  })
+
+  it('routes those connections as the TARGET diagram does, bends moved with its shapes', () => {
+    useModelStore.setState({
+      diagrams: [diagram('A', ['host', 'peer']), { ...diagram('B', ['inner', 'inner2']), connectionIds: ['c-in'] }],
+    })
+    useUIStore.getState().expandInline('A', 'host', 'B')
+    render(<CanvasView />)
+    // The shared connection carries a route of its own (an old document): B's wins.
+    const line = { id: 'c-in', fromId: 'inner', toId: 'inner2', shape: 'curved', waypoints: [{ x: -900, y: -900 }] } as never
+    const inner = (PLACED as Record<string, { position: { x: number; y: number } }>).inner.position
+    publish([obj('inner'), obj('inner2')], PLACED, [line], 'B', { 'c-in': { shape: 'straight', waypoints: [{ x: inner.x + 70, y: inner.y + 40 }] } })
+    const [objects, connections] = engine.setData.at(-1)! as unknown as [C4Object[], Array<{ id: string; shape?: string; waypoints?: Array<{ x: number; y: number }> }>]
+    const at = objects.find((o) => o.id === 'inner')!.position
+    const drawnLine = connections.find((c) => c.id === 'c-in')!
+    expect(drawnLine.shape).toBe('straight')
+    expect(drawnLine.waypoints).toEqual([{ x: at.x + 70, y: at.y + 40 }])
+  })
+
+  // Architect lens, 2026-12-24: the anchor and bend handles refused a line that
+  // only the expansion draws; the label handle did not.
+  it('a label dragged on such a line writes nothing, here or on the shared connection', () => {
+    const line = { id: 'c-in', fromId: 'inner', toId: 'inner2', type: 'solid', kind: 'direct', labelPosition: 0.5 } as never
+    useModelStore.setState({
+      objects: [obj('host'), obj('peer', 400), obj('inner'), obj('inner2')],
+      connections: [line],
+      diagrams: [diagram('A', ['host', 'peer']), { ...diagram('B', ['inner', 'inner2']), connectionIds: ['c-in'] }],
+    })
+    useUIStore.getState().expandInline('A', 'host', 'B')
+    render(<CanvasView />)
+    publish([obj('inner'), obj('inner2')], PLACED, [line])
+    const before = useModelStore.getState()
+    act(() => {
+      engine.callbacks!.onConnectionLabelMove('c-in', 0.9, 6)
+      engine.callbacks!.onConnectionWaypointsChange('c-in', [{ x: 1, y: 2 }])
+    })
+    expect(useModelStore.getState().connections).toBe(before.connections)
+    expect(useModelStore.getState().diagrams).toBe(before.diagrams)
   })
 
   // 2026-10-16, FoodDash: the stub of a non-active diagram never lists its

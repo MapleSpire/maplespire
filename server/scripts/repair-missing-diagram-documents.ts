@@ -51,7 +51,7 @@
  * `parentObjectId`), so the diagram is whole and editable again. Everything that
  * lived ONLY inside the lost document is gone and this script cannot invent it:
  * **layouts** (positions and sizes — run auto-layout afterwards), `layouts3d`,
- * comments, flows, checkpoints, `description`, `sourceViewKey`, `domainId` and
+ * how each line is routed, comments, flows, checkpoints, `description`, `sourceViewKey`, `domainId` and
  * the per-diagram style preferences. Say this to whoever asks for the repair
  * BEFORE running it, not after.
  *
@@ -246,7 +246,7 @@ export async function repairMissingDiagramDocuments(
     log('')
     log('[repair] --dry-run: nothing was written.')
     log('[repair] a real run would rebuild each diagram from its registry meta and')
-    log('[repair] LOSE, irrecoverably: layouts (positions/sizes), layouts3d, comments,')
+    log('[repair] LOSE, irrecoverably: layouts (positions/sizes), layouts3d, line routes, comments,')
     log('[repair] flows, checkpoints, description, sourceViewKey, domainId, style prefs.')
     log('[repair] If ANY browser may still hold these documents, recover from it FIRST —')
     log('[repair] repointing the registry means a returning copy is no longer picked up.')

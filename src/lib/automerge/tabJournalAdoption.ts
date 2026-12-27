@@ -40,7 +40,7 @@ export async function adoptTabJournalNamespace<T>(options: {
    * adopted through the registry like any crashed tab's); false for legacy
    * namespaces our tab id never writes to. */
   includeSelf: boolean
-  hydrate: (entries: T[]) => void
+  hydrate: (entries: T[], tabId: string) => void
   /** Persist the in-memory journal under OUR current-namespace key. */
   rehome: () => Promise<void>
   contentEquals: (current: T[] | undefined, adoptedAtRead: T[]) => boolean
@@ -48,7 +48,7 @@ export async function adoptTabJournalNamespace<T>(options: {
    * their (live) owner. They stay under that key instead of being emptied, so
    * the owner's work is on the disk even if it never persists again (a frozen
    * then discarded background tab); the registry keeps that tab. */
-  leftToOwner?: (entriesAtRead: T[]) => T[]
+  leftToOwner?: (entriesAtRead: T[], tabId: string) => T[]
 }): Promise<void> {
   const { store, registryKey, keyOfTab, ownTabId, includeSelf, hydrate, rehome, contentEquals, leftToOwner } = options
   const tabs = await store.get<string[]>(registryKey)
@@ -65,7 +65,7 @@ export async function adoptTabJournalNamespace<T>(options: {
       if (foreign) emptyAtRead.push(tabId)
       continue
     }
-    hydrate(entries)
+    hydrate(entries, tabId)
     if (foreign) adopted.set(tabId, entries)
   }
   await rehome()
@@ -74,7 +74,7 @@ export async function adoptTabJournalNamespace<T>(options: {
     let didEmpty = false
     await store.update<T[]>(keyOfTab(tabId), (current) => {
       if (contentEquals(current, entriesAtRead)) {
-        const left = leftToOwner?.(entriesAtRead) ?? []
+        const left = leftToOwner?.(entriesAtRead, tabId) ?? []
         didEmpty = left.length === 0
         return left
       }

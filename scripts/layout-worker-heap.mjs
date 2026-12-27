@@ -15,11 +15,11 @@
 /**
  * How much heap one auto-layout worker keeps (src/lib/layout/layoutRunner.ts,
  * IDLE_MS). A Node worker_thread is its own V8 isolate, as a Web Worker is: this
- * loads the layout code in one, then ELK, then lays every saoe view out with
+ * loads the layout code in one, then ELK, then lays every pret view out with
  * every strategy, and prints the isolate's heap after a forced GC at each step.
  *
  * A stand-in, not the browser: it also counts jiti (the TypeScript loader) and
- * the saoe model it parses, which a real worker does not hold.
+ * the pret model it parses, which a real worker does not hold.
  *
  *   node --expose-gc scripts/layout-worker-heap.mjs
  *
@@ -62,7 +62,7 @@ if (isMainThread) {
   const { STRATEGIES } = await load('src/lib/layout/elk/elkConfig.ts')
   parentPort.postMessage({ step: 'layout code loaded', ...heap() })
   let n = 0
-  const model = mapWorkspace(parseWorkspace(readFileSync(path.join(ROOT, 'src/lib/structurizr/fixtures/saoe.dsl'), 'utf8')), { idFactory: () => `id${++n}` })
+  const model = mapWorkspace(parseWorkspace(readFileSync(path.join(ROOT, 'src/lib/structurizr/fixtures/pret.dsl'), 'utf8')), { idFactory: () => `id${++n}` })
   const ctx = { objects: model.objects, connections: model.connections, groups: model.groups }
   const job = (diagram, strategy) => ({ kind: 'elk', strategy, diagram, ctx: trimLayoutContext(diagram, ctx) })
   await runLayoutJob(job(model.diagrams[0], STRATEGIES[0]))

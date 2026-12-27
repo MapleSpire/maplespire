@@ -1,0 +1,121 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "properties" : {
+      "structurizr.groupSeparator" : "/"
+    },
+    "softwareSystems" : [ {
+      "containers" : [ {
+        "components" : [ {
+          "documentation" : { },
+          "group" : "a-api.jar/API Layer",
+          "id" : "3",
+          "name" : "API Endpoint",
+          "properties" : { },
+          "tags" : "Element,Component"
+        }, {
+          "documentation" : { },
+          "group" : "a-api.jar/Data Layer",
+          "id" : "4",
+          "name" : "Repository",
+          "properties" : { },
+          "tags" : "Element,Component"
+        } ],
+        "documentation" : { },
+        "group" : "Capability 1/Service A",
+        "id" : "2",
+        "name" : "A API",
+        "properties" : { },
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "group" : "Capability 1/Service A",
+        "id" : "5",
+        "name" : "A Database",
+        "properties" : { },
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "group" : "Capability 1/Service B",
+        "id" : "6",
+        "name" : "B API",
+        "properties" : { },
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "group" : "Capability 1/Service B",
+        "id" : "7",
+        "name" : "B Database",
+        "properties" : { },
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "group" : "Organisation/Department A",
+      "id" : "1",
+      "name" : "A",
+      "properties" : {
+        "structurizr.dsl.identifier" : "a"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "group" : "Organisation/Department B",
+      "id" : "8",
+      "name" : "B",
+      "properties" : {
+        "structurizr.dsl.identifier" : "b"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "group" : "Organisation",
+      "id" : "9",
+      "name" : "C",
+      "properties" : {
+        "structurizr.dsl.identifier" : "c"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    },
+    "systemLandscapeViews" : [ {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "TopBottom",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "8",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "9",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "enterpriseBoundaryVisible" : true,
+      "generatedKey" : true,
+      "key" : "SystemLandscape-001",
+      "name" : "System Landscape View",
+      "order" : 1
+    } ]
+  }
+}

@@ -517,8 +517,14 @@ export async function createEmptyRoot(
   // root URL before every document it references has reached durable storage:
   // an interrupted process could otherwise persist the root first, leaving a
   // client with a valid pointer to an unavailable ModelDoc on its next boot.
-  await repo.flush()
-  return { rootUrl: rootHandle.url, documentIds: [...scope.createdDocumentIds] }
+  //
+  // THESE documents and no other: without a list, `flush` saves everything this
+  // process holds and rejects for one refusal. A change that reached a draft as
+  // it was merged is refused for good, since no cell owns a merged draft: while
+  // it stayed in memory, this process could create nothing.
+  const documentIds = [...scope.createdDocumentIds]
+  await repo.flush(documentIds as DocumentId[])
+  return { rootUrl: rootHandle.url, documentIds }
 }
 
 /**
@@ -1017,6 +1023,7 @@ export async function startAutomergeSync(
   const repointHandler = createDefaultVersionRepointHandler({
     invalidateRoutes: (landscapeId) => resolveUpgradeWorkspace.invalidate(landscapeId),
     drainSockets: (workspace, reason) => connectionRegistry.drainWorkspace(workspace, reason),
+    announceSockets: (workspace, frame) => connectionRegistry.announceToWorkspace(workspace, frame),
     owns: (workspace) => options.ownership?.enabled !== true || options.ownership.owns(workspace),
   })
   const uninstallRepointHandler = installDefaultVersionRepointHandler(repointHandler)

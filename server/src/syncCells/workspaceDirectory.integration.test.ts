@@ -40,6 +40,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('router workspace directory on P
       CREATE TABLE versions (
         id TEXT PRIMARY KEY,
         landscape_id TEXT NOT NULL REFERENCES landscapes(id) ON DELETE CASCADE,
+        parent_version_id TEXT,
+        kind TEXT NOT NULL DEFAULT 'version',
         status TEXT NOT NULL DEFAULT 'active',
         base_manifest JSONB
       );
@@ -105,6 +107,27 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('router workspace directory on P
     await db.pool.query("WITH born AS (INSERT INTO landscapes(id, default_version_id) VALUES ('L4', 'N1') RETURNING id) SELECT * FROM born")
     await db.pool.query("INSERT INTO versions(id, landscape_id) VALUES ('N1', 'L4')")
     expect(await directory.resolve(key('L4'))).toEqual(key('L4', 'N1'))
+  })
+
+  it('holds the parent of active drafts only, read by the same statement', async () => {
+    await db.pool.query(`INSERT INTO versions(id, landscape_id, kind, parent_version_id, status) VALUES
+      ('D1', 'L1', 'draft', 'V1', 'active'), ('D2', 'L1', 'draft', 'V2', 'active'), ('D3', 'L1', 'draft', NULL, 'active'),
+      ('D4', 'L1', 'draft', 'V1', 'merged'), ('F1', 'L1', 'version', 'V1', 'active')`)
+    await directory.start()
+    expect(proxy.sent(ROUTE_SQL)).toBe(1)
+    const parents = () => ['D1', 'D2', 'D3', 'D4', 'F1', 'V1'].map((draft) => directory.draftParent('L1', draft))
+    expect(parents()).toEqual(['V1', 'V2', null, null, null, null])
+    // The active set is what it was before the parents were added.
+    expect(directory.snapshot()).toMatchObject({ landscapes: 3, activeVersions: 7 })
+    // Created, then merged: through the shipped triggers, which do not watch
+    // parent_version_id or kind (written at INSERT only).
+    await db.pool.query("INSERT INTO versions(id, landscape_id, kind, parent_version_id) VALUES ('D5', 'L1', 'draft', 'V2')")
+    await vi.waitFor(() => expect(directory.draftParent('L1', 'D5')).toBe('V2'), { timeout: 2_000, interval: 5 })
+    await db.pool.query("UPDATE versions SET status = 'merged' WHERE id = 'D5'")
+    await vi.waitFor(() => {
+      expect(directory.draftParent('L1', 'D5')).toBeNull()
+      expect(directory.draftParent('L1', 'D1')).toBe('V1')
+    }, { timeout: 2_000, interval: 5 })
   })
 
   it('ends a miss whose connection went half-open, and recovers', async () => {

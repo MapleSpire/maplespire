@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { isLoadedShort } from './incompleteDocumentGuards.js'
 import { randomBytes } from 'node:crypto'
 import * as A from '@automerge/automerge'
 import { ImmutableString, isValidAutomergeUrl, type DocHandle, type DocumentId } from '@automerge/automerge-repo'
@@ -232,6 +233,10 @@ export interface RollPorts {
    * ordinary plane.
    */
   successorHintRecorded?(epochNo: number): Promise<boolean>
+  /** Documents storage does not hold whole. The roll starts from no
+   * such ModelMeta, and CARRIES such a base shard (as a `meta` roll carries
+   * them all) instead of cutting a copy without what it lost. */
+  incompleteDocuments?(): Promise<ReadonlySet<string>>
   hooks?: { afterStep?: (step: RollStep) => void | Promise<void> }
   log?: (event: Record<string, unknown>) => void
   /** Budget of S1 to S5 (default ROLL_BUILD_BUDGET_MS). */
@@ -250,7 +255,7 @@ export type RollResult =
   | { outcome: 'rolled'; epochNo: number; metaUrl: string; kind: ModelEpochKind }
   | { outcome: 'recovered'; epochNo: number; metaUrl: string }
   | { outcome: 'nothing_in_flight' }
-  | { outcome: 'skipped'; reason: 'model_epoch_lock_contended' | 'not_owned' | 'no_model_meta' | 'degenerate_model_meta' | 'epoch_forward_pending' | 'build_budget_exceeded' }
+  | { outcome: 'skipped'; reason: 'model_epoch_lock_contended' | 'not_owned' | 'no_model_meta' | 'stored_document_incomplete' | 'degenerate_model_meta' | 'epoch_forward_pending' | 'build_budget_exceeded' }
 
 interface Root { modelMetaUrl?: string }
 type Meta = Record<string, unknown>
@@ -356,6 +361,9 @@ async function rollUnderLock(ports: RollPorts, kind: Exclude<ModelEpochKind, 'le
   if (!meta || readMetaUrls(meta, 'objectShardUrls') === undefined || readMetaUrls(meta, 'connectionShardUrls') === undefined) {
     return { outcome: 'skipped', reason: 'degenerate_model_meta' }
   }
+  const incomplete = await ports.incompleteDocuments?.() ?? new Set<string>()
+  const isIncomplete = (url: string) => incomplete.has(url.slice('automerge:'.length)) || isLoadedShort(url)
+  if (isIncomplete(ports.rootUrl) || isIncomplete(metaUrl)) return { outcome: 'skipped', reason: 'stored_document_incomplete' }
   const base = baseShardUrlsOf(meta)
   const baseUrls = [...base.objects, ...base.connections]
   let published = await ports.rows.published()
@@ -367,8 +375,14 @@ async function rollUnderLock(ports: RollPorts, kind: Exclude<ModelEpochKind, 'le
   if (!published || published.metaUrl !== metaUrl) {
     throw new EpochRollStuck(`the root names ${metaUrl} but the published epoch names ${published?.metaUrl ?? 'nothing'}`)
   }
-  const recreate = kind === 'full' ? baseUrls : []
+  const recreate = kind === 'full' ? baseUrls.filter((url) => !isIncomplete(url)) : []
+  const carried = kind === 'full' ? baseUrls.filter(isIncomplete) : baseUrls
+  if (kind === 'full' && carried.length) {
+    ports.log?.({ event: 'model_epoch.roll.incomplete_carried', documents: carried, landscapeId: ports.key.landscapeId, versionId: ports.key.versionId })
+  }
   const baseHandles = await Promise.all(recreate.map((url) => find<Meta>(repo, url)))
+  // Loaded short just now: the next roll knows it, and carries it.
+  if (recreate.some(isIncomplete)) return { outcome: 'skipped', reason: 'stored_document_incomplete' }
 
   // THE BUILD BUDGET: the roll runs
   // under the lifecycle lock with the projector detached, so S1's flush, the
@@ -395,6 +409,9 @@ async function rollUnderLock(ports: RollPorts, kind: Exclude<ModelEpochKind, 'le
   // anything after them is, by definition, a late write.
   const cutHeads: Record<string, string[]> = { [metaUrl]: headsOf(metaHandle.doc()) }
   recreate.forEach((url, i) => { cutHeads[url] = headsOf(baseHandles[i]!.doc()) })
+  // In a `full` row, a slot whose URL has a cut entry is a carried shard: a
+  // document the roll created never has one. Recovery tells them apart by it.
+  if (kind === 'full') for (const url of carried) cutHeads[url] = headsOf((await find<Meta>(repo, url)).doc())
   if (!(await withinBudget(repo.flush([metaHandle.documentId, ...baseHandles.map((h) => h.documentId)]), remaining())).ok) {
     return overBudget('S1')
   }
@@ -423,7 +440,7 @@ async function rollUnderLock(ports: RollPorts, kind: Exclude<ModelEpochKind, 'le
     const doc = buildEpochShard<Meta>(baseHandles[i]!.doc() as A.Doc<unknown>, cutHeads[oldUrl]!)
     const handle = await ports.createFromBinary(A.save(doc))
     created.push({ documentId: handle.documentId, url: handle.url, heads: headsOf(handle.doc()) })
-    slots.push({ slot: i, url: handle.url })
+    slots.push({ slot: baseUrls.indexOf(oldUrl), url: handle.url })
     mapped.set(oldUrl, handle.url)
     // ONE shard past its own budget is the alert's signal even when the total
     // is not yet spent: the next one is likely as big. The build is
@@ -435,7 +452,7 @@ async function rollUnderLock(ports: RollPorts, kind: Exclude<ModelEpochKind, 'le
       return overBudget(shardMs > shardBudget ? 'S3-shard' : 'S3', { built: i + 1, of: recreate.length, shard: oldUrl, shardMs })
     }
   }
-  if (kind === 'meta') baseUrls.forEach((url, i) => { mapped.set(url, url); slots.push({ slot: i, url }) })
+  for (const url of carried) { mapped.set(url, url); slots.push({ slot: baseUrls.indexOf(url), url }) }
   await ports.rows.recordSlots(epochNo, slots)
   await step(ports, 'S3')
 
@@ -548,7 +565,7 @@ async function repointAndPublish(ports: RollPorts, row: EpochRowSnapshot, predec
   // S7: one transaction.
   const createdRows: Array<{ url: string; role: 'meta' | 'base'; slot: number | null }> = [{ url: newMetaUrl, role: 'meta', slot: null }]
   for (const slot of row.slots) {
-    if (row.kind === 'full') createdRows.push({ url: slot.url, role: 'base', slot: slot.slot })
+    if (row.kind === 'full' && !(slot.url in row.cutHeads)) createdRows.push({ url: slot.url, role: 'base', slot: slot.slot })
   }
   await ports.rows.publish({ epochNo: row.epochNo, predecessor: predecessor.epochNo, created: createdRows, superseded })
   await step(ports, 'S7')
@@ -675,7 +692,7 @@ export async function resolveStuckRepointing(ports: RollPorts, mode: 'repoint' |
     }
     // The stuck roll's OWN documents: its meta and (full) its base shards.
     const own: Array<{ url: string; role: 'meta' | 'base'; slot: number | null }> = [{ url: row.metaUrl, role: 'meta', slot: null }]
-    if (row.kind === 'full') for (const s of row.slots) own.push({ url: s.url, role: 'base', slot: s.slot })
+    if (row.kind === 'full') for (const s of row.slots) if (!(s.url in row.cutHeads)) own.push({ url: s.url, role: 'base', slot: s.slot })
     for (const doc of own) {
       if (doc.url === pointer) continue
       const carried = listed.has(doc.url)

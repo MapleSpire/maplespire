@@ -1,0 +1,4 @@
+{
+  "error" : "Too many tokens, expected: systemLandscape [key] [description] { at line 22 of <corpus>/hierarchical.dsl: systemLandscape { include *  autoLayout }",
+  "line" : 22
+}

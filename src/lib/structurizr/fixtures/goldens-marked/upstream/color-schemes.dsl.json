@@ -1,0 +1,41 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : { },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : {
+        "elements" : [ {
+          "shape" : "RoundedBox",
+          "tag" : "Element"
+        }, {
+          "color" : "#ffffff",
+          "colorScheme" : "Dark",
+          "tag" : "Element"
+        }, {
+          "color" : "#000000",
+          "colorScheme" : "Light",
+          "tag" : "Element"
+        } ],
+        "relationships" : [ {
+          "style" : "Solid",
+          "tag" : "Relationship"
+        }, {
+          "color" : "#ffffff",
+          "colorScheme" : "Dark",
+          "tag" : "Relationship"
+        }, {
+          "color" : "#000000",
+          "colorScheme" : "Light",
+          "tag" : "Relationship"
+        } ]
+      },
+      "terminology" : { }
+    }
+  }
+}

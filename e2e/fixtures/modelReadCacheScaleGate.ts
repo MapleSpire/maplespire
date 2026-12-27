@@ -295,7 +295,7 @@ export async function runModelReadCacheScaleGate(
     const connectionIngestMs = performance.now() - connectionsStartedAt
     const totalIngestMs = performance.now() - totalStartedAt
 
-    await client.commitServerGeneration({ workspaceKey, serverGeneration: generation })
+    await client.commitServerGeneration({ workspaceKey, serverGeneration: generation, activeGeneration: generation })
 
     const measurements: TimedMeasurement[] = []
     progress('queries', 0, 7)

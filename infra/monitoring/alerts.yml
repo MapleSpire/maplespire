@@ -161,7 +161,8 @@ groups:
   - name: maplespire-sync-router
     rules:
       - alert: SyncRouterDown
-        expr: up{job="sync-ws-router"} == 0
+        # Every router. One among several is SyncRouterReplicaDown.
+        expr: up{job="sync-ws-router"} == 0 and on(job) max by(job) (up{job="sync-ws-router"}) == 0
         for: 2m
         labels:
           severity: page
@@ -207,7 +208,7 @@ groups:
           description: >-
             Every WebSocket upgrade is refused with 503 until the first complete
             read. Check that the router reaches PostgreSQL. See
-            docs/infrastructure/sync-cell-ownership.md#router-observability.
+            https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/sync-cell-ownership.md#respond-to-a-router-directory-alert.
 
       - alert: SyncRouterDirectoryUnconfirmed
         expr: maplespire_sync_router_directory_state{job="sync-ws-router"} == 2
@@ -220,7 +221,7 @@ groups:
             No confirmation for five minutes: PostgreSQL is most likely down or
             refusing the router. Moving aliases are read from PostgreSQL on every
             upgrade, or refused when it does not answer. See
-            docs/infrastructure/sync-cell-ownership.md#router-observability.
+            https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/sync-cell-ownership.md#respond-to-a-router-directory-alert.
 
       - alert: SyncRouterDirectoryListenerFlapping
         expr: increase(maplespire_sync_router_directory_listener_losses_total{job="sync-ws-router"}[10m]) > 5
@@ -233,7 +234,7 @@ groups:
             It reconnects and reads the whole directory each time. Most likely
             its heartbeats do not come back (a pooler in transaction mode: LISTEN
             needs a direct connection), or something closes the connection. See
-            docs/infrastructure/sync-cell-ownership.md#router-observability.
+            https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/sync-cell-ownership.md#respond-to-a-router-directory-alert.
 
       - alert: SyncRouterDirectoryMisses
         expr: |
@@ -251,7 +252,157 @@ groups:
             PostgreSQL for fifteen minutes. Tabs left open on merged or deleted
             versions retry for ever and each is a miss; otherwise look for lost
             notifications. See
-            docs/infrastructure/sync-cell-ownership.md#router-observability.
+            https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/sync-cell-ownership.md#respond-to-a-router-directory-alert.
+
+      - alert: SyncRouterReplicaDown
+        expr: |
+          up{job="sync-ws-router"} == 0
+          and on(job) max by(job) (up{job="sync-ws-router"}) == 1
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "One of the routers cannot be scraped, another one answers"
+          description: >-
+            The service goes on through the others. Check that router, its metrics
+            listener and METRICS_TOKEN.
+            See
+            https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/sync-cell-ownership.md#router-observability.
+
+      - alert: SyncRouterTopologyDiverged
+        expr: |
+          max by(job) (maplespire_sync_router_topology_fingerprint{job="sync-ws-router"})
+          != min by(job) (maplespire_sync_router_topology_fingerprint{job="sync-ws-router"})
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Two routers do not describe the same installation"
+          description: >-
+            Compare SYNC_CELL_PARTITION_COUNT, SYNC_CELL_TOPOLOGY_GENERATION,
+            SYNC_CELL_PLACEMENT_MODE, SYNC_CELL_RESERVED_PARTITIONS and
+            SYNC_ROUTER_CELLS (its order included) between them. Expected during a
+            rolling change, not after it.
+            See
+            https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/sync-cell-ownership.md#router-observability.
+
+      - alert: SyncRouterLoopSlow
+        expr: |
+          histogram_quantile(0.99, sum by(job, instance, le)
+            (rate(maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router"}[5m]))) > 0.1
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A router is short of processor time"
+          description: >-
+            Its event loop was more than 100 ms late one time in a hundred for ten
+            minutes. Add a router or give it more CPU.
+            See
+            https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/sync-cell-ownership.md#router-observability.
+
+      - alert: SyncRouterLoopStalled
+        expr: |
+          increase(maplespire_sync_router_event_loop_delay_seconds_count{job="sync-ws-router"}[10m])
+          - ignoring(le)
+          increase(maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router", le="1"}[10m]) > 0.5
+        for: 1m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A router served nobody for more than a second"
+          description: >-
+            Its event loop was blocked. The percentile of SyncRouterLoopSlow does not
+            see one long stall among thousands of short turns.
+            See
+            https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/sync-cell-ownership.md#router-observability.
+
+      - alert: SyncRouterCellOut
+        expr: maplespire_sync_router_cell_ready{job="sync-ws-router"} == 0
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A router has taken a cell out of its pool"
+          description: >-
+            Its probes or its connections fail, or another cell answers under its
+            name: maplespire_sync_router_cell_exits_total gives the reason. Requests
+            that no workspace places go to the other cells.
+            See
+            https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/sync-cell-ownership.md#router-observability.
+
+      - alert: SyncRouterNoCellReady
+        expr: max by(job, instance) (maplespire_sync_router_cell_ready{job="sync-ws-router"}) == 0
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "A router has no cell left to send requests to"
+          description: >-
+            No listed cell answers its readiness probe. Check the cells, then Redis
+            and PostgreSQL, which make them all say 503 together.
+            See
+            https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/sync-cell-ownership.md#router-observability.
+
+      - alert: SyncRouterCellUnlisted
+        expr: maplespire_sync_router_unlisted_owners{job="sync-ws-router"} > 0
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A cell that owned workspaces is not in SYNC_ROUTER_CELLS"
+          description: >-
+            It is routed to, but nobody probes it and global requests never reach it.
+            The address is in the event sync.router.cell_unlisted. Correct the list
+            if it is wrong. The router remembers the address until it restarts.
+            See
+            https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/sync-cell-ownership.md#router-observability.
+
+      - alert: SyncRouterCellSaturated
+        expr: increase(maplespire_sync_router_cell_full_total{job="sync-ws-router"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A cell has so many requests waiting that a router turns some away"
+          description: >-
+            maplespire_sync_router_cell_waiting_limit requests were waiting for its
+            headers at once: the cell is frozen, or too slow for what it is asked.
+            See
+            https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/sync-cell-ownership.md#router-observability.
+
+      - alert: SyncRouterHttpFailing
+        expr: |
+          sum by(job, instance) (rate(maplespire_sync_router_http_requests_total{job="sync-ws-router", outcome=~"unavailable|lost|cut"}[5m])) > 0.1
+          and
+          sum by(job, instance) (rate(maplespire_sync_router_http_requests_total{job="sync-ws-router", outcome=~"unavailable|lost|cut"}[5m]))
+            > 0.05 * sum by(job, instance) (rate(maplespire_sync_router_http_requests_total{job="sync-ws-router"}[5m]))
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "A router gives no answer to more than 5 percent of its requests"
+          description: >-
+            No cell could be reached, or answers were lost on the way. An error
+            status sent by a cell is an answer and does not count here.
+            See
+            https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/sync-cell-ownership.md#router-observability.
+
+      - alert: SyncCellInboundRelay
+        expr: |
+          sum by(job, instance) (increase(maplespire_sync_cell_http_relays_total{job="maplespire-api"}[5m])) > 0
+          and on() sum(increase(maplespire_sync_router_http_requests_total{job="sync-ws-router"}[15m])) > 0
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Requests reach a cell without going through the router"
+          description: >-
+            Armed only while a router serves HTTP: a request that lands on the wrong
+            cell then came by another door. Look for a proxy that still targets a
+            cell directly.
+            See
+            https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/sync-cell-ownership.md#router-observability.
 
   # The rule that is not an alert: it fires ALWAYS, by construction, and the
   # thing anybody acts on is its ABSENCE.
@@ -1186,6 +1337,55 @@ groups:
             the workspace, then follow "Runbook: EpochHopStalled" from step 2.
           runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md#runbook-epochhopstalled
 
+      # A stored document lost a change, or its bytes are damaged, and
+      # the whole workspace answers 503 rather than older values. Only a
+      # person ends it: the change comes back from a device that has it, or an
+      # administrator accepts the loss. A fleet fact read from the database.
+      - alert: StoredDocumentIncompleteBlocking
+        expr: max(maplespire_read_model_incomplete_documents{job="maplespire-api", state="blocking"}) > 0
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $value }} incomplete stored document(s) keep a workspace out of service"
+          description: |-
+            To list each workspace and document, run in a server container:
+            node dist/maintenance/unblockIncompleteDocumentMain.js --list
+            Then follow "Runbook: incomplete stored document". Restarting does
+            not help.
+          runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md#runbook-incomplete-stored-document
+
+      - alert: StoredDocumentIncompleteObserved
+        expr: max(maplespire_read_model_incomplete_documents{job="maplespire-api", state="observed"}) > 0
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $value }} incomplete stored document(s), nothing out of service"
+          description: |-
+            A diagram, a document of a summary workspace, or one no longer
+            listed lost a change or holds damaged bytes. What is served stays,
+            but may be older than what was saved. To list each workspace and
+            document, run in a server container:
+            node dist/maintenance/unblockIncompleteDocumentMain.js --list
+            Then follow "Runbook: incomplete stored document".
+          runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md#runbook-incomplete-stored-document
+
+      - alert: IncompleteDocumentSamplerBlind
+        expr: >-
+          absent(maplespire_read_model_incomplete_documents{job="maplespire-api", state="blocking"} >= 0)
+          and on() (count(maplespire_read_model_incomplete_documents{job="maplespire-api", state="blocking"}) > 0)
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "No cell can read the incomplete-document incidents"
+          description: >-
+            The gauge reads NaN on every cell: StoredDocumentIncompleteBlocking
+            cannot fire. Read "[read-model] the incomplete-document sample
+            failed" for the error.
+          runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md#runbook-incomplete-stored-document
+
       # max() skips NaN, so EpochRollStuckBeforeS7 only goes
       # blind when EVERY cell's sample fails (a permission, a renamed
       # column, its 5 s statement timeout under a lock). That is this rule:
@@ -1306,7 +1506,7 @@ groups:
             p99 is {{ $value }}s. The walk re-derives the workspace's whole
             document set and runs on leaf changes it cannot learn anything from,
             so its cost grows with the workspace rather than with the edit.
-          runbook: docs/architecture-and-configuration.md
+          runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md#runbook-docscopewalkslow
 
       # The growth sampler is on a timer; if it stops, the two gauges above go
       # quietly stale and keep reporting their last value. Age catches that.
@@ -1321,7 +1521,7 @@ groups:
             Sample is {{ $value | humanizeDuration }} old, so
             maplespire_automerge_documents_empty and
             maplespire_automerge_document_bytes are stale rather than current.
-          runbook: docs/architecture-and-configuration.md
+          runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md#runbook-documentgrowthsamplestale
 
       # ⚠️ THE `clean` STATE IS NOT ASSURANCE. It compares id presence only,
       # and the CRDT side (crdtInventory.ts), though walked independently of

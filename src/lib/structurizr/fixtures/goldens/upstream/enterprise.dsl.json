@@ -1,0 +1,4 @@
+{
+  "error" : "The enterprise keyword was previously deprecated, and has now been removed - please use group instead (https://docs.structurizr.com/dsl/language#group) at line 4 of <corpus>/upstream/enterprise.dsl: enterprise \"Name\" {",
+  "line" : 4
+}

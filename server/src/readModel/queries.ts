@@ -154,6 +154,35 @@ export interface DurabilityWitnessPayload {
    * `writeBatchIds`"). the arrival-watermark work: it is what tells the replay "your write
    * landed" once the segment that carried it is out of the client's sight. */
   batches: Record<string, string>
+  /** For each asked object id (`incidentOf`), every connection
+   * of the workspace with that object at either end, as projected. Complete
+   * only when `absenceProvable` is true — the client decides on that. */
+  incident: Record<string, Json[]>
+}
+
+/** The connections touching each of `objectIds` (either end, self
+ * loops included), grouped by object id. */
+export async function roIncidentConnections(
+  db: Queryable,
+  key: WorkspaceKey,
+  objectIds: string[],
+): Promise<Record<string, Json[]>> {
+  const incident: Record<string, Json[]> = Object.create(null) as Record<string, Json[]>
+  if (objectIds.length === 0) return incident
+  for (const id of objectIds) incident[id] = []
+  const { rows } = await db.query<{ id: string; data: Json; from_id: string; to_id: string }>(
+    `SELECT id, data, from_id, to_id FROM ro_connections
+     WHERE landscape_id = $1 AND version_id = $2 AND (from_id = ANY($3::text[]) OR to_id = ANY($3::text[]))
+     ORDER BY id`,
+    [key.landscapeId, key.versionId, objectIds]
+  )
+  for (const row of rows) {
+    // The row's own id and ends, whatever the projected data carries.
+    const data = { ...(row.data as Record<string, Json>), id: row.id, fromId: row.from_id, toId: row.to_id }
+    if (Object.hasOwn(incident, row.from_id)) incident[row.from_id].push(data)
+    if (row.to_id !== row.from_id && Object.hasOwn(incident, row.to_id)) incident[row.to_id].push(data)
+  }
+  return incident
 }
 
 /**
@@ -165,12 +194,38 @@ export interface DurabilityWitnessPayload {
  * echoed landscapeId/versionId are the RESOLVED workspace; the client refuses
  * the whole payload when they differ from what it asked.
  */
+/** Ids a client sent: strings only, 500 at most, each cut to 256 characters. */
+function boundedIdsBody(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === 'string').slice(0, 500).map((entry) => entry.slice(0, 256))
+    : []
+}
+
+/**
+ * POST /api/model/durability-witness, from its parsed JSON body: the route
+ * only resolves the workspace and transmits this. Parsed here, and TESTED
+ * here: the route dropping `incidentOf` once went unseen.
+ */
+export async function durabilityWitnessForRequest(db: Queryable, key: WorkspaceKey, body: unknown): Promise<DurabilityWitnessPayload> {
+  const fields = (body ?? {}) as { objects?: unknown; connections?: unknown; batches?: unknown; incidentOf?: unknown }
+  return durabilityWitnessPayload(db, key,
+    boundedIdsBody(fields.objects),
+    boundedIdsBody(fields.connections),
+    // The overlay batch ids of stamped intents the client cannot
+    // find in its loaded segments; the answer names those the server received.
+    boundedIdsBody(fields.batches),
+    // The objects of carried deletes, whose connections the client
+    // decides on (`roIncidentConnections`).
+    boundedIdsBody(fields.incidentOf))
+}
+
 export async function durabilityWitnessPayload(
   db: Queryable,
   key: WorkspaceKey,
   objectIds: string[],
   connectionIds: string[],
   batchIds: string[] = [],
+  incidentOf: string[] = [],
 ): Promise<DurabilityWitnessPayload> {
   const freshness = await getWorkspaceProjectionFreshness(db, key)
   // a refused proof on a caught-up workspace is counted, and logged
@@ -183,6 +238,9 @@ export async function durabilityWitnessPayload(
   // "this batch reached the server", whatever the freshness said.
   const batches: Record<string, string> = Object.create(null) as Record<string, string>
   for (const row of await overlayBatchStatuses(db, key, batchIds)) batches[row.batchId] = row.status
+  // Read AFTER the freshness too: a connection projected since can only add
+  // to the list, never make a complete one incomplete.
+  const incident = await roIncidentConnections(db, key, incidentOf)
   return {
     landscapeId: key.landscapeId,
     versionId: key.versionId,
@@ -193,6 +251,7 @@ export async function durabilityWitnessPayload(
     objects: entities.objects,
     connections: entities.connections,
     batches,
+    incident,
   }
 }
 

@@ -13,12 +13,14 @@
 // GNU Affero General Public License for more details.
 
 import { Worker } from 'node:worker_threads'
+import type { inspectStoredRows } from './storedDocumentState.mjs'
 
 type Pending = {
   id: number
   documentId: string
   /** The top-level field asked for (`decodeField`), or undefined. */
   field: string | undefined
+  inspect: boolean
   resolve: (result: DecodedDocument) => void
   reject: (error: Error) => void
 }
@@ -28,7 +30,16 @@ type Pending = {
 export interface DecodedDocument {
   heads: readonly string[]
   json?: string
+  state?: Omit<InspectedDocument, 'heads'>
 }
+
+/** `inspectStoredRows`' answer (`storedDocumentState.mjs`). */
+export type InspectedDocument = ReturnType<typeof inspectStoredRows>
+
+/** A stored row, by its key: `<document>/<kind>/<name>`. */
+export interface StoredRow { key: string; data: Uint8Array }
+
+interface InspectRequest { rows: readonly StoredRow[]; aside: readonly StoredRow[]; lost: readonly string[] }
 
 /** The worker ANSWERED with a failure: `refused` — the strict load or its
  * dependency check rejected the bytes; `serialize` — the bytes decoded but
@@ -136,6 +147,14 @@ export class DurableHeadsDecoder {
     return { heads: result.heads, json: result.json }
   }
 
+  /** NOT a strict decode: what the rows hold, damaged ones included. Never a
+   * certificate. */
+  async inspect(documentId: string, rows: readonly StoredRow[], aside: readonly StoredRow[], lost: readonly string[]): Promise<InspectedDocument> {
+    const { heads, state } = await this.reserve(documentId, rows.map(({ data }) => data), undefined, 'foreground', undefined, { rows, aside, lost })
+    if (!state) throw new Error('durable heads worker returned no state')
+    return { heads: [...heads], ...state }
+  }
+
   /** Foreground callers queued, background callers queued (tests, telemetry). */
   get queued(): { foreground: number; background: number } {
     return { foreground: this.waiting.foreground.length, background: this.waiting.background.length }
@@ -147,8 +166,11 @@ export class DurableHeadsDecoder {
     field: string | undefined,
     priority: DecodePriority = 'foreground',
     wait?: DecodeWait,
+    inspect?: InspectRequest,
   ): Promise<DecodedDocument> {
     if (this.closed) throw new Error('durable heads decoder closed')
+    // A row is never written empty, and Automerge reads past one: the document would be incomplete.
+    if (!inspect && chunks.some((chunk) => !chunk.byteLength)) throw new DurableDecodeError(`empty durable chunk: ${documentId}`, 'refused')
     // Explicit, before anything is reserved: `Math.max(0, NaN)` is NaN, and
     // a NaN delay is a 1 ms timer — a waiter that gives up at once while
     // its caller believes it set a bound. ±Infinity is refused with it: "no
@@ -167,7 +189,7 @@ export class DurableHeadsDecoder {
     }
     try {
       if (this.closed) throw new Error('durable heads decoder closed')
-      return await this.request(documentId, chunks, field)
+      return await this.request(documentId, chunks, field, inspect)
     } finally {
       // Handed straight to the next waiter (`busy` stays true), foreground
       // first: a background caller can never overtake a waiting projection.
@@ -240,7 +262,7 @@ export class DurableHeadsDecoder {
     )
   }
 
-  private async request(documentId: string, chunks: readonly Uint8Array[], field: string | undefined): Promise<DecodedDocument> {
+  private async request(documentId: string, chunks: readonly Uint8Array[], field: string | undefined, inspect?: InspectRequest): Promise<DecodedDocument> {
     await this.retirement
     if (this.closed) throw new Error('durable heads decoder closed')
     if (this.pending) throw new Error('concurrent decode inside one durable heads reservation')
@@ -258,13 +280,14 @@ export class DurableHeadsDecoder {
         const heads = result.heads
         if (result.id !== pending.id || result.documentId !== pending.documentId
           || (typeof result.error === 'string'
-            ? heads !== undefined || result.json !== undefined
+            ? heads !== undefined || result.json !== undefined || result.state !== undefined
               || (result.errorKind !== undefined && result.errorKind !== 'refused' && result.errorKind !== 'serialize'
                 && result.errorKind !== 'transient')
               || (result.trapped !== undefined && typeof result.trapped !== 'boolean')
             : result.error !== undefined || !Array.isArray(heads) || !heads.every(h => typeof h === 'string')
               // A field asked for comes back as text; none asked, none back.
-              || (pending.field === undefined ? result.json !== undefined : typeof result.json !== 'string'))) {
+              || (pending.field === undefined ? result.json !== undefined : typeof result.json !== 'string')
+              || (pending.inspect ? typeof result.state !== 'object' || result.state === null : result.state !== undefined))) {
           this.retire(worker, new Error('invalid durable heads worker response'))
           return
         }
@@ -285,9 +308,9 @@ export class DurableHeadsDecoder {
           // cleared, so the retirement rejects nothing.
           if (result.trapped === true) this.retire(worker, new Error('durable heads worker retired after a wasm trap'))
         }
-        else pending.resolve(pending.field === undefined
-          ? { heads: [...(heads as string[])] }
-          : { heads: [...(heads as string[])], json: result.json as string })
+        else pending.resolve({ heads: [...(heads as string[])],
+          ...(pending.field === undefined ? {} : { json: result.json as string }),
+          ...(pending.inspect ? { state: result.state as Omit<InspectedDocument, 'heads'> } : {}) })
       })
       worker.on('error', error => this.retire(worker, error))
       worker.on('messageerror', error => this.retire(worker, error))
@@ -305,9 +328,14 @@ export class DurableHeadsDecoder {
     }
     const id = ++this.nextId
     return new Promise<DecodedDocument>((resolve, reject) => {
-      this.pending = { id, documentId, field, resolve, reject }
+      this.pending = { id, documentId, field, inspect: inspect !== undefined, resolve, reject }
       worker.ref()
-      try { worker.postMessage(field === undefined ? { id, documentId, bytes } : { id, documentId, bytes, field }, [bytes.buffer]) }
+      try {
+        worker.postMessage({ id, documentId, bytes, ...(field === undefined ? {} : { field }),
+          // Copies, like `bytes`: a pg Buffer is a view into a shared slab.
+          ...(inspect ? { inspect: { rows: inspect.rows.map(({ key, data }) => ({ key, length: data.byteLength })),
+            aside: inspect.aside.map(({ key, data }) => ({ key, data: new Uint8Array(data) })), lost: [...inspect.lost] } } : {}) }, [bytes.buffer])
+      }
       catch (error) { this.retire(worker, error instanceof Error ? error : new Error(String(error))) }
     })
   }

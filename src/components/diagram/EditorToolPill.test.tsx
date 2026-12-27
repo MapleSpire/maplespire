@@ -103,6 +103,7 @@ vi.mock('../../stores/draftsStore', () => ({
 }))
 
 vi.mock('../drafts/ChangesDropdown', () => ({ ChangesDropdown: () => null }))
+vi.mock('../git/GitSyncModal', () => ({ GitSyncModal: () => <div data-testid="git-sync-modal" /> }))
 vi.mock('../modals/ImportModal', () => ({
   ImportModal: ({ open }: { open: boolean }) => open ? <div data-testid="import-modal" /> : null,
 }))
@@ -111,6 +112,11 @@ afterEach(cleanup)
 beforeEach(() => vi.clearAllMocks())
 
 describe('EditorToolPill loading behavior', () => {
+  it('carries the place where a refused undo is said', () => {
+    render(<EditorToolPill />)
+    expect(screen.getByRole('status').getAttribute('aria-live')).toBe('polite')
+  })
+
   it('keeps navigation menus usable but disables diagram mutations until ready', () => {
     render(<EditorToolPill editReady={false} />)
 
@@ -172,6 +178,16 @@ describe('EditorToolPill loading behavior', () => {
     fireEvent.click(screen.getByTestId('add-import-option'))
 
     expect(screen.getByTestId('import-modal')).toBeTruthy()
+    expect(screen.queryByTestId('editor-add-menu')).toBeNull()
+  })
+
+  it('opens the Git repository from the create menu', () => {
+    render(<EditorToolPill />)
+
+    fireEvent.click(screen.getByTestId('add-shape-button'))
+    fireEvent.click(screen.getByTestId('add-git-option'))
+
+    expect(screen.getByTestId('git-sync-modal')).toBeTruthy()
     expect(screen.queryByTestId('editor-add-menu')).toBeNull()
   })
 

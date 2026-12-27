@@ -14,6 +14,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest'
 import { useModelStore } from './modelStore'
+import { resolveConnectionRouting } from '../lib/diagrams/lowerRouting'
 import type { C4Object, Connection, Diagram } from '../types'
 
 // applyDiagramLayout (the on-canvas Auto-layout button) OWNS connection anchor
@@ -49,6 +50,12 @@ beforeEach(() => {
     selectedItems: [],
   })
 })
+
+/** c1 as d1 draws it: a route is the diagram's, never the shared connection's. */
+function drawnC1(): Connection {
+  const { connections, diagrams } = useModelStore.getState()
+  return resolveConnectionRouting(connections.find((x) => x.id === 'c1')!, diagrams[0].lowerRouting)
+}
 
 describe('applyDiagramLayout — layout owns anchor state', () => {
   it('preserves a layout entry missing from a temporarily incomplete server window', () => {
@@ -87,7 +94,7 @@ describe('applyDiagramLayout — layout owns anchor state', () => {
 
   it('clears the un-patched end when the patch locks only one end', () => {
     useModelStore.getState().applyDiagramLayout('d1', layouts, [{ id: 'c1', toAnchor: 2, lockedToAnchors: true }])
-    const c = useModelStore.getState().connections.find((x) => x.id === 'c1')!
+    const c = drawnC1()
     expect(c.lockedToAnchors).toBe(true)
     expect(c.toAnchor).toBe(2)
     expect(c.fromAnchor).toBeUndefined() // stale port cleared → raycast end
@@ -96,7 +103,7 @@ describe('applyDiagramLayout — layout owns anchor state', () => {
 
   it('clears both anchors when the patch unlocks the connection', () => {
     useModelStore.getState().applyDiagramLayout('d1', layouts, [{ id: 'c1', lockedToAnchors: false }])
-    const c = useModelStore.getState().connections.find((x) => x.id === 'c1')!
+    const c = drawnC1()
     expect(c.lockedToAnchors).toBe(false)
     expect(c.fromAnchor).toBeUndefined()
     expect(c.toAnchor).toBeUndefined()
@@ -104,7 +111,7 @@ describe('applyDiagramLayout — layout owns anchor state', () => {
 
   it('leaves connections without a patch untouched', () => {
     useModelStore.getState().applyDiagramLayout('d1', layouts, [])
-    const c = useModelStore.getState().connections.find((x) => x.id === 'c1')!
+    const c = drawnC1()
     expect(c).toMatchObject({ fromAnchor: 7, toAnchor: 0, lockedToAnchors: true })
   })
 })

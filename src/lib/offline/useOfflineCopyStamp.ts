@@ -14,6 +14,7 @@
 
 import { useEffect, useState } from 'react'
 import { currentWorkspaceRef, workspaceRefKey } from '../automerge/workspace'
+import { copyGeneration, copyLineage } from '../modelQuery/idbSchema'
 import type { OfflineCopyStamp } from '../modelQuery/diagramListOffline'
 import { isServerReadModelEnabled } from '../modelQuery/tierFlag'
 import { getModelReadCacheWorker } from '../modelQuery/workerClient'
@@ -45,8 +46,9 @@ export function useOfflineCopyStamp(coverage: 'working-set' | 'full' | undefined
         }
         setStamp({
           workspaceKey,
-          generation: meta.activeGeneration,
+          generation: copyGeneration(meta),
           ...(meta.completedAt !== undefined ? { completedAt: meta.completedAt } : {}),
+          ...(copyLineage(meta)?.outdatedSince !== undefined ? { outdated: true as const } : {}),
         })
       }, () => { /* no stamp: the banner is simply not shown */ })
     return () => { current = false }

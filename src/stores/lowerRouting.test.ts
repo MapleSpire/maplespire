@@ -22,8 +22,8 @@ import { currentWorkspaceRef, workspaceRefKey } from '../lib/automerge/workspace
 import { buildDuplicateDiagram } from '../lib/diagrams/duplicate'
 import type { C4Object, Connection, Diagram } from '../types'
 
-// Defect reported 2026-10-21 (SAOE import, FSSystemContext): after Auto-layout
-// the reciprocal pair Inspecteur ↔ Power Platform — two derived (`kind:
+// Defect reported 2026-10-21 (PRET import, FSSystemContext): after Auto-layout
+// the reciprocal pair Animatrice ↔ Power Platform — two derived (`kind:
 // 'lower'`) connections A→B and B→A — drew as ONE braided double line, and
 // lowers that needed an obstacle detour cut straight through shapes. The
 // routing Auto-layout wrote was on the lower objects; within ~2 s the bridge's

@@ -99,6 +99,9 @@ export const INTERACTION_STYLE_PROPERTY = 'structurizr.interactionStyle'
 /** T7: present means the relationship is DERIVED from the one it names. */
 export const LINKED_RELATIONSHIP_PROPERTY = 'structurizr.linkedRelationshipId'
 
+/** The same one by its id here: two workspaces in one model may both have a relationship 5. */
+export const LINKED_CONNECTION_PROPERTY = 'structurizr.linkedConnection'
+
 /** Where `withProvenance` parks a customer property whose name collided with one
  *  of the stamps above, so the export can put their value back under the name
  *  they chose. */

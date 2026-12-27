@@ -200,6 +200,48 @@ A new tool whose schema declares either name must be added to that table; the
 registry refuses to build otherwise. A stdio proxy carries its own copy of the
 table: update it with the server.
 
+### Repeating a creation safely — `operationId`
+
+Every `create_*` tool, `reply_to_comment` and `resolve_comment` accept an
+optional `operationId`: a value of 8 to 128 characters the caller chooses for
+one operation, e.g. a UUID. On `/mcp` and the stdio proxy it sits beside the
+other arguments; on `POST /api/ai/tools/:name` it goes inside `input`. A caller
+that does not send it sees no difference, and each of its calls creates.
+
+When a call fails or its answer never comes, repeat it with **the same
+arguments and the same `operationId`**:
+
+| What happened to the first call | Answer to the repeat |
+|---|---|
+| It was done | its result again, with `replayed: true`; nothing is written |
+| It was done, then somebody deleted what it created | the same, with `deletedSince` and a `note`; it is not created again |
+| It stopped half-way | what is missing is created, what is there is kept as it is now |
+| It stopped half-way, then somebody deleted an object or connection it had created | 409; choose a new `operationId` to create it anew |
+| It made a draft or a version that somebody deleted before the call was ever answered, or it stopped while asking for the copy of a large workspace | 409, and so will every repeat: wait a minute if the first call was that recent, look at `list_drafts` and `list_versions`, then choose a new `operationId` |
+| It was refused before writing (400, 404…) | the call runs normally: the arguments may be corrected |
+| The `operationId` was used for another call | 409, nothing is written |
+| It is still running | the repeat waits for it, then one of the lines above |
+
+This also holds for an answer lost between two cells (502 or 504 with
+`outcome: "unknown"` and `retryable: false`, or "this write may already have been
+applied"). Neither knows whether the call was named: they warn a caller that
+would repeat an unnamed one.
+
+An `operationId` belongs to one user and one workspace and is remembered for
+seven days after the last call that worked on it (`ai_operations`); a later
+repeat may create again, a second draft or version included. What is kept can be read by nobody else: the name
+and the arguments as digests, the result encrypted with a key made from the
+`operationId`, so choose one that cannot be guessed. The rows leave with the
+workspace or the account. They are in the database backup, with the documents:
+after a restore, a repeat of a call made since the backup creates again what the
+restore took away, once. A server older than this feature ignores `operationId`,
+so while an update rolls out a repeat it answers may create twice. Limits: in a call that stopped half-way, the
+deletion of a group, domain, decision record or diagram leaves no trace, so the
+repeat creates it again; so does the deletion of an object in an old workspace
+whose model is a single document. Updates and deletions take no `operationId`:
+repeating an update writes its fields again, over what a colleague may have put
+there since, and repeating a deletion answers 404 when it is already done.
+
 ## Agent loop — auto-continuation (no manual "continue")
 
 A turn runs up to `AI_AGENT_MAX_ROUNDS` (default 8) rounds of up to

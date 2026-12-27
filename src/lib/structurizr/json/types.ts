@@ -74,6 +74,9 @@ export interface SzElement {
   id: string
   kind: SzElementKind
   name: string
+  /** The name before trimming, when that changed it. The official parser keeps
+   *  the outer spaces, and the Git sync must write back what the author wrote. */
+  rawName?: string
   description?: string
   technology?: string
   /**
@@ -116,6 +119,7 @@ export interface SzRelationship {
   interactionStyle?: string
   url?: string
   properties: Record<string, string>
+  perspectives: SzElement['perspectives']
   /**
    * Set on DERIVED edges (implied relationships and deployment replicas). The
    * chain must be walked with cycle protection, and the style comes from the

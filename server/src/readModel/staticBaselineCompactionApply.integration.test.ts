@@ -81,6 +81,8 @@ interface Internal {
   project(descriptor: Record<string, unknown>, handle: DocHandle<unknown>): Promise<void>
   rotateOverlayHead(descriptor: Record<string, unknown>, kind: 'object' | 'connection'): Promise<void>
   descriptors: Map<string, Record<string, unknown>>
+  docRuns: Map<string, { running: boolean; timer?: unknown; handle?: DocHandle<unknown>; run?: Promise<void> }>
+  trigger(descriptor: Record<string, unknown>, handle: DocHandle<unknown>, immediate: boolean): Promise<void> | undefined
   modelEpochFence(key: WorkspaceKey): ReturnType<StaticCompactionApplyOptions['staticFence']>
   forwardFencedDocumentNow(key: WorkspaceKey, documentId: string): Promise<boolean>
 }
@@ -225,6 +227,19 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
     const root = await find<Json>(seeded.rootUrl)
     const metaId = String((await find<Json>(String(root.doc()!.modelMetaUrl))).documentId)
     currentMetaId = metaId
+    /** Runs now the passes the projector armed for later, and waits for those
+     * in flight. An overlay pass is held back 500 ms to group changes, and it
+     * writes its segment row even when the queue owes nothing any more: an
+     * empty queue alone is not quiet. */
+    const finishPasses = async (): Promise<boolean> => {
+      const owed = [...internal.docRuns].filter(([, run]) => run.running || run.timer)
+      for (const [documentId, run] of owed) {
+        const descriptor = internal.descriptors.get(documentId)
+        if (run.running) await run.run
+        else if (descriptor && run.handle) await internal.trigger(descriptor, run.handle, true)
+      }
+      return owed.length > 0
+    }
     const settle = async () => {
       for (let quiet = 0, round = 0; quiet < 2; round += 1) {
         if (round > 30) throw new Error('the static projector did not settle')
@@ -237,7 +252,7 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
              JOIN read_model_static_documents document USING (landscape_id, version_id, document_id)
             WHERE queue.landscape_id = $1 AND queue.version_id = $2 AND queue.revision > queue.projected_revision
             ORDER BY document.kind <> 'model-meta', document.kind <> 'object-overlay'`)
-        if (!rows.length) { quiet += 1; continue }
+        if (!rows.length) { quiet = await finishPasses() ? 0 : quiet + 1; continue }
         quiet = 0
         if (!rows.some((row) => row.kind === 'model-meta')) rows.unshift({ document_id: metaId, kind: 'model-meta', entity_id: null })
         for (const row of rows) {

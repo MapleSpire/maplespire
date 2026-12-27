@@ -157,6 +157,11 @@ export function installedWriteAuthority(workspace: WorkspaceKey): WriteAuthority
   })
 }
 
+/** The same source, for `requireMergeOwners`, which asks about two workspaces. */
+export function installedOwnership(): { ownership: WriteAuthorityOwnership | null; required: boolean } {
+  return { ownership: ownershipSource?.current() ?? null, required: ownershipSource?.required() ?? false }
+}
+
 let opened = 0
 let refusedAtOpen = 0
 let refusedAtOpenByReason: Record<'warming-up' | 'not-owner', number> = { 'warming-up': 0, 'not-owner': 0 }
@@ -166,6 +171,15 @@ let unfencedByReason: Record<'no-forker' | 'ownership-disabled' | 'ownership-not
   'no-forker': 0, 'ownership-disabled': 0, 'ownership-not-installed': 0,
 }
 let retired = 0
+
+/** A merge refused for its parent BEFORE its scope opens counts as the scope
+ *  refused at open that it replaces: the metric watches for writes that reach a
+ *  cell which does not own them, whichever check says so first. */
+export function noteRefusedBeforeOpen(reason: 'warming-up' | 'not-owner'): void {
+  opened += 1
+  refusedAtOpen += 1
+  refusedAtOpenByReason[reason] += 1
+}
 
 function assertAuthorityRequest(authority: unknown): asserts authority is BootstrapAuthorityRequest {
   const candidate = authority as Partial<BootstrapAuthorityRequest> | null | undefined

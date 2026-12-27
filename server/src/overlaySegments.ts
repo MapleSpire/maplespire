@@ -19,6 +19,7 @@ import {
   type Repo,
 } from '@automerge/automerge-repo'
 import { findReadyDocument } from './automergeRepoCompat.js'
+import { assertMayChange, changeNoted } from './durableWrites.js'
 import { envNumber } from './envNumber.js'
 import { appendMetaUrl, readMetaUrl, readMetaUrls, writeMetaUrl, writeMetaUrls } from './modelMetaUrls.js'
 import { notifyWorkspaceDocumentCreated, type WorkspaceKey } from './rbac/docScope.js'
@@ -83,7 +84,7 @@ export interface OverlayMetaLike {
 const PARSED_SEGMENT_SIZE = envNumber('AM_OVERLAY_SEGMENT_SIZE', {
   fallback: 32, minimum: 1, maximum: 4_096, integer: true,
 })
-const DEFAULT_SEGMENT_SIZE = Math.max(32, PARSED_SEGMENT_SIZE)
+export const DEFAULT_SEGMENT_SIZE = Math.max(32, PARSED_SEGMENT_SIZE)
 
 /**
  * The floor-8 reading of the same knob — the one the SERVER-SIDE ROTATION
@@ -208,6 +209,11 @@ export async function createClaimedOverlaySegment(
     fields?: Record<string, unknown>
     proceed?: () => boolean
     beforeClaim?: () => Promise<void>
+    /** For the server-side DSL import into a SUMMARY workspace: the
+     * segment declares `<batchId>:<documentId>` in `writeBatchIds` in the
+     * same change as its first chunk of values — `writeOverlayEntities`'
+     * per-segment batch rule, at birth. */
+    batchId?: string
   },
 ): Promise<DocHandle<ShardDoc>> {
   // One of the widenings back to `Repo` listed in `sealedRepo.ts`. An overlay
@@ -224,6 +230,7 @@ export async function createClaimedOverlaySegment(
   const initial = {
     ...content?.fields, [collection]: {}, writeBatchIds: [],
   } as unknown as ShardDoc
+  assertMayChange()
   const handle = claim?.scope
     ? claim.scope.create<ShardDoc>(repo as Repo, initial)
     : (repo as Repo).create<ShardDoc>(initial)
@@ -248,12 +255,16 @@ export async function createClaimedOverlaySegment(
   const proceedOrAbort = () => {
     if (content?.proceed && !content.proceed()) throw new OverlaySegmentAbortedError(String(handle.documentId))
   }
+  let batchToDeclare = content?.batchId ? `${content.batchId}:${String(handle.documentId)}` : undefined
   for (const chunk of overlayContentChunks(content?.entities ?? {})) {
     await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
     proceedOrAbort()
+    const declare = batchToDeclare
+    batchToDeclare = undefined
     handle.change((doc) => {
       const map = doc[collection]!
       for (const [id, value] of chunk) map[id] = value as Record<string, unknown>
+      if (declare) (doc as unknown as { writeBatchIds: string[] }).writeBatchIds.push(declare)
     })
   }
   await repo.flush([handle.documentId])
@@ -285,7 +296,7 @@ export function publishOverlaySegment(
   url: string,
 ): void {
   const field = fields(collection)
-  metaHandle.change((meta) => {
+  changeNoted(metaHandle, (meta) => {
     // The list this change has always WRITTEN — the canonical read (valid
     // urls, deduplicated, the previous current moved last) plus `url` —
     // reached IN PLACE (`rewriteListInPlace`): in the ordinary case one push.
@@ -299,6 +310,14 @@ export function publishOverlaySegment(
     meta.editsOverlayWriteHeadVersion = OVERLAY_WRITE_HEAD_VERSION
     appendMetaUrl(meta, field.shards, url)
   })
+}
+
+/** An empty write head for a model that has none, for a writer that then finds
+ * it like any other (`ai/core/entityUpdates.ts`). */
+export function createOverlayHead(
+  repo: SealedRepo, metaHandle: DocHandle<OverlayMetaLike>, collection: OverlayCollection, claim: OverlaySegmentClaim,
+): Promise<DocHandle<ShardDoc>> {
+  return createSegment(repo, metaHandle, collection, undefined, claim)
 }
 
 async function createSegment(
@@ -358,7 +377,7 @@ export async function writeOverlayEntities(
   const flush = () => {
     const values = batch
     if (!Object.keys(values).length) return
-    current.change((doc) => {
+    changeNoted(current, (doc) => {
       if (!doc[collection]) doc[collection] = {}
       const target = doc[collection]
       for (const [id, value] of Object.entries(values)) target[id] = value as Record<string, unknown>
@@ -403,7 +422,7 @@ export async function deleteOverlayEntities(
   for (const url of overlaySegmentUrls(metaHandle.doc(), collection)) {
     const handle = await findShard(repo, url, onDocumentTouched)
     touchedDocumentIds.push(handle.documentId)
-    handle.change((doc) => {
+    changeNoted(handle, (doc) => {
       const target = doc[collection]
       if (!target) return
       for (const id of idSet) delete target[id]

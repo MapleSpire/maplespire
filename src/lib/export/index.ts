@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import type { Connection } from '../../types'
 import type { ExportBundle, CsvContents, ExportScope, ImageTheme, SummaryScope } from './types'
 import { buildModelJson } from './modelJson'
 import { buildObjectsCsv, buildConnectionsCsv } from './csv'
@@ -181,6 +182,7 @@ export async function performExport(req: ExportRequest, bundle: ExportBundle): P
       const scoped = req.scope === 'diagram' ? withAncestors(bundle, sliceBundleToActiveDiagram(bundle)) : bundle
       // Icons are stored same-origin (`/icons/light/<hash>.png`), so the emitted
       // styles need this deployment's origin to be fetchable by another renderer.
+      warnings = frameConnectionsLeftOut(scoped.connections, bundle, req.scope)
       downloadText(
         buildStructurizrDsl(scoped, { iconOrigin: globalThis.location?.origin }),
         filename,
@@ -199,6 +201,7 @@ export async function performExport(req: ExportRequest, bundle: ExportBundle): P
     }
     case 'mermaid': {
       const scoped = req.scope === 'diagram' ? withAncestors(bundle, sliceBundleToActiveDiagram(bundle)) : bundle
+      warnings = frameConnectionsLeftOut(scoped.connections, bundle, req.scope)
       downloadText(buildMermaid(scoped, req.scope), filename, 'text/plain;charset=utf-8')
       break
     }
@@ -278,6 +281,24 @@ export async function performExport(req: ExportRequest, bundle: ExportBundle): P
     ]
   }
   return warnings.length > 0 ? { filename, warnings } : { filename }
+}
+
+const NAMED_IN_A_WARNING = 10
+
+/** The Structurizr DSL and Mermaid files have no frame a connection could end
+ * on: those connections are left out, and named here. A derived (`lower`) one
+ * counts for a diagram, which can show it alone; over the landscape, the
+ * connection it stands for is in the bundle too. */
+function frameConnectionsLeftOut(connections: Connection[], bundle: ExportBundle, scope: 'landscape' | 'diagram'): string[] {
+  const groupById = new Map(bundle.groups.map((g) => [g.id, g]))
+  const objectById = new Map(bundle.objects.map((o) => [o.id, o]))
+  const left = connections.filter((c) => (scope === 'diagram' || c.kind !== 'lower') && (groupById.has(c.fromId) || groupById.has(c.toId)))
+  if (left.length === 0) return []
+  const nameOf = (id: string) => objectById.get(id)?.name ?? groupById.get(id)?.name ?? id
+  return [i18n.t('exportEngine.warnings.frameConnections', {
+    count: left.length,
+    names: left.slice(0, NAMED_IN_A_WARNING).map((c) => `${nameOf(c.fromId)} → ${nameOf(c.toId)}${c.label ? ` (${c.label})` : ''}`).join(', ') + (left.length > NAMED_IN_A_WARNING ? '…' : ''),
+  })]
 }
 
 /** Re-add the ancestor chain (parents, grandparents, and the diagram's own

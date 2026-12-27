@@ -346,7 +346,7 @@ export function markersMoved(start: ControlMarkers, end: ControlMarkers): string
 }
 
 /** The live table's schema, resolved BEFORE the shadow shadows it. */
-async function liveSchemaOf(client: PoolClient): Promise<string> {
+export async function liveSchemaOf(client: PoolClient): Promise<string> {
   const { rows } = await client.query<{ schema: string | null }>(
     `SELECT n.nspname AS schema FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE c.oid = to_regclass('ro_objects')`,
@@ -357,7 +357,7 @@ async function liveSchemaOf(client: PoolClient): Promise<string> {
   return schema
 }
 
-const qualified = (schema: string, table: string): string =>
+export const qualified = (schema: string, table: string): string =>
   `"${schema.replace(/"/g, '""')}"."${table}"`
 
 /**
@@ -366,7 +366,7 @@ const qualified = (schema: string, table: string): string =>
  * targets), with `pg_temp` first on the search path. Then PROVED: every name
  * must now resolve to this session's temporary schema, or nothing is written.
  */
-async function createShadow(client: PoolClient, liveSchema: string): Promise<void> {
+export async function createShadow(client: PoolClient, liveSchema: string): Promise<void> {
   for (const table of STATIC_COLD_BUILD_TABLES) {
     await client.query(`CREATE TEMP TABLE ${table} (LIKE ${qualified(liveSchema, table)} INCLUDING ALL)`)
   }

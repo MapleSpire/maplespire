@@ -704,6 +704,24 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     expect(report.applied).toBeNull()
   })
 
+  it('a cell that held the ordinary root takes the promoted one when it takes the workspace over', async () => {
+    const L = 'L-promotion-standby'
+    const { rootUrl } = await provision(L, 'V1')
+    const standby = new Repo({ storage: new PostgresStorageAdapter({ db: db.pool }), network: [] })
+    try {
+      const held = await findReadyDocument<RootDoc>(standby, rootUrl)
+      expect(held.doc().registrySummaryOnly).toBeUndefined()
+      const { report } = await promote(L, 'V1', { apply: true })
+      expect(report.applied).not.toBeNull()
+      expect(held.doc().registrySummaryOnly, 'nothing tells the standby').toBeUndefined()
+      await evictWorkspaceDocumentCache(standby, db.pool, { landscapeId: L, versionId: 'V1' })
+      expect(held.doc()).toMatchObject({ registrySummaryOnly: true, registryWriteUrl: report.applied!.writeHeadUrl })
+      expect(held.doc().shardUrls).toContain(report.applied!.writeHeadUrl)
+    } finally {
+      await standby.shutdown()
+    }
+  })
+
   it('keeps the control documents durable across the ordinary projector residency release', async () => {
     const L = 'L-promotion-residency'
     const { rootUrl, registryUrl } = await provision(L, 'V1')

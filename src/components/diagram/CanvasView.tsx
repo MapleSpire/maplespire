@@ -52,7 +52,7 @@ import {
 import { useInlineExpansionContents } from './useInlineExpansionContents'
 import { collectRelatedDiagramObjectIds } from '../../canvas/relatedDiagramAffordances'
 import { resolveParentNavigation } from '../../lib/diagrams/parentNavigation'
-import { resolveLowerRouting } from '../../lib/diagrams/lowerRouting'
+import { resolveConnectionRouting } from '../../lib/diagrams/lowerRouting'
 import { filterAndMergeDiagramData } from '../../lib/viewLayouts'
 import { editorCanvasInsets, fitActiveCanvas, zoomActiveCanvas } from './canvasViewportControls'
 import { usesMultiSelectMenu } from './contextMenuTarget'
@@ -75,6 +75,8 @@ import {
 import type { CanvasViewportInsets, ObjectTextBand } from '../../canvas/engine/CanvasEngine'
 import { publishDiagramCursor } from '../../lib/presence/diagramPresence'
 import { RemoteCursorOverlay } from '../presence/RemoteCursorOverlay'
+import { AutoLayoutNotice } from './AutoLayoutNotice'
+import { IncompleteDiagramNotice } from './IncompleteDiagramNotice'
 
 import { CommentDetail } from '../comments/CommentDetail'
 import { CommentComposer } from '../comments/CommentComposer'
@@ -513,6 +515,7 @@ export function CanvasView() {
           // for every diagram but the active one. Read from its document;
           // `undefined` until that read lands, so the expansion waits for it.
           layouts: (id) => expandedContentsRef.current.layouts.get(id),
+          routes: (id) => expandedContentsRef.current.routes.get(id),
           // Measured by the engine that will draw it, so the room made is exact.
           wrapperMinWidth: (wrapper) => engine.inlineWrapperMinWidth(wrapper),
         },
@@ -674,8 +677,8 @@ export function CanvasView() {
         const lowerRouting = store.getCurrentDiagram()?.lowerRouting
         const connectionUpdates = engine
           ? store.connections.flatMap((stored) => {
-              // As drawn here: a lower's lock and anchors are the diagram's.
-              const connection = resolveLowerRouting(stored, lowerRouting)
+              // As drawn here: a line's lock and anchors are the diagram's.
+              const connection = resolveConnectionRouting(stored, lowerRouting)
               if (!connection.lockedToAnchors) return []
               if (!touchedIds.has(connection.fromId) && !touchedIds.has(connection.toId)) return []
               if (connection.fromAnchor !== undefined && connection.toAnchor !== undefined) return []
@@ -791,6 +794,7 @@ export function CanvasView() {
         }
       },
       onConnectionLabelMove: (connId, position, offset) => {
+        if (viewOnlyIdsRef.current.has(connId)) return
         updateConnection(connId, { labelPosition: position, labelOffset: offset })
       },
       onConnectionWaypointsChange: (connId, waypoints) => {
@@ -1067,12 +1071,18 @@ export function CanvasView() {
   }, [groups, isReadonly])
 
   // Re-fit on demand (e.g. after the Auto-layout button re-optimizes the diagram).
+  const fittedViewportRef = useRef<{ x: number; y: number; scale: number } | null>(null)
   useEffect(() => {
     if (fitRequestId === 0) return
     const engine = engineRef.current
     if (!engine) return
+    const keepMovedView = useUIStore.getState().fitKeepsMovedView
     requestAnimationFrame(() => {
+      const now = engine.getViewport()
+      const fitted = fittedViewportRef.current
+      if (keepMovedView && !(fitted && now.x === fitted.x && now.y === fitted.y && now.scale === fitted.scale)) return
       engine.zoomToFit(viewportInsetsRef.current)
+      fittedViewportRef.current = engine.getViewport()
       setZoom(engine.getZoom())
     })
   }, [fitRequestId, setZoom])
@@ -1333,6 +1343,7 @@ export function CanvasView() {
     canvasRef,
     isReadonly,
     disabled: Boolean(currentFlowId && !flowEditMode),
+    editingInline: textEdit !== null || inlineEdit !== null,
   })
   // Rows for the shape, group and multi-select menus. Read at render, which the
   // menu opening triggers; paste is offered only once something was copied here.
@@ -1595,6 +1606,8 @@ export function CanvasView() {
       )}
 
       <RemoteCursorOverlay project={projectPresenceCursor} />
+      <IncompleteDiagramNotice diagramId={currentDiagramId} />
+      <AutoLayoutNotice diagramId={currentDiagramId} />
 
       {themeNotice && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-50 px-3 py-2 rounded-md bg-warning text-on-inverse text-[13px] shadow-lg max-w-[90%] text-center">
@@ -1979,10 +1992,13 @@ export function ConnectionContextMenu({
   const connections = useModelStore((s) => s.connections)
   const updateConnection = useModelStore((s) => s.updateConnection)
   const isConnectionOnlyInDiagram = useModelStore((s) => s.isConnectionOnlyInDiagram)
-  const lowerRouting = useModelStore((s) => s.diagrams.find((d) => d.id === currentDiagramId)?.lowerRouting)
+  const diagram = useModelStore((s) => s.diagrams.find((d) => d.id === currentDiagramId))
   const stored = connections.find((c) => c.id === connectionId)
-  // As drawn on this diagram: a lower's lock is the diagram's `lowerRouting`.
-  const conn = stored ? resolveLowerRouting(stored, lowerRouting) : undefined
+  // As drawn on this diagram: a line's lock is the diagram's `lowerRouting`.
+  const conn = stored ? resolveConnectionRouting(stored, diagram?.lowerRouting) : undefined
+  // A line drawn by an inline expansion only is locked on its own diagram.
+  const lockable = stored !== undefined
+    && (stored.kind === 'lower' || (diagram?.connectionIds.includes(stored.id) ?? false))
   const { ref, pos } = useClampedMenuPosition(x, y)
 
   if (!conn) return null
@@ -2000,7 +2016,7 @@ export function ConnectionContextMenu({
       <div className="px-3 py-1.5 text-[11px] font-semibold text-fg-subtle uppercase tracking-wide border-b border-line">
         {t('canvasViewChrome.contextMenu.connectionHeader')}
       </div>
-      <button
+      {lockable && <button
         onClick={() => {
           updateConnection(connectionId, { lockedToAnchors: !isLocked })
           onClose()
@@ -2008,7 +2024,7 @@ export function ConnectionContextMenu({
         className="flex items-center gap-2 w-full px-3 py-1.5 text-[12px] text-fg-secondary hover:bg-surface-50"
       >
         {isLocked ? t('canvasViewChrome.contextMenu.unlockFromAnchors') : t('canvasViewChrome.contextMenu.lockToAnchors')}
-      </button>
+      </button>}
       <DeleteCommandRows
         scope="connection"
         canDeleteFromModel={canDeleteFromModel}
@@ -2064,7 +2080,11 @@ export function CanvasContextMenu({
   return (
     <div
       ref={ref}
-      className="fixed z-50 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[180px]"
+      data-testid="ctx-object-menu"
+      // The group rows have no upper count: the menu is bounded by the window,
+      // the group list scrolls and the delete rows stay pinned at the bottom.
+      // `overflow-y-auto` covers a window too low for the fixed rows themselves.
+      className="fixed z-50 flex flex-col max-h-[calc(100vh-16px)] overflow-y-auto bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[180px]"
       style={{
         left: pos.left,
         top: pos.top,
@@ -2113,6 +2133,10 @@ export function CanvasContextMenu({
       <div className="px-3 py-1.5 text-[11px] font-semibold text-fg-subtle uppercase tracking-wide border-b border-line">
         {t('canvasViewChrome.contextMenu.groups')}
       </div>
+      <div
+        data-testid="ctx-object-groups"
+        className={`overflow-y-auto ${groups.length > 2 ? 'min-h-16' : 'shrink-0'}`}
+      >
       {memberGroupIds.length > 0 && (
         <>
           <div className="px-3 py-1 text-[10px] text-fg-subtle">{t('canvasViewChrome.contextMenu.removeFrom')}</div>
@@ -2160,18 +2184,21 @@ export function CanvasContextMenu({
       {groups.length === 0 && (
         <div className="px-3 py-2 text-[12px] text-fg-subtle">{t('canvasViewChrome.contextMenu.noGroupsAvailable')}</div>
       )}
+      </div>
       {/* Delete goes LAST here, not next to Copy: placed there it would sit
           directly above the "remove from <group>" rows, which carry the same
           error colour — one row's overshoot from an irreversible model delete
           to a harmless un-grouping. */}
-      <div className="my-1 border-t border-line" />
-      <DeleteCommandRows
-        scope="object"
-        canDeleteFromModel={canDeleteFromModel}
-        onRemoveFromDiagram={onRemoveFromDiagram}
-        onDeleteFromModel={onDeleteFromModel}
-        onClose={onClose}
-      />
+      <div data-testid="ctx-object-delete" className="sticky bottom-0 shrink-0 bg-surface-100">
+        <div className="my-1 border-t border-line" />
+        <DeleteCommandRows
+          scope="object"
+          canDeleteFromModel={canDeleteFromModel}
+          onRemoveFromDiagram={onRemoveFromDiagram}
+          onDeleteFromModel={onDeleteFromModel}
+          onClose={onClose}
+        />
+      </div>
     </div>
   )
 }

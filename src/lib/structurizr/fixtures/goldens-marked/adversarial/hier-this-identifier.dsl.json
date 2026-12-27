@@ -1,0 +1,73 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "softwareSystems" : [ {
+      "documentation" : { },
+      "id" : "1",
+      "name" : "T",
+      "properties" : {
+        "structurizr.dsl.identifier" : "this",
+        "maplespire.at.0" : "adversarial/hier-this-identifier.dsl:5"
+      },
+      "relationships" : [ {
+        "description" : "two",
+        "destinationId" : "2",
+        "id" : "6",
+        "properties" : {
+          "maplespire.at.4" : "adversarial/hier-this-identifier.dsl:9"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "containers" : [ {
+        "documentation" : { },
+        "id" : "3",
+        "name" : "X",
+        "properties" : {
+          "structurizr.dsl.identifier" : "x",
+          "maplespire.at.2" : "adversarial/hier-this-identifier.dsl:7"
+        },
+        "relationships" : [ {
+          "description" : "one",
+          "destinationId" : "1",
+          "id" : "4",
+          "properties" : {
+            "maplespire.at.3" : "adversarial/hier-this-identifier.dsl:8"
+          },
+          "sourceId" : "3",
+          "tags" : "Relationship"
+        } ],
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "2",
+      "name" : "A",
+      "properties" : {
+        "structurizr.dsl.identifier" : "a",
+        "maplespire.at.1" : "adversarial/hier-this-identifier.dsl:6"
+      },
+      "relationships" : [ {
+        "description" : "one",
+        "destinationId" : "1",
+        "id" : "5",
+        "linkedRelationshipId" : "4",
+        "sourceId" : "2"
+      } ],
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

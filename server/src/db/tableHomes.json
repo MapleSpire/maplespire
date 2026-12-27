@@ -25,6 +25,10 @@
       "home": "GLOBAL",
       "why": "AI configuration and credentials, per org."
     },
+    "ai_operations": {
+      "home": "GLOBAL",
+      "why": "The creations named by operationId, beside ai_conversations: no FK, plain-text workspace keys, no join with workspace data; a cell that takes the workspace over must find them."
+    },
     "audit_log": {
       "home": "GLOBAL",
       "why": "Identity and authentication: keyed by user/org, never by workspace; the epoch triggers notify GLOBAL channels."
@@ -180,6 +184,10 @@
     "read_model_fenced_forward_sources": {
       "home": "CELL",
       "why": "Read-model state keyed by (landscape_id, version_id): projection, overlays, static plane, baseline, chains, epochs, sealed products."
+    },
+    "read_model_incomplete_documents": {
+      "home": "CELL",
+      "why": "Incidents of a workspace's stored documents, written beside its automerge_storage and projection state; no foreign key to the catalogue."
     },
     "read_model_model_epoch_discards": {
       "home": "CELL",
@@ -452,6 +460,18 @@
     "shared_links": {
       "home": "GLOBAL",
       "why": "Sharing, themes and legacy tables, keyed by link/org/client, not by workspace."
+    },
+    "git_link_files": {
+      "home": "GLOBAL",
+      "why": "The files of the commit that a Git link last read: a cache, keyed by git_links and deleted with it (server/src/gitSync/links.ts)."
+    },
+    "git_links": {
+      "home": "GLOBAL",
+      "why": "Which Structurizr workspaces of which Git repositories a version follows (server/src/gitSync/links.ts): a foreign key to versions, like model_import_jobs, and never written in a transaction with a WORKSPACE table."
+    },
+    "model_import_jobs": {
+      "home": "GLOBAL",
+      "why": "The server-side DSL import jobs: keyed by version with a foreign key to versions, like summary_birth_requests, and never written in a transaction with a WORKSPACE table (server/src/import/jobs.ts)."
     },
     "summary_birth_requests": {
       "home": "GLOBAL",

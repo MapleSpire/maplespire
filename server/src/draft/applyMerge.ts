@@ -24,7 +24,11 @@ import { ensureDefaultOrg } from '../auth/schema.js'
 import { upsertVersionScope } from '../rbac/schema.js'
 import { forkRoot, isSummaryOnlyRoot, SUMMARY_FORK_UNSUPPORTED_MESSAGE } from '../forkRoot.js'
 import { createBootstrapDocument } from '../bootstrapMint.js'
-import { openBootstrapScope, type BootstrapScope } from '../bootstrapScope.js'
+import { installedOwnership, noteRefusedBeforeOpen, openBootstrapScope, type BootstrapScope } from '../bootstrapScope.js'
+import { MERGE_TWO_OWNERS_CODE, MergeTwoOwnersError, requireMergeOwners, type MergeOwners } from '../syncCells/mergeOwners.js'
+import { WriteAuthorityLostError, WriteAuthorityUnavailableError } from '../syncCells/writeAuthority.js'
+import { changeNoted, changeStoredFirst, withWriteLedger, type BeforeChange } from '../durableWrites.js'
+import { isRouteField, setRoute } from '../routeFields.js'
 import {
   invalidateAllowedWorkspaceKeysCache,
   notifyWorkspaceCreated,
@@ -32,6 +36,7 @@ import {
   type WorkspaceKey,
 } from '../rbac/docScope.js'
 import { claimWorkspaceDocuments } from '../rbac/documentClaims.js'
+import { incompleteDocumentsOf, noteRefusedMaintenance } from '../readModel/incompleteDocumentGuards.js'
 import { purgeServerCreationPlacement } from '../rbac/serverCreationPlacement.js'
 import { coverWorkspace, noteCoveredLocally } from '../rbac/claimCoverage.js'
 import { materializeFullModel, type FullModel, type HeadsMap } from './materialize.js'
@@ -56,11 +61,12 @@ import { VERSION_COPY_PREPARING_STATUS } from '../readModel/versionCopyRequest.j
 import { DRAFT_INLINE_COLLECTIONS, DRAFT_MODEL_COLLECTIONS } from '../modelCollections.js'
 import {
   deleteOverlayEntities,
+  overlaySegmentUrls,
   writeOverlayEntities,
   type OverlayMetaLike,
 } from '../overlaySegments.js'
 import type { AutomergeResidencyLeases } from '../automergeResidency.js'
-import { findReadyDocument, syncedHandle } from '../automergeRepoCompat.js'
+import { findReadyDocument } from '../automergeRepoCompat.js'
 import { syncStubObjectScopes } from '../ai/core/stubObjectScopes.js'
 import { registerStaticReadModelDocuments } from '../readModel/staticWorkspace.js'
 
@@ -108,6 +114,7 @@ interface DiagramDocLike {
   connectionIds?: string[]
   groupIds?: string[]
   layouts?: Record<string, unknown>
+  lowerRouting?: Record<string, unknown>
   flows?: Record<string, unknown>
   [k: string]: unknown
 }
@@ -118,7 +125,7 @@ export const MODEL_KEY: Partial<Record<ChangeCollection, keyof FullModel>> = DRA
 export const INLINE_COLLECTIONS: readonly ChangeCollection[] = DRAFT_INLINE_COLLECTIONS
 /** DiagramDoc keys that are NOT scalar settings (handled separately) — used to
  * wholesale-replace settings so a field the draft REMOVED is actually cleared. */
-const DIAGRAM_NON_SETTINGS = new Set(['objectIds', 'connectionIds', 'groupIds', 'layouts', 'flows', 'comments', 'checkpoints', 'objectScopes'])
+const DIAGRAM_NON_SETTINGS = new Set(['objectIds', 'connectionIds', 'groupIds', 'layouts', 'lowerRouting', 'flows', 'comments', 'checkpoints', 'objectScopes'])
 
 /**
  * Claim-at-write context, plus the scope that fences the creation: every document the changeset CREATES on the parent — diagram copies,
@@ -143,6 +150,12 @@ interface ApplyChangesetOptions {
   /** told of every overlay segment a SUMMARY parent's write
    * created, so the durable caller can allow-list and enqueue it. */
   onSummarySegments?: (segments: Array<{ documentId: string; kind: 'object-overlay' | 'connection-overlay' }>) => void
+  /** The server-side DSL import: the DiagramDoc content of a CREATED
+   * diagram, for a writer that has no draft document to clone. When it
+   * answers, the copy is built from it instead of `theirs.diagrams[id].meta.docUrl`;
+   * everything after (create, flush, claim, then the stub) is the same path.
+   * The draft merge never passes it. */
+  diagramContent?: (id: string) => Record<string, unknown> | undefined
 }
 
 export interface MergeDurabilityOptions {
@@ -154,12 +167,19 @@ export interface MergeDurabilityOptions {
   /** the deep-draft merge, deep drafts: the pre-merge snapshot request (default: the
    * parent's asynchronous copy through `landscapes.ts`). A test seam. */
   requestSnapshot?: SummarySnapshotRequest
+  /** See `ApplyChangesetOptions.diagramContent`. */
+  diagramContent?: (id: string) => Record<string, unknown> | undefined
   /** the deep-draft merge, deep drafts: the bound on the wait for both workspaces'
    * saved revisions to be projected (`awaitStaticProjection`). */
   projectionWaitMs?: number
   /** The bound on the wait for the snapshot's scope (default
    * `SNAPSHOT_SCOPE_DEADLINE_MS`). A test seam. */
   scopeRegistrationDeadlineMs?: number
+  /** The wait for storage, `WRITE_CONFIRMATION_TIMEOUT_MS` by default;
+   * null, no bound, for a job. */
+  confirmTimeoutMs?: number | null
+  /** Asked before each change of a document of the parent. */
+  beforeChange?: BeforeChange
 }
 
 function plain<T>(v: T): T {
@@ -221,7 +241,9 @@ async function findOrCreateRegistryShard(
       documentIds: [String(fresh.documentId)],
     })
   }
-  rootHandle.change((r) => {
+  // Stored before the root here has it: refused and kept in memory, the link
+  // came back later beside the registry the other cell had made.
+  await changeStoredFirst(repo, rootHandle, (r) => {
     if (!r.shardUrls) r.shardUrls = []
     r.shardUrls.push(fresh.url)
   })
@@ -297,7 +319,7 @@ export async function applyChangeset(
   // --- Model collections ---
   if (!sharded && root.modelUrl && isValidAutomergeUrl(root.modelUrl)) {
     const modelHandle = track(await find<ModelDocLike>(repo, root.modelUrl))
-    modelHandle.change((m) => {
+    changeNoted(modelHandle, (m) => {
       for (const ch of changes) {
         const key = MODEL_KEY[ch.collection]
         if (!key) continue
@@ -316,7 +338,7 @@ export async function applyChangeset(
     const metaHandle = track(await find<MetaLike>(repo, root.modelMetaUrl!))
     summaryMeta = metaHandle
     // groups/domains/tags/decisionRecords are inline in ModelMeta.
-    metaHandle.change((m) => {
+    changeNoted(metaHandle, (m) => {
       for (const ch of changes) {
         if (!INLINE_COLLECTIONS.includes(ch.collection)) continue
         const key = MODEL_KEY[ch.collection]!
@@ -374,14 +396,14 @@ export async function applyChangeset(
         // (applied LAST) would silently delete the value we just wrote — the list
         // `foldCollection` reads in compaction.ts.
         const upsertIds = new Set(upserts.map((c) => c.id))
-        metaHandle.change((m) => {
+        changeNoted(metaHandle, (m) => {
           const arr = m[tombField] as string[] | undefined
           if (!arr) return
           for (let i = arr.length - 1; i >= 0; i--) if (upsertIds.has(arr[i])) arr.splice(i, 1)
         })
       }
       if (deletes.length) {
-        metaHandle.change((m) => {
+        changeNoted(metaHandle, (m) => {
           if (!m[tombField]) m[tombField] = []
           const arr = m[tombField] as string[]
           const have = new Set(arr)
@@ -405,6 +427,7 @@ export async function applyChangeset(
   const createdIds = new Set(diagramChanges.filter((c) => c.kind === 'created').map((c) => c.id))
   const updatedIds = new Set(diagramChanges.filter((c) => c.kind === 'updated').map((c) => c.id))
   const layoutByDiag = groupByDiagram(changes.filter((c) => c.collection === 'layout'))
+  const routeByDiag = groupByDiagram(changes.filter((c) => c.collection === 'route'))
   const flowByDiag = groupByDiagram(changes.filter((c) => c.collection === 'flow'))
   const inbox = summaryRegistry ? new SummaryInboxWriter(repo, summaryMeta!, ours, options.claim, track) : null
   const registryHolds = async (id: string): Promise<boolean> => inbox
@@ -426,9 +449,11 @@ export async function applyChangeset(
   for (const ch of diagramChanges.filter((c) => c.kind === 'created')) {
     if (await registryHolds(ch.id)) continue // dedupe (idempotent)
     const dmeta = theirs.diagrams[ch.id]?.meta as Record<string, unknown> | undefined
-    const docUrl = dmeta?.docUrl as string | undefined
-    if (!dmeta || !docUrl || !isValidAutomergeUrl(docUrl)) continue
-    const copy = plain(await readDoc<Record<string, unknown>>(repo, docUrl)) as Record<string, unknown>
+    if (!dmeta) continue
+    const supplied = options.diagramContent?.(ch.id)
+    const docUrl = dmeta.docUrl as string | undefined
+    if (!supplied && (!docUrl || !isValidAutomergeUrl(docUrl))) continue
+    const copy = plain(supplied ?? await readDoc<Record<string, unknown>>(repo, docUrl!)) as Record<string, unknown>
     copy.checkpoints = [] // their heads reference the draft's history; the clone lacks it
     const docHandle = createMergeDocument<Record<string, unknown>>(repo, options.claim, copy)
     await docHandle.whenReady()
@@ -450,7 +475,7 @@ export async function applyChangeset(
     }
     const shard = track(await findOrCreateRegistryShard(repo, rootHandle, options.claim))
     track(rootHandle)
-    shard.change((s) => {
+    changeNoted(shard, (s) => {
       s.diagrams[created.id] = stubFrom(created.dmeta, created.handle.url, created.scopes)
     })
   }
@@ -459,7 +484,7 @@ export async function applyChangeset(
   // summary parent the stub lives in a frozen baseline shard: tombstoned.
   const deletedDiagramIds = diagramChanges.filter((c) => c.kind === 'deleted').map((c) => c.id)
   if (inbox && deletedDiagramIds.length) {
-    summaryMeta!.change((m) => {
+    changeNoted(summaryMeta!, (m) => {
       if (!m.deletedDiagramIds) m.deletedDiagramIds = []
       const list = m.deletedDiagramIds as string[]
       const have = new Set(list)
@@ -470,13 +495,13 @@ export async function applyChangeset(
     const shard = await findRegistryShardWithDiagram(repo, shardUrls, ch.id)
     if (shard) {
       track(shard)
-      shard.change((s) => { delete s.diagrams[ch.id] })
+      changeNoted(shard, (s) => { delete s.diagrams[ch.id] })
     }
   }
 
-  // updated settings/composition + per-id layout/flow deltas, per touched non-created diagram.
+  // updated settings/composition + per-id layout/route/flow deltas, per touched non-created diagram.
   const touched = new Set<string>(
-    [...updatedIds, ...layoutByDiag.keys(), ...flowByDiag.keys()].filter((id) => !createdIds.has(id))
+    [...updatedIds, ...layoutByDiag.keys(), ...routeByDiag.keys(), ...flowByDiag.keys()].filter((id) => !createdIds.has(id))
   )
   for (const id of touched) {
     const td = theirs.diagrams[id]?.detail
@@ -510,16 +535,16 @@ export async function applyChangeset(
       }
       const shard = track(await findOrCreateRegistryShard(repo, rootHandle, options.claim))
       track(rootHandle)
-      shard.change((s) => { s.diagrams[id] = stubFrom(dmeta, docHandle.url, copy.objectScopes) })
+      changeNoted(shard, (s) => { s.diagrams[id] = stubFrom(dmeta, docHandle.url, copy.objectScopes) })
       continue
     }
     const doc = track(await find<DiagramDocLike>(repo, curUrl))
-    doc.change((d) => {
+    changeNoted(doc, (d) => {
       if (updatedIds.has(id)) {
         // Wholesale-replace settings: clear any current scalar setting the draft removed,
         // then apply the draft's. (Additive assignment would leave a cleared field stale.)
         for (const k of Object.keys(d)) {
-          if (!DIAGRAM_NON_SETTINGS.has(k) && !(k in td.settings)) delete d[k]
+          if (!DIAGRAM_NON_SETTINGS.has(k) && !isRouteField(k) && !(k in td.settings)) delete d[k]
         }
         for (const [k, v] of Object.entries(td.settings)) if (k !== 'objectScopes') d[k] = v
         // Per-diagram scope overrides merge KEY BY KEY into the existing map,
@@ -544,6 +569,10 @@ export async function applyChangeset(
         if (ch.kind === 'deleted') delete layouts[ch.id]
         else { const v = td.layouts?.[ch.id]; if (v !== undefined) layouts[ch.id] = v }
       }
+      for (const ch of routeByDiag.get(id) ?? []) {
+        const v = ch.kind === 'deleted' ? undefined : td.lowerRouting?.[ch.id]
+        if (v !== undefined || ch.kind === 'deleted') setRoute(d, ch.id, v, ours.diagrams[id]?.detail?.lowerRouting?.[ch.id])
+      }
       if (!d.flows) d.flows = {}
       const flows = d.flows
       for (const ch of flowByDiag.get(id) ?? []) {
@@ -565,7 +594,7 @@ export async function applyChangeset(
       const shard = await findRegistryShardWithDiagram(repo, shardUrls, id)
       if (dmeta && shard) {
         track(shard)
-        shard.change((s) => {
+        changeNoted(shard, (s) => {
           const stub = s.diagrams[id]
           if (!stub) return
           stub.name = dmeta.name
@@ -662,7 +691,7 @@ class SummaryInboxWriter {
       })
     }
     const ids = new Set(this.entries.keys())
-    this.meta.change((m) => {
+    changeNoted(this.meta, (m) => {
       if (!m.registryInboxUrls) m.registryInboxUrls = []
       const urls = m.registryInboxUrls as string[]
       for (const handle of created) if (!urls.includes(handle.url)) urls.push(handle.url)
@@ -672,39 +701,6 @@ class SummaryInboxWriter {
       }
     })
   }
-}
-
-/**
- * Flush every document a merge touched, one scoped flush per document.
- *
- * Exported so `applyMerge.flushAccessCount.test.ts` can drive it against a
- * real `new Repo({ network: [] })` with no Postgres.
- *
- * Do NOT "simplify" this to a single `repo.flush(touchedDocumentIds)`.
- * `Repo.flush` SILENTLY SKIPS any id whose query is not ready
- * (`repo.flush([unknownId])` resolves without throwing). The `find` below is therefore the DURABILITY path, not a
- * convenience: it re-admits a document an independently managed Repo evicted
- * mid-merge, so the flush lands on a real ready query instead of the silent
- * skip. When `options.residency` is set every touched document is leased for
- * the duration and eviction cannot occur at all; the fallback is for non-HTTP
- * callers, which have no lease.
- */
-export async function flushTouchedDocuments(
-  repo: Repo,
-  touchedDocumentIds: DocumentId[],
-): Promise<void> {
-  await Promise.all(touchedDocumentIds.map(async (documentId) => {
-    // O(1). Never `repo.handles[documentId]` here: that getter rebuilds the
-    // entire handle Record per access, making the loop O(n*m).
-    let handle = syncedHandle(repo, documentId)
-    // The non-ready branch is currently unreachable (`repo.delete` drops the
-    // cache entry synchronously), but `DocHandle.delete()` alone leaves a
-    // `deleted` handle cached, so the guard stays.
-    if (!handle || handle.state !== 'ready') {
-      handle = await find<unknown>(repo, documentId)
-    }
-    await repo.flush([handle.documentId])
-  }))
 }
 
 /**
@@ -733,37 +729,40 @@ export async function applyChangesetDurably(
       )
     : undefined
   try {
-    const touchedDocumentIds = await applyChangeset(
-      repo,
-      currentRootUrl,
-      theirs,
-      ours,
-      changes,
-      {
-        onDocumentTouched: retain,
-        claim: options.claim,
-        onSummarySegments: (segments) => { summarySegments.push(...segments) },
-      },
-    )
-    await flushTouchedDocuments(repo, touchedDocumentIds)
-    // the fresh overlay segments of a summary parent, allow-listed
-    // and ENQUEUED once durable — AFTER the flush that published them in the
-    // ModelMeta. Saved before any allow-list row named them, they have no
-    // queue row of their own (the storage adapter enqueues allow-listed
-    // documents only), so neither a pass nor the recovery tick would project
-    // their values after a restart: measured on the integration test, the
-    // merged values never reached `ro_*`. The registry rotation's discipline
-    // (claim, allow-list, enrol).
-    if (summarySegments.length && options.claim) {
-      await registerStaticReadModelDocuments(pool, options.claim.workspace, summarySegments)
-      await pool.query(
-        `INSERT INTO read_model_static_document_queue (landscape_id, version_id, document_id, revision, projected_revision, enqueued_at)
-         SELECT $1, $2, document_id, 1, 0, now() FROM unnest($3::text[]) AS document_id
-         ON CONFLICT (landscape_id, version_id, document_id) DO NOTHING`,
-        [options.claim.workspace.landscapeId, options.claim.workspace.versionId, summarySegments.map((segment) => segment.documentId)],
+    return await withWriteLedger(repo, async (confirm) => {
+      const touchedDocumentIds = await applyChangeset(
+        repo,
+        currentRootUrl,
+        theirs,
+        ours,
+        changes,
+        {
+          onDocumentTouched: retain,
+          claim: options.claim,
+          onSummarySegments: (segments) => { summarySegments.push(...segments) },
+          diagramContent: options.diagramContent,
+        },
       )
-    }
-    return touchedDocumentIds
+      await confirm()
+      // The fresh overlay segments of a summary parent, allow-listed
+      // and ENQUEUED once durable — AFTER the flush that published them in the
+      // ModelMeta. Saved before any allow-list row named them, they have no
+      // queue row of their own (the storage adapter enqueues allow-listed
+      // documents only), so neither a pass nor the recovery tick would project
+      // their values after a restart: measured on the integration test, the
+      // merged values never reached `ro_*`. The registry rotation's discipline
+      // (claim, allow-list, enrol).
+      if (summarySegments.length && options.claim) {
+        await registerStaticReadModelDocuments(pool, options.claim.workspace, summarySegments)
+        await pool.query(
+          `INSERT INTO read_model_static_document_queue (landscape_id, version_id, document_id, revision, projected_revision, enqueued_at)
+           SELECT $1, $2, document_id, 1, 0, now() FROM unnest($3::text[]) AS document_id
+           ON CONFLICT (landscape_id, version_id, document_id) DO NOTHING`,
+          [options.claim.workspace.landscapeId, options.claim.workspace.versionId, summarySegments.map((segment) => segment.documentId)],
+        )
+      }
+      return touchedDocumentIds
+    }, options.confirmTimeoutMs, options.beforeChange)
   } finally {
     if (leaseOwner) options.residency!.releaseOwner(leaseOwner)
   }
@@ -772,7 +771,7 @@ export async function applyChangesetDurably(
 export type MergeOutcome =
   | { ok: true; versionId: string }
   | { ok: false; conflicts: DraftConflict[] }
-  | { ok: false; blocked: string }
+  | { ok: false; blocked: string; code?: typeof MERGE_TWO_OWNERS_CODE }
 
 export async function applyMerge(
   repo: Repo,
@@ -784,7 +783,68 @@ export async function applyMerge(
   // One merge of a given draft at a time in this process: the second finds
   // the draft merged (or the deep merge's recorded snapshot) instead of
   // re-applying alongside the first (`withDraftMergeLock`).
-  return withDraftMergeLock(`${landscapeId}/${draftId}`, () => applyMergeOnce(repo, landscapeId, draftId, resolutions, durability))
+  try {
+    return await withDraftMergeLock(`${landscapeId}/${draftId}`, () => applyMergeOnce(repo, landscapeId, draftId, resolutions, durability))
+  } catch (error) {
+    if (error instanceof MergeTwoOwnersError) return { ok: false, blocked: error.message, code: error.code }
+    throw error
+  }
+}
+
+/** What an incomplete document lost would be compared as deleted, and
+ * the merge would write that deletion. */
+async function incompleteForMerge(parent: WorkspaceKey, draftId: string): Promise<{ ok: false; blocked: string } | null> {
+  for (const key of [parent, { landscapeId: parent.landscapeId, versionId: draftId }]) {
+    const incomplete = await incompleteDocumentsOf(pool, key)
+    if (!incomplete.size) continue
+    noteRefusedMaintenance('draft-merge', key, incomplete)
+    return { ok: false, blocked: `A stored document of ${key.versionId === draftId ? 'this draft' : 'the live model'} is incomplete, so the merge could delete what it lost. Ask an administrator to look at the workspace.` }
+  }
+  return null
+}
+
+/** Opens every stored document `applyChangeset` will read, copy or edit. A deep
+ * draft is compared from `ro_*`, so the merge could be the first to read one
+ * short: its copy would look whole, and a map it recreates would hide the one
+ * that comes back. `applyMerge.test.ts` holds the two lists together. */
+export async function openMergedDocuments(repo: Repo, parentRootUrl: string, ours: FullModel, theirs: FullModel, changes: DraftChange[]): Promise<void> {
+  const docUrlIn = (model: FullModel, id: string): string | undefined => {
+    const url = (model.diagrams[id]?.meta as { docUrl?: string } | undefined)?.docUrl
+    return url && isValidAutomergeUrl(url) ? url : undefined
+  }
+  const ids = new Set(changes.map((c) => (c.collection === 'diagram' ? c.id : c.diagramId)).filter((id) => id !== undefined))
+  for (const id of ids) {
+    const url = theirs.diagrams[id] && (docUrlIn(ours, id) ?? docUrlIn(theirs, id))
+    if (url) await find(repo, url)
+  }
+  const root = (await find<RootLike>(repo, parentRootUrl)).doc()
+  const meta = root?.modelMetaUrl && isValidAutomergeUrl(root.modelMetaUrl) ? await find<MetaLike>(repo, root.modelMetaUrl) : null
+  if (!meta && root?.modelUrl && isValidAutomergeUrl(root.modelUrl)) await find(repo, root.modelUrl)
+  const summary = root?.registrySummaryOnly === true
+  for (const [collection, field] of [['object', 'objects'], ['connection', 'connections']] as const) {
+    const mine = changes.filter((change) => change.collection === collection)
+    if (!meta || !mine.length) continue
+    // A deletion goes through every segment; a value goes to the head, or to a
+    // new segment on a summary parent.
+    const segments = overlaySegmentUrls(meta.doc(), field)
+    for (const url of mine.some((change) => change.kind === 'deleted') ? segments : summary ? [] : segments.slice(-1)) await find(repo, url)
+  }
+  const inbox = summary && meta ? new SummaryInboxWriter(repo, meta, ours, undefined, (handle) => handle) : null
+  // Its entry: when the diagram itself changed, or is brought back.
+  const entries = new Set(changes.filter((change) => change.collection === 'diagram').map((change) => change.id))
+  for (const id of ids) {
+    if (!entries.has(id) && docUrlIn(ours, id)) continue
+    if (inbox) await inbox.holds(id)
+    else await findRegistryShardWithDiagram(repo, root?.shardUrls ?? [], id)
+  }
+}
+
+/** The lease can leave while the merge applies: stop at the next change. */
+export function whileOwned(owners: MergeOwners): BeforeChange {
+  return (changed) => {
+    const lost = owners.lost()
+    if (lost) throw new WriteAuthorityLostError(lost, changed ? 'a part of the merge, which the next attempt completes' : undefined)
+  }
 }
 
 async function applyMergeOnce(
@@ -833,6 +893,17 @@ async function applyMergeOnce(
   const parentRootUrl = prow[0]?.root_url
   if (!parentRootUrl) return null
 
+  // BOTH HALVES MUST BE HERE BEFORE EITHER IS READ. Every door ends here: the
+  // HTTP handler (which also asks through `placeMergeWrite`), the direct tool
+  // door, `/mcp` and the agent loops. Asked again after the reads, below.
+  const parentWorkspace: WorkspaceKey = { landscapeId, versionId: parentVersionId }
+  const owners = await requireMergeOwners({
+    db: pool, ...installedOwnership(), parent: parentWorkspace, draft: { landscapeId, versionId: draftId },
+  }).catch((error: unknown) => {
+    if (error instanceof WriteAuthorityUnavailableError && error.workspace === parentWorkspace) noteRefusedBeforeOpen(error.reason)
+    throw error
+  })
+
   // A DEEP (non-sparse) merge snapshots the parent via forkRoot; on a
   // summary parent that fork mints a flag-without-static-row twin — the exact
   // data-loss state fsck's summary-static-coherence check reports. This shape
@@ -846,10 +917,12 @@ async function applyMergeOnce(
   // a deep draft of a summary parent (its asynchronous copy) has
   // its own merge — never the fork snapshot below, which a summary parent
   // refuses.
+  const incomplete = await incompleteForMerge(parentWorkspace, draftId)
+  if (incomplete) return incomplete
   if (isDeepStaticDraftManifest(baseManifest)) {
     return applyDeepDraftMerge(repo, {
       landscapeId, draftId, draftRootUrl, parentVersionId, parentRootUrl, manifest: baseManifest,
-    }, draftLabel, resolutions, durability)
+    }, draftLabel, resolutions, durability, owners)
   }
   if (!isSparseDraftManifest(baseManifest) && await isSummaryOnlyRoot(repo, parentRootUrl)) {
     return { ok: false, blocked: SUMMARY_FORK_UNSUPPORTED_MESSAGE }
@@ -871,6 +944,10 @@ async function applyMergeOnce(
     theirs = await materializeFullModel(repo, draftRootUrl)
   }
   const diff = diffModels(base, ours, theirs)
+  // Again, now that every document the merge reads is loaded.
+  await openMergedDocuments(repo, parentRootUrl, ours, theirs, diff.changes)
+  const loadedIncomplete = await incompleteForMerge(parentWorkspace, draftId)
+  if (loadedIncomplete) return loadedIncomplete
   // Gate on conflicts, honouring the user's per-conflict resolutions. `appliedChanges`
   // drops every change the user chose to keep-live; unresolved conflicts block (409).
   const { blocked, appliedChanges } = resolveConflicts(diff, resolutions)
@@ -885,12 +962,15 @@ async function applyMergeOnce(
   // parent (diagram copies, registry shards, overlay segments) under the
   // parent's lease until their claims commit. The parent's EXISTING documents
   // are fenced by their durable rows, as before.
-  const parentWorkspace: WorkspaceKey = { landscapeId, versionId: parentVersionId }
+  // The DRAFT is asked again as well: its slot can leave while it is read.
+  const lost = owners.lost()
+  if (lost) throw new WriteAuthorityLostError(lost)
   const parentScope = openBootstrapScope(parentWorkspace, { kind: 'forker', workspace: parentWorkspace })
 
   // Apply onto the parent root in place (CRDT-idempotent), then snapshot the merged state.
   try {
     await applyChangesetDurably(repo, parentRootUrl, theirs, ours, appliedChanges, {
+      beforeChange: whileOwned(owners),
       ...durability,
       workspace: durability.workspace ?? `${landscapeId}/${parentVersionId}`,
       claim: durability.claim ?? {
@@ -1131,6 +1211,7 @@ async function applyDeepDraftMerge(
   draftLabel: string,
   resolutions: Resolutions,
   durability: MergeDurabilityOptions,
+  owners: MergeOwners,
 ): Promise<MergeOutcome> {
   const { landscapeId, draftId, parentVersionId, parentRootUrl, manifest } = sides
   if (!manifest.baseInline) return { ok: false, blocked: DEEP_DRAFT_WITHOUT_BASE_MESSAGE }
@@ -1154,20 +1235,36 @@ async function applyDeepDraftMerge(
 
     const { base, ours, theirs } = await materializeDeepDraftModels(repo, pool, sides)
     const diff = diffModels(base, ours, theirs)
+    // Again, now that every document the merge reads is loaded. One it
+    // is the first to read short would lack the draft's edits, or delete the parent's.
+    await openMergedDocuments(repo, parentRootUrl, ours, theirs, diff.changes)
+    const loadedIncomplete = await incompleteForMerge(parentWorkspace, draftId)
+    if (loadedIncomplete) {
+      parentScope.retire()
+      return loadedIncomplete
+    }
     const { blocked, appliedChanges } = resolveConflicts(diff, resolutions)
     if (blocked) {
       parentScope.retire()
       return { ok: false, conflicts: blocked }
     }
 
+    const lostWhileReading = owners.lost()
+    if (lostWhileReading) throw new WriteAuthorityLostError(lostWhileReading)
     const snapshotId = await ensureMergeSnapshot(pool, { landscapeId, draftId, parentVersionId, draftLabel },
       durability.requestSnapshot ?? requestParentSnapshot)
     if (!snapshotId) {
       parentScope.retire()
       return { ok: false, blocked: DEEP_DRAFT_SNAPSHOT_REFUSED_MESSAGE }
     }
+    const lostDuringSnapshot = owners.lost()
+    if (lostDuringSnapshot) {
+      throw new WriteAuthorityLostError(lostDuringSnapshot,
+        'the snapshot of the live model taken for this merge, which the next attempt re-uses; no change of the draft was merged')
+    }
 
     await applyChangesetDurably(repo, parentRootUrl, theirs, ours, appliedChanges, {
+      beforeChange: whileOwned(owners),
       ...durability,
       workspace: durability.workspace ?? `${landscapeId}/${parentVersionId}`,
       claim: durability.claim ?? { workspace: parentWorkspace, rootUrl: parentRootUrl, scope: parentScope },

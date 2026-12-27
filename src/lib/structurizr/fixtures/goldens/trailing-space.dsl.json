@@ -1,0 +1,64 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "id" : "1",
+      "name" : "Customer ",
+      "properties" : {
+        "structurizr.dsl.identifier" : "customer"
+      },
+      "relationships" : [ {
+        "description" : "Orders ",
+        "destinationId" : "3",
+        "id" : "5",
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Orders ",
+        "destinationId" : "2",
+        "id" : "6",
+        "linkedRelationshipId" : "5",
+        "sourceId" : "1"
+      } ],
+      "tags" : "Element,Person"
+    } ],
+    "softwareSystems" : [ {
+      "containers" : [ {
+        "description" : "Sells ",
+        "documentation" : { },
+        "id" : "3",
+        "name" : "Web  ",
+        "properties" : {
+          "structurizr.dsl.identifier" : "web"
+        },
+        "tags" : "Element,Container",
+        "technology" : "Java "
+      }, {
+        "documentation" : { },
+        "id" : "4",
+        "name" : "Web",
+        "properties" : { },
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "2",
+      "name" : " Shop",
+      "properties" : {
+        "structurizr.dsl.identifier" : "shop"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Trailing spaces",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

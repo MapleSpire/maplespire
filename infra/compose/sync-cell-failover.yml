@@ -379,8 +379,10 @@ services:
         org.opencontainers.image.revision: "${SYNC_FAILOVER_IMAGE_REVISION:-unlabelled}"
     image: maplespire-sync-failover-api:local
     restart: "no"
+    # Longer than the router's own forced exit (30 s, routerDrain.ts).
+    stop_grace_period: 40s
     command: ["node", "dist/syncCells/routerMain.js"]
-    environment:
+    environment: &sync-router-environment
       DATABASE_URL: postgres://maplespire:maplespire@postgres:5432/maplespire
       REDIS_URL: redis://redis:6379
       REDIS_REQUIRED: "on"
@@ -407,6 +409,10 @@ services:
       # every cell and router (`scripts/deploy-startup-pairs.test.mjs`).
       SYNC_CELL_MULTI_PARTITION: "on"
       SYNC_WS_OWNER_RECHECK_MS: "100"
+      # Every cell, the one of the `load` profile included: absent, it is only out
+      # of the pool. And the threads, with the cells' control arm.
+      SYNC_ROUTER_CELLS: failover-cell-a=http://sync-cell-a:3001,failover-cell-b=http://sync-cell-b:3001,failover-cell-c=http://sync-cell-c:3001
+      UV_THREADPOOL_SIZE: ${UV_THREADPOOL_SIZE-64}
     depends_on:
       postgres:
         condition: service_healthy
@@ -416,14 +422,37 @@ services:
         condition: service_started
       sync-cell-b:
         condition: service_started
-    healthcheck:
+    healthcheck: &sync-router-healthcheck
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3010/api/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 2s
       timeout: "${SYNC_FAILOVER_HEALTHCHECK_TIMEOUT:-2s}"
       retries: 30
 
+  # The second router, the same process with the same settings.
+  sync-ws-router-b:
+    build:
+      context: ../../server
+      dockerfile: Dockerfile
+      target: runtime
+      labels:
+        org.opencontainers.image.revision: "${SYNC_FAILOVER_IMAGE_REVISION:-unlabelled}"
+    image: maplespire-sync-failover-api:local
+    restart: "no"
+    stop_grace_period: 40s
+    command: ["node", "dist/syncCells/routerMain.js"]
+    environment: *sync-router-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      sync-ws-router:
+        condition: service_healthy
+    healthcheck: *sync-router-healthcheck
+
   router:
-    image: nginx:1.27-alpine
+    # The latest, as the web image (docker/nginx/Dockerfile).
+    image: nginx:alpine
     restart: "no"
     ports:
       # `SYNC_FAILOVER_BIND` (default loopback) is set to 0.0.0.0 by the bench
@@ -434,6 +463,8 @@ services:
       - ./sync-cell-router.nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
       sync-ws-router:
+        condition: service_healthy
+      sync-ws-router-b:
         condition: service_healthy
 
   frontend:
@@ -454,34 +485,14 @@ services:
     image: maplespire-sync-failover-web:local
     restart: "no"
     environment:
-      BACKEND_HOST: router
-      BACKEND_PORT: "8080"
-      # AND THE WEBSOCKET UPSTREAM. Without it nginx keeps the image's default
-      # (`SYNC_WS_HOST=backend`, docker/nginx/Dockerfile), finds no such host,
-      # and REFUSES TO START: `[emerg] host not found in upstream "backend"`.
-      # No `verify:sync-*` leg would notice: they drive the API and the router
-      # directly, and only a browser needs this service.
-      #
-      # `sync-ws-router`, not `router`, is the correct value and the reason is
-      # in `nginx.conf`'s own comment on that location: the `/automerge` upgrade
-      # must reach the OWNER-AWARE router, which resolves the partition owner in
-      # Redis and tunnels to that cell. Sending it to the plain HTTP router would
-      # land the upgrade on an arbitrary cell and make a paused intermediary
-      # stall unrelated healthy partitions.
-      SYNC_WS_HOST: sync-ws-router
-      # AND ITS PORT. The image's default port is 3001 (a CELL's port);
-      # `sync-ws-router` listens on 3010 (`PORT` below, its healthcheck, and
-      # `sync-cell-router.nginx.conf`'s upstream). With the wrong port every
-      # `/automerge` upgrade gets `connect() failed (111: Connection refused)`
-      # → 502 and the app shows « Document … is unavailable after 3
-      # attempt(s) », which looks like a data problem. The harness test pins
-      # the pair to the router service's own PORT.
-      SYNC_WS_PORT: "3010"
+      # The two routers, as in the shipped stack: the web image is the edge here,
+      # and `router` above is the one the verify:* legs drive.
+      SYNC_ROUTER_UPSTREAMS: sync-ws-router:3010 sync-ws-router-b:3010
     ports:
       - "127.0.0.1:${SYNC_FAILOVER_FRONTEND_PORT:-5197}:80"
     depends_on:
-      router:
-        condition: service_started
+      sync-ws-router:
+        condition: service_healthy
     # `nocopy`: the web image holds this directory as root. Mounted first on
     # an EMPTY volume, Docker copied that owner into it and the cells (uid
     # 1000) then refused to start — measured 2026-12-07, after a

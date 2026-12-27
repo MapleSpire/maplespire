@@ -25,6 +25,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import * as A from '@automerge/automerge'
 import { Repo, generateAutomergeUrl, type AutomergeUrl, type DocHandle, type DocumentId } from '@automerge/automerge-repo'
 
+import { findReadyDocument } from '../automergeRepoCompat.js'
+import { PostgresStorageAdapter } from '../automergeStorage.js'
+import { evictWorkspaceDocumentCache } from '../syncCells/repoFreshness.js'
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
 import { ensureReadModelSchema } from './schema.js'
 import { markStaticReadModelWorkspace, registerStaticReadModelDocuments } from './staticWorkspace.js'
@@ -74,9 +77,11 @@ describe.skipIf(!CONNECTION)('T-SUM-1 — the server folds client inboxes into a
   })
   afterAll(async () => { await database?.teardown() })
 
-  beforeEach(async () => {
+  beforeEach(() => openWorkspace(new Repo({ network: [] })))
+
+  async function openWorkspace(on: Repo): Promise<void> {
     process.env.AM_REGISTRY_HEAD_CEILING = '3'
-    repo = new Repo({ network: [] })
+    repo = on
     projector = new StaticDeltaProjector(repo, database.pool)
     for (const table of [
       'ro_diagrams', 'ro_diagram_summaries', 'read_model_static_documents', 'read_model_static_document_queue',
@@ -100,7 +105,7 @@ describe.skipIf(!CONNECTION)('T-SUM-1 — the server folds client inboxes into a
       { documentId: head.documentId, kind: 'registry-shard' },
     ])
     await (projector as unknown as { reloadDescriptors(): Promise<void> }).reloadDescriptors()
-  })
+  }
   afterEach(async () => {
     await projector?.stop()
     if (previousCeiling === undefined) delete process.env.AM_REGISTRY_HEAD_CEILING
@@ -418,6 +423,30 @@ describe.skipIf(!CONNECTION)('T-SUM-1 — the server folds client inboxes into a
       await new Promise((resolve) => setTimeout(resolve, 25))
     }
     expect(root.doc()?.registryWriteUrl).not.toBe(head.url)
+  })
+
+  it('a cell that held the root before a rotation takes the new head when it takes the workspace over', async () => {
+    await projector.stop()
+    await database.pool.query('CREATE SEQUENCE IF NOT EXISTS automerge_arrival_seq')
+    const storage = () => new PostgresStorageAdapter({ db: database.pool })
+    await openWorkspace(new Repo({ network: [], storage: storage() }))
+    await repo.flush()
+    await database.pool.query('UPDATE versions SET root_url = $3 WHERE landscape_id = $1 AND id = $2', [WS.landscapeId, WS.versionId, root.url])
+    const standby = new Repo({ network: [], storage: storage() })
+    try {
+      const held = await findReadyDocument<Root>(standby, root.url)
+      const box = await inbox(meta('dg-1'), meta('dg-2'), meta('dg-3'), meta('dg-4'))
+      await dispatch(box, 'registry-inbox')
+      const next = await currentHead()
+      expect(next.documentId, 'the server rotated the head').not.toBe(head.documentId)
+      expect(held.doc().registryWriteUrl, 'nothing tells the standby').toBe(head.url)
+      await evictWorkspaceDocumentCache(standby, database.pool, WS)
+      expect(held.doc().registryWriteUrl).toBe(next.url)
+      expect([...held.doc().shardUrls]).toContain(next.url)
+    } finally {
+      await database.pool.query("UPDATE versions SET root_url = 'automerge:root' WHERE landscape_id = $1 AND id = $2", [WS.landscapeId, WS.versionId])
+      await standby.shutdown()
+    }
   })
 
   it('(5) enrolment is LIVE: a declared inbox is folded without anyone dispatching it', async () => {

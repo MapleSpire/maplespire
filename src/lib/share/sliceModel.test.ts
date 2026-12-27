@@ -81,6 +81,21 @@ describe('toShareDiagram', () => {
     expect(without).not.toHaveProperty('layouts3d')
   })
 
+  it('carries the routes of the lines it shares, and no other', () => {
+    const shared = { waypoints: [{ x: 1, y: 2 }], shape: 'straight' as const }
+    const diagram: Diagram = {
+      ...(dg('d', ['o1', 'o2'], ['c1']) as Diagram),
+      lowerRouting: { c1: shared, 'o1→o2': { fromAnchor: 4 }, 'c-removed': { fromAnchor: 1 }, 'o1→o-removed': { fromAnchor: 2 } },
+    }
+    const sd = toShareDiagram(diagram)
+    expect(sd.lowerRouting).toEqual({ c1: shared, 'o1→o2': { fromAnchor: 4 } })
+    // What the viewer draws, through the function it draws with.
+    const stale = { ...conn('c1', 'o1', 'o2'), waypoints: [{ x: 900, y: 900 }] }
+    const { filteredConnections } = filterAndMergeDiagramData(sd, [obj('o1'), obj('o2')], [stale], [])
+    expect(filteredConnections[0].waypoints).toEqual([{ x: 1, y: 2 }])
+    expect(toShareDiagram(dg('d', ['o1']) as Diagram)).not.toHaveProperty('lowerRouting')
+  })
+
   it('carries the scene decoration so the shared link shows the dressed board', () => {
     const sceneDecor = { packId: 'maquette-people', density: 'rich' as const, seed: 7 }
     const withDecor = toShareDiagram({ ...(dg('d', ['o1']) as Diagram), sceneDecor })

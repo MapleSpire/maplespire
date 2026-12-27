@@ -12,7 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { type Page, expect } from '@playwright/test'
+import { type Page, expect, test } from '@playwright/test'
+import { submitDevLogin } from '../support/devLogin'
 
 // Helpers for the boot-from-server E2E suite. These tests drive the REAL app against the
 // boot-from-server stack (windowed store + server read model) — start it with the
@@ -52,6 +53,57 @@ export async function enterBootApp(page: Page): Promise<void> {
   // (A wait for the legacy background index build used to sit here. Nothing starts that
   // build any more — the complete offline copy is the explicit "Make available
   // offline" action — so it only burned its 30 s timeout on every boot.)
+}
+
+/**
+ * `enterBootApp` for a test that needs an organization (the technology catalog
+ * belongs to one): sign in with dev login first. The stack must run with
+ * AUTH=dual AUTH_DEV_LOGIN=on ORG_SEED=on; anonymous tests still run on it.
+ *
+ * On a stack whose stage is `off` (AUTH unset, `off` or an unknown value) there is
+ * no organization and the test is SKIPPED with that reason: it only counts as
+ * passed on an auth stack. With auth on but no dev login, it fails.
+ */
+export async function enterBootAppSignedIn(page: Page, email: string): Promise<void> {
+  const response = await page.request.get(`${API_BASE}/api/auth/config`)
+  expect(response.ok(), 'the server did not answer /api/auth/config').toBe(true)
+  const config = await response.json() as { stage?: string; devLogin?: boolean }
+  test.skip(config.stage === 'off', 'needs an organization (tag and technology catalogs): AUTH=off has none')
+  expect(config.devLogin, 'this test needs a stack with AUTH=dual AUTH_DEV_LOGIN=on ORG_SEED=on').toBe(true)
+  await page.goto('/login')
+  await expect(page.getByTestId('dev-login-email')).toBeVisible({ timeout: 15_000 })
+  await submitDevLogin(page, email)
+  await page.waitForURL(/\/app/, { timeout: 30_000 })
+  await waitForSignedInBoot(page)
+}
+
+/** As `enterBootApp`, but the signed-in workspace may be empty. */
+async function waitForSignedInBoot(page: Page): Promise<void> {
+  await page.waitForFunction(() => !!(window as any).__modelStore?.getState?.().currentDiagramId, undefined, { timeout: 30_000 })
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__bridgeDebug?.().bfsActive ?? null), { timeout: 30_000 })
+    .toBe(true)
+}
+
+/** `reloadBootApp` for a signed-in session. */
+export async function reloadSignedInBootApp(page: Page): Promise<void> {
+  await page.reload()
+  await waitForSignedInBoot(page)
+}
+
+/** `serverObject` for a signed-in session: the read names the workspace the tab is on. */
+export async function signedInServerObject(page: Page, id: string): Promise<any | undefined> {
+  return page.evaluate(
+    async ([base, oid]) => {
+      const [, landscapeId, versionId] = /\/landscape\/([^/]+)\/version\/([^/]+)/.exec(window.location.pathname) ?? []
+      if (!landscapeId) return undefined
+      const params = new URLSearchParams({ landscapeId, versionId })
+      const r = await fetch(`${base}/api/model/object/${encodeURIComponent(oid)}?${params}`, { credentials: 'include' })
+      if (!r.ok) return undefined
+      return (await r.json()).object
+    },
+    [API_BASE, id] as const
+  )
 }
 
 /** Reload and re-enter — the persistence checkpoint every scenario ends with. */
@@ -422,6 +474,8 @@ export async function clickShapeOnCanvas(page: Page, preferIndex = 0): Promise<s
 /** Screen-space center of an on-canvas object (for a real mouse interaction at that point,
  * e.g. a right-click to open its context menu). Throws if the object isn't on the canvas. */
 export async function shapeScreenCenter(page: Page, id: string): Promise<{ x: number; y: number }> {
+  // The engine draws a new or re-laid-out shape a little after the store has it.
+  await page.waitForFunction((oid) => !!(window as any).__canvasEngine?.objectMap?.get(oid), id, { timeout: 15_000 })
   return page.evaluate((oid) => {
     const eng = (window as any).__canvasEngine
     const o = eng.objectMap.get(oid)
@@ -537,6 +591,37 @@ export async function serverDiagramName(page: Page, id: string): Promise<string 
     },
     [API_BASE, id] as const
   )
+}
+
+/** The route a page holds for one connection ON one diagram, or undefined when the
+ * line still draws with the shared connection's. */
+export async function storeDiagramRoute(page: Page, diagramId: string, connectionId: string): Promise<any | undefined> {
+  return page.evaluate(
+    ([did, cid]) => (window as any).__modelStore.getState().diagrams.find((d: any) => d.id === did)?.lowerRouting?.[cid],
+    [diagramId, connectionId] as const
+  )
+}
+
+/** The same route as the SERVER has it: read by a browser that has never opened the
+ * app, so nothing it shows can come from this one's memory or IndexedDB. (The
+ * `diagram-meta` row carries neither placements nor routes in an ordinary workspace;
+ * they live in the diagram's own document.) */
+export async function serverDiagramRoute(page: Page, diagramId: string, connectionId: string): Promise<any | undefined> {
+  const context = await page.context().browser()!.newContext()
+  try {
+    const fresh = await context.newPage()
+    await enterBootApp(fresh)
+    expect(await currentDiagramId(fresh), 'the fresh browser opens the diagram under test').toBe(diagramId)
+    // Placements arrive with the same document: without them an absent route proves nothing.
+    await fresh.waitForFunction(
+      (did) => Object.keys((window as any).__modelStore.getState().diagrams.find((d: any) => d.id === did)?.layouts ?? {}).length > 0,
+      diagramId,
+      { timeout: 15_000 }
+    )
+    return await storeDiagramRoute(fresh, diagramId, connectionId)
+  } finally {
+    await context.close()
+  }
 }
 
 /** The server read-model's REGISTRY objectIds for a diagram (the projected DiagramMeta.
@@ -1202,4 +1287,79 @@ export async function flushDiagramDoc(page: Page, diagramId: string): Promise<vo
     [diagramId, marker] as const
   )
   await expect.poll(async () => await serverDiagramName(page, diagramId), { timeout: 30_000 }).toBe(marker)
+}
+
+/** The table is virtualized and paginated: scroll it until a row is rendered
+ * and stays so. The list reorders when the server catches up on a rename, so a
+ * row just found can leave the window: start over until it holds still. */
+export async function moRevealRow(page: Page, id: string): Promise<void> {
+  await moReveal(page, `mo-row-${id}`)
+}
+
+/** Same, for anything rendered in the table: an inline add line, for one. */
+export async function moReveal(page: Page, testId: string): Promise<void> {
+  const row = page.getByTestId(testId)
+  const table = page.getByTestId('mo-table-scroll')
+  await table.evaluate((el) => { el.scrollTop = 0 })
+  await expect
+    .poll(async () => {
+      if (await row.count()) {
+        await page.waitForTimeout(1_000)
+        if (await row.count()) return true
+        await table.evaluate((el) => { el.scrollTop = 0 })
+        return false
+      }
+      await table.evaluate((el) => {
+        const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 1
+        el.scrollTop = atEnd ? 0 : el.scrollTop + el.clientHeight / 2
+      })
+      return false
+    }, { timeout: 45_000, intervals: [150] })
+    .toBe(true)
+}
+
+/** The rows right under `parentId` are these, and no other: the parent's inline
+ * "add" line must come straight after them. A group has no such line, so for one
+ * only the first rows are checked. The parent is expanded and its children are
+ * not. A count of rendered rows proves neither "once" nor "where". */
+export async function moExpectRowsUnder(
+  page: Page,
+  parentId: string,
+  childIds: string[],
+  { addLine = true }: { addLine?: boolean } = {},
+): Promise<void> {
+  await moRevealRow(page, parentId)
+  await page.getByTestId(`mo-row-${parentId}`).evaluate((el) => el.scrollIntoView({ block: 'start' }))
+  await expect
+    .poll(async () => page.evaluate(([pid, count, withLine]) => {
+      // Table rows in order: an object row by its id, an add line as "+<parent>".
+      const rows = [...document.querySelectorAll('[data-testid="mo-table-scroll"] tr')].flatMap((tr) => {
+        const own = tr.getAttribute('data-testid')
+        if (own?.startsWith('mo-row-')) return [own.slice('mo-row-'.length)]
+        const add = tr.querySelector('[data-testid^="mo-inline-add-"]')?.getAttribute('data-testid')
+        return add ? [`+${add.split('-').at(-1)}`] : []
+      })
+      const at = rows.indexOf(pid as string)
+      if (at < 0) return []
+      const under = rows.slice(at + 1, at + 1 + (count as number)).sort()
+      return withLine ? [...under, rows[at + 1 + (count as number)]] : under
+    }, [parentId, childIds.length, addLine] as const))
+    .toEqual(addLine ? [...[...childIds].sort(), `+${parentId}`] : [...childIds].sort())
+}
+
+/** Add a child from the row's "⋯" menu (the only way to a FIRST child) and return
+ * the new child's id: the menu selects it. */
+export async function moAddChildFromMenu(
+  page: Page,
+  parentId: string,
+  childType: 'app' | 'store' | 'component'
+): Promise<string> {
+  await page.getByTestId(`mo-row-menu-${parentId}`).click()
+  await page.getByTestId(`mo-row-add-${childType}-${parentId}`).click()
+  const handle = await page.waitForFunction(([pid, ctype]) => {
+    const state = (window as any).__modelStore.getState()
+    const selected = state.objects.find((o: any) => o.id === state.selectedItems[0]?.id)
+    return selected?.parentId === pid && selected.type === ctype ? (selected.id as string) : null
+  }, [parentId, childType] as const)
+  return (await handle.jsonValue()) as string
 }

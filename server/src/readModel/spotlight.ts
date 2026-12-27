@@ -557,7 +557,8 @@ const SELECT_COLUMNS: Readonly<Record<Family, string>> = {
   object: 'o.id, o.type, o.name, o.description, o.status, o.scope, o.domain_id, o.parent_id, o.data',
   group: 'g.id, g.name, g.data',
   connection: 'c.id, c.label, c.from_id, c.to_id, c.data',
-  diagram: 's.diagram_id AS id, s.name, s.type, s.domain_id, s.parent_object_id, s.object_count, s.connection_count, s.data',
+  // Not `data`: no field of the answer comes from it, and it holds every route.
+  diagram: 's.diagram_id AS id, s.name, s.type, s.domain_id, s.parent_object_id, s.object_count, s.connection_count',
   flow: `f.flow_id AS id, f.name, f.diagram_id, NULL::jsonb AS data,
     (SELECT ds.name FROM ro_diagram_summaries ds WHERE ds.landscape_id = f.landscape_id AND ds.version_id = f.version_id
        AND ds.diagram_id = f.diagram_id) AS diagram_name`,

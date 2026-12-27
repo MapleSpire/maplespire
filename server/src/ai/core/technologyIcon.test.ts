@@ -15,7 +15,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Repo } from '@automerge/automerge-repo'
 import type { Pool } from 'pg'
-import { ModelSession, upsertModelEntities } from './modelOps.js'
+import { ModelSession, createModelEntities } from './modelOps.js'
 import type { AiToolCtx } from './toolContext.js'
 import { executeAiTool } from './toolRegistry.js'
 import { TechnologyRepository } from '../../technologies/repository.js'
@@ -250,7 +250,7 @@ describe('AI Technology tools apply the editor shape-icon rules', () => {
     const techOf = (id: string) => before.technologyUsages![id].technologyId
     const nameOf = (id: string) => (techOf(id) === 'tech-react' ? 'React' : 'REST')
     const model = await new ModelSession(repo, rootUrl).snapshot()
-    await upsertModelEntities(repo, rootUrl, 'objects', {
+    await createModelEntities(repo, rootUrl, 'objects', {
       a1: { ...(model.objects as Record<string, object>).a1, technologyUsageOrder: [nodeId, keyLast, keyFirst] },
     }, ctx.workspace)
     ctx.session.invalidate()
@@ -283,7 +283,7 @@ describe('AI Technology tools apply the editor shape-icon rules', () => {
   it('removing the usage behind an EXPLICIT assignment clears it even when usages remain; unrelated removals leave it', async () => {
     const repo = new Repo({})
     const rootUrl = await seedMonolith(repo, { objects: { a1: app('a1') } })
-    const ctx = ctxFor(repo, rootUrl)
+    let ctx = ctxFor(repo, rootUrl)
     await assign(ctx, 'object', 'a1', 'tech-node')
     await assign(ctx, 'object', 'a1', 'tech-react')
     const seeded = await stored(repo, rootUrl, 'objects', 'a1')
@@ -293,10 +293,10 @@ describe('AI Technology tools apply the editor shape-icon rules', () => {
       technologyUsageId: usageIdOf(seeded, 'tech-react'), catalogRevision: 2,
     }
     const model = await new ModelSession(repo, rootUrl).snapshot()
-    await upsertModelEntities(repo, rootUrl, 'objects', {
+    await createModelEntities(repo, rootUrl, 'objects', {
       a1: { ...(model.objects as Record<string, object>).a1, icon: 'React', iconAssignment: explicit },
     }, ctx.workspace)
-    ctx.session.invalidate()
+    ctx = ctxFor(repo, rootUrl) // the AI reads after the editor's change
 
     await remove(ctx, 'object', 'a1', 'tech-node')
     let a1 = await stored(repo, rootUrl, 'objects', 'a1')

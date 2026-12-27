@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { randomBytes } from 'node:crypto'
 import pg from 'pg'
 import { guardIdleClientErrors } from '../db/poolErrorGuard.js'
 
@@ -62,7 +63,12 @@ export interface IsolatedSchemaDb {
   teardown: () => Promise<void>
 }
 
-export async function createIsolatedSchemaDb(connectionString: string, name: string): Promise<IsolatedSchemaDb> {
+/** How long `teardown` waits for the server processes of its connections to end: less than `hookTimeout`, which would hide the error. */
+const PROCESSES_END_WITHIN_MS = 20_000
+
+export async function createIsolatedSchemaDb(
+  connectionString: string, name: string, { endWithinMs = PROCESSES_END_WITHIN_MS }: { endWithinMs?: number } = {},
+): Promise<IsolatedSchemaDb> {
   if (!/^[a-z][a-z0-9_]{0,48}$/.test(name)) {
     throw new Error(`isolated schema name must be a short snake_case identifier, got: ${name}`)
   }
@@ -78,12 +84,14 @@ export async function createIsolatedSchemaDb(connectionString: string, name: str
 
   // `options` rides the Postgres startup packet, so search_path is set before
   // the first query on EVERY pooled connection — no on('connect') race.
+  // The name tells this pool's server processes from any other (63 bytes at most).
+  const applicationName = `${schema}:${randomBytes(4).toString('hex')}`
   const pool = guardIdleClientErrors(new pg.Pool({
     connectionString,
     max: 5,
+    application_name: applicationName,
     options: `-c search_path=${schema}`,
   }), 'isolatedSchema:pool')
-
   return {
     pool,
     schema,
@@ -91,6 +99,17 @@ export async function createIsolatedSchemaDb(connectionString: string, name: str
       await pool.end().catch(() => {})
       const cleanup = guardIdleClientErrors(new pg.Pool({ connectionString, max: 1 }), 'isolatedSchema:cleanup')
       try {
+        // The server process of a client destroyed just before may still be
+        // dropping the temporary tables it made `LIKE` this schema's, and the
+        // DROP below then deadlocks with it (40P01,
+        // measured 2026-12-25). Only the server knows when
+        // it has ended: a connection closed on our side does not tell.
+        for (const until = Date.now() + endWithinMs; ;) {
+          const { rows } = await cleanup.query<{ pid: number }>('SELECT pid FROM pg_stat_activity WHERE application_name = $1', [applicationName])
+          if (rows.length === 0) break
+          if (Date.now() > until) throw new Error(`${schema} is not dropped: server processes ${rows.map(({ pid }) => pid).join(', ')} still run after ${endWithinMs} ms`)
+          await new Promise((resolve) => { setTimeout(resolve, 20) })
+        }
         await cleanup.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`)
       } finally {
         await cleanup.end()

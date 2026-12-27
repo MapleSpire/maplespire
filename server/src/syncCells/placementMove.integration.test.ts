@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { RedisRuntime } from '../runtime/redis.js'
 import type { WorkspaceKey } from '../rbac/docScope.js'
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
+import { installPlacementGroupSchema } from '../testing/placementGroupSchema.js'
 import { workspacePartition } from './assignment.js'
 import {
   ensureSyncCellOwnershipSchema,
@@ -88,6 +89,7 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('placed workspace move (T
       )
     }
     await ensureSyncCellOwnershipSchema(db.pool)
+    await installPlacementGroupSchema(db.pool)
     for (const workspace of workspaces) {
       await db.pool.query(
         'INSERT INTO workspace_placement(landscape_id, version_id, partition, topology_generation) VALUES ($1, $2, $3, $4)',

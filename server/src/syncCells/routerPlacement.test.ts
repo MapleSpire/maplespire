@@ -14,6 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { syncCellPartitionConfig, workspacePartition } from './assignment.js'
+import { createPlacementGroups } from './placementGroup.js'
 import { RouterPlacementRefresh } from './routerPlacement.js'
 
 function deferred<T>() {
@@ -28,6 +29,11 @@ const config = (mode = 'placed') => syncCellPartitionConfig({
   SYNC_CELL_PARTITION_COUNT: '2', SYNC_CELL_MULTI_PARTITION: 'on', SYNC_CELL_PLACEMENT_MODE: mode,
   SYNC_CELL_TOPOLOGY_GENERATION: 'router-test',
 })
+/** The directory has already read `workspace`: without that it has no slot. */
+function refreshing(options: ConstructorParameters<typeof RouterPlacementRefresh>[0]) {
+  createPlacementGroups(options.db, options.partition.partitionCount)!.learn({ ...workspace, kind: 'version', group: null })
+  return new RouterPlacementRefresh(options)
+}
 
 afterEach(() => vi.useRealTimers())
 
@@ -37,7 +43,7 @@ describe('T-10h3 router placement refresh', () => {
     const query = vi.fn(async () => ({ rows: [row(1 - workspacePartition(workspace, 2))] }))
     const connect = vi.fn(async () => { throw new Error('Unexpected LISTEN checkout') })
     const errors = vi.fn(), published = vi.fn(async () => {})
-    const refresh = new RouterPlacementRefresh({
+    const refresh = refreshing({
       db: { options: { max: 1 }, connect, query } as never, partition: config('shadow'),
       onPublished: published, onError: errors,
     })
@@ -57,7 +63,7 @@ describe('T-10h3 router placement refresh', () => {
 
   it('rejects a placed max=1 pool before a LISTEN checkout or snapshot query', () => {
     const connect = vi.fn(), query = vi.fn()
-    expect(() => new RouterPlacementRefresh({
+    expect(() => refreshing({
       db: { options: { max: 1 }, connect, query } as never, partition: config(),
       onPublished: vi.fn(), onError: vi.fn(),
     })).toThrow('pool max of at least 2')
@@ -74,7 +80,7 @@ describe('T-10h3 router placement refresh', () => {
     const errors = vi.fn()
     let invalidation!: () => void
     let connected = false
-    const refresh = new RouterPlacementRefresh({
+    const refresh = refreshing({
       db: { query } as never, partition: config(), onPublished: published, onError: errors,
       listenerFactory: (invalidate) => {
         invalidation = invalidate
@@ -122,7 +128,7 @@ describe('T-10h3 router placement refresh', () => {
       } finally { active -= 1 }
     })
     const published = vi.fn(async () => {})
-    const refresh = new RouterPlacementRefresh({
+    const refresh = refreshing({
       db: { query } as never, partition: config(), onPublished: published, onError: vi.fn(),
       listenerFactory: (callback) => { invalidate = callback; return { connect: async () => {}, stop: async () => {} } },
     })
@@ -146,7 +152,7 @@ describe('T-10h3 router placement refresh', () => {
       vi.useFakeTimers()
       const error = vi.fn()
       const query = vi.fn(async (): Promise<{ rows: unknown[] }> => { throw boom })
-      const refresh = new RouterPlacementRefresh({
+      const refresh = refreshing({
         db: { query } as never,
         partition: config(mode), onPublished: vi.fn(), onError: error,
         listenerFactory: () => ({ connect: async () => {}, stop: async () => {} }),
@@ -176,7 +182,7 @@ describe('T-10h3 router placement refresh', () => {
       const blocked = deferred<{ rows: unknown[] }>()
       const query = vi.fn(async (): Promise<{ rows: unknown[] }> => ({ rows: [] }))
       const error = vi.fn()
-      const refresh = new RouterPlacementRefresh({
+      const refresh = refreshing({
         db: { query } as never, partition: config(mode), onPublished: vi.fn(async () => {}), onError: error,
         listenerFactory: () => ({ connect: async () => {}, stop: async () => {} }),
       })
@@ -204,7 +210,7 @@ describe('T-10h3 router placement refresh', () => {
     const query = vi.fn().mockResolvedValueOnce({ rows: [row(selected)] })
       .mockRejectedValueOnce(boom).mockResolvedValueOnce({ rows: [] })
     const published = vi.fn(async () => {})
-    const refresh = new RouterPlacementRefresh({
+    const refresh = refreshing({
       db: { query } as never, partition: config(), onPublished: published, onError: vi.fn(),
       listenerFactory: () => ({ connect: async () => {}, stop: async () => {} }),
     })
@@ -223,7 +229,7 @@ describe('T-10h3 router placement refresh', () => {
     const boom = new Error('LISTEN failed')
     const error = vi.fn(), query = vi.fn(async () => ({ rows: [] }))
     const connect = vi.fn(async () => { throw boom })
-    const refresh = new RouterPlacementRefresh({
+    const refresh = refreshing({
       db: { query } as never, partition: config(), onPublished: vi.fn(), onError: error,
       listenerFactory: () => ({ connect, stop: async () => {} }),
     })
@@ -245,7 +251,7 @@ describe('T-10h3 router placement refresh', () => {
     const query = vi.fn(async () => { await wait('select'); return { rows: [row(1)] } })
     const published = vi.fn(async () => { await wait('publish') })
     const listenerStop = vi.fn(async () => {})
-    const refresh = new RouterPlacementRefresh({
+    const refresh = refreshing({
       db: { query } as never, partition: config(), onPublished: published, onError: vi.fn(),
       listenerFactory: (callback) => {
         invalidate = callback
@@ -275,7 +281,7 @@ describe('T-10h3 router placement refresh', () => {
   it('preserves cleanup failure while still joining the actual SELECT', async () => {
     const gate = deferred<void>(), entered = deferred<void>()
     const cleanupError = new Error('listener cleanup failed')
-    const refresh = new RouterPlacementRefresh({
+    const refresh = refreshing({
       db: { query: async () => { entered.resolve(); await gate.promise; return { rows: [] } } } as never,
       partition: config(), onPublished: vi.fn(), onError: vi.fn(),
       listenerFactory: () => ({ connect: async () => {}, stop: () => { throw cleanupError } }),
@@ -300,7 +306,7 @@ describe('T-10h3 router placement refresh', () => {
       if (query.mock.calls.length === 2) await gate.promise
       return { rows: [] }
     })
-    const refresh = new RouterPlacementRefresh({
+    const refresh = refreshing({
       db: { query } as never, partition: config(), intervalMs: 1_000,
       onPublished: vi.fn(async () => {}), onError: vi.fn(),
       listenerFactory: () => ({ connect: async () => {}, stop: async () => {} }),
@@ -321,7 +327,7 @@ describe('T-10h3 router placement refresh', () => {
   it('refusals that arrive while the read runs share it', async () => {
     const reads: Array<() => void> = []
     const query = vi.fn(() => new Promise<{ rows: unknown[] }>((resolve) => { reads.push(() => resolve({ rows: [] })) }))
-    const refresh = new RouterPlacementRefresh({
+    const refresh = refreshing({
       db: { query } as never,
       partition: config(),
       onPublished: async () => {}, onError: () => {}, listenerFactory: () => ({ connect: async () => {}, stop: async () => {} }),

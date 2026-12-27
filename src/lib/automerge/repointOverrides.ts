@@ -14,7 +14,7 @@
 
 import type { KvStore } from '../modelQuery/kvStore'
 import type { CarriedOverrideFinding, EntityIntentKind } from './entityIntents'
-import type { OverrideRow } from './epochOverrides'
+import { HELD_DELETE_REASON, MEMBER_PATH, MEMBER_REASON, MISSING_DIAGRAM_PATH, MISSING_DIAGRAM_REASON, type OverrideRow } from './epochOverrides'
 
 /**
  * the default-version carry work — the field-merge and re-apply rules on a change of DEFAULT VERSION.
@@ -124,6 +124,38 @@ export function rowsFromFindings(
       source: 'repoint' as const, intentKey, revision: finding.revision, entityKind: finding.kind, entityId: finding.id,
       currentHeadsAtForward: [], targetDoc: workspace, state: 'pending', createdAt,
       ...(finding.diagramId ? { diagramId: finding.diagramId } : {}),
+    }
+    if (finding.heldDelete) {
+      // The user's object DELETE, held back because the new
+      // version holds connections to the object they never saw. Re-applied,
+      // it deletes the object and those connections together.
+      rows.push({
+        ...base, id: `repoint|${workspace}|${intentKey}|-|r${finding.revision}|${valueFingerprint(finding.heldDelete)}|${session}`,
+        path: [collection, finding.id], reason: HELD_DELETE_REASON,
+        lateValue: finding.heldDelete, currentValueAtForward: null,
+      })
+      continue
+    }
+    if (finding.missingDiagram) {
+      // One row per missing diagram, beside any row of the
+      // entity's own fields.
+      const { diagramId } = finding.missingDiagram
+      rows.push({
+        ...base, id: `repoint|${workspace}|${intentKey}|@${diagramId}|r${finding.revision}|${valueFingerprint(finding.missingDiagram)}|${session}`,
+        path: [MISSING_DIAGRAM_PATH, finding.id, diagramId], reason: MISSING_DIAGRAM_REASON,
+        lateValue: finding.missingDiagram, currentValueAtForward: null,
+      })
+      continue
+    }
+    if (finding.member) {
+      // One row per member and diagram.
+      const { diagramId, list } = finding.member
+      rows.push({
+        ...base, id: `repoint|${workspace}|${intentKey}|#${diagramId}|r${finding.revision}|${valueFingerprint(finding.member)}|${session}`,
+        path: [MEMBER_PATH, finding.id, diagramId, list], reason: MEMBER_REASON,
+        lateValue: finding.member, currentValueAtForward: null,
+      })
+      continue
     }
     if (finding.deleted) {
       rows.push({

@@ -55,7 +55,7 @@
 import { clonePlain, isAtomicSchema, reconcileKey, schemaOfKey, type ReconcileSchema } from './reconcile'
 import { DIAGRAM_DOC_SCHEMA } from './knownKeys'
 import { isValidOrderKey } from '../flows/stepOrder'
-import { LOWER_ROUTING_FIELDS_2D, LOWER_ROUTING_FIELDS_3D } from '../diagrams/lowerRouting'
+import { LOWER_ROUTING_FIELDS_3D, valueCopiedTo3d } from '../diagrams/lowerRouting'
 
 /** One member's recorded presence; a fresh object per note (see `settle`). */
 export interface MemberMark { readonly present: boolean }
@@ -225,7 +225,7 @@ function withoutRoutingForkCopies(previous: Plain, next: Plain): Plain {
     let trimmed: Plain | null = null
     LOWER_ROUTING_FIELDS_3D.forEach((field, index) => {
       if (before[field] !== undefined || entry[field] === undefined) return
-      if (!deepEqual(entry[field], entry[LOWER_ROUTING_FIELDS_2D[index]])) return
+      if (!deepEqual(entry[field], valueCopiedTo3d(pair, entry, index))) return
       trimmed ??= { ...entry }
       delete trimmed[field]
     })

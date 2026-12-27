@@ -1,0 +1,4 @@
+{
+  "error" : "Unexpected tokens (expected: name, description, properties, !docs, !decisions, !identifiers, !impliedRelationships, model, views, configuration) at line 3 of <corpus>/upstream/unexpected-tokens-in-workspace.dsl: softwareSystem \"Name\"",
+  "line" : 3
+}

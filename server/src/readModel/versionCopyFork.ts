@@ -65,6 +65,7 @@
 import * as A from '@automerge/automerge'
 import { createHash } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
+import { spreadRoutes } from '../routeFields.js'
 import type { Queryable } from './types.js'
 
 export type LazyForkOutcome = 'forked' | 'not-lazy' | 'lost'
@@ -77,7 +78,7 @@ export function diagramDocFromRow(row: Record<string, unknown>): Record<string, 
   void docUrl
   void shapeCount
   const map = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? value : {}
-  return {
+  return spreadRoutes({
     ...body,
     objectIds: Array.isArray(body.objectIds) ? body.objectIds : [],
     connectionIds: Array.isArray(body.connectionIds) ? body.connectionIds : [],
@@ -86,7 +87,7 @@ export function diagramDocFromRow(row: Record<string, unknown>): Record<string, 
     flows: map(body.flows),
     comments: map(body.comments),
     checkpoints: Array.isArray(body.checkpoints) ? body.checkpoints : [],
-  }
+  })
 }
 
 const isMissingRelation = (error: unknown): boolean => (error as { code?: string } | null)?.code === '42P01'

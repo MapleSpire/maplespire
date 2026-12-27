@@ -414,6 +414,28 @@ suite('compactToSnapshot (G4-16f, real PostgreSQL)', () => {
     } finally { await db.teardown() }
   })
 
+  it('its own key holds a change the document lacks, or bytes that do not decode: nothing is written over it', async () => {
+    const db = await database('own_key')
+    try {
+      const { writer, handle, documentId } = await writtenShard(db, 2)
+      const doc = handle.doc()!
+      const step1 = A.change(A.clone(doc), (d) => { d.objects.o2!.name = 'one' })
+      const step2 = A.change(A.clone(step1), (d) => { d.objects.o2!.name = 'two' })
+      // The heads of `doc`, so its key; and a change waiting for `step1`.
+      const waiting = Buffer.concat([A.save(doc), A.saveSince(step2, A.getHeads(step1))])
+      const key = snapshotStorageKey(documentId, A.getHeads(doc)).join('/')
+      const adapter = new PostgresStorageAdapter({ db: db.pool, durableHeadsMemo: null })
+      for (const held of [waiting, waiting.subarray(0, 40)]) {
+        await db.pool.query(`INSERT INTO automerge_storage (key, data) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data`, [key, held])
+        const before = (await db.pool.query('SELECT key, data FROM automerge_storage ORDER BY key')).rows
+        expect(before.length).toBeGreaterThan(1)
+        expect(await adapter.compactToSnapshot(documentId, doc)).toMatchObject({ outcome: 'skipped', reason: 'own-key-not-covered' })
+        expect((await db.pool.query('SELECT key, data FROM automerge_storage ORDER BY key')).rows).toEqual(before)
+      }
+      await writer.shutdown()
+    } finally { await db.teardown() }
+  })
+
   it('skips: one snapshot already, a missing dependency (nothing remembered), no rows', async () => {
     const db = await database('skips')
     try {

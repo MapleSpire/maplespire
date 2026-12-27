@@ -26,7 +26,7 @@ import { mapWorkspace } from '../structurizr/mapper'
 import { strategiesFor } from './elk/elkConfig'
 import { trimLayoutContext, type LayoutContext, type LayoutSolution } from './graph'
 import type { LayoutJob, LayoutJobAnswer, LayoutJobMessage } from './layoutRunner'
-import saoe from '../structurizr/fixtures/saoe.dsl?raw'
+import pret from '../structurizr/fixtures/pret.dsl?raw'
 
 const mock = vi.hoisted(() => ({ run: null as null | ((job: LayoutJob) => Promise<unknown>) }))
 vi.mock('./layoutRunner', async (importActual) => ({
@@ -59,7 +59,7 @@ async function viaScope(job: LayoutJob): Promise<LayoutSolution | null> {
 }
 
 let n = 0
-const model = mapWorkspace(parseWorkspace(saoe), { idFactory: () => `id${++n}` })
+const model = mapWorkspace(parseWorkspace(pret), { idFactory: () => `id${++n}` })
 const ctx: LayoutContext = { objects: model.objects, connections: model.connections, groups: model.groups }
 const view = (name: string) => model.diagrams.find((d) => d.name === name)!
 

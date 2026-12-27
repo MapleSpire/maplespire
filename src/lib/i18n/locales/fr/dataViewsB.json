@@ -16,7 +16,12 @@
         "component": "Composant"
       },
       "rowMenu": {
-        "duplicate": "Dupliquer"
+        "duplicate": "Dupliquer",
+        "add": {
+          "app": "Ajouter une appli",
+          "store": "Ajouter un stockage",
+          "component": "Ajouter un composant"
+        }
       },
       "dropHint": "Déposer sur un objet compatible",
       "rootDropHint": "Déposer ici pour remettre à la racine",

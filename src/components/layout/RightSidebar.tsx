@@ -98,7 +98,7 @@ import { FieldRow } from './FieldRow'
 import { ContainsField, UsageFields } from './EntityUsageFields'
 import { OverrideFieldMarkers } from './EpochOverrideMarkers'
 import { TagPicker } from '../tags/TagPicker'
-import { resolveLowerRouting } from '../../lib/diagrams/lowerRouting'
+import { resolveConnectionRouting } from '../../lib/diagrams/lowerRouting'
 import {
   assignTechnologyUsage,
   assignTechnologyUsages,
@@ -313,8 +313,11 @@ export function RightSidebar() {
   useEffect(() => {
     if (!connSeamId) return
     let cancelled = false
+    // The lookup may go to the server; a selection that moves on
+    // aborts its request instead of leaving it in flight.
+    const abandoned = new AbortController()
     void getModelQuery()
-      .connection(connSeamId)
+      .connection(connSeamId, abandoned.signal)
       .then((c) => {
         if (cancelled) return
         setSeamConn({ id: connSeamId, conn: c })
@@ -323,15 +326,22 @@ export function RightSidebar() {
       })
     return () => {
       cancelled = true
+      abandoned.abort()
     }
   }, [connSeamId, indexVersion])
   const selectedRawConnection =
     selectedConnectionFromStore ?? (seamConn && seamConn.id === connSeamId ? seamConn.conn : undefined)
-  // As drawn on this diagram: a lower's routing (shape, anchor lock) is the
-  // diagram's `lowerRouting`, not the shared lower object's.
+  // As drawn on this diagram: a line's routing (shape, anchor lock) is the
+  // diagram's `lowerRouting`, not the shared connection's.
   const selectedConnection = selectedRawConnection
-    ? resolveLowerRouting(selectedRawConnection, currentDiagram?.lowerRouting)
+    ? resolveConnectionRouting(selectedRawConnection, currentDiagram?.lowerRouting)
     : undefined
+
+  // The line's shape and anchor lock belong to a diagram. Offered only where the
+  // diagram that would be changed is on screen and draws the line: from Model
+  // Connections or Dependencies they would silently edit the last one opened.
+  const routeEditable = currentView === 'diagram' && selectedConnection !== undefined
+    && (selectedConnection.kind === 'lower' || (currentDiagram?.connectionIds.includes(selectedConnection.id) ?? false))
 
   // The selected connection's endpoint objects can be off-window too, so resolve
   // their names through the seam (the Sender/Receiver fields otherwise show Unknown).
@@ -919,7 +929,7 @@ export function RightSidebar() {
             <FieldRow label={t('layoutNav.rightSidebar.field.direction')}>
               <span className="text-[12px] text-fg-secondary">{t('layoutNav.rightSidebar.outgoing')}</span>
             </FieldRow>
-            <FieldRow label={t('layoutNav.rightSidebar.field.shape')}>
+            {routeEditable && <FieldRow label={t('layoutNav.rightSidebar.field.shape')}>
               {(() => {
                 const effectiveShape: ConnectionShape = selectedConnection.shape ?? 'curved'
                 const shapeLabels: Record<'curved' | 'straight', string> = {
@@ -950,7 +960,7 @@ export function RightSidebar() {
                   </div>
                 )
               })()}
-            </FieldRow>
+            </FieldRow>}
             <FieldRow label={t('layoutNav.rightSidebar.field.line')}>
               {(() => {
                 const lineStyle = selectedConnection.type ?? 'solid'
@@ -1000,7 +1010,7 @@ export function RightSidebar() {
               })()}
             </FieldRow>
             <UsageFields kind="connection" id={selectedConnection.id} />
-            <FieldRow label={t('layoutNav.rightSidebar.field.anchorLock')}>
+            {routeEditable && <FieldRow label={t('layoutNav.rightSidebar.field.anchorLock')}>
               <button
                 data-testid="connection-anchor-lock"
                 onClick={() =>
@@ -1019,7 +1029,7 @@ export function RightSidebar() {
               >
                 {selectedConnection.lockedToAnchors ? t('layoutNav.rightSidebar.locked') : t('layoutNav.rightSidebar.unlocked')}
               </button>
-            </FieldRow>
+            </FieldRow>}
 
             <SectionHeader
               title={t('layoutNav.rightSidebar.section.detailedDescription')}
@@ -3222,7 +3232,7 @@ function DiagramSettingsPanel() {
 
   const animationsEnabled = currentDiagram?.connectionAnimationsEnabled ?? true
   const highlightStyle = currentDiagram?.connectionHighlightStyle ?? 'traveling-dot'
-  const defaultConnectionShape = currentDiagram?.defaultConnectionShape ?? 'curved'
+  const defaultConnectionShape = currentDiagram?.defaultConnectionShape ?? 'auto'
   const readonly = currentDiagram?.readonly ?? false
 
   const setAnimationsEnabled = (enabled: boolean) => {
@@ -3250,7 +3260,7 @@ function DiagramSettingsPanel() {
     }
   }
 
-  const setDefaultConnectionShape = (shape: ConnectionShape) => {
+  const setDefaultConnectionShape = (shape: ConnectionShape | undefined) => {
     if (currentDiagram) {
       updateDiagram(currentDiagram.id, { defaultConnectionShape: shape })
     }
@@ -3354,10 +3364,11 @@ function DiagramSettingsPanel() {
             {t('layoutNav.rightSidebar.diagramSettings.defaultShapeHint')}
           </p>
           <div className="inline-flex w-full rounded-md border border-line overflow-hidden">
-            {(['curved', 'straight'] as const).map((shape, i) => (
+            {(['auto', 'curved', 'straight'] as const).map((shape, i) => (
               <button
                 key={shape}
-                onClick={() => setDefaultConnectionShape(shape)}
+                aria-pressed={defaultConnectionShape === shape}
+                onClick={() => setDefaultConnectionShape(shape === 'auto' ? undefined : shape)}
                 disabled={readonly}
                 className={cn(
                   'flex-1 px-2.5 py-1.5 text-[12px] capitalize transition-colors disabled:opacity-50',
@@ -3367,7 +3378,7 @@ function DiagramSettingsPanel() {
                     : 'bg-surface-100 text-fg-muted hover:text-fg-secondary'
                 )}
               >
-                {shape === 'curved' ? t('layoutNav.rightSidebar.shape.curved') : t('layoutNav.rightSidebar.shape.straight')}
+                {t(`layoutNav.rightSidebar.shape.${shape}`)}
               </button>
             ))}
           </div>

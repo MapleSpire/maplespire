@@ -289,6 +289,7 @@ export function buildAiSdkTools(ctx: AiToolCtx, landscapeWrite: boolean): ToolSe
 /** What a turn gives the model: the tools it may call and the prompt that
  * recommends them, from ONE answer about the caller's landscape rights. */
 async function agentSurface(ctx: AiToolCtx, uiContext?: AiUiContext): Promise<{ tools: ToolSet; system: string }> {
+  ctx.session.startMessage()
   const landscapeWrite = await offersLandscapeWrite(ctx)
   return { tools: buildAiSdkTools(ctx, landscapeWrite), system: await buildSystemPrompt(ctx, uiContext, landscapeWrite) }
 }

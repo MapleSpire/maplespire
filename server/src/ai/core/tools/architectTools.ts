@@ -16,8 +16,10 @@ import { z } from 'zod'
 import { defineAiTool, type AiToolDef } from '../toolRegistry.js'
 import { AiToolError } from '../toolContext.js'
 import {
-  upsertModelEntities, upsertInlineEntities, createDiagramDoc, newEntityId, updateDiagramDoc,
+  createModelEntities, writeInlineEntities, createDiagramDoc, updateDiagramDoc, diagramFields,
+  type CreateDiagramInput,
 } from '../modelOps.js'
+import { operationIdParam, runOperation } from '../operations.js'
 import { nextPlacements } from './writeTools.js'
 import {
   objects, domains,
@@ -92,8 +94,9 @@ export const architectTools: AiToolDef[] = [
       })).optional(),
       diagramId: z.string().optional()
         .describe('Existing context diagram to place the actors and systems on, instead of creating a new one'),
+      operationId: operationIdParam,
     }),
-    execute: async (ctx, input) => {
+    execute: (ctx, input) => runOperation(ctx, 'create_architecture', input, async (op) => {
       const m = await ctx.session.snapshot()
       const warnings: string[] = []
 
@@ -118,7 +121,7 @@ export const architectTools: AiToolDef[] = [
         if (payloadNames.has(key)) {
           throw new AiToolError(`duplicate name "${name}" in the payload — every actor/system/container/component name must be unique so connections can reference them`, 400)
         }
-        const id = newEntityId()
+        const id = op.id('objects', key)
         payloadNames.set(key, { id, kind })
         return id
       }
@@ -127,6 +130,7 @@ export const architectTools: AiToolDef[] = [
       const existingByName = new Map<string, string[]>()
       for (const o of Object.values(objects(m))) {
         const key = (o.name ?? '').trim().toLowerCase()
+        if (op.owns('objects', key, o.id)) continue
         existingByName.set(key, [...(existingByName.get(key) ?? []), o.id])
       }
 
@@ -140,11 +144,11 @@ export const architectTools: AiToolDef[] = [
         const cached = domainIdByName.get(key)
         if (cached) return cached
         const existing = Object.values(domains(m)).find((d) => (d.name ?? '').toLowerCase() === key)
-        if (existing) {
+        if (existing && !op.owns('domains', key, existing.id)) {
           domainIdByName.set(key, existing.id)
           return existing.id
         }
-        const id = newEntityId()
+        const id = op.id('domains', key)
         newDomains[id] = {
           id,
           name: name.trim(),
@@ -271,7 +275,7 @@ export const architectTools: AiToolDef[] = [
           throw new AiToolError(`connection "${conn.from}" → "${conn.to}" links a parent to its own child — nesting already expresses containment`, 400)
         }
         plannedConnections.push({
-          id: newEntityId(),
+          id: op.id('connections', String(plannedConnections.length)),
           fromId,
           toId,
           label: conn.label,
@@ -282,19 +286,28 @@ export const architectTools: AiToolDef[] = [
 
       // ── Write phase (validation passed — nothing above mutated state) ────
       if (Object.keys(newDomains).length) {
-        await upsertInlineEntities(ctx.repo, ctx.rootUrl, 'domains', newDomains)
+        await writeInlineEntities(ctx.repo, ctx.rootUrl, 'domains', ctx.session.created('domains', await op.missing('domains', newDomains)))
       }
       const objectUpserts: Record<string, unknown> = {}
       for (const p of planned) objectUpserts[p.entity.id] = p.entity
-      await upsertModelEntities(ctx.repo, ctx.rootUrl, 'objects', objectUpserts, ctx.workspace)
+      await createModelEntities(ctx.repo, ctx.rootUrl, 'objects', ctx.session.created('objects', await op.missing('objects', objectUpserts)), ctx.workspace)
       if (plannedConnections.length) {
         const connUpserts: Record<string, unknown> = {}
         for (const c of plannedConnections) connUpserts[c.id] = c
-        await upsertModelEntities(ctx.repo, ctx.rootUrl, 'connections', connUpserts, ctx.workspace)
+        await createModelEntities(ctx.repo, ctx.rootUrl, 'connections', ctx.session.created('connections', await op.missing('connections', connUpserts)), ctx.workspace)
       }
       // Auto-diagrams: context (systems + actors) + one container view per
       // system that has containers. The client's auto-layout can prettify.
       const diagrams: { id: string; name: string; type: string }[] = []
+      const createDiagram = async (key: string, diagram: CreateDiagramInput): Promise<string> => {
+        const id = op.id('diagrams', key)
+        const isMissing = Object.keys(await op.missing('diagrams', { [id]: true })).length > 0
+        if (isMissing) {
+          ctx.session.created('diagrams', { [id]: diagramFields({ ...diagram }, diagram.layouts) })
+          await createDiagramDoc(ctx.repo, ctx.rootUrl, { ...diagram, id }, ctx.workspace)
+        }
+        return id
+      }
       const contextIds = [...systemIds, ...actorIds]
       const contextSet = new Set(contextIds)
       const contextConns = plannedConnections
@@ -310,6 +323,8 @@ export const architectTools: AiToolDef[] = [
             .filter((c) => shown.has(c.fromId) && shown.has(c.toId))
             .map((c) => c.id),
           layoutUpserts: nextPlacements(m, input.diagramId, contextIds),
+          keepLayouts: op.replay,
+          session: ctx.session,
         })
         if (!placed) {
           // The model is written; only the placement failed. Say so instead of
@@ -320,13 +335,13 @@ export const architectTools: AiToolDef[] = [
         }
       } else {
         const contextName = 'System context'
-        const contextId = await createDiagramDoc(ctx.repo, ctx.rootUrl, {
+        const contextId = await createDiagram('context', {
           name: contextName,
           type: 'context',
           objectIds: contextIds,
           connectionIds: contextConns,
           layouts: grid(contextIds),
-        }, ctx.workspace)
+        })
         diagrams.push({ id: contextId, name: contextName, type: 'context' })
       }
 
@@ -339,14 +354,14 @@ export const architectTools: AiToolDef[] = [
           .filter((c) => memberSet.has(c.fromId) && memberSet.has(c.toId))
           .map((c) => c.id)
         const name = `${sys.name} containers`
-        const id = await createDiagramDoc(ctx.repo, ctx.rootUrl, {
+        const id = await createDiagram(sysId, {
           name,
           type: 'container',
           parentObjectId: sysId,
           objectIds: containerIds,
           connectionIds: connIds,
           layouts: grid(containerIds),
-        }, ctx.workspace)
+        })
         diagrams.push({ id, name, type: 'container' })
       }
 
@@ -366,6 +381,6 @@ export const architectTools: AiToolDef[] = [
         ...(warnings.length ? { warnings } : {}),
         next: 'Run validate_architecture and audit_model_completeness, fix any findings in this content, then summarize.',
       }
-    },
+    }),
   }),
 ]

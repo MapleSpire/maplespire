@@ -49,7 +49,7 @@ function sources(dir: string): string[] {
 
 const importersOf = (module: string) => sources(SRC)
   .filter((path) => new RegExp(`from '(?:\\.{1,2}/)+(?:[A-Za-z]+/)?${module}\\.js'`).test(readFileSync(path, 'utf8')))
-  .map((path) => relative(SRC, path))
+  .map((path) => relative(SRC, path).replaceAll('\\', '/'))
   .sort()
 
 describe('the summary version copy — the copy job is never on the takeover, recovery or request path', () => {
@@ -62,7 +62,9 @@ describe('the summary version copy — the copy job is never on the takeover, re
   it('the request half is what the route path imports — it reaches no writer of the job', () => {
     // `draft/applyMerge.ts` is on the merge ROUTE's path: it reads
     // the request half's `preparing` status, and reaches no writer of the job.
-    expect(importersOf('versionCopyRequest')).toEqual(['draft/applyMerge.ts', 'draft/deepDraft.ts', 'landscapes.ts', 'maintenance/versionCopyQueue.ts', 'readModel/versionCopy.ts'])
+    // `import/importQueue.ts` is on the import queue's path: it reads
+    // the request half's `preparing` status, and reaches no writer of the job.
+    expect(importersOf('versionCopyRequest')).toEqual(['draft/applyMerge.ts', 'draft/deepDraft.ts', 'import/importQueue.ts', 'landscapes.ts', 'maintenance/versionCopyQueue.ts', 'readModel/versionCopy.ts'])
     const request = readFileSync(join(SRC, 'readModel', 'versionCopyRequest.ts'), 'utf8')
     expect(request).not.toMatch(/staticColdBuild|versionCopy\.js'/)
   })

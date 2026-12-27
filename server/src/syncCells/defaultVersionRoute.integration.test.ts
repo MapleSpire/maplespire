@@ -244,7 +244,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the default version change is placed on the
     const answer = await makeDefault('relay', id, v2)
     expect(answer).toEqual({ status: 200, route: 'proxied', body: { success: true } })
     expect(await currentDefault(id)).toBe(v2)
-    expect(announced).toEqual([{ landscapeId: id, previousVersionId: v1, versionId: v2, cell: 'owner' }])
+    expect(announced).toEqual([{ landscapeId: id, previousVersionId: v1, versionId: v2, confirmed: true, cell: 'owner' }])
   })
 
   it('the owner holds its row on the CELL’s pool, and a durable row gone to another refuses the change', async () => {
@@ -283,7 +283,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the default version change is placed on the
     const { id, v1, v2 } = await landscape()
     const answer = await makeDefault('owner', id, v2)
     expect(answer).toMatchObject({ status: 200, route: 'owner' })
-    expect(announced).toEqual([{ landscapeId: id, previousVersionId: v1, versionId: v2, cell: 'owner' }])
+    expect(announced).toEqual([{ landscapeId: id, previousVersionId: v1, versionId: v2, confirmed: true, cell: 'owner' }])
   })
 
   it('and the other way round: a default held by the other cell is changed there', async () => {
@@ -296,7 +296,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the default version change is placed on the
     announced.length = 0
     const answer = await makeDefault('owner', id, v2)
     expect(answer).toMatchObject({ status: 200, route: 'proxied' })
-    expect(announced).toEqual([{ landscapeId: id, previousVersionId: far, versionId: v2, cell: 'relay' }])
+    expect(announced).toEqual([{ landscapeId: id, previousVersionId: far, versionId: v2, confirmed: true, cell: 'relay' }])
     expect(await currentDefault(id)).toBe(v2)
   })
 
@@ -306,7 +306,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the default version change is placed on the
     const { id, v1, far } = await landscape()
     const answer = await makeDefault('relay', id, far)
     expect(answer).toMatchObject({ status: 200, route: 'proxied' })
-    expect(announced).toEqual([{ landscapeId: id, previousVersionId: v1, versionId: far, cell: 'owner' }])
+    expect(announced).toEqual([{ landscapeId: id, previousVersionId: v1, versionId: far, confirmed: true, cell: 'owner' }])
   })
 
   it('Owner decision: a draft never becomes the default, by the PUT or the tool, from either cell — 409, merge first, nothing moves', async () => {
@@ -339,7 +339,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the default version change is placed on the
       expect(answer.status, cell).toBe(200)
       expect(await currentDefault(id), cell).toBe(v2)
       // Placed on the draft being left, which `relay` holds.
-      expect(announced, cell).toEqual([{ landscapeId: id, previousVersionId: draft, versionId: v2, cell: 'relay' }])
+      expect(announced, cell).toEqual([{ landscapeId: id, previousVersionId: draft, versionId: v2, confirmed: true, cell: 'relay' }])
     }
   })
 
@@ -380,7 +380,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the default version change is placed on the
       landscapeId: id, versionId: draft, input: { versionId: v2 },
     })
     expect(answer).toMatchObject({ status: 200, route: 'proxied', body: { result: { defaultVersionId: v2 } } })
-    expect(announced).toEqual([{ landscapeId: id, previousVersionId: v1, versionId: v2, cell: 'owner' }])
+    expect(announced).toEqual([{ landscapeId: id, previousVersionId: v1, versionId: v2, confirmed: true, cell: 'owner' }])
   })
 
   it('the AI tool repairs a default no cell can hold, where it landed', async () => {

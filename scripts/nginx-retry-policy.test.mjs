@@ -33,10 +33,10 @@ const memberC = 'server sync-cell-c:3001 resolve max_fails=0;'
 const shippedFixture = [
   'map $http_upgrade $connection_upgrade { default upgrade; "" close; }',
   'server {',
-  'location /api/ { proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT}; }',
-  'location = /mcp { proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT}/mcp; }',
-  'location ^~ /.well-known/oauth- { proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT}; }',
-  'location = /automerge { proxy_pass http://${SYNC_WS_HOST}:${SYNC_WS_PORT}/automerge; }',
+  'location /api/ { proxy_pass http://standalone:3001; }',
+  'location = /mcp { proxy_pass http://standalone:3001/mcp; }',
+  'location ^~ /.well-known/oauth- { proxy_pass http://standalone:3001; }',
+  'location = /automerge { proxy_pass http://standalone:3010/automerge; }',
   '}',
 ].join('\n')
 const sourceFor = ({ members = [memberA, memberB], directives = `${policy} ${budget}`, name = 'sync_cells', locations } = {}) => `
@@ -117,6 +117,17 @@ for (const timeout of ['5s', '5000ms', '5']) {
   })
 }
 
+test('only the location of the writes sent once may switch the second try off', () => {
+  const location = (name) => sourceFor({ directives: `${policy} ${budget}` }).replace(/(\n\s*)location /, `$1location ${name} { proxy_next_upstream off; proxy_pass http://sync_cells; }$1location `)
+  accepted(inspect(location('@once')))
+  rejected(inspect(location('/x')), 'MISSING_RETRY_REASON')
+})
+
+test('a count of 0 is no cap, and the only one accepted', () => {
+  accepted(inspect(sourceFor({ directives: `${policy} ${budget} proxy_next_upstream_tries 0;` })))
+  for (const count of ['1', '3', '00', '0 0']) rejected(inspect(sourceFor({ directives: `${policy} ${budget} proxy_next_upstream_tries ${count};` })), 'POOL_TRIES')
+})
+
 test('non_idempotent is forbidden even when every required retry reason is present', () => {
   rejected(inspect(sourceFor({ directives: `${policy.replace(';', ' non_idempotent;')} ${budget}` })), 'NON_IDEMPOTENT')
 })
@@ -191,24 +202,38 @@ for (const directives of [
   })
 }
 
-test('the single-member owner-aware WebSocket upstream is inventoried without the REST retry policy', () => {
-  const source = sourceFor().replace('server {', `
-    upstream owner_aware_ws_router { server sync-ws-router:3010; }
-    server { location = /automerge { proxy_pass http://owner_aware_ws_router/automerge; }
-  `)
-  const report = inspect(source)
-  accepted(report)
-  const ws = report.pools.find(pool => pool.name === 'owner_aware_ws_router')
-  assert.equal(ws.required, false)
-  assert.equal(ws.consumers.length, 1)
+const routerA = 'server sync-ws-router:3010 resolve max_fails=1 fail_timeout=10s;'
+const routerB = 'server sync-ws-router-b:3010 resolve max_fails=1 fail_timeout=10s;'
+const routerPolicy = 'proxy_next_upstream error timeout;'
+const routers = (overrides = {}) => sourceFor({ name: 'sync_routers', members: [routerA, routerB], directives: `${routerPolicy} ${budget}`, ...overrides })
+
+test('a group of routers is retried on error and timeout, in the same budget', () => {
+  accepted(inspect(routers()))
+  accepted(inspect(routers({ members: ['server maplespire-sync-ws-router.lab.svc.cluster.local:3010;'] })))
+  rejected(inspect(routers({ directives: routerPolicy })), 'RETRY_TIME_BUDGET')
+  rejected(inspect(routers({ directives: `proxy_next_upstream error; ${budget}` })), 'MISSING_RETRY_REASON')
+  rejected(inspect(routers({ directives: `proxy_next_upstream error timeout non_idempotent; ${budget}` })), 'NON_IDEMPOTENT')
 })
 
-test('adding a second WebSocket upstream member activates the same pool rule', () => {
-  const source = sourceFor().replace('server {', `
-    upstream owner_aware_ws_router { server sync-ws-router:3010; server other-router:3010; }
-    server { location = /automerge { proxy_pass http://owner_aware_ws_router/automerge; }
-  `)
-  rejected(inspect(source), 'RETRY_TIME_BUDGET')
+for (const reason of ['http_502', 'http_503', 'http_504', 'invalid_header']) {
+  test(`${reason} from a router is its answer, not its failure`, () => {
+    rejected(inspect(routers({ directives: `proxy_next_upstream error timeout ${reason}; ${budget}` })), 'ROUTER_RETRY_REASON')
+  })
+}
+
+test('the policy of the routers cannot be borrowed for cells, by the name or by a member', () => {
+  rejected(inspect(sourceFor({ directives: `${routerPolicy} ${budget}` })), 'MISSING_RETRY_REASON')
+  rejected(inspect(routers({ members: [memberA, memberB] })), 'NOT_A_ROUTER')
+  rejected(inspect(routers({ members: [routerA, memberA] })), 'NOT_A_ROUTER')
+  rejected(inspect(routers({ name: 'edge_http', members: [routerA, 'server api:3001;'] }), shippedFile), 'NOT_A_ROUTER')
+})
+
+test('the servers of the delivered template are the ones the script writes, each in its group', () => {
+  const template = (http, ws) => `upstream edge_http { server ${http}; } upstream edge_ws { server ${ws}; } server { ${routerPolicy} ${budget}
+    location /api/ { proxy_pass http://edge_http; } location = /automerge { proxy_pass http://edge_ws/automerge; } }`
+  accepted(inspect(template('${EDGE_HTTP_SERVERS}', '${EDGE_WS_SERVERS}'), shippedFile))
+  rejected(inspect(template('${EDGE_WS_SERVERS}', '${EDGE_HTTP_SERVERS}'), shippedFile), 'UNRESOLVED_MEMBER')
+  rejected(inspect(template('${EDGE_HTTP_SERVERS}', '${EDGE_WS_SERVERS}')), 'UNRESOLVED_MEMBER')
 })
 
 test('comments and quoted data cannot fabricate a tries directive or terminate a block', () => {
@@ -251,7 +276,7 @@ for (const malformed of [
 }
 
 test('deleting or renaming the required pool cannot make the bench gate vacuous', () => {
-  rejected(inspect(sourceFor({ name: 'other_cells' })), 'MISSING_SYNC_CELLS')
+  rejected(inspect(sourceFor({ name: 'other_cells' })), 'MISSING_POOL')
 })
 
 test('deleting all members is refused even when the consumer has a healthy policy', () => {
@@ -293,10 +318,9 @@ test('tries is forbidden anywhere in the bench, including an unrelated location'
   rejected(inspect(sourceFor().replace('server {', 'server { location /standalone { proxy_pass http://host:3001; proxy_next_upstream_tries 2; }')), 'FORBIDDEN_TRIES')
 })
 
-test('the delivered endpoint template syntax does not create fake Nginx blocks', () => {
-  const report = inspect(shippedFixture, shippedFile)
-  accepted(report)
-  assert.equal(report.externalTargets.filter(target => target.kind === 'deployment-endpoint-template').length, 4)
+test('a delivered location cannot go around the groups to a host of its own', () => {
+  accepted(inspect(shippedFixture, shippedFile))
+  rejected(inspect(shippedFixture.replace('standalone:3001', '${BACKEND_HOST}:${BACKEND_PORT}'), shippedFile), 'UNRESOLVED_TARGET')
 })
 
 for (const position of ['first', 'middle', 'last']) {
@@ -307,7 +331,7 @@ for (const position of ['first', 'middle', 'last']) {
       const directives = `${policy} ${shape === 'no-budget' ? '' : budget} ${shape === 'tries' ? 'proxy_next_upstream_tries 2;' : ''}`
       const source = `upstream future_cells { ${members.join('\n')} }\n` + shippedFixture.replace(
         'location /api/ {', `location /api/ { ${directives}`,
-      ).replace('proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT};', 'proxy_pass http://future_cells;')
+      ).replace('proxy_pass http://standalone:3001;', 'proxy_pass http://future_cells;')
       const report = inspect(source, shippedFile)
       if (shape === 'healthy') accepted(report)
       else rejected(report, shape === 'tries' ? 'POOL_TRIES' : 'RETRY_TIME_BUDGET')
@@ -325,7 +349,7 @@ test('an unconsumed future delivered pool fails rather than passing vacuously', 
 test('every delivered named upstream requires the policy even with one DNS server entry', () => {
   const source = `upstream future_dns_cells { server api.service.local:3001 resolve; }\n` + shippedFixture.replace(
     'location /api/ {', `location /api/ { ${policy} ${budget}`,
-  ).replace('proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT};', 'proxy_pass http://future_dns_cells;')
+  ).replace('proxy_pass http://standalone:3001;', 'proxy_pass http://future_dns_cells;')
   const report = inspect(source, shippedFile)
   accepted(report)
   assert.equal(report.pools[0].members.length, 1)
@@ -341,7 +365,7 @@ for (const [label, directives, code] of [
   test(`a delivered pool with one DNS server entry rejects ${label}`, () => {
     const source = `upstream future_dns_cells { server api.service.local:3001 resolve; }\n` + shippedFixture.replace(
       'location /api/ {', `location /api/ { ${directives}`,
-    ).replace('proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT};', 'proxy_pass http://future_dns_cells;')
+    ).replace('proxy_pass http://standalone:3001;', 'proxy_pass http://future_dns_cells;')
     rejected(inspect(source, shippedFile), code)
   })
 }
@@ -369,7 +393,7 @@ test('the two-file entry point accepts a healthy future delivered pool while rea
   const reads = []
   const futureSource = `upstream future_cells { ${memberA} ${memberB} ${memberC} }\n` + shippedFixture.replace(
     'location /api/ {', `location /api/ { ${policy} ${budget}`,
-  ).replace('proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT};', 'proxy_pass http://future_cells;')
+  ).replace('proxy_pass http://standalone:3001;', 'proxy_pass http://future_cells;')
   const report = inspectNginxRetryFiles({ root, read: (file, encoding) => {
     reads.push(file)
     return file === resolve(root, shippedFile) ? futureSource : readFileSync(file, encoding)
@@ -380,14 +404,17 @@ test('the two-file entry point accepts a healthy future delivered pool while rea
   assert.equal(report.files[1].pools[0].members.length, 3)
   assert.equal(report.files[1].pools[0].consumers.length, 1)
   assert.equal(report.files[1].externalTargets.length, 3)
-  assert.ok(report.files[0].pools.find(pool => pool.name === 'sync_cells').consumers.length > 0)
+  assert.ok(report.files[0].pools.find(pool => pool.name === 'sync_routers').consumers.length > 0)
 })
 
 test('the two real Nginx files satisfy the retry policy', () => {
   const report = inspectNginxRetryFiles()
   assert.equal(report.ok, true, JSON.stringify(report))
   assert.deepEqual(report.files.map(file => file.file), NGINX_RETRY_FILES)
-  assert.ok(report.files[0].pools.some(pool => pool.name === 'sync_cells' && pool.members.length > 0 && pool.consumers.length > 0))
+  assert.deepEqual(report.files[0].pools.map(pool => [pool.name, pool.members.length, pool.consumers.length]), [['sync_routers', 2, 4]])
+  assert.deepEqual(report.files[1].pools.map(pool => [pool.name, pool.consumers.length]), [['edge_http', 5], ['edge_ws', 1]])
+  // No door of the shipped image goes anywhere else.
+  assert.deepEqual(report.files.flatMap(file => file.externalTargets), [])
 })
 
 test('the command-line entry point actually inspects both real sources and publishes its result', () => {
@@ -397,5 +424,5 @@ test('the command-line entry point actually inspects both real sources and publi
   const report = JSON.parse(stdout)
   assert.equal(report.ok, true)
   assert.deepEqual(report.files.map(file => file.file), NGINX_RETRY_FILES)
-  assert.equal(report.files[0].pools.find(pool => pool.name === 'sync_cells').required, true)
+  assert.equal(report.files[0].pools.find(pool => pool.name === 'sync_routers').required, true)
 })

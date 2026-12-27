@@ -2417,8 +2417,11 @@ async function evalSelectedDrag(bg, ap, id) {
   if (!src) return { error: 'no source handle' }
   const ends = () =>
     page.evaluate((id) => {
-      const c = window.__modelStore.getState().connections.find((k) => k.id === id)
-      return { fromId: c.fromId, toId: c.toId, fromAnchor: c.fromAnchor ?? null, toAnchor: c.toAnchor ?? null }
+      const state = window.__modelStore.getState()
+      const c = state.connections.find((k) => k.id === id)
+      // the anchors a drag writes are the diagram's, not the connection's
+      const route = state.diagrams.find((d) => d.id === state.currentDiagramId)?.lowerRouting?.[id] ?? null
+      return { fromId: c.fromId, toId: c.toId, route: JSON.stringify(route) }
     }, id)
   const before = await ends()
   // open board: nothing picks there (a group's plate is a drop target too —

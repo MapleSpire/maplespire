@@ -44,6 +44,9 @@ export interface ShareDiagram {
   /** The separate 3D-board placement layer (when the diagram has one) — the
    * viewer's 3D toggle resolves through it exactly like the editor. */
   layouts3d?: Record<string, { position: Position; size: Size }>
+  /** How this diagram routes its lines (`resolveConnectionRouting`). Without it
+   * the viewer would draw them with the shared connection's fallback route. */
+  lowerRouting?: Diagram['lowerRouting']
   sceneDecor?: Diagram['sceneDecor']
   /** Per-diagram internal/external. Baked at share time to the RESOLVED scope of
    * every object on the diagram (`bakeShareScopes`): the slice drops ancestors

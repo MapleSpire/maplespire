@@ -29,6 +29,37 @@
       "yours": "La vôtre",
       "current": "Actuelle (plus récente)",
       "when": "Remplacée {{date}}",
+      "heldDelete": {
+        "titleConnection": "Supprimer la connexion (suppression à confirmer)",
+        "changedConnection": "Vous avez supprimé cette connexion, mais elle a été modifiée ailleurs entre-temps. Réappliquer la supprime. Écarter la garde.",
+        "changed_zero": "Vous avez supprimé {{object}}, mais l’objet a été modifié ailleurs entre-temps. Réappliquer le supprime. Écarter le garde.",
+        "changed_one": "Vous avez supprimé {{object}}, mais l’objet a été modifié ailleurs entre-temps. Réappliquer le supprime avec la connexion qui y mène : {{connections}}. Écarter le garde.",
+        "changed_other": "Vous avez supprimé {{object}}, mais l’objet a été modifié ailleurs entre-temps. Réappliquer le supprime avec les {{count}} connexions qui y mènent : {{connections}}. Écarter le garde.",
+        "title": "Supprimer l’objet (suppression retenue)",
+        "body_zero": "Vous avez supprimé {{object}}. Plus aucune connexion n’y mène dans la nouvelle version. Réappliquer supprime {{object}}. Écarter le garde.",
+        "body_one": "Vous avez supprimé {{object}}. Dans la nouvelle version, une connexion y mène : {{connections}}. Réappliquer supprime {{object}} et cette connexion. Écarter garde {{object}}.",
+        "body_other": "Vous avez supprimé {{object}}. Dans la nouvelle version, {{count}} connexions y mènent : {{connections}}. Réappliquer supprime {{object}} et ces connexions. Écarter garde {{object}}."
+      },
+      "missingDiagram": {
+        "title": "Diagramme absent de cette version",
+        "body": "Gardé dans le modèle. Le diagramme « {{diagram}} », où vous l’aviez placé, n’existe pas dans cette version. Vous pouvez le placer sur un autre diagramme.",
+        "bodyUnnamed": "Gardé dans le modèle. Le diagramme où vous l’aviez placé n’existe pas dans cette version. Vous pouvez le placer sur un autre diagramme."
+      },
+      "member": {
+        "putOn": "Remettre sur le diagramme",
+        "takeOff": "Retirer du diagramme",
+        "taken-off": "Vous avez mis {{object}} sur le diagramme « {{diagram}} ». Dans cette version, quelqu’un l’en a retiré. Réappliquer l’y remet. Écarter le laisse en dehors.",
+        "put-back": "Vous avez retiré {{object}} du diagramme « {{diagram}} ». Dans cette version, quelqu’un l’y a remis. Réappliquer l’en retire ; il reste dans le modèle. Écarter l’y laisse.",
+        "connected": "Vous avez retiré {{object}} du diagramme « {{diagram}} ». Dans cette version, quelqu’un l’y a connecté. Réappliquer l’en retire ; il reste dans le modèle. Écarter l’y laisse.",
+        "contested": "Vous avez retiré {{object}} du diagramme « {{diagram}} » dans un onglet et l’y avez mis dans un autre. Il a été gardé. Réappliquer l’en retire ; il reste dans le modèle. Écarter l’y laisse.",
+        "unknown-copy-on": "Vous avez mis {{object}} sur le diagramme « {{diagram}} ». Il n’y est pas dans cette version, et nous ne pouvons pas dire si quelqu’un l’en a retiré. Réappliquer l’y met. Écarter le laisse en dehors.",
+        "unknown-copy-off": "Vous avez retiré {{object}} du diagramme « {{diagram}} ». Il y est encore dans cette version, et nous ne pouvons pas dire si quelqu’un l’y a remis. Réappliquer l’en retire ; il reste dans le modèle. Écarter l’y laisse.",
+        "end-off": "Vous avez mis {{object}} sur le diagramme « {{diagram}} ». Dans cette version, un de ses bouts n’est pas sur ce diagramme. Mettez d’abord ce bout sur le diagramme, puis la connexion.",
+        "entity-deleted": "Vous avez mis {{object}} sur le diagramme « {{diagram}} ». Dans cette version, quelqu’un l’a supprimé du modèle.",
+        "with_one": "Cette connexion quitte le diagramme avec lui et reste dans le modèle : {{connections}}.",
+        "with_other": "Ces {{count}} connexions quittent le diagramme avec lui et restent dans le modèle : {{connections}}.",
+        "done": "C’est déjà le cas sur le diagramme."
+      },
       "recreate": {
         "objects": "Recréer l’objet supprimé",
         "connections": "Recréer la connexion supprimée",

@@ -94,6 +94,11 @@ export interface StaticClearRepairArgs {
   /** What the static plane serves for map keys the write head lacks. */
   servedValue: (ids: readonly string[], innerIds: ReadonlyMap<string, string>) => Promise<Map<string, Record<string, unknown>>>
   tombstones: () => ReadonlySet<string>
+  /** Told, before the change, what is served for each entity about to be copied
+   * into a write head that lacks it: the merge base of that copy, should the
+   * head retire before its own pass (`recordEpochForwardEntityBases`). False:
+   * not committed, nothing is written. */
+  recordBases?: (served: Record<string, unknown>) => Promise<boolean>
   /** Synchronous: re-read right before the write head's change. */
   mayWrite: () => boolean
   flush: (documentIds: string[]) => Promise<void>
@@ -193,6 +198,9 @@ export async function repairClearedEntriesOfRetiredHead(args: StaticClearRepairA
       candidates.push({ edit, isDeclined: declinedPaths.length ? isDeclined : undefined, held: heldByPending })
     }
     if (candidates.length > 0) {
+      const copied = Object.fromEntries(candidates.filter(({ edit }) => !isRecord(held[edit.id]))
+        .map(({ edit }) => [edit.id, elsewhere.get(edit.id)]))
+      if (Object.keys(copied).length > 0 && args.recordBases && !(await args.recordBases(copied))) return { kind: 'not-owner' }
       // NO await between this check and the change.
       if (!args.mayWrite()) return { kind: 'not-owner' }
       // The entity is RE-COMPUTED here, from the write head's value read in

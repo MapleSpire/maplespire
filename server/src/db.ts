@@ -25,6 +25,8 @@ import {
 import { guardIdleClientErrors } from './db/poolErrorGuard.js'
 import { currentProcessBootId } from './processIdentity.js'
 import { ensureSummaryBirthSchema } from './maintenance/summaryBirthSchema.js'
+import { ensureGitSyncSchema } from './gitSync/links.js'
+import { ensureModelImportSchema } from './import/jobs.js'
 import { checkStorageWriteConnection } from './db/storageWriteTag.js'
 
 export const pool = guardIdleClientErrors(new Pool(databasePoolConfig()), 'primary')
@@ -301,6 +303,10 @@ export async function initSchema(): Promise<void> {
     // the born-summary promotions owed by a creation (after
     // `versions`, which it references).
     await ensureSummaryBirthSchema(client)
+    // The server-side DSL import jobs (after `versions`, which they reference).
+    await ensureModelImportSchema(client)
+    // The Git links of versions (after `versions`, which they reference).
+    await ensureGitSyncSchema(client)
     // Automerge document storage. The repo persists each doc as binary chunks
     // (snapshots + incremental changes) keyed by a path-like StorageKey. We store
     // the key as a '/'-joined string (key segments never contain '/') and the

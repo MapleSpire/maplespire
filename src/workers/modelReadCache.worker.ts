@@ -15,6 +15,12 @@
 import {
   MODEL_CACHE_STORES,
   ROOT_PARENT_KEY,
+  appliedGeneration,
+  copyGeneration,
+  LAST_GENERATION_KEY,
+  copyLineage,
+  markGeneration,
+  isOlderBuildCopy,
   estimateStructuredBytes,
   normalizeModelSearchText,
   objectSearchTrigramKeys,
@@ -284,8 +290,8 @@ async function activateGeneration(request: Extract<ModelReadCacheRequest, { op: 
   meta.pinned = request.pinned ?? meta.pinned
   meta.lastAccessAt = Date.now()
   const keepCompleteGeneration = request.preserveFull
-    && meta.activeGeneration === request.generation
     && meta.coverage === 'full'
+    && copyGeneration(meta) === request.generation
   if (!keepCompleteGeneration) {
     meta.activeGeneration = request.generation
     meta.coverage = request.coverage
@@ -301,6 +307,19 @@ async function activateGeneration(request: Extract<ModelReadCacheRequest, { op: 
   return { result: meta, rowsRead: 1 }
 }
 
+function isCopyOutdated(meta: ModelCacheWorkspaceMeta): boolean {
+  return copyLineage(meta)?.outdatedSince !== undefined
+}
+
+/** Never given twice, even after the copy was removed and its meta reset: a tab
+ * still writing the rows of the removed copy would write them into the new one. */
+function newCopyKey(meta: ModelCacheWorkspaceMeta): number {
+  return Math.max(
+    LAST_GENERATION_KEY + Date.now(), meta.activeGeneration, meta.offlineDownload?.generation ?? 0,
+    ...Object.keys(meta.generationStats).map(Number).filter(Number.isSafeInteger),
+  ) + 1
+}
+
 async function beginOfflineDownload(
   request: Extract<ModelReadCacheRequest, { op: 'beginOfflineDownload' }>,
 ): Promise<OperationResult<ModelCacheWorkspaceMeta>> {
@@ -312,13 +331,22 @@ async function beginOfflineDownload(
   )) ?? defaultMeta(request.workspaceKey)
   const nowAt = Date.now()
   const existing = meta.offlineDownload
-  statsFor(meta, request.generation)
+  const base = request.baseServerGeneration ?? meta.serverGeneration
+  // Pages of two histories must not end up in one copy, nor those of an older
+  // build, which writes over whatever rows hold its number.
+  const resumed = existing && existing.generation > LAST_GENERATION_KEY
+    && existing.serverGeneration === request.serverGeneration && existing.mark === request.mark
+    ? existing
+    : undefined
+  const generation = resumed?.generation ?? newCopyKey(meta)
+  statsFor(meta, generation)
   meta.lastAccessAt = nowAt
-  if (existing?.generation === request.generation) {
+  if (resumed) {
     meta.offlineDownload = {
-      ...existing,
+      ...resumed,
+      baseServerGeneration: base,
       status: 'running',
-      pinned: existing.pinned || request.pinned,
+      pinned: resumed.pinned || request.pinned,
       ownerId: request.ownerId,
       leaseExpiresAt: nowAt + OFFLINE_DOWNLOAD_LEASE_MS,
       updatedAt: nowAt,
@@ -327,8 +355,11 @@ async function beginOfflineDownload(
     }
   } else {
     meta.offlineDownload = {
-      generation: request.generation,
+      generation,
       serverGeneration: request.serverGeneration,
+      ...(request.mark ? { mark: request.mark } : {}),
+      baseServerGeneration: base,
+      ...(meta.coverage === 'full' ? { stagedDocuments: `${generation}-${nowAt}` } : {}),
       status: 'running',
       phase: 'objects',
       nextCursor: null,
@@ -348,8 +379,8 @@ async function beginOfflineDownload(
   // generation remains untouched until the final atomic promotion.
   const activeStats = meta.generationStats[String(meta.activeGeneration)]
   if (meta.activeGeneration === 0 && !activeStats) {
-    const targetStats = statsFor(meta, request.generation)
-    meta.activeGeneration = request.generation
+    const targetStats = statsFor(meta, generation)
+    meta.activeGeneration = generation
     meta.coverage = 'working-set'
     meta.objectCount = targetStats.objectCount
     meta.connectionCount = targetStats.connectionCount
@@ -577,7 +608,7 @@ async function queryChildren(request: Extract<ModelReadCacheRequest, { op: 'quer
     result: {
       items: reconciledRows,
       nextCursor: page.hasMore && last ? encodeCursor({ normalizedName: last.normalizedName, id: last.id }) : null,
-      generation: meta.activeGeneration,
+      generation: copyGeneration(meta),
       coverage: meta.coverage,
       total: meta.objectCount,
     },
@@ -693,7 +724,7 @@ async function searchObjects(request: Extract<ModelReadCacheRequest, { op: 'sear
   const after = decodeCursor(request.after)
   if (request.after && !after) throw new Error('Invalid model-cache search cursor')
   if (mode === 'too-short') {
-    return { result: { items: [], nextCursor: null, generation: meta.activeGeneration, coverage: meta.coverage, total: meta.objectCount }, rowsRead: 0 }
+    return { result: { items: [], nextCursor: null, generation: copyGeneration(meta), coverage: meta.coverage, total: meta.objectCount }, rowsRead: 0 }
   }
   if (mode === 'browse') {
     const browse = await prefixSearch(request.workspaceKey, meta.activeGeneration, '', limit, after)
@@ -704,7 +735,7 @@ async function searchObjects(request: Extract<ModelReadCacheRequest, { op: 'sear
         nextCursor: browse.hasMore && last
           ? encodeCursor({ phase: 'prefix', normalizedName: last.normalizedName, id: last.id })
           : null,
-        generation: meta.activeGeneration,
+        generation: copyGeneration(meta),
         coverage: meta.coverage,
         total: meta.objectCount,
       },
@@ -728,7 +759,7 @@ async function searchObjects(request: Extract<ModelReadCacheRequest, { op: 'sear
         result: {
           items,
           nextCursor: encodeCursor({ phase: 'prefix', normalizedName: last.normalizedName, id: last.id }),
-          generation: meta.activeGeneration,
+          generation: copyGeneration(meta),
           coverage: meta.coverage,
           total: meta.objectCount,
         },
@@ -758,7 +789,7 @@ async function searchObjects(request: Extract<ModelReadCacheRequest, { op: 'sear
         nextCursor: hasMore && last
           ? encodeCursor({ phase: 'contains', normalizedName: last.normalizedName, id: last.id })
           : null,
-        generation: meta.activeGeneration,
+        generation: copyGeneration(meta),
         coverage: meta.coverage,
         total: meta.objectCount,
       },
@@ -767,9 +798,55 @@ async function searchObjects(request: Extract<ModelReadCacheRequest, { op: 'sear
   }
 
   return {
-    result: { items, nextCursor: null, generation: meta.activeGeneration, coverage: meta.coverage, total: meta.objectCount },
+    result: { items, nextCursor: null, generation: copyGeneration(meta), coverage: meta.coverage, total: meta.objectCount },
     rowsRead,
   }
+}
+
+/** Where each object of a search page lives: its C4 ancestors, root first, read
+ * from the cached parent chain. One batch read per hierarchy level for the whole
+ * page, never one walk per row. When an ancestor is not cached (a partial working
+ * set), what lies above comes from the breadcrumb the server sent with the row,
+ * else it is shown as "…": a partial path never reads as a complete one.
+ * Groups are not levels, as in the server's breadcrumb. */
+async function withBreadcrumbs(
+  request: Extract<ModelReadCacheRequest, { op: 'searchObjects' }>,
+  search: OperationResult<ModelCachePage<ModelCacheSearchItem>>,
+): Promise<OperationResult<ModelCachePage<ModelCacheSearchItem>>> {
+  const { items, generation } = search.result
+  const known = new Map<string, CachedModelEntityRecord>()
+  const parentOf = (record: CachedModelEntityRecord) =>
+    record.kind === 'object' && record.modelParentKey !== ROOT_PARENT_KEY ? record.modelParentKey : null
+  let wanted = items.map(parentOf).filter((id): id is string => id !== null)
+  let rowsRead = search.rowsRead ?? 0
+  for (let depth = 0; wanted.length && depth < 64; depth += 1) {
+    const found = await readCachedEntityRecords(request.workspaceKey, generation, wanted)
+    rowsRead += found.size
+    for (const [id, record] of found) known.set(id, record)
+    wanted = [...found.values()]
+      .map(parentOf)
+      .filter((id): id is string => id !== null && !known.has(id))
+  }
+  const located = items.map((item) => {
+    const chain: Array<{ id: string; name: string }> = []
+    const seen = new Set([item.id])
+    let parentId = parentOf(item)
+    while (parentId && !seen.has(parentId)) {
+      seen.add(parentId)
+      const parent = known.get(parentId)
+      if (!parent) {
+        const sent = item.breadcrumb ?? []
+        const missing = sent.findIndex((step) => step.id === parentId)
+        chain.unshift(...(missing >= 0 ? sent.slice(0, missing + 1) : [{ id: parentId, name: '…' }]))
+        break
+      }
+      if (parent.kind === 'group') break
+      chain.unshift({ id: parent.id, name: parent.name })
+      parentId = parentOf(parent)
+    }
+    return { ...item, breadcrumb: chain }
+  })
+  return { result: { ...search.result, items: located }, rowsRead }
 }
 
 async function queryConnectionsBySearch(
@@ -880,7 +957,7 @@ async function queryConnectionsBySearch(
     result: {
       items: rows,
       nextCursor,
-      generation: meta.activeGeneration,
+      generation: copyGeneration(meta),
       coverage: meta.coverage,
       total: meta.connectionCount,
     },
@@ -1138,7 +1215,7 @@ async function queryConnections(request: Extract<ModelReadCacheRequest, { op: 'q
       nextCursor: scan.hasMore && last
         ? encodeConnectionCursor({ value: sortValue(last), id: last.id })
         : null,
-      generation: meta.activeGeneration,
+      generation: copyGeneration(meta),
       coverage: meta.coverage,
       // Exact filtered totals would require a full offline scan. Keep the stable
       // workspace total for the shell; rendered rows remain cursor-bounded.
@@ -1268,7 +1345,7 @@ async function queryDependencyPeers(
         : null,
       totalPeers,
       totalConnections,
-      generation: meta.activeGeneration,
+      generation: copyGeneration(meta),
       coverage: meta.coverage,
     },
     rowsRead,
@@ -1448,7 +1525,7 @@ async function queryViewerLevel(
       nextCursor: hasMore && last ? encodeCursor({ normalizedName: last.normalizedName, id: last.id }) : null,
       totalObjects,
       connectionsTruncated: connectionRows.length > connectionLimit,
-      generation: meta.activeGeneration,
+      generation: copyGeneration(meta),
       coverage: meta.coverage,
     },
     rowsRead,
@@ -1561,7 +1638,15 @@ async function commitServerGeneration(request: Extract<ModelReadCacheRequest, { 
   const meta = (await requestResult(
     metaStore.get(request.workspaceKey) as IDBRequest<ModelCacheWorkspaceMeta | undefined>
   )) ?? defaultMeta(request.workspaceKey)
+  // The increment was written under a copy that another tab has replaced, or
+  // found out of date, since: this number says nothing about the active one.
+  if (meta.activeGeneration !== request.activeGeneration || isCopyOutdated(meta)) {
+    await transactionDone(tx)
+    return { result: meta, rowsRead: 1 }
+  }
   meta.serverGeneration = Math.max(meta.serverGeneration, request.serverGeneration)
+  const lineage = copyLineage(meta)
+  if (lineage) lineage.appliedGeneration = Math.max(lineage.appliedGeneration ?? 0, request.serverGeneration)
   meta.lastAccessAt = Date.now()
   metaStore.put(meta)
   const syncState: ModelCacheSyncState = {
@@ -1572,6 +1657,68 @@ async function commitServerGeneration(request: Extract<ModelReadCacheRequest, { 
   tx.objectStore(MODEL_CACHE_STORES.syncState).put(syncState)
   await transactionDone(tx)
   return { result: meta, rowsRead: 1 }
+}
+
+async function announceIncrement(
+  request: Extract<ModelReadCacheRequest, { op: 'announceIncrement' }>,
+): Promise<OperationResult<{ accepted: boolean }>> {
+  const db = await openModelReadCache()
+  const tx = db.transaction(MODEL_CACHE_STORES.workspaceMeta, 'readwrite')
+  const store = tx.objectStore(MODEL_CACHE_STORES.workspaceMeta)
+  const meta = await requestResult(store.get(request.workspaceKey) as IDBRequest<ModelCacheWorkspaceMeta | undefined>)
+  const accepted = meta?.coverage === 'full' && meta.activeGeneration === request.activeGeneration && !isCopyOutdated(meta)
+    && appliedGeneration(meta) === request.from
+    && copyLineage(meta)?.mark === request.readMark
+  // A copy of an older build is never vouched for, and the next one may take
+  // the same key: nothing is written about it.
+  if (accepted && !isOlderBuildCopy(meta)) {
+    const { mark: previous, readUpTo = 0, ...lineage } = copyLineage(meta) ?? {}
+    // Never back to an earlier point: an increment that stopped halfway may have
+    // left rows of the furthest one. A server that gives no mark changes nothing.
+    const mark = previous && !(request.mark && markGeneration(request.mark) >= markGeneration(previous)) ? previous : request.mark
+    meta.lineage = {
+      ...lineage,
+      activeGeneration: meta.activeGeneration,
+      readUpTo: Math.max(readUpTo, request.readUpTo),
+      ...(mark ? { mark } : {}),
+    }
+    store.put(meta)
+  }
+  await transactionDone(tx)
+  return { result: { accepted }, rowsRead: 1 }
+}
+
+/** Compare-and-set on the key, which is never reused while it is active. */
+async function markCopyOutdated(
+  request: Extract<ModelReadCacheRequest, { op: 'markCopyOutdated' }>,
+): Promise<OperationResult<{ marked: boolean }>> {
+  const db = await openModelReadCache()
+  const tx = db.transaction(MODEL_CACHE_STORES.workspaceMeta, 'readwrite')
+  const store = tx.objectStore(MODEL_CACHE_STORES.workspaceMeta)
+  const meta = await requestResult(store.get(request.workspaceKey) as IDBRequest<ModelCacheWorkspaceMeta | undefined>)
+  const marked = meta?.coverage === 'full' && meta.activeGeneration === request.activeGeneration
+  if (marked && !isCopyOutdated(meta)) {
+    meta.lineage = { ...copyLineage(meta), activeGeneration: meta.activeGeneration, outdatedSince: Date.now() }
+    store.put(meta)
+  }
+  await transactionDone(tx)
+  return { result: { marked }, rowsRead: 1 }
+}
+
+async function documentsPublished(
+  request: Extract<ModelReadCacheRequest, { op: 'documentsPublished' }>,
+): Promise<OperationResult<ModelCacheWorkspaceMeta>> {
+  const db = await openModelReadCache()
+  const tx = db.transaction(MODEL_CACHE_STORES.workspaceMeta, 'readwrite')
+  const store = tx.objectStore(MODEL_CACHE_STORES.workspaceMeta)
+  const meta = await requestResult(store.get(request.workspaceKey) as IDBRequest<ModelCacheWorkspaceMeta | undefined>)
+  const lineage = copyLineage(meta)
+  if (meta && lineage?.stagedDocuments === request.stage) {
+    delete lineage.stagedDocuments
+    store.put(meta)
+  }
+  await transactionDone(tx)
+  return { result: meta ?? defaultMeta(request.workspaceKey), rowsRead: 1 }
 }
 
 async function putDiagramRender(request: Extract<ModelReadCacheRequest, { op: 'putDiagramRender' }>): Promise<OperationResult<{ stored: true }>> {
@@ -1769,7 +1916,8 @@ async function queryDiagramList(
   const meta = await getMeta(request.workspaceKey)
   const base = {
     nextCursor: null,
-    generation: meta.activeGeneration,
+    generation: copyGeneration(meta),
+    ...(isCopyOutdated(meta) ? { outdated: true as const } : {}),
     coverage: meta.coverage,
     probePresent: [] as string[],
     ...(meta.coverage === 'full' && meta.completedAt !== undefined ? { completedAt: meta.completedAt } : {}),
@@ -1819,13 +1967,13 @@ async function getDiagramManifest(
 ): Promise<OperationResult<ModelCacheDiagramManifest>> {
   const meta = await getMeta(request.workspaceKey)
   if (meta.coverage !== 'full') {
-    return { result: { coverage: meta.coverage, generation: meta.activeGeneration, manifest: null }, rowsRead: 1 }
+    return { result: { coverage: meta.coverage, generation: copyGeneration(meta), manifest: null }, rowsRead: 1 }
   }
   const record = await readDiagramManifest(request.workspaceKey, meta.activeGeneration, request.diagramId)
   const manifest = record
     ? (({ workspaceKey: _w, generation: _g, entityId: _e, accountedBytes: _b, ...rest }) => rest)(record)
     : null
-  return { result: { coverage: meta.coverage, generation: meta.activeGeneration, manifest }, rowsRead: 2 }
+  return { result: { coverage: meta.coverage, generation: copyGeneration(meta), manifest }, rowsRead: 2 }
 }
 
 /** The ACTIVE generation's manifest ids, keys only (no record is read). */
@@ -2070,7 +2218,10 @@ async function buildDiagramRender(
     withOwnConnections(nonLower(candidateConnections.rows), nonLower(directConnectionRecords.values())),
   )
   const payload = {
+    // The key, which the stored render is checked against. What the live updates
+    // are compared with is the server's number.
     projectionGeneration: generation,
+    workspaceGeneration: copyGeneration(meta),
     objects: manifest.objectIds
       .map((id) => entityRecords.get(id))
       .filter((row): row is CachedModelEntityRecord => Boolean(row))
@@ -2150,7 +2301,10 @@ async function completeOfflineDownload(
   request: Extract<ModelReadCacheRequest, { op: 'completeOfflineDownload' }>,
 ): Promise<OperationResult<ModelCacheWorkspaceMeta>> {
   const db = await openModelReadCache()
-  const tx = db.transaction([MODEL_CACHE_STORES.workspaceMeta, MODEL_CACHE_STORES.syncState], 'readwrite')
+  const tx = db.transaction(
+    [MODEL_CACHE_STORES.workspaceMeta, MODEL_CACHE_STORES.syncState, MODEL_CACHE_STORES.diagramRenders],
+    'readwrite',
+  )
   const metaStore = tx.objectStore(MODEL_CACHE_STORES.workspaceMeta)
   const meta = (await requestResult(
     metaStore.get(request.workspaceKey) as IDBRequest<ModelCacheWorkspaceMeta | undefined>,
@@ -2166,7 +2320,11 @@ async function completeOfflineDownload(
       'Offline download cannot promote an incomplete generation',
     )
   }
-  if (meta.serverGeneration > job.serverGeneration) {
+  // "Ahead of the server" is refused only when the cache moved while the
+  // download ran. Ahead from the start, or flagged, it is the copy to replace —
+  // except by generation 0, a server that has not projected anything yet.
+  if (meta.serverGeneration > job.serverGeneration && (job.serverGeneration <= 0
+    || !(isCopyOutdated(meta) || meta.serverGeneration === job.baseServerGeneration))) {
     throw new WorkerOperationError(
       'offline_download_generation_stale',
       'The active cache advanced while the offline generation was downloading',
@@ -2175,8 +2333,19 @@ async function completeOfflineDownload(
   const stats = statsFor(meta, request.generation)
   const updatedAt = Date.now()
   meta.activeGeneration = request.generation
-  meta.serverGeneration = Math.max(meta.serverGeneration, job.serverGeneration)
+  meta.serverGeneration = job.serverGeneration
   meta.coverage = 'full'
+  meta.lineage = {
+    activeGeneration: request.generation,
+    ...(job.mark ? { mark: job.mark } : {}),
+    downloadedGeneration: job.serverGeneration,
+    appliedGeneration: job.serverGeneration,
+    ...(job.stagedDocuments ? { stagedDocuments: job.stagedDocuments } : {}),
+  }
+  // Renders are derived, and an offline open falls back to the HIGHEST key it
+  // finds: the replaced copy's would come back over this one.
+  await deleteWorkspaceRows(tx.objectStore(MODEL_CACHE_STORES.diagramRenders), request.workspaceKey)
+  for (const each of Object.values(meta.generationStats)) delete each.accountedBytes[MODEL_CACHE_STORES.diagramRenders]
   meta.pinned = job.pinned
   meta.objectCount = stats.objectCount
   meta.connectionCount = stats.connectionCount
@@ -2223,17 +2392,7 @@ async function discardOfflineDownload(
     await transactionDone(tx)
     return { result: { discarded: true }, rowsRead: 1 }
   }
-  const range = IDBKeyRange.bound(
-    [request.workspaceKey, job.generation],
-    [request.workspaceKey, job.generation, []],
-  )
-  const deleted = await Promise.all([
-    deleteRange(tx.objectStore(MODEL_CACHE_STORES.objects), range),
-    deleteRange(tx.objectStore(MODEL_CACHE_STORES.connections), range),
-    deleteRange(tx.objectStore(MODEL_CACHE_STORES.diagramMembership), range),
-    deleteRenderGeneration(tx.objectStore(MODEL_CACHE_STORES.diagramRenders), request.workspaceKey, job.generation),
-    deleteRange(tx.objectStore(MODEL_CACHE_STORES.searchPostings), range),
-  ])
+  const rowsDeleted = await deleteKeyRows(tx, request.workspaceKey, job.generation)
   delete meta.generationStats[String(job.generation)]
   if (meta.activeGeneration === job.generation) {
     meta.activeGeneration = 0
@@ -2242,13 +2401,17 @@ async function discardOfflineDownload(
     meta.connectionCount = 0
     meta.accountedBytes = {}
   }
-  delete meta.offlineDownload
+  if (request.keepJob) {
+    meta.offlineDownload = { ...job, phase: 'objects', nextCursor: null, objectCount: 0, connectionCount: 0, diagramCount: 0 }
+  } else {
+    delete meta.offlineDownload
+  }
   meta.lastAccessAt = Date.now()
   metaStore.put(meta)
   await transactionDone(tx)
   return {
     result: { discarded: true },
-    rowsRead: 1 + deleted.reduce((sum, count) => sum + count, 0),
+    rowsRead: 1 + rowsDeleted,
   }
 }
 
@@ -2331,6 +2494,55 @@ function deleteRenderGeneration(store: IDBObjectStore, workspaceKey: string, gen
   })
 }
 
+/** Delete every derived row stored under one key of a workspace. */
+async function deleteKeyRows(tx: IDBTransaction, workspaceKey: string, generation: number): Promise<number> {
+  const range = IDBKeyRange.bound([workspaceKey, generation], [workspaceKey, generation, []])
+  const deleted = await Promise.all([
+    deleteRange(tx.objectStore(MODEL_CACHE_STORES.objects), range),
+    deleteRange(tx.objectStore(MODEL_CACHE_STORES.connections), range),
+    deleteRange(tx.objectStore(MODEL_CACHE_STORES.diagramMembership), range),
+    deleteRange(tx.objectStore(MODEL_CACHE_STORES.searchPostings), range),
+    deleteRenderGeneration(tx.objectStore(MODEL_CACHE_STORES.diagramRenders), workspaceKey, generation),
+  ])
+  return deleted.reduce((sum, count) => sum + count, 0)
+}
+
+/** One transaction per key: each may hold a whole copy. Renders stay (a
+ * promotion has deleted those of the copies before it). */
+async function dropReplacedCopies(
+  request: Extract<ModelReadCacheRequest, { op: 'dropReplacedCopies' }>,
+): Promise<OperationResult<{ dropped: number[] }>> {
+  const db = await openModelReadCache()
+  const dropped: number[] = []
+  const holdsRows = (stats: ModelCacheGenerationStats | undefined) => Boolean(stats) && Object.entries(stats!.accountedBytes)
+    .some(([name, bytes]) => name !== MODEL_CACHE_STORES.diagramRenders && bytes > 0)
+  for (const [rawKey, stats] of Object.entries((await getMeta(request.workspaceKey)).generationStats)) {
+    if (!holdsRows(stats)) continue
+    const key = Number(rawKey)
+    const tx = db.transaction([
+      MODEL_CACHE_STORES.workspaceMeta, MODEL_CACHE_STORES.objects, MODEL_CACHE_STORES.connections,
+      MODEL_CACHE_STORES.diagramMembership, MODEL_CACHE_STORES.searchPostings,
+    ], 'readwrite')
+    const store = tx.objectStore(MODEL_CACHE_STORES.workspaceMeta)
+    const meta = await requestResult(store.get(request.workspaceKey) as IDBRequest<ModelCacheWorkspaceMeta | undefined>)
+    if (meta?.coverage === 'full' && key !== meta.activeGeneration && key !== meta.offlineDownload?.generation) {
+      const range = IDBKeyRange.bound([request.workspaceKey, key], [request.workspaceKey, key, []])
+      for (const name of [MODEL_CACHE_STORES.objects, MODEL_CACHE_STORES.connections,
+        MODEL_CACHE_STORES.diagramMembership, MODEL_CACHE_STORES.searchPostings]) {
+        // One request: every query waits for this transaction, which holds the meta.
+        tx.objectStore(name).delete(range)
+      }
+      const renders = meta.generationStats[rawKey]?.accountedBytes[MODEL_CACHE_STORES.diagramRenders]
+      delete meta.generationStats[rawKey]
+      if (renders) addBytes(statsFor(meta, key).accountedBytes, MODEL_CACHE_STORES.diagramRenders, renders)
+      store.put(meta)
+      dropped.push(key)
+    }
+    await transactionDone(tx)
+  }
+  return { result: { dropped }, rowsRead: 1 }
+}
+
 /** Evict only derived projection generations. Mutation outboxes, sync state and
  * Automerge's separate database are deliberately outside this transaction. */
 async function evictDerived(request: Extract<ModelReadCacheRequest, { op: 'evictDerived' }>): Promise<OperationResult<ModelCacheEvictionResult>> {
@@ -2368,22 +2580,7 @@ async function evictDerived(request: Extract<ModelReadCacheRequest, { op: 'evict
   let rowsRead = metas.length
   for (const candidate of candidates) {
     if (evictedGenerations.length >= maxGenerations || (bytesToFree > 0 && evictedBytes >= bytesToFree)) break
-    const range = IDBKeyRange.bound(
-      [candidate.meta.workspaceKey, candidate.generation],
-      [candidate.meta.workspaceKey, candidate.generation, []],
-    )
-    const deleted = await Promise.all([
-      deleteRange(tx.objectStore(MODEL_CACHE_STORES.objects), range),
-      deleteRange(tx.objectStore(MODEL_CACHE_STORES.connections), range),
-      deleteRange(tx.objectStore(MODEL_CACHE_STORES.diagramMembership), range),
-      deleteRange(tx.objectStore(MODEL_CACHE_STORES.searchPostings), range),
-      deleteRenderGeneration(
-        tx.objectStore(MODEL_CACHE_STORES.diagramRenders),
-        candidate.meta.workspaceKey,
-        candidate.generation,
-      ),
-    ])
-    rowsRead += deleted.reduce((sum, count) => sum + count, 0)
+    rowsRead += await deleteKeyRows(tx, candidate.meta.workspaceKey, candidate.generation)
     delete candidate.meta.generationStats[String(candidate.generation)]
     if (candidate.wasActive) {
       candidate.meta.coverage = 'working-set'
@@ -2467,7 +2664,7 @@ async function execute(request: Exclude<ModelReadCacheRequest, { op: 'cancel' }>
     case 'upsertConnections': return upsertConnections(request)
     case 'upsertDiagramManifests': return upsertDiagramManifests(request)
     case 'queryChildren': return queryChildren(request)
-    case 'searchObjects': return searchObjects(request)
+    case 'searchObjects': return withBreadcrumbs(request, await searchObjects(request))
     case 'queryConnections': return queryConnections(request)
     case 'queryDependencyPeers': return queryDependencyPeers(request)
     case 'queryViewerLevel': return queryViewerLevel(request)
@@ -2476,6 +2673,10 @@ async function execute(request: Exclude<ModelReadCacheRequest, { op: 'cancel' }>
     case 'listDiagramManifestIds': return listDiagramManifestIds(request)
     case 'deleteEntities': return deleteEntities(request)
     case 'commitServerGeneration': return commitServerGeneration(request)
+    case 'markCopyOutdated': return markCopyOutdated(request)
+    case 'announceIncrement': return announceIncrement(request)
+    case 'dropReplacedCopies': return dropReplacedCopies(request)
+    case 'documentsPublished': return documentsPublished(request)
     case 'putDiagramRender': return putDiagramRender(request)
     case 'getDiagramRender': return getDiagramRender(request)
     case 'buildDiagramRender': return buildDiagramRender(request)

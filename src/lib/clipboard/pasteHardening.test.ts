@@ -58,7 +58,26 @@ describe('paste: connection bend points', () => {
     expect(plan.mode).toBe('copy')
     // The shapes moved by (1000, 500); a bend point left at (250, 200) drags the
     // copied line back across the canvas through the ORIGINAL's route.
-    expect(plan.newConnections[0].waypoints).toEqual([{ x: 1250, y: 700 }])
+    expect(plan.routes[plan.newConnections[0].id].waypoints).toEqual([{ x: 1250, y: 700 }])
+  })
+
+  it('copies the line as its diagram draws it, in the layer on screen', () => {
+    const source = {
+      objects: [obj('A'), obj('B')],
+      groups: [] as Group[],
+      connections: [{ id: 'ab', fromId: 'A', toId: 'B', type: 'solid', waypoints: [{ x: 9, y: 9 }], shape: 'curved' } as Connection],
+    }
+    const routed: Diagram = {
+      ...diagram,
+      lowerRouting: { ab: { waypoints: [{ x: 250, y: 200 }], shape: 'straight', waypoints3d: [{ x: 1, y: 2 }] } },
+    }
+    const both = [{ id: 'A', type: 'object' as const }, { id: 'B', type: 'object' as const }]
+    const flat = buildClipboardPayload(source, routed, both, '2d', 'ws', 'c')!.connections[0]
+    expect(flat).toMatchObject({ waypoints: [{ x: 250, y: 200 }], shape: 'straight' })
+    expect(flat).not.toHaveProperty('waypoints3d')
+    const board = buildClipboardPayload(source, routed, both, '3d', 'ws', 'c')!.connections[0]
+    expect(board).toMatchObject({ waypoints: [{ x: 1, y: 2 }], shape: 'straight' })
+    expect(board).not.toHaveProperty('waypoints3d')
   })
 })
 

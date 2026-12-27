@@ -41,6 +41,7 @@ import { Repo } from '@automerge/automerge-repo'
 
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
 import { findReadyDocument } from '../automergeRepoCompat.js'
+import { materializeFullModel } from './materialize.js'
 import type { SessionClaims } from '../auth/tokens.js'
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -92,6 +93,7 @@ describe.skipIf(!TEST_DATABASE_URL)('the "Merge: …" version is reachable as so
       landscapes: await import('../landscapes.js'),
       docScope: await import('../rbac/docScope.js'),
       applyMerge: (await import('./applyMerge.js')).applyMerge,
+      bootstrapScope: await import('../bootstrapScope.js'),
       wsAuth: await import('../auth/wsAuth.js'),
       overlaySegments: await import('../overlaySegments.js'),
       aiRoutes: await import('../ai/adapters/httpRoutes.js'),
@@ -156,6 +158,11 @@ describe.skipIf(!TEST_DATABASE_URL)('the "Merge: …" version is reachable as so
       base_manifest JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
     await (await import('../syncCells/ownership.js')).ensureSyncCellOwnershipSchema(pool)
     await (await import('../readModel/schema.js')).ensureReadModelSchema(pool)
+    // The merge asks storage which documents are incomplete.
+    await pool.query(`CREATE TABLE IF NOT EXISTS automerge_storage (
+      key TEXT PRIMARY KEY, data BYTEA NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      arrival_seq BIGINT DEFAULT nextval('automerge_arrival_seq'))`)
 
     defaultOrgId = await authSchema.ensureDefaultOrg(pool)
     orgId = 'org-merge-scope'
@@ -690,6 +697,29 @@ describe.skipIf(!TEST_DATABASE_URL)('the "Merge: …" version is reachable as so
     expect(await versionScopes(home.landscapeId)).toEqual(before)
   })
 
+  it('the parent\'s lease leaves once the merge is allowed to write: it writes nothing', async () => {
+    const landscape = await cellA.landscapes.createLandscape(repo, 'lease lost', orgId)
+    const draft = await cellA.landscapes.createDraft(repo, landscape.id, 'drafted')
+    await writeObject(draft!.rootUrl, 'draft edit')
+    const live = async () => Object.keys((await materializeFullModel(repo, landscape.versions[0]!.rootUrl)).objects)
+    let token = '1'
+    const uninstall = cellA.bootstrapScope.installBootstrapOwnership({
+      required: () => true,
+      current: () => ({ enabled: true, owns: () => true, ownsPartition: () => true, fencingToken: () => token }),
+    })
+    try {
+      // `workspace` is read after the last check that comes before the changes.
+      await expect(cellA.applyMerge(repo, landscape.id, draft!.id, {}, { get workspace() { token = '2'; return undefined } }))
+        .rejects.toMatchObject({ name: 'WriteAuthorityLostError' })
+      expect(token).toBe('2')
+      expect(await live()).toEqual([])
+      mergedId(await cellA.applyMerge(repo, landscape.id, draft!.id))
+      expect(await live()).toEqual(['o1'])
+    } finally {
+      uninstall()
+    }
+  })
+
   it('a merge refused for conflicts creates no version and no scope; resolved, it creates both', async () => {
     const landscape = await cellA.landscapes.createLandscape(repo, 'conflict', orgId)
     const main = landscape.versions[0]!
@@ -709,6 +739,40 @@ describe.skipIf(!TEST_DATABASE_URL)('the "Merge: …" version is reachable as so
     const mergeId = mergedId(await cellA.applyMerge(repo, landscape.id, draft!.id, resolutions))
     expect(await scopesOf(landscape.id, mergeId)).toHaveLength(1)
     expect(await accessIn(cellA, 'orgAdmin', landscape.id, mergeId)).toBe('write')
+  })
+
+  it('refused, with nothing written, while a document of the live model or of the draft is incomplete', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const landscape = await cellA.landscapes.createLandscape(repo, 'incomplete', orgId)
+    const draft = await cellA.landscapes.createDraft(repo, landscape.id, 'a draft')
+    await writeObject(draft!.rootUrl, 'draft edit')
+    for (const [version, said] of [[landscape.versions[0]!.id, 'the live model'], [draft!.id, 'this draft']] as const) {
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO read_model_incomplete_documents (document_id, landscape_id, version_id, role, state)
+         VALUES ('lost', $1, $2, 'shard', 'accepted') RETURNING id`, [landscape.id, version])
+      expect(await cellA.applyMerge(repo, landscape.id, draft!.id)).toMatchObject({ ok: false, blocked: expect.stringContaining(said) })
+      expect(await mergeVersions(landscape.id)).toEqual([])
+      await pool.query('UPDATE read_model_incomplete_documents SET resolved_at = now() WHERE id = $1', [rows[0]!.id])
+    }
+    mergedId(await cellA.applyMerge(repo, landscape.id, draft!.id))
+  })
+
+  it('refused too when a document is first found incomplete WHILE the merge loads both sides', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const landscape = await cellA.landscapes.createLandscape(repo, 'incomplete later', orgId)
+    const draft = await cellA.landscapes.createDraft(repo, landscape.id, 'a draft')
+    await writeObject(draft!.rootUrl, 'draft edit')
+    let asked = 0
+    hooks.beforePoolQuery = async (sql) => {
+      // The last question of the first check: its incidents were read already.
+      if (!sql.includes('FROM automerge_document_workspace claim') || ++asked !== 2) return
+      await pool.query(`INSERT INTO read_model_incomplete_documents (document_id, landscape_id, version_id, role, state)
+        VALUES ('lost', $1, $2, 'shard', 'blocking')`, [landscape.id, landscape.versions[0]!.id])
+    }
+    const outcome = await cellA.applyMerge(repo, landscape.id, draft!.id)
+    expect(asked).toBeGreaterThanOrEqual(2)
+    expect(outcome).toMatchObject({ ok: false, blocked: expect.stringContaining('the live model') })
+    expect(await mergeVersions(landscape.id)).toEqual([])
   })
 
   it('through HTTP at AUTH=on: a landscape writer merges, and the next requests open the version or are refused', async () => {

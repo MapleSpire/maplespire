@@ -116,6 +116,26 @@ describe('parseMapleSpireJson', () => {
     expect('sceneDecor' in stripped.diagrams[0]).toBe(false)
   })
 
+  it('brings each diagram its own line routes, and drops what is not one', () => {
+    const doc = fixtureExport()
+    doc.diagrams[0].lowerRouting = {
+      c1: { waypoints: [{ x: 1, y: 2 }], shape: 'straight', lockedToAnchors: true, fromAnchor: 3 },
+      c2: { waypoints: [{ x: 'far' }], shape: 'zigzag', fromAnchor: null, labelPosition: 0.4, evil: 1 },
+      c3: 'not a route',
+    } as never
+    const parsed = parseMapleSpireJson(JSON.stringify(doc))
+    expect(parsed.diagrams[0].lowerRouting).toEqual({
+      c1: { waypoints: [{ x: 1, y: 2 }], shape: 'straight', lockedToAnchors: true, fromAnchor: 3 },
+      c2: { labelPosition: 0.4 },
+    })
+    doc.diagrams[0].lowerRouting = [] as never
+    expect('lowerRouting' in parseMapleSpireJson(JSON.stringify(doc)).diagrams[0]).toBe(false)
+    Object.assign(doc.diagrams[0], { 'route:c1': { fromAnchor: 3 }, 'route3d:c1': { fromAnchor3d: 4 }, 'route:c2': { waypoints: 5 }, 'route:c3': 5 })
+    const [older] = parseMapleSpireJson(JSON.stringify(doc)).diagrams
+    expect(older.lowerRouting).toEqual({ c1: { fromAnchor: 3, fromAnchor3d: 4 }, c2: {} })
+    expect(Object.keys(older).filter((key) => key.startsWith('route'))).toEqual([])
+  })
+
   it('rejects legacy and malformed technology payloads in version 3', () => {
     expect(() => parseMapleSpireJson(JSON.stringify({
       format: 'maplespire-model',
@@ -206,6 +226,22 @@ describe('planJsonImport', () => {
     expect(plan.diagrams[0].objectIds).toEqual(['sys', 'web'])
     expect(plan.diagrams[0].connectionIds).toEqual(['c1'])
     expect(plan.tags.find((t) => t.tagId === 't1')?.value).toBe('frontend')
+  })
+
+  it('keeps a connection that ends on a frame, of the file or of the workspace', () => {
+    const fixture = fixtureExport()
+    fixture.connections = [
+      { id: 'toFileFrame', fromId: 'web', toId: 'g1', type: 'solid' },
+      { id: 'toWorkspaceFrame', fromId: 'g1', toId: 'gHere', type: 'solid' },
+      { id: 'toNothing', fromId: 'g1', toId: 'gNowhere', type: 'solid' },
+    ]
+    const existing = existingIdsFromState({
+      ...EMPTY_STATE,
+      groups: [{ id: 'gHere', name: 'Here', color: '#888', objectIds: [], tagAssignments: {}, tagOrder: [] }],
+    })
+    const plan = planJsonImport(fixture, existing)
+    expect(plan.connections.map((c) => c.id)).toEqual(['toFileFrame', 'toWorkspaceFrame'])
+    expect(plan.stats.droppedConnections).toBe(1)
   })
 
   it('reuses existing entities without touching them and remaps colliding diagrams', () => {

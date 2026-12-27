@@ -21,10 +21,10 @@ type Mutable<T> = T extends readonly (infer E)[] ? Mutable<E>[]
   : T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T
 const NOW = 1_800_000_000_000_000n
 const BOUNDARY = 1_799_978_400_000_000n
-const TOPOLOGY = { generation: 'v1.ce1461953e2b8ac2', partitionCount: 2,
+const TOPOLOGY = { generation: 'v1.e49bb6c60e8bf816', partitionCount: 2,
   placementMode: 'placed' as const, reservedPartitions: [] as number[] }
 interface Seed {
-  landscapeId: string; versionId?: string; partition: number | null
+  landscapeId: string; versionId?: string; group?: string | null; partition: number | null
   active?: boolean; tier?: 'standard' | 'enterprise'; orgId?: string | null; orgStatus?: string | null
 }
 const seed = (landscapeId: string, partition: number | null, extra: Partial<Seed> = {}): Seed => ({ landscapeId, partition, ...extra })
@@ -40,7 +40,7 @@ function fixture(seeds = entrySeeds(), spanMs = 300_000, stepMs = 10_000): Mutab
     observations.push({ atUs, origin: 'complete-pg-census:test', complete: true,
       topology: structuredClone(TOPOLOGY), grants: [], workspaces: seeds.map((item, index) => {
         const workspace = { landscapeId: item.landscapeId, versionId: item.versionId ?? 'v1' }
-        return { ...workspace, tier: item.tier ?? 'standard', orgId: item.orgId === undefined ? 'org' : item.orgId,
+        return { ...workspace, groupVersionId: item.group === undefined ? workspace.versionId : item.group, tier: item.tier ?? 'standard', orgId: item.orgId === undefined ? 'org' : item.orgId,
           orgStatus: item.orgStatus === undefined ? 'active' : item.orgStatus,
           placement: item.partition === null ? null : { generation: TOPOLOGY.generation, partition: item.partition },
           activity: { witnessId: 'retained-witness', verdict: { ...workspace, workspace, kind: item.active ? 'active' : 'idle',
@@ -94,6 +94,18 @@ describe('explicit sampled occupancy policy', () => {
       evaluatedAtUs: NOW, coverage: { proposals: { origin: 'proposal-inception:test' }, movements: { origin: 'trigger-verified:test' } },
       members: [{ landscapeId: 'subject', versionId: 'v1', fromPartition: 0, toPartition: 1 }] })
   })
+  it('weighs an unplaced draft at the hash of its parent, never at its own', () => {
+    const parent = workspacePartition({ landscapeId: 'subject', versionId: 'v1' }, 2)
+    const versionId = Array.from({ length: 60 }, (_, index) => `draft-${index}`)
+      .find(id => workspacePartition({ landscapeId: 'subject', versionId: id }, 2) !== parent)!
+    const others = Array.from({ length: 5 }, (_, index) => seed(`other-${index}`, parent))
+    const input = fixture([seed('subject', null), seed('subject', null, { versionId, group: 'v1' }), ...others])
+    input.candidate.toPartition = 1 - parent
+    expect(admitPlacementProposal(input, NOW)).toMatchObject({ kind: 'admit',
+      gain: { poolCostBefore: 49 }, members: [{ fromPartition: parent }, { fromPartition: parent }] })
+  })
+  it('refuses a census where a draft has no group', () => refusal(
+    fixture([...entrySeeds(), seed('peer', null, { versionId: 'lost', group: null })]), 'unknown-census'))
   it('refuses positive gain two below entry four', () => refusal(fixture(entrySeeds().filter(item => item.landscapeId !== 'three')), 'insufficient-gain'))
   it('refuses zero gain', () => refusal(fixture([seed('subject', 0), seed('one', 0), seed('peer', 1)]), 'insufficient-gain'))
   it('refuses a move that increases cost', () => refusal(fixture([seed('subject', 0), seed('one', 1), seed('peer', 1)]), 'insufficient-gain'))

@@ -1,0 +1,4 @@
+{
+  "error" : "Image views via HTTPS are not permitted (feature structurizr.feature.dsl.https is not enabled) at line 15 of <corpus>/upstream/image-views/workspace-via-url.dsl: plantuml https://raw.githubusercontent.com/structurizr/java/master/structurizr-dsl/src/test/resources/dsl/image-views/diagram.puml",
+  "line" : 15
+}

@@ -413,6 +413,9 @@ export function pendingDurabilityDebts(input: {
    * unknown-is-a-debt rule for its hydration. */
   placementIntentCount: number
   placementIntentsHydrated: boolean
+  /** What was put on, or taken off, a diagram; same rules. */
+  diagramMemberCount: number
+  diagramMembersHydrated: boolean
 }): number {
   return input.durableHeadCount
     + (input.durableLedgerHydrated ? 0 : 1)
@@ -421,6 +424,8 @@ export function pendingDurabilityDebts(input: {
     + (input.entityIntentsHydrated ? 0 : 1)
     + input.placementIntentCount
     + (input.placementIntentsHydrated ? 0 : 1)
+    + input.diagramMemberCount
+    + (input.diagramMembersHydrated ? 0 : 1)
 }
 
 export async function acknowledgeDurableDocumentHeads(

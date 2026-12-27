@@ -37,7 +37,7 @@ import type { Connection, C4Type } from '../../types'
 import { getModelQuery, residentModelQuery } from '../../lib/modelQuery'
 import { tombstoneConnectionOffWindow } from '../../lib/automerge/bridge'
 import { useModelIndexVersion } from '../../lib/modelQuery/indexSync'
-import type { ConnectionRow } from '../../lib/modelQuery/types'
+import type { ConnectionEndType, ConnectionRow } from '../../lib/modelQuery/types'
 import { useVirtualRows } from '../common/VirtualList'
 import { useCursorRows, useDebouncedValue } from '../common/useCursorRows'
 import { OverrideRowMarker } from '../layout/EpochOverrideMarkers'
@@ -55,8 +55,9 @@ const ENDPOINT_TILE: Record<C4Type, { Icon: LucideIcon; token: string }> = {
   component: { Icon: Puzzle, token: '--color-c4-component' },
 }
 
-function EndpointTile({ type }: { type?: C4Type }) {
-  const cfg = type ? ENDPOINT_TILE[type] : undefined
+function EndpointTile({ type }: { type?: ConnectionEndType }) {
+  // A frame has no tile of its own: it takes the neutral one.
+  const cfg = type && type !== 'group' ? ENDPOINT_TILE[type] : undefined
   const Icon = cfg?.Icon ?? Boxes
   const token = cfg?.token ?? '--color-fg-muted'
   return (
@@ -311,7 +312,7 @@ export function ConnectionsTable({
                         // deleteConnection only splices the resident store, so tombstone explicitly
                         // so the delete persists (→ index + server read model drop it).
                         deleteConnection(row.connection.id)
-                        tombstoneConnectionOffWindow(row.connection.id)
+                        tombstoneConnectionOffWindow(row.connection.id, row.connection)
                       }}
                     />
                   </td>

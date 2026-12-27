@@ -16,6 +16,7 @@ import { randomBytes } from 'node:crypto'
 import { createClient } from 'redis'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
+import { installPlacementGroupSchema } from '../testing/placementGroupSchema.js'
 import type { RedisRuntime } from '../runtime/redis.js'
 import {
   SyncCellOwnershipCoordinator,
@@ -121,6 +122,7 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('placement shadow compari
       )
     }
     await ensureSyncCellOwnershipSchema(db.pool)
+    await installPlacementGroupSchema(db.pool)
   }, 120_000)
 
   afterAll(async () => {
@@ -211,6 +213,25 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('placement shadow compari
 
     expect(snapshot.placementDivergenceCount).toBe(WORKSPACE_COUNT)
     expect(snapshot.placementRowsCompared).toBe(WORKSPACE_COUNT)
+  }, 60_000)
+
+  it('a draft is not compared: it has no row of its own, and one written on it moves nothing', async () => {
+    const [parent] = workspaces
+    await db.pool.query(`INSERT INTO versions (id, landscape_id, label, root_url, kind, parent_version_id)
+      VALUES ('draft-0', $1, 'Draft', 'automerge:root-draft-0', 'draft', $2)`, [LANDSCAPE, parent!.versionId])
+    try {
+      await seedPlacement(2, null, TWO)
+      await db.pool.query(`INSERT INTO workspace_placement (landscape_id, version_id, partition, topology_generation) VALUES ($1, 'draft-0', $2, $3)`,
+        [LANDSCAPE, 1 - workspacePartition({ landscapeId: LANDSCAPE, versionId: 'draft-0' }, 2), TWO])
+
+      const snapshot = await reconcileOnce(2, TWO)
+
+      expect(snapshot.discoveredWorkspaceCount).toBe(WORKSPACE_COUNT + 1)
+      expect(snapshot.placementRowsCompared).toBe(WORKSPACE_COUNT)
+      expect(snapshot.placementDivergenceCount).toBe(0)
+    } finally {
+      await db.pool.query("DELETE FROM versions WHERE id = 'draft-0'")
+    }
   }, 60_000)
 
   it('rows from ANOTHER topology generation are not compared against this hash', async () => {

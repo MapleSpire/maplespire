@@ -40,6 +40,10 @@ x-api-environment: &api-environment
   AUTH_PASSWORD_LOGIN: "on"
   AUTH_LEGAL_ACCEPTANCE: "on"
   AUTH_SECRET: ${MAPLESPIRE_AUTH_SECRET:?Run node scripts/init-env.mjs first - see docs/getting-started.md}
+  # Former values of AUTH_SECRET, comma-separated. A document id is bound to its
+  # workspace with the secret of the day it was created: after a rotation, a
+  # document whose secret is not listed here is refused.
+  AUTH_SECRET_PREVIOUS: ${MAPLESPIRE_AUTH_SECRET_PREVIOUS:-}
   AUTH_COOKIE_SECURE: ${MAPLESPIRE_AUTH_COOKIE_SECURE:-on}
   GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
   GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
@@ -218,8 +222,10 @@ services:
     healthcheck: *api-healthcheck
 
   # Second sync cell, a warm standby. It takes over the partition when `api`
-  # restarts and keeps it afterwards; workspace-scoped REST requests reaching
-  # `api` are forwarded to whichever cell owns the partition.
+  # restarts and keeps it afterwards. It also serves its share of the requests
+  # that name no workspace: the routers send those to every ready cell in turn.
+  # A workspace-scoped request that still lands on the wrong cell is forwarded
+  # to whichever cell owns the partition.
   # `/api/ready` reports whether the cell can serve, not whether it owns a
   # partition, so a standby is healthy.
   api-b:
@@ -251,8 +257,9 @@ services:
       - technology_assets:/var/lib/maplespire/assets/technologies
     healthcheck: *api-healthcheck
 
-  # Owner-aware WebSocket router: looks up the partition owner in Redis and
-  # tunnels each `/automerge` upgrade straight to that cell.
+  # Owner-aware router, first of two, and nginx's only destination: looks up the
+  # partition owner in Redis and tunnels each `/automerge` upgrade, or relays
+  # each request, straight to that cell.
   # It does not use `*api-environment` (no auth or mail secrets). The database,
   # Redis and topology values must match the cells' —
   # `server/src/syncCells/routerDeployment.test.ts` checks them.
@@ -263,11 +270,14 @@ services:
       target: runtime
     logging: *default-logging
     restart: always
+    # Longer than the router's own forced exit (30 s, routerDrain.ts):
+    # `routerDeployment.test.ts` asserts the relation.
+    stop_grace_period: 40s
     command: ["node", "dist/syncCells/routerMain.js"]
     # Metrics, on the Compose network only.
     expose:
       - "9464"
-    environment:
+    environment: &sync-router-environment
       DATABASE_URL: postgres://maplespire:${MAPLESPIRE_POSTGRES_PASSWORD}@postgres:5432/maplespire
       REDIS_URL: redis://redis:6379
       REDIS_REQUIRED: "on"
@@ -277,6 +287,13 @@ services:
       SYNC_ROUTER_METRICS_PORT: "9464"
       SYNC_CELL_PARTITION_COUNT: "1"
       SYNC_CELL_TOPOLOGY_GENERATION: maplespire-v1
+      # EVERY cell above, as `SYNC_CELL_ID=SYNC_CELL_ADVERTISE_URL`. Without the
+      # list a router answers 503 to every request that names no workspace: the
+      # sign-in, first. `scripts/nginx-edge.test.mjs` compares it with the cells.
+      SYNC_ROUTER_CELLS: maplespire-home=http://api:3001,maplespire-home-b=http://api-b:3001
+      # As on the cells: a name that is slow to fail must not hold the four
+      # threads every other lookup needs.
+      UV_THREADPOOL_SIZE: "64"
     depends_on:
       postgres:
         condition: service_healthy
@@ -284,12 +301,37 @@ services:
         condition: service_healthy
       api:
         condition: service_healthy
-    healthcheck:
+    healthcheck: &sync-router-healthcheck
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3010/api/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 30
       start_period: 10s
+
+  # The second router: the same process with the same settings, by the same
+  # anchor. nginx sends to both; either one is enough. A plain `up -d` recreates
+  # everything at once and cuts for about 15 s: an update goes one service at a
+  # time: the cells, the routers (more than 10 s apart), then `web`.
+  sync-ws-router-b:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+      target: runtime
+    logging: *default-logging
+    restart: always
+    stop_grace_period: 40s
+    command: ["node", "dist/syncCells/routerMain.js"]
+    expose:
+      - "9464"
+    environment: *sync-router-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      sync-ws-router:
+        condition: service_healthy
+    healthcheck: *sync-router-healthcheck
 
   web:
     build:
@@ -304,9 +346,13 @@ services:
     logging: *default-logging
     restart: always
     environment:
-      BACKEND_HOST: api
-      BACKEND_PORT: "3001"
-      # Only `/automerge` goes through the router; REST goes straight to `api`.
+      # EVERY router. nginx sends `/api/`, `/mcp`, `/automerge` and the OAuth
+      # documents to this group, and nothing to a cell.
+      SYNC_ROUTER_UPSTREAMS: sync-ws-router:3010 sync-ws-router-b:3010
+      # Not read when the list is there. For an older web image started from this
+      # file: it knows these two pairs only, and one router serves both.
+      BACKEND_HOST: sync-ws-router
+      BACKEND_PORT: "3010"
       SYNC_WS_HOST: sync-ws-router
       SYNC_WS_PORT: "3010"
       # Microsoft Entra publisher-domain verification file; empty = off.

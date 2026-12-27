@@ -21,7 +21,7 @@ import { exportIconHrefs, renderExportSvg, type SvgScene } from './svg'
 import { buildLegendModel, drawLegendCanvas, legendSize, renderLegendSvg, type LegendModel } from './legend'
 import type { PdfImage } from './pdf'
 import { getActiveScene3D } from '../../canvas3d/activeScene'
-import { resolveLowerRouting } from '../diagrams/lowerRouting'
+import { resolveConnectionRouting } from '../diagrams/lowerRouting'
 import i18n from '../i18n'
 import { parentLookup, withEffectiveScope } from '../diagrams/objectScope'
 
@@ -93,7 +93,7 @@ export function sceneFromBundle(bundle: ExportBundle, diagramId: string): Diagra
     objects,
     connections: bundle.connections
       .filter((c) => connectionIds.has(c.id))
-      .map((c) => resolveLowerRouting(c, diagram.lowerRouting)),
+      .map((c) => resolveConnectionRouting(c, diagram.lowerRouting)),
     groups,
     flows: bundle.flowsByDiagram[diagramId] ?? [],
     tags: bundle.tags,

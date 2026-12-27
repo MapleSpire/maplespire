@@ -41,7 +41,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as repoModule from './repo'
-import { DEFAULT_WORKSPACE_REF } from './workspace'
+import { DEFAULT_WORKSPACE_REF, workspaceRefKey } from './workspace'
+import { pendingEntityIntents } from './entityIntents'
 import { useModelStore } from '../../stores/modelStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 
@@ -195,6 +196,10 @@ describe('connecting two shapes through the real bridge (sharded classic workspa
   afterEach(async () => {
     const { stopBridge } = await import('./bridge')
     stopBridge()
+    // Every test boots a fresh workspace with the same ids: a delete one test
+    // journaled (the resident path journals deletes) must not replay
+    // into the next one's copy of `c0`.
+    pendingEntityIntents.__forgetInMemoryForTest(workspaceRefKey(DEFAULT_WORKSPACE_REF))
     vi.restoreAllMocks()
   })
 

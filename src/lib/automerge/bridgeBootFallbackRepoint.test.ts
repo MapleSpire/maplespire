@@ -284,8 +284,9 @@ describe('a binding frame that arrived during the boot', () => {
     fallbackBoot(getRoot, cachedV1Graph().rootHandle, { name: 'boot socket' }, [])
     const { pendingEntityIntents } = await import('./entityIntents')
     // SENT to V1 before the fallback: V1 has not confirmed it yet.
-    pendingEntityIntents.recordUpsert('L1/current', 'object', 'o-fallback', { id: 'o-fallback', name: 'Sent before the fallback', type: 'system', description: '' } as any)
-    pendingEntityIntents.markSent('L1/current', 'object', ['o-fallback'], pendingEntityIntents.revisionNow,
+    // A diagram: an object needs no stamp, what V1 confirms is kept then.
+    pendingEntityIntents.recordUpsert('L1/current', 'diagram', 'o-fallback', { id: 'o-fallback', name: 'Sent before the fallback', type: 'context', objectIds: [], connectionIds: [], groupIds: [], layouts: {} } as any)
+    pendingEntityIntents.markSent('L1/current', 'diagram', ['o-fallback'], pendingEntityIntents.revisionNow,
       { workspace: 'L1/V1', carriers: [{ documentId: 'doc-fallback', heads: ['h1'] }] })
     kvWrites.length = 0
     try {
@@ -294,7 +295,7 @@ describe('a binding frame that arrived during the boot', () => {
       expect(useAutomergeStatus.getState().bootFallbackActive, 'void-run guard: the fallback held').toBe(true)
       expect(pendingEntityIntents.serialize('L1/current').find((record) => record.id === 'o-fallback'), 'void-run guard: stamped in memory')
         .toMatchObject({ keptByHold: true })
-      const stamped = () => kvWrites.some(({ key, value }) => key.startsWith('pending-entity-intents:v4:tab:')
+      const stamped = () => kvWrites.some(({ key, value }) => key.startsWith('pending-entity-intents:v5:tab:')
         && Array.isArray(value) && value.some((record: { id?: string, keptByHold?: true }) => record.id === 'o-fallback' && record.keptByHold === true))
       await vi.waitFor(() => expect(stamped(), 'stamped on the disk').toBe(true), { timeout: 3_000 })
     } finally {

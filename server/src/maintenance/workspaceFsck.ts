@@ -39,6 +39,7 @@
  * that does not get run.
  */
 
+import { gatherIncompleteDocuments, type IncompleteDocumentFact } from '../readModel/incompleteDocumentGuards.js'
 import { isValidAutomergeUrl, type Repo } from '@automerge/automerge-repo'
 import { stats as automergeStats } from '@automerge/automerge'
 import {
@@ -117,6 +118,8 @@ export const FSCK_CHECKS = {
   'static-baseline-complete': 'A summary workspace\'s static baseline table is seeded, and a witness of its CURRENT seed found it equal to its base documents.',
   // an in-process compaction pass refused for memory.
   'static-compaction-fits': 'The last static baseline compaction pass was not refused `too-large`: its fold fits in the sync server\'s memory.',
+  // a stored document that lost changes.
+  'stored-document-complete': 'No document of the workspace is known to have lost changes in storage.',
   // the model-epoch design, design §7.4 (`modelEpochFsck.ts`).
   ...MODEL_EPOCH_FSCK_CHECKS,
 } as const
@@ -665,6 +668,8 @@ export interface StructureCheckInput {
     } | null
     lastAttempt: { outcome: string; reason: string | null } | null
   } | null
+  /** Null when they could not be read. */
+  incompleteDocuments?: IncompleteDocumentFact[] | null
   /**
    * the last row of `read_model_static_compaction_runs` (one
    * per workspace, overwritten by each pass, `report` or `apply`); null
@@ -2161,6 +2166,23 @@ export function checkWorkspaceStructure(input: StructureCheckInput): {
     skip(check, 'no model epochs: no epoch facts in the structure input (fsckWorkspace gathers them)')
   }
 
+  if (input.incompleteDocuments === undefined) {
+    skip('stored-document-complete', 'the incomplete document incidents were not gathered')
+  } else if (input.incompleteDocuments === null) {
+    skip('stored-document-complete', 'the incomplete document incidents could not be read')
+  } else {
+    checksRun.push('stored-document-complete')
+    for (const { documentId, role, state } of input.incompleteDocuments) {
+      findings.push({
+        check: 'stored-document-complete', severity: state === 'blocking' ? 'data-loss' : 'degraded', documentUrl: `automerge:${documentId}`,
+        detail: `incomplete ${role} document (${state}): `
+          + (state === 'blocking' ? 'the workspace is refused; ' : '')
+          + 'compaction, fold and epoch copy of this document, draft merges, reference repairs and the GC of what it may name '
+          + 'are refused until its lost changes come back',
+      })
+    }
+  }
+
   return { findings, checksRun, checksSkipped }
 }
 
@@ -3065,6 +3087,7 @@ export async function fsckWorkspace(
     staticAllowList: staticPlane?.allowList ?? null,
     staticBaseline: staticPlane?.baseline ?? null,
     staticCompaction: staticPlane?.compaction ?? null,
+    incompleteDocuments: await gatherIncompleteDocuments(db, key),
   })
 
   // the model epoch checks.

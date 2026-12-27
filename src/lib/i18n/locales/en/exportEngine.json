@@ -50,6 +50,8 @@
       "modelIncomplete": "The whole landscape could not be read, so this export would be missing {{objects}} objects and {{connections}} connections that its diagrams use. Reconnect or reload and try again, or export just the current diagram."
     },
     "warnings": {
+      "frameConnections_one": "{{count}} connection ends on a frame, which this format cannot write, and was left out: {{names}}.",
+      "frameConnections_other": "{{count}} connections end on a frame, which this format cannot write, and were left out: {{names}}.",
       "missingReferences": "{{objects}} objects and {{connections}} connections referenced by the exported diagrams are not in the model and were left out."
     }
   }

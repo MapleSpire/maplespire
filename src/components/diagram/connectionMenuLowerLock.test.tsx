@@ -76,6 +76,19 @@ describe('the connection menu reads a lower\'s lock as its diagram draws it', ()
     />
   )
 
+  // A line drawn by an inline expansion only: its lock is another diagram's.
+  it('offers no lock for a line the open diagram does not draw, and still the rest of the menu', () => {
+    render(
+      <ConnectionContextMenu
+        x={0} y={0} connectionId="c1" currentDiagramId="here"
+        onClose={noop} onRemoveFromDiagram={noop} onDeleteFromModel={noop}
+      />,
+    )
+    expect(screen.getByText('canvasViewChrome.contextMenu.connectionHeader')).toBeTruthy()
+    expect(screen.queryByText('canvasViewChrome.contextMenu.lockToAnchors')).toBeNull()
+    expect(screen.queryByText('canvasViewChrome.contextMenu.unlockFromAnchors')).toBeNull()
+  })
+
   it('offers "Unlock" for a lower its diagram locked, and the click unlocks it', () => {
     render(menu)
     const row = screen.getByText('canvasViewChrome.contextMenu.unlockFromAnchors')

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { parseWorkspaceJson } from '../structurizr/json/parse'
-import { mapWorkspace, sizeGroupBoxes } from '../structurizr/json/mapWorkspace'
+import { mapWorkspace, sizeGroupBoxes, type MappedJsonWorkspace } from '../structurizr/json/mapWorkspace'
 import { applyAutoLayout } from '../layout'
 import type { ImportResult, ImportSource } from './types'
 
@@ -49,7 +49,7 @@ const SAMPLE = `{
 }`
 
 /**
- * Import a Structurizr workspace JSON export.
+ * Lays out what `mapWorkspace` made of a workspace, for the browser and for the server.
  *
  * The layout split is the point of this file. A view that carries coordinates
  * keeps them — `mapWorkspace` has already turned them into `layouts` — and only
@@ -58,6 +58,43 @@ const SAMPLE = `{
  * would discard exactly the work a customer is migrating for; running none of it
  * would import those 67 shapes stacked on the origin.
  */
+export async function layOutWorkspace(
+  mapped: MappedJsonWorkspace, options?: Parameters<typeof applyAutoLayout>[3],
+): Promise<Pick<Awaited<ReturnType<typeof applyAutoLayout>>, 'diagrams' | 'report'>> {
+  const preserved = new Set(mapped.preservedDiagramIds)
+  // The depths tell the layout which of two groups with the same members is the
+  // outer one (a deployment node whose only child is another node).
+  const ctx = {
+    objects: mapped.objects,
+    connections: mapped.connections,
+    groups: mapped.groups,
+    groupDepths: mapped.groupDepths,
+  }
+  const { diagrams: laidOut, report } = await applyAutoLayout(
+    mapped.diagrams.filter((d) => !preserved.has(d.id)),
+    ctx,
+    mapped.layoutHints,
+    options,
+  )
+
+  const laidOutById = new Map(laidOut.map((d) => [d.id, d]))
+  const diagrams = mapped.diagrams.map((diagram) => {
+    const resolved = laidOutById.get(diagram.id) ?? diagram
+    // The layout nests group boxes by membership (graph.ts nestGroups), with
+    // these depths deciding equal-member ties, so this normally finds nothing
+    // to grow (measured 2026-10-22: 0 of the 40 auto-laid-out group boxes across
+    // the seven JSON fixtures). It stays as the guarantee: expanding (never rewriting) the boxes
+    // the layout produced restores any nesting it missed — a group that only
+    // partly overlaps another is boxed around its own members — without handing
+    // the canvas a layout no candidate was ever scored on.
+    const groups = mapped.groups.filter((g) => resolved.groupIds.includes(g.id))
+    if (groups.length === 0 || !resolved.layouts) return resolved
+    return { ...resolved, layouts: sizeGroupBoxes(groups, resolved.layouts, 'expand', mapped.groupDepths) }
+  })
+  return { diagrams, report }
+}
+
+/** Import a Structurizr workspace JSON export. */
 export const structurizrJsonSource: ImportSource = {
   id: 'structurizr-json',
   label: 'Structurizr JSON',
@@ -70,53 +107,11 @@ export const structurizrJsonSource: ImportSource = {
   async run(input: string): Promise<ImportResult> {
     const workspace = parseWorkspaceJson(input)
     const mapped = mapWorkspace(workspace)
-
-    const preserved = new Set(mapped.preservedDiagramIds)
-    // The depths tell the layout which of two groups with the same members is the
-    // outer one (a deployment node whose only child is another node).
-    const ctx = {
-      objects: mapped.objects,
-      connections: mapped.connections,
-      groups: mapped.groups,
-      groupDepths: mapped.groupDepths,
-    }
-    const { diagrams: laidOut, connections: routed } = await applyAutoLayout(
-      mapped.diagrams.filter((d) => !preserved.has(d.id)),
-      ctx,
-      mapped.layoutHints,
-    )
-
-    // `applyAutoLayout` patches `waypoints` / `labelPosition` / `shape` on the
-    // CONNECTION, and a connection is shared by every diagram that draws it —
-    // measured on big-bank-plc, where 7 edges appear on more than one view. So
-    // in a mixed workspace (some views hand-arranged, some never laid out — the
-    // whole reason this file splits the set) the ELK run over the auto half was
-    // writing its bends onto edges the customer had routed by hand on the other
-    // half. Anything a preserved view routed keeps what the file said.
-    const handRouted = new Set(mapped.preservedConnectionIds)
-    const mappedById = new Map(mapped.connections.map((c) => [c.id, c]))
-    const connections = handRouted.size
-      ? routed.map((c) => (handRouted.has(c.id) ? (mappedById.get(c.id) ?? c) : c))
-      : routed
-
-    const laidOutById = new Map(laidOut.map((d) => [d.id, d]))
-    const diagrams = mapped.diagrams.map((diagram) => {
-      const resolved = laidOutById.get(diagram.id) ?? diagram
-      // The layout nests group boxes by membership (graph.ts nestGroups), with
-      // these depths deciding equal-member ties, so this normally finds nothing
-      // to grow (measured 2026-10-22: 0 of the 40 auto-laid-out group boxes across
-      // the seven JSON fixtures). It stays as the guarantee: expanding (never rewriting) the boxes
-      // the layout produced restores any nesting it missed — a group that only
-      // partly overlaps another is boxed around its own members — without handing
-      // the canvas a layout no candidate was ever scored on.
-      const groups = mapped.groups.filter((g) => resolved.groupIds.includes(g.id))
-      if (groups.length === 0 || !resolved.layouts) return resolved
-      return { ...resolved, layouts: sizeGroupBoxes(groups, resolved.layouts, 'expand', mapped.groupDepths) }
-    })
+    const { diagrams } = await layOutWorkspace(mapped)
 
     return {
       objects: mapped.objects,
-      connections,
+      connections: mapped.connections,
       groups: mapped.groups,
       tags: mapped.tags,
       diagrams,

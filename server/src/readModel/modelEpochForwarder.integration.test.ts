@@ -584,7 +584,8 @@ suite('the epoch forwarder (G4-16f)', () => {
         expect(discarded).toMatchObject({ outcome: 'discarded', targets: [missing], written: [], exportTable: 'read_model_model_epoch_discards' })
         // The file copy: 0600, never world-readable.
         const file = (discarded as { exportPath: string }).exportPath
-        expect(statSync(file).mode & 0o777).toBe(0o600)
+        // Windows keeps no such bits: `stat` answers 0o666 whatever was asked.
+        if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
         const exported = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
         expect(exported).toMatchObject({ journal: 'j-poison-2', source: String(ws.base.documentId), targetsAlreadyWritten: [], changes: [] })
         // The DURABLE copy is the row, with the routing an operator needs.
@@ -1642,6 +1643,29 @@ suite('the epoch forwarder (G4-16f)', () => {
       await f.run()
       expect(await journals()).toEqual([])
       expect([...(currentBase.doc()!.objects.c!.tags as string[])]).toEqual(['x', 'hung'])
+    } finally { ws.repo.flush = flush; f.release(); projector.stop() }
+  })
+
+  it('a target written in memory whose save never ended keeps its journal open on the next pass too', async () => {
+    const ws = await workspace(storageRepo())
+    const { projector, currentBase } = await rolled(ws)
+    const flush = ws.repo.flush.bind(ws.repo)
+    const f = await forwarder(ws, projector.instance(), { flushTimeoutMs: 100 })
+    const outcomeOf = async () => ((await f.run()) as { sources: Array<{ documentId: string; outcome: string }> }).sources
+      .find((s) => s.documentId === String(ws.base.documentId))!.outcome
+    const storedName = async () => (await storageRepo().find<Shard>(currentBase.url)).doc()!.objects.c!.name
+    try {
+      marieSyncs(ws, (d) => { d.objects.c!.name = 'Marie C' })
+      ws.repo.flush = (ids) => (ids?.includes(currentBase.documentId) ? new Promise<void>(() => {}) : flush(ids))
+      expect(await outcomeOf()).toBe('failed')
+      expect(currentBase.doc()!.objects.c!.name, 'control: written in memory').toBe('Marie C')
+      expect(await outcomeOf()).toBe('failed')
+      expect(await storedName(), 'control: not stored').toBe('Base C')
+      expect(await journals()).toHaveLength(1)
+      ws.repo.flush = flush
+      expect(await outcomeOf()).toBe('forwarded')
+      expect(await journals()).toEqual([])
+      expect(await storedName()).toBe('Marie C')
     } finally { ws.repo.flush = flush; f.release(); projector.stop() }
   })
 

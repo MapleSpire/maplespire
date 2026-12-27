@@ -171,6 +171,16 @@ const DOORS = {
       kind: 'swallow',
       why: 'Task B2-5d. The rollback of a fork the storage fence REFUSED classifies each document `fenceRefused` instead of spending a durable removal pass (3 ranges × attempts per document) on the same refusal and alerting per fork. It answers nothing to a client — the refusal that reached the caller is the one `dependencyOutageResponse` maps; this branch only decides what the cleanup reports.',
     },
+    {
+      path: 'server/src/ai/core/operations.ts',
+      kind: 'bookkeeping',
+      why: 'A creation named by an `operationId` and refused by storage is safe to repeat, which only this file knows. It wraps the refusal in `UnconfirmedWriteError`, with the refusal as its `cause`, and the shared mapping answers that error: 503, `retryable`.',
+    },
+    {
+      path: 'server/src/testing/aiWorkspace.ts',
+      kind: 'throw-site',
+      why: 'Test support, imported by tests only: an in-memory storage that refuses a save with the error the real adapter refuses it with.',
+    },
   ],
   StoragePoolExhaustedError: [
     {
@@ -187,6 +197,11 @@ const DOORS = {
       path: 'server/src/automergeStorage.ts',
       kind: 'bookkeeping',
       why: 'G4-16d. The adapter’s own ceiling retry (`scheduleCeilingRetry`) branches on it: a retry the pool refused backs off without spending an attempt (and without logging `retry_exhausted`). It runs on a timer, outside any request; the original save’s error already reached its caller unchanged.',
+    },
+    {
+      path: 'server/src/ai/core/operations.ts',
+      kind: 'bookkeeping',
+      why: 'A creation named by an `operationId` and refused by storage is safe to repeat, which only this file knows. It wraps the refusal in `UnconfirmedWriteError`, with the refusal as its `cause`, and the shared mapping answers that error: 503, `retryable`.',
     },
   ],
   WorkspaceRegistryUnavailableError: [

@@ -106,7 +106,7 @@ export async function roDiagramListPage(
   const pageResult = await db.query<DiagramSummaryRow>(
       `SELECT summary.diagram_id, summary.normalized_name, summary.object_count,
               summary.connection_count, summary.group_count,
-              summary.preview_object_ids, summary.preview_object_types, summary.data,
+              summary.preview_object_ids, summary.preview_object_types, summary.data - 'lowerRouting' AS data,
               ${totalExpression} AS page_total
        FROM ro_diagram_summaries summary
        WHERE ${where.join(' AND ')}

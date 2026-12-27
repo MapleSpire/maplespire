@@ -85,6 +85,7 @@ const BOUNDED_LABEL_KEYS: ReadonlyMap<string, string> = new Map([
   ['index', 'the two trigram index names of redundantIndexDropRetry.ts RETRIED_TRIGRAM_INDEXES (the 0006 drop), a closed list'],
   ['le', 'a histogram bucket bound drawn from a closed const tuple (epochHopTelemetry.ts LATCH_HOLD_BUCKETS, ten bounds)'],
   ['branch', 'the three refusing branches of the absence clause (health.ts absenceProofMetricSamples): zero, exact, fallback'],
+  ['cell', 'routerHttpMetrics.ts: the ids listed in SYNC_ROUTER_CELLS, one per cell of the installation, plus unlisted'],
   ['recovery', 'the two static recoveries of staticDeltaProjector.ts staticRecoveryBackoffMetricSamples, written as literals: withdrawn_reopen, zero_sweep'],
 ])
 
@@ -122,6 +123,11 @@ const BOUNDED_SHORTHAND_LABELS: ReadonlyMap<string, string> = new Map([
     + "['object', 'connection']; never a workspace or document identity"],
   ['trigger', 'ordinaryRotationTelemetry.ts maps over TRIGGERS, a literal 4-tuple of rotation '
     + 'triggers (actors, changes, both, unknown) inside the KINDS map: 8 series at most'],
+  ['cell', 'routerHttpMetrics.ts maps over the cells of SYNC_ROUTER_CELLS (configuration, read once at boot) plus the '
+    + 'literal unlisted: an address learned from Redis never becomes a label, it is counted under unlisted'],
+  ['kind', 'routerHttpMetrics.ts maps over REQUEST_KINDS, the literal 8-tuple of route classes, inside REQUEST_OUTCOMES: '
+    + '48 series, zero-filled; a path never enters it'],
+  ['cause', 'routerHttpMetrics.ts maps over LOST_CAUSES, a literal 3-tuple'],
   ['index', 'redundantIndexDropRetry.ts maps over Object.entries(snapshot.states), whose keys are set only from '
     + 'the `indexes` list (RETRIED_TRIGRAM_INDEXES, two names) and never from a catalog row: 4 series'],
 ])

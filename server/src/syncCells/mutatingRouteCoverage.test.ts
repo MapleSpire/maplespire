@@ -13,42 +13,21 @@
 // GNU Affero General Public License for more details.
 
 /**
- * EVERY MUTATING ROUTE IS CLASSIFIED, OR THIS GOES RED.
+ * WHAT A PLACED ROUTE DOES ON A CELL THAT DOES NOT OWN ITS WORKSPACE, AND THE AI
+ * TOOL DOOR TOOL BY TOOL.
  *
- * The Express app is not exported, so the routes are enumerated by scanning
- * the source — as `workspaceHttpRoute.test.ts` (which reads `index.ts`) and
- * `db/poolErrorGuard.test.ts` (which walks the TypeScript AST) also do.
- *
- * ## What this actually prevents
- *
- * An unrouted workspace write does not fail — it SUCCEEDS on a cell that does
- * not own the workspace (`writeAuthority.ts` says so in as many words). Nothing
- * reports it. So the hazard is not a broken route, it is a NEW route: someone
- * adds a mutating endpoint that touches a workspace's documents and never
- * thinks about placement, and the tree stays green forever.
- *
- * This gate makes that impossible to do silently. Every mutating registration
- * must land in exactly one bucket, and an unclassified one fails with its own
- * path in the message.
- *
- * ## Why the strictness is uneven, on purpose
- *
- * Routes under a prefix where workspace-affinity is PLAUSIBLE — `/api/model`,
- * `/api/automerge`, `/api/landscapes`, `/api/platform`, `/api/ai`,
- * `/api/shares` — need an entry of their own. Everything else is covered by a
- * prefix with a stated reason, so a new `/api/orgs/...` route inherits
- * "organisation administration, touches no workspace document".
- *
- * That asymmetry is the residual risk, and it is deliberate: an exhaustive
- * per-route table over 110 routes would be abandoned at the first merge
- * conflict, and a gate nobody maintains is worse than a narrower one that
- * holds. What it cannot catch is a workspace-affine route added under a
- * non-affine prefix — say `/api/orgs/:id/rebuild-model`.
+ * The route-level classification that used to live here (a table of the
+ * mutating routes under risky prefixes, the rest waved through by prefix) is
+ * now `ROUTE_TABLE` in `routeClasses.ts`: every route, reads
+ * included, one row each, refused at registration when absent, and checked
+ * against `parseWorkspaceHttpRoute` in `routeClasses.test.ts`. This file
+ * keeps what that table cannot say: which TOOL behind the one tool door is
+ * placed and on which key, which doors install the relay, and the
+ * end-to-end arm where a placed row meets a non-owner.
  */
-import { readdir, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { once } from 'node:events'
-import path from 'node:path'
 import express from 'express'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createWorkspaceHttpRouting, parseWorkspaceHttpRoute } from './workspaceHttpRoute.js'
@@ -56,162 +35,12 @@ import { isRoutedWritePath } from './httpProxy.js'
 import { AI_TOOL_DOORS } from './workspaceRouteExtractors.js'
 import type { SyncCellOwnership } from './ownership.js'
 import { listAiTools } from '../ai/core/toolRegistry.js'
+import { ROUTE_TABLE, routeKey } from './routeClasses.js'
 
-const SRC = path.resolve(import.meta.dirname, '..')
-
-/** Prefixes where a route MIGHT touch a workspace's Automerge documents, and so
- *  needs an entry of its own rather than a group. */
-const AFFINE_RISK = /^\/api\/(automerge|model|landscapes|platform|ai|shares)\b/
-
-/**
- * Families that touch no workspace document, with the reason each is exempt.
- *
- * A reason per family, not per route: these are whole surfaces whose storage is
- * PostgreSQL rows keyed by org or user, never an Automerge document in a
- * workspace, so placement cannot apply to them.
- */
-const NON_AFFINE_PREFIXES: ReadonlyArray<readonly [RegExp, string]> = [
-  [/^\/api\/auth\//, 'authentication and session lifecycle — users and sessions, no workspace document'],
-  [/^\/api\/orgs\b/, 'organisation administration — org/team/member rows, no workspace document'],
-  [/^\/api\/me\b/, 'the caller’s own profile and preferences — user rows only'],
-  [/^\/api\/themes\b/, 'the theme marketplace — plugin rows, global rather than per workspace'],
-  [/^\/api\/link-metadata\b/, 'an outbound URL preview fetch — writes nothing at all'],
-]
-
-/**
- * Every mutating route whose prefix makes workspace-affinity plausible, and
- * what it is.
- *
- * `routed` is asserted against `parseWorkspaceHttpRoute` rather than trusted, so
- * an entry claiming a route is owner-routed fails if the router disagrees.
- */
-type Classification = 'routed' | 'routed-write' | 'not-workspace-affine'
-const AFFINE_ROUTES: ReadonlyArray<readonly [string, Classification, string]> = [
-  // ── Owner-routed today ────────────────────────────────────────────────────
-  ['POST /api/model/compact', 'routed', 'workspace-local compaction: runs beside the workspace’s repo'],
-  ['POST /api/automerge/gc', 'routed', 'accepted only by the sole ready partition owner'],
-  ['POST /api/model/durability-witness', 'routed', 'reads the workspace’s durable heads'],
-  ['POST /api/model/related-diagram-object-ids', 'routed', 'reads the workspace’s read model'],
-  ['POST /api/model/spotlight', 'routed', 'reads the workspace’s read model (POST only to carry the client’s vocabulary)'],
-  ['POST /api/automerge/durable-heads', 'routed', 'reads the workspace’s durable heads'],
-
-  // ── Placed from the BODY or by a lookup, not the query ────────────────────
-  // `routed-write` rather than `routed` because they are placed differently and
-  // the arm below has to ask them a different question — a query string proves
-  // nothing about a route whose workspace is in its body.
-  ['POST /api/platform/workspace/promote-summary', 'routed-write', 'B2-5; APPLY only, see ROUTED_WRITE_PATHS'],
-  ['POST /api/platform/workspace/demote-summary', 'routed-write', 'B2-5; apply only'],
-  ['POST /api/platform/workspace/repair-summary-flag', 'routed-write', 'B2-5; apply only'],
-  ['POST /api/platform/reference-integrity/repair', 'routed-write', 'B2-5; apply only, the dry run runs where it lands'],
-  ['POST /api/landscapes/:landscapeId/drafts/:draftId/merge', 'routed-write', 'B2-5; placed on the draft’s PARENT'],
-
-  // ── Workspace-affine writes that are NOT routed, and why ──────────────────
-  [
-    'POST /api/ai/chat', 'not-workspace-affine',
-    'the AI agent loop can call tools across SEVERAL workspaces in one request '
-    + '(merge_draft writes the parent, create_version forks another), and the tool is '
-    + 'chosen DURING the loop, so a single placement key at the HTTP entry cannot place it '
-    + 'on its own. The REQUEST is not placed; each placed TOOL CALL '
-    + 'inside it is relayed to its owner by the tool-call relay (task B2-10b, '
-    + 'AiToolCtx.relay), which the arm below pins this door installs',
-  ],
-  ['POST /api/model/epoch-overrides/resolve', 'not-workspace-affine',
-    'G4-16f epoch overrides: marks override ROWS (read_model_model_epoch_overrides) by batch id — SQL only, no workspace document; the re-apply edit itself goes through the normal write path'],
-  ['POST /api/ai/run', 'not-workspace-affine', 'same as /api/ai/chat: request unplaceable, placed tool calls relayed (B2-10b)'],
-  // ONE registration, TWO KEYS. The three bootstrap tools are placed on the
-  // landscape's DEFAULT or the draft's PARENT — a lookup, because that is the
-  // lease the storage fence keys a fork on; every OTHER name the door serves is
-  // placed on the workspace its body names, by the generic entry last in
-  // `WORKSPACE_ROUTE_EXTRACTORS` (unplaced, the model family would answer 200
-  // over a write the fence then refused). `/mcp`
-  // (`app.all`, so not in this scan) stays unplaceable: one JSON-RPC session
-  // names a workspace per tool call.
-  [
-    'POST /api/ai/tools/:name', 'routed-write',
-    'B2-10d1; every tool name is placed — the four of AI_TOOL_DOORS by a lookup, '
-    + 'everything else on its body’s key. The tool-level table below is what says which is which',
-  ],
-  ['DELETE /api/ai/conversations/:id', 'not-workspace-affine', 'conversation rows in PostgreSQL, not workspace documents'],
-  [
-    'POST /api/automerge/mint-document-ids', 'not-workspace-affine',
-    'mints ids BEFORE any document exists, so there is nothing placed to route to',
-  ],
-  [
-    'POST /api/model/overlay-batches/status', 'not-workspace-affine',
-    'reads batch status rows; carries no document mutation',
-  ],
-
-  // ── Landscape/version lifecycle: PostgreSQL rows, not workspace documents ──
-  ['POST /api/landscapes', 'not-workspace-affine', 'creates the landscape row; its workspace does not exist yet'],
-  ['PATCH /api/landscapes/:landscapeId', 'not-workspace-affine', 'landscape row metadata (name)'],
-  ['DELETE /api/landscapes/:landscapeId', 'not-workspace-affine', 'landscape + version rows; document cleanup is the GC’s job'],
-  [
-    'POST /api/landscapes/:landscapeId/versions', 'routed-write',
-    'B2-5d; forks the landscape under its DEFAULT version’s lease — the storage fence keys the bootstrap family on it — '
-    + 'so it is placed on that owner by a lookup, whatever forkFromVersionId says',
-  ],
-  ['PATCH /api/landscapes/:landscapeId/versions/:versionId', 'not-workspace-affine', 'version row metadata'],
-  ['DELETE /api/landscapes/:landscapeId/versions/:versionId', 'not-workspace-affine', 'version row; documents are GC’d'],
-  [
-    'PUT /api/landscapes/:landscapeId/default-version', 'routed-write',
-    'the write is one row, but the cell that handles it then drains ITS OWN sockets of the version being left: '
-    + 'placed, by a lookup, on the only cell that can hold them',
-  ],
-  [
-    'POST /api/landscapes/:landscapeId/drafts', 'routed-write',
-    'B2-5d; forks the landscape’s default version under its lease, so it is placed on that owner by a lookup',
-  ],
-  ['PATCH /api/landscapes/:landscapeId/drafts/:draftId', 'not-workspace-affine', 'draft row metadata/status'],
-  ['POST /api/landscapes/:landscapeId/snapshots', 'not-workspace-affine', 'checkpoint rows'],
-  ['DELETE /api/landscapes/:landscapeId/snapshots/:id', 'not-workspace-affine', 'checkpoint rows'],
-
-  // ── Share links: token rows plus a snapshot blob ──────────────────────────
-  ['POST /api/shares', 'not-workspace-affine', 'share token + snapshot blob rows'],
-  ['PATCH /api/shares/:token', 'not-workspace-affine', 'share token rows'],
-  ['DELETE /api/shares/:token', 'not-workspace-affine', 'share token rows'],
-
-  // ── Platform administration: fleet- or org-scoped, never one workspace ────
-  ['POST /api/platform/automerge-residency/collect', 'not-workspace-affine', 'fleet-wide residency census'],
-  ['POST /api/automerge/reap-minted-orphans', 'not-workspace-affine',
-    'B2-5h fleet job under the coordinator’s job-name lease: deletes ONLY server-minted documents bound to no existing '
-    + 'workspace (unclaimed, no version root, MAC verifies against no versions row — mintedOrphanReaper.ts); a document '
-    + 'any cell’s workspace owns is protected by its claim row and by that MAC check, so no owner is bypassed'],
-  ['POST /api/platform/impersonate', 'not-workspace-affine', 'impersonation session rows'],
-  ['DELETE /api/platform/impersonations/:id', 'not-workspace-affine', 'impersonation session rows'],
-  ['POST /api/platform/orgs', 'not-workspace-affine', 'organisation rows'],
-  ['PATCH /api/platform/orgs/:orgId', 'not-workspace-affine', 'organisation status'],
-  ['PATCH /api/platform/settings', 'not-workspace-affine', 'platform settings rows'],
-  ['PATCH /api/platform/users/:userId', 'not-workspace-affine', 'user rows'],
-  ['PATCH /api/platform/users/:userId/platform-admin', 'not-workspace-affine', 'user rows'],
-  ['POST /api/platform/technologies/drafts', 'not-workspace-affine', 'the global technology catalogue'],
-  ['POST /api/platform/technologies/:technologyId/merge', 'not-workspace-affine', 'the global technology catalogue'],
-  ['PATCH /api/platform/technologies/:technologyId/lifecycle', 'not-workspace-affine', 'the global technology catalogue'],
-  ['POST /api/platform/technologies/:technologyId/revisions', 'not-workspace-affine', 'the global technology catalogue'],
-  ['POST /api/platform/technologies/:technologyId/revisions/:revision/merge', 'not-workspace-affine', 'the global technology catalogue'],
-  ['POST /api/platform/technologies/:technologyId/revisions/:revision/publish', 'not-workspace-affine', 'the global technology catalogue'],
-  ['POST /api/platform/technologies/:technologyId/revisions/:revision/reject', 'not-workspace-affine', 'the global technology catalogue'],
-  ['POST /api/platform/technologies/:technologyId/revisions/:revision/submit-review', 'not-workspace-affine', 'the global technology catalogue'],
-]
-
-async function* walk(dir: string): AsyncGenerator<string> {
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name)
-    if (entry.isDirectory()) yield* walk(full)
-    else if (/\.ts$/.test(entry.name) && !/\.test\.ts$/.test(entry.name)) yield full
-  }
-}
-
-/** Every `app|router.post|put|patch|delete('/path')` in the server source. */
-async function scanMutatingRoutes(): Promise<Map<string, string>> {
-  const found = new Map<string, string>()
-  for await (const file of walk(SRC)) {
-    const source = await readFile(file, 'utf8')
-    for (const match of source.matchAll(/\b(?:app|router)\.(post|put|patch|delete)\(\s*'([^']+)'/g)) {
-      found.set(`${match[1]!.toUpperCase()} ${match[2]!}`, path.relative(SRC, file).replace(/\\/g, '/'))
-    }
-  }
-  return found
-}
+/** How the end-to-end arm below asks a placed row: `routed` from its query
+ *  string, `routed-write` from its body or path. Derived from the shared table,
+ *  never listed here. */
+type Classification = 'routed' | 'routed-write'
 
 /** The router's OWN predicate, not a re-derivation of it. A rule rebuilt from
  *  `ROUTED_WRITE_PATHS` and the patterns would miss the AI tool doors (which
@@ -274,122 +103,9 @@ const AI_WRITE_TOOLS: ReadonlyArray<readonly [string, ToolClassification, string
   ['remove_technology', 'body-key', 'model family (catalogTools)'],
 ]
 
-describe('an earlier change — every mutating route is classified', () => {
-  it('the scan finds the routes at all', async () => {
-    // THE VACUITY CONTROL. A scan that matched nothing would make every
-    // assertion below pass over an empty set.
-    const routes = await scanMutatingRoutes()
-    expect(routes.size, 'the mutating-route scan found nothing — it is broken, not the tree')
-      .toBeGreaterThan(80)
-  })
-
-  it('NO mutating route is unclassified', async () => {
-    const routes = await scanMutatingRoutes()
-    const classified = new Set(AFFINE_ROUTES.map(([route]) => route))
-    const unclassified: string[] = []
-
-    for (const [route, file] of routes) {
-      if (classified.has(route)) continue
-      const pathname = route.slice(route.indexOf(' ') + 1)
-      if (NON_AFFINE_PREFIXES.some(([prefix]) => prefix.test(pathname))) continue
-      unclassified.push(`${route}  (${file})`)
-    }
-
-    expect(
-      unclassified,
-      'these mutating routes are in no bucket. An unrouted workspace write does not '
-      + 'fail — it SUCCEEDS on a cell that does not own the workspace. Add each to '
-      + 'AFFINE_ROUTES with what it writes, or to NON_AFFINE_PREFIXES with why it '
-      + 'touches no workspace document',
-    ).toEqual([])
-  })
-
-  it('every route the table calls ROUTED really is, per the router itself', async () => {
-    // The table does not get to assert this on its own: an entry claiming a
-    // route is owner-routed is checked against `parseWorkspaceHttpRoute`, which
-    // is the code that actually decides.
-    const wrong: string[] = []
-    for (const [route, kind] of AFFINE_ROUTES) {
-      if (kind !== 'routed') continue
-      const [method, pathname] = route.split(' ') as [string, string]
-      const parsed = parseWorkspaceHttpRoute(`${concrete(pathname)}?landscapeId=L1&versionId=V1`, method)
-      if (parsed.kind !== 'workspace') wrong.push(`${route} → ${parsed.kind}`)
-    }
-    expect(wrong, 'the table calls these routed; the router does not').toEqual([])
-  })
-
-  it('every route the table calls ROUTED-WRITE is placed the way its family is placed', async () => {
-    // SHAPE-AWARE, because these are not placed from a query string and a
-    // query string would prove nothing about them. The four body families are
-    // asked with an APPLY body — a report is deliberately not placed — and the
-    // merge is asked with nothing, because its ids are in its path.
-    const wrong: string[] = []
-    for (const [route, kind] of AFFINE_ROUTES) {
-      if (kind !== 'routed-write') continue
-      const [method, template] = route.split(' ') as [string, string]
-      const pathname = concrete(template)
-      if (!isRoutedWrite(pathname)) wrong.push(`${route} is not in the routed-write set`)
-      const parsed = parseWorkspaceHttpRoute(pathname, method, {
-        landscapeId: 'L1', versionId: 'V1', apply: true,
-      })
-      // Any of the three is a placement; `needs-lookup` is the merge and
-      // `needs-landscape-default` the two creation doors and the change of
-      // default version, which the middleware finishes with a database read.
-      if (parsed.kind !== 'workspace' && parsed.kind !== 'needs-lookup' && parsed.kind !== 'needs-landscape-default') {
-        wrong.push(`${route} is NOT admitted → ${parsed.kind}`)
-      }
-    }
-    expect(wrong).toEqual([])
-  })
-
-  it('and every route the table calls NOT affine is one the router leaves alone', () => {
-    // The other direction. Without it, a route the router places can keep a
-    // row explaining why it is not.
-    const wrong: string[] = []
-    let checked = 0
-    for (const [route, kind] of AFFINE_ROUTES) {
-      if (kind !== 'not-workspace-affine') continue
-      checked += 1
-      const [method, template] = route.split(' ') as [string, string]
-      const parsed = parseWorkspaceHttpRoute(concrete(template), method, {
-        landscapeId: 'L1', versionId: 'V1', apply: true,
-      })
-      if (parsed.kind !== 'not-workspace') wrong.push(`${route} → ${parsed.kind}`)
-    }
-    expect(checked, 'vacuity').toBeGreaterThan(10)
-    expect(wrong, 'the table calls these unplaced; the router places them').toEqual([])
-  })
-
-  it('no RISKY prefix can be waved through as a group', () => {
-    // The asymmetry this file describes is only real if it cannot be undone in
-    // one line. Adding `/api/platform` to NON_AFFINE_PREFIXES would exempt
-    // twenty routes at once — including the three summary-migration doors — and
-    // every other arm here would stay green. This is the guard on the guard.
-    const waved = NON_AFFINE_PREFIXES
-      .map(([prefix]) => prefix)
-      .filter((prefix) => {
-        const sample = prefix.source.replace(/^\^/, '').replace(/\\b.*$/, '').replace(/\\\//g, '/')
-        return AFFINE_RISK.test(sample.endsWith('/') ? sample : `${sample}/x`)
-      })
-      .map((prefix) => prefix.source)
-    expect(
-      waved,
-      'a prefix under which workspace-affinity is plausible was added to the group '
-      + 'exemption; those routes need an entry of their own in AFFINE_ROUTES',
-    ).toEqual([])
-  })
-
-  it('the table names no route that has been deleted from the tree', async () => {
-    // The other direction. Without it the table rots: an entry for a route
-    // nobody serves any more reads as coverage and is not.
-    const routes = await scanMutatingRoutes()
-    const stale = AFFINE_ROUTES.map(([route]) => route).filter((route) => !routes.has(route))
-    expect(stale, 'these table entries name routes that no longer exist').toEqual([])
-  })
-})
-
 describe('B2-10a — the AI tool door, tool by tool', () => {
-  const door = (name: string): string => `/api/ai/tools/${name}`
+  const aiToolMode = (name: string) => listAiTools().find((tool) => tool.name === name)?.mode
+const door = (name: string): string => `/api/ai/tools/${name}`
   // A body shaped like the door's, carrying every field any of the three keys
   // read — so a tool that IS placed is placed here, whatever it keys on.
   const body = { landscapeId: 'L1', versionId: 'V1', input: { label: 'x', draftId: 'D1', forkFromVersionId: 'V0' } }
@@ -443,7 +159,7 @@ describe('B2-10a — the AI tool door, tool by tool', () => {
 
   it('the FORK-keyed set IS the bootstrap family, and the extractor table agrees with this one', () => {
     const forked = AI_WRITE_TOOLS.filter(([, kind]) => kind === 'fork-key').map(([name]) => name).sort()
-    expect(forked).toEqual([...AI_TOOL_DOORS].filter(([, key]) => key !== 'version-being-left').map(([name]) => name).sort())
+    expect(forked).toEqual([...AI_TOOL_DOORS].filter(([, key]) => key !== 'version-being-left' && key !== 'draft').map(([name]) => name).sort())
     expect(forked).toEqual(['create_draft', 'create_version', 'merge_draft'])
   })
 
@@ -461,14 +177,16 @@ describe('B2-10a — the AI tool door, tool by tool', () => {
     expect(forkKeyed).toEqual([])
   })
 
-  it('the agent LOOP relays write tools only — the multiplier a read hop would sit in', async () => {
+  it('the agent LOOP relays write tools, and one read — the multiplier a read hop would sit in', async () => {
     // A SOURCE PIN, because nothing else can see it: the loop asks the SAME
     // extractor, so without this filter a conversation making forty read calls
     // would make forty cross-cell hops (measured in
     // `aiToolLoopRelay.integration.test.ts`). The direct door still places
     // reads; this is only the loop.
     const registry = await readFile(new URL('../ai/core/toolRegistry.ts', import.meta.url), 'utf8')
-    expect(registry).toContain("if (ctx.relay && (def.mode === 'write' || ctx.relay.calls === 'all')) {")
+    expect(registry).toContain("if (ctx.relay && (def.mode === 'write' || ctx.relay.calls === 'all'\n    || (AI_TOOL_DOORS.has(def.name) && placesDrafts(ctx.relay.ownership())))) {")
+    // The one read that hops: one per review, not one per question.
+    expect([...AI_TOOL_DOORS.keys()].filter((name) => aiToolMode(name) === 'read')).toEqual(['get_draft_changes'])
     const routes = await readFile(new URL('../ai/adapters/httpRoutes.ts', import.meta.url), 'utf8')
     expect(routes).toContain("calls: 'writes',")
     expect(routes).not.toContain("calls: 'all'")
@@ -649,7 +367,9 @@ describe('B2-7 — no routed row EXECUTES on a cell that does not own it', () =>
    *  `routed` row from the query string, a `routed-write` row from its body.
    *  Asking a body-placed row with a query string would prove nothing about it
    *  — the same trap the static arm above names. */
-  const ROUTED_ROWS = AFFINE_ROUTES.filter(([, kind]) => kind === 'routed' || kind === 'routed-write')
+  const ROUTED_ROWS: ReadonlyArray<readonly [string, Classification]> = ROUTE_TABLE
+    .filter((entry) => entry.method !== 'GET' && entry.class.startsWith('workspace-'))
+    .map((entry) => [routeKey(entry.method, entry.path), entry.class === 'workspace-query' ? 'routed' : 'routed-write'] as const)
 
   const BODY = { landscapeId: 'L-7', versionId: 'V-7', apply: true }
 

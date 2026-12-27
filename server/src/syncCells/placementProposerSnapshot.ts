@@ -44,6 +44,9 @@ function identity(value: unknown): string {
   return value
 }
 
+/** A draft is placed by its parent's row; one of its own means nothing. */
+const GROUP_SQL = "CASE WHEN v.kind = 'draft' THEN v.placement_group_version_id ELSE v.id END"
+
 /** One statement snapshot. Histories deliberately have no JOIN to living
  * identities and no target/generation/window filter. Timestamps are TEXT inside
  * JSON too: node-postgres Date and JSON numbers would lose microseconds. */
@@ -58,13 +61,13 @@ export async function readPlacementProposerSnapshot(db: Queryable, schema: strin
     (SELECT value FROM ${s}.sync_topology_contract WHERE singleton) AS topology,
     COALESCE((SELECT jsonb_agg(c) FROM (
       SELECT v.landscape_id AS "landscapeId", v.id AS "versionId",
-        l.tier, l.org_id AS "orgId", o.status AS "orgStatus",
+        l.tier, l.org_id AS "orgId", o.status AS "orgStatus", ${GROUP_SQL} AS "groupVersionId",
         CASE WHEN p.landscape_id IS NULL THEN NULL
           ELSE jsonb_build_object('generation', p.topology_generation, 'partition', p.partition) END AS placement
       FROM ${s}.versions v
       LEFT JOIN ${s}.landscapes l ON l.id = v.landscape_id
       LEFT JOIN ${s}.orgs o ON o.id = l.org_id
-      LEFT JOIN ${s}.workspace_placement p ON p.landscape_id = v.landscape_id AND p.version_id = v.id
+      LEFT JOIN ${s}.workspace_placement p ON p.landscape_id = v.landscape_id AND p.version_id = ${GROUP_SQL}
         AND p.topology_generation = split_part(
           (SELECT value FROM ${s}.sync_topology_contract WHERE singleton), '|', 1)
       WHERE v.status = 'active' ORDER BY v.landscape_id COLLATE "C", v.id COLLATE "C"
@@ -92,6 +95,7 @@ export async function readPlacementProposerSnapshot(db: Queryable, schema: strin
   for (const w of row.census) {
     const key = JSON.stringify([identity(w.landscapeId), identity(w.versionId)])
     if (keys.has(key) || !['standard', 'enterprise'].includes(w.tier)
+      || (w.groupVersionId !== null && typeof w.groupVersionId !== 'string')
       || (w.orgId !== null && typeof w.orgId !== 'string')
       || (w.orgStatus !== null && typeof w.orgStatus !== 'string')
       || (w.placement !== null && (w.placement.generation !== topology.generation

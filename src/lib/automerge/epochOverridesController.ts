@@ -20,12 +20,13 @@ import { undoHistory } from '../history/undoHistory'
 import { openEntityInDiagram } from '../entityUsage'
 import { workspaceKvStore } from '../modelQuery/kvStore'
 import {
-  defaultChecked, fetchOverrides, isReapplyMessage, overrideTarget, planReapply, reapplyMessage, resolveOverrides, rowStatuses, UNDOABLE_OVERRIDE_COLLECTIONS,
-  toggleChecked, type EntityGroup, type OverrideCollection, type OverrideRow, type ReplicaView, type ResolveRequest,
+  defaultChecked, fetchOverrides, heldDeleteOf, isReapplyMessage, MEMBER_COLLECTIONS, memberOf, missingDiagramOf, overrideTarget, planReapply, reapplyMessage, resolveOverrides, rowStatuses, UNDOABLE_OVERRIDE_COLLECTIONS,
+  toggleChecked, type EntityGroup, type OverrideCollection, type OverrideRow, type ReapplyPlan, type ReplicaView, type ResolveRequest,
 } from './epochOverrides'
 import {
   decideRepointOverrides, loadRepointOverrides, revertRepointOverrides, type RepointOverrideRow,
 } from './repointOverrides'
+import type { DiagramMembers } from './diagramMemberHistory'
 
 /**
  * The batch re-apply's EFFECTS: fetching the tab's own pending
@@ -82,6 +83,17 @@ export interface EpochOverridePorts {
   fetchEntities?(collection: OverrideCollection, ids: string[]): Promise<Map<string, Record<string, unknown>>>
   /** Boot-from-server: put a fetched entity in the window so it can be edited. */
   seedForEdit?(collection: OverrideCollection, entity: Record<string, unknown>): void
+  /** Boot-from-server: every connection touching the object NOW
+   * (server projection under the absence proof, joined with the tab's own
+   * overlay), or null when that cannot be told. Absent: the store is the whole
+   * model and is read instead. */
+  incidentConnections?(objectId: string): Promise<Array<Record<string, unknown>> | null>
+  /** What a diagram lists now, open or not; null when it cannot be told. */
+  diagramMembers?(diagramId: string): Promise<DiagramMembers | null>
+  /** Journal these as gestures the user makes now. True once they are
+   * on this browser's disk: from there they are written, and counted by the
+   * badge, like any other gesture. */
+  applyMembers?(members: ReapplyPlan['members']): Promise<boolean>
 }
 
 /**
@@ -201,7 +213,7 @@ export function publishRepointRows(rows: readonly RepointOverrideRow[]): void {
   // an object is judged « changed since » until it is read: read it, then the
   // rows the user has not touched take their default (checked) — measured in
   // the browser: « Re-apply 0 edits » on the typed text otherwise.
-  if (ports?.fetchEntities) {
+  if (ports?.fetchEntities || ports?.incidentConnections) {
     void fetchMissingEntities(mergedRows()).then(() => { if (ports) applyRows(mergedRows()) }, () => undefined)
   }
 }
@@ -218,21 +230,172 @@ function replica(): ReplicaView {
   return {
     entity: (collection, id) => lookups[collection].get(id) ?? fetchedEntities[collection].get(id),
     activeDiagramId: s.currentDiagramId ?? null,
+    members: (diagramId) => memberLists.get(diagramId) ?? undefined,
   }
+}
+
+/** Per diagram named by a member row, its lists as last read; null
+ * when they could not be. */
+let memberLists = new Map<string, DiagramMembers | null>()
+
+/** A row whose re-apply takes connections along: their list is read again,
+ * and must be the one the review named. */
+function takesConnections(row: OverrideRow): boolean {
+  const member = memberOf(row)
+  return (heldDeleteOf(row) !== null && row.path?.[0] !== 'connections') || (member !== null && !member.present && member.list !== 'connectionIds')
+}
+
+/**
+ * Per held object delete, the connections touching the object as last
+ * read from the server (boot-from-server), null when that could not be told.
+ * The resident store is read live instead (`incidentNow`).
+ */
+let heldIncident = new Map<string, Array<Record<string, unknown>> | null>()
+
+async function readHeldIncident(rows: readonly OverrideRow[]): Promise<void> {
+  const lists = new Map<string, DiagramMembers | null>()
+  for (const diagramId of new Set(rows.flatMap((row) => memberOf(row)?.diagramId ?? []))) {
+    lists.set(diagramId, await ports?.diagramMembers?.(diagramId).catch(() => null) ?? null)
+  }
+  memberLists = lists
+  const port = ports?.incidentConnections
+  if (!port) return
+  const next = new Map(heldIncident)
+  for (const entityId of new Set(rows.filter(takesConnections).flatMap((row) => row.entityId ?? []))) {
+    next.set(entityId, await port(entityId).catch(() => null))
+  }
+  heldIncident = next
+}
+
+/** The connections a row's re-apply would take along now; null: unknown. A
+ * member leaves its diagram with the connections drawn THERE. */
+function takenNow(row: OverrideRow): Array<Record<string, unknown>> | null {
+  const incident = row.entityId ? incidentNow(row.entityId) : null
+  const member = memberOf(row)
+  if (!member || !incident) return incident
+  const drawn = memberLists.get(member.diagramId)
+  // Nothing drawn there: no connection to compare.
+  return drawn ? incident.filter((c) => drawn.connectionIds.includes(String(c.id))) : null
+}
+
+/** The connections touching `objectId` now, as this tab can tell; null: unknown. */
+function incidentNow(objectId: string): Array<Record<string, unknown>> | null {
+  if (ports?.incidentConnections) return heldIncident.get(objectId) ?? null
+  // Boot-from-server (the window lacks part of the model, `fetchEntities`)
+  // without a way to ask the server: the window's list is not the list, and
+  // a delete consented on it would orphan a connection off the window.
+  // Cannot be told: the row is pulled, nothing deleted.
+  if (ports?.fetchEntities) return null
+  return useModelStore.getState().connections
+    // Derived roll-up edges are not connections anyone drew.
+    .filter((c) => c.kind !== 'lower' && (c.fromId === objectId || c.toId === objectId)) as unknown as Array<Record<string, unknown>>
+}
+
+/** What the review names for a held delete: the connections to its object
+ * now when known, else as recorded. Sorted by id. */
+export function heldConnectionsNow(row: OverrideRow): Array<{ id: string; fromId: string; toId: string; label?: string }> {
+  if (!takesConnections(row)) return []
+  const recorded = heldDeleteOf(row)?.connections ?? memberOf(row)?.connections ?? []
+  const now = takenNow(row)
+  const list = now
+    ? now.map((c) => ({ id: String(c.id), fromId: String(c.fromId), toId: String(c.toId), ...(c.label ? { label: String(c.label) } : {}) }))
+    : recorded
+  return [...list].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
+
+/** The list the review last DISPLAYED for each held row — the one the
+ * author consents to by re-applying. A row never displayed (re-applied from
+ * the strip) consents to the list as recorded. */
+let heldShown = new Map<string, ReadonlySet<string>>()
+
+/** `heldConnectionsNow`, for the review's display: remembered as shown. */
+export function heldConnectionsShown(row: OverrideRow): ReturnType<typeof heldConnectionsNow> {
+  const list = heldConnectionsNow(row)
+  heldShown.set(row.id, new Set(list.map((c) => c.id)))
+  return list
+}
+
+/**
+ * A held delete is re-applied
+ * against the connections to its object AT THE CLICK — a compare-and-set on
+ * the list the review showed (`shown`). Unknown now, or a connection the
+ * review did not name: the row is pulled, unchecked, and named again with the
+ * list as it is. Otherwise the delete takes exactly the connections there now.
+ */
+function checkHeldDeletes(
+  plan: ReturnType<typeof planReapply>, rows: readonly OverrideRow[], shown: ReadonlyMap<string, ReadonlySet<string>>,
+): ReturnType<typeof planReapply> {
+  if (plan.deletes.length === 0) return plan
+  const pulled: string[] = []
+  const deletes: typeof plan.deletes = []
+  const decided = new Set<string>()
+  for (const held of plan.deletes) {
+    if (decided.has(held.id)) continue
+    decided.add(held.id)
+    // A connection takes nothing along.
+    if (held.alone) { deletes.push(held); continue }
+    // Every re-applied row of this object (two sessions may hold the same
+    // delete): each must have named the list as it is.
+    const heldRows = rows.filter((r) => r.entityId === held.id && heldDeleteOf(r) && plan.reapplied.includes(r.id))
+    const now = incidentNow(held.id)
+    const consented = heldRows.length > 0 && now !== null && heldRows.every((r) => {
+      const named = shown.get(r.id)
+      return named !== undefined && now.every((c) => named.has(String(c.id)))
+    })
+    if (!consented || !now) {
+      pulled.push(...heldRows.map((r) => r.id))
+      continue
+    }
+    deletes.push({ id: held.id, connectionIds: now.map((c) => String(c.id)) })
+  }
+  if (pulled.length === 0) return { ...plan, deletes }
+  return { ...plan, deletes, reapplied: plan.reapplied.filter((id) => !pulled.includes(id)), pulled: [...plan.pulled, ...pulled] }
+}
+
+/** The same compare-and-set for a member taken off a diagram. */
+function checkMembers(
+  plan: ReapplyPlan, rows: readonly OverrideRow[], shown: ReadonlyMap<string, ReadonlySet<string>>,
+): ReapplyPlan {
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  const pulled: string[] = []
+  const members = plan.members.flatMap((member) => {
+    const row = byId.get(member.rowId)!
+    if (!takesConnections(row)) return [{ ...member, connectionIds: [] }]
+    const now = takenNow(row)
+    const named = shown.get(row.id)
+    if (!now || !named || now.some((c) => !named.has(String(c.id)))) {
+      pulled.push(row.id)
+      return []
+    }
+    return [{ ...member, connectionIds: now.map((c) => String(c.id)) }]
+  })
+  return { ...plan, members, reapplied: plan.reapplied.filter((id) => !pulled.includes(id)), pulled: [...plan.pulled, ...pulled] }
 }
 
 /** Boot-from-server: read the targeted entities the window lacks. */
 async function fetchMissingEntities(rows: readonly OverrideRow[]): Promise<void> {
-  if (!ports?.fetchEntities) return
+  if (!ports?.fetchEntities) {
+    // The resident path has no window to complete, but its held
+    // deletes are named with the list as the server and the store give it
+    // now (`incidentNow` reads only this once the port exists).
+    if (ports?.incidentConnections || ports?.diagramMembers) await readHeldIncident(rows)
+    return
+  }
+  await readHeldIncident(rows)
   const s = useModelStore.getState()
   const present = {
     objects: new Set(s.objects.map((o) => o.id)), connections: new Set(s.connections.map((c) => c.id)), groups: new Set(s.groups.map((g) => g.id)),
   }
   const missing: Record<'objects' | 'connections' | 'groups', Set<string>> = { objects: new Set(), connections: new Set(), groups: new Set() }
   for (const row of rows) {
-    const t = overrideTarget(row)
+    const member = memberOf(row)
+    const t = member && row.entityId ? { collection: MEMBER_COLLECTIONS[member.list], entityId: row.entityId } : overrideTarget(row)
     if (t && (t.collection === 'objects' || t.collection === 'connections' || t.collection === 'groups') && !present[t.collection].has(t.entityId)) {
       missing[t.collection].add(t.entityId)
+    }
+    // A held delete names the far ends of its connections.
+    for (const connection of heldConnectionsNow(row)) {
+      for (const end of [connection.fromId, connection.toId]) if (!present.objects.has(end)) missing.objects.add(end)
     }
   }
   const next = noFetchedEntities()
@@ -504,7 +667,9 @@ export function showInDiagram(group: EntityGroup): boolean {
   const owners = kind === 'object' ? index.objectToDiagramIds : kind === 'connection' ? index.connectionToDiagramIds : index.groupToDiagramIds
   const diagrams = owners.get(group.entityId)
   const current = useModelStore.getState().currentDiagramId
-  const diagramId = diagrams?.has(current ?? '') ? current : diagrams ? [...diagrams][0] : current
+  // A member row is about ONE diagram, which may not list it.
+  const about = group.rows.map(memberOf).find((member) => member !== null)?.diagramId
+  const diagramId = about ?? (diagrams?.has(current ?? '') ? current : diagrams ? [...diagrams][0] : current)
   if (!diagramId) { useUIStore.getState().setCurrentView('diagram'); return false }
   openEntityInDiagram(diagramId, kind, group.entityId)
   return true
@@ -547,6 +712,7 @@ export function openDiagramForReapply(): void {
 function needsUndo(plan: ReturnType<typeof planReapply>): boolean {
   return plan.updates.some((u) => UNDOABLE_OVERRIDE_COLLECTIONS.has(u.collection))
     || plan.recreate.some((r) => UNDOABLE_OVERRIDE_COLLECTIONS.has(r.collection))
+    || plan.deletes.length > 0
 }
 
 function applyBatchEdit(plan: ReturnType<typeof planReapply>): void {
@@ -565,10 +731,29 @@ function applyBatchEdit(plan: ReturnType<typeof planReapply>): void {
   if (objects.length + connections.length + groups.length > 0) {
     useModelStore.getState().restoreDeletedEntities({ objects, connections, groups })
   }
+  // A held object delete, re-applied. What the window lacks — X
+  // or any connection to it — is put in it first (`seedForEdit`, as an edit
+  // off the window is), so the store's own delete takes X and every
+  // connection to it in this ONE recorded edit: one undo brings all back, and
+  // none is left hanging.
+  for (const held of plan.deletes) {
+    const fetchedX = fetchedEntities.objects.get(held.id)
+    if (fetchedX && ports?.seedForEdit) ports.seedForEdit('objects', fetchedX)
+    const fetchedAlone = held.alone ? fetchedEntities.connections.get(held.id) : undefined
+    if (fetchedAlone && ports?.seedForEdit) ports.seedForEdit('connections', fetchedAlone)
+    for (const connection of heldIncident.get(held.id) ?? []) {
+      if (held.connectionIds.includes(String(connection.id)) && ports?.seedForEdit) ports.seedForEdit('connections', connection)
+    }
+    const now = useModelStore.getState()
+    for (const connectionId of held.connectionIds) {
+      if (now.connections.some((c) => c.id === connectionId)) useModelStore.getState().deleteConnection(connectionId)
+    }
+    if (useModelStore.getState().objects.some((o) => o.id === held.id)) useModelStore.getState().deleteObject(held.id)
+  }
   for (const update of plan.updates) {
     switch (update.collection) {
       case 'objects': store.updateObject(update.id, update.patch as Partial<C4Object>); break
-      case 'connections': store.updateConnection(update.id, update.patch as Partial<Connection>); break
+      case 'connections': store.updateConnection(update.id, update.patch as Partial<Connection>, { shared: true }); break
       case 'groups': store.updateGroup(update.id, update.patch as Partial<Group>); break
       case 'comments': store.updateComment(update.id, update.patch as Partial<Comment>); break
       case 'flows': store.updateFlow(update.id, update.patch as Partial<Flow>); break
@@ -610,18 +795,45 @@ function refuse(refusal: ReapplyRefusal): null {
  */
 export async function reapplyChecked(): Promise<{ batchId: string; reapplied: string[]; pulled: string[] } | null> {
   if (!ports) return null
-  const s = useEpochOverridesStore.getState()
+  let s = useEpochOverridesStore.getState()
   if (s.busy) return null
   if (!ports.writable()) return refuse('hop')
   const batchId = crypto.randomUUID()
-  let plan = planReapply(s.rows, s.checked, replica(), batchId)
+  // What the review named for each held delete, then the connections
+  // to its object as they are now (read BEFORE the plan: nothing may await
+  // between the plan and the edit).
+  const shown = new Map(s.rows.filter(takesConnections).map((r) => [r.id,
+    heldShown.get(r.id) ?? new Set((heldDeleteOf(r) ?? memberOf(r))!.connections.map((c) => c.id))]))
+  if (shown.size > 0 || s.rows.some(memberOf)) {
+    // Every held row, checked or not: one checked during this await is then
+    // compared with a list read at the click too.
+    await readHeldIncident(s.rows.filter((r) => shown.has(r.id) || memberOf(r)))
+    // The review as it is after the read: a click that
+    // overlapped another re-apply plans from its result, not from before it.
+    s = useEpochOverridesStore.getState()
+    if (!ports || s.busy) return null
+    if (!ports.writable()) return refuse('hop')
+  }
+  // A held delete pulled by the check stays
+  // CHECKED — unchecked, the next « Re-apply » would discard it. It waits,
+  // named with the list as it is, for the author's next click. Only the rows
+  // the CHECK pulled: one pulled for another reason (X gone
+  // since) is unchecked like any other row.
+  const casPulled = new Set<string>()
+  const checkHeld = (base: ReturnType<typeof planReapply>) => {
+    const checkedPlan = checkMembers(checkHeldDeletes(base, s.rows, shown), s.rows, shown)
+    for (const id of checkedPlan.pulled) if (!base.pulled.includes(id)) casPulled.add(id)
+    return checkedPlan
+  }
+  const keepChecked = (id: string) => casPulled.has(id)
+  let plan = checkHeld(planReapply(s.rows, s.checked, replica(), batchId))
   if (needsUndo(plan) && !undoHistory.recordable) return refuse('needsDiagram')
   // a comment or flow of another diagram is left pending AND checked:
   // unchecked, the next re-apply (on its diagram, where it is ready) would
   // discard it.
   const statusesNow = rowStatuses(s.rows, replica())
-  const heldBack = plan.pulled.filter((id) => statusesNow.get(id)?.kind !== 'elsewhere')
-  const pulled = new Set([...s.pulled, ...heldBack])
+  const heldBack = plan.pulled.filter((id) => statusesNow.get(id)?.kind !== 'elsewhere' && !keepChecked(id))
+  const pulled = new Set([...s.pulled, ...plan.pulled.filter(keepChecked), ...heldBack])
   const checked = new Set([...s.checked].filter((id) => !heldBack.includes(id)))
   useEpochOverridesStore.setState({ pulled, checked, touched: new Set([...s.touched, ...heldBack]), statuses: statusesNow, refusal: null })
   if (plan.reapplied.length === 0 && plan.dismissed.length === 0) return { batchId, reapplied: [], pulled: plan.pulled }
@@ -640,13 +852,13 @@ export async function reapplyChecked(): Promise<{ batchId: string; reapplied: st
       // changed since here (its value is no longer the one the server kept)
       // and leaves this batch — that tab writes and resolves it, this one
       // neither writes it twice nor raises an alert. Idempotent across tabs.
-      const fresh = planReapply(s.rows, checked, replica(), batchId)
+      const fresh = checkHeld(planReapply(s.rows, checked, replica(), batchId))
       const elsewhere = plan.reapplied.filter((id) => !fresh.reapplied.includes(id))
       if (elsewhere.length > 0) {
         const now = useEpochOverridesStore.getState()
         useEpochOverridesStore.setState({
           pulled: new Set([...now.pulled, ...elsewhere]),
-          checked: new Set([...now.checked].filter((id) => !elsewhere.includes(id))),
+          checked: new Set([...now.checked].filter((id) => !elsewhere.includes(id) || keepChecked(id))),
           touched: new Set([...now.touched, ...elsewhere]),
           statuses: rowStatuses(s.rows, replica()),
         })
@@ -682,6 +894,8 @@ export async function reapplyChecked(): Promise<{ batchId: string; reapplied: st
       // the tag goes on THIS edit's entry or on nothing.
       undoHistory.seal()
       const before = undoHistory.top()
+      // Before the edit, so that this browser's disk has them first.
+      const membersKept = plan.members.length > 0 ? ports.applyMembers?.(plan.members) ?? Promise.resolve(false) : Promise.resolve(true)
       applyBatchEdit(plan)
       const after = undoHistory.top()
       if (undoable && (after === null || after === before)) {
@@ -692,14 +906,16 @@ export async function reapplyChecked(): Promise<{ batchId: string; reapplied: st
         return refuse('notRecorded')
       }
       if (undoable) undoHistory.tagLastEntry(`reapply:${batchId}`)
-      const carriers = ports.flushTagged(reapplyMessage(batchId))
+      // Members alone change nothing the tagged flush would write.
+      const edited = plan.members.length < plan.reapplied.length
+      const carriers = edited ? ports.flushTagged(reapplyMessage(batchId)) : []
       // What carries it, with its heads: a recovery that no
       // longer finds the message asks the server for these heads.
       journaled.carriers = ports.carrierHeads(carriers)
       if (!undoneBeforeResolve.has(batchId)) await journalWrite(journaled).catch(() => undefined)
       // A flush that wrote NOTHING did not write the batch (an edit left in
       // the local journal, say): never "durable".
-      const durable = carriers.length > 0 && await ports.whenDurable(carriers, DURABLE_TIMEOUT_MS)
+      const durable = await membersKept && (!edited || (carriers.length > 0 && await ports.whenDurable(carriers, DURABLE_TIMEOUT_MS)))
       // Undone while it became durable: nothing to resolve; its
       // rows stay pending, as an undone batch's do.
       if (undoneBeforeResolve.has(batchId)) return { batchId, reapplied: [], pulled: plan.pulled }
@@ -816,6 +1032,8 @@ function onTaggedStep(tag: string, direction: 'undo' | 'redo'): string | void {
 
 /** Entity label for a group: the entity's current name, else its id. */
 export function entityLabel(group: EntityGroup): string {
+  const missing = group.rows.map((row) => missingDiagramOf(row)).find((m) => m !== null)
+  if (missing) return missing.entityName || (group.entityId ?? group.key)
   if (!group.collection || !group.entityId) return group.key
   const entity = replica().entity(group.collection, group.entityId) as { name?: string; label?: string; title?: string; text?: string } | undefined
   if (entity?.name) return entity.name
@@ -823,6 +1041,8 @@ export function entityLabel(group: EntityGroup): string {
   // an ADR by its title, a comment by the start of its text.
   if (entity?.title) return entity.title
   if (entity?.text) return entity.text.length > 60 ? `${entity.text.slice(0, 59)}…` : entity.text
+  const member = group.rows.map(memberOf).find((m) => m?.entityName)
+  if (member) return member.entityName
   const late = group.rows.find((r) => overrideTarget(r)?.field.length === 0)?.lateValue as { name?: string } | undefined
   return late?.name ?? group.entityId
 }
@@ -858,6 +1078,9 @@ export function installEpochOverrides(next: EpochOverridePorts): () => void {
     cancellingRedo.clear()
     resolvingInFlight.clear()
     fetchedEntities = noFetchedEntities()
+    heldIncident = new Map()
+    heldShown = new Map()
+    memberLists = new Map()
     serverRowsHeld = []
     repointRowsHeld = []
     decidedBatches.clear()

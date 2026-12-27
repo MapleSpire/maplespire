@@ -1,0 +1,176 @@
+{
+  "configuration" : { },
+  "description" : "An online shop",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "id" : "1",
+      "name" : "Customer",
+      "properties" : {
+        "structurizr.dsl.identifier" : "customer"
+      },
+      "relationships" : [ {
+        "description" : "Browses & buys",
+        "destinationId" : "4",
+        "id" : "10",
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Browses & buys",
+        "destinationId" : "3",
+        "id" : "11",
+        "linkedRelationshipId" : "10",
+        "sourceId" : "1"
+      } ],
+      "tags" : "Element,Person"
+    }, {
+      "id" : "2",
+      "name" : "Admin",
+      "properties" : {
+        "structurizr.dsl.identifier" : "admin"
+      },
+      "relationships" : [ {
+        "description" : "Manages catalogue",
+        "destinationId" : "5",
+        "id" : "12",
+        "sourceId" : "2",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Manages catalogue",
+        "destinationId" : "3",
+        "id" : "13",
+        "linkedRelationshipId" : "12",
+        "sourceId" : "2"
+      } ],
+      "tags" : "Element,Person"
+    } ],
+    "softwareSystems" : [ {
+      "containers" : [ {
+        "description" : "Customer web UI",
+        "documentation" : { },
+        "id" : "4",
+        "name" : "Storefront",
+        "properties" : {
+          "structurizr.dsl.identifier" : "storefront"
+        },
+        "relationships" : [ {
+          "description" : "Calls",
+          "destinationId" : "5",
+          "id" : "14",
+          "sourceId" : "4",
+          "tags" : "Relationship",
+          "technology" : "JSON/HTTPS"
+        } ],
+        "tags" : "Element,Container",
+        "technology" : "Next.js"
+      }, {
+        "description" : "Business logic",
+        "documentation" : { },
+        "id" : "5",
+        "name" : "Backend API",
+        "properties" : {
+          "structurizr.dsl.identifier" : "backend"
+        },
+        "relationships" : [ {
+          "description" : "Reads/writes",
+          "destinationId" : "6",
+          "id" : "15",
+          "sourceId" : "5",
+          "tags" : "Relationship",
+          "technology" : "SQL"
+        }, {
+          "description" : "Publishes events",
+          "destinationId" : "7",
+          "id" : "16",
+          "sourceId" : "5",
+          "tags" : "Relationship"
+        }, {
+          "description" : "Charges card",
+          "destinationId" : "8",
+          "id" : "17",
+          "sourceId" : "5",
+          "tags" : "Relationship",
+          "technology" : "HTTPS"
+        } ],
+        "tags" : "Element,Container",
+        "technology" : "Go"
+      }, {
+        "description" : "Stores orders",
+        "documentation" : { },
+        "id" : "6",
+        "name" : "Orders DB",
+        "properties" : {
+          "structurizr.dsl.identifier" : "db"
+        },
+        "tags" : "Element,Container",
+        "technology" : "PostgreSQL"
+      }, {
+        "description" : "Async events",
+        "documentation" : { },
+        "id" : "7",
+        "name" : "Event Queue",
+        "properties" : {
+          "structurizr.dsl.identifier" : "queue"
+        },
+        "relationships" : [ {
+          "description" : "Notifies",
+          "destinationId" : "9",
+          "id" : "19",
+          "sourceId" : "7",
+          "tags" : "Relationship"
+        } ],
+        "tags" : "Element,Container",
+        "technology" : "Kafka"
+      } ],
+      "documentation" : { },
+      "id" : "3",
+      "name" : "Shop",
+      "properties" : {
+        "structurizr.dsl.identifier" : "shop"
+      },
+      "relationships" : [ {
+        "description" : "Charges card",
+        "destinationId" : "8",
+        "id" : "18",
+        "linkedRelationshipId" : "17",
+        "sourceId" : "3",
+        "technology" : "HTTPS"
+      }, {
+        "description" : "Notifies",
+        "destinationId" : "9",
+        "id" : "20",
+        "linkedRelationshipId" : "19",
+        "sourceId" : "3"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "Third-party payments",
+      "documentation" : { },
+      "id" : "8",
+      "name" : "Payments",
+      "properties" : {
+        "structurizr.dsl.identifier" : "payments"
+      },
+      "tags" : "Element,Software System,External"
+    }, {
+      "description" : "Fulfilment system",
+      "documentation" : { },
+      "id" : "9",
+      "name" : "Warehouse",
+      "properties" : {
+        "structurizr.dsl.identifier" : "warehouse"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Shop",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

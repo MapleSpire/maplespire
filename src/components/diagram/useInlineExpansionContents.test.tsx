@@ -76,6 +76,33 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+describe('useInlineExpansionContents: the routes of a target', () => {
+  it('come with its placement, follow its document, and outlive a read that failed', async () => {
+    const { source, change, answer, loads } = manualSource(COMPOSITION)
+    const { result } = renderHook(() => useInlineExpansionContents({ host: 'B' }, 'registry', source))
+    await answer(0, { ...full(PLACED), routes: { c1: { shape: 'straight' } } })
+    expect(result.current.contentsRef.current.routes.get('B')).toEqual({ c1: { shape: 'straight' } })
+
+    vi.useFakeTimers()
+    change('B')
+    act(() => { vi.advanceTimersByTime(200) })
+    vi.useRealTimers()
+    expect(loads).toHaveLength(2)
+    const drawn = result.current.version
+    // The line alone was re-routed over there: redrawn here.
+    await answer(1, { layouts: PLACED, routes: { c1: { shape: 'curved' } } })
+    expect(result.current.version).toBe(drawn + 1)
+    expect(result.current.contentsRef.current.routes.get('B')).toEqual({ c1: { shape: 'curved' } })
+
+    vi.useFakeTimers()
+    change('B')
+    act(() => { vi.advanceTimersByTime(200) })
+    vi.useRealTimers()
+    await answer(2, { layouts: null })
+    expect(result.current.contentsRef.current.routes.get('B')).toEqual({ c1: { shape: 'curved' } })
+  })
+})
+
 describe('useInlineExpansionContents', () => {
   // The reported defect: offline, the target's DiagramDoc never synced here, so
   // its placement is unreadable and the expansion is laid on a grid. The load

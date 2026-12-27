@@ -21,13 +21,29 @@ import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 import { RightSidebar } from './RightSidebar'
+import { __setModelQueryForTest } from '../../lib/modelQuery'
+import { residentModelQuery } from '../../lib/modelQuery/resident'
+import { shapePreferenceOf } from '../../lib/layout/router'
 
 const mocks = vi.hoisted(() => ({
   fetchLinkMetadataTitle: vi.fn(),
   fetchDecisionRecordPage: vi.fn(),
   fetchDecisionRecordDetail: vi.fn(),
+  seedConnectionForEdit: vi.fn(),
 }))
 vi.mock('../../lib/linkMetadata', () => ({ fetchLinkMetadataTitle: mocks.fetchLinkMetadataTitle }))
+// The real bridge, with the connection seed observed (a seed of a
+// selection the user already left).
+vi.mock('../../lib/automerge/bridge', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/automerge/bridge')>()
+  return {
+    ...actual,
+    seedConnectionForEdit: (...args: Parameters<typeof actual.seedConnectionForEdit>) => {
+      mocks.seedConnectionForEdit(...args)
+      return actual.seedConnectionForEdit(...args)
+    },
+  }
+})
 vi.mock('../../lib/modelQuery/decisionRecords', () => ({
   fetchDecisionRecordPage: mocks.fetchDecisionRecordPage,
   fetchDecisionRecordDetail: mocks.fetchDecisionRecordDetail,
@@ -197,6 +213,27 @@ describe('RightSidebar descriptions and connection metadata', () => {
     expect(entry?.lockedToAnchors).toBe(false)
   })
 
+  it('offers a line\'s shape and anchor lock only over the diagram that draws it', () => {
+    const offered = () => ['connection-shape-straight', 'connection-anchor-lock'].map((id) => screen.queryByTestId(id) !== null)
+    useModelStore.setState({ selectedItems: [{ id: connection.id, type: 'connection' }] })
+    render(<RightSidebar />)
+    expect(offered()).toEqual([true, true])
+
+    // No diagram on screen: they would silently edit the last one opened.
+    for (const currentView of ['connections', 'dependencies', 'model-objects'] as const) {
+      act(() => useUIStore.setState({ currentView }))
+      expect(offered(), currentView).toEqual([false, false])
+      expect(screen.getByTestId('connection-line-dashed'), currentView).toBeTruthy()
+    }
+
+    // The diagram on screen does not draw it: they would edit the shared fallback.
+    act(() => {
+      useUIStore.setState({ currentView: 'diagram' })
+      useModelStore.setState({ diagrams: [{ ...diagram, connectionIds: [] }] })
+    })
+    expect(offered()).toEqual([false, false])
+  })
+
   it('exposes and persists description, tags, owners and technologies for a connection', () => {
     useModelStore.setState({ selectedItems: [{ id: connection.id, type: 'connection' }] })
     render(<RightSidebar />)
@@ -287,6 +324,17 @@ describe('RightSidebar descriptions and connection metadata', () => {
     await act(async () => resolveSecond('Node.js — Run JavaScript Everywhere'))
     expect((screen.getAllByTestId('link-label-input')[1] as HTMLInputElement).value)
       .toBe('Node.js — Run JavaScript Everywhere')
+  })
+
+  it('shows a diagram without a line shape as Automatic, and lets the user come back to it', () => {
+    render(<RightSidebar />)
+    const pressed = () => ['Automatic', 'Curved', 'Straight'].filter((name) => screen.getByRole('button', { name }).getAttribute('aria-pressed') === 'true')
+    const preference = () => shapePreferenceOf(useModelStore.getState().diagrams[0])
+    expect([pressed(), preference()]).toEqual([['Automatic'], 'auto'])
+    fireEvent.click(screen.getByRole('button', { name: 'Curved' }))
+    expect([pressed(), preference()]).toEqual([['Curved'], 'curved'])
+    fireEvent.click(screen.getByRole('button', { name: 'Automatic' }))
+    expect([pressed(), preference()]).toEqual([['Automatic'], 'auto'])
   })
 
   it('keeps legacy URL strings clickable and displays a saved label in read-only mode', () => {
@@ -453,5 +501,61 @@ describe('RightSidebar per-diagram scope', () => {
     render(<RightSidebar />)
     expect(screen.queryByTestId('scope-on-diagram')).toBeNull()
     expect(screen.getByTestId('scope-default')).toBeTruthy()
+  })
+})
+
+// An off-window connection is now read from the SERVER, which can answer
+// late. A late answer for a connection the user has since left must not replace
+// the one selected after it.
+describe('RightSidebar: an off-window connection read late', () => {
+  const late = (id: string, label: string): Connection => ({ id, fromId: 'x', toId: 'y', label, type: 'solid' })
+  let answers: Map<string, (c: Connection | undefined) => void>
+  let signals: Map<string, AbortSignal | undefined>
+  beforeEach(() => {
+    __setWorkspaceKvBaseForTest(createMemoryKvStore())
+    answers = new Map()
+    signals = new Map()
+    __setModelQueryForTest({
+      ...residentModelQuery,
+      connection: (id: string, signal?: AbortSignal) => new Promise<Connection | undefined>((resolve) => {
+        answers.set(id, resolve)
+        signals.set(id, signal)
+      }),
+      lookupMany: async () => new Map(),
+    })
+    useAutomergeStatus.setState({ editReady: true, visualReady: true, ready: true, status: 'ready' })
+    useUIStore.setState({ rightSidebarOpen: true, currentView: 'connections', propertyTab: 'details' })
+    useModelStore.setState({
+      objects: [], connections: [], diagrams: [], groups: [], domains: [], tags: [], decisionRecords: [], comments: [],
+      currentDiagramId: null, workspaceReadOnly: false, selectedItems: [{ id: 'first', type: 'connection' }],
+    })
+  })
+  afterEach(() => {
+    cleanup()
+    __setModelQueryForTest(null)
+  })
+
+  it('shows the connection selected LAST, whatever order the answers arrive in', async () => {
+    render(<RightSidebar />)
+    expect(answers.has('first'), 'void-run guard: the first selection was asked for').toBe(true)
+    expect(signals.get('first')?.aborted, 'asked with a signal, live while selected').toBe(false)
+    act(() => useModelStore.setState({ selectedItems: [{ id: 'second', type: 'connection' }] }))
+    expect(signals.get('first')?.aborted, 'leaving the selection aborts its request').toBe(true)
+    expect(signals.get('second')?.aborted).toBe(false)
+    await act(async () => { answers.get('second')!(late('second', 'the one selected now')) })
+    expect((screen.getByTestId('connection-label') as HTMLInputElement).value).toBe('the one selected now')
+    await act(async () => { answers.get('first')!(late('first', 'the one left behind')) })
+    expect((screen.getByTestId('connection-label') as HTMLInputElement).value).toBe('the one selected now')
+  })
+
+  it('never seeds for edit a connection the user already left', async () => {
+    mocks.seedConnectionForEdit.mockClear()
+    render(<RightSidebar />)
+    act(() => useModelStore.setState({ selectedItems: [{ id: 'second', type: 'connection' }] }))
+    await act(async () => { answers.get('first')!(late('first', 'the one left behind')) })
+    await act(async () => { answers.get('second')!(late('second', 'the one selected now')) })
+    const seeded = mocks.seedConnectionForEdit.mock.calls.map(([c]) => (c as Connection).id)
+    expect(seeded, 'void-run guard: the current selection is seeded').toContain('second')
+    expect(seeded, 'the abandoned selection is not seeded').not.toContain('first')
   })
 })

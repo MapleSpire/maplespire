@@ -275,7 +275,7 @@ async function scanTree(): Promise<Scan> {
   for await (const file of walk(SRC)) {
     const text = await readFile(file, 'utf8')
     if (!/\.(post|put|patch|delete|all|use)\(/.test(text)) continue
-    const scan = scanSource(path.relative(SRC, file), text)
+    const scan = scanSource(path.relative(SRC, file).replaceAll('\\', '/'), text)
     all.registrations.push(...scan.registrations)
     all.problems.push(...scan.problems)
     all.uses.push(...scan.uses)

@@ -132,6 +132,19 @@ function classify(files) {
   return { skippedFiles: skippedFiles.sort(), skippedTests }
 }
 
+/** This run's skips, keeping every platform entry: a run says nothing about
+ * another platform, and must not turn one into a plain name. */
+function mergeTests(previous, skippedTests) {
+  const next = {}
+  for (const file of new Set([...Object.keys(previous), ...skippedTests.keys()])) {
+    const kept = (previous[file] ?? []).filter((entry) => typeof entry !== 'string')
+    const here = new Set(kept.filter((entry) => entry.platform === process.platform).map((entry) => entry.name))
+    const names = (skippedTests.get(file) ?? []).filter((name) => !here.has(name))
+    if (kept.length + names.length > 0) next[file] = [...kept, ...names]
+  }
+  return next
+}
+
 function main() {
   const { reports, allowlist: allowlistPath, update } = parseArgs(process.argv.slice(2))
   const { files, filesFailedWithoutFailingTest, unreadableReports } = collect(reports)
@@ -155,7 +168,7 @@ function main() {
       files: Object.fromEntries(
         skippedFiles.map((file) => [file, previous.files?.[file] ?? 'TODO: why is this allowed to skip in CI?']),
       ),
-      tests: Object.fromEntries([...skippedTests].map(([file, names]) => [file, names])),
+      tests: mergeTests(previous.tests ?? {}, skippedTests),
     }
     writeFileSync(allowlistPath, `${JSON.stringify(next, null, 2)}\n`)
     console.log(`Wrote ${allowlistPath}: ${skippedFiles.length} files, ${skippedTests.size} files with partial skips.`)
@@ -166,7 +179,12 @@ function main() {
   const allowlist = JSON.parse(readFileSync(allowlistPath, 'utf8'))
   const fileEntries = new Map(Object.entries(allowlist.files ?? {}))
   const allowedFiles = new Set(fileEntries.keys())
-  const allowedTests = new Map(Object.entries(allowlist.tests ?? {}).map(([file, names]) => [file, new Set(names)]))
+  // An entry is a test's name, or `{ name, platform, reason }`: that one is an
+  // exemption on that `process.platform` only, and elsewhere no entry at all.
+  const allowedTests = new Map(Object.entries(allowlist.tests ?? {}).map(([file, entries]) => [file, new Set(
+    entries.filter((entry) => typeof entry === 'string' || entry.platform === process.platform)
+      .map((entry) => (typeof entry === 'string' ? entry : entry.name)),
+  )]))
   const problems = []
 
   for (const reportPath of unreadableReports) {

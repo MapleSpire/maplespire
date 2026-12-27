@@ -384,6 +384,79 @@ describe('the default-version carry work: the edits a repoint kept out, in the r
       expect(useEpochOverridesStore.getState().checked.has(nameRow.id)).toBe(true)
     })
 
+    // `getModelQuery().connection` now reads the server for a connection
+    // the window lacks, so the bridge's `fetchEntities('connections', …)` answers
+    // where it used to answer nothing. The two arms pin both sides: read → the
+    // row is judged like an object's (checked when unchanged since), not
+    // read → « changed since », unchecked, as when nothing was read.
+    it('a CONNECTION outside the window is judged once read, like an object', async () => {
+      kv.clear()
+      useModelStore.setState({ objects: [], connections: [] })
+      const [labelRow] = rowsFromFindings([{ kind: 'connection', id: 'k1', revision: 1, fields: [{ field: 'label', mine: 'my label', theirs: 'their label' }] }], 'L1/V2')
+      const asked: Array<[string, string[]]> = []
+      let answer = true
+      serverAsked = false
+      uninstall = controller.installEpochOverrides({
+        ...ports(),
+        fetchEntities: async (collection: string, ids: string[]) => {
+          asked.push([collection, ids])
+          return new Map(answer ? ids.map((id) => [id, { id, fromId: 'a', toId: 'b', label: 'their label' }]) : [])
+        },
+      } as never)
+      await act(async () => { await controller.refreshOverrides({ force: true }) })
+      const pending = await recordRepointOverrides(store, [labelRow!])
+      act(() => controller.publishRepointRows(pending))
+      await act(async () => { await settle() })
+      expect(asked).toContainEqual(['connections', ['k1']])
+      expect(useEpochOverridesStore.getState().statuses.get(labelRow!.id)?.kind).toBe('ready')
+      expect(useEpochOverridesStore.getState().checked.has(labelRow!.id)).toBe(true)
+
+      // The former answer (nothing read): unchanged behaviour.
+      uninstall()
+      kv.clear()
+      useEpochOverridesStore.setState({ rows: [], statuses: new Map(), checked: new Set(), touched: new Set() })
+      answer = false
+      uninstall = controller.installEpochOverrides({
+        ...ports(),
+        fetchEntities: async (collection: string, ids: string[]) => {
+          asked.push([collection, ids])
+          return new Map(answer ? ids.map((id) => [id, { id }]) : [])
+        },
+      } as never)
+      await act(async () => { await controller.refreshOverrides({ force: true }) })
+      const again = await recordRepointOverrides(store, [labelRow!])
+      act(() => controller.publishRepointRows(again))
+      await act(async () => { await settle() })
+      expect(useEpochOverridesStore.getState().statuses.get(labelRow!.id)).toEqual({ kind: 'changed-since', now: null })
+      expect(useEpochOverridesStore.getState().checked.has(labelRow!.id)).toBe(false)
+    })
+
+    // The inverse (19/12/2026): read from the server, a connection
+    // a colleague CHANGED in the new version after the copy is still offered to
+    // its author and left unchecked — the colleague's value is kept.
+    it('a CONNECTION outside the window that changed in the new version after the copy stays offered, unchecked', async () => {
+      kv.clear()
+      useModelStore.setState({ objects: [], connections: [] })
+      const [labelRow] = rowsFromFindings([{ kind: 'connection', id: 'k2', revision: 1, fields: [{ field: 'label', mine: 'my label', theirs: 'their label' }] }], 'L1/V2')
+      const asked: Array<[string, string[]]> = []
+      serverAsked = false
+      uninstall = controller.installEpochOverrides({
+        ...ports(),
+        fetchEntities: async (collection: string, ids: string[]) => {
+          asked.push([collection, ids])
+          return new Map(ids.map((id) => [id, { id, fromId: 'a', toId: 'b', label: 'a colleague changed it since' }]))
+        },
+      } as never)
+      await act(async () => { await controller.refreshOverrides({ force: true }) })
+      const pending = await recordRepointOverrides(store, [labelRow!])
+      act(() => controller.publishRepointRows(pending))
+      await act(async () => { await settle() })
+      expect(asked, 'void-run guard: the connection WAS read').toContainEqual(['connections', ['k2']])
+      expect(offered()).toContain(labelRow!.id)
+      expect(useEpochOverridesStore.getState().statuses.get(labelRow!.id)).toEqual({ kind: 'changed-since', now: 'a colleague changed it since' })
+      expect(useEpochOverridesStore.getState().checked.has(labelRow!.id)).toBe(false)
+    })
+
     it('a row that becomes applicable under the open panel is checked — unless the user unchecked it', async () => {
       kv.clear()
       useModelStore.setState({ objects: [] })

@@ -15,7 +15,7 @@
 import { z } from 'zod'
 import { defineAiTool, type AiToolDef } from '../toolRegistry.js'
 import { nameTypeWarning } from '../c4Rules.js'
-import { objects, connections, nameOf } from './shapes.js'
+import { objects, connections, groups, nameOf } from './shapes.js'
 
 /**
  * C4 structure lint — the AI's self-check companion to
@@ -89,14 +89,15 @@ export const validateTools: AiToolDef[] = [
 
       // ── Connections ──────────────────────────────────────────────────────
       for (const c of Object.values(connections(m))) {
+        // An end is an object or a group (a frame).
         const from = objects(m)[c.fromId]
         const to = objects(m)[c.toId]
-        if (!from || !to) {
-          errors.push({ kind: 'connection-dangling', ids: [c.id], message: `connection ${c.id} references a missing object` })
+        if ((!from && !groups(m)[c.fromId]) || (!to && !groups(m)[c.toId])) {
+          errors.push({ kind: 'connection-dangling', ids: [c.id], message: `connection ${c.id} references a missing object or group` })
           continue
         }
-        if (from.parentId === c.toId || to.parentId === c.fromId) {
-          errors.push({ kind: 'connection-parent-child', ids: [c.id], message: `connection between "${from.name}" and "${to.name}" links a parent to its own child — nesting already expresses containment` })
+        if (from?.parentId === c.toId || to?.parentId === c.fromId) {
+          errors.push({ kind: 'connection-parent-child', ids: [c.id], message: `connection between "${nameOf(m, c.fromId)}" and "${nameOf(m, c.toId)}" links a parent to its own child — nesting already expresses containment` })
         }
         if ((c.kind ?? 'direct') === 'direct' && !c.label?.trim()) {
           warnings.push({ kind: 'connection-unlabeled', ids: [c.id], message: `connection ${nameOf(m, c.fromId)} → ${nameOf(m, c.toId)} has no label — add a verb phrase` })

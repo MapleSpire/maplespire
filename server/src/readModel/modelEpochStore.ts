@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { isStoredIncomplete } from './incompleteDocumentGuards.js'
 import * as A from '@automerge/automerge'
 import { EpochAdoptKnownDocument, EpochRollContended } from './modelEpochRoll.js'
 import { ensureModelEpochOverrideSchema } from './modelEpochOverrides.js'
@@ -344,7 +345,7 @@ export async function modelEpochGcRoots(db: Queryable): Promise<ModelEpochGcRoot
         // No storage table at all: nothing is stored, so nothing can be lost.
         const durable = await storageDurableHeads(db, row.document_id)
           .catch((error: { code?: string }) => (error?.code === '42P01' ? null : undefined))
-        if (durable === undefined || (durable !== null && !sameHeadSet(durable, row.forward_cursor ?? []))) {
+        if (durable === undefined || (durable !== null && (!sameHeadSet(durable, row.forward_cursor ?? []) || await isStoredIncomplete(db, row.document_id)))) {
           urls.push(`automerge:${row.document_id}`)
           continue
         }

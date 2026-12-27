@@ -17,7 +17,7 @@
  * import lands on.
  *
  * The defect (measured 2026-10-21 on an isolated AUTH-off stack, default Vite
- * flags, with and without a working id mint): importing `saoe.dsl` (15 views)
+ * flags, with and without a working id mint): importing `pret.dsl` (15 views)
  * wrote 14 of the 16 registry metas with `docUrl: ''`. `projectAll` rebuilt
  * `docUrlById` from the registry shards while the create→flush→publish gate
  * still held those metas back, so it forgot the urls of the DiagramDocs it had
@@ -37,13 +37,13 @@ import { test, expect, type Page } from '@playwright/test'
 import { submitDevLogin } from './support/devLogin'
 import { syncBar, waitForWorkspaceProjected } from './support/workspaceReady'
 
-const SAOE_DSL = readFileSync(
-  fileURLToPath(new URL('../src/lib/structurizr/fixtures/saoe.dsl', import.meta.url)),
+const PRET_DSL = readFileSync(
+  fileURLToPath(new URL('../src/lib/structurizr/fixtures/pret.dsl', import.meta.url)),
   'utf8',
 )
 
 /** Two non-entry views with a boundary group each — the symptom's worst case. */
-const NON_ENTRY_VIEWS = ['VuesDesFormulairesOracle', 'SAOEPermitContainers'] as const
+const NON_ENTRY_VIEWS = ['VuesDesFormulairesOracle', 'PRETTicketContainers'] as const
 
 const createdLandscapes: string[] = []
 let apiUrl: ((path: string) => string) | null = null
@@ -112,12 +112,12 @@ async function createLandscape(page: Page, name: string): Promise<void> {
   await waitForWorkspaceProjected(page)
 }
 
-async function importSaoe(page: Page): Promise<void> {
+async function importPret(page: Page): Promise<void> {
   await page.getByTestId('nav-menu').click()
   await page.getByTestId('nav-diagrams').click()
   await page.getByTestId('create-diagram-button').click()
   await page.getByTestId('create-import').click()
-  await page.getByTestId('import-textarea').fill(SAOE_DSL)
+  await page.getByTestId('import-textarea').fill(PRET_DSL)
   await page.getByTestId('import-parse').click()
   // Parse runs the ELK portfolio over 15 views.
   await expect(page.getByTestId('import-preview')).toBeVisible({ timeout: 120_000 })
@@ -181,7 +181,7 @@ test('every imported view reopens laid out after a reload, not only the entry vi
   apiUrl = trackApiOrigin(page)
   await login(page)
   await createLandscape(page, `Import layout ${Date.now()}`)
-  await importSaoe(page)
+  await importPret(page)
 
   // Reloading is only a fair question once the import is durable. With the
   // defect the orphan second documents were refused by the server for good and

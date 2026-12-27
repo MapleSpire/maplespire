@@ -17,6 +17,7 @@
       "decisionRecord": "Décision",
       "diagram": "Diagramme",
       "layout": "Disposition",
+      "route": "Tracé de ligne",
       "flow": "Flux"
     },
     "conflict": {
