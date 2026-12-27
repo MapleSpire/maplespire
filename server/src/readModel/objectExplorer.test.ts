@@ -129,7 +129,7 @@ describe('enterprise object explorer', () => {
   it('streams normalized cache rows in bounded pages without client-side hierarchy assembly', async () => {
     const query = vi.fn(async (sql: string) => sql.includes('read_model_projection_state')
       ? { rows: [{ projected_generation: 12 }], rowCount: 1 }
-      : {
+      : sql.includes('read_model_change_events') ? { rows: [{ event_at: '1700000000000000' }], rowCount: 1 } : {
           rows: [{
             id: 'g1', kind: 'group', name: 'Platform', type: 'group', parent_id: null,
             child_count: 2, search_text: 'Platform', data: { id: 'g1', name: 'Platform' }, sort_order: 0,
@@ -139,6 +139,7 @@ describe('enterprise object explorer', () => {
     const page = await roObjectCachePage({ query } as unknown as Queryable, workspace, { limit: 500 })
     expect(page).toEqual({
       projectionGeneration: 12,
+      mark: '12:1700000000000000',
       total: 0,
       items: [{
         id: 'g1', kind: 'group', name: 'Platform', type: 'group', parentId: null,

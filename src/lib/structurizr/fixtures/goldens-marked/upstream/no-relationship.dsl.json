@@ -1,0 +1,427 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "deploymentNodes" : [ {
+      "children" : [ {
+        "containerInstances" : [ {
+          "containerId" : "2",
+          "deploymentGroups" : [ "Default" ],
+          "environment" : "One",
+          "id" : "7",
+          "instanceId" : 1,
+          "properties" : { },
+          "relationships" : [ {
+            "description" : "Makes API requests to",
+            "destinationId" : "8",
+            "id" : "9",
+            "linkedRelationshipId" : "4",
+            "sourceId" : "7",
+            "technology" : "JSON/HTTPS"
+          } ],
+          "tags" : "Container Instance"
+        } ],
+        "environment" : "One",
+        "id" : "6",
+        "instances" : "1",
+        "name" : "Web Browser",
+        "properties" : { },
+        "tags" : "Element,Deployment Node"
+      } ],
+      "containerInstances" : [ {
+        "containerId" : "3",
+        "deploymentGroups" : [ "Default" ],
+        "environment" : "One",
+        "id" : "8",
+        "instanceId" : 1,
+        "properties" : { },
+        "tags" : "Container Instance"
+      } ],
+      "environment" : "One",
+      "id" : "5",
+      "instances" : "1",
+      "name" : "Developer's Computer",
+      "properties" : { },
+      "tags" : "Element,Deployment Node"
+    }, {
+      "children" : [ {
+        "containerInstances" : [ {
+          "containerId" : "2",
+          "deploymentGroups" : [ "Default" ],
+          "environment" : "Two",
+          "id" : "12",
+          "instanceId" : 1,
+          "properties" : { },
+          "relationships" : [ {
+            "description" : "Makes API requests to",
+            "destinationId" : "14",
+            "id" : "18",
+            "sourceId" : "12",
+            "tags" : "Relationship",
+            "technology" : "JSON/HTTPS"
+          } ],
+          "tags" : "Container Instance"
+        } ],
+        "environment" : "Two",
+        "id" : "11",
+        "instances" : "1",
+        "name" : "Web Browser",
+        "properties" : { },
+        "tags" : "Element,Deployment Node"
+      } ],
+      "environment" : "Two",
+      "id" : "10",
+      "instances" : "1",
+      "name" : "User's Computer",
+      "properties" : { },
+      "tags" : "Element,Deployment Node"
+    }, {
+      "children" : [ {
+        "containerInstances" : [ {
+          "containerId" : "3",
+          "deploymentGroups" : [ "Default" ],
+          "environment" : "Two",
+          "id" : "16",
+          "instanceId" : 1,
+          "properties" : { },
+          "tags" : "Container Instance"
+        } ],
+        "environment" : "Two",
+        "id" : "15",
+        "instances" : "1",
+        "name" : "Server",
+        "properties" : { },
+        "tags" : "Element,Deployment Node"
+      } ],
+      "environment" : "Two",
+      "id" : "13",
+      "infrastructureNodes" : [ {
+        "environment" : "Two",
+        "id" : "14",
+        "name" : "Load Balancer",
+        "properties" : {
+          "structurizr.dsl.identifier" : "two.dc.loadBalancer"
+        },
+        "relationships" : [ {
+          "description" : "Forwards API requests to",
+          "destinationId" : "16",
+          "id" : "19",
+          "sourceId" : "14",
+          "tags" : "Relationship"
+        } ],
+        "tags" : "Element,Infrastructure Node"
+      } ],
+      "instances" : "1",
+      "name" : "Data Center",
+      "properties" : {
+        "structurizr.dsl.identifier" : "two.dc"
+      },
+      "tags" : "Element,Deployment Node"
+    }, {
+      "children" : [ {
+        "containerInstances" : [ {
+          "containerId" : "2",
+          "deploymentGroups" : [ "Default" ],
+          "environment" : "Three",
+          "id" : "22",
+          "instanceId" : 1,
+          "properties" : {
+            "structurizr.dsl.identifier" : "three.computer.webbrowser.ui"
+          },
+          "relationships" : [ {
+            "description" : "Makes API requests to",
+            "destinationId" : "24",
+            "id" : "28",
+            "sourceId" : "22",
+            "tags" : "Relationship",
+            "technology" : "JSON/HTTPS"
+          } ],
+          "tags" : "Container Instance"
+        } ],
+        "environment" : "Three",
+        "id" : "21",
+        "instances" : "1",
+        "name" : "Web Browser",
+        "properties" : {
+          "structurizr.dsl.identifier" : "three.computer.webbrowser"
+        },
+        "tags" : "Element,Deployment Node"
+      } ],
+      "environment" : "Three",
+      "id" : "20",
+      "instances" : "1",
+      "name" : "User's Computer",
+      "properties" : {
+        "structurizr.dsl.identifier" : "three.computer"
+      },
+      "tags" : "Element,Deployment Node"
+    }, {
+      "children" : [ {
+        "containerInstances" : [ {
+          "containerId" : "3",
+          "deploymentGroups" : [ "Default" ],
+          "environment" : "Three",
+          "id" : "26",
+          "instanceId" : 1,
+          "properties" : {
+            "structurizr.dsl.identifier" : "three.datacenter.server.backend"
+          },
+          "tags" : "Container Instance"
+        } ],
+        "environment" : "Three",
+        "id" : "25",
+        "instances" : "1",
+        "name" : "Server",
+        "properties" : {
+          "structurizr.dsl.identifier" : "three.datacenter.server"
+        },
+        "tags" : "Element,Deployment Node"
+      } ],
+      "environment" : "Three",
+      "id" : "23",
+      "infrastructureNodes" : [ {
+        "environment" : "Three",
+        "id" : "24",
+        "name" : "Load Balancer",
+        "properties" : {
+          "structurizr.dsl.identifier" : "three.datacenter.loadbalancer"
+        },
+        "relationships" : [ {
+          "description" : "Forwards API requests to",
+          "destinationId" : "26",
+          "id" : "29",
+          "sourceId" : "24",
+          "tags" : "Relationship"
+        } ],
+        "tags" : "Element,Infrastructure Node"
+      } ],
+      "instances" : "1",
+      "name" : "Data Center",
+      "properties" : {
+        "structurizr.dsl.identifier" : "three.datacenter"
+      },
+      "tags" : "Element,Deployment Node"
+    } ],
+    "softwareSystems" : [ {
+      "containers" : [ {
+        "description" : "Description",
+        "documentation" : { },
+        "id" : "2",
+        "name" : "UI",
+        "properties" : {
+          "structurizr.dsl.identifier" : "ss.ui",
+          "maplespire.at.1" : "upstream/no-relationship.dsl:7"
+        },
+        "relationships" : [ {
+          "description" : "Makes API requests to",
+          "destinationId" : "3",
+          "id" : "4",
+          "properties" : {
+            "maplespire.at.3" : "upstream/no-relationship.dsl:10"
+          },
+          "sourceId" : "2",
+          "tags" : "Relationship",
+          "technology" : "JSON/HTTPS"
+        } ],
+        "tags" : "Element,Container",
+        "technology" : "JavaScript and React"
+      }, {
+        "description" : "Description",
+        "documentation" : { },
+        "id" : "3",
+        "name" : "Backend",
+        "properties" : {
+          "structurizr.dsl.identifier" : "ss.backend",
+          "maplespire.at.2" : "upstream/no-relationship.dsl:8"
+        },
+        "tags" : "Element,Container",
+        "technology" : "Spring Boot"
+      } ],
+      "documentation" : { },
+      "id" : "1",
+      "name" : "Software System",
+      "properties" : {
+        "structurizr.dsl.identifier" : "ss",
+        "maplespire.at.0" : "upstream/no-relationship.dsl:6"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    },
+    "containerViews" : [ {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "LeftRight",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "elements" : [ {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "3",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalSoftwareSystemBoundariesVisible" : false,
+      "generatedKey" : true,
+      "key" : "Container-001",
+      "name" : "Container View: Software System",
+      "order" : 1,
+      "relationships" : [ {
+        "id" : "4"
+      } ],
+      "softwareSystemId" : "1"
+    } ],
+    "deploymentViews" : [ {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "LeftRight",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "elements" : [ {
+        "id" : "5",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "6",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "8",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "environment" : "One",
+      "generatedKey" : true,
+      "key" : "Deployment-001",
+      "name" : "Deployment View: Software System - One",
+      "order" : 2,
+      "relationships" : [ {
+        "id" : "9"
+      } ],
+      "softwareSystemId" : "1"
+    }, {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "LeftRight",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "elements" : [ {
+        "id" : "10",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "11",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "12",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "13",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "14",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "15",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "16",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "environment" : "Two",
+      "generatedKey" : true,
+      "key" : "Deployment-002",
+      "name" : "Deployment View: Software System - Two",
+      "order" : 3,
+      "relationships" : [ {
+        "id" : "18"
+      }, {
+        "id" : "19"
+      } ],
+      "softwareSystemId" : "1"
+    }, {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "LeftRight",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "elements" : [ {
+        "id" : "20",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "21",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "22",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "23",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "24",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "25",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "26",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "environment" : "Three",
+      "generatedKey" : true,
+      "key" : "Deployment-003",
+      "name" : "Deployment View: Software System - Three",
+      "order" : 4,
+      "relationships" : [ {
+        "id" : "28"
+      }, {
+        "id" : "29"
+      } ],
+      "softwareSystemId" : "1"
+    } ]
+  }
+}

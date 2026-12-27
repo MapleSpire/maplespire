@@ -43,10 +43,10 @@ if (isMainThread && typeof process.argv[1] === 'string'
   const metadata = { runId: manifest.runId, pid: process.pid, hostname: hostname(),
     cellId: process.env.SYNC_CELL_ID, manifestSha256: digest(manifestBytes),
     sourceHashes: manifest.sourceHashes, hashes: manifest.hashes }
-  const { SyncCellOwnershipCoordinator, OWNABLE_WORKSPACES_SQL } =
+  const { SyncCellOwnershipCoordinator, OWNABLE_WORKSPACES_WITH_GROUP_SQL } =
     await import('/app/dist/syncCells/ownership.js')
   const observer = installPlacementShadowObserver({
-    Coordinator: SyncCellOwnershipCoordinator, ownableSql: OWNABLE_WORKSPACES_SQL,
+    Coordinator: SyncCellOwnershipCoordinator, ownableSql: OWNABLE_WORKSPACES_WITH_GROUP_SQL,
     metadata, emit: event => process.stdout.write('[t10h2] ' + JSON.stringify(event) + '\n'),
   })
   process.on('SIGUSR2', () => observer.markPhase())

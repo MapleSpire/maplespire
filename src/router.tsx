@@ -74,6 +74,7 @@ import { stashPostLoginPath } from './lib/auth/postLoginPath'
 import { setTransportCloseObserver } from './lib/automerge/adaptiveWebSocketClientAdapter'
 import { WorkspaceContractBanner } from './components/layout/WorkspaceContractBanner'
 import { WorkspaceRepointBanner } from './components/layout/WorkspaceRepointBanner'
+import { ServerImportBanner } from './components/layout/ServerImportBanner'
 import { EpochHopOverlay } from './components/layout/EpochHopOverlay'
 import { EpochRetiredBanner } from './components/layout/EpochRetiredBanner'
 import { EpochOverridesPanel } from './components/layout/EpochOverridesPanel'
@@ -341,6 +342,7 @@ const rootRoute = createRootRoute({
       <ImpersonationBanner />
       <WorkspaceContractBanner />
       <WorkspaceRepointBanner />
+      <ServerImportBanner />
       <EpochRetiredBanner />
       <EpochHopOverlay />
       <EpochOverridesPanel />

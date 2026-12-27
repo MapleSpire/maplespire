@@ -1,0 +1,47 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "softwareSystems" : [ {
+      "documentation" : { },
+      "id" : "1",
+      "name" : "A",
+      "properties" : {
+        "structurizr.dsl.identifier" : "a",
+        "maplespire.at.0" : "adversarial/relationships-in-deployment.dsl:5"
+      },
+      "relationships" : [ {
+        "description" : "x",
+        "destinationId" : "2",
+        "id" : "3",
+        "properties" : {
+          "maplespire.at.3" : "adversarial/relationships-in-deployment.dsl:9",
+          "maplespire.at.2" : "adversarial/relationships-in-deployment.dsl:7"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship,Bulk"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "id" : "2",
+      "name" : "B",
+      "properties" : {
+        "structurizr.dsl.identifier" : "b",
+        "maplespire.at.1" : "adversarial/relationships-in-deployment.dsl:6"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

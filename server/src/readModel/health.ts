@@ -99,9 +99,10 @@ export interface ReadModelWorkspaceHealth {
   degradedSince: string | null
   degradedKind: DegradationKind | null
   degradedErrorCode: string | null
-  /** Newest durable Automerge chunk write across this workspace's documents,
-   * read straight from storage rather than from anything the projector reports
-   * about itself. Null when no document is mapped to the workspace yet. */
+  /** Newest durable content write across this workspace's documents that no
+   * certificate proves projected (`UNPROJECTED_WRITE_SQL`), read straight from
+   * storage rather than from anything the projector reports about itself. Null
+   * when there is none: every document is covered, or none is mapped yet. */
   newestDurableWriteAt: string | null
 }
 
@@ -807,6 +808,56 @@ export async function markReadModelProjectorDetached(
 }
 
 /**
+ * Clear the attachment a FORMER owner of this workspace left behind.
+ * A process that dies without its shutdown leaves `projector_attached = true`
+ * under an id only it could compare against, and the workspace then reads
+ * `healthy` or `stale` for a projector that no longer exists (11 of the 12
+ * workspaces one installation reported stale on 2026-12-24).
+ *
+ * Called by the workspace's NEW owner between its durable lease and the moment
+ * `owns()` turns true (`SyncCellOwnershipCoordinator.acquireMissing`): none of
+ * its own projectors attaches before that. Two guards, in ONE statement:
+ *  - the LEASE: the durable row names this cell, at this token, unreleased;
+ *  - the COMPARE-AND-SET on the instance id just read: a projector that
+ *    attached in between has replaced it, and stays attached. This is the guard
+ *    that holds if the lease moves while the statement waits for the row.
+ *
+ * The workspace then reads `idle` even if the dead process left content
+ * unprojected, as after a clean stop: nothing is projecting it, and its next
+ * attach reads the documents. Returns true when it cleared one.
+ */
+export async function detachProjectorOfFormerOwner(
+  db: Queryable,
+  key: WorkspaceKey,
+  lease: { cellId: string; fencingToken: string },
+): Promise<boolean> {
+  const { rows } = await db.query<{ projector_instance_id: string | null }>(
+    `SELECT projector_instance_id FROM read_model_projection_state
+     WHERE landscape_id = $1 AND version_id = $2 AND projector_attached`,
+    [key.landscapeId, key.versionId],
+  )
+  if (rows.length === 0) return false
+  const result = await db.query(
+    `UPDATE read_model_projection_state SET
+       projector_attached = false,
+       projector_instance_id = NULL,
+       updated_at = now()
+     WHERE landscape_id = $1 AND version_id = $2
+       AND projector_instance_id IS NOT DISTINCT FROM $3
+       AND EXISTS (SELECT 1 FROM sync_workspace_ownership o
+                    WHERE o.landscape_id = $1 AND o.version_id = $2
+                      AND o.cell_id = $4 AND o.fencing_token = $5::bigint AND o.released_at IS NULL)`,
+    [key.landscapeId, key.versionId, rows[0]!.projector_instance_id, lease.cellId, lease.fencingToken],
+  )
+  return (result.rowCount ?? 0) > 0
+}
+
+/** Expects `p` bound to `read_model_projection_state`. */
+const BLOCKED_BY_INCOMPLETE_DOCUMENT_SQL = `EXISTS (SELECT 1 FROM read_model_incomplete_documents incident
+             WHERE incident.landscape_id = p.landscape_id AND incident.version_id = p.version_id
+               AND incident.state = 'blocking' AND incident.resolved_at IS NULL)`
+
+/**
  * The single definition of a workspace's status. Expects `p` bound to
  * `read_model_projection_state` and `d` to a newest-durable-write row.
  *
@@ -823,6 +874,9 @@ export async function markReadModelProjectorDetached(
  * mentions, so a fixed `$2` here cannot serve both.
  */
 const projectionStatusSql = (graceParam: string): string => `CASE
+           -- Refused until a lost change comes back or is accepted,
+           -- whatever the counters say.
+           WHEN ${BLOCKED_BY_INCOMPLETE_DOCUMENT_SQL} THEN 'failed'
            WHEN p.landscape_id IS NULL OR p.last_projected_at IS NULL THEN
              CASE WHEN p.last_error_generation > COALESCE(p.projected_generation, 0) THEN 'failed' ELSE 'uninitialized' END
            WHEN p.last_error_generation > p.projected_generation THEN 'failed'
@@ -846,24 +900,17 @@ const projectionStatusSql = (graceParam: string): string => `CASE
  * Fleet-wide status counts, for `/metrics`. No tenant filter: an operator alerts
  * on "three workspaces are stale", not on whose they are, and scoping per org
  * would mean one scrape per org.
+ *
+ * Runs at every scrape, so storage is read for ATTACHED workspaces only: the
+ * ladder answers for the others before it looks at `d`.
  */
 export async function getFleetReadModelStatusCounts(db: Queryable): Promise<Record<ReadModelWorkspaceStatus, number>> {
   const counts = emptyCounts()
   const { rows } = await db.query<{ status: ReadModelWorkspaceStatus; total: string }>(
-    `WITH durable_writes AS (
-       SELECT dw.landscape_id, dw.version_id, max(newest.updated_at) AS newest_durable_write_at
-       FROM automerge_document_workspace dw
-       CROSS JOIN LATERAL (
-         SELECT s.updated_at FROM automerge_storage s
-         WHERE split_part(s.key, '/', 1) = dw.document_id
-         ORDER BY s.updated_at DESC LIMIT 1
-       ) newest
-       GROUP BY dw.landscape_id, dw.version_id
-     )
-     SELECT ${projectionStatusSql('$1')} AS status, count(*)::text AS total
+    `SELECT ${projectionStatusSql('$1')} AS status, count(*)::text AS total
      FROM read_model_projection_state p
-     LEFT JOIN durable_writes d
-       ON d.landscape_id = p.landscape_id AND d.version_id = p.version_id
+     LEFT JOIN LATERAL (${UNPROJECTED_WRITE_SQL}
+       AND p.projector_attached AND dw.landscape_id = p.landscape_id AND dw.version_id = p.version_id) d ON true
      GROUP BY 1`,
     [String(Math.round(staleGraceMs()))]
   )
@@ -996,13 +1043,41 @@ const COVERING_BRANCHES = `('exact_ok', 'adopt_ok', 'ts_ok')`
 export const DOCUMENT_ARRIVAL_COVERED_SQL = `((${DOCUMENT_ARRIVAL_BRANCH_SQL}) IN ${COVERING_BRANCHES})`
 
 /**
+ * The `stale` rung's input: the newest durable write that nothing proves
+ * projected. The same input as `getWorkspaceProjectionFreshness`, so
+ * the three give one verdict:
+ *  - `sync-state` chunks do not count: a peer round-trip rewrites them without
+ *    the document changing, so no projection ever follows one;
+ *  - a document whose newest arrival a certificate covers does not count:
+ *    its content was projected, then saved a moment later.
+ * Everything else counts. In particular a `sync-state` chunk written after
+ * unprojected content does not hide that content.
+ *
+ * The body of a LATERAL subquery, `p` bound to `read_model_projection_state`;
+ * the caller appends the workspace (`AND dw.landscape_id = …`). Two index
+ * probes and two primary-key reads per document. A constant, not a function: `pg-homes` reads the tables
+ * of a constant.
+ */
+const UNPROJECTED_WRITE_SQL = `SELECT max(newest.newest_at) AS newest_durable_write_at
+           FROM automerge_document_workspace dw
+           CROSS JOIN LATERAL (
+             SELECT max(s.updated_at) AS newest_at, max(s.arrival_seq) AS max_seq
+             FROM automerge_storage s
+             WHERE split_part(s.key, '/', 1) = dw.document_id
+               AND split_part(s.key, '/', 2) <> 'sync-state'
+           ) newest
+           LEFT JOIN read_model_document_watermarks wm
+             ON wm.landscape_id = dw.landscape_id AND wm.version_id = dw.version_id AND wm.document_id = dw.document_id
+           LEFT JOIN read_model_adopt_watermarks aw
+             ON aw.landscape_id = dw.landscape_id AND aw.version_id = dw.version_id AND aw.document_id = dw.document_id
+           WHERE (${DOCUMENT_ARRIVAL_BRANCH_SQL}) NOT IN ('exact_ok', 'adopt_ok')`
+
+/**
  * The one-workspace freshness read behind the durability-witness endpoint.
  * Same status ladder as the org view and the fleet rollup (`projectionStatusSql`)
- * — a third private copy would drift invisibly. NOT the same INPUT since
- * the arrival-watermark work (nor before it: they count sync-state chunks): the newest write the
- * `stale` rung reads leaves out documents a certificate covers, so the org
- * view and `/metrics` can report `stale` for a workspace this reads healthy
- * (a known gap, not covered by a test). The grace-window residual the
+ * — a third private copy would drift invisibly — and takes the same
+ * INPUT to its `stale` rung (`UNPROJECTED_WRITE_SQL`; the two are held together
+ * by health.integration.test.ts). The grace-window residual the
  * ladder carries (a young unobserved write still reads `healthy`) is closed
  * FOR THE PROOF by `absenceProvable`'s arrival clause; `caughtUp` keeps the
  * ladder semantics and stays display-grade. The arrival clause's own inherited
@@ -1051,9 +1126,8 @@ export async function getWorkspaceProjectionFreshness(
               -- turns a quiet workspace stale once the grace has passed:
               -- measured with a 200 ms grace (projectorWatermark.races.test.ts,
               -- the arrival-watermark work case); at the default 60 s, by the same rule, NOT
-              -- measured on a stack. ONLY HERE: the org view and the fleet
-              -- rollup keep the raw newest write (and sync-state chunks too),
-              -- so they can still read stale where this reads healthy.
+              -- measured on a stack. The org view and the fleet rollup read the
+              -- same input (UNPROJECTED_WRITE_SQL).
               max(newest.newest_at) FILTER (WHERE branch.name NOT IN ('exact_ok', 'adopt_ok')) AS newest_durable_write_at,
               bool_and(branch.name IN ${COVERING_BRANCHES}) AS arrival_covered,
               -- WHICH documents refuse, by branch, so a refused
@@ -1213,36 +1287,6 @@ export async function getOrgReadModelHealth(db: Queryable, orgId: string): Promi
        LEFT JOIN versions v ON v.landscape_id = s.landscape_id AND v.id = s.version_id
        WHERE s.org_id = $1 AND s.kind = 'version' AND s.deleted_at IS NULL
        ORDER BY s.landscape_id, s.version_id, s.created_at DESC
-     ), durable_writes AS (
-       -- Out-of-band freshness: the newest durable chunk write per workspace,
-       -- read from storage rather than from the projector's own counters.
-       --
-       -- LATERAL rather than a GROUP BY over automerge_storage: with
-       -- idx_automerge_storage_doc_updated — (split_part(key,'/',1), updated_at)
-       -- — each document costs one backwards index probe that stops at the first
-       -- row, so this is proportional to the org's DOCUMENT count and never
-       -- scans the chunk table. A grouped scan of every chunk would be the
-       -- obvious way to write this and would not survive an enterprise storage
-       -- table.
-       SELECT dw.landscape_id, dw.version_id, max(newest.updated_at) AS newest_durable_write_at
-       FROM automerge_document_workspace dw
-       -- Cost bound, not a filter on the answer: the states CTE below LEFT JOINs
-       -- this by workspace, so rows belonging to another org would be discarded
-       -- anyway. Without it every call probes every document in the INSTALLATION
-       -- to compute rows nobody reads. Removing it therefore changes no test and
-       -- makes this query scale with the fleet rather than with the tenant — said
-       -- here because a reviewer looking only at results will conclude it is
-       -- redundant, and a mutation test agrees with them.
-       JOIN scope_versions sv
-         ON sv.landscape_id = dw.landscape_id AND sv.version_id = dw.version_id
-       CROSS JOIN LATERAL (
-         SELECT s.updated_at
-         FROM automerge_storage s
-         WHERE split_part(s.key, '/', 1) = dw.document_id
-         ORDER BY s.updated_at DESC
-         LIMIT 1
-       ) newest
-       GROUP BY dw.landscape_id, dw.version_id
      ), states AS (
        SELECT
          sv.landscape_id,
@@ -1258,7 +1302,7 @@ export async function getOrgReadModelHealth(db: Queryable, orgId: string): Promi
          p.last_duration_ms,
          p.last_error_at,
          p.last_error_generation,
-         p.last_error_code,
+         CASE WHEN ${BLOCKED_BY_INCOMPLETE_DOCUMENT_SQL} THEN 'document_history_incomplete' ELSE p.last_error_code END AS last_error_code,
          p.projector_attached,
          p.degraded_since,
          p.degraded_kind,
@@ -1272,8 +1316,12 @@ export async function getOrgReadModelHealth(db: Queryable, orgId: string): Promi
        FROM scope_versions sv
        LEFT JOIN read_model_projection_state p
          ON p.landscape_id = sv.landscape_id AND p.version_id = sv.version_id
-       LEFT JOIN durable_writes d
-         ON d.landscape_id = sv.landscape_id AND d.version_id = sv.version_id
+       -- Out-of-band freshness, read from storage rather than from the
+       -- projector's own counters. LATERAL, per workspace of the org, so its
+       -- cost follows the org's DOCUMENT count: never the chunk table, never
+       -- the other orgs' documents.
+       LEFT JOIN LATERAL (${UNPROJECTED_WRITE_SQL}
+         AND dw.landscape_id = sv.landscape_id AND dw.version_id = sv.version_id) d ON true
      )`
     const graceMs = String(Math.round(staleGraceMs()))
     const { rows: aggregateRows } = await db.query<{
@@ -1352,7 +1400,7 @@ export async function getOrgReadModelHealth(db: Queryable, orgId: string): Promi
         lastProjectedAt: iso(row.last_projected_at),
         lastDurationMs: row.last_duration_ms,
         lastErrorAt: unresolvedFailure ? iso(row.last_error_at) : null,
-        lastErrorCode: unresolvedFailure ? row.last_error_code : null,
+        lastErrorCode: unresolvedFailure || row.last_error_code === 'document_history_incomplete' ? row.last_error_code : null,
         degradedSince: iso(row.degraded_since),
         degradedKind: row.degraded_kind,
         degradedErrorCode: row.degraded_error_code,

@@ -13,19 +13,21 @@
 // GNU Affero General Public License for more details.
 
 import { describe, it, expect, vi } from 'vitest'
-import { Repo, type AutomergeUrl } from '@automerge/automerge-repo'
+import { Repo, type AutomergeUrl, type StorageAdapterInterface } from '@automerge/automerge-repo'
 import * as A from '@automerge/automerge'
 import { DummyStorageAdapter } from '@automerge/automerge-repo/helpers/DummyStorageAdapter.js'
 import { materializeFullModel, type FullModel } from './materialize.js'
 import {
+  conflictKey,
   diffModels,
   resolveConflicts,
   type DiffResult,
   type ChangeKind,
   type ChangeCollection,
 } from './merge.js'
-import { applyChangeset, applyChangesetDurably } from './applyMerge.js'
+import { applyChangeset, applyChangesetDurably, openMergedDocuments } from './applyMerge.js'
 import { AutomergeResidencyLeases } from '../automergeResidency.js'
+import { gatherRoutes, spreadRoutes } from '../routeFields.js'
 
 const has = (r: DiffResult, kind: ChangeKind, collection: ChangeCollection, id: string): boolean =>
   r.changes.some((c) => c.kind === kind && c.collection === collection && c.id === id)
@@ -38,7 +40,7 @@ const obj = (id: string, name: string, extra: Record<string, unknown> = {}) => (
   position: { x: 0, y: 0 }, size: { width: 100, height: 60 }, ...extra,
 })
 
-interface SeedDiagram { id: string; name: string; type?: string; objectIds?: string[]; layouts?: Record<string, unknown>; parentObjectId?: string; objectScopes?: Record<string, string> }
+interface SeedDiagram { lowerRouting?: Record<string, unknown>; id: string; name: string; type?: string; objectIds?: string[]; layouts?: Record<string, unknown>; parentObjectId?: string; objectScopes?: Record<string, string> }
 
 async function seedMonolith(repo: Repo, objects: Record<string, unknown>, diagrams: SeedDiagram[]): Promise<string> {
   const model = repo.create<Record<string, unknown>>({ objects, connections: {}, groups: {}, domains: {}, tagSnapshots: {}, decisionRecords: {} })
@@ -52,7 +54,8 @@ async function seedMonolith(repo: Repo, objects: Record<string, unknown>, diagra
     const stub: Record<string, unknown> = { id: d.id, name: d.name, type: d.type ?? 'context', objectIds: d.objectIds ?? [], connectionIds: [], groupIds: [] }
     if (d.parentObjectId !== undefined) { docFields.parentObjectId = d.parentObjectId; stub.parentObjectId = d.parentObjectId }
     if (d.objectScopes !== undefined) docFields.objectScopes = d.objectScopes
-    const doc = repo.create<Record<string, unknown>>(docFields)
+    if (d.lowerRouting !== undefined) docFields.lowerRouting = d.lowerRouting
+    const doc = repo.create<Record<string, unknown>>(spreadRoutes(docFields))
     await doc.whenReady()
     stub.docUrl = doc.url
     reg[d.id] = stub
@@ -83,6 +86,98 @@ async function seedSharded(repo: Repo, objects: Record<string, unknown>, deleted
 
 /** Deep clone a FullModel so a test can mutate `theirs` independently of `ours`. */
 const clone = (m: FullModel): FullModel => JSON.parse(JSON.stringify(m))
+
+/** Says which documents were asked of storage. */
+class CountingStorage implements StorageAdapterInterface {
+  readonly rows = new Map<string, Uint8Array>()
+  readonly read = new Set<string>()
+  async load(key: string[]) { this.read.add(key[0]!); return this.rows.get(key.join('/')) }
+  async save(key: string[], data: Uint8Array) { this.rows.set(key.join('/'), data) }
+  async remove(key: string[]) { this.rows.delete(key.join('/')) }
+  async loadRange(prefix: string[]) {
+    this.read.add(prefix[0]!)
+    return [...this.rows].filter(([key]) => key.startsWith(prefix.join('/'))).map(([key, data]) => ({ key: key.split('/'), data }))
+  }
+  async removeRange(prefix: string[]) { for (const key of [...this.rows.keys()]) if (key.startsWith(prefix.join('/'))) this.rows.delete(key) }
+}
+
+describe('openMergedDocuments', () => {
+  it.each(['monolith', 'sharded', 'summary'] as const)('opens every stored document the changeset reads, on a %s parent: the check that follows sees them all', async (shape) => {
+    const storage = new CountingStorage()
+    const seed = new Repo({ storage, saveDebounceRate: 0 })
+    const create = async (value: Record<string, unknown>): Promise<string> => {
+      const handle = seed.create<Record<string, unknown>>(value)
+      await handle.whenReady()
+      return handle.url
+    }
+    const diagram = async (id: string, extra: Record<string, unknown> = {}) => ({
+      id, name: id, type: 'context', objectIds: [], connectionIds: [], groupIds: [],
+      docUrl: await create({ name: id, type: 'context', objectIds: [], connectionIds: [], groupIds: [], layouts: {}, flows: {}, comments: {}, checkpoints: [], ...extra }),
+    })
+    const connection = { id: 'c', sourceId: 'a', targetId: 'b', name: 'C' }
+    const shardUrls = [
+      await create({ diagrams: { moved: await diagram('moved') } }),
+      await create({ diagrams: { renamed: await diagram('renamed'), gone: await diagram('gone') } }),
+    ]
+    const parts = { groups: {}, domains: {}, tagSnapshots: {}, decisionRecords: {} }
+    const rootUrl = await create(shape === 'monolith'
+      ? { modelUrl: await create({ objects: { a: obj('a', 'A'), b: obj('b', 'B') }, connections: { c: connection }, ...parts }), shardUrls }
+      : {
+          ...(shape === 'summary' ? { registrySummaryOnly: true } : {}), shardUrls,
+          modelMetaUrl: await create({
+            objectShardUrls: [await create({ objects: { a: obj('a', 'A'), b: obj('b', 'B') } })],
+            connectionShardUrls: [await create({ connections: { c: connection } })],
+            ...parts, deletedObjectIds: [], deletedConnectionIds: [], deletedDiagramIds: [],
+            editsObjectShardUrls: [await create({ objects: { a: obj('a', 'A') } }), await create({ objects: { b: obj('b', 'B') } })],
+            editsConnectionShardUrls: [await create({ connections: {} }), await create({ connections: { c: connection } })],
+            registryInboxUrls: shape === 'summary' ? [await create({ diagrams: {}, registryInbox: 1 })] : [],
+          }),
+        })
+    const drafted = await diagram('drafted')
+    const ours = await materializeFullModel(seed, rootUrl)
+    if (shape === 'summary') ours.diagrams = {}
+    for (const id of ['moved', 'renamed', 'gone']) {
+      const stub = Object.assign({}, ...(await Promise.all(shardUrls.map(async (url) => (await seed.find<{ diagrams: Record<string, unknown> }>(url as AutomergeUrl)).doc()!.diagrams)))) as Record<string, { docUrl: string }>
+      ours.diagrams[id] ??= { id, meta: { ...stub[id]! }, detail: { settings: { name: id }, objectIds: [], connectionIds: [], groupIds: [], layouts: {}, lowerRouting: {}, flows: {} } } as never
+    }
+    const theirs = clone(ours)
+    ;(theirs.objects.a as Record<string, unknown>).name = 'A2'
+    delete theirs.objects.b
+    ;(theirs.connections.c as Record<string, unknown>).name = 'C2'
+    theirs.diagrams.moved!.detail!.layouts!.a = { x: 1, y: 2 } as never
+    theirs.diagrams.renamed!.detail!.settings.name = 'renamed 2'
+    delete theirs.diagrams.gone
+    theirs.diagrams.drafted = { ...clone(ours).diagrams.renamed!, id: 'drafted', meta: drafted as never }
+    const { changes } = diffModels(ours, ours, theirs)
+    expect(new Set(changes.map((change) => `${change.kind} ${change.collection}`))).toEqual(new Set([
+      'updated object', 'deleted object', 'updated connection', 'created layout', 'updated diagram', 'deleted diagram', 'created diagram',
+    ]))
+    await seed.flush()
+    await seed.shutdown()
+
+    const stored = new Set([...storage.rows.keys()].map((key) => key.split('/')[0]!))
+    // Deleted live, kept by the user for a position alone: brought back.
+    const kept = { ...theirs, diagrams: { kept: { ...theirs.diagrams.drafted, id: 'kept' } } } as FullModel
+    const position = [{ collection: 'layout', kind: 'created', id: 'a', diagramId: 'kept' }] as unknown as typeof changes
+    const alone = new Repo({ storage, saveDebounceRate: 0 })
+    await openMergedDocuments(alone, rootUrl, ours, kept, position)
+    storage.read.clear()
+    await applyChangeset(alone, rootUrl, kept, ours, position)
+    expect([...storage.read].filter((id) => stored.has(id))).toEqual([])
+    await alone.shutdown()
+
+    const cold = new Repo({ storage, saveDebounceRate: 0 })
+    storage.read.clear()
+    await openMergedDocuments(cold, rootUrl, ours, theirs, changes)
+    const opened = new Set(storage.read)
+    storage.read.clear()
+    await applyChangeset(cold, rootUrl, theirs, ours, changes)
+    expect([...storage.read].filter((id) => stored.has(id))).toEqual([])
+    // Not vacuous: the root and one document per change at least were read.
+    await cold.flush()
+    expect(opened.size).toBeGreaterThan(shape === 'monolith' ? 6 : 7)
+  })
+})
 
 describe('applyChangeset (monolith)', () => {
   it('flushes only merge documents when the busy repo contains an unrelated non-ready handle', async () => {
@@ -302,6 +397,97 @@ describe('applyChangeset (monolith)', () => {
     expect(converged.objectScopes).toEqual({ c: 'external' })
   })
 
+  it('merges a draft\'s routes line by line, beside a colleague\'s', async () => {
+    const repo = new Repo({})
+    const route = (x: number) => ({ waypoints: [{ x, y: 0 }], shape: 'straight' })
+    const rootUrl = await seedMonolith(repo, { a: obj('a', 'A') },
+      [{ id: 'D', name: 'D', objectIds: ['a'], lowerRouting: { kept: route(1), gone: route(2), moved: route(20), 'a→b': route(3), 'b→a': route(4) } }])
+    const base = await materializeFullModel(repo, rootUrl)
+    expect(base.diagrams.D.detail!.settings, 'a route is not a setting').not.toHaveProperty(['route:kept'])
+    const theirs = clone(base)
+    theirs.diagrams.D.detail!.lowerRouting = { kept: route(10), added: route(5), moved: route(20), 'a→b': route(30), 'x→y': route(6) }
+    theirs.diagrams.D.detail!.settings.description = 'and a setting'
+
+    // Live, since the draft was opened: a line was routed, and one the draft did not
+    // touch re-routed, on both boards.
+    const handle = await repo.find<Record<string, unknown>>(base.diagrams.D.meta.docUrl as AutomergeUrl)
+    handle.change((d) => { d['route:live'] = route(7); d['route:moved'] = route(21); d['route3d:moved'] = { fromAnchor3d: 3 } })
+    const ours = await materializeFullModel(repo, rootUrl)
+    // And one the merge has not seen, on its way from a peer.
+    const peer = A.change(A.clone(handle.doc()!), (d) => { d['route:peer'] = route(8) })
+
+    const diff = diffModels(base, ours, theirs)
+    expect(diff.conflicts).toEqual([])
+    await applyChangeset(repo, rootUrl, theirs, ours, diff.changes)
+    const routesOf = (doc: object) => (gatherRoutes(doc) as { lowerRouting?: unknown }).lowerRouting
+    const merged = { kept: route(10), added: route(5), live: route(7), moved: { ...route(21), fromAnchor3d: 3 }, 'a→b': route(30), 'x→y': route(6) }
+    expect(handle.doc()!.description).toBe('and a setting')
+    expect(routesOf(handle.doc()!)).toEqual(merged)
+    expect(routesOf(A.merge(A.clone(handle.doc()!), peer))).toEqual({ ...merged, peer: route(8) })
+  })
+
+  it('a line re-routed on both sides is a conflict, and the side chosen is kept whole', async () => {
+    for (const side of ['draft', 'live'] as const) {
+      const repo = new Repo({})
+      const rootUrl = await seedMonolith(repo, { a: obj('a', 'A') }, [{ id: 'D', name: 'D', objectIds: ['a'], lowerRouting: { c: { fromAnchor: 1 } } }])
+      const base = await materializeFullModel(repo, rootUrl)
+      const theirs = clone(base)
+      theirs.diagrams.D.detail!.lowerRouting = { c: { fromAnchor: 2, shape: 'straight' } }
+      theirs.diagrams.D.detail!.settings.description = 'and a setting'
+      const handle = await repo.find<Record<string, unknown>>(base.diagrams.D.meta.docUrl as AutomergeUrl)
+      handle.change((d) => { d['route:c'] = { fromAnchor: 3 }; d['route3d:c'] = { fromAnchor3d: 4 } })
+      const ours = await materializeFullModel(repo, rootUrl)
+      const diff = diffModels(base, ours, theirs)
+      expect(diff.conflicts.map((c) => [c.kind, c.collection, c.id])).toEqual([['update/update', 'route', 'c']])
+      expect(resolveConflicts(diff, {}).blocked).toHaveLength(1)
+      const { appliedChanges } = resolveConflicts(diff, { [conflictKey(diff.conflicts[0])]: side })
+      await applyChangeset(repo, rootUrl, theirs, ours, appliedChanges)
+      expect(handle.doc()!.description).toBe('and a setting')
+      expect((gatherRoutes(handle.doc()!) as { lowerRouting?: unknown }).lowerRouting)
+        .toEqual({ c: side === 'draft' ? { fromAnchor: 2, shape: 'straight' } : { fromAnchor: 3, fromAnchor3d: 4 } })
+    }
+  })
+
+  // After the merge has read the live diagram, no conflict can be shown any more.
+  it('a route that arrives while the merge is being written is kept, unless the draft changed the same half of the same line', async () => {
+    const [flat, board] = [{ fromAnchor: 1 }, { fromAnchor3d: 1 }]
+    for (const [was, draft, arrives, expected] of [
+      [undefined, undefined, { 'route:c': { fromAnchor: 2 } }, { fromAnchor: 2 }],
+      [{ ...flat, ...board }, { fromAnchor: 3, ...board }, { 'route3d:c': { fromAnchor3d: 2 } }, { fromAnchor: 3, fromAnchor3d: 2 }],
+      [{ ...flat, ...board }, { ...flat, fromAnchor3d: 3 }, { 'route:c': { fromAnchor: 2 } }, { fromAnchor: 2, fromAnchor3d: 3 }],
+      [flat, { fromAnchor: 3 }, { 'route3d:c': { fromAnchor3d: 2 } }, { fromAnchor: 3, fromAnchor3d: 2 }],
+      [undefined, { fromAnchor: 3 }, { 'route3d:c': { fromAnchor3d: 2 } }, { fromAnchor: 3, fromAnchor3d: 2 }],
+      // Rule of 2026-12-24: the last route written wins.
+      [flat, { fromAnchor: 3 }, { 'route:c': { fromAnchor: 2 } }, { fromAnchor: 3 }],
+    ] as const) {
+      const repo = new Repo({})
+      const rootUrl = await seedMonolith(repo, { a: obj('a', 'A') }, [{ id: 'D', name: 'D', objectIds: ['a'], lowerRouting: was ? { c: was } : {} }])
+      const ours = await materializeFullModel(repo, rootUrl)
+      const theirs = clone(ours)
+      theirs.diagrams.D.detail!.lowerRouting = draft ? { c: draft } : {}
+      theirs.diagrams.D.detail!.settings.description = 'and a setting'
+      const { changes } = diffModels(ours, ours, theirs)
+      const handle = await repo.find<Record<string, unknown>>(ours.diagrams.D.meta.docUrl as AutomergeUrl)
+      handle.change((d) => { Object.assign(d, arrives) })
+      await applyChangeset(repo, rootUrl, theirs, ours, changes)
+      expect(handle.doc()!.description).toBe('and a setting')
+      expect((gatherRoutes(handle.doc()!) as { lowerRouting?: unknown }).lowerRouting, JSON.stringify(arrives)).toEqual({ c: expected })
+    }
+  })
+
+  it('puts the first route of an old diagram beside the one a browser writes meanwhile', async () => {
+    const repo = new Repo({})
+    const rootUrl = await seedMonolith(repo, { a: obj('a', 'A') }, [{ id: 'D', name: 'D', objectIds: ['a'] }])
+    const ours = await materializeFullModel(repo, rootUrl)
+    const handle = await repo.find<Record<string, unknown>>(ours.diagrams.D.meta.docUrl as AutomergeUrl)
+    const routed = clone(ours)
+    routed.diagrams.D.detail!.lowerRouting = { c: { shape: 'straight' } }
+    const peer = A.change(A.clone(handle.doc()!), (d) => { d['route:peer'] = { fromAnchor: 2 } })
+    await applyChangeset(repo, rootUrl, routed, ours, diffModels(ours, ours, routed).changes)
+    expect(handle.doc()).not.toHaveProperty('lowerRouting')
+    expect(A.merge(A.clone(handle.doc()!), peer)).toMatchObject({ 'route:c': { shape: 'straight' }, 'route:peer': { fromAnchor: 2 } })
+  })
+
   // The stub's copy of the per-diagram scope overrides feeds Model Objects'
   // "external in N of M diagrams" (read model: ro_diagrams.data). A draft that
   // only touched the DiagramDoc's overrides must still move the stub.
@@ -412,7 +598,7 @@ describe('applyChangeset (monolith)', () => {
           },
           detail: {
             settings: { name: 'Live', type: 'context' },
-            objectIds: [], connectionIds: [], groupIds: [], layouts: {}, flows: {},
+            objectIds: [], connectionIds: [], groupIds: [], layouts: {}, lowerRouting: {}, flows: {},
           },
         },
       },

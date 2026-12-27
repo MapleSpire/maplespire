@@ -28,7 +28,7 @@ function fixture(enabled = true) {
     const signalAt = new Date(Number(atUs / 1_000n)).toISOString()
     const frame: PlacementObservation = { atUs, origin: 'test-origin', complete: true,
       topology: { generation: 'v1.ce1461953e2b8ac2', partitionCount: 1, placementMode: 'placed', reservedPartitions: [] },
-      grants: [], workspaces: options.empty ? [] : [{ landscapeId: 'subject', versionId: 'v1', tier: 'standard',
+      grants: [], workspaces: options.empty ? [] : [{ landscapeId: 'subject', versionId: 'v1', groupVersionId: 'v1', tier: 'standard',
         orgId: null, orgStatus: null, placement: { generation: 'v1.ce1461953e2b8ac2', partition: 0 },
         activity: { witnessId: 'w', verdict: { kind: 'idle', workspace: { landscapeId: 'subject', versionId: 'v1' },
           observedAt: signalAt, requestStartedAt: signalAt, ageMs: options.age ?? 0, sampleCount: 7,

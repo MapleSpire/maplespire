@@ -1,0 +1,4 @@
+{
+  "error" : "Image views via HTTPS are not permitted (feature structurizr.feature.dsl.https is not enabled) at line 182 of <corpus>/big-bank-plc.dsl: image https://raw.githubusercontent.com/structurizr/examples/main/dsl/big-bank-plc/internet-banking-system/mainframe-banking-system-facade.png",
+  "line" : 182
+}

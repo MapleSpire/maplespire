@@ -34,6 +34,7 @@ import { createServer, type AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { SIGNAL_ARGS, SIGNAL_STDIO, signalChild } from './testing/childSignal.js'
 
 const CONNECTION = process.env.TEST_DATABASE_URL
 const SERVER_DIR = fileURLToPath(new URL('..', import.meta.url))
@@ -52,7 +53,7 @@ interface Booted { child: ChildProcess; exited: Promise<[number | null, string |
 
 async function boot(databaseUrl: string): Promise<Booted> {
   const port = await freePort()
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
+  const child = spawn(process.execPath, [...SIGNAL_ARGS, '--import', 'tsx', 'src/index.ts'], {
     cwd: SERVER_DIR,
     env: {
       ...process.env,
@@ -64,7 +65,7 @@ async function boot(databaseUrl: string): Promise<Booted> {
       NODE_ENV: 'development',
       REDIS_URL: '',
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: SIGNAL_STDIO,
     windowsHide: true,
   })
   let out = ''
@@ -110,7 +111,7 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF — SIGTERM during the background index 
     // Boot 1: the schema.
     const first = await boot(databaseUrl)
     running = first.child
-    first.child.kill('SIGTERM')
+    signalChild(first.child, 'SIGTERM')
     expect((await first.exited)[0], first.output().slice(-4000)).toBe(0)
 
     // Between the boots: a non-empty membership table, no head index.
@@ -151,7 +152,7 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF — SIGTERM during the background index 
     expect(await buildRunning()).toHaveLength(1)
 
     const signalledAt = performance.now()
-    second.child.kill('SIGTERM')
+    signalChild(second.child, 'SIGTERM')
     const [code] = await second.exited
     const exitMs = performance.now() - signalledAt
     const out = second.output()

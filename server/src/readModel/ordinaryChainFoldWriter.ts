@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { incompleteDocumentsOf, isLoadedShort, noteRefusedMaintenance } from './incompleteDocumentGuards.js'
 import { getHeads } from '@automerge/automerge'
 import {
   isValidAutomergeUrl,
@@ -309,6 +310,9 @@ const sameHeads = (left: readonly string[], right: readonly string[]): boolean =
 const documentIdOf = (url: string): DocumentId | null =>
   isValidAutomergeUrl(url) ? parseAutomergeUrl(url).documentId : null
 
+/** Said once per document and process: the fold is attempted every pass. */
+const saidIncomplete = new Set<string>()
+
 export interface FoldOrdinaryChainArgs {
   key: WorkspaceKey
   collection: OverlayCollection
@@ -560,11 +564,19 @@ export async function foldOrdinaryChain(args: FoldOrdinaryChainArgs): Promise<Fo
     const overlaySet = new Set(overlayUrls)
     const samples = new Map<string, { documentId: DocumentId; doc: Record<string, unknown>; entities: number; forwardedHeads: string[] | null }>()
     const unsettled = new Set<string>()
+    const incomplete = await incompleteDocumentsOf(client, args.key)
     for (const url of shardUrls) {
       if (url === currentUrl || !overlaySet.has(url)) continue
       const documentId = documentIdOf(url)
       const row = documentId ? rows.get(retirementKey(args.collection, documentId)) : undefined
       if (row?.status !== 'retired' || !row.retirementHeads) continue
+      // A source storage does not hold whole stays as it is; the
+      // segments around it still fold.
+      if (incomplete.has(documentId!) || isLoadedShort(url)) {
+        if (!saidIncomplete.has(documentId!)) noteRefusedMaintenance(`chain-fold:${args.collection}`, args.key, [documentId!])
+        saidIncomplete.add(documentId!)
+        continue
+      }
       // Parked sealed: never a candidate (`entityCountOf` >= the ceiling), and
       // not pending either — it never settles into one.
       if (args.parked?.(url)) continue
@@ -617,6 +629,12 @@ export async function foldOrdinaryChain(args: FoldOrdinaryChainArgs): Promise<Fo
     // Step 6: the record. Nothing awaited in the transaction but its statements.
     const productHeads = getHeads(product.doc() as never)
     const retainUntil = new Date(Date.now() + args.retainMs)
+    // Asked again: a source may have been found incomplete during the build.
+    // Before the transaction, for the answer may wait for the decoder.
+    const incompleteNow = await incompleteDocumentsOf(client, args.key)
+    if (sources.some((url) => incompleteNow.has(samples.get(url)!.documentId) || isLoadedShort(url))) {
+      return { outcome: 'superseded', productUrl: product.url, productDocumentId: product.documentId, stage: 'before-record' }
+    }
     await client.query(`BEGIN; SET LOCAL lock_timeout = '${STATIC_PLANE_LOCK_WAIT_MS}ms'`)
     inTransaction = true
     await args.assertTransactionAuthority(client)

@@ -1,0 +1,4 @@
+{
+  "error" : "Documentation path <corpus>/upstream/decisions/adrtools does not exist at line 3 of <corpus>/upstream/decisions/workspace.dsl: !adrs adrtools com.structurizr.example.ExampleDecisionImporter",
+  "line" : 3
+}

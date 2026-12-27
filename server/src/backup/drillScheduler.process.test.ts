@@ -21,6 +21,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { afterEach, describe, expect, it } from 'vitest'
+import { SIGNAL_ARGS, SIGNAL_STDIO, signalChild } from '../testing/childSignal.js'
 import { BAD_PASSWORD, NO_SLOT_LEFT, STARTING_UP, startRefusingCluster, type Refusal } from '../testing/refusingCluster.js'
 
 /**
@@ -66,7 +67,7 @@ async function startScheduler(databaseUrl: string, extraEnv: Record<string, stri
   const metricsPort = await freePort()
   const env: NodeJS.ProcessEnv = { ...process.env }
   for (const key of Object.keys(env)) if (key.startsWith('BACKUP_')) delete env[key]
-  const child: ChildProcess = spawn(process.execPath, ['--import', 'tsx', 'src/backup/drillScheduler.ts'], {
+  const child: ChildProcess = spawn(process.execPath, [...SIGNAL_ARGS, '--import', 'tsx', 'src/backup/drillScheduler.ts'], {
     cwd: SERVER_DIR,
     env: {
       ...env,
@@ -77,7 +78,7 @@ async function startScheduler(databaseUrl: string, extraEnv: Record<string, stri
       METRICS_TOKEN: TOKEN,
       ...extraEnv,
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: SIGNAL_STDIO,
     windowsHide: true,
   })
   const exited = once(child, 'exit') as Promise<[number | null, string | null]>
@@ -135,7 +136,7 @@ describe('drillScheduler against a cluster that is still starting (real process)
     expect(String(s.events('backup.drill_scheduler_error')[0].error)).toContain('password authentication failed')
     expect((await s.phase()).phase).toBe('sleeping')
 
-    s.child.kill('SIGTERM')
+    signalChild(s.child, 'SIGTERM')
     expect((await s.exited)[0]).toBe(0)
   }, 90_000)
 
@@ -145,7 +146,7 @@ describe('drillScheduler against a cluster that is still starting (real process)
     // the timer running out.
     await s.until('the third refusal', () => s.events('backup.drill_waiting_for_database').length >= 3)
     const signalledAt = Date.now()
-    s.child.kill('SIGTERM')
+    signalChild(s.child, 'SIGTERM')
     const [code] = await s.exited
     expect(Date.now() - signalledAt).toBeLessThan(5_000)
     expect(code).toBe(0)
@@ -159,7 +160,7 @@ describe('drillScheduler against a cluster that is still starting (real process)
     const s = await startAgainst(() => 'hang')
     await s.until('the first probe', () => s.cluster.connections.length === 1)
     const signalledAt = Date.now()
-    s.child.kill('SIGTERM')
+    signalChild(s.child, 'SIGTERM')
     const [code] = await s.exited
     expect(Date.now() - signalledAt).toBeLessThan(5_000)
     expect(code).toBe(0)
@@ -180,7 +181,7 @@ describe('drillScheduler against a cluster that is still starting (real process)
     expect(waiting.ageSeconds).toBeGreaterThan(5.9)
     // The third delay is 8 s.
     const signalledAt = Date.now()
-    s.child.kill('SIGTERM')
+    signalChild(s.child, 'SIGTERM')
     expect((await s.exited)[0]).toBe(0)
     expect(Date.now() - signalledAt).toBeLessThan(5_000)
     expect(s.cluster.connections).not.toContain(LOCK_APPLICATION)
@@ -190,7 +191,7 @@ describe('drillScheduler against a cluster that is still starting (real process)
     const s = await startAgainst((application) => (application === LOCK_APPLICATION ? 'hang' : BAD_PASSWORD))
     await s.until('the lock connection', () => s.cluster.connections.includes(LOCK_APPLICATION))
     expect((await s.phase()).phase).toBe('running')
-    s.child.kill('SIGTERM')
+    signalChild(s.child, 'SIGTERM')
     await s.until('the stop', () => s.events('backup.drill_scheduler_stopping').length > 0)
     expect((await s.phase()).phase).toBe('stopping')
     await s.cluster.close()
@@ -220,7 +221,7 @@ describe('drillScheduler against a cluster that is still starting (real process)
     expect(s.events('backup.drill_scheduler_sleeping').map((line) => line.seconds)).toEqual([60, 120, 240])
     expect(s.cluster.connections.filter((application) => application === LOCK_APPLICATION)).toHaveLength(3)
     expect(s.events('backup.drill_scheduler_error')).toHaveLength(3)
-    s.child.kill('SIGTERM')
+    signalChild(s.child, 'SIGTERM')
     expect((await s.exited)[0]).toBe(0)
   }, 90_000)
 })
@@ -265,7 +266,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('drillScheduler against a real c
     expect(String(s.events('backup.drill_scheduler_error')[0].error)).toContain('BACKUP_POSTGRES_DOCKER_PORT')
     expect(s.events('backup.drill_waiting_for_database')).toEqual([])
     expect(s.events('backup.drill_scheduler_sleeping')[0].seconds).toBeGreaterThan(499 * 3_600)
-    s.child.kill('SIGTERM')
+    signalChild(s.child, 'SIGTERM')
     expect((await s.exited)[0]).toBe(0)
   }, 90_000)
 
@@ -282,7 +283,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('drillScheduler against a real c
     expect((await s.phase()).phase).toBe('sleeping')
     expect(s.output()).not.toContain('TimeoutOverflowWarning')
     const signalledAt = Date.now()
-    s.child.kill('SIGTERM')
+    signalChild(s.child, 'SIGTERM')
     expect((await s.exited)[0]).toBe(0)
     expect(Date.now() - signalledAt).toBeLessThan(5_000)
   }, 90_000)
@@ -302,7 +303,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('drillScheduler against a real c
     const slept = () => s.events('backup.drill_scheduler_sleeping').map((line) => Number(line.seconds))
     const drills = () => s.events('db.advisory_lock_acquired').length
     const sleepAfterTick = async (nth: number): Promise<number> => {
-      if (nth > 1) s.child.kill('SIGUSR2')
+      if (nth > 1) signalChild(s.child, 'SIGUSR2')
       await s.until(`the sleep after tick ${nth}`, () => slept().length >= nth)
       return slept()[nth - 1]
     }
@@ -341,7 +342,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('drillScheduler against a real c
     expect(await sleepAfterTick(7)).toBe(60)
     expect(drills()).toBe(2)
 
-    s.child.kill('SIGTERM')
+    signalChild(s.child, 'SIGTERM')
     expect((await s.exited)[0]).toBe(0)
   }, 120_000)
 })

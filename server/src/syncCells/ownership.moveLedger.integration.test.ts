@@ -19,6 +19,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { WorkspaceKey } from '../rbac/docScope.js'
 import type { RedisRuntime } from '../runtime/redis.js'
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
+import { installPlacementGroupSchema } from '../testing/placementGroupSchema.js'
 import { workspacePartition } from './assignment.js'
 import {
   ensureSyncCellOwnershipSchema,
@@ -122,6 +123,7 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('workspace move ledger (T
     await db.pool.query('INSERT INTO versions(id, landscape_id, label, root_url) VALUES ($1,$2,$3,$4)',
       [workspace.versionId, workspace.landscapeId, 'Main', 'unused-root'])
     await ensureSyncCellOwnershipSchema(db.pool)
+    await installPlacementGroupSchema(db.pool)
   }, 120_000)
   afterEach(async () => {
     const errors: unknown[] = []

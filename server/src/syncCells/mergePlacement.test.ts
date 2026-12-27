@@ -22,6 +22,7 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkspaceKey } from '../rbac/docScope.js'
 import { placeMergeWrite, writeAuthorityRefusal, type MergeHalf } from './mergePlacement.js'
+import { MERGE_TWO_OWNERS_MESSAGE } from './mergeOwners.js'
 import { WriteAuthorityUnavailableError, type WriteAuthorityOwnership } from './writeAuthority.js'
 
 const LANDSCAPE = 'L-1'
@@ -34,6 +35,7 @@ function ownership(overrides: Partial<WriteAuthorityOwnership> = {}): WriteAutho
   return {
     enabled: true,
     owns: () => true,
+    ownsPartition: () => true,
     fencingToken: () => 'token-1',
     ...overrides,
   }
@@ -53,6 +55,8 @@ function harness(overrides: Partial<Parameters<typeof placeMergeWrite>[0]> = {})
   const resolved: string[] = []
   const unowned: Array<{ half: MergeHalf; key: WorkspaceKey }> = []
   const options: Parameters<typeof placeMergeWrite>[0] = {
+    db: { query: async () => ({ rows: [] }) },
+    draftActive: true,
     ownership: ownership(),
     landscapeId: LANDSCAPE,
     draftId: DRAFT,
@@ -99,6 +103,15 @@ describe('placeMergeWrite — the authority', () => {
     })
   })
 
+  it('the parent lost during the root loop is seen for a draft already merged too', async () => {
+    let owns = true
+    const h = harness({ draftActive: false, ownership: ownership({ owns: () => owns }) })
+    await expect(placeMergeWrite({
+      ...h.options,
+      resolveRootUrl: async (key) => { owns = false; return `automerge:root-${key.versionId}` },
+    })).resolves.toMatchObject({ status: 503 })
+  })
+
   it('KILLS "the token moved but owns() still says yes"', async () => {
     // Both halves of `stillHeld` are load-bearing: this cell can re-acquire at
     // a HIGHER token, which fences the statement the caller was about to run
@@ -131,6 +144,46 @@ describe('placeMergeWrite — the authority', () => {
   it('grants on a cell with ownership disabled — the single-cell deployment', async () => {
     const h = harness({ ownership: ownership({ enabled: false, owns: () => false, fencingToken: () => null }) })
     await expect(placeMergeWrite(h.options)).resolves.toBeNull()
+  })
+})
+
+describe('placeMergeWrite — two owners', () => {
+  const draftElsewhere = () => ownership({ ownsPartition: (key) => key.versionId === PARENT, owns: (key) => key.versionId === PARENT })
+
+  it('the draft in another slot: 409, no Retry-After, and no root was even looked at', async () => {
+    const h = harness({ ownership: draftElsewhere() })
+    await expect(placeMergeWrite(h.options)).resolves.toEqual({
+      status: 409,
+      retryAfterSeconds: null,
+      body: { error: MERGE_TWO_OWNERS_MESSAGE, code: 'merge-two-owners', retryable: false, wrote: 'nothing' },
+    })
+    expect(h.resolved, 'the root loop can repair a root').toEqual([])
+  })
+
+  it('a draft that is not to be merged any more keeps its own answer', async () => {
+    const h = harness({ ownership: draftElsewhere(), draftActive: false })
+    await expect(placeMergeWrite(h.options)).resolves.toBeNull()
+  })
+
+  it('tells the caller which roots it rotated, for a refusal that comes later', async () => {
+    const h = harness({})
+    const seen: string[] = []
+    await expect(placeMergeWrite({
+      ...h.options,
+      resolveRootUrl: async () => 'automerge:root',
+      ensureCanonicalRoot: async (_key, _url, observe) => { observe.onRotated() },
+      onRotated: (half) => { seen.push(half) },
+    })).resolves.toBeNull()
+    expect(seen).toEqual(['draft', 'parent'])
+  })
+
+  it('the draft’s slot lost during the root loop: 503, not 409', async () => {
+    let slot = true
+    const h = harness({ ownership: ownership({ ownsPartition: (key) => key.versionId === PARENT || slot }) })
+    await expect(placeMergeWrite({
+      ...h.options,
+      resolveRootUrl: async () => { slot = false; return 'automerge:root' },
+    })).resolves.toMatchObject({ status: 503, body: { retryable: true } })
   })
 })
 
@@ -271,6 +324,8 @@ describe('writeAuthorityRefusal', () => {
     expect(notOwner.body).toMatchObject({ reason: 'not-owner', retryable: true, wrote: 'nothing' })
     expect(notOwner.retryAfterSeconds).toBe('1')
 
+    expect(writeAuthorityRefusal(new WriteAuthorityUnavailableError('not-owner', key), 'draft').body.wrote)
+      .toBe('a draft workspace root was rotated before this refusal')
     const warming = writeAuthorityRefusal(new WriteAuthorityUnavailableError('warming-up', key))
     expect(warming.status).toBe(503)
     expect(warming.body).toMatchObject({ reason: 'warming-up', retryable: true, wrote: 'nothing' })

@@ -620,3 +620,25 @@ describe('getModelQuery() selection no longer depends on the active workspace', 
     expect(currentWorkspaceRef()).toEqual({ landscapeId: 'ls-1', versionId: 'v-1' })
   })
 })
+
+// serverModelQuery.connection has no production caller today (paged
+// calls serverConnection directly), but it is the ModelQuery contract: a
+// caller's signal reaches the request.
+describe('serverModelQuery.connection: the caller signal reaches the request', () => {
+  it('aborting the caller aborts the request', async () => {
+    let seen: AbortSignal | undefined
+    __setServerFetchForTest((_input, init) => {
+      seen = init?.signal ?? undefined
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true })
+      })
+    })
+    const caller = new AbortController()
+    const pending = serverModelQuery.connection('c-any', caller.signal)
+    await Promise.resolve()
+    expect(seen, 'void-run guard: the request carries a signal').toBeDefined()
+    caller.abort()
+    await expect(pending).rejects.toBeDefined()
+    expect(seen?.aborted, 'the request was aborted with the caller').toBe(true)
+  })
+})

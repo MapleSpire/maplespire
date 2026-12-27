@@ -1,0 +1,72 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "id" : "1",
+      "name" : "User",
+      "properties" : {
+        "structurizr.dsl.identifier" : "user",
+        "maplespire.at.0" : "upstream/extend/workspace.dsl:6"
+      },
+      "tags" : "Element,Person"
+    } ],
+    "softwareSystems" : [ {
+      "documentation" : { },
+      "id" : "2",
+      "name" : "Software System 1",
+      "properties" : {
+        "structurizr.dsl.identifier" : "softwareSystem1",
+        "maplespire.at.1" : "upstream/extend/workspace.dsl:8"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "id" : "3",
+      "name" : "Software System 2",
+      "properties" : {
+        "maplespire.at.2" : "upstream/extend/workspace.dsl:10"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "containers" : [ {
+        "documentation" : { },
+        "id" : "5",
+        "name" : "Web Application",
+        "properties" : {
+          "structurizr.dsl.identifier" : "softwareSystem3.webapp",
+          "maplespire.at.4" : "upstream/extend/workspace.dsl:13"
+        },
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "id" : "6",
+        "name" : "Database",
+        "properties" : {
+          "structurizr.dsl.identifier" : "softwareSystem3.db",
+          "maplespire.at.5" : "upstream/extend/workspace.dsl:14"
+        },
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "4",
+      "name" : "Software System 3",
+      "properties" : {
+        "structurizr.dsl.identifier" : "softwareSystem3",
+        "maplespire.at.3" : "upstream/extend/workspace.dsl:12"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

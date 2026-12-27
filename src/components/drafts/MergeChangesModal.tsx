@@ -39,6 +39,7 @@ const collectionLabel = (collection: ChangeCollection, t: TFunction): string => 
     decisionRecord: t('drafts.collection.decisionRecord'),
     diagram: t('drafts.collection.diagram'),
     layout: t('drafts.collection.layout'),
+    route: t('drafts.collection.route'),
     flow: t('drafts.collection.flow'),
   }
   return map[collection]

@@ -55,6 +55,13 @@ export function inspectComposeReadiness(source, redisSource) {
   const top = yamlMap(source.split(/\r?\n/))
   const anchors = new Map([...top.values()].filter((node) => /^&[\w-]+$/.test(node.value))
     .map((node) => [node.value.slice(1), node]))
+  // Also the anchors a service gives one of its own fields (the second
+  // router takes the environment and the probe of the first).
+  for (const service of yamlMap(top.get('services')?.lines ?? []).values()) {
+    for (const node of service.value === '' ? yamlMap(service.lines).values() : []) {
+      if (/^&[\w-]+$/.test(node.value)) anchors.set(node.value.slice(1), node)
+    }
+  }
   const resolve = (node, seen = new Set()) => {
     assert.ok(node, 'Compose: expected mapping or anchor')
     if (node.value.startsWith('*')) {

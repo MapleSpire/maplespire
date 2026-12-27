@@ -31,7 +31,7 @@ import { mapWorkspace as mapJson } from '../structurizr/json/mapWorkspace'
 import * as config from './elk/elkConfig'
 import { bestLayout, passesGates, type LayoutContext, type LayoutSolution } from './index'
 import type { C4Object, Connection, Diagram } from '../../types'
-import saoe from '../structurizr/fixtures/saoe.dsl?raw'
+import pret from '../structurizr/fixtures/pret.dsl?raw'
 import bigBank from '../structurizr/fixtures/big-bank-plc.dsl?raw'
 import grouped from '../structurizr/fixtures/grouped.dsl?raw'
 import hierarchical from '../structurizr/fixtures/hierarchical.dsl?raw'
@@ -99,7 +99,6 @@ const base = (id: string, direction: config.ElkDirection, routing: 'ortho' | 'sp
   id, direction,
   edgeRouting: routing === 'ortho' ? 'ORTHOGONAL' : 'SPLINES',
   nodePlacement: routing === 'ortho' ? 'NETWORK_SIMPLEX' : 'BRANDES_KOEPF',
-  shape: routing === 'ortho' ? 'straight' : 'curved',
 })
 const BASES = [
   base('ortho-ns-down', 'DOWN', 'ortho'), base('ortho-ns-right', 'RIGHT', 'ortho'),
@@ -116,7 +115,7 @@ const SUPERSET_12 = [...BASES, ...BASES.map(nowrap), ...BASES.map(free)]
 describe.runIf(process.env.LAYOUT_REPLAY === '1')('ELK strategy portfolio replay', () => {
   it('the shipped portfolio is never worse than the superset it was chosen against', async () => {
     const workspaces: Workspace[] = []
-    for (const dsl of [saoe, bigBank, grouped, hierarchical, noViews, ambiguous]) {
+    for (const dsl of [pret, bigBank, grouped, hierarchical, noViews, ambiguous]) {
       let k = 0
       workspaces.push(withLowers(mapWorkspace(parseWorkspace(dsl), { idFactory: () => `id${++k}` }) as never))
     }

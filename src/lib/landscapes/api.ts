@@ -103,9 +103,10 @@ export async function setDefaultVersion(landscapeId: string, versionId: string):
       body: JSON.stringify({ versionId }),
     }
   )
-  // Retryable, and possibly applied: a relayed write that ran past its deadline
-  // is answered 503 while the owner finishes it. The caller reloads the list.
-  if (res.status === 503) throw new Error(DEFAULT_VERSION_UNCONFIRMED)
+  // Possibly applied: 502 and 504 are a relayed write whose answer was lost
+  // (`outcome: "unknown"`), 503 may be an older cell saying the same. The caller
+  // reloads the list.
+  if ([502, 503, 504].includes(res.status)) throw new Error(DEFAULT_VERSION_UNCONFIRMED)
   if (!res.ok) throw new Error(await errorMessage(res, 'set default version'))
 }
 

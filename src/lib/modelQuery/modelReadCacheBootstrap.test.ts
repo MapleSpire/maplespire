@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   discardOfflineDownload: vi.fn(),
   setWorkspacePolicy: vi.fn(),
   storageStatus: vi.fn(),
+  dropReplacedCopies: vi.fn(),
 }))
 
 vi.mock('../api/http', () => ({ apiFetch: mocks.apiFetch, workspaceApiFetch: mocks.apiFetch }))
@@ -47,6 +48,7 @@ vi.mock('./workerClient', () => ({
     discardOfflineDownload: mocks.discardOfflineDownload,
     setWorkspacePolicy: mocks.setWorkspacePolicy,
     storageStatus: mocks.storageStatus,
+    dropReplacedCopies: mocks.dropReplacedCopies,
   }),
 }))
 
@@ -67,7 +69,7 @@ describe('streaming model read-cache bootstrap', () => {
     mocks.activateGeneration.mockResolvedValue({})
     mocks.beginOfflineDownload.mockImplementation(async (input) => ({
       offlineDownload: {
-        generation: input.generation,
+        generation: input.serverGeneration,
         serverGeneration: input.serverGeneration,
         status: 'running',
         phase: 'objects',
@@ -89,6 +91,7 @@ describe('streaming model read-cache bootstrap', () => {
     mocks.setOfflineDownloadState.mockResolvedValue({})
     mocks.discardOfflineDownload.mockResolvedValue({ discarded: true })
     mocks.setWorkspacePolicy.mockResolvedValue({})
+    mocks.dropReplacedCopies.mockResolvedValue({ dropped: [] })
     mocks.apiFetch.mockImplementation(async (url: string) => {
       const parsed = new URL(url, 'http://localhost')
       if (parsed.pathname === '/api/model/cache/objects') {
@@ -210,11 +213,20 @@ describe('streaming model read-cache bootstrap', () => {
   })
 
   it('reuses a complete matching generation without rewriting entities', async () => {
-    mocks.storageStatus.mockResolvedValue([{ activeGeneration: 9, coverage: 'full' }])
+    const activeGeneration = 2 ** 40 + 1
+    mocks.storageStatus.mockResolvedValue([{
+      activeGeneration, coverage: 'full', serverGeneration: 9, lineage: { activeGeneration, downloadedGeneration: 9 },
+    }])
     await ensureModelReadCacheReady()
     expect(mocks.clearWorkspace).not.toHaveBeenCalled()
     expect(mocks.upsertObjects).not.toHaveBeenCalled()
     expect(isModelReadCacheReady('large/current-id')).toBe(true)
+  })
+
+  it('replaces a complete copy stored under a generation: an older build made it', async () => {
+    mocks.storageStatus.mockResolvedValue([{ activeGeneration: 9, coverage: 'full', serverGeneration: 9 }])
+    await ensureModelReadCacheReady()
+    expect(mocks.completeOfflineDownload).toHaveBeenCalledTimes(1)
   })
 
   it('resumes from a durable connection cursor without replaying object pages', async () => {

@@ -1,0 +1,27 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "deploymentNodes" : [ {
+      "environment" : "DeploymentEnvironment",
+      "id" : "1",
+      "instances" : "1",
+      "name" : "DeploymentNode",
+      "properties" : {
+        "structurizr.dsl.identifier" : "dn"
+      },
+      "tags" : "Element,Deployment Node"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

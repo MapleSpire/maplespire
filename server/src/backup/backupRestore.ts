@@ -159,7 +159,8 @@ export type DocumentCensus = {
    * finding in the admitted set", never "the workspace is intact". */
   mapped: number | null
   withChunks: number | null
-  /** Mapped, and holding ONLY automerge-repo's own 2-byte sync-state row. These
+  /** Mapped, and holding ONLY rows that are not content: automerge-repo's own
+   * 2-byte sync-state row, or bytes set aside as unreadable. These
    * satisfy a naive `EXISTS(split_part(key,'/',1) = id)` predicate but fail
    * their cold load, so they must not be probe candidates. */
   syncStateOnly: number | null
@@ -171,6 +172,12 @@ export type DocumentCensus = {
    * than be silently exempted by a predicate that shares its blind spot with
    * the thing it audits. A non-empty bucket therefore forces `status: 'incomplete'`. */
   otherChunkKinds: Record<string, number>
+  /** Rows a save set aside because they do not decode (`unreadable`, see
+   * `patch-automerge-chunk-coverage.mjs`). They fail the SOURCE's verdict
+   * (`summariseSourceIntegrity`), never the copy's: the dump carries them like
+   * any row. They stay until an operator deletes them.
+   * Absent from bundles written before the kind existed. */
+  unreadableChunks?: number | null
   /** Contentless mappings no operator has written off. Drives the verdict. */
   unretiredViolations: number | null
   /** Capped, so a report stays readable at scale; the COUNT above is never
@@ -1432,8 +1439,12 @@ type DocumentCandidate = {
   workspace?: { landscapeId: string; versionId: string }
 }
 
+/** SQL: this row may be document content. Negative on purpose: a kind this
+ * build does not know stays a probe candidate (see `otherChunkKinds`). */
+const mayHoldContent = (keyColumn: string): string => `split_part(${keyColumn}, '/', 2) NOT IN ('sync-state', 'unreadable')`
+
 /**
- * A NEGATIVE test -- `<> 'sync-state'` -- and not the positive
+ * A NEGATIVE test -- `mayHoldContent` -- and not the positive
  * `IN ('snapshot','incremental')` that `documentGrowth.ts` uses for its census.
  *
  * The two want opposite defaults. A census must classify, so an unrecognised
@@ -1520,7 +1531,7 @@ async function candidateDocumentUrls(
          WHERE EXISTS (
            SELECT 1 FROM automerge_storage
            WHERE split_part(key, '/', 1) = read_model_static_documents.document_id
-             AND split_part(key, '/', 2) <> 'sync-state'
+             AND ${mayHoldContent('key')}
          )
          ${retiredDocumentFilter.replace('%ID%', 'read_model_static_documents.document_id')}
        )
@@ -1535,7 +1546,7 @@ async function candidateDocumentUrls(
        WHERE EXISTS (
          SELECT 1 FROM automerge_storage
          WHERE split_part(key, '/', 1) = mapping.document_id
-           AND split_part(key, '/', 2) <> 'sync-state'
+           AND ${mayHoldContent('key')}
        )
        ${retiredDocumentFilter.replace('%ID%', 'mapping.document_id')}
        ORDER BY md5(mapping.document_id)
@@ -1713,7 +1724,7 @@ export async function probeDocumentUrls(
   }
 }
 
-const RECOGNISED_CHUNK_KINDS: ReadonlySet<string> = new Set(['snapshot', 'incremental', 'sync-state'])
+const RECOGNISED_CHUNK_KINDS: ReadonlySet<string> = new Set(['snapshot', 'incremental', 'sync-state', 'unreadable'])
 
 /** Cap on the ids echoed back; the COUNT is never capped. */
 const VIOLATION_SAMPLE_LIMIT = 25
@@ -1735,6 +1746,7 @@ export async function collectDocumentCensus(db: Queryable): Promise<DocumentCens
     syncStateOnly: null,
     noRows: null,
     otherChunkKinds: {},
+    unreadableChunks: null,
     unretiredViolations: null,
     violationSample: [],
     violationsTruncated: 0,
@@ -1745,7 +1757,7 @@ export async function collectDocumentCensus(db: Queryable): Promise<DocumentCens
     // fires on the ordinary bootstrap gets muted, and then it protects nothing.
     if (!(await relationExists(db, 'automerge_document_workspace'))
       || !(await relationExists(db, 'automerge_storage'))) {
-      return { ...unknown, status: 'complete', mapped: 0, withChunks: 0, syncStateOnly: 0, noRows: 0, unretiredViolations: 0 }
+      return { ...unknown, status: 'complete', mapped: 0, withChunks: 0, syncStateOnly: 0, noRows: 0, unreadableChunks: 0, unretiredViolations: 0 }
     }
     const retiredFilter = await relationExists(db, 'backup_retired_documents')
       ? `AND NOT EXISTS (SELECT 1 FROM backup_retired_documents r WHERE r.document_id = m.document_id)`
@@ -1789,7 +1801,7 @@ export async function collectDocumentCensus(db: Queryable): Promise<DocumentCens
     }>(
       `WITH per_document AS (
          SELECT split_part(s.key, '/', 1) AS document_id,
-                count(*) FILTER (WHERE split_part(s.key, '/', 2) <> 'sync-state') AS content_rows
+                count(*) FILTER (WHERE ${mayHoldContent('s.key')}) AS content_rows
          FROM automerge_storage s
          GROUP BY 1
        ),
@@ -1826,6 +1838,7 @@ export async function collectDocumentCensus(db: Queryable): Promise<DocumentCens
       syncStateOnly: Number(row.sync_state_only),
       noRows: Number(row.no_rows),
       otherChunkKinds,
+      unreadableChunks: Number(kinds.rows.find((kind) => kind.chunk_kind === 'unreadable')?.count ?? 0),
       unretiredViolations: unretired,
       violationSample: sample,
       violationsTruncated: Math.max(0, unretired - sample.length),

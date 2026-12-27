@@ -166,6 +166,14 @@ function parseSummary(output) {
   return { tests: read('tests'), pass: read('pass'), fail: read('fail'), skipped: read('skipped'), todo: read('todo') }
 }
 
+/** Suites import the server's `.ts` modules, and so do the scripts they spawn.
+ * Node strips types by itself from 22.18; an older 22 needs the flag, and its
+ * children inherit it from here. The warning is off because a suite asserts
+ * that a passing gate writes nothing on stderr. */
+const SUITE_ENV = process.features.typescript
+  ? process.env
+  : { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --experimental-strip-types --disable-warning=ExperimentalWarning`.trim() }
+
 function main() {
   const label = (suite) => `${path.relative(ROOT, suite.cwd) || '.'}: ${suite.script}`
   if (process.argv.includes('--list')) {
@@ -183,7 +191,7 @@ function main() {
       // npm is a .cmd shim on Windows and needs a shell; nothing here carries a
       // space, so the re-splitting hazard `ci-local.mjs` documents does not apply.
       shell: process.platform === 'win32',
-      env: process.env,
+      env: SUITE_ENV,
     })
     const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
     const summary = parseSummary(output)

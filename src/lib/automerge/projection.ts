@@ -35,6 +35,7 @@ import type {
   ConnectionShard,
   DecisionRecordShard,
 } from './types'
+import { gatherRoutes, spreadRoutes } from './routeFields'
 
 /**
  * Pure converters between the Automerge document shapes (id-keyed maps) and the
@@ -280,7 +281,7 @@ export function metaToStubDiagram(meta: DiagramMeta): Diagram {
 export function diagramDocToDiagram(id: string, doc: DiagramDoc): Diagram {
   // Strip the diagram-scoped collections + history; the rest IS the Diagram body.
   const { comments: _c, flows: _f, checkpoints: _ck, ...fields } = doc
-  return { id, ...fields }
+  return { id, ...gatherRoutes(fields) }
 }
 
 /** Resolve one registry entry for the resident diagram list. A server summary is
@@ -326,7 +327,7 @@ export function diagramToDiagramDoc(
   // are applied by the callers: `withObjectScopesAtBirth` at creation and
   // `objectScopesForWrite` on every later write — see diagramViewWrite.ts.
   const { id: _id, layouts, lowerRouting, ...fields } = diagram
-  return {
+  return spreadRoutes({
     ...fields,
     layouts: layouts ?? {},
     // Created with the document, like `layouts`: two peers that each create
@@ -336,5 +337,5 @@ export function diagramToDiagramDoc(
     comments: byId(comments),
     flows: byId(flows),
     checkpoints: [...checkpoints],
-  }
+  })
 }

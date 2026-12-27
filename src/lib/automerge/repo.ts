@@ -26,7 +26,6 @@ import {
   type StorageAdapterInterface,
 } from '@automerge/automerge-repo'
 import { from as automergeFrom, load as automergeLoad, save as automergeSave } from '@automerge/automerge'
-import { IndexedDBStorageAdapter } from '@automerge/automerge-repo-storage-indexeddb'
 import type {
   RootDoc,
   ModelDoc,
@@ -44,6 +43,10 @@ import {
   workspaceRefKey,
   type WorkspaceRef,
 } from './workspace'
+import {
+  COPIED_DOCUMENT_CHUNK,
+  LocalDocumentStorage,
+} from './localDocumentStorage'
 import { clonePlain } from './reconcile'
 import { takeMintedDocumentIdBytes } from './mintedIdSupply'
 import { documentsWorkspaceFor, rememberResolvedWorkspace } from './workspaceBinding'
@@ -54,7 +57,7 @@ import { ceilingScheduleMs, resolveReadyHandleWithRetry, WAIVER_BUDGET_MS } from
 import { BOOT_RESOLVE_MAX_MS } from './progressBudget'
 import { ActiveDocumentShare } from './activeDocumentShare'
 import { serializeAutomergeDocumentMessages } from './serializeMessages'
-import { AdaptiveWebSocketClientAdapter } from './adaptiveWebSocketClientAdapter'
+import { routedWebSocketAdapter } from './adaptiveWebSocketClientAdapter'
 import { repoPeerAwareness } from './peerAwareness'
 import { syncedHandle } from './repoCompat'
 import { createWaiverAllocation, type WaiverAllocation } from './waiverBudget'
@@ -86,7 +89,7 @@ const WS_URL = import.meta.env.VITE_AUTOMERGE_URL || (typeof window === 'undefin
 export const activeDocumentShare = new ActiveDocumentShare()
 
 const localDocumentStorage = typeof indexedDB !== 'undefined'
-  ? new IndexedDBStorageAdapter(accountDatabaseName('maplespire-automerge'))
+  ? new LocalDocumentStorage(accountDatabaseName('maplespire-automerge'))
   : undefined
 
 export const repo = new Repo({
@@ -120,26 +123,55 @@ export async function storeCopiedDocumentBytes(documentId: string, bytes: Uint8A
   return localDocumentStorage ? storeDocumentChunkIn(localDocumentStorage, documentId, bytes) : false
 }
 
+/** The same, kept apart from the document until `publishStagedDocuments`. */
+export async function stageCopiedDocumentBytes(
+  workspaceKey: string, stage: string, documentId: string, bytes: Uint8Array,
+): Promise<boolean> {
+  if (!localDocumentStorage || !decodes(bytes)) return false
+  await withinWriteCeiling(documentId, localDocumentStorage.stageCopiedDocument(workspaceKey, stage, documentId, bytes))
+  return true
+}
+
+export async function publishStagedDocuments(workspaceKey: string, stage: string): Promise<void> {
+  await localDocumentStorage?.publishStagedDocuments(workspaceKey, stage)
+}
+
+export async function discardStagedDocuments(workspaceKey: string, abandoned: (stage: string) => boolean): Promise<void> {
+  await localDocumentStorage?.discardStagedDocuments(workspaceKey, abandoned)
+}
+
+function decodes(bytes: Uint8Array): boolean {
+  if (bytes.byteLength === 0) return false
+  try {
+    automergeLoad(bytes)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** `storeCopiedDocumentBytes` against a given store (the test seam). */
 export async function storeDocumentChunkIn(
   storage: Pick<StorageAdapterInterface, 'save'>,
   documentId: string,
   bytes: Uint8Array,
 ): Promise<boolean> {
-  if (bytes.byteLength === 0) return false
-  try {
-    automergeLoad(bytes)
-  } catch {
-    return false
-  }
+  if (!decodes(bytes)) return false
   // ONE key per document, overwritten by every later copy: the copy's chunk
   // never accumulates (a rename re-sent by the change feed used to add a whole
   // history each time — review B5), and it is still a chunk BESIDE the local
   // ones, merged on load, never replacing them.
+  await withinWriteCeiling(documentId, storage instanceof LocalDocumentStorage
+    ? storage.saveCopiedDocument(documentId, bytes)
+    : storage.save([documentId, 'incremental', COPIED_DOCUMENT_CHUNK], bytes))
+  return true
+}
+
+async function withinWriteCeiling(documentId: string, write: Promise<void>): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     await Promise.race([
-      storage.save([documentId, 'incremental', COPIED_DOCUMENT_CHUNK], bytes),
+      write,
       // The IndexedDB adapter's save listens for `error` and `complete` only:
       // a transaction ABORTED at commit (a quota failure) settles neither, and
       // the download would wait for ever holding its lock.
@@ -150,11 +182,9 @@ export async function storeDocumentChunkIn(
   } finally {
     clearTimeout(timer)
   }
-  return true
 }
 
-/** The key segment of the copy's chunk (`[documentId, 'incremental', this]`). */
-export const COPIED_DOCUMENT_CHUNK = 'offline-copy'
+export { COPIED_DOCUMENT_CHUNK }
 /** How long one copied document's local write may take before it counts as
  * failed (a stalled write never settles on its own; see above). */
 export const COPIED_DOCUMENT_WRITE_CEILING_MS = 30_000
@@ -198,7 +228,7 @@ activeDocumentShare.bindLeaseChanged((documentIds) => {
 
 const workspaceNetwork = new WorkspaceNetworkRouter(
   repo.networkSubsystem,
-  (url) => new AdaptiveWebSocketClientAdapter(url),
+  routedWebSocketAdapter,
   WS_URL,
 )
 

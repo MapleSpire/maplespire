@@ -15,8 +15,8 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { serverEntrypoint } from './coldServer.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { serverEntrypoint, startColdServer } from './coldServer.js'
 
 describe('cold server entrypoint selection', () => {
   let root: string
@@ -63,5 +63,19 @@ describe('cold server entrypoint selection', () => {
 
   it('refuses to guess when neither exists', () => {
     expect(() => serverEntrypoint(root)).toThrow(/cannot boot a cold server/)
+  })
+
+  it('never syncs the Git links of the restore: they name real repositories, with their tokens', async () => {
+    await mkdir(join(root, 'dist'), { recursive: true })
+    await writeFile(join(root, 'dist', 'index.js'),
+      'import("node:http").then(({ createServer }) => createServer((_, res) => res.end(process.env.GIT_SYNC)).listen(process.env.PORT, "127.0.0.1"))')
+    vi.stubEnv('GIT_SYNC', 'on')
+    const server = await startColdServer({ databaseUrl: '', serverRoot: root, assetDirectory: root })
+    try {
+      expect(await (await fetch(`${server.baseUrl}/api/health`)).text()).toBe('off')
+    } finally {
+      await server.stop()
+      vi.unstubAllEnvs()
+    }
   })
 })

@@ -27,8 +27,8 @@ import {
   deleteModelEntities,
   mutateComment,
   updateDiagramDoc,
-  upsertInlineEntities,
-  upsertModelEntities,
+  writeInlineEntities,
+  createModelEntities,
 } from './modelOps.js'
 
 const workspace = { landscapeId: 'L-absent', versionId: 'V-absent' }
@@ -50,12 +50,12 @@ afterEach(async () => {
 })
 
 describe('modelOps writes into a container the document does not have', () => {
-  it('upsertModelEntities (unsharded) persists into an absent collection', async () => {
+  it('createModelEntities (unsharded) persists into an absent collection', async () => {
     const repo = newRepo()
     const model = await ready(repo.create<Record<string, unknown>>({ marker: 1 }))
     const root = await ready(repo.create({ modelUrl: model.url, shardUrls: [] as string[] }))
 
-    await upsertModelEntities(repo, root.url, 'objects', { o1: { id: 'o1', name: 'One' } }, workspace)
+    await createModelEntities(repo, root.url, 'objects', { o1: { id: 'o1', name: 'One' } }, workspace)
 
     expect(model.doc()?.objects).toEqual({ o1: { id: 'o1', name: 'One' } })
   })
@@ -70,12 +70,12 @@ describe('modelOps writes into a container the document does not have', () => {
     expect(meta.doc()?.deletedObjectIds).toEqual(['o1'])
   })
 
-  it('upsertInlineEntities persists into an absent inline collection', async () => {
+  it('writeInlineEntities persists into an absent inline collection', async () => {
     const repo = newRepo()
     const meta = await ready(repo.create<Record<string, unknown>>({ marker: 1 }))
     const root = await ready(repo.create({ modelMetaUrl: meta.url, shardUrls: [] as string[] }))
 
-    await upsertInlineEntities(repo, root.url, 'groups', { g1: { id: 'g1', name: 'G' } })
+    await writeInlineEntities(repo, root.url, 'groups', { g1: { id: 'g1', name: 'G' } })
 
     expect(meta.doc()?.groups).toEqual({ g1: { id: 'g1', name: 'G' } })
   })

@@ -1,0 +1,4 @@
+{
+  "error" : "Unexpected tokens at line 4 of <corpus>/upstream/unexpected-tokens-after-workspace.dsl: hello world",
+  "line" : 4
+}

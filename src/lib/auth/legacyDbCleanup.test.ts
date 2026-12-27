@@ -109,7 +109,7 @@ describe('every database the app opens is per-user (drift detector)', () => {
     })
   }
 
-  const OPEN_SITES = /\b(?:indexedDB\.open|createStore|IndexedDBStorageAdapter)\(\s*([^,)]+)/g
+  const OPEN_SITES = /\b(?:indexedDB\.open|createStore|IndexedDBStorageAdapter|LocalDocumentStorage)\(\s*([^,)]+)/g
   const BASE_NAMES = /\b(?:DB_NAME|MODEL_READ_CACHE_DB)\s*=\s*'([^']+)'|accountDatabaseName\(\s*'([^']+)'/g
 
   it('opens every database through accountDatabaseName', () => {

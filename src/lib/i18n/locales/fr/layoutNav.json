@@ -316,6 +316,7 @@
         }
       },
       "shape": {
+        "auto": "Automatique",
         "curved": "Courbe",
         "straight": "Droite"
       },
@@ -407,7 +408,7 @@
         "readOnlyMode": "Mode lecture seule",
         "preventAccidentalEdits": "Empêcher les modifications accidentelles",
         "defaultConnectionShape": "Forme de connexion par défaut",
-        "defaultShapeHint": "Appliquée aux nouvelles connexions. Les connexions existantes conservent leur forme.",
+        "defaultShapeHint": "Pour les nouvelles connexions, et pour toutes à la prochaine disposition automatique. « Automatique » : la disposition choisit la forme de chaque ligne.",
         "diagramSkin": "Thème du diagramme",
         "defaultSkinOption": "Par défaut ({{name}})",
         "cleanSkinFallback": "Épuré",

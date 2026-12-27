@@ -1,0 +1,130 @@
+{
+  "configuration" : { },
+  "description" : "This is an example of Filtered views",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "description" : "A description of the user.",
+      "id" : "1",
+      "name" : "Customer",
+      "properties" : {
+        "structurizr.dsl.identifier" : "user",
+        "maplespire.at.0" : "upstream/filteredviews.dsl:7"
+      },
+      "relationships" : [ {
+        "description" : "Uses for tasks 1 and 2",
+        "destinationId" : "2",
+        "id" : "3",
+        "properties" : {
+          "maplespire.at.2" : "upstream/filteredviews.dsl:10"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship,Current"
+      }, {
+        "description" : "Uses for task 1",
+        "destinationId" : "2",
+        "id" : "5",
+        "properties" : {
+          "maplespire.at.4" : "upstream/filteredviews.dsl:14"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship,Future"
+      }, {
+        "description" : "Uses for task 2",
+        "destinationId" : "4",
+        "id" : "6",
+        "properties" : {
+          "maplespire.at.5" : "upstream/filteredviews.dsl:15"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship,Future"
+      } ],
+      "tags" : "Element,Person"
+    } ],
+    "softwareSystems" : [ {
+      "description" : "A description of software system A.",
+      "documentation" : { },
+      "id" : "2",
+      "name" : "Software System A",
+      "properties" : {
+        "structurizr.dsl.identifier" : "sysa",
+        "maplespire.at.1" : "upstream/filteredviews.dsl:8"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "A description of software system B.",
+      "documentation" : { },
+      "id" : "4",
+      "name" : "Software System B",
+      "properties" : {
+        "structurizr.dsl.identifier" : "sysb",
+        "maplespire.at.3" : "upstream/filteredviews.dsl:12"
+      },
+      "tags" : "Element,Software System,Future"
+    } ]
+  },
+  "name" : "FilteredDemo",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : {
+        "elements" : [ {
+          "background" : "#6a7b15",
+          "shape" : "Person",
+          "tag" : "Person"
+        }, {
+          "background" : "#91a437",
+          "shape" : "RoundedBox",
+          "tag" : "Software System"
+        } ]
+      },
+      "terminology" : { }
+    },
+    "filteredViews" : [ {
+      "baseViewKey" : "FullLandscape",
+      "description" : "The current system landscape.",
+      "key" : "CurrentLandscape",
+      "mode" : "Exclude",
+      "name" : "Filtered: System Landscape View",
+      "order" : 2,
+      "tags" : [ "Future" ]
+    }, {
+      "baseViewKey" : "FullLandscape",
+      "description" : "The future state system landscape after Software System B is live.",
+      "key" : "FutureLandscape",
+      "mode" : "Exclude",
+      "name" : "Filtered: System Landscape View",
+      "order" : 3,
+      "tags" : [ "Current" ]
+    } ],
+    "systemLandscapeViews" : [ {
+      "description" : "System Landscape, current and future",
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "4",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "enterpriseBoundaryVisible" : true,
+      "key" : "FullLandscape",
+      "name" : "System Landscape View",
+      "order" : 1,
+      "relationships" : [ {
+        "id" : "3"
+      }, {
+        "id" : "5"
+      }, {
+        "id" : "6"
+      } ]
+    } ]
+  }
+}

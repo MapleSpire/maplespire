@@ -42,7 +42,10 @@ export interface PlacementWorkspaceFact extends Readonly<WorkspaceKey> {
   readonly tier: 'standard' | 'enterprise'
   readonly orgId: string | null
   readonly orgStatus: string | null
-  /** Null means positively absent in a complete current-generation read. */
+  /** The version whose slot this one shares: its parent's for a draft, itself
+   * otherwise. Null is a draft whose row names none. */
+  readonly groupVersionId: string | null
+  /** The group's row. Null means positively absent in a complete current-generation read. */
   readonly placement: { readonly generation: string; readonly partition: number } | null
   readonly activity: { readonly witnessId: string; readonly verdict: ActivityVerdict }
 }
@@ -263,7 +266,10 @@ function evaluateFrame(frame: PlacementObservation, input: PlacementAdmissionInp
     const placed = fact.placement
     need(placed === null || (placed && placed.generation === frame.topology.generation
       && integer(placed.partition) && placed.partition >= 0 && placed.partition < partitionCount))
-    const partition = placed === null ? workspacePartition(fact, partitionCount) : placed.partition
+    // One unknown slot makes every load sum wrong: nothing is recommended.
+    need(identity(fact.groupVersionId), 'unknown-census')
+    const partition = placed === null
+      ? workspacePartition({ landscapeId: fact.landscapeId, versionId: fact.groupVersionId }, partitionCount) : placed.partition
     return { fact, key, partition, hard: fact.tier === 'enterprise' && fact.orgStatus === 'active'
       && fact.orgId !== null, ...signalWeight(fact, frame.atUs, policy) }
   })

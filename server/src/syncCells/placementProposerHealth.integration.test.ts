@@ -107,7 +107,7 @@ describe.skipIf(!TEST_DATABASE_URL)('real proposer entry health and local HTTP m
     expect(events.at(-1)?.state).toBe('stopped')
   })
   it('publishes a needed isolation return waiting for idle instead of no need', async () => {
-    const topology = 'v1.ce1461953e2b8ac2|2|v1|mode=placed|reserved=1'
+    const topology = 'v1.e49bb6c60e8bf816|2|v1|mode=placed|reserved=1'
     await f.db.pool.query("UPDATE workspace_placement SET partition=1 WHERE landscape_id='subject'")
     await f.db.pool.query('UPDATE sync_topology_contract SET value=$1', [topology])
     await f.db.pool.query("UPDATE automerge_storage SET updated_at=statement_timestamp()-interval '2 minutes'")

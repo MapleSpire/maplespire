@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { Pool } from 'pg'
+import { ensureAiOperationsSchema } from '../ai/core/schema.js'
 import { ensureAuthSchema } from '../auth/schema.js'
 import { ensureBackupSchema } from '../backup/schema.js'
 import { ensureMaintenanceSchema } from '../maintenance/schema.js'
@@ -20,6 +21,7 @@ import {
   backfillC4ParentIds, dropRedundantObjectTrigramIndexes, dropStaticEntityDeltas, ensureReadModelSchema,
   reportStaticMembershipHeadIndex,
 } from '../readModel/schema.js'
+import { syncCellPartitionConfig } from '../syncCells/assignment.js'
 import { ensureSyncCellOwnershipSchema } from '../syncCells/ownership.js'
 import { ensureSyncTopologyContractSchema } from '../syncCells/topologyMirror.js'
 import { ensurePlacementProposerSchema } from '../syncCells/placementProposerSchema.js'
@@ -27,6 +29,7 @@ import { ensureTagSchema } from '../tags/schema.js'
 import { ensureTechnologySchema } from '../technologies/schema.js'
 import { initSchema } from '../db.js'
 import type { Migration } from './migrations.js'
+import { addVersionsPlacementGroup } from './versionsPlacementGroup.js'
 import { addVersionsRootUrlUnique } from './versionsRootUrlUnique.js'
 
 /**
@@ -194,6 +197,23 @@ export function schemaMigrations(pool: Pool): Migration[] {
       run: async (client) => {
         await addVersionsRootUrlUnique(client)
       },
+    },
+    {
+      // The placement group of each draft, filled at birth by a
+      // trigger and here for the drafts that already exist. Additive: an older
+      // binary neither reads the column nor names it. REPEATABLE because it can
+      // be deferred at one slot, and because a restored database may predate it
+      // (`versionsPlacementGroup.ts`).
+      id: '0011-versions-placement-group',
+      repeatable: true,
+      run: async (client) => {
+        await addVersionsPlacementGroup(client, { partitionCount: syncCellPartitionConfig().partitionCount })
+      },
+    },
+    {
+      // The creations named by `operationId`. A new table, empty.
+      id: '0012-ai-operations',
+      run: ensureAiOperationsSchema,
     },
   ]
 }

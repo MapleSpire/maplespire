@@ -1,0 +1,4 @@
+{
+  "error" : "!constant was previously deprecated, and has now been removed - please use !const or !var instead at line 3 of <corpus>/upstream/constant.dsl: !constant NAME VALUE",
+  "line" : 3
+}

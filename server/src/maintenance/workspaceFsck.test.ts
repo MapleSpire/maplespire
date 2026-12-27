@@ -97,6 +97,7 @@ function healthyInput(overrides: Partial<Parameters<typeof checkWorkspaceStructu
     claimCoverage: { covered: true },
     diagramTombstones: [] as readonly string[],
     liveTombstonedDiagramIds: new Set<string>() as ReadonlySet<string> | null,
+    incompleteDocuments: [] as StructureCheckInput['incompleteDocuments'],
     registryWriteHeadUrl: WRITE_HEAD as string | null,
     // A WRITABLE kind. `registry` here would mean the baseline write fence is
     // dropping every write to the head, which is the state this fixture must
@@ -378,6 +379,7 @@ describe('workspace fsck — the document-graph invariants', () => {
       retainedOverlaySegments: [],
       // A monolith has registry shards too, so `diagram-doc-url` RUNS.
       registryDiagramDocUrls: registryDiagramEntries([registryWith(DIAGRAM)]),
+      incompleteDocuments: [],
     })
     expect(result.findings).toEqual([])
     expect(result.checksRun).toContain('diagram-doc-url')
@@ -694,6 +696,21 @@ describe('workspace fsck — the document-graph invariants', () => {
     // The write-head checks do NOT depend on the registries and must still run —
     // a partial obstacle must not silently disable the checks it does not touch.
     expect(result.checksRun).toEqual(expect.arrayContaining(['model-write-head', 'write-head-version']))
+  })
+
+  it('stored-document-complete: names each incomplete document, and unread incidents are not an all clear', () => {
+    const documentId = documentIdOf(OBJ_HEAD)
+    const found = (state: 'blocking' | 'accepted' | 'observed') => checkWorkspaceStructure(healthyInput({
+      incompleteDocuments: [{ documentId, role: 'shard', state }],
+    })).findings
+    expect(found('blocking')).toMatchObject([{ check: 'stored-document-complete', severity: 'data-loss', documentUrl: `automerge:${documentId}` }])
+    for (const state of ['accepted', 'observed'] as const) {
+      expect(found(state)).toMatchObject([{ check: 'stored-document-complete', severity: 'degraded', documentUrl: `automerge:${documentId}` }])
+      expect(found(state)[0].detail).toContain('refused until its lost changes come back')
+    }
+    const unread = checkWorkspaceStructure(healthyInput({ incompleteDocuments: null }))
+    expect(unread.checksRun).not.toContain('stored-document-complete')
+    expect(fsckStatusOf(unread.findings, unread.checksSkipped)).toBe('incomplete')
   })
 
   it('checks nothing and claims nothing when the root did not resolve', () => {

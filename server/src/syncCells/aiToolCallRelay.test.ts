@@ -608,6 +608,57 @@ describe('executeAiTool with the relay installed — what the loop’s tool resu
     expect(owner.seen).toHaveLength(1)
   })
 
+  const slots = (partitionCount: number, overrides: Partial<SyncCellOwnership> = {}) => ({
+    readSnapshot: () => ({ cellId: 'landing-cell', partitionIndex: 0, partitionCount } as never), ...overrides,
+  })
+
+  it('at one slot the diff of a draft is placed on the call’s workspace, and the loop runs it here, as before draft placement groups', async () => {
+    const owner = fakeOwner((_seen, response) => json(response, 200, { result: { changes: ['from the owner'] } }))
+    servers.push(owner.server)
+    const port = await listen(owner.server)
+    const asked: string[] = []
+    const relay = relayTo(port, {
+      ownership: () => ownership(slots(1, { owns: (key) => { asked.push(key.versionId); return true } })),
+    })
+    expect(await relayPlacedAiToolCall({
+      db: noDb, relay, tool: 'get_draft_changes', mode: 'read', workspace: WORKSPACE, rawInput: { draftId: 'D9' },
+    })).toEqual({ kind: 'local', reason: 'owner' })
+    expect(asked).toEqual([WORKSPACE.versionId])
+    const resolveOwner = async () => ({ cellId: 'owner', token: '7', partition: 1, advertiseUrl: `http://127.0.0.1:${port}` })
+    const loop = await ctxWith(relayTo(port, { ownership: () => ownership(slots(1, { resolveOwner })) }))
+    await executeAiTool(loop, 'get_draft_changes', { draftId: 'D9' }).catch(() => undefined)
+    expect(owner.seen).toHaveLength(0)
+  })
+
+  it('above one slot, a draft no cell holds any more is compared by the holder of the call’s workspace', async () => {
+    const owner = fakeOwner((_seen, response) => json(response, 200, { result: { changes: [] } }))
+    servers.push(owner.server)
+    const port = await listen(owner.server)
+    const asked: string[] = []
+    const outcome = await relayPlacedAiToolCall({
+      db: noDb, tool: 'get_draft_changes', mode: 'read', workspace: WORKSPACE, rawInput: { draftId: 'merged' },
+      relay: relayTo(port, {
+        ownership: () => ownership(slots(2, { owns: (key) => { asked.push(key.versionId); return true } })),
+        resolvers: { resolveWorkspace: async (_db, key) => (key.versionId === 'merged' ? null : key) },
+      }),
+    })
+    expect(outcome).toEqual({ kind: 'local', reason: 'owner' })
+    expect(asked).toEqual([WORKSPACE.versionId])
+  })
+
+  it('above one slot, the loop keeps its reads, except the diff of a draft: that one is asked of the draft’s cell', async () => {
+    const owner = fakeOwner((_seen, response) => json(response, 200, { result: { changes: ['from the owner'] } }))
+    servers.push(owner.server)
+    const port = await listen(owner.server)
+    const resolveOwner = async () => ({ cellId: 'owner', token: '7', partition: 1, advertiseUrl: `http://127.0.0.1:${port}` })
+    const ctx = await ctxWith(relayTo(port, { ownership: () => ownership(slots(2, { resolveOwner })) }))
+    expect(ctx.relay!.calls).toBe('writes')
+    expect(await executeAiTool(ctx, 'get_draft_changes', { draftId: 'D9' })).toEqual({ changes: ['from the owner'] })
+    expect(owner.seen.map(({ url }) => url)).toEqual(['/api/ai/tools/get_draft_changes'])
+    await executeAiTool(ctx, 'list_model_objects', {})
+    expect(owner.seen).toHaveLength(1)
+  })
+
   it('the RAW input crosses, not the parsed one — a key the schema strips still reaches the owner, which validates what the model produced', async () => {
     // The local parse is a fast-fail, not the validation of record: the
     // owner's `executeAiTool` parses again, on the same bytes the direct door

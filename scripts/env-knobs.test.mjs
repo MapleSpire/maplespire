@@ -279,12 +279,12 @@ describe('DECLARED_BARE_ENV_PARSES', () => {
       },
       // All six categories are pinned, not just the total, so a declaration
       // that moves an entry between categories fails here.
-      { safe: 18, disables: 8, spins: 3, zeroSize: 12, wrongValue: 2, unaudited: 59 },
+      { safe: 21, disables: 8, spins: 3, zeroSize: 12, wrongValue: 2, unaudited: 59 },
     )
-    assert.equal(DECLARED_BARE_ENV_PARSES.length, 102)
+    assert.equal(DECLARED_BARE_ENV_PARSES.length, 105)
     assert.equal(
       DECLARED_BARE_ENV_PARSES.reduce((total, entry) => total + (entry.count ?? 1), 0),
-      107,
+      110,
     )
   })
 
@@ -303,6 +303,12 @@ describe('DECLARED_BARE_ENV_PARSES', () => {
       .map((entry) => `${entry.file} :: ${entry.knob}`)
       .sort()
     assert.deepEqual(safe, [
+      // A blank, 0 or junk runs ONE trial (regex-validated), never zero.
+      'e2e/two-cells/deferred-delete.spec.ts :: RC12_TRIALS',
+      // The same regex validation; a blank, 0 or junk runs ONE trial
+      // and keeps the 20 000 ms hold, never zero.
+      'e2e/two-cells/resident-deferred-delete.spec.ts :: RC16_HOLD_MS',
+      'e2e/two-cells/resident-deferred-delete.spec.ts :: RC16_TRIALS',
       'server/qa/eviction-fire-drill.mjs :: EVICTION_DRILL_PORT_BASE',
       'server/scripts/b25a-redis-outage-bench.mjs :: *',
       'server/scripts/b25c-pool-attribution-probe.mjs :: *',

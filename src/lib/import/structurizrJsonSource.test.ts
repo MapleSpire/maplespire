@@ -356,11 +356,9 @@ describe('what the STORE keeps, once the canvas has run over it', () => {
 })
 
 describe('a workspace with some views arranged and some never laid out', () => {
-  it('does not let the layout engine reroute an edge the file routed by hand', async () => {
-    // `applyAutoLayout` patches `waypoints` / `labelPosition` / `shape` on the
-    // CONNECTION, and a connection is shared by every diagram that draws it — 7
-    // of big-bank's are on more than one view. So without a guard the ELK run
-    // over the un-laid-out half draws its bends on the hand-arranged half. Every
+  it('gives an edge drawn on both the file\'s route on one and the layout\'s on the other', async () => {
+    // A connection is shared by every diagram that draws it — 7 of big-bank's are
+    // on more than one view — and bends are coordinates of ONE of them. Every
     // other fixture is all-preserved or all-auto, which is exactly why this one
     // exists.
     const result = await run(mixedRoutingRaw)
@@ -372,11 +370,20 @@ describe('a workspace with some views arranged and some never laid out', () => {
     expect(arranged.connectionIds).toContain(shared.id)
     expect(auto.connectionIds).toContain(shared.id)
 
+    // The shared connection keeps the shape every import gives it, and no route.
+    expect(shared.shape).toBe('curved')
+    for (const field of ['waypoints', 'labelPosition', 'fromAnchor', 'toAnchor']) {
+      expect(shared, field).not.toHaveProperty(field)
+    }
+    expect(auto.lowerRouting![shared.id]).toBeDefined()
+    expect(auto.lowerRouting![shared.id]).not.toEqual(arranged.lowerRouting![shared.id])
+
     // The file's two bends, put through the arranged view's own transform.
-    expect(shared.waypoints).toHaveLength(2)
-    expect(shared.shape).toBe('straight')
-    expect(shared.labelPosition).toBeCloseTo(0.3, 5)
-    const [first, second] = shared.waypoints!
+    const route = arranged.lowerRouting![shared.id]
+    expect(route.waypoints).toHaveLength(2)
+    expect(route.shape).toBe('straight')
+    expect(route.labelPosition).toBeCloseTo(0.3, 5)
+    const [first, second] = route.waypoints!
     expect(first!.y).toBe(second!.y) // orthogonal: the customer's two bends are level
     expect(first!.x).toBeLessThan(second!.x)
   }, 60_000)

@@ -97,7 +97,8 @@ import type { LandscapeDefaultResolver, MergeParentResolver, WorkspaceRouteResol
 
 /**
  * Which tool calls may hop.
- *  - `writes` — the agent loops. One request can make dozens of read calls,
+ *  - `writes` — the agent loops (and, above one partition, the one read keyed
+ *    on its own argument, `get_draft_changes`). One request can make dozens of read calls,
  *    and the cost of a hop per read there is not measured; a read may
  *    therefore answer from what the landing cell has cached.
  *  - `all` — `/mcp`. A JSON-RPC call runs one tool, and a read served by a
@@ -249,7 +250,7 @@ export async function relayPlacedAiToolCall(call: {
   // the same thing.
   const body = { landscapeId: workspace.landscapeId, versionId: workspace.versionId, input: call.rawInput }
   const parsed = parseWorkspaceHttpRoute(path, 'POST', body)
-  if (parsed.kind === 'not-workspace' || parsed.kind === 'invalid') return { kind: 'local', reason: 'not-placed' }
+  if (parsed.kind === 'not-workspace' || parsed.kind === 'invalid' || parsed.kind === 'unrelayed') return { kind: 'local', reason: 'not-placed' }
 
   let decision: WorkspaceRouteDecision
   try {

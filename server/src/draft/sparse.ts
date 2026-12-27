@@ -19,6 +19,7 @@ import {
   type Repo,
 } from '@automerge/automerge-repo'
 import type { SealedRepo } from '../rbac/sealedRepo.js'
+import { gatherRoutes, spreadRoutes } from '../routeFields.js'
 import { claimWorkspaceDocuments } from '../rbac/documentClaims.js'
 import { purgeServerCreationPlacement } from '../rbac/serverCreationPlacement.js'
 import { openBootstrapScope, type BootstrapScope } from '../bootstrapScope.js'
@@ -298,11 +299,11 @@ function diagramProjectionToDoc(projection: Json): Json {
   body.flows = asRecordMap(body.flows)
   body.comments = asRecordMap(body.comments)
   body.checkpoints = Array.isArray(body.checkpoints) ? body.checkpoints : []
-  return body
+  return spreadRoutes(body)
 }
 
 function diagramDocToProjection(id: string, docUrl: string, doc: Json): Json {
-  return { id, docUrl, ...plain(doc) }
+  return { id, docUrl, ...gatherRoutes(plain(doc)) }
 }
 
 function diagramMetaFromDoc(id: string, docUrl: string, doc: Json): Json {
@@ -471,7 +472,7 @@ export function emptyModel(): FullModel {
 }
 
 function splitDiagram(doc: Json): DiagramDetail {
-  const { objectIds, connectionIds, groupIds, layouts, flows, comments, checkpoints, ...settings } = plain(doc)
+  const { objectIds, connectionIds, groupIds, layouts, lowerRouting, flows, comments, checkpoints, ...settings } = gatherRoutes(plain(doc))
   void comments
   void checkpoints
   return {
@@ -480,6 +481,7 @@ function splitDiagram(doc: Json): DiagramDetail {
     connectionIds: Array.isArray(connectionIds) ? connectionIds as string[] : [],
     groupIds: Array.isArray(groupIds) ? groupIds as string[] : [],
     layouts: asRecordMap(layouts),
+    lowerRouting: asRecordMap(lowerRouting),
     flows: asRecordMap(flows),
   }
 }

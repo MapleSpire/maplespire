@@ -14,8 +14,10 @@
 
 import http, { type IncomingMessage } from 'node:http'
 import https from 'node:https'
+import type { LookupFunction } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { rejectUpgrade } from '../auth/wsAuth.js'
+import { networkTimeout } from './networkTimeout.js'
 
 export const SYNC_ROUTED_HEADER = 'x-maplespire-sync-routed'
 
@@ -59,6 +61,11 @@ export function proxyWorkspaceUpgrade(options: {
    * timeout or an abort is not offered. Return true to keep the client socket and try
    * another owner; the promise then resolves false without a refusal. */
   onRetryableFailure?: () => boolean
+  /** How the owner's name is resolved; Node's own way when absent. */
+  lookup?: LookupFunction
+  /** No connection was made: refused, or not completed within the timeout.
+   * `since`: `performance.now()` when it was tried. */
+  onUnreached?: (since: number) => void
 }): Promise<boolean> {
   const { request, socket, head, advertiseUrl, sourceCellId } = options
   const timeoutMs = options.timeoutMs ?? 5_000
@@ -103,12 +110,22 @@ export function proxyWorkspaceUpgrade(options: {
       path: `${target.pathname}${target.search}`,
       headers,
       agent: false,
+      lookup: options.lookup,
     })
 
     let finished = false
-    const pending = { timer: undefined as ReturnType<typeof setTimeout> | undefined }
+    let connected = false
+    const triedAt = performance.now()
+    upstream.once('socket', (stream) => {
+      stream.once(target.protocol === 'https:' ? 'secureConnect' : 'connect', () => { connected = true })
+    })
+    const failed = (retryable: boolean) => {
+      if (!finished && !connected) options.onUnreached?.(triedAt)
+      finishFailure(503, retryable)
+    }
+    const pending = { timer: undefined as ReturnType<typeof networkTimeout> | undefined }
     const cleanupPending = () => {
-      if (pending.timer) clearTimeout(pending.timer)
+      pending.timer?.clear()
       options.signal?.removeEventListener('abort', abortPending)
     }
     const finishFailure = (status = 503, retryable = false) => {
@@ -178,12 +195,11 @@ export function proxyWorkspaceUpgrade(options: {
       const status = safeFailureStatus(response.statusCode)
       finishFailure(status, status === 503)
     })
-    upstream.once('error', () => finishFailure(503, true))
+    upstream.once('error', () => failed(true))
     // Attach every upstream terminal handler before exposing the request to
     // either a timeout or an AbortSignal. An already-aborted signal may destroy
     // the ClientRequest synchronously and emit ECONNRESET on the next tick.
-    pending.timer = setTimeout(() => finishFailure(503), timeoutMs)
-    pending.timer.unref?.()
+    pending.timer = networkTimeout(timeoutMs, () => failed(false))
     if (options.signal?.aborted) {
       finishFailure(503)
       return

@@ -1,0 +1,72 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "id" : "1",
+      "name" : "Customer ",
+      "properties" : {
+        "structurizr.dsl.identifier" : "customer",
+        "maplespire.at.0" : "trailing-space.dsl:4"
+      },
+      "relationships" : [ {
+        "description" : "Orders ",
+        "destinationId" : "3",
+        "id" : "5",
+        "properties" : {
+          "maplespire.at.4" : "trailing-space.dsl:10"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Orders ",
+        "destinationId" : "2",
+        "id" : "6",
+        "linkedRelationshipId" : "5",
+        "sourceId" : "1"
+      } ],
+      "tags" : "Element,Person"
+    } ],
+    "softwareSystems" : [ {
+      "containers" : [ {
+        "description" : "Sells ",
+        "documentation" : { },
+        "id" : "3",
+        "name" : "Web  ",
+        "properties" : {
+          "structurizr.dsl.identifier" : "web",
+          "maplespire.at.2" : "trailing-space.dsl:6"
+        },
+        "tags" : "Element,Container",
+        "technology" : "Java "
+      }, {
+        "documentation" : { },
+        "id" : "4",
+        "name" : "Web",
+        "properties" : {
+          "maplespire.at.3" : "trailing-space.dsl:8"
+        },
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "2",
+      "name" : " Shop",
+      "properties" : {
+        "structurizr.dsl.identifier" : "shop",
+        "maplespire.at.1" : "trailing-space.dsl:5"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Trailing spaces",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

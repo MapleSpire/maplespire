@@ -12,8 +12,10 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import * as A from '@automerge/automerge'
 import {
   isValidAutomergeUrl,
+  type DocHandle,
   type DocumentId,
   type Repo,
 } from '@automerge/automerge-repo'
@@ -23,10 +25,101 @@ import type { WorkspaceKey } from '../rbac/docScope.js'
 import type { Queryable } from '../readModel/types.js'
 import { readMetaUrl } from '../modelMetaUrls.js'
 
-/** Drop mutable workspace handles retained by a former/standby generation.
- * The root stays resident because it is a transport core document; its child
- * pointers are stable while ModelMeta and overlay shards are mutable. The next
- * access reloads every evicted child from shared durable storage. */
+/** Bound on reading ONE root again: workspaces are admitted in small batches,
+ * so a read that never ends would hold back the others of its batch. Past it
+ * this workspace is refused, and the next reconcile pass tries again. */
+const ROOT_READ_TIMEOUT_MS = 10_000
+
+/** The primary pool sets no statement timeout, so a read may never end, and it
+ * keeps its client. While one is pending, another is not asked for: the
+ * workspace is refused at once. Past this age it is given up for lost, and the
+ * root is asked for once more. Never a third: lost reads would take the pool's
+ * clients one by one. The workspace is then refused until one of the two ends. */
+const ROOT_READ_LOST_MS = 60_000
+const ROOT_READS_MAX = 2
+
+/** The pending reads of each resident root, by when they began. */
+const rootReads = new WeakMap<DocHandle<unknown>, Set<{ since: number }>>()
+
+/** A save the fence refuses is not tried again by the Repo or the adapter, and
+ * the lease is published only after this refresh. What storage lacks is
+ * therefore flushed on this schedule: until one flush is accepted, or the
+ * schedule ends, which is logged. */
+const ROOT_CATCH_UP_DELAYS_MS = [250, 1_000, 2_000, 5_000, 15_000, 30_000, 30_000, 30_000]
+const rootCatchUps = new WeakMap<DocHandle<unknown>, NodeJS.Timeout>()
+
+function saveWhatStorageLacks(repo: Repo, handle: DocHandle<unknown>, attempt = 0): void {
+  clearTimeout(rootCatchUps.get(handle))
+  const delay = ROOT_CATCH_UP_DELAYS_MS[attempt]
+  if (delay === undefined) {
+    console.warn(`[sync-cell] root ${handle.documentId}: changes held here are still not saved`)
+    return
+  }
+  const timer = setTimeout(() => {
+    repo.flush([handle.documentId]).catch(() => {
+      // Unless a later refresh of this root has started its own.
+      if (rootCatchUps.get(handle) === timer) saveWhatStorageLacks(repo, handle, attempt + 1)
+    })
+  }, delay)
+  timer.unref()
+  rootCatchUps.set(handle, timer)
+}
+
+/**
+ * Bring what is durable into a RESIDENT root, in place. A cell keeps
+ * a root while another one changes it — a registry shard added, a summary
+ * promotion, a head rotation — and serving, copying, merging or garbage
+ * collecting from the old one loses what it does not name.
+ *
+ * IN PLACE and not evicted like the children: `startAutomergeSync` keeps the
+ * boot root's handle, and a listener on it, for the life of the process.
+ *
+ * MERGED and not replaced. A change that is only in this memory may still become
+ * durable, or be answered for: a save in flight, one the adapter tries again
+ * after a ceiling, one a server operation has yet to flush. Replaced, it would
+ * be missing here once durable; or the flush would find nothing to save and
+ * resolve. The other side of it: a change the fence refused stays, as it did
+ * before, and goes to storage once the lease is published.
+ *
+ * `loadDoc` records the heads of STORAGE, so a root that held nothing more is
+ * not saved again, and one that did is. A read that ends past its bound is
+ * merged too: an older root adds nothing.
+ */
+async function refreshResidentRoot(repo: Repo, handle: DocHandle<unknown>, timeoutMs: number): Promise<void> {
+  const storage = repo.storageSubsystem
+  if (!storage) return
+  const now = Date.now()
+  const pending = rootReads.get(handle) ?? new Set()
+  const ages = [...pending].map(({ since }) => now - since)
+  if (ages.length >= ROOT_READS_MAX || ages.some((age) => age < ROOT_READ_LOST_MS)) {
+    throw new Error(`still being read after ${Math.max(...ages)} ms (${ages.length} pending)`)
+  }
+  const mine = { since: now }
+  rootReads.set(handle, pending.add(mine))
+  const read = storage.loadDoc<unknown>(handle.documentId).then((durable) => {
+    // Nothing stored: nothing is newer than what this process holds.
+    if (!durable) return
+    const stored = A.getHeads(durable)
+    handle.update((held) => (A.getHeads(held).length ? A.merge(held, durable) : durable))
+    if (A.getHeads(handle.fullDoc()).join() !== stored.join()) saveWhatStorageLacks(repo, handle)
+  })
+  const settled = () => { pending.delete(mine) }
+  read.then(settled, settled)
+  let timer: NodeJS.Timeout | undefined
+  try {
+    await Promise.race([read, new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`not read within ${timeoutMs} ms`)), timeoutMs)
+    })])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Forget what a former/standby generation holds of a workspace: its cached
+ * documents are dropped, and the next access reloads them from shared durable
+ * storage; its root, when resident, is read again in place. Throws when that
+ * read fails or does not end: the caller must not admit the workspace. A root
+ * read in part adds what was read; one that storage does not have stays as is. */
 export async function evictWorkspaceDocumentCache(
   repo: Repo,
   db: Queryable,
@@ -36,6 +129,7 @@ export async function evictWorkspaceDocumentCache(
    * `WorkspaceDocIndex` above all — learn a watcher was orphaned only through
    * these listeners. An eviction nobody announces is one nobody can repair. */
   residency?: Pick<AutomergeResidencyLeases, 'notifyBeforeEvict' | 'forgetAmbientListener'> | null,
+  options: { rootReadTimeoutMs?: number } = {},
 ): Promise<number> {
   // ONE read of the O(n) getter, then indexed locally. The cache is the
   // required authority here: this key list is what the SQL below filters the
@@ -48,22 +142,24 @@ export async function evictWorkspaceDocumentCache(
   // A performance workspace can own tens of thousands of diagrams while a
   // standby normally retains only a handful of handles. Filter the durable
   // mapping by the process-local cache instead of transferring every workspace
-  // document id just to discard almost all of them in JavaScript.
-  const { rows } = await db.query<{ document_id: string }>(
-    `SELECT mapping.document_id
-     FROM automerge_document_workspace mapping
-     JOIN versions version
-       ON version.landscape_id = mapping.landscape_id
-      AND version.id = mapping.version_id
-     WHERE mapping.landscape_id = $1 AND mapping.version_id = $2
-       AND mapping.document_id = ANY($3::text[])
-       AND mapping.document_id <> regexp_replace(version.root_url, '^automerge:', '')`,
+  // document id just to discard almost all of them in JavaScript. The version's
+  // root comes along, on every row, and alone when nothing else is cached: a
+  // takeover asks the shared pool for as few clients as it can.
+  const { rows } = await db.query<{ root_url: string; document_id: string | null }>(
+    `SELECT version.root_url, mapping.document_id
+     FROM versions version
+     LEFT JOIN automerge_document_workspace mapping
+       ON mapping.landscape_id = version.landscape_id
+      AND mapping.version_id = version.id
+      AND mapping.document_id = ANY($3::text[])
+      AND mapping.document_id <> regexp_replace(version.root_url, '^automerge:', '')
+     WHERE version.landscape_id = $1 AND version.id = $2`,
     [workspace.landscapeId, workspace.versionId, cachedDocumentIds],
   )
   let evicted = 0
   for (const { document_id: documentId } of rows) {
-    const handle = handles[documentId as DocumentId]
-    if (!handle) continue
+    const handle = documentId ? handles[documentId as DocumentId] : undefined
+    if (!documentId || !handle) continue
     // Ownership admission must not wait for a speculative standby handle to
     // finish its 60s Repo load timeout. It has no authority to persist, and a
     // later load completion is irrelevant once it is detached from the cache.
@@ -83,6 +179,15 @@ export async function evictWorkspaceDocumentCache(
     // `find()`, which is the one state that makes `syncedHandle` lie.
     await repo.removeFromCache(documentId as DocumentId)
     evicted += 1
+  }
+  // LAST: a changed root makes its listeners walk the workspace again, and that
+  // walk must not find the children dropped above.
+  const rootUrl = rows[0]?.root_url
+  const root = rootUrl ? handles[documentIdOf(rootUrl) as DocumentId] : undefined
+  if (root) {
+    await refreshResidentRoot(repo, root, options.rootReadTimeoutMs ?? ROOT_READ_TIMEOUT_MS).catch((cause: unknown) => {
+      throw new Error(`root of ${workspace.landscapeId}/${workspace.versionId}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause })
+    })
   }
   return evicted
 }

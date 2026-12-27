@@ -15,7 +15,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useModelStore } from '../../stores/modelStore'
 import { residentModelQuery } from './resident'
-import { pagedModelQuery, __setPagedStoreForTest, __setPagedEntityCacheForTest } from './paged'
+import { pagedModelQuery, __setPagedStoreForTest, __setPagedEntityCacheForTest, __setPointLookupDeadlineForTest } from './paged'
 import { __setServerFetchForTest } from './server'
 import { createMemoryKvStore } from './kvStore'
 import { buildModelIndex, indexRelatedDiagrams } from './modelIndex'
@@ -215,6 +215,209 @@ describe('pagedModelQuery — served from the index, equals resident', () => {
     const result = await pagedModelQuery.object(remote.id)
 
     expect(result?.name).toBe('Double-entry Ledger / 10')
+  })
+
+  // Constat du 18/12/2026 : une connexion créée
+  // hors de la fenêtre (collègue, IA) ne s'éditait pas depuis Model Connections
+  // ni Dependencies — `connection` ne lisait que l'index local, alors que le
+  // panneau latéral résout la sélection par lui.
+  describe('connection: the same server → local ladder as object/group', () => {
+    const remote = conn('remote-conn', 'A', 'off-window', { label: 'made by a colleague' })
+    let requests: string[] = []
+    const serverAnswers = (status: number, body: unknown) => {
+      __setServerFetchForTest(async (input) => {
+        requests.push(String(input))
+        return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+      })
+    }
+    beforeEach(() => {
+      requests = []
+      vi.stubGlobal('localStorage', {
+        getItem: (key: string) => key === 'maplespire:serverReadModel' ? 'true' : null,
+      })
+      vi.stubGlobal('navigator', { onLine: true })
+    })
+    afterEach(() => __setPagedEntityCacheForTest(null))
+
+    it('resolves an off-window connection from the server when the index lacks it', async () => {
+      __setPagedStoreForTest(createMemoryKvStore())
+      serverAnswers(200, { connection: remote })
+
+      const result = await pagedModelQuery.connection(remote.id)
+
+      expect(requests).toHaveLength(1)
+      expect(requests[0]).toContain('/api/model/connection/remote-conn')
+      expect(result).toEqual(remote)
+    })
+
+    it('keeps the server\'s answer over the index\'s for a connection both know', async () => {
+      serverAnswers(200, { connection: conn('c1', 'B', 'A', { label: 'fresher on the server' }) })
+      expect((await pagedModelQuery.connection('c1'))?.label).toBe('fresher on the server')
+    })
+
+    it('a server MISS stays index-only: the complete copy is not asked', async () => {
+      const worker = vi.fn(async () => ({ coverage: 'full' as const, entities: [], connections: [remote] }))
+      __setPagedEntityCacheForTest({ getEntities: worker })
+      serverAnswers(404, { error: 'not found' })
+
+      expect(await pagedModelQuery.connection(remote.id)).toBeUndefined()
+      expect((await pagedModelQuery.connection('c1'))?.fromId, 'the index still answers on a miss').toBe('B')
+      expect(requests.length, 'void-run guard: the server WAS asked').toBe(2)
+      expect(worker).not.toHaveBeenCalled()
+    })
+
+    it('a server FAILURE falls to the local floor: index first, then the complete offline copy', async () => {
+      __setPagedEntityCacheForTest({
+        getEntities: async ({ connectionIds }) => ({
+          // The copy also holds c1, older than the index: the index carries
+          // this browser's off-window edits, so it must win.
+          coverage: 'full' as const, entities: [],
+          connections: [remote, { ...remote, id: 'c1', fromId: 'from the older copy' }].filter((c) => connectionIds.includes(c.id)),
+        }),
+      })
+      serverAnswers(503, { error: 'unavailable' })
+
+      expect((await pagedModelQuery.connection('c1'))?.fromId, 'the index, not the older copy').toBe('B')
+      expect(await pagedModelQuery.connection(remote.id)).toEqual(remote)
+      expect(requests.length, 'void-run guard: the server WAS asked').toBe(2)
+    })
+
+    it('a server that does not answer is given up at the deadline; the local floor answers', async () => {
+      __setPointLookupDeadlineForTest(30)
+      try {
+        let signalled = false
+        __setServerFetchForTest((input, init) => {
+          requests.push(String(input))
+          // Hangs until aborted — like a server that never answers.
+          return new Promise<Response>((_resolve, reject) => {
+            const signal = init?.signal
+            if (!signal) return
+            signalled = true
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+          })
+        })
+        const started = Date.now()
+        expect((await pagedModelQuery.connection('c1'))?.fromId, 'the index answers past the deadline').toBe('B')
+        expect(signalled, 'the request carries the deadline').toBe(true)
+        expect(Date.now() - started).toBeLessThan(5_000)
+        expect(requests).toHaveLength(1)
+      } finally {
+        __setPointLookupDeadlineForTest(null)
+      }
+    })
+
+    // The same deadline on object() and group() (19/12/2026: one
+    // value for the three point lookups); before that they had none.
+    it.each([
+      ['object', () => pagedModelQuery.object('A'), (v: unknown) => (v as C4Object | undefined)?.name, 'A'],
+      ['group', () => pagedModelQuery.group('G1'), (v: unknown) => (v as Group | undefined)?.name, 'G1'],
+    ] as const)('%s: the request is aborted at the deadline and the index answers', async (_kind, ask, read, expected) => {
+      __setPointLookupDeadlineForTest(30)
+      try {
+        let aborted = false
+        __setServerFetchForTest((input, init) => {
+          requests.push(String(input))
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => { aborted = true; reject(init.signal!.reason) }, { once: true })
+          })
+        })
+        expect(read(await ask())).toBe(expected)
+        expect(aborted, 'the request itself was aborted, not left in flight').toBe(true)
+        expect(requests).toHaveLength(1)
+      } finally {
+        __setPointLookupDeadlineForTest(null)
+      }
+    })
+
+    // The panel passes its own signal; the deadline must still apply
+    // (`caller ?? deadline` would drop it and wait forever).
+    it('a CALLER\'s signal does not replace the deadline: a silent server is still given up at the deadline', async () => {
+      __setPointLookupDeadlineForTest(30)
+      try {
+        let aborted = false
+        __setServerFetchForTest((input, init) => {
+          requests.push(String(input))
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => { aborted = true; reject(init.signal!.reason) }, { once: true })
+          })
+        })
+        const caller = new AbortController()
+        const answer = await Promise.race([
+          pagedModelQuery.connection('c1', caller.signal),
+          new Promise((resolve) => setTimeout(() => resolve('still waiting'), 2_000)),
+        ])
+        expect((answer as Connection | undefined)?.fromId, 'the index answers at the deadline').toBe('B')
+        expect(aborted, 'the request was aborted by the deadline').toBe(true)
+        expect(caller.signal.aborted, 'void-run guard: the caller never gave up').toBe(false)
+      } finally {
+        __setPointLookupDeadlineForTest(null)
+      }
+    })
+
+    // A browser without AbortSignal.timeout / AbortSignal.any takes the
+    // local floor instead of rejecting (the panel's `.then` has no catch).
+    it.each([['timeout'], ['any']] as const)('a browser without AbortSignal.%s gets the local floor, not a rejection', async (missing) => {
+      const original = AbortSignal[missing]
+      Object.defineProperty(AbortSignal, missing, { value: undefined, configurable: true, writable: true })
+      try {
+        serverAnswers(200, { connection: conn('c1', 'A', 'from the server') })
+        const caller = new AbortController()
+        expect((await pagedModelQuery.connection('c1', caller.signal))?.fromId, 'the index answers').toBe('B')
+      } finally {
+        Object.defineProperty(AbortSignal, missing, { value: original, configurable: true, writable: true })
+      }
+    })
+
+    it('with the server read model OFF, the server is never asked; the local floor answers', async () => {
+      vi.stubGlobal('localStorage', { getItem: () => null })
+      __setPagedEntityCacheForTest({
+        getEntities: async ({ connectionIds }) => ({
+          coverage: 'full' as const, entities: [], connections: [remote].filter((c) => connectionIds.includes(c.id)),
+        }),
+      })
+      serverAnswers(200, { connection: conn(remote.id, 'A', 'B', { label: 'the server copy' }) })
+      expect((await pagedModelQuery.connection('c1'))?.fromId).toBe('B')
+      expect((await pagedModelQuery.connection(remote.id))?.label).toBe('made by a colleague')
+      expect(requests).toHaveLength(0)
+    })
+
+    it('a CALLER that gives up aborts the request and gets nothing — the floor is not asked', async () => {
+      const worker = vi.fn(async () => ({ coverage: 'full' as const, entities: [], connections: [remote] }))
+      __setPagedEntityCacheForTest({ getEntities: worker })
+      let aborted = false
+      __setServerFetchForTest((input, init) => {
+        requests.push(String(input))
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => { aborted = true; reject(init.signal!.reason) }, { once: true })
+        })
+      })
+      const caller = new AbortController()
+      const pending = pagedModelQuery.connection('c1', caller.signal)
+      await Promise.resolve()
+      caller.abort()
+      expect(await pending, 'not the index answer: the caller no longer wants one').toBeUndefined()
+      expect(aborted).toBe(true)
+      expect(worker).not.toHaveBeenCalled()
+      // Already aborted before asking: no request at all.
+      expect(await pagedModelQuery.connection(remote.id, caller.signal)).toBeUndefined()
+      expect(requests).toHaveLength(1)
+    })
+
+    it('offline, the complete offline copy answers — never a working-set placeholder', async () => {
+      vi.stubGlobal('navigator', { onLine: false })
+      let coverage: 'full' | 'working-set' = 'full'
+      __setPagedEntityCacheForTest({
+        getEntities: async ({ connectionIds }) => ({
+          coverage, entities: [], connections: [remote].filter((c) => connectionIds.includes(c.id)),
+        }),
+      })
+      serverAnswers(200, { connection: remote })
+
+      expect(await pagedModelQuery.connection(remote.id)).toEqual(remote)
+      coverage = 'working-set'
+      expect(await pagedModelQuery.connection(remote.id)).toBeUndefined()
+      expect(requests, 'offline: the server is not asked').toHaveLength(0)
+    })
   })
 
   describe('offline point lookups fall back to the COMPLETE offline copy in the Worker', () => {

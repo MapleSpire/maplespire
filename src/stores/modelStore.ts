@@ -22,9 +22,11 @@ import { assertTechnologyUsageIdentityPreserved } from '../lib/technologyUsage'
 import { assignTag, unassignTag, orderedTagIds } from '../lib/tags/assignments'
 import { buildDuplicateDiagram, buildDuplicateFlows } from '../lib/diagrams/duplicate'
 import {
+  LOWER_ROUTING_FIELDS_3D,
   applyLayoutRoutingPatch,
   cleanLowerRouting,
-  forkLowerRouting3d,
+  connectionRouteKey,
+  forkRoute3d,
   isLowerConnectionId,
   lowerConnectionId,
   lowerPairKey,
@@ -32,10 +34,15 @@ import {
   lowerRefsOf,
   lowerRoutingForSpace,
   mergeLowerRouting,
-  resolveLowerRouting,
+  otherSpaceRouting,
+  resolveConnectionRouting,
+  routeEditBase,
   splitRoutingPatch,
+  withLowerRoutingForSpace,
+  withRouteShownIn3d,
   withoutLowerRouting3d,
 } from '../lib/diagrams/lowerRouting'
+import { renderedLowersOf } from '../lib/diagrams/renderedLowers'
 import { useUIStore } from './uiStore'
 import {
   pendingPlacementIntents,
@@ -747,6 +754,47 @@ function deriveLowerConnections(ctx: LowerSyncContext, diagramId: string): boole
   const usedLowerIds = new Set<string>()
   const additions: Connection[] = []
 
+  const need = (fromId: string, toId: string): void => {
+    const pairKey = lowerPairKey(fromId, toId)
+    if (directPairs.has(pairKey)) return
+    if (seenPairs.has(pairKey)) return
+    seenPairs.add(pairKey)
+
+    const sameLowers = ctx.lowersByPair.get(pairKey)
+    const existingLower = sameLowers?.[sameLowers.length - 1]
+    if (existingLower) {
+      if (!newConnectionIdSet.has(existingLower.id)) {
+        newConnectionIds.push(existingLower.id)
+        newConnectionIdSet.add(existingLower.id)
+      }
+      usedLowerIds.add(existingLower.id)
+    } else {
+      const newConn: Connection = {
+        id: lowerConnectionId(fromId, toId),
+        fromId,
+        toId,
+        kind: 'lower',
+        type: 'dashed',
+        label: '',
+      }
+      additions.push(newConn)
+      newConnectionIds.push(newConn.id)
+      newConnectionIdSet.add(newConn.id)
+      usedLowerIds.add(newConn.id)
+    }
+  }
+
+  // The pairs the last render of this diagram drew, first and in its order, so
+  // that finding them all in place changes nothing. Under boot-from-server the
+  // relationships they stand for are not in the store: the loop below cannot
+  // find them, and that proves nothing. Only the diagram itself rules one out
+  // (an end no longer on it, or an edge of its own between the pair) until the
+  // next render. None in a resident session: see renderedLowers.ts.
+  const isShown = (id: string) => diagramObjectSet.has(id) || diagram.groupIds.includes(id)
+  for (const { fromId, toId } of renderedLowersOf(diagramId)) {
+    if (isShown(fromId) && isShown(toId)) need(fromId, toId)
+  }
+
   for (const directConn of ctx.directConnections) {
     const visibleFrom = findVisibleEndpoint(directConn.fromId)
     const visibleTo = findVisibleEndpoint(directConn.toId)
@@ -760,33 +808,7 @@ function deriveLowerConnections(ctx: LowerSyncContext, diagramId: string): boole
     // Skip if rolled-up endpoints are the same (self-loop)
     if (visibleFrom === visibleTo) continue
 
-    const pairKey = lowerPairKey(visibleFrom, visibleTo)
-    if (directPairs.has(pairKey)) continue
-    if (seenPairs.has(pairKey)) continue
-    seenPairs.add(pairKey)
-
-    const sameLowers = ctx.lowersByPair.get(pairKey)
-    const existingLower = sameLowers?.[sameLowers.length - 1]
-    if (existingLower) {
-      if (!newConnectionIdSet.has(existingLower.id)) {
-        newConnectionIds.push(existingLower.id)
-        newConnectionIdSet.add(existingLower.id)
-      }
-      usedLowerIds.add(existingLower.id)
-    } else {
-      const newConn: Connection = {
-        id: lowerConnectionId(visibleFrom, visibleTo),
-        fromId: visibleFrom,
-        toId: visibleTo,
-        kind: 'lower',
-        type: 'dashed',
-        label: '',
-      }
-      additions.push(newConn)
-      newConnectionIds.push(newConn.id)
-      newConnectionIdSet.add(newConn.id)
-      usedLowerIds.add(newConn.id)
-    }
+    need(visibleFrom, visibleTo)
   }
 
   // --- Prune lower connections this diagram no longer needs and that no
@@ -1076,8 +1098,13 @@ interface ModelState {
    * ids (the batch re-apply's "re-create deleted object"). An id already
    * present is skipped; a connection whose endpoint is absent is skipped. */
   restoreDeletedEntities: (entities: { objects?: C4Object[]; connections?: Connection[]; groups?: Group[] }) => void
-  updateConnection: (id: string, data: Partial<Connection>) => void
-  updateConnectionsBatch: (updates: ConnectionBatchUpdate[]) => void
+  /** The ROUTING fields of an edit (bends, anchors, shape, label place) belong
+   * to the open diagram, and are dropped when it does not draw the connection;
+   * everything else belongs to the shared connection. `shared`: the edit is of
+   * the shared connection whole, whatever diagram is open — a replay of values
+   * that were written on it. */
+  updateConnection: (id: string, data: Partial<Connection>, options?: { shared?: boolean }) => void
+  updateConnectionsBatch: (updates: ConnectionBatchUpdate[], options?: { shared?: boolean }) => void
   toggleConnectionLock: (id: string) => void
   toggleConnectionHiddenSource: (id: string) => void
   toggleConnectionHiddenTarget: (id: string) => void
@@ -1307,19 +1334,6 @@ function recordPlacementIntent(
   return revision
 }
 
-/** True when a connection carries any 3D routing override. */
-function has3dRouting(c: Connection): boolean {
-  return (
-    c.waypoints3d !== undefined ||
-    c.fromAnchor3d !== undefined ||
-    c.toAnchor3d !== undefined ||
-    c.lockedToAnchors3d !== undefined ||
-    c.labelPosition3d !== undefined ||
-    c.labelOffset3d !== undefined ||
-    c.shape3d !== undefined
-  )
-}
-
 /**
  * `list.find((x) => x.id === id)` for many ids, without reading every
  * element through an immer draft: ids are indexed once on the plain base
@@ -1348,15 +1362,16 @@ function draftLookup<T extends { id: string }>(list: T[]): (id: string) => T | u
 
 /**
  * Fork-on-first-3D-edit: the first edit made on the 3D board snapshots the
- * diagram's CURRENTLY-RESOLVED placement (objects + groups + its connections'
- * routing) into the 3D layer, so later 2D edits can't tear the perfected 3D
+ * diagram's CURRENTLY-RESOLVED placement (objects + groups + the routes it
+ * holds) into the 3D layer, so later 2D edits can't tear the perfected 3D
  * scene. Before the fork the 3D view live-mirrors 2D (the design's continuous
  * morph); elements added after the fork resolve per-element until adjusted.
- * Connections shared with an already-forked diagram keep their existing 3D
- * routing (only routing-virgin connections get stamped).
+ * A connection the diagram has no route of its own for is not copied: a later
+ * 2D edit of it freezes what the board draws first (`routeEditBase`), so moving
+ * one shape in 3D does not write a route for every line.
  */
 function ensureFork3d(
-  state: { objects: C4Object[]; groups: Group[]; connections: Connection[] },
+  state: { objects: C4Object[]; groups: Group[] },
   diagram: Diagram,
 ): void {
   if (diagram.layouts3d) return
@@ -1385,25 +1400,18 @@ function ensureFork3d(
     if (position && size) l3[gid] = { position: { ...position }, size: { ...size } }
   }
   diagram.layouts3d = l3
-  const findConnection = draftLookup(state.connections)
-  for (const cid of diagram.connectionIds) {
-    const c = findConnection(cid)
-    if (!c || has3dRouting(c)) continue
-    if (c.waypoints) c.waypoints3d = c.waypoints.map((p) => ({ ...p }))
-    if (c.fromAnchor !== undefined) c.fromAnchor3d = c.fromAnchor
-    if (c.toAnchor !== undefined) c.toAnchor3d = c.toAnchor
-    if (c.lockedToAnchors !== undefined) c.lockedToAnchors3d = c.lockedToAnchors
-    if (c.labelPosition !== undefined) c.labelPosition3d = c.labelPosition
-    if (c.labelOffset !== undefined) c.labelOffset3d = c.labelOffset
-    if (c.shape !== undefined) c.shape3d = c.shape
-  }
-  // The same fork for the routing of the diagram's lowers, which lives on the
-  // diagram rather than on the lower object.
   if (diagram.lowerRouting) {
     const forked: Record<string, LowerConnectionRouting> = {}
-    for (const [pair, entry] of Object.entries(diagram.lowerRouting)) forked[pair] = forkLowerRouting3d(entry)
+    for (const [key, entry] of Object.entries(diagram.lowerRouting)) forked[key] = forkRoute3d(key, entry)
     diagram.lowerRouting = forked
   }
+}
+
+/** Is this edit the one that forks the 3D board (`ensureFork3d`)? The fork is
+ * every shape's place, and the journal holds what was edited alone: it needs the
+ * ordinary write, so `placementRevision`, which selects the targeted one, stays. */
+function forksBoard(diagram: Diagram | undefined, space: LayoutSpace): boolean {
+  return space === '3d' && diagram !== undefined && diagram.layouts3d === undefined
 }
 
 /**
@@ -1597,29 +1605,61 @@ function redirectConnPatchTo3d(data: Partial<Connection>): Partial<Connection> {
 }
 
 // ---------------------------------------------------------------------------
-// Lower-connection routing is per DIAGRAM (`Diagram.lowerRouting`, keyed by
-// endpoint pair): the lower object is re-derived on every projection and shared
-// by every diagram that rolls up onto the same pair, so routing written onto it
-// was lost within seconds. Every write path that can carry a lower's routing
-// splits it off here. See src/lib/diagrams/lowerRouting.ts.
+// Connection routing is per DIAGRAM (`Diagram.lowerRouting`, keyed by
+// `connectionRouteKey`): a direct connection is shared by every diagram drawing
+// it, and a lower's object is re-derived on every projection besides. Every
+// write path that can carry routing splits it off here. See
+// src/lib/diagrams/lowerRouting.ts.
 // ---------------------------------------------------------------------------
 
-/** Auto-layout patches split into the ones for lowers (id -> pair) and the rest. */
-function splitLowerPatches<T extends { id: string }>(
-  connections: readonly Connection[],
-  patches: readonly T[],
-): { lowerPairById: Map<string, string>; directPatches: T[] } {
-  const lowerPairById = lowerPairsOf(connections, patches.map((patch) => patch.id))
-  return { lowerPairById, directPatches: patches.filter((patch) => !lowerPairById.has(patch.id)) }
+/** A planned route of one connection on one diagram. */
+interface PlannedRoute {
+  /** The new absolute entry. */
+  entry: LowerConnectionRouting
+  /** The half of the other space the record must carry with it, if any. */
+  other?: LowerConnectionRouting
+}
+
+type PlannedRoutes = Map<string, PlannedRoute>
+
+/** Plan one more edit of the route `key`: `edit` gets the entry to start from
+ * and returns the new one. */
+function planRoute(
+  routes: PlannedRoutes,
+  diagram: Diagram,
+  key: string,
+  connection: Connection | undefined,
+  space: LayoutSpace,
+  edit: (base: LowerConnectionRouting) => LowerConnectionRouting,
+): void {
+  const planned = routes.get(key)
+  if (planned) {
+    routes.set(key, { ...planned, entry: edit(planned.entry) })
+    return
+  }
+  const { entry: base, carriesOther } = routeEditBase(
+    key,
+    diagram.lowerRouting?.[key],
+    connection as unknown as Record<string, unknown> | undefined,
+    space,
+    diagram.layouts3d !== undefined,
+  )
+  const entry = edit(base)
+  const other = carriesOther ? otherSpaceRouting(entry, space) : undefined
+  routes.set(key, other ? { entry, other } : { entry })
 }
 
 /**
  * Plan connection edits against the PLAIN pre-commit state (the journal and the
- * commit then see the same values): the routing half of an edit to a LOWER goes
- * to `diagram.lowerRouting` (`entries`, pair -> new absolute entry); everything
- * else stays an edit of the connection object (`objectUpdates`, unchanged
- * semantics). In 3D the routing lands on the `*3d` twins, after the fork
- * `ensureFork3d` is about to make, so planned entry and committed entry agree.
+ * commit then see the same values): the routing half of an edit to a connection
+ * the diagram DRAWS goes to `diagram.lowerRouting` (`routes`); everything else
+ * stays an edit of the connection object (`objectUpdates`, unchanged
+ * semantics). A connection the diagram does NOT draw (an inline expansion pulls
+ * in the lines of another one) has no route here, and the shared one is what
+ * every diagram without a route of its own still draws: its routing half is
+ * dropped. In 3D
+ * the routing lands on the `*3d` twins, after the fork `ensureFork3d` is about
+ * to make, so planned entry and committed entry agree.
  *
  * A lower's ENDPOINTS are derived from the model and are not edited here. The
  * canvas's anchor drag always names the shape the end is on (`fromId`/`toId`
@@ -1628,58 +1668,87 @@ function splitLowerPatches<T extends { id: string }>(
  * refused: on the parent commit the next roll-up (≈100 ms later) undid it, and
  * with per-pair ids it would now leave two objects under one id.
  */
-function planLowerRoutingEdits(
+function planRoutingEdits(
   connections: readonly Connection[],
   diagram: Diagram | undefined,
   updates: readonly ConnectionBatchUpdate[],
   space: LayoutSpace,
-): { entries: Map<string, LowerConnectionRouting>; objectUpdates: ConnectionBatchUpdate[] } {
-  const entries = new Map<string, LowerConnectionRouting>()
-  if (!diagram) return { entries, objectUpdates: [...updates] }
-  const lowers = lowerRefsOf(connections, updates.map((update) => update.id))
-  if (lowers.size === 0) return { entries, objectUpdates: [...updates] }
+): { routes: PlannedRoutes; objectUpdates: ConnectionBatchUpdate[] } {
+  const routes: PlannedRoutes = new Map()
+  if (!diagram || updates.length === 0) return { routes, objectUpdates: [...updates] }
+  const ids = new Set(updates.map((update) => update.id))
+  const lowers = lowerRefsOf(connections, ids)
+  const drawn = new Map<string, Connection>()
+  for (const connection of connections) {
+    if (ids.has(connection.id) && connection.kind !== 'lower' && diagram.connectionIds.includes(connection.id)) {
+      drawn.set(connection.id, connection)
+    }
+  }
   const objectUpdates: ConnectionBatchUpdate[] = []
   for (const update of updates) {
     const lower = lowers.get(update.id)
-    if (!lower) {
-      objectUpdates.push(update)
+    const connection = lower ? lower.connection : drawn.get(update.id)
+    if (!lower && !connection) {
+      const { rest, hasRouting } = splitRoutingPatch(update.data)
+      if (!hasRouting) objectUpdates.push(update)
+      else if (Object.keys(rest).length > 0) objectUpdates.push({ id: update.id, data: rest })
       continue
     }
-    const { fromId, toId, ...data } = update.data
-    if ((fromId !== undefined && fromId !== lower.fromId) || (toId !== undefined && toId !== lower.toId)) continue
+    const data = { ...update.data }
+    if (lower) {
+      const { fromId, toId } = data
+      if ((fromId !== undefined && fromId !== lower.fromId) || (toId !== undefined && toId !== lower.toId)) continue
+      delete data.fromId
+      delete data.toId
+    }
     const { routing, rest, hasRouting } = splitRoutingPatch(data)
     if (hasRouting) {
-      // A first entry starts from what is DRAWN (a lower without an entry is
-      // drawn with its object's own fields), so one edited field does not
-      // reset the others.
-      let base = entries.get(lower.pair)
-        ?? diagram.lowerRouting?.[lower.pair]
-        ?? (lower.connection ? cleanLowerRouting(lower.connection as unknown as Record<string, unknown>) : undefined)
-      if (space === '3d' && !diagram.layouts3d && base) base = forkLowerRouting3d(base)
       const patch = space === '3d' ? redirectConnPatchTo3d(routing as Partial<Connection>) : routing
-      entries.set(lower.pair, mergeLowerRouting(base, patch as Record<string, unknown>))
+      planRoute(routes, diagram, lower ? lower.pair : update.id, connection, space, (base) =>
+        mergeLowerRouting(base, patch as Record<string, unknown>))
     }
     if (Object.keys(rest).length > 0) objectUpdates.push({ id: update.id, data: rest })
   }
-  return { entries, objectUpdates }
+  return { routes, objectUpdates }
 }
 
-/** Journal records for planned lower-routing entries: each the ABSOLUTE routing
- * of `space` for its pair, so a replay is idempotent. */
-function lowerRouteRecords(
-  entries: ReadonlyMap<string, LowerConnectionRouting>,
-  space: LayoutSpace,
-): PendingLowerRoutePlacement[] {
-  return [...entries].map(([pair, entry]) => ({ pair, routing: lowerRoutingForSpace(entry, space) }))
+/** Journal records for planned routes: each the ABSOLUTE routing of `space` for
+ * its key, so a replay is idempotent. */
+function routeRecords(routes: PlannedRoutes, space: LayoutSpace): PendingLowerRoutePlacement[] {
+  return [...routes].map(([pair, { entry, other }]) => ({
+    pair,
+    routing: lowerRoutingForSpace(entry, space),
+    ...(other ? { other } : {}),
+  }))
 }
 
-/** Commit planned entries onto the diagram DRAFT. */
-function commitLowerRoutingEntries(
-  diagram: Diagram,
-  entries: ReadonlyMap<string, LowerConnectionRouting>,
-): void {
-  if (entries.size === 0) return
-  diagram.lowerRouting = { ...(diagram.lowerRouting ?? {}), ...Object.fromEntries(entries) }
+/** Commit planned routes onto the diagram DRAFT. */
+function commitRoutes(diagram: Diagram, routes: PlannedRoutes): void {
+  if (routes.size === 0) return
+  diagram.lowerRouting = {
+    ...(diagram.lowerRouting ?? {}),
+    ...Object.fromEntries([...routes].map(([key, { entry }]) => [key, entry])),
+  }
+}
+
+/** Drop the routes of deleted connections, like the layout sweep beside each
+ * caller: a stale entry would re-route the same id if it came back. */
+function dropRoutes(diagrams: readonly Diagram[], connectionIds: Iterable<string>): void {
+  const ids = [...connectionIds]
+  for (const diagram of diagrams) {
+    const routes = diagram.lowerRouting
+    const dropped = routes ? ids.filter((id) => id in routes) : []
+    if (dropped.length === 0) continue
+    for (const id of dropped) delete routes![id]
+    forgetRouteIntents(diagram.id, dropped)
+  }
+}
+
+/** The journal's side of a route the store drops: see `forgetRoutes`. */
+function forgetRouteIntents(diagramId: string, connectionIds: Iterable<string>): void {
+  const workspaceKey = workspaceRefKey(currentWorkspaceRef())
+  if (!pendingPlacementIntents.forgetRoutes(workspaceKey, diagramId, connectionIds)) return
+  if (typeof indexedDB !== 'undefined') schedulePersistPlacementIntents(durabilityKvStore(), workspaceKey)
 }
 
 export const useModelStore = create<ModelState>()(
@@ -1715,27 +1784,52 @@ export const useModelStore = create<ModelState>()(
       if (plan.applied.size === 0) return { applied: plan.applied, skipped: plan.skipped }
       // Journal every placement the commit writes, per (diagram, layer), BEFORE
       // the commit — the same contract as a drag (`updatePlacementsBatch`).
-      const batches = new Map<string, { diagramId: string; space: LayoutSpace; objects: PendingObjectPlacement[]; groups: PendingGroupPlacement[] }>()
-      for (const write of plan.placementWrites) {
-        const key = `${write.space}:${write.diagramId}`
+      const batches = new Map<string, {
+        diagramId: string
+        space: LayoutSpace
+        objects: PendingObjectPlacement[]
+        groups: PendingGroupPlacement[]
+        lowerRoutes: PendingLowerRoutePlacement[]
+      }>()
+      const batchOf = (diagramId: string, space: LayoutSpace) => {
+        const key = `${space}:${diagramId}`
         let batch = batches.get(key)
         if (!batch) {
-          batch = { diagramId: write.diagramId, space: write.space, objects: [], groups: [] }
+          batch = { diagramId, space, objects: [], groups: [], lowerRoutes: [] }
           batches.set(key, batch)
         }
+        return batch
+      }
+      for (const write of plan.placementWrites) {
+        const batch = batchOf(write.diagramId, write.space)
         const entry = { id: write.id, position: write.value.position, size: write.value.size }
         if (write.isGroup) batch.groups.push(entry)
         else batch.objects.push(entry)
       }
+      const routeKey = (diagramId: string, space: LayoutSpace, key: string) => `${space}:${diagramId}:${key}`
+      const written = new Set(plan.routeWrites.map((write) => routeKey(write.diagramId, write.space, write.key)))
+      for (const { diagramId, space, key, value, other } of plan.routeWrites) {
+        // The step writes the other half too: that write says what it is.
+        const both = written.has(routeKey(diagramId, space === '3d' ? '2d' : '3d', key))
+        batchOf(diagramId, space).lowerRoutes.push({ pair: key, routing: value, ...(both ? {} : { other }) })
+      }
+      // The routes this step takes away are owed no more.
+      for (const { diagramId, key, entry } of plan.route) if (!entry) forgetRouteIntents(diagramId, [key])
+      // …and those of the lines it removes, on every diagram the store has them for.
+      const removed = plan.remove.filter(({ kind }) => kind === 'connection').map(({ id }) => id)
+      for (const { id, lowerRouting } of removed.length > 0 ? before.diagrams : []) {
+        if (lowerRouting) forgetRouteIntents(id, removed.filter((gone) => gone in lowerRouting))
+      }
       let placementRevision: number | undefined
-      for (const batch of batches.values()) {
-        placementRevision = recordPlacementIntent(batch.diagramId, batch.space, { objects: batch.objects, groups: batch.groups })
+      for (const { diagramId, space, ...batch } of batches.values()) {
+        placementRevision = recordPlacementIntent(diagramId, space, batch)
       }
       // Bump the placement revision only for a placement-only step: the bridge
       // schedules a 'placement' write for it, which does NOT arm the full model
       // write an entity restore or delete needs (same rule as `updateGroup`).
       const placementOnly = plan.restore.length === 0 && plan.remove.length === 0 && plan.update.length === 0
         && plan.membership.length === 0 && plan.groupMember.length === 0 && plan.diagramField.length === 0
+        && plan.route.every((route) => route.entry !== undefined)
       set((state) => {
         executePlan(state, plan)
         const diagram = state.diagrams.find((candidate) => candidate.id === state.currentDiagramId)
@@ -1750,6 +1844,36 @@ export const useModelStore = create<ModelState>()(
       const diagramId = get().currentDiagramId
       if (!diagramId) return
       const use3d = activeLayoutSpace() === '3d'
+      const target = get().diagrams.find((d) => d.id === diagramId)
+      // A line follows its shapes (the placements below): the view on screen gets the
+      // copied route, and the OTHER view keeps its own, if this diagram has one there.
+      const board = use3d ? target?.layouts3d : undefined
+      const elsewhere = board ? target?.layouts ?? {} : target?.layouts3d
+      const drawnElsewhere = (connection: Connection): boolean => {
+        if (!target || !elsewhere) return false
+        if (elsewhere[connection.fromId] && elsewhere[connection.toId]) return true
+        // An end added since the board has its own places has none there, but its
+        // lines may have been routed there. (Every connection carries a shape.)
+        const held = target.lowerRouting?.[connection.id] ?? cleanLowerRouting({ ...connection, shape: undefined })
+        return otherSpaceRouting(held, board ? '3d' : '2d') !== undefined
+      }
+      const routes: PlannedRoutes = new Map()
+      const boardRoutes: PlannedRoutes = new Map()
+      const connections = new Map(get().connections.map((connection) => [connection.id, connection]))
+      for (const [id, route] of Object.entries(plan.routes)) {
+        const shown = { ...route, shape: route.shape ?? target?.defaultConnectionShape ?? 'curved' }
+        const connection = connections.get(id)
+        if (!target || !connection || !drawnElsewhere(connection)) {
+          routes.set(id, { entry: shown })
+        } else if (board) {
+          planRoute(boardRoutes, target, id, connection, '3d', (base) => withRouteShownIn3d(base, shown))
+        } else {
+          planRoute(routes, target, id, connection, '2d', (base) => withLowerRoutingForSpace(base, shown, '2d'))
+        }
+      }
+      // Journaled like `addConnection`'s.
+      if (target && routes.size > 0) recordPlacementIntent(diagramId, '2d', { lowerRoutes: routeRecords(routes, '2d') })
+      if (target && boardRoutes.size > 0) recordPlacementIntent(diagramId, '3d', { lowerRoutes: routeRecords(boardRoutes, '3d') })
       set((state) => {
         const diagram = state.diagrams.find((d) => d.id === diagramId)
         if (!diagram) return
@@ -1769,6 +1893,8 @@ export const useModelStore = create<ModelState>()(
         for (const id of plan.addGroupIds) addUnique(diagram.groupIds, id)
         for (const connection of plan.newConnections) addUnique(diagram.connectionIds, connection.id)
         for (const id of plan.addConnectionIds) addUnique(diagram.connectionIds, id)
+        commitRoutes(diagram, routes)
+        commitRoutes(diagram, boardRoutes)
         if (!diagram.layouts) diagram.layouts = {}
         const layouts = diagram.layouts
         for (const [id, placement] of Object.entries(plan.placements)) {
@@ -1939,6 +2065,7 @@ export const useModelStore = create<ModelState>()(
             delete d.objectScopes[id]
           }
         })
+        dropRoutes(state.diagrams, incidentConnectionIds)
         state.groups.forEach((g) => {
           g.objectIds = g.objectIds.filter((oid) => oid !== id)
         })
@@ -1956,7 +2083,7 @@ export const useModelStore = create<ModelState>()(
       const before = get()
       const diagram = before.diagrams.find((candidate) => candidate.id === before.currentDiagramId)
       const space = activeLayoutSpace()
-      const lowerEdits = planLowerRoutingEdits(before.connections, diagram, connections, space)
+      const routing = planRoutingEdits(before.connections, diagram, connections, space)
       let placementRevision: number | undefined
       if (diagram) {
         const objectById = new Map(before.objects.map((object) => [object.id, object]))
@@ -1979,7 +2106,7 @@ export const useModelStore = create<ModelState>()(
             autoSize: update.autoSize,
           }]
         })
-        const resolvedConnections = lowerEdits.objectUpdates.map((update) => ({
+        const resolvedConnections = routing.objectUpdates.map((update) => ({
           id: update.id,
           data: space === '3d' ? redirectConnPatchTo3d(update.data) : update.data,
         }))
@@ -1987,8 +2114,9 @@ export const useModelStore = create<ModelState>()(
           objects: resolvedObjects,
           groups: resolvedGroups,
           connections: resolvedConnections,
-          lowerRoutes: lowerRouteRecords(lowerEdits.entries, space),
+          lowerRoutes: routeRecords(routing.routes, space),
         })
+        if (forksBoard(diagram, space)) placementRevision = undefined
       }
       set((state) => {
         const diagram = state.diagrams.find((d) => d.id === state.currentDiagramId)
@@ -2031,11 +2159,11 @@ export const useModelStore = create<ModelState>()(
           }
         }
 
-        if (diagram && lowerEdits.entries.size > 0) {
+        if (diagram && routing.routes.size > 0) {
           if (space === '3d') ensureFork3d(state, diagram)
-          commitLowerRoutingEntries(diagram, lowerEdits.entries)
+          commitRoutes(diagram, routing.routes)
         }
-        for (const update of lowerEdits.objectUpdates) {
+        for (const update of routing.objectUpdates) {
           const connection = connectionById.get(update.id)
           if (!connection) continue
           let patch = update.data
@@ -2066,61 +2194,71 @@ export const useModelStore = create<ModelState>()(
 
     addConnection: (conn) => {
       const id = generateId()
+      const before = get()
+      const drawnOn = before.diagrams.find((d) => d.id === before.currentDiagramId)
+      // Stamp the diagram's default shape onto the new connection so that later
+      // changing the default does not retroactively reshape existing connections.
+      const shape = conn.shape ?? drawnOn?.defaultConnectionShape ?? 'curved'
+      // The anchors it was dropped on are those of THIS diagram: they are its
+      // route here. The connection keeps the shape alone, which another diagram
+      // showing it starts from.
+      const { routing, rest } = splitRoutingPatch(conn)
+      const route = cleanLowerRouting({ ...routing, shape })
+      const routed = drawnOn !== undefined && Object.keys(route).some((field) => field !== 'shape')
+      // Journaled like any other route edit; the revision is not bumped, as the
+      // connection itself needs the ordinary write.
+      if (routed) recordPlacementIntent(drawnOn.id, '2d', { lowerRoutes: [{ pair: id, routing: route }] })
       set((state) => {
         const diagram = state.diagrams.find((d) => d.id === state.currentDiagramId)
-        // Stamp the diagram's default shape onto the new connection so that later
-        // changing the default does not retroactively reshape existing connections.
-        const shape = conn.shape ?? diagram?.defaultConnectionShape ?? 'curved'
-        state.connections.push({ ...conn, id, shape })
+        state.connections.push({ ...(routed ? rest as typeof conn : conn), id, shape })
         if (diagram) {
           diagram.connectionIds.push(id)
+          if (routed) commitRoutes(diagram, new Map([[id, { entry: route }]]))
         }
       })
       get().syncAllLowerConnections([conn.fromId, conn.toId])
       return id
     },
 
-    updateConnectionsBatch: (updates) => {
+    updateConnectionsBatch: (updates, options) => {
       // Read before the commit: the scoped roll-up needs the OLD endpoints too.
       // (null = could not be computed: the roll-up falls back to a full pass)
       const lowerScope = tryLowerScope(() => connectionUpdateScope(updates))
       const before = get()
       const currentDiagram = before.diagrams.find((d) => d.id === before.currentDiagramId)
       const space = activeLayoutSpace()
-      const lowerEdits = planLowerRoutingEdits(before.connections, currentDiagram, updates, space)
+      const routing = options?.shared
+        ? { routes: new Map() as PlannedRoutes, objectUpdates: updates }
+        : planRoutingEdits(before.connections, currentDiagram, updates, space)
       // Journaled like a placement (crash-safe, and overlaid on any projection
       // that lands before the flush). `placementRevision` — which selects the
       // targeted DiagramDoc write, and wakes the off-active drain — is bumped
-      // only when the batch is NOTHING but lower routing: the targeted write
+      // only when the batch is NOTHING but routing: the targeted write
       // writes only the journal, so it would skip any other edit of the batch,
       // which the ordinary write then persists (with the DiagramDoc, acknowledging
       // the record against it).
       let placementRevision: number | undefined
-      if (currentDiagram && lowerEdits.entries.size > 0) {
-        const revision = recordPlacementIntent(currentDiagram.id, space, { lowerRoutes: lowerRouteRecords(lowerEdits.entries, space) })
-        if (lowerEdits.objectUpdates.length === 0) placementRevision = revision
+      if (currentDiagram && routing.routes.size > 0) {
+        const revision = recordPlacementIntent(currentDiagram.id, space, { lowerRoutes: routeRecords(routing.routes, space) })
+        if (routing.objectUpdates.length === 0 && !forksBoard(currentDiagram, space)) placementRevision = revision
       }
       set((state) => {
         if (placementRevision !== undefined) state.placementRevision = placementRevision
-        if (lowerEdits.entries.size > 0) {
+        if (routing.routes.size > 0) {
           const diagram = state.diagrams.find((d) => d.id === state.currentDiagramId)
           if (diagram) {
             if (space === '3d') ensureFork3d(state, diagram)
-            commitLowerRoutingEntries(diagram, lowerEdits.entries)
+            commitRoutes(diagram, routing.routes)
           }
         }
         const byId = new Map(state.connections.map((connection, index) => [connection.id, index]))
-        for (const { id, data } of lowerEdits.objectUpdates) {
+        for (const { id, data } of routing.objectUpdates) {
           const idx = byId.get(id)
           if (idx !== undefined) {
-            // Routing/label/shape edits made on the 3D board land on the *3d twins
-            // (model fields pass through) — after forking the diagram's 3D layer.
-            let patch = data
-            if (activeLayoutSpace() === '3d') {
-              const diagram = state.diagrams.find((d) => d.id === state.currentDiagramId)
-              if (diagram) ensureFork3d(state, diagram)
-              patch = redirectConnPatchTo3d(data)
-            }
+            // Routing still here was edited with no diagram open: in 3D mode, the
+            // *3d twins (model fields pass through). A `shared` edit names the
+            // very fields it writes.
+            const patch = space === '3d' && !options?.shared ? redirectConnPatchTo3d(data) : data
             state.connections[idx] = { ...state.connections[idx], ...patch }
           }
         }
@@ -2131,13 +2269,13 @@ export const useModelStore = create<ModelState>()(
       // (a reconnect); a curved↔straight / solid↔dashed / label edit skips the whole
       // O(diagrams×connections) recompute it used to trigger on every keystroke.
       // (A lower's anchor drag names its own endpoint; the plan drops that.)
-      if (lowerEdits.objectUpdates.some(({ data }) => data.fromId !== undefined || data.toId !== undefined)) {
+      if (routing.objectUpdates.some(({ data }) => data.fromId !== undefined || data.toId !== undefined)) {
         get().syncAllLowerConnections(lowerScope?.endpointIds, lowerScope?.reachedDiagramIds)
       }
     },
 
-    updateConnection: (id, data) => {
-      get().updateConnectionsBatch([{ id, data }])
+    updateConnection: (id, data, options) => {
+      get().updateConnectionsBatch([{ id, data }], options)
     },
 
     restoreDeletedEntities: ({ objects = [], connections = [], groups = [] }) => {
@@ -2171,39 +2309,18 @@ export const useModelStore = create<ModelState>()(
     toggleConnectionLock: (id) => {
       const before = get()
       const currentDiagram = before.diagrams.find((d) => d.id === before.currentDiagramId)
-      const pair = currentDiagram ? lowerPairsOf(before.connections, [id]).get(id) : undefined
-      if (currentDiagram && pair !== undefined) {
-        // A lower's lock is the diagram's routing: toggle the value it is DRAWN
-        // with, through the one door that writes lower routing.
-        const connection = before.connections.find((c) => c.id === id)
-        const drawn: LowerConnectionRouting = connection
-          ? resolveLowerRouting(connection, currentDiagram.lowerRouting)
-          : currentDiagram.lowerRouting?.[pair] ?? {}
-        const locked = activeLayoutSpace() === '3d'
-          ? (drawn.lockedToAnchors3d ?? drawn.lockedToAnchors)
-          : drawn.lockedToAnchors
-        get().updateConnectionsBatch([{ id, data: { lockedToAnchors: !locked } }])
-        return
-      }
-      set((state) => {
-        const idx = state.connections.findIndex((c) => c.id === id)
-        if (idx !== -1) {
-          const c = state.connections[idx]
-          if (activeLayoutSpace() === '3d') {
-            const diagram = state.diagrams.find((d) => d.id === state.currentDiagramId)
-            if (diagram) ensureFork3d(state, diagram)
-            state.connections[idx] = {
-              ...c,
-              lockedToAnchors3d: !(c.lockedToAnchors3d ?? c.lockedToAnchors),
-            }
-          } else {
-            state.connections[idx] = {
-              ...c,
-              lockedToAnchors: !c.lockedToAnchors,
-            }
-          }
-        }
-      })
+      const connection = before.connections.find((c) => c.id === id)
+      const pair = lowerPairsOf(before.connections, [id]).get(id)
+      if (!connection && pair === undefined) return
+      // Toggle the value it is DRAWN with, through the one door that writes
+      // routing.
+      const drawn: LowerConnectionRouting = connection
+        ? resolveConnectionRouting(connection, currentDiagram?.lowerRouting)
+        : currentDiagram?.lowerRouting?.[pair!] ?? {}
+      const locked = activeLayoutSpace() === '3d'
+        ? (drawn.lockedToAnchors3d ?? drawn.lockedToAnchors)
+        : drawn.lockedToAnchors
+      get().updateConnectionsBatch([{ id, data: { lockedToAnchors: !locked } }])
     },
 
     toggleConnectionHiddenSource: (id) => {
@@ -2334,6 +2451,7 @@ export const useModelStore = create<ModelState>()(
         state.diagrams.forEach((d) => {
           d.connectionIds = d.connectionIds.filter((cid) => cid !== id)
         })
+        dropRoutes(state.diagrams, [id])
         state.selectedItems = state.selectedItems.filter((s) => s.id !== id)
       })
       // An id the index does not know keeps the full pass (nothing to scope by).
@@ -2456,18 +2574,25 @@ export const useModelStore = create<ModelState>()(
       const layoutSpace: LayoutSpace = use3d ? '3d' : '2d'
       const before = get()
       const target = before.diagrams.find((diagram) => diagram.id === diagramId)
-      // A patch for a derived (lower) connection is routing of THIS diagram:
-      // it goes to `diagram.lowerRouting`, never onto the shared lower object,
-      // which the next projection replaces (see src/lib/diagrams/lowerRouting.ts).
-      const { lowerPairById, directPatches } = splitLowerPatches(before.connections, connectionPatches)
-      const lowerEntries = new Map<string, LowerConnectionRouting>()
-      if (target) {
+      // A patch is routing of THIS diagram: it goes to `diagram.lowerRouting`,
+      // never onto the connection, which other diagrams draw too (see
+      // src/lib/diagrams/lowerRouting.ts).
+      const routes: PlannedRoutes = new Map()
+      if (target && connectionPatches.length > 0) {
+        const pairs = lowerPairsOf(before.connections, connectionPatches.map((patch) => patch.id))
+        const connectionById = new Map(before.connections.map((connection) => [connection.id, connection]))
         for (const patch of connectionPatches) {
-          const pair = lowerPairById.get(patch.id)
-          if (pair === undefined) continue
-          const entry = cleanLowerRouting(lowerEntries.get(pair) ?? target.lowerRouting?.[pair])
-          applyLayoutRoutingPatch(entry, patch, use3d)
-          lowerEntries.set(pair, entry)
+          const pair = pairs.get(patch.id)
+          if (pair !== undefined) {
+            const entry = cleanLowerRouting(routes.get(pair)?.entry ?? target.lowerRouting?.[pair])
+            applyLayoutRoutingPatch(entry, patch, use3d)
+            routes.set(pair, { entry })
+            continue
+          }
+          planRoute(routes, target, patch.id, connectionById.get(patch.id), layoutSpace, (base) => {
+            applyLayoutRoutingPatch(base, patch, use3d)
+            return base
+          })
         }
       }
       let placementRevision: number | undefined
@@ -2482,15 +2607,10 @@ export const useModelStore = create<ModelState>()(
           objectIds.has(id) ? [{ id, position: layout.position, size: layout.size }] : [])
         const groups = Object.entries(layouts).flatMap(([id, layout]) =>
           groupIds.has(id) ? [{ id, position: layout.position, size: layout.size }] : [])
-        const connections = directPatches.map(({ id, ...data }) => ({
-          id,
-          data: use3d ? redirectConnPatchTo3d(data) : data,
-        }))
         placementRevision = recordPlacementIntent(diagramId, layoutSpace, {
           objects,
           groups,
-          connections,
-          lowerRoutes: lowerRouteRecords(lowerEntries, layoutSpace),
+          lowerRoutes: routeRecords(routes, layoutSpace),
         })
       }
       set((state) => {
@@ -2501,13 +2621,7 @@ export const useModelStore = create<ModelState>()(
           // result is not an intentional deletion of an existing placement.
           if (use3d) diagram.layouts3d = { ...(diagram.layouts3d ?? {}), ...layouts }
           else diagram.layouts = { ...(diagram.layouts ?? {}), ...layouts }
-          commitLowerRoutingEntries(diagram, lowerEntries)
-        }
-        const patchById = new Map(directPatches.map((p) => [p.id, p]))
-        for (const c of state.connections) {
-          const p = patchById.get(c.id)
-          if (!p) continue
-          applyLayoutRoutingPatch(c, p, use3d)
+          commitRoutes(diagram, routes)
         }
         if (placementRevision !== undefined) state.placementRevision = placementRevision
       })
@@ -2516,28 +2630,29 @@ export const useModelStore = create<ModelState>()(
     resetDiagram3dLayout: (diagramId) => {
       const targetDiagramId = diagramId ?? get().currentDiagramId
       if (!targetDiagramId) return
+      const workspaceKey = workspaceRefKey(currentWorkspaceRef())
+      pendingPlacementIntents.forgetRoutes3d(workspaceKey, targetDiagramId)
+      if (typeof indexedDB !== 'undefined') schedulePersistPlacementIntents(durabilityKvStore(), workspaceKey)
       set((state) => {
         const diagram = state.diagrams.find((d) => d.id === targetDiagramId)
         if (!diagram) return
         delete diagram.layouts3d
         // Drop the 3D routing of this diagram's connections too — back to the
-        // live mirror of the 2D arrangement (the "Align 3D with 2D" action).
-        for (const cid of diagram.connectionIds) {
-          const c = state.connections.find((x) => x.id === cid)
-          if (!c) continue
-          delete c.waypoints3d
-          delete c.fromAnchor3d
-          delete c.toAnchor3d
-          delete c.lockedToAnchors3d
-          delete c.labelPosition3d
-          delete c.labelOffset3d
-          delete c.shape3d
+        // live mirror of the 2D arrangement (the "Align 3D with 2D" action). A
+        // connection drawn with the 3D fields it carries itself (written before
+        // routes were per diagram) gets a route here without them: the fields
+        // may be another diagram's board.
+        const flat: Record<string, LowerConnectionRouting> = {}
+        for (const [key, entry] of Object.entries(diagram.lowerRouting ?? {})) flat[key] = withoutLowerRouting3d(entry)
+        const members = new Set(diagram.connectionIds)
+        for (const c of state.connections) {
+          if (!members.has(c.id)) continue
+          const key = connectionRouteKey(c)
+          if (flat[key]) continue
+          const own = cleanLowerRouting(c as unknown as Record<string, unknown>)
+          if (LOWER_ROUTING_FIELDS_3D.some((field) => own[field] !== undefined)) flat[key] = withoutLowerRouting3d(own)
         }
-        if (diagram.lowerRouting) {
-          const flat: Record<string, LowerConnectionRouting> = {}
-          for (const [pair, entry] of Object.entries(diagram.lowerRouting)) flat[pair] = withoutLowerRouting3d(entry)
-          diagram.lowerRouting = flat
-        }
+        if (diagram.lowerRouting || Object.keys(flat).length > 0) diagram.lowerRouting = flat
       })
     },
 
@@ -2721,9 +2836,9 @@ export const useModelStore = create<ModelState>()(
 
     updateGroup: (id, data) => {
       const { position, size, ...rest } = data
-      const placementOnly = Object.keys(rest).every((key) => key === 'autoSize')
       const before = get()
       const diagram = before.diagrams.find((candidate) => candidate.id === before.currentDiagramId)
+      const placementOnly = Object.keys(rest).every((key) => key === 'autoSize') && !forksBoard(diagram, activeLayoutSpace())
       const currentGroup = before.groups.find((group) => group.id === id)
       let placementRevision: number | undefined
       if (diagram && currentGroup && (position || size)) {
@@ -2747,7 +2862,7 @@ export const useModelStore = create<ModelState>()(
       set((state) => {
         // A connection can END on a group, and this path used to leave those
         // behind: Model Connections then renders them as `Unknown → Unknown`
-        // (heavyViews.ts resolves endpoint names from objects only). The bulk
+        // (nothing answers to the end any more). The bulk
         // path already swept them, so the two deletes disagreed on the same
         // model edit depending on how the user reached it.
         const incidentConnectionIds = new Set(
@@ -2779,6 +2894,7 @@ export const useModelStore = create<ModelState>()(
             for (const cid of incidentConnectionIds) delete d.layouts3d[cid]
           }
         })
+        dropRoutes(state.diagrams, incidentConnectionIds)
       })
     },
 
@@ -2836,6 +2952,7 @@ export const useModelStore = create<ModelState>()(
           }
           if (d.objectScopes) for (const objectId of objectIds) delete d.objectScopes[objectId]
         })
+        dropRoutes(state.diagrams, removedConnectionIds)
         state.groups.forEach((g) => {
           g.objectIds = g.objectIds.filter((oid) => !objectIds.includes(oid))
         })

@@ -95,7 +95,7 @@ describe.skipIf(!TEST_DATABASE_URL)('repair missing diagram documents (live Post
 
     // A real DiagramDoc, created and flushed the way a healthy one is...
     const lost = repo.create<Record<string, unknown>>({
-      name: 'VilleObservabilityFlow', type: 'container',
+      name: 'SiegeObservabilityFlow', type: 'container',
       objectIds: ['o1', 'o2', 'o3', 'o4'], connectionIds: ['c1', 'c2'], groupIds: ['g1'],
       layouts: { o1: { position: { x: 10, y: 20 }, size: { width: 100, height: 60 } } },
       comments: {}, flows: {}, checkpoints: [],
@@ -110,7 +110,7 @@ describe.skipIf(!TEST_DATABASE_URL)('repair missing diagram documents (live Post
     )
     shard.change((doc) => {
       doc.diagrams.bvr26zd = {
-        id: 'bvr26zd', name: 'VilleObservabilityFlow', type: 'container', docUrl: lost.url,
+        id: 'bvr26zd', name: 'SiegeObservabilityFlow', type: 'container', docUrl: lost.url,
         objectIds: ['o1', 'o2', 'o3', 'o4'], connectionIds: ['c1', 'c2'], groupIds: ['g1'],
       }
     })
@@ -215,7 +215,7 @@ describe.skipIf(!TEST_DATABASE_URL)('repair missing diagram documents (live Post
       db.pool, repo, { ...key, rootUrl }, { dryRun: true },
     )
     expect(outcome.plan).toHaveLength(1)
-    expect(outcome.plan[0].name).toBe('VilleObservabilityFlow')
+    expect(outcome.plan[0].name).toBe('SiegeObservabilityFlow')
     expect(outcome.repaired).toHaveLength(0)
 
     const after = await db.pool.query<{ n: string }>('SELECT count(*) AS n FROM automerge_storage')

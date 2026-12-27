@@ -109,14 +109,15 @@ function readProperties(
 ): Record<string, string> {
   const raw = asRecord(value)
   if (!raw) return {}
-  const out: Record<string, string> = {}
+  const out: Array<[string, string]> = []
   for (const [key, entry] of Object.entries(raw)) {
-    if (typeof entry === 'string') out[key] = entry
-    else if (typeof entry === 'number' && Number.isFinite(entry)) out[key] = String(entry)
-    else if (typeof entry === 'boolean') out[key] = String(entry)
+    if (typeof entry === 'string') out.push([key, entry])
+    else if (typeof entry === 'number' && Number.isFinite(entry)) out.push([key, String(entry)])
+    else if (typeof entry === 'boolean') out.push([key, String(entry)])
     else warnings.push(`${where}: dropped non-scalar property "${key}"`)
   }
-  return out
+  // Not `out[key] = …`, which loses a property named `__proto__`.
+  return Object.fromEntries(out)
 }
 
 // ── Tags ─────────────────────────────────────────────────────────────────────
@@ -340,6 +341,7 @@ function walkElement(
     id,
     kind,
     name: name ?? '',
+    ...(typeof raw.name === 'string' && raw.name !== (name ?? '') ? { rawName: raw.name } : {}),
     description: asText(raw.description),
     technology: asText(raw.technology),
     tags: stripDefaultTags(styleTags, ELEMENT_DEFAULT_TAGS[kind]),
@@ -474,6 +476,7 @@ function readRelationship(input: unknown, enclosingId: string, state: WalkState)
     interactionStyle,
     url: asText(raw.url),
     properties: readProperties(raw.properties, where, state.warnings),
+    perspectives: readPerspectives(raw.perspectives, where, state.warnings),
     linkedRelationshipId,
   })
 }

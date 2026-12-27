@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 
 /**
  * AI Assist substrate tables (org model-key config, API tokens for MCP/agents,
@@ -167,4 +167,58 @@ export async function ensureAiSchema(pool: Pool): Promise<void> {
   } finally {
     client.release()
   }
+}
+
+/**
+ * One row per creation a caller named with `operationId`
+ * (`operations.ts`), dropped after seven days. Migration 0012: additive, an
+ * older build neither reads nor writes it.
+ *
+ * `outcome` is NULL until everything is stored. `calls` counts the calls that
+ * took the operation up, and `created_at` is the start of the last one.
+ * `made_version_id` is the draft or version it published: set once, in the
+ * statement that writes that row (`landscapes.ts`, insertVersion).
+ *
+ * `user_id` is '' below auth, hence `account_id`, by which the rows leave with
+ * their account. The workspace has no foreign key: `landscapes.ts` deletes the rows after it, and the pruning
+ * those it missed.
+ */
+export async function ensureAiOperationsSchema(client: Pick<PoolClient, 'query'>): Promise<void> {
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS ai_operations (
+      landscape_id     TEXT NOT NULL,
+      version_id       TEXT NOT NULL,
+      user_id          TEXT NOT NULL,
+      operation_digest TEXT NOT NULL,
+      fingerprint      TEXT NOT NULL,
+      outcome          BYTEA,
+      calls            INTEGER NOT NULL DEFAULT 1,
+      made_version_id  TEXT,
+      created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      account_id       TEXT GENERATED ALWAYS AS (NULLIF(user_id, '')) STORED REFERENCES users(id) ON DELETE CASCADE,
+      PRIMARY KEY (landscape_id, version_id, user_id, operation_digest)
+    )
+  `)
+  await client.query('CREATE INDEX IF NOT EXISTS idx_ai_operations_created ON ai_operations(created_at)')
+  await client.query('CREATE INDEX IF NOT EXISTS idx_ai_operations_account ON ai_operations(account_id)')
+}
+
+/** The primary key of one operation: landscape, version, user, digest of its name. */
+export type OperationKey = readonly [landscapeId: string, versionId: string, userId: string, digest: string]
+
+/** The operation has published its draft or version already, or its row is gone. Nothing was published now. */
+export class OperationAlreadyPublishedError extends Error {
+  constructor() {
+    super('this operation has already published its draft or version')
+    this.name = 'OperationAlreadyPublishedError'
+  }
+}
+
+export async function deleteAiOperationsOfWorkspace(
+  db: Pick<Pool, 'query'>, landscapeId: string, versionId?: string,
+): Promise<void> {
+  await db.query(
+    'DELETE FROM ai_operations WHERE landscape_id = $1 AND ($2::text IS NULL OR version_id = $2)',
+    [landscapeId, versionId ?? null],
+  )
 }

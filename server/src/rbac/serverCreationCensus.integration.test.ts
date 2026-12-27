@@ -124,7 +124,7 @@ describe.skipIf(!TEST_DATABASE_URL)('B2-9 — the OBSERVE census: no server-mint
     new docScope.WorkspaceDocIndex(repo, db.pool)
     uninstall = bootstrapScope.installBootstrapOwnership({
       required: () => true,
-      current: () => ({ enabled: true, owns: () => true, fencingToken: () => '7' }),
+      current: () => ({ enabled: true, owns: () => true, ownsPartition: () => true, fencingToken: () => '7' }),
     })
   }, 120_000)
 

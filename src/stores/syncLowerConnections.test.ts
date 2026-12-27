@@ -82,7 +82,7 @@ describe('syncLowerConnections (immer-free refactor)', () => {
     expect(lowerEdges()).toHaveLength(0)
   })
 
-  // saoe.dsl IncidentFlow (2026-10-21): a roll-up beside the diagram's own
+  // pret.dsl IncidentFlow (2026-10-21): a roll-up beside the diagram's own
   // edge between the same pair drew two lines.
   it('adds no roll-up beside an edge the diagram already draws, and owes it once that edge leaves', () => {
     useModelStore.setState({

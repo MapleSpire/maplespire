@@ -12,9 +12,10 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { createServer, type Server } from 'node:http'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { once } from 'node:events'
-import { connect } from 'node:net'
+import { connect, createServer as createNetServer, type AddressInfo } from 'node:net'
+import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import WebSocket, { WebSocketServer } from 'ws'
 import { proxyWorkspaceUpgrade } from './upgradeProxy.js'
@@ -148,6 +149,57 @@ describe('proxyWorkspaceUpgrade', () => {
     const [code, reason] = await once(client, 'close')
     expect(code).toBe(1012)
     expect(reason.toString()).toBe('Workspace owner changed')
+  })
+
+  it('says that no connection was made, whether refused or never completed, and nothing else', async () => {
+    const outcome = async (advertiseUrl: string, options: Partial<Parameters<typeof proxyWorkspaceUpgrade>[0]> = {}) => {
+      const said: string[] = []
+      const socket = new PassThrough()
+      socket.resume()
+      await proxyWorkspaceUpgrade({
+        request: { url: '/automerge', headers: {} } as IncomingMessage, socket, head: Buffer.alloc(0),
+        advertiseUrl, sourceCellId: 'router', timeoutMs: 80, onUnreached: (since) => { said.push('unreached'); triedFor = performance.now() - since }, ...options,
+      })
+      // The end of an aborted request is said a turn later.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return said
+    }
+    let triedFor = 0
+    const silent = createNetServer((socket) => { socket.on('error', () => undefined); socket.resume() })
+    const cutting = createNetServer((socket) => { socket.on('error', () => undefined); socket.once('data', () => socket.destroy()) })
+    const url = async (server: ReturnType<typeof createNetServer>) => {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    }
+    const [silentUrl, cuttingUrl] = [await url(silent), await url(cutting)]
+    try {
+      // A name whose resolution never ends: the connection is never made either.
+      expect(await outcome('http://slow.cell:1', { lookup: () => undefined })).toEqual(['unreached'])
+      expect(triedFor).toBeGreaterThan(70)
+      expect(await outcome('http://gone.cell:1', { lookup: (_host, _options, done) => done(new Error('gone'), '', 0) })).toEqual(['unreached'])
+      expect(await outcome(silentUrl)).toEqual([])
+      expect(await outcome(cuttingUrl)).toEqual([])
+      expect(await outcome(silentUrl.replace('http:', 'https:'))).toEqual(['unreached'])
+      // The address is the one `lookup` gives: this name exists nowhere else.
+      expect(await outcome(cuttingUrl.replace('127.0.0.1', 'owner.invalid'), {
+        lookup: (_host, asked, done) => { if (asked.all) done(null, [{ address: '127.0.0.1', family: 4 }]); else done(null, '127.0.0.1', 4) },
+      })).toEqual([])
+      // A stall of this process longer than the timeout: the connection was made meanwhile.
+      // Not from a timer's turn: the loop would read the socket before it looks at its timers again.
+      await new Promise((done) => setImmediate(done))
+      expect(await outcome(silentUrl.replace('127.0.0.1', 'owner.invalid'), {
+        lookup: (_host, asked, done) => {
+          if (asked.all) done(null, [{ address: '127.0.0.1', family: 4 }]); else done(null, '127.0.0.1', 4)
+          process.nextTick(() => { const until = performance.now() + 160; while (performance.now() < until) { /* busy */ } })
+        },
+      })).toEqual([])
+      const aborted = new AbortController()
+      aborted.abort()
+      expect(await outcome('http://slow.cell:1', { lookup: () => undefined, signal: aborted.signal })).toEqual([])
+    } finally {
+      await Promise.all([silent, cutting].map((server) => new Promise<void>((resolve) => server.close(() => resolve()))))
+    }
+    expect(await outcome(silentUrl)).toEqual(['unreached'])
   })
 
   it('closes the owner half when the browser left while the owner was answering', async () => {

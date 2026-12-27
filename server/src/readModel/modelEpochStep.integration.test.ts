@@ -12,6 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { captureArrivalWatermark } from './arrivalWatermark.js'
+import { acceptIncident } from './incompleteDocumentStore.js'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as A from '@automerge/automerge'
 import { Repo, type AutomergeUrl, type DocHandle } from '@automerge/automerge-repo'
@@ -193,6 +195,23 @@ suite('the compaction pass\'s epoch step (G4-16f)', () => {
     })
   })
   afterEach(() => { restoreRegistration(); vi.restoreAllMocks() })
+
+  it('a base shard accepted incomplete is neither folded into nor recreated by the epoch step', async () => {
+    const ws = await workspace(storageRepo())
+    const lost = `incremental-${'0'.repeat(64)}-${'1'.repeat(64)}`
+    await db.pool.query('INSERT INTO automerge_storage (key, data) VALUES ($1, $2)', [`${ws.base.documentId}/unreadable/${lost}`, Buffer.from('damaged')])
+    await acceptIncident(db.pool, { documentId: ws.base.documentId, key: WS, role: 'shard', missing: [], orphans: [], heads: [], unreadable: [lost], digest: 'd', acceptedBy: 'qa', watermarkPost: await captureArrivalWatermark(db.pool) })
+    const projector = projectorFleet(ws)
+    await projector.start()
+    try {
+      await acknowledged()
+      const outcome = await runWorkspaceCompaction(WS, deps(ws, projector.fleet, { modelEpochs: epochsOn() }))
+      expect(outcome.result).toMatchObject({ incompleteCollections: ['objects'], objectsFolded: 0 })
+      expect(outcome.epoch).toMatchObject({ outcome: 'rolled', kind: 'full' })
+      const slots = (await db.pool.query('SELECT slots FROM read_model_model_epochs WHERE epoch_no = 1')).rows[0].slots
+      expect(JSON.stringify(slots)).toContain(ws.base.url)
+    } finally { projector.stop(); await db.pool.query('DELETE FROM read_model_incomplete_documents') }
+  }, 60_000)
 
   it('flag OFF: the pass rolls nothing, and with no modelEpochs dep there is no epoch outcome at all', async () => {
     const ws = await workspace(storageRepo())

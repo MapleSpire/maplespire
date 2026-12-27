@@ -389,6 +389,40 @@ describe('T-10h3 router placement and shutdown races', () => {
     } finally { await handler.stop(); warn.mockRestore() }
   })
 
+  it('drains: refuses the next, aborts the pending, closes the open ones a few at a time', async () => {
+    const closedAt: number[] = []
+    const signals: AbortSignal[] = []
+    const handler = createOwnerAwareWsUpgradeHandler({
+      ...defaults(),
+      proxyUpgrade: async (options) => {
+        if (options.request.url?.includes('pending')) {
+          signals.push(options.signal!)
+          await new Promise((done) => options.signal!.addEventListener('abort', done))
+          return false
+        }
+        options.onConnected?.({ close: (code, reason) => { expect([code, reason]).toEqual([1012, 'Router stopping']); closedAt.push(performance.now()) } })
+        return true
+      },
+    })
+    try {
+      for (let count = 0; count < 9; count += 1) await handler(incoming(), socket() as never, Buffer.alloc(0))
+      const pending = handler(request('/automerge?landscapeId=L1&versionId=pending'), socket() as never, Buffer.alloc(0))
+      await vi.waitFor(() => expect(signals).toHaveLength(1))
+      const from = performance.now()
+      const drained = handler.drain(200)
+      await pending
+      expect(signals[0]!.aborted).toBe(true)
+      expect(closedAt).toHaveLength(3)
+      const late = socket()
+      await handler(incoming(), late as never, Buffer.alloc(0))
+      expect(late.writes.join('')).toContain('503')
+      await drained
+      expect(closedAt).toHaveLength(9)
+      expect(closedAt.at(-1)! - from).toBeGreaterThan(95)
+      expect(closedAt.at(-1)! - from).toBeLessThan(400)
+    } finally { await handler.stop() }
+  })
+
   it('aborts a moved pending upgrade even when the old partition owner is unchanged', async () => {
     let partition = 0
     let signal: AbortSignal | undefined
@@ -577,6 +611,19 @@ describe('the retry after a refusal by the cell', () => {
       proxyUpgrade: async (input) => { tried.push(input.advertiseUrl); input.onRetryableFailure?.(); return false } })
     await handler(request(), browser as never, Buffer.alloc(0))
     expect(tried).toHaveLength(1)
+  })
+
+  it('each attempt uses and reports the address of ITS owner', async () => {
+    const lookups = new Map(['http://a:1', 'http://b:1'].map((url) => [url, vi.fn()]))
+    const unreached = vi.fn()
+    const used: unknown[] = []
+    const handler = build({ residentOwner: () => route('a', '1'), resolveOwner: async () => route('b', '2'),
+      addresses: { lookupFor: (url) => lookups.get(url), unreached },
+      proxyUpgrade: async (input) => { used.push(input.lookup); input.onUnreached?.(used.length); input.onRetryableFailure?.(); return false } })
+    await handler(request(), socket() as never, Buffer.alloc(0))
+    expect(used).toEqual([...lookups.values()])
+    expect(used[0]).not.toBe(used[1])
+    expect(unreached.mock.calls).toEqual([['http://a:1', 1], ['http://b:1', 2]])
   })
 
   it('the retry does not read the admission cache', async () => {

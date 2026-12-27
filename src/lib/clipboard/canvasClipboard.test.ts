@@ -191,8 +191,27 @@ describe('planPaste', () => {
   it('copied connections keep their bends WITH the shapes (offset like them)', () => {
     const bent = { ...payload, connections: [{ ...payload.connections[0], waypoints: [{ x: 100, y: 10 }], waypoints3d: [{ x: 5, y: 5 }] }] }
     const plan = planPaste(bent, ctx({ offset: { x: 20, y: 30 } }))
-    expect(plan.newConnections[0].waypoints).toEqual([{ x: 120, y: 40 }])
-    expect(plan.newConnections[0].waypoints3d).toEqual([{ x: 25, y: 35 }])
+    const pasted = plan.newConnections[0]
+    expect(plan.routes[pasted.id]).toEqual({ waypoints: [{ x: 120, y: 40 }], waypoints3d: [{ x: 25, y: 35 }] })
+    // On the diagram, not on the connection another diagram may show later.
+    expect(pasted).not.toHaveProperty('waypoints')
+    expect(pasted).not.toHaveProperty('waypoints3d')
+  })
+
+  it('references a connection with the route its source diagram drew, never the shared one\'s', () => {
+    const drawn = { ...payload, connections: [{ ...payload.connections[0], waypoints: [{ x: 100, y: 10 }], shape: 'straight' as const }] }
+    const plan = planPaste(drawn, ctx({ target: otherDiagram, offset: { x: 20, y: 30 } }))
+    expect(plan.addConnectionIds).toEqual(['ab'])
+    expect(plan.routes).toEqual({ ab: { waypoints: [{ x: 120, y: 40 }], shape: 'straight' } })
+    // Nothing to say is said too: without an entry the shared bends would show.
+    expect(planPaste(payload, ctx({ target: otherDiagram })).routes).toEqual({ ab: {} })
+  })
+
+  it('takes only well-formed routing from the clipboard', () => {
+    const forged = { ...payload, connections: [{ ...payload.connections[0], shape: 'zigzag', lockedToAnchors: 'yes', fromAnchor: 2 }] } as never
+    const plan = planPaste(forged, ctx({}))
+    expect(plan.routes[plan.newConnections[0].id]).toEqual({ fromAnchor: 2 })
+    expect(plan.newConnections[0]).not.toHaveProperty('shape')
   })
 
   it('pasting into ANOTHER view of the same workspace references the same elements', () => {

@@ -28,6 +28,7 @@ import {
   startIdleEviction,
 } from './automergeServer.js'
 import { AutomergeResidencyLeases } from './automergeResidency.js'
+import { StaleSyncCellWriteError } from './automergeStorageErrors.js'
 import { OVERLAY_WRITE_HEAD_VERSION } from './modelMeta.js'
 import { openBootstrapScope } from './bootstrapScope.js'
 
@@ -175,6 +176,40 @@ describe('createEmptyRoot durable bootstrap', () => {
       reader.find(metaDoc.editsConnectionShardUrl as AutomergeUrl),
     ])
     expect(registry.doc()).toMatchObject({ diagrams: expect.any(Object) })
+  })
+
+  it('is not refused for the unsaved change of another workspace, and still refused for its own', async () => {
+    const refused = new Set<string>()
+    let refusals = 0
+    class FencedStorage extends MemoryStorage {
+      override async save(key: StorageKey, data: Uint8Array): Promise<void> {
+        if (refused.has(key[0]!) || refused.has('*')) {
+          refusals += 1
+          throw new StaleSyncCellWriteError('incremental', 'ownership-unavailable', key[0]!)
+        }
+        await super.save(key, data)
+      }
+    }
+    const storage = new FencedStorage()
+    // No autosave within the test: only `flush` can store.
+    const writer = new Repo({ storage, network: [], saveDebounceRate: 60_000 })
+    const scope = () => openBootstrapScope({ landscapeId: 'L-test', versionId: 'V-test' }, { kind: 'unfenced', reason: 'no-forker' })
+    const merged = writer.create({ text: 'saved' })
+    await writer.flush([merged.documentId])
+    refused.add(merged.documentId)
+    merged.change((doc) => { doc.text = 'typed after the lease went' })
+    await expect(writer.flush([merged.documentId]), 'the premise: storage refuses it').rejects.toThrow(StaleSyncCellWriteError)
+    const before = refusals
+
+    const { rootUrl, documentIds } = await createEmptyRoot(writer, scope(), { starterDiagram: true })
+    expect(refusals, 'the other workspace was not even asked').toBe(before)
+    const reader = new Repo({ storage, network: [] })
+    expect(documentIds).toHaveLength(7)
+    expect(documentIds.map((id) => `automerge:${id}`)).toContain(rootUrl)
+    for (const id of documentIds) await reader.find(`automerge:${id}` as AutomergeUrl)
+
+    refused.add('*')
+    await expect(createEmptyRoot(writer, scope())).rejects.toThrow(StaleSyncCellWriteError)
   })
 
   it('keeps a workspace root durable when its idle handle leaves the repo cache', async () => {

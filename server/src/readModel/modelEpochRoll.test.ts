@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { loadedShort } from './incompleteDocumentGuards.js'
 import * as A from '@automerge/automerge'
 import { ImmutableString, Repo, type DocHandle, type DocumentId } from '@automerge/automerge-repo'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -264,6 +265,89 @@ describe('rollModelEpoch', () => {
     // Its cursor is its CUT, never empty.
     expect(doc?.forwardCursor).toEqual([...A.getHeads(overflow.doc() as A.Doc<unknown>)])
     expect(rows.rows.find((r) => r.epochNo === 2)!.cutHeads[overflow.url]).toEqual(doc?.forwardCursor)
+  })
+
+  describe('a base shard storage does not hold whole', () => {
+    const without = (...urls: string[]): Partial<RollPorts> => ({ incompleteDocuments: async () => new Set(urls.map((url) => url.slice('automerge:'.length))) })
+    const carriedOnly = async (w: World, rows: MemoryRows) => {
+      const { published, meta } = await assertCoherent(w, rows)
+      const objects = readMetaUrls(meta, 'objectShardUrls')!
+      expect(objects[0]).toBe(w.base1.url)
+      expect(objects[1]).not.toBe(w.base2.url)
+      expect(objects[2]).toBe(w.head.url)
+      // Its slot is its own, and it is nobody's new document.
+      expect(new Set(published.slots.map((s) => s.slot)).size).toBe(3)
+      expect(published.slots.find((s) => s.url === w.base1.url)!.slot).toBe(0)
+      expect(rows.docs.get(w.base1.url)).toMatchObject({ createdEpoch: 0, supersededEpoch: null })
+      expect(rows.docs.get(w.base2.url)!.supersededEpoch).toBe(1)
+    }
+
+    it('is CARRIED by a full roll, the others are copied; whole again, the next roll copies it', async () => {
+      const w = await workspace()
+      const rows = new MemoryRows()
+      expect(await rollModelEpoch(ports(w, rows, without(w.base1.url)), 'full')).toMatchObject({ outcome: 'rolled' })
+      await carriedOnly(w, rows)
+      expect(await rollModelEpoch(ports(w, rows), 'full')).toMatchObject({ outcome: 'rolled', epochNo: 2 })
+      expect(rows.docs.get(w.base1.url)!.supersededEpoch).toBe(2)
+      expect(rows.docs.get(w.base1.url)!.forwardCursor).toEqual([...A.getHeads(w.base1.doc() as A.Doc<unknown>)])
+    })
+
+    it.each(['S6a', 'S6b', 'S7'] as const)('a crash after %s, recovered: still carried, never recorded as created or superseded', async (at) => {
+      const w = await workspace()
+      const rows = new MemoryRows()
+      await expect(rollModelEpoch(ports(w, rows, { ...without(w.base1.url),
+        hooks: { afterStep: (s) => { if (s === at) throw new Error('crash') } } }), 'full')).rejects.toThrow('crash')
+      await recoverModelEpoch(ports(w, rows))
+      await carriedOnly(w, rows)
+    })
+
+    it('--adopt-root after a stuck roll: the carried shard is not one of the roll\'s own documents', async () => {
+      const w = await workspace()
+      const rows = new MemoryRows()
+      const foreign = w.repo.create<Meta>(JSON.parse(JSON.stringify(w.meta.doc())) as Meta)
+      await foreign.whenReady()
+      await expect(rollModelEpoch(ports(w, rows, { ...without(w.base1.url),
+        hooks: { afterStep: (s) => { if (s === 'S6a') w.root.change((r) => { r.modelMetaUrl = foreign.url }) } } }), 'full')).rejects.toThrow(EpochRollStuck)
+      expect(await resolveStuckRepointing(ports(w, rows), 'adopt-root')).toMatchObject({ outcome: 'adopted' })
+      expect(rows.docs.get(w.base1.url)).toMatchObject({ createdEpoch: 0, supersededEpoch: null })
+    })
+
+    it('FIRST loaded short by the roll itself: this roll does nothing, the next one carries it', async () => {
+      const w = await workspace()
+      const rows = new MemoryRows()
+      const repo = new Proxy(w.repo, { get: (target, name) => name !== 'find' ? Reflect.get(target, name)
+        : (url: string, ...rest: []) => { if (url === w.base1.url) loadedShort().add(w.base1.documentId); return target.find(url as never, ...rest) } })
+      try {
+        expect(await rollModelEpoch(ports(w, rows, { repo }), 'full')).toMatchObject({ outcome: 'skipped', reason: 'stored_document_incomplete' })
+        expect(w.root.doc()!.modelMetaUrl).toBe(w.meta.url)
+        expect(await rollModelEpoch(ports(w, rows, { repo }), 'full')).toMatchObject({ outcome: 'rolled' })
+        await carriedOnly(w, rows)
+      } finally { loadedShort().clear() }
+    })
+
+    it('a shard that JOINED since the last roll, carried: not recorded as created by this one', async () => {
+      const w = await workspace()
+      const rows = new MemoryRows()
+      await rollModelEpoch(ports(w, rows), 'full')
+      const joined = w.repo.create<Meta>({ objects: { o9: { id: 'o9', name: 'Joined' } } })
+      await joined.whenReady()
+      const meta1 = await w.repo.find<Meta>(rootMeta(w) as DocumentId)
+      meta1.change((m) => { (m.objectShardRefs as unknown[]).splice(2, 0, new A.ImmutableString(joined.url)) })
+      expect(await rollModelEpoch(ports(w, rows, without(joined.url)), 'full')).toMatchObject({ outcome: 'rolled', epochNo: 2 })
+      expect(rows.docs.has(joined.url)).toBe(false)
+    })
+
+    it('the root or the ModelMeta: nothing rolls', async () => {
+      const w = await workspace()
+      for (const url of [w.root.url, w.meta.url]) {
+        for (const kind of ['full', 'meta'] as const) {
+          const rows = new MemoryRows()
+          expect(await rollModelEpoch(ports(w, rows, without(url)), kind)).toEqual({ outcome: 'skipped', reason: 'stored_document_incomplete' })
+          expect(rows.rows).toEqual([])
+        }
+      }
+      expect(rootMeta(w)).toBe(w.meta.url)
+    })
   })
 
   it('the lock refused: nothing happens', async () => {

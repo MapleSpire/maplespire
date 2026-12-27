@@ -1,0 +1,31 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "id" : "1",
+      "name" : "User 1",
+      "properties" : {
+        "structurizr.dsl.identifier" : "user1"
+      },
+      "tags" : "Element,Person"
+    }, {
+      "id" : "2",
+      "name" : "User 2",
+      "properties" : {
+        "structurizr.dsl.identifier" : "user2"
+      },
+      "tags" : "Element,Person"
+    } ]
+  },
+  "name" : "Name",
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

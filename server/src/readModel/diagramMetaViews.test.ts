@@ -33,6 +33,9 @@ describe('diagram meta views', () => {
     // so is the routing of the diagram's derived (lower) connections: it is
     // placement, like `layouts` (no client requests this view today)
     expect(toFirstPaintDiagramMeta(diagram)).toMatchObject({ lowerRouting: diagram.lowerRouting })
+    // …and of the direct ones, in a row an older server copied from the document
+    expect(toFirstPaintDiagramMeta({ ...diagram, 'route:c1': { fromAnchor: 2 }, 'route3d:c1': { fromAnchor3d: 3 } }))
+      .toMatchObject({ lowerRouting: { ...diagram.lowerRouting, c1: { fromAnchor: 2, fromAnchor3d: 3 } } })
     expect(toFirstPaintDiagramMeta(diagram)).not.toHaveProperty('comments')
     expect(toFirstPaintDiagramMeta(diagram)).not.toHaveProperty('flows')
   })

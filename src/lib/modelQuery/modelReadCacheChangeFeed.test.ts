@@ -25,13 +25,20 @@ const mocks = vi.hoisted(() => ({
   upsertDiagramManifests: vi.fn(),
   deleteEntities: vi.fn(),
   commitServerGeneration: vi.fn(),
-  downloadWorkspaceForOffline: vi.fn(),
+  markCopyOutdated: vi.fn(),
+  announceIncrement: vi.fn(),
+  replaceWorkspaceOfflineCopy: vi.fn(),
   listDiagramManifestIds: vi.fn(),
 }))
 
 vi.mock('../api/http', () => ({ apiFetch: mocks.apiFetch, workspaceApiFetch: mocks.apiFetch }))
+vi.mock('../offline/workspaceOfflineAvailability', () => ({
+  automaticReplacementStopped: () => false,
+  replaceWorkspaceOfflineCopy: mocks.replaceWorkspaceOfflineCopy,
+}))
 vi.mock('./modelReadCacheBootstrap', () => ({
-  downloadWorkspaceForOffline: mocks.downloadWorkspaceForOffline,
+  publishPendingDocuments: async (meta: unknown) => meta,
+  dropReplacedCopies: async () => undefined,
 }))
 vi.mock('./workerClient', () => ({
   getModelReadCacheWorker: () => ({
@@ -41,6 +48,8 @@ vi.mock('./workerClient', () => ({
     upsertDiagramManifests: mocks.upsertDiagramManifests,
     deleteEntities: mocks.deleteEntities,
     commitServerGeneration: mocks.commitServerGeneration,
+    markCopyOutdated: mocks.markCopyOutdated,
+    announceIncrement: mocks.announceIncrement,
     listDiagramManifestIds: mocks.listDiagramManifestIds,
   }),
 }))
@@ -61,9 +70,12 @@ const json = (value: unknown) => new Response(JSON.stringify(value), {
   headers: { 'content-type': 'application/json' },
 })
 
+/** Above every server generation, like the key of any complete copy. */
+const COPY_KEY = 2 ** 40 + 5
+
 const fullMeta = {
   workspaceKey: 'large/v1',
-  activeGeneration: 5,
+  activeGeneration: COPY_KEY,
   serverGeneration: 10,
   coverage: 'full',
   pinned: true,
@@ -84,8 +96,9 @@ describe('incremental model read cache feed', () => {
     mocks.upsertObjects.mockResolvedValue({ count: 1 })
     mocks.upsertConnections.mockResolvedValue({ count: 1 })
     mocks.deleteEntities.mockResolvedValue({ objectsDeleted: 1, connectionsDeleted: 1 })
-    mocks.commitServerGeneration.mockResolvedValue({})
-    mocks.downloadWorkspaceForOffline.mockResolvedValue(undefined)
+    mocks.commitServerGeneration.mockResolvedValue(fullMeta)
+    mocks.announceIncrement.mockResolvedValue({ accepted: true })
+    mocks.replaceWorkspaceOfflineCopy.mockResolvedValue(undefined)
   })
 
   afterEach(() => setActiveWorkspaceRef(DEFAULT_WORKSPACE_REF))
@@ -94,7 +107,8 @@ describe('incremental model read cache feed', () => {
     mocks.apiFetch.mockImplementation(async (url: string) => {
       const parsed = new URL(url, 'http://localhost')
       if (parsed.pathname === '/api/model/cache/changes') {
-        expect(parsed.searchParams.get('afterGeneration')).toBe('10')
+        // The increment, then how far the server has gone since.
+        expect(['10', String(Number.MAX_SAFE_INTEGER)]).toContain(parsed.searchParams.get('afterGeneration'))
         return json({
           projectionGeneration: 12,
           events: [
@@ -130,25 +144,30 @@ describe('incremental model read cache feed', () => {
     await pollCurrentWorkspaceChangeFeed()
 
     expect(mocks.upsertObjects).toHaveBeenCalledWith(expect.objectContaining({
-      workspaceKey: 'large/v1', generation: 5,
+      workspaceKey: 'large/v1', generation: COPY_KEY,
       items: [expect.objectContaining({ id: 'o1', name: 'Checkout' })],
     }), undefined)
     expect(mocks.upsertConnections).toHaveBeenCalledWith(expect.objectContaining({
-      workspaceKey: 'large/v1', generation: 5,
+      workspaceKey: 'large/v1', generation: COPY_KEY,
       items: expect.arrayContaining([
         expect.objectContaining({ connection: expect.objectContaining({ id: 'c1' }) }),
         expect.objectContaining({ connection: expect.objectContaining({ id: 'adjacent' }) }),
       ]),
     }), undefined)
     expect(mocks.deleteEntities).toHaveBeenCalledWith({
-      workspaceKey: 'large/v1', generation: 5,
+      workspaceKey: 'large/v1', generation: COPY_KEY,
       objectIds: ['o2'], connectionIds: ['c2'], diagramIds: [],
       // Renders built offline from these rows are stale now: dropped.
       dropRenders: true,
     }, undefined)
     expect(mocks.commitServerGeneration).toHaveBeenCalledWith({
-      workspaceKey: 'large/v1', serverGeneration: 12,
+      workspaceKey: 'large/v1', serverGeneration: 12, activeGeneration: COPY_KEY,
     }, undefined)
+    expect(mocks.announceIncrement).toHaveBeenCalledWith({
+      workspaceKey: 'large/v1', activeGeneration: COPY_KEY, from: 10, readMark: undefined, readUpTo: 12,
+    }, undefined)
+    expect(mocks.announceIncrement.mock.invocationCallOrder[0])
+      .toBeLessThan(mocks.upsertObjects.mock.invocationCallOrder[0])
     expect(mocks.commitServerGeneration.mock.invocationCallOrder[0])
       .toBeGreaterThan(mocks.deleteEntities.mock.invocationCallOrder[0])
     expect(useModelIndexVersion.getState().version).toBe(1)
@@ -196,10 +215,10 @@ describe('incremental model read cache feed', () => {
 
     await pollCurrentWorkspaceChangeFeed()
 
-    expect(mocks.downloadWorkspaceForOffline).not.toHaveBeenCalled()
+    expect(mocks.replaceWorkspaceOfflineCopy).not.toHaveBeenCalled()
     expect(requested).toContain('/api/model/cache/diagrams/by-ids?d1,gone')
     expect(mocks.upsertDiagramManifests).toHaveBeenCalledWith({
-      workspaceKey: 'large/v1', generation: 5,
+      workspaceKey: 'large/v1', generation: COPY_KEY,
       items: [{ diagramId: 'd1', objectIds: ['o1'], connectionIds: ['c1'], groupIds: [] }],
     }, undefined)
     expect(mocks.upsertConnections).toHaveBeenCalledWith(expect.objectContaining({
@@ -211,7 +230,7 @@ describe('incremental model read cache feed', () => {
       dropRenders: true,
     }), undefined)
     expect(mocks.commitServerGeneration).toHaveBeenCalledWith({
-      workspaceKey: 'large/v1', serverGeneration: 11,
+      workspaceKey: 'large/v1', serverGeneration: 11, activeGeneration: COPY_KEY,
     }, undefined)
   })
 
@@ -245,7 +264,7 @@ describe('incremental model read cache feed', () => {
       resetRequired: false,
     }))
     await pollCurrentWorkspaceChangeFeed()
-    expect(mocks.downloadWorkspaceForOffline).toHaveBeenCalled()
+    expect(mocks.replaceWorkspaceOfflineCopy).toHaveBeenCalled()
     expect(mocks.commitServerGeneration).not.toHaveBeenCalled()
   })
 
@@ -258,7 +277,7 @@ describe('incremental model read cache feed', () => {
       resetRequired: true,
     }))
     await pollCurrentWorkspaceChangeFeed()
-    expect(mocks.downloadWorkspaceForOffline).toHaveBeenCalledWith({
+    expect(mocks.replaceWorkspaceOfflineCopy).toHaveBeenCalledWith({
       signal: undefined,
       workspace: { landscapeId: 'large', versionId: 'v1' },
     })
@@ -281,9 +300,9 @@ describe('incremental model read cache feed', () => {
 
     await pollCurrentWorkspaceChangeFeed()
 
-    expect(mocks.downloadWorkspaceForOffline).not.toHaveBeenCalled()
+    expect(mocks.replaceWorkspaceOfflineCopy).not.toHaveBeenCalled()
     expect(mocks.commitServerGeneration).toHaveBeenCalledWith({
-      workspaceKey: 'large/v1', serverGeneration: 11,
+      workspaceKey: 'large/v1', serverGeneration: 11, activeGeneration: COPY_KEY,
     }, undefined)
   })
 
@@ -390,7 +409,8 @@ describe('the complete offline copy: the feed keeps the copy’s diagrams and th
     mocks.upsertObjects.mockResolvedValue({ count: 0 })
     mocks.upsertConnections.mockResolvedValue({ count: 0 })
     mocks.deleteEntities.mockResolvedValue({})
-    mocks.commitServerGeneration.mockResolvedValue({})
+    mocks.commitServerGeneration.mockResolvedValue(fullMeta)
+    mocks.announceIncrement.mockResolvedValue({ accepted: true })
   })
 
   afterEach(() => {

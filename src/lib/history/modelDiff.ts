@@ -12,7 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import type { C4Object, Connection, Diagram, Group, Position, Size } from '../../types'
+import type { C4Object, Connection, Diagram, Group, LowerConnectionRouting, Position, Size } from '../../types'
+import { cleanLowerRouting, connectionRouteKey, forkRoute3d, lowerRoutingForSpace } from '../diagrams/lowerRouting'
 
 /**
  * The difference between two model-store states, keyed by ENTITY ID — never by
@@ -82,6 +83,24 @@ export interface LayoutChange {
   afterResolved?: Placement
 }
 
+/**
+ * The route of one connection on one diagram, in one space (`lowerRouting`).
+ * Each side is what the diagram DREW that space with: its own entry, or — it
+ * had none — the routing the connection carries itself. ABSOLUTE, so undoing
+ * the first route of a line writes the drawn values back as a route.
+ * `undefined`: neither existed, the connection is created or deleted by the
+ * same step.
+ */
+export interface RouteChange {
+  type: 'route'
+  diagramId: string
+  space: LayoutSpace
+  /** The key in `lowerRouting` (`connectionRouteKey`). */
+  key: string
+  before?: LowerConnectionRouting
+  after?: LowerConnectionRouting
+}
+
 /** Any other diagram field (default connection shape, skin, ...). */
 export interface DiagramFieldChange {
   type: 'diagramField'
@@ -91,7 +110,7 @@ export interface DiagramFieldChange {
   after: unknown
 }
 
-export type Change = EntityChange | MembershipChange | GroupMemberChange | LayoutChange | DiagramFieldChange
+export type Change = EntityChange | MembershipChange | GroupMemberChange | LayoutChange | RouteChange | DiagramFieldChange
 
 /** Insertion-ordered; the key identifies WHAT changed, so two diffs compose by key. */
 export type ModelDiff = Map<string, Change>
@@ -115,7 +134,7 @@ export const CONNECTION_3D_TWINS: Readonly<Record<string, string>> = {
   shape3d: 'shape',
 }
 
-const DIAGRAM_STRUCTURAL_FIELDS = new Set(['id', 'objectIds', 'connectionIds', 'groupIds', 'layouts', 'layouts3d'])
+const DIAGRAM_STRUCTURAL_FIELDS = new Set(['id', 'objectIds', 'connectionIds', 'groupIds', 'layouts', 'layouts3d', 'lowerRouting'])
 
 /**
  * A diagram field as undo/redo compares and restores it. `objectScopes` reads
@@ -142,6 +161,9 @@ export function groupMemberKey(groupId: string, id: string): string {
 }
 export function layoutKey(diagramId: string, space: LayoutSpace, id: string): string {
   return `l:${diagramId}:${space}:${id}`
+}
+export function routeKey(diagramId: string, space: LayoutSpace, key: string): string {
+  return `r:${diagramId}:${space}:${key}`
 }
 export function diagramFieldKey(diagramId: string, field: string): string {
   return `d:${diagramId}:${field}`
@@ -277,6 +299,61 @@ function diffLayouts(out: ModelDiff, before: Diagram, after: Diagram): void {
   }
 }
 
+/** What `diagram` draws the connection `key` with in `space`, fields of that
+ * space only; `undefined` when it has no route and there is no connection. */
+export function drawnRoute(
+  diagram: Diagram,
+  key: string,
+  connectionOf: (key: string) => Connection | undefined,
+  space: LayoutSpace,
+): LowerConnectionRouting | undefined {
+  const entry = diagram.lowerRouting?.[key]
+  if (entry) return lowerRoutingForSpace(entry, space)
+  const connection = connectionOf(key)
+  return connection && lowerRoutingForSpace(cleanLowerRouting(connection as unknown as Record<string, unknown>), space)
+}
+
+/** Lookup by route key, built once and only if asked. */
+export function connectionsByRouteKey(connections: readonly Connection[]): (key: string) => Connection | undefined {
+  let index: Map<string, Connection> | null = null
+  return (key) => {
+    index ??= new Map(connections.map((connection) => [connectionRouteKey(connection), connection]))
+    return index.get(key)
+  }
+}
+
+function diffRoutes(
+  out: ModelDiff,
+  before: Diagram,
+  after: Diagram,
+  connectionBefore: (key: string) => Connection | undefined,
+  connectionAfter: (key: string) => Connection | undefined,
+): void {
+  if (before.lowerRouting === after.lowerRouting) return
+  const b = before.lowerRouting ?? {}
+  const a = after.lowerRouting ?? {}
+  for (const key of new Set([...Object.keys(b), ...Object.keys(a)])) {
+    if (b[key] === a[key]) continue
+    const flat = [drawnRoute(before, key, connectionBefore, '2d'), drawnRoute(after, key, connectionAfter, '2d')] as const
+    if (!deepEqual(flat[0], flat[1])) {
+      out.set(routeKey(after.id, '2d', key), {
+        type: 'route', diagramId: after.id, space: '2d', key, before: flat[0], after: flat[1],
+      })
+    }
+    // 3D: a change when the stored half moved, even to what the board showed by
+    // following 2D (a paste): left there, it would stay once the 2D route is
+    // undone. A 2D edit the board mirrors is the 2D change above.
+    const board = [drawnRoute(before, key, connectionBefore, '3d'), drawnRoute(after, key, connectionAfter, '3d')] as const
+    if (deepEqual(board[0] ?? {}, board[1] ?? {})) continue
+    // The copy of the 2D half that freezes the board is no edit: its undo would
+    // write a 3D route over the one a colleague gives the line.
+    if (deepEqual(board[1] ?? {}, lowerRoutingForSpace(forkRoute3d(key, { ...flat[0], ...board[0] }), '3d'))) continue
+    out.set(routeKey(after.id, '3d', key), {
+      type: 'route', diagramId: after.id, space: '3d', key, before: board[0], after: board[1],
+    })
+  }
+}
+
 /** Every change between two store states, see the module comment for scope. */
 export function diffModel(before: DiffableState, after: DiffableState): ModelDiff {
   const out: ModelDiff = new Map()
@@ -318,12 +395,15 @@ export function diffModel(before: DiffableState, after: DiffableState): ModelDif
       return lowerIds.has(id)
     }
     const never = (): boolean => false
+    const connectionBefore = connectionsByRouteKey(before.connections)
+    const connectionAfter = connectionsByRouteKey(after.connections)
     diffList(before.diagrams, after.diagrams, (diagramId, b, a) => {
       if (!b || !a) return
       diffMembership(out, diagramId, 'objectIds', b.objectIds, a.objectIds, never)
       diffMembership(out, diagramId, 'connectionIds', b.connectionIds, a.connectionIds, isLowerId)
       diffMembership(out, diagramId, 'groupIds', b.groupIds, a.groupIds, never)
       diffLayouts(out, b, a)
+      diffRoutes(out, b, a, connectionBefore, connectionAfter)
       for (const field of new Set([...Object.keys(b), ...Object.keys(a)])) {
         if (DIAGRAM_STRUCTURAL_FIELDS.has(field)) continue
         const bv = diagramFieldValue(field, (b as unknown as Record<string, unknown>)[field])
@@ -350,6 +430,7 @@ function isNoop(change: Change): boolean {
     }
     case 'layout':
       return deepEqual(change.before, change.after) && deepEqual(change.beforeResolved, change.afterResolved)
+    case 'route':
     case 'diagramField':
       return deepEqual(change.before, change.after)
     default:
@@ -381,6 +462,8 @@ export function composeDiffs(first: ModelDiff, second: ModelDiff): ModelDiff {
       }
     } else if (prev.type === 'layout' && next.type === 'layout') {
       merged = { ...next, before: prev.before, beforeResolved: prev.beforeResolved }
+    } else if (prev.type === 'route' && next.type === 'route') {
+      merged = { ...next, before: prev.before }
     } else if (prev.type === 'diagramField' && next.type === 'diagramField') {
       merged = { ...next, before: prev.before }
     } else {

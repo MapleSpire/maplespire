@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto'
 import type { Notification, Pool, PoolClient, QueryConfig } from 'pg'
 import type { WorkspaceKey } from '../rbac/docScope.js'
 import { WORKSPACE_ROUTE_CHANGED_CHANNEL } from '../rbac/workspaceCacheInvalidation.js'
+import { placementGroupsOf, type PlacementGroups } from './placementGroup.js'
 
 /**
  * The router's in-memory answer to "which concrete, active version does this
@@ -86,6 +87,10 @@ interface LandscapeRoute {
    * `resolveWorkspaceRoute`. */
   current: string | null
   active: ReadonlySet<string>
+  /** ACTIVE draft -> parent version, active or not. A draft that is not here is
+   * unknown, not parentless. Neither column changes after the INSERT, so the
+   * triggers do not watch them. */
+  parents: ReadonlyMap<string, string>
 }
 
 interface Waiter {
@@ -121,27 +126,48 @@ interface RouteRow {
   id: string
   default_version_id: string | null
   active: string[]
+  parents: Record<string, string> | null
+  /** Active draft -> its placement group. Read above one partition only. */
+  draft_groups?: Record<string, string | null> | null
 }
 
 /** A join, not a subquery per landscape: the full read must not depend on an
  * index on `versions.landscape_id`. */
-const routesSql = (where: string): string => `SELECT l.id, l.default_version_id,
-       array_remove(array_agg(v.id), NULL) AS active
+const routesSql = (where: string, grouped: boolean): string => `SELECT l.id, l.default_version_id,
+       array_remove(array_agg(v.id), NULL) AS active,
+       jsonb_object_agg(v.id, v.parent_version_id)
+         FILTER (WHERE v.kind = 'draft' AND v.parent_version_id IS NOT NULL) AS parents${grouped ? `,
+       jsonb_object_agg(v.id, v.placement_group_version_id) FILTER (WHERE v.kind = 'draft') AS draft_groups` : ''}
   FROM landscapes l
   LEFT JOIN versions v ON v.landscape_id = l.id AND v.status = 'active'
  ${where}
  GROUP BY l.id`
 
-function decodeRow(row: RouteRow): LandscapeRoute {
+function decodeRow(row: RouteRow, groups: PlacementGroups | null): LandscapeRoute {
   if (typeof row.id !== 'string' || !row.id || !Array.isArray(row.active)
     || row.active.some((version) => typeof version !== 'string' || !version)
     || (row.default_version_id !== null && typeof row.default_version_id !== 'string')) {
     throw new Error('Malformed workspace directory row')
   }
+  // An unusable parent is an unknown one, which has its own lookup. It must not
+  // cost every WebSocket its directory.
+  const parents = Object.entries(row.parents ?? {}).filter(([, parent]) => typeof parent === 'string' && parent)
   const active = new Set(row.active)
+  if (groups) {
+    // Kept apart from the routes: an invalidation empties those, and a group
+    // never changes. A draft without one stays unknown, alone.
+    const drafts = new Map(Object.entries(row.draft_groups ?? {}))
+    for (const versionId of active) {
+      groups.learn({
+        landscapeId: row.id, versionId,
+        kind: drafts.has(versionId) ? 'draft' : 'version', group: drafts.get(versionId) ?? null,
+      })
+    }
+  }
   return {
     current: row.default_version_id !== null && active.has(row.default_version_id) ? row.default_version_id : null,
     active,
+    parents: new Map(parents),
   }
 }
 
@@ -234,6 +260,22 @@ export class WorkspaceDirectory {
     if (held && this.confirmedAt !== null && this.now() - this.confirmedAt <= maximum) return held
     this.misses[held ? 'unconfirmed' : 'absent'] += 1
     return this.read(requested.landscapeId).then((route) => lookup(route, requested))
+  }
+
+  /**
+   * The parent of an active draft this directory holds, else null: unknown, and
+   * PostgreSQL has the answer. No age check: a parent never changes, and whether
+   * the pair still means anything is `resolve`'s answer on the parent.
+   */
+  draftParent(landscapeId: string, draftId: string): string | null {
+    if (this.stopped || !this.routes) throw new WorkspaceDirectoryLoadingError()
+    return this.routes.get(landscapeId)?.parents.get(draftId) ?? null
+  }
+
+  /** Read one landscape again whatever its age: a cell refused what this
+   * directory answered. Shares the batched statement of the misses. */
+  async reread(landscapeId: string): Promise<void> {
+    await this.read(landscapeId)
   }
 
   get loaded(): boolean { return this.routes !== null }
@@ -472,9 +514,10 @@ export class WorkspaceDirectory {
       this.touchedDuringLoad = touched
       const startedAt = this.now()
       this.reads.full += 1
+      const groups = placementGroupsOf(this.options.db)
       let rows: RouteRow[]
       try {
-        ({ rows } = await this.options.db.query<RouteRow>(timed(routesSql(''), FULL_LOAD_TIMEOUT_MS)))
+        ({ rows } = await this.options.db.query<RouteRow>(timed(routesSql('', groups !== null), FULL_LOAD_TIMEOUT_MS)))
       } catch (error) {
         this.reads.failed += 1
         throw error
@@ -483,7 +526,7 @@ export class WorkspaceDirectory {
       if (wipes !== this.wipes) continue
       // Decoded whole before anything is replaced: a malformed read keeps the
       // previous directory.
-      const next = new Map(rows.map((row) => [row.id, decodeRow(row)]))
+      const next = new Map(rows.map((row) => [row.id, decodeRow(row, groups)]))
       for (const landscapeId of touched) {
         // This row may predate the invalidation. What a later targeted read
         // published does not.
@@ -546,13 +589,14 @@ export class WorkspaceDirectory {
       const batch = { waiters, stale: new Set<string>(), wipes: this.wipes }
       this.batch = batch
       this.reads.targeted += 1
+      const groups = placementGroupsOf(this.options.db)
       try {
         const { rows } = await this.options.db.query<RouteRow>(timed(
-          routesSql('WHERE l.id = ANY($1::text[])'),
+          routesSql('WHERE l.id = ANY($1::text[])', groups !== null),
           QUERY_TIMEOUT_MS,
           [[...waiters.keys()]],
         ))
-        const read = new Map(rows.map((row) => [row.id, decodeRow(row)]))
+        const read = new Map(rows.map((row) => [row.id, decodeRow(row, groups)]))
         for (const [landscapeId, waiting] of waiters) {
           const route = read.get(landscapeId) ?? null
           // An invalidation during the read forbids PUBLISHING it, and queued a

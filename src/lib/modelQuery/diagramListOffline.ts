@@ -36,6 +36,8 @@ export interface OfflineCopyStamp {
   generation: number
   /** When the copy was promoted (epoch ms); absent on an older copy. */
   completedAt?: number
+  /** The copy is known not to match the server any more. */
+  outdated?: true
 }
 
 export interface DiagramListPageAnswer extends DiagramListPageResult {
@@ -97,6 +99,7 @@ async function diagramListPageFromCopy(
     offlineCopy: {
       generation: page.generation,
       ...(page.completedAt !== undefined ? { completedAt: page.completedAt } : {}),
+      ...(page.outdated ? { outdated: true as const } : {}),
     },
     probePresent: page.probePresent ?? [],
   }

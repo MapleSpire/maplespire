@@ -126,14 +126,22 @@ export function groupHeaderBandHeight(g: { icon?: string; name?: string; type?: 
 }
 
 export interface LayoutMetrics {
+  /** How much of `width` was added to make room for labels (graph.ts `makeRoomForLabels`). */
+  labelRoom?: number
   nodeCount: number
   edgeCount: number
   /** Pairs of node rectangles that overlap (respecting the min-gap margin). */
   nodeOverlaps: number
   /** Smallest gap between any two node rectangles (negative = overlapping). */
   minGap: number
-  /** Pairs of edges (not sharing a node) whose segments cross. */
+  /** Points where two drawn edges visibly cross ({@link crossingPoints}) — edges that
+   * share a node included, their common attachment point excepted. */
   edgeCrossings: number
+  /** Pairs of edges drawn on top of one another for {@link METRIC_CONST.MERGED_LEN}
+   * px or more: two lines that read as one. */
+  mergedEdges: number
+  /** Edges running through the inside of one of their own two shapes. */
+  selfOverlaps: number
   /** Edge segments that pass through a node rect that is not their endpoint. */
   edgeNodeOverlaps: number
   /** Mean over hubs (degree ≥ HUB_DEGREE) of distinct-attachment fraction (1 = ports
@@ -166,6 +174,8 @@ export interface LayoutMetrics {
   height: number
   area: number
   aspect: number
+  /** Zoom at which the canvas opens this diagram (≤ 1): see {@link fitZoom}. */
+  fitZoom: number
   /** Single scalar — lower is better. Overlap terms dominate. */
   score: number
 }
@@ -182,6 +192,21 @@ export const METRIC_CONST = {
   CROWD_GAP: 30,
   /** Overlap (px, on both axes) at which a non-member shape straddles a group box. */
   STRADDLE_MIN: 8,
+  /** Two edges closer than this (px) read as one line… */
+  MERGED_DIST: 5,
+  /** …once they run that way for this long (px). */
+  MERGED_LEN: 40,
+  /** Around an attachment point two edges share, they do not count as crossing. */
+  SHARED_END_RADIUS: 14,
+  /** Room the canvas gives a diagram in a 1500x950 window with both side panels
+   * open, and the margin `zoomToFit` keeps on each side of it. Checked 2026-12-24
+   * against the zoom the app displays: 930x600 → 73 %, 784x1071 → 75 %,
+   * 2203x1228 → 34 %. */
+  FIT_ROOM: { width: 820, height: 950 },
+  FIT_MARGIN: 100,
+  /** Fitted below this zoom, a diagram has to be zoomed into before it can be read
+   * (under 0.35 the canvas paints no text at all: LOW_ZOOM_LOD in CanvasEngine). */
+  READABLE_ZOOM: 0.5,
 }
 const WEIGHTS = {
   nodeOverlap: 1000,
@@ -214,6 +239,23 @@ const WEIGHTS = {
   // keeping non-members clear of group boxes wins over one that does not, without
   // ranking a straddle above an edge cut through a shape (200).
   straddle: 100,
+  // merged: worse than a crossing — the reader cannot tell the two lines apart at all.
+  merged: 30,
+  // selfOverlap: half of an edge cutting through a third shape (200): the line is
+  // hidden under its own shape, so its arrow seems to come from the wrong side.
+  selfOverlap: 100,
+  // unreadable: per step of 1/zoom past READABLE_ZOOM. Without it a 2203x1228 layout
+  // of 12 shapes, opened at 34 % with no text drawn, beat an 822x728 one for a single
+  // crossing less. Measured 2026-12-24 on the 50 fixture views and 4 diagrams taken
+  // from the running app: every weight from 60 to 100 fixes that one and changes no
+  // other choice; 50 does not fix it.
+  unreadable: 80,
+}
+
+/** The zoom the canvas opens a `width`x`height` diagram at, never above 1. */
+export function fitZoom(width: number, height: number): number {
+  const { FIT_ROOM, FIT_MARGIN } = METRIC_CONST
+  return Math.min(1, FIT_ROOM.width / (width + FIT_MARGIN * 2), FIT_ROOM.height / (height + FIT_MARGIN * 2))
 }
 
 export function rectCenter(r: Rect): Point {
@@ -310,8 +352,169 @@ export function segmentsCross(p1: Point, p2: Point, p3: Point, p4: Point): boole
   return false
 }
 
+type Extent = [minX: number, minY: number, maxX: number, maxY: number]
+
+/** The bounding box of a polyline, for cheap "these two cannot meet" tests. */
+export function polylineExtent(points: Point[]): Extent {
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const p of points) {
+    minX = Math.min(minX, p.x)
+    minY = Math.min(minY, p.y)
+    maxX = Math.max(maxX, p.x)
+    maxY = Math.max(maxY, p.y)
+  }
+  return [minX, minY, maxX, maxY]
+}
+
+export function extentsApart(a: Extent, b: Extent, gap = 0): boolean {
+  return a[0] > b[2] + gap || b[0] > a[2] + gap || a[1] > b[3] + gap || b[1] > a[3] + gap
+}
+
+const NOWHERE: readonly Point[] = []
+const near = (p: Point, q: Point, d: number) => (p.x - q.x) ** 2 + (p.y - q.y) ** 2 < d * d
+
+/**
+ * Every point where two drawn edges visibly cross. The router and the score both
+ * count crossings with this one function, so a route is chosen on what it is then
+ * scored on (within 0.3 px on a curve: the router thins them).
+ *
+ * Two edges meeting at a common attachment point are not crossing there, but may
+ * well cross further along — on the way out of a hub, typically. Those crossings
+ * used to be left out for every pair of edges sharing a node: 70 of the 97 visible
+ * ones over the 50 fixture views (2026-12-24), so the layout never tried to avoid them.
+ */
+export function crossingPoints(a: readonly Point[], b: readonly Point[]): readonly Point[] {
+  let out: Point[] | undefined
+  // Millions of calls while routing a dense diagram: nothing is allocated until two
+  // segments do meet.
+  for (let i = 0; i + 1 < a.length; i++) {
+    const p = a[i]
+    const q = a[i + 1]
+    const rx = q.x - p.x
+    const ry = q.y - p.y
+    const x0 = rx < 0 ? q.x : p.x
+    const x1 = rx < 0 ? p.x : q.x
+    const y0 = ry < 0 ? q.y : p.y
+    const y1 = ry < 0 ? p.y : q.y
+    for (let j = 0; j + 1 < b.length; j++) {
+      const c = b[j]
+      const d = b[j + 1]
+      if ((c.x < x0 && d.x < x0) || (c.x > x1 && d.x > x1) || (c.y < y0 && d.y < y0) || (c.y > y1 && d.y > y1)) continue
+      const sx = d.x - c.x
+      const sy = d.y - c.y
+      const den = rx * sy - ry * sx
+      if (Math.abs(den) < 1e-9) continue
+      const t = ((c.x - p.x) * sy - (c.y - p.y) * sx) / den
+      // Written so that a NaN (a shape of no height level with the other) is no crossing.
+      if (!(t >= 0 && t <= 1)) continue
+      const u = ((c.x - p.x) * ry - (c.y - p.y) * rx) / den
+      if (!(u >= 0 && u <= 1)) continue
+      const at = { x: p.x + t * rx, y: p.y + t * ry }
+      const r = METRIC_CONST.SHARED_END_RADIUS
+      const shared = (e: Point) => near(at, e, r) && (near(e, b[0], r) || near(e, b[b.length - 1], r))
+      if (shared(a[0]) || shared(a[a.length - 1])) continue
+      // One crossing on a joint between two segments is found twice.
+      if (!out) out = [at]
+      else if (!out.some((o) => near(at, o, 4))) out.push(at)
+    }
+  }
+  return out ?? NOWHERE
+}
+
+/**
+ * The part of segment p→q lying within `dist` of segment a→b, as distances from p.
+ * The points that close to a segment form a convex shape — a band with two round
+ * ends — so a line meets it in one interval.
+ */
+function closeStretch(p: Point, q: Point, a: Point, b: Point, dist: number): [number, number] | null {
+  const len = Math.hypot(q.x - p.x, q.y - p.y)
+  if (len === 0) return null
+  const ux = (q.x - p.x) / len
+  const uy = (q.y - p.y) / len
+  let lo = Infinity
+  let hi = -Infinity
+  for (const end of [a, b]) {
+    const along = (end.x - p.x) * ux + (end.y - p.y) * uy
+    const away = (end.x - p.x) * uy - (end.y - p.y) * ux
+    const half = dist * dist - away * away
+    if (half < 0) continue
+    lo = Math.min(lo, along - Math.sqrt(half))
+    hi = Math.max(hi, along + Math.sqrt(half))
+  }
+  const span = Math.hypot(b.x - a.x, b.y - a.y)
+  if (span > 0) {
+    const vx = (b.x - a.x) / span
+    const vy = (b.y - a.y) / span
+    // Clip the line to the band: 0 ≤ position along a→b ≤ span, |offset| ≤ dist.
+    let from = -Infinity
+    let to = Infinity
+    const clip = (start: number, rate: number, min: number, max: number) => {
+      if (Math.abs(rate) < 1e-9) {
+        if (start < min || start > max) to = -Infinity
+        return
+      }
+      from = Math.max(from, Math.min((min - start) / rate, (max - start) / rate))
+      to = Math.min(to, Math.max((min - start) / rate, (max - start) / rate))
+    }
+    clip((p.x - a.x) * vx + (p.y - a.y) * vy, ux * vx + uy * vy, 0, span)
+    clip((p.x - a.x) * vy - (p.y - a.y) * vx, ux * vy - uy * vx, -dist, dist)
+    if (from <= to) {
+      lo = Math.min(lo, from)
+      hi = Math.max(hi, to)
+    }
+  }
+  lo = Math.max(lo, 0)
+  hi = Math.min(hi, len)
+  return lo < hi ? [lo, hi] : null
+}
+
+/** Length (px) of `a` drawn within `dist` of `b`. */
+export function mergedLength(a: Point[], b: Point[], dist: number = METRIC_CONST.MERGED_DIST): number {
+  let length = 0
+  const [bx0, by0, bx1, by1] = polylineExtent(b)
+  for (let i = 0; i + 1 < a.length; i++) {
+    const p = a[i]
+    const q = a[i + 1]
+    if (Math.min(p.x, q.x) > bx1 + dist || Math.max(p.x, q.x) < bx0 - dist || Math.min(p.y, q.y) > by1 + dist || Math.max(p.y, q.y) < by0 - dist) continue
+    const stretches: Array<[number, number]> = []
+    for (let j = 0; j + 1 < b.length; j++) {
+      const c = b[j]
+      const d = b[j + 1]
+      if (Math.max(p.x, q.x) + dist < Math.min(c.x, d.x) || Math.max(c.x, d.x) + dist < Math.min(p.x, q.x)) continue
+      if (Math.max(p.y, q.y) + dist < Math.min(c.y, d.y) || Math.max(c.y, d.y) + dist < Math.min(p.y, q.y)) continue
+      const stretch = closeStretch(p, q, c, d, dist)
+      if (stretch) stretches.push(stretch)
+    }
+    // Neighbouring segments of `b` cover overlapping stretches: count each once.
+    stretches.sort((s, t) => s[0] - t[0])
+    let covered = 0
+    for (const [from, to] of stretches) {
+      if (to <= covered) continue
+      length += to - Math.max(from, covered)
+      covered = to
+    }
+  }
+  return length
+}
+
+/** Does an edge run through the inside of one of its own two shapes? Its two ends sit
+ * on the border, so the shapes are shrunk by 4px first. */
+export function crossesOwnShape(points: Point[], from: Omit<Rect, 'id'>, to: Omit<Rect, 'id'>): boolean {
+  for (const b of [from, to]) {
+    const inner: Rect = { id: '', x: b.x + 4, y: b.y + 4, width: b.width - 8, height: b.height - 8 }
+    if (inner.width <= 0 || inner.height <= 0) continue
+    for (let i = 0; i + 1 < points.length; i++) if (segmentIntersectsRect(points[i], points[i + 1], inner)) return true
+  }
+  return false
+}
+
 /** Does a segment pass through (intersect the interior/border of) a rect? */
 export function segmentIntersectsRect(p1: Point, p2: Point, r: Rect): boolean {
+  if (Math.max(p1.x, p2.x) < r.x || Math.min(p1.x, p2.x) > r.x + r.width) return false
+  if (Math.max(p1.y, p2.y) < r.y || Math.min(p1.y, p2.y) > r.y + r.height) return false
   const inside = (p: Point) =>
     p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height
   if (inside(p1) || inside(p2)) return true
@@ -352,34 +555,24 @@ export function computeMetrics(rects: Rect[], edges: EdgeGeom[], gap = 0, bounda
   }
   if (!Number.isFinite(minGap)) minGap = 0
 
-  // Edge crossings: compare every segment of every pair of edges.
+  // What two edges do to each other: visible crossings, and running as one line.
   let edgeCrossings = 0
-  const segsOf = (e: EdgeGeom): Array<[Point, Point]> => {
-    const out: Array<[Point, Point]> = []
-    for (let k = 0; k + 1 < e.points.length; k++) out.push([e.points[k], e.points[k + 1]])
-    return out
-  }
-  const allSegs = edges.map(segsOf)
+  let mergedEdges = 0
+  const extents = edges.map((e) => polylineExtent(e.points))
   for (let i = 0; i < edges.length; i++) {
     for (let j = i + 1; j < edges.length; j++) {
-      // Edges that share a node can legitimately meet at that node.
-      const shareNode =
-        edges[i].fromId === edges[j].fromId ||
-        edges[i].fromId === edges[j].toId ||
-        edges[i].toId === edges[j].fromId ||
-        edges[i].toId === edges[j].toId
-      let crossed = false
-      for (const [a, b] of allSegs[i]) {
-        for (const [c, d] of allSegs[j]) {
-          if (segmentsCross(a, b, c, d)) {
-            crossed = true
-            break
-          }
-        }
-        if (crossed) break
-      }
-      if (crossed && !shareNode) edgeCrossings++
+      if (extentsApart(extents[i], extents[j], METRIC_CONST.MERGED_DIST)) continue
+      edgeCrossings += crossingPoints(edges[i].points, edges[j].points).length
+      if (mergedLength(edges[i].points, edges[j].points) >= METRIC_CONST.MERGED_LEN) mergedEdges++
     }
+  }
+
+  const rectById = new Map(rects.map((r) => [r.id, r]))
+  let selfOverlaps = 0
+  for (const e of edges) {
+    const from = rectById.get(e.fromId)
+    const to = rectById.get(e.toId)
+    if (from && to && crossesOwnShape(e.points, from, to)) selfOverlaps++
   }
 
   // Edges cutting through unrelated node rects.
@@ -508,7 +701,7 @@ export function computeMetrics(rects: Rect[], edges: EdgeGeom[], gap = 0, bounda
   // 2026-10-21) counted ELK's ordinary 60px spacing between 150px-wide shapes
   // (centres ~210px apart) as crowding while the custom engine's 70px spacing
   // (~220px) escaped it, so a normally spaced ELK candidate paid 8–12 points the
-  // custom engine never did — enough to hand the SAOE `FSSystemContext` view to the
+  // custom engine never did — enough to hand the PRET `FSSystemContext` view to the
   // custom engine's off-centre hub and long diagonals (score 11 vs 17).
   let localDensity = 0
   for (let i = 0; i < rects.length; i++) {
@@ -577,14 +770,23 @@ export function computeMetrics(rects: Rect[], edges: EdgeGeom[], gap = 0, bounda
     }
   }
 
-  // Aspect penalty: 0 in [0.5, 2], grows outside.
-  const aspectPenalty = aspect === 0 ? 0 : aspect > 2 ? aspect - 2 : aspect < 0.5 ? 0.5 - aspect : 0
+  const zoom = fitZoom(width, height)
+  // Aspect penalty: 0 in [0.5, 2], grows outside. A strip costs zoom, so one that opens
+  // at full size costs little: uncapped, two shapes side by side lost to the same two
+  // stacked, whose line then had to curve around the group's title (pret
+  // AzureObservabilityFlow). With no cost at all, ties went to one tall column.
+  const strip = aspect === 0 ? 0 : aspect > 2 ? aspect - 2 : aspect < 0.5 ? 0.5 - aspect : 0
+  const aspectPenalty = zoom === 1 ? Math.min(1, strip) : strip
+
+  const unreadable = Math.max(0, 1 / zoom - 1 / METRIC_CONST.READABLE_ZOOM)
 
   const score = Math.round(
     nodeOverlaps * WEIGHTS.nodeOverlap +
       edgeNodeOverlaps * WEIGHTS.edgeNodeOverlap +
       boundaryViolations * WEIGHTS.boundary +
       edgeCrossings * WEIGHTS.crossing +
+      mergedEdges * WEIGHTS.merged +
+      selfOverlaps * WEIGHTS.selfOverlap +
       (1 - hubSpread) * WEIGHTS.hub +
       labelOverlaps * WEIGHTS.label +
       nearParallelPairs * WEIGHTS.nearParallel +
@@ -593,7 +795,8 @@ export function computeMetrics(rects: Rect[], edges: EdgeGeom[], gap = 0, bounda
       aspectPenalty * WEIGHTS.aspect +
       bendiness * WEIGHTS.bend +
       headerBandHits * WEIGHTS.headerBand +
-      groupStraddles * WEIGHTS.straddle,
+      groupStraddles * WEIGHTS.straddle +
+      unreadable * WEIGHTS.unreadable,
   )
 
   return {
@@ -602,6 +805,8 @@ export function computeMetrics(rects: Rect[], edges: EdgeGeom[], gap = 0, bounda
     nodeOverlaps,
     minGap: Math.round(minGap),
     edgeCrossings,
+    mergedEdges,
+    selfOverlaps,
     edgeNodeOverlaps,
     hubSpread,
     labelOverlaps,
@@ -617,6 +822,7 @@ export function computeMetrics(rects: Rect[], edges: EdgeGeom[], gap = 0, bounda
     height: Math.round(height),
     area: Math.round(width * height),
     aspect,
+    fitZoom: Math.round(zoom * 100) / 100,
     score,
   }
 }

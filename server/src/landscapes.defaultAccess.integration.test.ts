@@ -104,6 +104,11 @@ describe.skipIf(!TEST_DATABASE_URL)('the rights on a version that becomes the de
         base_manifest JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
     await (await import('./syncCells/ownership.js')).ensureSyncCellOwnershipSchema(db.pool)
     await (await import('./readModel/schema.js')).ensureReadModelSchema(db.pool)
+    // The incomplete documents are asked of storage.
+    await db.pool.query(`CREATE TABLE IF NOT EXISTS automerge_storage (
+      key TEXT PRIMARY KEY, data BYTEA NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      arrival_seq BIGINT DEFAULT nextval('automerge_arrival_seq'))`)
     landscapes = await import('./landscapes.js')
     merge = await import('./draft/applyMerge.js')
     docScope = await import('./rbac/docScope.js')

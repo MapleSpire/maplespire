@@ -42,13 +42,19 @@ const mocks = vi.hoisted(() => ({
   upsertConnections: vi.fn(),
   deleteEntities: vi.fn(),
   commitServerGeneration: vi.fn(),
-  downloadWorkspaceForOffline: vi.fn(),
+  markCopyOutdated: vi.fn(),
+  replaceWorkspaceOfflineCopy: vi.fn(),
   subscribeCurrentWorkspaceInvalidations: vi.fn(),
 }))
 
 vi.mock('../api/http', () => ({ apiFetch: mocks.apiFetch, workspaceApiFetch: mocks.apiFetch }))
+vi.mock('../offline/workspaceOfflineAvailability', () => ({
+  automaticReplacementStopped: () => false,
+  replaceWorkspaceOfflineCopy: mocks.replaceWorkspaceOfflineCopy,
+}))
 vi.mock('./modelReadCacheBootstrap', () => ({
-  downloadWorkspaceForOffline: mocks.downloadWorkspaceForOffline,
+  publishPendingDocuments: async (meta: unknown) => meta,
+  dropReplacedCopies: async () => undefined,
 }))
 vi.mock('./workspaceInvalidation', () => ({
   subscribeCurrentWorkspaceInvalidations: mocks.subscribeCurrentWorkspaceInvalidations,
@@ -60,6 +66,7 @@ vi.mock('./workerClient', () => ({
     upsertConnections: mocks.upsertConnections,
     deleteEntities: mocks.deleteEntities,
     commitServerGeneration: mocks.commitServerGeneration,
+    markCopyOutdated: mocks.markCopyOutdated,
   }),
 }))
 
@@ -76,7 +83,7 @@ const json = (value: unknown) => new Response(JSON.stringify(value), {
 /** A pinned, COMPLETE offline copy — the only shape the durable feed serves. */
 const fullMeta = {
   workspaceKey: 'summary-ws/current',
-  activeGeneration: 5,
+  activeGeneration: 2 ** 40 + 5,
   serverGeneration: 10,
   coverage: 'full',
   pinned: true,

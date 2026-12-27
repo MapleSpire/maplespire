@@ -342,7 +342,7 @@ function milliseconds(value) {
 test('the post-flag hardening cell and router healthchecks retain at least twice the Redis budget', () => {
   for (const [config, posture, literalTimeout] of [[benchConfig, benchPosture, 2000], [shippedConfig, shipped, 3000]]) {
     const checks = Object.entries(config.services).filter(([, value]) => value.healthcheck?.test?.some(part => String(part).includes('/api/ready')))
-    assert.deepEqual(checks.map(([name]) => name).sort(), ['sync-cell-a', 'sync-ws-router'])
+    assert.deepEqual(checks.map(([name]) => name).sort(), ['sync-cell-a', 'sync-ws-router', 'sync-ws-router-b'])
     for (const [name, service] of checks) {
       assert.notEqual(service.healthcheck.disable, true, name)
       const timeout = milliseconds(service.healthcheck.timeout)

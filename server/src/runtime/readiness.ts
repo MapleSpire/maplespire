@@ -59,9 +59,15 @@ export interface OwnershipReadiness {
 }
 
 export interface ReadinessInputs {
+  /** Who answers: a router checks that an address still leads to this cell. */
+  cellId: string | null
   database: boolean
   automerge: boolean
   readModel: boolean
+  /** Every route the router holds was found in the shared route table at the
+   *  end of boot (`syncCells/routeClasses.ts`). False until then, so a
+   *  cell about to refuse to start never answers ready first. */
+  routes: boolean
   shuttingDown: boolean
   redis: { configured: boolean; required: boolean; reachable: boolean | null }
   renderCacheRedis: { configured: boolean; reachable: boolean | null }
@@ -72,10 +78,12 @@ export interface ReadinessReport {
   status: 200 | 503
   body: {
     status: 'ready' | 'not-ready'
+    cellId: string | null
     checks: {
       database: boolean
       automerge: boolean
       readModel: boolean
+      routes: boolean
       /** `null` when no Redis is configured; otherwise the PROBE's answer. */
       redis: boolean | null
       renderCacheRedis: boolean | null
@@ -94,7 +102,7 @@ export function readinessReport(inputs: ReadinessInputs): ReadinessReport {
   // request", and a cell that owns nothing answers yes by forwarding.
   // `redis.reachable` is the probe's answer: `required` Redis that does not
   // answer a PING within the command timeout makes the cell not ready.
-  const ready = inputs.database && inputs.automerge && inputs.readModel
+  const ready = inputs.database && inputs.automerge && inputs.readModel && inputs.routes
     && (!redis.required || redis.reachable === true)
     && (!ownership?.enabled || ownership.canServe)
     && !inputs.shuttingDown
@@ -102,10 +110,12 @@ export function readinessReport(inputs: ReadinessInputs): ReadinessReport {
     status: ready ? 200 : 503,
     body: {
       status: ready ? 'ready' : 'not-ready',
+      cellId: inputs.cellId,
       checks: {
         database: inputs.database,
         automerge: inputs.automerge,
         readModel: inputs.readModel,
+        routes: inputs.routes,
         redis: redis.configured ? redis.reachable : null,
         renderCacheRedis: inputs.renderCacheRedis.configured ? inputs.renderCacheRedis.reachable : null,
         syncCellOwnership: ownership?.enabled ? ownership.canServe : null,
@@ -120,12 +130,17 @@ export function readinessReport(inputs: ReadinessInputs): ReadinessReport {
 }
 
 export interface ReadinessDependencies {
+  cellId: string | null
   /** Asks PostgreSQL (`SELECT 1`); resolves `false` on any failure. */
   database(): Promise<boolean>
   redis: RedisReadinessSource
   renderCacheRedis: Pick<RedisReadinessSource, 'configured' | 'reachable'>
   automerge: boolean
   readModel: boolean
+  /** Every route the router holds was found in the shared route table at the
+   *  end of boot (`syncCells/routeClasses.ts`). False until then, so a
+   *  cell about to refuse to start never answers ready first. */
+  routes: boolean
   shuttingDown: boolean
   ownership: OwnershipReadiness | null
 }
@@ -144,9 +159,11 @@ export async function collectReadiness(deps: ReadinessDependencies): Promise<Rea
     deps.renderCacheRedis.configured ? safely(() => deps.renderCacheRedis.reachable()) : Promise.resolve<boolean | null>(null),
   ])
   return readinessReport({
+    cellId: deps.cellId,
     database,
     automerge: deps.automerge,
     readModel: deps.readModel,
+    routes: deps.routes,
     shuttingDown: deps.shuttingDown,
     redis: { configured: deps.redis.configured, required: deps.redis.required, reachable: redisReachable },
     renderCacheRedis: { configured: deps.renderCacheRedis.configured, reachable: renderCacheReachable },
@@ -171,6 +188,8 @@ export interface RouterReadinessInputs {
   routingLoaded: boolean
   /** The directory's snapshot, published and not decided on. */
   directory: unknown
+  /** It is leaving: it still serves, and asks not to be chosen any more. */
+  draining: boolean
 }
 
 export interface RouterReadinessReport {
@@ -185,13 +204,14 @@ export interface RouterReadinessReport {
     topologyGeneration: string
     topology: unknown
     directory: unknown
+    draining: boolean
   }
 }
 
-/** Pure: the owner-aware router's `/api/ready`: Redis answers now, and the
- *  in-memory routing inputs have loaded once. */
+/** Pure: the owner-aware router's `/api/ready`: Redis answers now, the
+ *  in-memory routing inputs have loaded once, and it is not stopping. */
 export function routerReadinessReport(inputs: RouterReadinessInputs): RouterReadinessReport {
-  const ready = inputs.reachable && inputs.routingLoaded
+  const ready = inputs.reachable && inputs.routingLoaded && !inputs.draining
   return {
     status: ready ? 200 : 503,
     body: {
@@ -204,6 +224,7 @@ export function routerReadinessReport(inputs: RouterReadinessInputs): RouterRead
       topologyGeneration: inputs.topologyGeneration,
       topology: inputs.topology,
       directory: inputs.directory,
+      draining: inputs.draining,
     },
   }
 }

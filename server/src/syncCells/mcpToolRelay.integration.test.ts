@@ -238,7 +238,7 @@ describe.skipIf(!TEST_DATABASE_URL)('an MCP tool call on a NON-OWNER cell (live 
         const cell = cells.getStore()
         if (!cell) return null
         const owns = cell === 'owner'
-        return { enabled: true, owns: () => owns, fencingToken: () => (owns ? '7' : null) }
+        return { enabled: true, owns: () => owns, ownsPartition: () => owns, fencingToken: () => (owns ? '7' : null) }
       },
     })
 

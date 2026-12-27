@@ -33,6 +33,7 @@ import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
+import { SIGNAL_ARGS, SIGNAL_STDIO, signalChild } from './testing/childSignal.js'
 
 const CONNECTION = process.env.TEST_DATABASE_URL
 const SERVER_DIR = fileURLToPath(new URL('..', import.meta.url))
@@ -74,7 +75,7 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF (4) — SIGTERM with a browser connected
     const url = new URL(CONNECTION!)
     url.pathname = `/${database}`
     const port = await freePort()
-    child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
+    child = spawn(process.execPath, [...SIGNAL_ARGS, '--import', 'tsx', 'src/index.ts'], {
       cwd: SERVER_DIR,
       env: {
         ...process.env,
@@ -86,7 +87,7 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF (4) — SIGTERM with a browser connected
         NODE_ENV: 'development',
         REDIS_URL: '',
       },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: SIGNAL_STDIO,
       windowsHide: true,
     })
     let out = ''
@@ -108,6 +109,9 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF (4) — SIGTERM with a browser connected
     const idle = await get(port, '/api/ready', agent)
     idle.resume()
     await once(idle, 'end')
+    // The real server keeps the connections of the other cells' relays
+    // (`keepRelayConnections`); Node's default, 5 s, would be announced here.
+    expect(idle.headers['keep-alive']).toBe('timeout=65')
     const sse = await get(port, '/api/model/cache/events', agent)
     expect(sse.statusCode).toBe(200)
     expect(sse.headers['content-type']).toContain('text/event-stream')
@@ -118,7 +122,7 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF (4) — SIGTERM with a browser connected
     await new Promise((resolve) => setTimeout(resolve, 300))
 
     const signalledAt = performance.now()
-    child.kill('SIGTERM')
+    signalChild(child, 'SIGTERM')
     const [code] = await exited
     const exitMs = performance.now() - signalledAt
     agent.destroy()

@@ -239,10 +239,9 @@ export interface Connection {
 }
 
 /**
- * How ONE diagram routes a derived (`kind: 'lower'`) connection — the same
- * routing fields a Connection carries, 2D and 3D. Held in
- * `Diagram.lowerRouting`, keyed by the lower's endpoint pair; see
- * `src/lib/diagrams/lowerRouting.ts` for why it is not on the lower itself.
+ * How ONE diagram routes a connection — the same routing fields a Connection
+ * carries, 2D and 3D. Held in `Diagram.lowerRouting`; see
+ * `src/lib/diagrams/lowerRouting.ts` for why it is not on the connection.
  */
 export type LowerConnectionRouting = Pick<
   Connection,
@@ -267,7 +266,9 @@ export interface Diagram {
   domainId?: string
   connectionHighlightStyle?: ConnectionHighlightStyle
   connectionAnimationsEnabled?: boolean
-  /** Default line shape for connections that don't set their own `shape`. Defaults to 'curved'. */
+  /** Default line shape for connections that don't set their own `shape`, and the one
+   * Auto-layout gives every line. Undefined: 'curved' for a new line, and Auto-layout
+   * chooses line by line. */
   defaultConnectionShape?: ConnectionShape
   readonly?: boolean
   skinId?: string
@@ -281,11 +282,13 @@ export interface Diagram {
    */
   layouts3d?: Record<string, { position: Position; size: Size }>
   /**
-   * Routing of this diagram's derived (`kind: 'lower'`) connections, keyed by
-   * endpoint pair `${fromId}→${toId}`. A lower is re-derived (and its object
-   * replaced) on every projection and is never persisted, so its routing lives
-   * here, beside `layouts`, and is merged onto it when the diagram is drawn
-   * (`resolveLowerRouting`). An entry is ABSOLUTE: a field it lacks is cleared.
+   * Routing of this diagram's connections, beside `layouts` and for the same
+   * reason: bends are coordinates of ONE diagram. Keyed by connection id, or by
+   * endpoint pair `${fromId}→${toId}` for a derived (`kind: 'lower'`) connection
+   * — the only kind it held at first, hence the persisted name. Merged onto the
+   * connection when the diagram is drawn (`resolveConnectionRouting`). An entry
+   * is ABSOLUTE: a field it lacks is cleared. A connection without an entry is
+   * drawn with the routing fields it carries itself.
    */
   lowerRouting?: Record<string, LowerConnectionRouting>
   /**

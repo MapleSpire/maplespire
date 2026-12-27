@@ -22,7 +22,7 @@ function fm(p: Partial<FullModel> = {}): FullModel {
   return { objects: {}, connections: {}, groups: {}, domains: {}, tagSnapshots: {}, decisionRecords: {}, diagrams: {}, missing: [], ...p }
 }
 function detail(p: Partial<DiagramDetail> = {}): DiagramDetail {
-  return { settings: {}, objectIds: [], connectionIds: [], groupIds: [], layouts: {}, flows: {}, ...p }
+  return { settings: {}, objectIds: [], connectionIds: [], groupIds: [], layouts: {}, lowerRouting: {}, flows: {}, ...p }
 }
 function diag(id: string, d?: DiagramDetail, name?: string): FullDiagram {
   return { id, meta: { id, name: name ?? id, docUrl: `automerge:doc-${id}` }, detail: d }
@@ -211,6 +211,29 @@ describe('diffModels — conflicts (3-way)', () => {
     expect(has(r, 'updated', 'object', 'b')).toBe(true)
     expect(r.changes.some((c) => c.id === 'a')).toBe(false) // a is current-only, not a draft change
     expect(r.conflicts).toHaveLength(0)
+  })
+
+  // The routes used to be one diagram SETTING: a colleague re-routing any other
+  // line of the diagram put the whole diagram in conflict.
+  it('routes are compared line by line: two people on two lines do not conflict', () => {
+    const D = (lowerRouting: Record<string, unknown>) => fm({ diagrams: { D: diag('D', detail({ lowerRouting })) } })
+    const straight = { shape: 'straight' }
+    const curved = { shape: 'curved' }
+    const base = D({ kept: curved, gone: curved })
+    const theirs = D({ kept: straight, added: straight })
+    const elsewhere = D({ kept: curved, gone: curved, live: straight })
+    const r = diffModels(base, elsewhere, theirs)
+    expect(r.conflicts).toEqual([])
+    expect(r.changes).toEqual([
+      expect.objectContaining({ kind: 'updated', collection: 'route', id: 'kept', diagramId: 'D' }),
+      expect.objectContaining({ kind: 'deleted', collection: 'route', id: 'gone', diagramId: 'D' }),
+      expect.objectContaining({ kind: 'created', collection: 'route', id: 'added', diagramId: 'D' }),
+    ])
+    expect(r.counts).toEqual({ model: 0, diagrams: 1, conflicts: 0 })
+
+    const same = D({ kept: { shape: 'curved', fromAnchor: 2 }, gone: curved })
+    expect(conflict(diffModels(base, same, theirs), 'route', 'kept')).toBe('update/update')
+    expect(conflict(diffModels(base, same, theirs), 'diagram', 'D')).toBeUndefined()
   })
 
   it('per-layout conflict when both move the same shape differently', () => {

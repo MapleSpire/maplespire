@@ -25,7 +25,7 @@ import {
   matchesTagFilter, matchesTechnologyFilter,
 } from './modelObjectFilter'
 import type {
-  ConnectionRow, ConnectionRowsOpts, ConnectionRowsResult,
+  ConnectionEndType, ConnectionRow, ConnectionRowsOpts, ConnectionRowsResult,
   PickerEntry, PickerOpts, PickerResult,
   ModelObjectRow, ModelObjectRowsOpts,
 } from './types'
@@ -111,6 +111,7 @@ function connDiagramCount(diagrams: Diagram[]): Map<string, number> {
 interface ConnCache {
   token: unknown[]
   objMap: Map<string, C4Object>
+  groupMap: Map<string, Group>
   diagCount: Map<string, number>
   flowCount: Map<string, number>
   key: string
@@ -124,9 +125,13 @@ export function computeConnectionRows(data: HeavyData, token: unknown[], opts: C
   const key = `${search} ${domainId} ${sortBy} ${sortAsc}`
 
   const objMap = tokenFresh ? connCache!.objMap : new Map(data.objects.map((o) => [o.id, o]))
+  const groupMap = tokenFresh ? connCache!.groupMap : new Map(data.groups.map((g) => [g.id, g]))
   const diagCount = tokenFresh ? connCache!.diagCount : connDiagramCount(data.diagrams)
   const flowCount = tokenFresh ? connCache!.flowCount : flowCountByPair(data.flows)
-  const nameOf = (id: string) => objMap.get(id)?.name ?? 'Unknown'
+  // A connection ends on an object or on a frame, as in the server's rows.
+  const endOf = (id: string): C4Object | Group | undefined => objMap.get(id) ?? groupMap.get(id)
+  const typeOf = (id: string): ConnectionEndType | undefined => objMap.get(id)?.type ?? (groupMap.has(id) ? 'group' : undefined)
+  const nameOf = (id: string) => endOf(id)?.name ?? 'Unknown'
 
   let sorted: Connection[]
   if (tokenFresh && connCache!.key === key) {
@@ -140,7 +145,7 @@ export function computeConnectionRows(data: HeavyData, token: unknown[], opts: C
       )
     }
     if (domainId) {
-      filtered = filtered.filter((c) => objMap.get(c.fromId)?.domainId === domainId || objMap.get(c.toId)?.domainId === domainId)
+      filtered = filtered.filter((c) => endOf(c.fromId)?.domainId === domainId || endOf(c.toId)?.domainId === domainId)
     }
     const flowKey = (c: Connection) => `${c.fromId}→${c.toId}`
     sorted = [...filtered].sort((a, b) => {
@@ -154,16 +159,16 @@ export function computeConnectionRows(data: HeavyData, token: unknown[], opts: C
       }
       return sortAsc ? cmp : -cmp
     })
-    connCache = { token, objMap, diagCount, flowCount, key, sorted }
+    connCache = { token, objMap, groupMap, diagCount, flowCount, key, sorted }
   }
 
   const rows: ConnectionRow[] = sorted.slice(offset, offset + limit).map((conn) => {
-    const from = objMap.get(conn.fromId)
-    const to = objMap.get(conn.toId)
+    const from = endOf(conn.fromId)
+    const to = endOf(conn.toId)
     return {
       connection: conn,
-      fromName: from?.name || 'Unknown', fromIcon: from?.icon, fromType: from?.type, fromDomainId: from?.domainId,
-      toName: to?.name || 'Unknown', toIcon: to?.icon, toType: to?.type, toDomainId: to?.domainId,
+      fromName: from?.name || 'Unknown', fromIcon: from?.icon, fromType: typeOf(conn.fromId), fromDomainId: from?.domainId,
+      toName: to?.name || 'Unknown', toIcon: to?.icon, toType: typeOf(conn.toId), toDomainId: to?.domainId,
       diagramCount: diagCount.get(conn.id) ?? 0,
       flowCount: flowCount.get(`${conn.fromId}→${conn.toId}`) ?? 0,
     }
@@ -175,17 +180,17 @@ export function connectionRowsFromStore(opts: ConnectionRowsOpts): ConnectionRow
   const s = useModelStore.getState()
   return computeConnectionRows(
     { objects: s.objects, connections: s.connections, groups: s.groups, diagrams: s.diagrams, flows: s.flows },
-    [s.objects, s.connections, s.diagrams, s.flows],
+    [s.objects, s.connections, s.groups, s.diagrams, s.flows],
     opts
   )
 }
 
 /** Index-backed (windowed store): objects + connections from the complete index;
- * diagrams + flows from the resident store. */
+ * groups + diagrams + flows from the resident store. */
 export async function connectionRowsFromIndex(store: KvStore, opts: ConnectionRowsOpts): Promise<ConnectionRowsResult> {
   const s = useModelStore.getState()
   const [objects, connections] = await Promise.all([cachedIndexObjects(store), cachedIndexConnections(store)])
-  const token = ['idx', useModelIndexVersion.getState().version, s.diagrams, s.flows]
+  const token = ['idx', useModelIndexVersion.getState().version, s.groups, s.diagrams, s.flows]
   return computeConnectionRows({ objects, connections, groups: s.groups, diagrams: s.diagrams, flows: s.flows }, token, opts)
 }
 

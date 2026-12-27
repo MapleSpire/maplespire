@@ -22,7 +22,7 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -108,6 +108,30 @@ test('the AI endpoint allowlist set in .env reaches the API', () => {
   assert.ok(config.services.api.extra_hosts?.some?.((h) => /^host\.docker\.internal[:=]host-gateway$/.test(h))
     ?? config.services.api.extra_hosts?.['host.docker.internal'] === 'host-gateway',
     JSON.stringify(config.services.api.extra_hosts))
+})
+
+test('the former authentication secrets set in .env reach the API', () => {
+  // Without them, a rotation refuses the documents created before it.
+  assert.equal(resolve(['MAPLESPIRE_AUTH_SECRET_PREVIOUS=older,oldest']).services.api.environment.AUTH_SECRET_PREVIOUS, 'older,oldest')
+  assert.equal(api.AUTH_SECRET_PREVIOUS, '')
+  assert.match(readFileSync(path.join(ROOT, '.env.example'), 'utf8'), /^MAPLESPIRE_AUTH_SECRET_PREVIOUS=\r?$/m)
+})
+
+test('init-env.mjs ends by naming both stacks, not the quickstart alone', () => {
+  const directory = realpathSync(mkdtempSync(path.join(tmpdir(), 'maplespire-init-env-')))
+  try {
+    mkdirSync(path.join(directory, 'scripts'))
+    mkdirSync(path.join(directory, 'infra/monitoring'), { recursive: true })
+    copyFileSync(path.join(ROOT, 'scripts/init-env.mjs'), path.join(directory, 'scripts/init-env.mjs'))
+    copyFileSync(path.join(ROOT, '.env.example'), path.join(directory, '.env.example'))
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MAPLESPIRE_|COMPOSE_)/.test(name)))
+    const output = execFileSync(process.execPath, [path.join(directory, 'scripts/init-env.mjs')], { env, encoding: 'utf8' })
+    const named = [...output.matchAll(/docker compose -f (\S+) up -d --build/g)].map((m) => m[1])
+    assert.deepEqual(named, ['compose.quickstart.yml', 'compose.maplespire.yml'])
+    for (const file of named) assert.ok(existsSync(path.join(ROOT, file)), file)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
 })
 
 test('the local email outbox is writable by the runtime user', () => {

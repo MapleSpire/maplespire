@@ -37,7 +37,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as repoModule from './repo'
 import * as handleRetry from './handleRetry'
 import { repo } from './repo'
-import { DEFAULT_WORKSPACE_REF } from './workspace'
+import { DEFAULT_WORKSPACE_REF, workspaceRefKey } from './workspace'
 import { OVERLAY_WRITE_HEAD_VERSION } from './overlayWriteHead'
 import { useModelStore } from '../../stores/modelStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
@@ -161,6 +161,9 @@ function resetStores(): void {
 describe('a boot-from-server client with its server unreachable', () => {
   beforeEach(async () => {
     kv.clear()
+    // A fresh page: the journal of the test before is not in memory.
+    const { pendingEntityIntents } = await import('./entityIntents')
+    pendingEntityIntents.__forgetInMemoryForTest(workspaceRefKey(DEFAULT_WORKSPACE_REF))
     const { __resetBootCachedRootFallbackForTest } = await import('./bridge')
     __resetBootCachedRootFallbackForTest()
     const { __resetIndexReady } = await import('../modelQuery/offlineIndex')

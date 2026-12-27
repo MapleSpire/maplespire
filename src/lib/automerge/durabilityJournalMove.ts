@@ -13,9 +13,11 @@
 // GNU Affero General Public License for more details.
 
 import type { KvStore } from '../modelQuery/kvStore'
+import { DIAGRAM_MEMBER_JOURNAL_LAYOUT } from './diagramMemberIntents'
 import { mergeDurableHeadSnapshots, type DurableHeadSnapshot } from './durableSync'
 import { isConcreteNamespace, isPinnedJournalRecord } from './durabilityNamespace'
 import { ENTITY_INTENT_JOURNAL_LAYOUTS } from './entityIntents'
+import { uniteJournals } from './entityLedgerSet'
 import { OVERLAY_BATCH_JOURNAL_KEY } from './overlayBatchJournal'
 import { mergeStoredRescues } from './overlayClearRescue'
 import { mergeStoredOwedEdits } from './owedDiagramDocEdits'
@@ -49,16 +51,8 @@ function sameJson(left: unknown, right: unknown): boolean {
 
 /** `target` then `source`, without the records `target` already holds. */
 function unionRecords(target: unknown, source: readonly unknown[]): unknown[] {
-  const out = Array.isArray(target) ? [...target] : []
-  const seen = new Set(out.map((entry) => JSON.stringify(entry)))
-  for (const entry of source) {
-    const key = JSON.stringify(entry)
-    if (key === undefined) continue
-    if (seen.has(key)) continue
-    seen.add(key)
-    out.push(entry)
-  }
-  return out
+  // Two copies of one v5 record are one, with what each knows.
+  return uniteJournals(Array.isArray(target) ? target : [], source)
 }
 
 /**
@@ -266,6 +260,7 @@ export async function moveDurabilityJournals(input: {
   const moved = report.journalKeysMoved
   for (const layout of ENTITY_INTENT_JOURNAL_LAYOUTS) await moveTabJournal(from, to, layout, moved, aliasKey)
   await moveTabJournal(from, to, PLACEMENT_INTENT_JOURNAL_LAYOUT, moved, aliasKey)
+  await moveTabJournal(from, to, DIAGRAM_MEMBER_JOURNAL_LAYOUT, moved, aliasKey)
   await moveRecordKey(from, to, PLACEMENT_INTENT_LEGACY_KEY, aliasKey, moved)
   await moveRecordKey(from, to, OVERLAY_BATCH_JOURNAL_KEY, aliasKey, moved)
   if (aliasKey !== undefined) return report

@@ -1,0 +1,4 @@
+{
+  "error" : "Multiple workspaces are not permitted in a DSL definition at line 9 of <corpus>/upstream/multiple-workspace-tokens.dsl: workspace {",
+  "line" : 9
+}

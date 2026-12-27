@@ -1,0 +1,4 @@
+{
+  "error" : "Too many tokens, expected: systemLandscape [key] [description] { at line 32 of <corpus>/grouped.dsl: systemLandscape \"Landscape\" { include *  autoLayout lr }",
+  "line" : 32
+}

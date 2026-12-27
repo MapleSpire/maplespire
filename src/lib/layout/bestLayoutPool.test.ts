@@ -21,7 +21,7 @@ import { mapWorkspace } from '../structurizr/mapper'
 import type { LayoutContext } from './graph'
 import type { LayoutJob } from './layoutRunner'
 import { DeadlineError, WorkerDiedError } from './workerPool'
-import saoe from '../structurizr/fixtures/saoe.dsl?raw'
+import pret from '../structurizr/fixtures/pret.dsl?raw'
 
 const mock = vi.hoisted(() => ({ run: null as null | ((job: LayoutJob) => Promise<unknown>) }))
 vi.mock('./layoutRunner', async (importActual) => ({
@@ -33,7 +33,7 @@ const { bestLayout } = await import('./index')
 const { runLayoutJob } = await import('./layoutJob')
 
 let n = 0
-const model = mapWorkspace(parseWorkspace(saoe), { idFactory: () => `id${++n}` })
+const model = mapWorkspace(parseWorkspace(pret), { idFactory: () => `id${++n}` })
 const ctx: LayoutContext = { objects: model.objects, connections: model.connections, groups: model.groups }
 const view = (name: string) => model.diagrams.find((d) => d.name === name)!
 
@@ -104,6 +104,6 @@ describe('bestLayout through the pool', () => {
       expect((await bestLayout(d, ctx)).source, `${d.name}: crashed workers`).not.toBe('custom')
       break
     }
-    expect(found, 'a saoe view whose best is the custom engine').toBe(true)
+    expect(found, 'a pret view whose best is the custom engine').toBe(true)
   }, 300_000)
 })

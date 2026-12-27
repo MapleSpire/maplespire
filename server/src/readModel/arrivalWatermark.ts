@@ -60,9 +60,12 @@
  * mirroring the clock.
  */
 
-import { DurableDecodeTransientError, durableHeadsDecoder } from './durableHeadsDecoder.js'
+import { DurableDecodeError, DurableDecodeTransientError, durableHeadsDecoder, type InspectedDocument, type StoredRow } from './durableHeadsDecoder.js'
+import { lostRowName } from './asideContent.mjs'
 import { durableHeadsScopeSql, type DurableHeadsMemo, type ScopedRowVersion } from './durableHeadsMemo.js'
 import { DOCUMENT_ARRIVAL_COVERED_SQL } from './health.js'
+import { loadOpenIncidents, recordIncomplete, resolveIncident, type IncidentState, type IncidentTrace, type OpenIncident, type ProofContext } from './incompleteDocumentStore.js'
+import { judgeStoredDocument, type DocumentVerdict, type RefusalReason } from './incompleteDocumentVerdict.js'
 import type { Queryable } from './types.js'
 import type { WorkspaceKey } from './projector.js'
 
@@ -87,7 +90,8 @@ export interface DocumentWatermarkProofTarget {
 
 export interface PreparedDocumentWatermarks {
   watermarkPost: string
-  /** Missing IDs have no durable content and cannot earn an upgrade. */
+  /** Missing IDs have no durable content, or are served incomplete on an
+   * administrator's word, and cannot earn an upgrade. */
   durableHeadsById: ReadonlyMap<string, readonly string[]>
 }
 
@@ -96,6 +100,15 @@ export interface PreparedDocumentWatermarks {
  * document-ID equality can use the existing split_part expression indexes;
  * unlike a '/'..'0' key range, it does not depend on the database collation.
  * sync-state is excluded.
+ * Bytes set aside as `unreadable` are not content, but they refuse
+ * the document too, until the change they held is back in it ({@link
+ * isAside}): nothing may depend on that change, so no dependency is missing
+ * and the content alone decodes as a complete, older document. A document
+ * with bytes set aside, an open incident, or refused by the strict decode is
+ * judged (`incompleteDocumentVerdict.ts`): whole, it takes the strict
+ * decode's heads; accepted by an administrator, it passes without heads;
+ * otherwise it is refused, and recorded. Every document is read before the
+ * refusal, which names them all.
  * Decode without Repo.loadDoc so neither SavedHeads nor chunkInfos changes.
  * With a memo, one metadata SELECT (key, arrival_seq, octet length, and the
  * scope of the table each row is in) comes first; a document whose
@@ -109,6 +122,7 @@ export async function prepareDocumentWatermarkProofs(
    * (`durableHeadsMemo.ts`, which carries the soundness argument). Absent:
    * every document is read and decoded, as before. */
   memo?: DurableHeadsMemo,
+  context?: ProofContext,
 ): Promise<PreparedDocumentWatermarks> {
   const watermarkPost = await captureArrivalWatermark(db)
   const drained = await Promise.allSettled(documents.map(document =>
@@ -118,6 +132,7 @@ export async function prepareDocumentWatermarkProofs(
   const documentIds = [...new Set(documents.map(document => document.documentId))].sort()
   const durableHeadsById = new Map<string, readonly string[]>()
   if (!documentIds.length) return { watermarkPost, durableHeadsById }
+  const incidents = await loadOpenIncidents(db, documentIds)
   let decodeIds = documentIds
   if (memo) {
     // After the capture and the drain, like the content read it replaces: one
@@ -132,11 +147,16 @@ export async function prepareDocumentWatermarkProofs(
        FROM unnest($1::text[]) AS documents(document_id)
        JOIN automerge_storage AS storage
          ON split_part(storage.key, '/', 1) = documents.document_id
-       WHERE split_part(storage.key, '/', 2) IN ('snapshot', 'incremental')`,
+       WHERE split_part(storage.key, '/', 2) IN ('snapshot', 'incremental', 'unreadable')`,
       [documentIds],
     )
     const versionsById = new Map<string, ScopedRowVersion[]>()
+    const unsettled = new Set<string>()
     for (const row of rows) {
+      if (isAside(row.key)) {
+        if (!settledAside.has(row.key)) unsettled.add(row.document_id)
+        continue
+      }
       const versions = versionsById.get(row.document_id) ?? []
       versions.push({ key: row.key, arrivalSeq: row.arrival_seq ?? null, octets: Number(row.octets), scope: row.durable_scope ?? null })
       versionsById.set(row.document_id, versions)
@@ -144,6 +164,9 @@ export async function prepareDocumentWatermarkProofs(
     decodeIds = []
     for (const documentId of documentIds) {
       const versions = versionsById.get(documentId)
+      // Judged against the content, so it is read again whatever the memo
+      // holds.
+      if (unsettled.has(documentId) || incidents.has(documentId) || versions?.some(({ octets }) => octets === 0)) { decodeIds.push(documentId); continue }
       if (!versions?.length) { memo.forget(documentId); continue }
       const heads = memo.lookup(documentId, versions)
       if (heads) durableHeadsById.set(documentId, heads)
@@ -159,35 +182,73 @@ export async function prepareDocumentWatermarkProofs(
      FROM unnest($1::text[]) AS documents(document_id)
      JOIN automerge_storage AS storage
        ON split_part(storage.key, '/', 1) = documents.document_id
-     WHERE split_part(storage.key, '/', 2) IN ('snapshot', 'incremental')
+     WHERE split_part(storage.key, '/', 2) IN ('snapshot', 'incremental', 'unreadable')
      ORDER BY documents.document_id,
        CASE split_part(storage.key, '/', 2) WHEN 'snapshot' THEN 0 ELSE 1 END,
        storage.key`,
     [decodeIds],
   )
-  const chunksById = new Map<string, Uint8Array[]>()
+  const chunksById = new Map<string, StoredRow[]>()
   const versionsById = new Map<string, ScopedRowVersion[]>()
+  const asideById = new Map<string, StoredRow[]>()
   for (const row of rows) {
     if (!(row.data instanceof Uint8Array)) throw new Error(`invalid durable chunk bytes: ${row.document_id}`)
+    // An empty row is never written: what it held is lost, and no save sets it
+    // aside, so it is judged like one that was.
+    if (!row.data.byteLength || (row.key !== undefined && isAside(row.key))) {
+      if (settledAside.has(String(row.key)) && !incidents.has(row.document_id)) continue
+      asideById.set(row.document_id, [...(asideById.get(row.document_id) ?? []), { key: String(row.key), data: row.data }])
+      continue
+    }
     const chunks = chunksById.get(row.document_id) ?? []
-    chunks.push(row.data)
+    chunks.push({ key: String(row.key), data: row.data })
     chunksById.set(row.document_id, chunks)
     const versions = versionsById.get(row.document_id) ?? []
     versions.push({ key: String(row.key), arrivalSeq: row.arrival_seq ?? null, octets: row.data.byteLength, scope: row.durable_scope ?? null })
     versionsById.set(row.document_id, versions)
   }
+  const incomplete: IncompleteStoredDocument[] = []
   for (const documentId of decodeIds) {
-    const chunks = chunksById.get(documentId)
-    if (!chunks?.length) continue
+    const chunks = chunksById.get(documentId) ?? []
+    const aside = asideById.get(documentId) ?? []
+    const open = incidents.get(documentId) ?? null
+    if (!chunks.length && !aside.length && !open) continue
     const transientKey = transientDecodeKey(documentId, versionsById.get(documentId) ?? [])
-    if ((transientDecodes.get(transientKey) ?? 0) >= TRANSIENT_DECODE_LIMIT) continue
+    // Never one that may be incomplete: skipped, it would be served.
+    let doubted = aside.length > 0 || open !== null
+    if (!doubted && (transientDecodes.get(transientKey) ?? 0) >= TRANSIENT_DECODE_LIMIT) continue
     // The worker is the strict predicate (A.load, no fallback, no missing
-    // dependency); a refusal throws before anything is remembered.
-    let heads: readonly string[]
+    // dependency): only its heads certify. A refusal is noted before anything
+    // is remembered.
+    let heads: readonly string[] | null
     try {
-      heads = await durableHeadsDecoder.decode(documentId, chunks)
+      let refusal = ''
+      heads = await durableHeadsDecoder.decode(documentId, chunks.map(({ data }) => data)).catch((error: unknown) => {
+        if (!(error instanceof DurableDecodeError)) throw error
+        refusal = `: ${error.message}`
+        doubted = true
+        return null
+      })
+      if (!heads || aside.length || open) {
+        const { verdict, seen, trace } = await judgeStoredRows(documentId, chunks, aside, open, heads !== null)
+        if (verdict.kind !== 'complete') {
+          const state = verdict.kind === 'accepted' ? 'accepted' : context ? 'blocking' : 'observed'
+          await noteIncident(context, documentId, state, open?.state, () => recordIncomplete(db, {
+            documentId, context, state, seen: trace, judged: open, watermarkPost,
+            alsoAccepted: verdict.kind === 'accepted' ? verdict.alsoMissing : [],
+          }))
+          if (verdict.kind === 'refused') incomplete.push({ documentId, reason: refusalText(documentId, verdict.reason, seen) + refusal })
+          memo?.forget(documentId)
+          continue
+        }
+        for (const { key } of aside) if (isAside(key)) noteSettledAside(key)
+        if (open) await noteIncident(context, documentId, 'resolved', open.state, () => resolveIncident(db, open, watermarkPost))
+      }
     } catch (error) {
-      if (!(error instanceof DurableDecodeTransientError)) throw error
+      // Not an answer about these bytes. What was already refused is said
+      // first: it will still be true at the next attempt.
+      if (incomplete.length) throw new IncompleteStoredDocumentsError(incomplete)
+      if (doubted || !(error instanceof DurableDecodeTransientError)) throw error
       const failures = (transientDecodes.get(transientKey) ?? 0) + 1
       transientDecodes.delete(transientKey)
       transientDecodes.set(transientKey, failures)
@@ -204,10 +265,87 @@ export async function prepareDocumentWatermarkProofs(
       continue
     }
     transientDecodes.delete(transientKey)
-    durableHeadsById.set(documentId, heads)
-    memo?.remember(documentId, versionsById.get(documentId) ?? [], heads)
+    // `judge` calls whole only what the strict decode read: heads are there.
+    durableHeadsById.set(documentId, heads!)
+    memo?.remember(documentId, versionsById.get(documentId) ?? [], heads!)
   }
+  if (incomplete.length) throw new IncompleteStoredDocumentsError(incomplete)
   return { watermarkPost, durableHeadsById }
+}
+
+export interface IncompleteStoredDocument { documentId: string; reason: string }
+
+/** Read what the rows hold and judge it. `strictlyDecoded`: the strict decode
+ * accepted them; without it nothing is whole. */
+export async function judgeStoredRows(
+  documentId: string,
+  chunks: readonly StoredRow[],
+  aside: readonly StoredRow[],
+  open: OpenIncident | null,
+  strictlyDecoded: boolean,
+): Promise<{ verdict: DocumentVerdict; seen: InspectedDocument | null; trace: IncidentTrace }> {
+  // Undecodable, nobody can say which row is at fault: all are kept in the
+  // incident, which ends when each is found back.
+  const every = () => [...chunks, ...aside].map(({ key, data }) => lostRowName(key, data))
+  let seen: InspectedDocument
+  try {
+    seen = await durableHeadsDecoder.inspect(documentId, chunks, aside, open?.unreadable ?? [])
+  } catch (error) {
+    if (!(error instanceof DurableDecodeError)) throw error
+    return { verdict: { kind: 'refused', reason: 'undecodable' }, seen: null, trace: { missing: [], orphans: [], heads: [], unreadable: every() } }
+  }
+  const held = new Set(seen.held)
+  const verdict = judgeStoredDocument({ ...seen, neededBy: new Map(Object.entries(seen.neededBy)), holds: (hash) => held.has(hash) }, open)
+  return verdict.kind === 'complete' && !strictlyDecoded
+    ? { verdict: { kind: 'refused', reason: 'undecodable' }, seen, trace: { ...seen, unreadable: every() } }
+    : { verdict, seen, trace: seen }
+}
+
+function refusalText(documentId: string, reason: RefusalReason, seen: InspectedDocument | null): string {
+  if (reason === 'missing') return `incomplete durable document dependencies: ${documentId} (${seen!.missing.length} missing)`
+  if (reason === 'unreadable') return `unreadable durable chunks whose content is not back: ${documentId} (${seen!.unreadable.length})`
+  if (reason === 'lost_since') return `changes seen in an earlier reading are gone: ${documentId}`
+  return `undecodable durable document: ${documentId}`
+}
+
+/** Write what a proof found, and say it once per transition. A failed write
+ * changes no answer (the refusal stands, an open incident is judged again at
+ * the next proof), but the trace is then missing: that is said too. */
+async function noteIncident(context: ProofContext | undefined, documentId: string, state: IncidentState | 'resolved', before: IncidentState | undefined, write: () => Promise<unknown>): Promise<void> {
+  try {
+    const written = await write()
+    if (state !== before && written !== false) {
+      console[state === 'blocking' ? 'error' : 'warn'](JSON.stringify({ event: 'read_model.stored_document_incomplete',
+        ...(context ? { workspace: `${context.key.landscapeId}/${context.key.versionId}`, role: context.roleOf(documentId) } : {}), documentId, state }))
+    }
+  } catch (error) {
+    console.error(`[read-model] could not record the incomplete document ${documentId} (${state})`, error)
+  }
+}
+
+/** Storage does not hold these documents whole: a change is missing, or bytes
+ * are damaged and what they held is not back. */
+export class IncompleteStoredDocumentsError extends DurableDecodeError {
+  readonly code = 'document_history_incomplete'
+  constructor(readonly documents: readonly IncompleteStoredDocument[]) {
+    super(documents.map(({ reason }) => reason).join('; '), 'refused')
+    this.name = 'IncompleteStoredDocumentsError'
+  }
+}
+
+/** A row set aside by the storage patch (`patch-automerge-chunk-coverage.mjs`):
+ * `<document>/unreadable/<the name of `lostRowName`>`. */
+export const isAside = (key: string): boolean => key.split('/')[1] === 'unreadable'
+
+/** Set-aside rows whose content was found back in their document. The key names
+ * both the damaged and the original bytes, so an answer is about them alone,
+ * and a change that is back does not leave a document's history: a later
+ * damage is a new row, or a missing dependency. Process memory, bounded. */
+const settledAside = new Set<string>()
+export const isSettledAside = (key: string): boolean => settledAside.has(key)
+export function noteSettledAside(key: string): void {
+  settledAside.add(key)
+  while (settledAside.size > 10_000) settledAside.delete(settledAside.values().next().value!)
 }
 
 /**

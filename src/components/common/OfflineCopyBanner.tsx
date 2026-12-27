@@ -50,7 +50,10 @@ export function OfflineCopyBanner({ stamp, testId, className }: {
       )}
     >
       <WifiOff className="h-3.5 w-3.5 shrink-0" />
-      {text}
+      {/* Two lines: on one, the longer text slides under the side panel. */}
+      {stamp.outdated
+        ? <span><span className="block">{text} </span><span className="block">{t('diagramChrome.addShape.completeOfflineOutdated')}</span></span>
+        : text}
     </p>
   )
 }

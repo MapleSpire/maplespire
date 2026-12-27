@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { incompleteDocumentsOf } from '../readModel/incompleteDocumentGuards.js'
 import type { Repo } from '@automerge/automerge-repo'
 import { isValidAutomergeUrl } from '@automerge/automerge-repo'
 import type { Queryable } from '../readModel/types.js'
@@ -85,6 +86,10 @@ export async function readModelUntrustworthyReason(
   db: Queryable,
   key: { landscapeId: string; versionId: string },
 ): Promise<string | null> {
+  const incomplete = await incompleteDocumentsOf(db, key)
+  if (incomplete.size) {
+    return `${incomplete.size} stored document(s) are incomplete (${[...incomplete].slice(0, 5).join(', ')}): what they lost would read as deleted`
+  }
   const { rows } = await db.query<{
     projected_generation: string | null
     last_error_generation: string | null

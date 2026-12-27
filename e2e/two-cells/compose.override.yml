@@ -3,8 +3,10 @@
 # Only what cannot be true on a developer's machine is changed: the public URL,
 # the `Secure` cookie (plain http here), the mail provider and the bootstrap
 # address. The topology under test is the shipped one, untouched: nginx sends
-# `/api/` to `api`, the WebSocket goes through the router, and both cells may
-# hold the only partition.
+# everything to the two routers, and both cells may hold the only partition.
+#
+# One outbox for both cells: a router sends a sign-up to either of them,
+# and the specs read the mail in `api`.
 #
 # ALWAYS pass `-p <your own project>`: the shipped file names its project
 # `maplespire-demo`, which is a live install.
@@ -18,7 +20,21 @@ x-bench-cell: &bench-cell
   PLATFORM_ADMIN_BOOTSTRAP_EMAIL: nobody@two-cells.example.com
 
 services:
+  technology-assets-init:
+    entrypoint:
+      - sh
+      - -c
+      - chown node:node /var/lib/maplespire/assets/technologies /tmp/maplespire-outbox && chmod 0755 /var/lib/maplespire/assets/technologies
+    volumes:
+      - outbox:/tmp/maplespire-outbox
   api:
     environment: *bench-cell
+    volumes:
+      - outbox:/tmp/maplespire-outbox
   api-b:
     environment: *bench-cell
+    volumes:
+      - outbox:/tmp/maplespire-outbox
+
+volumes:
+  outbox:

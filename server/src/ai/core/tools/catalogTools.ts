@@ -14,13 +14,15 @@
 
 import { z } from 'zod'
 import { ensureDefaultOrg } from '../../../auth/schema.js'
+import type { FullModel } from '../../../draft/materialize.js'
 import { TagRepository } from '../../../tags/repository.js'
 import { TechnologyRepository } from '../../../technologies/repository.js'
 import type { TechnologyRole, TechnologyView } from '../../../technologies/types.js'
 import { defineAiTool, type AiToolDef } from '../toolRegistry.js'
 import type { AiToolCtx } from '../toolContext.js'
 import { AiToolError } from '../toolContext.js'
-import { newEntityId, upsertInlineEntities, upsertModelEntities } from '../modelOps.js'
+import { updateEntity } from '../entityUpdates.js'
+import { newEntityId, writeInlineEntities } from '../modelOps.js'
 import {
   connections,
   groups,
@@ -65,11 +67,9 @@ function requireTarget(
   return entity
 }
 
-async function persistTarget(ctx: AiToolCtx, kind: TargetKind, id: string, entity: CatalogTarget): Promise<void> {
-  if (kind === 'object') await upsertModelEntities(ctx.repo, ctx.rootUrl, 'objects', { [id]: entity }, ctx.workspace)
-  else if (kind === 'connection') await upsertModelEntities(ctx.repo, ctx.rootUrl, 'connections', { [id]: entity }, ctx.workspace)
-  else await upsertInlineEntities(ctx.repo, ctx.rootUrl, 'groups', { [id]: entity })
-}
+const updateTarget = (
+  ctx: AiToolCtx, read: FullModel, kind: TargetKind, id: string, apply: (current: CatalogTarget) => CatalogTarget,
+) => updateEntity<CatalogTarget>(ctx, read, `${kind}s`, id, apply)
 
 function orderedIds<T>(values: Record<string, T> | undefined, order: string[] | undefined): string[] {
   const source = values ?? {}
@@ -164,7 +164,7 @@ export const catalogTools: AiToolDef[] = [
     }),
     execute: async (ctx, input) => {
       const model = await ctx.session.snapshot()
-      const current = requireTarget(model, input.targetKind, input.targetId)
+      requireTarget(model, input.targetKind, input.targetId)
       const requested = [...new Set(input.tagIds)]
       const orgId = await organizationId(ctx)
       const resolved = await new TagRepository(ctx.db).resolveTags(orgId, requested)
@@ -177,16 +177,10 @@ export const catalogTools: AiToolDef[] = [
         )
       }
 
-      const assignments = { ...(current.tagAssignments ?? {}) }
-      const order = orderedIds(assignments, current.tagOrder)
       const snapshots: Record<string, unknown> = {}
       const assigned: { id: string; value: string; groupName: string }[] = []
       for (const item of resolved.resolved) {
         const tag = item.tag
-        if (!assignments[tag.id]) {
-          assignments[tag.id] = { tagId: tag.id }
-          order.push(tag.id)
-        }
         snapshots[tag.id] = {
           tagId: tag.id,
           value: tag.value,
@@ -197,14 +191,16 @@ export const catalogTools: AiToolDef[] = [
         }
         assigned.push({ id: tag.id, value: tag.value, groupName: tag.groupName })
       }
-      await upsertInlineEntities(ctx.repo, ctx.rootUrl, 'tagSnapshots', snapshots)
-      await persistTarget(ctx, input.targetKind, input.targetId, {
-        ...current,
-        tagAssignments: assignments,
-        tagOrder: orderedIds(assignments, order),
+      // The target first: refused, it must leave nothing written.
+      const { replaced } = await updateTarget(ctx, model, input.targetKind, input.targetId, (current) => {
+        const assignments = { ...(current.tagAssignments ?? {}) }
+        for (const { id } of assigned) assignments[id] ??= { tagId: id }
+        const kept = orderedIds(current.tagAssignments, current.tagOrder)
+        return { ...current, tagAssignments: assignments, tagOrder: orderedIds(assignments, [...kept, ...assigned.map(({ id }) => id)]) }
       })
+      await writeInlineEntities(ctx.repo, ctx.rootUrl, 'tagSnapshots', snapshots)
       ctx.session.invalidate()
-      return { target: { kind: input.targetKind, id: input.targetId }, assigned }
+      return { target: { kind: input.targetKind, id: input.targetId }, assigned, ...(replaced ? { replaced } : {}) }
     },
   }),
   defineAiTool({
@@ -219,17 +215,15 @@ export const catalogTools: AiToolDef[] = [
     }),
     execute: async (ctx, input) => {
       const model = await ctx.session.snapshot()
-      const current = requireTarget(model, input.targetKind, input.targetId)
+      requireTarget(model, input.targetKind, input.targetId)
       const removals = new Set(input.tagIds)
-      const assignments = { ...(current.tagAssignments ?? {}) }
-      for (const id of removals) delete assignments[id]
-      await persistTarget(ctx, input.targetKind, input.targetId, {
-        ...current,
-        tagAssignments: assignments,
-        tagOrder: orderedIds(assignments, current.tagOrder?.filter((id) => !removals.has(id))),
+      const { replaced } = await updateTarget(ctx, model, input.targetKind, input.targetId, (current) => {
+        const assignments = { ...(current.tagAssignments ?? {}) }
+        for (const id of removals) delete assignments[id]
+        return { ...current, tagAssignments: assignments, tagOrder: orderedIds(assignments, current.tagOrder) }
       })
       ctx.session.invalidate()
-      return { target: { kind: input.targetKind, id: input.targetId }, removedTagIds: [...removals] }
+      return { target: { kind: input.targetKind, id: input.targetId }, removedTagIds: [...removals], ...(replaced ? { replaced } : {}) }
     },
   }),
   defineAiTool({
@@ -280,7 +274,7 @@ export const catalogTools: AiToolDef[] = [
     }),
     execute: async (ctx, input) => {
       const model = await ctx.session.snapshot()
-      const current = requireTarget(model, input.targetKind, input.targetId)
+      requireTarget(model, input.targetKind, input.targetId)
       const orgId = await organizationId(ctx)
       const resolved = await new TechnologyRepository(ctx.db).get(orgId, input.technologyId, undefined, { selectable: true })
       if (!resolved) {
@@ -299,37 +293,39 @@ export const catalogTools: AiToolDef[] = [
             400,
           )
         }
-      } else {
-        const shapeType = input.targetKind === 'group' ? 'group' : String((current as ObjView).type ?? '')
-        if (shapeType === 'actor') throw new AiToolError('actors cannot carry Technology assignments', 400)
-        if (!revision.recommendedShapeTypes.includes(shapeType as never)) {
-          throw new AiToolError(
-            `Technology "${revision.name}" is not governed for ${shapeType || input.targetKind} shapes`,
-            400,
-          )
-        }
       }
 
-      const usages = { ...(current.technologyUsages ?? {}) }
-      const existing = Object.values(usages).find((usage) => usage.technologyId === technology.id)
-      const usageId = existing?.id ?? `tu_${newEntityId()}`
-      const usage = technologyUsage(technology, usageId, {
-        usedVersion: input.usedVersion,
-        role: input.targetKind === 'connection' ? 'protocol' : input.role,
-        notes: input.notes,
+      const newUsageId = `tu_${newEntityId()}`
+      let usage!: TechnologyUsageView
+      const { replaced } = await updateTarget(ctx, model, input.targetKind, input.targetId, (current) => {
+        if (input.targetKind !== 'connection') {
+          const shapeType = input.targetKind === 'group' ? 'group' : String((current as ObjView).type ?? '')
+          if (shapeType === 'actor') throw new AiToolError('actors cannot carry Technology assignments', 400)
+          if (!revision.recommendedShapeTypes.includes(shapeType as never)) {
+            throw new AiToolError(
+              `Technology "${revision.name}" is not governed for ${shapeType || input.targetKind} shapes`,
+              400,
+            )
+          }
+        }
+        const usages = { ...(current.technologyUsages ?? {}) }
+        usage = technologyUsage(technology, Object.values(usages).find(({ technologyId }) => technologyId === technology.id)?.id ?? newUsageId, {
+          usedVersion: input.usedVersion,
+          role: input.targetKind === 'connection' ? 'protocol' : input.role,
+          notes: input.notes,
+        })
+        const order = orderedIds(usages, current.technologyUsageOrder)
+        usages[usage.id] = usage
+        const updated = { ...current, technologyUsages: usages, technologyUsageOrder: orderedIds(usages, [...order, usage.id]) }
+        // Connections carry no icon; shapes follow the editor's automatic-icon rule.
+        return input.targetKind === 'connection' ? updated : withIconState(updated, iconAfterAssign(current, usage))
       })
-      usages[usageId] = usage
-      const order = orderedIds(usages, current.technologyUsageOrder)
-      if (!order.includes(usageId)) order.push(usageId)
-      // Connections carry no icon; shapes follow the editor's automatic-icon rule.
-      const updated = { ...current, technologyUsages: usages, technologyUsageOrder: order }
-      await persistTarget(ctx, input.targetKind, input.targetId,
-        input.targetKind === 'connection' ? updated : withIconState(updated, iconAfterAssign(current, usage)))
       ctx.session.invalidate()
       return {
         target: { kind: input.targetKind, id: input.targetId },
-        assigned: { ...technologyResult(technology), usageId, role: usage.role },
-        alreadyAssigned: Boolean(existing),
+        assigned: { ...technologyResult(technology), usageId: usage.id, role: usage.role },
+        alreadyAssigned: usage.id !== newUsageId,
+        ...(replaced ? { replaced } : {}),
       }
     },
   }),
@@ -345,22 +341,24 @@ export const catalogTools: AiToolDef[] = [
     }),
     execute: async (ctx, input) => {
       const model = await ctx.session.snapshot()
-      const current = requireTarget(model, input.targetKind, input.targetId)
-      const usages = { ...(current.technologyUsages ?? {}) }
-      const removed = Object.values(usages)
-        .filter((usage) => usage.technologyId === input.technologyId)
-        .map((usage) => usage.id)
-      for (const id of removed) delete usages[id]
-      const order = orderedIds(usages, current.technologyUsageOrder?.filter((id) => !removed.includes(id)))
-      const updated = { ...current, technologyUsages: usages, technologyUsageOrder: order }
-      const icon = removed.reduce<IconState>(
-        (state, id) => iconAfterRemove(state, id, usages, order),
-        { icon: current.icon, iconAssignment: current.iconAssignment },
-      )
-      await persistTarget(ctx, input.targetKind, input.targetId,
-        input.targetKind === 'connection' ? updated : withIconState(updated, icon))
+      requireTarget(model, input.targetKind, input.targetId)
+      let removed: string[] = []
+      const { replaced } = await updateTarget(ctx, model, input.targetKind, input.targetId, (current) => {
+        const usages = { ...(current.technologyUsages ?? {}) }
+        removed = Object.values(usages)
+          .filter((usage) => usage.technologyId === input.technologyId)
+          .map((usage) => usage.id)
+        for (const id of removed) delete usages[id]
+        const order = orderedIds(usages, current.technologyUsageOrder)
+        const updated = { ...current, technologyUsages: usages, technologyUsageOrder: order }
+        const icon = removed.reduce<IconState>(
+          (state, id) => iconAfterRemove(state, id, usages, order),
+          { icon: current.icon, iconAssignment: current.iconAssignment },
+        )
+        return input.targetKind === 'connection' ? updated : withIconState(updated, icon)
+      })
       ctx.session.invalidate()
-      return { target: { kind: input.targetKind, id: input.targetId }, removedUsageIds: removed }
+      return { target: { kind: input.targetKind, id: input.targetId }, removedUsageIds: removed, ...(replaced ? { replaced } : {}) }
     },
   }),
 ]

@@ -553,6 +553,18 @@ describe('extractFromAiToolDoor — the three bootstrap tools place on the key t
       .toEqual({ kind: 'workspace', workspace: { landscapeId: 'L-1', versionId: 'current' } })
   })
 
+  it('the diff of a draft is keyed on the DRAFT it names, not on the workspace of the body', () => {
+    const at = (body: unknown) => parseWorkspaceHttpRoute(door('get_draft_changes'), 'POST', body)
+    expect(at({ landscapeId: 'L-1', versionId: 'V-3', input: { draftId: ' D-9' } }))
+      .toEqual({ kind: 'workspace', workspace: { landscapeId: 'L-1', versionId: ' D-9' }, otherwise: { landscapeId: 'L-1', versionId: 'V-3' } })
+    // Nothing usable named: placed like any other read, and the tool answers its own 400 or 404.
+    for (const input of [undefined, {}, { draftId: '' }, { draftId: 7 }]) {
+      expect(at({ landscapeId: 'L-1', input })).toEqual({ kind: 'workspace', workspace: { landscapeId: 'L-1', versionId: 'current' } })
+    }
+    // No workspace to call from: the draft is not one.
+    expect(at({ landscapeId: 'L-1', versionId: 'V\u0000', input: { draftId: 'D-9' } })).toEqual({ kind: 'not-workspace' })
+  })
+
   it('the change of default version is keyed on the CURRENT default, by both doors, never on the version named', () => {
     const left = { kind: 'needs-landscape-default', landscapeId: 'L-1', unownableDefault: 'local' }
     for (const spelling of ['/api/landscapes/L-1/default-version', '/API/landscapes/L-1/DEFAULT-VERSION/']) {
@@ -574,10 +586,11 @@ describe('extractFromAiToolDoor — the three bootstrap tools place on the key t
     }
   })
 
-  it('the key table names exactly the four, with the merge on the parent', () => {
+  it('the key table names exactly the five, with the merge on the parent', () => {
     expect([...AI_TOOL_DOORS.entries()].sort()).toEqual([
       ['create_draft', 'landscape-default'],
       ['create_version', 'landscape-default'],
+      ['get_draft_changes', 'draft'],
       ['merge_draft', 'draft-parent'],
       ['set_default_version', 'version-being-left'],
     ])
@@ -585,7 +598,7 @@ describe('extractFromAiToolDoor — the three bootstrap tools place on the key t
 })
 
 describe('extractorFor — the table', () => {
-  it('claims each of the THIRTEEN placed doors — five B2-5 families, two B2-5d creations, the default version, four keyed AI tools, one generic', () => {
+  it('claims each of the FOURTEEN placed doors — five route families, two creations, the default version, five keyed AI tools, one generic', () => {
     const claimed = [
       '/api/platform/workspace/promote-summary',
       '/api/platform/workspace/demote-summary',
@@ -598,6 +611,7 @@ describe('extractorFor — the table', () => {
       '/api/ai/tools/create_version',
       '/api/ai/tools/merge_draft',
       '/api/ai/tools/set_default_version',
+      '/api/ai/tools/get_draft_changes',
       // The generic AI tool entry — every other name the door
       // serves, placed on the workspace its body names.
       '/api/ai/tools/update_model_object',
@@ -611,8 +625,8 @@ describe('extractorFor — the table', () => {
     // that a later edit narrows, nor fall through to the generic one.
     expect(extractorFor('/api/landscapes/L-1/default-version', 'PUT')).not.toBeNull()
     expect(WORKSPACE_ROUTE_EXTRACTORS).toHaveLength(claimed.length + 1)
-    expect(new Set(claimed.slice(7, 11).map((pathname) => extractorFor(pathname, 'POST'))).size).toBe(4)
-    expect(new Set(claimed.slice(7).map((pathname) => extractorFor(pathname, 'POST'))).size).toBe(5)
+    expect(new Set(claimed.slice(7, 12).map((pathname) => extractorFor(pathname, 'POST'))).size).toBe(5)
+    expect(new Set(claimed.slice(7).map((pathname) => extractorFor(pathname, 'POST'))).size).toBe(6)
   })
 
   it('claims nothing on the wrong METHOD', () => {

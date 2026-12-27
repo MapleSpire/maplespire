@@ -18,6 +18,12 @@ resident store + server-side Postgres read model) and prove every CRUD action
    (`node scripts/dev-boot.mjs --reseed`) wipes and reseeds it; the header of
    `scripts/dev-boot.mjs` lists the env vars for running an isolated stack.
 
+   **Three tests need an organization** (tag, technology and generic icon in
+   `canvas.spec.ts`): start the stack with `AUTH=dual AUTH_DEV_LOGIN=on
+   ORG_SEED=on`. Without authentication (`AUTH` unset, `off`, or a value the
+   server does not know) they are **skipped** and the run still exits 0: read the
+   skipped count, those three have not passed.
+
 2. Run the suite (separate terminal):
 
    ```bash

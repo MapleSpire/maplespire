@@ -15,7 +15,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
-import { decodeChange, getChangesSince, hasHeads, type Doc, type Heads } from '@automerge/automerge'
+import { decodeChange, getChangesSince, getMissingDeps, hasHeads, load, merge, type Doc, type Heads } from '@automerge/automerge'
 import type { AutomergeUrl, DocHandle, DocumentId, Repo } from '@automerge/automerge-repo'
 import type { Pool, PoolClient } from 'pg'
 import {
@@ -29,6 +29,7 @@ import {
   type ProjectionKind,
 } from './health.js'
 import { cachedHandles } from '../automergeRepoCompat.js'
+import { gatherRoutes } from '../routeFields.js'
 import { rewriteListInPlace } from '../crdtListEdit.js'
 import { appendMetaUrl, readMetaUrl, readMetaUrls, withMetaUrlView, writeMetaUrl, writeMetaUrls } from '../modelMetaUrls.js'
 import { envNumber } from '../envNumber.js'
@@ -98,7 +99,8 @@ import { fencedTransactionOn } from './modelEpochStep.js'
 import type { FencedTransaction } from './modelEpochStore.js'
 import { noteLiveDuplicateIds, resolveHandleWithRetry } from './projectorService.js'
 import type { AutomergeResidencyLeases } from '../automergeResidency.js'
-import { StaleSyncCellWriteError, documentContentChunkFilter } from '../automergeStorage.js'
+import { PostgresStorageAdapter, StaleSyncCellWriteError, documentContentChunkFilter } from '../automergeStorage.js'
+import { concatDocumentChunks } from './diagramOffline.js'
 import { bumpDiagramRenderGenerations } from './diagramRenderGeneration.js'
 import {
   adjustWorkspaceCount,
@@ -170,6 +172,7 @@ import {
 import {
   acknowledgeOverlayBatches,
   captureOverlayEntityBases,
+  lockedBaseOfNothingToForward,
   overlayDocumentProjectionCheckpoint,
   overlaySegmentForwardBase,
   overlaySegmentSnapshots,
@@ -184,6 +187,7 @@ import {
   synchronizeOverlaySegments,
   OVERLAY_RETENTION_DAYS,
   type OverlayConflictInput,
+  recordEpochForwardEntityBases,
 } from './overlayHistoryStore.js'
 import {
   readStaticBaselineEntities,
@@ -436,14 +440,17 @@ type DiagramDocVerdict =
  * authoritative for its scope overrides, and a cleared set is an ABSENT key
  * there — which a plain spread would read as "keep the row's old overrides",
  * leaving "external in N of M diagrams" counting an override the diagram no
- * longer has. */
+ * longer has. Its routes likewise: gathered (`routeFields.ts`), and none is an
+ * absent key. */
 export function mergeDiagramDocOverRow(
   row: Record<string, unknown> | undefined,
   doc: DiagramInput,
   diagramId: string,
 ): DiagramInput {
-  const merged: DiagramInput = { ...(row ?? {}), ...doc, id: diagramId }
-  if (!('objectScopes' in doc)) delete merged.objectScopes
+  const own = gatherRoutes(doc)
+  const merged: DiagramInput & { lowerRouting?: unknown } = { ...gatherRoutes(row ?? {}), ...own, id: diagramId }
+  if (!('objectScopes' in own)) delete merged.objectScopes
+  if (!('lowerRouting' in own)) delete merged.lowerRouting
   return merged
 }
 
@@ -699,6 +706,11 @@ export function addForwardedBatchIdsInPlace(doc: { forwardedBatchIds?: string[] 
 export const fencedForwardBatchId = (documentId: string, receivedRevision: number): string => (
   `fenced-${documentId}-r${receivedRevision}-${randomUUID()}`
 )
+
+/** The batch id the clear repair writes into the write head with its
+ * values (`repairClearedEntriesOfRetiredHead`), for the same reason and by the
+ * same rule: one per write. */
+const clearRepairBatchId = (documentId: string): string => `clear-repair-${documentId}-${randomUUID()}`
 
 /** the batch id ONE historical forward pass mints for itself,
  * named by its candidate base and written into the head in the same change
@@ -1898,6 +1910,21 @@ export class StaticDeltaProjector {
    * the very start of `start()` — before its awaits, which a zombie of the
    * boot can park (the scan is armed only at their end) — and on no chain. */
   private watchTimer: NodeJS.Timeout | null = null
+  /** Handles whose storage this projector read itself (`rereadStorage`). */
+  private readonly storageReread = new WeakSet<DocHandle<unknown>>()
+  /** What `rereadStorage` reads with; made at the first one. */
+  private storedChunksReader: Pick<PostgresStorageAdapter, 'loadRange'> | undefined
+  private get storedChunks(): Pick<PostgresStorageAdapter, 'loadRange'> {
+    return this.storedChunksReader ??= new PostgresStorageAdapter({ db: this.db, durableHeadsMemo: null })
+  }
+  /** Documents whose pass met them still loading (`deferUntilLoaded`). */
+  private readonly loadDeferrals = new Map<string, {
+    handle: DocHandle<unknown>
+    since: number
+    warnedAt?: number
+    rereading?: boolean
+    unsubscribe: () => void
+  }>()
   /** Its period; writable for tests. */
   passWatchCheckMs = 1_000
   private reloadTimer: NodeJS.Timeout | null = null
@@ -1989,7 +2016,10 @@ export class StaticDeltaProjector {
 
   async start(): Promise<void> {
     if (!this.watchTimer) {
-      this.watchTimer = setInterval(() => this.notePassWatchesOverdue(), this.passWatchCheckMs)
+      this.watchTimer = setInterval(() => {
+        this.notePassWatchesOverdue()
+        this.noteLoadDeferralsOverdue()
+      }, this.passWatchCheckMs)
       this.watchTimer.unref()
     }
     // the reload-tail fix (2): a `stop()` whose drain passed its ceiling returned
@@ -2081,7 +2111,7 @@ export class StaticDeltaProjector {
     // AFTER `stop()` cleared them, re-arming the reload chain against a pool
     // the caller is about to end, and the next tick would re-stamp
     // `read_model_projection_state.projector_instance_id` with a dead
-    // instance's id that will never detach.
+    // instance's id that only the next cell to acquire the workspace clears.
     if (this.stopped) return
     // Idempotent across a start while running: a second pair of
     // intervals would outlive every `stop()`, which clears the fields only.
@@ -2347,6 +2377,7 @@ export class StaticDeltaProjector {
     this.watchTimer = null
     for (const pending of this.pendingRotations.values()) clearTimeout(pending.timer)
     this.pendingRotations.clear()
+    for (const documentId of [...this.loadDeferrals.keys()]) this.endLoadDeferral(documentId)
     for (const run of this.docRuns.values()) if (run.timer) clearTimeout(run.timer)
     this.docRuns.clear()
     this.scanTimer = null
@@ -2493,7 +2524,8 @@ export class StaticDeltaProjector {
     // either way, and `stop()`'s own detach loop reads that map — so skipping
     // the write here would mean NEITHER writes it, leaving `projector_attached
     // = true` with a dead instance's id. `markReadModelProjectorDetached` is a
-    // CAS on that id, so no later process could ever clear it. `index.ts`
+    // CAS on that id, so only the workspace's next admission by a cell would
+    // clear it (`detachProjectorOfFormerOwner`). `index.ts`
     // awaits `stop()` before ending the read-model pool, and `stop()` drains
     // these writes twice (the first drain is only a snapshot).
     if (attached) {
@@ -2672,8 +2704,8 @@ export class StaticDeltaProjector {
       // whose first reload is not on `reloadTail`. So a SIGTERM landing in
       // either await would leave this loop stamping `projector_attached = true`
       // with a dying instance's id AFTER `stop()` had cleared the map. That
-      // mark is cleared by a CAS on the same id, which no later process can
-      // satisfy: the workspace would never report idle again.
+      // mark is cleared by a CAS on the same id, so the workspace would not
+      // report idle before its next admission by a cell — never, without cells.
       if (this.stopped) return
       if (!this.attachedWorkspaces.has(workspace)) {
         // MARK, then RECORD. `attachedWorkspaces` is the fixed-point guard that
@@ -2684,6 +2716,14 @@ export class StaticDeltaProjector {
         await markReadModelProjectorAttached(
           this.db, descriptor, descriptor.orgId, this.instanceId,
         )
+        // `release()` ran during that await. Do not RECORD: recorded,
+        // the workspace would never be marked again after this cell re-acquired
+        // it and cleared the row (`detachProjectorOfFormerOwner`), a live
+        // projector reading `idle`. And do not DETACH: this write may have
+        // landed over the mark of the next owner, already attached, which would
+        // then read `idle` too. Left attached, the row hides nothing, and the
+        // next admission clears it.
+        if (this.descriptors.get(row.document_id) !== descriptor) continue
         this.attachedWorkspaces.set(workspace, descriptor)
       }
     }
@@ -3538,6 +3578,7 @@ export class StaticDeltaProjector {
     const listener = this.listened.get(documentId)
     listener?.stop()
     this.listened.delete(documentId)
+    this.endLoadDeferral(documentId)
     const run = this.docRuns.get(documentId)
     if (run?.timer) clearTimeout(run.timer)
     this.docRuns.delete(documentId)
@@ -3708,6 +3749,123 @@ export class StaticDeltaProjector {
    * it reads a stale document. */
   private repoHolds(handle: DocHandle<unknown>): boolean {
     return this.repo.synchronizer.docSynchronizers[handle.documentId]?.query.handle === handle
+  }
+
+  /**
+   * Whether `handle` shows what the durable storage held for its document when
+   * it was loaded. `DocHandle.state` cannot say it (`ready` from construction), and
+   * `scanResidentHandles` attaches every handle of the Repo's cache, those
+   * still loading included. A pass that sampled one read `{}`: the ModelMeta's
+   * then installed an EMPTY overlay order, against which a pending overlay
+   * pass found no row to write and acknowledged its edit for good
+   * (`staticLoadingDocument.integration.test.ts`).
+   *
+   * A query `ready` while its storage is still `pending` was filled by a PEER
+   * first, possibly with an older document than the stored one: not loaded
+   * either. A handle the Repo dropped since is judged by its content alone: with
+   * none it was dropped while loading (the resolver releases an unavailable
+   * document); with some, the withdrawal at the sample decides.
+   */
+  private contentLoaded(handle: DocHandle<unknown>): boolean {
+    if (!this.repoHolds(handle)) return handle.heads().length > 0
+    const state = this.repo.synchronizer.docSynchronizers[handle.documentId]?.query.peek()
+    return state?.state === 'ready' && (state.sources?.storage !== 'pending' || this.storageReread.has(handle))
+  }
+
+  /** A pass met a document not loaded yet: it read and acknowledged nothing,
+   * and runs again when the QUERY says the load has settled. Not left to the
+   * document's `change` event: a storage that adds nothing to what a peer
+   * delivered emits none. */
+  private deferUntilLoaded(descriptor: StaticDocumentDescriptor, handle: DocHandle<unknown>): void {
+    const documentId = handle.documentId
+    // The pass resumed after `stop()` or `release()` cleared the deferrals.
+    if (this.stopped || !this.ownsWorkspace(descriptor) || !this.stillProjects(descriptor)) return
+    if (this.loadDeferrals.get(documentId)?.handle === handle) return
+    this.endLoadDeferral(documentId)
+    const query = this.repo.synchronizer.docSynchronizers[documentId]?.query
+    // Dropped: nothing of this handle will settle. The live one is attached by
+    // the next scan, or by the recovery.
+    if (query?.handle !== handle) return
+    const unsubscribe = query.subscribe(() => this.wakeLoadDeferral(handle))
+    this.loadDeferrals.set(documentId, { handle, since: Date.now(), unsubscribe })
+  }
+
+  private wakeLoadDeferral(handle: DocHandle<unknown>): void {
+    const documentId = handle.documentId
+    if (this.loadDeferrals.get(documentId)?.handle !== handle || !this.contentLoaded(handle)) return
+    this.endLoadDeferral(documentId)
+    const descriptor = this.descriptors.get(documentId)
+    if (descriptor && !this.stopped) this.trigger(descriptor, handle)
+  }
+
+  /** automerge-repo reads a document's storage ONCE and catches nothing: a
+   * read that fails (a SQL error, a pool timeout) leaves the source `pending`
+   * for as long as the handle lives, and a leased ModelMeta or write head is
+   * never evicted. So a deferral still waiting for its storage at each
+   * overdue warn reads it again.
+   *
+   * With an adapter of the projector's own, NEVER the Repo's `loadDoc`: that
+   * one records the chunks it read as held by the document, and if this read
+   * is then dropped (a stop, a release), the next save compacts them away
+   * without what the document lacked (executed).
+   * Here a dropped read leaves nothing behind. One statement for every chunk:
+   * two would straddle a compaction. */
+  private async rereadStorage(handle: DocHandle<unknown>): Promise<void> {
+    const documentId = handle.documentId
+    const deferral = this.loadDeferrals.get(documentId)
+    // One at a time: a read that hangs is not joined by another each minute.
+    if (!deferral || deferral.rereading) return
+    deferral.rereading = true
+    try {
+      const bytes = concatDocumentChunks(await this.storedChunks.loadRange([documentId]))
+      if (this.stopped || this.loadDeferrals.get(documentId) !== deferral) return
+      // Dropped without announcement (`releaseUnavailableDocument`) and loaded again:
+      // the dead handle still saves, and its save compacts away what the live one
+      // stored (executed).
+      if (!this.repoHolds(handle)) return
+      // Strict: a partial document must stay deferred, not pass for the whole.
+      const stored = bytes ? load<Record<string, unknown>>(bytes) : null
+      if (stored && getMissingDeps(stored, []).length > 0) throw new Error('its stored chunks lack a dependency')
+      // Before the merge: its `heads-changed` wakes the deferral.
+      this.storageReread.add(handle)
+      if (stored) {
+        handle.update((current) => (automergeHeadsOrNull(current)?.length ? merge(current as typeof stored, stored) : stored))
+      }
+      this.wakeLoadDeferral(handle)
+    } catch (error) {
+      console.error(`[read-model] static document ${documentId} could not be read again from storage`, error)
+    } finally {
+      deferral.rereading = false
+    }
+  }
+
+  private endLoadDeferral(documentId: string): void {
+    this.loadDeferrals.get(documentId)?.unsubscribe()
+    this.loadDeferrals.delete(documentId)
+  }
+
+  /** Said from the watch timer: a load that never settles (a storage read that
+   * failed, `rereadStorage`; a chunk the decoder refuses; a document no storage
+   * and no peer has) wakes nothing. */
+  private noteLoadDeferralsOverdue(now = Date.now()): void {
+    for (const [documentId, deferral] of this.loadDeferrals) {
+      const ageMs = now - deferral.since
+      if (ageMs < STATIC_OVERLAY_DEFERRED_WARN_AFTER_MS) continue
+      if (deferral.warnedAt !== undefined && now - deferral.warnedAt < STATIC_OVERLAY_DEFERRED_WARN_INTERVAL_MS) continue
+      deferral.warnedAt = now
+      const descriptor = this.descriptors.get(documentId)
+      const state = this.repo.synchronizer.docSynchronizers[documentId as DocumentId]?.query.peek()
+      console.warn(JSON.stringify({
+        event: 'read_model.static_load_deferred',
+        workspace: descriptor ? `${descriptor.landscapeId}/${descriptor.versionId}` : null,
+        documentId,
+        kind: descriptor?.kind ?? null,
+        ageMs,
+        query: state?.state ?? null,
+        sources: state?.sources ?? null,
+      }))
+      if (state?.sources?.storage === 'pending') void this.rereadStorage(deferral.handle)
+    }
   }
 
   /** the zero-watermark fixes (1): the recovery lease for a pass of `handle`'s document
@@ -4251,6 +4409,9 @@ export class StaticDeltaProjector {
     handle: DocHandle<unknown>,
     watch: PassWatch,
   ): Promise<void> {
+    // Before the sample, with no await between the two.
+    if (!this.contentLoaded(handle)) { this.deferUntilLoaded(descriptor, handle); return }
+    this.endLoadDeferral(descriptor.documentId)
     const startedAt = performance.now()
     const timings: Record<string, number> = {}
     // Capture one immutable source revision, then flush that document before
@@ -5087,6 +5248,7 @@ export class StaticDeltaProjector {
       ? state?.objectDocumentIds ?? [descriptor.documentId]
       : state?.connectionDocumentIds ?? [descriptor.documentId]
     const currentDocumentId = this.currentOverlayDocumentIds.get(workspace)?.[kind]
+    if (this.deferUntilOrdered(descriptor, kind, snapshot, orderedIds, currentDocumentId)) return
     if (currentDocumentId && currentDocumentId !== descriptor.documentId) {
       return this.forwardHistoricalOverlay(
         descriptor, kind, snapshot, sourceRevision, orderedIds, currentDocumentId, state,
@@ -5520,7 +5682,7 @@ export class StaticDeltaProjector {
       // is rerun once the current head's pass has settled its batches, and
       // lands here; its base advances here, to the CANDIDATE that forward
       // recorded — never to this snapshot, which may hold a value written
-      // with no batch id (the model-epoch forwarder's) that nothing carried:
+      // with no batch id (an AI write, `ai/core/modelOps.ts`) that nothing carried:
       // folded into the base, no later write would carry it. Not covered,
       // both only after a LOST acknowledgement: a pass that reads the base
       // BEFORE the current head's pass has projected the forward's write
@@ -5556,6 +5718,7 @@ export class StaticDeltaProjector {
     // won would be served over it).
     const base = segment?.base as Record<string, ObjectInput | ConnectionInput> | undefined
     const servedBySegment = segment?.served as Record<string, ObjectInput | ConnectionInput> | undefined
+    const epochBases = segment?.epochBases ?? {}
     if (!base || !servedBySegment) {
       const checkpoint = await overlayDocumentProjectionCheckpoint(
         this.db, descriptor, descriptor.documentId,
@@ -5631,10 +5794,38 @@ export class StaticDeltaProjector {
     // serialised, an entity whose keys are in another order read as changed and
     // was forwarded, and an array of records (`tags`) that had not moved read
     // as a conflict.
-    const changedEntityIds = Object.keys(collectionSnapshot).filter((entityId) => (
-      metaFingerprint(base[entityId]) !== metaFingerprint(collectionSnapshot[entityId])
+    const changedFrom = (from: Record<string, unknown>) => Object.keys(collectionSnapshot).filter((entityId) => (
+      metaFingerprint(from[entityId]) !== metaFingerprint(collectionSnapshot[entityId])
         || Object.keys(sourceConflicts.get(entityId) ?? {}).length > 0
     ))
+    const changedEntityIds = changedFrom(base)
+    // A protocol-v1 head that holds nothing its base does not (one
+    // merely loaded again) forwards nothing, and its per-revision id is this
+    // pass's own: nobody asks for it. So neither a ledger nor a write into the
+    // current head. Ledgered, a stop before that write left a `forwarding` row
+    // that no restart took up, since the queue row was already settled, and it
+    // kept the segment and every later one out of the baseline compaction.
+    // Any doubt (`lockedBaseOfNothingToForward`) goes on below, as before.
+    if (!declaredBatchIds.length && !changedEntityIds.length) {
+      let settled = false
+      const committed = await this.transactionOnly(descriptor, async (tx) => {
+        const locked = await lockedBaseOfNothingToForward(
+          tx, descriptor, kind, descriptor.documentId, sourceRevision, sourceBatchIds,
+        )
+        if (!locked || changedFrom(locked.base).length) return
+        // The same values, at this revision: once, as the forward does, so that
+        // a pass sampled at an earlier revision (another server's) cannot move
+        // the base back.
+        if (!locked.atRevision) await settleOverlaySegmentForwardBase(
+          tx, descriptor, kind, descriptor.documentId, sourceRevision, collectionSnapshot,
+        )
+        await this.settleQueueRow(tx, descriptor, sourceRevision)
+        settled = true
+      })
+      // A quiet refusal (ownership, mutex, authority) ends the pass, as it
+      // does for the forward's own ledger.
+      if (!committed || settled) return
+    }
     // an entity no listed segment holds may be served by the
     // static BASELINE, where a baseline compaction folded it: that is its
     // current value, the side of the merge a newer folded field lives on.
@@ -5718,7 +5909,12 @@ export class StaticDeltaProjector {
         const explicitConflictPaths = Object.keys(automergeConflicts)
         if (JSON.stringify(baseValue) === JSON.stringify(historicalValue)
           && !explicitConflictPaths.length) continue
-        const currentValue = before ?? canonicalJson(servedElsewhere.get(entityId))
+        // Served by no segment and by no baseline row, yet the
+        // model-epoch forwarder copied it here from the frozen base SHARD, which
+        // this pass does not read, or the clear repair from what was served
+        // (`recordEpochForwardEntityBases`): that value is what is served, not
+        // a deletion. Those are tombstones, skipped above.
+        const currentValue = before ?? canonicalJson(servedElsewhere.get(entityId) ?? epochBases[entityId])
         const merged = threeWayMergeOverlayEntity(baseValue, historicalValue, currentValue)
         const conflictPaths = [...new Set([...merged.conflicts, ...explicitConflictPaths])]
         const forwardedValue = preserveCurrentConflictPaths(
@@ -5779,8 +5975,10 @@ export class StaticDeltaProjector {
       this.assertPassCurrent()
       // The head moved (a rotation) since this pass chose it: nothing is
       // written into a head just retired, where this entity written whole would
-      // meet the new head's as two unrelated creations. The row stays owed and
-      // the pass runs again (pending until then: the trigger is coalesced).
+      // meet the new head's as two unrelated creations. The pass runs again
+      // once the coalesced trigger fires; a stop before that leaves it to the
+      // recovery, which reruns it only if its queue row is owed (a late
+      // write's save made it so, a mere load did not).
       const currentUrl = readMetaUrl(metaHandle.doc(), kind === 'object' ? 'editsObjectShardUrl' : 'editsConnectionShardUrl')
       if (currentUrl && documentIdOf(currentUrl) !== currentDocumentId) {
         if (handle) this.trigger(descriptor, handle)
@@ -5997,7 +6195,17 @@ export class StaticDeltaProjector {
         return {
           documentId: target.documentId,
           doc: () => target.doc(),
-          change: (callback, message) => { target.change((doc: unknown) => callback(doc as Record<string, unknown>), { message }) },
+          change: (callback, message) => {
+            target.change((doc: unknown) => {
+              callback(doc as Record<string, unknown>)
+              // In the SAME change as the values: her own batch may be settled
+              // already (an edit parked on a decision), and the head be retired
+              // before its pass. None on a protocol-v1 head, as in
+              // `modelEpochForwarder.ts` (`declaredBatchIds`).
+              const head = doc as ObjectOverlayLike & ConnectionOverlayLike
+              if (overlayBatchIds(head).length > 0) addForwardedBatchIdsInPlace(head, [clearRepairBatchId(retired.documentId)])
+            }, { message })
+          },
         }
       },
       // What is served for an entity the write head lacks: the listed
@@ -6027,6 +6235,9 @@ export class StaticDeltaProjector {
         const state = this.overlayState.get(workspace)
         return (kind === 'object' ? state?.deletedObjectIds : state?.deletedConnectionIds) ?? new Set<string>()
       },
+      recordBases: (served) => this.transactionOnly(descriptor, async (tx) => {
+        await recordEpochForwardEntityBases(tx, key, kind, currentDocumentId, served)
+      }),
       mayWrite: () => !this.stopped && this.ownsWorkspace(descriptor)
         && this.currentOverlayDocumentIds.get(workspace)?.[kind] === currentDocumentId
         && this.passMayWrite(),
@@ -9786,6 +9997,64 @@ export class StaticDeltaProjector {
   }
 
   /**
+   * The overlay state is known but its order does not hold this
+   * segment YET. A segment is named in ModelMeta, then registered and queued
+   * (an import, a merge), and nothing orders its pass after the ModelMeta's.
+   * Such a pass acknowledged for good an edit no row serves: with no current
+   * head it found no row to write, and with another one it forwarded with no
+   * base. So it DEFERS, the row still owed, when:
+   *  - the live ModelMeta names the segment: the pass that installs that
+   *    order is due; or it cannot be read now (not in the Repo, still loading),
+   *    so nothing says it does not; or
+   *  - no current head is known and the segment holds an entity: there is
+   *    nowhere to serve it from, nor to forward it to.
+   * Any other absent segment (unlisted by a fold, orphaned beside a current
+   * head, empty) goes on as before.
+   *
+   * Re-run by the next ModelMeta pass (`retriggerOverlaysAwaitingMeta`) or the
+   * recovery tick. It does not ask for that pass, as `deferUntilMetaState`
+   * does: the two would re-trigger each other for ever on a segment the
+   * ModelMeta never names.
+   */
+  private deferUntilOrdered(
+    descriptor: StaticDocumentDescriptor,
+    kind: 'object' | 'connection',
+    snapshot: ObjectOverlayLike | ConnectionOverlayLike,
+    orderedIds: readonly string[],
+    currentDocumentId: string | undefined,
+  ): boolean {
+    const workspace = keyOf(descriptor)
+    if (orderedIds.includes(descriptor.documentId)) {
+      this.overlaysAwaitingMeta.get(workspace)?.delete(descriptor.documentId)
+      return false
+    }
+    const meta = [...this.descriptors.values()].find((candidate) => (
+      candidate.kind === 'model-meta' && keyOf(candidate) === workspace
+    ))
+    if (!meta) return false
+    // Not attached (yet, or since a replacement): the Repo may hold it all the same.
+    const metaHandle = this.listened.get(meta.documentId)?.handle
+      ?? this.repo.synchronizer.docSynchronizers[meta.documentId as DocumentId]?.query.handle
+    const named = metaHandle && this.contentLoaded(metaHandle) ? metaHandle.doc() : undefined
+    const object = kind === 'object'
+    const mayBeNamed = !named || Boolean([
+      readMetaUrl(named, object ? 'editsObjectShardUrl' : 'editsConnectionShardUrl'),
+      ...(readMetaUrls(named, object ? 'editsObjectShardUrls' : 'editsConnectionShardUrls') ?? []),
+    ].some((url) => url && documentIdOf(url) === descriptor.documentId))
+    const entities = object ? (snapshot as ObjectOverlayLike).objects : (snapshot as ConnectionOverlayLike).connections
+    if (!mayBeNamed && (currentDocumentId || Object.keys(entities ?? {}).length === 0)) return false
+    let awaiting = this.overlaysAwaitingMeta.get(workspace)
+    if (!awaiting) {
+      awaiting = new Map()
+      this.overlaysAwaitingMeta.set(workspace, awaiting)
+    }
+    const now = Date.now()
+    if (!awaiting.has(descriptor.documentId)) awaiting.set(descriptor.documentId, now)
+    this.warnOverlayDeferred(descriptor, awaiting, now, Boolean(metaHandle))
+    return true
+  }
+
+  /**
    * The deferral is otherwise INVISIBLE: the overlay row stays pending, the
    * recovery tick re-triggers it every reload, it defers again, and nothing
    * says why, for as long as the ModelMeta document never becomes resident
@@ -10027,15 +10296,24 @@ export class StaticDeltaProjector {
     if (sourceRevision <= 0) return Promise.resolve()
     return this.transactionOnly(descriptor, async (tx) => {
       await action?.(tx)
-      await tx.query(
-        `UPDATE read_model_static_document_queue
-         SET projected_revision = GREATEST(projected_revision, $4),
-             projected_at = now()
-         WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
-        [descriptor.landscapeId, descriptor.versionId, descriptor.documentId, sourceRevision],
-      )
-      await this.recordPassWatermark(tx, descriptor, sourceRevision)
+      await this.settleQueueRow(tx, descriptor, sourceRevision)
     }).then(() => undefined)
+  }
+
+  /** The acknowledgement itself, in the caller's transaction. */
+  private async settleQueueRow(
+    tx: Queryable,
+    descriptor: StaticDocumentDescriptor,
+    sourceRevision: number,
+  ): Promise<void> {
+    await tx.query(
+      `UPDATE read_model_static_document_queue
+       SET projected_revision = GREATEST(projected_revision, $4),
+           projected_at = now()
+       WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+      [descriptor.landscapeId, descriptor.versionId, descriptor.documentId, sourceRevision],
+    )
+    await this.recordPassWatermark(tx, descriptor, sourceRevision)
   }
 
   /** Resolves `true` only when the transaction COMMITTED; `false` for each

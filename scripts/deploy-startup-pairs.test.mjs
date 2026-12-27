@@ -314,7 +314,7 @@ describe('G6 — the delivered compose can start and can serve', () => {
     // It carries SYNC_CELL_OWNERSHIP=on from the shared anchor and no advertise
     // URL, but it is not a cell; counting it would be a false positive.
     assert.equal(isSyncCell(entry[1].services['global-gc-worker']), false)
-    assert.equal(services.filter(([, service]) => isOwnerAwareRouter(service)).length, 1)
+    assert.deepEqual(services.filter(([, service]) => isOwnerAwareRouter(service)).map(([name]) => name).sort(), ['sync-ws-router', 'sync-ws-router-b'])
     // ...and it IS the maintenance worker, which is what makes the runbook rule
     // non-vacuous. Without a single such service the rule's loop never runs and
     // every deployment passes it for the wrong reason.
@@ -336,7 +336,8 @@ describe('G6 — the delivered compose can start and can serve', () => {
     assert.ok(config, 'compose.maplespire.yml must be resolved as a standalone deployment')
     assert.deepEqual(Object.entries(config.services).filter(([, service]) => isSyncCell(service))
       .map(([name]) => name).sort(), ['api', 'api-b'])
-    assert.equal(isOwnerAwareRouter(config.services['sync-ws-router']), true)
+    assert.deepEqual(Object.entries(config.services).filter(([, service]) => isOwnerAwareRouter(service))
+      .map(([name]) => name).sort(), ['sync-ws-router', 'sync-ws-router-b'])
     assert.deepEqual(startupPairFindings(config), [])
   })
 
@@ -355,8 +356,9 @@ describe('G6 — the delivered compose can start and can serve', () => {
             const config = clone(original)
             const routers = Object.entries(config.services).filter(([, service]) => isOwnerAwareRouter(service))
             const cells = Object.entries(config.services).filter(([, service]) => isSyncCell(service))
-            assert.equal(routers.length, 1); assert.ok(cells.length >= 2)
-            const [routerName, router] = routers[0]
+            assert.equal(routers.length, 2); assert.ok(cells.length >= 2)
+            // The mutant is one router's alone: the other one must not hide it.
+            const [routerName, router] = routers.at(-1)
             const [cellName, cell] = cells.at(-1)
             assert.ok(set(env(router)[knob])); assert.equal(env(router)[knob], env(cell)[knob])
             if (mutation === 'router-label') {
@@ -370,7 +372,7 @@ describe('G6 — the delivered compose can start and can serve', () => {
             }
             const findings = startupPairFindings(config).filter((finding) => finding.rule === rule)
             assert.deepEqual(findings.map((finding) => finding.service).sort(),
-              (mutation === 'cell-different' ? [`${routerName} vs ${cellName}`]
+              (mutation === 'cell-different' ? routers.map(([name]) => `${name} vs ${cellName}`)
                 : cells.map(([name]) => `${routerName} vs ${name}`)).sort())
           })
         }
@@ -385,7 +387,7 @@ describe('G6 — the delivered compose can start and can serve', () => {
         assert.ok(base)
         const routers = Object.entries(base.services).filter(([, service]) => isOwnerAwareRouter(service))
         const cells = Object.entries(base.services).filter(([, service]) => isSyncCell(service))
-        assert.equal(routers.length, 1)
+        assert.equal(routers.length, 2)
         assert.ok(cells.length >= 2)
         const participants = [...routers, ...cells].map(([name]) => name)
         const services = Object.fromEntries(participants.map((name) =>
@@ -399,7 +401,7 @@ describe('G6 — the delivered compose can start and can serve', () => {
         assert.deepEqual(startupPairFindings(placed).filter((finding) => finding.rule === 'placement-shadow-only')
           .map((finding) => finding.service).sort(), participants.sort())
 
-        const [routerName] = routers[0]
+        const [routerName] = routers.at(-1)
         const [cellName] = cells.at(-1)
         for (const mutation of ['router-shadow', 'router-label', 'cell-shadow']) {
           const config = clone(placed)
@@ -412,11 +414,11 @@ describe('G6 — the delivered compose can start and can serve', () => {
             delete config.services[routerName].environment.SYNC_CELL_PLACEMENT_MODE
           }
           assert.deepEqual(parity(config).map((finding) => finding.service).sort(),
-            (mutation === 'cell-shadow' ? [`${routerName} vs ${cellName}`]
+            (mutation === 'cell-shadow' ? routers.map(([name]) => `${name} vs ${cellName}`)
               : cells.map(([name]) => `${routerName} vs ${name}`)).sort())
         }
         const shadow = clone(base)
-        shadow.services[routerName].environment.SYNC_CELL_PLACEMENT_MODE = 'shadow'
+        for (const [name] of routers) shadow.services[name].environment.SYNC_CELL_PLACEMENT_MODE = 'shadow'
         for (const [name] of cells) delete shadow.services[name].environment.SYNC_CELL_PLACEMENT_MODE
         assert.deepEqual(parity(shadow), [])
         assert.deepEqual(startupPairFindings(shadow), [])
@@ -463,13 +465,13 @@ describe('G6 — the delivered compose can start and can serve', () => {
       // A real Compose overlay exercises the shipped anchors and router block.
       // config performs no deployment and binds no ports.
       const config = resolveCompose(MAPLESPIRE_COMPOSE, {}, {
-        services: Object.fromEntries(['api', 'api-b', 'sync-ws-router'].map(name => [name, {
+        services: Object.fromEntries(['api', 'api-b', 'sync-ws-router', 'sync-ws-router-b'].map(name => [name, {
           environment: { SYNC_CELL_PARTITION_COUNT: '2', SYNC_CELL_MULTI_PARTITION: 'on' },
         }])),
       })
       const consumers = Object.entries(config.services)
         .filter(([, service]) => isSyncCell(service) || isOwnerAwareRouter(service))
-      assert.deepEqual(consumers.map(([name]) => name).sort(), ['api', 'api-b', 'sync-ws-router'])
+      assert.deepEqual(consumers.map(([name]) => name).sort(), ['api', 'api-b', 'sync-ws-router', 'sync-ws-router-b'])
       for (const [name, service] of consumers) {
         assert.equal(env(service).SYNC_CELL_PARTITION_COUNT, '2', name)
         assert.equal(env(service).SYNC_CELL_MULTI_PARTITION, 'on', name)
@@ -481,7 +483,7 @@ describe('G6 — the delivered compose can start and can serve', () => {
       assert.deepEqual(startupPairFindings(raised()), [])
     })
 
-    for (const name of ['api', 'api-b', 'sync-ws-router']) {
+    for (const name of ['api', 'api-b', 'sync-ws-router', 'sync-ws-router-b']) {
       it(`refuses a missing opt-in on ${name} alone`, () => {
         const config = raised()
         delete config.services[name].environment.SYNC_CELL_MULTI_PARTITION
@@ -576,7 +578,7 @@ describe('G6 — the delivered compose can start and can serve', () => {
           .filter((finding) => finding.rule === 'multi-partition-opt-in')
           .map((finding) => finding.service)
           .sort(),
-        ['sync-cell-a', 'sync-cell-b', 'sync-cell-c', 'sync-ws-router'],
+        ['sync-cell-a', 'sync-cell-b', 'sync-cell-c', 'sync-ws-router', 'sync-ws-router-b'],
       )
     })
 

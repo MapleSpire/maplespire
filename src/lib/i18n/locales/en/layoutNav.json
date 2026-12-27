@@ -316,6 +316,7 @@
         }
       },
       "shape": {
+        "auto": "Automatic",
         "curved": "Curved",
         "straight": "Straight"
       },
@@ -407,7 +408,7 @@
         "readOnlyMode": "Read-only mode",
         "preventAccidentalEdits": "Prevent accidental edits",
         "defaultConnectionShape": "Default connection shape",
-        "defaultShapeHint": "Applied to newly created connections. Existing ones keep their shape.",
+        "defaultShapeHint": "For new connections, and for every connection at the next Auto-layout. Automatic: Auto-layout chooses the shape of each line.",
         "diagramSkin": "Diagram skin",
         "defaultSkinOption": "Default ({{name}})",
         "cleanSkinFallback": "Clean",

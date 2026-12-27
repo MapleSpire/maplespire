@@ -16,11 +16,12 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { useModelStore } from './modelStore'
 import { useUIStore } from './uiStore'
 import { filterAndMergeDiagramData, resolveConnectionFor3d } from '../lib/viewLayouts'
+import { resolveConnectionRouting } from '../lib/diagrams/lowerRouting'
 import type { C4Object, Connection, Diagram, Group } from '../types'
 
 // The 2D/3D placement contract (user requirement): the MODEL is shared, the
 // VISUAL layer is per-mode. Edits made on the 3D board write ONLY the 3D layer
-// (diagram.layouts3d + Connection `*3d` twins) — after fork-on-first-3D-edit
+// (diagram.layouts3d + the `*3d` twins of the diagram's routes) — after fork-on-first-3D-edit
 // snapshots the whole diagram — and 2D edits never rearrange a forked 3D scene.
 // "Align 3D with 2D" (resetDiagram3dLayout) drops the fork entirely.
 
@@ -40,8 +41,14 @@ function group(id: string, objectIds: string[]): Group {
 function currentDiagram(): Diagram {
   return useModelStore.getState().diagrams.find((d) => d.id === 'd1')!
 }
+/** The connection with the route of the OPEN diagram: routing fields are the
+ * diagram's, whatever the shared connection carries. */
 function connection(id: string): Connection {
-  return useModelStore.getState().connections.find((c) => c.id === id)!
+  const { connections, diagrams, currentDiagramId } = useModelStore.getState()
+  return resolveConnectionRouting(
+    connections.find((c) => c.id === id)!,
+    diagrams.find((d) => d.id === currentDiagramId)!.lowerRouting,
+  )
 }
 
 beforeEach(() => {
@@ -83,9 +90,13 @@ describe('fork-on-first-3D-edit', () => {
     expect(d.layouts3d!.A.position).toEqual({ x: 111, y: 222 })
     expect(d.layouts3d!.B.position).toEqual({ x: 400, y: 0 })
     expect(d.layouts3d!.g1.position).toEqual({ x: 10, y: 10 })
-    // The fork also stamped the connection's routing into the 3D twins
-    expect(connection('c1').waypoints3d).toEqual([{ x: 5, y: 5 }])
-    expect(connection('c1').labelPosition3d).toBe(0.4)
+    // Moving a shape writes no route; the board's line is frozen by the first
+    // 2D edit of that line instead.
+    expect(d.lowerRouting).toBeUndefined()
+    useUIStore.setState({ canvasViewMode: '2d' })
+    useModelStore.getState().updateConnection('c1', { waypoints: [{ x: 6, y: 6 }], labelPosition: 0.9 })
+    expect(resolveConnectionFor3d(connection('c1'))).toMatchObject({ waypoints: [{ x: 5, y: 5 }], labelPosition: 0.4 })
+    expect(connection('c1')).toMatchObject({ waypoints: [{ x: 6, y: 6 }], labelPosition: 0.9 })
   })
 
   it('post-fork 2D edits do not move the 3D arrangement (and vice versa)', () => {
@@ -140,9 +151,9 @@ describe('fork-on-first-3D-edit', () => {
     expect(filteredObjects.find((o) => o.id === 'C')!.position).toEqual({ x: 50, y: 60 })
   })
 
-  it('a second forked diagram does not restamp a connection that already has 3D routing', () => {
+  it('a second forked diagram does not inherit, nor touch, the 3D route of the first', () => {
     useUIStore.setState({ canvasViewMode: '3d' })
-    useModelStore.getState().moveObject('A', { x: 1, y: 1 }) // forks d1, stamps c1
+    useModelStore.getState().moveObject('A', { x: 1, y: 1 }) // forks d1
     useModelStore.getState().updateConnection('c1', { waypoints: [{ x: 77, y: 77 }] }) // 3D-only bend
 
     // Second diagram shares c1; fork it via a 3D edit there.
@@ -155,6 +166,8 @@ describe('fork-on-first-3D-edit', () => {
     }))
     useModelStore.getState().moveObject('B', { x: 2, y: 2 })
 
+    expect(resolveConnectionFor3d(connection('c1')).waypoints).toEqual([{ x: 5, y: 5 }]) // d2 has its own
+    useModelStore.setState({ currentDiagramId: 'd1' })
     expect(connection('c1').waypoints3d).toEqual([{ x: 77, y: 77 }]) // survives d2's fork
     expect(connection('c1').waypoints).toEqual([{ x: 5, y: 5 }]) // 2D untouched
   })

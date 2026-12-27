@@ -22,28 +22,17 @@ import { getElk, type ElkNode } from './elkClient'
 import { rootOptions, type Strategy } from './elkConfig'
 import {
   analyzeGraphComplexity,
-  boundaryGroupsOf,
   buildLayoutGraph,
-  contentBounds,
-  deriveGroupBoxes,
   groupPadding,
-  groupTextBands,
   layeringEdges,
-  measureLaidOut,
-  modelGroupBoundaries,
   nestGroups,
-  packIsolatedBelow,
-  repairRoute,
   snapAlignBoxes,
   splitIsolatedNodes,
-  type LaidEdge,
   type LayoutContext,
   type LayoutSolution,
-  type ConnPatch,
 } from '../graph'
-import { assignAnchors } from '../ports'
+import { completeBoxes, routeAndScore } from '../solution'
 import type { Box } from '../geometry'
-import { groupHeaderBandHeight, headerTextWidth, GROUP_STD_PAD_TOP, type BoundaryBox, type Rect } from '../metrics'
 
 // Group padding comes from graph.ts `groupPadding`, shared with the custom engine:
 // standard (non-parent) groups reserve GROUP_STD_PAD_TOP on top for the icon + title
@@ -91,7 +80,6 @@ export async function layoutDiagramElk(
   if (nodes.length === 0) return null
 
   const nodeSet = new Set(nodes.map((n) => n.id))
-  const boundaries = boundaryGroupsOf(diagram, ctx.groups, nodeSet)
   const nesting = nestGroups(diagram, ctx.groups, nodeSet, ctx.groupDepths)
 
   // Degree-0 nodes leave the ELK graph and get grid-packed below the wired content
@@ -107,10 +95,6 @@ export async function layoutDiagramElk(
   const { connected, isolated } = splitIsolatedNodes(nodes, edges, groupedIds)
 
   // Build the ELK graph.
-  // Per-group header geometry, mirroring the canvas exactly: the reserved top-band
-  // height (centered identity stack) and the widest header line (for the masking band).
-  const groupHeaderH = new Map(ctx.groups.map((g) => [g.id, groupHeaderBandHeight(g)]))
-  const groupHeaderW = new Map(ctx.groups.map((g) => [g.id, headerTextWidth(g.name, g.type, g.description)]))
   const groupById = new Map(ctx.groups.map((g) => [g.id, g]))
   // Every group is a compound — boundaries, model-level groups ("Cloud", "Big Bank
   // plc") and the nodes of a deployment view — NESTED the way their membership nests,
@@ -161,7 +145,6 @@ export async function layoutDiagramElk(
 
   // ── map node positions to world coordinates ─────────────────────────────────
   const objectBoxes = new Map<string, Box>()
-  const groupBoxes = new Map<string, Box>()
   if (rootChildren.length > 0) {
     const graph: ElkNode = {
       id: 'root',
@@ -198,32 +181,11 @@ export async function layoutDiagramElk(
     snapAlignBoxes(objectBoxes, (id) => nesting.compoundOf.get(id) ?? '__root')
   }
 
-  // Whole pixels, then every group box from its members, by the rules the canvas
-  // draws it with (graph.ts deriveGroupBoxes), shared with the custom engine.
-  // ELK's own compound box is fractional (members 30.5px in, width 245.5) and,
-  // rounded apart from its members, came back a pixel off on re-import whenever a
-  // strategy with fractional offsets won (roundTrip.test: no-views Containers-2
-  // -54,-95 vs -55,-95; big-bank SystemLandscape -54,-23 vs -54,-24).
-  for (const b of objectBoxes.values()) {
-    b.x = Math.round(b.x)
-    b.y = Math.round(b.y)
-  }
-  // Every group with a member on the diagram gets a box — a one-member model group
-  // too. The legacy two-member rule left it out of the result, so the canvas kept
-  // drawing its PRE-layout box (imported groups are autoSize:false) around a member
-  // that had moved: 12 of 13 deployment nodes on big-bank LiveDeployment.
-  for (const [gid, box] of deriveGroupBoxes(nesting, ctx.groups, objectBoxes)) groupBoxes.set(gid, box)
-
-  // The isolated field: a uniform grid below the wired content, sized so the whole
-  // page approaches the 1.6 target aspect. Grid boxes join objectBoxes so routing
-  // obstacles, persisted layouts and metrics all see them.
-  if (isolated.length > 0) {
-    packIsolatedBelow(isolated, contentBounds(objectBoxes, groupBoxes), objectBoxes)
-  }
+  const placed = completeBoxes(ctx, nesting, isolated, edges, objectBoxes)
   if (objectBoxes.size === 0) return null
 
   const placementKey = placements
-    ? [...objectBoxes, ...groupBoxes]
+    ? [...objectBoxes, ...placed.groupBoxes]
         .map(([id, b]) => `${id}:${b.x},${b.y},${b.width},${b.height}`)
         .sort()
         .join('|')
@@ -231,90 +193,9 @@ export async function layoutDiagramElk(
   const routed = placements?.get(placementKey)
   if (routed) return { ...routed, source: strategy.id }
 
-  // ── edges: curved, with faithful obstacle-avoidance routing ─────────────────
-  // ELK gives the (excellent) node placement + boundaries; we draw curved edges
-  // the canvas can reproduce exactly and route them around third-party nodes.
-  const labelById = new Map<string, string>()
-  for (const c of ctx.connections) if (c.label) labelById.set(c.id, c.label)
-
-  const allRects: Rect[] = [...objectBoxes].map(([id, b]) => ({ id, ...b }))
-  const obstaclesFor = (fromId: string, toId: string) => allRects.filter((r) => r.id !== fromId && r.id !== toId)
-
-  // Distribute endpoints across the 12 anchor ports BEFORE routing — exactly like
-  // the custom engine and measureDiagram do. This (a) fans hub edges across the
-  // border instead of spraying from one point, and (b) makes the geometry we score
-  // here identical to what the canvas/measureDiagram later re-derives from the same
-  // positions, so the candidate ELK chooses is the candidate the canvas draws.
-  const realEdges = edges.filter((e) => e.real)
-  const anchors = assignAnchors(
-    objectBoxes,
-    realEdges.map((e) => ({ id: e.id, fromId: e.fromId, toId: e.toId })),
-  )
-
-  // Boundary descriptors (with their reserved top header bands) — computed BEFORE
-  // routing so the soft zones can steer detours clear of the group's centered header,
-  // as `measureDiagram` does on the persisted state. Deliberately NOT identical to
-  // it: candidates are also scored on the MODEL-level groups (modelGroupBoundaries),
-  // which measureDiagram leaves out because imported deployment views overlap by
-  // design — see that function's note.
-  const boundaryDescs: BoundaryBox[] = boundaries
-    .map((b) => {
-      const box = groupBoxes.get(b.id)
-      return box
-        ? {
-            ...box,
-            memberIds: new Set(b.memberIds),
-            headerBandHeight: groupHeaderH.get(b.id) ?? GROUP_STD_PAD_TOP,
-            headerTextWidth: groupHeaderW.get(b.id) ?? 0,
-          }
-        : null
-    })
-    .filter((b): b is NonNullable<typeof b> => b !== null)
-  boundaryDescs.push(...modelGroupBoundaries(diagram, ctx.groups, (id) => groupBoxes.get(id)))
-  const softZones = groupTextBands(boundaryDescs)
-
-  const laid: LaidEdge[] = []
-  const connPatches: Record<string, ConnPatch> = {}
-  for (const e of edges) {
-    const fromBox = objectBoxes.get(e.fromId)
-    const toBox = objectBoxes.get(e.toId)
-    if (!fromBox || !toBox) continue
-    if (e.real) {
-      const a = anchors.get(e.id)
-      const locked = a?.fromAnchor !== undefined || a?.toAnchor !== undefined
-      const style = { shape: 'curved' as const, fromAnchor: a?.fromAnchor, toAnchor: a?.toAnchor, lockedToAnchors: locked }
-      const wp = repairRoute(fromBox, toBox, style, obstaclesFor(e.fromId, e.toId), softZones)
-      laid.push({ id: e.id, fromId: e.fromId, toId: e.toId, real: true, waypoints: wp, ...style })
-      connPatches[e.id] = { waypoints: wp.length ? wp : undefined, fromAnchor: a?.fromAnchor, toAnchor: a?.toAnchor, lockedToAnchors: locked, shape: 'curved' }
-    } else {
-      const wp = repairRoute(fromBox, toBox, { shape: 'curved' }, obstaclesFor(e.fromId, e.toId), softZones)
-      laid.push({ id: e.id, fromId: e.fromId, toId: e.toId, real: false, waypoints: wp, shape: 'curved' })
-    }
-  }
-
-  const { edgeGeoms, metrics, labelPlacements } = measureLaidOut(objectBoxes, laid, labelById, boundaryDescs)
-  // Persist the de-collided label positions onto the connections so the canvas draws
-  // each label exactly where the metric scored it (clear of other labels/nodes).
-  for (const [id, pl] of labelPlacements) {
-    const patch = connPatches[id]
-    if (patch) {
-      patch.labelPosition = pl.t
-      patch.labelOffset = pl.offset
-    }
-  }
-
-  const layouts: LayoutSolution['layouts'] = {}
-  for (const [id, b] of objectBoxes) {
-    layouts[id] = { position: { x: Math.round(b.x), y: Math.round(b.y) }, size: { width: b.width, height: b.height } }
-  }
-  for (const [id, b] of groupBoxes) {
-    layouts[id] = {
-      position: { x: Math.round(b.x), y: Math.round(b.y) },
-      size: { width: Math.round(b.width), height: Math.round(b.height) },
-    }
-  }
-
-  const solution: LayoutSolution = { source: strategy.id, layouts, connPatches, edgeGeoms, metrics }
+  // ELK gives the (excellent) node placement + boundaries; its own routes attach
+  // anywhere on a border, which a Connection cannot express, so router.ts draws them.
+  const solution = routeAndScore(diagram, ctx, edges, objectBoxes, placed, strategy.id)
   placements?.set(placementKey, solution)
   return solution
 }

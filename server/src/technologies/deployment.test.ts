@@ -45,7 +45,7 @@ describe('technology asset production deployment', () => {
     expect(nginx).toContain('location = /mcp')
     expect(nginx).toContain('location ^~ /.well-known/oauth-')
     expect(nginx).toContain('proxy_buffering off')
-    expect(nginx).toContain('proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT}')
+    expect(nginx).toContain('proxy_pass http://edge_http')
     expect(nginx).toContain('location = /automerge')
     expect(nginx).toContain('proxy_set_header Upgrade $http_upgrade')
     expect(nginx).toContain('try_files $uri $uri/ /index.html')

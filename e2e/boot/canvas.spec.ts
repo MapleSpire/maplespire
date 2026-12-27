@@ -16,6 +16,10 @@
 import { test, expect } from '@playwright/test'
 import {
   enterBootApp,
+  enterBootAppSignedIn,
+  selectShapeById,
+  reloadSignedInBootApp,
+  signedInServerObject,
   reloadBootApp,
   clickShapeOnCanvas,
   clickConnectionOnCanvas,
@@ -25,6 +29,8 @@ import {
   storeConnection,
   shapeScreenCenter,
   currentDiagramId,
+  serverDiagramRoute,
+  storeDiagramRoute,
   diagramRenderObjectIds,
   dragNewShapeToCanvas,
   dragExistingShapeToCanvas,
@@ -43,6 +49,13 @@ import {
 // source) — so a pass cannot be a false positive (in-memory only). A different on-screen
 // shape is used per test.
 
+// The status picker is read by its English label; without this the app follows the
+// browser's language.
+test.use({ locale: 'en-US' })
+
+/** A new dev-login identity administers its own empty workspace and organization. */
+const freshUser = () => `e2e-canvas-${Date.now()}@example.com`
+
 test.describe('canvas — update an in-diagram shape', () => {
   test('edit name + description, persists across a reload', async ({ page }) => {
     await enterBootApp(page)
@@ -59,45 +72,86 @@ test.describe('canvas — update an in-diagram shape', () => {
 
     // Durable: the edit reaches the server read model (overlay → WS sync → projector).
     await expect.poll(async () => (await serverObject(page, id))?.name, { timeout: 30_000 }).toBe(newName)
-    expect((await serverObject(page, id))?.description).toBe(newDesc)
+    // The panel's compact field is `shortDescription`; `description` is the detailed one.
+    expect((await serverObject(page, id))?.shortDescription).toBe(newDesc)
 
     // Reload → still on the server AND rehydrated into the windowed store (UI reads it back).
     await reloadBootApp(page)
     expect((await serverObject(page, id))?.name).toBe(newName)
+    expect((await serverObject(page, id))?.shortDescription).toBe(newDesc)
     await expect.poll(async () => (await storeObject(page, id))?.name, { timeout: 15_000 }).toBe(newName)
-    expect((await storeObject(page, id))?.description).toBe(newDesc)
+    expect((await storeObject(page, id))?.shortDescription).toBe(newDesc)
   })
 
-  test('change status + add a tag, persist across a reload', async ({ page }) => {
+  test('change status, persists across a reload', async ({ page }) => {
     await enterBootApp(page)
     const id = await clickShapeOnCanvas(page, 5) // a DIFFERENT shape than the previous test
     await expect(page.getByTestId('object-name')).toBeVisible()
+    // Pick a status the shape does not already have on a fresh seed or a re-run.
+    const next = (await storeObject(page, id))?.status === 'down' ? 'live' : 'down'
+    const label = next === 'down' ? 'Down' : 'Live'
 
-    // Status → "Hors service" (down) via the real StatusPicker dropdown.
+    // Status via the real StatusPicker dropdown.
     await page.getByTestId('status-trigger').click()
-    await page.getByTestId('status-option-down').click()
-    await expect(page.getByTestId('status-trigger')).toContainText('Hors service')
+    await page.getByTestId(`status-option-${next}`).click()
+    await expect(page.getByTestId('status-trigger')).toContainText(label)
 
-    // Add a unique tag via the real TagPicker (type + Enter creates it).
+    await expect.poll(async () => (await serverObject(page, id))?.status, { timeout: 30_000 }).toBe(next)
+
+    await reloadBootApp(page)
+    expect((await serverObject(page, id))?.status).toBe(next)
+    await expect.poll(async () => (await storeObject(page, id))?.status, { timeout: 15_000 }).toBe(next)
+  })
+
+  test('add a tag, persists across a reload', async ({ page }) => {
+    // The tag catalog belongs to an organization, hence the sign-in.
+    await enterBootAppSignedIn(page, freshUser())
+    // A tag lives in a catalog group and a new organization has none: create one
+    // from the bottom bar.
+    const groupName = 'e2e-group-' + Date.now()
+    await page.getByTestId('bottom-tab-tags').click()
+    await page.getByTestId('tag-new-group').click()
+    const dialog = page.getByTestId('perspective-new-group')
+    await dialog.getByTestId('perspective-new-group-name').fill(groupName)
+    await dialog.locator('button[type="submit"]').click()
+    await expect(dialog).toBeHidden()
+    const id = await dragNewShapeToCanvas(page, 'system')
+    await expect(page.getByTestId('object-name')).toBeVisible()
+
+    // Add a unique tag via the real TagPicker: create it in a catalog group, then
+    // commit the basket.
     const tag = 'e2e-tag-' + Date.now()
     await page.getByTestId('tag-add').click()
-    await page.getByTestId('tag-input').fill(tag)
-    await page.getByTestId('tag-input').press('Enter')
+    const picker = page.getByTestId('tag-catalog-picker')
+    await picker.getByTestId('tag-group-filter').selectOption({ label: groupName })
+    await picker.getByTestId('tag-catalog-search').fill(tag)
+    await picker.getByTestId('create-tag-from-search').click()
+    await picker.getByTestId('commit-staged').click()
     // The tag name is unique to this run, so it must appear EXACTLY once (not just "visible",
     // which would tolerate an accidental duplicate chip).
-    await expect(page.getByTestId('tag-chip').filter({ hasText: tag })).toHaveCount(1)
+    const chip = page.getByTestId('tag-chip').filter({ hasText: tag })
+    await expect(chip).toHaveCount(1)
 
-    // Server read model confirms both edits.
-    await expect.poll(async () => (await serverObject(page, id))?.status, { timeout: 30_000 }).toBe('down')
-    await expect.poll(async () => (await serverObject(page, id))?.tags ?? [], { timeout: 30_000 }).toContain(tag)
+    // `tagAssignments` carries the membership, `tagOrder` only its order: check both.
+    const membership = (object: any) => ({
+      assigned: Object.keys(object?.tagAssignments ?? {}),
+      order: object?.tagOrder ?? [],
+    })
+    const tagIds: string[] = (await storeObject(page, id))?.tagOrder ?? []
+    expect(tagIds).toHaveLength(1)
+    const expected = { assigned: tagIds, order: tagIds }
+    expect(membership(await storeObject(page, id))).toEqual(expected)
 
-    // Reload → both persist (server + rehydrated store).
-    await reloadBootApp(page)
-    const srv = await serverObject(page, id)
-    expect(srv?.status).toBe('down')
-    expect(srv?.tags).toContain(tag)
-    await expect.poll(async () => (await storeObject(page, id))?.status, { timeout: 15_000 }).toBe('down')
-    expect((await storeObject(page, id))?.tags).toContain(tag)
+    await expect
+      .poll(async () => membership(await signedInServerObject(page, id)), { timeout: 30_000 })
+      .toEqual(expected)
+
+    // Reload → it persists (server, rehydrated store, and the chip with its name).
+    await reloadSignedInBootApp(page)
+    expect(membership(await signedInServerObject(page, id))).toEqual(expected)
+    await selectShapeById(page, id)
+    await expect(chip).toHaveCount(1)
+    expect(membership(await storeObject(page, id))).toEqual(expected)
   })
 
   test('add a link, persists across a reload', async ({ page }) => {
@@ -112,33 +166,37 @@ test.describe('canvas — update an in-diagram shape', () => {
     await input.fill(url)
     await input.blur()
 
-    await expect.poll(async () => (await serverObject(page, id))?.links ?? [], { timeout: 30_000 }).toContain(url)
+    // A stored link is `{ url, label? }` (older data: a bare string).
+    const urls = (links: (string | { url: string })[] | undefined) =>
+      (links ?? []).map((link) => (typeof link === 'string' ? link : link.url))
+    await expect.poll(async () => urls((await serverObject(page, id))?.links), { timeout: 30_000 }).toContain(url)
 
     await reloadBootApp(page)
-    expect((await serverObject(page, id))?.links).toContain(url)
-    await expect.poll(async () => (await storeObject(page, id))?.links ?? [], { timeout: 15_000 }).toContain(url)
+    expect(urls((await serverObject(page, id))?.links)).toContain(url)
+    await expect.poll(async () => urls((await storeObject(page, id))?.links), { timeout: 15_000 }).toContain(url)
   })
 
   test('add a technology, persists across a reload (exact state)', async ({ page }) => {
-    await enterBootApp(page)
+    // The technology catalog belongs to an organization, hence the sign-in.
+    await enterBootAppSignedIn(page, freshUser())
     // Start from a brand-new shape so the EXPECTED technology state is known precisely
-    // (exactly 0 → exactly 1). An arbitrary existing shape can already carry copies of the
-    // picker's (stable) first entry from prior runs, which would make the count ambiguous —
-    // and a `.first()` band-aid would hide a real duplicate-write bug instead of catching it.
-    const id = await dragNewShapeToCanvas(page, 'app')
+    // (exactly 0 → exactly 1).
+    const id = await dragNewShapeToCanvas(page, 'system')
     await expect(page.getByTestId('object-name')).toBeVisible()
-    expect((await storeObject(page, id))?.technologies ?? []).toHaveLength(0)
+    const usageNames = (object: any): string[] =>
+      Object.values(object?.technologyUsages ?? {}).map((usage: any) => usage.snapshot.name)
+    expect(usageNames(await storeObject(page, id))).toHaveLength(0)
 
-    // Pick the first catalog tech (the .first() here chooses WHICH row to click — an action,
-    // not a state assertion). Read the applied name back from the store (source of truth).
+    // Pick the first catalog technology (the .first() chooses WHICH row to click), then
+    // commit the basket: the picker stages rows and writes them all at once.
     await page.getByTestId('tech-add').click()
-    await expect(page.getByTestId('icon-picker')).toBeVisible()
-    await expect(page.getByTestId('icon-option').first()).toBeVisible()
-    await page.getByTestId('icon-option').first().click()
+    await expect(page.getByTestId('technology-picker')).toBeVisible()
+    await page.locator('[data-testid^="technology-option-"]').first().click()
+    await page.getByTestId('commit-staged').click()
 
-    const techs = (await storeObject(page, id))?.technologies ?? []
+    const techs = usageNames(await storeObject(page, id))
     expect(techs).toHaveLength(1) // exactly one appended, not two
-    const techName = techs[0].name as string
+    const techName = techs[0]
     // The UI renders EXACTLY one technology row, with exactly that name.
     await expect(page.getByTestId('tech-name')).toHaveCount(1)
     await expect(page.getByTestId('tech-name')).toHaveText(techName)
@@ -146,38 +204,43 @@ test.describe('canvas — update an in-diagram shape', () => {
     // Server reflects exactly that one technology (the whole list, not a "contains"); the
     // exact state survives a reload (server + rehydrated store).
     await expect
-      .poll(async () => ((await serverObject(page, id))?.technologies ?? []).map((t: any) => t.name), { timeout: 30_000 })
+      .poll(async () => usageNames(await signedInServerObject(page, id)), { timeout: 30_000 })
       .toEqual([techName])
 
-    await reloadBootApp(page)
-    expect(((await serverObject(page, id))?.technologies ?? []).map((t: any) => t.name)).toEqual([techName])
+    await reloadSignedInBootApp(page)
+    expect(usageNames(await signedInServerObject(page, id))).toEqual([techName])
     await expect
-      .poll(async () => ((await storeObject(page, id))?.technologies ?? []).map((t: any) => t.name), { timeout: 15_000 })
+      .poll(async () => usageNames(await storeObject(page, id)), { timeout: 15_000 })
       .toEqual([techName])
   })
 
   test('change the icon, persists across a reload', async ({ page }) => {
-    await enterBootApp(page)
-    const id = await clickShapeOnCanvas(page, 17)
+    // The picker opens on the organization's technology catalog, hence the sign-in.
+    await enterBootAppSignedIn(page, freshUser())
+    const id = await dragNewShapeToCanvas(page, 'system')
     await expect(page.getByTestId('object-name')).toBeVisible()
 
-    // Open the header icon picker, pick the first catalog icon, then read the icon that was
-    // ACTUALLY applied from the store (avoids the virtualized read-then-click race). It still
-    // round-trips to the server below, so the assertion can't be a false positive.
+    // Open the header icon picker, go to the generic artwork catalog, pick the first icon,
+    // then read the icon that was ACTUALLY applied from the store (avoids the virtualized
+    // read-then-click race). It still round-trips to the server below.
+    const before = (await storeObject(page, id))?.icon ?? ''
     await page.getByTestId('object-icon-trigger').click()
+    await page.getByTestId('technology-picker').getByRole('button', { name: 'Browse generic icons' }).click()
     await expect(page.getByTestId('icon-picker')).toBeVisible()
-    await expect(page.getByTestId('icon-option').first()).toBeVisible()
-    await page.getByTestId('icon-option').first().click()
+    const option = page.getByTestId('icon-option').and(page.locator(`:not([aria-label="${before}"])`)).first()
+    await expect(option).toBeVisible()
+    await option.click()
     const iconName = await page.evaluate(
       (oid) => (window as any).__modelStore.getState().objects.find((o: any) => o.id === oid)?.icon ?? '',
       id
     )
     expect(iconName.length).toBeGreaterThan(0)
+    expect(iconName, 'the click changed the icon').not.toBe(before)
 
-    await expect.poll(async () => (await serverObject(page, id))?.icon, { timeout: 30_000 }).toBe(iconName)
+    await expect.poll(async () => (await signedInServerObject(page, id))?.icon, { timeout: 30_000 }).toBe(iconName)
 
-    await reloadBootApp(page)
-    expect((await serverObject(page, id))?.icon).toBe(iconName)
+    await reloadSignedInBootApp(page)
+    expect((await signedInServerObject(page, id))?.icon).toBe(iconName)
     await expect.poll(async () => (await storeObject(page, id))?.icon, { timeout: 15_000 }).toBe(iconName)
   })
 })
@@ -190,7 +253,10 @@ test.describe('canvas — edit a connection', () => {
     await expect(labelField).toBeVisible()
 
     // lockedToAnchors defaults falsy — capture so we assert the real toggle, not a guess.
-    const wasLocked = (await storeConnection(page, id))?.lockedToAnchors === true
+    // As drawn on this diagram: its own route, else the shared connection's.
+    const diagramId = await currentDiagramId(page)
+    const shared = await storeConnection(page, id)
+    const wasLocked = ((await storeDiagramRoute(page, diagramId, id)) ?? shared)?.lockedToAnchors === true
 
     const newLabel = 'E2E-CONN-' + Date.now()
     await labelField.fill(newLabel)
@@ -202,21 +268,27 @@ test.describe('canvas — edit a connection', () => {
     // Server read model confirms all four visual edits (overlay → sync → projector).
     await expect.poll(async () => (await serverConnection(page, id))?.label, { timeout: 30_000 }).toBe(newLabel)
     const srv = await serverConnection(page, id)
-    expect(srv?.shape).toBe('straight')
     expect(srv?.type).toBe('dashed')
-    expect(srv?.lockedToAnchors === true).toBe(!wasLocked)
+    // Shape and lock went to this diagram; the connection the others draw kept its own.
+    const route = async () => {
+      const r = await serverDiagramRoute(page, diagramId, id)
+      return { shape: r?.shape, locked: r?.lockedToAnchors === true }
+    }
+    await expect.poll(route, { timeout: 30_000 }).toEqual({ shape: 'straight', locked: !wasLocked })
+    expect(srv?.shape).toBe(shared?.shape)
+    expect(srv?.lockedToAnchors).toBe(shared?.lockedToAnchors)
 
     // Reload → all four persist (server + rehydrated store).
     await reloadBootApp(page)
     const srv2 = await serverConnection(page, id)
     expect(srv2?.label).toBe(newLabel)
-    expect(srv2?.shape).toBe('straight')
     expect(srv2?.type).toBe('dashed')
-    expect(srv2?.lockedToAnchors === true).toBe(!wasLocked)
+    expect(await route()).toEqual({ shape: 'straight', locked: !wasLocked })
     await expect.poll(async () => (await storeConnection(page, id))?.label, { timeout: 15_000 }).toBe(newLabel)
     const st = await storeConnection(page, id)
-    expect(st?.shape).toBe('straight')
     expect(st?.type).toBe('dashed')
+    // What the canvas draws, not only what is stored.
+    await expect.poll(() => page.evaluate((cid) => (window as any).__canvasEngine?.connectionMap?.get(cid)?.shape, id), { timeout: 15_000 }).toBe('straight')
   })
 })
 
@@ -258,17 +330,17 @@ test.describe('canvas — the two delete commands', () => {
   test('"Delete from the model" removes the object itself, and it stays gone', async ({ page }) => {
     await enterBootApp(page)
     const did = await currentDiagramId(page)
-    const id = await clickShapeOnCanvas(page, 3)
+    // A brand-new shape: the command is only offered when this diagram is the object's
+    // only home, and which seeded shapes are shared depends on the seed.
+    const id = await dragNewShapeToCanvas(page, 'system')
     await expect(page.getByTestId('object-name')).toBeVisible()
 
-    expect(await diagramRenderObjectIds(page, did)).toContain(id)
-    expect(await serverObject(page, id)).toBeTruthy()
+    await expect.poll(async () => await diagramRenderObjectIds(page, did), { timeout: 30_000 }).toContain(id)
+    await expect.poll(async () => await serverObject(page, id), { timeout: 30_000 }).toBeTruthy()
 
     const c = await shapeScreenCenter(page, id)
     await page.mouse.click(c.x, c.y, { button: 'right' })
-    // Only offered when this diagram is the object's only home — which it is
-    // for a seeded shape. If the row is absent the gate has changed, and this
-    // failing is the point.
+    // If the row is absent the gate has changed, and this failing is the point.
     await page.getByTestId('ctx-object-delete-from-model').click()
 
     await expect

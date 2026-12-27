@@ -20,15 +20,15 @@ import {
 } from './sync-cell-dedicated-contract.mjs'
 
 const workspace = { landscapeId: 'named-landscape', versionId: 'named-version' }
-const options = { generation: 'dedicated@ce1461953e2b8ac2', reservedPartition: 1, partitionCount: 2 }
+const options = { generation: 'dedicated@e49bb6c60e8bf816', reservedPartition: 1, partitionCount: 2 }
 const fleet = () => [
-  { cellId: 'failover-cell-a', enabled: true, topologyConfirmed: true, topologyGeneration: 'dedicated@ce1461953e2b8ac2',
+  { cellId: 'failover-cell-a', enabled: true, topologyConfirmed: true, topologyGeneration: 'dedicated@e49bb6c60e8bf816',
     partitionCount: 2, placementMode: 'placed', reservedPartitions: [1], role: 'pool', partitionIndex: 0,
     partitionReady: true, ready: true, ownedWorkspaceCount: 0, expectedWorkspaceCount: 0 },
-  { cellId: 'failover-cell-b', enabled: true, topologyConfirmed: true, topologyGeneration: 'dedicated@ce1461953e2b8ac2',
+  { cellId: 'failover-cell-b', enabled: true, topologyConfirmed: true, topologyGeneration: 'dedicated@e49bb6c60e8bf816',
     partitionCount: 2, placementMode: 'placed', reservedPartitions: [1], role: 'pool', partitionIndex: null,
     partitionReady: false, ready: false, ownedWorkspaceCount: 0, expectedWorkspaceCount: 0 },
-  { cellId: 'failover-cell-c', enabled: true, topologyConfirmed: true, topologyGeneration: 'dedicated@ce1461953e2b8ac2',
+  { cellId: 'failover-cell-c', enabled: true, topologyConfirmed: true, topologyGeneration: 'dedicated@e49bb6c60e8bf816',
     partitionCount: 2, placementMode: 'placed', reservedPartitions: [1], role: 'reserved:1', partitionIndex: 1,
     partitionReady: true, ready: true, ownedWorkspaceCount: 1, expectedWorkspaceCount: 1 },
 ]

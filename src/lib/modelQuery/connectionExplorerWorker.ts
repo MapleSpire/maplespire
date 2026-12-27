@@ -13,8 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { currentWorkspaceRef, workspaceRefKey } from '../automerge/workspace'
-import type { C4Type } from '../../types'
-import type { ConnectionPageOpts, ConnectionPageResult } from './types'
+import type { ConnectionEndType, ConnectionPageOpts, ConnectionPageResult } from './types'
 import { getModelReadCacheWorker } from './workerClient'
 
 export async function workerConnectionPage(
@@ -35,11 +34,11 @@ export async function workerConnectionPage(
       connection: record.connection,
       fromName: record.fromName,
       ...(record.fromIcon ? { fromIcon: record.fromIcon } : {}),
-      ...(record.fromType ? { fromType: record.fromType as C4Type } : {}),
+      ...(record.fromType ? { fromType: record.fromType as ConnectionEndType } : {}),
       ...(record.fromDomainId ? { fromDomainId: record.fromDomainId } : {}),
       toName: record.toName,
       ...(record.toIcon ? { toIcon: record.toIcon } : {}),
-      ...(record.toType ? { toType: record.toType as C4Type } : {}),
+      ...(record.toType ? { toType: record.toType as ConnectionEndType } : {}),
       ...(record.toDomainId ? { toDomainId: record.toDomainId } : {}),
       diagramCount: record.diagramCount,
       flowCount: record.flowCount,

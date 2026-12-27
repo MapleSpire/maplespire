@@ -29,6 +29,7 @@ const AUTH_DEV_LOGIN_SPECS = [
   '**/tag-perspective-new-group.spec.ts',
   '**/canvas-undo-clipboard.spec.ts',
   '**/auth-admin-permissions.spec.ts',
+  '**/server-dsl-import.spec.ts',
 ]
 
 // E2E tests drive the REAL app (two isolated browser contexts) against the

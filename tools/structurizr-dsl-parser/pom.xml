@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (c) 2026 Olivier Albertini -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.maplespire</groupId>
+  <artifactId>structurizr-dsl-parser</artifactId>
+  <version>0.1.0</version>
+  <packaging>jar</packaging>
+  <description>The official Structurizr DSL parser with every feature that runs code or reaches the network switched off.</description>
+
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- Bumping this is a semantic change: regenerate the goldens and read their diff.
+         Every artifact Maven resolves, plugins and POMs included, must match
+         .mvn/checksums/checksums.sha256. After a version change, add the new ones with
+         mvn package -Daether.artifactResolver.postProcessor.trustedChecksums.record=true
+         in the image of scripts/structurizr-goldens.mjs, and read the diff. -->
+    <structurizr.version>5.0.3</structurizr.version>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.structurizr</groupId>
+      <artifactId>structurizr-dsl</artifactId>
+      <version>${structurizr.version}</version>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <finalName>structurizr-dsl-parser</finalName>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.13.0</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <version>3.8.1</version>
+        <executions>
+          <execution>
+            <phase>package</phase>
+            <goals><goal>copy-dependencies</goal></goals>
+            <configuration>
+              <includeScope>runtime</includeScope>
+              <outputDirectory>${project.build.directory}/lib</outputDirectory>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

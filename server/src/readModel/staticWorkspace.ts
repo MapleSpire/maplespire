@@ -185,6 +185,30 @@ export async function markStaticReadModelWorkspace(
   })
 }
 
+/**
+ * The same, for a workspace never marked: nothing is touched when it is
+ * already. A creation that ends late must not put back the allow-list of its
+ * birth over the documents added since.
+ */
+export async function markStaticReadModelWorkspaceOnce(
+  db: Queryable,
+  key: WorkspaceKey,
+  source: string,
+  allowedDocuments: readonly StaticDocument[],
+  baseVersionId: string | null,
+): Promise<void> {
+  await withAtomicStatements(db, async (tx) => {
+    // Waits for a concurrent mark to commit, then finds its row.
+    const { rowCount } = await tx.query(
+      `INSERT INTO read_model_static_workspaces (landscape_id, version_id, source, base_version_id)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (landscape_id, version_id) DO NOTHING`,
+      [key.landscapeId, key.versionId, source, baseVersionId],
+    )
+    if (rowCount) await markStaticReadModelWorkspaceInTransaction(tx, key, source, allowedDocuments, baseVersionId)
+  })
+}
+
 async function markStaticReadModelWorkspaceInTransaction(
   db: Queryable,
   key: WorkspaceKey,

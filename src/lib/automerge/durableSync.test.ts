@@ -44,6 +44,8 @@ describe('durable sync ledger', () => {
       entityIntentsHydrated: true,
       placementIntentCount: 0,
       placementIntentsHydrated: true,
+      diagramMemberCount: 0,
+      diagramMembersHydrated: true,
     }
     expect(pendingDurabilityDebts(clean)).toBe(0)
     // The historical lie: heads drained + scheduler idle, but an entity edit
@@ -58,6 +60,9 @@ describe('durable sync ledger', () => {
     // badge saying 'Synced' over unsaved geometry.
     expect(pendingDurabilityDebts({ ...clean, placementIntentCount: 3 })).toBe(3)
     expect(pendingDurabilityDebts({ ...clean, placementIntentsHydrated: false })).toBeGreaterThan(0)
+    // Nor over a place on a diagram still to be written.
+    expect(pendingDurabilityDebts({ ...clean, diagramMemberCount: 2 })).toBe(2)
+    expect(pendingDurabilityDebts({ ...clean, diagramMembersHydrated: false })).toBe(1)
     // Before the persisted ledger is read, the documents an earlier session
     // left unacknowledged are not in durableHeadCount.
     expect(pendingDurabilityDebts({ ...clean, durableLedgerHydrated: false })).toBeGreaterThan(0)

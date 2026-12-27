@@ -14,9 +14,13 @@
 
 import type { C4Object, Comment, Connection, DecisionRecord, Diagram, Domain, Flow, Group, Tag } from '../../types'
 import type { KvStore } from '../modelQuery/kvStore'
+import { recordsFromV4, type Output } from './entityIntentRecords'
+import type { DocumentView } from './entityIntentLedger'
+import { LedgerSet, type LedgerKind } from './entityLedgerSet'
 import { adoptTabJournalNamespace } from './tabJournalAdoption'
 import { PINNED_WORKSPACE_FIELD, isStaleDurabilityStore, rekeyJournalEntries } from './durabilityNamespace'
 import { stripUndefined } from './docSafe'
+import { CURRENT_VERSION_ID } from './workspace'
 import { mergeEntityThreeWay } from './localDocEdits'
 import { startClientTimelineMeasure } from '../observability/clientTimeline'
 import {
@@ -260,6 +264,10 @@ interface EntityIntentBase {
    * from what the user saw, the new version's value is someone else's later
    * work and wins. */
   carried?: true
+  /** The workspace a carried record was made in (the version
+   * the user saw), kept across a second move. Its connections to an object
+   * the user deleted are the ones they saw; only the others hold the delete. */
+  carriedFrom?: string
   /** A baselined edit recorded while the entity's CREATION was SENT and
    * unconfirmed: the edit is a field patch for every ordinary replay, but a
    * carried replay must create the entity when the new version lacks it. */
@@ -399,8 +407,11 @@ export type SerializedEntityIntent =
  * exactly like a crashed sibling tab's. This build also PARKS unknown kinds
  * (isEntityPlannerKind / the closed-world family guards), so the next family
  * may not need a v5. */
-const STORAGE_PREFIX = 'pending-entity-intents:v4'
-const LEGACY_STORAGE_PREFIXES = ['pending-entity-intents:v3', 'pending-entity-intents:v2'] as const
+const LEGACY_STORAGE_PREFIXES = ['pending-entity-intents:v4', 'pending-entity-intents:v3', 'pending-entity-intents:v2'] as const
+/** v5: objects and connections in the records of
+ * `entityIntentRecords.ts`; the other kinds unchanged. A v4 build would read
+ * those as entries with no stage: it does not see this key, and leaves it. */
+const STORAGE_PREFIX = 'pending-entity-intents:v5'
 const REGISTRY_KEY = `${STORAGE_PREFIX}:tabs`
 const tabStorageKey = (tabId: string) => `${STORAGE_PREFIX}:tab:${tabId}`
 
@@ -652,6 +663,57 @@ export class PendingEntityIntents {
    * replays (nothing else would: the pass that saw the entity in flight is
    * over). */
   private carriedReady: () => void = () => {}
+  /** Objects and connections, per workspace key. The stages above
+   * hold the other kinds only. */
+  private readonly ledgerSets = new Map<string, LedgerSet>()
+
+  /** The ledgers of `workspaceKey`; made on first use. */
+  ledgers(workspaceKey: string): LedgerSet {
+    let set = this.ledgerSets.get(workspaceKey)
+    if (!set) {
+      set = new LedgerSet(this.ownerTabId, workspaceKey, {
+        nextRevision: () => ++this.revision, nextSequence: () => ++this.sentSequence,
+        atLeast: (revision) => { this.revision = Math.max(this.revision, revision) },
+      })
+      this.ledgerSets.set(workspaceKey, set)
+    }
+    return set
+  }
+
+  /** The concrete version the session's documents belong to, null
+   * when it cannot name it. Said before every call that records or writes. */
+  showing(workspaceKey: string, workspace: string | null): void {
+    this.ledgers(workspaceKey).here = workspace
+  }
+
+  private folds(workspaceKey: string, stage: 'pending' | 'sent'): SerializedEntityIntent[] {
+    return (this.ledgerSets.get(workspaceKey)?.folds() ?? []).flatMap((fold) => (fold.stage === stage ? [fold.intent] : []))
+  }
+  private foldOf(workspaceKey: string, kind: EntityIntentKind, id: string): ReturnType<LedgerSet['fold']> {
+    const set = this.ledgerSets.get(workspaceKey)
+    const ledger = set && isEntityPlannerKind(kind) ? set.ledger(kind, id) : undefined
+    return ledger ? set!.fold(ledger) : null
+  }
+
+  /** The user changed an object or a connection: `before` as it was on screen
+   * (undefined: they made it); `passed`: per field, what this page saw
+   * replaced in the documents, and what it had shown of a field typed now
+   * (`SupersededValues.replaced`). */
+  recordTyped(workspaceKey: string, kind: LedgerKind, id: string, snapshot: object, before: object | undefined, baseline?: object, carryBaseline?: object, passed?: Record<string, unknown[]>): number {
+    return this.ledgers(workspaceKey).type(kind, id, snapshot as Record<string, unknown>, before as Record<string, unknown> | undefined, {
+      baseline: baseline as Record<string, unknown> | undefined, carryBaseline: (carryBaseline ?? baseline) as Record<string, unknown> | undefined,
+    }, passed)
+  }
+  /** A server copy, without the texts the user's screen had seen
+   * replaced. `base`: the copy the pending edit was made over;
+   * `received`: `SupersededValues.received`. */
+  caughtUp<T extends object>(workspaceKey: string, kind: LedgerKind, id: string, copy: T, base: T, received?: object): T {
+    return (this.ledgerSets.get(workspaceKey)?.ledger(kind, id)?.caughtUp(copy as Record<string, unknown>, base as Record<string, unknown>, received as Record<string, unknown> | undefined) ?? copy) as T
+  }
+  /** The user put back an object or a connection they had deleted. */
+  recordUndo(workspaceKey: string, kind: LedgerKind, id: string, value: object, view?: DocumentView): Record<string, unknown> {
+    return this.ledgers(workspaceKey).undo(kind, id, value as Record<string, unknown>, view)
+  }
 
   /**
    * the default-version carry work (3): the tab is HELD on `workspace` (`landscapeId/versionId`) while
@@ -669,6 +731,7 @@ export class PendingEntityIntents {
    * were stamped now (the caller persists).
    */
   holdReleasesIn(workspaceKey: string, workspace: string | null): number {
+    this.ledgers(workspaceKey).holding = workspace
     if (workspace === null) {
       this.holdingIn.delete(workspaceKey)
       return 0
@@ -689,13 +752,14 @@ export class PendingEntityIntents {
   __forgetInMemoryForTest(workspaceKey: string): void {
     for (const stage of [this.byWorkspace, this.sentByWorkspace, this.heldByWorkspace, this.apartByWorkspace]) stage.delete(workspaceKey)
     this.holdingIn.delete(workspaceKey)
+    this.ledgerSets.delete(workspaceKey)
     for (const key of [...this.sentAt.keys()]) if (key.startsWith(`${workspaceKey}\u0000`)) this.sentAt.delete(key)
   }
 
   /** What a hold left for `workspace`: records kept there (`heldIn`) and
    * SENT records stamped for it (`keptByHold`). */
   keptFor(workspaceKey: string, workspace: string): number {
-    let count = 0
+    let count = this.ledgerSets.get(workspaceKey)?.keptFor(workspace) ?? 0
     for (const record of this.heldByWorkspace.get(workspaceKey)?.values() ?? []) if (record.heldIn === workspace) count++
     for (const record of this.sentByWorkspace.get(workspaceKey)?.values() ?? []) {
       if (record.keptByHold === true && record.sent?.workspace === workspace) count++
@@ -716,7 +780,9 @@ export class PendingEntityIntents {
   forgetHeldIn(workspaceKey: string, workspace: string): number {
     if (this.holdingIn.get(workspaceKey) === workspace) this.holdingIn.delete(workspaceKey)
     const held = this.heldByWorkspace.get(workspaceKey)
-    let forgotten = 0
+    const set = this.ledgerSets.get(workspaceKey)
+    if (set?.holding === workspace) set.holding = null
+    let forgotten = set?.forgetHeldIn(workspace) ?? 0
     for (const [key, record] of [...(held ?? [])]) {
       if (record.heldIn === workspace) { held!.delete(key); forgotten++ }
     }
@@ -735,7 +801,7 @@ export class PendingEntityIntents {
 
   /** How many confirmed records a hold keeps for the next repoint. */
   heldCount(workspaceKey: string): number {
-    return this.heldByWorkspace.get(workspaceKey)?.size ?? 0
+    return (this.heldByWorkspace.get(workspaceKey)?.size ?? 0) + (this.ledgerSets.get(workspaceKey)?.heldCount() ?? 0)
   }
 
   trackConnection(connected: () => boolean): void {
@@ -887,6 +953,10 @@ export class PendingEntityIntents {
     baseline?: C4Object | Connection | Group | Domain | Tag | DecisionRecord | Comment | Flow | Diagram,
     carryFrom?: C4Object | Connection,
   ): number {
+    if (isEntityPlannerKind(kind)) {
+      const before = this.userSnapshot(workspaceKey, kind, id) as object | undefined
+      return this.recordTyped(workspaceKey, kind, id, snapshot, before ?? baseline, baseline, carryFrom)
+    }
     const revision = ++this.revision
     const key = intentKey(kind, id)
     // A baselined edit over a SENT creation still owes that creation. The
@@ -919,14 +989,6 @@ export class PendingEntityIntents {
     const reAdded = (pendingRecord?.op === 'upsert' && pendingRecord.reAdded === true)
       || (sentRecord?.op === 'upsert' && sentRecord.reAdded === true)
     const prior = pendingRecord ?? sentRecord
-    // The carry's baseline (objects, connections): where an unreleased series
-    // started, else the latest value this tab knew the server held. Measured in
-    // the browser: a second edit recorded against
-    // the value hydrated before the first, which the carry then wrote over the
-    // new version unreviewed.
-    const carryBaseline = (kind === 'object' || kind === 'connection') && baseline !== undefined
-      ? (prior?.op === 'upsert' ? ((prior as { carryBaseline?: unknown }).carryBaseline ?? prior.baseline) : (carryFrom ?? baseline))
-      : undefined
     // Snapshot and baseline are held BY REF — store entities are immutable
     // (immer), so recording costs no copy; cloning happens at serialization.
     const record = {
@@ -938,7 +1000,6 @@ export class PendingEntityIntents {
       id,
       snapshot,
       ...(baseline !== undefined ? { baseline } : {}),
-      ...(carryBaseline !== undefined ? { carryBaseline } : {}),
       ...(createIfAbsent ? { createIfAbsent: true } : {}),
       ...(reAdded ? { reAdded: true } : {}),
       // The marks go along with their carriers: forgetting the SENT record
@@ -955,6 +1016,11 @@ export class PendingEntityIntents {
   /** Flag the pending upsert of `kind:id` as a RE-ADD over a tombstone
    * (`EntityIntentBase.reAdded`). Persisted with the record. */
   markReAdded(workspaceKey: string, kind: EntityIntentKind, id: string): void {
+    if (isEntityPlannerKind(kind)) {
+      const value = this.userSnapshot(workspaceKey, kind, id)
+      if (value) this.recordUndo(workspaceKey, kind, id, value as object)
+      return
+    }
     const records = this.byWorkspace.get(workspaceKey)
     const key = intentKey(kind, id)
     const record = records?.get(key)
@@ -965,8 +1031,9 @@ export class PendingEntityIntents {
     workspaceKey: string,
     kind: EntityIntentKind,
     id: string,
-    meta?: { diagramId?: string },
+    meta?: { diagramId?: string; seen?: object },
   ): number {
+    if (isEntityPlannerKind(kind)) return this.ledgers(workspaceKey).remove(kind, id, meta?.seen as Record<string, unknown> | undefined)
     const revision = ++this.revision
     const record: EntityDeleteIntent = {
       workspaceKey,
@@ -1000,6 +1067,12 @@ export class PendingEntityIntents {
     batchId: string,
     workspace: string | null = null,
   ): void {
+    if (isEntityPlannerKind(kind)) {
+      const set = this.ledgers(workspaceKey)
+      set.here = workspace
+      for (const id of ids) set.markWritten(kind, id, throughRevision, { batch: batchId })
+      return
+    }
     const records = this.byWorkspace.get(workspaceKey)
     if (!records) return
     for (const id of ids) {
@@ -1059,15 +1132,22 @@ export class PendingEntityIntents {
     return changed
   }
 
+  /** Every record of the journal, whatever its stage, objects and connections
+   * folded into one each. To inspect: what is stored is `serialize`. */
+  folded(workspaceKey: string): SerializedEntityIntent[] {
+    return [...this.serialize(workspaceKey).filter((entry) => !isLedgerEntry(entry)),
+      ...(this.ledgerSets.get(workspaceKey)?.folds() ?? []).map(({ intent }) => structuredClone(intent))]
+  }
+
   hasPending(workspaceKey: string): boolean {
-    return (this.byWorkspace.get(workspaceKey)?.size ?? 0) > 0
-      || (this.apartByWorkspace.get(workspaceKey)?.size ?? 0) > 0
+    return this.pendingCount(workspaceKey) > 0
   }
 
   /** Whether a live intent exists for this exact entity — the leading-edge
    * persist decision: a NEW key gets an immediate IndexedDB write, only
    * re-records of an already-journaled entity may coalesce. */
   has(workspaceKey: string, kind: EntityIntentKind, id: string): boolean {
+    if (isEntityPlannerKind(kind)) return this.foldOf(workspaceKey, kind, id)?.stage === 'pending'
     return this.byWorkspace.get(workspaceKey)?.has(intentKey(kind, id)) ?? false
   }
 
@@ -1082,13 +1162,83 @@ export class PendingEntityIntents {
    * a colleague's, and the difference from it is not what the user typed
    *. */
   userSnapshot(workspaceKey: string, kind: EntityIntentKind, id: string): unknown {
+    if (isEntityPlannerKind(kind)) {
+      const intent = this.foldOf(workspaceKey, kind, id)?.intent
+      return intent?.op === 'upsert' ? intent.snapshot : undefined
+    }
     const key = intentKey(kind, id)
     const record = this.byWorkspace.get(workspaceKey)?.get(key) ?? this.sentByWorkspace.get(workspaceKey)?.get(key)
     return record?.op === 'upsert' ? record.snapshot : undefined
   }
 
+  /** The last value of an object/connection its PENDING upsert
+   * believed durable (`replayBaselineOf`), or undefined: no pending upsert,
+   * a creation (no baseline), or a carried record (planned apart).
+   * Read-only. */
+  replayBaseline(workspaceKey: string, kind: 'object' | 'connection', id: string): Record<string, unknown> | undefined {
+    const fold = this.foldOf(workspaceKey, kind, id)
+    return fold?.stage === 'pending' ? replayBaselineOf(fold.intent) : undefined
+  }
+
+  /** The pending upsert of `kind:id` was rebased by
+   * a seed (no overlay entry) from `editBase` onto `remote`, a newer server
+   * copy: `local` was the pending value before that rebase. The carry
+   * baseline follows the seed's OWN decision, field by field: a field the
+   * seed kept as this tab's (`local` differs from `editBase`,
+   * `rebaseDirtyOverRemote`) keeps its carry value; every other field takes
+   * `remote`'s, as the edit did. So a field nobody typed here that a
+   * colleague changed is not read as typed by a later carry; a field
+   * this series wrote keeps its written value as the carry's start, not the
+   * merge baseline's. The record's SNAPSHOT
+   * is rebased the same way (a field the seed moved takes `remote`'s value,
+   * as the next keystroke's capture would record it): a carry reads the
+   * snapshot against the carry baseline, and the seed puts its value into
+   * the store with no capture, so until the user typed again a moved field
+   * read as this tab's stale value over the colleague's
+   * (measured, 21/12/2026). And the MERGE baseline moves the same way (a crash replay
+   * merges the snapshot against it): with the snapshot alone moved, a crash
+   * replay read every moved field a colleague had changed as typed here and
+   * wrote that older value over the colleague's later one. So the seed, a later carry and a crash replay
+   * count the same fields as this tab's, before and after the next
+   * keystroke. Measuring "typed" any other way
+   * disagreed with the seed: against the carry baseline alone, a
+   * colleague's later change to a field this tab wrote was overwritten in
+   * the new version with no review row (driven through
+   * a real carry, 21/12/2026); against the merge baseline as well, a field
+   * the seed moved to a colleague's value kept a stale carry value, and at a
+   * carry the colleague's value read as this tab's — written into the new
+   * version as this tab's edit, or offered as "mine" in a review row.
+   * No-op for anything `replayBaseline`
+   * would not answer. */
+  advanceCarryBaseline(workspaceKey: string, kind: 'object' | 'connection', id: string, remote: unknown, local: unknown, editBase: unknown): void {
+    const set = this.ledgerSets.get(workspaceKey)
+    const record = set?.lastText(kind, id)
+    const merge = record?.baseline
+    const carry = record?.carryBaseline ?? merge
+    if (!record || merge === undefined || carry === undefined) return
+    const mine = stripUndefined(local as Record<string, unknown>) as Record<string, unknown>
+    const base = stripUndefined(editBase as Record<string, unknown>) as Record<string, unknown>
+    const theirs = stripUndefined(remote as Record<string, unknown>) as Record<string, unknown>
+    const snapshot = stripUndefined(record.snapshot)
+    const next: Record<string, unknown> = { ...theirs }
+    const rebased: Record<string, unknown> = { ...theirs }
+    const seen: Record<string, unknown> = { ...theirs }
+    for (const field of new Set([...Object.keys(mine), ...Object.keys(base)])) {
+      if (deepEqualPlain(mine[field], base[field])) continue
+      if (field in carry) next[field] = carry[field]
+      else delete next[field]
+      if (field in snapshot) rebased[field] = snapshot[field]
+      else delete rebased[field]
+      if (field in merge) seen[field] = merge[field]
+      else delete seen[field]
+    }
+    if (deepEqualPlain(next, carry) && deepEqualPlain(rebased, snapshot) && deepEqualPlain(seen, merge)) return
+    set!.rebase(kind, id, { snapshot: rebased, baseline: seen, carryBaseline: next })
+  }
+
   pendingOp(workspaceKey: string, kind: EntityIntentKind, id: string): 'upsert' | 'delete' | null {
     const key = intentKey(kind, id)
+    if (isEntityPlannerKind(kind)) return this.foldOf(workspaceKey, kind, id)?.intent.op ?? null
     return this.byWorkspace.get(workspaceKey)?.get(key)?.op
       ?? this.sentByWorkspace.get(workspaceKey)?.get(key)?.op
       ?? null
@@ -1110,6 +1260,7 @@ export class PendingEntityIntents {
    * (`acknowledge` below) still see a creation the server may never have had. */
   pendingCreation(workspaceKey: string, kind: EntityIntentKind, id: string): boolean {
     const key = intentKey(kind, id)
+    if (isEntityPlannerKind(kind)) return isCreation(this.foldOf(workspaceKey, kind, id)?.intent)
     const record = this.byWorkspace.get(workspaceKey)?.get(key)
     if (record) return isCreation(record)
     return isCreation(this.sentByWorkspace.get(workspaceKey)?.get(key))
@@ -1117,6 +1268,7 @@ export class PendingEntityIntents {
 
   pendingCount(workspaceKey: string): number {
     return (this.byWorkspace.get(workspaceKey)?.size ?? 0) + (this.apartByWorkspace.get(workspaceKey)?.size ?? 0)
+      + this.folds(workspaceKey, 'pending').length + (this.ledgerSets.get(workspaceKey)?.parkedCount ?? 0)
   }
 
   /** How many carried records wait apart for a newer record of their entity. */
@@ -1125,7 +1277,7 @@ export class PendingEntityIntents {
   }
 
   pending(workspaceKey: string): SerializedEntityIntent[] {
-    return [...(this.byWorkspace.get(workspaceKey)?.values() ?? [])]
+    return [...(this.byWorkspace.get(workspaceKey)?.values() ?? []), ...this.folds(workspaceKey, 'pending')]
       .sort((left, right) => left.revision - right.revision)
   }
 
@@ -1147,6 +1299,10 @@ export class PendingEntityIntents {
     ids: readonly string[],
     throughRevision: number,
   ): void {
+    if (isEntityPlannerKind(kind)) {
+      for (const id of ids) this.ledgerSets.get(workspaceKey)?.acknowledge(kind, id, throughRevision)
+      return
+    }
     const records = this.byWorkspace.get(workspaceKey)
     const sent = this.sentByWorkspace.get(workspaceKey)
     for (const id of ids) {
@@ -1173,7 +1329,14 @@ export class PendingEntityIntents {
     ids: readonly string[],
     throughRevision: number,
     mark: SentMark,
+    /** Objects and connections: the caller read them in the carriers, whether
+     * or not a write of this page expressed them. False: only what this
+     * page's writes noted (`LedgerSet.markSent`). */
+    assert = true,
   ): number {
+    if (isEntityPlannerKind(kind)) {
+      return ids.filter((id) => this.ledgerSets.get(workspaceKey)?.markSent(kind, id, throughRevision, mark, assert)).length
+    }
     const records = this.byWorkspace.get(workspaceKey)
     if (!records) return 0
     let moved = 0
@@ -1193,7 +1356,7 @@ export class PendingEntityIntents {
       records.delete(key)
       // A carried intent that reached a carrier of the new version is an
       // ordinary SENT one again: its replay already was conflict-averse.
-      const { carried: _carried, undelivered: _undelivered, keptByHold: _kept, keptBy: _by, ...uncarried } = record
+      const { carried: _carried, carriedFrom: _from, undelivered: _undelivered, keptByHold: _kept, keptBy: _by, ...uncarried } = record
       const held = mark.workspace !== null && this.holdingIn.get(workspaceKey) === mark.workspace
       this.sentRecords(workspaceKey).set(key, {
         ...uncarried, ...(fieldMarks ? { fieldMarks } : {}), sent: cloneSentMark(mark),
@@ -1214,7 +1377,7 @@ export class PendingEntityIntents {
 
   /** The named workspaces SENT intents are tagged with (null excluded). */
   sentWorkspaces(workspaceKey: string): string[] {
-    const workspaces = new Set<string>()
+    const workspaces = new Set<string>(this.ledgerSets.get(workspaceKey)?.sentWorkspaces())
     for (const record of this.sentByWorkspace.get(workspaceKey)?.values() ?? []) {
       if (typeof record.sent?.workspace === 'string') workspaces.add(record.sent.workspace)
     }
@@ -1224,7 +1387,7 @@ export class PendingEntityIntents {
   /** How many SENT intents wait for the server. Diagnostics only: SENT is not a
    * durability debt — the badge's witness is the durable-heads ledger. */
   sentCount(workspaceKey: string): number {
-    return this.sentByWorkspace.get(workspaceKey)?.size ?? 0
+    return (this.sentByWorkspace.get(workspaceKey)?.size ?? 0) + this.folds(workspaceKey, 'sent').filter(({ heldIn }) => heldIn === undefined).length
   }
 
   /**
@@ -1258,7 +1421,18 @@ export class PendingEntityIntents {
     workspace: string | null,
     throughSequence: number = Number.POSITIVE_INFINITY,
   ): SentCarrier[] {
+    // The ledgers and the other families are not dated alike after a reload:
+    // the last of each is asked, in one question per document.
+    const typed = new Map<string, { order: number; carrier: SentCarrier }>()
     const latest = new Map<string, { order: [number, number]; carrier: SentCarrier }>()
+    const set = this.ledgerSets.get(workspaceKey)
+    for (const out of set?.unproved(workspace, throughSequence) ?? []) {
+      const order = set!.sequence(out)
+      for (const carrier of out.carriers) {
+        const held = typed.get(carrier.documentId)
+        if (!held || order > held.order) typed.set(carrier.documentId, { order, carrier })
+      }
+    }
     for (const [key, record] of this.sentByWorkspace.get(workspaceKey) ?? []) {
       if (!releasableIn(record, workspace)) continue
       const sequence = this.sentAt.get(sentKey(workspaceKey, key)) ?? 0
@@ -1271,7 +1445,10 @@ export class PendingEntityIntents {
         }
       }
     }
-    return [...latest.values()].map(({ carrier }) => ({ documentId: carrier.documentId, heads: [...carrier.heads] }))
+    return [...new Set([...typed.keys(), ...latest.keys()])].map((documentId) => ({
+      documentId,
+      heads: [...new Set([...typed.get(documentId)?.carrier.heads ?? [], ...latest.get(documentId)?.carrier.heads ?? []])],
+    }))
   }
 
   /**
@@ -1293,10 +1470,12 @@ export class PendingEntityIntents {
     workspace: string | null,
     durable: (carrier: SentCarrier) => boolean,
     throughSequence: number = Number.POSITIVE_INFINITY,
+    /** Objects and connections: `LedgerSet.confirm`. */
+    had?: (out: Output) => boolean,
   ): number {
     const records = this.sentByWorkspace.get(workspaceKey)
-    if (!records) return 0
-    let released = 0
+    let released = this.ledgerSets.get(workspaceKey)?.confirm(workspace, durable, throughSequence, had) ?? 0
+    if (!records) return released
     for (const [key, record] of [...records]) {
       if (!releasableIn(record, workspace)) continue
       if ((this.sentAt.get(sentKey(workspaceKey, key)) ?? 0) > throughSequence) continue
@@ -1340,7 +1519,7 @@ export class PendingEntityIntents {
    */
   requeueSent(workspaceKey: string, bootedWorkspace: string, missing: ProvedMissing = () => false, left: string | null = null): string[] {
     this.foldHeld(workspaceKey, bootedWorkspace)
-    const requeued: string[] = []
+    const requeued: string[] = this.ledgers(workspaceKey).arrive(bootedWorkspace, left)
     for (const [key, record] of [
       ...(this.sentByWorkspace.get(workspaceKey) ?? []),
       ...(this.byWorkspace.get(workspaceKey) ?? []),
@@ -1360,7 +1539,7 @@ export class PendingEntityIntents {
       const carriedTyped = [...new Set([...record.carriedTyped ?? [], ...record.typed ?? [], ...fields])]
       const revision = ++this.revision
       this.records(workspaceKey).set(key, {
-        ...rest, carried: true, revision,
+        ...rest, carried: true, revision, carriedFrom: rest.carriedFrom ?? workspace,
         // Always set, even empty: a record nobody typed (a re-expression from
         // a stale store) must not read as "every field typed", the rule kept
         // for records an older build carried — offered, it would erase a
@@ -1396,13 +1575,16 @@ export class PendingEntityIntents {
    */
   requeueSentCarriedBy(workspaceKey: string, documentIds: ReadonlySet<string>): string[] {
     const records = this.sentByWorkspace.get(workspaceKey)
-    if (!records || documentIds.size === 0) return []
-    const requeued: string[] = []
-    for (const [key, record] of [...records]) {
+    if (documentIds.size === 0) return []
+    const requeued: string[] = this.ledgerSets.get(workspaceKey)?.reap(documentIds) ?? []
+    for (const [key, record] of [...records ?? []]) {
       if (!record.sent?.carriers.some((carrier) => documentIds.has(carrier.documentId))) continue
       this.forgetSent(workspaceKey, key)
       const { sent: _sent, undelivered: _before, keptByHold: _kept, keptBy: _by, ...rest } = record
-      this.records(workspaceKey).set(key, { ...rest, carried: true, revision: ++this.revision } as SerializedEntityIntent)
+      this.records(workspaceKey).set(key, {
+        ...rest, carried: true, revision: ++this.revision,
+        ...(rest.carriedFrom ?? record.sent?.workspace ? { carriedFrom: rest.carriedFrom ?? record.sent?.workspace } : {}),
+      } as SerializedEntityIntent)
       requeued.push(key)
     }
     return requeued
@@ -1413,21 +1595,27 @@ export class PendingEntityIntents {
     // IndexedDB's structured clone) and normalizes to exactly what the Automerge
     // write path persists — so a hydrated snapshot compares equal to the doc
     // value it produced. SENT intents ride in the same array, marked.
+    const own = [...(this.byWorkspace.get(workspaceKey)?.values() ?? [])].sort((left, right) => left.revision - right.revision)
     const sent = [...(this.sentByWorkspace.get(workspaceKey)?.values() ?? [])]
       .sort((left, right) => left.revision - right.revision)
     const held = [...(this.heldByWorkspace.get(workspaceKey)?.values() ?? [])]
     const apart = [...(this.apartByWorkspace.get(workspaceKey)?.values() ?? [])]
       .map((record) => ({ ...cloneIntent(record), apart: true }) as SerializedEntityIntent)
-    return [...[...this.pending(workspaceKey), ...sent, ...held].map(cloneIntent), ...apart]
+    return [...[...own, ...sent, ...held].map(cloneIntent), ...apart,
+      ...(this.ledgerSets.get(workspaceKey)?.serialize() ?? []) as unknown as SerializedEntityIntent[]]
   }
 
   hydrate(
     workspaceKey: string,
     serialized: readonly SerializedEntityIntent[] | undefined,
+    /** The storage key they come from: names the records of a v4 entry. */
+    sourceKey = 'v4',
   ): void {
     if (!serialized?.length) return
+    const forLedgers = serialized.filter((source) => source.workspaceKey === workspaceKey && isLedgerEntry(source))
+    if (forLedgers.length > 0) this.ledgers(workspaceKey).hydrate(forLedgers, sourceKey)
     for (const source of serialized) {
-      if (source.workspaceKey !== workspaceKey) continue
+      if (source.workspaceKey !== workspaceKey || isLedgerEntry(source)) continue
       const key = intentKey(source.kind, source.id)
       // A carried record kept apart: beside
       // the stages too, until the newer record of its entity leaves.
@@ -1495,7 +1683,7 @@ export class PendingEntityIntents {
    * stays in that version's namespace, and holding them would carry them into
    * `workspace` (`carryRepointedWork`). Returns how many. */
   forgetPinnedElsewhere(workspaceKey: string, workspace: string): number {
-    let dropped = 0
+    let dropped = this.ledgerSets.get(workspaceKey)?.discard((record) => pinnedElsewhere(record, workspace)) ?? 0
     const records = this.byWorkspace.get(workspaceKey)
     for (const [key, record] of [...(records ?? [])]) {
       if (pinnedElsewhere(record, workspace)) { records!.delete(key); dropped++ }
@@ -1636,6 +1824,12 @@ export class PendingEntityIntents {
   }
 }
 
+/** An object's or a connection's entry, v4 or v5, or one of a later form. */
+function isLedgerEntry(entry: unknown): boolean {
+  const { v, kind } = entry as { v?: unknown; kind?: unknown }
+  return v !== undefined || kind === 'object' || kind === 'connection'
+}
+
 function pinnedElsewhere(record: unknown, workspace: string): boolean {
   const pin = (record as Record<string, unknown> | null)?.[PINNED_WORKSPACE_FIELD]
   return typeof pin === 'string' && pin !== workspace
@@ -1644,10 +1838,44 @@ function pinnedElsewhere(record: unknown, workspace: string): boolean {
 /** What the carry compares an object/connection record against: its carry
  * baseline when it has one (`ObjectUpsertIntent.carryBaseline`), else its
  * merge baseline. */
-function carryBaselineOf(intent: SerializedEntityIntent): Record<string, unknown> | undefined {
+export function carryBaselineOf(intent: SerializedEntityIntent): Record<string, unknown> | undefined {
   if (intent.op !== 'upsert') return undefined
   const base = ('carryBaseline' in intent && intent.carryBaseline !== undefined ? intent.carryBaseline : undefined) ?? intent.baseline
   return base ? stripUndefined(base) as unknown as Record<string, unknown> : undefined
+}
+
+/** What a crash replay of an object/connection upsert measures "typed
+ * by the user" against — its MERGE baseline, the one `planEntityIntentReplay`
+ * merges a present entity with, so that the replay and every later rebase of
+ * the same pending edit count the same fields as the user's. Not the carry
+ * baseline (`carryBaselineOf`): that is the carry's reference, and the
+ * crash replay keeps the capture's own order (rendered, hydrated, last
+ * written; see `knownServerObj` in bridge.ts). Undefined for a creation (no
+ * baseline: nothing is known to be the server's), a delete, another kind, and
+ * a CARRIED record, which `planCarriedUpsert` plans with its own rules. */
+export function replayBaselineOf(intent: SerializedEntityIntent): Record<string, unknown> | undefined {
+  if (intent.op !== 'upsert' || intent.carried === true) return undefined
+  if (intent.kind !== 'object' && intent.kind !== 'connection') return undefined
+  return intent.baseline ? stripUndefined(intent.baseline) as unknown as Record<string, unknown> : undefined
+}
+
+/** The base a value `local`, measured from `base`, is measured from once
+ * rebased on `remote`: `remote` for every field `local` did not change from
+ * `base`, `base`'s own value (or absence) for every field it did. Shared by
+ * `advanceEditBase` (dirtyFieldRebase.ts) and the journal's carry
+ * baseline. */
+export function advanceBaseOver(
+  local: Record<string, unknown>,
+  base: Record<string, unknown>,
+  remote: Record<string, unknown>,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...remote }
+  for (const key of new Set([...Object.keys(local), ...Object.keys(base)])) {
+    if (deepEqualPlain(local[key], base[key])) continue
+    if (key in base) next[key] = base[key]
+    else delete next[key]
+  }
+  return next
 }
 
 /**
@@ -1708,6 +1936,11 @@ export interface EntityIntentReplayInput {
    * snapshots over compacted, possibly newer values. */
   currentObjects: ReadonlyMap<string, C4Object>
   currentConnections: ReadonlyMap<string, Connection>
+  /** The frames of this version (`groupIdsAfterReplay`): a connection may end
+   * on one as well as on an object. `'unknown'`: ModelMeta's map has not
+   * arrived, so an id no object answers to may still be a frame: the
+   * connection waits. */
+  currentGroupIds: ReadonlySet<string> | 'unknown'
   /** All batch ids carried by the resolved overlay shards (`writeBatchIds`),
    * per collection. Membership proves an intent's write happened. */
   objectBatchIds: ReadonlySet<string>
@@ -1752,6 +1985,21 @@ export interface EntityIntentReplayInput {
    * Left off by the resident replay: its witness is the local model, which
    * can be behind, so absence there proves nothing. */
   deletionWins?: boolean
+  /** For each CARRIED object delete, every connection the new
+   * version holds that touches the object (either end), by id. Not a window:
+   * boot-from-server reads it from the server read model under the absence
+   * proof (`absenceProvable`, with that proof's own documented gaps: a
+   * connection arriving inside them is missed), joined with the overlay the
+   * tab holds; the resident replay reads the whole local model, which can be
+   * behind the server (a colleague's connection not synced yet is missed). An
+   * id with no entry is UNKNOWN: the delete is deferred (journaled,
+   * badge-counted), never applied blind. */
+  incidentConnections?: ReadonlyMap<string, ReadonlyMap<string, Connection>>
+  /** For each carried object delete, the connections to it that the
+   * version the delete was made in holds (`carriedFrom`) — the ones the user
+   * saw. Absent: none known as seen (the delete is held if any connection is
+   * not among the user's own deletes: the safe direction). */
+  seenConnections?: ReadonlyMap<string, ReadonlySet<string>>
 }
 
 export interface EntityIntentReplayPlan {
@@ -1817,6 +2065,35 @@ export interface CarriedOverride {
   theirs: unknown
 }
 
+/** A connection of the new version that a held object delete would
+ * take with it — what the review names (its ends, its label). */
+export interface HeldDeleteConnection {
+  id: string
+  fromId: string
+  toId: string
+  label?: string
+}
+
+/** The diagram a member was put on, absent from the new version. */
+export interface MissingDiagram { diagramId: string; diagramName: string; entityName: string }
+
+/** A place on a diagram the review offers back to its author. */
+export interface MemberRowValue {
+  diagramId: string
+  diagramName: string
+  entityName: string
+  list: 'objectIds' | 'connectionIds' | 'groupIds'
+  /** What re-applying does: put it on the diagram, or take it off. */
+  present: boolean
+  /** `MemberRowReason` (diagramMemberReplay.ts). */
+  why: string
+  /** The connections that leave the diagram with it, as recorded: those of
+   * others that kept it there, and those the user had taken off with it. */
+  connections: Array<{ id: string; fromId: string; toId: string; label?: string }>
+  layout?: unknown
+  layout3d?: unknown
+}
+
 /** One carried intent's typed fields a replay kept out. */
 export interface CarriedOverrideFinding {
   kind: EntityIntentKind
@@ -1826,6 +2103,19 @@ export interface CarriedOverrideFinding {
   fields: CarriedOverride[]
   /** `deletedUnder`: the user's whole snapshot, the entity gone there. */
   deleted?: Record<string, unknown>
+  /** A carried OBJECT DELETE held back, because the new version
+   * holds connections to the object the user never saw. Every connection of
+   * the new version touching it (re-applying deletes them with it, so none is
+   * left hanging), and which of them the user did not delete (`unseen`). */
+  heldDelete?: {
+    connections: HeldDeleteConnection[]; unseen: string[]
+    /** Held for another reason, someone changed it since. */
+    changed?: true
+  }
+  /** Put on a diagram the new version does not have. */
+  missingDiagram?: MissingDiagram
+  /** Put on, or taken off, a diagram, and not applied as it is. */
+  member?: MemberRowValue
   /** A comment's or a flow's diagram: the review can only re-apply it there
    * (the window holds the open diagram's comments and flows alone). */
   diagramId?: string
@@ -2002,6 +2292,36 @@ export function splitResidentPlannableIntents(
   return { plannable, deferredDeletes }
 }
 
+/**
+ * The carried object deletes among `objectIds`, grouped by the version
+ * each was made in (`carriedFrom`), whose connections to the object its author
+ * saw. A record requeued by a reaped segment names the version it is
+ * replayed INTO (`target`): that version's list is the one under review, not
+ * what its author saw, so it is left out — origin unknown, none seen, held.
+ * `target` must be the CONCRETE version (`documentsWorkspaceFor`): a tab
+ * following the default holds the alias `current`, which no origin equals.
+ * Null or the alias: the target cannot be told, so no
+ * origin is trusted — none seen, every such delete held.
+ */
+export function carriedDeleteOrigins(
+  intents: readonly SerializedEntityIntent[],
+  objectIds: ReadonlySet<string>,
+  target: { landscapeId: string; versionId: string } | null,
+): Map<{ landscapeId: string; versionId: string }, string[]> {
+  if (!target || target.versionId === CURRENT_VERSION_ID) return new Map()
+  const byKey = new Map<string, { origin: { landscapeId: string; versionId: string }; ids: string[] }>()
+  for (const intent of intents) {
+    if (intent.op !== 'delete' || intent.kind !== 'object' || !intent.carriedFrom || !objectIds.has(intent.id)) continue
+    const [landscapeId, versionId, ...rest] = intent.carriedFrom.split('/')
+    if (!landscapeId || !versionId || rest.length > 0) continue
+    if (landscapeId === target.landscapeId && versionId === target.versionId) continue
+    const entry = byKey.get(intent.carriedFrom) ?? { origin: { landscapeId, versionId }, ids: [] }
+    entry.ids.push(intent.id)
+    byKey.set(intent.carriedFrom, entry)
+  }
+  return new Map([...byKey.values()].map((e) => [e.origin, e.ids]))
+}
+
 export function planEntityIntentReplay(input: EntityIntentReplayInput): EntityIntentReplayPlan {
   const witnessesReliable = input.witnessesReliable ?? true
   const plan: EntityIntentReplayPlan = {
@@ -2018,6 +2338,62 @@ export function planEntityIntentReplay(input: EntityIntentReplayInput): EntityIn
     droppedDeleted: 0,
   }
   const landed = input.landedBatchIds ?? new Set<string>()
+  const accomplished = (intent: SerializedEntityIntent): boolean => !!intent.writtenInBatchId
+    && ((intent.kind === 'object' ? input.objectBatchIds : input.connectionBatchIds).has(intent.writtenInBatchId)
+      || landed.has(intent.writtenInBatchId))
+  // A CARRIED object delete is decided against the connections
+  // the new version holds to the object. One the user never saw (not among
+  // their own connection deletes — the cascade of the delete they made) is
+  // someone else's later work: the delete waits for its author in the review,
+  // and the connection deletes of the same cascade wait with it. Applied, it
+  // took that connection away (resident path) or left it hanging from nothing
+  // (boot-from-server path: « Unknown » in Model Connections and Dependencies,
+  // measured). Connections not known
+  // completely: the delete and its cascade stay journaled (deferred).
+  const ownConnectionDeletes = new Set(input.intents
+    .filter((intent) => intent.op === 'delete' && intent.kind === 'connection' && !accomplished(intent))
+    .map((intent) => intent.id))
+  const heldObjects = new Map<string, { connections: HeldDeleteConnection[]; unseen: string[] }>()
+  const deferredObjects = new Set<string>()
+  const appliedCascade = new Map<string, string[]>()
+  for (const intent of input.intents) {
+    if (intent.op !== 'delete' || intent.kind !== 'object' || intent.carried !== true || accomplished(intent)) continue
+    if (input.deletedObjectIds.has(intent.id) && !input.currentObjects.has(intent.id)) continue
+    const incident = input.incidentConnections?.get(intent.id)
+    if (!incident) { deferredObjects.add(intent.id); continue }
+    const connections = [...incident.values()]
+      .filter((connection) => !input.deletedConnectionIds.has(connection.id))
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    // Seen: a connection the version the delete was made in also holds (it
+    // was there when the user deleted X, whatever window they deleted it
+    // from), or one the user deleted themselves. Unknown origin: none seen.
+    const seen = input.seenConnections?.get(intent.id)
+    const unseen = connections
+      .filter((connection) => !ownConnectionDeletes.has(connection.id) && !seen?.has(connection.id))
+      .map(({ id }) => id)
+    if (unseen.length === 0) {
+      // Applied: the connections the user saw go with X
+      // — boot-from-server deletes X from the overlay with no cascade of its
+      // own, and the seen connections left would hang from nothing
+      // (« Unknown »). Their own delete intents replay themselves.
+      appliedCascade.set(intent.id, connections.map(({ id }) => id).filter((id) => !ownConnectionDeletes.has(id)))
+      continue
+    }
+    heldObjects.set(intent.id, {
+      connections: connections.map(({ id, fromId, toId, label }) => ({ id, fromId, toId, ...(label ? { label } : {}) })),
+      unseen,
+    })
+  }
+  /** A connection delete of the cascade of a held or deferred object delete. */
+  const cascadeOf = (connectionId: string, objects: Iterable<string>): boolean => {
+    for (const objectId of objects) {
+      const incident = input.incidentConnections?.get(objectId)
+      if (incident?.has(connectionId)) return true
+      const known = input.currentConnections.get(connectionId)
+      if (known && (known.fromId === objectId || known.toId === objectId)) return true
+    }
+    return false
+  }
   for (const intent of input.intents) {
     const isObject = intent.kind === 'object'
     const current = isObject
@@ -2039,11 +2415,38 @@ export function planEntityIntentReplay(input: EntityIntentReplayInput): EntityIn
       continue
     }
     if (intent.op === 'delete') {
+      const held = isObject ? heldObjects.get(intent.id) : undefined
+      if (held) {
+        // Not applied, not dropped: offered to its author, acknowledged once
+        // the row is recorded (`overridesRecorded`, before the SENT mark).
+        plan.satisfied.push({ kind: intent.kind, id: intent.id, revision: intent.revision })
+        plan.overridden.push({ kind: 'object', id: intent.id, revision: intent.revision, fields: [], heldDelete: held })
+        continue
+      }
+      // A carried connection delete whose ends are not known while an object
+      // delete waits: it may be that object's cascade, so it waits too
+      // — applied alone, a later discard would keep X
+      // without it.
+      const endsUnknown = !isObject && intent.carried === true && deferredObjects.size > 0
+        && !input.currentConnections.has(intent.id)
+      if (isObject ? deferredObjects.has(intent.id) : (endsUnknown || cascadeOf(intent.id, deferredObjects))) {
+        plan.deferred += 1
+        continue
+      }
+      if (!isObject && cascadeOf(intent.id, heldObjects.keys())) {
+        // Held with its object: re-applying the row deletes it, discarding
+        // the row keeps it.
+        plan.satisfied.push({ kind: intent.kind, id: intent.id, revision: intent.revision })
+        continue
+      }
       if (tombstoned && current === undefined) {
         plan.satisfied.push({ kind: intent.kind, id: intent.id, revision: intent.revision })
       } else if (isObject) {
         plan.replayDeleteObjectIds.push(intent.id)
-      } else {
+        for (const connectionId of appliedCascade.get(intent.id) ?? []) {
+          if (!plan.replayDeleteConnectionIds.includes(connectionId)) plan.replayDeleteConnectionIds.push(connectionId)
+        }
+      } else if (!plan.replayDeleteConnectionIds.includes(intent.id)) {
         plan.replayDeleteConnectionIds.push(intent.id)
       }
       continue
@@ -2133,13 +2536,16 @@ export function planEntityIntentReplay(input: EntityIntentReplayInput): EntityIn
   // A carried connection whose end is not in the new version (deleted there, or
   // created in the old one after the copy) would hang from nothing.
   const replayed = new Set(plan.replayObjects.map(({ id }) => id))
-  const missing = (id: string) => !input.currentObjects.has(id) && !replayed.has(id) && !input.inFlightObjectIds?.has(id)
-    && (input.deletedObjectIds.has(id) || witnessesReliable)
+  const missing = (id: string) => connectionEndState(input, replayed, id) === 'gone'
   const orphans = new Set(input.intents.flatMap((intent) => intent.kind === 'connection' && intent.op === 'upsert'
     && intent.carried && [intent.snapshot.fromId, intent.snapshot.toId].some(missing) ? [intent] : []))
   plan.replayConnections = plan.replayConnections.filter((connection) => {
     const orphan = [...orphans].find(({ id }) => id === connection.id)
-    if (!orphan) return true
+    if (!orphan) {
+      if (![connection.fromId, connection.toId].some((id) => connectionEndState(input, replayed, id) === 'unread')) return true
+      plan.deferred += 1
+      return false
+    }
     plan.satisfied.push({ kind: 'connection', id: orphan.id, revision: orphan.revision })
     plan.droppedDeleted += 1
     // never written (no orphan), never dropped without a word either —
@@ -2156,6 +2562,47 @@ export function planEntityIntentReplay(input: EntityIntentReplayInput): EntityIn
     return false
   })
   return plan
+}
+
+/**
+ * The end `id` of a connection put back, in this version. `gone`: no object and
+ * no frame answers to it, and that absence is proved. `unread`: it can be a
+ * frame, and the frames have not arrived.
+ *
+ * Frames are asked of this browser's ModelMeta alone: the server witness
+ * answers for objects only. That copy can be behind the server, so a frame it
+ * lacks sends the connection to the review, never to nothing.
+ */
+export function connectionEndState(
+  input: Pick<EntityIntentReplayInput, 'currentObjects' | 'currentGroupIds' | 'inFlightObjectIds' | 'deletedObjectIds' | 'witnessesReliable'>,
+  putBack: ReadonlySet<string>,
+  id: string,
+): 'here' | 'gone' | 'unread' {
+  if (input.currentObjects.has(id) || putBack.has(id) || input.inFlightObjectIds?.has(id)) return 'here'
+  if (input.deletedObjectIds.has(id)) return 'gone'
+  if (input.currentGroupIds === 'unknown') return 'unread'
+  return !input.currentGroupIds.has(id) && (input.witnessesReliable ?? true) ? 'gone' : 'here'
+}
+
+/**
+ * The frames this version holds once the journal is replayed: ModelMeta's map,
+ * less the deletes and plus the creations `planSmallCollectionIntentReplay` is
+ * about to write. That replay runs beside the one of the connections, not
+ * before it.
+ */
+export function groupIdsAfterReplay(
+  groups: Readonly<Record<string, unknown>> | undefined,
+  intents: readonly SerializedEntityIntent[],
+): ReadonlySet<string> | 'unknown' {
+  if (groups === undefined) return 'unknown'
+  const ids = new Set(Object.keys(groups))
+  for (const intent of intents) {
+    if (intent.kind !== 'group') continue
+    if (intent.op === 'delete') ids.delete(intent.id)
+    // A carried patch of a frame this version does not have is not written.
+    else if (!intent.carried || intent.baseline === undefined || intent.createIfAbsent === true) ids.add(intent.id)
+  }
+  return ids
 }
 
 // ── small-collection replay planning ─────────────────────────────────────────
@@ -2462,6 +2909,30 @@ export async function hydrateEntityIntents(store: KvStore, workspaceKey: string)
   }
 }
 
+/** An object's or a connection's entry in the journal of a page still open is
+ * that page's work: it writes it, and rule A reads it as another tab's. It
+ * stays under that page's key, for the page that follows it. */
+function ownersWork(entry: SerializedEntityIntent, tabId: string, live: ReadonlySet<string>): boolean {
+  return tabId !== entityIntentTabId && live.has(tabId) && isLedgerEntry(entry)
+}
+
+/** What the other journals of this browser hold of its objects
+ * and connections now, for the replay to compare dates with. */
+export async function readOtherLedgers(store: KvStore, workspaceKey: string): Promise<void> {
+  const others: unknown[] = []
+  for (const { registryKey, keyOfTab } of ENTITY_INTENT_JOURNAL_LAYOUTS) {
+    const tabs = await store.get<string[]>(registryKey)
+    for (const tabId of Array.isArray(tabs) ? tabs : []) {
+      if (tabId === entityIntentTabId && registryKey === REGISTRY_KEY) continue
+      const entries = rekeyJournalEntries(await store.get<SerializedEntityIntent[]>(keyOfTab(tabId)), workspaceKey, store.namespace)
+      for (const entry of (entries ?? []).filter(isLedgerEntry)) {
+        others.push(...((entry as { v?: unknown }).v === undefined ? recordsFromV4([entry], keyOfTab(tabId)) : [entry]))
+      }
+    }
+  }
+  pendingEntityIntents.ledgers(workspaceKey).setOthers(others)
+}
+
 async function adoptJournalNamespace(
   store: KvStore,
   workspaceKey: string,
@@ -2479,11 +2950,15 @@ async function adoptJournalNamespace(
     ownTabId: entityIntentTabId,
     includeSelf,
     // a sibling ref's records of the same namespace are ours.
-    hydrate: (entries) => pendingEntityIntents.hydrate(workspaceKey,
-      withoutLiveTabsHolds(rekeyJournalEntries(entries, workspaceKey, store.namespace), live, entityIntentTabId)),
+    hydrate: (entries, tabId) => pendingEntityIntents.hydrate(workspaceKey,
+      withoutLiveTabsHolds(rekeyJournalEntries(entries.filter((entry) => !ownersWork(entry, tabId, live)), workspaceKey, store.namespace),
+        live, entityIntentTabId), keyOfTab(tabId)),
     rehome: () => persistEntityIntents(store, workspaceKey),
     contentEquals: deepEqualPlain,
-    leftToOwner: (entries) => heldByLiveTabs(entries, live, entityIntentTabId),
+    leftToOwner: (entries, tabId) => {
+      const held = heldByLiveTabs(entries, live, entityIntentTabId)
+      return entries.filter((entry) => held.includes(entry) || ownersWork(entry, tabId, live))
+    },
   })
 }
 

@@ -46,9 +46,10 @@ and puts one element per line.
 
 ## Determinism
 
-- Fonts: the app loads Inter and JetBrains Mono from Google Fonts. The project answers
-  `fonts.googleapis.com` and `fonts.gstatic.com` locally from the `@fontsource` packages in
-  `node_modules` (`e2e/visual/support/visualHarness.ts`), so no network and no font revision drift.
+- Fonts: the app serves its own (`src/fonts.css`, exact versions in `package.json`), so no network and
+  no font revision drift. The exported SVG rendered in a bare page gets the same files inline
+  (`standaloneFontCss`). The committed baselines predate this: they were drawn with the fixed-weight
+  Inter v20, not the variable v21 that users see: text widths differ by about 0.01 %.
   Canvas text is only drawn after `document.fonts.load` has resolved for every face.
 - Motion: `animations: 'disabled'`, `reducedMotion: 'reduce'`, and an injected stylesheet that
   zeroes transitions and animations.

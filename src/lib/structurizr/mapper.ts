@@ -20,7 +20,7 @@
 // docs/structurizr-import.md for what gets generated.
 
 import type { C4Object, C4Type, Connection, Diagram, Flow, FlowStep, Group, Tag } from '../../types'
-import { seededTechnologyUsages } from '../technologyUsage'
+import { seededTechnologies } from '../technologyUsage'
 import { objectLink } from '../objectLinks'
 import { generateId } from '../utils'
 import type { RawElement, RawView, Workspace } from './types'
@@ -286,7 +286,7 @@ export function mapWorkspace(ws: Workspace, opts: MapOptions = {}): MappedWorksp
       description: el.description,
       ...(revived.shortDescription ? { shortDescription: revived.shortDescription } : {}),
       ...(technologies.length
-        ? { technologyUsages: seededTechnologyUsages(id, withTechnologyDetails(technologies, revived.technologies)) }
+        ? seededTechnologies(id, withTechnologyDetails(technologies, revived.technologies))
         : {}),
       icon: technologies[0]?.name,
       position: { x: 0, y: 0 },
@@ -318,8 +318,8 @@ export function mapWorkspace(ws: Workspace, opts: MapOptions = {}): MappedWorksp
   // ── connections (one per from→to + description, as Structurizr's model has) ──
   //
   // Structurizr refuses a second relationship only when it repeats the SAME
-  // description between the same two elements; `employeeVille -> saoeWeb` with
-  // four different descriptions is four relationships (fixtures/saoe.dsl).
+  // description between the same two elements; `employeeSiege -> pretWeb` with
+  // four different descriptions is four relationships (fixtures/pret.dsl).
   // Deduping on the endpoints alone kept the first label and lost the other
   // three, along with every dynamic-view step that described one of them.
   const connections: Connection[] = []
@@ -357,7 +357,7 @@ export function mapWorkspace(ws: Workspace, opts: MapOptions = {}): MappedWorksp
       toId,
       label,
       ...(technologies.length
-        ? { technologyUsages: seededTechnologyUsages(id, withTechnologyDetails(technologies, revived.technologies)) }
+        ? seededTechnologies(id, withTechnologyDetails(technologies, revived.technologies))
         : {}),
       ...(revived.description ? { description: revived.description } : {}),
       ...(revived.status ? { status: revived.status } : {}),
@@ -433,13 +433,13 @@ export function mapWorkspace(ws: Workspace, opts: MapOptions = {}): MappedWorksp
   // A view shows the elements IN SCOPE (the focal's children) plus the elements
   // DIRECTLY connected to them, each drawn at the abstraction level the view
   // allows. Two rules the previous scoping broke, both reported on a real
-  // workspace (fixtures/saoe.dsl, component view of "Oracle Form"):
+  // workspace (fixtures/pret.dsl, component view of "Oracle Form"):
   //
   //  1. The neighbourhood is read off the in-scope CHILDREN, not off the focal.
-  //     `employeeVille -> of` is a relationship to the container the view is
+  //     `employeeSiege -> of` is a relationship to the container the view is
   //     drawn INSIDE; nothing on a component view represents `of` except its
   //     boundary, so the person landed on the canvas with no edge at all — and
-  //     then dragged in its edges to other neighbours (`employeeVille -> files`)
+  //     then dragged in its edges to other neighbours (`employeeSiege -> files`)
   //     that have nothing to do with Oracle Form's components.
   //  2. A neighbour is rolled up to the level the view draws. A component view
   //     shows people, software systems and containers of the SAME system; a
@@ -698,8 +698,8 @@ export function mapWorkspace(ws: Workspace, opts: MapOptions = {}): MappedWorksp
   //   2. else any source → destination relationship,
   //   3. else a destination → source one, walked backwards (the reply leg),
   //   4. else an IMPLIED one — a relationship between elements inside the two
-  //      endpoints (`complaintSLAFlow -> inspecteur` implies
-  //      `powerAutomate -> inspecteur`). Structurizr's model holds implied
+  //      endpoints (`booklistsSLAFlow -> animatrice` implies
+  //      `powerAutomate -> animatrice`). Structurizr's model holds implied
   //      relationships as real ones, and the JSON importer imports them as
   //      connections, so one is minted here — on this diagram only: the
   //      structural views were composed above and draw it as the roll-up the

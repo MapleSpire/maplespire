@@ -307,6 +307,53 @@ describe('ConnectionRegistry', () => {
     }
   })
 
+  it('announces to every OPEN socket of one canonical workspace, and closes none', () => {
+    const registry = new ConnectionRegistry()
+    const send = (ws: object) => Object.assign(ws, { send: vi.fn() }) as ReturnType<typeof fakeSocket> & { send: ReturnType<typeof vi.fn> }
+    const targetBeforeJoin = send(fakeSocket())
+    const targetWithPeer = send(fakeSocket())
+    const closing = send(fakeSocket())
+    closing.readyState = 2
+    const otherVersion = send(fakeSocket())
+    const target = { landscapeId: 'landscape-1', versionId: 'version-1' }
+    registry.bind(targetBeforeJoin as never, claims, target)
+    registry.bind(targetWithPeer as never, claims, target)
+    registry.bindPeer('target-peer', targetWithPeer as never)
+    registry.bind(closing as never, claims, target)
+    registry.bind(otherVersion as never, claims, { landscapeId: 'landscape-1', versionId: 'version-2' })
+    const frame = new Uint8Array([1, 2, 3])
+
+    expect(registry.announceToWorkspace(target, frame)).toBe(2)
+    expect(targetBeforeJoin.send).toHaveBeenCalledWith(frame)
+    expect(targetWithPeer.send).toHaveBeenCalledWith(frame)
+    expect(closing.send).not.toHaveBeenCalled()
+    expect(otherVersion.send).not.toHaveBeenCalled()
+    for (const ws of [targetBeforeJoin, targetWithPeer, otherVersion]) expect(ws.close).not.toHaveBeenCalled()
+  })
+
+  it('counts a socket whose send throws as not announced, and still reaches the others', () => {
+    const registry = new ConnectionRegistry()
+    const broken = Object.assign(fakeSocket(), { send: vi.fn(() => { throw new Error('gone') }) })
+    const fine = Object.assign(fakeSocket(), { send: vi.fn() })
+    const target = { landscapeId: 'landscape-1', versionId: 'version-1' }
+    registry.bind(broken as never, claims, target)
+    registry.bind(fine as never, claims, target)
+    expect(registry.announceToWorkspace(target, new Uint8Array([1]))).toBe(1)
+    expect(fine.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not announce to a socket of ANOTHER landscape bound to a version of the same id', () => {
+    // The landscape comparison was found to be a surviving mutant.
+    const registry = new ConnectionRegistry()
+    const mine = Object.assign(fakeSocket(), { send: vi.fn() })
+    const otherLandscape = Object.assign(fakeSocket(), { send: vi.fn() })
+    registry.bind(mine as never, claims, { landscapeId: 'landscape-1', versionId: 'version-1' })
+    registry.bind(otherLandscape as never, claims, { landscapeId: 'landscape-2', versionId: 'version-1' })
+    expect(registry.announceToWorkspace({ landscapeId: 'landscape-1', versionId: 'version-1' }, new Uint8Array([1]))).toBe(1)
+    expect(mine.send).toHaveBeenCalledTimes(1)
+    expect(otherLandscape.send).not.toHaveBeenCalled()
+  })
+
   it('drains every socket for one canonical workspace, including a pre-join socket', () => {
     const registry = new ConnectionRegistry()
     const targetBeforeJoin = fakeSocket()

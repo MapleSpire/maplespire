@@ -47,17 +47,18 @@ export const structurizrSource: ImportSource = {
   status: 'available',
   placeholder: SAMPLE,
   fileAccept: '.dsl,.txt',
+  serverFormat: 'structurizr-dsl',
   async run(input: string): Promise<ImportResult> {
     const ws = parseWorkspace(input)
     const mapped = mapWorkspace(ws)
-    const { diagrams, connections } = await applyAutoLayout(
+    const { diagrams } = await applyAutoLayout(
       mapped.diagrams,
       { objects: mapped.objects, connections: mapped.connections, groups: mapped.groups },
       mapped.layoutHints,
     )
     return {
       objects: mapped.objects,
-      connections,
+      connections: mapped.connections,
       groups: mapped.groups,
       tags: mapped.tags,
       diagrams,

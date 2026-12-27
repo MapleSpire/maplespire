@@ -124,6 +124,8 @@ export default defineConfig([
     '**/dist/**',
     '.claude/**',
     '**/coverage/**',
+    'tools/*/target/**',
+    'tools/*/link/target/**',
     '**/node_modules/**',
     ...EVIDENCE_ROOT_DIRECTORIES.map(directory => `${directory}/**`),
   ]),
@@ -248,6 +250,33 @@ export default defineConfig([
           group: ['**/server/src/**', '../../../server/**'],
           message: 'Production browser code may not import from server/. The one exception is the #57 conformance suite, which is a TEST file: everything under src/ that is not a test ships to browsers.',
         }],
+      }],
+    },
+  },
+  // `cst/` reads and prints the DSL and knows nothing of who uses it; `sync/` is
+  // built on it. A `*.testkit` file is for tests: `projectDsl.testkit.ts` repeats
+  // part of the official Structurizr parser and must decide nothing that ships.
+  {
+    files: ['src/lib/structurizr/cst/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [{
+          group: ['**/server/src/**', '**/sync/**', '**/sync'],
+          message: 'cst/ must not depend on sync/ (nor on the server): sync/ depends on cst/.',
+        }],
+      }],
+    },
+  },
+  {
+    // Not in `cst/`, whose own list of patterns above this one would replace.
+    files: ['src/lib/structurizr/**/*.ts'],
+    ignores: ['src/**/*.test.ts', 'src/**/*.testkit.ts', 'src/lib/structurizr/cst/**'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          { group: ['**/server/src/**'], message: 'Production browser code may not import from server/.' },
+          { group: ['**/*.testkit'], message: 'A testkit is a test oracle. Production code asks the official parser: see sync/locate.ts.' },
+        ],
       }],
     },
   },

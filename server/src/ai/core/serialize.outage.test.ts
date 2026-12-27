@@ -16,6 +16,8 @@ import { describe, expect, it } from 'vitest'
 import { normalizeToolError } from './serialize.js'
 import { WriteAuthorityLostError, WriteAuthorityUnavailableError } from '../../syncCells/writeAuthority.js'
 import { StaleSyncCellWriteError } from '../../automergeStorageErrors.js'
+import { PartialWriteError, UnconfirmedWriteError } from '../../durableWrites.js'
+import { AiToolError } from './toolContext.js'
 
 /**
  * THE AI TOOL DOOR ANSWERS A DEPENDENCY OUTAGE LIKE THE OTHER DOORS.
@@ -43,6 +45,34 @@ describe('normalizeToolError — a dependency outage keeps its status, headers a
     expect(normalizeToolError(new StaleSyncCellWriteError('snapshot', 'ownership-unavailable'))).toMatchObject({
       status: 503, body: { code: 'sync-cell-ownership-unavailable' },
     })
+  })
+
+  it('a write not known to be stored is a 503 that promises neither "nothing written" nor "safe to repeat"', () => {
+    const fenced = normalizeToolError(new UnconfirmedWriteError('refused', ['d'], { cause: new StaleSyncCellWriteError() }))
+    expect(fenced).toMatchObject({ status: 503, headers: { 'Retry-After': '15' }, body: { code: 'write-not-confirmed', reason: 'refused', wrote: 'unknown' } })
+    expect(fenced.body).not.toHaveProperty('retryable')
+    expect(fenced.error).toMatch(/may still appear/)
+    expect(normalizeToolError(new UnconfirmedWriteError('timeout', ['d'])).headers).toEqual({ 'Retry-After': '2' })
+  })
+
+  it('a tool that failed half-way keeps its status, says so, and leaks nothing', () => {
+    const refused = normalizeToolError(new PartialWriteError(new AiToolError('unknown element "Shop"', 404)))
+    expect(refused).toMatchObject({ status: 404, error: expect.stringMatching(/unknown element "Shop".*already applied/) })
+    const internal = normalizeToolError(new PartialWriteError(new Error('secret at 10.0.0.1')))
+    expect(internal.status).toBe(500)
+    expect(internal.error).toMatch(/^AI request failed — part of the operation was already applied/)
+    // A cause that says "nothing was written, repeat it" speaks for itself only.
+    const outage = normalizeToolError(new PartialWriteError(new WriteAuthorityUnavailableError('not-owner', workspace)))
+    expect(outage.body).toMatchObject({ wrote: 'part' })
+    expect(outage.body).not.toHaveProperty('retryable')
+  })
+
+  it('a call that named its operation is told to repeat it', () => {
+    const named = <E extends UnconfirmedWriteError | PartialWriteError>(error: E): E => Object.assign(error, { repeatable: true })
+    const unconfirmed = normalizeToolError(named(new UnconfirmedWriteError('timeout', ['d'])))
+    expect(unconfirmed).toMatchObject({ status: 503, error: expect.stringMatching(/same operationId/), body: { retryable: true, wrote: 'unknown' } })
+    const partial = normalizeToolError(named(new PartialWriteError(new WriteAuthorityUnavailableError('not-owner', workspace))))
+    expect(partial).toMatchObject({ error: expect.stringMatching(/already applied.*same operationId/), body: { retryable: true, wrote: 'part' } })
   })
 
   it('everything else keeps the 500 fallback with NO headers and NO body — the control', () => {

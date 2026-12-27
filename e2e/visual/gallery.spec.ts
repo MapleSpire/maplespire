@@ -37,7 +37,7 @@ import type { Browser, Page } from '@playwright/test'
 import { enterAppWorkspace } from '../support/devLogin'
 import { waitForWorkspaceProjected } from '../support/workspaceReady'
 import { architectureToDsl, GALLERY_ARCHITECTURE_KEYS, referenceArchitecture } from './support/referenceDsl'
-import { expect, fontsSettled, test, volatileMasks, type Theme } from './support/visualHarness'
+import { expect, fontsSettled, standaloneFontCss, test, volatileMasks, type Theme } from './support/visualHarness'
 
 const BIG_BANK_JSON = path.resolve(
   fileURLToPath(import.meta.url),
@@ -272,9 +272,9 @@ for (const theme of ['light', 'dark'] as const) {
           const rendered = await page.context().newPage()
           const size = /<svg[^>]*\swidth="(\d+)"[^>]*\sheight="(\d+)"/.exec(svg)
           await rendered.setViewportSize({ width: Number(size?.[1] ?? 1440), height: Number(size?.[2] ?? 900) })
-          // The exported SVG names `Inter`; the page needs the same (routed, local) @font-face the app has.
+          // The exported SVG names `Inter`; the page needs the same @font-face the app has.
           await rendered.setContent(
-            `<!doctype html><html><head><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter"></head>` +
+            `<!doctype html><html><head><style>${standaloneFontCss()}</style></head>` +
               `<body style="margin:0;background:#fff">${svg.replace(/^<\?xml[^>]*>\s*/, '')}</body></html>`,
             { waitUntil: 'load' },
           )

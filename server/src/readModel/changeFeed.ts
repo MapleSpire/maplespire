@@ -47,6 +47,43 @@ export type ReadModelChangeEvent = (
 
 const MAX_CHANGE_IDS = 5_000
 
+/**
+ * A HISTORY MARK, `<generation>:<created_at in microseconds>`, names one
+ * stored event. A browser keeps the mark of the point its complete copy is at
+ * and gives it back; the server says whether that event is still in ITS history.
+ *
+ * Generations alone cannot say it: a restored backup moves the counters back,
+ * and the server then reaches the same numbers again with other content.
+ *
+ * `created_at` is stable on a healthy server because a generation is allocated
+ * once (`beginReadModelProjection` / `advanceReadModelGenerationWithinTransaction`
+ * increment one row atomically) and appended once. The `ON CONFLICT` below is
+ * reached only when the counter itself went back over surviving events
+ * (`seed:performance`, a version copy published over an older state), where the
+ * new date is the truth: that number no longer names the same change.
+ *
+ * It does not say WHY the history differs — a restore, a rebuild from scratch or
+ * an alias now naming another version look the same — so no message may either.
+ */
+const HISTORY_MARK = /^(\d{1,15}):(\d{1,18})$/
+const EVENT_AT_SQL = '(extract(epoch FROM created_at) * 1000000)::bigint::text AS event_at'
+
+function parseHistoryMark(value: string | null | undefined): { generation: number; at: string } | null {
+  const match = value ? HISTORY_MARK.exec(value) : null
+  return match ? { generation: Number(match[1]), at: match[2]! } : null
+}
+
+/** The mark of the event stored at exactly `generation`; null when there is
+ * none (a baseline published without an event, or one past the retained window). */
+export async function readHistoryMark(db: Queryable, key: WorkspaceKey, generation: number): Promise<string | null> {
+  const { rows } = await db.query<{ event_at: string }>(
+    `SELECT ${EVENT_AT_SQL} FROM read_model_change_events
+     WHERE landscape_id = $1 AND version_id = $2 AND generation = $3`,
+    [key.landscapeId, key.versionId, generation],
+  )
+  return rows[0] ? `${generation}:${rows[0].event_at}` : null
+}
+
 function uniqueIds(ids: string[]): string[] {
   return [...new Set(ids.filter(Boolean))]
 }
@@ -177,17 +214,26 @@ function readExact(value: unknown): ExactChanges | undefined {
 export async function roReadModelChanges(
   db: Queryable,
   key: WorkspaceKey,
-  opts: { afterGeneration?: number; limit?: number } = {},
+  opts: { afterGeneration?: number; limit?: number; mark?: string | null } = {},
 ): Promise<{
   projectionGeneration: number
   events: ReadModelChangeEvent[]
   nextGeneration: number
   hasMore: boolean
   resetRequired: boolean
+  /** The history mark of `nextGeneration` — or of `projectionGeneration`, when
+   * asked after a generation not projected yet. Null when that event is not stored. */
+  mark: string | null
+  /** Is the caller's `mark` in this server's history? null = cannot tell (no
+   * mark given, its event pruned, or nothing projected here): never a "no".
+   * Deliberately NOT folded into `resetRequired`: a client that predates history marks
+   * would download a whole copy it then refuses to promote, at every poll. */
+  sameHistory: boolean | null
 }> {
   const afterGeneration = Math.max(0, Math.floor(opts.afterGeneration ?? 0))
   const limit = Math.min(500, Math.max(1, Math.floor(opts.limit ?? 100)))
-  const [state, eventResult] = await Promise.all([
+  const given = parseHistoryMark(opts.mark)
+  const [state, eventResult, found] = await Promise.all([
     db.query<{ projected_generation: string | number }>(
       `SELECT projected_generation FROM read_model_projection_state
        WHERE landscape_id = $1 AND version_id = $2`,
@@ -197,14 +243,16 @@ export async function roReadModelChanges(
       generation: string | number
       change_kind: 'objects' | 'connections' | 'reset'
       payload: Record<string, unknown>
+      event_at: string
     }>(
-      `SELECT generation, change_kind, payload
+      `SELECT generation, change_kind, payload, ${EVENT_AT_SQL}
        FROM read_model_change_events
        WHERE landscape_id = $1 AND version_id = $2 AND generation > $3
        ORDER BY generation
        LIMIT $4`,
       [key.landscapeId, key.versionId, afterGeneration, limit + 1],
     ),
+    given ? readHistoryMark(db, key, given.generation) : null,
   ])
   const projectionGeneration = Number(state.rows[0]?.projected_generation ?? 0)
   const rows = eventResult.rows.filter((row) => Number(row.generation) <= projectionGeneration)
@@ -231,11 +279,24 @@ export async function roReadModelChanges(
   }
   const resetRequired = gap || events.some((event) => event.kind === 'reset' && event.scope === 'all' && !event.exact)
     || (projectionGeneration > afterGeneration && events.length === 0)
+  const last = page.at(-1)
+  // Generation 0 is "nothing projected here", which proves nothing.
+  const sameHistory = !given || projectionGeneration <= 0
+    ? null
+    : given.generation > projectionGeneration
+      ? false
+      : found === null ? null : found === opts.mark
   return {
     projectionGeneration,
     events,
     nextGeneration: events.at(-1)?.generation ?? afterGeneration,
     hasMore: rows.length > limit,
     resetRequired,
+    mark: last
+      ? `${Number(last.generation)}:${last.event_at}`
+      : afterGeneration > 0 && projectionGeneration > 0
+        ? await readHistoryMark(db, key, Math.min(afterGeneration, projectionGeneration))
+        : null,
+    sameHistory,
   }
 }

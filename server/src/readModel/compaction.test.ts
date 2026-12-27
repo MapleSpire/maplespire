@@ -714,6 +714,27 @@ describe('compactOverlay hands its base shards to the storage compaction', () =>
   })
 })
 
+/** Runs `subject` on a clock that moves only when nothing else can run: from
+ * one timer to the next, once the event loop has nothing left to do. A ceiling
+ * is then compared with the delays the test names, never with the machine's
+ * load. Every document must be loaded before: real I/O would not be waited for. */
+async function onControlledClock<T>(subject: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  try {
+    let settled = false
+    const outcome = subject().finally(() => { settled = true })
+    outcome.catch(() => undefined)
+    for (let turn = 0; !settled; turn += 1) {
+      if (turn === 10_000) throw new Error('the subject waits for something the controlled clock does not drive')
+      for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve))
+      if (!settled) vi.advanceTimersToNextTimer()
+    }
+    return await outcome
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
 describe('compactOverlay resolves base shards a few at a time', () => {
   it('never has more than COMPACTION_RESOLVE_CONCURRENCY base finds in flight, each with its own deadline', async () => {
     const base = Array.from({ length: 10 }, (_, i) => ({ [`o${i}`]: { id: `o${i}`, name: `N${i}` } }))
@@ -752,9 +773,9 @@ describe('compactOverlay resolves base shards a few at a time', () => {
       if (ms) await new Promise((resolve) => setTimeout(resolve, ms))
       return find(url as never, options as never)
     }) as never)
-    // Overlay list ~45 ms, base list ~50 ms (6 x 25 ms, 3 at a time): each
+    // Overlay list 45 ms, base list 50 ms (6 x 25 ms, 3 at a time): each
     // under 70 ms, the pass over it.
-    await expect(compactOverlay(b.repo, b.rootUrl, { mode: 'apply', resolveDeadlineMs: 70 }))
+    await expect(onControlledClock(() => compactOverlay(b.repo, b.rootUrl, { mode: 'apply', resolveDeadlineMs: 70 })))
       .rejects.toThrow(/compaction objects base shards \(what was left of the pass's single resolution ceiling\)/)
     // Control: the same pass with room resolves and folds.
     expect((await compactOverlay(b.repo, b.rootUrl, { mode: 'apply', resolveDeadlineMs: 10_000 })).objectsFolded).toBe(1)
@@ -775,15 +796,15 @@ describe('compactOverlay resolves base shards a few at a time', () => {
     const root = repo.create({ modelMetaUrl: meta.url, modelUrl: '', shardUrls: [] as string[] })
     await Promise.all([...objBase, objOverlay, ...connBase, connOverlay, meta, root].map((h) => h.whenReady()))
     // Every shard and segment 30 ms; three base shards resolve in one slot
-    // round. Objects ~60 ms (segment, then base), connections ~60 ms: each
-    // under 90 ms, the pass (~120 ms) over it.
+    // round. Objects 60 ms (segment, then base), connections 60 ms: each
+    // under 90 ms, the pass (120 ms) over it.
     const delayed = new Set<string>([...objBase, objOverlay, ...connBase, connOverlay].map((h) => h.url as string))
     const find = repo.find.bind(repo)
     vi.spyOn(repo, 'find').mockImplementation((async (url: string, options?: unknown) => {
       if (delayed.has(url)) await new Promise((resolve) => setTimeout(resolve, 30))
       return find(url as never, options as never)
     }) as never)
-    await expect(compactOverlay(repo, root.url, { mode: 'apply', resolveDeadlineMs: 90 }))
+    await expect(onControlledClock(() => compactOverlay(repo, root.url, { mode: 'apply', resolveDeadlineMs: 90 })))
       .rejects.toThrow(/compaction connections .*single resolution ceiling/)
     // Control: with room, both collections fold.
     const res = await compactOverlay(repo, root.url, { mode: 'apply', resolveDeadlineMs: 10_000 })

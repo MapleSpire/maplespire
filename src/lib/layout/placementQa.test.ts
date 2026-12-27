@@ -20,14 +20,13 @@ import { buildLayoutGraph, deriveGroupBoxes, nestGroups } from './graph'
 import { layoutDiagram, bestLayout } from './index'
 import { layoutDiagramElk } from './elk/elkLayout'
 import { STRATEGIES } from './elk/elkConfig'
-import { assignAnchors, type AnchorEdge } from './ports'
-import { connectionGeometry, type Box } from './geometry'
-import { computeMetrics, segmentsCross, type Rect } from './metrics'
+import type { Box } from './geometry'
+import { computeMetrics, type Rect } from './metrics'
 import { sizeGroupBoxes } from '../structurizr/json/mapWorkspace'
 import { parseWorkspace } from '../structurizr/parser'
 import { mapWorkspace } from '../structurizr/mapper'
 import type { C4Object, Connection, Diagram, Group } from '../../types'
-import saoe from '../structurizr/fixtures/saoe.dsl?raw'
+import pret from '../structurizr/fixtures/pret.dsl?raw'
 
 const object = (id: string, type = 'app'): C4Object =>
   ({ id, type, name: id, position: { x: 0, y: 0 }, size: { width: 150, height: 90 }, tagAssignments: {}, tagOrder: [], scope: 'internal', status: 'live', properties: {} }) as unknown as C4Object
@@ -141,96 +140,6 @@ describe('ELK DOWN candidates — a title wider than its group', () => {
   })
 })
 
-describe('assignAnchors — a reciprocal pair on a diagonal', () => {
-  it('splits the pair at BOTH nodes when the ends leave by different axes (lanes)', () => {
-    // Found by a seeded random sweep: without lanes the two like ends on one node
-    // land on the same point here (a braided line); with lanes they are apart.
-    const rects = new Map<string, Box>([
-      ['A', { x: 0, y: 0, width: 135, height: 79 }],
-      ['B', { x: 158, y: 388, width: 44, height: 157 }],
-    ])
-    const edges: AnchorEdge[] = [
-      { id: 'c1', fromId: 'A', toId: 'B' },
-      { id: 'c2', fromId: 'B', toId: 'A' },
-    ]
-    const res = assignAnchors(rects, edges)
-    const line = (e: AnchorEdge) =>
-      connectionGeometry(rects.get(e.fromId)!, rects.get(e.toId)!, { ...res.get(e.id), lockedToAnchors: true }).polyline
-    const l1 = line(edges[0])
-    const l2 = line(edges[1])
-    const gap = (p: { x: number; y: number }, q: { x: number; y: number }) => Math.hypot(p.x - q.x, p.y - q.y)
-    expect(gap(l1[0], l2[l2.length - 1]), 'like ends on A').toBeGreaterThanOrEqual(8)
-    expect(gap(l1[l1.length - 1], l2[0]), 'like ends on B').toBeGreaterThanOrEqual(8)
-    let crossed = false
-    for (let i = 0; i + 1 < l1.length; i++) for (let j = 0; j + 1 < l2.length; j++) if (segmentsCross(l1[i], l1[i + 1], l2[j], l2[j + 1])) crossed = true
-    expect(crossed).toBe(false)
-  })
-})
-
-describe('assignAnchors — a reciprocal pair leaving through a corner', () => {
-  // From the seeded sweep (2026-10-22): both ends at A were free, aimed at two of
-  // B's adjacent ports, and their raycasts left A through its TOP and RIGHT sides
-  // 4–8 px apart — each side solved alone saw one endpoint and no collision.
-  const like = (rects: Map<string, Box>) => {
-    const edges: AnchorEdge[] = [
-      { id: 'c1', fromId: 'A', toId: 'B' },
-      { id: 'c2', fromId: 'B', toId: 'A' },
-    ]
-    const res = assignAnchors(rects, edges)
-    const line = (e: AnchorEdge) =>
-      connectionGeometry(rects.get(e.fromId)!, rects.get(e.toId)!, { ...res.get(e.id), lockedToAnchors: true }).polyline
-    const l1 = line(edges[0])
-    const l2 = line(edges[1])
-    const gap = (p: { x: number; y: number }, q: { x: number; y: number }) => Math.hypot(p.x - q.x, p.y - q.y)
-    return { atA: gap(l1[0], l2[l2.length - 1]), atB: gap(l1[l1.length - 1], l2[0]) }
-  }
-  for (const [label, A, B] of [
-    ['up-right', { x: 0, y: 0, width: 176, height: 204 }, { x: 450, y: -447, width: 172, height: 44 }],
-    ['up, narrow', { x: 0, y: 0, width: 44, height: 155 }, { x: 84, y: -430, width: 79, height: 159 }],
-    ['up-left', { x: 0, y: 0, width: 79, height: 79 }, { x: -413, y: -392, width: 151, height: 189 }],
-  ] as const) {
-    it(`splits the pair at both nodes — ${label}`, () => {
-      const { atA, atB } = like(new Map<string, Box>([['A', A], ['B', B]]))
-      expect(atA, 'like ends on A').toBeGreaterThanOrEqual(8)
-      expect(atB, 'like ends on B').toBeGreaterThanOrEqual(8)
-    })
-  }
-
-  // The sweep ports.ts cites. Before the corner rule, 29 of these pairs had like
-  // ends within 8 px at a node and 1 pair crossed; moving EVERY parallel pair onto
-  // the facing side instead gave 3 near-touching and 11 crossed (2026-10-22).
-  it('seeded sweep of random two-box reciprocal pairs: none near-touching, at most 3 crossed', () => {
-    let seed = 12345
-    const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
-    const size = () => 40 + Math.round(random() * 200)
-    let pairs = 0
-    let near = 0
-    let crossed = 0
-    for (let k = 0; k < 2000; k++) {
-      const A: Box = { x: 0, y: 0, width: size(), height: size() }
-      const B: Box = { x: Math.round((random() - 0.5) * 900), y: Math.round((random() - 0.5) * 900), width: size(), height: size() }
-      if (A.x < B.x + B.width + 40 && A.x + A.width + 40 > B.x && A.y < B.y + B.height + 40 && A.y + A.height + 40 > B.y) continue
-      pairs++
-      const rects = new Map<string, Box>([['A', A], ['B', B]])
-      const edges: AnchorEdge[] = [{ id: 'c1', fromId: 'A', toId: 'B' }, { id: 'c2', fromId: 'B', toId: 'A' }]
-      const res = assignAnchors(rects, edges)
-      const line = (e: AnchorEdge) =>
-        connectionGeometry(rects.get(e.fromId)!, rects.get(e.toId)!, { ...res.get(e.id), lockedToAnchors: true }).polyline
-      const [l1, l2] = [line(edges[0]), line(edges[1])]
-      const gap = (p: { x: number; y: number }, q: { x: number; y: number }) => Math.hypot(p.x - q.x, p.y - q.y)
-      if (Math.min(gap(l1[0], l2[l2.length - 1]), gap(l1[l1.length - 1], l2[0])) < 8) near++
-      let crosses = false
-      for (let i = 0; i + 1 < l1.length && !crosses; i++) {
-        for (let j = 0; j + 1 < l2.length; j++) if (segmentsCross(l1[i], l1[i + 1], l2[j], l2[j + 1])) crosses = true
-      }
-      if (crosses) crossed++
-    }
-    expect(pairs, 'the sample itself').toBe(1677)
-    expect(near, 'like ends within 8 px at a node').toBe(0)
-    expect(crossed, 'pairs whose two lines cross').toBeLessThanOrEqual(3)
-  })
-})
-
 describe('metrics — the crowding threshold sits between the engines’ spacings', () => {
   const r = (id: string, x: number, y: number): Rect => ({ id, x, y, width: 150, height: 90 })
   it('40px (boundary interiors, isolated grid) is not crowded; 20px is', () => {
@@ -240,14 +149,40 @@ describe('metrics — the crowding threshold sits between the engines’ spacing
 })
 
 describe('portfolio — the wrapped strategies earn their place', () => {
-  // Measured by the author: dropping every wrapped strategy took saoe
+  // Measured by the author: dropping every wrapped strategy took pret
   // AzureObservabilityFlow from 21 to 33.
-  it('saoe AzureObservabilityFlow stays near its wrapped score', async () => {
+  it('pret AzureObservabilityFlow stays near its wrapped score', async () => {
     let n = 0
-    const m = mapWorkspace(parseWorkspace(saoe), { idFactory: () => `id${++n}` })
+    const m = mapWorkspace(parseWorkspace(pret), { idFactory: () => `id${++n}` })
     const d = m.diagrams.find((x) => x.name === 'AzureObservabilityFlow')!
     const sol = await bestLayout(d, { objects: m.objects, connections: m.connections, groups: m.groups })
     console.log('QAPROBE AzureObservabilityFlow', sol.source, sol.metrics.score)
     expect(sol.metrics.score).toBeLessThan(27)
+    // Owner report 2026-12-24, curves forced for nothing: its two shapes were stacked, and
+    // the line between them curved around the group's title. Side by side, it is straight.
+    const [line] = sol.edgeGeoms
+    const [first, last] = [line.points[0], line.points.at(-1)!]
+    const bow = Math.max(...line.points.map((q) => Math.abs((last.x - first.x) * (q.y - first.y) - (last.y - first.y) * (q.x - first.x))
+      / Math.hypot(last.x - first.x, last.y - first.y)))
+    expect(bow).toBeLessThan(0.5)
+  })
+})
+
+describe('portfolio — a diagram opens large enough to read', () => {
+  // Read from the running app on 2026-12-24 (pret VuesDesFormulairesOracle, clicked before
+  // its derived connection was there): the custom engine's 2203x1228 layout won for one
+  // crossing less, and the canvas opened it at 34 % with no text drawn.
+  it('keeps 12 shapes readable instead of saving one crossing', async () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `o${i}`)
+    const objects = ids.map((id) => ({ ...object(id, id === 'o11' ? 'system' : 'component'), size: { width: 160, height: 100 } }))
+    const pairs = [[0, 1], [0, 2], [0, 5], [0, 3], [0, 4], [0, 6], [0, 8], [3, 4], [4, 5], [4, 1], [6, 7], [2, 1]]
+    const labels = ['énumère, planifie', 'génère', 'possède', 'soumet', 'possède', 'possède', 'est accusé', 'reliée a', 'possède', 'contient', 'contient des', 'contient']
+    const connections = pairs.map(([a, b], i) => ({ ...link(`c${i}`, ids[a], ids[b]), label: labels[i] }))
+    const groups = [group('g', ids.slice(0, 11), { name: 'Oracle Form', type: 'App', parentObjectId: 'form' })]
+    // The store's own order: with the connections sorted, another candidate wins anyway.
+    const stored = [9, 11, 10, 6, 1, 5, 8, 4, 2, 7, 3, 0].map((i) => connections[i])
+    const sol = await bestLayout(view(ids, connections.map((c) => c.id), ['g']), { objects, connections: stored, groups })
+    expect(sol.metrics.fitZoom, `${sol.source} ${sol.metrics.width}x${sol.metrics.height}`).toBeGreaterThanOrEqual(0.5)
+    expect(sol.metrics.edgeCrossings).toBeLessThanOrEqual(1)
   })
 })

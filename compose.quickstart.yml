@@ -51,6 +51,8 @@ services:
       READ_MODEL: "on"
       AM_SELECTIVE_SYNC: "on"
       AUTH_SECRET: ${MAPLESPIRE_AUTH_SECRET:?Run node scripts/init-env.mjs first - see docs/getting-started.md}
+      # Former values, comma-separated; needed after a rotation (see .env.example).
+      AUTH_SECRET_PREVIOUS: ${MAPLESPIRE_AUTH_SECRET_PREVIOUS:-}
       AUTH_DEV_LOGIN: "off"
       AUTH_PASSWORD_LOGIN: "on"
       AUTH_LEGAL_ACCEPTANCE: "on"

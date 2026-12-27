@@ -12,11 +12,14 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { isDeepStrictEqual } from 'node:util'
 import { randomBytes } from 'node:crypto'
-import { isValidAutomergeUrl, type DocHandle, type DocumentId } from '@automerge/automerge-repo'
+import { isValidAutomergeUrl, type DocHandle } from '@automerge/automerge-repo'
 import { materializeFullModel, type FullModel } from '../../draft/materialize.js'
+import { setRoute } from '../../routeFields.js'
 import {
   deleteOverlayEntities,
+  overlaySegmentUrls,
   writeOverlayEntities,
   type OverlayMetaLike,
   type OverlaySegmentClaim,
@@ -24,6 +27,8 @@ import {
 import { createClaimedDocument, type WorkspaceKey } from '../../rbac/docScope.js'
 import type { SealedRepo } from '../../rbac/sealedRepo.js'
 import { findReadyDocument } from '../../automergeRepoCompat.js'
+import { assertMayChange, changeNoted, changeStoredFirst } from '../../durableWrites.js'
+import { writeStaticOverlayHead } from '../../readModel/staticHeadWrite.js'
 import { syncStubObjectScopes } from './stubObjectScopes.js'
 
 /**
@@ -51,6 +56,7 @@ interface RootLike {
   modelUrl?: string
   modelMetaUrl?: string
   shardUrls?: string[]
+  registrySummaryOnly?: boolean
 }
 interface MetaLike extends OverlayMetaLike {
   objectShardUrls?: string[]
@@ -106,10 +112,10 @@ async function rootHandle(repo: SealedRepo, rootUrl: string): Promise<DocHandle<
 // Model entity writes (objects / connections)
 // ---------------------------------------------------------------------------
 
-/** Upsert full entity values (id-keyed). Read-modify-write is the CALLER's
- * job (merge patches against the materialized model first) — this writes the
- * given values verbatim. */
-export async function upsertModelEntities(
+/** Write NEW entities, whole (id-keyed). An existing one is changed by
+ * `updateEntity` (`entityUpdates.ts`) and never here: a whole write erases what
+ * a colleague changed since the read. */
+export async function createModelEntities(
   repo: SealedRepo,
   rootUrl: string,
   coll: EntityColl,
@@ -126,7 +132,7 @@ export async function upsertModelEntities(
   if (!sharded) {
     if (!root.modelUrl || !isValidAutomergeUrl(root.modelUrl)) throw new Error('workspace has no model document')
     const model = await find<ModelDocLike>(repo, root.modelUrl)
-    model.change((m) => {
+    changeNoted(model, (m) => {
       // Assign, then RE-READ: `m[coll] ?? (m[coll] = {})` yields the plain `{}`,
       // not the proxy the document now holds, and every write into it is lost.
       if (!m[coll]) m[coll] = {}
@@ -137,23 +143,22 @@ export async function upsertModelEntities(
   }
 
   const meta = await find<MetaLike>(repo, root.modelMetaUrl!)
-  // E4-F: a full overlay head makes this write CREATE a fresh segment, which
-  // must carry its claim before ModelMeta points at it.
-  const claim: OverlaySegmentClaim = { workspace, rootUrl }
-  await writeOverlayEntities(
-    repo,
-    meta as unknown as DocHandle<OverlayMetaLike>,
-    coll,
-    values,
-    undefined,
-    undefined,
-    claim,
-  )
-  // Un-tombstone re-created/edited ids or the read model's tombstone pass
+  const overlayMeta = meta as unknown as DocHandle<OverlayMetaLike>
+  // The static plane, told by the root as the draft merge and the import do.
+  const written = root.registrySummaryOnly === true && await writeStaticOverlayHead({
+    repo, meta: overlayMeta, collection: coll, entities: values,
+  })
+  if (!written) {
+    // E4-F: a full overlay head makes this write CREATE a fresh segment, which
+    // must carry its claim before ModelMeta points at it.
+    const claim: OverlaySegmentClaim = { workspace, rootUrl }
+    await writeOverlayEntities(repo, overlayMeta, coll, values, undefined, undefined, claim)
+  }
+  // Un-tombstone re-created ids or the read model's tombstone pass
   // (applied last) would delete the value we just wrote.
   const tombField = coll === 'objects' ? 'deletedObjectIds' : 'deletedConnectionIds'
   const idSet = new Set(ids)
-  meta.change((m) => {
+  changeNoted(meta, (m) => {
     const arr = m[tombField] as string[] | undefined
     if (!arr) return
     for (let i = arr.length - 1; i >= 0; i--) if (idSet.has(arr[i])) arr.splice(i, 1)
@@ -174,7 +179,7 @@ export async function deleteModelEntities(
   if (!sharded) {
     if (!root.modelUrl || !isValidAutomergeUrl(root.modelUrl)) return
     const model = await find<ModelDocLike>(repo, root.modelUrl)
-    model.change((m) => {
+    changeNoted(model, (m) => {
       const c = m[coll]
       if (c) for (const id of ids) delete c[id]
     })
@@ -183,7 +188,7 @@ export async function deleteModelEntities(
 
   const meta = await find<MetaLike>(repo, root.modelMetaUrl!)
   const tombField = coll === 'objects' ? 'deletedObjectIds' : 'deletedConnectionIds'
-  meta.change((m) => {
+  changeNoted(meta, (m) => {
     if (!m[tombField]) m[tombField] = []
     const arr = m[tombField] as string[]
     const have = new Set(arr)
@@ -201,7 +206,10 @@ export async function deleteModelEntities(
 // Inline collections (groups / domains / tags / decisionRecords)
 // ---------------------------------------------------------------------------
 
-export async function upsertInlineEntities(
+/** Write whole values: NEW entities, and tag snapshots, which are copies of the
+ * catalog. An existing group, domain or decision record is changed by
+ * `updateEntity` (`entityUpdates.ts`), for the reason on `createModelEntities`. */
+export async function writeInlineEntities(
   repo: SealedRepo,
   rootUrl: string,
   coll: InlineColl,
@@ -216,10 +224,25 @@ export async function upsertInlineEntities(
   const target = sharded ? root.modelMetaUrl! : root.modelUrl
   if (!target || !isValidAutomergeUrl(target)) throw new Error('workspace has no model document')
   const handle = await find<MetaLike>(repo, target)
-  handle.change((m) => {
+  changeNoted(handle, (m) => {
     if (!m[coll]) m[coll] = {}
     const c = m[coll] as Record<string, unknown>
     for (const id of ids) c[id] = values[id]
+  })
+}
+
+/** Take deleted objects out of every group that has them NOW, in place. */
+export async function stripIdsFromGroups(repo: SealedRepo, rootUrl: string, ids: string[]): Promise<void> {
+  const root = (await rootHandle(repo, rootUrl)).doc()
+  if (!root) throw new Error('workspace root unavailable')
+  const sharded = !!root.modelMetaUrl && isValidAutomergeUrl(root.modelMetaUrl)
+  const target = sharded ? root.modelMetaUrl! : root.modelUrl
+  if (!target || !isValidAutomergeUrl(target)) return
+  const drop = new Set(ids)
+  changeNoted(await find<MetaLike>(repo, target), (m) => {
+    for (const group of Object.values((m.groups ?? {}) as Record<string, { objectIds?: string[] }>)) {
+      if (group.objectIds?.some((id) => drop.has(id))) removeAll(group.objectIds, ids)
+    }
   })
 }
 
@@ -236,10 +259,51 @@ export async function deleteInlineEntities(
   const target = sharded ? root.modelMetaUrl! : root.modelUrl
   if (!target || !isValidAutomergeUrl(target)) return
   const handle = await find<MetaLike>(repo, target)
-  handle.change((m) => {
+  changeNoted(handle, (m) => {
     const c = m[coll] as Record<string, unknown> | undefined
     if (c) for (const id of ids) delete c[id]
   })
+}
+
+export type HeldCollection = EntityColl | Exclude<InlineColl, 'tagSnapshots'> | 'diagrams'
+
+/**
+ * Which of `ids` the workspace already has, for a creation that is repeated
+ * (`operations.ts`). The documents that hold them join the running operation's
+ * ledger: found in memory does not mean stored. `deleted` is known only where
+ * a deletion leaves a tombstone: objects and connections of a sharded model.
+ */
+export async function holdEntities(
+  repo: SealedRepo, rootUrl: string, coll: HeldCollection, ids: string[],
+): Promise<{ present: Set<string>; deleted: Set<string> }> {
+  const present = new Set<string>()
+  const root = (await rootHandle(repo, rootUrl)).doc()
+  if (!root) throw new Error('workspace root unavailable')
+  const look = async (url: string | undefined): Promise<MetaLike | undefined> => {
+    if (!url || !isValidAutomergeUrl(url)) return undefined
+    const handle = await find<MetaLike>(repo, url)
+    const held = (handle.doc()?.[coll] ?? {}) as Record<string, unknown>
+    const found = ids.filter((id) => held[id])
+    if (found.length) changeNoted(handle, () => {})
+    for (const id of found) present.add(id)
+    return handle.doc()
+  }
+  if (coll === 'diagrams') {
+    for (const url of root.shardUrls ?? []) await look(url)
+    return { present, deleted: new Set() }
+  }
+  if (!root.modelMetaUrl || !isValidAutomergeUrl(root.modelMetaUrl)) {
+    await look(root.modelUrl)
+    return { present, deleted: new Set() }
+  }
+  const meta = await look(root.modelMetaUrl)
+  if (coll !== 'objects' && coll !== 'connections') return { present, deleted: new Set() }
+  const base = coll === 'objects' ? meta?.objectShardUrls : meta?.connectionShardUrls
+  for (const url of new Set([...overlaySegmentUrls(meta, coll), ...(base ?? [])])) await look(url)
+  // The segment is found through ModelMeta, so that link must be stored too.
+  if (present.size) changeNoted(await find<MetaLike>(repo, root.modelMetaUrl), () => {})
+  const tombstones = new Set(coll === 'objects' ? meta?.deletedObjectIds : meta?.deletedConnectionIds)
+  return { present, deleted: new Set(ids.filter((id) => tombstones.has(id))) }
 }
 
 // ---------------------------------------------------------------------------
@@ -278,11 +342,12 @@ async function findOrCreateRegistryShard(
   const fresh = await createClaimedDocument<RegistryShardDoc>(
     repo, workspace, root.url, { diagrams: {} },
   )
-  root.change((r) => {
+  // Stored before the live root names it: a refused push must not come back
+  // next to the registry another cell has made meanwhile.
+  await changeStoredFirst(repo, root, (r) => {
     if (!r.shardUrls) r.shardUrls = []
     r.shardUrls.push(fresh.url)
   })
-  await repo.flush([root.documentId])
   return fresh
 }
 
@@ -302,6 +367,12 @@ export async function findDiagram(
   const doc = await find<DiagramDocLike>(repo, docUrl)
   return { stub: clonePlain(stub), doc, shard }
 }
+
+/** A diagram is deleted by its registry entry: a document opened meanwhile can
+ * still be changed, and nobody would see it. To be asked with no await before
+ * the change. */
+const stillListed = ({ stub, shard }: NonNullable<Awaited<ReturnType<typeof findDiagram>>>, id: string): boolean =>
+  !!stub.docUrl && shard.doc()?.diagrams?.[id]?.docUrl === stub.docUrl
 
 export interface CreateDiagramInput {
   id?: string
@@ -351,6 +422,7 @@ export async function createDiagramDoc(
   // published link the route gate has to constat. This site was the one
   // creator that already had the order right — createClaimedDocument is its
   // generalization, behaviour-identical.
+  assertMayChange()
   const docHandle = await createClaimedDocument<DiagramDocLike>(repo, workspace, rootUrl, body)
 
   const stub: Record<string, unknown> = clonePlain({
@@ -364,8 +436,9 @@ export async function createDiagramDoc(
     groupIds: input.groupIds ?? [],
   })
   const shard = await findOrCreateRegistryShard(repo, root, workspace)
-  shard.change((s) => {
-    s.diagrams[id] = stub
+  changeNoted(shard, (s) => {
+    // The same operation running twice at once (`operations.ts`): the first one stays.
+    if (!s.diagrams[id]) s.diagrams[id] = stub
   })
   await repo.flush([shard.documentId])
   return id
@@ -382,7 +455,13 @@ export interface UpdateDiagramInput {
   removeGroupIds?: string[]
   /** Per-entity {position,size} overrides on this diagram, keyed by entity id. */
   layoutUpserts?: Record<string, unknown>
+  /** Leave the layouts the diagram already has: `layoutUpserts` only adds. */
+  keepLayouts?: boolean
+  /** Move entities: `size` is for one that has no layout yet. */
+  placements?: Record<string, { position: { x: number; y: number }; size: unknown }>
   layoutDeletes?: string[]
+  /** Whose AI it is: the places laid or dropped here are its own, not a colleague's. */
+  session?: ModelSession
   /** Per-diagram internal/external overrides (`objectScopes`), keyed by object
    * id; `null` clears the override so the object resolves from the C4 boundary
    * rule and then its default scope. */
@@ -403,35 +482,26 @@ export async function updateDiagramDoc(
   rootUrl: string,
   id: string,
   patch: UpdateDiagramInput,
-  /**
-   * Optional out-parameter: every document this call CHANGED is added to it.
-   *
-   * It exists so a caller holding a lock can `repo.flush(theseIds)` instead of
-   * `repo.flush()`, which waits on every document resident in the process —
-   * including other workspaces'. Optional and additive, so the AI write tools
-   * that call this are untouched.
-   *
-   * Completeness is not left to inspection: `referenceIntegrityRepair.test.ts`
-   * diffs document HEADS across an apply and fails if anything changed that was
-   * not reported here.
-   */
-  touched?: Set<DocumentId>
+  /** Asked with the live diagram, in the same step as the change: what it
+   * throws refuses the update with nothing written. */
+  check?: (live: DiagramDocLike) => void,
 ): Promise<boolean> {
   const found = await findDiagram(repo, rootUrl, id)
-  if (!found) return false
-  touched?.add(found.doc.documentId)
-  touched?.add(found.shard.documentId)
+  if (!found || !stillListed(found, id)) return false
+  const placements = patch.placements ? clonePlain(patch.placements) : {}
   const settings = patch.settings ? clonePlain(patch.settings) : undefined
   const layoutUpserts = patch.layoutUpserts ? clonePlain(patch.layoutUpserts) : undefined
 
-  found.doc.change((d) => {
+  check?.(found.doc.doc() ?? {})
+  const laid: Record<string, unknown> = {}
+  changeNoted(found.doc, (d) => {
     if (settings) {
       for (const [k, v] of Object.entries(settings)) {
         if (v === null) delete d[k]
         else d[k] = v
       }
     }
-    // Assign, then RE-READ (see upsertModelEntities): the assignment's value is
+    // Assign, then RE-READ (see createModelEntities): the assignment's value is
     // the plain array, not the document's list.
     if (!d.objectIds) d.objectIds = []
     const objectIds = d.objectIds
@@ -445,11 +515,23 @@ export async function updateDiagramDoc(
     const groupIds = d.groupIds
     if (patch.addGroupIds?.length) addUnique(groupIds, patch.addGroupIds)
     if (patch.removeGroupIds?.length) removeAll(groupIds, patch.removeGroupIds)
-    if (layoutUpserts || patch.layoutDeletes?.length) {
+    if (layoutUpserts || patch.placements || patch.layoutDeletes?.length) {
       if (!d.layouts) d.layouts = {}
       const layouts = d.layouts
-      for (const [k, v] of Object.entries(layoutUpserts ?? {})) layouts[k] = v
-      for (const k of patch.layoutDeletes ?? []) delete layouts[k]
+      for (const [k, v] of Object.entries(placements)) {
+        const layout = layouts[k] as Record<string, unknown> | undefined
+        if (layout) layout.position = v.position
+        else layouts[k] = v
+      }
+      for (const [k, v] of Object.entries(layoutUpserts ?? {})) {
+        if (patch.keepLayouts && layouts[k]) continue
+        layouts[k] = v
+        laid[k] = (v as { position?: unknown }).position
+      }
+      for (const k of patch.layoutDeletes ?? []) {
+        delete layouts[k]
+        laid[k] = undefined
+      }
     }
     const scopeEntries = Object.entries(patch.scopeUpserts ?? {})
     // Only a write that SETS an override may create the map on an older
@@ -469,9 +551,11 @@ export async function updateDiagramDoc(
     }
   })
 
+  patch.session?.laid(id, laid)
+
   // Keep the denormalized registry stub in sync (name/type/composition/parent).
   const doc = found.doc.doc()
-  found.shard.change((s) => {
+  changeNoted(found.shard, (s) => {
     const stub = s.diagrams[id]
     if (!stub || !doc) return
     stub.name = doc.name
@@ -487,14 +571,13 @@ export async function updateDiagramDoc(
 }
 
 export async function deleteDiagramDoc(
-  repo: SealedRepo, rootUrl: string, id: string, touched?: Set<DocumentId>,
+  repo: SealedRepo, rootUrl: string, id: string,
 ): Promise<boolean> {
   const root = (await rootHandle(repo, rootUrl)).doc()
   if (!root) return false
   const shard = await findRegistryShardWithDiagram(repo, root.shardUrls ?? [], id)
   if (!shard) return false
-  touched?.add(shard.documentId)
-  shard.change((s) => {
+  changeNoted(shard, (s) => {
     delete s.diagrams[id]
   })
   return true
@@ -506,7 +589,6 @@ export async function stripIdsFromAllDiagrams(
   repo: SealedRepo,
   rootUrl: string,
   ids: string[],
-  touched?: Set<DocumentId>
 ): Promise<void> {
   if (ids.length === 0) return
   const drop = new Set(ids)
@@ -525,8 +607,7 @@ export async function stripIdsFromAllDiagrams(
       const docUrl = stub.docUrl as string | undefined
       if (docUrl && isValidAutomergeUrl(docUrl)) {
         const doc = await find<DiagramDocLike>(repo, docUrl)
-        touched?.add(doc.documentId)
-        doc.change((d) => {
+        changeNoted(doc, (d) => {
           for (const field of ['objectIds', 'connectionIds', 'groupIds'] as const) {
             const arr = d[field] as string[] | undefined
             if (arr) removeAll(arr, ids)
@@ -536,10 +617,10 @@ export async function stripIdsFromAllDiagrams(
           // Per-diagram scope overrides: drop the keys, keep the map.
           const objectScopes = d.objectScopes as Record<string, unknown> | undefined
           if (objectScopes) for (const dropId of ids) delete objectScopes[dropId]
+          for (const dropId of ids) setRoute(d as Record<string, unknown>, dropId, undefined)
         })
       }
-      touched?.add(shard.documentId)
-      shard.change((s) => {
+      changeNoted(shard, (s) => {
         const st = s.diagrams[diagId]
         if (!st) return
         for (const field of ['objectIds', 'connectionIds', 'groupIds'] as const) {
@@ -559,7 +640,7 @@ export interface CommentMutation {
   resolve?: boolean
   /** `authorId` is the writer's `AuthUser.id` — the identity the SPA compares
    *  against to render "You"; `author` is only a display label. */
-  reply?: { text: string; author: string; authorId?: string | null }
+  reply?: { text: string; author: string; authorId?: string | null; id?: string }
 }
 
 export async function mutateComment(
@@ -570,9 +651,9 @@ export async function mutateComment(
   mutation: CommentMutation
 ): Promise<boolean> {
   const found = await findDiagram(repo, rootUrl, diagramId)
-  if (!found) return false
+  if (!found || !stillListed(found, diagramId)) return false
   let ok = false
-  found.doc.change((d) => {
+  changeNoted(found.doc, (d) => {
     const comments = d.comments as Record<string, Record<string, unknown>> | undefined
     const comment = comments?.[commentId]
     if (!comment) return
@@ -580,9 +661,11 @@ export async function mutateComment(
     if (mutation.resolve !== undefined) comment.resolved = mutation.resolve
     if (mutation.reply) {
       if (!comment.replies) comment.replies = []
-      ;(comment.replies as unknown[]).push(
+      const id = mutation.reply.id ?? newEntityId()
+      const replies = comment.replies as Array<{ id?: string }>
+      if (!replies.some((reply) => reply.id === id)) replies.push(
         clonePlain({
-          id: newEntityId(),
+          id,
           text: mutation.reply.text,
           author: mutation.reply.author,
           ...(mutation.reply.authorId ? { authorId: mutation.reply.authorId } : {}),
@@ -598,6 +681,32 @@ export async function mutateComment(
 // Session — one materialized snapshot per AI request, invalidated on writes
 // ---------------------------------------------------------------------------
 
+/** Marks a map the AI knows only in part: what it does not hold was not shown,
+ * and is not known to be absent. */
+export const PARTIAL = '(partial)'
+
+const SHOWN_COLLECTIONS = ['objects', 'connections', 'groups', 'domains', 'decisionRecords', 'diagrams'] as const
+export type ShownCollection = (typeof SHOWN_COLLECTIONS)[number]
+
+/** What an update may change of a diagram, in one shape for its document and for the model. */
+export function diagramFields(
+  settings: Record<string, unknown> | undefined, layouts: Record<string, unknown> | undefined, ids = Object.keys(layouts ?? {}),
+) {
+  const positions = ids.map((id) => [id, (layouts?.[id] as { position?: unknown } | undefined)?.position])
+  return clonePlain({
+    name: settings?.name, description: settings?.description,
+    ...(layouts ? { position: Object.fromEntries(positions) as Record<string, unknown> } : {}),
+    scope: (settings?.objectScopes ?? {}) as Record<string, unknown>,
+  })
+}
+
+function fieldsOf(model: FullModel, coll: ShownCollection, id: string): Record<string, unknown> | undefined {
+  if (!Object.hasOwn(model[coll], id)) return undefined
+  if (coll !== 'diagrams') return model[coll][id] as Record<string, unknown>
+  const { detail } = model.diagrams[id]!
+  return detail && diagramFields(detail.settings, detail.layouts)
+}
+
 /**
  * Caches ONE `materializeFullModel` per request so an agent loop with many
  * read tools materializes once; any write invalidates it. Also caches
@@ -606,15 +715,135 @@ export async function mutateComment(
 export class ModelSession {
   private model: Promise<FullModel> | null = null
   private diagramDocs = new Map<string, DiagramDocLike | null>()
+  private first: FullModel | null = null
+  private inConversation = false
+  /** By element, in order: how each thing the AI learned changes what it knew. */
+  private readonly learned = new Map<string, Array<{ from: number; apply: (known: unknown) => unknown }>>()
+  /** Moves each time the AI is shown or told something. */
+  clock = 0
+  /** Moves at each invalidation: something was written, or the documents are
+   * known to have moved past the cached snapshot. */
+  epoch = 0
 
   constructor(
     private readonly repo: SealedRepo,
     readonly rootUrl: string
   ) {}
 
-  snapshot(): Promise<FullModel> {
+  async snapshot(): Promise<FullModel> {
     if (!this.model) this.model = materializeFullModel(this.repo, this.rootUrl)
-    return this.model
+    const model = await this.model
+    this.first ??= model
+    return model
+  }
+
+  /**
+   * One message of a conversation is answered with this session. What the AI
+   * read while answering an earlier one is still in front of it, and may have
+   * changed since: it knows nothing here until shown it again. Without this,
+   * the snapshot taken now would pass for what it had read.
+   */
+  startMessage(): void {
+    this.inConversation = true
+  }
+
+  /** The documents as they are now. For a deletion: what it takes along and
+   * what forbids it must include what a colleague did since the AI's read. */
+  current(): Promise<FullModel> {
+    this.invalidate()
+    return this.snapshot()
+  }
+
+  /**
+   * An element as the AI knew it when a call that began at `begun` was made:
+   * what "changed since you read it" is measured against. Not the
+   * last snapshot: a write tool takes a new one after each write, and nobody
+   * showed that one to the AI. In a conversation it starts from nothing; for a
+   * caller whose reads are not known, from the first snapshot (`read` when that
+   * one did not have the element). Then, in order, what the AI wrote and what it
+   * was shown or told. What a call of the same step is shown or told does not
+   * count: this one was made before the AI saw it.
+   */
+  knownOf(coll: ShownCollection, id: string, begun: number, read: unknown): unknown {
+    return (this.learned.get(`${coll}:${id}`) ?? [])
+      .reduce((known, { from, apply }) => (from <= begun ? apply(known) : known),
+        this.inConversation ? { [PARTIAL]: true } : (this.first && fieldsOf(this.first, coll, id)) ?? read)
+  }
+
+  /**
+   * A read tool that began at `epoch` gave `answer`. Only the fields it really
+   * returned are known as they are now: an answer that names an element, or
+   * cuts its description, does not show the rest. A field returned under
+   * another shape stays as it was known: at worst the AI is told its current
+   * value once more. If something was written meanwhile, what the tool showed
+   * may be older than that: nothing moves.
+   */
+  async noteShown(epoch: number, answer: unknown): Promise<void> {
+    if (epoch !== this.epoch || !this.model) return
+    const model = await this.model
+    if (epoch !== this.epoch || (model === this.first && !this.inConversation)) return
+    this.clock += 1
+    const visit = (value: unknown): void => {
+      if (!value || typeof value !== 'object') return
+      const { id, settings } = value as { id?: unknown; settings?: Record<string, unknown> }
+      for (const coll of typeof id === 'string' ? SHOWN_COLLECTIONS : []) {
+        const now = fieldsOf(model, coll, id as string)
+        // `get_diagram` returns the settings (name, description, scopes), never the
+        // positions; the other tools at most the name.
+        const returned = coll === 'diagrams' && settings ? { ...diagramFields(settings, undefined), description: settings.description } : value
+        if (now) this.noteRecord(coll, id as string, now, returned as Record<string, unknown>)
+      }
+      Object.values(value).forEach(visit)
+    }
+    visit(answer)
+  }
+
+  private noteRecord(coll: ShownCollection, id: string, now: Record<string, unknown>, returned: Record<string, unknown>): void {
+    const whole = isDeepStrictEqual(returned, now)
+    // A field the answer gives as absent counts too, and the lists show an empty
+    // text as absent.
+    const fields = Object.fromEntries(Object.keys(returned)
+      .filter((field) => isDeepStrictEqual(returned[field], now[field]) || (returned[field] === undefined && now[field] === '')).map((field) => [field, now[field]]))
+    const tags = Object.keys((now.tagAssignments ?? {}) as object)
+    if (Array.isArray(returned.tagIds) && isDeepStrictEqual([...returned.tagIds].sort(), tags.sort())) fields.tagAssignments = now.tagAssignments
+    this.learn(coll, id, this.clock, (known) => (whole ? now : { ...known as object, ...fields }))
+  }
+
+  /** The prompt gave the AI these fields of an element, as `model` has them. */
+  noteInPrompt(coll: ShownCollection, id: string, model: FullModel, fields: Record<string, unknown>): void {
+    const now = fieldsOf(model, coll, id)
+    if (now) this.noteRecord(coll, id, now, fields)
+  }
+
+  /** The AI creates these: it knows them whole. */
+  created<T extends Record<string, unknown>>(coll: ShownCollection, entities: T): T {
+    for (const [id, entity] of Object.entries(clonePlain(entities))) this.learn(coll, id, 0, () => entity)
+    return entities
+  }
+
+  /** The AI placed these on a diagram without choosing where, or took them off it. */
+  laid(id: string, positions: Record<string, unknown>): void {
+    this.learn('diagrams', id, 0, (known) => {
+      const { position } = (known ?? {}) as { position?: Record<string, unknown> }
+      return { ...known as object, position: { ...(position ?? { [PARTIAL]: true }), ...positions } }
+    })
+  }
+
+  /** The AI wrote this. The cached snapshot is older than that. */
+  learnWritten(coll: ShownCollection, id: string, apply: (known: unknown) => unknown): void {
+    this.invalidate()
+    this.learn(coll, id, 0, apply)
+  }
+
+  /** A refusal gave the AI this. */
+  learnTold(coll: ShownCollection, id: string, apply: (known: unknown) => unknown): void {
+    this.invalidate()
+    this.learn(coll, id, this.clock += 1, apply)
+  }
+
+  private learn(coll: ShownCollection, id: string, from: number, apply: (known: unknown) => unknown): void {
+    const key = `${coll}:${id}`
+    this.learned.set(key, [...(this.learned.get(key) ?? []), { from, apply }])
   }
 
   /** Full DiagramDoc body (incl. comments) — cached per session. */
@@ -627,6 +856,7 @@ export class ModelSession {
   }
 
   invalidate(): void {
+    this.epoch += 1
     this.model = null
     this.diagramDocs.clear()
   }

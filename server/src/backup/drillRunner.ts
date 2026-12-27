@@ -881,6 +881,13 @@ export function summariseSourceIntegrity(manifest: BackupManifest | null): Sourc
       + invalidIndexes.slice(0, 5).join(', ') + (invalidIndexes.length > 5 ? ', …' : ''),
     )
   }
+  // Bytes a save set aside because they do not decode: a change may exist
+  // nowhere else. The source's health, like the index above; cleared when an
+  // operator has examined the rows and deleted them.
+  const unreadableChunks = census?.unreadableChunks ?? 0
+  if (unreadableChunks > 0) {
+    reasons.push(`${unreadableChunks} storage row(s) set aside as unreadable (automerge_storage, <documentId>/unreadable/…)`)
+  }
   // A backup whose probes covered NOTHING while the database holds loadable
   // documents has not been cold-load tested at all (e.g. `--document-probes 0`),
   // so it is a finding, not a silent pass.

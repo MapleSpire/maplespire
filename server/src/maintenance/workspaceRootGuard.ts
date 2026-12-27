@@ -14,6 +14,9 @@
 
 import { isValidAutomergeUrl, type AutomergeUrl, type Repo } from '@automerge/automerge-repo'
 import type { WorkspaceKey } from '../readModel/projector.js'
+import { IncompleteStoredDocumentsError } from '../readModel/arrivalWatermark.js'
+import { loadedShort, noteRefusedMaintenance } from '../readModel/incompleteDocumentGuards.js'
+import { loadOpenIncidents } from '../readModel/incompleteDocumentStore.js'
 import type { Pool } from 'pg'
 import { LifecycleApplyRefusedError } from './lifecycleApplyLock.js'
 import {
@@ -35,6 +38,13 @@ function workspaceKey(key: WorkspaceKey): string {
   return `${key.landscapeId}/${key.versionId}`
 }
 
+/** The same question without the repair, for a cell that may not make it. */
+export async function hasHealthyWorkspaceRoot(repo: Repo, rootUrl: string): Promise<boolean> {
+  if (!isValidAutomergeUrl(rootUrl)) throw new Error('workspace has an invalid root URL')
+  const handle = await findReadyDocument(repo, rootUrl)
+  return isStructurallyHealthyRoot(handle.doc() as Record<string, unknown>)
+}
+
 /**
  * Validate the canonical workspace root before its URL is disclosed to a
  * browser. Degenerate roots are repaired by publishing a fresh document and a
@@ -53,6 +63,14 @@ export async function ensureHealthyWorkspaceRoot(
   if (!isValidAutomergeUrl(rootUrl)) throw new Error('workspace has an invalid root URL')
   const handle = await findReadyDocument(repo, rootUrl)
   if (isStructurallyHealthyRoot(handle.doc() as Record<string, unknown>)) return rootUrl
+
+  // A root that lost changes looks degenerate too. A new root made
+  // from what is left would hide the loss, and nobody would have decided it.
+  const rootId = rootUrl.slice('automerge:'.length)
+  if (loadedShort().has(rootId) || (await loadOpenIncidents(db, [rootId])).size) {
+    noteRefusedMaintenance('root-repair', key, [rootId])
+    throw new IncompleteStoredDocumentsError([{ documentId: rootId, reason: `incomplete stored root: ${rootId}` }])
+  }
 
   const cacheKey = workspaceKey(key)
   const existing = repairs.get(cacheKey)

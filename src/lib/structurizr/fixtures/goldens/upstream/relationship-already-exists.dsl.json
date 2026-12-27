@@ -1,0 +1,4 @@
+{
+  "error" : "A relationship between \"SoftwareSystem://B\" and \"SoftwareSystem://A\" already exists at line 10 of <corpus>/upstream/relationship-already-exists.dsl: b -> a",
+  "line" : 10
+}

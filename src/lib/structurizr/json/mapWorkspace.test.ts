@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { describe, it, expect } from 'vitest'
-import type { Group, MessageStep, Position, Size } from '../../../types'
+import type { Diagram, Group, MessageStep, Position, Size } from '../../../types'
 import { parseWorkspaceJson } from './parse'
 import { mapWorkspace, sizeGroupBoxes, SOURCE_ID_PROPERTY } from './mapWorkspace'
 import { mapWorkspace as mapDsl } from '../mapper'
@@ -780,14 +780,17 @@ describe('metadata MapleSpire has no field of its own for', () => {
 
 describe('hand-routed edges', () => {
   const containers = diagramFor(styled, 'Containers')
-  const routed = styled.connections.find((c) => c.label === 'Publishes orders to')!
+  const routeOf = (diagram: Diagram, result: typeof styled, label: string) =>
+    diagram.lowerRouting?.[result.connections.find((c) => c.label === label)!.id]
+  const routed = routeOf(containers, styled, 'Publishes orders to')!
 
   it('keeps the bends, the routing and the label placement the file drew', () => {
     expect(styled.preservedDiagramIds).toEqual([containers.id])
+    for (const c of styled.connections) expect(c).not.toHaveProperty('waypoints')
     expect(routed.waypoints).toHaveLength(2)
     expect(routed.shape).toBe('straight') // Orthogonal — straight segments through the bends
     expect(routed.labelPosition).toBeCloseTo(0.8, 5)
-    const plain = styled.connections.find((c) => c.label === 'Administers')!
+    const plain = routeOf(containers, styled, 'Administers')!
     expect(plain.waypoints).toBeUndefined()
     expect(plain.labelPosition).toBeCloseTo(0.2, 5)
   })
@@ -809,10 +812,21 @@ describe('hand-routed edges', () => {
     expect(first!.y).toBeLessThan(second!.y)
   })
 
-  it('names the view whose routing it could not also honour', () => {
-    // Bends live on the connection, not on the diagram. Two preserved views that
-    // route the same edge differently cannot both be satisfied, so the first
-    // wins and the customer is told which one lost.
+  // QA lens 2026-12-24 (mutants I4, I5 survived).
+  it('draws a bent edge without a routing straight, and keeps the label on the line', () => {
+    const raw = JSON.parse(styledJson) as { views: { containerViews: Array<{ relationships: Array<Record<string, unknown>> }> } }
+    const edges = raw.views.containerViews[0]!.relationships
+    const bent = edges.find((e) => Array.isArray(e.vertices) && e.vertices.length > 0)!
+    delete bent.routing
+    bent.position = 140
+    const result = mapWorkspace(parseWorkspaceJson(JSON.stringify(raw)))
+    const route = routeOf(diagramFor(result, 'Containers'), result, 'Publishes orders to')!
+    expect(route.waypoints).toHaveLength(2)
+    expect(route.shape).toBe('straight')
+    expect(route.labelPosition).toBe(1)
+  })
+
+  it('keeps both routes of an edge that two views route differently', () => {
     const raw = JSON.parse(styledJson) as {
       views: { containerViews: Array<Record<string, unknown>> }
     }
@@ -822,11 +836,11 @@ describe('hand-routed edges', () => {
     ;(second.relationships as Array<Record<string, unknown>>)[1]!.vertices = [{ x: 100, y: 100 }]
     raw.views.containerViews.push(second)
     const result = mapWorkspace(parseWorkspaceJson(JSON.stringify(raw)))
-    const connection = result.connections.find((c) => c.label === 'Publishes orders to')!
-    expect(connection.waypoints).toHaveLength(2) // the FIRST view's routing
-    expect(result.warnings.some((w) => w.includes('routes the connection') && w.includes('The same containers'))).toBe(
-      true,
-    )
+    const routes = ['Containers', 'ContainersAgain'].map((key) =>
+      routeOf(diagramFor(result, key), result, 'Publishes orders to')!)
+    expect(routes.map((route) => route.waypoints!.length)).toEqual([2, 1])
+    // It used to say that only the first view's routing could be kept.
+    expect(result.warnings.some((w) => w.includes('routes the connection'))).toBe(false)
   })
 })
 

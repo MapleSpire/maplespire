@@ -35,9 +35,12 @@
  * two serialisations the customer exported. Nothing in here may re-implement one.
  */
 
-import type { C4Object, C4Type, Connection, Diagram, Flow, FlowStep, Group, Position, Size, Tag } from '../../../types'
+import type {
+  C4Object, C4Type, Connection, Diagram, Flow, FlowStep, Group, LowerConnectionRouting, Position, Size, Tag,
+} from '../../../types'
+import { cleanLowerRouting, connectionRouteKey } from '../../diagrams/lowerRouting'
 import { objectLink } from '../../objectLinks'
-import { seededTechnologyUsages } from '../../technologyUsage'
+import { seededTechnologies } from '../../technologyUsage'
 import { generateId } from '../../utils'
 import {
   GROUP_FOOTER_PAD,
@@ -59,6 +62,7 @@ import {
   GROUP_SEPARATOR_PROPERTY,
   INSTANCES_PROPERTY,
   INTERACTION_STYLE_PROPERTY,
+  LINKED_CONNECTION_PROPERTY,
   LINKED_RELATIONSHIP_PROPERTY,
   NODE_TECHNOLOGY_PROPERTY,
   PERSPECTIVE_PREFIX,
@@ -82,8 +86,8 @@ import type { SzElement, SzElementKind, SzView, SzWorkspace } from './types'
 // ── Public shape ─────────────────────────────────────────────────────────────
 
 export interface JsonMapOptions {
-  /** Injectable id factory (tests pass a deterministic counter). */
-  idFactory?: () => string
+  /** Injectable id factory (tests pass a deterministic counter). It gets the id of the element or of the relationship in the file. */
+  idFactory?: (sourceId?: string) => string
   /** Which half of a dual-scheme stylesheet to resolve. Defaults to Light. */
   colorScheme?: SzColorScheme
 }
@@ -101,16 +105,6 @@ export interface MappedJsonWorkspace {
   layoutHints: Record<string, { direction?: LayoutDirection }>
   /** Ids of the diagrams whose coordinates came from the file. Do NOT re-lay-out these. */
   preservedDiagramIds: string[]
-  /** Connections drawn on at least one preserved diagram. `waypoints`,
-   *  `shape` and `labelPosition` live on the CONNECTION, not on the diagram, so
-   *  the layout engine must not touch these: a bend it computes in one
-   *  diagram's coordinate space is meaningless in another's, and an edge shared
-   *  between a hand-arranged view and an ELK'd one would be drawn on the
-   *  hand-arranged one with the other's geometry. Every connection on a
-   *  preserved diagram is listed, not only the ones the file routed — an edge
-   *  the customer left unrouted still has to be drawn between the boxes THEY
-   *  placed. */
-  preservedConnectionIds: string[]
   /** How deeply each group nests, for `sizeGroupBoxes` after auto-layout. */
   groupDepths: Record<string, number>
   entryDiagramId: string | null
@@ -483,7 +477,7 @@ interface MappedElement {
 }
 
 export function mapWorkspace(ws: SzWorkspace, opts: JsonMapOptions = {}): MappedJsonWorkspace {
-  const newId = opts.idFactory ?? generateId
+  const newId = opts.idFactory ?? (() => generateId())
   const colorScheme = opts.colorScheme ?? 'Light'
   const warnings = [...ws.warnings, ...collectStyleWarnings(ws, { colorScheme })]
 
@@ -634,7 +628,7 @@ export function mapWorkspace(ws: SzWorkspace, opts: JsonMapOptions = {}): Mapped
     // summary, technology notes) go back into their fields — see
     // `maplespireFacts.ts` for why leaving them as properties lost them.
     const revived = reviveMapleSpireFacts(el.properties)
-    const id = newId()
+    const id = newId(el.id)
 
     objects.push({
       id,
@@ -643,7 +637,7 @@ export function mapWorkspace(ws: SzWorkspace, opts: JsonMapOptions = {}): Mapped
       description: el.description ?? display.description,
       ...(revived.shortDescription ? { shortDescription: revived.shortDescription } : {}),
       ...(technologies.length
-        ? { technologyUsages: seededTechnologyUsages(id, withTechnologyDetails(technologies, revived.technologies)) }
+        ? seededTechnologies(id, withTechnologyDetails(technologies, revived.technologies))
         : {}),
       icon: technologies[0]?.name,
       position: { x: 0, y: 0 },
@@ -823,7 +817,7 @@ export function mapWorkspace(ws: SzWorkspace, opts: JsonMapOptions = {}): Mapped
       // legitimately contains shapes that are not its own members' children.
       type: 'Deployment node',
       ...(facts.length ? { description: facts.join(' · ') } : {}),
-      ...(el.technology ? { technologyUsages: seededTechnologyUsages(id, technologyNames(el.technology)) } : {}),
+      ...(el.technology ? seededTechnologies(id, technologyNames(el.technology)) : {}),
       autoSize: false,
       ...assignTags(el.tags),
       // A boundary is an ENTITY upstream, with an id of its own. `big-bank-plc`
@@ -878,7 +872,7 @@ export function mapWorkspace(ws: SzWorkspace, opts: JsonMapOptions = {}): Mapped
     }
     const style = resolveStyleForRelationship(rel, relationshipById, ws.relationshipStyles, { colorScheme })
     warnings.push(...style.warnings)
-    const id = newId()
+    const id = newId(rel.id)
     connectionIdByRelationship.set(rel.id, id)
     const technologies = parseTechnologies(rel.technology)
     const revived = reviveMapleSpireFacts(rel.properties)
@@ -908,7 +902,7 @@ export function mapWorkspace(ws: SzWorkspace, opts: JsonMapOptions = {}): Mapped
       ...(revived.status ? { status: revived.status } : {}),
       ...ownerFields(revived.owners),
       ...(technologies.length
-        ? { technologyUsages: seededTechnologyUsages(id, withTechnologyDetails(technologies, revived.technologies)) }
+        ? seededTechnologies(id, withTechnologyDetails(technologies, revived.technologies))
         : {}),
       // Structurizr's UNSTYLED relationship is dashed, not solid (§7.4). Drawing
       // solid by default mis-renders every workspace that never styled its edges.
@@ -945,6 +939,10 @@ export function mapWorkspace(ws: SzWorkspace, opts: JsonMapOptions = {}): Mapped
     connections.push(connection)
     connectionById.set(id, connection)
   }
+  for (const { id, properties } of connections) {
+    const linked = connectionIdByRelationship.get(properties?.[LINKED_RELATIONSHIP_PROPERTY] ?? '')
+    if (linked !== undefined && linked !== id) properties![LINKED_CONNECTION_PROPERTY] = linked
+  }
   if (unrepresentable.length > 0) {
     warnings.push(
       `${unrepresentable.length} relationship(s) run between deployment nodes, which are imported as boundaries ` +
@@ -957,11 +955,6 @@ export function mapWorkspace(ws: SzWorkspace, opts: JsonMapOptions = {}): Mapped
   const flows: Flow[] = []
   const layoutHints: Record<string, { direction?: LayoutDirection }> = {}
   const preservedDiagramIds: string[] = []
-  const preservedConnectionIds = new Set<string>()
-  /** Connections whose bends a preserved view has already claimed. Separate from
-   *  the set above: being ON a preserved diagram protects an edge from the
-   *  layout engine, but only ROUTING it decides whose bends win. */
-  const routedConnectionIds = new Set<string>()
   const diagramByViewKey = new Map<string, Diagram>()
 
   const declaredViews = ws.views
@@ -1207,8 +1200,8 @@ export function mapWorkspace(ws: SzWorkspace, opts: JsonMapOptions = {}): Mapped
         Object.fromEntries(groupDepth),
       )
       preservedDiagramIds.push(diagram.id)
-      for (const connectionId of connectionIds) preservedConnectionIds.add(connectionId)
-      applyEdgeRouting(plan, drawnRows, connectionById, routedConnectionIds, viewTitle(view), warnings)
+      const routes = edgeRoutes(plan, drawnRows, connectionById)
+      if (Object.keys(routes).length > 0) diagram.lowerRouting = routes
     } else {
       const direction = view.automaticLayout?.rankDirection
         ? DIRECTION_BY_RANK[view.automaticLayout.rankDirection]
@@ -1252,7 +1245,6 @@ export function mapWorkspace(ws: SzWorkspace, opts: JsonMapOptions = {}): Mapped
     flows,
     layoutHints,
     preservedDiagramIds,
-    preservedConnectionIds: [...preservedConnectionIds],
     groupDepths: Object.fromEntries(groupDepth),
     entryDiagramId: entry?.id ?? null,
     ...(ws.name ? { landscapeName: ws.name } : {}),
@@ -1276,50 +1268,40 @@ export function mapWorkspace(ws: SzWorkspace, opts: JsonMapOptions = {}): Mapped
 // ── Hand-routed edges ────────────────────────────────────────────────────────
 
 /**
- * Put a preserved view's edge routing onto its connections.
+ * A preserved view's edge routing, as its diagram's `lowerRouting`.
  *
  * `vertices` are the bends the customer dragged, in the SAME wire coordinate
  * space as the shapes, so they go through the view's transform or the line
  * detaches from the boxes it joins. `routing` picks the line shape and
  * `position` is the label's place along it (0-100 on the wire, a fraction here).
  *
- * These three fields live on the CONNECTION, not on the diagram, so an edge
- * drawn on two views can only carry one routing. The first preserved view that
- * routes it wins and a disagreement is named — silently taking the last would
- * redraw a diagram the customer never touched.
+ * An edge the view leaves unrouted gets no entry: it is a plain line between
+ * the boxes the customer placed.
  */
-function applyEdgeRouting(
+function edgeRoutes(
   plan: PreservedLayout,
   rows: ReadonlyMap<string, SzView['relationships'][number]>,
   connectionById: ReadonlyMap<string, Connection>,
-  claimed: Set<string>,
-  viewName: string,
-  warnings: string[],
-): void {
+): Record<string, LowerConnectionRouting> {
+  const routes: Record<string, LowerConnectionRouting> = {}
   for (const [connectionId, row] of rows) {
     const connection = connectionById.get(connectionId)
     if (!connection) continue
     const routed = row.vertices.length > 0 || row.routing !== undefined || row.position !== undefined
     if (!routed) continue
-    if (claimed.has(connectionId)) {
-      warnings.push(
-        `View "${viewName}" routes the connection "${connection.label || connectionId}" differently from an ` +
-          `earlier view that also draws it. Bends and label placement belong to the connection, not to one ` +
-          `diagram, so the first view's routing was kept.`,
-      )
-      continue
-    }
-    claimed.add(connectionId)
+    const route = cleanLowerRouting(connection as unknown as Record<string, unknown>)
     if (row.vertices.length > 0) {
-      connection.waypoints = row.vertices.map((v) => projectWirePoint(plan, v))
+      route.waypoints = row.vertices.map((v) => projectWirePoint(plan, v))
     }
     const shape = row.routing ? SHAPE_BY_ROUTING[row.routing] : undefined
-    if (shape) connection.shape = shape
-    else if (row.vertices.length > 0) connection.shape = 'straight'
+    if (shape) route.shape = shape
+    else if (row.vertices.length > 0) route.shape = 'straight'
     if (row.position !== undefined) {
-      connection.labelPosition = Math.min(1, Math.max(0, row.position / 100))
+      route.labelPosition = Math.min(1, Math.max(0, row.position / 100))
     }
+    routes[connectionRouteKey(connection)] = route
   }
+  return routes
 }
 
 // ── Dynamic views → flows ────────────────────────────────────────────────────

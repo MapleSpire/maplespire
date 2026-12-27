@@ -28,6 +28,8 @@ services:
     image: ${MAPLESPIRE_BENCH_IMAGE_PREFIX:?Set a task-specific image prefix}-api:local
     ports:
       - "127.0.0.1:${MAPLESPIRE_BENCH_ROUTER_PORT:?Reserve the bench router port}:3010"
+  sync-ws-router-b:
+    image: ${MAPLESPIRE_BENCH_IMAGE_PREFIX:?Set a task-specific image prefix}-api:local
   web:
     image: ${MAPLESPIRE_BENCH_IMAGE_PREFIX:?Set a task-specific image prefix}-web:local
   backup-drill:

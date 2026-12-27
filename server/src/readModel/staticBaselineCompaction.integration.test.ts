@@ -237,7 +237,7 @@ describe.skipIf(!CONNECTION)('the static baseline compaction report and refill (
     // Seeded and never witnessed: said, so nobody reads `planned` as verified.
     expect(result).toMatchObject({ outcome: 'planned', reason: null, baselineVerdict: null })
     expect(result.object).toMatchObject({
-      listed: 4, sealed: 3, prefix: listed.slice(0, 3), remaining: [listed[3]],
+      listed: 4, sealed: 3, blockedBy: null, prefix: listed.slice(0, 3), remaining: [listed[3]],
       // Object 0 is in all three rounds.
       entries, distinct: 8, replaces: 7, adds: 1,
     })
@@ -313,7 +313,7 @@ describe.skipIf(!CONNECTION)('the static baseline compaction report and refill (
     const listed = await age()
     await seedStaticBaseline({ db: database.pool, storage, workspace: key })
     const clean = (await report()).object!
-    expect(clean.prefix).toEqual(listed.slice(0, 3))
+    expect(clean).toMatchObject({ prefix: listed.slice(0, 3), blockedBy: null })
     const target = listed[1]!
     const w = [key.landscapeId, key.versionId, target]
     const cases: Array<[string, string, string]> = [

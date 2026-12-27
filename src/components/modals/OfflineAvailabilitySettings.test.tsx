@@ -22,11 +22,13 @@ const mocks = vi.hoisted(() => ({
   make: vi.fn(),
   remove: vi.fn(),
   abandon: vi.fn(),
+  stop: vi.fn(),
+  t: (key: string, values?: Record<string, unknown>) => values ? `${key}:${JSON.stringify(values)}` : key,
 }))
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string, values?: Record<string, unknown>) =>
-    values ? `${key}:${JSON.stringify(values)}` : key }),
+  // One function, as i18next gives: the panel aborts its download when it changes.
+  useTranslation: () => ({ t: mocks.t }),
 }))
 
 vi.mock('../../lib/offline/workspaceOfflineAvailability', async (importOriginal) => {
@@ -37,6 +39,7 @@ vi.mock('../../lib/offline/workspaceOfflineAvailability', async (importOriginal)
     makeWorkspaceAvailableOffline: mocks.make,
     removeWorkspaceOfflineCopy: mocks.remove,
     abandonWorkspaceOfflineDownload: mocks.abandon,
+    stopAutomaticReplacement: mocks.stop,
   }
 })
 
@@ -55,6 +58,7 @@ describe('OfflineAvailabilitySettings', () => {
     mocks.make.mockReset().mockResolvedValue({ estimate: { estimatedBytes: 1024 }, persisted: true })
     mocks.remove.mockReset().mockResolvedValue(undefined)
     mocks.abandon.mockReset().mockResolvedValue(true)
+    mocks.stop.mockReset()
   })
 
   it('discloses a complete pinned copy and allows refreshing it', async () => {
@@ -64,6 +68,22 @@ describe('OfflineAvailabilitySettings', () => {
     await waitFor(() => expect(mocks.make).toHaveBeenCalledTimes(1))
   })
 
+  it('says a copy no longer matches the server, only when it is that copy', async () => {
+    const { unmount } = render(<OfflineAvailabilitySettings />)
+    await screen.findByText('modalsCore.settings.offline.states.complete')
+    expect(screen.queryByTestId('settings-offline-outdated')).toBeNull()
+    unmount()
+    mocks.read.mockResolvedValue({ ...complete, lineage: { activeGeneration: 1, outdatedSince: 5 } })
+    const other = render(<OfflineAvailabilitySettings />)
+    await screen.findByText('modalsCore.settings.offline.states.complete')
+    expect(screen.queryByTestId('settings-offline-outdated')).toBeNull()
+    other.unmount()
+    mocks.read.mockResolvedValue({ ...complete, lineage: { activeGeneration: 2, outdatedSince: 5 } })
+    render(<OfflineAvailabilitySettings />)
+    expect((await screen.findByTestId('settings-offline-outdated')).textContent)
+      .toContain('modalsCore.settings.offline.outdatedCopy')
+  })
+
   it('removes only the derived offline copy and refreshes status', async () => {
     mocks.read.mockImplementation(() => Promise.resolve(mocks.remove.mock.calls.length ? null : complete))
     render(<OfflineAvailabilitySettings />)
@@ -71,6 +91,21 @@ describe('OfflineAvailabilitySettings', () => {
     fireEvent.click(screen.getByRole('button', { name: /modalsCore.settings.offline.remove/ }))
     await waitFor(() => expect(mocks.remove).toHaveBeenCalledTimes(1))
     expect(await screen.findByText('modalsCore.settings.offline.states.onlineOnly')).toBeTruthy()
+  })
+
+  it('Pause stops the automatic replacement too, before the download it aborts', async () => {
+    let signal: AbortSignal | undefined
+    mocks.make.mockImplementation((options: { signal: AbortSignal }) => {
+      signal = options.signal
+      return new Promise((_resolve, reject) => signal!.addEventListener('abort', () => reject(new Error('aborted'))))
+    })
+    mocks.stop.mockImplementation(() => expect(signal?.aborted).toBe(false))
+    render(<OfflineAvailabilitySettings />)
+    fireEvent.click(await screen.findByRole('button', { name: /modalsCore.settings.offline.refresh/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /modalsCore.settings.offline.pause/ }))
+    expect(mocks.stop.mock.calls).toEqual([['pause']])
+    expect(signal?.aborted).toBe(true)
+    await screen.findByRole('button', { name: /modalsCore.settings.offline.refresh/ })
   })
 
   it('restores an interrupted durable checkpoint and offers resume or abandon', async () => {

@@ -1,0 +1,307 @@
+{
+ "create_draft, light": {
+  "statements": [
+   "SELECT default_version_id, org_id FROM landscapes WHERE id = $1",
+   "SELECT root_url FROM versions WHERE id = $1 AND landscape_id = $2",
+   "INSERT INTO versions (id, landscape_id, label, root_url, parent_version_id, kind, status, base_manifest) VALUES ($1, $2, $3, $4, $5, 'draft', 'active', $6) RETURNING id, landscape_id, label, root_url, parent_version_id, kind, status, created_at",
+   "BEGIN",
+   "INSERT INTO read_model_static_workspaces (landscape_id, version_id, source, base_version_id) VALUES ($1, $2, $3, $4) ON CONFLICT (landscape_id, version_id) DO UPDATE SET source = EXCLUDED.source, base_version_id = EXCLUDED.base_version_id, created_at = now()",
+   "DELETE FROM read_model_registry_folds WHERE landscape_id = $1 AND version_id = $2",
+   "WITH fenced_changes AS ( DELETE FROM read_model_fenced_changes WHERE landscape_id = $1 AND version_id = $2 ), fenced_sources AS ( DELETE FROM read_model_fenced_forward_sources WHERE landscape_id = $1 AND version_id = $2 ) DELETE FROM read_model_fenced_documents WHERE landscape_id = $1 AND version_id = $2",
+   "DELETE FROM read_model_static_baseline_entities WHERE landscape_id = $1 AND version_id = $2",
+   "DELETE FROM read_model_static_baseline_seeds WHERE landscape_id = $1 AND version_id = $2",
+   "INSERT INTO automerge_document_workspace ( document_id, landscape_id, version_id ) SELECT item.\"documentId\", version.landscape_id, version.id FROM jsonb_to_recordset($1::jsonb) AS item(\"documentId\" text) JOIN versions version ON version.landscape_id = $2 AND version.id = $3 ON CONFLICT (document_id) DO NOTHING",
+   "DELETE FROM read_model_static_documents WHERE landscape_id = $1 AND version_id = $2",
+   "INSERT INTO read_model_static_documents ( landscape_id, version_id, document_id, kind, entity_id ) SELECT $2, $3, item.\"documentId\", item.kind, item.\"entityId\" FROM jsonb_to_recordset($1::jsonb) AS item( \"documentId\" text, kind text, \"entityId\" text ) ON CONFLICT (landscape_id, version_id, document_id) DO UPDATE SET kind = EXCLUDED.kind, entity_id = EXCLUDED.entity_id",
+   "COMMIT",
+   "INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) SELECT u.document_id, v.landscape_id, v.id FROM unnest($1::text[]) AS u(document_id) JOIN versions v ON v.id = $3 AND v.landscape_id = $2 ON CONFLICT (document_id) DO NOTHING RETURNING document_id",
+   "SELECT document_id, landscape_id, version_id FROM automerge_document_workspace WHERE document_id = ANY($1::text[])",
+   "INSERT INTO workspace_claim_coverage ( landscape_id, version_id, covered, protocol, invalidations, covered_at ) VALUES ($1, $2, true, $3, 0, now()) ON CONFLICT (landscape_id, version_id) DO UPDATE SET covered = true, protocol = EXCLUDED.protocol, covered_at = now() WHERE workspace_claim_coverage.invalidations = 0 RETURNING covered",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "INSERT INTO scopes (id, org_id, kind, parent_id, landscape_id, version_id, domain_id) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "INSERT INTO scopes (id, org_id, kind, parent_id, landscape_id, version_id, domain_id) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "INSERT INTO scopes (id, org_id, kind, parent_id, landscape_id, version_id, domain_id) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id"
+  ],
+  "rows": [
+   {
+    "kind": "draft",
+    "status": "active",
+    "manifest": [
+     "createdAt",
+     "diagramBases",
+     "mode",
+     "parentVersionId",
+     "rootUrl",
+     "schema"
+    ]
+   }
+  ]
+ },
+ "create_draft, full": {
+  "statements": [
+   "SELECT default_version_id, org_id FROM landscapes WHERE id = $1",
+   "SELECT root_url FROM versions WHERE id = $1 AND landscape_id = $2",
+   "INSERT INTO versions (id, landscape_id, label, root_url, parent_version_id, kind, status, base_manifest) VALUES ($1, $2, $3, $4, $5, 'draft', 'active', $6) RETURNING id, landscape_id, label, root_url, parent_version_id, kind, status, created_at",
+   "INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) SELECT u.document_id, v.landscape_id, v.id FROM unnest($1::text[]) AS u(document_id) JOIN versions v ON v.id = $3 AND v.landscape_id = $2 ON CONFLICT (document_id) DO NOTHING RETURNING document_id",
+   "INSERT INTO workspace_claim_coverage ( landscape_id, version_id, covered, protocol, invalidations, covered_at ) VALUES ($1, $2, true, $3, 0, now()) ON CONFLICT (landscape_id, version_id) DO UPDATE SET covered = true, protocol = EXCLUDED.protocol, covered_at = now() WHERE workspace_claim_coverage.invalidations = 0 RETURNING covered",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "UPDATE scopes SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "UPDATE scopes SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "INSERT INTO scopes (id, org_id, kind, parent_id, landscape_id, version_id, domain_id) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id"
+  ],
+  "rows": [
+   {
+    "kind": "draft",
+    "status": "active",
+    "manifest": [
+     "capturedAt",
+     "docs",
+     "rootUrl",
+     "schema"
+    ]
+   }
+  ]
+ },
+ "POST /drafts, light": {
+  "statements": [
+   "SELECT default_version_id, org_id FROM landscapes WHERE id = $1",
+   "SELECT root_url FROM versions WHERE id = $1 AND landscape_id = $2",
+   "INSERT INTO versions (id, landscape_id, label, root_url, parent_version_id, kind, status, base_manifest) VALUES ($1, $2, $3, $4, $5, 'draft', 'active', $6) RETURNING id, landscape_id, label, root_url, parent_version_id, kind, status, created_at",
+   "BEGIN",
+   "INSERT INTO read_model_static_workspaces (landscape_id, version_id, source, base_version_id) VALUES ($1, $2, $3, $4) ON CONFLICT (landscape_id, version_id) DO UPDATE SET source = EXCLUDED.source, base_version_id = EXCLUDED.base_version_id, created_at = now()",
+   "DELETE FROM read_model_registry_folds WHERE landscape_id = $1 AND version_id = $2",
+   "WITH fenced_changes AS ( DELETE FROM read_model_fenced_changes WHERE landscape_id = $1 AND version_id = $2 ), fenced_sources AS ( DELETE FROM read_model_fenced_forward_sources WHERE landscape_id = $1 AND version_id = $2 ) DELETE FROM read_model_fenced_documents WHERE landscape_id = $1 AND version_id = $2",
+   "DELETE FROM read_model_static_baseline_entities WHERE landscape_id = $1 AND version_id = $2",
+   "DELETE FROM read_model_static_baseline_seeds WHERE landscape_id = $1 AND version_id = $2",
+   "INSERT INTO automerge_document_workspace ( document_id, landscape_id, version_id ) SELECT item.\"documentId\", version.landscape_id, version.id FROM jsonb_to_recordset($1::jsonb) AS item(\"documentId\" text) JOIN versions version ON version.landscape_id = $2 AND version.id = $3 ON CONFLICT (document_id) DO NOTHING",
+   "DELETE FROM read_model_static_documents WHERE landscape_id = $1 AND version_id = $2",
+   "INSERT INTO read_model_static_documents ( landscape_id, version_id, document_id, kind, entity_id ) SELECT $2, $3, item.\"documentId\", item.kind, item.\"entityId\" FROM jsonb_to_recordset($1::jsonb) AS item( \"documentId\" text, kind text, \"entityId\" text ) ON CONFLICT (landscape_id, version_id, document_id) DO UPDATE SET kind = EXCLUDED.kind, entity_id = EXCLUDED.entity_id",
+   "COMMIT",
+   "INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) SELECT u.document_id, v.landscape_id, v.id FROM unnest($1::text[]) AS u(document_id) JOIN versions v ON v.id = $3 AND v.landscape_id = $2 ON CONFLICT (document_id) DO NOTHING RETURNING document_id",
+   "SELECT document_id, landscape_id, version_id FROM automerge_document_workspace WHERE document_id = ANY($1::text[])",
+   "INSERT INTO workspace_claim_coverage ( landscape_id, version_id, covered, protocol, invalidations, covered_at ) VALUES ($1, $2, true, $3, 0, now()) ON CONFLICT (landscape_id, version_id) DO UPDATE SET covered = true, protocol = EXCLUDED.protocol, covered_at = now() WHERE workspace_claim_coverage.invalidations = 0 RETURNING covered",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "UPDATE scopes SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "INSERT INTO scopes (id, org_id, kind, parent_id, landscape_id, version_id, domain_id) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "INSERT INTO scopes (id, org_id, kind, parent_id, landscape_id, version_id, domain_id) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id"
+  ],
+  "rows": [
+   {
+    "kind": "draft",
+    "status": "active",
+    "manifest": [
+     "createdAt",
+     "diagramBases",
+     "mode",
+     "parentVersionId",
+     "rootUrl",
+     "schema"
+    ]
+   }
+  ]
+ },
+ "POST /drafts, full": {
+  "statements": [
+   "SELECT default_version_id, org_id FROM landscapes WHERE id = $1",
+   "SELECT root_url FROM versions WHERE id = $1 AND landscape_id = $2",
+   "INSERT INTO versions (id, landscape_id, label, root_url, parent_version_id, kind, status, base_manifest) VALUES ($1, $2, $3, $4, $5, 'draft', 'active', $6) RETURNING id, landscape_id, label, root_url, parent_version_id, kind, status, created_at",
+   "INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) SELECT u.document_id, v.landscape_id, v.id FROM unnest($1::text[]) AS u(document_id) JOIN versions v ON v.id = $3 AND v.landscape_id = $2 ON CONFLICT (document_id) DO NOTHING RETURNING document_id",
+   "INSERT INTO workspace_claim_coverage ( landscape_id, version_id, covered, protocol, invalidations, covered_at ) VALUES ($1, $2, true, $3, 0, now()) ON CONFLICT (landscape_id, version_id) DO UPDATE SET covered = true, protocol = EXCLUDED.protocol, covered_at = now() WHERE workspace_claim_coverage.invalidations = 0 RETURNING covered",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "UPDATE scopes SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "UPDATE scopes SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "INSERT INTO scopes (id, org_id, kind, parent_id, landscape_id, version_id, domain_id) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id"
+  ],
+  "rows": [
+   {
+    "kind": "draft",
+    "status": "active",
+    "manifest": [
+     "capturedAt",
+     "docs",
+     "rootUrl",
+     "schema"
+    ]
+   }
+  ]
+ },
+ "POST /drafts, deep copy of a large workspace": {
+  "statements": [
+   "SELECT default_version_id, org_id FROM landscapes WHERE id = $1",
+   "SELECT root_url FROM versions WHERE id = $1 AND landscape_id = $2",
+   "SELECT version.root_url, version.status, workspace.landscape_id IS NOT NULL AS is_static, workspace.base_version_id, state.org_id, state.projected_generation::text AS projected, state.observed_generation::text AS observed, state.content_digest AS digest FROM versions version LEFT JOIN read_model_static_workspaces workspace ON workspace.landscape_id = version.landscape_id AND workspace.version_id = version.id LEFT JOIN read_model_projection_state state ON state.landscape_id = version.landscape_id AND state.version_id = version.id WHERE version.landscape_id = $1 AND version.id = $2",
+   "BEGIN ISOLATION LEVEL REPEATABLE READ",
+   "SELECT version.root_url, version.status, workspace.landscape_id IS NOT NULL AS is_static, workspace.base_version_id, state.org_id, state.projected_generation::text AS projected, state.observed_generation::text AS observed, state.content_digest AS digest FROM versions version LEFT JOIN read_model_static_workspaces workspace ON workspace.landscape_id = version.landscape_id AND workspace.version_id = version.id LEFT JOIN read_model_projection_state state ON state.landscape_id = version.landscape_id AND state.version_id = version.id WHERE version.landscape_id = $1 AND version.id = $2 FOR SHARE OF version",
+   "INSERT INTO versions (id, landscape_id, label, root_url, parent_version_id, kind, status, base_manifest) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb) RETURNING created_at",
+   "INSERT INTO read_model_version_copies ( landscape_id, version_id, source_version_id, mode, root_document_id, org_id, phase ) VALUES ($1, $2, $3, $4, $5, $6, 'cutting')",
+   "DELETE FROM read_model_version_copy_chunks WHERE landscape_id = $1 AND version_id = $2",
+   "DELETE FROM read_model_version_copy_pins WHERE landscape_id = $1 AND version_id = $2",
+   "DELETE FROM read_model_version_copy_documents WHERE landscape_id = $1 AND version_id = $2",
+   "SELECT (SELECT projected_generation::text FROM read_model_projection_state WHERE landscape_id = $1 AND version_id = $2) AS projected, (SELECT content_digest FROM read_model_projection_state WHERE landscape_id = $1 AND version_id = $2) AS digest, (SELECT count(*)::text FROM read_model_static_document_queue WHERE landscape_id = $1 AND version_id = $2 AND revision > projected_revision) AS owed",
+   "INSERT INTO read_model_version_copy_documents (landscape_id, version_id, source_document_id, kind, entity_id) SELECT $1, $3, document.document_id, CASE WHEN document.kind IN ('superseded-object-base', 'superseded-connection-base') THEN 'claimed' ELSE document.kind END, document.entity_id FROM read_model_static_documents document WHERE document.landscape_id = $1 AND document.version_id = $2 UNION ALL SELECT $1, $3, claim.document_id, 'claimed', NULL FROM automerge_document_workspace claim WHERE claim.landscape_id = $1 AND claim.version_id = $2 AND NOT EXISTS ( SELECT 1 FROM read_model_static_documents document WHERE document.landscape_id = $1 AND document.version_id = $2 AND document.document_id = claim.document_id)",
+   "INSERT INTO read_model_version_copy_pins (landscape_id, version_id, source_document_id, key) SELECT document.landscape_id, document.version_id, document.source_document_id, chunk.key FROM read_model_version_copy_documents document CROSS JOIN LATERAL ( SELECT stored.key FROM automerge_storage stored WHERE split_part(stored.key, '/', 1) = document.source_document_id AND split_part(stored.key, '/', 2) IN ('snapshot', 'incremental') ) chunk WHERE document.landscape_id = $1 AND document.version_id = $2",
+   "INSERT INTO read_model_version_copy_pins (landscape_id, version_id, source_document_id, key) SELECT $1, $3, lazy.copy_document_id, pin.key FROM read_model_version_copy_documents lazy JOIN read_model_version_copy_pins pin ON pin.landscape_id = lazy.landscape_id AND pin.version_id = lazy.version_id AND pin.source_document_id = lazy.source_document_id WHERE lazy.landscape_id = $1 AND lazy.version_id = $2 AND lazy.state = 'lazy' AND EXISTS (SELECT 1 FROM read_model_version_copy_documents mine WHERE mine.landscape_id = $1 AND mine.version_id = $3 AND mine.source_document_id = lazy.copy_document_id) ON CONFLICT DO NOTHING",
+   "SELECT count(*) FROM ( SELECT 1 FROM read_model_version_copy_pins pin JOIN automerge_storage stored ON stored.key = pin.key WHERE pin.landscape_id = $1 AND pin.version_id = $2 FOR KEY SHARE OF stored) locked",
+   "INSERT INTO read_model_version_copy_chunks (landscape_id, version_id, key, data) SELECT $1, $3, kept.key, kept.data FROM read_model_version_copy_chunks kept WHERE kept.landscape_id = $1 AND kept.version_id = $2 AND EXISTS (SELECT 1 FROM read_model_version_copy_pins pin WHERE pin.landscape_id = $1 AND pin.version_id = $3 AND pin.key = kept.key) ON CONFLICT DO NOTHING",
+   "UPDATE read_model_version_copies SET pinned_documents = $3, pinned_chunks = $4, source_owed = $5, source_generation = $6, source_digest = $7::jsonb, requested_at = now() WHERE landscape_id = $1 AND version_id = $2",
+   "INSERT INTO read_model_static_workspaces (landscape_id, version_id, source, base_version_id) VALUES ($1, $2, $3, $4) ON CONFLICT (landscape_id, version_id) DO UPDATE SET source = EXCLUDED.source, base_version_id = EXCLUDED.base_version_id, created_at = now()",
+   "DELETE FROM read_model_registry_folds WHERE landscape_id = $1 AND version_id = $2",
+   "WITH fenced_changes AS ( DELETE FROM read_model_fenced_changes WHERE landscape_id = $1 AND version_id = $2 ), fenced_sources AS ( DELETE FROM read_model_fenced_forward_sources WHERE landscape_id = $1 AND version_id = $2 ) DELETE FROM read_model_fenced_documents WHERE landscape_id = $1 AND version_id = $2",
+   "DELETE FROM read_model_static_baseline_entities WHERE landscape_id = $1 AND version_id = $2",
+   "DELETE FROM read_model_static_baseline_seeds WHERE landscape_id = $1 AND version_id = $2",
+   "INSERT INTO automerge_document_workspace ( document_id, landscape_id, version_id ) SELECT item.\"documentId\", version.landscape_id, version.id FROM jsonb_to_recordset($1::jsonb) AS item(\"documentId\" text) JOIN versions version ON version.landscape_id = $2 AND version.id = $3 ON CONFLICT (document_id) DO NOTHING",
+   "DELETE FROM read_model_static_documents WHERE landscape_id = $1 AND version_id = $2",
+   "INSERT INTO read_model_static_documents ( landscape_id, version_id, document_id, kind, entity_id ) SELECT $2, $3, item.\"documentId\", item.kind, item.\"entityId\" FROM jsonb_to_recordset($1::jsonb) AS item( \"documentId\" text, kind text, \"entityId\" text ) ON CONFLICT (landscape_id, version_id, document_id) DO UPDATE SET kind = EXCLUDED.kind, entity_id = EXCLUDED.entity_id",
+   "COMMIT",
+   "SELECT pin.key FROM read_model_version_copy_pins pin WHERE pin.landscape_id = $1 AND pin.version_id = $2 AND NOT EXISTS (SELECT 1 FROM automerge_storage stored WHERE stored.key = pin.key) AND NOT EXISTS (SELECT 1 FROM read_model_version_copy_chunks kept WHERE kept.landscape_id = pin.landscape_id AND kept.version_id = pin.version_id AND kept.key = pin.key) LIMIT $3",
+   "BEGIN ISOLATION LEVEL READ COMMITTED",
+   "UPDATE read_model_version_copies SET phase = 'requested' WHERE landscape_id = $1 AND version_id = $2",
+   "INSERT INTO maintenance_due_work (job_name, landscape_id, version_id, slot) VALUES ($1, $2, $3, $4) ON CONFLICT (job_name, landscape_id, version_id, slot) DO UPDATE SET completed_at = NULL, attempts = 0, claimed_by = NULL, claimed_until = NULL WHERE maintenance_due_work.completed_at IS NOT NULL",
+   "COMMIT",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "UPDATE scopes SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "INSERT INTO scopes (id, org_id, kind, parent_id, landscape_id, version_id, domain_id) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "INSERT INTO scopes (id, org_id, kind, parent_id, landscape_id, version_id, domain_id) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id"
+  ],
+  "rows": [
+   {
+    "kind": "draft",
+    "status": "preparing",
+    "manifest": [
+     "createdAt",
+     "mode",
+     "parentVersionId",
+     "rootUrl",
+     "schema"
+    ]
+   }
+  ]
+ },
+ "create_version, empty": {
+  "statements": [
+   "SELECT org_id, default_version_id FROM landscapes WHERE id = $1",
+   "INSERT INTO versions (id, landscape_id, label, root_url, parent_version_id) VALUES ($1, $2, $3, $4, $5) RETURNING id, landscape_id, label, root_url, parent_version_id, kind, status, created_at",
+   "INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) SELECT u.document_id, v.landscape_id, v.id FROM unnest($1::text[]) AS u(document_id) JOIN versions v ON v.id = $3 AND v.landscape_id = $2 ON CONFLICT (document_id) DO NOTHING RETURNING document_id",
+   "INSERT INTO workspace_claim_coverage ( landscape_id, version_id, covered, protocol, invalidations, covered_at ) VALUES ($1, $2, true, $3, 0, now()) ON CONFLICT (landscape_id, version_id) DO UPDATE SET covered = true, protocol = EXCLUDED.protocol, covered_at = now() WHERE workspace_claim_coverage.invalidations = 0 RETURNING covered",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "UPDATE scopes SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "UPDATE scopes SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "INSERT INTO scopes (id, org_id, kind, parent_id, landscape_id, version_id, domain_id) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id"
+  ],
+  "rows": [
+   {
+    "kind": "version",
+    "status": "active",
+    "manifest": []
+   }
+  ]
+ },
+ "create_version, fork": {
+  "statements": [
+   "SELECT org_id, default_version_id FROM landscapes WHERE id = $1",
+   "SELECT version.root_url, version.status, workspace.landscape_id IS NOT NULL AS is_static, workspace.base_version_id, state.org_id, state.projected_generation::text AS projected, state.observed_generation::text AS observed, state.content_digest AS digest FROM versions version LEFT JOIN read_model_static_workspaces workspace ON workspace.landscape_id = version.landscape_id AND workspace.version_id = version.id LEFT JOIN read_model_projection_state state ON state.landscape_id = version.landscape_id AND state.version_id = version.id WHERE version.landscape_id = $1 AND version.id = $2",
+   "SELECT root_url FROM versions WHERE id = $1 AND landscape_id = $2",
+   "INSERT INTO versions (id, landscape_id, label, root_url, parent_version_id) VALUES ($1, $2, $3, $4, $5) RETURNING id, landscape_id, label, root_url, parent_version_id, kind, status, created_at",
+   "INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) SELECT u.document_id, v.landscape_id, v.id FROM unnest($1::text[]) AS u(document_id) JOIN versions v ON v.id = $3 AND v.landscape_id = $2 ON CONFLICT (document_id) DO NOTHING RETURNING document_id",
+   "INSERT INTO workspace_claim_coverage ( landscape_id, version_id, covered, protocol, invalidations, covered_at ) VALUES ($1, $2, true, $3, 0, now()) ON CONFLICT (landscape_id, version_id) DO UPDATE SET covered = true, protocol = EXCLUDED.protocol, covered_at = now() WHERE workspace_claim_coverage.invalidations = 0 RETURNING covered",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "UPDATE scopes SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "UPDATE scopes SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "INSERT INTO scopes (id, org_id, kind, parent_id, landscape_id, version_id, domain_id) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id"
+  ],
+  "rows": [
+   {
+    "kind": "version",
+    "status": "active",
+    "manifest": []
+   }
+  ]
+ },
+ "create_version, copy of a large workspace": {
+  "statements": [
+   "SELECT org_id, default_version_id FROM landscapes WHERE id = $1",
+   "SELECT version.root_url, version.status, workspace.landscape_id IS NOT NULL AS is_static, workspace.base_version_id, state.org_id, state.projected_generation::text AS projected, state.observed_generation::text AS observed, state.content_digest AS digest FROM versions version LEFT JOIN read_model_static_workspaces workspace ON workspace.landscape_id = version.landscape_id AND workspace.version_id = version.id LEFT JOIN read_model_projection_state state ON state.landscape_id = version.landscape_id AND state.version_id = version.id WHERE version.landscape_id = $1 AND version.id = $2",
+   "BEGIN ISOLATION LEVEL REPEATABLE READ",
+   "SELECT version.root_url, version.status, workspace.landscape_id IS NOT NULL AS is_static, workspace.base_version_id, state.org_id, state.projected_generation::text AS projected, state.observed_generation::text AS observed, state.content_digest AS digest FROM versions version LEFT JOIN read_model_static_workspaces workspace ON workspace.landscape_id = version.landscape_id AND workspace.version_id = version.id LEFT JOIN read_model_projection_state state ON state.landscape_id = version.landscape_id AND state.version_id = version.id WHERE version.landscape_id = $1 AND version.id = $2 FOR SHARE OF version",
+   "INSERT INTO versions (id, landscape_id, label, root_url, parent_version_id, kind, status, base_manifest) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb) RETURNING created_at",
+   "INSERT INTO read_model_version_copies ( landscape_id, version_id, source_version_id, mode, root_document_id, org_id, phase ) VALUES ($1, $2, $3, $4, $5, $6, 'cutting')",
+   "DELETE FROM read_model_version_copy_chunks WHERE landscape_id = $1 AND version_id = $2",
+   "DELETE FROM read_model_version_copy_pins WHERE landscape_id = $1 AND version_id = $2",
+   "DELETE FROM read_model_version_copy_documents WHERE landscape_id = $1 AND version_id = $2",
+   "SELECT (SELECT projected_generation::text FROM read_model_projection_state WHERE landscape_id = $1 AND version_id = $2) AS projected, (SELECT content_digest FROM read_model_projection_state WHERE landscape_id = $1 AND version_id = $2) AS digest, (SELECT count(*)::text FROM read_model_static_document_queue WHERE landscape_id = $1 AND version_id = $2 AND revision > projected_revision) AS owed",
+   "INSERT INTO read_model_version_copy_documents (landscape_id, version_id, source_document_id, kind, entity_id) SELECT $1, $3, document.document_id, CASE WHEN document.kind IN ('superseded-object-base', 'superseded-connection-base') THEN 'claimed' ELSE document.kind END, document.entity_id FROM read_model_static_documents document WHERE document.landscape_id = $1 AND document.version_id = $2 UNION ALL SELECT $1, $3, claim.document_id, 'claimed', NULL FROM automerge_document_workspace claim WHERE claim.landscape_id = $1 AND claim.version_id = $2 AND NOT EXISTS ( SELECT 1 FROM read_model_static_documents document WHERE document.landscape_id = $1 AND document.version_id = $2 AND document.document_id = claim.document_id)",
+   "INSERT INTO read_model_version_copy_pins (landscape_id, version_id, source_document_id, key) SELECT document.landscape_id, document.version_id, document.source_document_id, chunk.key FROM read_model_version_copy_documents document CROSS JOIN LATERAL ( SELECT stored.key FROM automerge_storage stored WHERE split_part(stored.key, '/', 1) = document.source_document_id AND split_part(stored.key, '/', 2) IN ('snapshot', 'incremental') ) chunk WHERE document.landscape_id = $1 AND document.version_id = $2",
+   "INSERT INTO read_model_version_copy_pins (landscape_id, version_id, source_document_id, key) SELECT $1, $3, lazy.copy_document_id, pin.key FROM read_model_version_copy_documents lazy JOIN read_model_version_copy_pins pin ON pin.landscape_id = lazy.landscape_id AND pin.version_id = lazy.version_id AND pin.source_document_id = lazy.source_document_id WHERE lazy.landscape_id = $1 AND lazy.version_id = $2 AND lazy.state = 'lazy' AND EXISTS (SELECT 1 FROM read_model_version_copy_documents mine WHERE mine.landscape_id = $1 AND mine.version_id = $3 AND mine.source_document_id = lazy.copy_document_id) ON CONFLICT DO NOTHING",
+   "SELECT count(*) FROM ( SELECT 1 FROM read_model_version_copy_pins pin JOIN automerge_storage stored ON stored.key = pin.key WHERE pin.landscape_id = $1 AND pin.version_id = $2 FOR KEY SHARE OF stored) locked",
+   "INSERT INTO read_model_version_copy_chunks (landscape_id, version_id, key, data) SELECT $1, $3, kept.key, kept.data FROM read_model_version_copy_chunks kept WHERE kept.landscape_id = $1 AND kept.version_id = $2 AND EXISTS (SELECT 1 FROM read_model_version_copy_pins pin WHERE pin.landscape_id = $1 AND pin.version_id = $3 AND pin.key = kept.key) ON CONFLICT DO NOTHING",
+   "UPDATE read_model_version_copies SET pinned_documents = $3, pinned_chunks = $4, source_owed = $5, source_generation = $6, source_digest = $7::jsonb, requested_at = now() WHERE landscape_id = $1 AND version_id = $2",
+   "INSERT INTO read_model_static_workspaces (landscape_id, version_id, source, base_version_id) VALUES ($1, $2, $3, $4) ON CONFLICT (landscape_id, version_id) DO UPDATE SET source = EXCLUDED.source, base_version_id = EXCLUDED.base_version_id, created_at = now()",
+   "DELETE FROM read_model_registry_folds WHERE landscape_id = $1 AND version_id = $2",
+   "WITH fenced_changes AS ( DELETE FROM read_model_fenced_changes WHERE landscape_id = $1 AND version_id = $2 ), fenced_sources AS ( DELETE FROM read_model_fenced_forward_sources WHERE landscape_id = $1 AND version_id = $2 ) DELETE FROM read_model_fenced_documents WHERE landscape_id = $1 AND version_id = $2",
+   "DELETE FROM read_model_static_baseline_entities WHERE landscape_id = $1 AND version_id = $2",
+   "DELETE FROM read_model_static_baseline_seeds WHERE landscape_id = $1 AND version_id = $2",
+   "INSERT INTO automerge_document_workspace ( document_id, landscape_id, version_id ) SELECT item.\"documentId\", version.landscape_id, version.id FROM jsonb_to_recordset($1::jsonb) AS item(\"documentId\" text) JOIN versions version ON version.landscape_id = $2 AND version.id = $3 ON CONFLICT (document_id) DO NOTHING",
+   "DELETE FROM read_model_static_documents WHERE landscape_id = $1 AND version_id = $2",
+   "INSERT INTO read_model_static_documents ( landscape_id, version_id, document_id, kind, entity_id ) SELECT $2, $3, item.\"documentId\", item.kind, item.\"entityId\" FROM jsonb_to_recordset($1::jsonb) AS item( \"documentId\" text, kind text, \"entityId\" text ) ON CONFLICT (landscape_id, version_id, document_id) DO UPDATE SET kind = EXCLUDED.kind, entity_id = EXCLUDED.entity_id",
+   "COMMIT",
+   "SELECT pin.key FROM read_model_version_copy_pins pin WHERE pin.landscape_id = $1 AND pin.version_id = $2 AND NOT EXISTS (SELECT 1 FROM automerge_storage stored WHERE stored.key = pin.key) AND NOT EXISTS (SELECT 1 FROM read_model_version_copy_chunks kept WHERE kept.landscape_id = pin.landscape_id AND kept.version_id = pin.version_id AND kept.key = pin.key) LIMIT $3",
+   "BEGIN ISOLATION LEVEL READ COMMITTED",
+   "UPDATE read_model_version_copies SET phase = 'requested' WHERE landscape_id = $1 AND version_id = $2",
+   "INSERT INTO maintenance_due_work (job_name, landscape_id, version_id, slot) VALUES ($1, $2, $3, $4) ON CONFLICT (job_name, landscape_id, version_id, slot) DO UPDATE SET completed_at = NULL, attempts = 0, claimed_by = NULL, claimed_until = NULL WHERE maintenance_due_work.completed_at IS NOT NULL",
+   "COMMIT",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "UPDATE scopes SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "INSERT INTO scopes (id, org_id, kind, parent_id, landscape_id, version_id, domain_id) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id",
+   "SELECT id FROM scopes WHERE org_id = $1 AND kind = $2 AND landscape_id IS NOT DISTINCT FROM $3 AND version_id IS NOT DISTINCT FROM $4 AND domain_id IS NOT DISTINCT FROM $5",
+   "INSERT INTO scopes (id, org_id, kind, parent_id, landscape_id, version_id, domain_id) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id"
+  ],
+  "rows": [
+   {
+    "kind": "version",
+    "status": "preparing",
+    "manifest": []
+   }
+  ]
+ },
+ "create_draft, light, stopped after its row": [
+  {
+   "status": "active",
+   "rightRegistered": false,
+   "globalViews": "no static plane",
+   "takenOverByAnotherCell": "non-static-deferred",
+   "ownedDocuments": {
+    "atRest": 0,
+    "afterFirstOpening": 4
+   },
+   "rootOpens": true
+  }
+ ],
+ "POST /drafts, light, stopped after its row": [
+  {
+   "status": "active",
+   "rightRegistered": false,
+   "globalViews": "no static plane",
+   "takenOverByAnotherCell": "non-static-deferred",
+   "ownedDocuments": {
+    "atRest": 0,
+    "afterFirstOpening": 4
+   },
+   "rootOpens": true
+  }
+ ]
+}

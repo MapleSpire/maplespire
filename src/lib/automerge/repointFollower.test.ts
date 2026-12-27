@@ -75,6 +75,65 @@ describe('following a default version that moved', () => {
     expect(delays().slice(0, 5)).toEqual([1_000, 2_000, 4_000, 8_000, 10_000])
   })
 
+  describe('announced on the open socket', () => {
+    const announced = () => ({ ...MOVED, settlesAt: Date.now() + 6_000 })
+
+    it('follows at once when the server already names the new version, and says which version and until when', async () => {
+      askVersion.mockResolvedValue('V2')
+      const repoint = announced()
+      follower.moved(repoint)
+      await settle()
+      expect(follow).toHaveBeenCalledTimes(1)
+      // The reload's socket asks for V2 itself until the window is over: the
+      // alias could still be resolved to V1 by a late router.
+      expect(follow).toHaveBeenCalledWith({ versionId: 'V2', until: repoint.settlesAt })
+    })
+
+    it('says nothing about the version past the window, nor for a move that was not announced, nor when none is named', async () => {
+      askVersion.mockResolvedValue('V2')
+      follower.moved(MOVED)
+      await settle()
+      expect(follow).toHaveBeenLastCalledWith(undefined)
+      // Each follow confirmed by the next socket, as a tab that followed is.
+      follower.agreed()
+      follower.moved({ ...MOVED, settlesAt: Date.now() - 1 })
+      await settle()
+      expect(follow).toHaveBeenLastCalledWith(undefined)
+      follower.agreed()
+      askVersion.mockResolvedValue(null)
+      follower.moved(announced())
+      await settle()
+      expect(follow).toHaveBeenLastCalledWith(undefined)
+      expect(follow).toHaveBeenCalledTimes(3)
+    })
+
+    it('an answer naming the version LEFT within the window is a stale cache: asked again soon, never reconnected, no banner', async () => {
+      askVersion.mockResolvedValueOnce('V1').mockResolvedValueOnce('V1').mockResolvedValue('V2')
+      follower.moved(announced())
+      await vi.advanceTimersByTimeAsync(299)
+      expect(askVersion).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(askVersion).toHaveBeenCalledTimes(2)
+      expect(follow).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(300)
+      expect(follow).toHaveBeenCalledTimes(1)
+      // Reconnecting inside the window could be canonicalised back onto the
+      // version left by a router or cell still holding the alias.
+      expect(reconnect).not.toHaveBeenCalled()
+      expect(waiting).not.toHaveBeenCalled()
+    })
+
+    it('when the old version is STILL named once the window is over, the default came back: the socket is asked, as before', async () => {
+      askVersion.mockResolvedValue('V1')
+      follower.moved(announced())
+      await vi.advanceTimersByTimeAsync(5_999)
+      expect(reconnect).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(301)
+      expect(reconnect).toHaveBeenCalledTimes(1)
+      expect(follow).not.toHaveBeenCalled()
+    })
+  })
+
   it('asks at once when told to, and the answer it outdates is ignored', async () => {
     let answerFirst!: (version: string) => void
     askVersion.mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve }))
@@ -156,6 +215,25 @@ describe('following a default version that moved', () => {
     await settle()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(askVersion, 'asked once per session, by no stale timer').toHaveBeenCalledTimes(2)
+  })
+
+  // Cases for mutants found alive (2026-12-20).
+  it('the pin ends with the ANNOUNCED window, however late an answer named the new version', async () => {
+    const repoint = { ...MOVED, settlesAt: Date.now() + 6_000 }
+    askVersion.mockResolvedValueOnce('V1').mockResolvedValueOnce('V1').mockResolvedValueOnce('V1').mockResolvedValue('V2')
+    follower.moved(repoint)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(follow).toHaveBeenCalledTimes(1)
+    expect(follow).toHaveBeenCalledWith({ versionId: 'V2', until: repoint.settlesAt })
+  })
+
+  it('a refusal inside an announced window follows, as outside it', async () => {
+    askVersion.mockRejectedValue(new Error('refused'))
+    follower.moved({ ...MOVED, settlesAt: Date.now() + 6_000 })
+    await settle()
+    expect(follow).toHaveBeenCalledTimes(1)
+    expect(follow).toHaveBeenCalledWith(undefined)
+    expect(waiting).not.toHaveBeenCalled()
   })
 
   it('spreads the tabs, between 1 and 15 s', () => {

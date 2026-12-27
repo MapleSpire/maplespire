@@ -120,7 +120,7 @@ test('the production service list is derived from the manifest, not from memory'
   // floor.
   for (const name of [
     'postgres', 'redis', 'api', 'web', 'backup-drill', 'prometheus', 'grafana',
-    'redis-exporter', 'render-cache', 'api-b', 'sync-ws-router',
+    'redis-exporter', 'render-cache', 'api-b', 'sync-ws-router', 'sync-ws-router-b',
   ]) {
     assert.ok(productionServices.includes(name), `derived list is missing ${name}`)
   }
@@ -324,6 +324,18 @@ test('every variable the compose file marks required is one the init script chec
   }
 })
 
+test('the former authentication secrets reach every cell, so a rotation refuses no document', async () => {
+  // Compose passes only the variables a file names: left out, the value an
+  // operator sets is dropped without a word.
+  const cells = cellServicesOf(composeSource)
+  assert.ok(cells.length >= 2)
+  for (const cell of cells) {
+    assert.match(serviceBlock(cell), /^ +AUTH_SECRET_PREVIOUS: \$\{MAPLESPIRE_AUTH_SECRET_PREVIOUS:-\}$/m, cell)
+  }
+  const local = await readFile(new URL('../docker-compose.yml', import.meta.url), 'utf8')
+  assert.match(local, /^ +AUTH_SECRET_PREVIOUS: \$\{AUTH_SECRET_PREVIOUS:-\}\r?$/m)
+})
+
 test('container entrypoints are LF-only, so the kernel can read their shebang', async () => {
   // exec() reads `#!/bin/sh` literally. On a CRLF checkout the interpreter
   // becomes `/bin/sh\r`, which does not exist, and the container dies with
@@ -458,13 +470,17 @@ test('the router metrics port and bearer token agree with its internal scrape jo
   const tokenOf = (block) => block.match(/METRICS_TOKEN:\s*(\$\{[^}]+\})/)?.[1]
   assert.ok(tokenOf(router), 'router must receive a metrics token')
   assert.equal(tokenOf(router), tokenOf(serviceBlock('api')))
-  const target = prometheusSource.match(/targets:\s*\['sync-ws-router:(\d+)'\]/)?.[1]
+  const target = prometheusSource.match(/targets:\s*\['sync-ws-router:(\d+)', 'sync-ws-router-b:\1'\]/)?.[1]
   const port = router.match(/SYNC_ROUTER_METRICS_PORT:\s*"(\d+)"/)?.[1]
   assert.equal(port, '9464')
   assert.equal(target, port)
   assert.match(main, /envNumber\('SYNC_ROUTER_METRICS_PORT', \{ fallback: 9464,/)
-  assert.match(router, /expose:\s*\n\s+- "9464"/)
-  assert.doesNotMatch(router, /^\s+ports:/m, 'router metrics must not be published to the host')
+  // The second router takes the environment of the first, token and port included.
+  assert.match(serviceBlock('sync-ws-router-b'), /^ {4}environment: \*sync-router-environment$/m)
+  for (const block of [router, serviceBlock('sync-ws-router-b')]) {
+    assert.match(block, /expose:\s*\n\s+- "9464"/)
+    assert.doesNotMatch(block, /^\s+ports:/m, 'router metrics must not be published to the host')
+  }
   const job = prometheusSource.split('- job_name: sync-ws-router\n')[1]?.split('- job_name:')[0] ?? ''
   assert.match(job, /credentials_file: \/etc\/prometheus\/metrics-token/)
   assert.match(main, /token: process\.env\.METRICS_TOKEN/)

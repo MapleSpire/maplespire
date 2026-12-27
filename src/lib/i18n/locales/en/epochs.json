@@ -29,6 +29,37 @@
       "yours": "Yours",
       "current": "Now (newer)",
       "when": "Overridden {{date}}",
+      "heldDelete": {
+        "titleConnection": "Delete the connection (delete to confirm)",
+        "changedConnection": "You deleted this connection, but it was changed elsewhere meanwhile. Re-applying deletes it. Discarding keeps it.",
+        "changed_zero": "You deleted {{object}}, but it was changed elsewhere meanwhile. Re-applying deletes it. Discarding keeps it.",
+        "changed_one": "You deleted {{object}}, but it was changed elsewhere meanwhile. Re-applying deletes it with the connection that leads to it: {{connections}}. Discarding keeps it.",
+        "changed_other": "You deleted {{object}}, but it was changed elsewhere meanwhile. Re-applying deletes it with the {{count}} connections that lead to it: {{connections}}. Discarding keeps it.",
+        "title": "Delete the object (delete held)",
+        "body_zero": "You deleted {{object}}. No connection leads to it any more in the new version. Re-applying deletes {{object}}. Discarding keeps it.",
+        "body_one": "You deleted {{object}}. In the new version, one connection leads to it: {{connections}}. Re-applying deletes {{object}} and this connection. Discarding keeps {{object}}.",
+        "body_other": "You deleted {{object}}. In the new version, {{count}} connections lead to it: {{connections}}. Re-applying deletes {{object}} and these connections. Discarding keeps {{object}}."
+      },
+      "missingDiagram": {
+        "title": "Diagram missing from this version",
+        "body": "Kept in the model. The diagram “{{diagram}}”, where you placed it, does not exist in this version. You can place it on another diagram.",
+        "bodyUnnamed": "Kept in the model. The diagram where you placed it does not exist in this version. You can place it on another diagram."
+      },
+      "member": {
+        "putOn": "Put back on the diagram",
+        "takeOff": "Take off the diagram",
+        "taken-off": "You put {{object}} on the diagram “{{diagram}}”. In this version, someone took it off. Re-applying puts it back. Discarding leaves it off.",
+        "put-back": "You took {{object}} off the diagram “{{diagram}}”. In this version, someone put it back. Re-applying takes it off; it stays in the model. Discarding leaves it on.",
+        "connected": "You took {{object}} off the diagram “{{diagram}}”. In this version, someone connected it there. Re-applying takes it off; it stays in the model. Discarding leaves it on.",
+        "contested": "You took {{object}} off the diagram “{{diagram}}” in one tab and put it on in another. It was kept. Re-applying takes it off; it stays in the model. Discarding leaves it on.",
+        "unknown-copy-on": "You put {{object}} on the diagram “{{diagram}}”. It is not on it in this version, and we cannot tell whether someone took it off. Re-applying puts it on. Discarding leaves it off.",
+        "unknown-copy-off": "You took {{object}} off the diagram “{{diagram}}”. It is still on it in this version, and we cannot tell whether someone put it back. Re-applying takes it off; it stays in the model. Discarding leaves it on.",
+        "end-off": "You put {{object}} on the diagram “{{diagram}}”. In this version, one of its ends is not on that diagram. Put that end on the diagram first, then the connection.",
+        "entity-deleted": "You put {{object}} on the diagram “{{diagram}}”. In this version, someone deleted it from the model.",
+        "with_one": "This connection leaves the diagram with it, and stays in the model: {{connections}}.",
+        "with_other": "These {{count}} connections leave the diagram with it, and stay in the model: {{connections}}.",
+        "done": "Already so on the diagram."
+      },
       "recreate": {
         "objects": "Re-create deleted object",
         "connections": "Re-create deleted connection",

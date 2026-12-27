@@ -503,12 +503,12 @@ export function writersToResolve(declined: ReadonlyArray<DeclinedWrite>, edit: P
  * WHY users and not actors or change hashes: the dismissed write and the
  * cleared edit are the same logical write reaching the server by two routes,
  * in two documents. The forwarder reads only ModelMeta and the base shards
- * (modelEpochRoll.ts:399-400, :510; roles modelEpochStore.ts:64;
- * modelEpochForwarder.ts:294-308), the repair only cleared overlay segments,
+ * (modelEpochRoll.ts:413-414, :527; roles modelEpochStore.ts:65;
+ * modelEpochForwarder.ts:369-386), the repair only cleared overlay segments,
  * so no change is shared; and an actor exists per page load AND per document
  * handle (src/lib/automerge/actorPerSession.test.ts:40-58), so even her own
  * tab writes the two with different actors. What links them is the user her
- * tabs report every actor under (bridge.ts:3932-3945, :3991-3993;
+ * tabs report every actor under (bridge.ts:4206-4219, :4266-4269;
  * `overrideActorsOfUser`).
  *
  * SAFE FALLBACK: an unmapped actor on either side, or no writer found, means

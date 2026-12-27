@@ -144,15 +144,14 @@ describe('undo/redo of shape creation and deletion', () => {
     // from its registry meta, which the delete already stripped; growing it in
     // the store alone would show until the next reload and then vanish.
     let partial = 0
-    const host = { ...(undoHistory as unknown as { host: Parameters<typeof undoHistory.configure>[0] }).host! }
-    undoHistory.configure({ ...host, onPartial: (skipped) => { partial += skipped } })
+    const unlisten = undoHistory.onNotApplied((skipped) => { partial += skipped })
     try {
       store().deleteObject('A')
       undoHistory.undo()
       expect(diagram('d2').objectIds).not.toContain('A')
       expect(partial).toBeGreaterThan(0)
     } finally {
-      undoHistory.configure(host)
+      unlisten()
     }
   })
 
@@ -656,5 +655,55 @@ describe('per-diagram scope overrides', () => {
     })
     undoHistory.undo()
     expect(diagram().objectScopes).toEqual({ B: 'external', A: 'external' })
+  })
+})
+
+// The better layout a background search finds joins the undo step of the quick one.
+describe('extend', () => {
+  const x = (id: string) => diagram().layouts?.[id]?.position.x
+  const place = (at: number) => store().applyDiagramLayout('d1', { A: layout(at) }, [])
+
+  it('adds to the step: one undo takes both back, one redo puts the last one back', () => {
+    place(100)
+    const step = undoHistory.top()!
+    nextGesture()
+    expect(undoHistory.extend(step, () => { place(200); store().updateConnection('c1', { label: 'uses' }) })).toBe(true)
+    expect(undoHistory.top()).toBe(step)
+    undoHistory.undo()
+    expect(x('A')).toBe(0)
+    expect(store().connections[0].label).toBeUndefined()
+    expect(undoHistory.undo()).toBe(false)
+    undoHistory.redo()
+    expect(x('A')).toBe(200)
+    expect(store().connections[0].label).toBe('uses')
+  })
+
+  it('is closed afterwards, even within the same task', () => {
+    place(100)
+    undoHistory.extend(undoHistory.top()!, () => place(200))
+    place(300)
+    undoHistory.undo()
+    expect(x('A')).toBe(200)
+  })
+
+  it('does nothing once the step is no longer the last one', () => {
+    place(100)
+    const step = undoHistory.top()!
+    nextGesture()
+    place(150)
+    let ran = false
+    expect(undoHistory.extend(step, () => { ran = true })).toBe(false)
+    undoHistory.undo()
+    undoHistory.undo()
+    expect(undoHistory.extend(step, () => { ran = true })).toBe(false)
+    useUIStore.setState({ currentView: 'objects' as never })
+    expect(undoHistory.extend(step, () => { ran = true })).toBe(false)
+    expect(ran).toBe(false)
+  })
+
+  it('leaves no step when it brings everything back', () => {
+    place(100)
+    undoHistory.extend(undoHistory.top()!, () => place(0))
+    expect(undoHistory.top()).toBeNull()
   })
 })

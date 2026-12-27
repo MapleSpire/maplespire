@@ -25,6 +25,7 @@ const deps = vi.hoisted(() => ({
   lookupMany: vi.fn(),
   connectionsMany: vi.fn(),
   read: vi.fn(),
+  routes: vi.fn(),
   subscribe: vi.fn(),
   close: vi.fn(),
   openDiagramPlacement: vi.fn(),
@@ -70,14 +71,16 @@ vi.mock('../../lib/automerge/workspace', () => ({
 const { defaultExpansionTargetSource: source } = await import('./useInlineExpansionContents')
 
 const PLACED = { o1: { position: { x: 10, y: 20 }, size: { width: 100, height: 60 } } }
+const ROUTES = { c1: { shape: 'straight' } }
 const COMPOSITION = { objectIds: ['o1', 'g1', 'gone'], connectionIds: ['c1', 'c-gone'] }
 const DERIVED = { id: 'lower:o1→x', fromId: 'o1', toId: 'x', kind: 'lower' }
 
 let warn: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  deps.openDiagramPlacement.mockReturnValue({ read: deps.read, subscribe: deps.subscribe, close: deps.close })
+  deps.openDiagramPlacement.mockReturnValue({ read: deps.read, routes: deps.routes, subscribe: deps.subscribe, close: deps.close })
   deps.read.mockResolvedValue(PLACED)
+  deps.routes.mockReturnValue(ROUTES)
   deps.readDerivedEdges.mockResolvedValue([DERIVED])
   deps.lookupMany.mockResolvedValue(new Map<string, unknown>([
     ['o1', { id: 'o1', scope: 'internal' }],
@@ -108,6 +111,7 @@ describe('defaultExpansionTargetSource', () => {
     expect(read.objects!.map((o) => o.id)).toEqual(['o1'])
     expect(read.connections!.map((c) => c.id)).toEqual(['c1'])
     expect(read.layouts).toEqual(PLACED)
+    expect(read.routes).toEqual(ROUTES)
     // ONE batched call for every connection, not one request per id.
     expect(deps.connectionsMany).toHaveBeenCalledOnce()
     expect(deps.connectionsMany).toHaveBeenCalledWith(['c1', 'c-gone'])
@@ -171,7 +175,7 @@ describe('defaultExpansionTargetSource', () => {
 
   it('a placement-only read asks the model nothing', async () => {
     const read = await source.open('B').load(COMPOSITION, { contents: false })
-    expect(read).toEqual({ layouts: PLACED })
+    expect(read).toEqual({ layouts: PLACED, routes: ROUTES })
     expect(deps.lookupMany).not.toHaveBeenCalled()
     expect(deps.connectionsMany).not.toHaveBeenCalled()
     expect(deps.readDerivedEdges).not.toHaveBeenCalled()

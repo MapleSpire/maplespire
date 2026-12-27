@@ -1,0 +1,4 @@
+{
+  "error" : "Unexpected tokens (expected: !docs, !decisions, group, container, description, tags, url, properties, perspectives, ->) at line 6 of <corpus>/upstream/group-url.dsl: url \"https://example.com\"",
+  "line" : 6
+}

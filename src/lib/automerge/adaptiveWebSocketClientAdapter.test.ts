@@ -20,8 +20,8 @@ import {
 } from './workspaceBinding'
 import { cbor, type PeerId } from '@automerge/automerge-repo/slim'
 import { reconnectDelayMs, setTransportCloseObserver } from './adaptiveWebSocketClientAdapter'
-import { AdaptiveWebSocketClientAdapter } from './adaptiveWebSocketClientAdapter'
-import { WorkspaceNetworkRouter } from './networkRoute'
+import { AdaptiveWebSocketClientAdapter, routedWebSocketAdapter } from './adaptiveWebSocketClientAdapter'
+import { pinAliasRoute, WorkspaceNetworkRouter } from './networkRoute'
 
 class DelayedHandshakeWebSocket {
   static readonly CONNECTING = 0
@@ -579,5 +579,52 @@ describe('the workspace-binding frame', () => {
     } finally {
       uninstall()
     }
+  })
+})
+
+describe('a timed route ends with its time, reconnects included (alias pin)', () => {
+  // The production wiring: the real router, and the factory `repo.ts` hands it.
+  // Found by a review: with the URL fixed at construction, a tab
+  // that followed one announcement asked for that version BY NAME at every
+  // later reconnect, so the 6 s drain of a later move bound it back to the
+  // version it already had, and it never followed.
+  const ALIAS = { landscapeId: 'L1', versionId: 'current' }
+  const PINNED = 'ws://h/automerge?landscapeId=L1&versionId=V2'
+  const AT_ALIAS = 'ws://h/automerge?landscapeId=L1&versionId=current'
+
+  async function routedInsideTheWindow(): Promise<DelayedHandshakeWebSocket> {
+    vi.useFakeTimers({ now: 1_000 })
+    vi.stubGlobal('WebSocket', DelayedHandshakeWebSocket)
+    const network = {
+      addNetworkAdapter: (adapter: AdaptiveWebSocketClientAdapter) => adapter.connect('peer-a' as PeerId, {}),
+      removeNetworkAdapter: (adapter: AdaptiveWebSocketClientAdapter) => adapter.disconnect(),
+    }
+    const router = new WorkspaceNetworkRouter(network, routedWebSocketAdapter, 'ws://h/automerge')
+    pinAliasRoute({ landscapeId: 'L1', versionId: 'V2', until: 7_000 })
+    await router.route(ALIAS, true)
+    const first = DelayedHandshakeWebSocket.instances[0]!
+    expect(first.url, 'the socket opened inside the window asks for the version named').toBe(PINNED)
+    first.open()
+    return first
+  }
+
+  afterEach(() => { pinAliasRoute(null) })
+
+  it('asks for the alias again when the drain of a later move closes it after the window', async () => {
+    const first = await routedInsideTheWindow()
+    vi.setSystemTime(600_000)
+    first.closeWith(1012)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(DelayedHandshakeWebSocket.instances).toHaveLength(2)
+    expect(DelayedHandshakeWebSocket.instances[1]!.url).toBe(AT_ALIAS)
+  })
+
+  it('the control: a reconnect INSIDE the window still asks for the version named', async () => {
+    const first = await routedInsideTheWindow()
+    vi.setSystemTime(3_000)
+    first.closeWith(1012)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(DelayedHandshakeWebSocket.instances).toHaveLength(2)
+    expect(DelayedHandshakeWebSocket.instances[1]!.url).toBe(PINNED)
   })
 })

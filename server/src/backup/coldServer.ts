@@ -132,6 +132,9 @@ export async function startColdServer(options: {
       // demo written into its default workspace (server/src/demoSeed.ts) and
       // projected into the very read model the drill inspects.
       DEMO_SEED: 'off',
+      // The restore holds the live Git links and their tokens: the drill would
+      // publish what the backup holds to the real repositories.
+      GIT_SYNC: 'off',
       // Empty, and REQUIRED explicitly off: the runtime treats an absent URL as
       // "no distributed runtime", which is right for a throwaway process, but
       // only if it is also told not to insist on one.

@@ -14,8 +14,8 @@
 
 // Placement regressions for the on-canvas Auto-layout (optimizeDiagram → bestLayout,
 // no direction hint), driven on the real fixtures the reported diagrams came from.
-// Defect reported 2026-10-21 on the SAOE landscape: Auto-layout scattered the people
-// of `FSSystemContext` above AND below Microsoft Power Platform SAOE, with long
+// Defect reported 2026-10-21 on the PRET landscape: Auto-layout scattered the people
+// of `FSSystemContext` above AND below Microsoft Power Platform PRET, with long
 // S-curves and a braided reciprocal pair; the group views put a non-member inside a
 // group box.
 
@@ -31,7 +31,7 @@ import { computeMetrics, type Rect } from './metrics'
 import { parseWorkspaceJson } from '../structurizr/json/parse'
 import { mapWorkspace as mapWorkspaceJson } from '../structurizr/json/mapWorkspace'
 import type { C4Object, Connection, Diagram, Group } from '../../types'
-import saoe from '../structurizr/fixtures/saoe.dsl?raw'
+import pret from '../structurizr/fixtures/pret.dsl?raw'
 import grouped from '../structurizr/fixtures/grouped.dsl?raw'
 import bigBankJson from '../structurizr/fixtures/json/big-bank-plc.json?raw'
 
@@ -99,15 +99,15 @@ describe('layeringEdges — the ranking graph', () => {
   })
 })
 
-describe('Auto-layout placement — SAOE FSSystemContext (reported defect)', () => {
-  const { diagrams, ctx } = load(saoe)
+describe('Auto-layout placement — PRET FSSystemContext (reported defect)', () => {
+  const { diagrams, ctx } = load(pret)
   const d = diagrams.find((x) => x.name === 'FSSystemContext')!
   const idOf = (name: string) => ctx.objects.find((o) => o.name === name && d.objectIds.includes(o.id))!.id
 
   it('puts every person on one side of the system and the external system on the other', async () => {
     const sol = await bestLayout(d, ctx)
-    const hub = boxOf(sol.layouts, idOf('Microsoft Power Platform SAOE'))
-    const people = ['Inspecteur', 'Répartiteur', 'Employé', 'Agent'].map((n) => boxOf(sol.layouts, idOf(n)))
+    const hub = boxOf(sol.layouts, idOf('Microsoft Power Platform PRET'))
+    const people = ['Animatrice', 'Programmeur', 'Employé', 'Agent'].map((n) => boxOf(sol.layouts, idOf(n)))
     const sharePoint = boxOf(sol.layouts, idOf('SharePoint Online'))
     // People first: entirely above the hub (DOWN) or entirely left of it (RIGHT) —
     // never split around it, which is what the reported layout did.
@@ -119,10 +119,10 @@ describe('Auto-layout placement — SAOE FSSystemContext (reported defect)', () 
     expect(sol.metrics.edgeCrossings).toBe(0)
   })
 
-  it('draws the Inspecteur ↔ Power Platform pair as two distinct lines', async () => {
+  it('draws the Animatrice ↔ Power Platform pair as two distinct lines', async () => {
     const sol = await bestLayout(d, ctx)
-    const insp = idOf('Inspecteur')
-    const hub = idOf('Microsoft Power Platform SAOE')
+    const insp = idOf('Animatrice')
+    const hub = idOf('Microsoft Power Platform PRET')
     const pair = sol.edgeGeoms.filter((e) => (e.fromId === insp && e.toId === hub) || (e.fromId === hub && e.toId === insp))
     expect(pair).toHaveLength(2)
     const [a, b] = pair
@@ -138,16 +138,16 @@ describe('Auto-layout placement — SAOE FSSystemContext (reported defect)', () 
 
 describe('Auto-layout placement — dense container views (free-order strategies)', () => {
   // Measured 2026-10-22 on THIS tree: with every strategy keeping the model order,
-  // the best candidate scored 131 (4 crossings) on SAOEPermitContainers and 128 on
+  // the best candidate scored 131 (4 crossings) on PRETTicketContainers and 128 on
   // FSContainers; the free-order strategies bring them to 109 (3) and 85. These
   // pin the free-order pair (ignoring `freeOrder` fails both); they are not a
   // before/after against the parent commit, whose scoring differed and which
   // already met both thresholds (QA lens).
-  const { diagrams, ctx } = load(saoe)
+  const { diagrams, ctx } = load(pret)
   const view = (name: string) => diagrams.find((x) => x.name === name)!
 
-  it('SAOEPermitContainers: at most 3 crossings, score under 120', async () => {
-    const sol = await bestLayout(view('SAOEPermitContainers'), ctx)
+  it('PRETTicketContainers: at most 3 crossings, score under 120', async () => {
+    const sol = await bestLayout(view('PRETTicketContainers'), ctx)
     expect(sol.metrics.edgeCrossings).toBeLessThanOrEqual(3)
     expect(sol.metrics.score).toBeLessThan(120)
   })
@@ -175,12 +175,12 @@ describe('buildLayoutGraph — several connections on one pair', () => {
   })
 })
 
-describe('Auto-layout routing — a direct connection and its rolled-up twin (SAOE permit containers)', () => {
+describe('Auto-layout routing — a direct connection and its rolled-up twin (PRET permit containers)', () => {
   // Angular Web App - Employé → Node.js API exists as a direct connection AND as the
   // store's `lower` roll-up of Enterprise Module → Enterprise Controller. Both are
   // drawn; the layout used to drop the second, leaving it unanchored on top of its twin.
-  const { diagrams, ctx } = load(saoe)
-  const d = diagrams.find((x) => x.name === 'SAOEPermitContainers')!
+  const { diagrams, ctx } = load(pret)
+  const d = diagrams.find((x) => x.name === 'PRETTicketContainers')!
   const idOf = (name: string) => ctx.objects.find((o) => o.name === name && d.objectIds.includes(o.id))!.id
 
   it('lays out both connections of the pair as separate lines', async () => {

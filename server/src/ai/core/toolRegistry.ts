@@ -16,7 +16,12 @@ import { z } from 'zod'
 import type { AiToolCtx } from './toolContext.js'
 import { AiToolError, assertLandscapeWrite } from './toolContext.js'
 import { MCP_OWN_ARGS, MCP_WORKSPACE_ARGS, mcpOwnArgsOf } from './mcpArgs.js'
+import { installedWriteAuthority } from '../../bootstrapScope.js'
+import { runConfirmed, type BeforeChange } from '../../durableWrites.js'
+import { WriteAuthorityLostError, type WriteAuthority } from '../../syncCells/writeAuthority.js'
 import { relayPlacedAiToolCall, type AiToolRelayOutcome } from '../../syncCells/aiToolCallRelay.js'
+import { placesDrafts } from '../../syncCells/workspaceHttpRoute.js'
+import { AI_TOOL_DOORS } from '../../syncCells/workspaceRouteExtractors.js'
 import { readTools } from './tools/readTools.js'
 import { writeTools } from './tools/writeTools.js'
 import { workflowTools } from './tools/workflowTools.js'
@@ -168,6 +173,9 @@ export async function executeAiTool(
   rawInput: unknown,
   options: ExecuteAiToolOptions = {},
 ): Promise<unknown> {
+  // Before any wait: what a call of the same step is shown or told meanwhile,
+  // the AI had not seen when it made this one.
+  const begunAt = ctx.session.clock
   const def = aiToolRegistry().get(name)
   if (!def) throw new AiToolError(`unknown tool "${name}"`, 404)
   await assertToolInScope(ctx, def)
@@ -198,7 +206,10 @@ export async function executeAiTool(
   // The registry is already loaded here, which is why the filter is on this
   // side and not in the extractor (that import would close a cycle —
   // an internal measurement record, finding A6).
-  if (ctx.relay && (def.mode === 'write' || ctx.relay.calls === 'all')) {
+  // Above one partition, a read with a key of its own hops from the loop too
+  // (`get_draft_changes`): it names a workspace this conversation may not be on.
+  if (ctx.relay && (def.mode === 'write' || ctx.relay.calls === 'all'
+    || (AI_TOOL_DOORS.has(def.name) && placesDrafts(ctx.relay.ownership())))) {
     const outcome = await relayPlacedAiToolCall({
       db: ctx.db,
       relay: ctx.relay,
@@ -210,7 +221,33 @@ export async function executeAiTool(
     })
     if (outcome.kind !== 'local') return answerFromRelay(ctx, def, outcome)
   }
-  return def.execute(ctx, parsed.data)
+  if (def.mode === 'read') {
+    const { epoch } = ctx.session
+    const answer = await def.execute(ctx, parsed.data)
+    await ctx.session.noteShown(epoch, answer)
+    return answer
+  }
+  // A write is answered once stored. `merge_draft` changes the draft's
+  // PARENT, whose lease it asks about itself (`applyMerge.ts`).
+  try {
+    return await runConfirmed(ctx.repo, () => def.execute({ ...ctx, begunAt }, parsed.data),
+      def.name === 'merge_draft' ? {} : { beforeChange: whileOwned(ctx.workspace) })
+  } catch (error) {
+    // Refused or half done, the documents are not what the cached snapshot
+    // says: told to read again, the AI must not get that snapshot.
+    ctx.session.invalidate()
+    throw error
+  }
+}
+
+/** The lease is asked when the first change comes, then again at each one: the
+ * tool reads in between, and a tool that changes no document needs none. */
+function whileOwned(workspace: AiToolCtx['workspace']): BeforeChange {
+  let authority: WriteAuthority | undefined
+  return () => {
+    authority ??= installedWriteAuthority(workspace)
+    if (!authority.stillHeld()) throw new WriteAuthorityLostError(workspace)
+  }
 }
 
 /**

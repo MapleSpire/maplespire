@@ -46,6 +46,7 @@ import { PerformanceSeedPlan } from '../performanceSeed/generator.js'
 import { TEST_PERFORMANCE_SEED_SCALE, type PerformanceTagSnapshot } from '../performanceSeed/types.js'
 import { createPerformanceWorkspaceRoot, type PerformanceWorkspaceResult } from '../performanceSeed/workspace.js'
 import { materializePerformanceReadModel, performanceWorkspaceTransportDocuments } from '../performanceSeed/readModel.js'
+import { diagramStoredState } from './diagramStoredState.js'
 import { ensureReadModelSchema } from './schema.js'
 import { StaticDeltaProjector } from './staticDeltaProjector.js'
 import { runStaticColdBuild, STATIC_COLD_BUILD_TABLES } from './staticColdBuild.js'
@@ -61,6 +62,9 @@ import {
   type VersionCopyPhase,
 } from './versionCopy.js'
 import { staticReadModelQueryWorkspaceIfPresent } from './staticWorkspace.js'
+import { appendReadModelChange, roReadModelChanges } from './changeFeed.js'
+import { beginReadModelProjection, completeReadModelProjection } from './health.js'
+import { roObjectCachePage } from './objectExplorer.js'
 import { fsckWorkspace } from '../maintenance/workspaceFsck.js'
 
 const CONNECTION = process.env.TEST_DATABASE_URL
@@ -219,6 +223,36 @@ describe.skipIf(!CONNECTION)('the asynchronous copy of a summary workspace (Post
 
   const job = (key: WorkspaceKey, onPhase?: (phase: VersionCopyPhase) => void | Promise<void>) =>
     runVersionCopy({ db: database.pool, storage, workspace: key, onPhase })
+
+  it('no offline copy can predate the publication at generation 1, and none is called outdated after it', async () => {
+    const requested = await request()
+    const copy: WorkspaceKey = { landscapeId: LANDSCAPE, versionId: requested!.versionId }
+    // A new version every time: no browser holds a copy under this key.
+    expect((await request())!.versionId).not.toBe(copy.versionId)
+    // `/api/model/cache/*` resolves its workspace here first, so nothing can be
+    // downloaded before; the answer below it proves nothing either.
+    await expect(staticReadModelQueryWorkspaceIfPresent(database.pool, copy)).rejects.toThrow(/preparing/)
+    expect(await roReadModelChanges(database.pool, copy, { afterGeneration: 5, mark: '5:1700000000000000' }))
+      .toMatchObject({ projectionGeneration: 0, sameHistory: null })
+
+    expect((await job(copy)).outcome).toBe('published')
+    // Downloaded now, the copy has no mark: generation 1 has no event.
+    const first = await roObjectCachePage(database.pool, copy, { limit: 1 })
+    expect(first).toMatchObject({ projectionGeneration: 1, mark: null })
+    // Then its first change gives it one, which stays valid.
+    for (const generation of [2, 3]) {
+      const token = await beginReadModelProjection(database.pool, copy, ORG, 'object_shard')
+      expect(token.generation).toBe(generation)
+      await appendReadModelChange(database.pool, copy, token, { kind: 'objects', upsertIds: ['o'], deleteIds: [] })
+      await completeReadModelProjection(database.pool, copy, token)
+    }
+    const { mark } = await roReadModelChanges(database.pool, copy, { afterGeneration: 1, limit: 1 })
+    expect(mark).toMatch(/^2:/)
+    // The job run again publishes nothing, so it does not go back to 1.
+    expect((await job(copy)).outcome).not.toBe('published')
+    expect(await roReadModelChanges(database.pool, copy, { afterGeneration: 2, mark }))
+      .toMatchObject({ projectionGeneration: 3, sameHistory: true, resetRequired: false })
+  }, 120_000)
 
   it('exit (1)-(4): preparing at once, published later, equal to the source AT THE REQUEST despite edits and a deleted DiagramDoc after it', async () => {
     const sourceAtRequest = await snapshotTables(source)
@@ -383,6 +417,32 @@ describe.skipIf(!CONNECTION)('the asynchronous copy of a summary workspace (Post
       await forked.whenReady()
       expect(forked.doc()!.name).toBe(plan.diagramAt(2).name)
       expect(A.getHistory(forked.doc()!).length).toBeGreaterThan(0)
+      // This copy lost one change of it. The canvas is told, and the
+      // incident names the copy and its own document.
+      const copyDocId = forked.documentId
+      const edit = async (note: string) => {
+        forked.change((d) => { d.lossProbe = note })
+        await repo.flush([copyDocId])
+        return Buffer.from(A.getLastLocalChange(forked.doc() as A.Doc<unknown>)!)
+      }
+      const lost = await edit('one')
+      await edit('two')
+      const cut = await database.pool.query(
+        'UPDATE automerge_storage SET data = substring(data from 1 for length(data) - 5) WHERE data = $1', [lost])
+      expect(cut.rowCount).toBe(1)
+      const other = new Repo({ storage: new PostgresStorageAdapter({ db: database.pool }), network: [], saveDebounceRate: 0 })
+      try {
+        const short = await other.find<Json>(editedCopyUrl as AutomergeUrl)
+        const told = () => diagramStoredState(database.pool, copy, editedDiagramId, copyDocId, other, 0)
+        expect(await told()).toEqual({ incomplete: true })
+        expect((await database.pool.query('SELECT version_id, document_id, role, state FROM read_model_incomplete_documents')).rows)
+          .toEqual([{ version_id: copy.versionId, document_id: copyDocId, role: 'diagram', state: 'observed' }])
+        short.update((doc) => A.applyChanges(doc as A.Doc<Json>, [lost])[0])
+        await other.flush([copyDocId])
+        expect(await told()).toEqual({ incomplete: false })
+      } finally {
+        await other.shutdown()
+      }
       // Its storage is its own now; its pins are released.
       expect(Number((await database.pool.query<{ n: string }>(
         `SELECT count(*)::text AS n FROM automerge_storage WHERE split_part(key, '/', 1) = $1`,

@@ -12,6 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { acceptIncident } from './incompleteDocumentStore.js'
+import { captureArrivalWatermark } from './arrivalWatermark.js'
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import * as A from '@automerge/automerge'
 import { Repo, type AutomergeUrl, type DocHandle } from '@automerge/automerge-repo'
@@ -280,6 +282,32 @@ suite('ordinary chain fold, the writer (G4-16b phase 4 step 3) — real storage,
       void head
     } finally {
       stop()
+      log.restore()
+    }
+  }, 300_000)
+
+  it('a source storage does not hold whole is never folded, the ones around it are, and it is said once', async () => {
+    const repo = storageRepo()
+    const ws = await workspace(repo)
+    const log = logLines()
+    const damaged = String(ws.head.documentId)
+    // Bytes set aside whose content is not back, accepted: served, no certificate.
+    const lost = `incremental-${'0'.repeat(64)}-${'1'.repeat(64)}`
+    await db.pool.query('INSERT INTO automerge_storage (key, data) VALUES ($1, $2)', [`${damaged}/unreadable/${lost}`, Buffer.from('damaged')])
+    const loss = { missing: [], orphans: [], heads: [], unreadable: [lost] }
+    await acceptIncident(db.pool, { documentId: damaged, key: WS, role: 'shard', ...loss, digest: 'd', acceptedBy: 'test', watermarkPost: await captureArrivalWatermark(db.pool) })
+    const stop = await start(ws, 2)
+    try {
+      for (const tag of ['h0', 'h1', 'h2', 'h3']) await fillAndRotate(ws, tag)
+      const folds = await until(() => log.events('read_model.ordinary_chain_folded'), (lines) => lines.length >= 1, 45_000)
+      expect(folds.length).toBeGreaterThanOrEqual(1)
+      await settle(1_000)
+      for (const line of log.events('read_model.ordinary_chain_folded')) expect(line.sources).not.toContain(damaged)
+      expect(ws.meta.doc()!.editsObjectShardUrls).toContain(ws.head.url)
+      expect(log.events('maintenance.refused_incomplete_document')).toMatchObject([{ operation: 'chain-fold:object', documents: [damaged] }])
+    } finally {
+      stop()
+      await db.pool.query('DELETE FROM read_model_incomplete_documents')
       log.restore()
     }
   }, 300_000)

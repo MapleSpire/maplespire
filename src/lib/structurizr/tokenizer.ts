@@ -31,6 +31,13 @@ export interface Token {
   line: number
 }
 
+/**
+ * First line of an export whose values hold a backslash. The exporter used to
+ * double them, which only this tokenizer undid; without the line, a file whose
+ * backslashes all come in pairs cannot be told from one of those.
+ */
+export const LITERAL_BACKSLASHES_MARKER = '// maplespire: backslashes are literal'
+
 const ARROW_RE = /^(--?[A-Za-z0-9]*->|->)$/
 
 function isSpace(ch: string): boolean {
@@ -61,6 +68,16 @@ function splitWord(word: string): Array<{ value: string; isArrow: boolean }> {
 }
 
 export function tokenize(input: string): Token[] {
+  const mayBeDoubled = input.includes('\\\\') && !input.startsWith(LITERAL_BACKSLASHES_MARKER)
+  return (mayBeDoubled ? scan(input, true) : null) ?? scan(input, false)!
+}
+
+/**
+ * Reads strings as Structurizr does: `\"` and `\n` are the only escapes. With
+ * `doubled`, as our older exports wrote them instead, `\\` and `\"`; the result
+ * is null when the file was not written that way.
+ */
+function scan(input: string, doubled: boolean): Token[] | null {
   const tokens: Token[] = []
   let line = 1
   let i = 0
@@ -130,7 +147,7 @@ export function tokenize(input: string): Token[] {
       continue
     }
 
-    // Quoted string (double or single quotes), supporting \" escapes. Structurizr
+    // Quoted string (double or single quotes). Structurizr
     // string literals are single-line: a newline before the closing quote means
     // the string was never terminated, so we surface a precise error pointing at
     // the line the string opened on (rather than letting the consumed `}` chars
@@ -141,20 +158,32 @@ export function tokenize(input: string): Token[] {
       i++
       let str = ''
       while (i < n && input[i] !== quote) {
-        if (input[i] === '\\' && i + 1 < n) {
-          // Preserve common escapes literally enough for labels.
+        if (input[i] === '\\') {
           const next = input[i + 1]
-          str += next === 'n' ? '\n' : next === 't' ? '\t' : next
-          i += 2
-          continue
+          if (next === quote || (doubled ? next === '\\' : next === 'n')) {
+            str += next === 'n' ? '\n' : next
+            i += 2
+            continue
+          }
+          if (doubled) return null
+          // A final backslash continues the string on the next line, unindented.
+          const continuation = /\\\r?\n[^\S\n]*/y
+          continuation.lastIndex = i
+          if (continuation.test(input)) {
+            line++
+            i = continuation.lastIndex
+            continue
+          }
         }
         if (input[i] === '\n') {
+          if (doubled) return null
           throw new StructurizrParseError('Unterminated string literal.', startLine)
         }
         str += input[i]
         i++
       }
       if (i >= n) {
+        if (doubled) return null
         throw new StructurizrParseError('Unterminated string literal.', startLine)
       }
       i++ // closing quote

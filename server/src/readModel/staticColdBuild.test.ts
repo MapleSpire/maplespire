@@ -96,7 +96,7 @@ describe('static cold build — never on the takeover or recovery path', () => {
   it('is imported by the maintenance wiring (index.ts) and the summary copy job, and by nothing else', () => {
     const importers = sources(SRC)
       .filter((path) => /from '\.{1,2}\/(?:readModel\/)?staticColdBuild\.js'/.test(readFileSync(path, 'utf8')))
-      .map((path) => relative(SRC, path))
+      .map((path) => relative(SRC, path).replaceAll('\\', '/'))
       .sort()
     // `readModel/versionCopy.ts` is itself imported by the wiring only
     // (`versionCopy.test.ts`): the copy job builds a copy's rows with these
@@ -107,15 +107,22 @@ describe('static cold build — never on the takeover or recovery path', () => {
     // `readModel/staticBaselineCompactionApply.ts` borrows
     // the same helpers to compose the bases it rewrites; it is imported by
     // the wiring only (below).
+    // `readModel/rebuildPreview.ts` borrows the shadow tables; it
+    // serves the operator's unblock command only (below).
     expect(importers).toEqual([
-      'index.ts', 'readModel/staticBaselineCompactionApply.ts', 'readModel/staticBaselineSeed.ts', 'readModel/versionCopy.ts',
+      'index.ts', 'readModel/rebuildPreview.ts', 'readModel/staticBaselineCompactionApply.ts', 'readModel/staticBaselineSeed.ts', 'readModel/versionCopy.ts',
     ])
+  })
+
+  it('the rebuild preview is imported by the unblock command, by nothing else', () => {
+    expect(sources(SRC).filter((path) => readFileSync(path, 'utf8').includes("/rebuildPreview.js'")).map((path) => relative(SRC, path).replaceAll('\\', '/')))
+      .toEqual(['maintenance/unblockIncompleteDocument.ts'])
   })
 
   it('the static-plane ageing work: the static baseline seed is imported by the doors that mark a workspace and by the wiring, by nothing else', () => {
     const importers = sources(SRC)
       .filter((path) => /from '\.{1,2}\/(?:readModel\/)?staticBaselineSeed\.js'/.test(readFileSync(path, 'utf8')))
-      .map((path) => relative(SRC, path))
+      .map((path) => relative(SRC, path).replaceAll('\\', '/'))
       .sort()
     expect(importers).toEqual([
       'index.ts', 'maintenance/promoteSummaryWorkspace.ts', 'maintenance/staticBaselineRefill.ts',
@@ -128,7 +135,7 @@ describe('static cold build — never on the takeover or recovery path', () => {
   it('the static-plane ageing work: the compaction report runs from the queued wiring only, and the refill from its command only', () => {
     const importersOf = (module: string) => sources(SRC)
       .filter((path) => new RegExp(`from '\\.{1,2}/(?:readModel/|maintenance/)?${module}\\.js'`).test(readFileSync(path, 'utf8')))
-      .map((path) => relative(SRC, path))
+      .map((path) => relative(SRC, path).replaceAll('\\', '/'))
     // Step 6: the memory guard reads the report's TYPE only
     // (`import type { StaticCompactionReport }`), and is itself imported by
     // the pass that applies, by nothing else (pinned just below).

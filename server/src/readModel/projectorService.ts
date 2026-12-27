@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { Repo, DocHandle, DocumentId } from '@automerge/automerge-repo'
+import { DiagramDocumentGuard, loadedShort, rereadStored, settleLoadedShort } from './incompleteDocumentGuards.js'
 import { isValidAutomergeUrl, parseAutomergeUrl, stringifyAutomergeUrl, type AutomergeUrl } from '@automerge/automerge-repo'
 import { getHeads, init as initDoc, loadIncremental, merge as mergeDocs, view as viewDoc, type Doc } from '@automerge/automerge'
 import { randomUUID } from 'node:crypto'
@@ -21,6 +22,7 @@ import {
   recordSampledDocumentWatermark,
   recordSampledDocumentWatermarks,
   withdrawShardCertificate,
+  IncompleteStoredDocumentsError,
   prepareDocumentWatermarkProofs,
   type PreparedDocumentWatermarks,
 } from './arrivalWatermark.js'
@@ -62,6 +64,7 @@ import {
   type DroppedDuplicateId,
   type WorkspaceKey,
 } from './projector.js'
+import { releaseUnlistedIncidents, type DocumentRole } from './incompleteDocumentStore.js'
 import type { Queryable, ObjectInput, ConnectionInput, GroupInput, DiagramInput, FlowInput } from './types.js'
 import { roundedRowWriteTimings, type RowWriteTimings } from './rowWriteTimings.js'
 import { resolveCooperatively, resolveInBatches } from './batchedResolve.js'
@@ -215,6 +218,7 @@ import {
   type OrdinaryHeadKind,
   type OrdinaryHeadRotationConfig,
 } from './ordinaryHeadRotation.js'
+import { entitiesLeftAsServed, shardsRankedAbove } from './ordinaryShardPrecedence.js'
 import {
   acknowledgeOverlayBatches,
   captureOverlayEntityBases,
@@ -263,7 +267,7 @@ interface RootLike { modelUrl?: string; modelMetaUrl?: string; shardUrls?: strin
  * text fields, or their scalar copies once the document's marker says so).
  * Every read of a ModelMeta in this file goes through it; a change callback
  * writes through `modelMetaUrls.ts` instead. A materialized document only. */
-const metaView = (doc: unknown): MetaLike | undefined =>
+export const metaView = (doc: unknown): MetaLike | undefined =>
   doc && typeof doc === 'object' ? withMetaUrlView(doc as MetaLike) : undefined
 
 interface MetaLike {
@@ -271,6 +275,8 @@ interface MetaLike {
   connectionShardUrls?: string[]
   editsObjectShardUrl?: string
   editsConnectionShardUrl?: string
+  editsObjectShardUrls?: string[]
+  editsConnectionShardUrls?: string[]
   groups?: Record<string, GroupInput>
   /** Delete tombstones written by boot-from-server clients (objects/connections whose
    * base shard the client couldn't load). Excluded from the read model + deleted on
@@ -1467,12 +1473,21 @@ async function attachReadModelProjector(
       // workspace behind it. Three attempts is ~33 s: more real patience than
       // the original, an order of magnitude less starvation.
       tries: CONTROL_DOCUMENT_TRIES,
+    }).catch(async (error: unknown) => {
+      // A document whose bytes do not open looks like one that is not
+      // there yet. The proof tells them apart, records it and names it.
+      if (error instanceof DocumentTemporarilyUnavailableError && !stopped && isValidAutomergeUrl(url)) {
+        await prepareDocumentWatermarkProofs(db, [{ documentId: parseAutomergeUrl(url).documentId, drainPendingSaves: async () => {} }], undefined,
+          { key, roleOf: (documentId) => url === rootUrl ? 'root' : controlRoles.get(documentId) ?? 'unknown' })
+      }
+      throw error
     })
     if (!resident) noteDocumentLoad(caller, handle.documentId, startedAt)
     if (residency && !leasedDocumentIds.has(handle.documentId)) {
       leasedDocumentIds.add(handle.documentId)
       residency.acquire(handle, residencyOwner, `${key.landscapeId}/${key.versionId}`)
     }
+    await rereadStored(db, handle)
     return handle
   }
   /** Retired heads this projector PARKED (fold off, see `parkRetiredHead`):
@@ -1714,12 +1729,39 @@ async function attachReadModelProjector(
   // Prepare the durable witness before taking projection locks. A drain can
   // wait for active saves; it must neither write an older snapshot nor retain
   // a projection transaction while waiting. Recheck runtime identity at stamp.
-  const prepareShardWatermarks = (documentIds: readonly DocumentId[]) => {
+  /** The control documents by role, for the trace of an incomplete one. */
+  const controlRoles = new Map<string, DocumentRole>()
+  const prepareShardWatermarks = async (documentIds: readonly DocumentId[]) => {
     const storage = repo.storageSubsystem
-    return prepareDocumentWatermarkProofs(db, storage
+    const prepared = await prepareDocumentWatermarkProofs(db, storage
       ? [...new Set(documentIds)].map(documentId => ({ documentId,
         drainPendingSaves: () => storage.drainDocumentSaves(documentId) }))
-      : [], durableHeadsMemo)
+      : [], durableHeadsMemo, { key, roleOf: documentId => controlRoles.get(documentId) ?? 'shard' })
+    // Put back in storage, not in memory. The merge is a change of
+    // the document: the pass it starts projects it.
+    for (const [documentId, heads] of prepared.durableHeadsById) {
+      const live = syncedHandle(repo, documentId as DocumentId)
+      // Not in memory, nothing of it is short there.
+      if (!live) loadedShort().delete(documentId)
+      else if (live.state === 'ready' && !settleLoadedShort(documentId, live.doc(), heads)) await rereadStored(db, live)
+    }
+    return prepared
+  }
+  /** A refused workspace is asked for at every poll of every page.
+   * What refused it is proven first, so that it does not read every shard, and
+   * hold a cold-build slot, to be refused again. Only what is still listed. */
+  const refuseKnownIncomplete = async (urls: ReadonlyArray<string | undefined>): Promise<void> => {
+    const { rows } = await db.query<{ blocking_id: string }>(
+      `SELECT document_id AS blocking_id FROM read_model_incomplete_documents
+       WHERE landscape_id = $1 AND version_id = $2 AND state = 'blocking' AND resolved_at IS NULL`, [key.landscapeId, key.versionId])
+    if (!rows.length) return
+    const listed = new Set(urls
+      .flatMap((url) => url ? [url.replace(/^automerge:/, '').split('?')[0]] : []))
+    const blocking = rows.map((row) => row.blocking_id as DocumentId).filter((id) => listed.has(id))
+    if (!blocking.length) return
+    await repo.flush(blocking.filter((id) => syncedHandle(repo, id)))
+    await prepareDocumentWatermarkProofs(db, blocking.map((documentId) => ({ documentId, drainPendingSaves: async () => {} })), undefined,
+      { key, roleOf: () => 'unknown' })
   }
   /** The live heads of `documentId` for an adopt stamp (`adoptState.ts`):
    * through `handle` only while it is still the Repo's ready handle for it
@@ -1747,6 +1789,27 @@ async function attachReadModelProjector(
       return await prepareShardWatermarks(documentIds)
     } catch (error) {
       console.warn(`[read-model] adopt watermark preparation failed for ${key.landscapeId}/${key.versionId}; stamped 0`, error)
+      return { watermarkPost: '0', durableHeadsById: new Map() }
+    }
+  }
+  /** The control documents of a COLD BUILD. A failed preparation still only
+   * withholds their certificate, but one of them stored incomplete refuses the
+   * build: its rows would be rebuilt without what is missing, whole
+   * shards or groups included. When the preparation failed before it read
+   * them (a flush, a drain), they are read here, without either. */
+  const prepareColdBuildAdoptWatermarks = async (documentIds: readonly DocumentId[]): Promise<PreparedDocumentWatermarks> => {
+    try {
+      await repo.flush([...documentIds])
+      return await prepareShardWatermarks(documentIds)
+    } catch (error) {
+      if (error instanceof IncompleteStoredDocumentsError) throw error
+      console.warn(`[read-model] adopt watermark preparation failed for ${key.landscapeId}/${key.versionId}; stamped 0`, error)
+      if (repo.storageSubsystem) {
+        await prepareDocumentWatermarkProofs(db, documentIds.map(documentId => ({ documentId, drainPendingSaves: async () => {} })), durableHeadsMemo,
+          { key, roleOf: documentId => controlRoles.get(documentId) ?? 'shard' })
+      }
+      // Read short, and nothing here can say whether storage is whole again.
+      if (documentIds.some((id) => loadedShort().has(id))) throw error
       return { watermarkPost: '0', durableHeadsById: new Map() }
     }
   }
@@ -2203,6 +2266,14 @@ async function attachReadModelProjector(
       async (url) => (await resolveHandle(url, 'extract', adoptAbort.signal)).doc(), defects)
     assertAdoptLive('B1')
     if (defects.length) throw new ReadModelAdoptAttachError('B1', `registry-defects: ${summarizeModelDefects(defects)}`)
+    // Stored incomplete, a control document would take groups or shards out of
+    // the kept rows at B4: refused here, and the cold build that follows
+    // refuses with its name.
+    controlRoles.set(rootHandle.documentId, 'root').set(metaHandle.documentId, 'model-meta')
+    for (const url of registryShardUrls) controlRoles.set(documentIdOf(url), 'registry')
+    await prepareColdBuildAdoptWatermarks([rootHandle.documentId, metaHandle.documentId,
+      ...registryShardUrls.map(url => documentIdOf(url) as DocumentId)])
+    assertAdoptLive('B1')
     const objectShardUrls = [...(meta.objectShardUrls ?? [])]
     const connectionShardUrls = [...(meta.connectionShardUrls ?? [])]
     rememberShardReferences(objectShardUrls, connectionShardUrls)
@@ -2266,6 +2337,7 @@ async function attachReadModelProjector(
           if (seed.source !== 'product' || parkedSealedProducts.has(url)) continue
           const handle = await resolveHandle(url, 'attach', adoptAbort.signal)
           assertAdoptLive('B2')
+          if (loadedShort().has(handle.documentId)) throw new ReadModelAdoptAttachError('B2', 'stored-document-incomplete')
           const documentId = handle.documentId
           // BEFORE the content (`parkRetiredHead`'s parking argument).
           const watermark = (await documentContentArrivals(db, [documentId])).get(documentId) ?? null
@@ -2304,6 +2376,8 @@ async function attachReadModelProjector(
         }
         const handle = await resolveHandle(url, 'attach', adoptAbort.signal)
         assertAdoptLive('B3')
+        // The cold build that follows proves it, and names it when it refuses.
+        if (loadedShort().has(handle.documentId)) throw new ReadModelAdoptAttachError('B3', 'stored-document-incomplete')
         const atLive = seedHeadsEqual(tryGetAutomergeHeads(handle.doc()) ?? [], seed.heads!)
         const map = adoptSeedMap(handle.doc() as Doc<unknown>, seed.heads!, entityFieldOf(kind))
         if (!map) throw new ReadModelAdoptAttachError('B3', 'seed-unreadable')
@@ -2375,13 +2449,19 @@ async function attachReadModelProjector(
       throw error
     }
   } else try {
+    // The root and the ModelMeta before they are waited for: one that no
+    // longer opens is waited for in vain, for the whole resolution deadline.
+    await refuseKnownIncomplete([rootUrl])
     rootHandle = await resolveHandle(rootUrl)
     rootDoc = rootHandle.doc() as RootLike
     const metaStartedAt = performance.now()
+    await refuseKnownIncomplete([rootDoc.modelMetaUrl])
     metaHandle = rootDoc.modelMetaUrl
       ? await resolveHandle(rootDoc.modelMetaUrl)
       : null
     coldBuildPhases.metaResolveMs = performance.now() - metaStartedAt
+    const listedMeta = metaHandle ? metaView(metaHandle.doc()) : undefined
+    await refuseKnownIncomplete([rootDoc.modelUrl, ...(rootDoc.shardUrls ?? []), ...(listedMeta?.objectShardUrls ?? []), ...(listedMeta?.connectionShardUrls ?? [])])
     // This map belongs only to the cold extraction, never to the long-lived
     // resolver used by later callbacks. Keep the exact handles sampled.
     const extractionHandles = new Map<string, DocHandle<unknown>>()
@@ -2647,6 +2727,9 @@ async function attachReadModelProjector(
           readCurrentHeads: adoptLiveHeads(documentId, handle) }
       }),
     ]
+    controlRoles.set(rootHandle.documentId, 'root')
+    if (rootDoc.modelMetaUrl) controlRoles.set(documentIdOfUrl(rootDoc.modelMetaUrl), 'model-meta')
+    for (const url of model.registryShardUrls) controlRoles.set(documentIdOfUrl(url), 'registry')
     const adoptIds = [...new Set(adoptSamples.map(sample => sample.documentId as DocumentId))]
     await repo.flush([...new Set(sampledShards.map(sample => sample.documentId))])
     // Hits/misses of the process-wide memo across this proof, so a binding
@@ -2655,8 +2738,31 @@ async function attachReadModelProjector(
     // proof running at the same moment is counted too.
     const memoHitsBefore = durableHeadsMemo.hits
     const memoMissesBefore = durableHeadsMemo.misses
-    const preparedWatermarks = await prepareShardWatermarks(sampledShards.map(sample => sample.documentId))
-    const adoptPrepared = await prepareAdoptWatermarks(adoptIds)
+    // Both, before either refuses: the refusal names every document.
+    // Every listed shard: one whose read defected is not stamped, but it may
+    // have lost what made it readable.
+    const listedShardIds = [...new Set([...model.objectShardUrls, ...model.connectionShardUrls].map(url => documentIdOfUrl(url) as DocumentId))]
+    const readShort = new Set(loadedShort())
+    const [shardProof] = await Promise.allSettled([prepareShardWatermarks(listedShardIds)])
+    const [adoptProof] = await Promise.allSettled([prepareColdBuildAdoptWatermarks(adoptIds)])
+    const refusals = [shardProof, adoptProof].flatMap(proof => proof.status === 'rejected' && proof.reason instanceof IncompleteStoredDocumentsError
+      ? proof.reason.documents : [])
+    if (refusals.length) throw new IncompleteStoredDocumentsError(refusals)
+    if (shardProof.status === 'rejected') throw shardProof.reason
+    if (adoptProof.status === 'rejected') throw adoptProof.reason
+    const preparedWatermarks = shardProof.value
+    const adoptPrepared = adoptProof.value
+    // Read short, and whole in storage since: these rows would lack what came
+    // back. The next build reads the document again (`rereadStored`).
+    // One whose read defected has no sample, and is outdated too.
+    const sampledHeadsById = new Map([...sampledShards, ...adoptSamples].map(({ documentId, sampledHeads }) => [String(documentId), sampledHeads]))
+    const outdated = [...listedShardIds, ...adoptIds].filter((documentId) => {
+      const durable = preparedWatermarks.durableHeadsById.get(documentId) ?? adoptPrepared.durableHeadsById.get(documentId)
+      const sampled = sampledHeadsById.get(documentId)
+      return readShort.has(documentId) && durable && !(sampled && watermarkHeadsEqual(sampled, durable))
+    })
+    if (outdated.length) throw new Error(`stored documents came back whole during the build: ${outdated.join(', ')}`)
+    await releaseUnlistedIncidents(db, key, [...listedShardIds, ...adoptIds], preparedWatermarks.watermarkPost)
     coldBuildPhases.proofMemoHits = durableHeadsMemo.hits - memoHitsBefore
     coldBuildPhases.proofMemoMisses = durableHeadsMemo.misses - memoMissesBefore
     for (const sample of sampledShards) sample.currentHandle()
@@ -2907,6 +3013,7 @@ async function attachReadModelProjector(
    * re-attach without re-reading the registry. */
   const lastKnownDiagram = new Map<string, DiagramInput>()
   const diagramWatchInFlight = new Set<string>()
+  const diagramGuard = new DiagramDocumentGuard(db, key, (documentId) => repo.flush([documentId as DocumentId]))
   const diagramWarned = new Set<string>()
   /** Sources this workspace knows it failed to project. Non-empty means the
    * read model is knowingly incomplete, so it must not report itself healthy. */
@@ -3368,6 +3475,14 @@ async function attachReadModelProjector(
         // would wipe its flows silently. Diagram documents always carry `flows: {}` (client
         // `createDiagramHandle`, server `starterDiagramDoc`), so an absent key is
         // never a legitimately flow-less diagram.
+        // Before the guard: it may merge stored rows, or outlast a change, and
+        // the watcher is not there yet on the first pass. The comparison made
+        // once it is attached must see them.
+        readHeads = tryGetAutomergeHeads(handle.doc())
+        if (!(await diagramGuard.mayProject(handle))) {
+          recordRefusedProjection()
+          return
+        }
         const doc = handle.doc()
         readHeads = tryGetAutomergeHeads(doc)
         const readFlows = readEntityMapOrDefect<FlowInput>(doc, 'flows', 'registry-shard', docUrl)
@@ -4014,6 +4129,38 @@ async function attachReadModelProjector(
       }
     }
     return served
+  }
+  /** The ids a delta of the shard `url` must leave as they are served
+   * (`ordinaryShardPrecedence.ts`). Called INSIDE the projection's action, right
+   * before its rows are written: projections of a workspace run one after the
+   * other, so another shard's change this read does not see yet is projected
+   * after this one. Synchronous, and loads nothing: a listed shard is resident
+   * (leased) or parked; one that is neither counts as holding nothing. */
+  const leftAsServed = <T>(
+    collection: 'object' | 'connection',
+    url: string,
+    published: ReadonlyMap<string, T>,
+    next: ReadonlyMap<string, T>,
+  ): Set<string> => {
+    const meta = metaView(metaHandle?.doc())
+    const [listed, overlays, writeHead] = collection === 'object'
+      ? [meta?.objectShardUrls, meta?.editsObjectShardUrls, meta?.editsObjectShardUrl]
+      : [meta?.connectionShardUrls, meta?.editsConnectionShardUrls, meta?.editsConnectionShardUrl]
+    const field = entityFieldOf(collection)
+    const holds = (shard: string): ((id: string) => boolean) => {
+      if (parkedSealedProducts.has(shard)) return (id) => sealedIndex[collection].wins(shard, id)
+      const documentId = metaDocumentIdOf(shard)
+      const handle = documentId ? syncedHandle(repo, documentId) : undefined
+      const source = parkedRetiredHeads.get(shard)?.snapshot
+        ?? (handle?.state === 'ready' ? handle.doc() as Record<string, unknown> | undefined : undefined)
+      const entities = source?.[field] as Record<string, unknown> | undefined
+      return (id) => Boolean(entities && Object.prototype.hasOwnProperty.call(entities, id))
+    }
+    const above = shardsRankedAbove(url, listed ?? [], overlays ?? [], writeHead)
+    const holders = above.map(holds)
+    return entitiesLeftAsServed(published, next,
+      (id) => holders.some((held) => held(id)),
+      writeHead && above.includes(writeHead) ? holds(writeHead) : () => false)
   }
   /**
    * the chain a retired head's forward refinement takes its bases
@@ -6182,10 +6329,10 @@ async function attachReadModelProjector(
     // it (`compaction.ts`, `Object.assign` oldest → newest), and when it does
     // NOT, the fold writes the JSON winner into the base shard and the
     // conditional clear drops the losing branch's fields for good. (The DELTA
-    // path below has no such order: `applyObjectShardDelta` is a per-shard
-    // upsert by id, so the LAST shard delta wins the `ro_*` row whichever head
-    // it came from.) All of this describes a head retired by COMPACTION, which
-    // has no retirement row. A head with a `retired` row and H_r is neither
+    // path below keeps an order only for what a shard did NOT change
+    // (`leftAsServed`): the last shard to CHANGE an entity wins the `ro_*`
+    // row, whichever head it came from.) All of this describes a head retired
+    // by COMPACTION, which has no retirement row. A head with a `retired` row and H_r is neither
     // projected nor acknowledged here: it is forwarded
     // (`ordinaryHeadForwarding.ts`, `forwardInsteadOfProjecting`).
     //
@@ -6345,10 +6492,11 @@ async function attachReadModelProjector(
           ...[...snap.values()].flatMap((object) => object.parentId ? [object.parentId] : []),
         ]
         const batchIds = unacknowledged(source)
-        // The shard is rewritten whole, but the feed names only the candidates
+        // The shard is rewritten whole, less what another shard serves
+        // (`leftAsServed`), but the feed names only the candidates
         // whose SERVED row (`roObjectCacheByIds`) differs after the write — read
         // from the database, not from `snap`: an id can live in several shards
-        // (base + overlay heads) and the last shard written wins its row, so this
+        // (base + overlay heads) and another one can have moved its row, so this
         // closure's own snapshot cannot tell whether the row moved (the shared-id
         // arm of `projectorService.integration.test.ts` goes red on that diff).
         // Measured 2026-10-15 before this, 10-object workspace: one rename listed
@@ -6383,7 +6531,11 @@ async function attachReadModelProjector(
               () => diagramIdsReferencing(tx, key, deletedIds, []),
               async () => {
                 objectChanges = await servedObjectRowsChangedBy(tx, key, candidateIds,
-                  async () => { dropped = await applyObjectShardDelta(tx, key, orgId, oldIds, objects) })
+                  async () => {
+                    const left = leftAsServed('object', url, snap, next)
+                    dropped = await applyObjectShardDelta(tx, key, orgId,
+                      oldIds.filter((id) => !left.has(id)), objects.filter((object) => !left.has(object.id)))
+                  })
               })
             await recordShardWatermark(tx, h, sampledHeads, preparedWatermarks)
             await recordRetiredHeadStamps(tx, stamps, preparedWatermarks)
@@ -6587,7 +6739,11 @@ async function attachReadModelProjector(
               async () => {
                 connectionChanges = await servedConnectionRowsChangedBy(tx, key,
                   [...connections.map((connection) => connection.id), ...deletedIds],
-                  async () => { dropped = await applyConnectionShardDelta(tx, key, orgId, oldIds, connections) })
+                  async () => {
+                    const left = leftAsServed('connection', url, snap, next)
+                    dropped = await applyConnectionShardDelta(tx, key, orgId,
+                      oldIds.filter((id) => !left.has(id)), connections.filter((connection) => !left.has(connection.id)))
+                  })
               })
             await recordShardWatermark(tx, h, sampledHeads, preparedWatermarks)
             await recordRetiredHeadStamps(tx, stamps, preparedWatermarks)

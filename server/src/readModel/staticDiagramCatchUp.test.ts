@@ -36,7 +36,7 @@ function sources(dir: string): string[] {
 
 const importersOf = (module: string) => sources(SRC)
   .filter((path) => new RegExp(`from '(?:\\.{1,2}/)+(?:[A-Za-z]+/)?${module}\\.js'`).test(readFileSync(path, 'utf8')))
-  .map((path) => relative(SRC, path))
+  .map((path) => relative(SRC, path).replaceAll('\\', '/'))
   .sort()
 
 describe('the static diagram catch-up — the DiagramDoc catch-up is never on the takeover or recovery path', () => {
@@ -56,8 +56,9 @@ describe('the static diagram catch-up — the DiagramDoc catch-up is never on th
     // never the projector (`staticColdBuild.test.ts` pins its importers).
     // the compaction apply pass reads the retired segments
     // through it, a queued job too (`staticBaselineCompactionQueue.ts`).
+    // The preview of the operator's unblock command, too.
     expect(importersOf('storedDocuments')).toEqual([
-      'readModel/staticBaselineCompaction.ts', 'readModel/staticBaselineCompactionApply.ts', 'readModel/staticBaselineSeed.ts',
+      'readModel/rebuildPreview.ts', 'readModel/staticBaselineCompaction.ts', 'readModel/staticBaselineCompactionApply.ts', 'readModel/staticBaselineSeed.ts',
       'readModel/staticColdBuild.ts', 'readModel/staticDiagramCatchUp.ts', 'readModel/staticPlaneReaper.ts',
     ])
   })

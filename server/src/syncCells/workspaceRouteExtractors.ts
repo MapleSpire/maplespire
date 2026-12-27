@@ -160,9 +160,18 @@ export interface NeedsLandscapeDefault {
   unownableDefault?: 'local'
 }
 
+export interface PlacedWorkspace {
+  kind: 'workspace'
+  workspace: WorkspaceKey
+  /** The key to place on instead, at one partition (where a draft's cell is
+   * everybody's, and the answer must stay what it was) and when no active
+   * version answers to `workspace` (a merged draft, a typo). */
+  otherwise?: WorkspaceKey
+}
+
 export type ExtractedWorkspaceRoute =
   /** The extractor read both halves out of the request. */
-  | { kind: 'workspace'; workspace: WorkspaceKey }
+  | PlacedWorkspace
   /** The request names a draft whose PARENT is the workspace written. Only a
    *  database read can turn this into a key. */
   | { kind: 'needs-lookup'; landscapeId: string; draftId: string }
@@ -318,15 +327,29 @@ export const MERGE_PATH = /^\/api\/landscapes\/([^/]+)\/drafts\/([^/]+)\/merge\/
  * contract "an extractor is a total function of (pathname, body)".
  */
 export function extractFromMergePath(pathname: string): ExtractedWorkspaceRoute {
-  const match = MERGE_PATH.exec(pathname)
-  if (!match) return { kind: 'absent' }
+  const draft = draftInPath(pathname, MERGE_PATH)
+  return draft ? { kind: 'needs-lookup', ...draft } : { kind: 'absent' }
+}
+
+/** `GET /api/landscapes/:landscapeId/drafts/:draftId/changes`, matched as
+ *  `MERGE_PATH` is. Its workspace is the DRAFT itself, no lookup needed. */
+export const CHANGES_PATH = /^\/api\/landscapes\/([^/]+)\/drafts\/([^/]+)\/changes\/?$/i
+
+export function extractFromChangesPath(pathname: string): WorkspaceKey | null {
+  const draft = draftInPath(pathname, CHANGES_PATH)
+  return draft && { landscapeId: draft.landscapeId, versionId: draft.draftId }
+}
+
+function draftInPath(pathname: string, pattern: RegExp): { landscapeId: string; draftId: string } | null {
+  const match = pattern.exec(pathname)
+  if (!match) return null
   let decodedLandscape: string
   let decodedDraft: string
   try {
     decodedLandscape = decodeURIComponent(match[1]!)
     decodedDraft = decodeURIComponent(match[2]!)
   } catch {
-    return { kind: 'absent' }
+    return null
   }
   // NOT trimmed. `index.ts` passes `req.params.landscapeId` and
   // `req.params.draftId` into its SQL verbatim, so trimming here would place
@@ -335,8 +358,7 @@ export function extractFromMergePath(pathname: string): ExtractedWorkspaceRoute 
   // `x-maplespire-sync-route: owner`. See `routingHint`.
   const landscapeId = routingHint(decodedLandscape, { trim: false })
   const draftId = routingHint(decodedDraft, { trim: false })
-  if (!landscapeId || !draftId) return { kind: 'absent' }
-  return { kind: 'needs-lookup', landscapeId, draftId }
+  return landscapeId && draftId ? { landscapeId, draftId } : null
 }
 
 /**
@@ -468,7 +490,7 @@ export function extractFromLandscapePath(pathname: string, pattern: RegExp): Ext
  */
 export const AI_TOOL_PATH = /^\/api\/ai\/tools\/([^/]+)\/?$/i
 
-export type AiToolDoorKey = 'landscape-default' | 'version-being-left' | 'draft-parent'
+export type AiToolDoorKey = 'landscape-default' | 'version-being-left' | 'draft-parent' | 'draft'
 
 export const AI_TOOL_DOORS: ReadonlyMap<string, AiToolDoorKey> = new Map<string, AiToolDoorKey>([
   ['create_draft', 'landscape-default'],
@@ -477,6 +499,10 @@ export const AI_TOOL_DOORS: ReadonlyMap<string, AiToolDoorKey> = new Map<string,
   // Not a bootstrap tool: it forks nothing. Same write and same key as the PUT,
   // for the reason `DEFAULT_VERSION_PATH` gives.
   ['set_default_version', 'version-being-left'],
+  // A read, keyed like `CHANGES_PATH`: the draft it names is rarely the
+  // workspace of the call, and any other cell compares the copy it cached. Its
+  // parent is on the same cell.
+  ['get_draft_changes', 'draft'],
 ])
 
 /** The decoded tool name a request to the AI tool door carries, or null when
@@ -531,14 +557,21 @@ export function extractFromAiToolDoor(pathname: string, body: unknown): Extracte
   const key = AI_TOOL_DOORS.get(name)
   if (key === 'landscape-default') return { kind: 'needs-landscape-default', landscapeId }
   if (key === 'version-being-left') return { kind: 'needs-landscape-default', landscapeId, unownableDefault: 'local' }
-  // The merge: `input.draftId`, which the tool's schema types as a bare
+  // The merge and the diff: `input.draftId`, which the tool's schema types as a bare
   // `z.string()` and passes into `WHERE id = $1` verbatim — NOT trimmed, for
   // the reason `extractFromMergePath` gives. An empty string is one the schema
-  // accepts and the SQL finds nothing for: `absent`, and the tool answers its
-  // own 404 having written nothing.
+  // accepts and the SQL finds nothing for: the merge is `absent`, the diff goes to
+  // the workspace of the call, and the tool answers its own 404.
   const record = body && typeof body === 'object' ? (body as Record<string, unknown>) : {}
   const input = record.input && typeof record.input === 'object' ? (record.input as Record<string, unknown>) : {}
   const draftId = routingHint(input.draftId, { trim: false })
+  if (key === 'draft') {
+    const called = bodyWorkspace(body)
+    if (!called) return { kind: 'absent' }
+    return draftId
+      ? { kind: 'workspace', workspace: { landscapeId, versionId: draftId }, otherwise: called }
+      : { kind: 'workspace', workspace: called }
+  }
   if (!draftId) return { kind: 'absent' }
   return { kind: 'needs-lookup', landscapeId, draftId }
 }
@@ -571,7 +604,7 @@ export function extractFromAiToolDoor(pathname: string, body: unknown): Extracte
  *
  * ## LAST in the table, and what that ordering carries
  *
- * `extractorFor` returns the FIRST entry whose match hits, so the four named
+ * `extractorFor` returns the FIRST entry whose match hits, so the five named
  * doors above keep their own keys (`needs-landscape-default`,
  * `needs-lookup`) and never reach this one. The `AI_TOOL_DOORS` guard below is
  * therefore unreachable through the table — it is there so the function is
@@ -582,8 +615,16 @@ export function extractFromAnyAiToolDoor(pathname: string, body: unknown): Extra
   const name = aiToolNameFor(pathname)
   if (name === null) return { kind: 'absent' }
   if (AI_TOOL_DOORS.has(name)) return extractFromAiToolDoor(pathname, body)
+  const workspace = bodyWorkspace(body)
+  return workspace ? { kind: 'workspace', workspace } : { kind: 'absent' }
+}
+
+/** The workspace an AI request runs in, derived from its body as
+ *  `resolveAiToolCtx` derives it: trimmed, `default` / `current` when absent.
+ *  Shared by the tool door and by the mixed routes (`unrelayedRoutes.ts`). */
+export function bodyWorkspace(body: unknown): WorkspaceKey | null {
   const landscapeId = aiToolLandscapeId(body)
-  if (!landscapeId) return { kind: 'absent' }
+  if (!landscapeId) return null
   const record = body && typeof body === 'object' ? (body as Record<string, unknown>) : {}
   const raw = record.versionId
   // The literal `resolveAiToolCtx` defaults to, spelled the same way
@@ -592,8 +633,7 @@ export function extractFromAnyAiToolDoor(pathname: string, body: unknown): Extra
   // beside the query that resolves it.
   const named = typeof raw === 'string' && raw.trim() ? raw : 'current'
   const versionId = routingHint(named, { trim: true })
-  if (!versionId) return { kind: 'absent' }
-  return { kind: 'workspace', workspace: { landscapeId, versionId } }
+  return versionId ? { landscapeId, versionId } : null
 }
 
 /**
@@ -686,9 +726,14 @@ export const WORKSPACE_ROUTE_EXTRACTORS: readonly WorkspaceRouteExtractor[] = [
     match: aiToolDoor('set_default_version'),
     extract: (pathname, body) => extractFromAiToolDoor(pathname, body),
   },
+  {
+    method: 'POST',
+    match: aiToolDoor('get_draft_changes'),
+    extract: (pathname, body) => extractFromAiToolDoor(pathname, body),
+  },
   // ── LAST, AND THE POSITION IS THE RULE ──────────────────────────────────
   // Every other tool the door serves, placed on the workspace its body names.
-  // `extractorFor` returns the FIRST hit, so the four entries above keep their
+  // `extractorFor` returns the FIRST hit, so the five entries above keep their
   // own keys and never reach this one — pinned by `workspaceRouteExtractors.test.ts`,
   // because an entry moved up here would silently re-place the bootstrap family
   // on `{ landscapeId, current }` and break the bootstrap fence's lease key.

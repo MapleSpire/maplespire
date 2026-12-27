@@ -67,7 +67,12 @@ export function sliceForSummary(bundle: ExportBundle, scope: SummaryScope, pickI
 
   const objectIds = new Set(objects.map((o) => o.id))
   // Connections touching the scope; both endpoints resolve in the summary text.
-  const connections = bundle.connections.filter((c) => objectIds.has(c.fromId) || objectIds.has(c.toId))
+  // A connection may end on a frame, in scope with its landscape, its diagram
+  // or its domain. An object's scope has none.
+  const frames = new Set(scope === 'diagram' ? bundle.diagrams.find((d) => d.id === pickId)?.groupIds : [])
+  const framesInScope = bundle.groups.filter((g) => scope === 'landscape' || frames.has(g.id) || (scope === 'domain' && !!pickId && g.domainId === pickId))
+  const endIds = new Set([...objectIds, ...framesInScope.map((g) => g.id)])
+  const connections = bundle.connections.filter((c) => endIds.has(c.fromId) || endIds.has(c.toId))
   if (scope !== 'diagram' && scope !== 'landscape') {
     flows = allFlows.filter((f) =>
       f.steps.some(
@@ -140,7 +145,8 @@ function flowStepText(step: Flow['steps'][number], nameOf: (id: string) => strin
 
 export function buildSummaryModel(bundle: ExportBundle, slice: SummarySlice): SummaryModel {
   const byId = new Map(bundle.objects.map((o) => [o.id, o]))
-  const nameOf = (id: string) => byId.get(id)?.name ?? 'unknown'
+  const groupById = new Map(bundle.groups.map((g) => [g.id, g]))
+  const nameOf = (id: string) => byId.get(id)?.name ?? groupById.get(id)?.name ?? 'unknown'
   const domainName = (id?: string) => bundle.domains.find((d) => d.id === id)?.name
   const tagById = new Map(slice.tags.map((tag) => [tag.tagId, tag]))
 

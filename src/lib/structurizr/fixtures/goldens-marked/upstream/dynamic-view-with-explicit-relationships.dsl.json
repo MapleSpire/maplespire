@@ -1,0 +1,126 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "softwareSystems" : [ {
+      "documentation" : { },
+      "id" : "1",
+      "name" : "A",
+      "properties" : {
+        "structurizr.dsl.identifier" : "a",
+        "maplespire.at.0" : "upstream/dynamic-view-with-explicit-relationships.dsl:4"
+      },
+      "relationships" : [ {
+        "description" : "Sync",
+        "destinationId" : "2",
+        "id" : "3",
+        "properties" : {
+          "structurizr.dsl.identifier" : "r1",
+          "maplespire.at.2" : "upstream/dynamic-view-with-explicit-relationships.dsl:7"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship,Sync"
+      }, {
+        "description" : "Async",
+        "destinationId" : "2",
+        "id" : "4",
+        "properties" : {
+          "structurizr.dsl.identifier" : "r2",
+          "maplespire.at.3" : "upstream/dynamic-view-with-explicit-relationships.dsl:11"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship,Async"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "id" : "2",
+      "name" : "B",
+      "properties" : {
+        "structurizr.dsl.identifier" : "b",
+        "maplespire.at.1" : "upstream/dynamic-view-with-explicit-relationships.dsl:5"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : {
+        "relationships" : [ {
+          "style" : "Dashed",
+          "tag" : "Async"
+        }, {
+          "style" : "Solid",
+          "tag" : "Sync"
+        } ]
+      },
+      "terminology" : { }
+    },
+    "dynamicViews" : [ {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "TopBottom",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalBoundariesVisible" : false,
+      "generatedKey" : true,
+      "key" : "Dynamic-001",
+      "name" : "Dynamic View",
+      "order" : 2,
+      "relationships" : [ {
+        "description" : "Async",
+        "id" : "4",
+        "order" : "1",
+        "response" : false
+      } ]
+    } ],
+    "systemLandscapeViews" : [ {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "TopBottom",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "enterpriseBoundaryVisible" : true,
+      "generatedKey" : true,
+      "key" : "SystemLandscape-001",
+      "name" : "System Landscape View",
+      "order" : 1,
+      "relationships" : [ {
+        "id" : "3"
+      }, {
+        "id" : "4"
+      } ]
+    } ]
+  }
+}

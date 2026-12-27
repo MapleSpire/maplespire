@@ -140,9 +140,15 @@ export function buildConnectionsCsv(bundle: ExportBundle): string {
   const tagValues = (connection: Connection) => (connection.tagOrder ?? [])
     .map((tagId) => tagById.get(tagId)?.value ?? tagId)
     .join('; ')
+  const groupById = new Map(bundle.groups.map((g) => [g.id, g]))
   const endpoint = (id: string): string[] => {
     const o = byId.get(id)
-    if (!o) return [id, '', '', '', '', '', '']
+    if (!o) {
+      // A connection may end on a frame, which has neither scope nor owners.
+      const g = groupById.get(id)
+      if (!g) return [id, '', '', '', '', '', '']
+      return ['', g.name, 'group', '', (g.tagOrder ?? []).map((tagId) => tagById.get(tagId)?.value ?? tagId).join('; '), technologyNames(g), '']
+    }
     return [
       o.parentId ? byId.get(o.parentId)?.name ?? '' : '',
       o.name,

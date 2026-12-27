@@ -26,6 +26,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { StaleSyncCellWriteError, StoragePoolExhaustedError } from '../automergeStorageErrors.js'
+import { UnconfirmedWriteError } from '../durableWrites.js'
 import { RedisUnavailableError } from './redis.js'
 import { DefaultVersionBusyError, DefaultVersionUnconfirmedError } from '../syncCells/defaultVersionWrite.js'
 import { WriteAuthorityLostError, WriteAuthorityUnavailableError } from '../syncCells/writeAuthority.js'
@@ -33,6 +34,13 @@ import { WorkspaceRegistryUnavailableError } from '../rbac/workspaceRegistryErro
 import { dependencyOutageResponse, sendDependencyOutage } from './dependencyOutageResponse.js'
 
 describe('dependencyOutageResponse', () => {
+  it('an authority lost after something was kept says what, and never "nothing"', () => {
+    const { body } = dependencyOutageResponse(new WriteAuthorityLostError({ landscapeId: 'L', versionId: 'V' }, 'one snapshot'))!
+    expect(body).toMatchObject({ wrote: 'one snapshot', retryable: true })
+    expect(body.error).toContain('Already kept: one snapshot')
+    expect(body.error).not.toContain('Nothing was created')
+  })
+
   it('answers a Redis outage with the body the terminal handler already returned', () => {
     // `error` and `message` are a client contract; `code` is additive. The
     // routes that answer `RedisUnavailableError` inline return their own
@@ -122,6 +130,7 @@ describe('dependencyOutageResponse', () => {
     const mapped = [
       ['RedisUnavailableError', new RedisUnavailableError()],
       ['StaleSyncCellWriteError', new StaleSyncCellWriteError('snapshot', 'ownership-unavailable')],
+      ['UnconfirmedWriteError', new UnconfirmedWriteError('timeout', ['doc'])],
       ['StoragePoolExhaustedError', new StoragePoolExhaustedError('save', 'queue-timeout')],
       // The bootstrap scope's two refusals — the only two members
       // that carry `retryable: true`, and their own arms below say why.

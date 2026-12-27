@@ -14,6 +14,7 @@
 
 import { readFileSync } from 'node:fs'
 import { test, expect, type Page } from '@playwright/test'
+import type { LowerConnectionRouting } from '../src/types'
 
 /**
  * 3D board regression suite — drives the REAL UI (dev login, Structurizr
@@ -34,6 +35,13 @@ import { test, expect, type Page } from '@playwright/test'
  */
 
 // ── introspection contracts (dev-only globals) ───────────────────────────────
+
+declare global {
+  interface Window {
+    /** Installed by the connection test: a line's route on the diagram on screen. */
+    __routeOnDiagram?: (id: string) => LowerConnectionRouting
+  }
+}
 
 const STOREFRONT_DSL = `workspace "Northwind" {
     model {
@@ -452,6 +460,14 @@ test.describe('3D board', () => {
   })
 
   test('connection edits in 3D land on the *3d twins only (bend, label, anchor, remove)', async ({ page }) => {
+    // The line's route as the diagram on screen holds it (else the shared one).
+    await page.addInitScript(() => {
+      window.__routeOnDiagram = (id) => {
+        const s = window.__modelStore!.getState()
+        const c = s.connections.find((x) => x.id === id)!
+        return s.diagrams.find((d) => d.id === s.currentDiagramId)?.lowerRouting?.[id] ?? c
+      }
+    })
     await loginIfNeeded(page)
     await importStorefront(page)
     await enter3d(page)
@@ -507,7 +523,8 @@ test.describe('3D board', () => {
 
     const readConn = (id: string) =>
       page.evaluate((id) => {
-        const c = window.__modelStore!.getState().connections.find((x) => x.id === id)!
+        const { fromId, toId } = window.__modelStore!.getState().connections.find((x) => x.id === id)!
+        const c = window.__routeOnDiagram!(id)
         return {
           waypoints: c.waypoints ?? null,
           waypoints3d: c.waypoints3d ?? null,
@@ -521,8 +538,8 @@ test.describe('3D board', () => {
           labelOffset: c.labelOffset ?? null,
           labelPosition3d: c.labelPosition3d ?? null,
           labelOffset3d: c.labelOffset3d ?? null,
-          fromId: c.fromId,
-          toId: c.toId,
+          fromId,
+          toId,
         }
       }, id)
     const base = await readConn(connId)
@@ -538,7 +555,7 @@ test.describe('3D board', () => {
     await page.mouse.move(press!.sx + 55, press!.sy + 20, { steps: 8 })
     await page.mouse.up()
     await page.waitForFunction(
-      ([id, n]) => (window.__modelStore!.getState().connections.find((x) => x.id === id)!.waypoints3d ?? []).length === n,
+      ([id, n]) => (window.__routeOnDiagram!(id).waypoints3d ?? []).length === n,
       [connId, baseBends + 1] as [string, number],
       { timeout: 5000 },
     )
@@ -560,7 +577,7 @@ test.describe('3D board', () => {
     await page.mouse.up()
     await page.waitForFunction(
       ([id, t0, o0]) => {
-        const c = window.__modelStore!.getState().connections.find((x) => x.id === id)!
+        const c = window.__routeOnDiagram!(id)
         return c.labelPosition3d !== undefined && (c.labelPosition3d !== t0 || c.labelOffset3d !== o0)
       },
       [connId, preLabel.labelPosition3d, preLabel.labelOffset3d] as [string, number | null, number | null],
@@ -617,7 +634,7 @@ test.describe('3D board', () => {
     await page.mouse.up()
     await page.waitForFunction(
       ([id, end, want]) => {
-        const c = window.__modelStore!.getState().connections.find((x) => x.id === id)!
+        const c = window.__routeOnDiagram!(id)
         return (end === 'source' ? c.fromAnchor3d : c.toAnchor3d) === want && c.lockedToAnchors3d === true
       },
       [connId, end, targetAnchor] as [string, string, number],
@@ -636,12 +653,16 @@ test.describe('3D board', () => {
     await page.mouse.dblclick(bendDot!.sx, bendDot!.sy)
     await page.waitForFunction(
       ([id, n]) => {
-        const c = window.__modelStore!.getState().connections.find((x) => x.id === id)!
+        const c = window.__routeOnDiagram!(id)
         return Array.isArray(c.waypoints3d) && c.waypoints3d.length === n
       },
       [connId, baseBends] as [string, number],
       { timeout: 5000 },
     )
+    // …and the BOARD draws it: a route-only edit of a board already arranged
+    // changes neither the connection nor a placement, and once was not redrawn.
+    await expect.poll(() => page.evaluate((id) => window.__scene3d!.connEditPoints(id)?.waypoints, connId))
+      .toEqual((await readConn(connId)).waypoints3d)
     if (baseBends === 0) {
       // the "[] ≠ undefined" sentinel: no bends in 3D even if 2D grows some
       expect((await readConn(connId)).waypoints3d).toEqual([])

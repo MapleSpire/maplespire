@@ -14,7 +14,7 @@
 // GNU Affero General Public License for more details.
 
 /**
- * Prepares a local `.env` for `compose.maplespire.yml`.
+ * Prepares a local `.env` for `compose.quickstart.yml` and `compose.maplespire.yml`.
  *
  *   node scripts/init-env.mjs            create/complete .env, write the metrics token file
  *   node scripts/init-env.mjs --check    only verify that every required variable is set
@@ -165,7 +165,9 @@ function main(argv) {
     console.log('Wrote infra/monitoring/metrics-token')
   }
 
-  console.log('Environment OK. Next: docker compose -f compose.quickstart.yml up -d --build')
+  console.log(`Environment OK. Next, one of:
+  docker compose -f compose.quickstart.yml up -d --build   (to try it: one API, no monitoring, no backups)
+  docker compose -f compose.maplespire.yml up -d --build   (production: two cells, monitoring, backup drill)`)
 }
 
 function fail(message) {

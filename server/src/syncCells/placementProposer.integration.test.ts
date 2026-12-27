@@ -142,6 +142,16 @@ describe.skipIf(!TEST_DATABASE_URL)('restricted proposer transactions in Postgre
     expect(snapshot.history.proposals[0].atUs.toString()).toBe(persisted[0].payload.evaluatedAtUs)
     expect(snapshot.workspaces.find(w => w.versionId === 's1')?.placement?.partition).toBe(0)
   })
+  it('reads a draft at its parent’s slot: with a contradicting row of its own, without a row, and after the parent is gone', async () => {
+    const draft = async () => (await readPlacementProposerSnapshot(f.reader, f.config.schema)).workspaces.find(w => w.versionId === 's2')
+    await f.db.pool.query("UPDATE workspace_placement SET partition = 1 WHERE version_id = 's2'")
+    expect(await draft()).toMatchObject({ groupVersionId: 's1', placement: { partition: 0 } })
+    await f.db.pool.query("DELETE FROM workspace_placement WHERE version_id = 's2'")
+    expect(await draft()).toMatchObject({ groupVersionId: 's1', placement: { partition: 0 } })
+    await f.db.pool.query("DELETE FROM workspace_placement WHERE version_id = 's1'")
+    await f.db.pool.query("UPDATE versions SET status = 'archived' WHERE id = 's1'")
+    expect(await draft()).toMatchObject({ groupVersionId: 's1', placement: null })
+  })
   it('repeats and a newly connected process keep the durable per-member cooldown', async () => {
     expect(await write()).toMatchObject({ kind: 'admitted' })
     expect(await write()).toEqual({ kind: 'refused', reason: 'recent-proposal' })

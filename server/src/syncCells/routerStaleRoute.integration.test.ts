@@ -20,6 +20,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { RedisRuntime } from '../runtime/redis.js'
 import type { WorkspaceKey } from '../rbac/docScope.js'
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
+import { installPlacementGroupSchema } from '../testing/placementGroupSchema.js'
 import { syncCellPartitionConfig, workspacePartition } from './assignment.js'
 import { createOwnerAwareWsUpgradeHandler, type OwnerAwareWsUpgradeHandler } from './ownerAwareWsRouter.js'
 import { OwnerRouteMap } from './ownerRouteMap.js'
@@ -85,10 +86,11 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('a stale router and two c
       CREATE TABLE landscapes (id TEXT PRIMARY KEY, name TEXT NOT NULL, default_version_id TEXT);
       CREATE TABLE versions (
         id TEXT PRIMARY KEY, landscape_id TEXT NOT NULL REFERENCES landscapes(id) ON DELETE CASCADE,
-        label TEXT NOT NULL, root_url TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', base_manifest JSONB
+        label TEXT NOT NULL, root_url TEXT NOT NULL, parent_version_id TEXT, kind TEXT NOT NULL DEFAULT 'version', status TEXT NOT NULL DEFAULT 'active', base_manifest JSONB
       );`)
     await db.pool.query('INSERT INTO landscapes(id, name, default_version_id) VALUES ($1, $1, $2)', [landscapeId, moved.versionId])
     await ensureSyncCellOwnershipSchema(db.pool)
+    await installPlacementGroupSchema(db.pool)
     for (const workspace of workspaces) {
       await db.pool.query("INSERT INTO versions(id, landscape_id, label, root_url) VALUES ($1, $2, 'Main', $3)",
         [workspace.versionId, landscapeId, `unused-${workspace.versionId}`])

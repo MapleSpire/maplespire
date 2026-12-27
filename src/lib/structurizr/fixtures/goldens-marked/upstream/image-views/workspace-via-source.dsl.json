@@ -1,0 +1,38 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : { },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "properties" : {
+        "plantuml.url" : "http://localhost:7777",
+        "mermaid.compress" : "false",
+        "mermaid.url" : "http://localhost:8888",
+        "kroki.url" : "http://localhost:9999"
+      },
+      "styles" : { },
+      "terminology" : { }
+    },
+    "imageViews" : [ {
+      "content" : "http://localhost:7777/svg/SoWkIImgAStDuNBAJrBGjLDmpCbCJbMmKiX8pSd9vt98pKi1IW80",
+      "contentType" : "image/svg+xml",
+      "key" : "plantuml",
+      "order" : 1
+    }, {
+      "content" : "http://localhost:8888/svg/Zmxvd2NoYXJ0IFRECiAgICBTdGFydCAtLT4gU3RvcA==",
+      "contentType" : "image/svg+xml",
+      "key" : "mermaid",
+      "order" : 2
+    }, {
+      "content" : "http://localhost:9999/graphviz/png/eNpLyUwvSizIUHBXqPZIzcnJ17ULzy_KSanlAgB1EAjQ",
+      "contentType" : "image/png",
+      "key" : "kroki",
+      "order" : 3
+    } ]
+  }
+}

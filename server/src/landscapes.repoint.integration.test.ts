@@ -124,7 +124,7 @@ describe.skipIf(!TEST_DATABASE_URL)('setDefaultVersion (live Postgres)', () => {
 
     expect(await currentDefault('L_prev')).toBe('V_two')
     expect(announced).toEqual([
-      { landscapeId: 'L_prev', previousVersionId: 'V_one', versionId: 'V_two' },
+      { landscapeId: 'L_prev', previousVersionId: 'V_one', versionId: 'V_two', confirmed: true },
     ])
   })
 
@@ -133,7 +133,42 @@ describe.skipIf(!TEST_DATABASE_URL)('setDefaultVersion (live Postgres)', () => {
 
     await expect(landscapes.setDefaultVersion('L_null', 'V_one')).resolves.toBe(true)
     expect(announced).toEqual([
-      { landscapeId: 'L_null', previousVersionId: null, versionId: 'V_one' },
+      { landscapeId: 'L_null', previousVersionId: null, versionId: 'V_one', confirmed: true },
+    ])
+  })
+
+  it('a change whose COMMIT answer is lost is passed on as unconfirmed, so it is drained but not announced', async () => {
+    // Seen on 2026-12-20: `confirmed` hard-coded to
+    // true in setDefaultVersion survived every test. The lost answer is made
+    // the way defaultVersionWrite.integration.test.ts makes it: the COMMIT runs,
+    // then its answer is lost.
+    await seed('L_lost', ['V_one', 'V_two'], 'V_one')
+    const lost = new Error('Connection terminated unexpectedly')
+    const connect = realPool.connect.bind(realPool) as () => Promise<pg.PoolClient>
+    const spy = vi.spyOn(realPool, 'connect').mockImplementationOnce((async () => {
+      const client = await connect()
+      return new Proxy(client, {
+        get(target, property) {
+          if (property === 'query') {
+            return async (...args: [string, unknown[]?]) => {
+              if (args[0] !== 'COMMIT') return target.query(...args)
+              await target.query('COMMIT')
+              throw lost
+            }
+          }
+          const value = Reflect.get(target, property) as unknown
+          return typeof value === 'function' ? (value.bind(target) as unknown) : value
+        },
+      })
+    }) as never)
+    try {
+      await expect(landscapes.setDefaultVersion('L_lost', 'V_two')).rejects.toThrow()
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await currentDefault('L_lost'), 'the COMMIT did run').toBe('V_two')
+    expect(announced).toEqual([
+      { landscapeId: 'L_lost', previousVersionId: 'V_one', versionId: 'V_two', confirmed: false },
     ])
   })
 
@@ -145,7 +180,7 @@ describe.skipIf(!TEST_DATABASE_URL)('setDefaultVersion (live Postgres)', () => {
     // it HERE instead would put the rule in two places, and this is the place
     // that cannot see whether a sync server exists.
     expect(announced).toEqual([
-      { landscapeId: 'L_same', previousVersionId: 'V_one', versionId: 'V_one' },
+      { landscapeId: 'L_same', previousVersionId: 'V_one', versionId: 'V_one', confirmed: true },
     ])
   })
 

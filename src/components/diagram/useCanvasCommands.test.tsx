@@ -60,12 +60,13 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function mount(over: { isReadonly?: boolean; disabled?: boolean } = {}) {
+function mount(over: { isReadonly?: boolean; disabled?: boolean; editingInline?: boolean } = {}) {
   return renderHook(() => useCanvasCommands({
     engineRef: { current: null },
     canvasRef: { current: null },
     isReadonly: over.isReadonly ?? false,
     disabled: over.disabled ?? false,
+    editingInline: over.editingInline ?? false,
   }))
 }
 
@@ -74,6 +75,22 @@ function pressUndo(target: EventTarget, mac: boolean): KeyboardEvent {
   target.dispatchEvent(event)
   return event
 }
+
+describe('busyOnCanvas, which a finished Auto-layout waits for', () => {
+  it('is true while the pointer is down, while a title is edited in place, and not after', () => {
+    const { unmount } = mount()
+    expect(undoHistory.busyOnCanvas()).toBe(false)
+    document.dispatchEvent(new Event('pointerdown'))
+    expect(undoHistory.busyOnCanvas()).toBe(true)
+    window.dispatchEvent(new Event('pointerup'))
+    expect(undoHistory.busyOnCanvas()).toBe(false)
+    unmount()
+    const editing = mount({ editingInline: true })
+    expect(undoHistory.busyOnCanvas()).toBe(true)
+    editing.unmount()
+    expect(undoHistory.busyOnCanvas()).toBe(false)
+  })
+})
 
 describe('keyboard', () => {
   it('Ctrl/⌘+Z on the page undoes; the same keys typed in a text field are the field\'s own', () => {

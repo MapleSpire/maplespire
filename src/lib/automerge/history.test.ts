@@ -143,6 +143,38 @@ describe('restore keeps the per-diagram scope map (emptied, never deleted)', () 
       const converged = Automerge.merge(Automerge.clone(handle.doc()!), peer)
       expect(converged.objectScopes).toEqual({ Y: 'internal' })
     })
+
+    it(`${label}: gives each line the route it had, and leaves the one a peer routes meanwhile`, () => {
+      const handle = fakeHandle<DiagramDoc>(legacyDiagram())
+      const doc = () => handle.doc() as unknown as Record<string, unknown>
+      const set = (values: Record<string, unknown>) => handle.change((d) => { Object.assign(d, values) })
+      set({ 'route:c1': { fromAnchor: 1 }, 'route:c2': { fromAnchor: 2 } })
+      const then = Automerge.getHeads(handle.doc()!)
+      set({ 'route:c1': { fromAnchor: 9 }, 'route:c3': { fromAnchor: 3 } })
+      handle.change((d) => { delete (d as unknown as Record<string, unknown>)['route:c2'] })
+      const peer = Automerge.change(Automerge.clone(handle.doc()!), (d) => { Object.assign(d, { 'route:c4': { fromAnchor: 4 } }) })
+      restore(handle, then)
+      expect(doc()).toMatchObject({ 'route:c1': { fromAnchor: 1 }, 'route:c2': { fromAnchor: 2 } })
+      expect(doc()).not.toHaveProperty(['route:c3'])
+      expect(Automerge.merge(Automerge.clone(handle.doc()!), peer)).toHaveProperty(['route:c4'], { fromAnchor: 4 })
+    })
+
+    // Two RESTORES to two points at once can mix one route (a known limit): both
+    // edit the stored value in place. An edit replaces the value, so it does not.
+    it(`${label}: on the line a peer routes meanwhile, one of the two routes, whole`, () => {
+      const handle = fakeHandle<DiagramDoc>(legacyDiagram())
+      const set = (route: object) => handle.change((d) => { Object.assign(d, { 'route:c': route }) })
+      const past = { fromAnchor: 1, waypoints: [{ x: 1, y: 1 }] }
+      const hers = { toAnchor: 5, waypoints: [{ x: 5, y: 5 }, { x: 6, y: 6 }] }
+      set(past)
+      const then = Automerge.getHeads(handle.doc()!)
+      set({ fromAnchor: 9, toAnchor: 9, waypoints: [] })
+      const peer = Automerge.change(Automerge.clone(handle.doc()!), (d) => { Object.assign(d, { 'route:c': hers }) })
+      restore(handle, then)
+      expect(handle.doc()).toHaveProperty(['route:c'], past)
+      const merged = Automerge.merge(Automerge.clone(handle.doc()!), peer) as unknown as Record<string, unknown>
+      expect([past, hers]).toContainEqual(merged['route:c'])
+    })
   }
 })
 

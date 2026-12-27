@@ -63,7 +63,32 @@
         "container": "L2 · Conteneur",
         "component": "L3 · Composant"
       },
-      "mintShortfall": "{{count}} des éléments importés n'ont pas pu réserver d'identifiant de synchronisation et ont été créés avec un identifiant temporaire. Ils sont bien là — gardez cet onglet ouvert quelques secondes, puis rechargez la page si l'un d'eux manque ensuite."
+      "mintShortfall": "{{count}} des éléments importés n'ont pas pu réserver d'identifiant de synchronisation et ont été créés avec un identifiant temporaire. Ils sont bien là — gardez cet onglet ouvert quelques secondes, puis rechargez la page si l'un d'eux manque ensuite.",
+      "server": {
+        "bannerTitle": "Import",
+        "phase": {
+          "queued": "En attente de démarrage…",
+          "parsing": "Lecture du DSL…",
+          "layout": "Disposition des diagrammes",
+          "writing": "Écriture du modèle",
+          "projecting": "Indexation pour les vues",
+          "done": "Terminé"
+        },
+        "count": "{{done}} / {{total}}",
+        "applied": "Importé — {{count}} diagrammes",
+        "appliedIndexing": "Importé — l’indexation se termine",
+        "failed": "L’import a échoué",
+        "layoutFallbacks": "{{count}} diagramme(s) ont utilisé la disposition de repli.",
+        "closeHint": "L’import tourne sur le serveur : vous pouvez fermer cette fenêtre, sa progression reste dans le bandeau.",
+        "alreadyRunning": "Un import est déjà en cours dans cet espace. Attendez qu’il se termine avant d’en importer un autre — sa progression s’affiche ci-dessous. Aucun nouvel import n’a été lancé.",
+        "waitOver": "L’import que vous attendiez est terminé. Votre contenu collé est toujours là : vous pouvez l’importer maintenant.",
+        "versionNotActive": "Cette version ne peut pas recevoir d’import pour le moment : sa copie est encore en préparation, ou la copie a échoué. Rien n’a été lancé.",
+        "queueOff": "Le serveur n’exécute pas d’import pour le moment.",
+        "importLocally": "Importer plutôt dans cet onglet",
+        "startFailed": "L’import n’a pas pu démarrer : {{message}}",
+        "offline": "Le serveur est injoignable : l’import n’a pas été envoyé. Réessayez une fois de nouveau en ligne.",
+        "unresolved": "La version de cet espace n’est pas encore connue. Attendez la fin du chargement, puis réessayez."
+      }
     },
     "settings": {
       "title": "Paramètres",
@@ -115,6 +140,7 @@
         "removeFailed": "La copie hors connexion n'a pas pu être retirée.",
         "cancelled": "Le téléchargement est en pause à sa dernière page durable.",
         "busyElsewhere": "Un autre onglet télécharge déjà cette version.",
+        "outdatedCopy": "Cette copie ne correspond plus aux données du serveur. Elle reste disponible jusqu'à son remplacement.",
         "quotaPaused": "La dernière copie complète reste disponible. Libérez du stockage dans le navigateur, puis reprenez à la dernière page durable.",
         "insufficientStorage": "Ce navigateur ne peut pas stocker la version complète en toute sécurité. Requis : {{required}}; budget sûr : {{available}}.",
         "phases": {

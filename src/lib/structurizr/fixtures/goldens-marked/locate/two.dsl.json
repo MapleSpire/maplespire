@@ -1,0 +1,81 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "id" : "2",
+      "name" : "Clerk",
+      "properties" : {
+        "structurizr.dsl.identifier" : "user",
+        "maplespire.at.1" : "locate/two.dsl:4"
+      },
+      "relationships" : [ {
+        "description" : "Signs in",
+        "destinationId" : "4",
+        "id" : "5",
+        "properties" : {
+          "maplespire.at.4" : "locate/shared.dsl:4"
+        },
+        "sourceId" : "2",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Signs in",
+        "destinationId" : "3",
+        "id" : "6",
+        "linkedRelationshipId" : "5",
+        "sourceId" : "2"
+      } ],
+      "tags" : "Element,Person"
+    } ],
+    "softwareSystems" : [ {
+      "documentation" : { },
+      "id" : "1",
+      "name" : "Shop",
+      "properties" : {
+        "structurizr.dsl.identifier" : "shop",
+        "maplespire.at.0" : "locate/two.dsl:3"
+      },
+      "relationships" : [ {
+        "description" : "Trusts",
+        "destinationId" : "3",
+        "id" : "7",
+        "properties" : {
+          "maplespire.at.5" : "locate/two.dsl:8"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "containers" : [ {
+        "documentation" : { },
+        "id" : "4",
+        "name" : "Login",
+        "properties" : {
+          "structurizr.dsl.identifier" : "login",
+          "maplespire.at.3" : "locate/shared.dsl:2"
+        },
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "group" : "Security",
+      "id" : "3",
+      "name" : "Identity",
+      "properties" : {
+        "structurizr.dsl.identifier" : "identity",
+        "maplespire.at.2" : "locate/shared.dsl:1"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Two",
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

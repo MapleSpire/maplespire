@@ -1,0 +1,173 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "id" : "1",
+      "name" : "User",
+      "properties" : {
+        "structurizr.dsl.identifier" : "user",
+        "maplespire.at.0" : "upstream/parallel1.dsl:4"
+      },
+      "relationships" : [ {
+        "description" : "Updates details",
+        "destinationId" : "3",
+        "id" : "7",
+        "properties" : {
+          "maplespire.at.6" : "upstream/parallel1.dsl:12"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Updates details",
+        "destinationId" : "2",
+        "id" : "8",
+        "linkedRelationshipId" : "7",
+        "sourceId" : "1"
+      } ],
+      "tags" : "Element,Person"
+    } ],
+    "softwareSystems" : [ {
+      "containers" : [ {
+        "documentation" : { },
+        "id" : "3",
+        "name" : "Web Application",
+        "properties" : {
+          "structurizr.dsl.identifier" : "webapp",
+          "maplespire.at.2" : "upstream/parallel1.dsl:6"
+        },
+        "relationships" : [ {
+          "description" : "Sends update event",
+          "destinationId" : "4",
+          "id" : "9",
+          "properties" : {
+            "maplespire.at.7" : "upstream/parallel1.dsl:13"
+          },
+          "sourceId" : "3",
+          "tags" : "Relationship"
+        } ],
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "id" : "4",
+        "name" : "Message Bus",
+        "properties" : {
+          "structurizr.dsl.identifier" : "bus",
+          "maplespire.at.3" : "upstream/parallel1.dsl:7"
+        },
+        "relationships" : [ {
+          "description" : "Broadcasts update event",
+          "destinationId" : "5",
+          "id" : "10",
+          "properties" : {
+            "maplespire.at.8" : "upstream/parallel1.dsl:14"
+          },
+          "sourceId" : "4",
+          "tags" : "Relationship"
+        }, {
+          "description" : "Broadcasts update event",
+          "destinationId" : "6",
+          "id" : "11",
+          "properties" : {
+            "maplespire.at.9" : "upstream/parallel1.dsl:15"
+          },
+          "sourceId" : "4",
+          "tags" : "Relationship"
+        } ],
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "id" : "5",
+        "name" : "App 1",
+        "properties" : {
+          "structurizr.dsl.identifier" : "app1",
+          "maplespire.at.4" : "upstream/parallel1.dsl:8"
+        },
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "id" : "6",
+        "name" : "App 2",
+        "properties" : {
+          "structurizr.dsl.identifier" : "app2",
+          "maplespire.at.5" : "upstream/parallel1.dsl:9"
+        },
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "2",
+      "name" : "Software System",
+      "properties" : {
+        "structurizr.dsl.identifier" : "softwareSystem",
+        "maplespire.at.1" : "upstream/parallel1.dsl:5"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    },
+    "dynamicViews" : [ {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "TopBottom",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "elementId" : "2",
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "3",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "4",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "5",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "6",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "externalBoundariesVisible" : false,
+      "generatedKey" : true,
+      "key" : "Dynamic-001",
+      "name" : "Dynamic View: Software System",
+      "order" : 1,
+      "relationships" : [ {
+        "id" : "7",
+        "order" : "1",
+        "response" : false
+      }, {
+        "id" : "9",
+        "order" : "2",
+        "response" : false
+      }, {
+        "id" : "10",
+        "order" : "3",
+        "response" : false
+      }, {
+        "id" : "11",
+        "order" : "3",
+        "response" : false
+      } ]
+    } ]
+  }
+}

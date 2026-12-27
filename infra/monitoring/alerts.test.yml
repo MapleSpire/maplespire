@@ -1117,6 +1117,74 @@ tests:
         exp_alerts: []
 
   - interval: 1m
+    name: an incomplete stored document that blocks its workspace pages once for the fleet
+    input_series:
+      - series: 'maplespire_read_model_incomplete_documents{job="maplespire-api", instance="api-a:3001", state="blocking"}'
+        values: '0 1+0x20'
+      - series: 'maplespire_read_model_incomplete_documents{job="maplespire-api", instance="api-b:3001", state="blocking"}'
+        values: 'NaN+0x21'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: StoredDocumentIncompleteBlocking
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: StoredDocumentIncompleteObserved
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: IncompleteDocumentSamplerBlind
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="StoredDocumentIncompleteBlocking", alertstate="firing"}'
+        eval_time: 3m
+        exp_samples:
+          - labels: 'ALERTS{alertname="StoredDocumentIncompleteBlocking", alertstate="firing", severity="page"}'
+            value: 1
+
+  - interval: 1m
+    name: an observed incident tickets, an accepted one is silent
+    input_series:
+      - series: 'maplespire_read_model_incomplete_documents{job="maplespire-api", instance="api-a:3001", state="blocking"}'
+        values: '0+0x30'
+      - series: 'maplespire_read_model_incomplete_documents{job="maplespire-api", instance="api-a:3001", state="observed"}'
+        values: '0 1+0x30'
+      - series: 'maplespire_read_model_incomplete_documents{job="maplespire-api", instance="api-a:3001", state="accepted"}'
+        values: '1+0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: StoredDocumentIncompleteBlocking
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: StoredDocumentIncompleteObserved
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="StoredDocumentIncompleteObserved", alertstate="firing"}'
+        eval_time: 16m
+        exp_samples:
+          - labels: 'ALERTS{alertname="StoredDocumentIncompleteObserved", alertstate="firing", severity="ticket"}'
+            value: 1
+
+  - interval: 1m
+    name: the incident gauge NaN on every cell tickets after fifteen minutes
+    input_series:
+      - series: 'maplespire_read_model_incomplete_documents{job="maplespire-api", instance="api-a:3001", state="blocking"}'
+        values: '0 NaN+0x30'
+      - series: 'maplespire_read_model_incomplete_documents{job="maplespire-api", instance="api-b:3001", state="blocking"}'
+        values: '0 NaN+0x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: IncompleteDocumentSamplerBlind
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: StoredDocumentIncompleteBlocking
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="IncompleteDocumentSamplerBlind", alertstate="firing"}'
+        eval_time: 16m
+        exp_samples:
+          - labels: 'ALERTS{alertname="IncompleteDocumentSamplerBlind", alertstate="firing", severity="ticket"}'
+            value: 1
+
+  - interval: 1m
     name: no stalled epoch hop on any cell is silent
     input_series:
       - series: 'maplespire_model_epoch_hop_stalled_metas{job="maplespire-api", instance="api-a:3001"}'
@@ -1325,6 +1393,367 @@ tests:
     alert_rule_test:
       - eval_time: 30m
         alertname: SyncRouterDirectoryMisses
+        exp_alerts: []
+
+  - interval: 1m
+    name: one router down of two is a ticket, both down is a page
+    input_series:
+      - series: 'up{job="sync-ws-router", instance="sync-ws-router:9464"}'
+        values: '0+0x20'
+      - series: 'up{job="sync-ws-router", instance="sync-ws-router-b:9464"}'
+        values: '1x10 0x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SyncRouterReplicaDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SyncRouterDown
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: SyncRouterReplicaDown
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="SyncRouterReplicaDown", alertstate="firing"}'
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SyncRouterReplicaDown", alertstate="firing", instance="sync-ws-router:9464", job="sync-ws-router", severity="ticket"}'
+            value: 1
+      - expr: 'ALERTS{alertname="SyncRouterDown", alertstate="firing"}'
+        eval_time: 14m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SyncRouterDown", alertstate="firing", instance="sync-ws-router:9464", job="sync-ws-router", severity="page"}'
+            value: 1
+          - labels: 'ALERTS{alertname="SyncRouterDown", alertstate="firing", instance="sync-ws-router-b:9464", job="sync-ws-router", severity="page"}'
+            value: 1
+
+  - interval: 1m
+    name: two routers that describe two installations warn, a rolling change does not
+    input_series:
+      - series: 'maplespire_sync_router_topology_fingerprint{job="sync-ws-router", instance="sync-ws-router:9464"}'
+        values: '7x40'
+      - series: 'maplespire_sync_router_topology_fingerprint{job="sync-ws-router", instance="sync-ws-router-b:9464"}'
+        values: '8x3 7x10 8x26'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: SyncRouterTopologyDiverged
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: SyncRouterTopologyDiverged
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="SyncRouterTopologyDiverged", alertstate="firing"}'
+        eval_time: 21m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SyncRouterTopologyDiverged", alertstate="firing", job="sync-ws-router", severity="ticket"}'
+            value: 1
+
+  - interval: 1m
+    name: one router never differs from itself, whatever its fingerprint becomes
+    input_series:
+      - series: 'maplespire_sync_router_topology_fingerprint{job="sync-ws-router", instance="sync-ws-router:9464"}'
+        values: '7x10 8x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: SyncRouterTopologyDiverged
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SyncRouterTopologyDiverged
+        exp_alerts: []
+
+  - interval: 1m
+    name: a loop late by more than 100 ms two times in a hundred warns, one time in two hundred does not
+    input_series:
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router", instance="slow", le="0.1"}'
+        values: '0+2940x40'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router", instance="slow", le="0.25"}'
+        values: '0+3000x40'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router", instance="slow", le="+Inf"}'
+        values: '0+3000x40'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router", instance="fine", le="0.1"}'
+        values: '0+2985x40'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router", instance="fine", le="0.25"}'
+        values: '0+3000x40'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router", instance="fine", le="+Inf"}'
+        values: '0+3000x40'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: SyncRouterLoopSlow
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="SyncRouterLoopSlow", alertstate="firing"}'
+        eval_time: 20m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SyncRouterLoopSlow", alertstate="firing", instance="slow", job="sync-ws-router", severity="ticket"}'
+            value: 1
+
+  - interval: 1m
+    name: one stall of more than a second warns, then clears; a stall under a second does not
+    input_series:
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_count{job="sync-ws-router", instance="stalled"}'
+        values: '0+3000x40'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router", instance="stalled", le="1"}'
+        values: '0+3000x5 17999+3000x34'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_count{job="sync-ws-router", instance="fine"}'
+        values: '0+3000x40'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router", instance="fine", le="1"}'
+        values: '0+3000x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SyncRouterLoopStalled
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SyncRouterLoopStalled
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="SyncRouterLoopStalled", alertstate="firing"}'
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SyncRouterLoopStalled", alertstate="firing", instance="stalled", job="sync-ws-router", severity="ticket"}'
+            value: 1
+
+  - interval: 1m
+    name: a cell out of the pool warns, all of them page; a restart does neither
+    input_series:
+      - series: 'maplespire_sync_router_cell_ready{job="sync-ws-router", instance="sync-ws-router:9464", cell="a"}'
+        values: '1 0 0 1x7 0x20'
+      - series: 'maplespire_sync_router_cell_ready{job="sync-ws-router", instance="sync-ws-router:9464", cell="b"}'
+        values: '1x20 0x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: SyncRouterCellOut
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: SyncRouterNoCellReady
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="SyncRouterCellOut", alertstate="firing"}'
+        eval_time: 17m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SyncRouterCellOut", alertstate="firing", cell="a", instance="sync-ws-router:9464", job="sync-ws-router", severity="ticket"}'
+            value: 1
+      - expr: 'ALERTS{alertname="SyncRouterNoCellReady", alertstate="firing"}'
+        eval_time: 24m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SyncRouterNoCellReady", alertstate="firing", instance="sync-ws-router:9464", job="sync-ws-router", severity="page"}'
+            value: 1
+
+  - interval: 1m
+    name: an owner absent from the list warns
+    input_series:
+      - series: 'maplespire_sync_router_unlisted_owners{job="sync-ws-router", instance="listed"}'
+        values: '0x20'
+      - series: 'maplespire_sync_router_unlisted_owners{job="sync-ws-router", instance="forgotten"}'
+        values: '0x3 1x16'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: SyncRouterCellUnlisted
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="SyncRouterCellUnlisted", alertstate="firing"}'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SyncRouterCellUnlisted", alertstate="firing", instance="forgotten", job="sync-ws-router", severity="ticket"}'
+            value: 1
+
+  - interval: 1m
+    name: requests turned away from a full cell warn, then clear
+    input_series:
+      - series: 'maplespire_sync_router_cell_full_total{job="sync-ws-router", instance="sync-ws-router:9464", cell="a"}'
+        values: '0x5 40x20'
+      - series: 'maplespire_sync_router_cell_full_total{job="sync-ws-router", instance="sync-ws-router:9464", cell="b"}'
+        values: '0x25'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SyncRouterCellSaturated
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: SyncRouterCellSaturated
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="SyncRouterCellSaturated", alertstate="firing"}'
+        eval_time: 8m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SyncRouterCellSaturated", alertstate="firing", cell="a", instance="sync-ws-router:9464", job="sync-ws-router", severity="ticket"}'
+            value: 1
+
+  - interval: 1m
+    name: requests without an answer page above 5 percent, not below, not for a handful
+    input_series:
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="failing", kind="global", outcome="answered"}'
+        values: '0+600x30'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="failing", kind="global", outcome="lost"}'
+        values: '0+20x30'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="failing", kind="global", outcome="unavailable"}'
+        values: '0+20x30'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="fine", kind="global", outcome="answered"}'
+        values: '0+600x30'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="fine", kind="global", outcome="lost"}'
+        values: '0+12x30'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="fine", kind="global", outcome="client_gone"}'
+        values: '0+90x30'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="fine", kind="global", outcome="refused"}'
+        values: '0+90x30'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="quiet", kind="global", outcome="answered"}'
+        values: '0+0x30'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="quiet", kind="global", outcome="unavailable"}'
+        values: '0+5x30'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SyncRouterHttpFailing
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="SyncRouterHttpFailing", alertstate="firing"}'
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SyncRouterHttpFailing", alertstate="firing", instance="failing", job="sync-ws-router", severity="page"}'
+            value: 1
+
+  - interval: 1m
+    name: a relay between cells warns once a router serves HTTP
+    input_series:
+      - series: 'maplespire_sync_cell_http_relays_total{job="maplespire-api", instance="api:3001"}'
+        values: '0+3x60'
+      - series: 'maplespire_sync_cell_http_relays_total{job="maplespire-api", instance="api-b:3001"}'
+        values: '0x60'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="sync-ws-router:9464", kind="global", outcome="answered"}'
+        values: '0x20 0+60x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SyncCellInboundRelay
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="SyncCellInboundRelay", alertstate="firing"}'
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SyncCellInboundRelay", alertstate="firing", instance="api:3001", job="maplespire-api", severity="ticket"}'
+            value: 1
+
+  - interval: 1m
+    name: relays that end with the switch to the router do not warn
+    input_series:
+      - series: 'maplespire_sync_cell_http_relays_total{job="maplespire-api", instance="api:3001"}'
+        values: '0+30x20 600x40'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="sync-ws-router:9464", kind="global", outcome="answered"}'
+        values: '0x20 0+60x40'
+    alert_rule_test:
+      - eval_time: 31m
+        alertname: SyncCellInboundRelay
+        exp_alerts: []
+      - eval_time: 33m
+        alertname: SyncCellInboundRelay
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: SyncCellInboundRelay
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: SyncCellInboundRelay
+        exp_alerts: []
+
+  - interval: 1m
+    name: one healthy router alone rings nothing
+    input_series:
+      - series: 'up{job="sync-ws-router", instance="alone:9464"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SyncRouterReplicaDown
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SyncRouterDown
+        exp_alerts: []
+
+  - interval: 1m
+    name: the shipped stack keeps every router alert silent, with its two routers
+    input_series:
+      - series: 'up{job="sync-ws-router", instance="sync-ws-router:9464"}'
+        values: '1x60'
+      - series: 'maplespire_sync_router_topology_state{job="sync-ws-router", instance="sync-ws-router:9464"}'
+        values: '1x60'
+      - series: 'maplespire_sync_router_topology_fingerprint{job="sync-ws-router", instance="sync-ws-router:9464"}'
+        values: '90071992547409x60'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_count{job="sync-ws-router", instance="sync-ws-router:9464"}'
+        values: '0+3000x60'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router", instance="sync-ws-router:9464", le="0.1"}'
+        values: '0+3000x60'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router", instance="sync-ws-router:9464", le="1"}'
+        values: '0+3000x60'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router", instance="sync-ws-router:9464", le="+Inf"}'
+        values: '0+3000x60'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="sync-ws-router:9464", kind="global", outcome="answered"}'
+        values: '0x60'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="sync-ws-router:9464", kind="global", outcome="unavailable"}'
+        values: '0x60'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="sync-ws-router:9464", kind="global", outcome="lost"}'
+        values: '0x60'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="sync-ws-router:9464", kind="global", outcome="cut"}'
+        values: '0x60'
+      - series: 'maplespire_sync_router_cell_full_total{job="sync-ws-router", instance="sync-ws-router:9464", cell="unlisted"}'
+        values: '0x60'
+      - series: 'maplespire_sync_router_unlisted_owners{job="sync-ws-router", instance="sync-ws-router:9464"}'
+        values: '0x60'
+      - series: 'up{job="sync-ws-router", instance="sync-ws-router-b:9464"}'
+        values: '1x60'
+      - series: 'maplespire_sync_router_topology_state{job="sync-ws-router", instance="sync-ws-router-b:9464"}'
+        values: '1x60'
+      - series: 'maplespire_sync_router_topology_fingerprint{job="sync-ws-router", instance="sync-ws-router-b:9464"}'
+        values: '90071992547409x60'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_count{job="sync-ws-router", instance="sync-ws-router-b:9464"}'
+        values: '0+3000x60'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router", instance="sync-ws-router-b:9464", le="0.1"}'
+        values: '0+3000x60'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router", instance="sync-ws-router-b:9464", le="1"}'
+        values: '0+3000x60'
+      - series: 'maplespire_sync_router_event_loop_delay_seconds_bucket{job="sync-ws-router", instance="sync-ws-router-b:9464", le="+Inf"}'
+        values: '0+3000x60'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="sync-ws-router-b:9464", kind="global", outcome="answered"}'
+        values: '0x60'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="sync-ws-router-b:9464", kind="global", outcome="unavailable"}'
+        values: '0x60'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="sync-ws-router-b:9464", kind="global", outcome="lost"}'
+        values: '0x60'
+      - series: 'maplespire_sync_router_http_requests_total{job="sync-ws-router", instance="sync-ws-router-b:9464", kind="global", outcome="cut"}'
+        values: '0x60'
+      - series: 'maplespire_sync_router_cell_full_total{job="sync-ws-router", instance="sync-ws-router-b:9464", cell="unlisted"}'
+        values: '0x60'
+      - series: 'maplespire_sync_router_unlisted_owners{job="sync-ws-router", instance="sync-ws-router-b:9464"}'
+        values: '0x60'
+      - series: 'maplespire_sync_cell_http_relays_total{job="maplespire-api", instance="api:3001"}'
+        values: '0+30x60'
+      - series: 'maplespire_sync_cell_http_relays_total{job="maplespire-api", instance="api-b:3001"}'
+        values: '0+30x60'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: SyncRouterDown
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: SyncRouterReplicaDown
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: SyncRouterTopologyDiverged
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: SyncRouterLoopSlow
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: SyncRouterLoopStalled
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: SyncRouterCellOut
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: SyncRouterNoCellReady
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: SyncRouterCellUnlisted
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: SyncRouterCellSaturated
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: SyncRouterHttpFailing
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: SyncCellInboundRelay
         exp_alerts: []
 
   # ===================================================================

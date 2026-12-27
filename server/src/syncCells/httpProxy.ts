@@ -12,9 +12,12 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import http, { type IncomingMessage, type ServerResponse } from 'node:http'
+import http, { type ClientRequest, type IncomingMessage, type ServerResponse } from 'node:http'
 import https from 'node:https'
+import type { MetricSample } from '../runtime/metrics.js'
 import { endEventStreamForShutdown, type InFlightHandlers, type LongLivedResponses } from '../httpShutdown.js'
+import { openOwnerExchange, ownerConnections, type OwnerConnections } from './ownerConnections.js'
+import { isReplayableRequest } from './routeClasses.js'
 import {
   DEFAULT_VERSION_PATH,
   DRAFT_CREATE_PATH,
@@ -84,8 +87,8 @@ export const REBUILT_JSON_BODY_PATHS = new Set([
  *     headers, so one connect bound and one header bound — see
  *     `CONNECT_DEADLINE_MS` and `ROUTED_WRITE_HEADER_DEADLINE_MS`.
  *
- *     Not solved here: a proxied write that times out is indistinguishable
- *     from a no-op for the caller, and a merge retried after it succeeded
+ *     Not solved here: a proxied write that times out may have run, which is
+ *     all the caller is told (`outcome: "unknown"`), and a merge retried after it succeeded
  *     answers 200 with an empty `versionId` (`draft/applyMerge.ts`). The
  *     industry answer is a client-supplied idempotency key and a stored result.
  *  3. PATH SPELLINGS. Express defaults `case sensitive routing` and `strict
@@ -281,8 +284,8 @@ export const CONNECT_DEADLINE_MS = 5_000
  *   load balancers may set a different idle timeout.)
  *
  * 45 s sits well above the first and below the second. What it does NOT do is
- * make a slow write safe: a proxied write that times out is indistinguishable
- * from a no-op for the caller, and the industry's answer to that is an
+ * make a slow write safe: a proxied write that times out may have run, which is
+ * all the caller is told (`fail` below), and the industry's answer to that is an
  * idempotency key, not a larger number.
  *
  * The bench's nginx does not enable replay of a POST already sent upstream.
@@ -298,7 +301,13 @@ export const CONNECT_DEADLINE_MS = 5_000
  */
 export const ROUTED_WRITE_HEADER_DEADLINE_MS = 45_000
 
-function fail(response: ProxyResponse, status = 503): void {
+/**
+ * `lost`: the request had a connection and no answer will come, so it may have
+ * run. For anything but a replayable read (`routeClasses.ts`) that is an unknown
+ * outcome, never "try again" — the words and statuses of the router:
+ * 502 for a cut, 504 for a deadline.
+ */
+function fail(response: ProxyResponse, lost?: 'cut' | 'deadline'): void {
   // `destroyed` as well as `headersSent`: the abort path below destroys the
   // response, and `setHeader`/`end` on a destroyed stream is a throw inside a
   // timer callback — an unhandled rejection with no request left to answer.
@@ -307,11 +316,26 @@ function fail(response: ProxyResponse, status = 503): void {
     response.destroy()
     return
   }
-  const body = JSON.stringify({ error: 'workspace owner unavailable', retryable: true })
-  response.statusCode = status
+  const body = JSON.stringify(lost
+    ? { error: 'the answer was lost', retryable: false, outcome: 'unknown' }
+    : { error: 'workspace owner unavailable', retryable: true })
+  response.statusCode = lost ? (lost === 'deadline' ? 504 : 502) : 503
   response.setHeader('Content-Type', 'application/json; charset=utf-8')
   response.setHeader('Content-Length', Buffer.byteLength(body))
   response.end(body)
+}
+
+let httpRelays = 0
+
+/** Behind a router that places HTTP requests nothing lands on the wrong cell:
+ * this then stays still, and moving says that something else reaches a cell. */
+export function syncCellHttpRelayMetricSamples(): MetricSample[] {
+  return [{
+    name: 'maplespire_sync_cell_http_relays_total',
+    help: 'Workspace HTTP requests that landed on this cell and were relayed to the owner of their workspace.',
+    type: 'counter',
+    values: [{ value: httpRelays }],
+  }]
 }
 
 /** Stream an already-authorized workspace HTTP request to its owning cell.
@@ -348,11 +372,15 @@ export function proxyWorkspaceHttpRequest(options: {
    * relay the client abandoned (the proxy destroys the upstream) is released,
    * never leaked. */
   inFlight?: InFlightHandlers
+  /** Overridable only so a test has its own. */
+  connections?: OwnerConnections
 }): Promise<boolean> {
+  httpRelays += 1
   const { request, response, advertiseUrl, sourceCellId } = options
   const timeoutMs = options.timeoutMs ?? 5_000
   const connectTimeoutMs = options.connectTimeoutMs ?? CONNECT_DEADLINE_MS
-  return new Promise((resolve) => {
+  const connections = options.connections ?? ownerConnections
+  return new Promise((resolve, reject) => {
     const target = targetUrl(advertiseUrl, request.originalUrl || request.url || '/')
     if (!target) {
       fail(response)
@@ -369,6 +397,10 @@ export function proxyWorkspaceHttpRequest(options: {
     delete headers[SYNC_HTTP_ROUTED_HEADER]
     headers.host = target.host
     headers[SYNC_HTTP_ROUTED_HEADER] = sourceCellId
+    // Whatever the method: only a body rebuilt below is sent. A length without
+    // its body would make the owner read the NEXT request of this connection,
+    // another user's, as that body.
+    delete headers['content-length']
     let serializedBody: string | undefined
     const mayCarryBody = request.method === 'POST' || request.method === 'PUT'
     if (mayCarryBody && rebuildsJsonBody(target.pathname)) {
@@ -380,83 +412,94 @@ export function proxyWorkspaceHttpRequest(options: {
       headers['content-type'] = 'application/json'
       headers['content-length'] = String(Buffer.byteLength(serializedBody))
     } else if (mayCarryBody) {
-      // Maintenance POSTs are bodyless; never forward their stale length.
-      delete headers['content-length']
+      // Maintenance POSTs are bodyless.
       delete headers['content-type']
     }
 
-    const transport = target.protocol === 'https:' ? https : http
-    const upstream = transport.request({
-      protocol: target.protocol,
-      hostname: target.hostname,
-      port: target.port || undefined,
-      method: request.method,
-      path: `${target.pathname}${target.search}`,
-      headers,
-      agent: false,
-    })
-    // Held until the upstream exchange closes: `close` fires once the
-    // response is consumed, on an error, and when the proxy destroys it.
+    const method = request.method ?? 'GET'
+    const replayable = isReplayableRequest(method, target.pathname)
+    // Held until the exchange with the owner is over, the wait for a
+    // connection included: response consumed, error, or destroyed by the proxy.
+    let relayOver = (): void => undefined
     if (options.inFlight) {
-      void options.inFlight.hold(request, new Promise<void>((relayOver) => upstream.once('close', () => relayOver())))
-        .catch(() => undefined)
+      void options.inFlight.hold(request, new Promise<void>((over) => { relayOver = over })).catch(() => undefined)
     }
 
     let settled = false
-    // TWO BOUNDS, AND A DISARM THAT EVERY TERMINAL PATH REACHES.
+    let bodyTimer: ReturnType<typeof setTimeout> | undefined
+    // TWO BOUNDS, AND A DISARM THAT EVERY TERMINAL PATH REACHES. The connect
+    // bound lives in `openOwnerExchange`, which clears it when the exchange ends.
     //
     // Every terminal path (`response`, `error`, `aborted`, `close`, expiry) must
-    // settle the promise and clear BOTH timers. Otherwise the executor's closure
+    // settle the promise and clear the header timer. Otherwise the executor's closure
     // — holding `serializedBody`, up to `express.json`'s 50 MB limit — stays
     // reachable for the whole deadline. `unref()` keeps a timer out of the exit
     // accounting; it does not release what the timer's closure retains.
-    const connectTimer = setTimeout(() => expire(), connectTimeoutMs)
-    const headerTimer = setTimeout(() => expire(), timeoutMs)
-    connectTimer.unref?.()
+    const headerTimer = setTimeout(() => expire('deadline'), timeoutMs)
     headerTimer.unref?.()
     const settle = (value: boolean) => {
       if (settled) return
       settled = true
-      clearTimeout(connectTimer)
       clearTimeout(headerTimer)
       serializedBody = undefined
       resolve(value)
     }
-    function expire(): void {
+    /** No answer will come. Read `sent` before the exchange is destroyed. */
+    function expire(how: 'cut' | 'deadline'): void {
       if (settled) return
+      const lost = exchange.sent && !replayable
       settle(false)
-      upstream.destroy()
-      fail(response)
+      exchange.destroy()
+      fail(response, lost ? how : undefined)
     }
 
-    upstream.once('socket', (socket) => {
-      // The connect bound answers "is the owner reachable", so it is cleared the
-      // moment the TCP (or TLS) connection is up, whatever the header bound
-      // still allows. `agent: false` above means a fresh socket per request, so
-      // `connecting` is the honest reading rather than a pooled leftover.
-      if (!socket.connecting) {
-        clearTimeout(connectTimer)
-        return
-      }
-      const connected = (): void => clearTimeout(connectTimer)
-      socket.once('connect', connected)
-      socket.once('secureConnect', connected)
+    const exchange = openOwnerExchange({
+      connections,
+      target,
+      lane: replayable ? 'read' : 'write',
+      connectMs: connectTimeoutMs,
+      create: (agent) => {
+        const upstream = (target.protocol === 'https:' ? https : http).request({
+          protocol: target.protocol,
+          hostname: target.hostname,
+          port: target.port || undefined,
+          method,
+          path: `${target.pathname}${target.search}`,
+          headers,
+          agent,
+        })
+        upstream.once('response', (upstreamResponse) => onResponse(upstream, upstreamResponse))
+        upstream.once('error', () => expire('cut'))
+        upstream.end(serializedBody)
+        return upstream
+      },
+      onCreateError: (error) => {
+        clearTimeout(headerTimer)
+        settled = true
+        reject(error)
+      },
+      // Not sent: `expire` finds it so.
+      onUnreachable: () => expire('deadline'),
+      onClose: () => {
+        clearTimeout(bodyTimer)
+        relayOver()
+      },
     })
 
     request.once('aborted', () => {
       settle(false)
-      upstream.destroy()
+      exchange.destroy()
     })
     response.once('close', () => {
-      if (!response.writableEnded) upstream.destroy()
+      // Not settled: still waiting its turn, though something else answered.
+      if (!settled || !response.writableEnded) exchange.destroy()
       settle(false)
     })
-    upstream.once('response', (upstreamResponse) => {
+    function onResponse(upstream: ClientRequest, upstreamResponse: IncomingMessage): void {
       if (settled) {
         upstreamResponse.destroy()
         return
       }
-      clearTimeout(connectTimer)
       clearTimeout(headerTimer)
       upstream.setTimeout(0)
       const eventStream = String(upstreamResponse.headers['content-type'] ?? '').includes('text/event-stream')
@@ -470,6 +513,12 @@ export function proxyWorkspaceHttpRequest(options: {
         endEventStreamForShutdown(response)
         settle(false)
         return
+      }
+      // A stream stays open as long as its page: it takes nobody's place.
+      if (eventStream) exchange.release()
+      else {
+        bodyTimer = setTimeout(() => exchange.release(), connections.bodyMs)
+        bodyTimer.unref?.()
       }
       response.statusCode = upstreamResponse.statusCode ?? 502
       if (upstreamResponse.statusMessage) response.statusMessage = upstreamResponse.statusMessage
@@ -494,13 +543,7 @@ export function proxyWorkspaceHttpRequest(options: {
       }
       upstreamResponse.pipe(response)
       settle(true)
-    })
-    upstream.once('error', () => {
-      if (settled) return
-      settle(false)
-      fail(response)
-    })
-    upstream.end(serializedBody)
+    }
   })
 }
 
@@ -567,6 +610,8 @@ export interface OwnerJsonRequest {
   timeoutMs?: number
   connectTimeoutMs?: number
   maxAnswerBytes?: number
+  /** Overridable only so a test has its own. */
+  connections?: OwnerConnections
 }
 
 export type OwnerJsonAnswer =
@@ -576,9 +621,10 @@ export type OwnerJsonAnswer =
    *  `malformed`, because a result the door never produced must not be handed
    *  to the model as one. */
   | { kind: 'answered'; status: number; route: string | null; body: unknown }
-  /** Never got a complete answer. `connection-error` is a connection that was
-   *  never established, so nothing was sent; `answer-cut` is one that dropped
-   *  after it was, so the owner may have applied the request. */
+  /** Never got a complete answer. `connection-error` and `connect-timeout`: the
+   *  request never had a connection, so nothing was sent — the second also says
+   *  that its turn did not come before the deadline. `answer-cut` and
+   *  `answer-timeout`: it had one, so the owner may have applied it. */
   | { kind: 'unreachable'; reason: 'bad-advertise-url' | 'connect-timeout' | 'answer-timeout' | 'connection-error' | 'answer-cut' }
   | { kind: 'malformed'; reason: 'not-json' | 'too-large' }
   | { kind: 'aborted'; reason: unknown }
@@ -594,7 +640,7 @@ export function requestWorkspaceOwnerJson(options: OwnerJsonRequest): Promise<Ow
   const target = targetUrl(options.advertiseUrl, options.path)
   if (!target) return Promise.resolve({ kind: 'unreachable', reason: 'bad-advertise-url' })
 
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const headers: Record<string, string> = {}
     for (const [name, value] of Object.entries(options.headers)) {
       const key = name.toLowerCase()
@@ -615,55 +661,57 @@ export function requestWorkspaceOwnerJson(options: OwnerJsonRequest): Promise<Ow
     headers['content-length'] = String(Buffer.byteLength(serializedBody))
     headers[SYNC_HTTP_ROUTED_HEADER] = options.sourceCellId
 
-    const transport = target.protocol === 'https:' ? https : http
-    const upstream = transport.request({
-      protocol: target.protocol,
-      hostname: target.hostname,
-      port: target.port || undefined,
-      method: 'POST',
-      path: `${target.pathname}${target.search}`,
-      headers,
-      agent: false,
-    })
-
     let settled = false
-    let connected = false
-    const connectTimer = setTimeout(() => finish({ kind: 'unreachable', reason: 'connect-timeout' }), connectTimeoutMs)
-    const answerTimer = setTimeout(() => finish({ kind: 'unreachable', reason: 'answer-timeout' }), timeoutMs)
-    connectTimer.unref?.()
+    const answerTimer = setTimeout(
+      () => finish({ kind: 'unreachable', reason: exchange.sent ? 'answer-timeout' : 'connect-timeout' }), timeoutMs)
     answerTimer.unref?.()
     const onAbort = (): void => finish({ kind: 'aborted', reason: signal?.reason })
     signal?.addEventListener('abort', onAbort, { once: true })
-    function finish(answer: OwnerJsonAnswer): void {
-      if (settled) return
+    const disarm = (): void => {
       settled = true
-      clearTimeout(connectTimer)
       clearTimeout(answerTimer)
       signal?.removeEventListener('abort', onAbort)
-      if (answer.kind !== 'answered') upstream.destroy()
+    }
+    function finish(answer: OwnerJsonAnswer): void {
+      if (settled) return
+      disarm()
+      if (answer.kind !== 'answered') exchange.destroy()
       resolve(answer)
     }
 
-    upstream.once('socket', (socket) => {
-      const onConnected = (): void => {
-        connected = true
-        clearTimeout(connectTimer)
-      }
-      if (!socket.connecting) {
-        onConnected()
-        return
-      }
-      // Over TLS nothing is sent before the handshake ends: a refused
-      // certificate is a connection that was never established.
-      socket.once(target.protocol === 'https:' ? 'secureConnect' : 'connect', onConnected)
+    const exchange = openOwnerExchange({
+      connections: options.connections ?? ownerConnections,
+      target,
+      lane: 'write',
+      connectMs: connectTimeoutMs,
+      create: (agent) => {
+        const upstream = (target.protocol === 'https:' ? https : http).request({
+          protocol: target.protocol,
+          hostname: target.hostname,
+          port: target.port || undefined,
+          method: 'POST',
+          path: `${target.pathname}${target.search}`,
+          headers,
+          agent,
+        })
+        upstream.once('error', () => finish({ kind: 'unreachable', reason: exchange.sent ? 'answer-cut' : 'connection-error' }))
+        upstream.once('response', onResponse)
+        upstream.end(serializedBody)
+        return upstream
+      },
+      onCreateError: (error) => {
+        disarm()
+        reject(error)
+      },
+      onUnreachable: () => finish({ kind: 'unreachable', reason: 'connect-timeout' }),
+      onClose: () => undefined,
     })
-    upstream.once('error', () => finish({ kind: 'unreachable', reason: connected ? 'answer-cut' : 'connection-error' }))
-    upstream.once('response', (response) => {
+
+    function onResponse(response: IncomingMessage): void {
       if (settled) {
         response.destroy()
         return
       }
-      clearTimeout(connectTimer)
       const chunks: Buffer[] = []
       let received = 0
       response.on('data', (chunk: Buffer) => {
@@ -702,7 +750,6 @@ export function requestWorkspaceOwnerJson(options: OwnerJsonRequest): Promise<Ow
           body,
         })
       })
-    })
-    upstream.end(serializedBody)
+    }
   })
 }

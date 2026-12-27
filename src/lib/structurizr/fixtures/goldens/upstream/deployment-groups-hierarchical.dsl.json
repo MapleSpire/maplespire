@@ -1,0 +1,249 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "deploymentNodes" : [ {
+      "containerInstances" : [ {
+        "containerId" : "3",
+        "deploymentGroups" : [ "Default" ],
+        "environment" : "WithoutDeploymentGroups",
+        "id" : "6",
+        "instanceId" : 1,
+        "properties" : { },
+        "relationships" : [ {
+          "description" : "Uses",
+          "destinationId" : "7",
+          "id" : "8",
+          "linkedRelationshipId" : "4",
+          "sourceId" : "6"
+        }, {
+          "description" : "Uses",
+          "destinationId" : "12",
+          "id" : "13",
+          "linkedRelationshipId" : "4",
+          "sourceId" : "6"
+        } ],
+        "tags" : "Container Instance"
+      }, {
+        "containerId" : "2",
+        "deploymentGroups" : [ "Default" ],
+        "environment" : "WithoutDeploymentGroups",
+        "id" : "7",
+        "instanceId" : 1,
+        "properties" : { },
+        "tags" : "Container Instance"
+      } ],
+      "environment" : "WithoutDeploymentGroups",
+      "id" : "5",
+      "instances" : "1",
+      "name" : "Server 1",
+      "properties" : { },
+      "tags" : "Element,Deployment Node"
+    }, {
+      "containerInstances" : [ {
+        "containerId" : "3",
+        "deploymentGroups" : [ "Default" ],
+        "environment" : "WithoutDeploymentGroups",
+        "id" : "10",
+        "instanceId" : 1,
+        "properties" : { },
+        "relationships" : [ {
+          "description" : "Uses",
+          "destinationId" : "7",
+          "id" : "11",
+          "linkedRelationshipId" : "4",
+          "sourceId" : "10"
+        }, {
+          "description" : "Uses",
+          "destinationId" : "12",
+          "id" : "14",
+          "linkedRelationshipId" : "4",
+          "sourceId" : "10"
+        } ],
+        "tags" : "Container Instance"
+      }, {
+        "containerId" : "2",
+        "deploymentGroups" : [ "Default" ],
+        "environment" : "WithoutDeploymentGroups",
+        "id" : "12",
+        "instanceId" : 1,
+        "properties" : { },
+        "tags" : "Container Instance"
+      } ],
+      "environment" : "WithoutDeploymentGroups",
+      "id" : "9",
+      "instances" : "1",
+      "name" : "Server 2",
+      "properties" : { },
+      "tags" : "Element,Deployment Node"
+    }, {
+      "containerInstances" : [ {
+        "containerId" : "3",
+        "deploymentGroups" : [ "Service Instance 1" ],
+        "environment" : "WithDeploymentGroups",
+        "id" : "16",
+        "instanceId" : 1,
+        "properties" : { },
+        "relationships" : [ {
+          "description" : "Uses",
+          "destinationId" : "17",
+          "id" : "18",
+          "linkedRelationshipId" : "4",
+          "sourceId" : "16"
+        } ],
+        "tags" : "Container Instance"
+      }, {
+        "containerId" : "2",
+        "deploymentGroups" : [ "Service Instance 1" ],
+        "environment" : "WithDeploymentGroups",
+        "id" : "17",
+        "instanceId" : 1,
+        "properties" : { },
+        "tags" : "Container Instance"
+      } ],
+      "environment" : "WithDeploymentGroups",
+      "id" : "15",
+      "instances" : "1",
+      "name" : "Server 1",
+      "properties" : { },
+      "tags" : "Element,Deployment Node"
+    }, {
+      "containerInstances" : [ {
+        "containerId" : "3",
+        "deploymentGroups" : [ "Service Instance 2" ],
+        "environment" : "WithDeploymentGroups",
+        "id" : "20",
+        "instanceId" : 1,
+        "properties" : { },
+        "relationships" : [ {
+          "description" : "Uses",
+          "destinationId" : "21",
+          "id" : "22",
+          "linkedRelationshipId" : "4",
+          "sourceId" : "20"
+        } ],
+        "tags" : "Container Instance"
+      }, {
+        "containerId" : "2",
+        "deploymentGroups" : [ "Service Instance 2" ],
+        "environment" : "WithDeploymentGroups",
+        "id" : "21",
+        "instanceId" : 1,
+        "properties" : { },
+        "tags" : "Container Instance"
+      } ],
+      "environment" : "WithDeploymentGroups",
+      "id" : "19",
+      "instances" : "1",
+      "name" : "Server 2",
+      "properties" : { },
+      "tags" : "Element,Deployment Node"
+    }, {
+      "containerInstances" : [ {
+        "containerId" : "3",
+        "deploymentGroups" : [ "Service Instance 1" ],
+        "environment" : "WithDeploymentGroupsAgain",
+        "id" : "24",
+        "instanceId" : 1,
+        "properties" : { },
+        "relationships" : [ {
+          "description" : "Uses",
+          "destinationId" : "25",
+          "id" : "26",
+          "linkedRelationshipId" : "4",
+          "sourceId" : "24"
+        } ],
+        "tags" : "Container Instance"
+      }, {
+        "containerId" : "2",
+        "deploymentGroups" : [ "Service Instance 1" ],
+        "environment" : "WithDeploymentGroupsAgain",
+        "id" : "25",
+        "instanceId" : 1,
+        "properties" : { },
+        "tags" : "Container Instance"
+      } ],
+      "environment" : "WithDeploymentGroupsAgain",
+      "id" : "23",
+      "instances" : "1",
+      "name" : "Server 1",
+      "properties" : { },
+      "tags" : "Element,Deployment Node"
+    }, {
+      "containerInstances" : [ {
+        "containerId" : "3",
+        "deploymentGroups" : [ "Service Instance 2" ],
+        "environment" : "WithDeploymentGroupsAgain",
+        "id" : "28",
+        "instanceId" : 1,
+        "properties" : { },
+        "relationships" : [ {
+          "description" : "Uses",
+          "destinationId" : "29",
+          "id" : "30",
+          "linkedRelationshipId" : "4",
+          "sourceId" : "28"
+        } ],
+        "tags" : "Container Instance"
+      }, {
+        "containerId" : "2",
+        "deploymentGroups" : [ "Service Instance 2" ],
+        "environment" : "WithDeploymentGroupsAgain",
+        "id" : "29",
+        "instanceId" : 1,
+        "properties" : { },
+        "tags" : "Container Instance"
+      } ],
+      "environment" : "WithDeploymentGroupsAgain",
+      "id" : "27",
+      "instances" : "1",
+      "name" : "Server 2",
+      "properties" : { },
+      "tags" : "Element,Deployment Node"
+    } ],
+    "softwareSystems" : [ {
+      "containers" : [ {
+        "documentation" : { },
+        "id" : "2",
+        "name" : "DB",
+        "properties" : {
+          "structurizr.dsl.identifier" : "softwareSystem.database"
+        },
+        "tags" : "Element,Container"
+      }, {
+        "documentation" : { },
+        "id" : "3",
+        "name" : "API",
+        "properties" : {
+          "structurizr.dsl.identifier" : "softwareSystem.api"
+        },
+        "relationships" : [ {
+          "description" : "Uses",
+          "destinationId" : "2",
+          "id" : "4",
+          "sourceId" : "3",
+          "tags" : "Relationship"
+        } ],
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "1",
+      "name" : "Software System",
+      "properties" : {
+        "structurizr.dsl.identifier" : "softwareSystem"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

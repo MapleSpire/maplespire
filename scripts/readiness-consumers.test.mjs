@@ -27,8 +27,8 @@ const sources = Object.fromEntries(await Promise.all(Object.entries(paths)
   .map(async ([key, path]) => [key, (await readFile(new URL(path, import.meta.url), 'utf8')).replace(/\r\n/g, '\n')])))
 const compose = inspectComposeReadiness(sources.compose, sources.redis)
 
-test('an earlier change: Compose resolves both cell anchors and the router, with the shipped 1500 ms ceiling', () => {
-  assert.deepEqual(compose.map(({ name }) => name), ['api', 'api-b', 'sync-ws-router'])
+test('Compose resolves both cell anchors and the two routers, with the shipped 1500 ms ceiling', () => {
+  assert.deepEqual(compose.map(({ name }) => name), ['api', 'api-b', 'sync-ws-router', 'sync-ws-router-b'])
   assertDeliveredRedisBounds(compose)
   assertReadinessMargins(compose)
 })
@@ -42,12 +42,12 @@ function replaceOnce(source, before, after) {
 }
 
 for (const key of ['REDIS_COMMAND_TIMEOUT_MS', 'REDIS_RENDER_CACHE_COMMAND_TIMEOUT_MS']) {
-  test(`negative control: Compose shared ${key}=3000 reaches both cells but not the router`, () => {
+  test(`negative control: Compose shared ${key}=3000 reaches both cells but not the routers`, () => {
     assertReadinessMargins(compose)
     const changed = replaceOnce(sources.compose, 'x-api-environment: &api-environment\n',
       `x-api-environment: &api-environment\n  ${key}: "3000"\n`)
     const probes = inspectComposeReadiness(changed, sources.redis)
-    assert.deepEqual(probes.map((probe) => probe.bounds[key]), [3000, 3000, 1500])
+    assert.deepEqual(probes.map((probe) => probe.bounds[key]), [3000, 3000, 1500, 1500])
     assert.throws(() => assertReadinessMargins(probes), /5000 ms must be >= 2 × 3000 ms/)
   })
 
@@ -58,7 +58,7 @@ for (const key of ['REDIS_COMMAND_TIMEOUT_MS', 'REDIS_RENDER_CACHE_COMMAND_TIMEO
     const changed = replaceOnce(anchored, '      SYNC_CELL_ID: maplespire-home-b',
       `      ${key}: "3000"\n      SYNC_CELL_ID: maplespire-home-b`)
     const probes = inspectComposeReadiness(changed, sources.redis)
-    assert.deepEqual(probes.map((probe) => probe.bounds[key]), [1000, 3000, 1500])
+    assert.deepEqual(probes.map((probe) => probe.bounds[key]), [1000, 3000, 1500, 1500])
     assert.throws(() => assertReadinessMargins(probes), /compose-healthcheck api-b:.*5000 ms must be >= 2 × 3000 ms/)
   })
 
@@ -66,7 +66,7 @@ for (const key of ['REDIS_COMMAND_TIMEOUT_MS', 'REDIS_RENDER_CACHE_COMMAND_TIMEO
     assertReadinessMargins(compose)
     const changed = replaceOnce(sources.compose, '      PORT: "3010"', `      ${key}: "3000"\n      PORT: "3010"`)
     const probes = inspectComposeReadiness(changed, sources.redis)
-    assert.deepEqual(probes.map((probe) => probe.bounds[key]), [1500, 1500, 3000])
+    assert.deepEqual(probes.map((probe) => probe.bounds[key]), [1500, 1500, 3000, 3000])
     assert.throws(() => assertReadinessMargins(probes), /compose-healthcheck sync-ws-router:.*5000 ms must be >= 2 × 3000 ms/)
   })
 

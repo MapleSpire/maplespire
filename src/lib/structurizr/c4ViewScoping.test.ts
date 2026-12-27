@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-// Regression: a user imported fixtures/saoe.dsl (their real workspace) and
+// Regression: a user imported fixtures/pret.dsl (their workspace, with invented names) and
 // reported the views did not follow C4. On the component view of "Oracle Form"
 // the person "Employé" was drawn although nothing connects it to a component,
 // together with its edge to "fichiers Excels, PDF, Words" (a container of
@@ -22,14 +22,14 @@
 import { describe, expect, it } from 'vitest'
 import { parseWorkspace } from './parser'
 import { mapWorkspace } from './mapper'
-import saoe from './fixtures/saoe.dsl?raw'
+import pret from './fixtures/pret.dsl?raw'
 import bigBankJson from './fixtures/json/big-bank-plc.json?raw'
 import { parseWorkspaceJson } from './json/parse'
 import { mapWorkspace as mapJsonWorkspace } from './json/mapWorkspace'
 import { DEFAULT_SHAPE_SIZE } from '../shapeDefaults'
 
 let n = 0
-const m = mapWorkspace(parseWorkspace(saoe), { idFactory: () => `id${++n}` })
+const m = mapWorkspace(parseWorkspace(pret), { idFactory: () => `id${++n}` })
 const byName = (name: string) => {
   const found = m.objects.filter((o) => o.name === name)
   expect(found, name).toHaveLength(1)
@@ -54,10 +54,10 @@ describe('C4 view scoping — component view (VuesDesFormulairesOracle)', () => 
   })
 
   it("draws another system's container as its software system", () => {
-    // `files -> activitybModule`: files lives in ssinsp, so the view draws ssinsp.
+    // `files -> activitybModule`: files lives in ssexpo, so the view draws ssexpo.
     const shown = names('VuesDesFormulairesOracle')
     expect(shown).not.toContain('fichiers Excels, PDF, Words')
-    expect(shown).toContain("Système d'inspections en dehors de GAE")
+    expect(shown).toContain("Système d'expositions en dehors de FIC")
   })
 
   it('keeps every component of the focal, inside the boundary', () => {
@@ -83,23 +83,23 @@ describe('C4 view scoping — component view (VuesDesFormulairesOracle)', () => 
 
 describe('C4 view scoping — context and container views', () => {
   it('a context view rolls container-level relationships up to their systems', () => {
-    // Before: only Employé and Système GAE — `of -> repprivate`, `scripts -> db`
-    // and `files -> activitybModule` connect GAE to three systems, all missing.
-    expect(names('DiagramContextGAE')).toEqual(
+    // Before: only Employé and Système FIC — `of -> repprivate`, `scripts -> db`
+    // and `files -> activitybModule` connect FIC to three systems, all missing.
+    expect(names('DiagramContextFIC')).toEqual(
       [
         'Employé',
-        "Système d'inspections en dehors de GAE",
-        "Système d'échantillonnage en dehors de GAE",
+        "Système d'expositions en dehors de FIC",
+        "Système d'interclassement en dehors de FIC",
         'Système de répertoires partagés G',
-        'Système GAE',
+        'Système FIC',
       ].sort(),
     )
   })
 
   it('a container view draws other systems, never their containers', () => {
-    const shown = names('SAOEPermitContainers')
+    const shown = names('PRETTicketContainers')
     expect(shown).toContain('AWS Infrastructure')
-    expect(shown).toContain('Microsoft Power Platform SAOE')
+    expect(shown).toContain('Microsoft Power Platform PRET')
     for (const container of ['AWS Queue Service', 'AWS Step function', 'Dataverse', 'Power Automate Flows']) {
       expect(shown).not.toContain(container)
     }
@@ -107,18 +107,18 @@ describe('C4 view scoping — context and container views', () => {
 
   it('honours `exclude <identifier>`', () => {
     // `container powerPlatformSystem "FSContainers" { include * exclude fsMobile }`
-    expect(names('FSContainers')).not.toContain("Application mobile d'inspection")
+    expect(names('FSContainers')).not.toContain("Application mobile d'exposition")
     const d = view('FSContainers')
     const boundary = m.groups.find((g) => g.id === d.groupIds[0])!
-    expect(boundary.objectIds).not.toContain(byName("Application mobile d'inspection").id)
+    expect(boundary.objectIds).not.toContain(byName("Application mobile d'exposition").id)
   })
 
   it('a component view draws containers of the same system as containers', () => {
     const shown = names('DataverseComponents')
     expect(shown).toContain('Power Automate Flows')
-    expect(shown).toContain('SAOE Gestion Web')
+    expect(shown).toContain('PRET Gestion Web')
     // Their components are not on a component view of another container.
-    expect(shown).not.toContain('REQ Sync Flow')
+    expect(shown).not.toContain('CAT Sync Flow')
     expect(shown).not.toContain('Offline Database')
   })
 })

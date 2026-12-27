@@ -271,7 +271,10 @@ function verifyDrainLog(service) {
   }
   const cellDrained = [...logs.matchAll(/"drainedSockets":(\d+)/g)]
     .reduce((total, match) => total + Number(match[1]), 0)
-  const routerClosed = [...logsFor('sync-ws-router').matchAll(/"closedTunnels":(\d+)/g)]
+  // Either router may hold the tunnel. In Kubernetes they are one Deployment, and
+  // `kubectl logs` of a Deployment reads ONE of its pods.
+  const routers = runtime ? ['sync-ws-router'] : ['sync-ws-router', 'sync-ws-router-b']
+  const routerClosed = [...routers.map((name) => logsFor(name)).join('\n').matchAll(/"closedTunnels":(\d+)/g)]
     .reduce((total, match) => total + Number(match[1]), 0)
   if (cellDrained + routerClosed < 1) {
     throw new Error(

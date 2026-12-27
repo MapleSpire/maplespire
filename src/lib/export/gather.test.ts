@@ -250,6 +250,16 @@ describe('gatherExportBundle — landscape scope', () => {
     expect(Object.keys(other?.layouts ?? {})).toEqual(['o6'])
   })
 
+  it('gives each diagram the routes of its lines, direct and derived', async () => {
+    shardedWorkspace()
+    findDiagramHandle.mockResolvedValue(handleOf({
+      ...OTHER_DOC, 'route:c5': { fromAnchor: 2 }, 'route3d:c5': { fromAnchor3d: 3 }, lowerRouting: { 'o6→o7': { toAnchor: 4 } },
+    }))
+    const other = (await gatherExportBundle('landscape')).diagrams.find((d) => d.id === OTHER_STUB.id)
+    expect(other?.lowerRouting).toEqual({ c5: { fromAnchor: 2, fromAnchor3d: 3 }, 'o6→o7': { toAnchor: 4 } })
+    expect(Object.keys(other ?? {}).filter((key) => key.startsWith('route'))).toEqual([])
+  })
+
   it('pages the read model for the ACTIVE workspace when there are no shards', async () => {
     // Monolith topology whose document never materialised: the server read model is
     // the fallback — but the request has to say WHICH workspace, or it answers for

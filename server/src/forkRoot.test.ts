@@ -627,7 +627,7 @@ describe('forkRoot — under a fenced scope', () => {
     resetServerCreationPlacementForTest()
     uninstall = installBootstrapOwnership({
       required: () => true,
-      current: () => ({ enabled: true, owns: () => true, fencingToken: () => '7' }),
+      current: () => ({ enabled: true, owns: () => true, ownsPartition: () => true, fencingToken: () => '7' }),
     })
   })
   afterEach(() => {

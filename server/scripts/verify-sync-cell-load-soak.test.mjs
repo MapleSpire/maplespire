@@ -199,8 +199,8 @@ function postureOwnership() {
     processBootIdBefore: `00000000-0000-4000-8000-00000000000${index}`,
     processBootIdAfter: `00000000-0000-4000-8000-00000000000${index}`,
     ownership: {
-      cellId: service, topologyGeneration: 'test-posture.ce1461953e2b8ac2', partitionCount: 2,
-      configuredGeneration: 'test-posture', effectiveGeneration: 'test-posture.ce1461953e2b8ac2',
+      cellId: service, topologyGeneration: 'test-posture.e49bb6c60e8bf816', partitionCount: 2,
+      configuredGeneration: 'test-posture', effectiveGeneration: 'test-posture.e49bb6c60e8bf816',
       ready: index < 2, partitionReady: index < 2, partitionIndex: index < 2 ? index : null,
       partitionLossCount: 0,
     },
@@ -221,9 +221,9 @@ function postureConfig(overrides = {}) {
 const AP1_TOPOLOGY = {
   partitionCount: 2,
   configuredGeneration: 'test-posture',
-  effectiveGeneration: 'test-posture.ce1461953e2b8ac2',
-  topologyGeneration: 'test-posture.ce1461953e2b8ac2',
-  mappingFingerprint: 'ce1461953e2b8ac2',
+  effectiveGeneration: 'test-posture.e49bb6c60e8bf816',
+  topologyGeneration: 'test-posture.e49bb6c60e8bf816',
+  mappingFingerprint: 'e49bb6c60e8bf816',
 }
 
 function topologyBuildFixture() {
@@ -308,7 +308,7 @@ async function calibrationStageFixture(change = {}) {
   let captured, published, childDirectory, measurement
   const stage = await runIsolatedCalibrationStage({
     env: { ...process.env, SYNC_FAILOVER_PROJECT: 'qa-main' }, image: 'sha256:' + 'c'.repeat(64), posture: 'shipped',
-    services: ['postgres', 'redis', 'redis-render-cache', 'sync-cell-a', 'sync-cell-b', 'sync-cell-c', 'sync-ws-router', 'router'],
+    services: ['postgres', 'redis', 'redis-render-cache', 'sync-cell-a', 'sync-cell-b', 'sync-cell-c', 'sync-ws-router', 'sync-ws-router-b', 'router'],
     census: (project, env, watched) => {
       calls.push(['census', project, watched])
       if (change.collision && calls.length === 1) return { containers: ['foreign'], volumes: [], networks: [] }
@@ -3001,13 +3001,13 @@ out('IMG_FAIL', imageIdentity({}, fake({ [inspect]: new Error('No such image') }
   assert.deepEqual(line('AUTO '), { workerProcesses: 'auto', workerRlimitNofile: null, workerConnections: '1024' })
 
   // (3) The image the runner inspects is the one the compose file builds, and
-  // BOTH build blocks (one tag) stamp it with the tree revision the runner
+  // the THREE build blocks (one tag) stamp it with the tree revision the runner
   // hands them; the inspect format reads that stamp back.
   const label = line('LABEL ')
   assert.equal(label, 'org.opencontainers.image.revision')
   assert.ok(compose.includes(`image: ${line('IMAGE ')}`), 'API_IMAGE must be the compose file\'s image: line')
   const stamp = `${label}: "${'$'}{SYNC_FAILOVER_IMAGE_REVISION:-unlabelled}"`
-  assert.equal(compose.split(stamp).length - 1, 2, 'both build blocks must stamp the same label')
+  assert.equal(compose.split(stamp).length - 1, 3, 'the three build blocks must stamp the same label')
   assert.equal(line('FORMAT '), `{{.Created}} {{.Id}} {{index .Config.Labels "${label}"}}`)
   const benchSource = readFileSync(benchPath, 'utf8')
   assert.match(benchSource, /if \(build\) env\.SYNC_FAILOVER_IMAGE_REVISION = identity\.commit \?\? 'unknown'/)
@@ -3092,7 +3092,7 @@ test('B5.17: shutdownRepo is BOUNDED — a shutdown that never settles is abando
   await shutdownRepo(failing, 50) // swallowed: a finally-site cleanup must not mask the primary error
 })
 
-test('an earlier change wiring: the bench frontend addresses the WebSocket router and the HTTP router at the ports THOSE services listen on, derived from their own blocks', () => {
+test('an earlier change wiring: the bench frontend addresses the routers at the ports THOSE services listen on, derived from their own blocks', () => {
   // A wrong port here (e.g. the image default 3001, which is a cell's port)
   // makes nginx answer every `/automerge` upgrade with 502, and the app reports
   // « Document … is unavailable » — easily misread as a data problem. Every
@@ -3113,26 +3113,26 @@ test('an earlier change wiring: the bench frontend addresses the WebSocket route
   }
   const frontend = serviceBlock('frontend')
 
-  // WebSocket side: the owner-aware router, at the port it is told to listen on.
-  const wsHost = envOf(frontend, 'SYNC_WS_HOST')
-  const wsPort = envOf(frontend, 'SYNC_WS_PORT')
-  assert.equal(wsHost, 'sync-ws-router', 'the /automerge upgrade must reach the OWNER-AWARE router, not a cell or the plain HTTP router')
-  const wsRouter = serviceBlock(wsHost)
-  assert.equal(wsPort, envOf(wsRouter, 'PORT'), `the frontend addresses ${wsHost} on ${wsPort}, but that service listens on PORT ${envOf(wsRouter, 'PORT')}`)
+  // Both sides go to the routers, each at the port it is told to listen on.
+  const upstreams = envOf(frontend, 'SYNC_ROUTER_UPSTREAMS').split(' ')
+  assert.deepEqual(upstreams.map((entry) => entry.split(':')[0]), ['sync-ws-router', 'sync-ws-router-b'], 'every door must reach the OWNER-AWARE routers, not a cell or the plain HTTP router')
+  const wsRouter = serviceBlock('sync-ws-router')
+  const wsPort = envOf(wsRouter, 'PORT')
+  assert.match(serviceBlock('sync-ws-router-b'), /^ {4}environment: \*sync-router-environment$/m, 'the second router listens where the first one does')
   assert.match(wsRouter, new RegExp(`127\\.0\\.0\\.1:${wsPort}/api/ready`), 'the ws-router healthcheck probes the same port')
-  assert.match(routerConf, new RegExp(`^\\s+server ${wsHost}:${wsPort}\\b`, 'm'), 'the HTTP router tunnels upgrades to the same host:port')
+  for (const entry of upstreams) {
+    assert.equal(entry.split(':')[1], wsPort, `the frontend addresses ${entry}, but that service listens on PORT ${wsPort}`)
+    assert.match(routerConf, new RegExp(`^\\s+server ${entry}\\b`, 'm'), 'the HTTP router sends to the same host:port')
+  }
   // The image default that survived the 09-04 fix is a CELL's container port —
   // read from the cell's own published mapping, not restated.
   const cellPort = serviceBlock('sync-cell-a').match(/:\$\{SYNC_FAILOVER_CELL_A_PORT:-\d+\}:(\d+)"/)?.[1]
   assert.ok(cellPort, 'cell A publishes a container port')
   assert.notEqual(wsPort, cellPort, 'the WebSocket port must not be a cell port')
 
-  // HTTP side: the plain router, at the container port its published mapping and its nginx `listen` agree on.
-  const httpHost = envOf(frontend, 'BACKEND_HOST')
-  const httpPort = envOf(frontend, 'BACKEND_PORT')
-  assert.equal(httpHost, 'router')
-  const router = serviceBlock(httpHost)
-  assert.match(router, new RegExp(`:\\$\\{SYNC_FAILOVER_ROUTER_PORT:-\\d+\\}:${httpPort}"`), `router publishes container port ${httpPort}`)
+  // The plain router: the container port its published mapping and its nginx `listen` agree on.
+  const httpPort = serviceBlock('router').match(/:\$\{SYNC_FAILOVER_ROUTER_PORT:-\d+\}:(\d+)"/)?.[1]
+  assert.ok(httpPort, 'router publishes a container port')
   assert.match(routerConf, new RegExp(`^\\s+listen ${httpPort};`, 'm'), `router nginx listens on ${httpPort}`)
 })
 
@@ -3154,7 +3154,7 @@ test('T-G1b4 wiring: every /api/ready healthcheck on the bench waits at least tw
   assert.ok(Number.isInteger(defaultTimeoutMs) && defaultTimeoutMs > 0, 'redis.ts declares the default command timeout')
   const renderCacheTimeoutMs = Number(compose.match(/^\s+REDIS_RENDER_CACHE_COMMAND_TIMEOUT_MS:\s*"(?:\$\{[^}]+:-)?(\d+)(?:\})?"/m)?.[1] ?? defaultTimeoutMs)
   const commandTimeoutMs = Math.max(criticalTimeoutMs, renderCacheTimeoutMs)
-  const healthchecks = [...compose.matchAll(/healthcheck:\n((?:\s{6,}.*\n)+)/g)].map((m) => m[1])
+  const healthchecks = [...compose.matchAll(/healthcheck:(?: &[\w-]+)?\n((?:\s{6,}.*\n)+)/g)].map((m) => m[1])
     .filter((block) => /\/api\/ready/.test(block))
   assert.ok(healthchecks.length >= 2, `expected the cell and ws-router /api/ready healthchecks, found ${healthchecks.length}`)
   for (const block of healthchecks) {
@@ -3173,8 +3173,8 @@ test('T-G1b4 wiring: every /api/ready healthcheck on the bench waits at least tw
 
 const topologyExpected = {
   partitionCount: 2, configuredGeneration: 'test-posture',
-  effectiveGeneration: 'test-posture.ce1461953e2b8ac2',
-  topologyGeneration: 'test-posture.ce1461953e2b8ac2', mappingFingerprint: 'ce1461953e2b8ac2',
+  effectiveGeneration: 'test-posture.e49bb6c60e8bf816',
+  topologyGeneration: 'test-posture.e49bb6c60e8bf816', mappingFingerprint: 'e49bb6c60e8bf816',
 }
 const topologyEnvironment = {
   SYNC_CELL_TOPOLOGY_GENERATION: ' Test-Posture ', SYNC_CELL_PARTITION_COUNT: '2', SYNC_CELL_MULTI_PARTITION: 'on',
@@ -3263,7 +3263,7 @@ test('B3d2 compiled probe is executable Node code and reads its own module bytes
     mkdirSync(resolve(directory, 'dist/syncCells'), { recursive: true })
     writeFileSync(resolve(directory, 'package.json'), JSON.stringify({ type: 'module' }))
     writeFileSync(resolve(directory, 'dist/syncCells/assignment.js'),
-      'export const MAPPING_FINGERPRINT = "ce1461953e2b8ac2";\n'
+      'const MAPPING_FINGERPRINT = "e49bb6c60e8bf816"; export const mappingFingerprintFor = () => MAPPING_FINGERPRINT;\n'
       + 'export function syncCellPartitionConfig(env) { const configuredGeneration = env.SYNC_CELL_TOPOLOGY_GENERATION.trim().toLowerCase(); '
       + 'const effectiveGeneration = configuredGeneration + "." + MAPPING_FINGERPRINT; '
       + 'return { configuredGeneration, effectiveGeneration, topologyGeneration: effectiveGeneration, partitionCount: Number(env.SYNC_CELL_PARTITION_COUNT) }; }\n')

@@ -15,6 +15,7 @@
 import type { Express } from 'express'
 import type { Repo } from '@automerge/automerge-repo'
 import type { Pool } from 'pg'
+import { startOperationPruning } from './core/operations.js'
 import { ensureAiSchema } from './core/schema.js'
 import { withMigrationLock } from '../db/migrations.js'
 import { registerAiHttpRoutes } from './adapters/httpRoutes.js'
@@ -59,5 +60,6 @@ export async function registerAiFeature(
   registerAdminTechnologyAiRoutes(app, { pool: deps.pool })
   registerMcpHttpRoutes(app, routeDeps)
   registerMcpOAuthRoutes(app)
+  startOperationPruning(deps.pool)
   console.log('[ai] AI Assist registered: /api/ai/*, /mcp (+ OAuth), org config at /api/orgs/:orgId/ai-config')
 }

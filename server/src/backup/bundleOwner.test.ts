@@ -132,7 +132,8 @@ describe('readBundleOwner / writeBundleOwner', () => {
     }
   })
 
-  it('writes the claim file 0600', async () => {
+  // Windows keeps no owner/group/other mode bits: `stat` answers 0o666 whatever was asked.
+  it.skipIf(process.platform === 'win32')('writes the claim file 0600', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'maplespire-owner-'))
     try {
       await writeBundleOwner(dir, 'cli')

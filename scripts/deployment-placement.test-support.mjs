@@ -28,7 +28,7 @@ export function registerDeploymentPlacementTests(test) {
     const { inventory, resolved } = assertCommittedPlacementPosture()
     assert.deepEqual(inventory.compose, [...COMPOSE_RECIPES].sort())
     assert.deepEqual(Object.keys(resolved.get('compose.maplespire.yml').services)
-      .filter(name => ['api', 'api-b', 'sync-ws-router'].includes(name)).sort(), ['api', 'api-b', 'sync-ws-router'])
+      .filter(name => ['api', 'api-b', 'sync-ws-router', 'sync-ws-router-b'].includes(name)).sort(), ['api', 'api-b', 'sync-ws-router', 'sync-ws-router-b'])
     // The external env_file is optional, and Compose v2 drops an optional file
     // that is absent (a fresh checkout, CI) from its output, so the committed
     // declaration is checked in the source as well as in the resolution.

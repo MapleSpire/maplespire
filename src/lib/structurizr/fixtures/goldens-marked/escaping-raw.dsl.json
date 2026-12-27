@@ -1,0 +1,112 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "softwareSystems" : [ {
+      "description" : "a\\\\b",
+      "documentation" : { },
+      "id" : "1",
+      "name" : "Doubled backslash",
+      "properties" : {
+        "structurizr.dsl.identifier" : "doubled",
+        "maplespire.at.0" : "escaping-raw.dsl:5"
+      },
+      "relationships" : [ {
+        "description" : "Uses",
+        "destinationId" : "2",
+        "id" : "9",
+        "properties" : {
+          "maplespire.at.8" : "escaping-raw.dsl:31"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship,Async,Extra",
+        "technology" : "HTTP",
+        "url" : "https://example.com"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:\new",
+      "documentation" : { },
+      "id" : "2",
+      "name" : "Backslash n",
+      "properties" : {
+        "structurizr.dsl.identifier" : "windows",
+        "maplespire.at.1" : "escaping-raw.dsl:6"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "say \"hi\"",
+      "documentation" : { },
+      "id" : "3",
+      "name" : "Quotes",
+      "properties" : {
+        "structurizr.dsl.identifier" : "quoted",
+        "maplespire.at.2" : "escaping-raw.dsl:7"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//",
+      "documentation" : { },
+      "id" : "4",
+      "name" : "Not a comment",
+      "properties" : {
+        "structurizr.dsl.identifier" : "trailing",
+        "maplespire.at.3" : "escaping-raw.dsl:8"
+      },
+      "tags" : "Element,Software System,note"
+    }, {
+      "description" : "uses #tags",
+      "documentation" : { },
+      "id" : "5",
+      "name" : "C# service",
+      "properties" : {
+        "structurizr.dsl.identifier" : "hash",
+        "maplespire.at.4" : "escaping-raw.dsl:9"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "Team A and ${UNKNOWN}",
+      "documentation" : { },
+      "id" : "6",
+      "name" : "Constant",
+      "properties" : {
+        "structurizr.dsl.identifier" : "constant",
+        "maplespire.at.5" : "escaping-raw.dsl:10"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "over lines",
+      "documentation" : { },
+      "id" : "7",
+      "name" : "Continued",
+      "properties" : {
+        "structurizr.dsl.identifier" : "joined",
+        "maplespire.at.6" : "escaping-raw.dsl:11"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "First \"line\"\n  indented, with \\ and C:\new\n\nlast",
+      "documentation" : { },
+      "id" : "8",
+      "name" : "Text block",
+      "properties" : {
+        "structurizr.dsl.identifier" : "block",
+        "maplespire.at.7" : "escaping-raw.dsl:15",
+        "key with spaces" : "value",
+        "bare" : "word"
+      },
+      "tags" : "Element,Software System,One,Two,Three"
+    } ]
+  },
+  "name" : "Escapes",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

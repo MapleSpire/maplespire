@@ -1,0 +1,300 @@
+{
+  "configuration" : { },
+  "description" : "This is a simple (incomplete) example C4 model based upon the financial risk system architecture kata, which can be found at http://bit.ly/sa4d-risksystem",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "description" : "A regular business user.",
+      "id" : "1",
+      "name" : "Business User",
+      "properties" : {
+        "structurizr.dsl.identifier" : "businessUser",
+        "maplespire.at.0" : "upstream/financial-risk-system.dsl:4"
+      },
+      "relationships" : [ {
+        "description" : "Views reports using",
+        "destinationId" : "3",
+        "id" : "10",
+        "properties" : {
+          "maplespire.at.9" : "upstream/financial-risk-system.dsl:15"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Person"
+    }, {
+      "description" : "A regular business user who can also configure the parameters used in the risk calculations.",
+      "id" : "2",
+      "name" : "Configuration User",
+      "properties" : {
+        "structurizr.dsl.identifier" : "configurationUser",
+        "maplespire.at.1" : "upstream/financial-risk-system.dsl:5"
+      },
+      "relationships" : [ {
+        "description" : "Configures parameters using",
+        "destinationId" : "3",
+        "id" : "14",
+        "properties" : {
+          "maplespire.at.13" : "upstream/financial-risk-system.dsl:19"
+        },
+        "sourceId" : "2",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Person"
+    } ],
+    "softwareSystems" : [ {
+      "description" : "Calculates the bank's exposure to risk for product X.",
+      "documentation" : { },
+      "id" : "3",
+      "name" : "Financial Risk System",
+      "properties" : {
+        "structurizr.dsl.identifier" : "financialRiskSystem",
+        "maplespire.at.2" : "upstream/financial-risk-system.dsl:7"
+      },
+      "relationships" : [ {
+        "description" : "Gets trade data from",
+        "destinationId" : "4",
+        "id" : "11",
+        "properties" : {
+          "maplespire.at.10" : "upstream/financial-risk-system.dsl:16"
+        },
+        "sourceId" : "3",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Gets counterparty data from",
+        "destinationId" : "5",
+        "id" : "12",
+        "properties" : {
+          "maplespire.at.11" : "upstream/financial-risk-system.dsl:17"
+        },
+        "sourceId" : "3",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Gets counterparty data from",
+        "destinationId" : "6",
+        "id" : "13",
+        "properties" : {
+          "maplespire.at.12" : "upstream/financial-risk-system.dsl:18"
+        },
+        "sourceId" : "3",
+        "tags" : "Relationship,Future State"
+      }, {
+        "description" : "Sends a notification that a report is ready to",
+        "destinationId" : "7",
+        "id" : "15",
+        "properties" : {
+          "maplespire.at.14" : "upstream/financial-risk-system.dsl:20"
+        },
+        "sourceId" : "3",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Sends critical failure alerts to",
+        "destinationId" : "8",
+        "id" : "17",
+        "properties" : {
+          "maplespire.at.16" : "upstream/financial-risk-system.dsl:22"
+        },
+        "sourceId" : "3",
+        "tags" : "Relationship,Asynchronous,Alert",
+        "technology" : "SNMP"
+      }, {
+        "description" : "Uses for user authentication and authorisation",
+        "destinationId" : "9",
+        "id" : "18",
+        "properties" : {
+          "maplespire.at.17" : "upstream/financial-risk-system.dsl:23"
+        },
+        "sourceId" : "3",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Software System,Financial Risk System"
+    }, {
+      "description" : "The system of record for trades of type X.",
+      "documentation" : { },
+      "id" : "4",
+      "name" : "Trade Data System",
+      "properties" : {
+        "structurizr.dsl.identifier" : "tradeDataSystem",
+        "maplespire.at.3" : "upstream/financial-risk-system.dsl:8"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "Manages reference data for all counterparties the bank interacts with.",
+      "documentation" : { },
+      "id" : "5",
+      "name" : "Reference Data System",
+      "properties" : {
+        "structurizr.dsl.identifier" : "referenceDataSystem",
+        "maplespire.at.4" : "upstream/financial-risk-system.dsl:9"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "Manages reference data for all counterparties the bank interacts with.",
+      "documentation" : { },
+      "id" : "6",
+      "name" : "Reference Data System v2.0",
+      "properties" : {
+        "structurizr.dsl.identifier" : "referenceDataSystemV2",
+        "maplespire.at.5" : "upstream/financial-risk-system.dsl:10"
+      },
+      "tags" : "Element,Software System,Future State"
+    }, {
+      "description" : "The bank's Microsoft Exchange system.",
+      "documentation" : { },
+      "id" : "7",
+      "name" : "E-mail system",
+      "properties" : {
+        "structurizr.dsl.identifier" : "emailSystem",
+        "maplespire.at.6" : "upstream/financial-risk-system.dsl:11"
+      },
+      "relationships" : [ {
+        "description" : "Sends a notification that a report is ready to",
+        "destinationId" : "1",
+        "id" : "16",
+        "properties" : {
+          "maplespire.at.15" : "upstream/financial-risk-system.dsl:21"
+        },
+        "sourceId" : "7",
+        "tags" : "Relationship,Asynchronous",
+        "technology" : "E-mail message"
+      } ],
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "The bank's central monitoring and alerting dashboard.",
+      "documentation" : { },
+      "id" : "8",
+      "name" : "Central Monitoring Service",
+      "properties" : {
+        "structurizr.dsl.identifier" : "centralMonitoringService",
+        "maplespire.at.7" : "upstream/financial-risk-system.dsl:12"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "The bank's authentication and authorisation system.",
+      "documentation" : { },
+      "id" : "9",
+      "name" : "Active Directory",
+      "properties" : {
+        "structurizr.dsl.identifier" : "activeDirectory",
+        "maplespire.at.8" : "upstream/financial-risk-system.dsl:13"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Financial Risk System",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : {
+        "elements" : [ {
+          "color" : "#ffffff",
+          "tag" : "Element"
+        }, {
+          "background" : "#550000",
+          "color" : "#ffffff",
+          "tag" : "Financial Risk System"
+        }, {
+          "opacity" : 30,
+          "tag" : "Future State"
+        }, {
+          "background" : "#d46a6a",
+          "shape" : "Person",
+          "tag" : "Person"
+        }, {
+          "background" : "#801515",
+          "shape" : "RoundedBox",
+          "tag" : "Software System"
+        } ],
+        "relationships" : [ {
+          "color" : "#ff0000",
+          "tag" : "Alert"
+        }, {
+          "dashed" : true,
+          "tag" : "Asynchronous"
+        }, {
+          "opacity" : 30,
+          "tag" : "Future State"
+        }, {
+          "dashed" : false,
+          "tag" : "Relationship"
+        } ]
+      },
+      "terminology" : { }
+    },
+    "systemContextViews" : [ {
+      "automaticLayout" : {
+        "applied" : false,
+        "edgeSeparation" : 0,
+        "implementation" : "Graphviz",
+        "nodeSeparation" : 300,
+        "rankDirection" : "TopBottom",
+        "rankSeparation" : 300,
+        "vertices" : false
+      },
+      "description" : "An example System Context diagram for the Financial Risk System architecture kata.",
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "3",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "4",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "5",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "6",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "8",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "9",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "enterpriseBoundaryVisible" : true,
+      "key" : "Context",
+      "name" : "System Context View: Financial Risk System",
+      "order" : 1,
+      "relationships" : [ {
+        "id" : "10"
+      }, {
+        "id" : "11"
+      }, {
+        "id" : "12"
+      }, {
+        "id" : "13"
+      }, {
+        "id" : "14"
+      }, {
+        "id" : "15"
+      }, {
+        "id" : "16"
+      }, {
+        "id" : "17"
+      }, {
+        "id" : "18"
+      } ],
+      "softwareSystemId" : "3"
+    } ]
+  }
+}

@@ -104,6 +104,24 @@ suite('model epoch retirement (G4-16f)', () => {
     expect((await retireModelEpochDocs(deps(new Map([['b1', ['h', 'late']], ['b0', ['h', 'late']]])))).revived).toEqual(['b1'])
   })
 
+  it('a document with set-aside bytes or an open incident is not retired, and GC keeps a retiring one', async () => {
+    await epochs(4)
+    await db.pool.query(`INSERT INTO automerge_storage (key, data) VALUES ('b0/unreadable/x', '\\x01')`)
+    await db.pool.query(`INSERT INTO read_model_incomplete_documents (document_id, landscape_id, version_id, role, state)
+      VALUES ('m0', $1, $2, 'model-meta', 'blocking')`, [WS.landscapeId, WS.versionId])
+    const report = await retireModelEpochDocs(deps(new Map()))
+    expect(report.retiring).toEqual([])
+    expect(report.deferred.map(({ documentId, reason }) => `${documentId}:${reason}`).sort()).toEqual(['b0:stored-document-incomplete', 'm0:stored-document-incomplete'])
+    // Damaged after it began to retire: its content rows still say the cursor.
+    const doc = A.from({ objects: {} })
+    await db.pool.query(`INSERT INTO automerge_storage (key, data) VALUES ('b0/snapshot/s', $1)`, [Buffer.from(A.save(doc))])
+    await db.pool.query(`UPDATE read_model_model_epoch_docs SET state = 'retiring', forward_cursor = $1 WHERE document_id = 'b0'`, [A.getHeads(doc)])
+    expect((await modelEpochGcRoots(db.pool)).urls).toContain('automerge:b0')
+    await db.pool.query(`DELETE FROM automerge_storage WHERE key LIKE '%unreadable%'`)
+    expect((await modelEpochGcRoots(db.pool)).urls).not.toContain('automerge:b0')
+    await db.pool.query('TRUNCATE read_model_incomplete_documents')
+  })
+
   it('discard exports are pruned WITH RETIREMENT past their minimum retention, and past their maximum in any case', async () => {
     await epochs(4)
     await db.pool.query('TRUNCATE read_model_model_epoch_discards')

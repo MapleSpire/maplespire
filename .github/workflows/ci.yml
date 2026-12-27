@@ -81,6 +81,24 @@ jobs:
       - name: Harness self-tests
         run: npm run test:harness-suites
 
+  # The TypeScript DSL reader is tested against JSON written by the official Java
+  # parser. This job rewrites that JSON and fails if the committed copy differs;
+  # the comparison itself is in the frontend tests. No npm install: the script
+  # uses only Node and Docker.
+  structurizr:
+    name: Structurizr reference JSON
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Compare with the official parser
+        run: npm run structurizr:goldens -- --check
+
   # the security hardening. SCA (npm audit on both lockfiles), SAST (Semgrep), secrets
   # (gitleaks over history) and IaC (trivy config). High/critical block, the
   # rest warn; waivers live in security-exceptions.yml and EXPIRE (an expired or
@@ -296,7 +314,7 @@ jobs:
       # route. Until this step, `summary-workspace-diagram-visible.spec.ts`
       # skipped everywhere (no `E2E_SUMMARY_LANDSCAPE`) and the #41 fix was
       # guarded by nothing that ran. The harness owns its stack (its own
-      # database on this job's Postgres service, server 3587, client 5587) and
+      # database on this job's Postgres service, free ports) and
       # judges Playwright's JSON report itself: a skip or a retry is RED.
       # `ci-local-parity.test.mjs` requires this step because `ci:local` runs it.
       - name: Install Chromium for the summary e2e

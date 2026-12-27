@@ -178,6 +178,22 @@ export class ModelReadCacheWorkerClient implements ModelReadCacheApi {
     return this.send({ op: 'commitServerGeneration', ...input }, signal)
   }
 
+  announceIncrement(input: Parameters<ModelReadCacheApi['announceIncrement']>[0], signal?: AbortSignal): Promise<{ accepted: boolean }> {
+    return this.send({ op: 'announceIncrement', ...input }, signal)
+  }
+
+  dropReplacedCopies(input: Parameters<ModelReadCacheApi['dropReplacedCopies']>[0], signal?: AbortSignal): Promise<{ dropped: number[] }> {
+    return this.send({ op: 'dropReplacedCopies', ...input }, signal)
+  }
+
+  markCopyOutdated(input: Parameters<ModelReadCacheApi['markCopyOutdated']>[0], signal?: AbortSignal): Promise<{ marked: boolean }> {
+    return this.send({ op: 'markCopyOutdated', ...input }, signal)
+  }
+
+  documentsPublished(input: Parameters<ModelReadCacheApi['documentsPublished']>[0], signal?: AbortSignal): Promise<ModelCacheWorkspaceMeta> {
+    return this.send({ op: 'documentsPublished', ...input }, signal)
+  }
+
   putDiagramRender(input: Parameters<ModelReadCacheApi['putDiagramRender']>[0], signal?: AbortSignal): Promise<{ stored: true }> {
     return this.send({ op: 'putDiagramRender', ...input }, signal)
   }

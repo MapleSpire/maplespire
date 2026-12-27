@@ -30,7 +30,7 @@ describe('auto-layout (ELK portfolio) — Big Bank plc quality gates', () => {
       { objects: m.objects, connections: m.connections, groups: m.groups },
       m.layoutHints,
     )
-    out = { diagrams: res.diagrams, ctx: { objects: m.objects, connections: res.connections, groups: m.groups } }
+    out = { diagrams: res.diagrams, ctx: { objects: m.objects, connections: m.connections, groups: m.groups } }
   })
 
   for (const d0 of m.diagrams) {

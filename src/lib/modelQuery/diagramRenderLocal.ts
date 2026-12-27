@@ -70,7 +70,7 @@ interface DiagramComposition {
  * The same-direction direct-edge rule is Structurizr's default implied-relationship
  * strategy (`CreateImpliedRelationshipsUnlessAnyRelationshipExistsStrategy`: skip
  * when `source.hasEfferentRelationshipWith(destination)`), scoped to the edges the
- * diagram draws: without it the pair showed two lines (saoe.dsl IncidentFlow,
+ * diagram draws: without it the pair showed two lines (pret.dsl IncidentFlow,
  * 2026-10-21). An edge in the opposite direction does not suppress the roll-up.
  *
  * Ids are deterministic (`lower:<from>→<to>`); lower connections are never persisted

@@ -92,7 +92,8 @@ describe('technology asset archive', () => {
     expect(await readFile(join(restored, light.name))).toEqual(light.body)
   })
 
-  it('writes the archived blobs 0600 inside a 0700 assets directory', async () => {
+  // Windows keeps no owner/group/other mode bits: `stat` answers 0o666 whatever was asked.
+  it.skipIf(process.platform === 'win32')('writes the archived blobs 0600 inside a 0700 assets directory', async () => {
     const icon = blob('<svg xmlns="http://www.w3.org/2000/svg" id="perm"/>')
     await writeFile(join(volume, icon.name), icon.body)
     const inventory = await collectAssetInventory(fakeDb([

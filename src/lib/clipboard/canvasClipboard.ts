@@ -14,7 +14,9 @@
 
 import type { C4Object, Connection, Diagram, Group, SelectedItem } from '../../types'
 import type { Placement } from '../history/modelDiff'
+import { cleanLowerRouting, resolveConnectionRouting, splitRoutingPatch, withoutLowerRouting3d } from '../diagrams/lowerRouting'
 import { validatedTechnologyUsages } from '../import/maplespireJson'
+import { resolveConnectionFor3d } from '../viewLayouts'
 
 /**
  * The canvas clipboard format: what Ctrl+C / Ctrl+X put on the system
@@ -48,6 +50,8 @@ export interface CanvasClipboardPayload {
   sourceDiagramId: string
   objects: C4Object[]
   groups: Group[]
+  /** Routed as they were SHOWN when copied, like `placements`: the diagram's
+   * own route in the active 2D/3D layer, in the 2D fields. */
   connections: Connection[]
   /** Where each shape was SHOWN when copied (the active 2D/3D layer). */
   placements: Record<string, Placement>
@@ -57,6 +61,13 @@ export interface ClipboardSource {
   objects: readonly C4Object[]
   connections: readonly Connection[]
   groups: readonly Group[]
+}
+
+/** `connection` with the routing `diagram` shows it with in `space`. */
+function asShown(connection: Connection, diagram: Diagram, space: '2d' | '3d'): Connection {
+  const drawn = resolveConnectionRouting(connection, diagram.lowerRouting)
+  const { routing, rest } = splitRoutingPatch(space === '3d' ? resolveConnectionFor3d(drawn) : drawn)
+  return { ...(rest as Connection), ...withoutLowerRouting3d(cleanLowerRouting(routing)) }
 }
 
 /**
@@ -100,6 +111,7 @@ export function buildClipboardPayload(
     && diagram.connectionIds.includes(c.id)
     && shapeIds.has(c.fromId)
     && shapeIds.has(c.toId))
+    .map((c) => asShown(c, diagram, space))
 
   const placements: Record<string, Placement> = {}
   for (const id of shapeIds) {

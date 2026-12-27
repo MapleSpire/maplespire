@@ -43,4 +43,23 @@ describe('sceneFromBundle — what the image exporters (PNG/SVG/PDF) draw', () =
       { ...lower, fromAnchor: 4, toAnchor: 10, lockedToAnchors: true, waypoints: [{ x: 300, y: 10 }] },
     ])
   })
+
+  // QA lens 2026-12-24 (mutant X1 survived).
+  it('routes a direct connection as each diagram does, and as the shared object where the diagram has no route', () => {
+    const direct: Connection = { id: 'c', fromId: 'S', toId: 'P', type: 'solid', label: '', shape: 'curved', fromAnchor: 1, waypoints: [{ x: 5, y: 5 }] }
+    const diagram = (id: string, lowerRouting: Diagram['lowerRouting']): Diagram => ({
+      id, name: id, type: 'context', objectIds: ['S', 'P'], connectionIds: ['c'], groupIds: [], lowerRouting,
+    })
+    const bundle: ExportBundle = {
+      landscapeName: 'L', generatedAt: '2026-12-24T00:00:00.000Z',
+      diagrams: [diagram('routed', { c: { shape: 'straight', toAnchor: 10 } }), diagram('older', {})],
+      activeDiagramId: 'routed', flowsByDiagram: {},
+      objects: [obj('S'), obj('P')], connections: [direct], groups: [], domains: [], tags: [], decisionRecords: [],
+    }
+    const routed = sceneFromBundle(bundle, 'routed')!.connections[0]
+    expect(routed).toMatchObject({ shape: 'straight', toAnchor: 10 })
+    expect(routed.fromAnchor).toBeUndefined()
+    expect(routed.waypoints ?? []).toEqual([])
+    expect(sceneFromBundle(bundle, 'older')!.connections[0]).toMatchObject({ shape: 'curved', fromAnchor: 1, waypoints: [{ x: 5, y: 5 }] })
+  })
 })

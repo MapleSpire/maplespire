@@ -123,8 +123,8 @@ describe('the owner-aware router verifies the topology contract', () => {
 
   it.each(['shadow', 'placed'] as const)('T-10h1: a %s router confirms its mode and refuses the other mode', async placementMode => {
     const config = syncCellPartitionConfig({ SYNC_CELL_PARTITION_COUNT: '2', SYNC_CELL_MULTI_PARTITION: 'on', SYNC_CELL_PLACEMENT_MODE: placementMode })
-    const shadow = 'v1.ce1461953e2b8ac2|2'
-    const placed = 'v1.ce1461953e2b8ac2|2|v1|mode=placed|reserved='
+    const shadow = 'v1.e49bb6c60e8bf816|2'
+    const placed = 'v1.e49bb6c60e8bf816|2|v1|mode=placed|reserved='
     const expected = placementMode === 'shadow' ? shadow : placed
     const other = placementMode === 'shadow' ? placed : shadow
     for (const contract of [expected, other]) {
@@ -152,8 +152,8 @@ describe('the owner-aware router verifies the topology contract', () => {
     const { options } = guardOptions(redis.runtime, { ...seen, store, db: dbWith(0) })
     const guard = await startRouterTopologyGuard(options)
     try {
-      expect(guard.snapshot()).toMatchObject({ state: 'pending', contract: 'v1.ce1461953e2b8ac2|2|v1|mode=placed|reserved=' })
-      contract = 'v1.ce1461953e2b8ac2|2'
+      expect(guard.snapshot()).toMatchObject({ state: 'pending', contract: 'v1.e49bb6c60e8bf816|2|v1|mode=placed|reserved=' })
+      contract = 'v1.e49bb6c60e8bf816|2'
       await guard.recheckNow()
       expect(seen.fatal).toHaveLength(1)
       expect(seen.fatal[0]).toBeInstanceOf(SyncCellRouterTopologyMismatchError)

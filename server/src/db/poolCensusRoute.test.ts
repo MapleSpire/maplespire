@@ -80,11 +80,11 @@ describe('the pool census route', () => {
 
   it('is NOT reachable through the public edge', () => {
     // Unauthenticated is acceptable only from the cell itself.
-    // `docker/nginx/nginx.conf` proxies the `/api/` prefix to the backend, so
-    // without an exact-match rule the census would be published to the
-    // internet. An exact-match `location` outranks a prefix one regardless of
-    // order in the file.
-    expect(NGINX).toMatch(/location\s*=\s*\/api\/health\/pools\s*\{[^}]*return\s+404;/)
+    // `docker/nginx/nginx.conf` proxies the `/api/` prefix, so without a rule
+    // that outranks it the census would be published to the internet. A regular
+    // expression outranks a plain prefix; `scripts/nginx-edge.test.mjs` says
+    // which spellings it closes, and why an exact match was not enough.
+    expect(NGINX).toMatch(/location ~\* \^\/api\/health\S+pools\s*\{[^}]*return\s+404;/)
   })
 
   it('the gate can fail — the negative control', () => {

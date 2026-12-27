@@ -101,6 +101,14 @@ describe('composeDiffs', () => {
     const change = composeDiffs(diffModel(a, b), diffModel(b, c)).get('o:A')
     expect(change?.type === 'entity' && [(change.before as C4Object).name, (change.after as C4Object).name]).toEqual(['A', 'two'])
   })
+
+  // QA lens 2026-12-24 (mutant H2 survived): undoing a two-step gesture stopped
+  // at the route between the two steps.
+  it('keeps the first before and the last after of a route', () => {
+    const routed = (fromAnchor: number) => state({ diagrams: [{ ...state().diagrams[0], lowerRouting: { c: { fromAnchor } } }] })
+    const change = composeDiffs(diffModel(routed(1), routed(2)), diffModel(routed(2), routed(3))).get('r:d:2d:c')
+    expect(change).toMatchObject({ type: 'route', before: { fromAnchor: 1 }, after: { fromAnchor: 3 } })
+  })
 })
 
 describe('isContinuation / subtractKeys', () => {

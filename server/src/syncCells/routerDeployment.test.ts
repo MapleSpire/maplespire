@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { syncCellPartitionConfig } from './assignment.js'
+import { ROUTER_DRAIN } from './routerDrain.js'
 
 const routerConfig = readFileSync(fileURLToPath(new URL(
   '../../../infra/compose/sync-cell-router.nginx.conf',
@@ -198,8 +199,7 @@ function redisPair(block: string, label: string): { url: string; prefix: string 
 describe('sync-cell edge router deployment', () => {
   it('re-resolves every recreated Docker upstream instead of pinning a stale IP', () => {
     expect(routerConfig).toContain('resolver 127.0.0.11 valid=5s ipv6=off;')
-    expect(routerConfig).toMatch(/upstream sync_cells\s*{[\s\S]*zone sync_cells[\s\S]*sync-cell-a:3001 resolve[\s\S]*sync-cell-b:3001 resolve/)
-    expect(routerConfig).toMatch(/upstream owner_aware_ws_router\s*{[\s\S]*zone owner_aware_ws_router[\s\S]*sync-ws-router:3010 resolve/)
+    expect(routerConfig).toMatch(/upstream sync_routers\s*{[^}]*zone sync_routers[^}]*sync-ws-router:3010 resolve[^}]*sync-ws-router-b:3010 resolve/)
   })
 
   /**
@@ -589,5 +589,25 @@ describe('sync-cell edge router deployment', () => {
       .filter((line) => line.includes('SYNC_CELL_BENCH_UNROUTED') && !line.trim().startsWith('#'))
       .map((line) => parseOptIn(line.split('#')[0]!.split(':').slice(1).join(':')))
     expect(harnessLines).toEqual(['on'])
+  })
+})
+
+/** A grace period shorter than the stop kills the requests it waits for. */
+describe('every manifest gives the router the time its stop may take', () => {
+  const MARGIN_MS = 5_000
+
+  it.each(MANIFESTS.flatMap((manifest) => ['  sync-ws-router:', '  sync-ws-router-b:'].map((service) => ({ ...manifest, service }))))('$label$service', ({ label, source, router, service }) => {
+    const block = blockAt(source, service, 2)
+    // The second router takes the environment of the first, by the same anchor.
+    const announce = Number(optionalEnvValue(blockAt(source, router, 2), 'SYNC_ROUTER_DRAIN_DELAY_MS')?.replace(/"/g, '') ?? 0)
+    const grace = /^ {4}stop_grace_period: (\d+)s$/m.exec(block)
+    expect(grace, `${label}: the router names no stop_grace_period, so Docker kills it after 10 s`).not.toBeNull()
+    expect(Number(grace![1]) * 1_000).toBeGreaterThanOrEqual(announce + ROUTER_DRAIN.forcedExitMs + MARGIN_MS)
+  })
+
+  it('the waits of the stop fit in its forced exit, with time left for what follows them', () => {
+    const { requestsMs, closeMs, forcedExitMs } = ROUTER_DRAIN
+    // Then the exit itself. A teardown that PostgreSQL holds is what the forced exit cuts.
+    expect(requestsMs + closeMs + 5_000).toBeLessThan(forcedExitMs)
   })
 })

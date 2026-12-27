@@ -102,7 +102,7 @@ describe('gesture placement batches', () => {
       size: { width: 250, height: 160 },
     })
     expect(state.groups[0].autoSize).toBe(false)
-    expect(state.connections[0]).toMatchObject({ fromAnchor: 3, toAnchor: 7 })
+    expect(diagram.lowerRouting?.c1).toEqual({ fromAnchor: 3, toAnchor: 7, lockedToAnchors: true })
     expect(state.placementRevision).toBeGreaterThan(0)
     expect(pendingPlacementIntents.snapshot(workspaceRefKey(currentWorkspaceRef()), 'd1')).toMatchObject({
       objects: [
@@ -110,7 +110,8 @@ describe('gesture placement batches', () => {
         { id: 'B', position: { x: 450, y: 50 } },
       ],
       groups: [{ id: 'g1', position: { x: 10, y: 20 }, autoSize: false }],
-      connections: [{ id: 'c1', data: { fromAnchor: 3, toAnchor: 7 } }],
+      connections: [],
+      lowerRoutes: [{ pair: 'c1', routing: { fromAnchor: 3, toAnchor: 7, lockedToAnchors: true }, space: '2d' }],
     })
   })
 
@@ -129,7 +130,7 @@ describe('gesture placement batches', () => {
     unsubscribe()
     expect(notifications).toBe(2)
     expect(useModelStore.getState().diagrams[0].layouts?.A.position).toEqual({ x: 10, y: 20 })
-    expect(useModelStore.getState().connections[0]).toMatchObject({
+    expect(useModelStore.getState().diagrams[0].lowerRouting?.c1).toMatchObject({
       labelPosition: 0.75,
       labelOffset: 18,
     })

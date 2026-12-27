@@ -32,6 +32,7 @@
  * `computeDraftChanges` read `pool` directly. Skips without TEST_DATABASE_URL.
  */
 
+import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import pg from 'pg'
 import { Repo, type AutomergeUrl, type DocHandle } from '@automerge/automerge-repo'
@@ -69,6 +70,7 @@ describe.skipIf(!CONNECTION)('merging a deep draft into its summary parent (Post
   let projectorModule: typeof import('../readModel/staticDeltaProjector.js')
   let metaUrls: typeof import('../modelMetaUrls.js')
   let docScope: typeof import('../rbac/docScope.js')
+  let bootstrapScope: typeof import('../bootstrapScope.js')
   let mergeKey: typeof import('./merge.js')
 
   beforeAll(async () => {
@@ -115,6 +117,7 @@ describe.skipIf(!CONNECTION)('merging a deep draft into its summary parent (Post
     projectorModule = await import('../readModel/staticDeltaProjector.js')
     metaUrls = await import('../modelMetaUrls.js')
     docScope = await import('../rbac/docScope.js')
+    bootstrapScope = await import('../bootstrapScope.js')
     mergeKey = await import('./merge.js')
     plan = new PerformanceSeedPlan({
       scale: TEST_PERFORMANCE_SEED_SCALE,
@@ -434,6 +437,22 @@ describe.skipIf(!CONNECTION)('merging a deep draft into its summary parent (Post
             ON w.document_id = split_part(s.key, '/', 1) WHERE w.version_id = $1`, [parent.versionId])).rows[0]!.n))
         .toBe(parentChunksBefore)
 
+      // ── The draft's slot leaves while the merge reads. Refused, and
+      // no snapshot was asked for.
+      const keyed = { [mergeKey.conflictKey({ collection: 'object', id: both.id })]: 'draft' as const }
+      const mergeAsSlotLeaves = async (asks: number) => {
+        const uninstall = (await import('../bootstrapScope.js')).installBootstrapOwnership({
+          required: () => true,
+          current: () => ({
+            enabled: true, owns: () => true, fencingToken: () => '7',
+            ownsPartition: (key) => key.versionId !== draft.versionId || asks-- > 0,
+          }),
+        })
+        try { return await applyMergeModule.applyMerge(mergeRepo, draft.landscapeId, draft.versionId, keyed, { requestSnapshot }) } finally { uninstall() }
+      }
+      await expect(mergeAsSlotLeaves(1)).rejects.toMatchObject({ name: 'WriteAuthorityLostError', workspace: draft, kept: undefined })
+      expect(snapshotRequests).toEqual([])
+
       // ── Resolved for the DRAFT, with PAUL editing the parent while the merge
       // runs (in the window between its snapshot and its writes).
       const resolutions = { [mergeKey.conflictKey({ collection: 'object', id: both.id })]: 'draft' as const }
@@ -510,6 +529,12 @@ describe.skipIf(!CONNECTION)('merging a deep draft into its summary parent (Post
           WHERE landscape_id = $1 AND version_id = $2`, [parent.landscapeId, parent.versionId])).rows
       await pool.query(`UPDATE read_model_static_document_queue SET projected_revision = revision
         WHERE landscape_id = $1 AND version_id = $2`, [parent.landscapeId, parent.versionId])
+      // The slot leaves during the snapshot. The answer says what was
+      // kept, and the draft stays to be merged.
+      await expect(mergeAsSlotLeaves(2)).rejects.toMatchObject({
+        name: 'WriteAuthorityLostError', workspace: draft, kept: expect.stringContaining('snapshot'),
+      })
+      expect((await pool.query(`SELECT status FROM versions WHERE id = $1`, [draft.versionId])).rows[0].status).toBe('active')
       const retried = await applyMergeModule.applyMerge(mergeRepo, draft.landscapeId, draft.versionId, resolutions, { requestSnapshot })
       expect(retried).toEqual({ ok: true, versionId: snapshotId })
       expect(snapshotRequests).toEqual([snapshotId])
@@ -627,6 +652,42 @@ describe.skipIf(!CONNECTION)('merging a deep draft into its summary parent (Post
     expect((await rowOf('ro_objects', parent, target.id))?.name).toBe('After a crash')
   }, 300_000)
 
+  it('the parent\'s lease leaves once the merge is allowed to write: it writes nothing', async () => {
+    const draft = await publishedDeepDraft()
+    // A group is written in place: a new document would be refused by its own check.
+    const marie = await liveProjector(draft)
+    try {
+      const meta = await marie.find<Json>(String((await marie.find<Json>(await rootOf(draft))).doc()!.modelMetaUrl))
+      meta.change((doc) => { (doc.groups as Record<string, Json>)['lease-group'] = { id: 'lease-group', name: 'Lease' } })
+      await marie.settle()
+    } finally {
+      await marie.stop()
+    }
+    const repo = new Repo({ storage, network: [], saveDebounceRate: 0 })
+    new docScope.WorkspaceDocIndex(repo, pool)
+    const liveGroups = async () => {
+      const root = (await repo.find<Json>(await rootOf(parent) as AutomergeUrl)).doc()!
+      return Object.keys(((await repo.find<Json>(String(root.modelMetaUrl) as AutomergeUrl)).doc()!.groups ?? {}) as Json)
+    }
+    let token = '1'
+    const uninstall = bootstrapScope.installBootstrapOwnership({
+      required: () => true,
+      current: () => ({ enabled: true, owns: () => true, ownsPartition: () => true, fencingToken: () => token }),
+    })
+    try {
+      // `workspace` is read after the last check that comes before the changes.
+      await expect(applyMergeModule.applyMerge(repo, draft.landscapeId, draft.versionId, {},
+        { requestSnapshot, get workspace() { token = '2'; return undefined } })).rejects.toMatchObject({ name: 'WriteAuthorityLostError' })
+      expect(token).toBe('2')
+      expect(await liveGroups()).not.toContain('lease-group')
+      expect(await applyMergeModule.applyMerge(repo, draft.landscapeId, draft.versionId, {}, { requestSnapshot })).toMatchObject({ ok: true })
+      expect(await liveGroups()).toContain('lease-group')
+    } finally {
+      uninstall()
+      await repo.shutdown().catch(() => undefined)
+    }
+  }, 300_000)
+
   it('the capture arms: a sparse child never captures through a deep-only site; a base-less deep draft and a failed snapshot are refused', async () => {
     const sparse = await import('./sparse.js')
     const deepModule = await import('./deepDraft.js')
@@ -666,6 +727,150 @@ describe.skipIf(!CONNECTION)('merging a deep draft into its summary parent (Post
     expect(await deepModule.ensureMergeSnapshot(pool, {
       landscapeId: other.landscapeId, draftId: other.versionId, parentVersionId: parent.versionId, draftLabel: 'x',
     }, async () => { throw new Error('must not request') })).toBeNull()
+  }, 300_000)
+
+  it.each(['whole', 'damaged', 'known'] as const)('merging a deep draft whose ModelMeta is %s in storage: all of it, or refused with nothing written', async (state) => {
+    snapshotRequests.length = 0
+    const { getLastLocalChange } = await import('@automerge/automerge')
+    const { loadedShort } = await import('../readModel/incompleteDocumentGuards.js')
+    const draft = await publishedDeepDraft()
+    const marie = await liveProjector(draft)
+    let lost: Uint8Array
+    let metaId: string
+    try {
+      const root = await marie.find<Json>(await rootOf(draft))
+      const meta = await marie.find<Json>(String(root.doc()!.modelMetaUrl))
+      metaId = meta.documentId
+      meta.change((doc) => { (doc.groups as Record<string, Json>)['g-lost'] = { id: 'g-lost', name: 'Lost by storage' } })
+      await marie.repo.flush()
+      lost = getLastLocalChange(meta.doc() as never)!
+      meta.change((doc) => { (doc.groups as Record<string, Json>)['g-after'] = { id: 'g-after', name: 'After' } })
+      await marie.settle()
+    } finally {
+      await marie.stop()
+    }
+    if (state !== 'whole') {
+      const hit = await pool.query(
+        'UPDATE automerge_storage SET data = substring(data from 1 for length(data) - 5) WHERE data = $1', [Buffer.from(lost)])
+      expect(hit.rowCount).toBe(1)
+      // The damage of a disk notifies no projector.
+      await pool.query('UPDATE read_model_static_document_queue SET projected_revision = revision WHERE landscape_id = $1', [draft.landscapeId])
+    }
+    if (state === 'known') {
+      await pool.query(`INSERT INTO read_model_incomplete_documents (document_id, landscape_id, version_id, role, state)
+        VALUES ($1, $2, $3, 'model-meta', 'observed')`, [metaId, draft.landscapeId, draft.versionId])
+    }
+    loadedShort().clear()
+    const repo = new Repo({ storage, network: [], saveDebounceRate: 0 })
+    new docScope.WorkspaceDocIndex(repo, pool)
+    let seen: unknown
+    try {
+      const outcome = await applyMergeModule.applyMerge(repo, draft.landscapeId, draft.versionId, {}, { requestSnapshot })
+      const parentRoot = (await repo.find<Json>(seeded.rootUrl as AutomergeUrl)).doc()!
+      const groups = Object.keys(((await repo.find<Json>(String(parentRoot.modelMetaUrl) as AutomergeUrl)).doc()!.groups ?? {}) as Json).filter((id) => id.startsWith('g-'))
+      const { rows } = await pool.query<{ status: string }>('SELECT status FROM versions WHERE id = $1', [draft.versionId])
+      seen = { ok: outcome!.ok, groups: groups.sort(), draft: rows[0]!.status, short: loadedShort().has(metaId) }
+    } finally {
+      loadedShort().clear()
+      await repo.shutdown().catch(() => undefined)
+    }
+    expect(seen).toEqual(state === 'whole'
+      ? { ok: true, groups: ['g-after', 'g-lost'], draft: 'merged', short: false }
+      : { ok: false, groups: [], draft: 'active', short: state === 'damaged' })
+  }, 300_000)
+
+  it.each(['whole copied', 'damaged copied', 'whole edited', 'damaged edited'] as const)('merging a deep draft with a diagram %s: all of it, or refused with nothing written', async (state) => {
+    snapshotRequests.length = 0
+    const { getLastLocalChange } = await import('@automerge/automerge')
+    const { loadedShort } = await import('../readModel/incompleteDocumentGuards.js')
+    const damaged = state.startsWith('damaged')
+    const copied = state.endsWith('copied')
+    const id = copied ? `sto2-${state.replace(' ', '-')}` : plan.diagramAt(4).id
+    // One change of the document storage will lose, then a later one it keeps.
+    const loseOne = async (side: Awaited<ReturnType<typeof liveProjector>>, handle: DocHandle<Json>): Promise<Uint8Array> => {
+      // Large enough that the changes below stay rows of their own.
+      handle.change((doc) => { doc.sto2Padding = Array.from({ length: 400 }, () => randomUUID()).join() })
+      await side.repo.flush([handle.documentId])
+      handle.change((doc) => { doc.description = `Lost, ${state}` })
+      await side.repo.flush([handle.documentId])
+      const lost = getLastLocalChange(handle.doc() as never)!
+      handle.change((doc) => { doc.sto2After = state })
+      await side.repo.flush([handle.documentId])
+      return lost
+    }
+    const draft = await publishedDeepDraft()
+    const parentUrl = copied ? null : String((await rowOf('ro_diagrams', parent, id))!.docUrl)
+    let lost!: Uint8Array
+    let damagedId!: string
+    const marie = await liveProjector(draft)
+    try {
+      if (copied) {
+        const created = marie.repo.create<Json>({
+          name: 'Created', type: 'context', description: '', objectIds: [], connectionIds: [], groupIds: [],
+          layouts: {}, comments: {}, flows: {}, checkpoints: [],
+        })
+        await created.whenReady()
+        await marie.repo.flush([created.documentId])
+        lost = await loseOne(marie, created)
+        damagedId = created.documentId
+        const root = await marie.find<Json>(await rootOf(draft))
+        const head = await marie.find<{ diagrams: Record<string, Json> }>(String(root.doc()!.registryWriteUrl))
+        head.change((doc) => {
+          doc.diagrams[id] = { id, name: 'Created', type: 'context', docUrl: created.url, objectIds: [], connectionIds: [], groupIds: [] }
+        })
+      } else {
+        const url = String((await rowOf('ro_diagrams', draft, id))!.docUrl)
+        await versionCopy.ensureVersionCopyDiagram(marie.repo, pool, draft, url)
+        const edited = await marie.find<Json>(url)
+        // A position: it does not conflict with what the live side changes.
+        edited.change((doc) => {
+          if (!doc.layouts) doc.layouts = {}
+          ;(doc.layouts as Record<string, Json>)[`sto2-${state}`] = { x: 1, y: 2 }
+        })
+      }
+      await marie.settle()
+    } finally {
+      await marie.stop()
+    }
+    if (parentUrl) {
+      const paul = await liveProjector(parent)
+      try {
+        const live = await paul.find<Json>(parentUrl)
+        lost = await loseOne(paul, live)
+        damagedId = live.documentId
+        await paul.settle()
+      } finally {
+        await paul.stop()
+      }
+    }
+    if (damaged) {
+      const hit = await pool.query(
+        'UPDATE automerge_storage SET data = substring(data from 1 for length(data) - 5) WHERE data = $1', [Buffer.from(lost)])
+      expect(hit.rowCount).toBe(1)
+      await pool.query('UPDATE read_model_static_document_queue SET projected_revision = revision WHERE document_id = $1', [damagedId])
+    }
+    loadedShort().clear()
+    const repo = new Repo({ storage, network: [], saveDebounceRate: 0 })
+    new docScope.WorkspaceDocIndex(repo, pool)
+    try {
+      const inboxesOf = async (): Promise<string[]> => {
+        const root = (await repo.find<Json>(seeded.rootUrl as AutomergeUrl)).doc()!
+        return [...((await repo.find<Json>(String(root.modelMetaUrl) as AutomergeUrl)).doc()!.registryInboxUrls ?? []) as string[]]
+      }
+      const before = await inboxesOf()
+      const outcome = await applyMergeModule.applyMerge(repo, draft.landscapeId, draft.versionId, {}, { requestSnapshot })
+      const { rows } = await pool.query<{ status: string }>('SELECT status FROM versions WHERE id = $1', [draft.versionId])
+      expect({ ok: outcome!.ok, refusedFor: outcome && 'blocked' in outcome ? /^A stored document of (this draft|the live model) is incomplete/.exec(outcome.blocked)?.[1] : undefined, draft: rows[0]!.status, short: loadedShort().has(damagedId), inboxes: (await inboxesOf()).length - before.length, snapshots: snapshotRequests.length })
+        .toEqual(damaged
+          ? { ok: false, refusedFor: copied ? 'this draft' : 'the live model', draft: 'active', short: true, inboxes: 0, snapshots: 0 }
+          : { ok: true, refusedFor: undefined, draft: 'merged', short: false, inboxes: copied ? 1 : 0, snapshots: 1 })
+    } finally {
+      loadedShort().clear()
+      await repo.shutdown().catch(() => undefined)
+      // The next test's parent is whole again.
+      if (damaged) await pool.query(
+        'UPDATE automerge_storage SET data = $1 WHERE data = substring($1::bytea from 1 for length($1::bytea) - 5)', [Buffer.from(lost)])
+    }
   }, 300_000)
 
   it('a deep draft still being prepared, or with a saved revision not yet projected, is refused (retryable) and nothing is written', async () => {

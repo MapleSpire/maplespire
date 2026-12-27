@@ -16,7 +16,6 @@
 // that match its direction hint (or all of them when unconstrained); the best by
 // metric score wins. Tunables here are what the QA loop adjusts.
 
-import type { LineShape } from '../geometry'
 import type { GraphComplexity } from '../graph'
 
 export type ElkDirection = 'DOWN' | 'RIGHT'
@@ -26,8 +25,6 @@ export interface Strategy {
   direction: ElkDirection
   edgeRouting: 'ORTHOGONAL' | 'SPLINES' | 'POLYLINE'
   nodePlacement: 'NETWORK_SIMPLEX' | 'BRANDES_KOEPF'
-  /** Connection shape to stamp on edges this strategy produces. */
-  shape: LineShape
   /** MULTI_EDGE row wrapping (default true). See {@link STRATEGIES}. */
   wrapping?: boolean
   /** Let crossing minimisation reorder nodes freely instead of keeping the
@@ -36,10 +33,10 @@ export interface Strategy {
 }
 
 const WRAPPED: Strategy[] = [
-  { id: 'ortho-ns-down', direction: 'DOWN', edgeRouting: 'ORTHOGONAL', nodePlacement: 'NETWORK_SIMPLEX', shape: 'straight' },
-  { id: 'ortho-ns-right', direction: 'RIGHT', edgeRouting: 'ORTHOGONAL', nodePlacement: 'NETWORK_SIMPLEX', shape: 'straight' },
-  { id: 'spline-bk-down', direction: 'DOWN', edgeRouting: 'SPLINES', nodePlacement: 'BRANDES_KOEPF', shape: 'curved' },
-  { id: 'spline-bk-right', direction: 'RIGHT', edgeRouting: 'SPLINES', nodePlacement: 'BRANDES_KOEPF', shape: 'curved' },
+  { id: 'ortho-ns-down', direction: 'DOWN', edgeRouting: 'ORTHOGONAL', nodePlacement: 'NETWORK_SIMPLEX' },
+  { id: 'ortho-ns-right', direction: 'RIGHT', edgeRouting: 'ORTHOGONAL', nodePlacement: 'NETWORK_SIMPLEX' },
+  { id: 'spline-bk-down', direction: 'DOWN', edgeRouting: 'SPLINES', nodePlacement: 'BRANDES_KOEPF' },
+  { id: 'spline-bk-right', direction: 'RIGHT', edgeRouting: 'SPLINES', nodePlacement: 'BRANDES_KOEPF' },
 ]
 
 /**
@@ -48,7 +45,7 @@ const WRAPPED: Strategy[] = [
  * Wrapping exists for long chains, which lay out as a one-row sliver without it.
  * On a short graph it does harm: it cuts a three-layer context view (people →
  * system → externals) into chunks and parks the last layer beside the first
- * (measured on the SAOE `FSSystemContext` view: every DOWN candidate came out a
+ * (measured on the PRET `FSSystemContext` view: every DOWN candidate came out a
  * 1110×288 strip, SharePoint Online and Agent parked in the top row beside the
  * people). Since the
  * score already penalises slivers, both variants compete and the metric keeps the
@@ -62,7 +59,7 @@ const WRAPPED: Strategy[] = [
  * views (every DSL/JSON fixture view plus synthetic 12/20/30-node and branched
  * chains) × {no hint, tb, lr}, replaying bestLayout's selection: dropping the two
  * wrapped SPLINE strategies changed no result, while dropping every wrapped one
- * lost four (saoe AzureObservabilityFlow 21→33, hierarchical System B 2→5, groups
+ * lost four (pret AzureObservabilityFlow 21→33, hierarchical System B 2→5, groups
  * SystemLandscape 2→5, the 12-node chain 5→6 — wrapped ortho-ns-down won each).
  * These per-view numbers came from throwaway probes on 2026-10-22, before the
  * group-overlap term joined `groupStraddles`; the replay test named below
@@ -71,7 +68,7 @@ const WRAPPED: Strategy[] = [
  * Two FREE-ORDER strategies (`freeOrder`: crossing minimisation may reorder
  * nodes instead of keeping the model order) help the dense container views,
  * where the model order fights the sweep — against this same portfolio without
- * them: SAOEPermitContainers 131→109 (4→3 crossings), FSContainers 128→85,
+ * them: PRETTicketContainers 131→109 (4→3 crossings), FSContainers 128→85,
  * big-bank JSON Containers 100→72. Free order
  * is WORSE as the only setting (DataverseComponents 9→11 crossings), so it
  * competes rather than replaces. They take the place of `ortho-ns-right-nowrap`,
@@ -80,6 +77,10 @@ const WRAPPED: Strategy[] = [
  * ortho-ns-right-nowrap) on every one. Against all 12 combinations (each base
  * strategy wrapped, unwrapped and free-order) it loses 3 of 144 selections
  * (total score 4672 vs 4620, 2026-10-22) — the price of 7 runs instead of 12.
+ * Replayed 2026-12-24 with the joint router (router.ts) and the score that goes with
+ * it, 54 views × 3 hint modes: still equal to the superset, and 10 of 162 selections
+ * lost to all 12 (4206 vs 4144). Parsing draws new ids each time, and they change the
+ * total: of four runs of the same code, two gave that and two gave 11 (4216 vs 4116).
  * The portfolio was chosen ON these views; the claim bounds it there and nowhere
  * else. Reproduce: LAYOUT_REPLAY=1 npx vitest run src/lib/layout/portfolioReplay.test.ts
  */

@@ -156,10 +156,11 @@ import { staticEpochSweepWorkspaces } from './readModel/staticModelEpoch.js'
 import { scheduleDailyAt } from './scheduler.js'
 import { gcOrphanedDocs } from './gc.js'
 import {
-  roObject, roGroup, roConnection, roLookupMany, durabilityWitnessPayload, roIncoming, roOutgoing,
+  roGroup, roLookupMany, durabilityWitnessForRequest, roIncoming, roOutgoing,
   roConnectionCount, roDescendants, roRelatedDiagrams, roRelatedDiagramObjectIds, roSearch, roPageObjects, roPageConnections,
   roDiagramMeta, roFilteredObjectTree, roModelObjectFacets, roEntityFlows, roEntityDiagrams,
 } from './readModel/queries.js'
+import { modelEntityBody } from './readModel/readAge.js'
 import { registerSpotlightRoutes } from './readModel/spotlightRoute.js'
 import { roDiagramRender, toFirstPaintDiagramRender } from './readModel/diagramRender.js'
 import {
@@ -261,6 +262,12 @@ import {
   summaryBirthRequested,
   withSummaryBirths,
 } from './maintenance/summaryBirth.js'
+import { modelImportPgStore } from './import/jobs.js'
+import { createModelImportQueue, MODEL_IMPORT_LEASE_MS, modelImportQueueEnabled } from './import/importQueue.js'
+import { registerModelImportRoutes } from './import/routes.js'
+import { gitLinkPgStore } from './gitSync/links.js'
+import { registerGitSyncRoutes } from './gitSync/routes.js'
+import { createGitSyncQueue, GIT_SYNC_LEASE_MS, gitSyncEnabled } from './gitSync/syncQueue.js'
 import {
   createSummaryBirthQueue,
   enqueueSummaryBirth,
@@ -322,6 +329,8 @@ import { mintedOrphanReaperMetricSamples, reapMintedOrphans } from './mintedOrph
 import { overlayRotationLockMetricSamples, setOverlayRotationContendedListener } from './readModel/overlayRotationLock.js'
 import { epochHopMetricSamples, epochMetaDocumentIds, latchOutcome, recordDurableHeadsTelemetry } from './readModel/epochHopTelemetry.js'
 import { epochStuckRowsMetricSamples, startEpochStuckRowsSampler } from './readModel/epochStuckRows.js'
+import { diagramStoredState } from './readModel/diagramStoredState.js'
+import { incompleteDocumentMetricSamples, startIncompleteDocumentSampler } from './readModel/incompleteDocumentGauge.js'
 import { documentLoadMetricSamples } from './readModel/documentLoadTelemetry.js'
 import { documentGrowthSnapshot, startDocumentGrowthSampler } from './readModel/documentGrowth.js'
 import { lastDivergenceRun } from './readModel/divergenceRunner.js'
@@ -347,26 +356,40 @@ import {
 } from './backup/backupRestore.js'
 import {
   SyncCellOwnershipCoordinator,
+  configuredCellId,
   syncCellOwnershipConfig,
   syncCellOwnershipMetricSamples,
 } from './syncCells/ownership.js'
+import { bindPlacementGroups } from './syncCells/placementGroup.js'
 import {
   evictWorkspaceDocumentCache,
   prewarmWorkspaceFailoverDocuments,
 } from './syncCells/repoFreshness.js'
 import { createWorkspaceHttpRouting } from './syncCells/workspaceHttpRoute.js'
+import {
+  assertRouteStackClassified,
+  classifyRouteRegistrations,
+  RouteStackShapeError,
+  UnclassifiedRouteError,
+  unregisteredRows,
+} from './syncCells/routeClasses.js'
+import { releaseWithin } from './syncCells/boundedRelease.js'
 import { aiToolRelayMetricSamples, aiToolRelaySnapshot } from './syncCells/aiToolCallRelay.js'
 import { referenceIntegrityApplies } from './syncCells/workspaceRouteExtractors.js'
 import { WriteAuthorityUnavailableError } from './syncCells/writeAuthority.js'
 import { DraftCannotBeDefaultError } from './syncCells/defaultVersionWrite.js'
-import { placeMergeWrite, writeAuthorityRefusal } from './syncCells/mergePlacement.js'
+import { placeMergeWrite, writeAuthorityRefusal, wroteBeforeRefusal, type MergeHalf } from './syncCells/mergePlacement.js'
+import { DRAFT_ROOT_NEEDS_OWNER, placeDraftChanges } from './syncCells/draftChangesPlacement.js'
+import { SYNC_HTTP_ROUTED_HEADER, syncCellHttpRelayMetricSamples } from './syncCells/httpProxy.js'
+import { keepRelayConnections, ownerConnections } from './syncCells/ownerConnections.js'
+import { sendOwnershipRefusal } from './syncCells/ownershipRefusal.js'
 import {
   admitRepoMaintenance,
   maintenanceRunOptions,
   type RepoMaintenanceDenialReason,
   type RepoMaintenanceScope,
 } from './syncCells/repoMaintenance.js'
-import { ensureHealthyWorkspaceRoot } from './maintenance/workspaceRootGuard.js'
+import { ensureHealthyWorkspaceRoot, hasHealthyWorkspaceRoot } from './maintenance/workspaceRootGuard.js'
 import { cachedHandles, findReadyDocument } from './automergeRepoCompat.js'
 import { assertWorkspaceSetParity } from './maintenance/workspaceSetParity.js'
 import { singleFlight } from './maintenance/singleFlight.js'
@@ -482,10 +505,18 @@ app.use(inFlightHandlers.middleware())
 // whichever module registers it. BEFORE any route:
 // `httpShutdown.coverage.test.ts` pins the order.
 holdMutatingRoutes(app, inFlightHandlers)
+// …and EVERY route registered on it must be a row of the shared table, or its
+// registration throws and the cell does not start. BEFORE any route:
+// `routeClasses.test.ts` pins the order.
+classifyRouteRegistrations(app)
 const PORT = Number(process.env.PORT ?? 3001)
 const readiness = {
   automerge: false,
   readModel: !READ_MODEL_ENABLED,
+  // Every route this process serves was read back from its router and found in
+  // the shared table: set at the very end of main(), so a cell that is
+  // about to refuse to start never reports ready first.
+  routes: false,
   shuttingDown: false,
 }
 
@@ -594,9 +625,11 @@ app.use(createWorkspaceHttpRouting({
   inFlight: inFlightHandlers,
 }))
 
-// Health check
+const announcedCellId = configuredCellId()
+
+// Health check. `cellId`: the routers' probes compare it (`syncCells/routerCellPool.ts`).
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() })
+  res.json({ status: 'ok', cellId: announcedCellId, timestamp: new Date().toISOString() })
 })
 
 /**
@@ -789,6 +822,7 @@ app.get('/metrics', route(async (req, res) => {
   metrics.push(...bootstrapScopeMetricSamples())
   // The agent loops' tool calls that hopped to the owner.
   metrics.push(...aiToolRelayMetricSamples())
+  metrics.push(...syncCellHttpRelayMetricSamples())
   metrics.push(...mintedOrphanReaperMetricSamples())
   // The overlay rotation key.
   metrics.push(...overlayRotationLockMetricSamples())
@@ -797,6 +831,8 @@ app.get('/metrics', route(async (req, res) => {
   metrics.push(...epochHopMetricSamples())
   // …and the roll rows stuck `repointing`, read from the database on a timer.
   metrics.push(...epochStuckRowsMetricSamples())
+  // Stored documents known incomplete, read the same way.
+  metrics.push(...incompleteDocumentMetricSamples())
   // a compaction re-attach that failed, retried until it attaches.
   metrics.push(...compactionReattachMetricSamples(compactionReattach))
   // a deferred or INVALID 0006 trigram index.
@@ -1071,11 +1107,13 @@ app.get('/api/ready', async (_req, res) => {
   // can ASK its dependency does (reading a cached flag reports a paused Redis
   // as healthy), and ownership readiness uses `canServe`, not `ready`.
   const report = await collectReadiness({
+    cellId: announcedCellId,
     database: () => pool.query('SELECT 1').then(() => true),
     redis: readinessSourceOf(redisRuntime),
     renderCacheRedis: readinessSourceOf(redisRenderCacheRuntime),
     automerge: readiness.automerge,
     readModel: readiness.readModel,
+    routes: readiness.routes,
     shuttingDown: readiness.shuttingDown,
     ownership: syncCellOwnership?.readSnapshot() ?? null,
   })
@@ -1430,7 +1468,8 @@ async function ensureWorkspace(req: express.Request, res: express.Response): Pro
     // 120 s deadline on a workspace that had been deleted.
     if (verdict.retryable) res.setHeader('Retry-After', '2')
     res.status(503).json({
-      error: verdict.retryable ? 'read model warming up' : 'workspace has no resolvable root',
+      error: verdict.reason === 'document_history_incomplete' ? 'a stored document of this workspace is incomplete'
+        : verdict.retryable ? 'read model warming up' : 'workspace has no resolvable root',
       ...verdict,
     })
     return undefined
@@ -1744,6 +1783,7 @@ if (READ_MODEL_ENABLED) {
     res.json(await roReadModelChanges(pool, key, {
       afterGeneration: intParam(req.query.afterGeneration, 0),
       limit: intParam(req.query.limit, 100),
+      mark: typeof req.query.mark === 'string' ? req.query.mark : null,
     }))
   }))
   app.get('/api/model/cache/objects', route(async (req, res) => {
@@ -1942,9 +1982,10 @@ if (READ_MODEL_ENABLED) {
   app.get('/api/model/object/:id', route(async (req, res) => {
     const key = await ensureWorkspace(req, res)
     if (!key) return
-    const object = await roObject(pool, key, String(req.params.id))
-    if (!object) { res.status(404).json({ error: 'not found' }); return }
-    res.json({ object })
+    // `?age=1` (prototype) adds the answer's age; without it, nothing changes.
+    const body = await modelEntityBody(pool, key, 'object', String(req.params.id), req.query.age)
+    if (!body) { res.status(404).json({ error: 'not found' }); return }
+    res.json(body)
   }))
   app.get('/api/model/group/:id', route(async (req, res) => {
     const key = await ensureWorkspace(req, res)
@@ -1956,9 +1997,10 @@ if (READ_MODEL_ENABLED) {
   app.get('/api/model/connection/:id', route(async (req, res) => {
     const key = await ensureWorkspace(req, res)
     if (!key) return
-    const connection = await roConnection(pool, key, String(req.params.id))
-    if (!connection) { res.status(404).json({ error: 'not found' }); return }
-    res.json({ connection })
+    // `?age=1` (prototype) adds the answer's age; without it, nothing changes.
+    const body = await modelEntityBody(pool, key, 'connection', String(req.params.id), req.query.age)
+    if (!body) { res.status(404).json({ error: 'not found' }); return }
+    res.json(body)
   }))
   app.get('/api/model/lookup', route(async (req, res) => {
     const key = await ensureWorkspace(req, res)
@@ -1975,23 +2017,11 @@ if (READ_MODEL_ENABLED) {
   app.post('/api/model/durability-witness', route(async (req, res) => {
     const key = await ensureWorkspace(req, res)
     if (!key) return
-    const boundedIdsBody = (value: unknown): string[] => (
-      Array.isArray(value)
-        ? value.filter((entry): entry is string => typeof entry === 'string')
-          .slice(0, 500)
-          .map((entry) => entry.slice(0, 256))
-        : []
-    )
-    const body = (req.body ?? {}) as { objects?: unknown; connections?: unknown; batches?: unknown }
-    const objectIds = boundedIdsBody(body.objects)
-    const connectionIds = boundedIdsBody(body.connections)
-    // the overlay batch ids of stamped intents the client cannot
-    // find in its loaded segments; the answer names those the server received.
-    const batchIds = boundedIdsBody(body.batches)
-    // The whole contract (freshness-then-entities ordering, resolved-workspace
-    // echo, the absenceProvable field) lives in durabilityWitnessPayload —
-    // assembled and TESTED there; this route only parses and transmits.
-    res.json(await durabilityWitnessPayload(pool, key, objectIds, connectionIds, batchIds))
+    // The whole contract (body parsing, freshness-then-entities ordering,
+    // resolved-workspace echo, the absenceProvable field) lives in
+    // durabilityWitnessForRequest / durabilityWitnessPayload — assembled and
+    // TESTED there; this route only transmits.
+    res.json(await durabilityWitnessForRequest(pool, key, req.body))
   }))
   app.get('/api/model/dependencies', route(async (req, res) => {
     const key = await ensureWorkspace(req, res)
@@ -2006,6 +2036,18 @@ if (READ_MODEL_ENABLED) {
     res.json({ count: await roConnectionCount(pool, key, String(req.query.id ?? '')) })
   }))
   app.get('/api/model/diagram-meta', route(async (req, res) => {
+    // No projector is needed to answer, and nothing is forked.
+    if (req.query.view === 'stored-state') {
+      const asked = await canonicalWorkspaceKey(pool, workspaceFromReq(req))
+      if (!asked) { res.status(404).json({ error: 'workspace not found' }); return }
+      if (!(await checkWorkspaceAccess(pool, req, asked))) { res.status(403).json({ error: 'forbidden' }); return }
+      const owned = !syncCellOwnership?.enabled || syncCellOwnership.owns(asked)
+      const state = await diagramStoredState(pool, asked, String(req.query.id ?? ''), String(req.query.doc ?? ''), owned ? automergeRepo : null)
+      res.setHeader('Cache-Control', 'no-store')
+      if (!state) { res.status(404).json({ error: 'not found' }); return }
+      res.json(state)
+      return
+    }
     const key = await ensureWorkspace(req, res)
     if (!key) return
     const diagramId = String(req.query.id ?? '')
@@ -2541,6 +2583,15 @@ function beginSummaryMigration(
 let summaryBirthQueueNudge: (() => void) | null = null
 /** resolves when the runner's tick in flight has ended (shutdown). */
 let summaryBirthQueueDrain: (() => Promise<void>) | null = null
+/** Starts this process's DSL import runner at once (set where the
+ * runner is wired, with the read model; null before and without it — the
+ * import route then answers 503 `import-queue-off`). */
+let modelImportQueueNudge: (() => void) | null = null
+/** Resolves when the import runner's tick in flight has ended. */
+let modelImportQueueDrain: (() => Promise<void>) | null = null
+/** The Git links: the same pair. */
+let gitSyncQueueNudge: (() => void) | null = null
+let gitSyncQueueDrain: (() => Promise<void>) | null = null
 
 /** the listing with every born-summary version's state — still
  * owed reads `preparing` (`maintenance/summaryBirth.ts`, `withSummaryBirths`). */
@@ -3028,7 +3079,9 @@ async function migrateWithRetry(attempts = 20, delayMs = 1500): Promise<void> {
       // Twins on versions.root_url are an operator decision, not a database
       // that is not ready yet: fail now, with the twins named.
       if (i === attempts || isSharedRootUrlRefusal(err)) throw err
-      console.log(`Postgres not ready (attempt ${i}/${attempts}); retrying in ${delayMs}ms…`)
+      // With the reason: a migration that is refused looks the same otherwise.
+      const cause = err instanceof Error ? (err.cause instanceof Error ? err.cause.message : err.message) : String(err)
+      console.log(`Postgres not ready (attempt ${i}/${attempts}): ${cause}; retrying in ${delayMs}ms…`)
       await new Promise((r) => setTimeout(r, delayMs))
     }
   }
@@ -3093,6 +3146,9 @@ async function main() {
     syncCellPool,
     syncCellOwnershipRedis ?? redisRuntime,
   )
+  // The doors read the catalogue through `pool`: what they read must teach the
+  // coordinator, which has its own. Nothing is bound at one partition.
+  bindPlacementGroups(pool, syncCellOwnership.placementGroups)
   await syncCellOwnership.start()
   // PARITY BETWEEN THE TWO WORKSPACE SETS, and it runs
   // AFTER `start()` on purpose: a cell that could not confirm the fleet's
@@ -3152,6 +3208,7 @@ async function main() {
   // the previous all-interfaces behaviour, which is what a container needs.
   const bindAddress = process.env.BIND_ADDRESS?.trim()
   const server = bindAddress ? app.listen(PORT, bindAddress) : app.listen(PORT)
+  keepRelayConnections(server)
   // A failed bind (EADDRINUSE, EACCES) must terminate this process. The
   // uncaughtException handler above deliberately keeps the server alive, and it
   // would otherwise swallow the bind failure too — leaving a replica that never
@@ -3372,6 +3429,14 @@ async function main() {
         // `shuttingDown`), the one in flight is awaited here, before the
         // lease and the repo go.
         await summaryBirthQueueDrain?.()
+        // The import in flight. `drain()` aborts the pipeline worker
+        // and the projection wait, the write's checkpoints read
+        // `shuttingDown`, and the wait is BOUNDED (MODEL_IMPORT_DRAIN_BOUND_MS,
+        // 10 s) below the 30 s forced exit, so the steps after this one still
+        // run. An unfinished import resumes from its row.
+        // The Git sync stops at its next checkpoint, bounded in the same way:
+        // both drains run together to stay below the forced exit.
+        await Promise.all([modelImportQueueDrain?.(), gitSyncQueueDrain?.()])
       },
       closeDurableHeadsDecoder: () => durableHeadsDecoder.close(),
       drainAutomerge: () => drainAutomerge(),
@@ -3383,6 +3448,8 @@ async function main() {
         // Rejects while a handler still runs at its deadline — ABSOLUTE,
         // signal + 20 s (the budget is written in `httpShutdown.ts`): the
         // sequence then KEEPS ownership.
+        // The relays still running end normally; no connection is kept after them.
+        ownerConnections.stop()
         const outcome = await closeHttpServer(server, {
           longLived: longLivedResponses, inFlight: inFlightHandlers, handlerDeadlineAt: signalAt + 20_000,
         })
@@ -3431,6 +3498,17 @@ async function main() {
   setProvisioningRepo(repo)
   // Org-admin demo seeding also creates workspace docs (ORG_SEED=on gated).
   registerOrgSeedRoutes(app, repo)
+  // The server-side DSL import (routes always; the queue with the read model).
+  registerModelImportRoutes(app, {
+    pool,
+    queueRunning: () => modelImportQueueNudge !== null && modelImportQueueEnabled() && !readiness.shuttingDown,
+    nudge: () => modelImportQueueNudge?.(),
+  })
+  registerGitSyncRoutes(app, {
+    pool,
+    queueRunning: () => gitSyncQueueNudge !== null && gitSyncEnabled() && !readiness.shuttingDown,
+    nudge: () => gitSyncQueueNudge?.(),
+  })
   // AI Assist: schema + chat/tool/skill routes + remote MCP (Bearer/OAuth).
   // The coordinator getter and the required-predicate are the ones
   // `createWorkspaceHttpRouting` reads, so the agent loops' tool-call relay
@@ -4155,8 +4233,28 @@ async function main() {
         res.status(409).json({ error: 'workspace is being prepared', preparing: true, retryable: true })
         return
       }
+      // Whatever its kind: the id of a live version, which has an owner, must
+      // not be read as a draft nobody owns. `computeDraftChanges` answers its 404.
+      const { rows: [draftRow] } = await pool.query<{ status: string }>(
+        `SELECT status FROM versions WHERE id = $1 AND landscape_id = $2`,
+        [draftKey.versionId, draftKey.landscapeId])
+      const draftActive = draftRow?.status === 'active'
       const draftRoot = await resolveRootUrl(draftKey.landscapeId, draftKey.versionId, '')
-      if (draftRoot) await ensureCanonicalWorkspaceRoot(draftKey, draftRoot)
+      // Asked after the last read above and before any document is opened.
+      const placement = placeDraftChanges({
+        ownership: syncCellOwnership,
+        ownershipRequired: syncCellOwnershipRequired(),
+        routed: req.headers[SYNC_HTTP_ROUTED_HEADER] !== undefined,
+        draft: draftKey,
+        active: draftActive,
+      })
+      if (placement.kind === 'refuse') { sendOwnershipRefusal(res, placement.body); return }
+      if (draftRoot && placement.repair) await ensureCanonicalWorkspaceRoot(draftKey, draftRoot)
+      else if (draftRoot && !(await hasHealthyWorkspaceRoot(repo, draftRoot))) {
+        res.setHeader('Retry-After', '5')
+        res.status(503).json(DRAFT_ROOT_NEEDS_OWNER)
+        return
+      }
       const result = await computeDraftChanges(repo, req.params.landscapeId, req.params.draftId)
       if (!result) { res.status(404).json({ error: 'Draft not found or has no captured base' }); return }
       res.json(result)
@@ -4189,14 +4287,15 @@ async function main() {
   // parent version in place + snapshots a new version + marks the draft merged. Blocked
   // (409 + the conflicts) when the live model changed the same things the draft did.
   app.post('/api/landscapes/:landscapeId/drafts/:draftId/merge', async (req, res) => {
+    let rotated: MergeHalf | null = null
     try {
       // Merging writes the draft's changes INTO ITS PARENT version — gate on
       // write access to that parent (a version-scoped write grant suffices;
       // an unknown draft falls through for applyMerge's own 404). The gates of
       // `merge_draft` too (AI tools). The org gate now runs after this read,
       // which only names a parent; it answered nothing before either.
-      const { rows: draftRows } = await pool.query<{ parent_version_id: string | null }>(
-        `SELECT parent_version_id FROM versions WHERE id = $1 AND landscape_id = $2 AND kind = 'draft'`,
+      const { rows: draftRows } = await pool.query<{ parent_version_id: string | null; status: string }>(
+        `SELECT parent_version_id, status FROM versions WHERE id = $1 AND landscape_id = $2 AND kind = 'draft'`,
         [req.params.draftId, req.params.landscapeId]
       )
       const parentVersionId = draftRows[0]?.parent_version_id
@@ -4206,20 +4305,21 @@ async function main() {
       // in `syncCells/mergePlacement.ts`, because `index.ts` exports nothing and
       // no test loads it.
       //
-      // THE CROSS-PARTITION EVENT IS REPORTED, NEVER REFUSED. A merge writes
-      // BOTH workspaces and `assignment.ts` hashes each key separately, so at
-      // `SYNC_CELL_PARTITION_COUNT > 1` the draft and its parent generally land
-      // in different partitions; routing by the parent places one owner out of
-      // two. Refusing would break every such merge, and there is no second
-      // owner to send the other half to. `assignment.ts` records that the mid-flight
-      // two-owner detector was dropped, which is why this witness exists at all.
+      // A DRAFT HELD BY ANOTHER CELL IS REFUSED: this cell would merge
+      // the old copy of the draft it cached, a success that loses the edits. A
+      // draft shares its parent's slot, so this is the guard and no
+      // longer the common case above one partition. `onUnownedRotation` still reports a draft
+      // whose lease is not taken yet.
       const refusal = await placeMergeWrite({
+        db: pool,
+        draftActive: draftRows[0]?.status === 'active',
         ownership: syncCellOwnership,
         landscapeId: req.params.landscapeId,
         draftId: req.params.draftId,
         parentVersionId: parentVersionId ?? null,
         resolveRootUrl: (key) => resolveRootUrl(key.landscapeId, key.versionId, ''),
         ensureCanonicalRoot: (key, url, observe) => ensureCanonicalWorkspaceRoot(key, url, observe),
+        onRotated: (half) => { rotated ??= half },
         onUnownedRotation: ({ half, key }) => {
           console.warn(JSON.stringify({
             event: 'sync.cell.merge_root_rotated_unowned',
@@ -4230,7 +4330,7 @@ async function main() {
         },
       })
       if (refusal) {
-        res.setHeader('Retry-After', refusal.retryAfterSeconds)
+        if (refusal.retryAfterSeconds) res.setHeader('Retry-After', refusal.retryAfterSeconds)
         res.status(refusal.status).json(refusal.body)
         return
       }
@@ -4247,18 +4347,19 @@ async function main() {
       )
       if (!result) { res.status(404).json({ error: 'Draft not found or not mergeable' }); return }
       if (!result.ok) {
-        if ('blocked' in result) { res.status(409).json({ error: result.blocked }); return }
+        if ('blocked' in result) {
+          res.status(409).json({ error: result.blocked, ...(result.code ? { code: result.code, retryable: false, wrote: wroteBeforeRefusal(rotated) } : {}) })
+          return
+        }
         res.status(409).json({ conflicts: result.conflicts }); return
       }
       res.json({ versionId: result.versionId })
     } catch (err) {
-      // NO AUTHORITY TO WRITE THE PARENT. Thrown by
-      // `requireWriteAuthority` BEFORE the root loop, so nothing has been
-      // written when this fires — the one refusal on this route that can say so
-      // without qualification. The mapping is `writeAuthorityRefusal`, shared
-      // with the module that throws it so the two spellings cannot drift.
+      // THIS CELL DOES NOT HOLD THE PARENT, OR THE DRAFT'S LEASE. Thrown by
+      // `placeMergeWrite` before its root loop, or by `applyMerge`, which asks
+      // again after it: `rotated` says what that loop wrote in between.
       if (err instanceof WriteAuthorityUnavailableError) {
-        const refusal = writeAuthorityRefusal(err)
+        const refusal = writeAuthorityRefusal(err, rotated)
         res.setHeader('Retry-After', refusal.retryAfterSeconds)
         res.status(refusal.status).json(refusal.body)
         return
@@ -4372,6 +4473,9 @@ async function main() {
       (key) => !syncCellOwnership?.enabled || syncCellOwnership.owns(key))
     process.once('SIGTERM', stopStuckRowsSampler)
     process.once('SIGINT', stopStuckRowsSampler)
+    const stopIncompleteDocumentSampler = startIncompleteDocumentSampler(pool, growthIntervalMs)
+    process.once('SIGTERM', stopIncompleteDocumentSampler)
+    process.once('SIGINT', stopIncompleteDocumentSampler)
   }
   app.post('/api/automerge/gc', async (req, res) => {
     if (!requirePlatformAdminAtStageOn(req, res)) return
@@ -5563,6 +5667,64 @@ async function main() {
         clearInterval(summaryBirthTimer)
         summaryBirthQueueNudge = null
       })
+
+      // The server-side DSL import runner. Same cell id and ownership
+      // as the birth runner: the owner of a workspace runs its imports.
+      const modelImportQueue = createModelImportQueue({
+        store: modelImportPgStore(pool, summaryBirthCellId, MODEL_IMPORT_LEASE_MS),
+        db: pool,
+        repo: () => automergeRepo,
+        residency: () => automergeResidency,
+        owns: (workspace) => !syncCellOwnership?.enabled || syncCellOwnership.owns(workspace),
+        killSwitch: () => modelImportQueueEnabled() && !readiness.shuttingDown,
+        cellId: summaryBirthCellId,
+        // The same attach the demote hook and the read routes use.
+        ensureOrdinaryProjection: async (workspace) => { await readModelFleet?.ensure(workspace) },
+      })
+      const modelImportTickMs = envNumber('MODEL_IMPORT_TICK_MS', { fallback: 2_000, minimum: 250, maximum: 600_000 })
+      const runModelImportTick = () => {
+        void modelImportQueue.tick().then((units) => {
+          for (const unit of units) {
+            if (unit.result === 'retry') console.log(`[model-import] job ${unit.id}: retry (${unit.reason})`)
+          }
+        }, (error: unknown) => {
+          console.error(`[model-import] window failed: ${String(error)}`)
+        })
+      }
+      await modelImportQueue.resume().catch((error: unknown) => {
+        console.error(`[model-import] boot resume failed (the claim leases return the rows): ${String(error)}`)
+      })
+      const modelImportTimer = setInterval(runModelImportTick, modelImportTickMs)
+      modelImportQueueNudge = runModelImportTick
+      modelImportQueueDrain = () => modelImportQueue.drain()
+      maintenanceScheduleStops.push(() => {
+        clearInterval(modelImportTimer)
+        modelImportQueueNudge = null
+      })
+
+      // The Git links, on the cell that owns the workspace, like the imports.
+      const gitSyncQueue = createGitSyncQueue({
+        store: gitLinkPgStore(pool, summaryBirthCellId, GIT_SYNC_LEASE_MS),
+        db: pool,
+        repo: () => automergeRepo,
+        owns: (workspace) => !syncCellOwnership?.enabled || syncCellOwnership.owns(workspace),
+        running: () => gitSyncEnabled() && !readiness.shuttingDown,
+        nudgeImport: runModelImportTick,
+        intervalMs: envNumber('GIT_SYNC_INTERVAL_MS', { fallback: 15_000, minimum: 1_000, maximum: 3_600_000 }),
+      })
+      const runGitSyncTick = () => {
+        void gitSyncQueue.tick().catch((error: unknown) => { console.error(`[git-sync] window failed: ${String(error)}`) })
+      }
+      await gitSyncQueue.resume().catch((error: unknown) => {
+        console.error(`[git-sync] boot resume failed (the claim leases return the rows): ${String(error)}`)
+      })
+      const gitSyncTimer = setInterval(runGitSyncTick, 2_000)
+      gitSyncQueueNudge = runGitSyncTick
+      gitSyncQueueDrain = () => gitSyncQueue.drain()
+      maintenanceScheduleStops.push(() => {
+        clearInterval(gitSyncTimer)
+        gitSyncQueueNudge = null
+      })
     } catch (err) {
       console.error('Read-model projector failed to start (sync peer unaffected):', err)
     }
@@ -5574,9 +5736,52 @@ async function main() {
   // mounted later in this function — which is org-seed, the AI feature and the
   // whole READ_MODEL block above. Registered here it covers every route.
   app.use(terminalErrorHandler())
+  // The second half of the route gate: read back what the router HOLDS, whatever
+  // spelling put it there, and refuse to start on anything the table does not
+  // name (throws UnclassifiedRouteError; main().catch releases the leases).
+  // `routeClasses.process.integration.test.ts` reads the census line.
+  const routes = assertRouteStackClassified(app)
+  readiness.routes = true
+  console.info(JSON.stringify({
+    event: 'http.route_classes',
+    registered: routes.length,
+    distinct: new Set(routes).size,
+    // The rows this configuration leaves off — small, and what an operator
+    // wants to know when a route answers 404.
+    unregistered: unregisteredRows(app),
+  }))
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
   console.error('Failed to start server:', err)
+  // A route the shared table does not name is refused at registration or at the
+  // end of boot — AFTER `syncCellOwnership.start()` for most routes. Exiting
+  // with the partition leases still held would strand every workspace hashed to
+  // them for a full TTL, the hazard the bind and Automerge failures above guard
+  // against; this one is deterministic, so every replica of the image hits it.
+  //
+  // BOUNDED: `stop()` waits on Redis, and a stalled Redis would keep this
+  // process alive and never ready instead of letting it restart.
+  // The ceiling bounds the WAIT; the release
+  // may still be in flight when the process exits, and the lease then expires
+  // at its TTL — the outcome without this block, no worse. EXECUTED on
+  // simulated timers in `syncCells/boundedRelease.test.ts`.
+  if (err instanceof UnclassifiedRouteError || err instanceof RouteStackShapeError) {
+    // A FLAG, not a drain: /api/ready answers 503 from here on, and the loops
+    // that read `shuttingDown` skip their NEXT pass. Work already running (a
+    // projector build, a save) is NOT awaited and may outlive the release; the
+    // storage fence refuses its writes once the lease is gone. The listener and
+    // the WebSockets stay open until process.exit.
+    readiness.shuttingDown = true
+    const LEASE_RELEASE_CEILING_MS = 10_000
+    const outcome = await releaseWithin(
+      syncCellOwnership ? () => syncCellOwnership!.stop() : null,
+      LEASE_RELEASE_CEILING_MS,
+      (stopError) => console.error('[server] failed to release sync-cell leases after an unclassified route:', stopError),
+    )
+    if (outcome === 'timed-out') {
+      console.error(`[server] sync-cell lease release did not finish within ${LEASE_RELEASE_CEILING_MS} ms; exiting, the leases expire at their TTL`)
+    }
+  }
   process.exit(1)
 })

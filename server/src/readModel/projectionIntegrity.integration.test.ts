@@ -46,6 +46,14 @@ describe.skipIf(!CONNECTION)('content digest: SQL and TypeScript agree', () => {
   beforeAll(async () => {
     database = await createIsolatedSchemaDb(CONNECTION!, 'read_model_integrity')
     await ensureReadModelSchema(database.pool)
+    // The incomplete documents are asked of storage.
+    await database.pool.query(`CREATE TABLE IF NOT EXISTS automerge_storage (
+      key TEXT PRIMARY KEY, data BYTEA NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      arrival_seq BIGINT DEFAULT nextval('automerge_arrival_seq'))`)
+    await database.pool.query(`CREATE TABLE IF NOT EXISTS automerge_document_workspace (
+      document_id TEXT PRIMARY KEY, landscape_id TEXT NOT NULL, version_id TEXT NOT NULL,
+      registered_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
   })
   afterAll(async () => { await database?.teardown() })
 
@@ -124,6 +132,14 @@ describe.skipIf(!CONNECTION)('verifyWorkspaceIntegrity', () => {
   beforeAll(async () => {
     database = await createIsolatedSchemaDb(CONNECTION!, 'read_model_integrity_verify')
     await ensureReadModelSchema(database.pool)
+    // The incomplete documents are asked of storage.
+    await database.pool.query(`CREATE TABLE IF NOT EXISTS automerge_storage (
+      key TEXT PRIMARY KEY, data BYTEA NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      arrival_seq BIGINT DEFAULT nextval('automerge_arrival_seq'))`)
+    await database.pool.query(`CREATE TABLE IF NOT EXISTS automerge_document_workspace (
+      document_id TEXT PRIMARY KEY, landscape_id TEXT NOT NULL, version_id TEXT NOT NULL,
+      registered_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
   })
   afterAll(async () => { await database?.teardown() })
 

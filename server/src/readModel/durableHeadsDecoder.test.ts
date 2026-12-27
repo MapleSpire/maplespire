@@ -708,6 +708,7 @@ describe('prepareDocumentWatermarkProofs uses the real decoder', () => {
     const query = async (sql: string) => {
       statements.push(sql)
       if (sql.includes('nextval')) return { rows: [{ w: '9007199254740999' }] }
+      if (sql.includes('read_model_incomplete_documents')) return { rows: [] }
       await onRead()
       return { rows }
     }
@@ -727,7 +728,8 @@ describe('prepareDocumentWatermarkProofs uses the real decoder', () => {
     const result = await prepareDocumentWatermarkProofs(db, [target('a'), target('missing')])
     expect(result.watermarkPost).toBe('9007199254740999')
     expect([...result.durableHeadsById]).toEqual([['a', f.heads1]])
-    expect(statements).toHaveLength(2)
+    // capture, open incidents, content
+    expect(statements).toHaveLength(3)
     expect(transported.mock.calls.filter(([request]) => request.documentId === 'a')).toHaveLength(1)
   })
 

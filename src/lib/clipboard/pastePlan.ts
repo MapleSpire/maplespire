@@ -12,7 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import type { C4Object, Connection, Diagram, Group, SelectedItem } from '../../types'
+import type { C4Object, Connection, Diagram, Group, LowerConnectionRouting, SelectedItem } from '../../types'
+import { splitRoutingPatch, validatedLowerRouting } from '../diagrams/lowerRouting'
 import type { Placement } from '../history/modelDiff'
 import type { CanvasClipboardPayload } from './canvasClipboard'
 
@@ -69,6 +70,10 @@ export interface PastePlan {
   addConnectionIds: string[]
   /** Final placement by FINAL id (new or referenced). */
   placements: Record<string, Placement>
+  /** The route each pasted connection gets on the target diagram, by FINAL id.
+   * One for every referenced connection, even an empty one: without an entry it
+   * would be drawn with the bends the shared connection carries. */
+  routes: Record<string, LowerConnectionRouting>
   selection: SelectedItem[]
 }
 
@@ -104,6 +109,16 @@ function moved(placement: Placement, offset: { x: number; y: number }): Placemen
   }
 }
 
+/** A copied connection's route. Its bend points are absolute: they move with
+ * the shapes, or the pasted line would run back through the originals. */
+function movedRoute(source: Connection, offset: { x: number; y: number }): LowerConnectionRouting {
+  const route = validatedLowerRouting(source)
+  for (const field of ['waypoints', 'waypoints3d'] as const) {
+    if (route[field]) route[field] = route[field].map((p) => ({ x: p.x + offset.x, y: p.y + offset.y }))
+  }
+  return route
+}
+
 function filterTags<T extends { tagAssignments?: Record<string, unknown>; tagOrder?: string[] }>(entity: T, known: ReadonlySet<string>): T {
   if (!entity.tagAssignments) return entity
   const tagAssignments = Object.fromEntries(Object.entries(entity.tagAssignments).filter(([id]) => known.has(id)))
@@ -128,7 +143,7 @@ export function planPaste(payload: CanvasClipboardPayload, ctx: PasteContext): P
     mode,
     newObjects: [], newGroups: [], newConnections: [],
     addObjectIds: [], addGroupIds: [], addConnectionIds: [],
-    placements: {}, selection: [],
+    placements: {}, routes: {}, selection: [],
   }
 
   if (mode === 'reference') {
@@ -142,7 +157,9 @@ export function planPaste(payload: CanvasClipboardPayload, ctx: PasteContext): P
       plan.selection.push({ id: g.id, type: 'group' })
     }
     for (const c of payload.connections) {
-      if (ctx.connectionExists(c.id) && !onConnections.has(c.id)) plan.addConnectionIds.push(c.id)
+      if (!ctx.connectionExists(c.id) || onConnections.has(c.id)) continue
+      plan.addConnectionIds.push(c.id)
+      plan.routes[c.id] = movedRoute(c, ctx.offset)
     }
     for (const [id, placement] of Object.entries(payload.placements)) plan.placements[id] = moved(placement, ctx.offset)
     return plan
@@ -209,14 +226,16 @@ export function planPaste(payload: CanvasClipboardPayload, ctx: PasteContext): P
     const fromId = idMap.get(source.fromId)
     const toId = idMap.get(source.toId)
     if (!fromId || !toId) continue
-    let copy: Connection = { ...source, id: ctx.mintId(), fromId, toId }
+    const route = movedRoute(source, ctx.offset)
+    // The model keeps the line shape alone, as for a connection drawn by hand
+    // (`addConnection`): it is what another diagram showing it starts from.
+    let copy: Connection = {
+      ...(splitRoutingPatch(source).rest as Connection),
+      ...(route.shape ? { shape: route.shape } : {}),
+      id: ctx.mintId(), fromId, toId,
+    }
     delete copy.kind
-    // Bend points are absolute: they move with the shapes, or the copy's line
-    // would route back through the originals.
-    const shift = (points: Connection['waypoints']) =>
-      points?.map((p) => ({ x: p.x + ctx.offset.x, y: p.y + ctx.offset.y }))
-    if (copy.waypoints) copy.waypoints = shift(copy.waypoints)
-    if (copy.waypoints3d) copy.waypoints3d = shift(copy.waypoints3d)
+    if (Object.keys(route).some((field) => field !== 'shape')) plan.routes[copy.id] = route
     if (crossWorkspace) copy = filterTags(copy, ctx.knownTagIds)
     plan.newConnections.push(copy)
   }

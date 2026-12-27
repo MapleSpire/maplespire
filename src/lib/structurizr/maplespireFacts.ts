@@ -53,7 +53,7 @@ export const TECHNOLOGY_PROPERTY_PREFIX = 'maplespire.technology.'
 /**
  * On a connection a Structurizr DSL dynamic view needed but no author wrote —
  * the IMPLIED relationship between two containers whose children are related
- * (`complaintSLAFlow -> inspecteur` implies `powerAutomate -> inspecteur`).
+ * (`booklistsSLAFlow -> animatrice` implies `powerAutomate -> animatrice`).
  * Structurizr derives those itself, so the DSL exporter does not write them:
  * an explicit line would turn a derivation into an authored relationship and
  * draw it on every structural view of the next import.

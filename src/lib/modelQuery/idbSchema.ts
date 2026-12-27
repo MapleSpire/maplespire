@@ -56,6 +56,15 @@ export interface ModelCacheOfflineDownload {
   leaseExpiresAt: number
   startedAt: number
   updatedAt: number
+  /** The server's history mark at `serverGeneration`. */
+  mark?: string
+  /** `serverGeneration` of the workspace when this download started. Only
+   * a cache that has moved SINCE makes the download stale: a cache that was
+   * already ahead is one a restored server fell behind. */
+  baseServerGeneration?: number
+  /** The stage holding this download's DiagramDocs, when it replaces a
+   * complete copy (`copiedDiagramDocs.ts`). */
+  stagedDocuments?: string
   errorCode?: string
   errorMessage?: string
 }
@@ -81,6 +90,35 @@ export interface ModelCacheGenerationStats {
   accountedBytes: Record<string, number>
 }
 
+/**
+ * Which history the complete copy stored under `activeGeneration` belongs
+ * to. A copy's number alone cannot say it — a restored server counts through the
+ * same numbers again.
+ *
+ * It names the copy it describes, and is ignored for any other (`copyLineage`):
+ * a tab running a build without this field may promote another copy over it.
+ */
+export interface ModelCacheCopyLineage {
+  activeGeneration: number
+  /** The server's mark (`<generation>:<event date>`) at the furthest point the
+   * rows of this copy may come from: written BEFORE those rows, so it may be
+   * ahead of `serverGeneration`. Absent until the server has given one. */
+  mark?: string
+  /** That point's generation, for a server that gives no mark. */
+  readUpTo?: number
+  /** The server generation downloaded: `activeGeneration` is only a key. */
+  downloadedGeneration?: number
+  /** The generation whose changes this copy has all applied. The workspace's
+   * `serverGeneration` does not say it: an older build advances that one
+   * whatever copy it wrote its rows under. */
+  appliedGeneration?: number
+  /** The stage holding this copy's DiagramDocs, until they are in place. */
+  stagedDocuments?: string
+  /** Since when (epoch ms) this copy is known not to match the server. It stays
+   * readable until its replacement is complete. */
+  outdatedSince?: number
+}
+
 export interface ModelCacheWorkspaceMeta {
   workspaceKey: string
   activeGeneration: number
@@ -97,6 +135,45 @@ export interface ModelCacheWorkspaceMeta {
    * date the offline banner states beside the generation. Absent on a copy
    * promoted before this field existed, and on a working set. */
   completedAt?: number
+  lineage?: ModelCacheCopyLineage
+}
+
+type LineageMeta = Pick<ModelCacheWorkspaceMeta, 'activeGeneration' | 'coverage' | 'lineage'>
+
+/**
+ * A complete copy is stored under a key of its own, above this one, never
+ * under the server's generation: a restored server gives the same numbers again,
+ * and rows of two histories would meet under one. A key at or below it is a
+ * generation: a working set, or a copy made by a build older than this rule.
+ */
+export const LAST_GENERATION_KEY = 2 ** 40
+
+/** Was the active complete copy made by an older build? It writes over whatever
+ * rows hold its number: what such a copy holds cannot be vouched for. */
+export function isOlderBuildCopy(meta: Pick<ModelCacheWorkspaceMeta, 'activeGeneration' | 'coverage'>): boolean {
+  return meta.coverage === 'full' && meta.activeGeneration <= LAST_GENERATION_KEY
+}
+
+/** The lineage of the ACTIVE complete copy, or undefined. */
+export function copyLineage(meta: LineageMeta | null | undefined): ModelCacheCopyLineage | undefined {
+  return meta?.coverage === 'full' && meta.lineage?.activeGeneration === meta.activeGeneration
+    ? meta.lineage
+    : undefined
+}
+
+/** The server generation the active copy was downloaded at. */
+export function copyGeneration(meta: LineageMeta): number {
+  return copyLineage(meta)?.downloadedGeneration ?? meta.activeGeneration
+}
+
+/** Where the change feed must read on from. */
+export function appliedGeneration(meta: LineageMeta & Pick<ModelCacheWorkspaceMeta, 'serverGeneration'>): number {
+  return copyLineage(meta)?.appliedGeneration ?? meta.serverGeneration
+}
+
+/** The generation a history mark names. */
+export function markGeneration(mark: string): number {
+  return Number(mark.slice(0, mark.indexOf(':')))
 }
 
 export interface CachedModelEntityInput {

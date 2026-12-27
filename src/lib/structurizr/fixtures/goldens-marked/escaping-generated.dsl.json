@@ -1,0 +1,5265 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "softwareSystems" : [ {
+      "description" : "\"",
+      "documentation" : { },
+      "id" : "1",
+      "name" : "S0",
+      "properties" : {
+        "maplespire.at.0" : "escaping-generated.dsl:3"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"",
+      "documentation" : { },
+      "id" : "2",
+      "name" : "S1",
+      "properties" : {
+        "maplespire.at.1" : "escaping-generated.dsl:4"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"",
+      "documentation" : { },
+      "id" : "3",
+      "name" : "S2",
+      "properties" : {
+        "maplespire.at.2" : "escaping-generated.dsl:5"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"",
+      "documentation" : { },
+      "id" : "4",
+      "name" : "S3",
+      "properties" : {
+        "maplespire.at.3" : "escaping-generated.dsl:6"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t",
+      "documentation" : { },
+      "id" : "5",
+      "name" : "S4",
+      "properties" : {
+        "maplespire.at.4" : "escaping-generated.dsl:7"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n",
+      "documentation" : { },
+      "id" : "6",
+      "name" : "S5",
+      "properties" : {
+        "maplespire.at.5" : "escaping-generated.dsl:8"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n\n",
+      "documentation" : { },
+      "id" : "7",
+      "name" : "S6",
+      "properties" : {
+        "maplespire.at.6" : "escaping-generated.dsl:9"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t",
+      "documentation" : { },
+      "id" : "8",
+      "name" : "S7",
+      "properties" : {
+        "maplespire.at.7" : "escaping-generated.dsl:10"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " ",
+      "documentation" : { },
+      "id" : "9",
+      "name" : "S8",
+      "properties" : {
+        "maplespire.at.8" : "escaping-generated.dsl:11"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}",
+      "documentation" : { },
+      "id" : "10",
+      "name" : "S9",
+      "properties" : {
+        "maplespire.at.9" : "escaping-generated.dsl:12"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//",
+      "documentation" : { },
+      "id" : "11",
+      "name" : "S10",
+      "properties" : {
+        "maplespire.at.10" : "escaping-generated.dsl:13"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#",
+      "documentation" : { },
+      "id" : "12",
+      "name" : "S11",
+      "properties" : {
+        "maplespire.at.11" : "escaping-generated.dsl:14"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*",
+      "documentation" : { },
+      "id" : "13",
+      "name" : "S12",
+      "properties" : {
+        "maplespire.at.12" : "escaping-generated.dsl:15"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/",
+      "documentation" : { },
+      "id" : "14",
+      "name" : "S13",
+      "properties" : {
+        "maplespire.at.13" : "escaping-generated.dsl:16"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "=",
+      "documentation" : { },
+      "id" : "15",
+      "name" : "S14",
+      "properties" : {
+        "maplespire.at.14" : "escaping-generated.dsl:17"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "->",
+      "documentation" : { },
+      "id" : "16",
+      "name" : "S15",
+      "properties" : {
+        "maplespire.at.15" : "escaping-generated.dsl:18"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",",
+      "documentation" : { },
+      "id" : "17",
+      "name" : "S16",
+      "properties" : {
+        "maplespire.at.16" : "escaping-generated.dsl:19"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "'",
+      "documentation" : { },
+      "id" : "18",
+      "name" : "S17",
+      "properties" : {
+        "maplespire.at.17" : "escaping-generated.dsl:20"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$",
+      "documentation" : { },
+      "id" : "19",
+      "name" : "S18",
+      "properties" : {
+        "maplespire.at.18" : "escaping-generated.dsl:21"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x",
+      "documentation" : { },
+      "id" : "20",
+      "name" : "S19",
+      "properties" : {
+        "maplespire.at.19" : "escaping-generated.dsl:22"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é",
+      "documentation" : { },
+      "id" : "21",
+      "name" : "S20",
+      "properties" : {
+        "maplespire.at.20" : "escaping-generated.dsl:23"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " ",
+      "documentation" : { },
+      "id" : "22",
+      "name" : "S21",
+      "properties" : {
+        "maplespire.at.21" : "escaping-generated.dsl:24"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’",
+      "documentation" : { },
+      "id" : "23",
+      "name" : "S22",
+      "properties" : {
+        "maplespire.at.22" : "escaping-generated.dsl:25"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁",
+      "documentation" : { },
+      "id" : "24",
+      "name" : "S23",
+      "properties" : {
+        "maplespire.at.23" : "escaping-generated.dsl:26"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n",
+      "documentation" : { },
+      "id" : "25",
+      "name" : "S24",
+      "properties" : {
+        "maplespire.at.24" : "escaping-generated.dsl:27"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:",
+      "documentation" : { },
+      "id" : "26",
+      "name" : "S25",
+      "properties" : {
+        "maplespire.at.25" : "escaping-generated.dsl:28"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a",
+      "documentation" : { },
+      "id" : "27",
+      "name" : "S26",
+      "properties" : {
+        "maplespire.at.26" : "escaping-generated.dsl:29"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "API",
+      "documentation" : { },
+      "id" : "28",
+      "name" : "S27",
+      "properties" : {
+        "maplespire.at.27" : "escaping-generated.dsl:30"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁 \n\n\t'",
+      "documentation" : { },
+      "id" : "29",
+      "name" : "S28",
+      "properties" : {
+        "maplespire.at.28" : "escaping-generated.dsl:31"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " // ,\\\\é",
+      "documentation" : { },
+      "id" : "30",
+      "name" : "S29",
+      "properties" : {
+        "maplespire.at.29" : "escaping-generated.dsl:32"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"\"",
+      "documentation" : { },
+      "id" : "31",
+      "name" : "S30",
+      "properties" : {
+        "maplespire.at.30" : "escaping-generated.dsl:33"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t,\t'\"",
+      "documentation" : { },
+      "id" : "32",
+      "name" : "S31",
+      "properties" : {
+        "maplespire.at.31" : "escaping-generated.dsl:34"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"\"\"\"\\🍁",
+      "documentation" : { },
+      "id" : "33",
+      "name" : "S32",
+      "properties" : {
+        "maplespire.at.32" : "escaping-generated.dsl:35"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " ",
+      "documentation" : { },
+      "id" : "34",
+      "name" : "S33",
+      "properties" : {
+        "maplespire.at.33" : "escaping-generated.dsl:36"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "nAPI$*/'é",
+      "documentation" : { },
+      "id" : "35",
+      "name" : "S34",
+      "properties" : {
+        "maplespire.at.34" : "escaping-generated.dsl:37"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"’\n",
+      "documentation" : { },
+      "id" : "36",
+      "name" : "S35",
+      "properties" : {
+        "maplespire.at.35" : "escaping-generated.dsl:38"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n\\t/*",
+      "documentation" : { },
+      "id" : "37",
+      "name" : "S36",
+      "properties" : {
+        "maplespire.at.36" : "escaping-generated.dsl:39"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "'{\\\n\n",
+      "documentation" : { },
+      "id" : "38",
+      "name" : "S37",
+      "properties" : {
+        "maplespire.at.37" : "escaping-generated.dsl:40"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#=n\\’ ",
+      "documentation" : { },
+      "id" : "39",
+      "name" : "S38",
+      "properties" : {
+        "maplespire.at.38" : "escaping-generated.dsl:41"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$->C:#{{",
+      "documentation" : { },
+      "id" : "40",
+      "name" : "S39",
+      "properties" : {
+        "maplespire.at.39" : "escaping-generated.dsl:42"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$é",
+      "documentation" : { },
+      "id" : "41",
+      "name" : "S40",
+      "properties" : {
+        "maplespire.at.40" : "escaping-generated.dsl:43"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n,’//\n\né",
+      "documentation" : { },
+      "id" : "42",
+      "name" : "S41",
+      "properties" : {
+        "maplespire.at.41" : "escaping-generated.dsl:44"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}$x🍁\"//",
+      "documentation" : { },
+      "id" : "43",
+      "name" : "S42",
+      "properties" : {
+        "maplespire.at.42" : "escaping-generated.dsl:45"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"\"\"",
+      "documentation" : { },
+      "id" : "44",
+      "name" : "S43",
+      "properties" : {
+        "maplespire.at.43" : "escaping-generated.dsl:46"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:}=",
+      "documentation" : { },
+      "id" : "45",
+      "name" : "S44",
+      "properties" : {
+        "maplespire.at.44" : "escaping-generated.dsl:47"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é\t",
+      "documentation" : { },
+      "id" : "46",
+      "name" : "S45",
+      "properties" : {
+        "maplespire.at.45" : "escaping-generated.dsl:48"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t,, ",
+      "documentation" : { },
+      "id" : "47",
+      "name" : "S46",
+      "properties" : {
+        "maplespire.at.46" : "escaping-generated.dsl:49"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\n\n{//*/\"\"",
+      "documentation" : { },
+      "id" : "48",
+      "name" : "S47",
+      "properties" : {
+        "maplespire.at.47" : "escaping-generated.dsl:50"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"\"\"",
+      "documentation" : { },
+      "id" : "49",
+      "name" : "S48",
+      "properties" : {
+        "maplespire.at.48" : "escaping-generated.dsl:51"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " /*\\,\"\"\"",
+      "documentation" : { },
+      "id" : "50",
+      "name" : "S49",
+      "properties" : {
+        "maplespire.at.49" : "escaping-generated.dsl:52"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n\n",
+      "documentation" : { },
+      "id" : "51",
+      "name" : "S50",
+      "properties" : {
+        "maplespire.at.50" : "escaping-generated.dsl:53"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\#\\\"\"\"\"\"",
+      "documentation" : { },
+      "id" : "52",
+      "name" : "S51",
+      "properties" : {
+        "maplespire.at.51" : "escaping-generated.dsl:54"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",a\t,\n\n",
+      "documentation" : { },
+      "id" : "53",
+      "name" : "S52",
+      "properties" : {
+        "maplespire.at.52" : "escaping-generated.dsl:55"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\//",
+      "documentation" : { },
+      "id" : "54",
+      "name" : "S53",
+      "properties" : {
+        "maplespire.at.53" : "escaping-generated.dsl:56"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*->$\\t'\\t",
+      "documentation" : { },
+      "id" : "55",
+      "name" : "S54",
+      "properties" : {
+        "maplespire.at.54" : "escaping-generated.dsl:57"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$$\\\"🍁",
+      "documentation" : { },
+      "id" : "56",
+      "name" : "S55",
+      "properties" : {
+        "maplespire.at.55" : "escaping-generated.dsl:58"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#=n",
+      "documentation" : { },
+      "id" : "57",
+      "name" : "S56",
+      "properties" : {
+        "maplespire.at.56" : "escaping-generated.dsl:59"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\{n\"\"#",
+      "documentation" : { },
+      "id" : "58",
+      "name" : "S57",
+      "properties" : {
+        "maplespire.at.57" : "escaping-generated.dsl:60"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "{\n\n\\\\//",
+      "documentation" : { },
+      "id" : "59",
+      "name" : "S58",
+      "properties" : {
+        "maplespire.at.58" : "escaping-generated.dsl:61"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t$\n\n}’",
+      "documentation" : { },
+      "id" : "60",
+      "name" : "S59",
+      "properties" : {
+        "maplespire.at.59" : "escaping-generated.dsl:62"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\->",
+      "documentation" : { },
+      "id" : "61",
+      "name" : "S60",
+      "properties" : {
+        "maplespire.at.60" : "escaping-generated.dsl:63"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\é}",
+      "documentation" : { },
+      "id" : "62",
+      "name" : "S61",
+      "properties" : {
+        "maplespire.at.61" : "escaping-generated.dsl:64"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n$'\\\"a",
+      "documentation" : { },
+      "id" : "63",
+      "name" : "S62",
+      "properties" : {
+        "maplespire.at.62" : "escaping-generated.dsl:65"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*\"\"",
+      "documentation" : { },
+      "id" : "64",
+      "name" : "S63",
+      "properties" : {
+        "maplespire.at.63" : "escaping-generated.dsl:66"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"\"}} ",
+      "documentation" : { },
+      "id" : "65",
+      "name" : "S64",
+      "properties" : {
+        "maplespire.at.64" : "escaping-generated.dsl:67"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁",
+      "documentation" : { },
+      "id" : "66",
+      "name" : "S65",
+      "properties" : {
+        "maplespire.at.65" : "escaping-generated.dsl:68"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x ’C:*/",
+      "documentation" : { },
+      "id" : "67",
+      "name" : "S66",
+      "properties" : {
+        "maplespire.at.66" : "escaping-generated.dsl:69"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " a}//",
+      "documentation" : { },
+      "id" : "68",
+      "name" : "S67",
+      "properties" : {
+        "maplespire.at.67" : "escaping-generated.dsl:70"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " ",
+      "documentation" : { },
+      "id" : "69",
+      "name" : "S68",
+      "properties" : {
+        "maplespire.at.68" : "escaping-generated.dsl:71"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$\nn}",
+      "documentation" : { },
+      "id" : "70",
+      "name" : "S69",
+      "properties" : {
+        "maplespire.at.69" : "escaping-generated.dsl:72"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*->->\"’",
+      "documentation" : { },
+      "id" : "71",
+      "name" : "S70",
+      "properties" : {
+        "maplespire.at.70" : "escaping-generated.dsl:73"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:",
+      "documentation" : { },
+      "id" : "72",
+      "name" : "S71",
+      "properties" : {
+        "maplespire.at.71" : "escaping-generated.dsl:74"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",",
+      "documentation" : { },
+      "id" : "73",
+      "name" : "S72",
+      "properties" : {
+        "maplespire.at.72" : "escaping-generated.dsl:75"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:{// ",
+      "documentation" : { },
+      "id" : "74",
+      "name" : "S73",
+      "properties" : {
+        "maplespire.at.73" : "escaping-generated.dsl:76"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n\n'}API\" ",
+      "documentation" : { },
+      "id" : "75",
+      "name" : "S74",
+      "properties" : {
+        "maplespire.at.74" : "escaping-generated.dsl:77"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "API//->",
+      "documentation" : { },
+      "id" : "76",
+      "name" : "S75",
+      "properties" : {
+        "maplespire.at.75" : "escaping-generated.dsl:78"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$",
+      "documentation" : { },
+      "id" : "77",
+      "name" : "S76",
+      "properties" : {
+        "maplespire.at.76" : "escaping-generated.dsl:79"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "API",
+      "documentation" : { },
+      "id" : "78",
+      "name" : "S77",
+      "properties" : {
+        "maplespire.at.77" : "escaping-generated.dsl:80"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"",
+      "documentation" : { },
+      "id" : "79",
+      "name" : "S78",
+      "properties" : {
+        "maplespire.at.78" : "escaping-generated.dsl:81"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\\$x\n\n//",
+      "documentation" : { },
+      "id" : "80",
+      "name" : "S79",
+      "properties" : {
+        "maplespire.at.79" : "escaping-generated.dsl:82"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁$aC:’API",
+      "documentation" : { },
+      "id" : "81",
+      "name" : "S80",
+      "properties" : {
+        "maplespire.at.80" : "escaping-generated.dsl:83"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "'\\a$C:\\t",
+      "documentation" : { },
+      "id" : "82",
+      "name" : "S81",
+      "properties" : {
+        "maplespire.at.81" : "escaping-generated.dsl:84"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\nC:}$'",
+      "documentation" : { },
+      "id" : "83",
+      "name" : "S82",
+      "properties" : {
+        "maplespire.at.82" : "escaping-generated.dsl:85"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n",
+      "documentation" : { },
+      "id" : "84",
+      "name" : "S83",
+      "properties" : {
+        "maplespire.at.83" : "escaping-generated.dsl:86"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a",
+      "documentation" : { },
+      "id" : "85",
+      "name" : "S84",
+      "properties" : {
+        "maplespire.at.84" : "escaping-generated.dsl:87"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"\"\"\n$\"\"\"//",
+      "documentation" : { },
+      "id" : "86",
+      "name" : "S85",
+      "properties" : {
+        "maplespire.at.85" : "escaping-generated.dsl:88"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:*///$x",
+      "documentation" : { },
+      "id" : "87",
+      "name" : "S86",
+      "properties" : {
+        "maplespire.at.86" : "escaping-generated.dsl:89"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\" {\t\"\"\t",
+      "documentation" : { },
+      "id" : "88",
+      "name" : "S87",
+      "properties" : {
+        "maplespire.at.87" : "escaping-generated.dsl:90"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x/*/*’",
+      "documentation" : { },
+      "id" : "89",
+      "name" : "S88",
+      "properties" : {
+        "maplespire.at.88" : "escaping-generated.dsl:91"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//",
+      "documentation" : { },
+      "id" : "90",
+      "name" : "S89",
+      "properties" : {
+        "maplespire.at.89" : "escaping-generated.dsl:92"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a#",
+      "documentation" : { },
+      "id" : "91",
+      "name" : "S90",
+      "properties" : {
+        "maplespire.at.90" : "escaping-generated.dsl:93"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$é/*",
+      "documentation" : { },
+      "id" : "92",
+      "name" : "S91",
+      "properties" : {
+        "maplespire.at.91" : "escaping-generated.dsl:94"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "API\t🍁$",
+      "documentation" : { },
+      "id" : "93",
+      "name" : "S92",
+      "properties" : {
+        "maplespire.at.92" : "escaping-generated.dsl:95"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"",
+      "documentation" : { },
+      "id" : "94",
+      "name" : "S93",
+      "properties" : {
+        "maplespire.at.93" : "escaping-generated.dsl:96"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x \\\"\\\"*/\"\"",
+      "documentation" : { },
+      "id" : "95",
+      "name" : "S94",
+      "properties" : {
+        "maplespire.at.94" : "escaping-generated.dsl:97"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\\\"\"\"\\\\\"\"\"’",
+      "documentation" : { },
+      "id" : "96",
+      "name" : "S95",
+      "properties" : {
+        "maplespire.at.95" : "escaping-generated.dsl:98"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:n",
+      "documentation" : { },
+      "id" : "97",
+      "name" : "S96",
+      "properties" : {
+        "maplespire.at.96" : "escaping-generated.dsl:99"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n",
+      "documentation" : { },
+      "id" : "98",
+      "name" : "S97",
+      "properties" : {
+        "maplespire.at.97" : "escaping-generated.dsl:100"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "API",
+      "documentation" : { },
+      "id" : "99",
+      "name" : "S98",
+      "properties" : {
+        "maplespire.at.98" : "escaping-generated.dsl:101"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"/*",
+      "documentation" : { },
+      "id" : "100",
+      "name" : "S99",
+      "properties" : {
+        "maplespire.at.99" : "escaping-generated.dsl:102"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\n\nn'\n\n=",
+      "documentation" : { },
+      "id" : "101",
+      "name" : "S100",
+      "properties" : {
+        "maplespire.at.100" : "escaping-generated.dsl:103"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n\n\"\"\",*/\"",
+      "documentation" : { },
+      "id" : "102",
+      "name" : "S101",
+      "properties" : {
+        "maplespire.at.101" : "escaping-generated.dsl:104"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’",
+      "documentation" : { },
+      "id" : "103",
+      "name" : "S102",
+      "properties" : {
+        "maplespire.at.102" : "escaping-generated.dsl:105"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é\n\n \n\n$x",
+      "documentation" : { },
+      "id" : "104",
+      "name" : "S103",
+      "properties" : {
+        "maplespire.at.103" : "escaping-generated.dsl:106"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",\n\n\n\n\"\"\"",
+      "documentation" : { },
+      "id" : "105",
+      "name" : "S104",
+      "properties" : {
+        "maplespire.at.104" : "escaping-generated.dsl:107"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t{é\n'",
+      "documentation" : { },
+      "id" : "106",
+      "name" : "S105",
+      "properties" : {
+        "maplespire.at.105" : "escaping-generated.dsl:108"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\,\t*/",
+      "documentation" : { },
+      "id" : "107",
+      "name" : "S106",
+      "properties" : {
+        "maplespire.at.106" : "escaping-generated.dsl:109"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "'/*’/* \\\"",
+      "documentation" : { },
+      "id" : "108",
+      "name" : "S107",
+      "properties" : {
+        "maplespire.at.107" : "escaping-generated.dsl:110"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’\\’é",
+      "documentation" : { },
+      "id" : "109",
+      "name" : "S108",
+      "properties" : {
+        "maplespire.at.108" : "escaping-generated.dsl:111"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",",
+      "documentation" : { },
+      "id" : "110",
+      "name" : "S109",
+      "properties" : {
+        "maplespire.at.109" : "escaping-generated.dsl:112"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "=//\té\"",
+      "documentation" : { },
+      "id" : "111",
+      "name" : "S110",
+      "properties" : {
+        "maplespire.at.110" : "escaping-generated.dsl:113"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é",
+      "documentation" : { },
+      "id" : "112",
+      "name" : "S111",
+      "properties" : {
+        "maplespire.at.111" : "escaping-generated.dsl:114"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$//API\"\"//",
+      "documentation" : { },
+      "id" : "113",
+      "name" : "S112",
+      "properties" : {
+        "maplespire.at.112" : "escaping-generated.dsl:115"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/ }\"n$",
+      "documentation" : { },
+      "id" : "114",
+      "name" : "S113",
+      "properties" : {
+        "maplespire.at.113" : "escaping-generated.dsl:116"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#\"->",
+      "documentation" : { },
+      "id" : "115",
+      "name" : "S114",
+      "properties" : {
+        "maplespire.at.114" : "escaping-generated.dsl:117"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"é,\"\"\"",
+      "documentation" : { },
+      "id" : "116",
+      "name" : "S115",
+      "properties" : {
+        "maplespire.at.115" : "escaping-generated.dsl:118"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#",
+      "documentation" : { },
+      "id" : "117",
+      "name" : "S116",
+      "properties" : {
+        "maplespire.at.116" : "escaping-generated.dsl:119"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " ",
+      "documentation" : { },
+      "id" : "118",
+      "name" : "S117",
+      "properties" : {
+        "maplespire.at.117" : "escaping-generated.dsl:120"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\$\n\n\\\"",
+      "documentation" : { },
+      "id" : "119",
+      "name" : "S118",
+      "properties" : {
+        "maplespire.at.118" : "escaping-generated.dsl:121"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\C:,//",
+      "documentation" : { },
+      "id" : "120",
+      "name" : "S119",
+      "properties" : {
+        "maplespire.at.119" : "escaping-generated.dsl:122"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " API ",
+      "documentation" : { },
+      "id" : "121",
+      "name" : "S120",
+      "properties" : {
+        "maplespire.at.120" : "escaping-generated.dsl:123"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "' \n\nC:=",
+      "documentation" : { },
+      "id" : "122",
+      "name" : "S121",
+      "properties" : {
+        "maplespire.at.121" : "escaping-generated.dsl:124"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t",
+      "documentation" : { },
+      "id" : "123",
+      "name" : "S122",
+      "properties" : {
+        "maplespire.at.122" : "escaping-generated.dsl:125"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\\\"  '{",
+      "documentation" : { },
+      "id" : "124",
+      "name" : "S123",
+      "properties" : {
+        "maplespire.at.123" : "escaping-generated.dsl:126"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",\n",
+      "documentation" : { },
+      "id" : "125",
+      "name" : "S124",
+      "properties" : {
+        "maplespire.at.124" : "escaping-generated.dsl:127"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}\\ 🍁",
+      "documentation" : { },
+      "id" : "126",
+      "name" : "S125",
+      "properties" : {
+        "maplespire.at.125" : "escaping-generated.dsl:128"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/",
+      "documentation" : { },
+      "id" : "127",
+      "name" : "S126",
+      "properties" : {
+        "maplespire.at.126" : "escaping-generated.dsl:129"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a{\\\\é#",
+      "documentation" : { },
+      "id" : "128",
+      "name" : "S127",
+      "properties" : {
+        "maplespire.at.127" : "escaping-generated.dsl:130"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "->$x\\\\->->",
+      "documentation" : { },
+      "id" : "129",
+      "name" : "S128",
+      "properties" : {
+        "maplespire.at.128" : "escaping-generated.dsl:131"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é//$\\\"é",
+      "documentation" : { },
+      "id" : "130",
+      "name" : "S129",
+      "properties" : {
+        "maplespire.at.129" : "escaping-generated.dsl:132"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//n//$$/*",
+      "documentation" : { },
+      "id" : "131",
+      "name" : "S130",
+      "properties" : {
+        "maplespire.at.130" : "escaping-generated.dsl:133"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x\\\"\n$xn,",
+      "documentation" : { },
+      "id" : "132",
+      "name" : "S131",
+      "properties" : {
+        "maplespire.at.131" : "escaping-generated.dsl:134"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " API",
+      "documentation" : { },
+      "id" : "133",
+      "name" : "S132",
+      "properties" : {
+        "maplespire.at.132" : "escaping-generated.dsl:135"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/\"\",},",
+      "documentation" : { },
+      "id" : "134",
+      "name" : "S133",
+      "properties" : {
+        "maplespire.at.133" : "escaping-generated.dsl:136"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\\\API",
+      "documentation" : { },
+      "id" : "135",
+      "name" : "S134",
+      "properties" : {
+        "maplespire.at.134" : "escaping-generated.dsl:137"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//=/*,}",
+      "documentation" : { },
+      "id" : "136",
+      "name" : "S135",
+      "properties" : {
+        "maplespire.at.135" : "escaping-generated.dsl:138"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " \"'C:",
+      "documentation" : { },
+      "id" : "137",
+      "name" : "S136",
+      "properties" : {
+        "maplespire.at.136" : "escaping-generated.dsl:139"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/\n\n",
+      "documentation" : { },
+      "id" : "138",
+      "name" : "S137",
+      "properties" : {
+        "maplespire.at.137" : "escaping-generated.dsl:140"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}$n\n🍁",
+      "documentation" : { },
+      "id" : "139",
+      "name" : "S138",
+      "properties" : {
+        "maplespire.at.138" : "escaping-generated.dsl:141"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",\n}'",
+      "documentation" : { },
+      "id" : "140",
+      "name" : "S139",
+      "properties" : {
+        "maplespire.at.139" : "escaping-generated.dsl:142"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "API",
+      "documentation" : { },
+      "id" : "141",
+      "name" : "S140",
+      "properties" : {
+        "maplespire.at.140" : "escaping-generated.dsl:143"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#$x*/\\t#",
+      "documentation" : { },
+      "id" : "142",
+      "name" : "S141",
+      "properties" : {
+        "maplespire.at.141" : "escaping-generated.dsl:144"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " ",
+      "documentation" : { },
+      "id" : "143",
+      "name" : "S142",
+      "properties" : {
+        "maplespire.at.142" : "escaping-generated.dsl:145"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "'{$x",
+      "documentation" : { },
+      "id" : "144",
+      "name" : "S143",
+      "properties" : {
+        "maplespire.at.143" : "escaping-generated.dsl:146"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " \n//#n🍁",
+      "documentation" : { },
+      "id" : "145",
+      "name" : "S144",
+      "properties" : {
+        "maplespire.at.144" : "escaping-generated.dsl:147"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t\n\n\\\n",
+      "documentation" : { },
+      "id" : "146",
+      "name" : "S145",
+      "properties" : {
+        "maplespire.at.145" : "escaping-generated.dsl:148"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁,🍁}",
+      "documentation" : { },
+      "id" : "147",
+      "name" : "S146",
+      "properties" : {
+        "maplespire.at.146" : "escaping-generated.dsl:149"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:\\\\\"a",
+      "documentation" : { },
+      "id" : "148",
+      "name" : "S147",
+      "properties" : {
+        "maplespire.at.147" : "escaping-generated.dsl:150"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\ \\\\C:=🍁",
+      "documentation" : { },
+      "id" : "149",
+      "name" : "S148",
+      "properties" : {
+        "maplespire.at.148" : "escaping-generated.dsl:151"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"//",
+      "documentation" : { },
+      "id" : "150",
+      "name" : "S149",
+      "properties" : {
+        "maplespire.at.149" : "escaping-generated.dsl:152"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//",
+      "documentation" : { },
+      "id" : "151",
+      "name" : "S150",
+      "properties" : {
+        "maplespire.at.150" : "escaping-generated.dsl:153"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t\\\"\"{}#",
+      "documentation" : { },
+      "id" : "152",
+      "name" : "S151",
+      "properties" : {
+        "maplespire.at.151" : "escaping-generated.dsl:154"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t\n\na\t*/\"\"",
+      "documentation" : { },
+      "id" : "153",
+      "name" : "S152",
+      "properties" : {
+        "maplespire.at.152" : "escaping-generated.dsl:155"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n\n$x",
+      "documentation" : { },
+      "id" : "154",
+      "name" : "S153",
+      "properties" : {
+        "maplespire.at.153" : "escaping-generated.dsl:156"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}'*/\nn",
+      "documentation" : { },
+      "id" : "155",
+      "name" : "S154",
+      "properties" : {
+        "maplespire.at.154" : "escaping-generated.dsl:157"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n$x\\\"a",
+      "documentation" : { },
+      "id" : "156",
+      "name" : "S155",
+      "properties" : {
+        "maplespire.at.155" : "escaping-generated.dsl:158"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’API\\\"'",
+      "documentation" : { },
+      "id" : "157",
+      "name" : "S156",
+      "properties" : {
+        "maplespire.at.156" : "escaping-generated.dsl:159"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’🍁\"\"",
+      "documentation" : { },
+      "id" : "158",
+      "name" : "S157",
+      "properties" : {
+        "maplespire.at.157" : "escaping-generated.dsl:160"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*'n'",
+      "documentation" : { },
+      "id" : "159",
+      "name" : "S158",
+      "properties" : {
+        "maplespire.at.158" : "escaping-generated.dsl:161"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"",
+      "documentation" : { },
+      "id" : "160",
+      "name" : "S159",
+      "properties" : {
+        "maplespire.at.159" : "escaping-generated.dsl:162"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t=",
+      "documentation" : { },
+      "id" : "161",
+      "name" : "S160",
+      "properties" : {
+        "maplespire.at.160" : "escaping-generated.dsl:163"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$xa{, {",
+      "documentation" : { },
+      "id" : "162",
+      "name" : "S161",
+      "properties" : {
+        "maplespire.at.161" : "escaping-generated.dsl:164"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "{{ =",
+      "documentation" : { },
+      "id" : "163",
+      "name" : "S162",
+      "properties" : {
+        "maplespire.at.162" : "escaping-generated.dsl:165"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\\t*///\\\n\n",
+      "documentation" : { },
+      "id" : "164",
+      "name" : "S163",
+      "properties" : {
+        "maplespire.at.163" : "escaping-generated.dsl:166"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n\nAPIAPI}é/*",
+      "documentation" : { },
+      "id" : "165",
+      "name" : "S164",
+      "properties" : {
+        "maplespire.at.164" : "escaping-generated.dsl:167"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é\"\"\"",
+      "documentation" : { },
+      "id" : "166",
+      "name" : "S165",
+      "properties" : {
+        "maplespire.at.165" : "escaping-generated.dsl:168"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n//",
+      "documentation" : { },
+      "id" : "167",
+      "name" : "S166",
+      "properties" : {
+        "maplespire.at.166" : "escaping-generated.dsl:169"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\n\nC:\n’",
+      "documentation" : { },
+      "id" : "168",
+      "name" : "S167",
+      "properties" : {
+        "maplespire.at.167" : "escaping-generated.dsl:170"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$$=",
+      "documentation" : { },
+      "id" : "169",
+      "name" : "S168",
+      "properties" : {
+        "maplespire.at.168" : "escaping-generated.dsl:171"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\/*\"’$x\\\"",
+      "documentation" : { },
+      "id" : "170",
+      "name" : "S169",
+      "properties" : {
+        "maplespire.at.169" : "escaping-generated.dsl:172"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$ \\*/}’",
+      "documentation" : { },
+      "id" : "171",
+      "name" : "S170",
+      "properties" : {
+        "maplespire.at.170" : "escaping-generated.dsl:173"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"\"aa,",
+      "documentation" : { },
+      "id" : "172",
+      "name" : "S171",
+      "properties" : {
+        "maplespire.at.171" : "escaping-generated.dsl:174"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "éé$x’{*/",
+      "documentation" : { },
+      "id" : "173",
+      "name" : "S172",
+      "properties" : {
+        "maplespire.at.172" : "escaping-generated.dsl:175"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "->",
+      "documentation" : { },
+      "id" : "174",
+      "name" : "S173",
+      "properties" : {
+        "maplespire.at.173" : "escaping-generated.dsl:176"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n’\\t\"",
+      "documentation" : { },
+      "id" : "175",
+      "name" : "S174",
+      "properties" : {
+        "maplespire.at.174" : "escaping-generated.dsl:177"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"\"\"\"",
+      "documentation" : { },
+      "id" : "176",
+      "name" : "S175",
+      "properties" : {
+        "maplespire.at.175" : "escaping-generated.dsl:178"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:\\\\,/*🍁’",
+      "documentation" : { },
+      "id" : "177",
+      "name" : "S176",
+      "properties" : {
+        "maplespire.at.176" : "escaping-generated.dsl:179"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " $x}",
+      "documentation" : { },
+      "id" : "178",
+      "name" : "S177",
+      "properties" : {
+        "maplespire.at.177" : "escaping-generated.dsl:180"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁é",
+      "documentation" : { },
+      "id" : "179",
+      "name" : "S178",
+      "properties" : {
+        "maplespire.at.178" : "escaping-generated.dsl:181"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",",
+      "documentation" : { },
+      "id" : "180",
+      "name" : "S179",
+      "properties" : {
+        "maplespire.at.179" : "escaping-generated.dsl:182"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#/*//$x\n\n",
+      "documentation" : { },
+      "id" : "181",
+      "name" : "S180",
+      "properties" : {
+        "maplespire.at.180" : "escaping-generated.dsl:183"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",",
+      "documentation" : { },
+      "id" : "182",
+      "name" : "S181",
+      "properties" : {
+        "maplespire.at.181" : "escaping-generated.dsl:184"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t->*/\"\"\"\",",
+      "documentation" : { },
+      "id" : "183",
+      "name" : "S182",
+      "properties" : {
+        "maplespire.at.182" : "escaping-generated.dsl:185"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}a\\t=a",
+      "documentation" : { },
+      "id" : "184",
+      "name" : "S183",
+      "properties" : {
+        "maplespire.at.183" : "escaping-generated.dsl:186"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n\n*/🍁,",
+      "documentation" : { },
+      "id" : "185",
+      "name" : "S184",
+      "properties" : {
+        "maplespire.at.184" : "escaping-generated.dsl:187"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "=\n",
+      "documentation" : { },
+      "id" : "186",
+      "name" : "S185",
+      "properties" : {
+        "maplespire.at.185" : "escaping-generated.dsl:188"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\’\"API*/",
+      "documentation" : { },
+      "id" : "187",
+      "name" : "S186",
+      "properties" : {
+        "maplespire.at.186" : "escaping-generated.dsl:189"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "->\n\na={\n\n",
+      "documentation" : { },
+      "id" : "188",
+      "name" : "S187",
+      "properties" : {
+        "maplespire.at.187" : "escaping-generated.dsl:190"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//é\\\\=’->",
+      "documentation" : { },
+      "id" : "189",
+      "name" : "S188",
+      "properties" : {
+        "maplespire.at.188" : "escaping-generated.dsl:191"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:",
+      "documentation" : { },
+      "id" : "190",
+      "name" : "S189",
+      "properties" : {
+        "maplespire.at.189" : "escaping-generated.dsl:192"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//\"aa ",
+      "documentation" : { },
+      "id" : "191",
+      "name" : "S190",
+      "properties" : {
+        "maplespire.at.190" : "escaping-generated.dsl:193"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x",
+      "documentation" : { },
+      "id" : "192",
+      "name" : "S191",
+      "properties" : {
+        "maplespire.at.191" : "escaping-generated.dsl:194"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "APIn",
+      "documentation" : { },
+      "id" : "193",
+      "name" : "S192",
+      "properties" : {
+        "maplespire.at.192" : "escaping-generated.dsl:195"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "éC:'*/ ",
+      "documentation" : { },
+      "id" : "194",
+      "name" : "S193",
+      "properties" : {
+        "maplespire.at.193" : "escaping-generated.dsl:196"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"\n\n $'",
+      "documentation" : { },
+      "id" : "195",
+      "name" : "S194",
+      "properties" : {
+        "maplespire.at.194" : "escaping-generated.dsl:197"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:,\\\"$xAPI",
+      "documentation" : { },
+      "id" : "196",
+      "name" : "S195",
+      "properties" : {
+        "maplespire.at.195" : "escaping-generated.dsl:198"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:",
+      "documentation" : { },
+      "id" : "197",
+      "name" : "S196",
+      "properties" : {
+        "maplespire.at.196" : "escaping-generated.dsl:199"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:\"\"*/",
+      "documentation" : { },
+      "id" : "198",
+      "name" : "S197",
+      "properties" : {
+        "maplespire.at.197" : "escaping-generated.dsl:200"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:🍁",
+      "documentation" : { },
+      "id" : "199",
+      "name" : "S198",
+      "properties" : {
+        "maplespire.at.198" : "escaping-generated.dsl:201"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*",
+      "documentation" : { },
+      "id" : "200",
+      "name" : "S199",
+      "properties" : {
+        "maplespire.at.199" : "escaping-generated.dsl:202"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*é\\ }",
+      "documentation" : { },
+      "id" : "201",
+      "name" : "S200",
+      "properties" : {
+        "maplespire.at.200" : "escaping-generated.dsl:203"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "->é\"\"\"\"",
+      "documentation" : { },
+      "id" : "202",
+      "name" : "S201",
+      "properties" : {
+        "maplespire.at.201" : "escaping-generated.dsl:204"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:",
+      "documentation" : { },
+      "id" : "203",
+      "name" : "S202",
+      "properties" : {
+        "maplespire.at.202" : "escaping-generated.dsl:205"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x->$$",
+      "documentation" : { },
+      "id" : "204",
+      "name" : "S203",
+      "properties" : {
+        "maplespire.at.203" : "escaping-generated.dsl:206"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x",
+      "documentation" : { },
+      "id" : "205",
+      "name" : "S204",
+      "properties" : {
+        "maplespire.at.204" : "escaping-generated.dsl:207"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\}\\\"#",
+      "documentation" : { },
+      "id" : "206",
+      "name" : "S205",
+      "properties" : {
+        "maplespire.at.205" : "escaping-generated.dsl:208"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:",
+      "documentation" : { },
+      "id" : "207",
+      "name" : "S206",
+      "properties" : {
+        "maplespire.at.206" : "escaping-generated.dsl:209"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/🍁",
+      "documentation" : { },
+      "id" : "208",
+      "name" : "S207",
+      "properties" : {
+        "maplespire.at.207" : "escaping-generated.dsl:210"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "API\"\"\\t\n}",
+      "documentation" : { },
+      "id" : "209",
+      "name" : "S208",
+      "properties" : {
+        "maplespire.at.208" : "escaping-generated.dsl:211"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’\\\"\\anC:",
+      "documentation" : { },
+      "id" : "210",
+      "name" : "S209",
+      "properties" : {
+        "maplespire.at.209" : "escaping-generated.dsl:212"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n",
+      "documentation" : { },
+      "id" : "211",
+      "name" : "S210",
+      "properties" : {
+        "maplespire.at.210" : "escaping-generated.dsl:213"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"//\\\"/*",
+      "documentation" : { },
+      "id" : "212",
+      "name" : "S211",
+      "properties" : {
+        "maplespire.at.211" : "escaping-generated.dsl:214"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"}",
+      "documentation" : { },
+      "id" : "213",
+      "name" : "S212",
+      "properties" : {
+        "maplespire.at.212" : "escaping-generated.dsl:215"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "=\"\"' ",
+      "documentation" : { },
+      "id" : "214",
+      "name" : "S213",
+      "properties" : {
+        "maplespire.at.213" : "escaping-generated.dsl:216"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "'🍁C:, \"\"",
+      "documentation" : { },
+      "id" : "215",
+      "name" : "S214",
+      "properties" : {
+        "maplespire.at.214" : "escaping-generated.dsl:217"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",n\"\"\"C:",
+      "documentation" : { },
+      "id" : "216",
+      "name" : "S215",
+      "properties" : {
+        "maplespire.at.215" : "escaping-generated.dsl:218"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#API",
+      "documentation" : { },
+      "id" : "217",
+      "name" : "S216",
+      "properties" : {
+        "maplespire.at.216" : "escaping-generated.dsl:219"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x",
+      "documentation" : { },
+      "id" : "218",
+      "name" : "S217",
+      "properties" : {
+        "maplespire.at.217" : "escaping-generated.dsl:220"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁$xAPI'\\🍁",
+      "documentation" : { },
+      "id" : "219",
+      "name" : "S218",
+      "properties" : {
+        "maplespire.at.218" : "escaping-generated.dsl:221"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t$’C:",
+      "documentation" : { },
+      "id" : "220",
+      "name" : "S219",
+      "properties" : {
+        "maplespire.at.219" : "escaping-generated.dsl:222"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "'",
+      "documentation" : { },
+      "id" : "221",
+      "name" : "S220",
+      "properties" : {
+        "maplespire.at.220" : "escaping-generated.dsl:223"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",\"\"*/\néé",
+      "documentation" : { },
+      "id" : "222",
+      "name" : "S221",
+      "properties" : {
+        "maplespire.at.221" : "escaping-generated.dsl:224"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*\"\\\"\"",
+      "documentation" : { },
+      "id" : "223",
+      "name" : "S222",
+      "properties" : {
+        "maplespire.at.222" : "escaping-generated.dsl:225"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " $xAPI\"\"\"$\"",
+      "documentation" : { },
+      "id" : "224",
+      "name" : "S223",
+      "properties" : {
+        "maplespire.at.223" : "escaping-generated.dsl:226"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’",
+      "documentation" : { },
+      "id" : "225",
+      "name" : "S224",
+      "properties" : {
+        "maplespire.at.224" : "escaping-generated.dsl:227"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"\"",
+      "documentation" : { },
+      "id" : "226",
+      "name" : "S225",
+      "properties" : {
+        "maplespire.at.225" : "escaping-generated.dsl:228"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t,C:$x}",
+      "documentation" : { },
+      "id" : "227",
+      "name" : "S226",
+      "properties" : {
+        "maplespire.at.226" : "escaping-generated.dsl:229"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "->\n\"\"",
+      "documentation" : { },
+      "id" : "228",
+      "name" : "S227",
+      "properties" : {
+        "maplespire.at.227" : "escaping-generated.dsl:230"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "->",
+      "documentation" : { },
+      "id" : "229",
+      "name" : "S228",
+      "properties" : {
+        "maplespire.at.228" : "escaping-generated.dsl:231"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n",
+      "documentation" : { },
+      "id" : "230",
+      "name" : "S229",
+      "properties" : {
+        "maplespire.at.229" : "escaping-generated.dsl:232"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’",
+      "documentation" : { },
+      "id" : "231",
+      "name" : "S230",
+      "properties" : {
+        "maplespire.at.230" : "escaping-generated.dsl:233"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "aa",
+      "documentation" : { },
+      "id" : "232",
+      "name" : "S231",
+      "properties" : {
+        "maplespire.at.231" : "escaping-generated.dsl:234"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x\"\"\"/*'",
+      "documentation" : { },
+      "id" : "233",
+      "name" : "S232",
+      "properties" : {
+        "maplespire.at.232" : "escaping-generated.dsl:235"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:aa\\$\"\"\"",
+      "documentation" : { },
+      "id" : "234",
+      "name" : "S233",
+      "properties" : {
+        "maplespire.at.233" : "escaping-generated.dsl:236"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t\" a #",
+      "documentation" : { },
+      "id" : "235",
+      "name" : "S234",
+      "properties" : {
+        "maplespire.at.234" : "escaping-generated.dsl:237"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"\"\\\\\"’’",
+      "documentation" : { },
+      "id" : "236",
+      "name" : "S235",
+      "properties" : {
+        "maplespire.at.235" : "escaping-generated.dsl:238"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\\"\"\",éa",
+      "documentation" : { },
+      "id" : "237",
+      "name" : "S236",
+      "properties" : {
+        "maplespire.at.236" : "escaping-generated.dsl:239"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "{\n\n*/API$x\n\n",
+      "documentation" : { },
+      "id" : "238",
+      "name" : "S237",
+      "properties" : {
+        "maplespire.at.237" : "escaping-generated.dsl:240"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n",
+      "documentation" : { },
+      "id" : "239",
+      "name" : "S238",
+      "properties" : {
+        "maplespire.at.238" : "escaping-generated.dsl:241"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " \\\"🍁",
+      "documentation" : { },
+      "id" : "240",
+      "name" : "S239",
+      "properties" : {
+        "maplespire.at.239" : "escaping-generated.dsl:242"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "',",
+      "documentation" : { },
+      "id" : "241",
+      "name" : "S240",
+      "properties" : {
+        "maplespire.at.240" : "escaping-generated.dsl:243"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#",
+      "documentation" : { },
+      "id" : "242",
+      "name" : "S241",
+      "properties" : {
+        "maplespire.at.241" : "escaping-generated.dsl:244"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "// } \"\"",
+      "documentation" : { },
+      "id" : "243",
+      "name" : "S242",
+      "properties" : {
+        "maplespire.at.242" : "escaping-generated.dsl:245"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁’",
+      "documentation" : { },
+      "id" : "244",
+      "name" : "S243",
+      "properties" : {
+        "maplespire.at.243" : "escaping-generated.dsl:246"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é#'C://{",
+      "documentation" : { },
+      "id" : "245",
+      "name" : "S244",
+      "properties" : {
+        "maplespire.at.244" : "escaping-generated.dsl:247"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#\"",
+      "documentation" : { },
+      "id" : "246",
+      "name" : "S245",
+      "properties" : {
+        "maplespire.at.245" : "escaping-generated.dsl:248"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$/*\"\"\"//’#",
+      "documentation" : { },
+      "id" : "247",
+      "name" : "S246",
+      "properties" : {
+        "maplespire.at.246" : "escaping-generated.dsl:249"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",{$xn//",
+      "documentation" : { },
+      "id" : "248",
+      "name" : "S247",
+      "properties" : {
+        "maplespire.at.247" : "escaping-generated.dsl:250"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:C:",
+      "documentation" : { },
+      "id" : "249",
+      "name" : "S248",
+      "properties" : {
+        "maplespire.at.248" : "escaping-generated.dsl:251"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " ",
+      "documentation" : { },
+      "id" : "250",
+      "name" : "S249",
+      "properties" : {
+        "maplespire.at.249" : "escaping-generated.dsl:252"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*",
+      "documentation" : { },
+      "id" : "251",
+      "name" : "S250",
+      "properties" : {
+        "maplespire.at.250" : "escaping-generated.dsl:253"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//na$xAPI ",
+      "documentation" : { },
+      "id" : "252",
+      "name" : "S251",
+      "properties" : {
+        "maplespire.at.251" : "escaping-generated.dsl:254"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é\"\"\"$x/*n$",
+      "documentation" : { },
+      "id" : "253",
+      "name" : "S252",
+      "properties" : {
+        "maplespire.at.252" : "escaping-generated.dsl:255"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n\"\"\"é\\t//",
+      "documentation" : { },
+      "id" : "254",
+      "name" : "S253",
+      "properties" : {
+        "maplespire.at.253" : "escaping-generated.dsl:256"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//\"\"\"",
+      "documentation" : { },
+      "id" : "255",
+      "name" : "S254",
+      "properties" : {
+        "maplespire.at.254" : "escaping-generated.dsl:257"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁",
+      "documentation" : { },
+      "id" : "256",
+      "name" : "S255",
+      "properties" : {
+        "maplespire.at.255" : "escaping-generated.dsl:258"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//\t\n\n$",
+      "documentation" : { },
+      "id" : "257",
+      "name" : "S256",
+      "properties" : {
+        "maplespire.at.256" : "escaping-generated.dsl:259"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\" ",
+      "documentation" : { },
+      "id" : "258",
+      "name" : "S257",
+      "properties" : {
+        "maplespire.at.257" : "escaping-generated.dsl:260"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:{=,",
+      "documentation" : { },
+      "id" : "259",
+      "name" : "S258",
+      "properties" : {
+        "maplespire.at.258" : "escaping-generated.dsl:261"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "API",
+      "documentation" : { },
+      "id" : "260",
+      "name" : "S259",
+      "properties" : {
+        "maplespire.at.259" : "escaping-generated.dsl:262"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#->",
+      "documentation" : { },
+      "id" : "261",
+      "name" : "S260",
+      "properties" : {
+        "maplespire.at.260" : "escaping-generated.dsl:263"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"",
+      "documentation" : { },
+      "id" : "262",
+      "name" : "S261",
+      "properties" : {
+        "maplespire.at.261" : "escaping-generated.dsl:264"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " n",
+      "documentation" : { },
+      "id" : "263",
+      "name" : "S262",
+      "properties" : {
+        "maplespire.at.262" : "escaping-generated.dsl:265"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n\\'} ",
+      "documentation" : { },
+      "id" : "264",
+      "name" : "S263",
+      "properties" : {
+        "maplespire.at.263" : "escaping-generated.dsl:266"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:\"é$",
+      "documentation" : { },
+      "id" : "265",
+      "name" : "S264",
+      "properties" : {
+        "maplespire.at.264" : "escaping-generated.dsl:267"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*$x\\tAPI->,",
+      "documentation" : { },
+      "id" : "266",
+      "name" : "S265",
+      "properties" : {
+        "maplespire.at.265" : "escaping-generated.dsl:268"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x\\\",//é’",
+      "documentation" : { },
+      "id" : "267",
+      "name" : "S266",
+      "properties" : {
+        "maplespire.at.266" : "escaping-generated.dsl:269"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "=",
+      "documentation" : { },
+      "id" : "268",
+      "name" : "S267",
+      "properties" : {
+        "maplespire.at.267" : "escaping-generated.dsl:270"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"",
+      "documentation" : { },
+      "id" : "269",
+      "name" : "S268",
+      "properties" : {
+        "maplespire.at.268" : "escaping-generated.dsl:271"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\tC: $#{",
+      "documentation" : { },
+      "id" : "270",
+      "name" : "S269",
+      "properties" : {
+        "maplespire.at.269" : "escaping-generated.dsl:272"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "{🍁\t $x",
+      "documentation" : { },
+      "id" : "271",
+      "name" : "S270",
+      "properties" : {
+        "maplespire.at.270" : "escaping-generated.dsl:273"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:\"\"\"",
+      "documentation" : { },
+      "id" : "272",
+      "name" : "S271",
+      "properties" : {
+        "maplespire.at.271" : "escaping-generated.dsl:274"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " ={",
+      "documentation" : { },
+      "id" : "273",
+      "name" : "S272",
+      "properties" : {
+        "maplespire.at.272" : "escaping-generated.dsl:275"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’*/",
+      "documentation" : { },
+      "id" : "274",
+      "name" : "S273",
+      "properties" : {
+        "maplespire.at.273" : "escaping-generated.dsl:276"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:\"",
+      "documentation" : { },
+      "id" : "275",
+      "name" : "S274",
+      "properties" : {
+        "maplespire.at.274" : "escaping-generated.dsl:277"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//\t=\n\n# ",
+      "documentation" : { },
+      "id" : "276",
+      "name" : "S275",
+      "properties" : {
+        "maplespire.at.275" : "escaping-generated.dsl:278"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:/*#//",
+      "documentation" : { },
+      "id" : "277",
+      "name" : "S276",
+      "properties" : {
+        "maplespire.at.276" : "escaping-generated.dsl:279"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’\"a '/*",
+      "documentation" : { },
+      "id" : "278",
+      "name" : "S277",
+      "properties" : {
+        "maplespire.at.277" : "escaping-generated.dsl:280"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n'",
+      "documentation" : { },
+      "id" : "279",
+      "name" : "S278",
+      "properties" : {
+        "maplespire.at.278" : "escaping-generated.dsl:281"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/API\t",
+      "documentation" : { },
+      "id" : "280",
+      "name" : "S279",
+      "properties" : {
+        "maplespire.at.279" : "escaping-generated.dsl:282"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$\t",
+      "documentation" : { },
+      "id" : "281",
+      "name" : "S280",
+      "properties" : {
+        "maplespire.at.280" : "escaping-generated.dsl:283"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é/*/*/*",
+      "documentation" : { },
+      "id" : "282",
+      "name" : "S281",
+      "properties" : {
+        "maplespire.at.281" : "escaping-generated.dsl:284"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n",
+      "documentation" : { },
+      "id" : "283",
+      "name" : "S282",
+      "properties" : {
+        "maplespire.at.282" : "escaping-generated.dsl:285"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"",
+      "documentation" : { },
+      "id" : "284",
+      "name" : "S283",
+      "properties" : {
+        "maplespire.at.283" : "escaping-generated.dsl:286"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " \"\"{",
+      "documentation" : { },
+      "id" : "285",
+      "name" : "S284",
+      "properties" : {
+        "maplespire.at.284" : "escaping-generated.dsl:287"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*’",
+      "documentation" : { },
+      "id" : "286",
+      "name" : "S285",
+      "properties" : {
+        "maplespire.at.285" : "escaping-generated.dsl:288"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\#*/\"\"\"n",
+      "documentation" : { },
+      "id" : "287",
+      "name" : "S286",
+      "properties" : {
+        "maplespire.at.286" : "escaping-generated.dsl:289"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " \" \n\n//a",
+      "documentation" : { },
+      "id" : "288",
+      "name" : "S287",
+      "properties" : {
+        "maplespire.at.287" : "escaping-generated.dsl:290"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\}",
+      "documentation" : { },
+      "id" : "289",
+      "name" : "S288",
+      "properties" : {
+        "maplespire.at.288" : "escaping-generated.dsl:291"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\n\n\"#",
+      "documentation" : { },
+      "id" : "290",
+      "name" : "S289",
+      "properties" : {
+        "maplespire.at.289" : "escaping-generated.dsl:292"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é",
+      "documentation" : { },
+      "id" : "291",
+      "name" : "S290",
+      "properties" : {
+        "maplespire.at.290" : "escaping-generated.dsl:293"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x",
+      "documentation" : { },
+      "id" : "292",
+      "name" : "S291",
+      "properties" : {
+        "maplespire.at.291" : "escaping-generated.dsl:294"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#",
+      "documentation" : { },
+      "id" : "293",
+      "name" : "S292",
+      "properties" : {
+        "maplespire.at.292" : "escaping-generated.dsl:295"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"",
+      "documentation" : { },
+      "id" : "294",
+      "name" : "S293",
+      "properties" : {
+        "maplespire.at.293" : "escaping-generated.dsl:296"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t->é,",
+      "documentation" : { },
+      "id" : "295",
+      "name" : "S294",
+      "properties" : {
+        "maplespire.at.294" : "escaping-generated.dsl:297"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n ",
+      "documentation" : { },
+      "id" : "296",
+      "name" : "S295",
+      "properties" : {
+        "maplespire.at.295" : "escaping-generated.dsl:298"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/\\\\aaa",
+      "documentation" : { },
+      "id" : "297",
+      "name" : "S296",
+      "properties" : {
+        "maplespire.at.296" : "escaping-generated.dsl:299"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "=\"\"\"*/",
+      "documentation" : { },
+      "id" : "298",
+      "name" : "S297",
+      "properties" : {
+        "maplespire.at.297" : "escaping-generated.dsl:300"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "'",
+      "documentation" : { },
+      "id" : "299",
+      "name" : "S298",
+      "properties" : {
+        "maplespire.at.298" : "escaping-generated.dsl:301"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a->\"",
+      "documentation" : { },
+      "id" : "300",
+      "name" : "S299",
+      "properties" : {
+        "maplespire.at.299" : "escaping-generated.dsl:302"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//\\\"",
+      "documentation" : { },
+      "id" : "301",
+      "name" : "S300",
+      "properties" : {
+        "maplespire.at.300" : "escaping-generated.dsl:303"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "{C:é\\ \\t",
+      "documentation" : { },
+      "id" : "302",
+      "name" : "S301",
+      "properties" : {
+        "maplespire.at.301" : "escaping-generated.dsl:304"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é->//",
+      "documentation" : { },
+      "id" : "303",
+      "name" : "S302",
+      "properties" : {
+        "maplespire.at.302" : "escaping-generated.dsl:305"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n\n'\\\\->🍁",
+      "documentation" : { },
+      "id" : "304",
+      "name" : "S303",
+      "properties" : {
+        "maplespire.at.303" : "escaping-generated.dsl:306"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//$xC:$}",
+      "documentation" : { },
+      "id" : "305",
+      "name" : "S304",
+      "properties" : {
+        "maplespire.at.304" : "escaping-generated.dsl:307"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#/*}",
+      "documentation" : { },
+      "id" : "306",
+      "name" : "S305",
+      "properties" : {
+        "maplespire.at.305" : "escaping-generated.dsl:308"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x\\é🍁\\ta",
+      "documentation" : { },
+      "id" : "307",
+      "name" : "S306",
+      "properties" : {
+        "maplespire.at.306" : "escaping-generated.dsl:309"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a=",
+      "documentation" : { },
+      "id" : "308",
+      "name" : "S307",
+      "properties" : {
+        "maplespire.at.307" : "escaping-generated.dsl:310"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n",
+      "documentation" : { },
+      "id" : "309",
+      "name" : "S308",
+      "properties" : {
+        "maplespire.at.308" : "escaping-generated.dsl:311"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"//",
+      "documentation" : { },
+      "id" : "310",
+      "name" : "S309",
+      "properties" : {
+        "maplespire.at.309" : "escaping-generated.dsl:312"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#\\t",
+      "documentation" : { },
+      "id" : "311",
+      "name" : "S310",
+      "properties" : {
+        "maplespire.at.310" : "escaping-generated.dsl:313"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}=\\\\}",
+      "documentation" : { },
+      "id" : "312",
+      "name" : "S311",
+      "properties" : {
+        "maplespire.at.311" : "escaping-generated.dsl:314"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:",
+      "documentation" : { },
+      "id" : "313",
+      "name" : "S312",
+      "properties" : {
+        "maplespire.at.312" : "escaping-generated.dsl:315"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}\t \n\na\t",
+      "documentation" : { },
+      "id" : "314",
+      "name" : "S313",
+      "properties" : {
+        "maplespire.at.313" : "escaping-generated.dsl:316"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁🍁//\n\n",
+      "documentation" : { },
+      "id" : "315",
+      "name" : "S314",
+      "properties" : {
+        "maplespire.at.314" : "escaping-generated.dsl:317"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*a\t",
+      "documentation" : { },
+      "id" : "316",
+      "name" : "S315",
+      "properties" : {
+        "maplespire.at.315" : "escaping-generated.dsl:318"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\\n\nn}\\$",
+      "documentation" : { },
+      "id" : "317",
+      "name" : "S316",
+      "properties" : {
+        "maplespire.at.316" : "escaping-generated.dsl:319"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"/*//$x",
+      "documentation" : { },
+      "id" : "318",
+      "name" : "S317",
+      "properties" : {
+        "maplespire.at.317" : "escaping-generated.dsl:320"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"n\\t \\t",
+      "documentation" : { },
+      "id" : "319",
+      "name" : "S318",
+      "properties" : {
+        "maplespire.at.318" : "escaping-generated.dsl:321"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}",
+      "documentation" : { },
+      "id" : "320",
+      "name" : "S319",
+      "properties" : {
+        "maplespire.at.319" : "escaping-generated.dsl:322"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’",
+      "documentation" : { },
+      "id" : "321",
+      "name" : "S320",
+      "properties" : {
+        "maplespire.at.320" : "escaping-generated.dsl:323"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:\"\"\\\\\"\"\"",
+      "documentation" : { },
+      "id" : "322",
+      "name" : "S321",
+      "properties" : {
+        "maplespire.at.321" : "escaping-generated.dsl:324"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’ ",
+      "documentation" : { },
+      "id" : "323",
+      "name" : "S322",
+      "properties" : {
+        "maplespire.at.322" : "escaping-generated.dsl:325"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\tn",
+      "documentation" : { },
+      "id" : "324",
+      "name" : "S323",
+      "properties" : {
+        "maplespire.at.323" : "escaping-generated.dsl:326"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a$x{ ",
+      "documentation" : { },
+      "id" : "325",
+      "name" : "S324",
+      "properties" : {
+        "maplespire.at.324" : "escaping-generated.dsl:327"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//\"\"\"\\/*na",
+      "documentation" : { },
+      "id" : "326",
+      "name" : "S325",
+      "properties" : {
+        "maplespire.at.325" : "escaping-generated.dsl:328"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:\\t🍁API",
+      "documentation" : { },
+      "id" : "327",
+      "name" : "S326",
+      "properties" : {
+        "maplespire.at.326" : "escaping-generated.dsl:329"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"🍁\\t}né",
+      "documentation" : { },
+      "id" : "328",
+      "name" : "S327",
+      "properties" : {
+        "maplespire.at.327" : "escaping-generated.dsl:330"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁\\,//",
+      "documentation" : { },
+      "id" : "329",
+      "name" : "S328",
+      "properties" : {
+        "maplespire.at.328" : "escaping-generated.dsl:331"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\->\n\n",
+      "documentation" : { },
+      "id" : "330",
+      "name" : "S329",
+      "properties" : {
+        "maplespire.at.329" : "escaping-generated.dsl:332"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$#\"\"é\"\"\"",
+      "documentation" : { },
+      "id" : "331",
+      "name" : "S330",
+      "properties" : {
+        "maplespire.at.330" : "escaping-generated.dsl:333"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "# éC:\\{",
+      "documentation" : { },
+      "id" : "332",
+      "name" : "S331",
+      "properties" : {
+        "maplespire.at.331" : "escaping-generated.dsl:334"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "=é$\"\"\"",
+      "documentation" : { },
+      "id" : "333",
+      "name" : "S332",
+      "properties" : {
+        "maplespire.at.332" : "escaping-generated.dsl:335"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "->,a",
+      "documentation" : { },
+      "id" : "334",
+      "name" : "S333",
+      "properties" : {
+        "maplespire.at.333" : "escaping-generated.dsl:336"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\n\n/*}",
+      "documentation" : { },
+      "id" : "335",
+      "name" : "S334",
+      "properties" : {
+        "maplespire.at.334" : "escaping-generated.dsl:337"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " -> ' =",
+      "documentation" : { },
+      "id" : "336",
+      "name" : "S335",
+      "properties" : {
+        "maplespire.at.335" : "escaping-generated.dsl:338"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\aa$}\"",
+      "documentation" : { },
+      "id" : "337",
+      "name" : "S336",
+      "properties" : {
+        "maplespire.at.336" : "escaping-generated.dsl:339"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"",
+      "documentation" : { },
+      "id" : "338",
+      "name" : "S337",
+      "properties" : {
+        "maplespire.at.337" : "escaping-generated.dsl:340"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$//C:",
+      "documentation" : { },
+      "id" : "339",
+      "name" : "S338",
+      "properties" : {
+        "maplespire.at.338" : "escaping-generated.dsl:341"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"\" ",
+      "documentation" : { },
+      "id" : "340",
+      "name" : "S339",
+      "properties" : {
+        "maplespire.at.339" : "escaping-generated.dsl:342"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\,🍁",
+      "documentation" : { },
+      "id" : "341",
+      "name" : "S340",
+      "properties" : {
+        "maplespire.at.340" : "escaping-generated.dsl:343"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",é\"\"",
+      "documentation" : { },
+      "id" : "342",
+      "name" : "S341",
+      "properties" : {
+        "maplespire.at.341" : "escaping-generated.dsl:344"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "->\\\\#\n",
+      "documentation" : { },
+      "id" : "343",
+      "name" : "S342",
+      "properties" : {
+        "maplespire.at.342" : "escaping-generated.dsl:345"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t#=",
+      "documentation" : { },
+      "id" : "344",
+      "name" : "S343",
+      "properties" : {
+        "maplespire.at.343" : "escaping-generated.dsl:346"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"",
+      "documentation" : { },
+      "id" : "345",
+      "name" : "S344",
+      "properties" : {
+        "maplespire.at.344" : "escaping-generated.dsl:347"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "éC:*/*/$x\n\n",
+      "documentation" : { },
+      "id" : "346",
+      "name" : "S345",
+      "properties" : {
+        "maplespire.at.345" : "escaping-generated.dsl:348"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"",
+      "documentation" : { },
+      "id" : "347",
+      "name" : "S346",
+      "properties" : {
+        "maplespire.at.346" : "escaping-generated.dsl:349"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁=API\n\n",
+      "documentation" : { },
+      "id" : "348",
+      "name" : "S347",
+      "properties" : {
+        "maplespire.at.347" : "escaping-generated.dsl:350"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$’C:\\\"\\\"",
+      "documentation" : { },
+      "id" : "349",
+      "name" : "S348",
+      "properties" : {
+        "maplespire.at.348" : "escaping-generated.dsl:351"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t$",
+      "documentation" : { },
+      "id" : "350",
+      "name" : "S349",
+      "properties" : {
+        "maplespire.at.349" : "escaping-generated.dsl:352"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁*/🍁é",
+      "documentation" : { },
+      "id" : "351",
+      "name" : "S350",
+      "properties" : {
+        "maplespire.at.350" : "escaping-generated.dsl:353"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/a\\\\{",
+      "documentation" : { },
+      "id" : "352",
+      "name" : "S351",
+      "properties" : {
+        "maplespire.at.351" : "escaping-generated.dsl:354"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}",
+      "documentation" : { },
+      "id" : "353",
+      "name" : "S352",
+      "properties" : {
+        "maplespire.at.352" : "escaping-generated.dsl:355"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\tC:’",
+      "documentation" : { },
+      "id" : "354",
+      "name" : "S353",
+      "properties" : {
+        "maplespire.at.353" : "escaping-generated.dsl:356"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//a",
+      "documentation" : { },
+      "id" : "355",
+      "name" : "S354",
+      "properties" : {
+        "maplespire.at.354" : "escaping-generated.dsl:357"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$}",
+      "documentation" : { },
+      "id" : "356",
+      "name" : "S355",
+      "properties" : {
+        "maplespire.at.355" : "escaping-generated.dsl:358"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/\"\"{\\\"/*",
+      "documentation" : { },
+      "id" : "357",
+      "name" : "S356",
+      "properties" : {
+        "maplespire.at.356" : "escaping-generated.dsl:359"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#’",
+      "documentation" : { },
+      "id" : "358",
+      "name" : "S357",
+      "properties" : {
+        "maplespire.at.357" : "escaping-generated.dsl:360"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " $x$x#",
+      "documentation" : { },
+      "id" : "359",
+      "name" : "S358",
+      "properties" : {
+        "maplespire.at.358" : "escaping-generated.dsl:361"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "=\"\"API#{’",
+      "documentation" : { },
+      "id" : "360",
+      "name" : "S359",
+      "properties" : {
+        "maplespire.at.359" : "escaping-generated.dsl:362"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t’",
+      "documentation" : { },
+      "id" : "361",
+      "name" : "S360",
+      "properties" : {
+        "maplespire.at.360" : "escaping-generated.dsl:363"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/->\\#'\\t",
+      "documentation" : { },
+      "id" : "362",
+      "name" : "S361",
+      "properties" : {
+        "maplespire.at.361" : "escaping-generated.dsl:364"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*//*/$",
+      "documentation" : { },
+      "id" : "363",
+      "name" : "S362",
+      "properties" : {
+        "maplespire.at.362" : "escaping-generated.dsl:365"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n=/*",
+      "documentation" : { },
+      "id" : "364",
+      "name" : "S363",
+      "properties" : {
+        "maplespire.at.363" : "escaping-generated.dsl:366"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:’a}//",
+      "documentation" : { },
+      "id" : "365",
+      "name" : "S364",
+      "properties" : {
+        "maplespire.at.364" : "escaping-generated.dsl:367"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"\"n\n\n",
+      "documentation" : { },
+      "id" : "366",
+      "name" : "S365",
+      "properties" : {
+        "maplespire.at.365" : "escaping-generated.dsl:368"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n\n",
+      "documentation" : { },
+      "id" : "367",
+      "name" : "S366",
+      "properties" : {
+        "maplespire.at.366" : "escaping-generated.dsl:369"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’=#\n",
+      "documentation" : { },
+      "id" : "368",
+      "name" : "S367",
+      "properties" : {
+        "maplespire.at.367" : "escaping-generated.dsl:370"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "  $->\"\"\\t",
+      "documentation" : { },
+      "id" : "369",
+      "name" : "S368",
+      "properties" : {
+        "maplespire.at.368" : "escaping-generated.dsl:371"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x{",
+      "documentation" : { },
+      "id" : "370",
+      "name" : "S369",
+      "properties" : {
+        "maplespire.at.369" : "escaping-generated.dsl:372"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\\\"\n\n ",
+      "documentation" : { },
+      "id" : "371",
+      "name" : "S370",
+      "properties" : {
+        "maplespire.at.370" : "escaping-generated.dsl:373"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n🍁,",
+      "documentation" : { },
+      "id" : "372",
+      "name" : "S371",
+      "properties" : {
+        "maplespire.at.371" : "escaping-generated.dsl:374"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$\\t#\n/*",
+      "documentation" : { },
+      "id" : "373",
+      "name" : "S372",
+      "properties" : {
+        "maplespire.at.372" : "escaping-generated.dsl:375"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$\\\\é$\"\"",
+      "documentation" : { },
+      "id" : "374",
+      "name" : "S373",
+      "properties" : {
+        "maplespire.at.373" : "escaping-generated.dsl:376"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t//",
+      "documentation" : { },
+      "id" : "375",
+      "name" : "S374",
+      "properties" : {
+        "maplespire.at.374" : "escaping-generated.dsl:377"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "-> ",
+      "documentation" : { },
+      "id" : "376",
+      "name" : "S375",
+      "properties" : {
+        "maplespire.at.375" : "escaping-generated.dsl:378"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t\"\"",
+      "documentation" : { },
+      "id" : "377",
+      "name" : "S376",
+      "properties" : {
+        "maplespire.at.376" : "escaping-generated.dsl:379"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "{ ",
+      "documentation" : { },
+      "id" : "378",
+      "name" : "S377",
+      "properties" : {
+        "maplespire.at.377" : "escaping-generated.dsl:380"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t'\"n{é",
+      "documentation" : { },
+      "id" : "379",
+      "name" : "S378",
+      "properties" : {
+        "maplespire.at.378" : "escaping-generated.dsl:381"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a$x",
+      "documentation" : { },
+      "id" : "380",
+      "name" : "S379",
+      "properties" : {
+        "maplespire.at.379" : "escaping-generated.dsl:382"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\tAPI\n->",
+      "documentation" : { },
+      "id" : "381",
+      "name" : "S380",
+      "properties" : {
+        "maplespire.at.380" : "escaping-generated.dsl:383"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",\\\"API",
+      "documentation" : { },
+      "id" : "382",
+      "name" : "S381",
+      "properties" : {
+        "maplespire.at.381" : "escaping-generated.dsl:384"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*/*",
+      "documentation" : { },
+      "id" : "383",
+      "name" : "S382",
+      "properties" : {
+        "maplespire.at.382" : "escaping-generated.dsl:385"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "{C:\\\\\n*/->",
+      "documentation" : { },
+      "id" : "384",
+      "name" : "S383",
+      "properties" : {
+        "maplespire.at.383" : "escaping-generated.dsl:386"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "éAPI",
+      "documentation" : { },
+      "id" : "385",
+      "name" : "S384",
+      "properties" : {
+        "maplespire.at.384" : "escaping-generated.dsl:387"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’\\\"}API🍁",
+      "documentation" : { },
+      "id" : "386",
+      "name" : "S385",
+      "properties" : {
+        "maplespire.at.385" : "escaping-generated.dsl:388"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*\\\"\"\" API",
+      "documentation" : { },
+      "id" : "387",
+      "name" : "S386",
+      "properties" : {
+        "maplespire.at.386" : "escaping-generated.dsl:389"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",}",
+      "documentation" : { },
+      "id" : "388",
+      "name" : "S387",
+      "properties" : {
+        "maplespire.at.387" : "escaping-generated.dsl:390"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"🍁é\n\n}’",
+      "documentation" : { },
+      "id" : "389",
+      "name" : "S388",
+      "properties" : {
+        "maplespire.at.388" : "escaping-generated.dsl:391"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "-> \\\\\"",
+      "documentation" : { },
+      "id" : "390",
+      "name" : "S389",
+      "properties" : {
+        "maplespire.at.389" : "escaping-generated.dsl:392"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’\\\"\"$\t",
+      "documentation" : { },
+      "id" : "391",
+      "name" : "S390",
+      "properties" : {
+        "maplespire.at.390" : "escaping-generated.dsl:393"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"",
+      "documentation" : { },
+      "id" : "392",
+      "name" : "S391",
+      "properties" : {
+        "maplespire.at.391" : "escaping-generated.dsl:394"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n",
+      "documentation" : { },
+      "id" : "393",
+      "name" : "S392",
+      "properties" : {
+        "maplespire.at.392" : "escaping-generated.dsl:395"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//  ",
+      "documentation" : { },
+      "id" : "394",
+      "name" : "S393",
+      "properties" : {
+        "maplespire.at.393" : "escaping-generated.dsl:396"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"//C:",
+      "documentation" : { },
+      "id" : "395",
+      "name" : "S394",
+      "properties" : {
+        "maplespire.at.394" : "escaping-generated.dsl:397"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/{🍁,'🍁",
+      "documentation" : { },
+      "id" : "396",
+      "name" : "S395",
+      "properties" : {
+        "maplespire.at.395" : "escaping-generated.dsl:398"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/*/\n\n#API",
+      "documentation" : { },
+      "id" : "397",
+      "name" : "S396",
+      "properties" : {
+        "maplespire.at.396" : "escaping-generated.dsl:399"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x->’#API",
+      "documentation" : { },
+      "id" : "398",
+      "name" : "S397",
+      "properties" : {
+        "maplespire.at.397" : "escaping-generated.dsl:400"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",  ,",
+      "documentation" : { },
+      "id" : "399",
+      "name" : "S398",
+      "properties" : {
+        "maplespire.at.398" : "escaping-generated.dsl:401"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "én,->",
+      "documentation" : { },
+      "id" : "400",
+      "name" : "S399",
+      "properties" : {
+        "maplespire.at.399" : "escaping-generated.dsl:402"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁 ",
+      "documentation" : { },
+      "id" : "401",
+      "name" : "S400",
+      "properties" : {
+        "maplespire.at.400" : "escaping-generated.dsl:403"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a$ n//",
+      "documentation" : { },
+      "id" : "402",
+      "name" : "S401",
+      "properties" : {
+        "maplespire.at.401" : "escaping-generated.dsl:404"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "API\"#C: =",
+      "documentation" : { },
+      "id" : "403",
+      "name" : "S402",
+      "properties" : {
+        "maplespire.at.402" : "escaping-generated.dsl:405"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " \\\"*/\"",
+      "documentation" : { },
+      "id" : "404",
+      "name" : "S403",
+      "properties" : {
+        "maplespire.at.403" : "escaping-generated.dsl:406"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x//\"\"\"\"",
+      "documentation" : { },
+      "id" : "405",
+      "name" : "S404",
+      "properties" : {
+        "maplespire.at.404" : "escaping-generated.dsl:407"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "=a\\t",
+      "documentation" : { },
+      "id" : "406",
+      "name" : "S405",
+      "properties" : {
+        "maplespire.at.405" : "escaping-generated.dsl:408"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"$//\"",
+      "documentation" : { },
+      "id" : "407",
+      "name" : "S406",
+      "properties" : {
+        "maplespire.at.406" : "escaping-generated.dsl:409"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n////n\n",
+      "documentation" : { },
+      "id" : "408",
+      "name" : "S407",
+      "properties" : {
+        "maplespire.at.407" : "escaping-generated.dsl:410"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*C:\n\\\"\\🍁",
+      "documentation" : { },
+      "id" : "409",
+      "name" : "S408",
+      "properties" : {
+        "maplespire.at.408" : "escaping-generated.dsl:411"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$API",
+      "documentation" : { },
+      "id" : "410",
+      "name" : "S409",
+      "properties" : {
+        "maplespire.at.409" : "escaping-generated.dsl:412"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\a\\\\/*#->",
+      "documentation" : { },
+      "id" : "411",
+      "name" : "S410",
+      "properties" : {
+        "maplespire.at.410" : "escaping-generated.dsl:413"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " /*\\\\,",
+      "documentation" : { },
+      "id" : "412",
+      "name" : "S411",
+      "properties" : {
+        "maplespire.at.411" : "escaping-generated.dsl:414"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*🍁a\\{",
+      "documentation" : { },
+      "id" : "413",
+      "name" : "S412",
+      "properties" : {
+        "maplespire.at.412" : "escaping-generated.dsl:415"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:",
+      "documentation" : { },
+      "id" : "414",
+      "name" : "S413",
+      "properties" : {
+        "maplespire.at.413" : "escaping-generated.dsl:416"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\\\\"APIC:",
+      "documentation" : { },
+      "id" : "415",
+      "name" : "S414",
+      "properties" : {
+        "maplespire.at.414" : "escaping-generated.dsl:417"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#//\n\n\"\"}",
+      "documentation" : { },
+      "id" : "416",
+      "name" : "S415",
+      "properties" : {
+        "maplespire.at.415" : "escaping-generated.dsl:418"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t*/ ",
+      "documentation" : { },
+      "id" : "417",
+      "name" : "S416",
+      "properties" : {
+        "maplespire.at.416" : "escaping-generated.dsl:419"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\🍁\\->\"\"\"",
+      "documentation" : { },
+      "id" : "418",
+      "name" : "S417",
+      "properties" : {
+        "maplespire.at.417" : "escaping-generated.dsl:420"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "API-> a->",
+      "documentation" : { },
+      "id" : "419",
+      "name" : "S418",
+      "properties" : {
+        "maplespire.at.418" : "escaping-generated.dsl:421"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a$\\\\=🍁\n\n",
+      "documentation" : { },
+      "id" : "420",
+      "name" : "S419",
+      "properties" : {
+        "maplespire.at.419" : "escaping-generated.dsl:422"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t🍁\"",
+      "documentation" : { },
+      "id" : "421",
+      "name" : "S420",
+      "properties" : {
+        "maplespire.at.420" : "escaping-generated.dsl:423"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "{a",
+      "documentation" : { },
+      "id" : "422",
+      "name" : "S421",
+      "properties" : {
+        "maplespire.at.421" : "escaping-generated.dsl:424"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:",
+      "documentation" : { },
+      "id" : "423",
+      "name" : "S422",
+      "properties" : {
+        "maplespire.at.422" : "escaping-generated.dsl:425"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x$x// 'C:",
+      "documentation" : { },
+      "id" : "424",
+      "name" : "S423",
+      "properties" : {
+        "maplespire.at.423" : "escaping-generated.dsl:426"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$ ",
+      "documentation" : { },
+      "id" : "425",
+      "name" : "S424",
+      "properties" : {
+        "maplespire.at.424" : "escaping-generated.dsl:427"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$//\t\\\\ ",
+      "documentation" : { },
+      "id" : "426",
+      "name" : "S425",
+      "properties" : {
+        "maplespire.at.425" : "escaping-generated.dsl:428"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é->//\"",
+      "documentation" : { },
+      "id" : "427",
+      "name" : "S426",
+      "properties" : {
+        "maplespire.at.426" : "escaping-generated.dsl:429"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"//=",
+      "documentation" : { },
+      "id" : "428",
+      "name" : "S427",
+      "properties" : {
+        "maplespire.at.427" : "escaping-generated.dsl:430"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*/*C://\n\n",
+      "documentation" : { },
+      "id" : "429",
+      "name" : "S428",
+      "properties" : {
+        "maplespire.at.428" : "escaping-generated.dsl:431"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n\nC:\"\"",
+      "documentation" : { },
+      "id" : "430",
+      "name" : "S429",
+      "properties" : {
+        "maplespire.at.429" : "escaping-generated.dsl:432"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t’//\"\"\"\"",
+      "documentation" : { },
+      "id" : "431",
+      "name" : "S430",
+      "properties" : {
+        "maplespire.at.430" : "escaping-generated.dsl:433"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t#\t ",
+      "documentation" : { },
+      "id" : "432",
+      "name" : "S431",
+      "properties" : {
+        "maplespire.at.431" : "escaping-generated.dsl:434"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "{a\n\"=/*",
+      "documentation" : { },
+      "id" : "433",
+      "name" : "S432",
+      "properties" : {
+        "maplespire.at.432" : "escaping-generated.dsl:435"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "->C:\"\"\" ",
+      "documentation" : { },
+      "id" : "434",
+      "name" : "S433",
+      "properties" : {
+        "maplespire.at.433" : "escaping-generated.dsl:436"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a={",
+      "documentation" : { },
+      "id" : "435",
+      "name" : "S434",
+      "properties" : {
+        "maplespire.at.434" : "escaping-generated.dsl:437"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "API$x#",
+      "documentation" : { },
+      "id" : "436",
+      "name" : "S435",
+      "properties" : {
+        "maplespire.at.435" : "escaping-generated.dsl:438"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "{\\t*/\t",
+      "documentation" : { },
+      "id" : "437",
+      "name" : "S436",
+      "properties" : {
+        "maplespire.at.436" : "escaping-generated.dsl:439"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a\\\"$x",
+      "documentation" : { },
+      "id" : "438",
+      "name" : "S437",
+      "properties" : {
+        "maplespire.at.437" : "escaping-generated.dsl:440"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é,",
+      "documentation" : { },
+      "id" : "439",
+      "name" : "S438",
+      "properties" : {
+        "maplespire.at.438" : "escaping-generated.dsl:441"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#\n\n'/*API->",
+      "documentation" : { },
+      "id" : "440",
+      "name" : "S439",
+      "properties" : {
+        "maplespire.at.439" : "escaping-generated.dsl:442"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/🍁",
+      "documentation" : { },
+      "id" : "441",
+      "name" : "S440",
+      "properties" : {
+        "maplespire.at.440" : "escaping-generated.dsl:443"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " ",
+      "documentation" : { },
+      "id" : "442",
+      "name" : "S441",
+      "properties" : {
+        "maplespire.at.441" : "escaping-generated.dsl:444"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "API=$x\t 🍁",
+      "documentation" : { },
+      "id" : "443",
+      "name" : "S442",
+      "properties" : {
+        "maplespire.at.442" : "escaping-generated.dsl:445"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "aa\\\"",
+      "documentation" : { },
+      "id" : "444",
+      "name" : "S443",
+      "properties" : {
+        "maplespire.at.443" : "escaping-generated.dsl:446"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C://\\\"én",
+      "documentation" : { },
+      "id" : "445",
+      "name" : "S444",
+      "properties" : {
+        "maplespire.at.444" : "escaping-generated.dsl:447"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$\n\n{{ ",
+      "documentation" : { },
+      "id" : "446",
+      "name" : "S445",
+      "properties" : {
+        "maplespire.at.445" : "escaping-generated.dsl:448"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é",
+      "documentation" : { },
+      "id" : "447",
+      "name" : "S446",
+      "properties" : {
+        "maplespire.at.446" : "escaping-generated.dsl:449"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"’a\\\"",
+      "documentation" : { },
+      "id" : "448",
+      "name" : "S447",
+      "properties" : {
+        "maplespire.at.447" : "escaping-generated.dsl:450"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n",
+      "documentation" : { },
+      "id" : "449",
+      "name" : "S448",
+      "properties" : {
+        "maplespire.at.448" : "escaping-generated.dsl:451"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\\\\/* $",
+      "documentation" : { },
+      "id" : "450",
+      "name" : "S449",
+      "properties" : {
+        "maplespire.at.449" : "escaping-generated.dsl:452"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n",
+      "documentation" : { },
+      "id" : "451",
+      "name" : "S450",
+      "properties" : {
+        "maplespire.at.450" : "escaping-generated.dsl:453"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\tC:🍁C:,=",
+      "documentation" : { },
+      "id" : "452",
+      "name" : "S451",
+      "properties" : {
+        "maplespire.at.451" : "escaping-generated.dsl:454"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "=",
+      "documentation" : { },
+      "id" : "453",
+      "name" : "S452",
+      "properties" : {
+        "maplespire.at.452" : "escaping-generated.dsl:455"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//\" \",\t",
+      "documentation" : { },
+      "id" : "454",
+      "name" : "S453",
+      "properties" : {
+        "maplespire.at.453" : "escaping-generated.dsl:456"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//é\\->",
+      "documentation" : { },
+      "id" : "455",
+      "name" : "S454",
+      "properties" : {
+        "maplespire.at.454" : "escaping-generated.dsl:457"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a\"\" \\\"",
+      "documentation" : { },
+      "id" : "456",
+      "name" : "S455",
+      "properties" : {
+        "maplespire.at.455" : "escaping-generated.dsl:458"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’\"{=",
+      "documentation" : { },
+      "id" : "457",
+      "name" : "S456",
+      "properties" : {
+        "maplespire.at.456" : "escaping-generated.dsl:459"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"a",
+      "documentation" : { },
+      "id" : "458",
+      "name" : "S457",
+      "properties" : {
+        "maplespire.at.457" : "escaping-generated.dsl:460"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t,’#\\\\*/",
+      "documentation" : { },
+      "id" : "459",
+      "name" : "S458",
+      "properties" : {
+        "maplespire.at.458" : "escaping-generated.dsl:461"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}\\t'\t ",
+      "documentation" : { },
+      "id" : "460",
+      "name" : "S459",
+      "properties" : {
+        "maplespire.at.459" : "escaping-generated.dsl:462"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"=*/\"\"//",
+      "documentation" : { },
+      "id" : "461",
+      "name" : "S460",
+      "properties" : {
+        "maplespire.at.460" : "escaping-generated.dsl:463"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"",
+      "documentation" : { },
+      "id" : "462",
+      "name" : "S461",
+      "properties" : {
+        "maplespire.at.461" : "escaping-generated.dsl:464"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:}\tC:\"",
+      "documentation" : { },
+      "id" : "463",
+      "name" : "S462",
+      "properties" : {
+        "maplespire.at.462" : "escaping-generated.dsl:465"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n}->",
+      "documentation" : { },
+      "id" : "464",
+      "name" : "S463",
+      "properties" : {
+        "maplespire.at.463" : "escaping-generated.dsl:466"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\tAPI",
+      "documentation" : { },
+      "id" : "465",
+      "name" : "S464",
+      "properties" : {
+        "maplespire.at.464" : "escaping-generated.dsl:467"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/",
+      "documentation" : { },
+      "id" : "466",
+      "name" : "S465",
+      "properties" : {
+        "maplespire.at.465" : "escaping-generated.dsl:468"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "APIn\"\"\"C:",
+      "documentation" : { },
+      "id" : "467",
+      "name" : "S466",
+      "properties" : {
+        "maplespire.at.466" : "escaping-generated.dsl:469"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/->\t\n",
+      "documentation" : { },
+      "id" : "468",
+      "name" : "S467",
+      "properties" : {
+        "maplespire.at.467" : "escaping-generated.dsl:470"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "'na\n/*//",
+      "documentation" : { },
+      "id" : "469",
+      "name" : "S468",
+      "properties" : {
+        "maplespire.at.468" : "escaping-generated.dsl:471"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"*/",
+      "documentation" : { },
+      "id" : "470",
+      "name" : "S469",
+      "properties" : {
+        "maplespire.at.469" : "escaping-generated.dsl:472"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é=$",
+      "documentation" : { },
+      "id" : "471",
+      "name" : "S470",
+      "properties" : {
+        "maplespire.at.470" : "escaping-generated.dsl:473"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*\\t\n->'",
+      "documentation" : { },
+      "id" : "472",
+      "name" : "S471",
+      "properties" : {
+        "maplespire.at.471" : "escaping-generated.dsl:474"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$a,é\n\n",
+      "documentation" : { },
+      "id" : "473",
+      "name" : "S472",
+      "properties" : {
+        "maplespire.at.472" : "escaping-generated.dsl:475"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$xén//=",
+      "documentation" : { },
+      "id" : "474",
+      "name" : "S473",
+      "properties" : {
+        "maplespire.at.473" : "escaping-generated.dsl:476"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"",
+      "documentation" : { },
+      "id" : "475",
+      "name" : "S474",
+      "properties" : {
+        "maplespire.at.474" : "escaping-generated.dsl:477"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t",
+      "documentation" : { },
+      "id" : "476",
+      "name" : "S475",
+      "properties" : {
+        "maplespire.at.475" : "escaping-generated.dsl:478"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " API$",
+      "documentation" : { },
+      "id" : "477",
+      "name" : "S476",
+      "properties" : {
+        "maplespire.at.476" : "escaping-generated.dsl:479"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#\tAPI*/",
+      "documentation" : { },
+      "id" : "478",
+      "name" : "S477",
+      "properties" : {
+        "maplespire.at.477" : "escaping-generated.dsl:480"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}#->=",
+      "documentation" : { },
+      "id" : "479",
+      "name" : "S478",
+      "properties" : {
+        "maplespire.at.478" : "escaping-generated.dsl:481"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "'",
+      "documentation" : { },
+      "id" : "480",
+      "name" : "S479",
+      "properties" : {
+        "maplespire.at.479" : "escaping-generated.dsl:482"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é\\t->\t=\n",
+      "documentation" : { },
+      "id" : "481",
+      "name" : "S480",
+      "properties" : {
+        "maplespire.at.480" : "escaping-generated.dsl:483"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*aAPI",
+      "documentation" : { },
+      "id" : "482",
+      "name" : "S481",
+      "properties" : {
+        "maplespire.at.481" : "escaping-generated.dsl:484"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’",
+      "documentation" : { },
+      "id" : "483",
+      "name" : "S482",
+      "properties" : {
+        "maplespire.at.482" : "escaping-generated.dsl:485"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\n\n ",
+      "documentation" : { },
+      "id" : "484",
+      "name" : "S483",
+      "properties" : {
+        "maplespire.at.483" : "escaping-generated.dsl:486"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}a$x}\n\nC:",
+      "documentation" : { },
+      "id" : "485",
+      "name" : "S484",
+      "properties" : {
+        "maplespire.at.484" : "escaping-generated.dsl:487"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t,C:{ ",
+      "documentation" : { },
+      "id" : "486",
+      "name" : "S485",
+      "properties" : {
+        "maplespire.at.485" : "escaping-generated.dsl:488"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\nAPI\"\" a",
+      "documentation" : { },
+      "id" : "487",
+      "name" : "S486",
+      "properties" : {
+        "maplespire.at.486" : "escaping-generated.dsl:489"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " é\n\n\\\\C:n",
+      "documentation" : { },
+      "id" : "488",
+      "name" : "S487",
+      "properties" : {
+        "maplespire.at.487" : "escaping-generated.dsl:490"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"\n\n\"\"=\n\n'",
+      "documentation" : { },
+      "id" : "489",
+      "name" : "S488",
+      "properties" : {
+        "maplespire.at.488" : "escaping-generated.dsl:491"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "=",
+      "documentation" : { },
+      "id" : "490",
+      "name" : "S489",
+      "properties" : {
+        "maplespire.at.489" : "escaping-generated.dsl:492"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",//",
+      "documentation" : { },
+      "id" : "491",
+      "name" : "S490",
+      "properties" : {
+        "maplespire.at.490" : "escaping-generated.dsl:493"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x",
+      "documentation" : { },
+      "id" : "492",
+      "name" : "S491",
+      "properties" : {
+        "maplespire.at.491" : "escaping-generated.dsl:494"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a\\\\\"\"\"",
+      "documentation" : { },
+      "id" : "493",
+      "name" : "S492",
+      "properties" : {
+        "maplespire.at.492" : "escaping-generated.dsl:495"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\",/* ",
+      "documentation" : { },
+      "id" : "494",
+      "name" : "S493",
+      "properties" : {
+        "maplespire.at.493" : "escaping-generated.dsl:496"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#C:n*/",
+      "documentation" : { },
+      "id" : "495",
+      "name" : "S494",
+      "properties" : {
+        "maplespire.at.494" : "escaping-generated.dsl:497"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*  \"#",
+      "documentation" : { },
+      "id" : "496",
+      "name" : "S495",
+      "properties" : {
+        "maplespire.at.495" : "escaping-generated.dsl:498"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " 🍁\t",
+      "documentation" : { },
+      "id" : "497",
+      "name" : "S496",
+      "properties" : {
+        "maplespire.at.496" : "escaping-generated.dsl:499"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t\t",
+      "documentation" : { },
+      "id" : "498",
+      "name" : "S497",
+      "properties" : {
+        "maplespire.at.497" : "escaping-generated.dsl:500"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "=\t\"\"\"\\\"\n\n ",
+      "documentation" : { },
+      "id" : "499",
+      "name" : "S498",
+      "properties" : {
+        "maplespire.at.498" : "escaping-generated.dsl:501"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"🍁",
+      "documentation" : { },
+      "id" : "500",
+      "name" : "S499",
+      "properties" : {
+        "maplespire.at.499" : "escaping-generated.dsl:502"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t//*/",
+      "documentation" : { },
+      "id" : "501",
+      "name" : "S500",
+      "properties" : {
+        "maplespire.at.500" : "escaping-generated.dsl:503"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "->n}",
+      "documentation" : { },
+      "id" : "502",
+      "name" : "S501",
+      "properties" : {
+        "maplespire.at.501" : "escaping-generated.dsl:504"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a$}//",
+      "documentation" : { },
+      "id" : "503",
+      "name" : "S502",
+      "properties" : {
+        "maplespire.at.502" : "escaping-generated.dsl:505"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁\"\"\"",
+      "documentation" : { },
+      "id" : "504",
+      "name" : "S503",
+      "properties" : {
+        "maplespire.at.503" : "escaping-generated.dsl:506"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$\t}",
+      "documentation" : { },
+      "id" : "505",
+      "name" : "S504",
+      "properties" : {
+        "maplespire.at.504" : "escaping-generated.dsl:507"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#\\\\$x' é",
+      "documentation" : { },
+      "id" : "506",
+      "name" : "S505",
+      "properties" : {
+        "maplespire.at.505" : "escaping-generated.dsl:508"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁",
+      "documentation" : { },
+      "id" : "507",
+      "name" : "S506",
+      "properties" : {
+        "maplespire.at.506" : "escaping-generated.dsl:509"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$\\\\}",
+      "documentation" : { },
+      "id" : "508",
+      "name" : "S507",
+      "properties" : {
+        "maplespire.at.507" : "escaping-generated.dsl:510"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁",
+      "documentation" : { },
+      "id" : "509",
+      "name" : "S508",
+      "properties" : {
+        "maplespire.at.508" : "escaping-generated.dsl:511"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\ta",
+      "documentation" : { },
+      "id" : "510",
+      "name" : "S509",
+      "properties" : {
+        "maplespire.at.509" : "escaping-generated.dsl:512"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/}\n\n",
+      "documentation" : { },
+      "id" : "511",
+      "name" : "S510",
+      "properties" : {
+        "maplespire.at.510" : "escaping-generated.dsl:513"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:n#/*",
+      "documentation" : { },
+      "id" : "512",
+      "name" : "S511",
+      "properties" : {
+        "maplespire.at.511" : "escaping-generated.dsl:514"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}a#API",
+      "documentation" : { },
+      "id" : "513",
+      "name" : "S512",
+      "properties" : {
+        "maplespire.at.512" : "escaping-generated.dsl:515"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "API",
+      "documentation" : { },
+      "id" : "514",
+      "name" : "S513",
+      "properties" : {
+        "maplespire.at.513" : "escaping-generated.dsl:516"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"$",
+      "documentation" : { },
+      "id" : "515",
+      "name" : "S514",
+      "properties" : {
+        "maplespire.at.514" : "escaping-generated.dsl:517"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " */\\\\ é",
+      "documentation" : { },
+      "id" : "516",
+      "name" : "S515",
+      "properties" : {
+        "maplespire.at.515" : "escaping-generated.dsl:518"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"\t*/}🍁n",
+      "documentation" : { },
+      "id" : "517",
+      "name" : "S516",
+      "properties" : {
+        "maplespire.at.516" : "escaping-generated.dsl:519"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a🍁#",
+      "documentation" : { },
+      "id" : "518",
+      "name" : "S517",
+      "properties" : {
+        "maplespire.at.517" : "escaping-generated.dsl:520"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"’#{\"\"\"",
+      "documentation" : { },
+      "id" : "519",
+      "name" : "S518",
+      "properties" : {
+        "maplespire.at.518" : "escaping-generated.dsl:521"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$\n\t''/*",
+      "documentation" : { },
+      "id" : "520",
+      "name" : "S519",
+      "properties" : {
+        "maplespire.at.519" : "escaping-generated.dsl:522"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$xn=\t",
+      "documentation" : { },
+      "id" : "521",
+      "name" : "S520",
+      "properties" : {
+        "maplespire.at.520" : "escaping-generated.dsl:523"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "{\"API \"\"API",
+      "documentation" : { },
+      "id" : "522",
+      "name" : "S521",
+      "properties" : {
+        "maplespire.at.521" : "escaping-generated.dsl:524"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "API->=",
+      "documentation" : { },
+      "id" : "523",
+      "name" : "S522",
+      "properties" : {
+        "maplespire.at.522" : "escaping-generated.dsl:525"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\\\\\\"\"",
+      "documentation" : { },
+      "id" : "524",
+      "name" : "S523",
+      "properties" : {
+        "maplespire.at.523" : "escaping-generated.dsl:526"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "'\n=\\\\t",
+      "documentation" : { },
+      "id" : "525",
+      "name" : "S524",
+      "properties" : {
+        "maplespire.at.524" : "escaping-generated.dsl:527"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*’ ->",
+      "documentation" : { },
+      "id" : "526",
+      "name" : "S525",
+      "properties" : {
+        "maplespire.at.525" : "escaping-generated.dsl:528"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x\\\"->//*/",
+      "documentation" : { },
+      "id" : "527",
+      "name" : "S526",
+      "properties" : {
+        "maplespire.at.526" : "escaping-generated.dsl:529"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}\"\"\"*/$xAPI",
+      "documentation" : { },
+      "id" : "528",
+      "name" : "S527",
+      "properties" : {
+        "maplespire.at.527" : "escaping-generated.dsl:530"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "’\"\"*/ \\t\n",
+      "documentation" : { },
+      "id" : "529",
+      "name" : "S528",
+      "properties" : {
+        "maplespire.at.528" : "escaping-generated.dsl:531"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"",
+      "documentation" : { },
+      "id" : "530",
+      "name" : "S529",
+      "properties" : {
+        "maplespire.at.529" : "escaping-generated.dsl:532"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"\\t\\*/#,",
+      "documentation" : { },
+      "id" : "531",
+      "name" : "S530",
+      "properties" : {
+        "maplespire.at.530" : "escaping-generated.dsl:533"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " a$",
+      "documentation" : { },
+      "id" : "532",
+      "name" : "S531",
+      "properties" : {
+        "maplespire.at.531" : "escaping-generated.dsl:534"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t\n\n*/->*/,",
+      "documentation" : { },
+      "id" : "533",
+      "name" : "S532",
+      "properties" : {
+        "maplespire.at.532" : "escaping-generated.dsl:535"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\" ",
+      "documentation" : { },
+      "id" : "534",
+      "name" : "S533",
+      "properties" : {
+        "maplespire.at.533" : "escaping-generated.dsl:536"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n#$\n\n\n",
+      "documentation" : { },
+      "id" : "535",
+      "name" : "S534",
+      "properties" : {
+        "maplespire.at.534" : "escaping-generated.dsl:537"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:🍁",
+      "documentation" : { },
+      "id" : "536",
+      "name" : "S535",
+      "properties" : {
+        "maplespire.at.535" : "escaping-generated.dsl:538"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*{  ",
+      "documentation" : { },
+      "id" : "537",
+      "name" : "S536",
+      "properties" : {
+        "maplespire.at.536" : "escaping-generated.dsl:539"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "/*} ",
+      "documentation" : { },
+      "id" : "538",
+      "name" : "S537",
+      "properties" : {
+        "maplespire.at.537" : "escaping-generated.dsl:540"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "é#\\🍁a",
+      "documentation" : { },
+      "id" : "539",
+      "name" : "S538",
+      "properties" : {
+        "maplespire.at.538" : "escaping-generated.dsl:541"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$ \\\"é//\\t",
+      "documentation" : { },
+      "id" : "540",
+      "name" : "S539",
+      "properties" : {
+        "maplespire.at.539" : "escaping-generated.dsl:542"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"",
+      "documentation" : { },
+      "id" : "541",
+      "name" : "S540",
+      "properties" : {
+        "maplespire.at.540" : "escaping-generated.dsl:543"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x#}",
+      "documentation" : { },
+      "id" : "542",
+      "name" : "S541",
+      "properties" : {
+        "maplespire.at.541" : "escaping-generated.dsl:544"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "n\"#\né\"\"\"",
+      "documentation" : { },
+      "id" : "543",
+      "name" : "S542",
+      "properties" : {
+        "maplespire.at.542" : "escaping-generated.dsl:545"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:*/\n",
+      "documentation" : { },
+      "id" : "544",
+      "name" : "S543",
+      "properties" : {
+        "maplespire.at.543" : "escaping-generated.dsl:546"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"->*/C:🍁",
+      "documentation" : { },
+      "id" : "545",
+      "name" : "S544",
+      "properties" : {
+        "maplespire.at.544" : "escaping-generated.dsl:547"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " ",
+      "documentation" : { },
+      "id" : "546",
+      "name" : "S545",
+      "properties" : {
+        "maplespire.at.545" : "escaping-generated.dsl:548"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\"",
+      "documentation" : { },
+      "id" : "547",
+      "name" : "S546",
+      "properties" : {
+        "maplespire.at.546" : "escaping-generated.dsl:549"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\ ",
+      "documentation" : { },
+      "id" : "548",
+      "name" : "S547",
+      "properties" : {
+        "maplespire.at.547" : "escaping-generated.dsl:550"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t\\\\{=\"\"\"",
+      "documentation" : { },
+      "id" : "549",
+      "name" : "S548",
+      "properties" : {
+        "maplespire.at.548" : "escaping-generated.dsl:551"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "'\"$x//\\\\->",
+      "documentation" : { },
+      "id" : "550",
+      "name" : "S549",
+      "properties" : {
+        "maplespire.at.549" : "escaping-generated.dsl:552"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C:*/",
+      "documentation" : { },
+      "id" : "551",
+      "name" : "S550",
+      "properties" : {
+        "maplespire.at.550" : "escaping-generated.dsl:553"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "C: ->$ ’",
+      "documentation" : { },
+      "id" : "552",
+      "name" : "S551",
+      "properties" : {
+        "maplespire.at.551" : "escaping-generated.dsl:554"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "🍁\\éAPI=",
+      "documentation" : { },
+      "id" : "553",
+      "name" : "S552",
+      "properties" : {
+        "maplespire.at.552" : "escaping-generated.dsl:555"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\t🍁$x//",
+      "documentation" : { },
+      "id" : "554",
+      "name" : "S553",
+      "properties" : {
+        "maplespire.at.553" : "escaping-generated.dsl:556"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "//",
+      "documentation" : { },
+      "id" : "555",
+      "name" : "S554",
+      "properties" : {
+        "maplespire.at.554" : "escaping-generated.dsl:557"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"",
+      "documentation" : { },
+      "id" : "556",
+      "name" : "S555",
+      "properties" : {
+        "maplespire.at.555" : "escaping-generated.dsl:558"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/",
+      "documentation" : { },
+      "id" : "557",
+      "name" : "S556",
+      "properties" : {
+        "maplespire.at.556" : "escaping-generated.dsl:559"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\t,\\t*/C:",
+      "documentation" : { },
+      "id" : "558",
+      "name" : "S557",
+      "properties" : {
+        "maplespire.at.557" : "escaping-generated.dsl:560"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "{}\n\\t",
+      "documentation" : { },
+      "id" : "559",
+      "name" : "S558",
+      "properties" : {
+        "maplespire.at.558" : "escaping-generated.dsl:561"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " $x{",
+      "documentation" : { },
+      "id" : "560",
+      "name" : "S559",
+      "properties" : {
+        "maplespire.at.559" : "escaping-generated.dsl:562"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#’",
+      "documentation" : { },
+      "id" : "561",
+      "name" : "S560",
+      "properties" : {
+        "maplespire.at.560" : "escaping-generated.dsl:563"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "API\"\"\"",
+      "documentation" : { },
+      "id" : "562",
+      "name" : "S561",
+      "properties" : {
+        "maplespire.at.561" : "escaping-generated.dsl:564"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\C:",
+      "documentation" : { },
+      "id" : "563",
+      "name" : "S562",
+      "properties" : {
+        "maplespire.at.562" : "escaping-generated.dsl:565"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n\n",
+      "documentation" : { },
+      "id" : "564",
+      "name" : "S563",
+      "properties" : {
+        "maplespire.at.563" : "escaping-generated.dsl:566"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#*/a\"\"'\n",
+      "documentation" : { },
+      "id" : "565",
+      "name" : "S564",
+      "properties" : {
+        "maplespire.at.564" : "escaping-generated.dsl:567"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n\n\"\"\"\"C:",
+      "documentation" : { },
+      "id" : "566",
+      "name" : "S565",
+      "properties" : {
+        "maplespire.at.565" : "escaping-generated.dsl:568"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "= ",
+      "documentation" : { },
+      "id" : "567",
+      "name" : "S566",
+      "properties" : {
+        "maplespire.at.566" : "escaping-generated.dsl:569"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\\\\\n\n->\n\n\\t",
+      "documentation" : { },
+      "id" : "568",
+      "name" : "S567",
+      "properties" : {
+        "maplespire.at.567" : "escaping-generated.dsl:570"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n\n'C:",
+      "documentation" : { },
+      "id" : "569",
+      "name" : "S568",
+      "properties" : {
+        "maplespire.at.568" : "escaping-generated.dsl:571"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "a,' API$",
+      "documentation" : { },
+      "id" : "570",
+      "name" : "S569",
+      "properties" : {
+        "maplespire.at.569" : "escaping-generated.dsl:572"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$/*",
+      "documentation" : { },
+      "id" : "571",
+      "name" : "S570",
+      "properties" : {
+        "maplespire.at.570" : "escaping-generated.dsl:573"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"\"\"\t",
+      "documentation" : { },
+      "id" : "572",
+      "name" : "S571",
+      "properties" : {
+        "maplespire.at.571" : "escaping-generated.dsl:574"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "#$",
+      "documentation" : { },
+      "id" : "573",
+      "name" : "S572",
+      "properties" : {
+        "maplespire.at.572" : "escaping-generated.dsl:575"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : ",\n=C: ",
+      "documentation" : { },
+      "id" : "574",
+      "name" : "S573",
+      "properties" : {
+        "maplespire.at.573" : "escaping-generated.dsl:576"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "*/",
+      "documentation" : { },
+      "id" : "575",
+      "name" : "S574",
+      "properties" : {
+        "maplespire.at.574" : "escaping-generated.dsl:577"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "}é\\\"",
+      "documentation" : { },
+      "id" : "576",
+      "name" : "S575",
+      "properties" : {
+        "maplespire.at.575" : "escaping-generated.dsl:578"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$x\\\"-> C:",
+      "documentation" : { },
+      "id" : "577",
+      "name" : "S576",
+      "properties" : {
+        "maplespire.at.576" : "escaping-generated.dsl:579"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\\t# ’{",
+      "documentation" : { },
+      "id" : "578",
+      "name" : "S577",
+      "properties" : {
+        "maplespire.at.577" : "escaping-generated.dsl:580"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$\n\n",
+      "documentation" : { },
+      "id" : "579",
+      "name" : "S578",
+      "properties" : {
+        "maplespire.at.578" : "escaping-generated.dsl:581"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "$",
+      "documentation" : { },
+      "id" : "580",
+      "name" : "S579",
+      "properties" : {
+        "maplespire.at.579" : "escaping-generated.dsl:582"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\"\"\"",
+      "documentation" : { },
+      "id" : "581",
+      "name" : "S580",
+      "properties" : {
+        "maplespire.at.580" : "escaping-generated.dsl:583"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : " $API{",
+      "documentation" : { },
+      "id" : "582",
+      "name" : "S581",
+      "properties" : {
+        "maplespire.at.581" : "escaping-generated.dsl:584"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "description" : "\n\n",
+      "documentation" : { },
+      "id" : "583",
+      "name" : "S582",
+      "properties" : {
+        "maplespire.at.582" : "escaping-generated.dsl:585"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

@@ -14,7 +14,9 @@
 
 import type { Connection, Diagram, Group, LowerConnectionRouting, Position, Size } from '../../types'
 import type { KvStore } from '../modelQuery/kvStore'
-import { cleanLowerRouting, lowerRoutingFields, withLowerRoutingForSpace } from '../diagrams/lowerRouting'
+import { isDerivedKey } from './routeFields'
+import { heldRoute, putRoute } from './routeWrites'
+import { cleanLowerRouting, lowerRoutingFields, withLowerRoutingForSpace, withOtherSpaceRouting } from '../diagrams/lowerRouting'
 import {
   cloneSentMark,
   deepEqualPlain,
@@ -48,17 +50,26 @@ export interface PendingConnectionPlacement {
 }
 
 /**
- * The routing of one derived (lower) connection ON THIS DIAGRAM. Unlike a
- * connection record — which targets the model documents — this is
- * diagram-scoped, like an object placement: it is written into the DiagramDoc's
- * `lowerRouting[pair]`, and only the DiagramDoc carries it.
+ * The routing of one connection ON THIS DIAGRAM. Unlike a connection record —
+ * which targets the model documents — this is diagram-scoped, like an object
+ * placement: it is written into the DiagramDoc (`routeFields.ts` says where),
+ * and only the DiagramDoc carries it.
  */
 export interface PendingLowerRoutePlacement {
-  /** `${fromId}→${toId}`, the key of `Diagram.lowerRouting`. */
+  /** The key of `Diagram.lowerRouting` (`connectionRouteKey`): the pair
+   * `${fromId}→${toId}` of a derived connection, the id of a direct one. */
   pair: string
   /** ABSOLUTE for the record's space: a field of that space absent here is
    * cleared when the record is applied, so a replay is idempotent. */
   routing: LowerConnectionRouting
+  /**
+   * The routing the OTHER space was drawn with when this edit gave the diagram
+   * its first route for the connection (or froze its 3D board). An entry is
+   * absolute for both spaces, so writing one half alone would clear what the
+   * other was drawn with. Written only where the entry holds no field of that
+   * space: it is a copy, never an edit, and must not cover a colleague's.
+   */
+  other?: LowerConnectionRouting
 }
 
 export interface PlacementIntentBatch {
@@ -101,6 +112,7 @@ interface PendingConnectionRecord extends PendingRecordBase, PendingConnectionPl
 interface PendingLowerRouteRecord extends PendingRecordBase {
   kind: 'lowerRoute'
   routing: LowerConnectionRouting
+  other?: LowerConnectionRouting
 }
 
 export type SerializedPlacementIntent =
@@ -125,6 +137,10 @@ export function isDiagramDocPlacementRecord(record: SerializedPlacementIntent): 
     || (record.kind === 'group' && record.autoSize === undefined)
 }
 
+function otherOf(other: LowerConnectionRouting | undefined): { other?: LowerConnectionRouting } {
+  return other ? { other: cleanLowerRouting(other) } : {}
+}
+
 /** A copy of a record, sharing no structure with it. */
 function cloneRecord(record: SerializedPlacementIntent): SerializedPlacementIntent {
   const sent = record.sent ? { sent: cloneSentMark(record.sent) } : {}
@@ -135,7 +151,7 @@ function cloneRecord(record: SerializedPlacementIntent): SerializedPlacementInte
     return { ...record, position: clonePosition(record.position), size: cloneSize(record.size), ...sent }
   }
   if (record.kind === 'lowerRoute') {
-    return { ...record, routing: cleanLowerRouting(record.routing), ...sent }
+    return { ...record, routing: cleanLowerRouting(record.routing), ...otherOf(record.other), ...sent }
   }
   return { ...record, data: { ...record.data }, ...sent }
 }
@@ -179,11 +195,22 @@ export function applyPlacementSnapshotToDiagramDoc(
     }
   }
   for (const route of snapshot.lowerRoutes) {
+    if (!isDerivedKey(route.pair)) {
+      const draft = doc as unknown as Record<string, unknown>
+      const base = withOtherSpaceRouting(heldRoute(draft, route.pair), route.other, route.space)
+      putRoute(draft, route.pair, withLowerRoutingForSpace(base, route.routing, route.space), route.space)
+      continue
+    }
     if (!doc.lowerRouting) doc.lowerRouting = {}
     // Re-read after each initialization, for the same proxy reason as above.
     const routes = doc.lowerRouting!
     if (!routes[route.pair]) routes[route.pair] = {}
     const entry = routes[route.pair] as Record<string, unknown>
+    const other = cleanLowerRouting(route.other) as Record<string, unknown>
+    const otherFields = lowerRoutingFields(route.space === '3d' ? '2d' : '3d')
+    if (route.other && otherFields.every((field) => entry[field] === undefined)) {
+      for (const field of otherFields) if (other[field] !== undefined) entry[field] = other[field]
+    }
     const routing = cleanLowerRouting(route.routing) as Record<string, unknown>
     for (const field of lowerRoutingFields(route.space)) {
       if (routing[field] === undefined) {
@@ -316,6 +343,23 @@ export class PendingPlacementIntents {
       records.set(key, record)
     }
     for (const route of batch.lowerRoutes ?? []) {
+      // A later edit of the same route replaces the record, and no longer knows
+      // that the entry was new: the copy of the other space stays with it until
+      // a server holds the entry.
+      const sent = this.sentByWorkspace.get(workspaceKey)
+      const heldKey = recordKey({ diagramId, space, kind: 'lowerRoute', id: route.pair })
+      const held = records.get(heldKey) ?? sent?.get(heldKey)
+      // The copy the OTHER space's record may carry is of this space, now
+      // recorded: dropped, or it would come back where this edit cleared every
+      // field. So a copy still held here is newer than that space's record.
+      const twinKey = recordKey({ diagramId, space: space === '3d' ? '2d' : '3d', kind: 'lowerRoute', id: route.pair })
+      for (const map of [records, sent]) {
+        const twin = map?.get(twinKey)
+        if (twin?.kind !== 'lowerRoute' || !twin.other) continue
+        const { other: _obsolete, ...rest } = twin
+        map!.set(twinKey, rest)
+      }
+      const other = route.other ?? (held?.kind === 'lowerRoute' ? held.other : undefined)
       const record: PendingLowerRouteRecord = {
         workspaceKey,
         diagramId,
@@ -325,6 +369,7 @@ export class PendingPlacementIntents {
         kind: 'lowerRoute',
         id: route.pair,
         routing: cleanLowerRouting(route.routing),
+        ...otherOf(other),
       }
       const key = recordKey(record)
       if (!records.has(key)) newKeys = true
@@ -335,6 +380,42 @@ export class PendingPlacementIntents {
       if (records.get(key)!.revision === revision) this.forgetSent(workspaceKey, key)
     }
     return { revision, newKeys }
+  }
+
+  /** "Align 3D with 2D" of one diagram: its lines have no 3D route any more. A
+   * record that still said otherwise — a 3D edit, or the 3D copy a 2D edit
+   * carries — would bring one back on a board that is no longer arranged, with
+   * the line's next edit or a repoint. SENT records included. */
+  forgetRoutes3d(workspaceKey: string, diagramId: string): void {
+    for (const records of [this.byWorkspace.get(workspaceKey), this.sentByWorkspace.get(workspaceKey)]) {
+      if (!records) continue
+      for (const [key, record] of records) {
+        if (record.diagramId !== diagramId || record.kind !== 'lowerRoute') continue
+        const { other, ...rest } = record
+        records.set(key, record.space === '3d' ? { ...rest, routing: {}, ...otherOf(other) } : rest)
+      }
+    }
+  }
+
+  /** The store dropped the routes of these connections on this diagram (the line
+   * is deleted, or an undo took its route away): nothing of them is owed any
+   * more. A record kept would lay the route back on the store at the next
+   * projection, and the next full write would store it for a line that is gone.
+   * Only for what the store DROPPED: an undo gives back, and records again, what
+   * the store held, so the record of a diagram that is not loaded stays. SENT
+   * records included. Says whether there was one. */
+  forgetRoutes(workspaceKey: string, diagramId: string, connectionIds: Iterable<string>): boolean {
+    const records = this.byWorkspace.get(workspaceKey)
+    let forgotten = false
+    for (const id of connectionIds) {
+      for (const space of ['2d', '3d'] as const) {
+        const key = recordKey({ diagramId, space, kind: 'lowerRoute', id })
+        if (records?.delete(key) || this.sentByWorkspace.get(workspaceKey)?.has(key)) forgotten = true
+        this.forgetSent(workspaceKey, key)
+      }
+    }
+    if (records?.size === 0) this.byWorkspace.delete(workspaceKey)
+    return forgotten
   }
 
   hasPending(workspaceKey: string, diagramId?: string): boolean {
@@ -385,7 +466,7 @@ export class PendingPlacementIntents {
           space: record.space,
         })
       } else if (record.kind === 'lowerRoute') {
-        lowerRoutes.push({ pair: record.id, routing: cleanLowerRouting(record.routing), space: record.space })
+        lowerRoutes.push({ pair: record.id, routing: cleanLowerRouting(record.routing), ...otherOf(record.other), space: record.space })
       } else {
         connections.push({ id: record.id, data: { ...record.data }, space: record.space })
       }
@@ -553,7 +634,11 @@ export class PendingPlacementIntents {
         if (record.kind === 'lowerRoute') {
           lowerRouting = {
             ...(lowerRouting ?? {}),
-            [record.id]: withLowerRoutingForSpace(lowerRouting?.[record.id], record.routing, record.space),
+            [record.id]: withLowerRoutingForSpace(
+              withOtherSpaceRouting(lowerRouting?.[record.id], record.other, record.space),
+              record.routing,
+              record.space,
+            ),
           }
           continue
         }
@@ -661,8 +746,12 @@ export class PendingPlacementIntents {
   }
 
   private recordsFor(workspaceKey: string, diagramId: string): SerializedPlacementIntent[] {
-    const records = this.byWorkspace.get(workspaceKey)
-    return records ? [...records.values()].filter((record) => record.diagramId === diagramId) : []
+    // In the order of the edits: a copy one record carries fills what an older one
+    // of that space left empty. The Map's is not that order after a repoint or the
+    // adoption of another tab's journal.
+    return [...(this.byWorkspace.get(workspaceKey)?.values() ?? [])]
+      .filter((record) => record.diagramId === diagramId)
+      .sort((a, b) => (a.recordedAt ?? 0) - (b.recordedAt ?? 0) || a.revision - b.revision)
   }
 
   private sentRecords(workspaceKey: string): Map<string, SerializedPlacementIntent> {

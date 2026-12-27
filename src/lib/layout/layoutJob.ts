@@ -16,10 +16,13 @@ import { layoutDiagramElk } from './elk/elkLayout'
 import { layoutDiagram } from './index'
 import type { LayoutSolution } from './graph'
 import type { LayoutJob } from './layoutRunner'
+import { runChain } from './search/chain'
 
 /** Lay out, route and score one candidate, in a layout worker (layoutWorker.ts). */
 export function runLayoutJob(job: LayoutJob): Promise<LayoutSolution | null> {
-  return job.kind === 'elk'
-    ? layoutDiagramElk(job.diagram, job.ctx, job.strategy)
-    : Promise.resolve(layoutDiagram(job.diagram, job.ctx, job.direction))
+  switch (job.kind) {
+    case 'elk': return layoutDiagramElk(job.diagram, job.ctx, job.strategy)
+    case 'custom': return Promise.resolve(layoutDiagram(job.diagram, job.ctx, job.direction))
+    case 'search': return Promise.resolve(runChain(job.diagram, job.ctx, job.options, job.bounds))
+  }
 }

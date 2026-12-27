@@ -128,7 +128,7 @@ describe('mapWorkspace — a container view shows the neighbours of its CONTAINE
   const container = m.diagrams.find((d) => d.type === 'container')!
 
   it('leaves out a system reached only by a relationship on the focal system itself', () => {
-    // Regression (user report, saoe.dsl): `mySystem -> externalCRM` is drawn
+    // Regression (user report, pret.dsl): `mySystem -> externalCRM` is drawn
     // between the system and the CRM. Nothing on the container view stands for
     // `mySystem` but its boundary, so the CRM landed on the canvas with no edge
     // at all. Structurizr's `include *` does not add it either.

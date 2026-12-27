@@ -119,10 +119,13 @@ export interface DefaultVersionWrite {
    * Called with the version left, once the change is committed — OR once its
    * commit was sent and the answer was lost. In that case nobody can say
    * whether the default moved, and a retry cannot either: it would find the new
-   * default in place and nothing left to announce. Announcing a change that did
-   * not happen costs its tabs one reconnect to the same version.
+   * default in place and nothing left to announce. `confirmed` says which: true
+   * only when the COMMIT answered. A drain for a change that did not happen
+   * costs its tabs one reconnect to the same version; an announcement of
+   * one would hold them detached for its whole window, so only a confirmed
+   * change is announced on the open sockets (`defaultVersionRepoint.ts`).
    */
-  onMoved: (previousVersionId: string | null) => void
+  onMoved: (previousVersionId: string | null, confirmed: boolean) => void
 }
 
 /** Returns false when the version cannot be a default of this landscape. */
@@ -136,10 +139,10 @@ export async function writeDefaultVersion(write: DefaultVersionWrite): Promise<b
   // BEFORE any connection is given back: that takes a round trip which can hang,
   // and the tabs would not be told of a change that is already in place.
   let announced = false
-  const announce = (): void => {
+  const announce = (confirmed: boolean): void => {
     if (!committing || announced) return
     announced = true
-    write.onMoved(committing.previousVersionId)
+    write.onMoved(committing.previousVersionId, confirmed)
   }
   // A checked-out client has no listener of the pool's: without this one, a
   // connection lost between two statements would be an uncaught exception.
@@ -204,9 +207,9 @@ export async function writeDefaultVersion(write: DefaultVersionWrite): Promise<b
     }
     committing = { previousVersionId }
     await client.query('COMMIT')
-    announce()
+    announce(true)
   } catch (error) {
-    announce()
+    announce(false)
     // A failed ROLLBACK leaves the session in an unknown state: destroy the
     // client instead of returning it to the pool.
     await client.query('ROLLBACK').catch((failure: Error) => { releaseError = failure })

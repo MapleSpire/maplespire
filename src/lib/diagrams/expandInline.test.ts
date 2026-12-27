@@ -603,6 +603,18 @@ describe('expandDiagramsInline', () => {
       expect(internal.waypoints).toEqual([{ x: ordersAt.x + 250, y: ordersAt.y + 300 - 180 }])
     })
 
+    it('routes the block\'s edges as the target diagram does, not as the shared connection', () => {
+      const { w, lookup } = foodDash()
+      const result = expandDiagramsInline(w.base, 'context', [{ objectId: 'foodDash', diagramId: 'containers' }], {
+        ...lookup,
+        routes: (id) => (id === 'containers' ? { 'orders-payments': { waypoints: [{ x: 300, y: 260 }], shape: 'straight' } } : undefined),
+      })
+      const ordersAt = pos(result, 'orders')
+      expect(result.connections.find((c) => c.id === 'orders-payments')).toMatchObject({
+        shape: 'straight', waypoints: [{ x: ordersAt.x + 300, y: ordersAt.y + 260 - 180 }],
+      })
+    })
+
     it('drops a pulled edge\'s waypoints over a grid, where they mean nothing', () => {
       const { w, lookup } = foodDash()
       const result = expandDiagramsInline(w.base, 'context', [{ objectId: 'foodDash', diagramId: 'containers' }], {

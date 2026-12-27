@@ -56,6 +56,7 @@ vi.mock('../presence/RemoteCursorOverlay', () => ({
 
 const engineSetZoom = vi.fn()
 const engineZoomToFit = vi.fn()
+let engineViewport = { x: 0, y: 0, scale: 1 }
 const engineConstructed = { count: 0 }
 
 vi.mock('../../canvas/engine/CanvasEngine', async (importOriginal) => ({
@@ -70,7 +71,7 @@ vi.mock('../../canvas/engine/CanvasEngine', async (importOriginal) => ({
         getZoom: () => 1,
         setZoom: (...args: unknown[]) => engineSetZoom(...args),
         zoomToFit: (...args: unknown[]) => engineZoomToFit(...args),
-        getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+        getViewport: () => engineViewport,
         screenToWorld: () => ({ x: 0, y: 0 }),
         worldToScreen: () => ({ x: 0, y: 0 }),
         computeConnectionAnchors: () => [],
@@ -224,6 +225,16 @@ describe('CanvasView side panels', () => {
       // must answer the request once, not every later panel toggle.
       act(() => useUIStore.getState().requestFit())
       expect(engineZoomToFit).toHaveBeenCalled()
+      // The better layout Auto-layout may find later is fitted too, unless the user
+      // has moved the view since.
+      engineZoomToFit.mockClear()
+      act(() => useUIStore.getState().requestFit({ keepMovedView: true }))
+      expect(engineZoomToFit).toHaveBeenCalledOnce()
+      engineViewport = { x: 30, y: 0, scale: 1 }
+      act(() => useUIStore.getState().requestFit({ keepMovedView: true }))
+      expect(engineZoomToFit).toHaveBeenCalledOnce()
+      act(() => useUIStore.getState().requestFit())
+      expect(engineZoomToFit).toHaveBeenCalledTimes(2)
       const constructed = engineConstructed.count
       engineZoomToFit.mockClear()
 

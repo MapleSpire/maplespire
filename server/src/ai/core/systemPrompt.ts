@@ -58,10 +58,13 @@ export async function buildSystemPrompt(ctx: AiToolCtx, uiContext: AiUiContext |
     : undefined
   if (currentDiagram) {
     const meta = currentDiagram.meta
+    ctx.session.noteInPrompt('diagrams', currentDiagram.id, m, { name: meta.name })
     lines.push(
       `The user is currently in the diagram editor on "${String(meta.name ?? currentDiagram.id)}" (diagram id: ${currentDiagram.id}, type: ${String(meta.type ?? 'context')}). When they say "this diagram" or "here", they mean THIS diagram — use its id, and place new objects on it (create_model_object addToDiagramId; for a whole architecture on a context diagram, create_architecture diagramId) unless they say otherwise.`
     )
   } else if (currentDecisionRecord) {
+    const { title, status } = currentDecisionRecord
+    ctx.session.noteInPrompt('decisionRecords', currentDecisionRecordId!, m, { title, status })
     lines.push(
       `The user is currently viewing decision record "${String(currentDecisionRecord.title ?? currentDecisionRecordId)}" (ADR id: ${currentDecisionRecordId}, status: ${String(currentDecisionRecord.status ?? 'in-progress')}). When they say "this ADR", they mean THIS decision record — use its id with get_decision_record or update_decision_record.`
     )

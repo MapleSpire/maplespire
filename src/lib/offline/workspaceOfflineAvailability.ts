@@ -13,8 +13,8 @@
 // GNU Affero General Public License for more details.
 
 import { workspaceApiFetch } from '../api/http'
-import { currentWorkspaceRef, workspaceRefKey } from '../automerge/workspace'
-import type { ModelCacheWorkspaceMeta } from '../modelQuery/idbSchema'
+import { currentWorkspaceRef, workspaceRefKey, type WorkspaceRef } from '../automerge/workspace'
+import { copyLineage, type ModelCacheWorkspaceMeta } from '../modelQuery/idbSchema'
 import {
   downloadWorkspaceForOffline,
   discardWorkspaceOfflineDownload,
@@ -23,6 +23,7 @@ import {
 } from '../modelQuery/modelReadCacheBootstrap'
 import { getModelReadCacheWorker } from '../modelQuery/workerClient'
 import { withWorkspaceParams } from '../modelQuery/workspaceParams'
+import { discardStagedDiagramDocs } from './copiedDiagramDocs'
 import { enforceDerivedCacheBudget, scheduleDerivedCacheMaintenance } from './cacheRetention'
 import {
   computeDerivedCacheBudget,
@@ -119,6 +120,7 @@ export async function makeWorkspaceAvailableOffline(options: {
   onProgress?: (progress: OfflineCacheProgress) => void
 } = {}): Promise<{ estimate: WorkspaceOfflineEstimate; persisted: boolean }> {
   const workspaceKey = workspaceRefKey(currentWorkspaceRef())
+  stoppedByUser.delete(workspaceKey)
   options.onProgress?.({ phase: 'preparing', processed: 0 })
   // Persistence requests are browser-gated and must remain inside this explicit
   // click-driven workflow. A denial does not prevent a bounded offline copy, but
@@ -158,16 +160,67 @@ export async function makeWorkspaceAvailableOffline(options: {
   return { estimate, persisted }
 }
 
+/** The workspaces whose user stopped a download. Nothing starts another
+ * by itself until they ask for one, or load the application again. */
+const stoppedByUser = new Map<string, 'pause' | 'abandon'>()
+
+export function automaticReplacementStopped(workspaceKey: string): boolean {
+  return stoppedByUser.has(workspaceKey)
+}
+
+export function stopAutomaticReplacement(how: 'pause' | 'abandon'): void {
+  stoppedByUser.set(workspaceRefKey(currentWorkspaceRef()), how)
+}
+
+/** What a download nobody asked for leaves free for the user's own edits. */
+const ROOM_FOR_EDITS_BYTES = 256 * 1024 * 1024
+
+/**
+ * Replaces the complete copy without being asked. Not under the budget of
+ * an explicit download, whose refusal tells the user what to do: here a large
+ * copy would just stop being updated. When room runs short, what was taken is
+ * given back, because the documents the user edits share it.
+ */
+export async function replaceWorkspaceOfflineCopy(options: { workspace: WorkspaceRef; signal?: AbortSignal }): Promise<void> {
+  const workspaceKey = workspaceRefKey(options.workspace)
+  let committedPages = 0
+  try {
+    await downloadWorkspaceForOffline({
+      ...options,
+      releaseRoomOnQuota: true,
+      quotaGuard: async () => {
+        committedPages += 1
+        if (automaticReplacementStopped(workspaceKey)) throw new DOMException('Stopped by the user', 'AbortError')
+        if (committedPages % 10 !== 1) return
+        const { usageBytes, quotaBytes } = await readOriginStorageDiagnostics()
+        if (usageBytes === null || quotaBytes === null) return
+        if (quotaBytes - usageBytes < Math.min(ROOM_FOR_EDITS_BYTES, quotaBytes * 0.2)) {
+          throw new DOMException('Not enough room for a second copy', 'QuotaExceededError')
+        }
+      },
+    })
+  } finally {
+    // Abandoned between two of its steps: it may have begun again. No page: this
+    // call only waited for a download the user had started.
+    if (committedPages > 0 && stoppedByUser.get(workspaceKey) === 'abandon') await discardWorkspaceOfflineDownload(options.workspace)
+  }
+}
+
 /** Remove only the incomplete target generation/checkpoint. The last promoted
  * active generation, Automerge documents and mutation outboxes are preserved. */
 export async function abandonWorkspaceOfflineDownload(): Promise<boolean> {
+  stopAutomaticReplacement('abandon')
   return discardWorkspaceOfflineDownload()
 }
 
 export async function removeWorkspaceOfflineCopy(): Promise<void> {
   const workspaceKey = workspaceRefKey(currentWorkspaceRef())
   const worker = getModelReadCacheWorker()
+  const status = (await worker.storageStatus({ workspaceKey }))[0]
   await worker.setWorkspacePolicy({ workspaceKey, pinned: false })
   await worker.clearWorkspace({ workspaceKey })
+  if (copyLineage(status)?.stagedDocuments || status?.offlineDownload?.stagedDocuments) {
+    await discardStagedDiagramDocs(workspaceKey, () => true)
+  }
   forgetModelReadCacheGeneration(workspaceKey)
 }

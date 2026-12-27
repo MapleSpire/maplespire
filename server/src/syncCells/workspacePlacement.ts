@@ -15,6 +15,7 @@
 import type { WorkspaceKey } from '../rbac/docScope.js'
 import type { Queryable } from '../readModel/types.js'
 import { workspacePartition } from './assignment.js'
+import type { PlacementGroups } from './placementGroup.js'
 import type { TopologyContract } from './topologyContract.js'
 
 export const WORKSPACE_PLACEMENT_CHANNEL = 'workspace_placement_changed'
@@ -71,7 +72,12 @@ export class WorkspacePlacementLoadingError extends Error {
 export class StoredPlacementResolver {
   private snapshot: ReadonlyMap<string, number> | null = null
 
-  constructor(private readonly mode: TopologyContract['placementMode'] = 'shadow') {}
+  constructor(
+    private readonly mode: TopologyContract['placementMode'] = 'shadow',
+    /** Null at one partition. Otherwise the row and the hash are those of the
+     * workspace's group, and a row placed on a draft itself is not read. */
+    private readonly groups: PlacementGroups | null = null,
+  ) {}
 
   get loaded(): boolean { return this.snapshot !== null }
 
@@ -79,10 +85,11 @@ export class StoredPlacementResolver {
     this.snapshot = new Map(snapshot)
   }
 
-  partitionOf(workspace: WorkspaceKey, partitionCount: number): number {
+  partitionOf(requested: WorkspaceKey, partitionCount: number): number {
+    if (this.mode === 'placed' && !this.snapshot) throw new WorkspacePlacementLoadingError()
+    const workspace = this.groups ? this.groups.of(requested) : requested
     if (this.mode === 'placed') {
-      if (!this.snapshot) throw new WorkspacePlacementLoadingError()
-      const placed = this.snapshot.get(placementWorkspaceKey(workspace))
+      const placed = this.snapshot!.get(placementWorkspaceKey(workspace))
       if (placed !== undefined) return placed
     }
     return workspacePartition(workspace, partitionCount)

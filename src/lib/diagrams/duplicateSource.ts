@@ -17,6 +17,7 @@ import { useModelStore } from '../../stores/modelStore'
 import { isValidAutomergeUrl, type AutomergeUrl, type DocHandle } from '@automerge/automerge-repo'
 import { findDiagramHandle, getRegistryShardHandles, releaseDocumentRequest } from '../automerge/repo'
 import { diagramDocFlows, diagramDocToDiagram, mergeShards } from '../automerge/projection'
+import { cloneLowerRoutingMap } from './lowerRouting'
 import { fetchDiagramMeta } from '../modelQuery/diagramMeta'
 import type { DiagramDoc } from '../automerge/types'
 
@@ -136,6 +137,9 @@ let sessionSeq = 0
 export interface DiagramPlacementSession {
   /** The placement now: a record, or `null` while the document cannot be read. */
   read(): Promise<NonNullable<Diagram['layouts']> | null>
+  /** How the diagram routes its lines, in the document as it is now;
+   *  `undefined` until a `read` reached it. */
+  routes(): Diagram['lowerRouting']
   /** Called when the document changes, and when it arrives after a `read`
    *  gave up on it. Returns the unsubscribe. */
   subscribe(onChange: () => void): () => void
@@ -214,6 +218,10 @@ export function openDiagramPlacement(diagramId: string, timeoutMs = 4000): Diagr
       const doc = handle?.doc()
       if (!doc) return null
       return structuredClone(diagramDocToDiagram(diagramId, doc).layouts ?? {})
+    },
+    routes() {
+      const doc = closed ? undefined : handle?.doc()
+      return doc && cloneLowerRoutingMap(diagramDocToDiagram(diagramId, doc).lowerRouting)
     },
     subscribe(onChange) {
       listeners.add(onChange)

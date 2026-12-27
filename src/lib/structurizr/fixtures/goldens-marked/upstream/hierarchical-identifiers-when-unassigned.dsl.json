@@ -1,0 +1,59 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "deploymentNodes" : [ {
+      "environment" : "Environment",
+      "id" : "4",
+      "infrastructureNodes" : [ {
+        "environment" : "Environment",
+        "id" : "5",
+        "name" : "Infrastructure Node",
+        "properties" : { },
+        "tags" : "Element,Infrastructure Node"
+      } ],
+      "instances" : "1",
+      "name" : "Deployment Node",
+      "properties" : { },
+      "tags" : "Element,Deployment Node"
+    } ],
+    "softwareSystems" : [ {
+      "containers" : [ {
+        "components" : [ {
+          "documentation" : { },
+          "id" : "3",
+          "name" : "C",
+          "properties" : {
+            "maplespire.at.2" : "upstream/hierarchical-identifiers-when-unassigned.dsl:8"
+          },
+          "tags" : "Element,Component"
+        } ],
+        "documentation" : { },
+        "id" : "2",
+        "name" : "B",
+        "properties" : {
+          "maplespire.at.1" : "upstream/hierarchical-identifiers-when-unassigned.dsl:7"
+        },
+        "tags" : "Element,Container"
+      } ],
+      "documentation" : { },
+      "id" : "1",
+      "name" : "A",
+      "properties" : {
+        "maplespire.at.0" : "upstream/hierarchical-identifiers-when-unassigned.dsl:6"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

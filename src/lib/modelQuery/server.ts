@@ -109,11 +109,29 @@ async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): P
 const CONNECTIONS_BY_IDS_BATCH = 100
 
 /** Like getJson but maps a 404 to undefined (entity not found). */
-async function getJsonOr404<T>(path: string): Promise<T | undefined> {
-  const res = await fetcher(`${API_BASE}${path}`)
+async function getJsonOr404<T>(path: string, signal?: AbortSignal): Promise<T | undefined> {
+  const res = await fetcher(`${API_BASE}${path}`, signal ? { signal } : undefined)
   if (res.status === 404) return undefined
   if (!res.ok) throw new ReadModelHttpError(path, res.status)
   return (await res.json()) as T
+}
+
+/** One object from the read model; `signal` cancels the request:
+ *  `pagedModelQuery`'s point lookups give it a deadline, then a local floor). */
+export async function serverObject(id: string, signal?: AbortSignal): Promise<C4Object | undefined> {
+  return (await getJsonOr404<{ object: C4Object }>(`/api/model/object/${enc(id)}?${withWorkspaceParams('')}`, signal))?.object
+}
+
+/** One group from the read model; `signal` as for `serverObject`. */
+export async function serverGroup(id: string, signal?: AbortSignal): Promise<Group | undefined> {
+  return (await getJsonOr404<{ group: Group }>(`/api/model/group/${enc(id)}?${withWorkspaceParams('')}`, signal))?.group
+}
+
+/** One connection from the read model; `signal` as for `serverObject`. */
+export async function serverConnection(id: string, signal?: AbortSignal): Promise<Connection | undefined> {
+  return (await getJsonOr404<{ connection: Connection }>(
+    `/api/model/connection/${enc(id)}?${withWorkspaceParams('')}`, signal,
+  ))?.connection
 }
 
 const enc = encodeURIComponent
@@ -309,16 +327,13 @@ export const serverModelQuery: ModelQuery = {
     (await getJson<{ incoming: PeerEdge[] }>(`/api/model/dependencies?${withWorkspaceParams(`focus=${enc(focusId)}`)}`)).incoming,
   outgoing: async (focusId) =>
     (await getJson<{ outgoing: PeerEdge[] }>(`/api/model/dependencies?${withWorkspaceParams(`focus=${enc(focusId)}`)}`)).outgoing,
-  object: async (id) =>
-    (await getJsonOr404<{ object: C4Object }>(`/api/model/object/${enc(id)}?${withWorkspaceParams('')}`))?.object,
-  group: async (id) =>
-    (await getJsonOr404<{ group: Group }>(`/api/model/group/${enc(id)}?${withWorkspaceParams('')}`))?.group,
+  object: (id) => serverObject(id),
+  group: (id) => serverGroup(id),
   // The single-connection endpoint EXISTS (server routes /api/model/connection/:id).
   // Note for the entity-intent replay: it witnesses through the BATCHED
   // `fetchDurabilityWitness` below, not through these single-entity methods —
   // their 404 carries no projection freshness, so it cannot prove absence.
-  connection: async (id) =>
-    (await getJsonOr404<{ connection: Connection }>(`/api/model/connection/${enc(id)}?${withWorkspaceParams('')}`))?.connection,
+  connection: (id, signal) => serverConnection(id, signal),
   // The read-cache batch route the change feed already uses, in batches the
   // server's `boundedIdsParam` accepts.
   connectionsMany: async (ids) => {
@@ -410,10 +425,15 @@ export interface DurabilityWitnessResult {
    * the segment carrying the id is out of the client's sight (rotation, fold,
    * compaction). */
   landedBatchIds: Set<string>
+  /** For each asked `incidentOf` object, the connections the
+   * server projects touching it. Only asked ids the server answered for, with
+   * an array: a missing or malformed entry is UNKNOWN (the delete waits). Like
+   * any absence, complete only under `absenceProvable`. */
+  incident: Map<string, Connection[]>
 }
 
 const NO_WITNESS = (): DurabilityWitnessResult => ({
-  absenceProvable: false, objects: new Map(), connections: new Map(), landedBatchIds: new Set(),
+  absenceProvable: false, objects: new Map(), connections: new Map(), landedBatchIds: new Set(), incident: new Map(),
 })
 
 /**
@@ -443,6 +463,7 @@ export async function fetchDurabilityWitness(
   objectIds: readonly string[],
   connectionIds: readonly string[],
   batchIds: readonly string[] = [],
+  incidentOf: readonly string[] = [],
 ): Promise<DurabilityWitnessResult> {
   // Never the alias. The server resolves `current` to whatever the default is
   // NOW (`canonicalWorkspaceKey`), which after a repoint is not the version
@@ -457,10 +478,12 @@ export async function fetchDurabilityWitness(
     objects: Record<string, C4Object>
     connections: Record<string, Connection>
     batches?: Record<string, string>
+    incident?: Record<string, unknown>
   }>(`/api/model/durability-witness?${workspaceSearchParamsFor(asked)}`, {
     objects: objectIds,
     connections: connectionIds,
     batches: batchIds,
+    ...(incidentOf.length > 0 ? { incidentOf } : {}),
   })
   // The server echoes the workspace whose read model answered: for a sparse
   // draft, its BASE version (`staticReadModelQueryWorkspaceIfPresent`). A
@@ -492,6 +515,20 @@ export async function fetchDurabilityWitness(
   for (const [batchId, status] of Object.entries(body.batches ?? {})) {
     if (typeof status === 'string' && askedBatches.has(batchId)) landedBatchIds.add(batchId)
   }
+  const incident = new Map<string, Connection[]>()
+  if (isPlainRecord(body.incident)) {
+    const answered = body.incident as Record<string, unknown>
+    for (const id of new Set(incidentOf)) {
+      const list = Object.hasOwn(answered, id) ? answered[id] : undefined
+      // One malformed connection makes the whole entry unknown: a list the
+      // delete is decided on must be read whole, or not at all.
+      if (Array.isArray(list) && list.every((c: unknown) => isPlainRecord(c)
+        && typeof (c as Connection).id === 'string' && typeof (c as Connection).fromId === 'string'
+        && typeof (c as Connection).toId === 'string')) {
+        incident.set(id, list as Connection[])
+      }
+    }
+  }
   return {
     // Strict === true: an older server (no field) or a malformed payload must
     // read as "absence not provable", never as a proof.
@@ -499,6 +536,7 @@ export async function fetchDurabilityWitness(
     objects: new Map(Object.entries(body.objects)),
     connections: new Map(Object.entries(body.connections)),
     landedBatchIds,
+    incident,
   }
 }
 

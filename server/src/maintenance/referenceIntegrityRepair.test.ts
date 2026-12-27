@@ -130,8 +130,8 @@ describe.skipIf(!TEST_DATABASE_URL)('repairReferenceIntegrity (live Postgres + r
     await db.pool.query(`CREATE TABLE IF NOT EXISTS versions (
       landscape_id TEXT NOT NULL, id TEXT NOT NULL, root_url TEXT NOT NULL,
       PRIMARY KEY (landscape_id, id))`)
-    await db.pool.query(`CREATE TABLE IF NOT EXISTS automerge_storage (key TEXT PRIMARY KEY)`)
-    await db.pool.query(`CREATE TABLE IF NOT EXISTS automerge_document_workspace (document_id TEXT PRIMARY KEY)`)
+    await db.pool.query(`CREATE TABLE IF NOT EXISTS automerge_storage (key TEXT PRIMARY KEY, data BYTEA, arrival_seq BIGINT)`)
+    await db.pool.query(`CREATE TABLE IF NOT EXISTS automerge_document_workspace (document_id TEXT PRIMARY KEY, landscape_id TEXT, version_id TEXT)`)
   })
 
   afterAll(async () => { await db?.teardown() })
@@ -1334,7 +1334,7 @@ describe.skipIf(!TEST_DATABASE_URL)('repairReferenceIntegrity (live Postgres + r
       let wholeProcessFlushes = 0
       flushable.flush = async (ids?: string[]) => {
         if (ids === undefined) wholeProcessFlushes += 1
-        else flushed = [...ids]
+        else flushed = [...flushed ?? [], ...ids]
         return realFlush(ids)
       }
       try {

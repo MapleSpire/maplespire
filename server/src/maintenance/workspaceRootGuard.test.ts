@@ -17,6 +17,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { ensureHealthyWorkspaceRoot } from './workspaceRootGuard.js'
 import { LifecycleApplyRefusedError } from './lifecycleApplyLock.js'
 
+const noIncident = { query: async () => ({ rows: [] }) } as never
+
 describe('workspace root integrity guard', () => {
   it('returns a healthy root without running repair', async () => {
     const repo = new Repo({ network: [] })
@@ -27,7 +29,7 @@ describe('workspace root integrity guard', () => {
     const repair = vi.fn()
 
     await expect(ensureHealthyWorkspaceRoot(
-      {} as never,
+      noIncident,
       repo,
       { landscapeId: 'land', versionId: 'version' },
       root.url,
@@ -59,7 +61,7 @@ describe('workspace root integrity guard', () => {
     const onRotated = vi.fn()
 
     const urls = await Promise.all(Array.from({ length: 25 }, () => ensureHealthyWorkspaceRoot(
-      {} as never,
+      noIncident,
       repo,
       { landscapeId: 'land', versionId: 'version' },
       damaged.url,
@@ -85,7 +87,7 @@ describe('workspace root integrity guard', () => {
     }))
 
     await expect(ensureHealthyWorkspaceRoot(
-      {} as never,
+      noIncident,
       repo,
       { landscapeId: 'unsafe', versionId: 'draft' },
       damaged.url,
@@ -117,7 +119,7 @@ describe('workspace root integrity guard', () => {
     await damaged.whenReady()
 
     const thrown = await ensureHealthyWorkspaceRoot(
-      {} as never,
+      noIncident,
       repo,
       { landscapeId: 'landscape', versionId: 'version' },
       damaged.url,
@@ -141,7 +143,7 @@ describe('workspace root integrity guard', () => {
       refused: [],
     })
     await expect(ensureHealthyWorkspaceRoot(
-      {} as never,
+      noIncident,
       repo,
       { landscapeId: 'landscape', versionId: 'version' },
       damaged.url,

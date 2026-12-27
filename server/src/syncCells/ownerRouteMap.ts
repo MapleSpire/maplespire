@@ -148,6 +148,12 @@ export class OwnerRouteMap {
     return route ? { ...route } : null
   }
 
+  /** `resolve` with its two nulls told apart: `undefined` when the sample is too
+   * old to prove anything, null when a fresh one shows no owner. */
+  sample(partition: number): SyncCellOwnerRoute | null | undefined {
+    return this.readSnapshot().usable ? this.resolve(partition) : undefined
+  }
+
   async stop(): Promise<void> {
     this.stopping = true
     if (this.timer) clearInterval(this.timer)

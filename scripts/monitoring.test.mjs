@@ -401,6 +401,16 @@ test('the router alerts retain their severity, windows and positive/negative fix
     ['SyncRouterDirectoryUnconfirmed', 'ticket', '5m'],
     ['SyncRouterDirectoryMisses', 'ticket', '15m'],
     ['SyncRouterDirectoryListenerFlapping', 'ticket', '5m'],
+    ['SyncRouterReplicaDown', 'ticket', '5m'],
+    ['SyncRouterTopologyDiverged', 'ticket', '5m'],
+    ['SyncRouterLoopSlow', 'ticket', '10m'],
+    ['SyncRouterLoopStalled', 'ticket', '1m'],
+    ['SyncRouterCellOut', 'ticket', '5m'],
+    ['SyncRouterNoCellReady', 'page', '2m'],
+    ['SyncRouterCellUnlisted', 'ticket', '5m'],
+    ['SyncRouterCellSaturated', 'ticket', '1m'],
+    ['SyncRouterHttpFailing', 'page', '5m'],
+    ['SyncCellInboundRelay', 'ticket', '10m'],
   ]) {
     const block = alertsSource.split(`- alert: ${name}\n`)[1]?.split('- alert:')[0] ?? ''
     assert.match(block, new RegExp(`severity: ${severity}[ \\t]*$`, 'm'))
@@ -431,6 +441,23 @@ test('cell ownership and critical Redis alerts retain severity, windows and both
 // each alert links to its own section there. The kit's CI checks that the anchor exists.
 const runbookIn = (anchor) => new RegExp(
   `runbook: https://github\\.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health\\.md#${anchor}[ \\t]*$`, 'm')
+
+test('the router directory and document growth alerts link to their procedure in the sponsor kit', () => {
+  // The ownership guide is not in this repository.
+  assert.doesNotMatch(alertsSource, /docs\/infrastructure\/sync-cell-ownership\.md/)
+  const kit = 'https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/'
+  for (const [name, target] of [
+    ...['NotLoaded', 'Unconfirmed', 'ListenerFlapping', 'Misses']
+      .map((suffix) => [`SyncRouterDirectory${suffix}`, 'sync-cell-ownership.md#respond-to-a-router-directory-alert.']),
+    ['DocScopeWalkSlow', 'read-model-projector-health.md#runbook-docscopewalkslow'],
+    ['DocumentGrowthSampleStale', 'read-model-projector-health.md#runbook-documentgrowthsamplestale'],
+  ]) {
+    const block = alertsSource.split(`- alert: ${name}\n`)[1]?.split('- alert:')[0] ?? ''
+    // In the description for the first four, under `runbook:` for the others.
+    const written = name.startsWith('Sync') ? `${kit}${target}` : `runbook: ${kit}${target}`
+    assert.ok(block.split(/\r?\n/).some((line) => line.trim() === written), name)
+  }
+})
 
 test('read-model runbooks link to the sponsor-kit guide, never to a relative docs/ path', () => {
   // The guide is not in this repository: no runbook or description may cite it as a local path.
@@ -806,6 +833,11 @@ test('every alert rule BEHAVES — the rules run against fixture series', async 
     'SyncRouterDown', 'SyncRouterNotScraped', 'SyncRouterTopologyPending',
     'SyncRouterDirectoryNotLoaded', 'SyncRouterDirectoryUnconfirmed', 'SyncRouterDirectoryMisses',
     'SyncRouterDirectoryListenerFlapping',
+    // The router's HTTP, its pool, its loop, and several routers.
+    'SyncRouterReplicaDown', 'SyncRouterTopologyDiverged', 'SyncRouterLoopSlow',
+    'SyncRouterLoopStalled', 'SyncRouterCellOut', 'SyncRouterNoCellReady',
+    'SyncRouterCellUnlisted', 'SyncRouterCellSaturated', 'SyncRouterHttpFailing',
+    'SyncCellInboundRelay',
     'SyncCellCoverageGap', 'SyncCellPartitionLoss', 'SyncCellWorkspaceLoss',
     'SyncCellFenceRejections', 'SyncCellForeignProjector', 'RedisMemoryNearLimit',
     'PlacementProposerSignalUnknown', 'PlacementProposerDown', 'PlacementProposerMetricsMissing',
@@ -827,6 +859,8 @@ test('every alert rule BEHAVES — the rules run against fixture series', async 
     'EpochHopStalled',
     // The roll row itself, stuck before S7.
     'EpochRollStuckBeforeS7', 'EpochStuckRowsSamplerBlind',
+    // A stored document that lost a change.
+    'StoredDocumentIncompleteBlocking', 'StoredDocumentIncompleteObserved', 'IncompleteDocumentSamplerBlind',
   ]
   const uncovered = covered.filter((name) => !fixtureSource.includes(name))
   assert.deepEqual(uncovered, [], `alerts.test.yml no longer exercises: ${uncovered.join(', ')}`)

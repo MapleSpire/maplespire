@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { incompleteDocumentsOf, noteRefusedMaintenance } from './incompleteDocumentGuards.js'
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
 import type { DocHandle, Repo } from '@automerge/automerge-repo'
 import type { Doc } from '@automerge/automerge'
@@ -230,6 +231,8 @@ export function compactionHttpBody(outcome: Pick<WorkspaceCompactionOutcome, 're
 }
 
 export type WorkspaceCompactionSkip =
+  /** The root or the ModelMeta is incomplete. Nothing was written. */
+  | 'stored_document_incomplete'
   | 'summary_workspace'
   | 'projection_not_acknowledged'
   | 'foreign_projector_instance'
@@ -633,7 +636,9 @@ export async function runWorkspaceCompaction(
       // The rotated heads and overflow shards are claimed at write.
       // `mode: 'apply'` is stated, not defaulted — this is the call site that
       // rewrites base shards.
+      const incomplete = await incompleteDocumentsOf(deps.db, key)
       const folded = await compactOverlay(deps.repo, deps.rootUrl, {
+        incomplete,
         workspace: key, mode: 'apply', stillSafeToWrite: stillOwnedAndOrdinary,
         // where each segment's rematerialization scan stopped.
         clearScans: overlayClearScanStore(deps.db, key),
@@ -656,6 +661,10 @@ export async function runWorkspaceCompaction(
           ? { compactBaseShardStorage: (handles: ReadonlyArray<DocHandle<unknown>>) => compactBaseShardStorage(handles, deps, log, warn, stillOwnedAndOrdinary) }
           : {}),
       })
+      if (folded.incompleteCollections || folded.skippedReason === 'stored_document_incomplete') {
+        noteRefusedMaintenance(`compaction:${folded.incompleteCollections?.join('+') ?? 'all'}`, key,
+          new Set([...incomplete, ...await incompleteDocumentsOf(deps.db, key)]))
+      }
       // the model-epoch design, THE EPOCH STEP: after a SUCCESSFUL fold, with
       // both rotation keys still held and the projector still detached, so
       // the re-attach below reads whatever root the step leaves. Off unless
@@ -706,7 +715,8 @@ export async function runWorkspaceCompaction(
     warn('[compaction] refused: a chain fold is recorded and not published yet; nothing was written')
     return { result, reattach }
   }
-  // Warned once, naming the key (or the moved instance), where they skipped.
+  // Warned once, naming the key, the documents or the moved instance, where they skipped.
+  if (result.skippedReason === 'stored_document_incomplete') return { result, reattach }
   if (result.skippedReason === 'overlay_rotation_lock_contended') return { result, reattach }
   if (result.skippedReason === 'epoch_forward_pending') return forwarded ? { result, reattach, forwarded } : { result, reattach }
   if (result.skippedReason === 'foreign_projector_instance') return { result, reattach }

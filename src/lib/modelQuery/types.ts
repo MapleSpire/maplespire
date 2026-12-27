@@ -62,16 +62,19 @@ export interface RelatedDiagramObjectIdsOptions {
 // ── Heavy-view paging — windowed + filtered + sorted reads so
 // the model-tables build only page-sized rows, not the whole model. ─────────────
 
+/** What a connection ends on: an object of some C4 type, or a frame. */
+export type ConnectionEndType = C4Type | 'group'
+
 /** An enriched row for the Connections table. */
 export interface ConnectionRow {
   connection: Connection
   fromName: string
   fromIcon?: string
-  fromType?: C4Type
+  fromType?: ConnectionEndType
   fromDomainId?: string
   toName: string
   toIcon?: string
-  toType?: C4Type
+  toType?: ConnectionEndType
   toDomainId?: string
   diagramCount: number
   flowCount: number
@@ -358,8 +361,10 @@ export interface ModelQuery {
   object(id: string): Promise<C4Object | undefined>
   /** Resolve a group by id. */
   group(id: string): Promise<Group | undefined>
-  /** A single connection by id (whole model, not the windowed store). */
-  connection(id: string): Promise<Connection | undefined>
+  /** A single connection by id (whole model, not the windowed store).
+   *  `signal`: the caller no longer wants the answer — the request is aborted
+   *  and the lookup resolves `undefined`. */
+  connection(id: string, signal?: AbortSignal): Promise<Connection | undefined>
   /** Many connections by id in one round trip per batch — not one request per
    *  id. Ids that resolve to nothing are absent from the map. */
   connectionsMany(ids: string[]): Promise<Map<string, Connection>>

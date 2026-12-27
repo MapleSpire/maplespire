@@ -18,9 +18,10 @@
 // scored by faithful visual metrics; the best candidate wins. A dependency-free
 // custom Sugiyama engine is the synchronous fallback. See docs.
 
-import type { Connection, Diagram, Position, Size } from '../../types'
+import type { Diagram, LowerConnectionRouting, Position, Size } from '../../types'
+import { applyLayoutRoutingPatch, cleanLowerRouting, connectionRouteKey, lowerPairKey } from '../diagrams/lowerRouting'
 import { layoutGraph, type Direction } from './engine'
-import { assignAnchors } from './ports'
+import { layEdges, shapePreferenceOf } from './router'
 import { type Box } from './geometry'
 import {
   boundaryBoxes,
@@ -29,20 +30,20 @@ import {
   deriveGroupBoxes,
   groupTextBands,
   layeringEdges,
+  makeRoomForLabels,
   measureLaidOut,
   modelGroupBoundaries,
   nestGroups,
   packIsolatedBelow,
-  repairRoute,
   snapAlignBoxes,
   splitIsolatedNodes,
   trimLayoutContext,
   type ConnPatch,
-  type LaidEdge,
   type LayoutContext,
   type LayoutSolution,
 } from './graph'
 import { type EdgeGeom, type LayoutMetrics, type Rect } from './metrics'
+import { better, hardViolations, passesGates } from './solution'
 import { strategiesFor } from './elk/elkConfig'
 import { layoutDiagramElk } from './elk/elkLayout'
 import { layoutWorkerPool } from './layoutRunner'
@@ -51,6 +52,7 @@ import { DeadlineError, WorkerDiedError } from './workerPool'
 export type { LayoutMetrics, Rect, EdgeGeom, Point } from './metrics'
 export type { LayoutContext, LayoutSolution, ConnPatch } from './graph'
 export { computeMetrics } from './metrics'
+export { passesGates } from './solution'
 
 // Group padding (a standard group's title row, a parent wrapper's centred header band
 // and footer, the title-width floor) comes from graph.ts `groupPadding`, shared with
@@ -84,21 +86,14 @@ export function layoutDiagram(diagram: Diagram, ctx: LayoutContext, direction: D
   // band extends past its members, so bounds come from the full pre-layouts).
   const zoneOf = new Map(nodes.map((n) => [n.id, n.groupId ?? '__root']))
   snapAlignBoxes(objectBoxes, (id) => zoneOf.get(id) ?? '__root')
+  const labelById = new Map<string, string>()
+  for (const c of ctx.connections) if (c.label) labelById.set(c.id, c.label)
+  const labelRoom = makeRoomForLabels(objectBoxes, edges, labelById)
   if (isolated.length > 0) {
     const pre = groupAndObjectLayouts(diagram, ctx, objectBoxes)
     const preBoxes = new Map(Object.entries(pre).map(([id, l]) => [id, { x: l.position.x, y: l.position.y, width: l.size.width, height: l.size.height }]))
     packIsolatedBelow(isolated, contentBounds(preBoxes), objectBoxes)
   }
-  const rects: Rect[] = [...objectBoxes].map(([id, b]) => ({ id, ...b }))
-  const obstaclesFor = (fromId: string, toId: string) => rects.filter((r) => r.id !== fromId && r.id !== toId)
-
-  // Distribute endpoints across ports (kills hub spray on the fallback too), then
-  // route the faithful curved path around third-party nodes.
-  const realEdges = edges.filter((e) => e.real)
-  const anchors = assignAnchors(objectBoxes, realEdges.map((e) => ({ id: e.id, fromId: e.fromId, toId: e.toId })))
-
-  const labelById = new Map<string, string>()
-  for (const c of ctx.connections) if (c.label) labelById.set(c.id, c.label)
 
   // Boundary boxes (and their title/description soft zones) are needed at ROUTING time
   // so the fallback steers edges clear of group text too — exactly as the ELK path does.
@@ -114,24 +109,7 @@ export function layoutDiagram(diagram: Diagram, ctx: LayoutContext, direction: D
     }),
   )
 
-  const laid: LaidEdge[] = []
-  const connPatches: Record<string, ConnPatch> = {}
-  for (const e of edges) {
-    const fromBox = objectBoxes.get(e.fromId)
-    const toBox = objectBoxes.get(e.toId)
-    if (!fromBox || !toBox) continue
-    if (e.real) {
-      const a = anchors.get(e.id)
-      const locked = a?.fromAnchor !== undefined || a?.toAnchor !== undefined
-      const style = { shape: 'curved' as const, fromAnchor: a?.fromAnchor, toAnchor: a?.toAnchor, lockedToAnchors: locked }
-      const wp = repairRoute(fromBox, toBox, style, obstaclesFor(e.fromId, e.toId), softZones)
-      laid.push({ id: e.id, fromId: e.fromId, toId: e.toId, real: true, waypoints: wp, shape: 'curved', fromAnchor: a?.fromAnchor, toAnchor: a?.toAnchor, lockedToAnchors: locked })
-      connPatches[e.id] = { waypoints: wp.length ? wp : undefined, fromAnchor: a?.fromAnchor, toAnchor: a?.toAnchor, lockedToAnchors: locked, shape: 'curved' }
-    } else {
-      const wp = repairRoute(fromBox, toBox, { shape: 'curved' }, obstaclesFor(e.fromId, e.toId), softZones)
-      laid.push({ id: e.id, fromId: e.fromId, toId: e.toId, real: false, waypoints: wp, shape: 'curved' })
-    }
-  }
+  const { laid, connPatches } = layEdges(edges, objectBoxes, softZones, shapePreferenceOf(diagram))
 
   const { edgeGeoms, metrics, labelPlacements } = measureLaidOut(objectBoxes, laid, labelById, boundaries)
   for (const [id, pl] of labelPlacements) {
@@ -141,7 +119,7 @@ export function layoutDiagram(diagram: Diagram, ctx: LayoutContext, direction: D
       patch.labelOffset = pl.offset
     }
   }
-  return { source: 'custom', layouts, connPatches, edgeGeoms, metrics }
+  return { source: 'custom', layouts, connPatches, edgeGeoms, metrics: { ...metrics, labelRoom } }
 }
 
 /** Object layouts + group boundary boxes (bbox of members + padding). */
@@ -163,48 +141,13 @@ function groupAndObjectLayouts(
 
 // ── portfolio selection ──────────────────────────────────────────────────────
 
-/** A laid-out result passes the hard "no overlaps / no spaghetti" gates.
- *
- * `labelOverlaps` is deliberately NOT a gate: labels are actively de-collided
- * (`placeLabels`) and otherwise governed by the weighted score (label weight 15 ≪
- * descBand 150). Making it a gate let a label-clean candidate beat a lower-score one
- * REGARDLESS of score — so de-collision could flip selection onto a layout that
- * sacrificed the description band (descBand 0→3) just to clear residual labels. Let
- * the score arbitrate label vs. band vs. bends instead. */
-export function passesGates(m: LayoutMetrics): boolean {
-  return (
-    m.nodeOverlaps === 0 &&
-    m.minGap > 0 &&
-    m.edgeNodeOverlaps === 0 &&
-    m.boundaryViolations === 0 &&
-    m.hubSpread >= 0.5 &&
-    m.edgeCrossings <= Math.max(1, Math.ceil(m.edgeCount * 0.35))
-  )
-}
-
-/** Hard, non-negotiable violations: overlapping shapes, edges through shapes, or
- * external nodes trapped inside a system/container boundary box. */
-function hardViolations(m: LayoutMetrics): number {
-  return m.nodeOverlaps + m.edgeNodeOverlaps + m.boundaryViolations + (m.minGap <= 0 ? 1 : 0)
-}
-
-/** Rank: fewest hard violations first, then gate-passers, then lowest score. */
-function better(a: LayoutSolution, b: LayoutSolution): LayoutSolution {
-  const ha = hardViolations(a.metrics)
-  const hb = hardViolations(b.metrics)
-  if (ha !== hb) return ha < hb ? a : b
-  const pa = passesGates(a.metrics)
-  const pb = passesGates(b.metrics)
-  if (pa !== pb) return pa ? a : b
-  return a.metrics.score <= b.metrics.score ? a : b
-}
-
 /** Too elongated to read: beyond 4:1 AND longer than a screen, so fitting it forces a
  * small zoom (the 8:1 one-row flows that motivated row wrapping). A short row of four
- * shapes is not a sliver whatever its ratio. */
+ * shapes is not a sliver whatever its ratio. The room made for labels does not count:
+ * it must not take away the direction that the author gave. */
 function isSliver(m: LayoutMetrics): boolean {
-  const ratio = m.aspect >= 1 ? m.aspect : m.aspect > 0 ? 1 / m.aspect : 1
-  return ratio > 4 && Math.max(m.width, m.height) > 1600
+  const [short, long] = [m.width - (m.labelRoom ?? 0), m.height].sort((a, b) => a - b)
+  return short > 0 && long / short > 4 && long > 1600
 }
 
 /** Best layout for one diagram: ELK portfolio + custom fallback, lowest score wins.
@@ -213,7 +156,7 @@ function isSliver(m: LayoutMetrics): boolean {
  * instruction: the best candidate laid out in that direction is kept unless it is a
  * sliver or does worse on the hard rules (more hard violations, or failing the gates
  * the overall best passes). Ordering the hinted strategies first only decided exact
- * ties, so a hinted view went the other way for any lower score (SAOE `SystemContext`,
+ * ties, so a hinted view went the other way for any lower score (PRET `SystemContext`,
  * `autoLayout tb`: left-to-right won 10 to 12). */
 export async function bestLayout(
   diagram: Diagram,
@@ -285,58 +228,43 @@ export interface LayoutReport {
   perDiagram: Record<string, { chosen: string; score: number; passed: boolean; candidates: Array<{ source: string; score: number; passed: boolean }> }>
 }
 
-/** Apply a per-connection style patch to a connection (immutably). The layout OWNS
- * the anchor state it scored: an end the patch leaves undefined must be CLEARED, not
- * kept — a stale anchor surviving here gets re-locked and the canvas then draws a
- * different (worse) line than every candidate the portfolio measured, and no later
- * re-layout could ever take the connection off that port. */
-function applyPatch(c: Connection, patch: ConnPatch): Connection {
-  const next: Connection = { ...c }
-  if (patch.waypoints && patch.waypoints.length) next.waypoints = patch.waypoints
-  else delete next.waypoints
-  if (patch.lockedToAnchors && (patch.fromAnchor !== undefined || patch.toAnchor !== undefined)) {
-    next.lockedToAnchors = true
-    if (patch.fromAnchor !== undefined) next.fromAnchor = patch.fromAnchor
-    else delete next.fromAnchor
-    if (patch.toAnchor !== undefined) next.toAnchor = patch.toAnchor
-    else delete next.toAnchor
-  } else {
-    next.lockedToAnchors = false
-    delete next.fromAnchor
-    delete next.toAnchor
-  }
-  if (patch.shape) next.shape = patch.shape
-  if (patch.labelPosition !== undefined) next.labelPosition = patch.labelPosition
-  if (patch.labelOffset !== undefined) next.labelOffset = patch.labelOffset
-  return next
-}
-
 /**
- * Lay out every diagram in a mapped workspace (async — ELK). Returns new diagram
- * + connection arrays (immutable): diagrams gain `layouts`, connections gain
- * waypoints/anchors/shape, plus a report of what was chosen.
+ * Lay out every diagram in a mapped workspace (async — ELK). Returns new diagrams
+ * (immutable) with their `layouts` and `lowerRouting`, plus a report of what was
+ * chosen. The connections are not touched: a line shown on two diagrams gets one
+ * route on each, since bends are coordinates of the diagram they were computed on.
  */
 export async function applyAutoLayout(
   diagrams: Diagram[],
   ctx: LayoutContext,
   layoutHints: Record<string, { direction?: Direction }> = {},
-): Promise<{ diagrams: Diagram[]; connections: Connection[]; report: LayoutReport }> {
-  const patchByConn: Record<string, ConnPatch> = {}
+  options: { onDiagramLaidOut?: (done: number, total: number) => void } = {},
+): Promise<{ diagrams: Diagram[]; report: LayoutReport }> {
+  const connectionById = new Map(ctx.connections.map((c) => [c.id, c]))
   const report: LayoutReport = { perDiagram: {} }
   const outDiagrams: Diagram[] = []
   for (const d of diagrams) {
+    options.onDiagramLaidOut?.(outDiagrams.length, diagrams.length)
     const sol = await bestLayout(d, ctx, layoutHints[d.id]?.direction)
-    Object.assign(patchByConn, sol.connPatches)
+    const lowerRouting: Record<string, LowerConnectionRouting> = { ...(d.lowerRouting ?? {}) }
+    for (const [id, patch] of Object.entries(sol.connPatches)) {
+      const connection = connectionById.get(id)
+      if (!connection) continue
+      const key = connectionRouteKey(connection)
+      const route = cleanLowerRouting(lowerRouting[key] ?? (connection as unknown as Record<string, unknown>))
+      applyLayoutRoutingPatch(route, patch, false)
+      lowerRouting[key] = route
+    }
     report.perDiagram[d.id] = {
       chosen: sol.source,
       score: sol.metrics.score,
       passed: passesGates(sol.metrics),
       candidates: [{ source: sol.source, score: sol.metrics.score, passed: passesGates(sol.metrics) }],
     }
-    outDiagrams.push({ ...d, layouts: sol.layouts })
+    outDiagrams.push({ ...d, layouts: sol.layouts, lowerRouting })
   }
-  const outConnections = ctx.connections.map((c) => (patchByConn[c.id] ? applyPatch(c, patchByConn[c.id]) : c))
-  return { diagrams: outDiagrams, connections: outConnections, report }
+  options.onDiagramLaidOut?.(outDiagrams.length, diagrams.length)
+  return { diagrams: outDiagrams, report }
 }
 
 // ── 3D board profile ─────────────────────────────────────────────────────────
@@ -384,16 +312,30 @@ export function stretchSolutionVertically(
   return { layouts: outLayouts, connPatches: outPatches }
 }
 
-/** Optimize a single existing diagram (the on-canvas "Auto-layout" button).
- * `opts.space: '3d'` applies the board profile (vertical stretch for the given
- * camera tilt) to the winning solution — the 2D layout path is untouched. */
+export interface CanvasSpace {
+  space?: '2d' | '3d'
+  cameraRx?: number
+}
+
+/** Optimize a single existing diagram (the on-canvas "Auto-layout" button): what to
+ * write, and the solution it comes from, which the background search starts from. */
 export async function optimizeDiagram(
   diagram: Diagram,
   ctx: LayoutContext,
   hint?: Direction,
-  opts?: { space?: '2d' | '3d'; cameraRx?: number },
-): Promise<{ layouts: Record<string, { position: Position; size: Size }>; connPatches: Record<string, ConnPatch> }> {
-  const sol = await bestLayout(diagram, ctx, hint)
+  opts?: CanvasSpace,
+): Promise<Pick<LayoutSolution, 'layouts' | 'connPatches'> & { solution: LayoutSolution }> {
+  const solution = await bestLayout(diagram, ctx, hint)
+  return { ...inSpace(solution, diagram, opts), solution }
+}
+
+/** What to write for a solution: `space: '3d'` applies the board profile (vertical
+ * stretch for the given camera tilt), 2D takes it as it is. */
+export function inSpace(
+  sol: LayoutSolution,
+  diagram: Diagram,
+  opts?: CanvasSpace,
+): Pick<LayoutSolution, 'layouts' | 'connPatches'> {
   if (opts?.space === '3d') {
     const k = iso3dVerticalStretch(opts.cameraRx ?? 55)
     return stretchSolutionVertically(sol.layouts, sol.connPatches, k, new Set(diagram.groupIds))
@@ -403,7 +345,7 @@ export async function optimizeDiagram(
 
 // ── measurement of persisted state (faithful) ───────────────────────────────
 
-/** Measure a laid-out diagram from its persisted `layouts` + connection styles. */
+/** Measure a laid-out diagram from its persisted `layouts` and `lowerRouting`. */
 export function measureDiagram(
   diagram: Diagram,
   ctx: LayoutContext,
@@ -421,33 +363,31 @@ export function measureDiagram(
     objectBoxes.set(id, { x: pos.x, y: pos.y, width: size.width, height: size.height })
   }
   const rects: Rect[] = [...objectBoxes].map(([id, b]) => ({ id, ...b }))
-  const obstaclesFor = (fromId: string, toId: string) => rects.filter((r) => r.id !== fromId && r.id !== toId)
 
   const labelById = new Map<string, string>()
-  for (const c of ctx.connections) if (c.label) labelById.set(c.id, c.label)
+  const keyById = new Map<string, string>()
+  for (const c of ctx.connections) {
+    if (c.label) labelById.set(c.id, c.label)
+    keyById.set(c.id, connectionRouteKey(c))
+  }
 
-  // Measure THIS diagram's achievable routing from its node positions — not the
-  // shared connection's persisted waypoints, which (for an edge shown on several
-  // diagrams) may carry another diagram's routing. Mirrors the layout routing.
+  // A line this diagram has a route for is measured on that route, the one drawn.
+  // Without one, on the routing its node positions allow, as the layout computes
+  // it — not on the shared connection's bends, which in a document from before
+  // 2026-12-24 may be another diagram's.
   const boundaries = boundaryBoxes(diagram, ctx.groups, (id) => diagram.layouts?.[id])
   const softZones = groupTextBands(boundaries)
-  const realEdges = edges.filter((e) => e.real)
-  const anchors = assignAnchors(objectBoxes, realEdges.map((e) => ({ id: e.id, fromId: e.fromId, toId: e.toId })))
-  const laid: LaidEdge[] = edges.map((e) => {
-    const fb = objectBoxes.get(e.fromId)
-    const tb = objectBoxes.get(e.toId)
-    if (!fb || !tb) return { id: e.id, fromId: e.fromId, toId: e.toId, real: e.real, waypoints: [], shape: 'curved' as const }
-    if (e.real) {
-      const a = anchors.get(e.id)
-      const locked = a?.fromAnchor !== undefined || a?.toAnchor !== undefined
-      const style = { shape: 'curved' as const, fromAnchor: a?.fromAnchor, toAnchor: a?.toAnchor, lockedToAnchors: locked }
-      const wp = repairRoute(fb, tb, style, obstaclesFor(e.fromId, e.toId), softZones)
-      return { id: e.id, fromId: e.fromId, toId: e.toId, real: true, waypoints: wp, ...style }
+  const { laid } = layEdges(edges, objectBoxes, softZones, shapePreferenceOf(diagram))
+  const drawn = laid.map((e) => {
+    const own = diagram.lowerRouting?.[keyById.get(e.id) ?? lowerPairKey(e.fromId, e.toId)]
+    if (!own) return e
+    return {
+      id: e.id, fromId: e.fromId, toId: e.toId, real: e.real,
+      waypoints: own.waypoints, shape: own.shape,
+      fromAnchor: own.fromAnchor, toAnchor: own.toAnchor, lockedToAnchors: own.lockedToAnchors,
     }
-    const wp = repairRoute(fb, tb, { shape: 'curved' }, obstaclesFor(e.fromId, e.toId), softZones)
-    return { id: e.id, fromId: e.fromId, toId: e.toId, real: false, waypoints: wp, shape: 'curved' as const }
   })
 
-  const { edgeGeoms, metrics } = measureLaidOut(objectBoxes, laid, labelById, boundaries)
+  const { edgeGeoms, metrics } = measureLaidOut(objectBoxes, drawn, labelById, boundaries)
   return { rects, edges: edgeGeoms, metrics }
 }

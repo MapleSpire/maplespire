@@ -1,0 +1,4 @@
+{
+  "error" : "Multiple models are not permitted in a DSL definition at line 7 of <corpus>/upstream/multiple-model-tokens.dsl: model {",
+  "line" : 7
+}

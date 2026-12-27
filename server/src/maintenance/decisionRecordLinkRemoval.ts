@@ -18,7 +18,7 @@
  * ## Why a splice and not a whole-record write
  *
  * The obvious repair is to read the materialized record, filter `related`, and
- * assign it back through `upsertInlineEntities`. It WORKS on every read path —
+ * assign it back through `writeInlineEntities`. It WORKS on every read path —
  * the inline `ModelMeta.decisionRecords` overlay wins per whole record over the
  * baseline shards, `deletedDecisionRecordIds` wins over both, and four readers
  * implement that identically. It resurrects nothing, because the value written

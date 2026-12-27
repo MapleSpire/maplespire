@@ -31,9 +31,10 @@ import type { Queryable } from './types.js'
  *
  *  - ATTACH IT FROM ITS OWN CONTENT, AND NEVER PROJECT IT. Its values are
  *    OLDER than the newer heads behind it, and any projection of a shard
- *    upserts its WHOLE entity set (`applyObjectShardDelta`; the last shard
- *    written wins the row), so an initial apply — or a delta on any later
- *    change — would put them over rows a newer head wrote. It is attached
+ *    upserts its WHOLE entity set (`applyObjectShardDelta`; less what it
+ *    did not change and a shard ranked above holds,
+ *    `ordinaryShardPrecedence.ts`), so an initial apply — or a delta on any
+ *    later change — would put them over rows a newer head wrote. It is attached
  *    with its live content as the baseline and publishes nothing; a change to
  *    it after that is refused (`ORDINARY_FOLD_PRODUCT_CHANGED`): the shard is
  *    degraded until a cold build, which reads ModelMeta order and so serves

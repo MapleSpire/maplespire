@@ -13,9 +13,11 @@
 // GNU Affero General Public License for more details.
 
 import type {
-  C4Object, C4Type, Connection, Diagram, Domain, Flow, Group, ObjectScope, Tag,
+  C4Object, C4Type, Connection, Diagram, Domain, Flow, Group, LowerConnectionRouting, ObjectScope, Tag,
   TechnologyRole, TechnologyShapeType, TechnologyUsage,
 } from '../../types'
+import { gatherRoutes } from '../automerge/routeFields'
+import { validatedLowerRouting } from '../diagrams/lowerRouting'
 import { generateId } from '../utils'
 import { sanitizeSceneDecor } from '../../canvas3d/decor/decorSpec'
 import { defaultShapeSize } from '../shapeDefaults'
@@ -27,6 +29,16 @@ function sanitizeObjectScopes(raw: unknown, objectIds: readonly string[]): Recor
   const out: Record<string, ObjectScope> = {}
   for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
     if (onDiagram.has(id) && (value === 'internal' || value === 'external')) out[id] = value
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+/** Keep the diagram's routes: well-formed fields of plain entries only. */
+function sanitizeRoutes(raw: unknown): Record<string, LowerConnectionRouting> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const out: Record<string, LowerConnectionRouting> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (value && typeof value === 'object' && !Array.isArray(value)) out[key] = validatedLowerRouting(value)
   }
   return Object.keys(out).length ? out : undefined
 }
@@ -246,6 +258,8 @@ export function parseMapleSpireJson(text: string): MapleSpireExport {
 
   const diagrams = asArray<Partial<Diagram>>(doc.diagrams)
     .filter((d) => d && typeof d.id === 'string' && typeof d.name === 'string')
+    // A tab of an older build exports the fields of the document as they are.
+    .map(gatherRoutes)
     .map((d): Diagram => {
       const dg: Diagram = {
         ...d,
@@ -267,6 +281,9 @@ export function parseMapleSpireJson(text: string): MapleSpireExport {
       const objectScopes = sanitizeObjectScopes(d.objectScopes, dg.objectIds)
       if (objectScopes) dg.objectScopes = objectScopes
       else delete dg.objectScopes
+      const lowerRouting = sanitizeRoutes(d.lowerRouting)
+      if (lowerRouting) dg.lowerRouting = lowerRouting
+      else delete dg.lowerRouting
       return dg
     })
 
@@ -365,6 +382,8 @@ export function planJsonImport(parsed: MapleSpireExport, existing: ExistingIds, 
     return out
   })
 
+  // A connection ends on an object or on a frame.
+  const knownEnds = new Set<string>([...knownObjects, ...existing.groupIds, ...parsed.groups.map((g) => g.id)])
   const newConnections: Connection[] = []
   let existingConnections = 0
   let droppedConnections = 0
@@ -373,7 +392,7 @@ export function planJsonImport(parsed: MapleSpireExport, existing: ExistingIds, 
       existingConnections++
       continue
     }
-    if (!knownObjects.has(c.fromId) || !knownObjects.has(c.toId)) {
+    if (!knownEnds.has(c.fromId) || !knownEnds.has(c.toId)) {
       droppedConnections++
       continue
     }

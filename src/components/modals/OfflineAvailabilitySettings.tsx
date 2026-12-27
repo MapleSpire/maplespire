@@ -15,13 +15,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Database, Download, Loader2, Pause, Play, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { ModelCacheOfflineDownload, ModelCacheWorkspaceMeta } from '../../lib/modelQuery/idbSchema'
+import { copyLineage, type ModelCacheOfflineDownload, type ModelCacheWorkspaceMeta } from '../../lib/modelQuery/idbSchema'
 import { OfflineCacheBusyError, type OfflineCacheProgress } from '../../lib/modelQuery/modelReadCacheBootstrap'
 import {
   abandonWorkspaceOfflineDownload,
   makeWorkspaceAvailableOffline,
   readWorkspaceOfflineStatus,
   removeWorkspaceOfflineCopy,
+  stopAutomaticReplacement,
   WorkspaceOfflineCapacityError,
 } from '../../lib/offline/workspaceOfflineAvailability'
 import { Button } from '../ui/button'
@@ -133,6 +134,11 @@ export function OfflineAvailabilitySettings() {
     }
   }
 
+  const pause = () => {
+    stopAutomaticReplacement('pause')
+    abortRef.current?.abort()
+  }
+
   const discard = async () => {
     setBusy('discard')
     setError(null)
@@ -235,6 +241,15 @@ export function OfflineAvailabilitySettings() {
           </div>
         )}
 
+        {copyLineage(meta)?.outdatedSince !== undefined && (
+          <p
+            data-testid="settings-offline-outdated"
+            className="mt-2 flex items-start gap-1.5 text-[10.5px] text-warning-text"
+          >
+            <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+            {t('modalsCore.settings.offline.outdatedCopy')}
+          </p>
+        )}
         {persistenceWarning && (
           <p className="mt-2 flex items-start gap-1.5 text-[10.5px] text-warning-text">
             <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
@@ -251,7 +266,7 @@ export function OfflineAvailabilitySettings() {
 
         <div className="mt-3 flex flex-wrap justify-end gap-2">
           {busy === 'download' ? (
-            <Button type="button" variant="secondary" size="sm" onClick={() => abortRef.current?.abort()}>
+            <Button type="button" variant="secondary" size="sm" onClick={pause}>
               <Pause className="h-3 w-3" />
               {t('modalsCore.settings.offline.pause')}
             </Button>

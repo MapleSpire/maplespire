@@ -223,6 +223,39 @@ describe.skipIf(!CONNECTION)('every reader of a copy\'s unopened DiagramDoc fork
         WHERE document.copy_document_id = $1`, [target.documentId])).rows[0]?.n)).toBe(0)
   }, 120_000)
 
+  it('the document of a copy has the routes its source had at the request, in the same fields', async () => {
+    const routes = {
+      'route:line': { fromAnchor: 4, waypoints: [{ x: 1, y: 2 }] }, 'route3d:line': { fromAnchor3d: 5 }, lowerRouting: { 'A→B': { fromAnchor: 3 } },
+    }
+    const writer = new Repo({ storage: seedStorage, network: [], saveDebounceRate: 0 })
+    const routed = await writer.find<Json>(seeded.diagramDocumentUrls[1] as AutomergeUrl)
+    try {
+      await routed.whenReady()
+      routed.change((doc) => { Object.assign(doc, routes) })
+      await writer.flush()
+      const requested = await requestVersionCopy(database.pool, {
+        landscapeId: LANDSCAPE, sourceVersionId: source.versionId, label: 'Routed copy', mode: 'version',
+      })
+      copy = { landscapeId: LANDSCAPE, versionId: requested!.versionId }
+      expect((await runVersionCopy({ db: database.pool, storage: seedStorage, workspace: copy })).outcome).toBe('published')
+      // Re-routed in the source since: the copy keeps what it was made from.
+      routed.change((doc) => { doc['route:line'] = { fromAnchor: 9 } })
+      await writer.flush()
+    } finally {
+      await writer.shutdown().catch(() => undefined)
+    }
+    const target = await copyDiagram(1)
+    expect(await stateOf(target.documentId)).toBe('lazy')
+    const repo = new Repo({ storage: liveStorage(), network: [], saveDebounceRate: 0 })
+    try {
+      const handle = await repo.find<Json>(target.url as AutomergeUrl)
+      await handle.whenReady()
+      expect(handle.doc()).toMatchObject(routes)
+    } finally {
+      await repo.shutdown().catch(() => undefined)
+    }
+  }, 120_000)
+
   it('the AI model operations resolve a copy\'s unopened diagram through its registry (findDiagram)', async () => {
     const target = await copyDiagram(2)
     const repo = new Repo({ storage: liveStorage(), network: [], saveDebounceRate: 0 })

@@ -94,11 +94,12 @@ export class WriteAuthorityUnavailableError extends Error {
 export class WriteAuthorityLostError extends Error {
   readonly retryable = true
 
-  constructor(readonly workspace: WorkspaceKey) {
+  /** `kept`: what this operation had already made durable, when that is not nothing. */
+  constructor(readonly workspace: WorkspaceKey, readonly kept?: string) {
     super(
       `write authority for ${workspace.landscapeId}/${workspace.versionId} was lost between the grant `
       + 'and the write — another cell now owns the workspace, or this cell re-acquired at a higher '
-      + 'fencing token. Nothing was created.',
+      + `fencing token. ${kept ? `Already kept: ${kept}.` : 'Nothing was created.'}`,
     )
     this.name = 'WriteAuthorityLostError'
   }
@@ -110,6 +111,10 @@ export class WriteAuthorityLostError extends Error {
 export interface WriteAuthorityOwnership {
   readonly enabled: boolean
   owns(workspace: WorkspaceKey): boolean
+  /** The slot alone, without the workspace's lease: see `mergeOwners.ts`. */
+  ownsPartition(workspace: WorkspaceKey): boolean
+  /** Null: no slot is known for it yet, which is not "another cell's". */
+  partitionFor?(workspace: WorkspaceKey): number | null
   fencingToken(workspace: WorkspaceKey): string | null
 }
 

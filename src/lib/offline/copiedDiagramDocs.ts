@@ -39,7 +39,11 @@ export interface CopiedDiagramDocsOutcome {
   rejected: number
 }
 
-type DocumentStore = (documentId: string, bytes: Uint8Array) => Promise<boolean>
+/** Where the documents of a copy that replaces another one wait until
+ * that copy is complete. Until then the copy they replace must not change. */
+export interface DocumentStage { workspaceKey: string; stage: string }
+
+type DocumentStore = (documentId: string, bytes: Uint8Array, staged?: DocumentStage) => Promise<boolean>
 
 const AUTOMERGE_URL = /^automerge:([1-9A-HJ-NP-Za-km-z]+)$/
 const STORE_CONCURRENCY = 16
@@ -47,10 +51,24 @@ const STORE_CONCURRENCY = 16
 /** Lazily imported: the repo module opens the Automerge store at load, and
  * nothing on the read-cache path should pull it in before a copy needs it. */
 let repoModule: Promise<typeof import('../automerge/repo')> | null = null
-const defaultStore: DocumentStore = async (documentId, bytes) => {
-  repoModule ??= import('../automerge/repo')
-  const { storeCopiedDocumentBytes } = await repoModule
-  return storeCopiedDocumentBytes(documentId, bytes)
+const loadRepo = () => (repoModule ??= import('../automerge/repo'))
+const defaultStore: DocumentStore = async (documentId, bytes, staged) => {
+  const repo = await loadRepo()
+  return staged
+    ? repo.stageCopiedDocumentBytes(staged.workspaceKey, staged.stage, documentId, bytes)
+    : repo.storeCopiedDocumentBytes(documentId, bytes)
+}
+
+/** Put a completed copy's documents in place. Safe to run again. */
+export async function publishStagedDiagramDocs({ workspaceKey, stage }: DocumentStage): Promise<void> {
+  await (await loadRepo()).publishStagedDocuments(workspaceKey, stage)
+}
+
+/** Forget the documents of replacements that will never complete. */
+export async function discardStagedDiagramDocs(
+  workspaceKey: string, abandoned: (stage: string) => boolean,
+): Promise<void> {
+  await (await loadRepo()).discardStagedDocuments(workspaceKey, abandoned)
 }
 
 let documentStore: DocumentStore = defaultStore
@@ -81,7 +99,10 @@ function decodeBase64(value: string): Uint8Array | null {
  * and the download resumes it; a document the server did not send, or one
  * that is refused, is counted, never silently dropped.
  */
-export async function storeCopiedDiagramDocs(items: readonly CopiedDiagramDoc[]): Promise<CopiedDiagramDocsOutcome> {
+export async function storeCopiedDiagramDocs(
+  items: readonly CopiedDiagramDoc[],
+  staged?: DocumentStage,
+): Promise<CopiedDiagramDocsOutcome> {
   const outcome: CopiedDiagramDocsOutcome = { stored: 0, missing: 0, rejected: 0 }
   const work: Array<{ documentId: string; bytes: Uint8Array }> = []
   for (const item of items) {
@@ -99,7 +120,7 @@ export async function storeCopiedDiagramDocs(items: readonly CopiedDiagramDoc[])
   }
   for (let start = 0; start < work.length; start += STORE_CONCURRENCY) {
     const results = await Promise.all(work.slice(start, start + STORE_CONCURRENCY)
-      .map(({ documentId, bytes }) => documentStore(documentId, bytes)))
+      .map(({ documentId, bytes }) => documentStore(documentId, bytes, staged)))
     for (const stored of results) {
       if (stored) outcome.stored += 1
       else outcome.rejected += 1

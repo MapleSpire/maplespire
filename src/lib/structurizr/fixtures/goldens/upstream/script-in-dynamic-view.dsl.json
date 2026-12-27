@@ -1,0 +1,4 @@
+{
+  "error" : "!script is not permitted (feature structurizr.feature.dsl.scripts is not enabled) at line 10 of <corpus>/upstream/script-in-dynamic-view.dsl: !script groovy {",
+  "line" : 10
+}

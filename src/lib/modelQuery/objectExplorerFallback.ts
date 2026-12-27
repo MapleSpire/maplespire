@@ -134,6 +134,53 @@ function rowForObject(
   }
 }
 
+/** What this tab's store knows about where objects sit in the tree. The cached
+ * and server pages do not carry edits made here until they are projected back,
+ * and offline they never are. Placement follows the server: under the first
+ * group by id, else under the parent, else at the root (null). */
+export function localTreePlacement(
+  objects: readonly C4Object[],
+  groups: readonly Group[],
+  diagramId: string | null,
+) {
+  const groupOf = new Map<string, string>()
+  for (const group of groups) {
+    for (const id of group.objectIds) {
+      const current = groupOf.get(id)
+      if (current === undefined || group.id < current) groupOf.set(id, group.id)
+    }
+  }
+  const byId = new Map(objects.map((object) => [object.id, object]))
+  const placeOf = (object: C4Object) => groupOf.get(object.id) ?? object.parentId ?? null
+  const members = new Map<string, C4Object[]>()
+  for (const object of objects) {
+    const place = placeOf(object)
+    if (place === null) continue
+    const list = members.get(place)
+    if (list) list.push(object)
+    else members.set(place, [object])
+  }
+  return {
+    members: (containerId: string): readonly C4Object[] => members.get(containerId) ?? NO_CHILDREN,
+    /** Where this tab puts an object it holds; undefined when it does not. */
+    placeOf: (itemId: string): string | null | undefined => {
+      const object = byId.get(itemId)
+      return object ? placeOf(object) : undefined
+    },
+    rows: (containerId: string, listed: ReadonlySet<string>): ObjectExplorerRow[] => {
+      const missing = (members.get(containerId) ?? NO_CHILDREN).filter((object) => !listed.has(object.id))
+      if (missing.length === 0) return []
+      const idx = getDiagramIndex()
+      const shown = new Set((diagramId ? idx.diagramById.get(diagramId)?.objectIds : undefined) ?? [])
+      return missing.map((object) => {
+        // The index counts by parent; a grouped child is listed under its group.
+        const count = members.get(object.id)?.length ?? 0
+        return { ...rowForObject(object, idx, shown), childCount: count, hasChildren: count > 0 }
+      })
+    },
+  }
+}
+
 function rowForGroup(group: Group, idx: DiagramIndex, inDiagram: ReadonlySet<string>): ObjectExplorerRow {
   // Members that no longer resolve are dropped — the dangling-member case the
   // previous `objects.find(...)` + `objectIds.has(...)` pair also dropped.

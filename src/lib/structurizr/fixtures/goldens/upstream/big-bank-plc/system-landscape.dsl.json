@@ -1,0 +1,217 @@
+{
+  "configuration" : { },
+  "description" : "The system landscape for Big Bank plc.",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "description" : "A customer of the bank, with personal bank accounts.",
+      "id" : "1",
+      "name" : "Personal Banking Customer",
+      "properties" : {
+        "structurizr.dsl.identifier" : "customer"
+      },
+      "relationships" : [ {
+        "description" : "Views account balances, and makes payments using",
+        "destinationId" : "7",
+        "id" : "8",
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Asks questions to",
+        "destinationId" : "2",
+        "id" : "12",
+        "sourceId" : "1",
+        "tags" : "Relationship",
+        "technology" : "Telephone"
+      }, {
+        "description" : "Withdraws cash using",
+        "destinationId" : "6",
+        "id" : "14",
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Person,Customer"
+    }, {
+      "description" : "Customer service staff within the bank.",
+      "group" : "Big Bank plc",
+      "id" : "2",
+      "name" : "Customer Service Staff",
+      "properties" : {
+        "structurizr.dsl.identifier" : "supportStaff"
+      },
+      "relationships" : [ {
+        "description" : "Uses",
+        "destinationId" : "4",
+        "id" : "13",
+        "sourceId" : "2",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Person,Bank Staff"
+    }, {
+      "description" : "Administration and support staff within the bank.",
+      "group" : "Big Bank plc",
+      "id" : "3",
+      "name" : "Back Office Staff",
+      "properties" : {
+        "structurizr.dsl.identifier" : "backoffice"
+      },
+      "relationships" : [ {
+        "description" : "Uses",
+        "destinationId" : "4",
+        "id" : "16",
+        "sourceId" : "3",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Person,Bank Staff"
+    } ],
+    "softwareSystems" : [ {
+      "description" : "Stores all of the core banking information about customers, accounts, transactions, etc.",
+      "documentation" : { },
+      "group" : "Big Bank plc",
+      "id" : "4",
+      "name" : "Mainframe Banking System",
+      "properties" : {
+        "structurizr.dsl.identifier" : "mainframe"
+      },
+      "tags" : "Element,Software System,Existing System"
+    }, {
+      "description" : "The internal Microsoft Exchange e-mail system.",
+      "documentation" : { },
+      "group" : "Big Bank plc",
+      "id" : "5",
+      "name" : "E-mail System",
+      "properties" : {
+        "structurizr.dsl.identifier" : "email"
+      },
+      "relationships" : [ {
+        "description" : "Sends e-mails to",
+        "destinationId" : "1",
+        "id" : "11",
+        "sourceId" : "5",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Software System,Existing System"
+    }, {
+      "description" : "Allows customers to withdraw cash.",
+      "documentation" : { },
+      "group" : "Big Bank plc",
+      "id" : "6",
+      "name" : "ATM",
+      "properties" : {
+        "structurizr.dsl.identifier" : "atm"
+      },
+      "relationships" : [ {
+        "description" : "Uses",
+        "destinationId" : "4",
+        "id" : "15",
+        "sourceId" : "6",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Software System,Existing System"
+    }, {
+      "description" : "Allows customers to view information about their bank accounts, and make payments.",
+      "documentation" : { },
+      "group" : "Big Bank plc",
+      "id" : "7",
+      "name" : "Internet Banking System",
+      "properties" : {
+        "structurizr.dsl.identifier" : "internetBankingSystem"
+      },
+      "relationships" : [ {
+        "description" : "Gets account information from, and makes payments using",
+        "destinationId" : "4",
+        "id" : "9",
+        "sourceId" : "7",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Sends e-mail using",
+        "destinationId" : "5",
+        "id" : "10",
+        "sourceId" : "7",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Software System",
+      "url" : "https://structurizr.com/share/36141/diagrams#SystemContext"
+    } ]
+  },
+  "name" : "Big Bank plc - System Landscape",
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : {
+        "elements" : [ {
+          "background" : "#999999",
+          "tag" : "Bank Staff"
+        }, {
+          "background" : "#08427b",
+          "tag" : "Customer"
+        }, {
+          "color" : "#ffffff",
+          "fontSize" : 22,
+          "shape" : "Person",
+          "tag" : "Person"
+        }, {
+          "background" : "#999999",
+          "color" : "#ffffff",
+          "tag" : "Software System"
+        } ]
+      },
+      "terminology" : { }
+    },
+    "systemLandscapeViews" : [ {
+      "elements" : [ {
+        "id" : "1",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "2",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "3",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "4",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "5",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "6",
+        "x" : 0,
+        "y" : 0
+      }, {
+        "id" : "7",
+        "x" : 0,
+        "y" : 0
+      } ],
+      "enterpriseBoundaryVisible" : true,
+      "key" : "SystemLandscape",
+      "name" : "System Landscape View",
+      "order" : 1,
+      "relationships" : [ {
+        "id" : "10"
+      }, {
+        "id" : "11"
+      }, {
+        "id" : "12"
+      }, {
+        "id" : "13"
+      }, {
+        "id" : "14"
+      }, {
+        "id" : "15"
+      }, {
+        "id" : "16"
+      }, {
+        "id" : "8"
+      }, {
+        "id" : "9"
+      } ]
+    } ]
+  }
+}

@@ -101,8 +101,8 @@ suite('durable heads memo (real PostgreSQL, Repo and patched loadDoc)', () => {
       expect(prepared.durableHeadsById.get(f.documentId)).toEqual(A.getHeads(i1))
       expect(f.memo.hits).toBe(1)
       expect(decode).not.toHaveBeenCalled()
-      // capture + metadata only: no statement selected the bytes.
-      expect(statements).toHaveLength(2)
+      // capture, open incidents, metadata: no statement selected the bytes.
+      expect(statements).toHaveLength(3)
       expect(statements.filter(sql => /octet_length\(storage\.data\)/.test(sql))).toHaveLength(1)
       expect(statements.filter(sql => /storage\.data(?!\))/.test(sql))).toHaveLength(0)
       // Control: without the memo the same proof reads and decodes.
@@ -192,10 +192,10 @@ suite('durable heads memo (real PostgreSQL, Repo and patched loadDoc)', () => {
         fallbackWarnings = warn.mock.calls.filter(call => call.some(part => String(part).includes('falling back to incremental'))).length
       } finally { warn.mockRestore() }
       // Presence first: the fallback path WAS taken and the document opened.
-      // (Measured here: it opens at H0 — the fallback is permissive, which is
-      // exactly why it must never bind.)
+      // (It opens at H1, the healthy increment before the garbage; it used to
+      // open at H0, silently without it. Still permissive: it must never bind.)
       expect(fallbackWarnings).toBe(1)
-      expect(name).toBe('H0')
+      expect(name).toBe('H1')
       expect(f.memo.size).toBe(0)
       await expect(prepareDocumentWatermarkProofs(f.db.pool, f.target(), f.memo)).rejects.toThrow(/magic bytes|parse/)
     } finally { await f.teardown() }

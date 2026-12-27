@@ -25,7 +25,7 @@ import {
 } from './workspaceDirectory.js'
 import { MAX_ROUTE_BURST_CACHE_TTL_MS } from './workspaceRoute.js'
 
-interface Landscape { current: string | null; active: string[] }
+interface Landscape { current: string | null; active: string[]; parents?: Record<string, string> }
 
 function gate() {
   let open!: () => void
@@ -77,7 +77,7 @@ class FakeDatabase {
     else this.full += 1
     const rows: unknown[] = [...this.catalogue]
       .filter(([id]) => !ids || ids.includes(id))
-      .map(([id, entry]) => ({ id, default_version_id: entry.current, active: [...entry.active] }))
+      .map(([id, entry]) => ({ id, default_version_id: entry.current, active: [...entry.active], parents: entry.parents ?? null }))
     if (this.malformed) rows.push({ id: 'broken', default_version_id: null, active: null })
     const fails = this.failReads
     await this.gates.shift()?.promise
@@ -619,6 +619,58 @@ describe('router workspace directory', () => {
     expect(answer).toBeInstanceOf(Promise)
     full.open()
     await expect(answer).resolves.toEqual(key('L1', 'V2'))
+  })
+
+  it('answers the parent of an active draft from memory, and null for anything it does not hold', async () => {
+    db.catalogue.set('L1', { current: 'V1', active: ['V1', 'D1', 'D2'], parents: { D1: 'V1', D2: 'V0' } })
+    expect(() => directory.draftParent('L1', 'D1')).toThrow(WorkspaceDirectoryLoadingError)
+    await directory.start()
+    expect(directory.draftParent('L1', 'D1')).toBe('V1')
+    // The parent is not filtered: whether it can be placed is resolve()'s answer.
+    expect(directory.draftParent('L1', 'D2')).toBe('V0')
+    // Unknown, never "no parent": a version, another landscape's draft, a name nobody has.
+    for (const [landscape, draft] of [['L1', 'V1'], ['L2', 'D1'], ['L1', 'nope'], ['nope', 'D1'], ['L1', '__proto__'], ['L1', 'constructor']]) {
+      expect(directory.draftParent(landscape!, draft!)).toBeNull()
+    }
+    expect(db.targeted).toEqual([])
+  })
+
+  it('forgets a draft with its landscape, and learns a new one from the re-read', async () => {
+    db.catalogue.set('L1', { current: 'V1', active: ['V1', 'D1'], parents: { D1: 'V1' } })
+    await directory.start()
+    const held = db.holdNextRead()
+    db.commit('L1', { current: 'V1', active: ['V1', 'D2'], parents: { D2: 'V1' } })
+    expect(directory.draftParent('L1', 'D1')).toBeNull()
+    await flush()
+    held.open()
+    await flush()
+    expect(directory.draftParent('L1', 'D1')).toBeNull()
+    expect(directory.draftParent('L1', 'D2')).toBe('V1')
+    await directory.stop()
+    expect(() => directory.draftParent('L1', 'D2')).toThrow(WorkspaceDirectoryLoadingError)
+  })
+
+  it('takes an unusable parent for an unknown one, and still loads everything else', async () => {
+    db.catalogue.set('L1', { current: 'V1', active: ['V1', 'D1', 'D2'], parents: { D1: '', D2: 'V1' } })
+    await directory.start()
+    expect(directory.loaded).toBe(true)
+    expect(directory.draftParent('L1', 'D1')).toBeNull()
+    expect(directory.draftParent('L1', 'D2')).toBe('V1')
+    expect(directory.resolve(key('L1', 'D1'))).toEqual(key('L1', 'D1'))
+  })
+
+  it('re-reads one landscape on demand and publishes it, whatever the age of the entry', async () => {
+    await directory.start()
+    // A repoint whose NOTIFY never arrived: the entry looks fresh and is wrong.
+    db.catalogue.set('L1', { current: 'V2', active: ['V1', 'V2'] })
+    expect(directory.resolve(key('L1'))).toEqual(key('L1', 'V1'))
+    await directory.reread('L1')
+    expect(db.targeted).toEqual([['L1']])
+    expect(directory.resolve(key('L1'))).toEqual(key('L1', 'V2'))
+    db.failReads = true
+    await expect(directory.reread('L1')).rejects.toThrow('read failed')
+    await directory.stop()
+    await expect(directory.reread('L1')).rejects.toThrow(WorkspaceDirectoryLoadingError)
   })
 
   it('refuses a pool that its LISTEN checkout would exhaust', () => {

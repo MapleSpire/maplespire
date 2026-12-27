@@ -315,7 +315,9 @@ export function recordOverlaySegmentProjection(
  * terminal: its write landed though its own acknowledgement was lost — the
  * pass's first ledger transaction then promotes it); a projection at a later
  * revision (the segment current again, or projected directly) supersedes
- * both. Undefined: the segment has no row.
+ * both. Under either, entity by entity, the bases the model-epoch forwarder and
+ * the clear repair recorded (`epochBases`, {@link recordEpochForwardEntityBases}). Undefined:
+ * the segment has no row.
  *
  * Two values, not one: merged against the snapshot, a SECOND late write on a
  * head carried the first one's fields again, and brought back a value the
@@ -328,24 +330,33 @@ export async function overlaySegmentForwardBase(
   collection: OverlayCollection,
   documentId: string,
   sourceRevision: number,
-): Promise<{ served: Record<string, unknown>; base: Record<string, unknown> } | undefined> {
+): Promise<{
+  served: Record<string, unknown>; base: Record<string, unknown>; epochBases: Record<string, unknown>
+} | undefined> {
   const { rows } = await db.query<{
     last_projected_snapshot: Record<string, unknown>
     forward_base: Record<string, unknown> | null
+    epoch_forward_bases: Record<string, unknown> | null
   }>(
     `SELECT last_projected_snapshot,
             CASE WHEN ${PROMOTABLE_CANDIDATE('$5::bigint')}
                  THEN forward_base_candidate
                  WHEN forward_base_snapshot IS NOT NULL
                   AND forward_base_revision >= last_projected_revision
-                 THEN forward_base_snapshot END AS forward_base
+                 THEN forward_base_snapshot END AS forward_base,
+            epoch_forward_bases
      FROM read_model_overlay_segments
      WHERE landscape_id = $1 AND version_id = $2 AND collection = $3 AND document_id = $4`,
     [key.landscapeId, key.versionId, collection, documentId, sourceRevision],
   )
   const row = rows[0]
   if (!row) return undefined
-  return { served: row.last_projected_snapshot, base: row.forward_base ?? row.last_projected_snapshot }
+  const epochBases = row.epoch_forward_bases ?? {}
+  return {
+    served: row.last_projected_snapshot,
+    base: { ...epochBases, ...(row.forward_base ?? row.last_projected_snapshot) },
+    epochBases,
+  }
 }
 
 /**
@@ -392,8 +403,8 @@ const CURRENT_FORWARD_BASE = `COALESCE(
  * `PROMOTABLE_CANDIDATE`). Recorded rather than recomputed then, because the
  * acknowledgement may come from a LATER pass (this one's was lost after its
  * flush), whose snapshot can hold a value written into the head with no batch
- * id — the model-epoch forwarder's — that no forward ever carried (architect
- * lens): folded into the base from there, no later write could carry it.
+ * id — an AI write's (`ai/core/modelOps.ts`) — that no forward ever carried:
+ * folded into the base from there, no later write could carry it.
  *
  * ENTITY BY ENTITY over the current base (jsonb `||`): a key `carried` lacks
  * keeps its base value. The historical forward considers only values present
@@ -470,6 +481,40 @@ export function settleOverlaySegmentForwardBase(
       WHERE landscape_id = $1 AND version_id = $2 AND collection = $3 AND document_id = $4
         AND ${PROMOTABLE_CANDIDATE('$5::bigint')}`,
     [key.landscapeId, key.versionId, collection, documentId, sourceRevision],
+  )
+}
+
+/**
+ * The merge base of entities the model-epoch forwarder is about to
+ * copy into a segment that does not hold them (`copy-served`): `served`, the
+ * value the current epoch serves for each, which the late fields are then
+ * written over. Without it, a segment retired before its own pass projected
+ * the write has no base for the entity, and against a next head that holds it
+ * too the pass saw two unrelated creations: one whole-entity `$` conflict the
+ * current value won, dropping a late field nobody else had touched ("the next head wins"
+ * speaks of the SAME field).
+ *
+ * In a column of its own, UNDER the segment's base entity by entity, and tied
+ * to no revision: a pass of the segment that sampled it before the write can
+ * commit after this, and its snapshot, which lacks the entity, must not
+ * retire the entity's base. A snapshot or a forward that holds the entity
+ * supersedes it. A segment with no row is left without one.
+ *
+ * The clear repair (`staticClearRepair.ts`) copies an entity the same way and
+ * records its base here too.
+ */
+export function recordEpochForwardEntityBases(
+  db: Queryable,
+  key: WorkspaceKey,
+  collection: OverlayCollection,
+  documentId: string,
+  served: Record<string, unknown>,
+): Promise<unknown> {
+  return db.query(
+    `UPDATE read_model_overlay_segments
+        SET epoch_forward_bases = COALESCE(epoch_forward_bases, '{}'::jsonb) || $5::jsonb
+      WHERE landscape_id = $1 AND version_id = $2 AND collection = $3 AND document_id = $4`,
+    [key.landscapeId, key.versionId, collection, documentId, JSON.stringify(served)],
   )
 }
 
@@ -648,6 +693,51 @@ export async function releaseSupersededLegacyBatches(
         AND acks.status IN ('forwarding', 'forwarding_conflict')`,
     [key.landscapeId, key.versionId, collection, documentId, sourceRevision, prefix, currentLegacyId],
   )
+}
+
+/**
+ * The merge base of a retired segment, read under the row locks of
+ * the transaction that would acknowledge its pass at `sourceRevision` without
+ * forwarding anything — or undefined when there is a doubt, and the pass must
+ * take the ordinary forward:
+ *  - the segment was never projected (its `'{}'` is a column default, not a
+ *    base), or a forward left a candidate base, promotable or not: it may
+ *    prove a write that landed, and the forward promotes or replaces it;
+ *  - the queue row is absent, or no longer at the revision the pass sampled
+ *    (caution: a newer save stays owed either way);
+ *  - one of `batchIds` already has a row: a pass may have died after its
+ *    ledger, and the forward ends that row.
+ *
+ * Segment, then queue: the order of every acknowledgement. `atRevision`: the
+ * base is recorded at this revision already, nothing is left to write.
+ */
+export async function lockedBaseOfNothingToForward(
+  tx: Queryable,
+  key: WorkspaceKey,
+  collection: OverlayCollection,
+  documentId: string,
+  sourceRevision: number,
+  batchIds: readonly string[],
+): Promise<{ base: Record<string, unknown>; atRevision: boolean } | undefined> {
+  const segment = await tx.query<{ usable: boolean; at_revision: boolean }>(
+    `SELECT last_projected_revision > 0 AND forward_base_candidate IS NULL AS usable,
+            forward_base_revision >= $5::bigint AS at_revision
+       FROM read_model_overlay_segments
+      WHERE landscape_id = $1 AND version_id = $2 AND collection = $3 AND document_id = $4
+      FOR UPDATE`,
+    [key.landscapeId, key.versionId, collection, documentId, sourceRevision],
+  )
+  if (!segment.rows[0]?.usable) return undefined
+  const queue = await tx.query<{ revision: string }>(
+    `SELECT revision::text AS revision FROM read_model_static_document_queue
+      WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3
+      FOR UPDATE`,
+    [key.landscapeId, key.versionId, documentId],
+  )
+  if (!queue.rows[0] || Number(queue.rows[0].revision) !== sourceRevision) return undefined
+  if ((await overlayBatchStatuses(tx, key, batchIds)).length) return undefined
+  const base = (await overlaySegmentForwardBase(tx, key, collection, documentId, sourceRevision))?.base
+  return base && { base, atRevision: segment.rows[0].at_revision }
 }
 
 export async function pendingOverlayBatchIds(

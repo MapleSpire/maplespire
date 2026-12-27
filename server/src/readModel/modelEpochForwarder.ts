@@ -22,6 +22,7 @@ import {
   forwardMessage,
   lateChanges,
   planForwardTarget,
+  type TargetPlan,
   rebuildElemMap,
   type ForwardOverride,
   type ForwardSource,
@@ -39,15 +40,18 @@ import {
   planCounterFix,
   type KeptDuplicate,
 } from '../modelEpochForwardDedupe.js'
-import { cachedHandles, findReadyDocument } from '../automergeRepoCompat.js'
+import { cachedHandles, findReadyDocument, syncedHandle } from '../automergeRepoCompat.js'
 import { holdsHeads } from '../automergeHeads.js'
 import { putToElementCacheSize, putToElementStats, viewAt } from '../modelEpochForward.js'
 import { EPOCH_META_BUILDER_KEYS } from '../modelEpochs.js'
 import { appendMetaUrl, elementUrl, metaUrlsAreScalar, readMetaUrl, readMetaUrls } from '../modelMetaUrls.js'
 import { epochDocumentIdOf, storageChunkFingerprint, unchangedSourceKey, type FencedTransaction } from './modelEpochStore.js'
 import { modelEpochLock, type RollLock } from './modelEpochRoll.js'
+import type { OverlayCollection } from './overlayHistoryProtocol.js'
+import { pendingOverlayBatchIds, recordEpochForwardEntityBases } from './overlayHistoryStore.js'
 import type { WorkspaceKey } from './projector.js'
 import type { ReleasableQueryable } from './queryableShape.js'
+import { addForwardedBatchIdsInPlace } from './staticDeltaProjector.js'
 import type { Queryable } from './types.js'
 
 /**
@@ -228,6 +232,58 @@ interface JournalPart {
   headsBefore?: string[]
   /** The leaves the current epoch won, from the plan that was written. */
   overrides?: ForwardOverride[]
+  /** A static overlay target only: the batch id of its write,
+   * recorded before it (see `epochForwardBatchId`). Absent on a journal a
+   * previous version wrote. */
+  batchId?: string
+}
+
+/** The batch id a forward writes into a static overlay head with
+ * its values, as the fenced forward does (`fencedForwardBatchId`).
+ * Without one, a head retired before its own pass projected the
+ * write declared settled batches only: its pass found nothing pending,
+ * acknowledged, and the late edit reached neither the read model nor the next
+ * head. Recorded in the journal, so a replay writes the SAME one: a second
+ * would leave the first, once ledgered `forwarding`, for good. */
+const epochForwardBatchId = (journalId: string, targetDocumentId: string): string => (
+  `epoch-${journalId}-${targetDocumentId}-${randomUUID()}`
+)
+
+/** What a head declares, a client's ids and the forwarded ones. EMPTY (a
+ * protocol-v1 head): its pass takes one id per revision, which carries any
+ * write, ours included. No id is added there: a retired head keeps it, and
+ * once settled it would make the next id-less v1 write read as settled. */
+const declaredBatchIds = (doc: unknown): string[] => {
+  const head = doc as { writeBatchIds?: string[]; forwardedBatchIds?: string[] } | undefined
+  return [...(head?.writeBatchIds ?? []), ...(head?.forwardedBatchIds ?? [])].map(String)
+}
+
+/** The static overlay documents among `documentIds`, with their collection;
+ * none on the ordinary plane. From the admission table: a retired head, or
+ * one a chain fold unlisted from ModelMeta, keeps its row there. */
+async function staticOverlayTargets(deps: ForwarderDeps, documentIds: readonly string[]): Promise<Map<string, OverlayCollection>> {
+  if (deps.plane !== 'static' || documentIds.length === 0) return new Map()
+  const { rows } = await deps.db.query<{ document_id: string; kind: string }>(
+    `SELECT document_id, kind FROM read_model_static_documents
+      WHERE landscape_id = $1 AND version_id = $2 AND document_id = ANY($3::text[])
+        AND kind IN ('object-overlay', 'connection-overlay')`,
+    [deps.key.landscapeId, deps.key.versionId, [...documentIds]])
+  return new Map(rows.map((row) => [row.document_id, row.kind === 'object-overlay' ? 'object' : 'connection']))
+}
+
+/** The entities a plan copies into its target before writing over them, as
+ * the projection stores them (plain JSON). One it then deletes is left out. */
+function copiedEntities(plan: TargetPlan): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const op of plan.leaf) {
+    if (op.target.length !== 2) continue
+    const id = String(op.target[1])
+    if (op.kind === 'delete') delete out[id]
+    if (op.kind !== 'copy-served') continue
+    const collection = (op.from as Record<string, Record<string, unknown> | undefined>)[String(op.target[0])]
+    out[id] = JSON.parse(JSON.stringify(collection![id])) as unknown
+  }
+  return out
 }
 interface JournalRow {
   id: string
@@ -257,6 +313,25 @@ interface SourceRow {
 }
 
 const urlOf = (documentId: string) => `automerge:${documentId}` as AutomergeUrl
+/**
+ * A target evicted while the forwarder awaited. Its handle still takes
+ * a change, but nothing saves it, and `Repo.flush` skips the document or saves
+ * another copy: the journal closed on a write that was nowhere (executed).
+ * Thrown with the journal open:
+ * the next pass resolves the document again.
+ */
+export class ForwardTargetDropped extends Error {
+  constructor(documentId: string) {
+    super(`model epoch forwarder: ${documentId} was evicted, or no longer holds its forward, while the pass was under way`)
+    this.name = 'ForwardTargetDropped'
+  }
+}
+
+/** Call it with NO await before the change or the flush it guards. */
+function assertHeld(deps: ForwarderDeps, handle: { readonly documentId: DocumentId }): void {
+  if ((syncedHandle(deps.repo, handle.documentId) as unknown) !== handle) throw new ForwardTargetDropped(handle.documentId)
+}
+
 /** Every document resolution of the forwarder runs under a DEADLINE: a
  * document that never arrives must fail the pass, not
  * hold the model-epoch key — and every refusal behind an open journal — for
@@ -721,7 +796,11 @@ async function forwardOne(
   // moves the cursor below, so the same diff is not re-read.
   const open = journal
   const served = await servedElsewhereFor(deps, current, { paths: open.parts.flatMap((p) => p.paths), slot: source.slot })
+  const overlays = await staticOverlayTargets(deps, open.parts.map((part) => part.documentId))
+  const settled = async (batchId: string) => (await pendingOverlayBatchIds(deps.db, deps.key, [batchId])).length === 0
   let negativeZeroAsZero = 0
+  /** Targets holding this journal's change; a plan that changes nothing leaves none. */
+  const written = new Set<string>()
   for (const part of open.parts) {
     if (now() - started > ceiling) return { documentId: source.documentId, outcome: 'ceiling', targets: open.parts.length }
     const handle = await findWithin<unknown>(deps, urlOf(part.documentId))
@@ -731,7 +810,9 @@ async function forwardOne(
     // history: a replay reads what it wrote.
     const since = part.headsBefore && holdsHeads(doc, part.headsBefore) ? part.headsBefore : undefined
     if (findForwardChange(doc, message, since)) {
+      written.add(part.documentId)
       for (const [k, v] of rebuildElemMap(doc, message, part.plannedInserts, since) ?? []) elemMap.set(k, v)
+      if (overlays.has(part.documentId)) await declareWrittenBatch(deps, alive, open, part, handle, settled)
       continue
     }
     await crashPoint(deps.beforeTargetWrite, part.documentId)
@@ -748,19 +829,33 @@ async function forwardOne(
     // heads of its first attempt when the target still lacks the change,
     // so a change that later syncs back from a peer is still found.
     part.headsBefore = part.headsBefore && holdsHeads(doc, part.headsBefore) ? part.headsBefore : [...A.getHeads(doc)]
+    const collection = overlays.get(part.documentId)
+    // Reused on a replay, unless settled: a write lost after its pass settled
+    // it would be written again under an id that reads as carried.
+    if (collection && (part.batchId === undefined || await settled(part.batchId))) {
+      part.batchId = epochForwardBatchId(open.id, part.documentId)
+    }
     await deps.fenced(async (tx) => {
-      await tx.query(`UPDATE read_model_model_epoch_forwards SET parts = $2::jsonb, heartbeat_at = now() WHERE id = $1`,
-        [open.id, JSON.stringify(open.parts)])
+      await recordParts(tx, open)
+      const copied = collection ? copiedEntities(plan) : {}
+      if (collection && Object.keys(copied).length > 0) {
+        await recordEpochForwardEntityBases(tx, deps.key, collection, part.documentId, copied)
+      }
     })
     // The key and the write authority, synchronously before the change.
     if (!alive() || !deps.mayWrite()) {
       throw new Error('model epoch forwarder: the model-epoch key or the write authority was lost before a write')
     }
+    assertHeld(deps, handle)
+    const headsAtWrite = A.getHeads(handle.doc() as A.Doc<unknown>)
     handle.change((draft: unknown) => {
       negativeZeroAsZero += applyTargetPlan(draft, plan, sourceDoc, open.to).negativeZeroAsZero
       for (const adopted of part.adoptUrls) appendMetaUrl(draft as object, adopted.field, adopted.url)
       for (const tombstone of part.tombstones ?? []) appendTombstone(draft as object, tombstone)
+      // In the SAME change as the values (`epochForwardBatchId`).
+      if (collection && declaredBatchIds(draft).length > 0) addForwardedBatchIdsInPlace(draft as object, [part.batchId!])
     }, { message })
+    if (!sameHeadSet(headsAtWrite, A.getHeads(handle.doc() as A.Doc<unknown>))) written.add(part.documentId)
     for (const [k, v] of rebuildElemMap(handle.doc() as A.Doc<unknown>, message, plan.plannedInserts, part.headsBefore) ?? []) elemMap.set(k, v)
     await flushWithin(deps, handle.documentId)
     await crashPoint(deps.afterTargetWrite, part.documentId)
@@ -774,9 +869,17 @@ async function forwardOne(
   const writes: Array<{ target: string; message: string; hash: string; headsBefore: string[]; paths: Path[] }> = []
   for (const part of open.parts) {
     const message = forwardMessage(open.id, part.documentId)
-    const doc = (await findWithin<unknown>(deps, urlOf(part.documentId))).doc() as A.Doc<unknown>
+    const handle = await findWithin<unknown>(deps, urlOf(part.documentId))
+    const doc = handle.doc() as A.Doc<unknown>
     const since = part.headsBefore && holdsHeads(doc, part.headsBefore) ? part.headsBefore : []
     const canonical = findForwardChange(doc, message, since)
+    // Closing the journal moves the cursor, and nothing replays the write after
+    // that: only once it is STORED. Found in memory, its flush may have failed.
+    if (!canonical && written.has(part.documentId)) throw new ForwardTargetDropped(part.documentId)
+    if (canonical) {
+      assertHeld(deps, handle)
+      await flushWithin(deps, handle.documentId)
+    }
     if (canonical) writes.push({ target: part.documentId, message, hash: canonical.hash, headsBefore: since, paths: part.paths })
   }
   // THE OVERRIDE ROWS: one per leaf the current epoch won, keyed to the
@@ -819,6 +922,35 @@ async function forwardOne(
     documentId: source.documentId, outcome: open.parts.length ? 'forwarded' : 'nothing-routed', targets: open.parts.length,
     ...(negativeZeroAsZero > 0 ? { negativeZeroAsZero } : {}),
   }
+}
+
+async function recordParts(tx: Queryable, journal: JournalRow): Promise<void> {
+  await tx.query(`UPDATE read_model_model_epoch_forwards SET parts = $2::jsonb, heartbeat_at = now() WHERE id = $1`,
+    [journal.id, JSON.stringify(journal.parts)])
+}
+
+/**
+ * The UPGRADE window: a forward found by its message on a static
+ * overlay head may have been written by a previous version, with no batch id,
+ * its journal still open. Its id alone is then written, so that the head's
+ * pass carries what it holds. Nothing to do when this version wrote it: the
+ * id is declared in the head, or was pruned from it once settled.
+ */
+async function declareWrittenBatch(
+  deps: ForwarderDeps, alive: () => boolean, journal: JournalRow, part: JournalPart,
+  handle: Awaited<ReturnType<typeof findWithin<unknown>>>, settled: (batchId: string) => Promise<boolean>,
+): Promise<void> {
+  const declared = declaredBatchIds(handle.doc())
+  if (declared.length === 0) return
+  if (part.batchId !== undefined && (declared.includes(part.batchId) || await settled(part.batchId))) return
+  part.batchId ??= epochForwardBatchId(journal.id, part.documentId)
+  await deps.fenced((tx) => recordParts(tx, journal))
+  if (!alive() || !deps.mayWrite()) {
+    throw new Error('model epoch forwarder: the model-epoch key or the write authority was lost before a batch id')
+  }
+  assertHeld(deps, handle)
+  handle.change((draft: unknown) => { addForwardedBatchIdsInPlace(draft as object, [part.batchId!]) })
+  await flushWithin(deps, handle.documentId)
 }
 
 /**

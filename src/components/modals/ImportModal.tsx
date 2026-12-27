@@ -33,6 +33,10 @@ import type { Diagram } from '../../types'
 import { cn } from '../../lib/utils'
 import { ensureMintedIdCapacity } from '../../lib/automerge/mintedIdSupply'
 import { importDocumentIdBudget } from '../../lib/automerge/shardSizes'
+import { documentsWorkspaceFor, installedSessionRootUrl } from '../../lib/automerge/workspaceBinding'
+import { newClientRequestId, startServerImport } from '../../lib/import/serverImport'
+import { serverImportFor, useServerImportStore } from '../../stores/serverImportStore'
+import { ServerImportProgress } from './ServerImportProgress'
 
 /** Where a JSON-export import lands. */
 type ImportTarget = 'current' | 'new' | 'draft'
@@ -80,6 +84,16 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
   const [newName, setNewName] = useState('')
   const [draftLandscapeId, setDraftLandscapeId] = useState('')
   const [draftLabel, setDraftLabel] = useState('')
+  /** The workspace of the server import this modal started (concrete
+   *  ref), and whether the user may run the import locally instead — only
+   *  when the server's queue is stopped (503), never in silence. */
+  const [serverRef, setServerRef] = useState<WorkspaceRef | null>(null)
+  const [offerLocal, setOfferLocal] = useState(false)
+  // The server answered « an import is already running here »:
+  // nothing was started; the modal follows THAT import and asks to wait.
+  const [waitForRunning, setWaitForRunning] = useState(false)
+  const serverJob = useServerImportStore((s) => serverImportFor(s, serverRef))
+  const serverRunning = serverJob?.state === 'pending'
   const panelRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -106,6 +120,9 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
     setNewName('')
     setDraftLandscapeId('')
     setDraftLabel('')
+    setServerRef(null)
+    setOfferLocal(false)
+    setWaitForRunning(false)
   }
   useEffect(() => {
     // The JSON target picker needs the landscape registry (draft target).
@@ -172,6 +189,48 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
     panel.addEventListener('keydown', onKeyDown)
     return () => panel.removeEventListener('keydown', onKeyDown)
   }, [open])
+
+  // Once the server import this modal started is applied, land on its
+  // entry diagram as soon as the ordinary sync has brought it into the store,
+  // then close. Not there within 15 s (a windowed store, a slow sync): close
+  // anyway — the banner keeps the result, and the diagram list shows it.
+  const serverState = serverJob?.state
+  const serverEntryId = serverJob?.outcome?.entryDiagramId ?? null
+  useEffect(() => {
+    // An import this modal only WAITED for (someone else's, or an
+    // earlier tab's) is not the user's: landing on it would close the modal
+    // and drop the DSL they pasted and never sent. They stay, and may import.
+    if (!open || serverState !== 'applied' || waitForRunning) return
+    let done = false
+    let unsubscribe: () => void = () => {}
+    const pending: { timer?: ReturnType<typeof setTimeout> } = {}
+    const has = (id: string) => useModelStore.getState().diagrams.some((d) => d.id === id)
+    const land = () => {
+      if (done) return
+      done = true
+      unsubscribe()
+      if (pending.timer) clearTimeout(pending.timer)
+      if (serverEntryId && has(serverEntryId)) {
+        setCurrentDiagram(serverEntryId)
+        clearSelection()
+        setCurrentView('diagram')
+      }
+      onClose()
+    }
+    if (!serverEntryId || has(serverEntryId)) {
+      land()
+      return
+    }
+    unsubscribe = useModelStore.subscribe((state) => {
+      if (state.diagrams.some((d) => d.id === serverEntryId)) land()
+    })
+    pending.timer = setTimeout(land, 15_000)
+    return () => {
+      done = true
+      unsubscribe()
+      if (pending.timer) clearTimeout(pending.timer)
+    }
+  }, [open, serverState, serverEntryId, waitForRunning, setCurrentDiagram, clearSelection, setCurrentView, onClose])
 
   if (!open) return null
 
@@ -334,7 +393,61 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
     }
   }
 
-  const handleGenerate = async () => {
+  /**
+   * The server imports the DSL. Only the SOURCE is sent; the
+   * server parses again (the preview is advisory), lays out, writes, and the
+   * diagrams arrive by the ordinary sync. No local intent is created, so the
+   * save badge has nothing to wait for.
+   *
+   * The local import runs only for a draft (the server refuses drafts)
+   * or, on the user's click, when the server's queue is stopped. Offline
+   * is said, never worked around in silence.
+   */
+  const handleServerGenerate = async () => {
+    const ref = documentsWorkspaceFor(workspaceRef, installedSessionRootUrl())
+    if (!ref) {
+      setError(t('modalsCore.import.server.unresolved'))
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setOfferLocal(false)
+    try {
+      const started = await startServerImport(ref, text, newClientRequestId())
+      if (started.kind === 'started' || started.kind === 'active') {
+        setServerRef(ref)
+        useServerImportStore.getState().track(ref, started.job)
+        setWaitForRunning(started.kind === 'active')
+        return
+      }
+      if (started.kind === 'draft-unsupported') {
+        setBusy(false)
+        await handleGenerate({ local: true })
+        return
+      }
+      if (started.kind === 'queue-off') {
+        setError(t('modalsCore.import.server.queueOff'))
+        setOfferLocal(true)
+        return
+      }
+      if (started.kind === 'version-not-active') {
+        setError(t('modalsCore.import.server.versionNotActive'))
+        return
+      }
+      setError(t('modalsCore.import.server.startFailed', { message: started.message }))
+    } catch (e) {
+      console.warn('[import] the server import could not be sent', e)
+      setError(t('modalsCore.import.server.offline'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleGenerate = async (options: { local?: boolean } = {}) => {
+    if (source?.serverFormat && !options.local) {
+      await handleServerGenerate()
+      return
+    }
     const r = result ?? (await parse())
     if (!r) return
     if (chooseTarget) {
@@ -407,6 +520,34 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {serverJob && (
+            <div data-testid="import-server-job" className="rounded-lg border border-line bg-surface-200 px-3 py-2.5 space-y-1.5">
+              {waitForRunning && serverRunning && (
+                <div data-testid="server-import-wait" role="status" className="text-[12px] font-medium text-fg">
+                  {t('modalsCore.import.server.alreadyRunning')}
+                </div>
+              )}
+              {waitForRunning && !serverRunning && (
+                <div data-testid="server-import-wait-over" role="status" className="text-[12px] font-medium text-fg">
+                  {t('modalsCore.import.server.waitOver')}
+                </div>
+              )}
+              <ServerImportProgress job={serverJob} />
+              {serverRunning && (
+                <div className="text-[11.5px] text-fg-subtle">{t('modalsCore.import.server.closeHint')}</div>
+              )}
+            </div>
+          )}
+          {offerLocal && (
+            <button
+              data-testid="import-local-fallback"
+              onClick={() => { setOfferLocal(false); void handleGenerate({ local: true }) }}
+              disabled={busy}
+              className="px-3 py-1.5 text-[12px] font-medium text-fg bg-surface-200 rounded-md hover:bg-surface-300 transition-colors disabled:opacity-40"
+            >
+              {t('modalsCore.import.server.importLocally')}
+            </button>
+          )}
           {/* Source picker */}
           <div>
             <div className="text-[11px] font-semibold text-fg-subtle uppercase tracking-wide mb-2">
@@ -752,6 +893,7 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
               onClick={() => void handleGenerate()}
               disabled={
                 busy ||
+                serverRunning ||
                 // Count objects too, not just diagrams: a model-only workspace
                 // is routine (views often live in a separate file).
                 result.stats.diagrams + result.stats.objects === 0 ||
@@ -767,7 +909,7 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
               className="flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium text-accent-text bg-accent rounded-md hover:bg-accent-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              {busy
+              {busy || serverRunning
                 ? t('modalsCore.import.importing')
                 : chooseTarget
                   ? target === 'new'

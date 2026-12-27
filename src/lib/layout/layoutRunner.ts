@@ -16,6 +16,8 @@ import type { Diagram } from '../../types'
 import type { Direction } from './engine'
 import type { LayoutContext, LayoutSolution } from './graph'
 import { STRATEGIES, type Strategy } from './elk/elkConfig'
+import type { SearchBounds } from './search/judge'
+import type { PlaceOptions } from './search/place'
 import { createWorkerPool, keepAnswering, withDeadline, WorkerDiedError, type PoolWorker, type WorkerPool } from './workerPool'
 
 /**
@@ -23,12 +25,14 @@ import { createWorkerPool, keepAnswering, withDeadline, WorkerDiedError, type Po
  * strategy, or the custom engine. Both are laid out, ROUTED and SCORED where they
  * run — the routing and scoring were the part of an Auto-layout still blocking
  * the page once ELK itself had moved to workers (main-thread gaps of ~0.4–0.7 s
- * on saoe DataverseComponents, dev build, measured 2026-10-22; none over 50 ms
- * before the result is written once they moved too).
+ * on pret DataverseComponents, dev build, measured 2026-10-22; none over 50 ms
+ * before the result is written once they moved too). `search` is one step of the
+ * background search that may follow (search/search.ts).
  */
 export type LayoutJob =
   | { kind: 'elk'; strategy: Strategy; diagram: Diagram; ctx: LayoutContext }
   | { kind: 'custom'; direction: Direction; diagram: Diagram; ctx: LayoutContext }
+  | { kind: 'search'; options: PlaceOptions; bounds: SearchBounds; diagram: Diagram; ctx: LayoutContext }
 
 export interface LayoutJobMessage { id: number; job: LayoutJob }
 export type LayoutJobAnswer =
@@ -48,7 +52,7 @@ const RETRY_AFTER_MS = 60_000
 /** Workers are released after this long without a job, else up to four live for
  *  the page's whole life. scripts/layout-worker-heap.mjs (a Node worker_thread
  *  standing in for a Web Worker, 2026-10-25): ~31 MB of V8 heap once ELK is
- *  loaded, ~48 MB after laying out every saoe view with every strategy. The cost
+ *  loaded, ~48 MB after laying out every pret view with every strategy. The cost
  *  of coming back, measured live the same day: an Auto-layout on a pool built
  *  afresh after a release wrote its result in 467 ms, warm-up included (dev). */
 const IDLE_MS = 60_000

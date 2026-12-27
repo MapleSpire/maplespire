@@ -98,6 +98,7 @@ function readWorkspace(raw: unknown): SzWorkspace {
         tags: [],
         styleTags: [],
         properties: asStringMap(rel.properties),
+        perspectives: [],
         linkedRelationshipId: asString(rel.linkedRelationshipId),
       })
     }

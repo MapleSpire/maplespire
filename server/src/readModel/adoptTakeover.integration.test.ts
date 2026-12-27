@@ -1630,6 +1630,62 @@ suite('verify-and-adopt ON (G4-16f C6-2a) — the claim and the background attac
     }
   }, 300_000)
 
+  it('ModelMeta stored incomplete behind a valid certificate: the adopting start refuses it, and no group leaves the kept rows', async () => {
+    const log = logLines()
+    let fleet: ProjectorFleet | null = null
+    let current: Repo | null = null
+    const start = async () => {
+      current = storageRepo()
+      fleet = new ProjectorFleet(current, async () => ws.rootUrl, {
+        fallbackRootUrl: ws.rootUrl, db: db.pool, residency: new AutomergeResidencyLeases(current), ordinaryHeadRotation: config(), adopt: 'on',
+      })
+      return fleet.ensure(WS, { until: 'attached' })
+    }
+    const verdict = () => log.events('read_model.adopt_verdict').at(-1)?.verdict
+    let ws!: Workspace
+    try {
+      ws = (await primedForAdopt(log)).ws
+      let lost!: Uint8Array
+      await ownerless(async (writer) => {
+        const meta = await writer.find<Meta>(ws.meta.url)
+        // Large enough for the next edits to be stored as rows of their own.
+        meta.change((doc) => { (doc as Meta & { note?: string }).note = Array.from({ length: 2_000 }, (_, i) => `${i * 7919}`).join('-') })
+        await writer.flush()
+        for (const id of ['g-lost', 'g-orphan']) {
+          meta.change((doc) => { doc.groups[id] = { id, name: id } })
+          await writer.flush()
+          if (id === 'g-lost') lost = A.getLastLocalChange(meta.doc() as A.Doc<Meta>)!
+        }
+      })
+      expect(await start()).toBe(true)
+      expect(await roGroupIds()).toEqual(['g-lost', 'g-orphan', 'g1'])
+      const stamped = async () => (await db.pool.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM read_model_adopt_watermarks WHERE landscape_id = $1 AND version_id = $2 AND adopt_watermark > 0`,
+        [WS.landscapeId, WS.versionId])).rows[0]!.n
+      expect(await until(stamped, (n) => n >= 3, 15_000)).toBeGreaterThanOrEqual(3)
+      fleet!.stopAll()
+      await current!.flush()
+      await settle(500)
+
+      // The control: undamaged, the same start adopts.
+      expect(await start()).toBe(true)
+      expect(verdict()).toBe('claimed')
+      expect(log.events('read_model.adopt_attach_failed')).toHaveLength(0)
+      fleet!.stopAll()
+      await settle(500)
+
+      // The disk's damage: the bytes change, no arrival is minted.
+      const hit = await db.pool.query('UPDATE automerge_storage SET data = substring(data from 1 for length(data) - 5) WHERE data = $1', [Buffer.from(lost)])
+      expect(hit.rowCount).toBe(1)
+      await expect(start()).rejects.toThrow(String(ws.meta.documentId))
+      expect(verdict()).toBe('claimed')
+      expect(await roGroupIds()).toEqual(['g-lost', 'g-orphan', 'g1'])
+    } finally {
+      ;(fleet as ProjectorFleet | null)?.stopAll()
+      log.restore()
+    }
+  }, 300_000)
+
   it('A20: a seed head ABSENT from the shard\'s history fails B3 (seed-heads-unknown) — never an empty seed that would keep stale rows', async () => {
     const log = logLines()
     try {
@@ -1724,10 +1780,11 @@ suite('verify-and-adopt ON (G4-16f C6-2a) — the claim and the background attac
       const fenceBefore = (await planeState()).write_fence
       let claimed = false
       let failed = false
-      const pool = poolBeforeQuery((text) => {
+      const headId = docId(ws.meta.doc()!.editsObjectShardUrl)
+      const pool = poolBeforeQuery((text, params) => {
         if (text.includes('projector_attached = false') && text.includes('projector_instance_id = $3')) claimed = true
-        // The gap pass's durable-proof read, the first after the claim.
-        if (claimed && !failed && text.includes('AS documents(document_id)')) {
+        // The gap pass's durable-proof read, the first of the head after the claim.
+        if (claimed && !failed && text.includes('AS documents(document_id)') && (params?.[0] as string[]).includes(headId)) {
           failed = true
           throw Object.assign(new Error('test: the gap pass fails'), { code: 'XX001' })
         }

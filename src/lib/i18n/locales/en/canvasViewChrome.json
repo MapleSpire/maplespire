@@ -1,5 +1,15 @@
 {
   "canvasViewChrome": {
+    "autoLayout": {
+      "searching": "Looking for a better layout (step {{step}} of {{total}})",
+      "stop": "Stop",
+      "better": "A better layout was found and applied.",
+      "same": "No better layout was found. This one stays.",
+      "stopped": "The search for a better layout stopped: the diagram was being edited.",
+      "refused": "The layout was not applied: the diagram was being edited.",
+      "failed": "The search for a better layout failed. This one stays."
+    },
+    "incompleteDiagram": "Part of this diagram is missing. Tell your administrator. You can keep editing it.",
     "bootFailed": {
       "title": "This landscape didn’t finish loading",
       "body": "The workspace was still syncing when the load gave up. Nothing was lost — try again, or reload the page.",

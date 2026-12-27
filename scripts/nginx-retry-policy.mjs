@@ -22,12 +22,18 @@ export const NGINX_RETRY_FILES = Object.freeze([
 ])
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const POLICY = ['error', 'timeout', 'http_502', 'http_503']
+// The groups of routers. The other router would give the same 502 or 503,
+// and nginx would count a legitimate one as a failure: these two reasons, exactly.
+const ROUTER_POLICY = ['error', 'timeout']
+const ROUTER_POOLS = new Set(['sync_routers', 'edge_http', 'edge_ws'])
+// The name alone must not buy the shorter policy: only a router may be in there.
+const ROUTER_MEMBER = /^[a-z0-9-]*sync-ws-router[a-z0-9-]*(?:\.[a-z0-9.-]+)?:\d+$/
 const DIRECTIVES = ['proxy_pass', 'proxy_next_upstream', 'proxy_next_upstream_timeout', 'proxy_next_upstream_tries']
 const PROXY_SCOPES = new Set(['root', 'http', 'server', 'location', 'if', 'limit_except'])
-const ENDPOINT_TEMPLATES = new Set([
-  '${BACKEND_HOST}:${BACKEND_PORT}',
-  '${SYNC_WS_HOST}:${SYNC_WS_PORT}',
-])
+// The servers 16-edge-upstreams.envsh writes: nginx-edge.test.mjs inspects both
+// renderings of the template. An installation without a router has ONE server
+// here, a cell: with nobody to pass a request to, no policy applies to it.
+const EDGE_SERVERS = { edge_http: '${EDGE_HTTP_SERVERS}', edge_ws: '${EDGE_WS_SERVERS}' }
 
 class InspectionError extends Error {
   constructor(message, line) {
@@ -152,8 +158,9 @@ export function inspectNginxRetryPolicy(source, { file = '<memory>' } = {}) {
   const pools = new Map()
   for (const { node, parent } of entries) {
     if (node.name === 'include') fail('UNRESOLVED_INCLUDE', node.line, 'Included directives are not available to this source inspection')
-    if (bench && node.name === 'proxy_next_upstream_tries') {
-      fail('FORBIDDEN_TRIES', node.line, 'The bench must use a time budget, without proxy_next_upstream_tries')
+    // `0` is no cap, written down: the only count allowed.
+    if (bench && node.name === 'proxy_next_upstream_tries' && node.args.join() !== '0') {
+      fail('FORBIDDEN_TRIES', node.line, 'The bench must use a time budget, without a cap in proxy_next_upstream_tries')
     }
     if (node.name !== 'upstream') continue
     if (!node.children || node.args.length !== 1 || !/^[A-Za-z0-9_.-]+$/.test(node.args[0]) || !['root', 'http'].includes(parent.name)) {
@@ -167,20 +174,24 @@ export function inspectNginxRetryPolicy(source, { file = '<memory>' } = {}) {
     }
     const members = []
     for (const member of node.children) {
-      if (member.children || (member.name === 'server' && (!member.args.length || member.args[0].includes('$')))) {
+      const written = delivered && member.args.length === 1 && member.args[0] === EDGE_SERVERS[name]
+      if (member.children || (member.name === 'server' && !written && (!member.args.length || member.args[0].includes('$')))) {
         fail('UNRESOLVED_MEMBER', member.line, `Upstream ${name} has an unresolved member or nested block`)
       }
       if (member.name === 'server' && member.args.length) members.push(member.args[0])
     }
     // Every named upstream in the delivered template requires this policy;
-    // one source-level DNS server entry is not an exemption. The bench keeps
-    // its separate single-member owner-aware WebSocket router outside this policy.
-    const pool = { name, line: node.line, members, required: delivered || name === 'sync_cells' || members.length >= 2, consumers: [] }
+    // one source-level DNS server entry is not an exemption.
+    const routers = ROUTER_POOLS.has(name)
+    const pool = { name, line: node.line, members, required: delivered || routers || name === 'sync_cells' || members.length >= 2, consumers: [] }
+    if (routers && (bench || members.length > 1)) {
+      for (const member of members) if (!ROUTER_MEMBER.test(member)) fail('NOT_A_ROUTER', node.line, `${name}: ${member} is not a router, and the policy of the routers is not for cells`)
+    }
     pools.set(name, pool)
     report.pools.push(pool)
     if (!members.length) fail('EMPTY_UPSTREAM', node.line, `Upstream ${name} has no server members`)
   }
-  if (bench && !pools.has('sync_cells')) fail('MISSING_SYNC_CELLS', 1, 'The bench must declare a nonempty sync_cells upstream')
+  if (bench && !pools.has('sync_cells') && !pools.has('sync_routers')) fail('MISSING_POOL', 1, 'The bench must declare a nonempty sync_routers (or sync_cells) upstream')
 
   function checkConsumer(node, effective) {
     const pass = effective.proxy_pass
@@ -198,9 +209,7 @@ export function inspectNginxRetryPolicy(source, { file = '<memory>' } = {}) {
     }
     const authority = parsed[1]
     if (authority.includes('$')) {
-      if (delivered && ENDPOINT_TEMPLATES.has(authority)) {
-        report.externalTargets.push({ line: node.line, target, kind: 'deployment-endpoint-template' })
-      } else fail('UNRESOLVED_TARGET', pass.line, `Dynamic proxy authority cannot be attributed to a pool: ${authority}`)
+      fail('UNRESOLVED_TARGET', pass.line, `Dynamic proxy authority cannot be attributed to a pool: ${authority}`)
       return
     }
     const pool = pools.get(authority.toLowerCase())
@@ -220,10 +229,17 @@ export function inspectNginxRetryPolicy(source, { file = '<memory>' } = {}) {
     }
     pool.consumers.push(consumer)
     if (!pool.required) return
-    if (effective.proxy_next_upstream_tries) fail('POOL_TRIES', node.line, `${pool.name}: remove the retry count override`)
+    // The writes nginx would repeat (PUT, DELETE) go to a location that never does.
+    // Nothing else may switch the second try off.
+    if (consumer.policy.join() === 'off' && consumer.scope === 'location @once') return
+    if (effective.proxy_next_upstream_tries && consumer.tries.join() !== '0') fail('POOL_TRIES', node.line, `${pool.name}: remove the retry count override`)
     if (consumer.policy.includes('non_idempotent')) fail('NON_IDEMPOTENT', node.line, `${pool.name}: non_idempotent must remain absent`)
-    for (const required of POLICY) {
+    const reasons = ROUTER_POOLS.has(pool.name) ? ROUTER_POLICY : POLICY
+    for (const required of reasons) {
       if (!consumer.policy.includes(required)) fail('MISSING_RETRY_REASON', node.line, `${pool.name}: effective policy lacks ${required}`)
+    }
+    if (reasons === ROUTER_POLICY && consumer.policy.some(reason => !reasons.includes(reason))) {
+      fail('ROUTER_RETRY_REASON', node.line, `${pool.name}: routers are retried on error and timeout only`)
     }
     const known = new Set([...POLICY, 'invalid_header', 'http_500', 'http_504', 'http_403', 'http_404', 'http_429', 'non_idempotent'])
     if (consumer.policy.some(reason => !known.has(reason))) fail('UNRESOLVED_POLICY', node.line, `${pool.name}: unsupported or disabling retry reason`)

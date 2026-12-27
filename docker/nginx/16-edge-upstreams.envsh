@@ -1,0 +1,51 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The servers of the two groups of nginx.conf. Sourced by the official
+# entrypoint, after 15-local-resolvers.envsh (which leaves `set -eu` on and
+# exports NGINX_LOCAL_RESOLVERS) and before envsubst.
+#
+# SYNC_ROUTER_UPSTREAMS="host:port host:port" names every router of the
+# installation. Both groups then hold all of them, and their names are resolved
+# again every 5 s: a router that is absent does not stop nginx from starting.
+# `resolve` ignores the search domains of resolv.conf, so in Kubernetes the name
+# must be complete.
+#
+# Unset, or `none`: an installation without a list. BACKEND_* and SYNC_WS_* keep
+# the meaning they had, one server each, resolved once at start.
+#
+# A list that is there and unusable stops the image. Falling back to one server
+# would be an installation with two routers of which one does nothing, in silence.
+
+edge_refuse() {
+    echo "SYNC_ROUTER_UPSTREAMS: $1" >&2
+    exit 1
+}
+
+if [ "${SYNC_ROUTER_UPSTREAMS-none}" = none ]; then
+    EDGE_HTTP_SERVERS="${BACKEND_HOST}:${BACKEND_PORT}"
+    EDGE_WS_SERVERS="${SYNC_WS_HOST}:${SYNC_WS_PORT}"
+else
+    [ -n "${NGINX_LOCAL_RESOLVERS:-}" ] || edge_refuse 'no resolver in /etc/resolv.conf'
+    EDGE_HTTP_SERVERS=
+    edge_seen=' '
+    # No pathname expansion of a `*` in the list.
+    set -f
+    for edge_server in $SYNC_ROUTER_UPSTREAMS; do
+        edge_host=${edge_server%:*}
+        edge_port=${edge_server##*:}
+        case "$edge_host" in '' | *[!A-Za-z0-9._-]*) edge_refuse "expected host:port, got \"$edge_server\"" ;; esac
+        case "$edge_port" in '' | *[!0-9]*) edge_refuse "expected host:port, got \"$edge_server\"" ;; esac
+        [ "$edge_server" != "$edge_host" ] || edge_refuse "expected host:port, got \"$edge_server\""
+        case "$edge_seen" in *" $edge_server "*) edge_refuse "\"$edge_server\" twice" ;; esac
+        edge_seen="$edge_seen$edge_server "
+        EDGE_HTTP_SERVERS="${EDGE_HTTP_SERVERS}${edge_server} resolve max_fails=3 fail_timeout=10s;
+    server "
+    done
+    set +f
+    [ -n "$EDGE_HTTP_SERVERS" ] || edge_refuse 'empty'
+    # The template writes `server ${EDGE_…_SERVERS};`: the last `server` gives
+    # its place to the resolver of the group.
+    EDGE_HTTP_SERVERS="${EDGE_HTTP_SERVERS%server }resolver ${NGINX_LOCAL_RESOLVERS} valid=5s ipv6=off"
+    EDGE_WS_SERVERS=$EDGE_HTTP_SERVERS
+fi
+export EDGE_HTTP_SERVERS EDGE_WS_SERVERS

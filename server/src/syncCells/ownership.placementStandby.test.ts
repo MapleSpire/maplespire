@@ -17,7 +17,7 @@ import type { Pool } from 'pg'
 import { describe, expect, it, vi } from 'vitest'
 import type { RedisRuntime } from '../runtime/redis.js'
 import { workspacePartition } from './assignment.js'
-import { OWNABLE_WORKSPACES_SQL, SyncCellOwnershipCoordinator, syncCellOwnershipConfig } from './ownership.js'
+import { OWNABLE_WORKSPACES_WITH_GROUP_SQL, SyncCellOwnershipCoordinator, syncCellOwnershipConfig } from './ownership.js'
 import { formatTopologyContract } from './topologyContract.js'
 import { WORKSPACE_PLACEMENT_CHANNEL } from './workspacePlacement.js'
 
@@ -28,16 +28,16 @@ const placed = 1 - hash
 /** The real public reconciliation, default resolver, store decoding and LISTEN
  * callback run here. Only the PG/Redis transports are simulated: both partition
  * acquisitions are refused. This is not a PostgreSQL NOTIFY or runtime test. */
-function fixture() {
+function fixture(placementMode: 'placed' | 'shadow' = 'placed') {
   const config = syncCellOwnershipConfig({
     SYNC_CELL_OWNERSHIP: 'on', SYNC_CELL_ID: 'placed-standby',
     SYNC_CELL_PARTITION_COUNT: '2', SYNC_CELL_MULTI_PARTITION: 'on',
-    SYNC_CELL_PLACEMENT_MODE: 'placed', SYNC_CELL_PARTITION_WORKER: 'off',
+    SYNC_CELL_PLACEMENT_MODE: placementMode, SYNC_CELL_PARTITION_WORKER: 'off',
     SYNC_CELL_TOPOLOGY_GENERATION: 'standby-test',
   })
   const prefix = 'test:placed-standby'
   const topologyKey = `${prefix}:sync-cell:topology`
-  const contract = formatTopologyContract({ generation: config.topologyGeneration, partitionCount: 2, placementMode: 'placed' })
+  const contract = formatTopologyContract({ generation: config.topologyGeneration, partitionCount: 2, placementMode })
   const ownerKey = (partition: number) => `${prefix}:sync-cell:partition:${config.topologyGeneration}:${partition}:owner`
   const owners = new Map([0, 1].map(partition => [ownerKey(partition),
     `peer-${partition}|${11 + partition}|http://peer-${partition}:3000`]))
@@ -47,7 +47,7 @@ function fixture() {
     if (sql === 'SELECT value FROM sync_topology_contract WHERE singleton = TRUE') {
       return { rows: [{ value: contract }], rowCount: 1 }
     }
-    if (sql === OWNABLE_WORKSPACES_SQL) {
+    if (sql === OWNABLE_WORKSPACES_WITH_GROUP_SQL) {
       return { rows: [{ landscape_id: workspace.landscapeId, id: workspace.versionId }], rowCount: 1 }
     }
     // The public start lifecycle also reads its durable-fence baseline and
@@ -136,6 +136,18 @@ function fixture() {
   }
 }
 
+describe('a standby in shadow mode', () => {
+  it('learns the groups without holding a partition', async () => {
+    const f = fixture('shadow')
+    try {
+      await f.coordinator.start()
+      expect(f.coordinator.snapshot().partitionIndex).toBeNull()
+      expect(f.coordinator.placementGroups!.knows(workspace)).toBe(true)
+      expect(f.coordinator.partitionFor(workspace)).toBe(hash)
+    } finally { await f.coordinator.stop() }
+  })
+})
+
 describe('placed standby routing snapshot', () => {
   it('keeps cold routing closed after a failed first SELECT until a complete snapshot is published', async () => {
     const f = fixture()
@@ -179,7 +191,7 @@ describe('placed standby routing snapshot', () => {
       })
       expect(f.query).toHaveBeenCalledTimes(reads)
       const placementReads = () => f.query.mock.calls.filter(([sql]) => sql.includes('FROM workspace_placement')).length
-      const discoveryReads = () => f.query.mock.calls.filter(([sql]) => sql === OWNABLE_WORKSPACES_SQL).length
+      const discoveryReads = () => f.query.mock.calls.filter(([sql]) => sql === OWNABLE_WORKSPACES_WITH_GROUP_SQL).length
       const before = { placement: placementReads(), discovery: discoveryReads() }
       f.setPartition(hash)
       await f.notify()

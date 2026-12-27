@@ -1,0 +1,4 @@
+{
+  "error" : "Unexpected tokens (expected: !docs, !decisions, group, container, description, tags, url, properties, perspectives, ->) at line 8 of <corpus>/upstream/multi-line-with-error.dsl: component \"Component\" // components not permitted inside software systems",
+  "line" : 8
+}

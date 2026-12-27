@@ -695,4 +695,76 @@ suite('A10 integration — the authority decides, and a superseded child stops b
     expect(await entityOf('cross-version-doc')).toBeNull()
     expect(await entityOf('overlay-doc')).toBeNull()
   })
+
+  /** `lose` runs once the row says attached and before the projector hears of it. */
+  async function markedWhile(lose: (instance: { release(key: typeof WS): void }) => Promise<void> | void) {
+    const instance = projector() as unknown as {
+      db: { query: (sql: string, params?: unknown[]) => Promise<unknown> }
+      instanceId: string
+      reloadDescriptors(): Promise<void>
+      release(key: typeof WS): void
+      attachedWorkspaces: Map<string, unknown>
+    }
+    let lost = false
+    instance.db = new Proxy(instance.db, { get: (target, property) => {
+      if (property !== 'query') return Reflect.get(target, property)
+      return async (sql: string, params?: unknown[]) => {
+        const marking = !lost && sql.includes('INSERT INTO read_model_projection_state')
+        if (marking) lost = true
+        const result = await target.query(sql, params)
+        if (marking) await lose(instance)
+        return result
+      }
+    } })
+    await instance.reloadDescriptors()
+    expect(lost, 'the premise: the lease went during the write').toBe(true)
+    return instance
+  }
+  const attachments = async () => (await db.query<{ attached: boolean }>(
+    'SELECT projector_attached AS attached FROM read_model_projection_state')).rows.map((row) => row.attached)
+
+  it('a lease lost while the workspace is being marked, then re-acquired and cleared: it is marked again', async () => {
+    await markStatic()
+    await addDocument('rc41-doc')
+    const instance = await markedWhile((lost) => lost.release(WS))
+    expect(instance.attachedWorkspaces.size).toBe(0)
+    // What the cell does when it re-acquires the workspace.
+    await db.query('UPDATE read_model_projection_state SET projector_attached = false, projector_instance_id = NULL')
+    await instance.reloadDescriptors()
+    expect(await attachments()).toEqual([true])
+    expect(instance.attachedWorkspaces.size).toBe(1)
+  })
+
+  it('the late mark of a cell that lost the workspace never makes its next owner read idle', async () => {
+    await markStatic()
+    await addDocument('rc41-doc')
+    const next = projector()
+    // The next owner is attached BEFORE the late mark lands: replayed here by its own mark, then the late one again.
+    await markedWhile(async (lost) => {
+      lost.release(WS)
+      const { rows } = await db.query<{ id: string }>('SELECT projector_instance_id AS id FROM read_model_projection_state')
+      await next.reloadDescriptors()
+      await db.query('UPDATE read_model_projection_state SET projector_instance_id = $1', [rows[0]!.id])
+    })
+    await next.reloadDescriptors()
+    expect(next.attachedWorkspaces.size).toBe(1)
+    expect(await attachments(), 'a live projector: a real delay must stay visible').toEqual([true])
+  })
+
+  it('a workspace lost while being marked does not stop the others from being attached', async () => {
+    await markStatic()
+    await addDocument('rc41-doc')
+    const other = { landscapeId: WS.landscapeId, versionId: 'zz-rc41-other' }
+    await db.query(`INSERT INTO versions (id, landscape_id, label, status) VALUES ($1, $2, 'v', 'active')`, [other.versionId, other.landscapeId])
+    await db.query(`INSERT INTO read_model_static_workspaces (landscape_id, version_id, source) VALUES ($1, $2, 'promotion')`, [other.landscapeId, other.versionId])
+    await db.query(`INSERT INTO read_model_static_documents (landscape_id, version_id, document_id, kind) VALUES ($1, $2, 'rc41-other', 'registry-shard')`,
+      [other.landscapeId, other.versionId])
+    let marked = 0
+    const instance = await markedWhile((lost) => {
+      marked += 1
+      for (const key of [WS, other]) lost.release(key)
+    })
+    expect(marked).toBe(1)
+    expect(instance.attachedWorkspaces.size, 'the one not being marked, attached in the same pass').toBe(1)
+  })
 })

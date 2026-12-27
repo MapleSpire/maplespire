@@ -1,0 +1,85 @@
+{
+  "configuration" : { },
+  "description" : "Description",
+  "documentation" : { },
+  "id" : 0,
+  "model" : {
+    "people" : [ {
+      "id" : "1",
+      "name" : "User",
+      "properties" : {
+        "structurizr.dsl.identifier" : "user",
+        "maplespire.at.0" : "upstream/find-elements-in-flat-group.dsl:4"
+      },
+      "relationships" : [ {
+        "description" : "Uses",
+        "destinationId" : "2",
+        "id" : "5",
+        "properties" : {
+          "maplespire.at.5" : "upstream/find-elements-in-flat-group.dsl:13"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Uses",
+        "destinationId" : "3",
+        "id" : "6",
+        "properties" : {
+          "maplespire.at.5" : "upstream/find-elements-in-flat-group.dsl:13"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      }, {
+        "description" : "Uses",
+        "destinationId" : "4",
+        "id" : "7",
+        "properties" : {
+          "maplespire.at.5" : "upstream/find-elements-in-flat-group.dsl:13"
+        },
+        "sourceId" : "1",
+        "tags" : "Relationship"
+      } ],
+      "tags" : "Element,Person"
+    } ],
+    "softwareSystems" : [ {
+      "documentation" : { },
+      "group" : "Group",
+      "id" : "2",
+      "name" : "A",
+      "properties" : {
+        "maplespire.at.4" : "upstream/find-elements-in-flat-group.dsl:12",
+        "maplespire.at.1" : "upstream/find-elements-in-flat-group.dsl:7"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "group" : "Group",
+      "id" : "3",
+      "name" : "B",
+      "properties" : {
+        "maplespire.at.4" : "upstream/find-elements-in-flat-group.dsl:12",
+        "maplespire.at.2" : "upstream/find-elements-in-flat-group.dsl:8"
+      },
+      "tags" : "Element,Software System"
+    }, {
+      "documentation" : { },
+      "group" : "Group",
+      "id" : "4",
+      "name" : "C",
+      "properties" : {
+        "maplespire.at.3" : "upstream/find-elements-in-flat-group.dsl:9",
+        "maplespire.at.4" : "upstream/find-elements-in-flat-group.dsl:12"
+      },
+      "tags" : "Element,Software System"
+    } ]
+  },
+  "name" : "Name",
+  "properties" : { },
+  "views" : {
+    "configuration" : {
+      "branding" : { },
+      "styles" : { },
+      "terminology" : { }
+    }
+  }
+}

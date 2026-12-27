@@ -35,7 +35,7 @@ const object = (name: string, description: string) => ({ id: 'o', type: 'system'
 function planObjects(journal: PendingEntityIntents, current: C4Object) {
   return planEntityIntentReplay({
     intents: journal.pending(WS), currentObjects: new Map([['o', current]]), currentConnections: new Map(),
-    deletedObjectIds: new Set(), deletedConnectionIds: new Set(), objectBatchIds: new Set(), connectionBatchIds: new Set(),
+    deletedObjectIds: new Set(), deletedConnectionIds: new Set(), objectBatchIds: new Set(), connectionBatchIds: new Set(), currentGroupIds: new Set(),
   })
 }
 

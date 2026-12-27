@@ -14,6 +14,7 @@
 
 import type { Pool } from 'pg'
 import type { WorkspaceKey } from '../rbac/docScope.js'
+import { placementGroupsOf } from './placementGroup.js'
 
 const WORKSPACE_ID = /^[A-Za-z0-9_-]{1,160}$/
 
@@ -50,22 +51,35 @@ export async function resolveWorkspaceRoute(
   db: Pool,
   requested: WorkspaceKey,
 ): Promise<WorkspaceKey | null> {
+  // Above one partition the same read brings what names the slot.
+  const groups = placementGroupsOf(db)
+  const groupColumns = groups ? ', v.kind, v.placement_group_version_id' : ''
   const { rows } = requested.versionId === 'current'
-    ? await db.query<{ landscape_id: string; version_id: string }>(
-        `SELECT l.id AS landscape_id, v.id AS version_id
+    ? await db.query<RouteRow>(
+        `SELECT l.id AS landscape_id, v.id AS version_id${groupColumns}
          FROM landscapes l
          JOIN versions v ON v.id = l.default_version_id AND v.landscape_id = l.id
          WHERE l.id = $1 AND v.status = 'active'`,
         [requested.landscapeId],
       )
-    : await db.query<{ landscape_id: string; version_id: string }>(
-        `SELECT landscape_id, id AS version_id
-         FROM versions
+    : await db.query<RouteRow>(
+        `SELECT landscape_id, id AS version_id${groupColumns}
+         FROM versions${groups ? ' v' : ''}
          WHERE landscape_id = $1 AND id = $2 AND status = 'active'`,
         [requested.landscapeId, requested.versionId],
       )
   const row = rows[0]
-  return row ? { landscapeId: row.landscape_id, versionId: row.version_id } : null
+  if (!row) return null
+  const workspace = { landscapeId: row.landscape_id, versionId: row.version_id }
+  groups?.learn({ ...workspace, kind: row.kind!, group: row.placement_group_version_id ?? null })
+  return workspace
+}
+
+interface RouteRow {
+  landscape_id: string
+  version_id: string
+  kind?: string
+  placement_group_version_id?: string | null
 }
 
 /**
@@ -156,8 +170,11 @@ export async function resolveMergeParentWorkspace(
   // `kind` is SELECTED, not filtered on. Filtering would fold "this version is
   // not a draft" into "there is no such version", and those two need different
   // answers — see `unplaceable`.
-  const { rows } = await db.query<{ landscape_id: string; parent_version_id: string | null; kind: string }>(
-    `SELECT landscape_id, parent_version_id, kind
+  const groups = placementGroupsOf(db)
+  const { rows } = await db.query<{
+    landscape_id: string; parent_version_id: string | null; kind: string; placement_group_version_id?: string | null
+  }>(
+    `SELECT landscape_id, parent_version_id, kind${groups ? ', placement_group_version_id' : ''}
      FROM versions
      WHERE id = $1 AND landscape_id = $2`,
     [draftId, landscapeId],
@@ -166,6 +183,8 @@ export async function resolveMergeParentWorkspace(
   if (!row) return { kind: 'no-such-draft' }
   if (row.kind !== 'draft') return { kind: 'unplaceable', reason: 'not-a-draft' }
   if (!row.parent_version_id) return { kind: 'unplaceable', reason: 'no-parent' }
+  // The merge asks for the draft's slot too (`mergeOwners.ts`).
+  groups?.learn({ landscapeId: row.landscape_id, versionId: draftId, kind: row.kind, group: row.placement_group_version_id ?? null })
   return { kind: 'workspace', workspace: { landscapeId: row.landscape_id, versionId: row.parent_version_id } }
 }
 

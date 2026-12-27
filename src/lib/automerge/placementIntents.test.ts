@@ -26,7 +26,9 @@ import {
   pendingPlacementIntents,
   persistPlacementIntents,
   schedulePersistPlacementIntents,
+  type SerializedPlacementIntent,
 } from './placementIntents'
+import { gatherRoutes, spreadRoutes } from './routeFields'
 
 const workspace = 'landscape::version'
 
@@ -299,6 +301,143 @@ describe('PendingPlacementIntents', () => {
 
     expect(updated.lowerRouting?.['S→P']).toEqual({ fromAnchor: 4, toAnchor: 10, lockedToAnchors: true, fromAnchor3d: 3 })
     expect(updated.lowerRouting?.['P→S']).toEqual({ waypoints: [{ x: 330, y: -40 }] })
+  })
+
+  describe('the other space of a route its first edit created', () => {
+    const doc = (routes?: DiagramDoc['lowerRouting']) => from<DiagramDoc>(spreadRoutes({
+      name: 'D', type: 'container', objectIds: [], connectionIds: ['c'], groupIds: [], layouts: {},
+      ...(routes ? { lowerRouting: routes } : {}), comments: {}, flows: {}, checkpoints: [],
+    } as unknown as DiagramDoc))
+    const written = (start: ReturnType<typeof doc>) => {
+      const snapshot = intents.snapshot(workspace, 'd1')!
+      const next = change(start, (draft) => applyPlacementSnapshotToDiagramDoc(draft, snapshot))
+      return JSON.parse(JSON.stringify(gatherRoutes(next).lowerRouting!.c))
+    }
+    const flat = { waypoints: [{ x: 1, y: 1 }] }
+    const board = { waypoints3d: [{ x: 9, y: 9 }] }
+
+    it('is written with it on a document that has no route', () => {
+      intents.record(workspace, 'd1', '3d', { lowerRoutes: [{ pair: 'c', routing: board, other: flat }] })
+      expect(written(doc())).toEqual({ ...flat, ...board })
+    })
+
+    it('never goes over what a colleague put there, nor into her field', () => {
+      intents.record(workspace, 'd1', '3d', { lowerRoutes: [{ pair: 'c', routing: board, other: flat }] })
+      expect(written(doc({ c: { fromAnchor: 4 } }))).toEqual({ fromAnchor: 4, ...board })
+      // Hers is not here yet: the copy is in the field of this edit, and hers wins.
+      const mine = change(doc(), (draft) => applyPlacementSnapshotToDiagramDoc(draft, intents.snapshot(workspace, 'd1')!))
+      expect(Object.keys(mine).filter((key) => key.startsWith('route'))).toEqual(['route3d:c'])
+      expect(gatherRoutes({ ...mine, 'route:c': { fromAnchor: 4 } }).lowerRouting).toMatchObject({ c: { fromAnchor: 4, ...board } })
+    })
+
+    it('stays with the record through a second edit, a reload and a projection', () => {
+      intents.record(workspace, 'd1', '3d', { lowerRoutes: [{ pair: 'c', routing: board, other: flat }] })
+      intents.record(workspace, 'd1', '3d', { lowerRoutes: [{ pair: 'c', routing: { fromAnchor3d: 2 } }] })
+      const reloaded = new PendingPlacementIntents()
+      reloaded.hydrate(workspace, JSON.parse(JSON.stringify(intents.serialize(workspace))))
+      intents = reloaded
+      expect(written(doc())).toEqual({ ...flat, fromAnchor3d: 2 })
+      const overlaid = intents.overlayProjection(workspace, 'd1', { diagrams: [diagram(0)], groups: [], connections: [] })
+      expect(overlaid.diagrams[0].lowerRouting).toEqual({ c: { ...flat, fromAnchor3d: 2 } })
+    })
+
+    it('stays with it after the first write, until a server holds that write', () => {
+      const { revision } = intents.record(workspace, 'd1', '3d', { lowerRoutes: [{ pair: 'c', routing: board, other: flat }] })
+      intents.markSentWhere(workspace, 'd1', revision, () => true, { workspace, carriers: [] })
+      intents.record(workspace, 'd1', '3d', { lowerRoutes: [{ pair: 'c', routing: { fromAnchor3d: 2 } }] })
+      expect(written(doc())).toEqual({ ...flat, fromAnchor3d: 2 })
+    })
+
+    it('gives way to an edit of that space, in either order, even one that cleared it', () => {
+      intents.record(workspace, 'd1', '3d', { lowerRoutes: [{ pair: 'c', routing: board, other: flat }] })
+      const { revision } = intents.record(workspace, 'd1', '2d', { lowerRoutes: [{ pair: 'c', routing: {} }] })
+      expect(written(doc())).toEqual(board)
+      // The 2D edit is durable first; the 3D one, replayed alone, must not undo it.
+      intents.acknowledgeWhere(workspace, 'd1', revision, (record) => record.space === '2d')
+      expect(written(doc())).toEqual(board)
+
+      intents.clearWorkspace(workspace)
+      intents.record(workspace, 'd1', '2d', { lowerRoutes: [{ pair: 'c', routing: {} }] })
+      intents.record(workspace, 'd1', '3d', { lowerRoutes: [{ pair: 'c', routing: board }] })
+      expect(written(doc())).toEqual(board)
+    })
+
+    // Correctness lens, 2026-12-24: bend a line on a board already arranged,
+    // Ctrl+Z, bend it in 2D. The copy frozen by that last edit was dropped for
+    // the older 3D record, and the board drawn from the document moved.
+    it.each(['pending', 'sent', 'sent, then a repoint'])('says what the other space is now, over that space\'s older record (%s), through a drag', async (stage) => {
+      let held = doc()
+      const { revision } = intents.record(workspace, 'd1', '3d', { lowerRoutes: [{ pair: 'c', routing: {}, other: { fromAnchor: 1 } }] })
+      if (stage !== 'pending') {
+        // SENT is written: the document has it, unless a repoint opened another one.
+        if (stage === 'sent') held = change(held, (draft) => applyPlacementSnapshotToDiagramDoc(draft, intents.snapshot(workspace, 'd1')!))
+        intents.markSentWhere(workspace, 'd1', revision, () => true, { workspace: 'elsewhere', carriers: [] })
+      }
+      // Two edits are never of the same millisecond, by which records are ordered.
+      await new Promise((done) => setTimeout(done, 3))
+      // Each step of the drag is recorded; only the first plans the copy.
+      intents.record(workspace, 'd1', '2d', { lowerRoutes: [{ pair: 'c', routing: { waypoints: [{ x: 5, y: 5 }] }, other: board }] })
+      intents.record(workspace, 'd1', '2d', { lowerRoutes: [{ pair: 'c', routing: flat }] })
+      if (stage === 'sent, then a repoint') expect(intents.requeueSent(workspace, 'here')).toEqual(['d1'])
+      expect(written(held)).toEqual({ ...flat, ...board })
+      const overlaid = intents.overlayProjection(workspace, 'd1', { diagrams: [diagram(0)], groups: [], connections: [] })
+      expect(overlaid.diagrams[0].lowerRouting).toEqual({ c: { ...flat, ...board } })
+    })
+
+    // Correctness lens, 2026-12-24: two tabs crashed, the newer edit is adopted first.
+    it.each(['newer first', 'older first'])('says what the other space is now, whatever the order the journals of two tabs are adopted in (%s)', (order) => {
+      const at = (recordedAt: number, space: '2d' | '3d', rest: object) =>
+        [{ workspaceKey: workspace, diagramId: 'd1', space, revision: 1, recordedAt, kind: 'lowerRoute', id: 'c', ...rest }] as SerializedPlacementIntent[]
+      const tabs = [at(20, '2d', { routing: flat, other: board }), at(10, '3d', { routing: {} })]
+      for (const tab of order === 'newer first' ? tabs : tabs.reverse()) intents.hydrate(workspace, tab)
+      expect(written(doc())).toEqual({ ...flat, ...board })
+      const overlaid = intents.overlayProjection(workspace, 'd1', { diagrams: [diagram(0)], groups: [], connections: [] })
+      expect(overlaid.diagrams[0].lowerRouting).toEqual({ c: { ...flat, ...board } })
+    })
+
+    it('does not bring back the 2D route a colleague has cleared', () => {
+      intents.record(workspace, 'd1', '3d', { lowerRoutes: [{ pair: 'c', routing: board, other: flat }] })
+      expect(written(doc({ c: {} }))).toEqual(board)
+    })
+
+    // QA lens, 2026-12-24: over a SENT record of that space, the copy became an edit.
+    it('never goes over a colleague\'s, once my own edit of that space is written', () => {
+      const { revision } = intents.record(workspace, 'd1', '3d', { lowerRoutes: [{ pair: 'c', routing: board }] })
+      intents.markSentWhere(workspace, 'd1', revision, () => true, { workspace, carriers: [] })
+      intents.record(workspace, 'd1', '2d', { lowerRoutes: [{ pair: 'c', routing: flat, other: board }] })
+      const hers = change(doc(), (draft) => { (draft as unknown as Record<string, unknown>)['route3d:c'] = { fromAnchor3d: 7 } })
+      expect(written(hers)).toEqual({ ...flat, fromAnchor3d: 7 })
+    })
+
+    it.each(['pending', 'sent'])('is forgotten with the whole 3D half when the board is aligned with 2D (%s)', (stage) => {
+      intents.record(workspace, 'd1', '2d', { lowerRoutes: [{ pair: 'c', routing: flat, other: board }] })
+      intents.record(workspace, 'd2', '2d', { lowerRoutes: [{ pair: 'c', routing: flat, other: board }] })
+      const { revision } = intents.record(workspace, 'd1', '3d', { lowerRoutes: [{ pair: 'e', routing: board, other: flat }] })
+      if (stage === 'sent') intents.markSentWhere(workspace, 'd1', revision, () => true, { workspace: 'elsewhere', carriers: [] })
+      intents.forgetRoutes3d(workspace, 'd1')
+      // A repoint puts what was sent back: it must not bring the board back.
+      if (stage === 'sent') intents.requeueSent(workspace, 'here')
+      const next = change(doc(), (draft) => applyPlacementSnapshotToDiagramDoc(draft, intents.snapshot(workspace, 'd1')!))
+      expect(JSON.parse(JSON.stringify(gatherRoutes(next).lowerRouting))).toEqual({ c: flat, e: flat })
+      expect(intents.snapshot(workspace, 'd2')!.lowerRoutes[0].other).toEqual(board)
+    })
+  })
+
+  it.each(['pending', 'sent'])('a route the store dropped is owed no more, in both spaces, on that diagram alone (%s)', (stage) => {
+    const route = { lowerRoutes: [{ pair: 'c', routing: { fromAnchor: 1 } }, { pair: 'e', routing: { fromAnchor: 2 } }] }
+    intents.record(workspace, 'd1', '3d', { lowerRoutes: [{ pair: 'c', routing: { fromAnchor3d: 3 } }] })
+    intents.record(workspace, 'd2', '2d', route)
+    const { revision } = intents.record(workspace, 'd1', '2d', route)
+    if (stage === 'sent') {
+      for (const id of ['d1', 'd2']) intents.markSentWhere(workspace, id, revision, () => true, { workspace: 'elsewhere', carriers: [] })
+    }
+    const owed = (id: string) => intents.serialize(workspace).filter((r) => r.diagramId === id).map((r) => `${r.id} ${r.space}`)
+
+    expect(intents.forgetRoutes(workspace, 'd1', ['c'])).toBe(true)
+    expect(intents.forgetRoutes(workspace, 'd1', ['c'])).toBe(false)
+    // A repoint puts what was sent back: not the forgotten ones.
+    if (stage === 'sent') intents.requeueSent(workspace, 'here')
+    expect([owed('d1'), owed('d2')]).toEqual([['e 2d'], ['c 2d', 'e 2d']])
   })
 
   it('overlays pending lower routes on a projected diagram, which rebuilds it from a stale doc', () => {

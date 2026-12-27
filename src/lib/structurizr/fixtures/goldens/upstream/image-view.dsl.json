@@ -1,0 +1,4 @@
+{
+  "error" : "The file at <corpus>/upstream/image.png does not exist at line 5 of <corpus>/upstream/image-view.dsl: image image.png",
+  "line" : 5
+}

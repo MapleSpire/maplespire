@@ -55,6 +55,7 @@ import { copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, r
 import path from 'node:path'
 import process from 'node:process'
 import { describeFailingFiles } from './failing-files.mjs'
+import { findFreePorts } from './free-ports.mjs'
 import {
   DEFAULT_PG_PORT,
   DEFAULT_REDIS_PORT,
@@ -343,6 +344,8 @@ async function main() {
     // `playwright*.config.ts` files and `vitest.config.ts` need this program —
     // Playwright transpiles without typechecking, exactly as vitest does.
     run('npm', ['run', 'typecheck:e2e'])
+    // CI's `structurizr` job.
+    run('npm', ['run', 'structurizr:goldens', '--', '--check'])
   }
 
   mkdirSync(RUN_DIR, { recursive: true })
@@ -434,8 +437,8 @@ async function main() {
   // `qa/eviction-peeraware.mjs` needs a server, a database and compressed
   // eviction timers, so unit tests over hand-made fixtures can only check its
   // verdict logic. This runner already has the database. The drill boots
-  // its own servers on 3041/3042 — never a dev stack, never this runner's own
-  // ports — and asserts the gate reports `failed` against a server whose sweep
+  // its own servers on two free ports of this run (`EVICTION_DRILL_PORT_BASE`
+  // fixes them) — never a dev stack, never another run's — and asserts the gate reports `failed` against a server whose sweep
   // peer check is disabled and `passed` against one that is untouched.
   //
   // It runs LAST of the database steps on purpose: it writes Automerge
@@ -445,14 +448,15 @@ async function main() {
   // Its status is in `failed` below rather than merely logged, so it can turn
   // the build red.
   console.log('\n=== Eviction gate fire drill (two arms, real servers) ===')
+  const drillPort = process.env.EVICTION_DRILL_PORT_BASE || String((await findFreePorts(2))[0])
   const fireDrill = await runStreamed('npm', ['run', '--silent', 'qa:eviction-fire-drill'],
-    { cwd: path.join(ROOT, 'server'), env, logFile: path.join(RUN_DIR, 'eviction-fire-drill.log') })
+    { cwd: path.join(ROOT, 'server'), env: { ...env, EVICTION_DRILL_PORT_BASE: drillPort }, logFile: path.join(RUN_DIR, 'eviction-fire-drill.log') })
 
   // "Paul's diagram" on a summary workspace, END TO END — the one
   // browser suite in BOTH runners (`ci.yml`'s test job runs it too), so
   // it is parity, not a local extra. It creates its OWN database
   // (`maplespire_summary_e2e`) on this runner's Postgres, never touches
-  // `maplespire_ci`, and boots its own server and client on 3587/5587. It
+  // `maplespire_ci`, and boots its own server and client on free ports. It
   // judges Playwright's JSON report itself: a skip, a retry or a missing test
   // is RED, never green (`scripts/e2e-summary-visibility.mjs`).
   console.log('\n=== Summary workspace: a created diagram is visible to a cold user (Playwright, two arms) ===')
@@ -480,10 +484,10 @@ async function main() {
     // and 1 precisely so an instrument outage is never quoted as a measurement
     // of the system. Collapsing them to one string tells an operator the same
     // thing about "the gate is blind to a wrongly-evicted document" and "port
-    // 3041 was busy".
+    // was busy".
     fireDrill.status === 2 && 'eviction gate fire drill (VOID — the drill did not run)',
     fireDrill.status !== 0 && fireDrill.status !== 2 && 'eviction gate fire drill (the gate cannot discriminate)',
-    summaryVisibility.status === 2 && 'summary visibility e2e (VOID — no database to run against)',
+    summaryVisibility.status === 2 && 'summary visibility e2e (VOID — no database, or a port or the database already in use: see its log)',
     summaryVisibility.status !== 0 && summaryVisibility.status !== 2 && 'summary visibility e2e (a diagram created on a summary workspace is not visible, or the run skipped)',
     compat && compat.status !== 0 && 'N-1 <-> N compatibility harness (--compat, not in ci.yml)',
   ].filter(Boolean)

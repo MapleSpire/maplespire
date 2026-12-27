@@ -20,6 +20,7 @@ import {
   Layers,
   FilePlus2,
   FileInput,
+  FolderGit2,
   ArrowUpRight,
   Pencil,
   Copy,
@@ -34,6 +35,7 @@ import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 import { cn } from '../../lib/utils'
 import type { Diagram } from '../../types'
+import { GitSyncModal } from '../git/GitSyncModal'
 import { ImportModal } from '../modals/ImportModal'
 import { Chip } from '../ui/chip'
 import { isServerReadModelEnabled } from '../../lib/modelQuery/tierFlag'
@@ -291,6 +293,7 @@ export function DiagramsListView() {
   const [editName, setEditName] = useState('')
   const [createMenuOpen, setCreateMenuOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
+  const [gitOpen, setGitOpen] = useState(false)
   const [serverDiagrams, setServerDiagrams] = useState<DiagramListItem[]>([])
   const [serverTotal, setServerTotal] = useState(0)
   const [serverNextCursor, setServerNextCursor] = useState<string | null>(null)
@@ -706,6 +709,20 @@ export function DiagramsListView() {
             <span className="block text-[11px] text-fg-subtle">{t('dataViewsB.diagrams.createMenu.importSubtitle')}</span>
           </span>
         </button>
+        <button
+          data-testid="create-git"
+          onClick={() => {
+            setCreateMenuOpen(false)
+            setGitOpen(true)
+          }}
+          className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-surface-50"
+        >
+          <FolderGit2 className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+          <span>
+            <span className="block text-[12px] font-medium text-fg">{t('gitSync.menuTitle')}</span>
+            <span className="block text-[11px] text-fg-subtle">{t('gitSync.menuSubtitle')}</span>
+          </span>
+        </button>
       </div>
     </div>
   )
@@ -1051,6 +1068,7 @@ export function DiagramsListView() {
       </div>
 
       <ImportModal open={importOpen} onClose={() => setImportOpen(false)} />
+      {gitOpen && <GitSyncModal onClose={() => setGitOpen(false)} />}
     </WorkspaceShell>
   )
 }

@@ -37,6 +37,7 @@ import { ensureTechnologySchema } from '../src/technologies/schema.js'
 import { PerformanceSeedPlan } from '../src/performanceSeed/generator.js'
 import { performanceTeamIds } from '../src/performanceSeed/principals.js'
 import { seedPerformanceEnvironment } from '../src/performanceSeed/provision.js'
+import { hasFlag, valueAfter } from '../src/performanceSeed/cliArgs.js'
 import { performanceTierScale, type PerformanceTierDeclaration } from '../src/performanceSeed/tierScale.js'
 import {
   FULL_PERFORMANCE_SEED_SCALE,
@@ -60,25 +61,17 @@ interface CliOptions {
   allowLiveServer: boolean
 }
 
-function valueAfter(args: string[], flag: string): string | null {
-  const index = args.indexOf(flag)
-  if (index < 0) return null
-  const value = args[index + 1]
-  if (!value || value.startsWith('--')) throw new Error(`${flag} requires a value`)
-  return value
-}
-
 function parseOptions(args: string[]): CliOptions {
   const profile = valueAfter(args, '--profile') ?? 'full'
   if (profile !== 'full' && profile !== 'smoke' && profile !== 'offline' && profile !== 'tier') throw new Error('--profile must be full, smoke, offline or tier')
   const numberAfter = (flag: string) => { const raw = valueAfter(args, flag); return raw === null ? undefined : Number(raw) }
-  const tierFlags = ['--objects', '--scale', '--connections'].filter((flag) => args.includes(flag))
+  const tierFlags = ['--objects', '--scale', '--connections'].filter((flag) => hasFlag(args, flag))
   if (profile !== 'tier' && tierFlags.length > 0) throw new Error(`${tierFlags.join(', ')} require --profile tier`)
   const tier = profile === 'tier'
     ? performanceTierScale({
-      ...(args.includes('--objects') ? { objects: numberAfter('--objects') } : {}),
-      ...(args.includes('--scale') ? { scale: numberAfter('--scale') } : {}),
-      ...(args.includes('--connections') ? { connections: numberAfter('--connections') } : {}),
+      ...(hasFlag(args, '--objects') ? { objects: numberAfter('--objects') } : {}),
+      ...(hasFlag(args, '--scale') ? { scale: numberAfter('--scale') } : {}),
+      ...(hasFlag(args, '--connections') ? { connections: numberAfter('--connections') } : {}),
     })
     : null
   return {

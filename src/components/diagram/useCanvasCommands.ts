@@ -51,6 +51,8 @@ interface Options {
   isReadonly: boolean
   /** Commands are off entirely (a flow is playing). */
   disabled: boolean
+  /** A title, description or line label is being edited on the canvas. */
+  editingInline: boolean
 }
 
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Meta', 'Alt', 'AltGraph', 'CapsLock'])
@@ -97,12 +99,12 @@ async function readSystemClipboardPayload() {
   return null
 }
 
-export function useCanvasCommands({ engineRef, canvasRef, isReadonly, disabled }: Options) {
+export function useCanvasCommands({ engineRef, canvasRef, isReadonly, disabled, editingInline }: Options) {
   const mac = useMemo(() => isMacPlatform(), [])
-  const flags = useRef({ isReadonly, disabled })
+  const flags = useRef({ isReadonly, disabled, editingInline })
   useEffect(() => {
-    flags.current = { isReadonly, disabled }
-  }, [isReadonly, disabled])
+    flags.current = { isReadonly, disabled, editingInline }
+  }, [isReadonly, disabled, editingInline])
 
   const active = useCallback((): boolean => {
     if (flags.current.disabled) return false
@@ -163,6 +165,7 @@ export function useCanvasCommands({ engineRef, canvasRef, isReadonly, disabled }
       const el = document.activeElement as HTMLElement | null
       return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
     }
+    undoHistory.busyOnCanvas = () => gestureInProgress() || flags.current.editingInline
     const onPointerDown = (): void => {
       undoHistory.seal()
       undoHistory.pointerHeld = true
@@ -262,6 +265,7 @@ export function useCanvasCommands({ engineRef, canvasRef, isReadonly, disabled }
       document.removeEventListener('paste', onPaste)
       undoHistory.pointerHeld = false
       undoHistory.editingField = () => false
+      undoHistory.busyOnCanvas = () => false
     }
   }, [active, gestureInProgress, mac, run, visibleRect])
 

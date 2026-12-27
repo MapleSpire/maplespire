@@ -98,6 +98,12 @@ export const REFERENCE_REGISTRY: readonly ReferenceDescriptor[] = [
     note: 'The 3D layer of diagram.layouts, swept by the same writers.',
   },
   {
+    id: 'diagram.lowerRouting',
+    source: 'diagram', field: 'lowerRouting', target: 'connection',
+    cardinality: 'many', policy: 'eager', windowedTarget: false,
+    note: 'How the diagram routes a line, keyed by the connection id (or by the pair of ends of a derived one). Swept with layouts by the client delete paths and the server stripIdsFromAllDiagrams. The entry of a derived pair is left by the server: a route whose line is gone draws nothing.',
+  },
+  {
     id: 'diagram.objectScopes',
     source: 'diagram', field: 'objectScopes', target: 'object',
     cardinality: 'many', policy: 'eager', windowedTarget: false,

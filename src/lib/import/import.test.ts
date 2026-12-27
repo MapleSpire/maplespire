@@ -21,14 +21,14 @@ import bigBank from '../structurizr/fixtures/big-bank-plc.dsl?raw'
 import noViews from '../structurizr/fixtures/no-views.dsl?raw'
 import grouped from '../structurizr/fixtures/grouped.dsl?raw'
 import hierarchical from '../structurizr/fixtures/hierarchical.dsl?raw'
-import saoe from '../structurizr/fixtures/saoe.dsl?raw'
+import pret from '../structurizr/fixtures/pret.dsl?raw'
 
 const FIXTURES: Record<string, string> = {
   'big-bank-plc': bigBank,
   'no-views': noViews,
   grouped,
   hierarchical,
-  saoe,
+  pret,
   sample: structurizrSource.placeholder!,
 }
 
@@ -38,10 +38,10 @@ const run = (dsl: string) => structurizrSource.run!(dsl)
  * Named crossing ceilings for diagrams whose CONTENT, not their layout, sets the
  * floor. Each is a measured value; raising one needs a new measurement.
  *
- * saoe / DataverseComponents — measured 2026-10-21 at 19 crossings / 25 edges.
+ * pret / DataverseComponents — measured 2026-10-21 at 19 crossings / 25 edges.
  * Since the view scoping follows C4 (`include *` = the container's components
  * plus their direct neighbours, other containers drawn as containers), three
- * containers (Power Automate, SAOE Gestion Web, the mobile app) each fan into
+ * containers (Power Automate, PRET Gestion Web, the mobile app) each fan into
  * 2-5 tables spread across the Dataverse compound's layers. The previous 9
  * crossings were on a different, wrong diagram: it drew the other containers'
  * components and containers reached only through `dataverse` itself, i.e.
@@ -49,7 +49,7 @@ const run = (dsl: string) => structurizrSource.run!(dsl)
  * dense fan-in onto a compound is layout-engine work, not import scoping.
  */
 const CROSSING_CEILINGS: Record<string, number> = {
-  'saoe / DataverseComponents': 19,
+  'pret / DataverseComponents': 19,
 }
 
 describe('Structurizr import — end-to-end quality gates per fixture', () => {
