@@ -18,6 +18,7 @@ import DOMPurify from 'dompurify'
 import { Bold, Italic, Heading, List, Code, Quote, Link2, Eye, FileCode, Check } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../lib/utils'
+import { SegmentedTabs } from '../ui/SegmentedTabs'
 
 type Mode = 'rendered' | 'markdown'
 
@@ -66,25 +67,16 @@ function EditorBar({ mode, setMode, tools, onExit }: BarProps) {
   return (
     <div className="mb-5 flex items-center gap-3.5 border-b border-line pb-3.5">
       {/* Preview / Markdown tabs */}
-      <div className="flex items-center bg-surface-200 rounded-[11px] p-0.5" style={{ gap: 3 }}>
-        {([
-          { id: 'rendered' as const, label: t('decisionRecords.editor.preview'), Icon: Eye },
-          { id: 'markdown' as const, label: t('decisionRecords.editor.markdown'), Icon: FileCode },
-        ]).map(({ id, label, Icon }) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setMode(id)}
-            className={cn(
-              'flex h-[29px] items-center gap-1.5 rounded-lg px-3.5 text-[12px] font-semibold transition-colors',
-              mode === id ? 'bg-surface-100 text-fg shadow-sm' : 'text-fg-subtle hover:text-fg-secondary'
-            )}
-          >
-            <Icon className="h-3.5 w-3.5" />
-            {label}
-          </button>
-        ))}
-      </div>
+      <SegmentedTabs
+        size="sm"
+        className="w-[230px] shrink-0"
+        tabs={[
+          { id: 'rendered', icon: <Eye className="h-3.5 w-3.5" />, label: t('decisionRecords.editor.preview') },
+          { id: 'markdown', icon: <FileCode className="h-3.5 w-3.5" />, label: t('decisionRecords.editor.markdown') },
+        ]}
+        value={mode}
+        onChange={setMode}
+      />
       <div className="flex-1" />
       {/* Formatting toolbar */}
       <div className="flex items-center">
@@ -221,6 +213,7 @@ function RenderedEditor({
           contentEditable
           suppressContentEditableWarning
           data-testid="adr-rendered-editor"
+          data-saves-while-typing
           onInput={emit}
           onBlur={emit}
           spellCheck
@@ -293,6 +286,7 @@ function MarkdownEditor({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           data-testid="adr-markdown-editor"
+          data-saves-while-typing
           placeholder={t('decisionRecords.editor.markdownPlaceholder')}
           className="adr-textarea w-full min-h-[360px] resize-none border-none bg-transparent font-mono text-[13px] leading-[1.9] text-fg-strong placeholder:text-fg-subtle focus:outline-none focus:ring-0"
           spellCheck={false}

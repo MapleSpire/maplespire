@@ -23,7 +23,9 @@ import {
   LocalDocEdits,
   mergeEntityThreeWay,
   onlyFields,
+  onlyMemberMarks,
   withMembers,
+  withOwedFields,
   withoutFields,
 } from './localDocEdits'
 import { DIAGRAM_DOC_SCHEMA } from './knownKeys'
@@ -241,6 +243,65 @@ describe('LocalDocEdits: settle retires exactly what a write read', () => {
 })
 
 // The per-field lower-routing diff loses nothing.
+describe('onlyMemberMarks: retires the gestures a replay is done with, and nothing else', () => {
+  const lists = (objectIds: string[], groupIds: string[] = [], layouts = {}) => ({ objectIds, connectionIds: [], groupIds, layouts })
+  const on = { list: 'objectIds', id: 'a', present: true }
+  const remaining = (edits: LocalDocEdits) => {
+    const owed = edits.owedFor('d')
+    return owed?.kind === 'node' ? Object.fromEntries([...owed.children].map(([key, child]) =>
+      [key, child.kind === 'members' ? Object.fromEntries([...child.present].map(([id, { present }]) => [id, present])) : child.kind])) : null
+  }
+
+  it('leaves the other members, their places, the other lists and the settings owed', () => {
+    const edits = new LocalDocEdits()
+    edits.note('d', diffDiagramDoc({ ...lists([]), skinId: 's' }, { ...lists(['a', 'b'], ['a'], { a: { x: 1 }, b: { x: 2 } }), skinId: 't' }))
+    edits.settle('d', onlyMemberMarks(edits.owedFor('d'), [on]))
+    expect(remaining(edits)).toEqual({ objectIds: { b: true }, groupIds: { a: true }, layouts: 'node', skinId: 'leaf' })
+    const layouts = (edits.owedFor('d') as any).children.get('layouts') // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect([...layouts.children.keys()]).toEqual(['b'])
+  })
+
+  it('takes the places of objects and groups, on both boards, put on or taken off', () => {
+    const bare = { ...lists([]), layouts3d: {} }
+    const placed = { ...lists(['a'], ['g'], { a: { x: 1 }, g: { x: 2 } }), layouts3d: { a: { x: 3 }, g: { x: 4 } } }
+    for (const present of [true, false]) {
+      const edits = new LocalDocEdits()
+      edits.note('d', present ? diffDiagramDoc(bare, placed) : diffDiagramDoc(placed, bare))
+      expect(Object.keys(remaining(edits)!).sort(), 'void-run guard: all of it is owed').toEqual(['groupIds', 'layouts', 'layouts3d', 'objectIds'])
+      edits.settle('d', onlyMemberMarks(edits.owedFor('d'), [{ ...on, present }, { list: 'groupIds', id: 'g', present }]))
+      expect(remaining(edits)).toBeNull()
+    }
+  })
+
+  it('keeps a move made since', () => {
+    const edits = new LocalDocEdits()
+    edits.note('d', diffDiagramDoc(lists([]), lists(['a'], [], { a: { x: 1 } })))
+    const read = edits.owedFor('d')
+    edits.note('d', diffDiagramDoc(lists(['a'], [], { a: { x: 1 } }), lists(['a'], [], { a: { x: 9 } })))
+    edits.settle('d', onlyMemberMarks(read, [on]))
+    expect(remaining(edits)).toEqual({ layouts: 'node' })
+  })
+
+  it('keeps a gesture made since, the same one or its opposite', () => {
+    for (const again of [false, true]) {
+      const edits = new LocalDocEdits()
+      edits.note('d', diffDiagramDoc(lists([]), lists(['a'])))
+      const read = edits.owedFor('d')
+      edits.note('d', diffDiagramDoc(lists(['a']), lists([])))
+      if (again) edits.note('d', diffDiagramDoc(lists([]), lists(['a'])))
+      edits.settle('d', onlyMemberMarks(read, [on]))
+      expect(remaining(edits)).toEqual({ objectIds: { a: again } })
+    }
+  })
+
+  it('takes no mark that says the opposite, and none of nothing', () => {
+    const edits = new LocalDocEdits()
+    edits.note('d', diffDiagramDoc(lists(['a']), lists([])))
+    expect(onlyMemberMarks(edits.owedFor('d'), [on])).toBeUndefined()
+    expect(onlyMemberMarks(undefined, [on])).toBeUndefined()
+  })
+})
+
 describe('lower routing, per field', () => {
   it('removing his 3D route keeps her 2D route and her anchor', () => {
     const before = { lowerRouting: { p: { waypoints: [{ x: 1, y: 1 }], waypoints3d: [{ x: 9, y: 9 }] } } }
@@ -284,5 +345,45 @@ describe('mergeEntityThreeWay (the crash-journal replay of a comment or flow)', 
   it('nothing changed here: the current value untouched (no livelock)', () => {
     const theirs = comment('c', { resolved: true })
     expect(mergeEntityThreeWay(comment('c'), comment('c'), theirs)).toEqual(theirs)
+  })
+})
+
+describe('withOwedFields (a projection keeps the settings no document holds yet)', () => {
+  const before = { name: 'n', skinId: 'studio', domainId: 'd', sceneDecor: { packId: 'p', density: 'sparse' }, objectScopes: { a: 'internal', b: 'internal' } }
+  const after = { name: 'n', skinId: 'c4', sceneDecor: { packId: 'p', density: 'rich' }, objectScopes: { a: 'external' } }
+  const theirs = { name: 'hers', skinId: 'hers', domainId: 'd', sceneDecor: { packId: 'p', density: 'none', lightingV2: 'dusk' }, objectScopes: { a: 'internal', b: 'internal', c: 'external' } }
+
+  it('shows exactly what the write will save, and leaves the projection it read untouched', () => {
+    const projected = JSON.parse(JSON.stringify(theirs))
+    const shown = withOwedFields<Record<string, unknown>>(projected, diffDiagramDoc(before, after) ?? undefined, after)
+    expect(shown).toEqual(writeOnto(theirs, before, after))
+    expect(shown).toMatchObject({ name: 'hers', skinId: 'c4', objectScopes: { a: 'external', c: 'external' } })
+    expect('domainId' in shown).toBe(false)
+    expect((shown.objectScopes as object)).not.toHaveProperty('b')
+    expect(projected).toEqual(theirs)
+  })
+
+  it('nothing recorded, or nothing that differs: the same object', () => {
+    const projected = { skinId: 'c4' }
+    expect(withOwedFields(projected, undefined, { skinId: 'x' })).toBe(projected)
+    expect(withOwedFields(projected, diffDiagramDoc({ skinId: 'a' }, { skinId: 'c4' })!, { skinId: 'c4' })).toBe(projected)
+  })
+})
+
+describe('LocalDocEdits.keepOnlyFieldsExcept', () => {
+  it('another diagram keeps the named fields only; the open one keeps everything', () => {
+    const edits = new LocalDocEdits()
+    const change = () => diffDiagramDoc({ skinId: 'a', objectIds: ['x'] }, { skinId: 'b', objectIds: ['x', 'y'] })
+    edits.note('open', change())
+    edits.note('closed', change())
+    edits.note('closed-setting', diffDiagramDoc({ skinId: 'a' }, { skinId: 'b' }))
+    edits.keepOnlyFieldsExcept('open', new Set(['objectIds']))
+    const fields = (id: string) => {
+      const owed = edits.owedFor(id)
+      return owed?.kind === 'node' ? [...owed.children.keys()].sort() : undefined
+    }
+    expect(fields('open')).toEqual(['objectIds', 'skinId'])
+    expect(fields('closed')).toEqual(['objectIds'])
+    expect(edits.owedFor('closed-setting')).toBeUndefined()
   })
 })

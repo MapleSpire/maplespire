@@ -16,6 +16,7 @@ import { useState } from 'react'
 import { HelpCircle, AlertTriangle, Lightbulb, X, CheckSquare, MessageCircle, ArrowRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../lib/utils'
+import { exitPop } from '../../lib/motion'
 import { SegmentedTabs } from '../ui/SegmentedTabs'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
@@ -60,7 +61,7 @@ export function CommentsDropdown({
   const resolvedComments = filtered.filter((c) => c.resolved)
 
   return (
-    <div className="absolute top-full right-0 mt-2 bg-surface-100 border border-line rounded-lg shadow-xl z-50 w-[380px] max-h-[500px] flex flex-col">
+    <div ref={exitPop} className="ms-pop absolute top-full right-0 mt-2 bg-surface-100 border border-line rounded-lg shadow-xl z-50 w-[380px] max-h-[500px] flex flex-col">
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-line">
         <h3 className="text-[13px] font-semibold text-fg">{t('comments.dropdown.title')}</h3>

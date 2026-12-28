@@ -39,13 +39,14 @@
 
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { createServer, type AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { getHeads } from '@automerge/automerge'
 import { Repo, type AutomergeUrl, type DocHandle } from '@automerge/automerge-repo'
 import { BrowserWebSocketClientAdapter } from '@automerge/automerge-repo-network-websocket'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { claimPort, untilOwnServerReady } from '../testing/ownServer.js'
+import { SPAWNED_SERVER_POOLS } from '../testing/spawnedServerPools.js'
 
 const CONNECTION = process.env.TEST_DATABASE_URL
 const SERVER_DIR = fileURLToPath(new URL('../..', import.meta.url))
@@ -56,24 +57,16 @@ const PROJECTION_BUDGET_MS = 20_000
 interface Workspace { landscapeId: string; versionId: string }
 interface ServerProcess { child: ChildProcess; port: number; output: () => string }
 
-async function freePort(): Promise<number> {
-  const probe = createServer()
-  probe.listen(0, '127.0.0.1')
-  await once(probe, 'listening')
-  const { port } = probe.address() as AddressInfo
-  await new Promise<void>((resolve) => probe.close(() => resolve()))
-  return port
-}
-
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const query = (w: Workspace) => new URLSearchParams({ landscapeId: w.landscapeId, versionId: w.versionId }).toString()
 
 async function bootServer(databaseUrl: string): Promise<ServerProcess> {
-  const port = await freePort()
+  const port = await claimPort()
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
     cwd: SERVER_DIR,
     env: {
       ...process.env,
+      ...SPAWNED_SERVER_POOLS,
       PORT: String(port),
       BIND_ADDRESS: '127.0.0.1',
       DATABASE_URL: databaseUrl,
@@ -90,13 +83,7 @@ async function bootServer(databaseUrl: string): Promise<ServerProcess> {
   let out = ''
   child.stdout!.on('data', (chunk) => { out += String(chunk) })
   child.stderr!.on('data', (chunk) => { out += String(chunk) })
-  const readyBy = Date.now() + 120_000
-  for (;;) {
-    const ok = await fetch(`http://127.0.0.1:${port}/api/ready`).then((r) => r.ok).catch(() => false)
-    if (ok) break
-    if (Date.now() > readyBy || child.exitCode !== null) throw new Error(`server never ready:\n${out.slice(-4000)}`)
-    await sleep(250)
-  }
+  await untilOwnServerReady({ child, port, output: () => out })
   return { child, port, output: () => out }
 }
 

@@ -16,6 +16,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ImportResult, ImportSource } from '../../lib/import/types'
+import { isWorkRunning } from '../../lib/version/runningWork'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 
 /**
@@ -134,6 +135,22 @@ async function importTwoDiagrams(onClose: () => void): Promise<void> {
   await waitFor(() => { expect(screen.getByTestId('import-generate')).toBeTruthy() })
   fireEvent.click(screen.getByTestId('import-generate'))
 }
+
+describe('ImportModal — a reload would cut a running import', () => {
+  afterEach(cleanup)
+  it('says that it runs, from the click to its end', async () => {
+    let answer!: (granted: number) => void
+    mocks.ensureMintedIdCapacity.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    useAutomergeStatus.setState({ projectedWorkspace: 'default/current' })
+    const onClose = vi.fn()
+    await importTwoDiagrams(onClose)
+    await waitFor(() => { expect(mocks.ensureMintedIdCapacity).toHaveBeenCalled() })
+    expect(isWorkRunning()).toBe(true)
+    answer(1_000)
+    await waitFor(() => { expect(onClose).toHaveBeenCalled() })
+    expect(isWorkRunning()).toBe(false)
+  })
+})
 
 describe('ImportModal — a short minted-id pre-provision is stated, not swallowed', () => {
   beforeEach(() => {

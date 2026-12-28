@@ -71,7 +71,8 @@ export const ROUTER_HTTP_LIMITS = {
   placeMs: 5_000,
   /** A second try starts within this delay of arrival, or not at all. */
   retryWindowMs: 5_000,
-  /** nginx's own default limit. */
+  /** Held in memory, for the routes whose workspace is named in the body. Lower
+   *  than what nginx and the cells accept (50 MB): the others are streamed. */
   bodyBytes: 1_048_576,
   waitingPerCell: 256,
   /** How long a refusal waits for the rest of the upload it refuses. */

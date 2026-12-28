@@ -12,36 +12,37 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { useState } from 'react'
 import { motion } from 'framer-motion'
-import { Check, ShoppingCart, Star, Zap } from 'lucide-react'
+import { Check, Star, Zap } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { SkinConfig } from '../../skins/types'
-import { rarityColors, rarityLabels } from '../../skins/registry'
+import type { SkinConfig, SkinRarity } from '../../skins/types'
 import { SkinPreview } from './SkinPreview'
+
+const rarityColors: Record<SkinRarity, string> = {
+  common: '#9CA3AF',
+  uncommon: '#22C55E',
+  rare: '#3B82F6',
+  epic: '#A855F7',
+  legendary: '#F59E0B',
+}
+
+const rarityLabels: Record<SkinRarity, string> = {
+  common: 'Common',
+  uncommon: 'Uncommon',
+  rare: 'Rare',
+  epic: 'Epic',
+  legendary: 'Legendary',
+}
 
 interface SkinCardProps {
   skin: SkinConfig
-  owned: boolean
   equipped: boolean
-  currency: number
-  onPurchase: () => void
   onEquip: () => void
   featured?: boolean
 }
 
-export function SkinCard({ skin, owned, equipped, currency, onPurchase, onEquip, featured = false }: SkinCardProps) {
-  const { t, i18n } = useTranslation()
-  const [isPurchasing, setIsPurchasing] = useState(false)
-  const canAfford = currency >= skin.price
-
-  const handlePurchase = () => {
-    if (!canAfford || owned) return
-    setIsPurchasing(true)
-    onPurchase()
-    setTimeout(() => setIsPurchasing(false), 600)
-  }
-
+export function SkinCard({ skin, equipped, onEquip, featured = false }: SkinCardProps) {
+  const { t } = useTranslation()
   const rarityColor = rarityColors[skin.rarity]
   const rarityLabel = rarityLabels[skin.rarity]
 
@@ -84,16 +85,14 @@ export function SkinCard({ skin, owned, equipped, currency, onPurchase, onEquip,
           {rarityLabel}
         </div>
 
-        {/* Owned / Equipped badges */}
-        {owned && (
-          <motion.div
-            initial={{ scale: 0 }}
-            animate={{ scale: 1 }}
-            className="absolute top-2 right-2 w-6 h-6 rounded-full bg-success flex items-center justify-center"
-          >
-            <Check className="w-4 h-4 text-white" />
-          </motion.div>
-        )}
+        {/* Built-in themes are always owned */}
+        <motion.div
+          initial={{ scale: 0 }}
+          animate={{ scale: 1 }}
+          className="absolute top-2 right-2 w-6 h-6 rounded-full bg-success flex items-center justify-center"
+        >
+          <Check className="w-4 h-4 text-white" />
+        </motion.div>
         {equipped && (
           <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-accent text-accent-text text-[10px] font-semibold">
             {t('shop.skinCard.equipped')}
@@ -109,44 +108,19 @@ export function SkinCard({ skin, owned, equipped, currency, onPurchase, onEquip,
         </div>
 
         {/* Action button */}
-        {owned ? (
-          <motion.button
-            data-testid={`skin-equip-${skin.id}`}
-            whileTap={{ scale: 0.95 }}
-            onClick={(e) => { e.stopPropagation(); onEquip() }}
-            className={`w-full py-2 rounded-lg text-[12px] font-semibold transition-colors ${
-              equipped
-                ? 'bg-surface-200 text-fg-muted cursor-default'
-                : 'bg-accent text-accent-text hover:bg-accent-hover'
-            }`}
-            disabled={equipped}
-          >
-            {equipped ? t('shop.skinCard.equipped') : t('shop.skinCard.equip')}
-          </motion.button>
-        ) : (
-          <motion.button
-            whileTap={{ scale: 0.95 }}
-            onClick={(e) => { e.stopPropagation(); handlePurchase() }}
-            disabled={!canAfford}
-            className={`w-full py-2 rounded-lg text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-              canAfford
-                ? 'bg-accent text-accent-text hover:bg-accent-hover'
-                : 'bg-surface-200 text-fg-muted cursor-not-allowed'
-            }`}
-          >
-            <ShoppingCart className="w-3.5 h-3.5" />
-            {isPurchasing ? (
-              <motion.span
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-              >
-                {t('shop.skinCard.purchased')}
-              </motion.span>
-            ) : (
-              <span>{t('shop.skinCard.priceVBux', { price: skin.price.toLocaleString(i18n.language) })}</span>
-            )}
-          </motion.button>
-        )}
+        <motion.button
+          data-testid={`skin-equip-${skin.id}`}
+          whileTap={{ scale: 0.95 }}
+          onClick={(e) => { e.stopPropagation(); onEquip() }}
+          className={`w-full py-2 rounded-lg text-[12px] font-semibold transition-colors ${
+            equipped
+              ? 'bg-surface-200 text-fg-muted cursor-default'
+              : 'bg-accent text-accent-text hover:bg-accent-hover'
+          }`}
+          disabled={equipped}
+        >
+          {equipped ? t('shop.skinCard.equipped') : t('shop.skinCard.equip')}
+        </motion.button>
       </div>
     </motion.div>
   )

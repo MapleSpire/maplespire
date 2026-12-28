@@ -35,7 +35,7 @@ import {
   startReadModelProjector,
 } from './projectorService.js'
 import type { OrdinaryHeadRotationConfig } from './ordinaryHeadRotation.js'
-import { adoptRefusal, readAdoptPlane } from './adoptState.js'
+import { ADOPT_STATE_VERSION, adoptRefusal, readAdoptPlane } from './adoptState.js'
 import { AdoptClaimOutcomeUnknownError, ReadModelAdoptAttachError, verifyAdoptShadow, type AdoptVerifyInput } from './adoptVerify.js'
 import { claimLifecycleWriteFence, claimReadModelWriteFence, getWorkspaceProjectionFreshness } from './health.js'
 import { invalidateContentDigests, verifyWorkspaceIntegrity } from './projectionIntegrity.js'
@@ -439,6 +439,8 @@ suite('verify-and-adopt in SHADOW (G4-16f C6-1) — real projector, leases, Repo
         { name: 'a seal dated to an older generation', reason: 'digest-stale-object', stage: 'S4', unequal: [], mutate: () => state(
           `content_digest = jsonb_set(content_digest, '{object,g}', to_jsonb((content_digest->'object'->>'g')::bigint - 1))`) },
         { name: 'pre-C6b row', reason: 'adopt-version', stage: 'precheck', mutate: () => adopt('adopt_version = NULL') },
+        { name: 'row of the build before version 3', reason: 'adopt-version', stage: 'precheck', mutate: () => adopt('adopt_version = 2') },
+        { name: 'row of a later build (rollback)', reason: 'adopt-version', stage: 'precheck', mutate: () => adopt('adopt_version = adopt_version + 1') },
         { name: 'unbound row', reason: 'fence-unbound', stage: 'precheck', mutate: () => adopt('fence_binding = NULL') },
         { name: 'no adopt row', reason: 'no-adopt-row', stage: 'precheck', mutate: () => db.pool.query(
           'DELETE FROM read_model_adopt_state WHERE landscape_id = $1 AND version_id = $2', [WS.landscapeId, WS.versionId]) },
@@ -544,8 +546,8 @@ suite('verify-and-adopt in SHADOW (G4-16f C6-1) — real projector, leases, Repo
       })
       expect(await verifyAdoptShadow(s2pool, WS, input(fence))).toMatchObject({ verdict: 'refused', reason: 'adopt-version', stage: 'S2' })
       expect(rewritten).toBe(true)
-      await db.pool.query('UPDATE read_model_adopt_state SET adopt_version = 2 WHERE landscape_id = $1 AND version_id = $2',
-        [WS.landscapeId, WS.versionId])
+      await db.pool.query('UPDATE read_model_adopt_state SET adopt_version = $3 WHERE landscape_id = $1 AND version_id = $2',
+        [WS.landscapeId, WS.versionId, ADOPT_STATE_VERSION])
       // A connection whose marker a session reset dropped (a pool of one).
       const one = guardIdleClientErrors(new pg.Pool({ connectionString: connection!, max: 1, options: `-c search_path=${db.schema}` }), 'c61-marker')
       try {
@@ -1192,6 +1194,243 @@ suite('verify-and-adopt ON (G4-16f C6-2a) — the claim and the background attac
       p2?.stop?.()
       log.restore()
     }
+  }, 300_000)
+
+  it('P1 left a restored entity out while its tombstone was still there, and stopped; lifted while NO owner runs, the adopter serves it', async () => {
+    const log = logLines()
+    let p2: AttachRun | null = null
+    try {
+      const { ws, d, stopP1 } = await primedForAdopt(log, { keepAlive: true })
+      const tombstones = (change: (ids: string[]) => void) => (doc: Meta) => {
+        const target = doc as Meta & { deletedObjectIds?: string[] }
+        if (!target.deletedObjectIds) target.deletedObjectIds = []
+        change(target.deletedObjectIds)
+      }
+      try {
+        ws.meta.change(tombstones((ids) => { ids.push('b') }))
+        const without = expectedRows(d).filter((row) => row.id !== 'b')
+        expect(await until(roObjectRows, (rows) => rows.length === without.length, 20_000)).toEqual(without)
+        const back = { id: 'b', name: 'B restored', type: 'system' }
+        const witness = { id: 'witness', name: 'witness', type: 'system' }
+        const head = await ws.repo.find<ObjHead>(currentHead(ws) as AutomergeUrl)
+        head.change((doc) => { doc.objects.b = { ...back }; doc.objects.witness = { ...witness } })
+        const seen = await until(roObjectRows, (rows) => rows.some((row) => row.id === 'witness'), 20_000)
+        expect(seen.map((row) => row.id)).toContain('witness')
+        expect(seen.map((row) => row.id), 'left out').not.toContain('b')
+        d.written.set('b', back).set('witness', witness)
+        await settle(500)
+        await awaitAdoptStamps(WS)
+        await awaitSealedProductCacheWrites(WS)
+      } finally { stopP1() }
+      await ws.repo.flush()
+      await settle(500)
+      await ownerless(async (writer) => {
+        const meta = await writer.find<Meta>(ws.meta.url)
+        meta.change(tombstones((ids) => { ids.splice(ids.indexOf('b'), 1) }))
+      })
+      p2 = await attachOnce(ws, log)
+      expect(p2.error, String(p2.error)).toBeUndefined()
+      expect(p2.verdict, 'adopted, not rebuilt').toMatchObject({ verdict: 'claimed' })
+      expect(p2.builds).toBe(0)
+      expect(await roObjectRows()).toEqual(expectedRows(d))
+    } finally {
+      p2?.stop?.()
+      log.restore()
+    }
+  }, 300_000)
+
+  /** 'b' deleted, P1 stopped, then restored while no owner runs: P2 owes its row. */
+  const owedToP2 = async (ws: Workspace, stopP1: () => void) => {
+    try {
+      ws.meta.change((doc) => { (doc as Meta & { deletedObjectIds?: string[] }).deletedObjectIds = ['b'] })
+      expect(await until(roObjectRows, (rows) => !rows.some((row) => row.id === 'b'), 20_000)).not.toContainEqual(expect.objectContaining({ id: 'b' }))
+      await settle(500)
+      await awaitAdoptStamps(WS)
+      await awaitSealedProductCacheWrites(WS)
+    } finally { stopP1() }
+    await ws.repo.flush()
+    await settle(500)
+  }
+
+  // A build before version 3 takes over (rolling update, rollback): it compares the
+  // version with its own, 2, and does not know that a row can be owed. The real
+  // old build was run against this one in both orders.
+  it('a state written here is not one the build before could adopt; the state of the build before is refused and rebuilt, the restored row served', async () => {
+    const log = logLines()
+    let p2: AttachRun | null = null
+    try {
+      const { ws, d, stopP1 } = await primedForAdopt(log, { keepAlive: true })
+      await owedToP2(ws, stopP1)
+      expect((await adoptRow())?.adopt_version).toBe(3)
+      await ownerless(async (writer) => {
+        const meta = await writer.find<Meta>(ws.meta.url)
+        meta.change((doc) => { (doc as Meta & { deletedObjectIds?: string[] }).deletedObjectIds = [] })
+      })
+      await db.pool.query('UPDATE read_model_adopt_state SET adopt_version = 2 WHERE landscape_id = $1 AND version_id = $2', [WS.landscapeId, WS.versionId])
+      p2 = await attachOnce(ws, log)
+      expect(p2.error, String(p2.error)).toBeUndefined()
+      expect(p2.verdict).toMatchObject({ verdict: 'refused', reason: 'adopt-version', stage: 'precheck' })
+      expect(p2.builds).toBe(1)
+      expect(await roObjectRows()).toEqual(expectedRows(d))
+      expect((await adoptRow())?.adopt_version).toBe(3)
+    } finally {
+      p2?.stop?.()
+      log.restore()
+    }
+  }, 300_000)
+
+  it('an entity only a PARKED SEALED product holds, deleted, then lifted while no owner runs: the adopter serves it', async () => {
+    const log = logLines()
+    let p2: AttachRun | null = null
+    try {
+      const { ws, d, stopP1 } = await primedForAdopt(log, { keepAlive: true })
+      const id = (await db.pool.query<{ id: string }>(
+        'SELECT entity_id AS id FROM read_model_sealed_product_entities WHERE landscape_id = $1 AND version_id = $2 ORDER BY 1 LIMIT 1',
+        [WS.landscapeId, WS.versionId])).rows[0]!.id
+      const deleted = (ids: string[]) => (doc: Meta) => { (doc as Meta & { deletedObjectIds?: string[] }).deletedObjectIds = ids }
+      try {
+        ws.meta.change(deleted([id]))
+        expect((await until(roObjectRows, (rows) => !rows.some((row) => row.id === id), 20_000)).map((row) => row.id)).not.toContain(id)
+        await settle(500)
+        await awaitAdoptStamps(WS)
+        await awaitSealedProductCacheWrites(WS)
+      } finally { stopP1() }
+      await ws.repo.flush()
+      await settle(500)
+      await ownerless(async (writer) => { (await writer.find<Meta>(ws.meta.url)).change(deleted([])) })
+      p2 = await attachOnce(ws, log)
+      expect(p2.error, String(p2.error)).toBeUndefined()
+      expect(p2.builds, 'adopted, not rebuilt').toBe(0)
+      expect(await roObjectRows()).toEqual(expectedRows(d))
+    } finally { p2?.stop?.(); log.restore() }
+  }, 300_000)
+
+  it('P1 stopped while the pass giving a row back kept failing: the adopter serves it', async () => {
+    const log = logLines()
+    let p2: AttachRun | null = null
+    try {
+      let refused = false
+      let refusals = 0
+      const pool = poolBeforeQuery((text, params) => {
+        if (!refused || !text.includes('INSERT INTO ro_objects ') || !JSON.stringify(params ?? null).includes('"b"')) return
+        refusals += 1
+        throw new Error('injected test: refused')
+      })
+      const { ws, d, stopP1 } = await primedForAdopt(log, { keepAlive: true, p1Pool: pool })
+      try {
+        ws.meta.change((doc) => { (doc as Meta & { deletedObjectIds?: string[] }).deletedObjectIds = ['b'] })
+        await until(roObjectRows, (rows) => !rows.some((row) => row.id === 'b'), 20_000)
+        await settle(500)
+        refused = true
+        ws.meta.change((doc) => { (doc as Meta & { deletedObjectIds?: string[] }).deletedObjectIds = [] })
+        expect(await until(() => refusals, (n) => n >= 1, 20_000)).toBeGreaterThan(0)
+        await ws.repo.flush() // before the stop: no unsaved-document probe on this Repo's leases
+      } finally { stopP1() }
+      await ws.repo.flush()
+      await settle(500)
+      expect((await roObjectRows()).map((row) => row.id)).not.toContain('b')
+      p2 = await attachOnce(ws, log)
+      expect(p2.error, String(p2.error)).toBeUndefined()
+      expect(await roObjectRows()).toEqual(expectedRows(d))
+    } finally { p2?.stop?.(); log.restore() }
+  }, 300_000)
+
+  it('a tombstone lifted while B4 gives another row back: both are served', async () => {
+    const log = logLines()
+    let p2: AttachRun | null = null
+    try {
+      const { ws, d, stopP1 } = await primedForAdopt(log, { keepAlive: true })
+      await owedToP2(ws, stopP1)
+      await ownerless(async (writer) => {
+        const meta = await writer.find<Meta>(ws.meta.url)
+        meta.change((doc) => { (doc as Meta & { deletedObjectIds?: string[] }).deletedObjectIds = ['late'] })
+      })
+      let crossed = false
+      p2 = await attachOnce(ws, log, { onRepo: (repo) => {
+        const flush = repo.flush.bind(repo)
+        repo.flush = async (ids) => {
+          const meta = cachedHandles(repo)[ws.meta.documentId] as DocHandle<Meta> | undefined
+          const buried = (meta?.doc() as (Meta & { deletedObjectIds?: string[] }) | undefined)?.deletedObjectIds
+          if (!crossed && ids?.length && buried?.includes('late') && ids.some((id) => id !== ws.meta.documentId)) {
+            crossed = true
+            meta!.change((doc) => { (doc as Meta & { deletedObjectIds?: string[] }).deletedObjectIds = [] })
+            await settle(1_500)
+          }
+          return flush(ids)
+        }
+      } })
+      expect(p2.error, String(p2.error)).toBeUndefined()
+      expect(crossed).toBe(true)
+      await settle(1_000)
+      expect(await roObjectRows()).toEqual(expectedRows(d))
+    } finally { p2?.stop?.(); log.restore() }
+  }, 300_000)
+
+  it('deleted then restored again WHILE B4\'s ModelMeta pass writes its row: the row stays', async () => {
+    const log = logLines()
+    let p2: AttachRun | null = null
+    try {
+      const { ws, d, stopP1 } = await primedForAdopt(log, { keepAlive: true })
+      await owedToP2(ws, stopP1)
+      await ownerless(async (writer) => {
+        const meta = await writer.find<Meta>(ws.meta.url)
+        meta.change((doc) => { (doc as Meta & { deletedObjectIds?: string[] }).deletedObjectIds = [] })
+      })
+      let repo: Repo | null = null
+      let crossed = false
+      const pool = poolBeforeQuery(async (text, params) => {
+        if (crossed || !text.includes('INSERT INTO ro_objects ') || !JSON.stringify(params ?? null).includes('"b"')) return
+        crossed = true
+        const meta = cachedHandles(repo!)[ws.meta.documentId] as DocHandle<Meta & { deletedObjectIds: string[] }>
+        meta.change((doc) => { doc.deletedObjectIds = ['b'] })
+        await settle(300)
+        meta.change((doc) => { doc.deletedObjectIds = [] })
+      })
+      p2 = await attachOnce(ws, log, { pool, onRepo: (r) => { repo = r } })
+      expect(p2.error, String(p2.error)).toBeUndefined()
+      expect(p2.builds, 'adopted, not rebuilt').toBe(0)
+      expect(crossed).toBe(true)
+      await settle(1_000)
+      expect(await roObjectRows()).toEqual(expectedRows(d))
+    } finally { p2?.stop?.(); log.restore() }
+  }, 300_000)
+
+  it('a ModelMeta its pass refuses (no groups map): the row is there when the attach ends, adopted or not', async () => {
+    const log = logLines()
+    try {
+      const { ws, d, stopP1 } = await primedForAdopt(log, { keepAlive: true })
+      await owedToP2(ws, stopP1)
+      await ownerless(async (writer) => {
+        const meta = await writer.find<Meta>(ws.meta.url)
+        meta.change((doc) => {
+          (doc as Meta & { deletedObjectIds?: string[] }).deletedObjectIds = []
+          delete (doc as { groups?: unknown }).groups
+        })
+      })
+      const run = await attachOnce(ws, log)
+      run.stop?.()
+      if (run.error) (await attachOnce(ws, log)).stop?.()
+      expect(await roObjectRows()).toEqual(expectedRows(d))
+    } finally { log.restore() }
+  }, 300_000)
+
+  it('a row B4 owes and cannot read fails the attach (restored-rows-owed), and the next attach cold-builds it', async () => {
+    const log = logLines()
+    try {
+      const { ws, d, stopP1 } = await primedForAdopt(log, { keepAlive: true })
+      await owedToP2(ws, stopP1)
+      await ownerless(async (writer) => {
+        const meta = await writer.find<Meta>(ws.meta.url)
+        meta.change((doc) => { (doc as Meta & { deletedObjectIds?: string[] }).deletedObjectIds = [] })
+      })
+      const pool = poolBeforeQuery((text, params) => {
+        if (text.includes('INSERT INTO ro_objects ') && JSON.stringify(params ?? null).includes('"b"')) throw new Error('injected test: refused')
+      })
+      const run = await attachOnce(ws, log, { pool })
+      run.stop?.()
+      expect(String((run.error as Error | undefined)?.message)).toMatch(/restored-rows-owed|gap-failed/)
+      await nextAttachColdBuilds(ws, log, d, 'restored-rows-owed')
+    } finally { log.restore() }
   }, 300_000)
 
   it('A4: P1 mid-pass (holding the projection mutex) during the claim: the claim waits, then verifies P1\'s committed rows; the rows are right and P1 is fenced out afterwards', async () => {

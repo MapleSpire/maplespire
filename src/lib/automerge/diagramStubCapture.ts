@@ -19,6 +19,7 @@ import {
   planCarriedUpsert,
   noteCarriedOverride,
   type CarriedOverrideFinding,
+  type DiagramUpsertIntent,
   type PendingEntityIntents,
   type SerializedEntityIntent,
 } from './entityIntents'
@@ -59,6 +60,8 @@ export function diagramStubOf(value: {
   return stub
 }
 
+type StubField = (typeof DIAGRAM_STUB_FIELDS)[number]
+
 export interface DiagramStubDiffOutcome {
   newIntentKey: boolean
   recorded: boolean
@@ -70,11 +73,16 @@ export class DiagramStubCapture {
   /** Last ref seen per id — the skip-fast-path memo (an unchanged ref, or a
    * ref whose stub compared equal, is not re-examined). */
   private readonly seen = new Map<string, Diagram>()
+  /** Per id, the stub fields the user put back to the baseline, each
+   * with the value given up. Kept until the next seed, or until a flush wrote
+   * it: asserted by a later edit past that, it would undo a colleague's. */
+  private readonly putBack = new Map<string, Partial<Diagram>>()
   seeded = false
 
   seed(diagrams: readonly Diagram[]): void {
     this.baseline.clear()
     this.seen.clear()
+    this.putBack.clear()
     for (const diagram of diagrams) this.baseline.set(diagram.id, diagram)
     this.seeded = true
   }
@@ -82,7 +90,32 @@ export class DiagramStubCapture {
   reset(): void {
     this.baseline.clear()
     this.seen.clear()
+    this.putBack.clear()
     this.seeded = false
+  }
+
+  /**
+   * The baseline to record for an edit of an established diagram: `base`,
+   * except for a stub field the user PUT BACK to it. Read against `base` such a
+   * field is unchanged, so nothing was recorded, the journal kept the value
+   * given up, and its replay wrote it over the one put back. Its baseline is
+   * the value given up: `mergeChangedFields` then asserts the field.
+   *
+   * `shown` is the store just before this user tick, which holds what a
+   * projection brought: a value received is in both, and never reads as typed.
+   * Null: nothing differs from the durable value, and nothing was put back now.
+   */
+  private baselineFor(diagram: Diagram, base: Diagram, shown: Diagram | undefined): { baseline: Diagram; putBackNow: boolean } | null {
+    let putBackNow = false
+    for (const field of DIAGRAM_STUB_FIELDS) {
+      if (!shown || !deepEqualPlain(diagram[field], base[field]) || deepEqualPlain(diagram[field], shown[field])) continue
+      this.putBack.set(diagram.id, { ...this.putBack.get(diagram.id), [field]: shown[field] })
+      putBackNow = true
+    }
+    if (!putBackNow && deepEqualPlain(diagramStubOf(diagram), diagramStubOf(base))) return null
+    const givenUp = Object.entries(this.putBack.get(diagram.id) ?? {})
+      .filter(([field]) => deepEqualPlain(diagram[field as StubField], base[field as StubField]))
+    return { baseline: givenUp.length > 0 ? { ...base, ...Object.fromEntries(givenUp) } : base, putBackNow }
   }
 
   /**
@@ -103,22 +136,32 @@ export class DiagramStubCapture {
    * intent, earlier in the same tick and ahead of any gate. Widening
    * `canJournal` for tombstoned ids could only add an intent derived from a
    * STALE WINDOW — see the call site's comment in `bridge.ts`.
+   *
+   * `previous`: the slice just before this tick (`baselineFor`).
    */
   diff(
     diagrams: readonly Diagram[],
     journal: PendingEntityIntents,
     workspaceKey: string,
     canJournal: (id: string) => boolean,
+    previous: readonly Diagram[] = diagrams,
   ): DiagramStubDiffOutcome {
     const outcome: DiagramStubDiffOutcome = {
       newIntentKey: false, recorded: false, persistImmediately: false,
     }
     if (!this.seeded) return outcome
     const present = new Set<string>()
-    for (const diagram of diagrams) {
+    let previousById: Map<string, Diagram> | null = null
+    for (const [index, diagram] of diagrams.entries()) {
       present.add(diagram.id)
       const base = this.baseline.get(diagram.id)
-      if (base === diagram) { this.seen.delete(diagram.id); continue }
+      let shown: Diagram | undefined = previous[index]
+      if (shown?.id !== diagram.id) {
+        previousById ??= new Map(previous.map((candidate) => [candidate.id, candidate]))
+        shown = previousById.get(diagram.id)
+      }
+      // The very record of the baseline: put back too, when another was shown.
+      if (base === diagram && (shown === undefined || shown === diagram)) { this.seen.delete(diagram.id); continue }
       if (this.seen.get(diagram.id) === diagram) continue
       const before = this.seen.get(diagram.id) ?? journal.userSnapshot(workspaceKey, 'diagram', diagram.id) ?? base
       this.seen.set(diagram.id, diagram)
@@ -130,19 +173,15 @@ export class DiagramStubCapture {
       // never recreates the diagram (see PendingEntityIntents.
       // pendingCreation). Established diagrams diff on stub fields only.
       const stillCreation = journal.pendingCreation(workspaceKey, 'diagram', diagram.id)
-      if (!stillCreation
-        && base !== undefined
-        && deepEqualPlain(diagramStubOf(diagram), diagramStubOf(base))) {
-        continue
-      }
+      if (!journal.has(workspaceKey, 'diagram', diagram.id)) this.putBack.delete(diagram.id)
+      const edited = stillCreation || base === undefined ? undefined : this.baselineFor(diagram, base, shown)
+      if (edited === null) continue
       const pendingOp = journal.pendingOp(workspaceKey, 'diagram', diagram.id)
       if (pendingOp === null) outcome.newIntentKey = true
-      else if (pendingOp === 'delete') outcome.persistImmediately = true
-      journal.recordUpsert(
-        workspaceKey, 'diagram', diagram.id, diagram,
-        stillCreation ? undefined : base,
-      )
-      journal.noteTyped(workspaceKey, 'diagram', diagram.id, before, base)
+      // Put back: until this lands, the disk holds the value given up.
+      else if (pendingOp === 'delete' || edited?.putBackNow) outcome.persistImmediately = true
+      journal.recordUpsert(workspaceKey, 'diagram', diagram.id, diagram, edited?.baseline)
+      journal.noteTyped(workspaceKey, 'diagram', diagram.id, edited?.putBackNow ? shown : before, edited?.baseline ?? base)
       outcome.recorded = true
     }
     for (const id of [...this.baseline.keys()]) {
@@ -197,6 +236,17 @@ export interface DiagramStubReplayInput {
   canTombstone?: boolean
 }
 
+/** `parentTakenOff`: this user removed the parent, which `fields` cannot say.
+ * Never read from a missing field alone: a summary inbox meta may lack a parent
+ * the DiagramDoc holds. */
+export interface DiagramStubPatch { id: string; fields: Record<string, unknown>; parentTakenOff?: true }
+
+function stubPatch(intent: DiagramUpsertIntent, fields: Record<string, unknown>): DiagramStubPatch {
+  const takenOff = !('parentObjectId' in fields)
+    && intent.baseline?.parentObjectId !== undefined && intent.snapshot.parentObjectId === undefined
+  return { id: intent.id, fields, ...(takenOff ? { parentTakenOff: true } : {}) }
+}
+
 export interface DiagramStubReplayPlan {
   /** Full snapshots to re-create (same id — recreation is idempotent at
    * registry-merge level, so a crash between the meta landing and the ack
@@ -204,7 +254,7 @@ export interface DiagramStubReplayPlan {
   replayCreates: Diagram[]
   /** Present diagrams whose meta does not yet express the intent's stub
    * fields: the merged stub fields to assert (store + meta). */
-  replayStubPatches: Array<{ id: string; fields: Record<string, unknown> }>
+  replayStubPatches: Array<DiagramStubPatch>
   /** Present diagrams with a pending delete: remove their meta. */
   replayDeletes: string[]
   /** Journaled deletes of SERVER-OWNED diagrams to re-express as
@@ -271,7 +321,7 @@ export function planDiagramStubReplay(input: DiagramStubReplayInput): DiagramStu
       noteCarriedOverride(plan.overridden, intent, decision, snapshot)
       if (!decision.write) plan.satisfied.push({ id: intent.id, revision: intent.revision })
       else if (decision.created) plan.replayCreates.push(snapshot)
-      else plan.replayStubPatches.push({ id: intent.id, fields: decision.value })
+      else plan.replayStubPatches.push(stubPatch(intent, decision.value))
       continue
     }
     // DELETE-WINS, checked before anything else. A rename patch replayed over a
@@ -335,7 +385,7 @@ export function planDiagramStubReplay(input: DiagramStubReplayInput): DiagramStu
       plan.satisfied.push({ id: intent.id, revision: intent.revision })
       continue
     }
-    plan.replayStubPatches.push({ id: intent.id, fields: merged })
+    plan.replayStubPatches.push(stubPatch(intent, merged))
   }
   return plan
 }

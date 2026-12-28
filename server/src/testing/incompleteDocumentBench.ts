@@ -14,6 +14,7 @@
 
 /** One served workspace whose stored rows can be damaged, then server
  * restarts over the same database. */
+import { randomUUID } from 'node:crypto'
 import { expect, vi } from 'vitest'
 import * as A from '@automerge/automerge'
 import { Repo, type DocHandle } from '@automerge/automerge-repo'
@@ -23,7 +24,9 @@ import { loadedShort } from '../readModel/incompleteDocumentGuards.js'
 import { ensureReadModelSchema } from '../readModel/schema.js'
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from './isolatedSchema.js'
 
-export const key = { landscapeId: 'incomplete-holes', versionId: 'v1' }
+/** Its own for every test file: the workspace locks are advisory, so held for the whole database whatever the schema. A
+ * fixed name let one file's confirmation refuse another's (`unblockIncompleteDocument`, 2026-12-28). */
+export const key = { landscapeId: `incomplete-holes-${randomUUID().slice(0, 8)}`, versionId: 'v1' }
 export type Shard = { objects: Record<string, { id: string; name: string; type: string; description?: string }> }
 export type Meta = { note?: string; groups: Record<string, { id: string; name: string }>; objectShardUrls: string[]; connectionShardUrls: string[] }
 

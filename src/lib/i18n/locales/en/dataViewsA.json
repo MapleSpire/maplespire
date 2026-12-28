@@ -41,8 +41,7 @@
       "selectObject": "Select object…",
       "objectOfFocus": "Object of focus",
       "searchPlaceholder": "Search objects",
-      "noMatches": "No matches",
-      "group": "group"
+      "noMatches": "No matches"
     }
   }
 }

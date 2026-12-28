@@ -257,7 +257,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
      * its sample, before any tail work). */
     let sourceReadHook: (() => Promise<void>) | undefined
     const pool = hookedPool(database.pool, async (sql, values, proceed) => {
-      if (sourceReadHook && sql.includes('SELECT revision FROM read_model_static_document_queue')
+      if (sourceReadHook && sql.includes('SELECT revision, projected_revision FROM read_model_static_document_queue')
         && Array.isArray(values) && values[2] === oldHead.documentId) {
         const hook = sourceReadHook
         sourceReadHook = undefined
@@ -524,7 +524,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     let metaHeld = 0
     const metaResume = deferred()
     const pool = hookedPool(database.pool, async (sql, values, proceed) => {
-      if (holding && sql.includes('SELECT revision FROM read_model_static_document_queue')
+      if (holding && sql.includes('SELECT revision, projected_revision FROM read_model_static_document_queue')
         && Array.isArray(values) && values[2] === oldId) {
         holding = false
         ownersAtHold.push(...leaseOwners(oldId))
@@ -532,7 +532,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
         reached.resolve()
         await resume.promise
       }
-      if (holdMeta && sql.includes('SELECT revision FROM read_model_static_document_queue')
+      if (holdMeta && sql.includes('SELECT revision, projected_revision FROM read_model_static_document_queue')
         && Array.isArray(values) && values[2] === metaId) {
         holdMeta = false
         metaHeld += 1
@@ -1253,7 +1253,8 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     })
     await repo.flush()
     // (The current head, empty, stays owed: the next boot's recovery takes
-    // it — it is not the document under test.)
+    // it — it is not the document under test, but its pass reads the chain and
+    // may load the retired head first: see `holdCurrentHead`.)
     const ids = [meta, objectHead, retired].map((handle) => String(handle.documentId))
     projector = new StaticDeltaProjector(repo, database.pool, 250, 60_000, () => true, undefined, residency, undefined, undefined, 50, 100)
     await projector.start()
@@ -1273,7 +1274,22 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
     return String(retired.documentId)
   }
 
-  it('the static-pass epoch fence: an overlay pass fenced with its publish pending — its in-memory delta moved ahead — is waited for UNTIL it is undone: the next pass projects every key, none is left at the evicted pass\'s baseline', async () => {
+  /** The next boot's pass of the CURRENT connection head, held until released:
+   * it completes its chain itself (`materialiseOverlaySegments`), and when it
+   * ran before the ModelMeta pass's hydration, IT loaded the retired head — the
+   * hydration, the subject of these cases, found it resident. */
+  const holdCurrentHead = (retiredId: string) => {
+    const released = deferred()
+    const observed = projector as unknown as { project(descriptor: { documentId: string; kind: string }, handle: DocHandle<unknown>): Promise<void> }
+    const project = observed.project.bind(projector)
+    observed.project = async (descriptor, handle) => {
+      if (descriptor.kind === 'connection-overlay' && descriptor.documentId !== retiredId) await released.promise
+      return project(descriptor, handle)
+    }
+    return () => released.resolve()
+  }
+
+  it('an overlay pass fenced with its publish pending — its in-memory delta moved ahead — is waited for UNTIL it is undone: the next pass projects every key, none is left at the evicted pass\'s baseline', async () => {
     // The workspace's overlay state (segments, `effective`) is SHARED by the
     // passes of a head and moved by `updateStaticOverlaySegment` ahead of the
     // publish. A: o1 'A' → 'A2', moved in memory, its publish held inside its
@@ -1383,6 +1399,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
   it('the zero-watermark fixes (1): a retired head evicted inside the segment hydration\'s resolve is not attached (the dead handle would replace a live listener)', async () => {
     const retiredId = await retiredSegmentOnAFreshBoot()
     projector = new StaticDeltaProjector(repo, database.pool, 60_000, 60_000, () => true, undefined, residency, undefined, undefined, 50, 100)
+    const releaseCurrentHead = holdCurrentHead(retiredId)
     const plain = repo.find.bind(repo)
     const finding = repo as unknown as { find: (...args: unknown[]) => Promise<DocHandle<unknown>> }
     let dead: DocHandle<unknown> | undefined
@@ -1410,6 +1427,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
       // `start()` does not wait for the ModelMeta pass (only for its tail
       // work): under load the hydration came after it (6 runs in 30).
       await until('control: the hydration loaded the retired head', () => Boolean(dead))
+      releaseCurrentHead()
       await until('control: the ModelMeta pass (its hydration) settled', () =>
         (projector as unknown as { inFlightRuns: Set<unknown> }).inFlightRuns.size === 0)
       expect(caller, 'control: the find was the segment hydration\'s').toContain('hydrateOverlayDocuments')
@@ -1417,6 +1435,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
       // Mutant without the check: the dead handle is listened.
       expect(deadListened, 'the dead handle is not attached').toBe(false)
     } finally {
+      releaseCurrentHead()
       finding.find = plain as unknown as (...args: unknown[]) => Promise<DocHandle<unknown>>
     }
   }, 60_000)
@@ -1427,7 +1446,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
       let hold = true
       const gate = { reached: deferred(), release: deferred() }
       const pool = hookedPool(database.pool, async (sql, values, proceed) => {
-        if (hold && sql.includes('SELECT revision FROM read_model_static_document_queue') && Array.isArray(values) && values[2] === retiredId) {
+        if (hold && sql.includes('SELECT revision, projected_revision FROM read_model_static_document_queue') && Array.isArray(values) && values[2] === retiredId) {
           hold = false
           gate.reached.resolve()
           await gate.release.promise
@@ -1436,6 +1455,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
       })
       projector = new StaticDeltaProjector(repo, pool, 250, 60_000, () => true, undefined, residency, undefined, undefined, 50, 100)
       const starts = observePasses(retiredId)
+      const releaseCurrentHead = holdCurrentHead(retiredId)
       const load = loadStartsAPass(retiredId, mode, starts)
       const started = projector.start()
       try {
@@ -1448,6 +1468,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (A) — the old write head is never evict
           leaseOwners(retiredId).filter((owner) => owner.startsWith('static-recovery:')).length === 1, 3_000)
         expect(await residency.evict(retiredId), 'an idle eviction is refused under it').toBe(false)
       } finally {
+        releaseCurrentHead()
         gate.release.resolve()
         load.restore()
       }

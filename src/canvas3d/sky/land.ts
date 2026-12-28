@@ -106,6 +106,13 @@ vec4 outdoors(vec3 c, float s) {
   vec3 ray = vPlace - cameraPosition;
   float dist = length(ray);
   ray /= dist;
+  vec2 medium = mediumAt(s);
+  float value = dot(c, vec3(.25, .6, .15));
+  // Ochre wash with a dry-brush edge; icy blue on technical drawings.
+  vec3 wash = mix(vec3(.15,.081,.056), vec3(1.,.72,.37), value);
+  float edge = smoothstep(.15,.47, length(fwidth(value)));
+  c = mix(c, wash * (1. - edge * .66), medium.x * .65);
+  c = mix(c, vec3(.035,.26,.51) * (value + .22) + vec3(.38,.73,1.) * value, medium.y * .72);
   // Mist gathers at the foot of the slopes.
   float foot = smoothstep(${(seaLevel + 5).toFixed(2)}, ${(seaLevel + 0.4).toFixed(2)}, vPlace.y) * 0.6 * smoothstep(20.0, 34.0, length(vPlace.xz));
   return vec4(mix(haze(c, ray, dist, s), haze(tint(LIT, s), ray, dist, s), foot), 1.0);
@@ -286,6 +293,9 @@ function plantForest(relief: (x: number, z: number) => number, count: number, ma
 // title now float in the same air as the city.
 type Paint = [studio: string, neon: string, retro: string, light?: number];
 const paints = {
+  paper: ['#fff7e3', '#fff7e3', '#fff7e3', .18],
+  crease: ['#c67e43', '#c67e43', '#c67e43'],
+  blue: ['#0752ad', '#0752ad', '#0752ad', .16],
   wood: ['#ad7356', '#17192d', '#924f39'],
   rim: ['#e4b692', '#35365a', '#3abd8d'],
   ground: ['#e7d7bf', '#24223e', '#d2dcc6'],
@@ -325,6 +335,7 @@ void main() {
   vec4 style = manner(s);
   vec3 paint = vStudio * (1.0 - style.z - style.w) + vNeon * style.z + vRetro * style.w;
   vec3 n = normalize(vNormalWorld);
+  if (!gl_FrontFacing) n = -n;
   vec3 c = shine(paint, n, s);
   c += paint * vLight * (style.x * 0.9 + style.z * 1.4);
   gl_FragColor = outdoors(c, s);
@@ -344,6 +355,42 @@ function paint(geometry: THREE.BufferGeometry, name: keyof typeof paints) {
   }
   shape.setAttribute('aGlow', new THREE.BufferAttribute(new Float32Array(count).fill(light), 1));
   return shape;
+}
+
+// Folded from four faces, or suspended under an envelope. Both travel
+// through the landscape pass, behind the editable district and its labels.
+function aircraft(paper: boolean) {
+  const parts: THREE.BufferGeometry[] = [];
+  if (paper) {
+    const nose = [1.64, .18, 0];
+    for (const side of [-1, 1]) {
+      const fold = [-.89, .01, side * .14];
+      for (const [corner, ink] of [[[-1.09, .26, side * .94], 'paper'], [[-.83, -.39, 0], 'crease']] as const) {
+        const wing = new THREE.BufferGeometry();
+        wing.setAttribute('position', new THREE.Float32BufferAttribute([...nose, ...fold, ...corner], 3));
+        wing.computeVertexNormals();
+        parts.push(paint(wing, ink));
+      }
+    }
+    // A broken red pencil line in the wake.
+    for (let i = 0; i < 11; i++) {
+      const x = i * .33;
+      parts.push(paint(new THREE.BoxGeometry(.18, .032, .04).translate(-1.24 - x, -.17 - .16 * Math.sin(x), 0), 'maple'));
+    }
+  } else {
+    parts.push(paint(new THREE.SphereGeometry(1, 28, 16).scale(1.57, .62, .62), 'paper'));
+    parts.push(paint(new THREE.SphereGeometry(1, 24, 6, 0, Math.PI * 2, 1.41, .32).scale(1.59, .635, .635), 'blue'));
+    for (const x of [-.89, .89]) {
+      parts.push(paint(new THREE.TorusGeometry(.51, .021, 5, 28).rotateY(Math.PI / 2).translate(x, 0, 0), 'blue'));
+    }
+    for (const a of [0, Math.PI / 2]) {
+      const fin = new THREE.BoxGeometry(.47, 1.47, .074).rotateX(a).translate(-1.27, 0, 0);
+      parts.push(paint(fin, 'blue'));
+    }
+    parts.push(paint(new RoundedBoxGeometry(.78, .35, .46, 2, .08).translate(0, -.68, 0), 'blue'));
+    for (const x of [-.23, 0, .23]) parts.push(paint(new THREE.BoxGeometry(.125, .103, .475).translate(x, -.71, 0), 'lit'));
+  }
+  return mergeGeometries(parts);
 }
 
 function slab(w: number, h: number, r: number) {
@@ -542,6 +589,9 @@ export function createLand(shared: Record<string, THREE.IUniform>, { trees }: La
   wing.setAttribute('aBird', new THREE.InstancedBufferAttribute(new Float32Array(flock), 4));
   birds.frustumCulled = false;
   scene.add(birds);
+  const skin = make(toyVertex, toyFragment, THREE.DoubleSide);
+  const flyers = [new THREE.Mesh(aircraft(true), skin), new THREE.Mesh(aircraft(false), skin)];
+  scene.add(...flyers);
   const travel = new THREE.Vector3(), heading = new THREE.Vector3();
 
   function update({ time, camera, key, lights, retro, grow, still }: LandFrame) {
@@ -564,6 +614,20 @@ export function createLand(shared: Record<string, THREE.IUniform>, { trees }: La
     });
     arcs.forEach((arc, i) => { arc.visible = islands[i].link.value > 0.01; });
     near.visible = islands.some(({ group }, i) => group.visible || arcs[i].visible);
+    const medium: THREE.Vector4 = shared.uMedium.value;
+    const wave: THREE.Vector4 = shared.uWave.value;
+    flyers.forEach((body, i) => {
+      const phase = (time / (i ? 48 : 32) + (i ? .17 : .48)) % 1;
+      const x = THREE.MathUtils.lerp(-24, 24, phase);
+      body.position.copy(place(x, 3.35 + .62 * Math.sin(phase * 12), 11 + 2 * Math.cos(phase * 8)));
+      const pass = 1 - smoothstep(Math.hypot(body.position.x, body.position.z), wave.x - wave.y, wave.x);
+      const weight = THREE.MathUtils.lerp(medium.getComponent(i), medium.getComponent(i + 2), pass);
+      const size = grow * weight * smoothstep(Math.min(phase, 1 - phase), 0, .12);
+      body.visible = size > .01;
+      body.scale.setScalar(size * (i ? 1.16 : 1.08));
+      body.rotation.set(i ? 0 : -.33 + .19 * Math.sin(phase * 18), Math.PI / 4 + .27 * Math.sin(phase * 8),
+        (i ? .035 : .19) * Math.cos(phase * 12), 'YZX');
+    });
     // One crossing takes about a minute and a half.
     const f = (time / 88 + 0.3) % 1;
     travel.copy(place(THREE.MathUtils.lerp(78, -92, f), 10.5 + Math.sin(f * 9) * 0.8, 62 - f * 20));

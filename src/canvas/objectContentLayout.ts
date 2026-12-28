@@ -19,6 +19,8 @@ export interface ObjectContentLayoutInput {
   height: number
   /** Vertical adjustment calculated by the renderer for the available content. */
   contentTop?: number
+  /** The theme's largest title size: a taller title pushes the description down. */
+  titleSize?: number
 }
 
 export interface FittedObjectDescription {
@@ -42,6 +44,12 @@ interface FitObjectDescriptionInput {
 export const TYPE_BADGE_HEIGHT = 16
 export const TYPE_BADGE_BOTTOM_INSET = 4
 export const DESCRIPTION_TO_TYPE_BADGE_GAP = 5
+const TITLE_SIZE = 13
+
+/** Top of the description, from the top of the content: the 16 px row was made for a 13 px title. */
+export function descriptionTopOffset(titleSize = TITLE_SIZE): number {
+  return 54 + Math.max(0, titleSize - TITLE_SIZE)
+}
 
 function wrapMeasuredText(
   text: string,
@@ -121,13 +129,14 @@ export function objectContentLayout({
   width,
   height,
   contentTop = 0,
+  titleSize,
 }: ObjectContentLayoutInput) {
   const centerX = x + width / 2
   return {
     centerX,
     iconCenterY: y + 22 + contentTop,
     titleTopY: y + 38 + contentTop,
-    descriptionTopY: y + 54 + contentTop,
+    descriptionTopY: y + descriptionTopOffset(titleSize) + contentTop,
     typeBadgeTopY: y + height - TYPE_BADGE_HEIGHT - TYPE_BADGE_BOTTOM_INSET,
   }
 }
@@ -148,7 +157,7 @@ export function centeredObjectContentTop({
   const blockTop = 12
   const lineHeight = Math.round(descriptionSize * 1.15)
   const blockBottom = descriptionLines > 0
-    ? 54 + descriptionLines * lineHeight
+    ? descriptionTopOffset(titleSize) + descriptionLines * lineHeight
     : 38 + titleSize
   const usableHeight = height - 10 - (hasBadge ? TYPE_BADGE_HEIGHT + TYPE_BADGE_BOTTOM_INSET + 8 : 12)
   return Math.max(0, Math.round((usableHeight - (blockBottom - blockTop)) / 2) - 2)

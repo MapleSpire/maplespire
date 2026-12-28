@@ -164,6 +164,24 @@ export class LocalDiagramEdits {
     }
   }
 
+  /** These member gestures are written by the member replay, not by the
+   * registry pass. A list owed whole (a creation) stays owed. */
+  leaveMembers(id: string, gestures: ReadonlyArray<{ readonly list: DiagramMetaStoreField; readonly id: string; readonly present: boolean }>): void {
+    const elements = this.elements.get(id)
+    for (const gesture of gestures) {
+      const marks = elements?.get(gesture.list)
+      if (marks?.get(gesture.id)?.present !== gesture.present) continue
+      const rest = new Map(marks)
+      rest.delete(gesture.id)
+      if (rest.size > 0) elements!.set(gesture.list, rest)
+      else {
+        elements!.delete(gesture.list)
+        this.owed.get(id)?.delete(gesture.list)
+      }
+    }
+    if (this.owed.get(id)?.size === 0) this.expressed(id)
+  }
+
   /** The registry no longer lists the id: the removal is done (it was
    * removed here, or a COMPLETE registry does not hold it). */
   removalExpressed(id: string): void {

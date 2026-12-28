@@ -40,14 +40,19 @@ export default defineConfig({
     //    6        65.0 s    22 s                 88 s
     //
     // 16 matches the default's wall clock while cutting cumulative import cost
-    // 3x and collapsing the tail. `min` and not a percentage, so it does not
-    // bite on a 2-4 core CI runner.
+    // 3x and collapsing the tail.
+    //
+    // 16 on a 12-core machine too, i.e. MORE workers than cores: the bridge
+    // suites mostly wait on real timers. Measured 2026-12-27 on 12 cores, full
+    // suite, both green: 11 workers 296 s, 16 workers 226 s, for the same CPU
+    // time (502 s and 509 s). Fewer cores keep one worker per spare core: nothing
+    // was measured there, and a 2-4 core CI runner must not be over-subscribed.
     //
     // Making the import cheaper is not an option: pre-bundling
     // `@automerge/automerge-repo` through `deps.optimizer.ssr` emits a chunk whose
     // CJS interop references `__dirname`, so the module cannot load at all (same
     // family as `optimizeDeps.exclude` in `vite.config.ts`).
-    maxWorkers: Math.min(16, Math.max(1, availableParallelism() - 1)),
+    maxWorkers: availableParallelism() >= 12 ? 16 : Math.max(1, availableParallelism() - 1),
     // GIVE-UP bound, not a performance target. A few tests must build the
     // Automerge module graph INSIDE the test body (e.g. `repoEnvironment` asserts
     // `globalThis.indexedDB` is undefined before importing; `bridgeNetworkRoute`

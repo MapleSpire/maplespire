@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { C4Type } from '../../types'
+import { defaultSkin } from '../../themes/default/light'
 import type { FrameSnapshot, SnapshotConnection, WorkerToHost } from './snapshot'
 
 /**
@@ -22,6 +23,12 @@ import type { FrameSnapshot, SnapshotConnection, WorkerToHost } from './snapshot
  * failure/timeout/unsupported so the UI can fall back gracefully.
  */
 
+const SAMPLE_CARD = {
+  fill: defaultSkin.objects.app.fill,
+  stroke: defaultSkin.objects.app.stroke,
+  strokeWidth: defaultSkin.objects.app.strokeWidth,
+}
+
 function sampleConnection(id: string, fx: number, fy: number, tx: number, ty: number): SnapshotConnection {
   const cp1x = fx + (tx - fx) * 0.5
   const cp2x = fx + (tx - fx) * 0.5
@@ -30,22 +37,26 @@ function sampleConnection(id: string, fx: number, fy: number, tx: number, ty: nu
     fromX: fx, fromY: fy, cp1x, cp1y: fy, cp2x, cp2y: ty, toX: tx, toY: ty,
     fromEdgeX: fx, fromEdgeY: fy, toEdgeX: tx, toEdgeY: ty,
     hovered: false, highlighted: false, alpha: 1,
+    stroke: defaultSkin.connections.normal, strokeWidth: defaultSkin.connections.strokeWidth,
   }
 }
 
 /** A small User → API → DB scene (with a group) laid out to fit the thumbnail. */
 function buildSampleSnapshot(width: number, height: number, dpr: number, bg: string): FrameSnapshot {
   const objects = [
-    { id: 'a', type: 'actor' as C4Type, name: 'User', x: 0, y: 34, w: 84, h: 56, cornerRadius: 8, selected: false, hovered: false, external: false, alpha: 1 },
-    { id: 'b', type: 'system' as C4Type, name: 'API', x: 150, y: 20, w: 100, h: 64, cornerRadius: 8, selected: false, hovered: false, external: false, alpha: 1 },
-    { id: 'c', type: 'store' as C4Type, name: 'DB', x: 312, y: 32, w: 84, h: 56, cornerRadius: 8, selected: false, hovered: false, external: false, alpha: 1 },
+    { id: 'a', type: 'actor' as C4Type, name: 'User', x: 0, y: 34, w: 84, h: 56, cornerRadius: 8, selected: false, hovered: false, external: false, alpha: 1, ...SAMPLE_CARD },
+    { id: 'b', type: 'system' as C4Type, name: 'API', x: 150, y: 20, w: 100, h: 64, cornerRadius: 8, selected: false, hovered: false, external: false, alpha: 1, ...SAMPLE_CARD },
+    { id: 'c', type: 'store' as C4Type, name: 'DB', x: 312, y: 32, w: 84, h: 56, cornerRadius: 8, selected: false, hovered: false, external: false, alpha: 1, ...SAMPLE_CARD },
   ]
   const connections = [
     sampleConnection('ab', 84, 62, 150, 52),
     sampleConnection('bc', 250, 52, 312, 60),
   ]
   const groups = [
-    { id: 'g', isParentWrapper: false, x: -14, y: 6, w: 424, h: 96, cornerRadius: 12, selected: false },
+    { id: 'g', isParentWrapper: false, x: -14, y: 6, w: 424, h: 96, cornerRadius: 12, selected: false,
+      fill: '#F1F5F9', stroke: defaultSkin.groups.navColor,
+      fillAlpha: defaultSkin.groups.standardFillAlpha, strokeAlpha: defaultSkin.groups.standardStrokeAlpha,
+      strokeWidth: 0, customColors: false },
   ]
   // World content box, fit + center into the thumbnail.
   const cMinX = -14, cMaxX = 410, cMinY = 6, cMaxY = 102
@@ -61,6 +72,8 @@ function buildSampleSnapshot(width: number, height: number, dpr: number, bg: str
     canvas: { width, height },
     timeMs: 0,
     fastMode: false,
+    animationsEnabled: true,
+    showGrid: true,
     bg,
     objects,
     groups,

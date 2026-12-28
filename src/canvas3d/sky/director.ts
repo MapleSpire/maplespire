@@ -27,6 +27,10 @@ const lights: Record<Hour, Light> = {
   night: { sky: [34, 30], key: [-52, 52] },
   neon: { sky: [4, 7], key: [-58, 48] },
   retro: { sky: [3, 6], key: [-84, 48] },
+  sketch: { sky: [-29, 12], key: [-69, 44] },
+  graphite: { sky: [26, 18], key: [-59, 48] },
+  atlas: { sky: [31, 29], key: [-85, 50] },
+  blueprint: { sky: [-36, 24], key: [-63, 44] },
   arcade: { sky: [3, 6], key: [-70, 46] },
 };
 
@@ -41,7 +45,8 @@ function translate(theme: number, hours: Parts, dark: boolean): Parts {
   if (theme === 0) return page;
   const total = page.reduce((sum, { weight }) => sum + weight, 0) || 1;
   const night = page.reduce((sum, { hour, weight }) => sum + weight * (hour === 'night' ? 1 : hour === 'dusk' ? 0.7 : 0), 0) / total;
-  return [{ hour: 'retro', weight: 1 - night }, { hour: 'arcade', weight: night }];
+  const pair: [Hour, Hour] = theme === 3 ? ['sketch', 'graphite'] : theme === 4 ? ['atlas', 'blueprint'] : ['retro', 'arcade'];
+  return [{ hour: pair[0], weight: 1 - night }, { hour: pair[1], weight: night }];
 }
 
 const introLength = 3.3, waveLength = 2.3;

@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { beforeEach, describe, expect, it } from 'vitest'
-import { useAutomergeStatus } from './automergeStatusStore'
+import { isWorkspaceOpen, openingPhase, useAutomergeStatus } from './automergeStatusStore'
 
 describe('automerge diagram readiness', () => {
   beforeEach(() => {
@@ -22,6 +22,9 @@ describe('automerge diagram readiness', () => {
       ready: false,
       visualReady: false,
       editReady: false,
+      projectedWorkspace: null,
+      openingFailed: false,
+      openingStalled: false,
       error: null,
       bootFallbackActive: false,
     })
@@ -69,5 +72,77 @@ describe('automerge diagram readiness', () => {
 
     useAutomergeStatus.getState().beginWorkspaceSwitch()
     expect(useAutomergeStatus.getState().bootFallbackActive).toBe(false)
+  })
+})
+
+describe('is the workspace open?', () => {
+  const store = () => useAutomergeStatus.getState()
+  const phase = () => openingPhase(store())
+  beforeEach(() => store().beginWorkspaceSwitch())
+
+  it('not until the projection, whatever the connection says meanwhile', () => {
+    expect(phase()).toBe('opening')
+    for (const status of ['offline', 'connecting', 'saving', 'ready'] as const) {
+      store().setStatus(status)
+      expect(phase()).toBe('opening')
+      expect(isWorkspaceOpen()).toBe(false)
+    }
+    store().markWorkspaceProjected('l1/v1')
+    expect(phase()).toBe('open')
+    expect(isWorkspaceOpen()).toBe(true)
+  })
+
+  it('a failure stays one through the statuses that follow it, until the workspace opens after all', () => {
+    store().setStatus('error', 'no answer', 'server-unreachable')
+    for (const status of ['offline', 'saving', 'connecting', 'ready'] as const) {
+      store().setStatus(status)
+      expect(phase()).toBe('failed')
+      expect(isWorkspaceOpen()).toBe(false)
+    }
+    store().markWorkspaceProjected('l1/v1')
+    expect(phase()).toBe('open')
+  })
+
+  it('an opening without an answer is stalled, and still opens or fails', () => {
+    useAutomergeStatus.setState({ openingStalled: true })
+    expect(phase()).toBe('stalled')
+    store().setStatus('error')
+    expect(phase()).toBe('failed')
+    store().markWorkspaceProjected('l1/v1')
+    expect(phase()).toBe('open')
+  })
+
+  it('an outage once open closes nothing, and an error then is no failed opening', () => {
+    store().markWorkspaceProjected('l1/v1')
+    for (const status of ['offline', 'connecting', 'error', 'saving'] as const) {
+      store().setStatus(status)
+      expect(phase()).toBe('open')
+    }
+    store().clearWorkspaceProjection()
+    expect(phase()).toBe('opening')
+  })
+
+  it.each(['beginWorkspaceSwitch', 'clearWorkspaceProjection'] as const)('%s starts another opening', (next) => {
+    store().setStatus('error')
+    store().markEditReady()
+    useAutomergeStatus.setState({ openingStalled: true })
+    store()[next]()
+    expect(phase()).toBe('opening')
+    // The canvas edits on `editReady`: no bridge listens to it either.
+    expect(store().editReady).toBe(false)
+  })
+
+  it('a failed opening closes the canvas too, even after `markEditReady`; losing the network once open does not', () => {
+    const { beginWorkspaceSwitch, markEditReady, markWorkspaceProjected, setStatus } = useAutomergeStatus.getState()
+    beginWorkspaceSwitch()
+    markEditReady()
+    setStatus('error')
+    expect(useAutomergeStatus.getState().editReady).toBe(false)
+
+    beginWorkspaceSwitch()
+    markEditReady()
+    markWorkspaceProjected('l1/v1')
+    setStatus('error')
+    expect(useAutomergeStatus.getState().editReady).toBe(true)
   })
 })

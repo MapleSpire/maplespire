@@ -39,6 +39,8 @@ uniform vec3 uFrom[TINTS];
 uniform vec3 uTo[TINTS];
 uniform vec4 uStyleFrom; // night, stars, neon, retro
 uniform vec4 uStyleTo;
+uniform vec4 uMedium; // paper and blueprint, before and after the front
+vec2 mediumAt(float s) { return mix(uMedium.xy, uMedium.zw, s); }
 uniform vec4 uWave; // radius, width, light, unused
 float swept(float r) { return 1.0 - smoothstep(uWave.x - uWave.y, uWave.x, r); }
 vec3 tint(int i, float s) { return mix(uFrom[i], uTo[i], s); }
@@ -249,11 +251,20 @@ vec3 sky(vec3 rd, float s) {
     c += veil * curtain * rays * style.x * (0.16 + 0.42 * style.z);
   }
   if (uLevels.y > 0.0) {
-    float a = acos(clamp(dot(rd, uDisc), -1.0, 1.0));
+    vec2 medium = mediumAt(s);
+    float kind = medium.x + medium.y;
+    vec3 centre = normalize(mix(uDisc, uSun, kind));
+    float a = acos(clamp(dot(rd, centre), -1.0, 1.0));
     float cut = (rd.y - uDisc.y) / 0.115;
     float gaps = smoothstep(0.16, 0.24, fract(cut * 4.5) + step(0.12, cut));
     float disc = smoothstep(0.118, 0.113, a) * gaps * uLevels.y;
     vec3 fire = mix(tint(ACCENT, s), vec3(1.0, 0.86, 0.42), smoothstep(-0.9, 0.9, cut));
+    // Keep the slats exclusive to the arcade sun. The notebook has a
+    // solid print and the blueprint a thin compass ring.
+    float printDisc = 1.0 - smoothstep(.067, .069, a);
+    float ring = 1.0 - smoothstep(.0007, .0023, abs(a - .087));
+    disc = mix(disc, printDisc * .88 + medium.y * ring * .62, kind);
+    fire = mix(fire, mix(tint(HALO, s), tint(SUN, s), .62), kind);
     c = mix(c, fire * 1.25, disc);
     c += tint(HALO, s) * uLevels.y * 0.3 * exp(-max(a - 0.11, 0.0) * 6.0);
   }
@@ -468,6 +479,26 @@ uniform vec4 uFinish; // bloom, vignette, aberration, grain
 uniform vec3 uPage;
 uniform float uTime, uWorld;
 
+// Sample only the model, so labels painted on roofs stay as crisp as the
+// scenery. No additional render target, and no reads for the other skins.
+vec3 pencil(vec3 shown, vec4 city, vec2 px, float open) {
+  if (max(uMedium.x, uMedium.z) <= 0.0) return shown;
+  float paper = mediumAt(swept(length((vUv - 0.5) * vec2(uSize.x / uSize.y, 1.0)) * 18.0)).x;
+  vec2 texel = 1.0 / vec2(textureSize(tCity, 0));
+  float tooth = grain(floor(px * 1.32)) - 0.5;
+  float shade = dot(shown, vec3(.24, .64, .12));
+  float hatch = smoothstep(.58, .99, sin((px.x + px.y * .81 + tooth * .63) * 1.52));
+  float lines = hatch * (1.0 - smoothstep(.32, .74, shade)) * .14;
+  if (city.a > .01) {
+    vec2 delta = texel * (1.08 + tooth * .55);
+    vec4 dx = texture(tCity, vUv + vec2(delta.x, 0.)) - texture(tCity, vUv - vec2(delta.x, 0.));
+    vec4 dy = texture(tCity, vUv + vec2(0., delta.y)) - texture(tCity, vUv - vec2(0., delta.y));
+    float edge = dot(dx, dx) + dot(dy, dy);
+    lines += smoothstep(.06, .72, edge) * (.43 + .18 * tooth) * city.a;
+  }
+  return mix(shown, mix(shown, vec3(.135, .08, .055), lines) + tooth * .052, paper * max(open, city.a));
+}
+
 float veil(vec2 p) {
   float broad = textureLod(tTile, p * 0.2 + vec2(uTime * 0.0036, -uTime * 0.0021), 2.5).a;
   float puffs = textureLod(tTile, p * 0.55 - vec2(uTime * 0.0052, 0.0), 1.0).r;
@@ -506,6 +537,7 @@ void main() {
   vec3 under = mix(uPage, world, open);
   vec3 glow = texture(tBloom, vUv).rgb * uFinish.x;
   vec3 shown = encode(city.rgb + under * (1.0 - city.a) + glow);
+  shown = pencil(shown, city, px, open);
   float noise = (grain(gl_FragCoord.xy + fract(uTime) * 61.0) - 0.5) * uFinish.w;
   color = vec4(max(shown + noise * max(open, city.a), 0.0), 1.0);
 }

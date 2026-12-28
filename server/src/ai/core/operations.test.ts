@@ -410,6 +410,20 @@ describe.skipIf(!TEST_DATABASE_URL)('a repeated creation (live Postgres)', () =>
       for (const written of [operationId, 'Shop', 'Buyer', 'Sales', 'containers', 'created']) expect(all).not.toContain(written)
     })
 
+    it('whose authentication tag was shortened are refused for that, and the operation does not run again', async () => {
+      const { ctx, landscapeId } = await open()
+      const body = vi.fn(async () => ({ by: 'first' }))
+      const run = () => runOperation(ctx(), 'create_domain', { operationId: 'cut', name: 'Same' }, body)
+      await run()
+      expect(await run(), 'control: the whole row is read back').toEqual({ by: 'first', replayed: true })
+      // 12 bytes of nonce, then 4 of the 16 bytes of the tag: a length Node accepts unless told otherwise.
+      const { rowCount } = await db.pool.query(
+        'UPDATE ai_operations SET outcome = substring(outcome FROM 1 FOR 16) WHERE landscape_id = $1', [landscapeId])
+      expect(rowCount).toBe(1)
+      await expect(run()).rejects.toThrow(/Invalid authentication tag length/)
+      expect(body).toHaveBeenCalledTimes(1)
+    })
+
     it('are pruned by bounded batches, and two cells at once share the work', async () => {
       const landscapeId = randomUUID()
       await insert(landscapeId, 250, 8)

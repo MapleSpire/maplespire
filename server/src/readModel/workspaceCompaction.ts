@@ -15,7 +15,7 @@
 import { incompleteDocumentsOf, noteRefusedMaintenance } from './incompleteDocumentGuards.js'
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
 import type { DocHandle, Repo } from '@automerge/automerge-repo'
-import type { Doc } from '@automerge/automerge'
+import type { Doc, Heads } from '@automerge/automerge'
 import type { SnapshotCompactionOutcome } from '../automergeStorage.js'
 import type { BaseShardStorageCompactionMode } from './baseShardStorageCompactionConfig.js'
 import type { PoolClient } from 'pg'
@@ -55,6 +55,7 @@ import { fencedOn, runModelEpochStep, type ModelEpochStepDeps, type ModelEpochSt
 import { forwardModelEpochLateWrites, type ForwarderReport } from './modelEpochForwarder.js'
 import { modelEpochForwardPending, modelEpochRowsExist } from './modelEpochStore.js'
 import { d75DecisionReads, overlayClearScanStore, rematerializeGraceMsFromEnv } from './overlayClearRematerialize.js'
+import { repairBeforeFold } from '../maintenance/duplicateShardRepair.js'
 
 /**
  * The overlay compaction pass for ONE workspace.
@@ -257,6 +258,11 @@ export type WorkspaceCompactionSkip =
    * it names documents this pass would fold and clear. Nothing was detached
    * or written; the journal is finished by the next forwarder run. */
   | 'epoch_forward_pending'
+  /** An element is held twice with other values, and what the older
+   * copy alone holds is not all joined or offered yet
+   * (`maintenance/duplicateShardRepair.ts`): the fold would erase it. Nothing
+   * was detached or folded; the next window tries again. */
+  | 'duplicate_repair_pending'
 
 /** How the pass left the workspace's listeners. `skipped_*` is not a failure —
  *  it is the fact that the read plane is now DETACHED and this pass did not put
@@ -627,6 +633,23 @@ export async function runWorkspaceCompaction(
         warn('[compaction] skipped: a model epoch forward journal is open; nothing was detached or written')
         return { ...NOTHING, skippedReason: 'epoch_forward_pending' }
       }
+      // GUARD (h). After the forwarder, which can write in either copy.
+      let unrepaired: string[]
+      const repairedAt = new Map<string, Heads>()
+      try {
+        const repairStartedAt = Date.now()
+        const repaired = await repairBeforeFold({
+          repo: deps.repo, rootUrl: deps.rootUrl, workspace: key, db: deps.db,
+          fenced: fencedOn(clients.object, key, fenceHolder),
+          mayWrite: () => !deps.isShuttingDown() && deps.ownership.owns(key), everyBase: true, readAt: repairedAt,
+        })
+        unrepaired = repaired.unread
+        const ms = Date.now() - repairStartedAt
+        if (repaired.merged + repaired.offered > 0 || ms > 10_000) log(JSON.stringify({ event: 'compaction.duplicates_repaired', landscapeId: key.landscapeId, versionId: key.versionId, ms, ...repaired }))
+      } catch (error) {
+        warn(`[compaction] skipped: the elements held twice could not all be repaired; nothing was detached or folded: ${error instanceof Error ? error.message : String(error)}`)
+        return { ...NOTHING, skippedReason: 'duplicate_repair_pending' }
+      }
       // Detach listeners before compaction writes. The restart's cold build
       // re-derives the authoritative read model afterwards. The flag BEFORE
       // the call: it tracks "release was called", so a release that throws
@@ -636,9 +659,9 @@ export async function runWorkspaceCompaction(
       // The rotated heads and overflow shards are claimed at write.
       // `mode: 'apply'` is stated, not defaulted — this is the call site that
       // rewrites base shards.
-      const incomplete = await incompleteDocumentsOf(deps.db, key)
+      const incomplete = new Set([...await incompleteDocumentsOf(deps.db, key), ...unrepaired.map((url) => url.slice('automerge:'.length))])
       const folded = await compactOverlay(deps.repo, deps.rootUrl, {
-        incomplete,
+        incomplete, repairedAt,
         workspace: key, mode: 'apply', stillSafeToWrite: stillOwnedAndOrdinary,
         // where each segment's rematerialization scan stopped.
         clearScans: overlayClearScanStore(deps.db, key),
@@ -720,6 +743,7 @@ export async function runWorkspaceCompaction(
   if (result.skippedReason === 'overlay_rotation_lock_contended') return { result, reattach }
   if (result.skippedReason === 'epoch_forward_pending') return forwarded ? { result, reattach, forwarded } : { result, reattach }
   if (result.skippedReason === 'foreign_projector_instance') return { result, reattach }
+  if (result.skippedReason === 'duplicate_repair_pending') return forwarded ? { result, reattach, forwarded } : { result, reattach }
   if (result.skippedReason === 'ownership_lost_mid_fold') {
     warn('[compaction] aborted mid-fold: ownership or ordinariness was lost after the shards were resolved')
     return { result, reattach }

@@ -15,8 +15,11 @@
 import { Maximize2 } from 'lucide-react'
 import { useState, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
+import { cn } from '../../lib/utils'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
+import { isWorkspaceOpen } from '../../stores/automergeStatusStore'
+import { OPENING_LOCK_STYLE, useOpeningLock } from '../common/openingLock'
 import { getModelQuery } from '../../lib/modelQuery'
 import { useModelIndexVersion } from '../../lib/modelQuery/indexSync'
 import { emptyRelatedDiagrams } from '../../lib/modelQuery/relatedDiagrams'
@@ -53,6 +56,7 @@ export function ExpandMenu({ object, x, y, onClose }: ExpandMenuProps) {
   const currentDiagramId = useModelStore((s) => s.currentDiagramId)
   const indexVersion = useModelIndexVersion((s) => s.version)
   const addDiagram = useModelStore((s) => s.addDiagram)
+  const { locked, hint } = useOpeningLock()
   const addGroup = useModelStore((s) => s.addGroup)
   const addGroupToDiagram = useModelStore((s) => s.addGroupToDiagram)
   const setCurrentDiagram = useModelStore((s) => s.setCurrentDiagram)
@@ -164,6 +168,7 @@ export function ExpandMenu({ object, x, y, onClose }: ExpandMenuProps) {
   }
 
   const handleCreateDiagram = () => {
+    if (!isWorkspaceOpen()) return
     const name = newDiagramName.trim() || t('diagramChrome.expandMenu.defaultDiagramName', { name: object.name })
     const type = object.type === 'system' ? 'container' : object.type === 'app' ? 'component' : 'component'
 
@@ -249,7 +254,9 @@ export function ExpandMenu({ object, x, y, onClose }: ExpandMenuProps) {
         <button
           data-testid="expand-create-open"
           onClick={() => setShowCreateForm(true)}
-          className="w-full flex items-center justify-center gap-1.5 px-3 py-2 bg-surface-50 hover:bg-surface-200 border border-line rounded-lg text-[12px] text-fg-secondary font-medium transition-colors"
+          disabled={locked}
+          title={hint}
+          className="w-full flex items-center justify-center gap-1.5 px-3 py-2 bg-surface-50 hover:bg-surface-200 border border-line rounded-lg text-[12px] text-fg-secondary font-medium transition-colors disabled:cursor-wait disabled:opacity-40"
         >
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
             <line x1="6" y1="2" x2="6" y2="10" />
@@ -384,7 +391,9 @@ export function ExpandMenu({ object, x, y, onClose }: ExpandMenuProps) {
             <button
               data-testid="expand-create-submit"
               onClick={handleCreateDiagram}
-              className="px-2 py-1 bg-accent text-accent-text text-[11px] font-medium rounded-md hover:bg-accent-hover transition-colors"
+              disabled={locked}
+              title={hint}
+              className={cn('px-2 py-1 bg-accent text-accent-text text-[11px] font-medium rounded-md hover:bg-accent-hover transition-colors', OPENING_LOCK_STYLE)}
             >
               {t('diagramChrome.expandMenu.create')}
             </button>
@@ -393,7 +402,9 @@ export function ExpandMenu({ object, x, y, onClose }: ExpandMenuProps) {
           <button
             data-testid="expand-create-open"
             onClick={() => setShowCreateForm(true)}
-            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 bg-surface-50 hover:bg-surface-200 border border-line rounded-lg text-[12px] text-fg-secondary font-medium transition-colors"
+            disabled={locked}
+            title={hint}
+            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 bg-surface-50 hover:bg-surface-200 border border-line rounded-lg text-[12px] text-fg-secondary font-medium transition-colors disabled:cursor-wait disabled:opacity-40"
           >
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
               <line x1="6" y1="2" x2="6" y2="10" />

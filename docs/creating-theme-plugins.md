@@ -17,8 +17,9 @@ publishes it to the gallery.
 - **Community themes run sandboxed.** Your code executes in a hardened Web
   Worker that draws to an overlay canvas. It has **no access** to the network
   (`fetch`/`WebSocket`/…), storage (`localStorage`/`indexedDB`), the DOM, or
-  other tabs — those are removed before your code runs. If a theme hangs or
-  throws, a watchdog disables it and the canvas reverts to the default theme.
+  other tabs — those are removed before your code runs. If a theme hangs once
+  it is running, a watchdog disables it and the canvas reverts to the default theme. A hook that
+  throws is skipped for that item; a `save()` it left open still affects what follows.
   The only thing you can do is draw.
 
 That means: be self‑contained, keep each frame cheap, and don't expect to load
@@ -66,7 +67,7 @@ each **seam**. Implement only the ones you need.
 | `connectionLine` | world | connection curves |
 | `object` | world | the object boxes |
 | `connectionOverlay` | world | arrowheads / anchors on top of lines |
-| `selection` | world | per‑item decoration drawn after content (e.g. brackets) |
+| `selection` | world | decoration drawn right after each group and each object, selected or not: test `a.target.state.selected` |
 | `screenOverlay` | screen | a screen‑space overlay on top (e.g. scan lines) |
 
 Each hook has a **mode**:
@@ -83,6 +84,10 @@ object: {
 }
 ```
 
+> A community theme draws on an overlay **above** the canvas. `'post'` therefore
+> also covers the engine's text and icons, and `'pre'` cannot go underneath: it
+> behaves like `'post'`.
+>
 > In a community theme, a `replace` hook makes the engine suppress its own base
 > primitive so your overlay owns those pixels. World‑space hooks are drawn with
 > the live pan/zoom already applied — use world coordinates from `a`.
@@ -133,6 +138,7 @@ ctx.rng(seedKey) // deterministic PRNG factory (stable per key)
 a.id; a.type; a.name
 a.geom   // { x, y, w, h, cornerRadius, cx, cy }
 a.state  // { selected, hovered, external, ... }
+a.fill; a.stroke; a.strokeWidth // as the engine resolved them (state applied)
 ```
 
 `connectionLine` / `connectionOverlay` — `a`:
@@ -142,15 +148,23 @@ a.from   // source object edge point  { x, y }
 a.to     // target object edge point  { x, y }  ← put arrowheads here
 a.bezierAt(t) // point on the curve, t in [0,1]
 a.state  // { hovered, highlighted, ... }
+a.stroke; a.strokeWidth
 ```
 
-`group` — `a`: `a.geom` (`x,y,w,h,cornerRadius`), `a.isParentWrapper`, `a.state`.
+`group` — `a`: `a.geom` (`x,y,w,h,cornerRadius`), `a.isParentWrapper`, `a.state`,
+`a.fill`, `a.stroke`, `a.fillAlpha`, `a.strokeAlpha`, `a.strokeWidth` (0 = your own width),
+`a.customColors`.
+
+`selection` — `a.target`: the same `a` the `group` or `object` hook received.
 
 ---
 
 ## Animation
 
-Return per‑frame values from `animate(timeMs)`; they appear on `ctx.anim`. Keep
+Return per‑frame values from `animate(timeMs)`; they appear on `ctx.anim`. When the
+diagram's animations are turned off, the 2D canvas does not call `animate`, `ctx.anim`
+is empty and `ctx.timeMs` only moves when something else redraws the canvas: always
+give a fallback (`?? 1`), and animate from `ctx.anim` rather than `ctx.timeMs`. Keep
 `isAnimating()` honest so the canvas can idle when nothing moves.
 
 ```ts
@@ -237,3 +251,28 @@ export default defineTheme({
 - [ ] Heavy passes guarded by `if (ctx.fastMode) return`
 - [ ] Arrowheads drawn at `a.to`
 - [ ] Looks right in the editor's live preview before publishing
+
+---
+
+## Built-in themes
+
+A built-in theme is one folder, `src/themes/<id>/`, and one line in
+`src/themes/registry.ts`:
+
+| File | Holds |
+|---|---|
+| `index.ts` | The `Theme`: `plugin`, `light` and `dark`. |
+| `light.ts`, `dark.ts` | The two looks (`SkinConfig`): 2D colors and the 3D board (`three`). `three.board` picks the cards, town, cables and plants the 3D engine draws (`src/canvas3d/boardStyle.ts`); the engine never asks for a theme by name. Built-in themes only: a community theme loses it when it is installed. With `home: 'sky'` the district draws the ground, the sky and the buildings: floor colors, backgrounds, `object3d` and `floor3d` would have no effect. |
+| `plugin.ts` | The hooks, 2D (`object`, `group`, …) and 3D (`object3d`, `floor3d`). Leave it out when the looks are enough. |
+
+To retire a theme, delete its folder and its line; `npm run build` and
+`npm test` then list the few tests that used it as an example. Diagrams that use it show the
+default theme. A theme never imports another one; what several share is in
+`src/themes/shared.ts`. `src/themes/registry.test.ts` checks all of this.
+
+The rest of the app never names a theme, except the default one: to draw
+something only one theme has, add a field to `SkinConfig` or `three.board` and
+read that. `src/themes/isolation.test.ts` refuses a name anywhere else in `src/`.
+
+Community themes are installed, removed and restored only by
+`src/themes/community.ts`.

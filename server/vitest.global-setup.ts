@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import pg from 'pg'
+import { describeConnectionPeak, watchConnections } from './src/testing/connectionCeiling.js'
 
 /**
  * Build the schema ONCE before any test worker runs — test files execute in
@@ -31,7 +32,7 @@ import pg from 'pg'
  * fresh one (what CI gets) the read-model SQL fails because it reads, e.g., the
  * tags tables directly.
  */
-export default async function setup(): Promise<void> {
+export default async function setup(): Promise<void | (() => Promise<void>)> {
   const url = process.env.DATABASE_URL ?? 'postgres://maplespire:maplespire@localhost:5432/maplespire'
   const probe = new pg.Pool({ connectionString: url, max: 1, connectionTimeoutMillis: 3000 })
   let reachable = false
@@ -59,5 +60,14 @@ export default async function setup(): Promise<void> {
     await runMigrations(pool, schemaMigrations(pool), { appliedBy: 'vitest', log: () => {} })
   } finally {
     await pool.end().catch(() => {})
+  }
+
+  // Before the first test: once PostgreSQL is full, nobody can connect to say so.
+  const watch = await watchConnections(url)
+  return async () => {
+    const { full, line } = describeConnectionPeak(await watch.stop())
+    // A throw here is printed and the run still exits 0 (vitest 4.1.12).
+    if (full) process.exitCode = 1
+    console[full ? 'error' : 'log'](line)
   }
 }

@@ -307,6 +307,7 @@ import {
   type MaintenanceJobName,
   type MaintenanceRunResult,
 } from './maintenance/coordinator.js'
+import { serverBuildStamp } from './runtime/serverBuildStamp.js'
 import {
   RedisRuntime,
   RedisUnavailableError,
@@ -394,6 +395,7 @@ import { cachedHandles, findReadyDocument } from './automergeRepoCompat.js'
 import { assertWorkspaceSetParity } from './maintenance/workspaceSetParity.js'
 import { singleFlight } from './maintenance/singleFlight.js'
 import { createProcessExclusion } from './maintenance/processExclusion.js'
+import { createDuplicateShardSweepTick, DUPLICATE_SHARD_SWEEP_INTERVAL_MS } from './maintenance/duplicateShardSweep.js'
 import { classifyWorkspaceRefusal } from './syncCells/workspaceRefusal.js'
 
 /** Upper bound on one mint request. Small on purpose: the offline reserve this
@@ -627,9 +629,13 @@ app.use(createWorkspaceHttpRouting({
 
 const announcedCellId = configuredCellId()
 
+const announcedBuild = serverBuildStamp()
+
 // Health check. `cellId`: the routers' probes compare it (`syncCells/routerCellPool.ts`).
+// `build`: open tabs compare it between cells before they announce a new version
+// (`src/lib/version/versionWatch.ts`); null when the server runs from its sources.
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', cellId: announcedCellId, timestamp: new Date().toISOString() })
+  res.json({ status: 'ok', cellId: announcedCellId, build: announcedBuild, timestamp: new Date().toISOString() })
 })
 
 /**
@@ -5055,6 +5061,25 @@ async function main() {
         timer.unref?.()
         maintenanceScheduleStops.push(() => clearInterval(timer))
       }
+
+      // The elements held twice, joined or offered between two folds.
+      const duplicateShardSweepTick = createDuplicateShardSweepTick({
+        repo,
+        db: pool,
+        connect: () => pool.connect(),
+        residentProjectorInstanceId: epochSweepCommon.residentProjectorInstanceId,
+        staticFence: epochSweepCommon.staticFence,
+        owns: epochSweepCommon.owns,
+        isShuttingDown: epochSweepCommon.isShuttingDown,
+        release: async (documentId, handle) => automergeResidency?.evict(documentId, handle) ?? false,
+        exclusion: poolHeavyPasses,
+        log: epochSweepCommon.log,
+      })
+      const duplicateShardSweepTimer = setInterval(() => {
+        void duplicateShardSweepTick()
+      }, DUPLICATE_SHARD_SWEEP_INTERVAL_MS)
+      duplicateShardSweepTimer.unref?.()
+      maintenanceScheduleStops.push(() => clearInterval(duplicateShardSweepTimer))
 
       // On-demand trigger (verification / manual maintenance).
       app.post('/api/model/compact', route(async (req, res) => {

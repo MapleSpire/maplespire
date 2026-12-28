@@ -279,6 +279,19 @@ describe('compactOverlay rematerializes an offline edit a clear erased', () => {
     expect(projected(b.repo, b.meta)).toMatchObject({ name: 'hers', description: 'his' })
   })
 
+  it('into the write head when a base shard listed after it holds an older copy', async () => {
+    const b = await build()
+    await compactOverlay(b.repo, b.rootUrl, { mode: 'apply', clearScans: b.scans })
+    const head = await b.repo.find<ObjShard>(b.meta.doc()!.editsObjectShardUrl as never)
+    head.change((d) => { d.objects.o1 = { id: 'o1', name: 'colleague', description: 'd', properties: { k1: 'p1' } } })
+    const late = b.repo.create<ObjShard>({ objects: { o1: { id: 'o1', name: 'v1', description: 'd', properties: { k1: 'p1' } } } })
+    b.meta.change((d) => { d.objectShardUrls.push(late.url) })
+    deliver(b.overlay, b.marie, (o) => { o.description = 'hers' })
+    const pass = await compactOverlay(b.repo, b.rootUrl, { mode: 'apply', clearScans: b.scans })
+    expect(pass.objectsRematerialized).toBe(1)
+    expect(late.doc()!.objects.o1).toMatchObject({ name: 'colleague', description: 'hers' })
+  })
+
   it('a colleague\'s explicit delete of the entry (not the clear) is never undone', async () => {
     const b = await build()
     // The entity also lives in the base: only the message keeps her edit out.

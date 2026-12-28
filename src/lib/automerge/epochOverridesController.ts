@@ -38,17 +38,14 @@ import type { DiagramMembers } from './diagramMemberHistory'
  * on a timer.
  */
 export interface EpochOverridePorts {
-  /** whether the SERVER's override rows are asked for. False on a
-   * workspace without epochs (review A3): only this browser's repoint rows
-   * (`repointOverrides.ts`) are offered there. Absent: asked. */
+  /** Whether the server is asked for this profile's override rows.
+   * False on a workspace without epochs: this browser's repoint
+   * rows (`repointOverrides.ts`) are offered there, and the values the server
+   * kept from a duplicate. Absent: asked. */
   serverRows?(): boolean
   /** This browser profile's actors — read again at each refresh (another
    * tab of the profile records its own). */
   actorIds(): string[] | Promise<string[]>
-  /** A signed-in user — the route then lists the rows of every actor her
-   * tabs and devices asked with, so a device
-   * with no actor of its own asks too. */
-  signedIn?(): boolean | Promise<boolean>
   /** False while an epoch hop runs (latch, paused or deferred writes): a
    * re-apply flushed then could land on the epoch being left. */
   writable(): boolean
@@ -170,15 +167,15 @@ function mergedRows(): OverrideRow[] {
 /**
  * re-applied or discarded rows leave the review. The repoint rows are
  * this browser's, decided in its own store; the server's go to its route —
- * asked only when the batch holds some (a workspace without epochs has none).
+ * asked only when the batch holds some.
  */
 async function resolveRows(request: ResolveRequest): Promise<void> {
   if ('revert' in request) {
     const decided = decidedBatches.get(request.revert)
     decidedBatches.delete(request.revert)
     if (decided) await revertRepointOverrides(workspaceKvStore(), decided.local)
-    // A workspace without epochs has no server rows to put back.
-    if ((!decided || decided.server) && ports?.serverRows?.() !== false) await resolveOverrides(request)
+    // A workspace without epochs has only those this batch decided.
+    if (decided ? decided.server : ports?.serverRows?.() !== false) await resolveOverrides(request)
     return
   }
   const local = [...request.reapplied, ...request.dismissed].filter(isRepointId)
@@ -566,22 +563,21 @@ export async function refreshOverrides(options: { force?: boolean } = {}): Promi
     try {
       await recoverJournaledBatches()
       if (controller.signal.aborted || !ports) return
-      const actors = await ports.actorIds()
-      const signedIn = actors.length === 0 && (await ports.signedIn?.()) === true
+      const actors = ports.serverRows?.() === false ? [] : await ports.actorIds()
       if (controller.signal.aborted || !ports) return
       // the server's rows failing (offline, a 5xx) must not keep this
       // browser's own rows out of the review: they are loaded all the same,
       // the server's last known rows kept, and the failure said.
       let serverRows: OverrideRow[] = serverRowsHeld
       let serverError: unknown = null
-      if (ports.serverRows?.() === false) serverRows = []
-      else {
-        try {
-          serverRows = await fetchOverrides(actors, controller.signal, signedIn)
-        } catch (error) {
-          if (controller.signal.aborted) return
-          serverError = error
-        }
+      try {
+        serverRows = await fetchOverrides(actors, controller.signal)
+      } catch (error) {
+        if (controller.signal.aborted) return
+        // Without epochs only the values kept from a duplicate are asked
+        // for. They stay on the server: the review of this browser's rows goes on.
+        if (ports.serverRows?.() === false) console.warn('the values to review could not be read', error)
+        else serverError = error
       }
       if (controller.signal.aborted || !ports) return
       // this browser's repoint rows, read again (another tab may have

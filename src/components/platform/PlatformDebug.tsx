@@ -96,7 +96,7 @@ export function PlatformDebug() {
             className="h-9 w-full rounded-md border border-line bg-surface-50 px-3 text-[13px] text-fg outline-none focus:border-accent focus:ring-1 focus:ring-accent"
           />
           {!selectedUser && candidates.length > 0 && (
-            <ul className="absolute left-0 right-0 top-[calc(100%+4px)] z-10 max-h-56 overflow-y-auto rounded-md border border-line bg-surface-100 py-1 shadow-lg">
+            <ul className="ms-pop absolute left-0 right-0 top-[calc(100%+4px)] z-10 max-h-56 overflow-y-auto rounded-md border border-line bg-surface-100 py-1 shadow-lg">
               {candidates.map((u) => (
                 <li key={u.id}>
                   <button

@@ -121,6 +121,7 @@ vi.mock('../../lib/modelQuery/tierFlag', () => ({ isServerReadModelEnabled: () =
 
 const { DiagramsListView } = await import('./DiagramsListView')
 const { useModelStore } = await import('../../stores/modelStore')
+const { useAutomergeStatus } = await import('../../stores/automergeStatusStore')
 const { diagramListItemFromDiagram } = await import('../../lib/modelQuery/diagrams')
 
 const diagram = (id: string, name: string): Diagram => ({
@@ -133,6 +134,7 @@ const openMenu = (name: string) =>
   fireEvent.click(screen.getByLabelText(`dataViewsB.diagrams.card.menu.label:${name}`))
 
 beforeEach(() => {
+  useAutomergeStatus.setState({ projectedWorkspace: 'l1/current' }) // the page has finished opening
   vi.clearAllMocks()
   mocks.isRegistrySummaryOnlyActive.mockReturnValue(true)
   mocks.fetchDiagramListPage.mockResolvedValue({

@@ -12,6 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { descriptionTopOffset } from './objectContentLayout'
+
 /**
  * The C4 "Person" silhouette — a round head resting on a body with rounded
  * shoulders — fitted INSIDE an object's box. Pure geometry, no DOM and no
@@ -454,6 +456,26 @@ export function personEdgePoint(box: Box, tx: number, ty: number): EdgeHit {
   return { x: cx + dx * tBody, y: cy + dy * tBody, face }
 }
 
+/**
+ * The part of the figure several connections leave by on this side, as a box: the
+ * body, but above it the head, where a single one arrives, unless there are too many.
+ */
+export function personSide(g: PersonGeometry, face: Face, connections: number): { cx: number; cy: number; width: number; height: number } {
+  if (face === 'top' && connections <= 3) return { cx: g.headCx, cy: g.headCy, width: 2 * g.headR, height: 2 * g.headR }
+  return { cx: g.bodyX + g.bodyW / 2, cy: g.bodyY + g.bodyH / 2, width: g.bodyW, height: g.bodyH }
+}
+
+/** The outline of that side, straight across from `at`. */
+export function personSidePoint(g: PersonGeometry, face: Face, at: { x: number; y: number }): EdgeHit {
+  if (face === 'top') return { x: at.x, y: personTopAt(g, at.x), face }
+  if (face === 'bottom') return { x: at.x, y: personBottomAt(g, at.x), face }
+  const { bodyX: bx, bodyY: by, bodyW: bw, bodyH: bh, shoulderR: sR, footR: fR } = g
+  // How far a corner of radius r has turned in, `into` px after it starts.
+  const inset = (r: number, into: number) => (into <= 0 ? 0 : r - Math.sqrt(Math.max(0, r * r - into * into)))
+  const d = Math.max(inset(sR, by + sR - at.y), inset(fR, at.y - (by + bh - fR)))
+  return { x: face === 'left' ? bx + d : bx + bw - d, y: at.y, face }
+}
+
 /** Top of the figure's outline at abscissa `px` (head or shoulders, whichever is higher). */
 export function personTopAt(g: PersonGeometry, px: number): number {
   const { bodyX: bx, bodyY: by, bodyW: bw, shoulderR: sR } = g
@@ -554,6 +576,6 @@ export function personContentTop({
   const usableTop = Math.max(g.bodyY + 6, Math.min(chin + gap, Math.max(chin + CHIN_GAP, height - TEXT_UNDER_CHIN)))
   const usableH = height - bottomReserve - usableTop
   const lineH = Math.round(descriptionSize * 1.15)
-  const blockH = descriptionLines > 0 ? 16 + descriptionLines * lineH : titleSize
+  const blockH = descriptionLines > 0 ? descriptionTopOffset(titleSize) - 38 + descriptionLines * lineH : titleSize
   return Math.round(usableTop + Math.max(0, usableH - blockH) * TEXT_SLACK_ABOVE) - 38
 }

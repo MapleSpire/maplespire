@@ -77,9 +77,9 @@ for (const tier of ['resident', 'server'] as const) {
     await expect(usage).toHaveCount(0)
 
     // Override on THIS diagram only; the default stays internal.
-    await scopeHere.getByRole('button').nth(1).click()
-    await expect(scopeHere.getByRole('button').nth(1)).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.getByTestId('scope-default').getByRole('button').nth(0)).toHaveAttribute('aria-pressed', 'true')
+    await scopeHere.getByRole('radio').nth(1).click()
+    await expect(scopeHere.getByRole('radio').nth(1)).toBeChecked()
+    await expect(page.getByTestId('scope-default').getByRole('radio').nth(0)).toBeChecked()
     await expect(usage).toHaveText(/(External in|Externe dans) 1 (of|sur) 1/)
 
     // Persisted: the count after a reload comes from the stored copy.

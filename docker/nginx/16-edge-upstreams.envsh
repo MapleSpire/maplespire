@@ -10,8 +10,17 @@
 # `resolve` ignores the search domains of resolv.conf, so in Kubernetes the name
 # must be complete.
 #
-# Unset, or `none`: an installation without a list. BACKEND_* and SYNC_WS_* keep
-# the meaning they had, one server each, resolved once at start.
+# Unset, or `none`: an installation without a list. BACKEND_* and SYNC_WS_* name
+# one server each. On a Docker network that name is resolved again every 5 s too:
+# Compose gives a container it recreates another address, and nginx would keep
+# answering 502 from the old one until it is restarted. Anywhere else the name is
+# resolved once at start, as before: a Kubernetes Service keeps its address, and
+# its short name needs the search domains that `resolve` ignores. That limit holds
+# on a Docker network too, for a host that is not a container: give its full name.
+#
+# `resolver_timeout` is also what nginx waits before it asks again after a DNS
+# failure: at its default of 30 s, an API that had moved was missed for up to 36 s;
+# at 5 s, for up to 11 s (measured with an unreachable external DNS server).
 #
 # A list that is there and unusable stops the image. Falling back to one server
 # would be an installation with two routers of which one does nothing, in silence.
@@ -21,9 +30,25 @@ edge_refuse() {
     exit 1
 }
 
+# Is this name one that Docker's DNS server answers for? Not an address, and not a
+# name of /etc/hosts (`localhost`, `extra_hosts`), which that server does not know.
+edge_docker_name() {
+    case " ${NGINX_LOCAL_RESOLVERS:-} " in *' 127.0.0.11 '*) ;; *) return 1 ;; esac
+    case "$1" in '' | *[!A-Za-z0-9._-]*) return 1 ;; *[!0-9.]*) ;; *) return 1 ;; esac
+    ! awk -v name="$1" '{ sub(/#.*/, ""); for (i = 2; i <= NF; i++) if (tolower($i) == tolower(name)) found = 1 } END { exit !found }' /etc/hosts
+}
+
+# What follows `server ` in the template, whose `;` ends the last line.
+edge_single() {
+    printf '%s' "$1:$2"
+    if edge_docker_name "$1"; then
+        printf ' resolve;\n    resolver 127.0.0.11 valid=5s ipv6=off;\n    resolver_timeout 5s'
+    fi
+}
+
 if [ "${SYNC_ROUTER_UPSTREAMS-none}" = none ]; then
-    EDGE_HTTP_SERVERS="${BACKEND_HOST}:${BACKEND_PORT}"
-    EDGE_WS_SERVERS="${SYNC_WS_HOST}:${SYNC_WS_PORT}"
+    EDGE_HTTP_SERVERS=$(edge_single "$BACKEND_HOST" "$BACKEND_PORT")
+    EDGE_WS_SERVERS=$(edge_single "$SYNC_WS_HOST" "$SYNC_WS_PORT")
 else
     [ -n "${NGINX_LOCAL_RESOLVERS:-}" ] || edge_refuse 'no resolver in /etc/resolv.conf'
     EDGE_HTTP_SERVERS=
@@ -45,7 +70,8 @@ else
     [ -n "$EDGE_HTTP_SERVERS" ] || edge_refuse 'empty'
     # The template writes `server ${EDGE_…_SERVERS};`: the last `server` gives
     # its place to the resolver of the group.
-    EDGE_HTTP_SERVERS="${EDGE_HTTP_SERVERS%server }resolver ${NGINX_LOCAL_RESOLVERS} valid=5s ipv6=off"
+    EDGE_HTTP_SERVERS="${EDGE_HTTP_SERVERS%server }resolver ${NGINX_LOCAL_RESOLVERS} valid=5s ipv6=off;
+    resolver_timeout 5s"
     EDGE_WS_SERVERS=$EDGE_HTTP_SERVERS
 fi
 export EDGE_HTTP_SERVERS EDGE_WS_SERVERS

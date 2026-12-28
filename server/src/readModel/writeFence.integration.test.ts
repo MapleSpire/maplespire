@@ -19,6 +19,7 @@ import { startReadModelProjector } from './projectorService.js'
 import {
   LIFECYCLE_WRITE_FENCE_PREFIX,
   assertReadModelWriteFence,
+  beginReadModelProjection,
   claimLifecycleWriteFence,
   claimReadModelWriteFence,
 } from './health.js'
@@ -232,6 +233,11 @@ suite('read-model row-write fence (NC-2)', () => {
       [WS.landscapeId, WS.versionId])
     expect(watermarks).toHaveLength(0)
     expect((await stateRow(WS))?.write_fence).toBeNull()
+
+    // The row it left has a NULL fence: the next build must still begin on it.
+    const stop = await startReadModelProjector(repo, all[3].url, pool!, WS)
+    stop()
+    expect((await stateRow(WS))?.write_fence).toBeTruthy()
   }, 30_000)
 
   it('a pass whose health span failed to begin is still fenced and still atomic', async () => {
@@ -330,6 +336,191 @@ suite('read-model row-write fence (NC-2)', () => {
       stop()
     }
   }, 30_000)
+
+  /** The real pool, able to hold ONE begin until told to let it go. The
+   * fence reads and the projection transactions pass straight through. */
+  function holdingOneBegin(armed: boolean) {
+    let letGo = () => {}
+    const gate = new Promise<void>((resolve) => { letGo = resolve })
+    const state = { armed, held: 0 }
+    const db = {
+      query: async (text: string, params?: unknown[]) => {
+        if (state.armed && /RETURNING observed_generation/.test(text)) {
+          state.armed = false
+          state.held += 1
+          await gate
+        }
+        return pool!.query(text, params as never[])
+      },
+      connect: () => pool!.connect(),
+    } as unknown as Queryable
+    return { db, state, letGo }
+  }
+
+  it('a pass whose begin lands AFTER the takeover attached leaves no generation nobody completes', async () => {
+    // The pre-check reads the fence, then the begin bumps
+    // `observed_generation`: two statements. Between them a takeover can claim,
+    // attach and find nothing behind. An unconditional begin then leaves a
+    // generation that only the next edit completes: `catching_up`, and the
+    // nightly compaction skipped, on a workspace nobody edits.
+    const WS: WorkspaceKey = { landscapeId: 'fence-late-begin', versionId: 'v1' }
+    const repo = new Repo({})
+    const { os0, all } = shardedWorkspace(repo)
+    await Promise.all(all.map((h) => h.whenReady()))
+    const { db, state, letGo } = holdingOneBegin(false)
+    let fenceLostReports = 0
+    const stopA = await startReadModelProjector(
+      repo, all[3].url, db, WS, undefined, 0, undefined, undefined, () => { fenceLostReports += 1 },
+    )
+    let stopB = () => {}
+    try {
+      state.armed = true
+      os0.change((doc: { objects: Record<string, unknown> }) => { doc.objects['oL'] = { id: 'oL', name: 'Late' } })
+      await until(async () => state.held, (n) => n === 1)
+      expect(state.held, 'control: the pass of A passed its fence check and waits at its begin').toBe(1)
+
+      stopB = await startReadModelProjector(repo, all[3].url, pool!, WS)
+      const settled = await until(() => stateRow(WS), (row) => row?.observed_generation === row?.projected_generation)
+      expect(settled?.observed_generation, 'control: B is caught up').toBe(settled?.projected_generation)
+
+      letGo()
+      await until(async () => fenceLostReports, (n) => n > 0)
+      expect(fenceLostReports).toBe(1)
+      const after = await stateRow(WS)
+      expect(after?.observed_generation).toBe(settled?.observed_generation)
+      expect(after?.projected_generation).toBe(settled?.projected_generation)
+      expect(after?.last_error_code).toBeNull()
+      expect(await roObject(pool!, WS, 'oL'), 'the edit is served by B').toBeTruthy()
+    } finally {
+      letGo()
+      stopB()
+      stopA()
+    }
+  }, 30_000)
+
+  it('a cold build another one overtook before its begin leaves no generation on the winner\'s row', async () => {
+    const WS: WorkspaceKey = { landscapeId: 'fence-late-cold-begin', versionId: 'v1' }
+    const repo = new Repo({})
+    const { all } = shardedWorkspace(repo)
+    await Promise.all(all.map((h) => h.whenReady()))
+    const { db, state, letGo } = holdingOneBegin(true)
+    const loser = startReadModelProjector(repo, all[3].url, db, WS).then(() => null, (error: unknown) => error)
+    let stopWinner = () => {}
+    try {
+      await until(async () => state.held, (n) => n === 1)
+      expect(state.held, 'control: the loser waits at its begin').toBe(1)
+      stopWinner = await startReadModelProjector(repo, all[3].url, pool!, WS)
+      const settled = await until(() => stateRow(WS), (row) => row?.observed_generation === row?.projected_generation)
+      expect(settled?.observed_generation, 'control: the winner is caught up').toBe(settled?.projected_generation)
+
+      letGo()
+      expect(String(await loser)).toMatch(/write fence lost/)
+      const after = await stateRow(WS)
+      expect(after?.write_fence).toBe(settled?.write_fence)
+      expect(after?.observed_generation).toBe(settled?.observed_generation)
+      expect(after?.last_error_code).toBeNull()
+    } finally {
+      letGo()
+      stopWinner()
+    }
+  }, 30_000)
+
+  it('a cold build overtaken during its extraction, before its begin, leaves no generation either', async () => {
+    // The begin expects the fence read when the build STARTED. Read again just
+    // before the begin, it would be the winner's, and the begin would bump.
+    const WS: WorkspaceKey = { landscapeId: 'fence-overtaken-extraction', versionId: 'v1' }
+    const repo = new Repo({})
+    const { all } = shardedWorkspace(repo)
+    await Promise.all(all.map((h) => h.whenReady()))
+    let letGo = () => {}
+    const gate = new Promise<void>((resolve) => { letGo = resolve })
+    let held = 0
+    const db = {
+      query: async (text: string, params?: unknown[]) => {
+        const result = await pool!.query(text, params as never[])
+        if (held === 0 && /SELECT write_fence/.test(text)) {
+          held += 1
+          await gate
+        }
+        return result
+      },
+      connect: () => pool!.connect(),
+    } as unknown as Queryable
+    const loser = startReadModelProjector(repo, all[3].url, db, WS).then(() => null, (error: unknown) => error)
+    let stopWinner = () => {}
+    try {
+      await until(async () => held, (n) => n === 1)
+      expect(held, 'control: the loser read the fence and waits').toBe(1)
+      stopWinner = await startReadModelProjector(repo, all[3].url, pool!, WS)
+      const settled = await until(() => stateRow(WS), (row) => row?.observed_generation === row?.projected_generation)
+      expect(settled?.observed_generation, 'control: the winner is caught up').toBe(settled?.projected_generation)
+
+      letGo()
+      expect(String(await loser)).toMatch(/write fence lost/)
+      expect((await stateRow(WS))?.observed_generation).toBe(settled?.observed_generation)
+    } finally {
+      letGo()
+      stopWinner()
+    }
+  }, 30_000)
+
+  it('a refused begin stops the pass there: reported once, no projection transaction opened', async () => {
+    // Swallowed like a failed health span, the refusal would send the pass on
+    // to write everything under the mutex, only for its last assert to roll it
+    // back.
+    const WS: WorkspaceKey = { landscapeId: 'fence-refused-begin', versionId: 'v1' }
+    const repo = new Repo({})
+    const { os0, all } = shardedWorkspace(repo)
+    await Promise.all(all.map((h) => h.whenReady()))
+    let armed = false
+    let connects = 0
+    let fenceLostReports = 0
+    const db = {
+      query: async (text: string, params?: unknown[]) => {
+        if (armed && /RETURNING observed_generation/.test(text)) {
+          armed = false
+          await pool!.query(
+            `UPDATE read_model_projection_state SET write_fence = 'intruder' WHERE landscape_id = $1 AND version_id = $2`,
+            [WS.landscapeId, WS.versionId])
+          connects = 0
+        }
+        return pool!.query(text, params as never[])
+      },
+      connect: () => { connects += 1; return pool!.connect() },
+    } as unknown as Queryable
+    const stop = await startReadModelProjector(
+      repo, all[3].url, db, WS, undefined, 0, undefined, undefined, () => { fenceLostReports += 1 },
+    )
+    try {
+      // Let the boot's own trailing passes drain: the armed begin is the shard's.
+      await new Promise((r) => setTimeout(r, 600))
+      armed = true
+      os0.change((doc: { objects: Record<string, unknown> }) => { doc.objects['oR'] = { id: 'oR', name: 'Refused' } })
+      await until(async () => fenceLostReports, (n) => n > 0)
+      expect(fenceLostReports).toBe(1)
+      expect(connects).toBe(0)
+    } finally {
+      stop()
+    }
+  }, 30_000)
+
+  it('a fenced begin on another holder\'s row throws a lost fence and leaves the row as it was', async () => {
+    const WS: WorkspaceKey = { landscapeId: 'fence-begin-direct', versionId: 'v1' }
+    await seedState(WS, 'B')
+    const before = await stateRow(WS)
+    await expect(beginReadModelProjection(pool!, WS, null, 'registry', { instanceId: 'A', expected: 'A-before' }))
+      .rejects.toMatchObject({ code: 'write_fence_lost', message: expect.stringMatching(/held by B, this instance is A$/) })
+    expect(await stateRow(WS)).toEqual(before)
+    // A NULL fence is not a wildcard.
+    await pool!.query(
+      'UPDATE read_model_projection_state SET write_fence = NULL WHERE landscape_id = $1 AND version_id = $2',
+      [WS.landscapeId, WS.versionId])
+    await expect(beginReadModelProjection(pool!, WS, null, 'registry', { instanceId: 'A', expected: 'A' }))
+      .rejects.toMatchObject({ code: 'write_fence_lost' })
+    // CONTROL: the value actually held is accepted.
+    await expect(beginReadModelProjection(pool!, WS, null, 'registry', { instanceId: 'A', expected: null }))
+      .resolves.toMatchObject({ generation: 1 })
+  })
 
   it('the assert takes a REAL row lock: a concurrent claim waits for the asserting transaction', async () => {
     // The FOR UPDATE is invisible to single-connection tests (removing it

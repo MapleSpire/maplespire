@@ -24,13 +24,14 @@ import inter500 from '@fontsource/inter/files/inter-latin-500-normal.woff'
 import inter600 from '@fontsource/inter/files/inter-latin-600-normal.woff'
 import mono600 from '@fontsource/jetbrains-mono/files/jetbrains-mono-latin-600-normal.woff'
 
-export type FontId = 'inter400' | 'inter500' | 'inter600' | 'mono600'
+export type FontId = 'inter400' | 'inter500' | 'inter600' | 'mono600' | 'hand'
 
 const FONT_URLS: Record<FontId, string> = {
   inter400: inter400,
   inter500: inter500,
   inter600: inter600,
   mono600: mono600,
+  hand: '/fonts/SketchMeFreeVersion.ttf',
 }
 
 /** Kick the SDF atlases early so the first 3D frame has text. */

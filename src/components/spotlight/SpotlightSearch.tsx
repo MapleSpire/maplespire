@@ -33,6 +33,7 @@ import {
   residentDocsByKey, spotlightSearchSource, spotlightServerRequest, spotlightSuggestions, spotlightVocabFingerprint, titleHighlights,
 } from '../../lib/search/spotlightModel'
 import type { RankedSpotlight, SpotlightScopeId, SpotlightSnapshot, SpotlightTip } from '../../lib/search/spotlightModel'
+import { useOpeningLock } from '../common/openingLock'
 import { openSpotlightResult, spotlightCommands, spotlightTargetExists } from '../../lib/search/spotlightCommands'
 import type { SpotlightCommand, SpotlightOpenHint } from '../../lib/search/spotlightCommands'
 import { readSpotlightRecent, rememberSpotlightRecent } from '../../lib/search/spotlightRecent'
@@ -154,9 +155,10 @@ export function SpotlightSearch() {
     [objects, connections, groups, diagrams, flows, decisionRecords, domains, tags],
   )
 
+  const { locked: opening, hint: openingHint } = useOpeningLock()
   const commands = useMemo(
-    () => (open ? spotlightCommands({ blankDiagramName: t('diagramChrome.toolPill.addMenu.blankDefaultName') }) : []),
-    [open, t],
+    () => (open ? spotlightCommands({ blankDiagramName: t('diagramChrome.toolPill.addMenu.blankDefaultName'), opening }) : []),
+    [open, opening, t],
   )
   const commandById = useMemo(() => new Map(commands.map((c) => [c.id, c])), [commands])
   const docs = useMemo(() => {
@@ -321,7 +323,8 @@ export function SpotlightSearch() {
         key,
         kind,
         title,
-        subtitle: subtitleOf(kind, id, wire),
+        subtitle: command?.locked ? openingHint : subtitleOf(kind, id, wire),
+        locked: command?.locked,
         highlight: title === name ? titleHighlights(q, title) : undefined,
         icon: command?.icon,
         shortcut: command?.shortcut,
@@ -373,7 +376,7 @@ export function SpotlightSearch() {
           ? t(`spotlight.commands.${r.id}.title`)
           : displayTitle(r.kind, r.id, nameOf(entity(r.kind, r.id)) ?? r.title)
         actions.set(key, command ? { type: 'command', command, title } : { type: 'open', kind: r.kind, id: r.id, title, hint: {} })
-        recentRows.push({ key, kind: r.kind, title, subtitle: subtitleOf(r.kind, r.id), icon: command?.icon })
+        recentRows.push({ key, kind: r.kind, title, subtitle: command?.locked ? openingHint : subtitleOf(r.kind, r.id), icon: command?.icon, locked: command?.locked })
       }
       if (recentRows.length) sections.push({ id: 'recent', label: label('recent'), rows: recentRows })
       sections.push({ id: 'tips', label: label('tips'), rows: SPOTLIGHT_TIPS.slice(0, EMPTY_FIELD_TIPS).map(tipRow) })
@@ -409,7 +412,7 @@ export function SpotlightSearch() {
 
     if (sourceQuery) pushGroups(sourceQuery)
     return { sections, actions, tips }
-  }, [open, query, scope, parsed, sourceQuery, docs, docByKey, serverAnswer, recents, snapshot, commandById, displayTitle, subtitleOf, entity, t])
+  }, [open, query, scope, parsed, sourceQuery, docs, docByKey, serverAnswer, recents, snapshot, commandById, openingHint, displayTitle, subtitleOf, entity, t])
 
   const scopes = useMemo<SpotlightScopeButton[]>(
     () => SCOPES.map((id) => ({ id, label: t(`spotlight.scopes.${id}`), icon: SCOPE_ICONS[id] })),

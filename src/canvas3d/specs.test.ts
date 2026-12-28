@@ -20,13 +20,12 @@ import {
   sanitizeNodeSpec3d,
 } from './specs'
 import { themeFor3d } from '../plugins/theme3d'
-import { cyberpunkSkin } from '../skins/cyberpunkSkin'
-import { cyberpunkSkinLight } from '../skins/cyberpunkSkinLight'
-import { eightBitSkin } from '../skins/eightBitSkin'
-import { eightBitSkinDark } from '../skins/eightBitSkinDark'
-import { defaultSkin } from '../skins/defaultSkin'
-import { studioSkin } from '../skins/studioSkin'
-import { studioSkinDark } from '../skins/studioSkinDark'
+import { eightBitSkin } from '../themes/eightbit/light'
+import { eightBitSkinDark } from '../themes/eightbit/dark'
+import { defaultSkin } from '../themes/default/light'
+import { slateSkin } from '../themes/slate/light'
+import { slateSkinDark } from '../themes/slate/dark'
+import { studioSkinDark } from '../themes/studio/dark'
 import { CITY_SUN, cityLighting } from './decor/cityShade'
 import { contrastRatio, drumFaceColor, nodeWallColors, parseColor, resolve3dPalette } from './palette'
 
@@ -167,16 +166,10 @@ describe('themeFor3d (official plugin → sanitized Theme3dSource)', () => {
     expect(themeFor3d(defaultSkin)).toBeNull()
   })
 
-  it('keeps Studio dark surfaces on the warm UI ramp under the city lights', () => {
+  it('keeps Studio dark surfaces on the warm UI ramp', () => {
     const p = resolve3dPalette(studioSkinDark)
-    const stone = p.studioNight!
-    const rig = themeFor3d(studioSkinDark)!.environment!.lighting!
-    const city = cityLighting(rig, p)
-    expect(city.sun).toEqual({ ...rig.sun, ...CITY_SUN })
-    expect(city.ambient).toEqual(rig.ambient)
-    expect(city.shadows).toEqual(rig.shadows)
-    for (const css of [p.floorBg, p.platformFill, p.tagBg, stone.face, stone.external,
-      stone.edge, stone.paper, city.sun!.color!, city.ambient!.skyColor!, city.ambient!.groundColor!]) {
+    const stone = p.nightStone!
+    for (const css of [p.floorBg, p.tagBg, stone.face, stone.external, stone.edge, stone.paper]) {
       const { r, g, b } = parseColor(css)!
       expect(r, css).toBeGreaterThanOrEqual(g)
       expect(g, css).toBeGreaterThanOrEqual(b)
@@ -189,102 +182,34 @@ describe('themeFor3d (official plugin → sanitized Theme3dSource)', () => {
     expect(contrastRatio(studioSkinDark.objects.system.text, stone.face)).toBeGreaterThan(4.5)
   })
 
-  it('preserves the daylight and Neon City light rigs when leaving Studio dark', () => {
-    for (const skin of [studioSkin, cyberpunkSkin]) {
-      const p = resolve3dPalette(skin)
-      expect(p.studioNight).toBeNull()
-      const rig = themeFor3d(skin)!.environment!.lighting!
-      expect(cityLighting(rig, p).sun?.color).toBe(p.dark ? '#abbcff' : '#FFD3A1')
+  it('a night stone board keeps its own neutral light in the city', () => {
+    const p = resolve3dPalette(slateSkinDark)
+    expect(p.nightStone).not.toBeNull()
+    const rig = themeFor3d(slateSkinDark)!.environment!.lighting!
+    const city = cityLighting(rig, p)
+    expect(city.sun).toEqual({ ...rig.sun, ...CITY_SUN })
+    expect(city.ambient).toEqual(rig.ambient)
+    expect(city.shadows).toEqual(rig.shadows)
+    for (const css of [p.floorBg, p.platformFill, city.sun!.color!, city.ambient!.skyColor!, city.ambient!.groundColor!]) {
+      const { r, g, b } = parseColor(css)!
+      expect(r, css).toBeGreaterThanOrEqual(g)
+      expect(g, css).toBeGreaterThanOrEqual(b)
+      expect(r - b, css).toBeLessThan(18)
     }
   })
 
-  it('cyberpunk: lit instruments and rim light with stationary shadow casters', () => {
-    const t = themeFor3d(cyberpunkSkin)!
-    expect(t.environment?.background).toEqual({ top: '#302948', bottom: '#161831' })
-    expect(t.environment?.shading?.wallMix).toBeCloseTo(1.25, 6)
-    const card = t.objectSpec({
-      id: 'a', type: 'app', name: 'API', fill: '#101014',
-      selected: false, external: false, zBase: 0, zTop: 8,
-    })!
-    expect(t.environment?.lighting?.preset).toBe('studio')
-    expect(card.edgeGlow).toEqual({ color: '#00F0FF', width: .65 })
-    expect(card.spin).toBeUndefined()
-    const store = t.objectSpec({
-      id: 'db', type: 'store', name: 'DB', fill: '#101014',
-      selected: true, external: false, zBase: 0, zTop: 64,
-    })!
-    expect(store.edgeGlow!.color).toBe('#FCEE0A') // selected = yellow rim
-    expect(store.spin).toBeUndefined()
-    expect(t.floorSpec({ bounds: { x: 0, y: 0, w: 100, h: 100 }, dark: true })?.gridColor).toBe('#1E1820')
-  })
-
-  it('cyberpunk LIGHT variant: own environment + techwear accents (per-appearance pack)', () => {
-    const t = themeFor3d(cyberpunkSkinLight)!
-    expect(t.environment?.background).toEqual({ top: '#F4FAFC', bottom: '#D3E7EC' })
-    const card = t.objectSpec({
-      id: 'a', type: 'app', name: 'API', fill: '#FFFFFF',
-      selected: false, external: false, zBase: 0, zTop: 8,
-    })!
-    expect(card.edgeGlow!.color).toBe('#16C0E0') // cyan idle rim, not the night neon
-    const sel = t.objectSpec({
-      id: 'a', type: 'app', name: 'API', fill: '#FFFFFF',
-      selected: true, external: false, zBase: 0, zTop: 8,
-    })!
-    expect(sel.edgeGlow!.color).toBe('#FF1B6D') // magenta action accent
+  it('tints the light rigs of the looks without night stone', () => {
+    const rig = themeFor3d(slateSkin)!.environment!.lighting!
+    for (const [skin, sun] of [[slateSkin, '#FFD3A1'], [eightBitSkinDark, '#abbcff']] as const) {
+      const p = resolve3dPalette(skin)
+      expect(p.nightStone).toBeNull()
+      expect(cityLighting(rig, p).sun?.color).toBe(sun)
+    }
   })
 
   it('eightbit: pixel-snap flows through as the free-inheritance capability', () => {
     const t = themeFor3d(eightBitSkin)!
     expect(t.pixelSnap).toBeGreaterThan(0)
-  })
-
-  it('eightbit: voxel cards — sharp corners, chunky depth, posterized block walls', () => {
-    const t = themeFor3d(eightBitSkin)!
-    const card = t.objectSpec({
-      id: 'a', type: 'app', name: 'x', fill: '#FFFFFF',
-      selected: false, external: false, zBase: 0, zTop: 8,
-    })!
-    expect(card.cornerRadius).toBe(0)
-    expect(card.depthScale).toBe(2)
-    // walls are posterized (32-step channels) darker takes on the fill
-    const channels = (css: string) => css.match(/\d+/g)!.map(Number)
-    for (const wall of [card.materials!.wallFront!, card.materials!.wallSide!]) {
-      const rgb = channels(wall)
-      expect(rgb.every((v) => v % 32 === 0)).toBe(true)
-      expect(rgb.every((v) => v < 255)).toBe(true) // darker than the white fill
-    }
-    // side face darker than front (block shading law)
-    expect(channels(card.materials!.wallSide!)[0]).toBeLessThan(channels(card.materials!.wallFront!)[0])
-    // selection tints the walls toward the NES red (red channel dominates more)
-    const sel = t.objectSpec({
-      id: 'a', type: 'app', name: 'x', fill: '#FFFFFF',
-      selected: true, external: false, zBase: 0, zTop: 8,
-    })!
-    const [r, g] = channels(sel.materials!.wallFront!)
-    expect(r).toBeGreaterThan(g)
-  })
-
-  it('eightbit: pixel skies + floor tiles land as gated assets per appearance', () => {
-    const light = themeFor3d(eightBitSkin)!
-    expect(light.environment?.background).toEqual({ asset: 'sky-day' })
-    expect(light.environment?.floorTexture).toBe('floor-day')
-    // the manifest passes the caps gate (embedded data URIs, tiny PNGs)
-    expect(light.assets).toBeTruthy()
-    for (const id of ['sky-day', 'sky-night', 'floor-day', 'floor-night']) {
-      expect(light.assets![id]?.kind).toBe('texture')
-      expect(light.assets![id]?.dataUri.startsWith('data:image/png;base64,')).toBe(true)
-    }
-    const dark = themeFor3d(eightBitSkinDark)!
-    expect(dark.environment?.background).toEqual({ asset: 'sky-night' })
-    expect(dark.environment?.floorTexture).toBe('floor-night')
-    // sharp-cornered board slab + a flat, theme-adapted grid fracture
-    const floor = light.floorSpec({ bounds: { x: 0, y: 0, w: 100, h: 100 }, dark: false })!
-    expect(floor.cornerRadius).toBe(0)
-    expect(floor.edge).toBe('flat')
-    expect(floor.scatter!.colors).toContain('#A8B4BA')
-    expect(floor.scatter!.pattern).toBe('grid-fracture')
-    expect(floor.scatter!.count).toBe(120)
-    expect(floor.scatter!.interactive).toBe(true)
   })
 })
 

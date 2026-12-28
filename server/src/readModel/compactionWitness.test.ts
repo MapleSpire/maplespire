@@ -65,6 +65,26 @@ describe('compaction witness — the value half', () => {
     expect(witness.objects.get('o1')).toBe(stableHash({ id: 'o1', name: 'B' }))
   })
 
+  it('reads a base shard listed after the segments UNDER them, text or scalar fields', async () => {
+    const shards = {
+      late: { objects: { o0: { id: 'o0', name: 'old' } } },
+      segment: { objects: { o0: { id: 'o0', name: 'segment' }, o1: { id: 'o1', name: 'segment' } } },
+      head: { objects: { o0: { id: 'o0', name: 'head' } } },
+    }
+    const ref = (val: string) => ({ val })
+    for (const meta of [
+      { objectShardUrls: ['head', 'segment', 'late'], editsObjectShardUrls: ['segment', 'head'], editsObjectShardUrl: 'head', connectionShardUrls: [] },
+      {
+        metaUrlFormat: 2, objectShardUrls: ['late'], connectionShardRefs: [],
+        objectShardRefs: ['head', 'segment', 'late'].map(ref), editsObjectShardRefs: ['segment', 'head'].map(ref), editsObjectShardRef: ref('head'),
+      },
+    ]) {
+      const { objects } = await collectContentWitness(ROOT, docs({ meta, ...shards }))
+      expect(objects.get('o0')).toBe(stableHash({ id: 'o0', name: 'head' }))
+      expect(objects.get('o1')).toBe(stableHash({ id: 'o1', name: 'segment' }))
+    }
+  })
+
   it('applies tombstones AFTER the shards', async () => {
     const witness = await collectContentWitness(ROOT, docs({
       meta: {

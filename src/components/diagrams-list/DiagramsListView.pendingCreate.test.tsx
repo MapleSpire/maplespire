@@ -103,6 +103,7 @@ vi.mock('../common/VirtualGrid', () => ({
 
 const { DiagramsListView } = await import('./DiagramsListView')
 const { useModelStore } = await import('../../stores/modelStore')
+const { useAutomergeStatus } = await import('../../stores/automergeStatusStore')
 
 const SOURCE: Diagram = {
   id: 'dg-source',
@@ -156,6 +157,7 @@ async function duplicateFromTheMenu(): Promise<string> {
 }
 
 beforeEach(() => {
+  useAutomergeStatus.setState({ projectedWorkspace: 'l1/current' }) // the page has finished opening
   vi.clearAllMocks()
   mocks.isRegistrySummaryOnlyActive.mockReturnValue(true)
   mocks.isServerReadModelEnabled.mockReturnValue(true)

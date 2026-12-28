@@ -840,9 +840,9 @@ export class PendingEntityIntents {
     const now = record.snapshot as unknown as Record<string, unknown>
     const old = (before ?? {}) as Record<string, unknown>
     // `durable`: the value the server last projected, when the caller has
-    // one. A field that now equals it is what was received, not typed: after
+    // one (for a diagram field put back to it, the value given up). A field that now equals it is what was received, not typed: after
     // a remote reseed, `before` (the user's own last state) can differ from
-    // the store on a field only a colleague changed (correctness review I-b).
+    // the store on a field only a colleague changed
     const received = durable as Record<string, unknown> | undefined
     const changed = [...new Set([...Object.keys(now), ...Object.keys(old)])]
       .filter((field) => now[field] !== old[field] && !deepEqualPlain(now[field], old[field]))

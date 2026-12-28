@@ -18,6 +18,7 @@ import { Sparkles } from 'lucide-react'
 import { useAuthStore } from '../../stores/authStore'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
+import { useOpeningLock } from '../common/openingLock'
 import { ADRList } from './ADRList'
 import { ADRDetail } from './ADRDetail'
 import { ADRTimeline } from './ADRTimeline'
@@ -169,6 +170,7 @@ export function DecisionRecordsView() {
     [decisionRecords, selectedADRId]
   )
 
+  const { locked } = useOpeningLock()
   const handleCreate = () => {
     // Record the real user label (not a translated constant like "You"/"Vous",
     // which would differ by language and identify nobody), and the stable id
@@ -251,7 +253,7 @@ export function DecisionRecordsView() {
             onClear: () => setStatusFilter(null),
           }}
           extra={<DecisionRecordsAIAssistButton />}
-          add={canManage ? { label: t('decisionRecords.view.newRecord'), onClick: handleCreate, testId: 'adr-create' } : undefined}
+          add={canManage ? { label: t('decisionRecords.view.newRecord'), onClick: handleCreate, testId: 'adr-create', locked } : undefined}
         />
       }
       right={rightPanel || undefined}
@@ -285,13 +287,16 @@ export function DecisionRecordsAIAssistButton() {
       type="button"
       data-testid="adr-ai-assist"
       aria-pressed={aiAssistOpen}
+      aria-label={t('decisionRecords.view.aiAssist')}
+      title={t('decisionRecords.view.aiAssist')}
       onClick={toggleAIAssist}
-      className={`flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3 text-[12.5px] font-medium transition-colors ${aiAssistOpen
+      className={`flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3 @max-[640px]:px-2 text-[12.5px] font-medium transition-colors ${aiAssistOpen
         ? 'bg-accent-subtle text-accent'
         : 'text-accent hover:bg-surface-hover'}`}
     >
       <Sparkles className="h-[15px] w-[15px]" />
-      {t('decisionRecords.view.aiAssist')}
+      {/* This bar carries one button more than the others: its label goes first. */}
+      <span className="@max-[640px]:hidden">{t('decisionRecords.view.aiAssist')}</span>
     </button>
   )
 }

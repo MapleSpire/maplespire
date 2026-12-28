@@ -72,7 +72,7 @@ export function CommentComposer({
 
   return (
     <div
-      className="fixed z-30 bg-surface-100 border border-line rounded-lg shadow-xl w-[320px] overflow-hidden"
+      className="ms-pop fixed z-30 bg-surface-100 border border-line rounded-lg shadow-xl w-[320px] overflow-hidden"
       style={{ left: x, top: y }}
     >
       {/* Header */}
@@ -90,7 +90,7 @@ export function CommentComposer({
             </svg>
           </button>
           {typeDropdownOpen && (
-            <div className="absolute top-full left-0 mt-1 bg-surface-100 border border-line rounded-lg shadow-lg z-40 py-1 min-w-[140px]">
+            <div className="ms-pop absolute top-full left-0 mt-1 bg-surface-100 border border-line rounded-lg shadow-lg z-40 py-1 min-w-[140px]">
               {(Object.keys(commentTypeConfig) as CommentType[]).map((ct) => {
                 const c = commentTypeConfig[ct]
                 return (

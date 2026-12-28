@@ -4,19 +4,20 @@
       "workspaceFallback": "Espace de travail",
       "currentVersion": "Actuelle",
       "defaultSuffix": "par défaut",
-      "searchPlaceholder": "Rechercher tous les diagrammes",
-      "createNewDiagram": "Créer un nouveau diagramme",
-      "noneOfType": "Aucun {{type}}",
-      "newDiagramName": "Nouveau diagramme {{type}}",
-      "nav": {
-        "diagrams": "Voir tous les diagrammes",
-        "modelViewer": "Visualiseur du modèle",
-        "modelObjects": "Objets du modèle",
-        "connections": "Connexions du modèle",
-        "dependencies": "Dépendances",
-        "decisionRecords": "Registre de décisions",
-        "drafts": "Voir tous les brouillons"
+      "menuLabel": "Paysage, version et navigation",
+      "goTo": "Aller à",
+      "diagrams": "Diagrammes",
+      "searchPlaceholder": "Rechercher un diagramme",
+      "clearSearch": "Effacer la recherche",
+      "noMatch": "Aucun diagramme ne correspond à « {{query}} ».",
+      "emptyLevel": "Aucun diagramme à ce niveau",
+      "createDiagram": "Nouveau",
+      "createDiagramHint": {
+        "context": "Créer un diagramme de contexte",
+        "container": "Créer un diagramme d'application",
+        "component": "Créer un diagramme de composants"
       },
+      "newDiagramName": "Nouveau diagramme {{type}}",
       "diagramType": {
         "context": "Diagrammes de contexte",
         "container": "Diagrammes d'application",
@@ -29,10 +30,10 @@
       }
     },
     "workspaceMenu": {
-      "switchLandscape": "Changer de paysage",
-      "version": "Version",
+      "landscapes": "Paysages",
+      "versions": "Versions",
       "currentVersion": "Actuelle",
-      "currentFollowDefault": "Actuelle (suivre la version par défaut)",
+      "currentFollowDefault": "Suivre la version par défaut",
       "defaultSuffix": "par défaut",
       "defaultBadge": "par défaut",
       "renameLandscape": "Renommer le paysage",
@@ -45,10 +46,9 @@
       "makeDefault": "Définir par défaut pour ce paysage",
       "isDefaultVersion": "C'est la version par défaut",
       "setAnotherDefaultFirst": "Définissez d'abord une autre version par défaut",
-      "newLandscapePlaceholder": "Nom du nouveau paysage…",
-      "newVersionPlaceholder": "Nouvelle version vide…",
+      "newLandscapePlaceholder": "Nouveau paysage",
+      "newVersionPlaceholder": "Nouvelle version vide",
       "add": "Ajouter",
-      "versionHoverHint": "Survolez une version pour la renommer, la dupliquer, la définir par défaut ou la supprimer.",
       "confirmDeleteLandscape": "Supprimer le paysage « {{name}} » ?\n\nCela supprime définitivement le paysage et TOUTES ses versions.",
       "confirmDeleteVersion": "Supprimer la version « {{label}} » ?\n\nCette action est irréversible.",
       "copySuffix": "{{label}} copie",
@@ -75,6 +75,8 @@
       "filter": "Filtrer",
       "clearFilters": "Effacer les filtres",
       "share": "Partager",
+      "openingHint": "Disponible dès que la page a fini de s’ouvrir.",
+      "notOpenHint": "Indisponible : l’espace n’a pas pu s’ouvrir. Réessayez quand la connexion sera revenue.",
       "syncConnecting": "Connexion…",
       "syncSaving": "Enregistrement…",
       "syncOffline": "Hors ligne",
@@ -92,6 +94,15 @@
         "dependencies": "Dépendances",
         "drafts": "Brouillons",
         "decisionRecords": "Registre de décisions"
+      },
+      "navHint": {
+        "diagrams": "Parcourir, ouvrir et organiser",
+        "modelViewer": "Tout le modèle sur une carte",
+        "modelObjects": "Systèmes, applications, composants",
+        "connections": "Les liens entre les objets",
+        "dependencies": "Qui dépend de quoi",
+        "drafts": "Changements à fusionner",
+        "decisionRecords": "Les choix d'architecture"
       }
     },
     "rightSidebar": {
@@ -216,7 +227,7 @@
       "removeTechnologyIconConflict_one": "{{technology}} fournit l’icône choisie explicitement pour {{count}} des formes sélectionnées. La retirer aussi de celle-ci et effacer cette icône ?",
       "removeTechnologyIconConflict_other": "{{technology}} fournit l’icône choisie explicitement pour {{count}} des formes sélectionnées. La retirer aussi de celles-ci et effacer ces icônes ?",
       "sectionAllShapes": {
-        "tags": "Étiquettes — les {{count}} formes",
+        "tags": "Tags — les {{count}} formes",
         "technology": "Technologie — les {{count}} formes"
       },
       "onSomeShapes": "{{count}}/{{total}}",
@@ -264,7 +275,7 @@
       },
       "section": {
         "owners": "Responsables",
-        "tags": "Étiquettes",
+        "tags": "Tags",
         "members": "Membres",
         "connections": "Connexions",
         "visibility": "Visibilité",
@@ -411,7 +422,6 @@
         "defaultShapeHint": "Pour les nouvelles connexions, et pour toutes à la prochaine disposition automatique. « Automatique » : la disposition choisit la forme de chaque ligne.",
         "diagramSkin": "Thème du diagramme",
         "defaultSkinOption": "Par défaut ({{name}})",
-        "cleanSkinFallback": "Épuré",
         "resetToDefault": "Réinitialiser aux valeurs par défaut",
         "animationStyle": "Style d'animation",
         "infoHint": "Sélectionnez un objet ou une connexion sur le canevas pour afficher et modifier ses propriétés. Les animations ne jouent que sur les connexions mises en évidence.",

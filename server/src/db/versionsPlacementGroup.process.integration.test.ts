@@ -204,7 +204,6 @@ describe.skipIf(!CONNECTION || !REDIS)('migration 0011 that cannot run, and one 
     (SELECT count(*) FROM pg_attribute WHERE attrelid = to_regclass('versions') AND attname = 'placement_group_version_id' AND NOT attisdropped)::int
     + (SELECT count(*) FROM pg_trigger WHERE tgname = 'trg_versions_placement_group')::int
     + (SELECT count(*) FROM pg_proc WHERE proname = 'set_versions_placement_group')::int AS n`)).rows[0]!.n
-  const ready = (cell: RealCell) => fetch(`http://127.0.0.1:${cell.port}/api/ready`).then((response) => response.ok).catch(() => false)
 
   afterAll(async () => { for (const cells of opened) await cells.cleanup() }, 90_000)
 
@@ -239,10 +238,10 @@ describe.skipIf(!CONNECTION || !REDIS)('migration 0011 that cannot run, and one 
       await cells.db.query('DELETE FROM sync_topology_contract')
       const two = await cells.start('two', env(cells, 2))
       await vi.waitFor(() => expect(two.output()).toMatch(/attempt 2\/20.*placement_group_version_id could not be added/), { timeout: 60_000, interval: 100 })
-      expect(await ready(two)).toBe(false)
+      expect(await cells.isReady(two)).toBe(false)
       expect(await parts(cells)).toBe(0)
       await holder.release()
-      await vi.waitFor(async () => expect(await ready(two)).toBe(true), { timeout: 60_000, interval: 200 })
+      await vi.waitFor(async () => expect(await cells.isReady(two)).toBe(true), { timeout: 60_000, interval: 200 })
       expect(await parts(cells)).toBe(3)
       const { rows } = await cells.db.query('SELECT placement_group_version_id AS found FROM versions WHERE id = $1', [draft.id])
       expect(rows).toEqual([{ found: landscape.defaultVersionId }])
@@ -276,7 +275,7 @@ describe.skipIf(!CONNECTION || !REDIS)('migration 0011 that cannot run, and one 
       await pool.end()
     }
     const again = await Promise.all([cells.start('api', env(cells, 1)), cells.start('api-b', env(cells, 1))])
-    await vi.waitFor(async () => expect((await Promise.all(again.map(ready))).some(Boolean)).toBe(true), { timeout: 90_000, interval: 200 })
+    await vi.waitFor(async () => expect((await Promise.all(again.map(cells.isReady))).some(Boolean)).toBe(true), { timeout: 90_000, interval: 200 })
     expect(await parts(cells)).toBe(3)
     const ledger = await cells.db.query("SELECT count(*)::int AS n FROM schema_migrations WHERE id LIKE '0011%'")
     expect(ledger.rows).toEqual([{ n: 1 }])

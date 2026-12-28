@@ -223,3 +223,55 @@ describe('removing a group from a diagram sweeps its connections out of that dia
     expect(useModelStore.getState().diagrams[0].connectionIds).toEqual(['c3'])
   })
 })
+
+// Under boot-from-server the store holds the open diagram, and the lists
+// of the others name connections it does not have. With the whole model loaded,
+// an id whose connection is gone (`diagram.connectionIds` in fsck) looks the
+// same, and stays too.
+describe('a connection the store does not hold leaves no list with something else', () => {
+  const lists = { objectIds: ['a', 'b', 'x'], groupIds: ['g'], connectionIds: ['held', 'on-group', 'between', 'unloaded'] }
+  beforeEach(() => {
+    useModelStore.setState({
+      objects: [obj('a'), obj('b'), obj('x')], groups: [grp('g')],
+      connections: [conn('held', 'a', 'x'), conn('on-group', 'g', 'b'), conn('between', 'a', 'b')],
+      diagrams: [dg('open', lists), dg('other', lists)], currentDiagramId: 'open',
+    })
+  })
+  const left = () => useModelStore.getState().diagrams.map((d) => d.connectionIds)
+  const store = () => useModelStore.getState()
+  const select = (...selectedItems: Array<{ type: 'object' | 'group' | 'connection'; id: string }>) => useModelStore.setState({ selectedItems })
+
+  for (const [what, gesture, open, other] of [
+    ['deleteObject', () => store().deleteObject('x'), ['on-group', 'between', 'unloaded'], ['on-group', 'between', 'unloaded']],
+    ['deleteGroup', () => store().deleteGroup('g'), ['held', 'between', 'unloaded'], ['held', 'between', 'unloaded']],
+    ['deleteSelectedItems', () => { select({ type: 'object', id: 'x' }, { type: 'group', id: 'g' }); store().deleteSelectedItems() }, ['between', 'unloaded'], ['between', 'unloaded']],
+    ['deleteSelectedItems, the unloaded one selected', () => { select({ type: 'connection', id: 'unloaded' }); store().deleteSelectedItems() }, ['held', 'on-group', 'between'], ['held', 'on-group', 'between']],
+    ['removeObjectFromDiagram', () => store().removeObjectFromDiagram('x'), ['on-group', 'between', 'unloaded'], lists.connectionIds],
+    ['removeObjectsFromDiagram', () => store().removeObjectsFromDiagram(['x', 'b']), ['unloaded'], lists.connectionIds],
+    ['removeGroupFromDiagram', () => store().removeGroupFromDiagram('g'), ['held', 'between', 'unloaded'], lists.connectionIds],
+    ['removeGroupsFromDiagram', () => store().removeGroupsFromDiagram(['g']), ['held', 'between', 'unloaded'], lists.connectionIds],
+  ] as const) {
+    it(what, () => {
+      gesture()
+      expect(left()).toEqual([open, other])
+    })
+  }
+
+  it('a derived connection the store holds still leaves with its end', () => {
+    useModelStore.setState((s) => ({
+      connections: [...s.connections, conn('lower:x:b', 'x', 'b', { kind: 'lower' })],
+      diagrams: s.diagrams.map((d) => ({ ...d, connectionIds: [...d.connectionIds, 'lower:x:b'] })),
+    }))
+    const start = useModelStore.getState()
+    for (const gesture of [
+      () => store().deleteObject('x'),
+      () => { select({ type: 'object', id: 'x' }); store().deleteSelectedItems() },
+      () => store().removeObjectFromDiagram('x', 'other'),
+      () => store().removeObjectsFromDiagram(['x'], 'other'),
+    ]) {
+      useModelStore.setState(start)
+      gesture()
+      expect(left()[1]).toEqual(['on-group', 'between', 'unloaded'])
+    }
+  })
+})

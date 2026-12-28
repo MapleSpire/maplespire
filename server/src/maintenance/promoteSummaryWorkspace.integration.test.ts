@@ -3133,6 +3133,8 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     expect(await heldLifecycleKeys()).toBe(0)
 
     let unlockAttempts = 0
+    let lockBackend: number | undefined
+    const releasedWith: unknown[] = []
     const brokenUnlockPool = new Proxy(db.pool, {
       get(target, prop, receiver) {
         if (prop !== 'connect') {
@@ -3143,6 +3145,9 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
           const client = await target.connect()
           return new Proxy(client, {
             get(clientTarget, clientProp, clientReceiver) {
+              if (clientProp === 'release' && lockBackend === (clientTarget as unknown as { processID: number }).processID) {
+                return (error?: Error | boolean) => { releasedWith.push(error); clientTarget.release(error) }
+              }
               if (clientProp !== 'query') {
                 const value = Reflect.get(clientTarget, clientProp, clientReceiver)
                 return typeof value === 'function' ? value.bind(clientTarget) : value
@@ -3150,6 +3155,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
               return async (text: string, params?: unknown[]) => {
                 if (typeof text === 'string' && text.includes('pg_advisory_unlock')) {
                   unlockAttempts += 1
+                  lockBackend = (clientTarget as unknown as { processID: number }).processID
                   throw new Error('connection terminated during unlock')
                 }
                 return clientTarget.query(text, params)
@@ -3167,6 +3173,17 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     expect(done.blockers).toEqual([])
     expect(done.applied).not.toBeNull()
     expect(unlockAttempts).toBe(1)
+    // Destroyed, not pooled. Checked first: the pool also closes a connection
+    // left idle for 10 s, and the wait below would take that for the release.
+    expect(releasedWith.map(Boolean), 'the lock connection was released once, WITH the failure').toEqual([true])
+    // The server ends that session after our side has closed it, and it holds
+    // the key until then: only the server knows when.
+    for (const deadline = Date.now() + 10_000; ;) {
+      const { rows } = await db.pool.query('SELECT 1 FROM pg_stat_activity WHERE pid = $1', [lockBackend])
+      if (!rows.length) break
+      if (Date.now() > deadline) throw new Error(`the session ${lockBackend} that held the key has not ended`)
+      await new Promise((resolve) => { setTimeout(resolve, 20) })
+    }
     // The whole point: the key is back even though the unlock never ran.
     expect(await heldLifecycleKeys()).toBe(0)
 

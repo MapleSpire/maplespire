@@ -16,6 +16,8 @@ import { PanelLeft, PanelRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { LeftSidebar } from './LeftSidebar'
 import { RightSidebar } from './RightSidebar'
+import { SlidingPanel } from './SlidingPanel'
+import { PanelScrim } from './PillZone'
 import { BottomBar } from './BottomBar'
 import { SpotlightSearch } from '../spotlight/SpotlightSearch'
 import { SettingsModal } from '../modals/SettingsModal'
@@ -28,6 +30,7 @@ import { CreateShapePalette } from '../diagram/CreateShapePalette'
 import { ShopModal } from '../shop/ShopModal'
 import { AutomergeBridge } from '../AutomergeBridge'
 import { ShareAutoPublisher } from '../ShareAutoPublisher'
+import { cn } from '../../lib/utils'
 import { useUIStore } from '../../stores/uiStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { DiagramPresenceBridge } from '../presence/DiagramPresenceBridge'
@@ -46,6 +49,10 @@ export function AppShell({ children }: AppShellProps) {
   const shopOpen = useUIStore((s) => s.shopOpen)
   const setShopOpen = useUIStore((s) => s.setShopOpen)
   const editReady = useAutomergeStatus((s) => s.editReady)
+  // Narrow window: the panels lie over the page instead of beside it.
+  const over = useUIStore((s) => s.sidePanelsOver)
+  const panelOverPage = useUIStore((s) =>
+    s.sidePanelsOver && (s.leftSidebarOpen || s.workspaceNavOpen || s.rightSidebarOpen || s.aiAssistOpen))
 
   // Only the diagram editor mounts its floating chrome here. Every other view
   // is a workspace page that brings its own shared shell (WorkspaceShell:
@@ -70,7 +77,7 @@ export function AppShell({ children }: AppShellProps) {
           <div
             data-testid="left-sidebar-shell"
             aria-busy={!editReady}
-            className="absolute left-3.5 top-3.5 bottom-3.5 z-20"
+            className={cn('absolute left-3.5 top-3.5 bottom-3.5', over ? 'z-50' : 'z-20')}
           >
             <LeftSidebar />
           </div>
@@ -78,16 +85,19 @@ export function AppShell({ children }: AppShellProps) {
         {supportsAIAssist && editReady && <AIAssistPanel />}
         {isEditor && <EditorToolPill editReady={editReady} />}
         {isEditor && editReady && <CreateShapePalette />}
-        {isEditor && rightSidebarOpen && (
-          <div
+        {isEditor && (
+          <SlidingPanel
+            side="right"
+            open={rightSidebarOpen}
             data-testid="right-sidebar-shell"
             aria-busy={!editReady}
-            className="absolute right-3.5 top-3.5 bottom-3.5 z-20"
+            className={cn('absolute right-3.5 top-3.5 bottom-3.5', over ? 'z-50' : 'z-20')}
           >
             <RightSidebar />
-          </div>
+          </SlidingPanel>
         )}
         {isEditor && <BottomBar />}
+        {panelOverPage && <PanelScrim />}
         {/* Reopen affordances when a side panel is collapsed (their collapse
             buttons live in the panel headers). */}
         {isEditor && !leftSidebarOpen && (
@@ -95,7 +105,7 @@ export function AppShell({ children }: AppShellProps) {
             data-testid="show-shapes-panel"
             onClick={toggleLeftSidebar}
             title={t('layoutChrome.appShell.showShapesPanel')}
-            className="absolute left-3.5 top-3.5 z-30 flex h-9 w-9 items-center justify-center rounded-[12px] border border-line bg-surface-100 text-fg-secondary shadow-xl transition-colors hover:bg-surface-hover"
+            className="absolute left-3.5 top-4 z-30 flex h-[34px] w-[34px] items-center justify-center rounded-[10px] border border-line bg-surface-100 text-fg-secondary shadow-lg transition-colors hover:bg-surface-hover hover:text-fg"
           >
             <PanelLeft className="h-4 w-4" />
           </button>
@@ -105,7 +115,7 @@ export function AppShell({ children }: AppShellProps) {
             data-testid="show-properties-panel"
             onClick={() => setRightSidebarOpen(true)}
             title={t('layoutChrome.appShell.showPropertiesPanel')}
-            className="absolute right-3.5 top-3.5 z-30 flex h-9 w-9 items-center justify-center rounded-[12px] border border-line bg-surface-100 text-fg-secondary shadow-xl transition-colors hover:bg-surface-hover"
+            className="absolute right-3.5 top-4 z-30 flex h-[34px] w-[34px] items-center justify-center rounded-[10px] border border-line bg-surface-100 text-fg-secondary shadow-lg transition-colors hover:bg-surface-hover hover:text-fg"
           >
             <PanelRight className="h-4 w-4" />
           </button>

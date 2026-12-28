@@ -1,0 +1,21 @@
+{
+  "newVersion": {
+    "news": "A new version is available. Reload the page.",
+    "reload": "Reload",
+    "later": "Later",
+    "saving": "Saving your changes…",
+    "unreachable": "The server cannot be reached, so the page could not open again. Keep this tab open and reload once the connection is back.",
+    "retry": "Try again",
+    "working": "An action is still running (an import, a creation or a renaming). Reloading could interrupt it.",
+    "text": "This text may not be saved: “{{text}}”. Reloading could lose it.",
+    "backToText": "Back to the text",
+    "unsaved_one": "The server has not confirmed {{count}} change yet.",
+    "unsaved_other": "The server has not confirmed {{count}} changes yet.",
+    "unsavedNamed_one": "The server has not confirmed {{count}} change yet: {{names}}.",
+    "unsavedNamed_other": "The server has not confirmed {{count}} changes yet, including: {{names}}.",
+    "unsavedUnknown": "The server has not confirmed your latest changes yet.",
+    "refused": "The server refused an action you made: it was not saved.",
+    "wait": "Wait",
+    "reloadAnyway": "Reload anyway"
+  }
+}

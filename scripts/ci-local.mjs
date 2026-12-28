@@ -40,13 +40,14 @@
  *
  * Usage:
  *   node scripts/ci-local.mjs              # services up, full test job, skip check
- *   node scripts/ci-local.mjs --static     # also lint/build (the other CI job)
+ *   node scripts/ci-local.mjs --static     # all of the above AND lint/build (the other CI job)
  *   node scripts/ci-local.mjs --update-allowlist
  *   node scripts/ci-local.mjs --compat     # also the N-1 <-> N harness (local-only)
  *   node scripts/ci-local.mjs --down      # remove the containers and exit
  *   node scripts/ci-local.mjs --help       # usage; starts nothing
  *
- * Any other argument is refused, and one run at a time holds the containers
+ * Any other argument is refused. A run waits for any other run on the machine
+ * (`ci-machine-lock.mjs`), and one run at a time holds the containers
  * (see `ci-local-guard.mjs` for the two runs this destroyed before).
  */
 
@@ -66,6 +67,7 @@ import {
   parseCiLocalArgs,
 } from './ci-local-guard.mjs'
 import { tunePostgresForTests } from './ci-local-postgres.mjs'
+import { acquireMachineLock, machineLockSettings } from './ci-machine-lock.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const PG_PORT = process.env.CI_LOCAL_PG_PORT ?? DEFAULT_PG_PORT
@@ -101,6 +103,23 @@ const KEEP_RUNS = 10
 // `psql -c "DROP DATABASE IF EXISTS …"` would arrive as six arguments).
 const SHELL_COMMANDS = new Set(['npm', 'npx'])
 
+/** A titled section. On GitHub it is a collapsible group, so the step's live log
+ *  shows which phase the run is in. */
+let groupOpen = false
+function endSection() {
+  if (groupOpen) console.log('::endgroup::')
+  groupOpen = false
+}
+function section(title) {
+  endSection()
+  if (process.env.GITHUB_ACTIONS !== 'true') {
+    console.log(`\n=== ${title} ===`)
+    return
+  }
+  console.log(`::group::${title}`)
+  groupOpen = true
+}
+
 function run(command, commandArgs, options = {}) {
   const result = spawnSync(command, commandArgs, {
     cwd: options.cwd ?? ROOT,
@@ -110,6 +129,7 @@ function run(command, commandArgs, options = {}) {
     env: { ...process.env, ...options.env },
   })
   if (!options.allowFailure && result.status !== 0) {
+    endSection()
     console.error(`\nFAILED: ${command} ${commandArgs.join(' ')}`)
     process.exit(result.status ?? 1)
   }
@@ -198,6 +218,13 @@ function startServices() {
       '--health-cmd', `pg_isready -U maplespire -d ${DB_NAME}`,
       '--health-interval', '3s', '--health-timeout', '5s', '--health-retries', '10',
       'postgres:16-alpine',
+      // Eight workers share this one cluster, and the suites that start real
+      // servers open several pools each. On 2026-12-26 a full run met the
+      // default ceiling of 100: 25 connections refused with "too many clients
+      // already" in 55 s, five server files red, none of them at fault. Only a
+      // restart can change this setting, so a container that already exists
+      // keeps its old ceiling until `--down`.
+      '-c', 'max_connections=300',
     ], { capture: true })
   }
   if (!containerRunning(REDIS_CONTAINER)) {
@@ -278,6 +305,20 @@ function reportFailingFiles(label, kind) {
 }
 
 async function main() {
+  // One full run at a time on the machine. Not for --down, which runs no suite
+  // and must work at once.
+  if (!args.down) {
+    const settings = machineLockSettings()
+    const machine = await acquireMachineLock({
+      ...settings,
+      description: `pid ${process.pid}, ${ROOT}, since ${new Date().toISOString()}`,
+    })
+    if (!machine.ok) {
+      console.error(`The machine is still busy after ${settings.waitMs / 60_000} min. Held by: ${machine.holder}`)
+      console.error('Nothing was started. Run again later, or set CI_LOCAL_WAIT_MINUTES to wait longer.')
+      process.exit(3)
+    }
+  }
   // Before anything touches a container: --down removes them too.
   const lock = acquireCiLocalLocks([lockPath(PG_CONTAINER), lockPath(REDIS_CONTAINER)])
   if (!lock.ok) {
@@ -318,7 +359,7 @@ async function main() {
   freshDatabase()
 
   if (args.static) {
-    console.log('\n=== Lint, build, typecheck ===')
+    section('Lint, build, typecheck')
     run('npm', ['run', 'lint'])
     // CI builds with `VITE_SYNC_API_URL` UNSET on purpose, so that
     // `verify:same-origin-dist` below has something it can actually catch. A
@@ -387,8 +428,15 @@ async function main() {
   // proved healthy well above this line, not merely started. `ci.yml` splits
   // the same list the other way: its `static` job runs this WITHOUT the flag
   // and its `test` job runs the database half.
-  console.log('\n=== Harness self-tests (node --test) ===')
-  const harness = await runStreamed('npm', ['run', '--silent', 'test:harness-suites', '--', '--with-database'],
+  //
+  // The real-time half (alert delivery: 447 s of waiting, measured alone on
+  // 2026-12-27) runs BESIDE every step below and is awaited before the verdict.
+  // It is not awaited here, and it starts after the static steps because those
+  // exit the process on failure, which would leave its containers behind.
+  section('Harness self-tests (node --test); the real-time half runs beside the next steps')
+  const realTimeHarness = runStreamed('npm', ['run', '--silent', 'test:harness-suites', '--', '--real-time-only'],
+    { logFile: path.join(RUN_DIR, 'harness-real-time.log'), env })
+  const harness = await runStreamed('npm', ['run', '--silent', 'test:harness-suites', '--', '--with-database', '--without-real-time'],
     { logFile: path.join(RUN_DIR, 'harness.log'), env })
 
   // `--reporter=junit` is not decoration either: the JSON reporter records a
@@ -397,13 +445,13 @@ async function main() {
   // inner suite; only the STATE propagates to the file). The JUnit reporter says
   // in its own source that it injects failed suites "to surface errors during
   // beforeAll/afterAll", and carries the message and the line number.
-  console.log('\n=== Frontend tests ===')
+  section('Frontend tests')
   const frontend = await runStreamed('npx', ['vitest', 'run', '--reporter=default',
     '--reporter=json', `--outputFile.json=reports/${RUN_ID}/vitest-frontend.json`,
     '--reporter=junit', `--outputFile.junit=reports/${RUN_ID}/vitest-frontend.junit.xml`],
     { env, logFile: path.join(RUN_DIR, 'frontend.log') })
 
-  console.log('\n=== Server tests (Postgres + Redis) ===')
+  section('Server tests (Postgres + Redis)')
   // Relative output path on purpose: this repo lives under a path with a space in
   // it ("My projects"), and `shell: true` on Windows re-splits an unquoted
   // argument on spaces, so an absolute --outputFile silently writes somewhere else.
@@ -419,7 +467,7 @@ async function main() {
     if (existsSync(kept)) copyFileSync(kept, path.join(ROOT, 'reports', name))
   }
 
-  console.log('\n=== Every skip is declared ===')
+  section('Every skip is declared')
   const checkArgs = ['scripts/check-test-skips.mjs',
     '--report', `reports/${RUN_ID}/vitest-frontend.json`,
     '--report', `reports/${RUN_ID}/vitest-server.json`]
@@ -447,7 +495,7 @@ async function main() {
   //
   // Its status is in `failed` below rather than merely logged, so it can turn
   // the build red.
-  console.log('\n=== Eviction gate fire drill (two arms, real servers) ===')
+  section('Eviction gate fire drill (two arms, real servers)')
   const drillPort = process.env.EVICTION_DRILL_PORT_BASE || String((await findFreePorts(2))[0])
   const fireDrill = await runStreamed('npm', ['run', '--silent', 'qa:eviction-fire-drill'],
     { cwd: path.join(ROOT, 'server'), env: { ...env, EVICTION_DRILL_PORT_BASE: drillPort }, logFile: path.join(RUN_DIR, 'eviction-fire-drill.log') })
@@ -459,7 +507,7 @@ async function main() {
   // `maplespire_ci`, and boots its own server and client on free ports. It
   // judges Playwright's JSON report itself: a skip, a retry or a missing test
   // is RED, never green (`scripts/e2e-summary-visibility.mjs`).
-  console.log('\n=== Summary workspace: a created diagram is visible to a cold user (Playwright, two arms) ===')
+  section('Summary workspace: a created diagram is visible to a cold user (Playwright, two arms)')
   const summaryVisibility = await runStreamed('npm', ['run', '--silent', 'e2e:summary-visibility'],
     { env, logFile: path.join(RUN_DIR, 'summary-visibility.log') })
 
@@ -471,12 +519,17 @@ async function main() {
   // Last, because it is the slowest and depends on nothing before it.
   let compat = null
   if (args.compat) {
-    console.log('\n=== N-1 <-> N compatibility harness (local-only, --compat) ===')
+    section('N-1 <-> N compatibility harness (local-only, --compat)')
     compat = await runStreamed('node', ['scripts/compat-n-1.mjs'], { logFile: path.join(RUN_DIR, 'compat.log') })
   }
 
+  section('Waiting for the real-time harness half (alert delivery)')
+  const realTime = await realTimeHarness
+  endSection()
+
   const failed = [
     harness.status !== 0 && 'harness self-tests',
+    realTime.status !== 0 && 'real-time harness self-tests (alert delivery: see harness-real-time.log)',
     frontend.status !== 0 && 'frontend tests',
     server.status !== 0 && 'server tests',
     check.status !== 0 && 'skip check',

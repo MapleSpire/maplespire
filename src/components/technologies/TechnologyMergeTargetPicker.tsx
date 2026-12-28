@@ -17,6 +17,7 @@ import { Check, Loader2, Search, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { OrgTechnology } from '../../lib/orgAdmin/api'
 import { cn } from '../../lib/utils'
+import { exitPop } from '../../lib/motion'
 import { TechIconBadge } from '../shared/TechIconBadge'
 
 interface TechnologyMergeTargetPickerProps {
@@ -159,7 +160,8 @@ export function TechnologyMergeTargetPicker({
         <div
           id={listboxId}
           role="listbox"
-          className="absolute inset-x-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-xl border border-line bg-surface-100 p-1.5 shadow-xl"
+          ref={exitPop}
+          className="ms-pop absolute inset-x-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-xl border border-line bg-surface-100 p-1.5 shadow-xl"
         >
           {matches.length === 0 ? (
             <div className="px-3 py-6 text-center text-[11px] text-fg-subtle">

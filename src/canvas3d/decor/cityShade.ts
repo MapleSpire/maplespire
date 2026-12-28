@@ -14,6 +14,7 @@
 
 
 import * as THREE from 'three'
+import type { BoardStyle3D } from '../boardStyle'
 import type { Palette3d } from '../palette'
 import type { Lighting3D } from '../specs'
 import { shadeArchitecture } from './studioRelief'
@@ -23,11 +24,11 @@ import { graphite } from '../lit/sketch'
 
 export const CITY_SUN = { azimuthDeg: -105, elevationDeg: 33 }
 
-/** Match the baked shadows. Studio dark supplies its own neutral key and
+/** Match the baked shadows. A night stone board has its own neutral key and
  * fill so the city cannot recolor the whole board with blue moonlight. */
 export function cityLighting(lighting: Lighting3D, palette: Palette3d, keepLight = false): Lighting3D {
   const sun = { ...lighting.sun, ...CITY_SUN }
-  if (keepLight || palette.studioNight) return { ...lighting, sun }
+  if (keepLight || palette.nightStone) return { ...lighting, sun }
   return {
     ...lighting,
     sun: {
@@ -167,8 +168,8 @@ const detail = /* glsl */ `
 `
 
 export function applyCityShade(material: THREE.Material, shade: CityShade, ground = false, evening = false,
-  style = '', power?: THREE.IUniform<number>): void {
-  material.customProgramCacheKey = () => (ground ? 'city-street' : 'city-skyline') + style
+  style?: BoardStyle3D['town'], power?: THREE.IUniform<number>): void {
+  material.customProgramCacheKey = () => (ground ? 'city-street' : 'city-skyline') + (style ?? '')
   material.onBeforeCompile = (program) => {
     program.uniforms.cityHeight = new THREE.Uniform(shade.map)
     program.uniforms.cityEvening = new THREE.Uniform(evening && !ground ? 1 : 0)
@@ -184,13 +185,13 @@ export function applyCityShade(material: THREE.Material, shade: CityShade, groun
         town = ${point};`)
     const canopyTint = ground ? '' : `
       if (vBough.x > -.5) outgoingLight *= mix(vec3(1.), vec3(.48, .59, .78), cityEvening);`
-    const sketch = style === 'graffiti'
+    const sketch = style === 'drawn'
     program.uniforms.cityNight = new THREE.Uniform(evening ? 1 : 0)
     program.fragmentShader = detail + ('uniform float cityNight;\n' + (sketch ? graphite : '')) + program.fragmentShader
       .replace('#include <opaque_fragment>', `outgoingLight *= cityLightAt(town);
         ${canopyTint}
         ${sketch ? 'outgoingLight = drawTown(outgoingLight, town, cityNight);' : ''}
-        ${style === 'c4' ? `
+        ${style === 'blueprint' ? `
           float steel = dot(outgoingLight, vec3(.26,.62,.12));
           vec3 model = (vec3(.32,.59,.89) * steel + vec3(.28,.39,.53)) * mix(1., .11, cityNight);
           outgoingLight = mix(outgoingLight * mix(1., .34, cityNight), model, .72);` : ''}

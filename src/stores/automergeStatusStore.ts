@@ -90,6 +90,17 @@ interface AutomergeStatusState {
    * SPECIFIC workspace waits on this, never on `ready`.
    */
   projectedWorkspace: string | null
+  /**
+   * This opening ended in a failure: the bridge reported 'error' before any
+   * projection. Latched, because `status` is not: a summary workspace opened
+   * offline goes 'error' → 'offline' → 'saving' with `projectedWorkspace` null
+   * all along (measured). Cleared only when a
+   * new opening starts. Read it through `openingPhase`.
+   */
+  openingFailed: boolean
+  /** This opening has neither succeeded nor failed after `OPENING_STALLED_MS`:
+   * a server that accepts and never answers. Only the wording changes. */
+  openingStalled: boolean
   error: string | null
   /** Set with `error` by `setStatus`; null when the cause is not known. */
   errorCause?: AutomergeErrorCause | null
@@ -191,6 +202,8 @@ export const useAutomergeStatus = create<AutomergeStatusState>((set) => ({
   visualReady: false,
   editReady: false,
   projectedWorkspace: null,
+  openingFailed: false,
+  openingStalled: false,
   error: null,
   errorCause: null,
   bootFallbackActive: false,
@@ -202,7 +215,18 @@ export const useAutomergeStatus = create<AutomergeStatusState>((set) => ({
   setStatus: (status, error = null, errorCause = null) =>
     // `ready` latches on once we've projected; it never drops back to false when
     // the connection blips (the app keeps working offline against local data).
-    set((prev) => ({ status, ready: prev.ready || status === 'ready', error, errorCause })),
+    set((prev) => {
+      const failed = status === 'error' && prev.projectedWorkspace === null
+      return {
+        status,
+        ready: prev.ready || status === 'ready',
+        error,
+        errorCause,
+        openingFailed: prev.openingFailed || failed,
+        // `markEditReady` may have come first: the canvas closes again too.
+        editReady: prev.editReady && !failed,
+      }
+    }),
   setBootFallbackActive: (active) => set({ bootFallbackActive: active }),
   markWorkspaceContractStale: () => set({ workspaceContractStale: true }),
   clearWorkspaceContractStale: () => set({ workspaceContractStale: false }),
@@ -223,13 +247,17 @@ export const useAutomergeStatus = create<AutomergeStatusState>((set) => ({
   // this invariant here gives classic workspaces the same readiness contract.
   markEditReady: () => set({ visualReady: true, editReady: true }),
   markWorkspaceProjected: (workspaceKey) => set({ projectedWorkspace: workspaceKey }),
-  clearWorkspaceProjection: () => set({ projectedWorkspace: null }),
+  // The canvas edits on `editReady`: with no bridge listening it is false too,
+  // even when the same page re-boots without `beginWorkspaceSwitch`.
+  clearWorkspaceProjection: () => set({ projectedWorkspace: null, openingFailed: false, openingStalled: false, editReady: false }),
   beginWorkspaceSwitch: () => set({
     status: 'connecting',
     ready: false,
     visualReady: false,
     editReady: false,
     projectedWorkspace: null,
+    openingFailed: false,
+    openingStalled: false,
     error: null,
     errorCause: null,
     bootFallbackActive: false,
@@ -249,4 +277,30 @@ export function useHeldVersionId(ref: { landscapeId: string; versionId: string }
   return useAutomergeStatus((s) => ref.versionId === 'current' && s.heldVersion?.landscapeId === ref.landscapeId
     ? s.heldVersion.versionId
     : null)
+}
+
+/** How long an opening may stay silent before the greyed commands say so. */
+export const OPENING_STALLED_MS = 30_000
+
+/**
+ * `open` once the bridge has wired the store to the workspace's
+ * documents. Before that an edit can be recorded nowhere, or only by some
+ * paths, so the edit commands are greyed: while it is `opening`, when the
+ * server never answers (`stalled`), and after it `failed`. Losing the
+ * connection once open changes nothing: offline editing stays.
+ */
+export type OpeningPhase = 'opening' | 'stalled' | 'failed' | 'open'
+
+export function openingPhase(
+  s: Pick<AutomergeStatusState, 'projectedWorkspace' | 'openingFailed' | 'openingStalled'>,
+): OpeningPhase {
+  if (s.projectedWorkspace !== null) return 'open'
+  if (s.openingFailed) return 'failed'
+  return s.openingStalled ? 'stalled' : 'opening'
+}
+
+/** For an event handler: read when the gesture ENDS (a drop, a rename's
+ * Enter), not when the component last rendered. */
+export function isWorkspaceOpen(): boolean {
+  return openingPhase(useAutomergeStatus.getState()) === 'open'
 }

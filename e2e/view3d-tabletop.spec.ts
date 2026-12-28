@@ -27,7 +27,7 @@ test('Studio, Slate and C4 buildings keep level roofs across IDs, types, selecti
     const moduleAt = (path: string) => import(path)
     const { Scene3D } = await moduleAt('/src/canvas3d/Scene3D.ts')
     const { themeFor3d } = await moduleAt('/src/plugins/theme3d.ts')
-    const { skinVariants } = await moduleAt('/src/skins/variants.ts')
+    const { themeSkin } = await moduleAt('/src/themes/registry.ts')
     const s = new Scene3D(document.querySelector('canvas'), {})
     const nodes = ['app', 'app', 'system', 'component', 'app'].map((type, i) => ({
       id: 'n' + i, name: 'Service ' + i, type, scope: i === 3 ? 'external' : 'internal',
@@ -38,7 +38,7 @@ test('Studio, Slate and C4 buildings keep level roofs across IDs, types, selecti
     try {
       for (const theme of ['studio', 'slate', 'c4']) {
         for (const preset of ['iso', 'tilt']) {
-          const skin = skinVariants[theme][preset === 'iso' ? 'light' : 'dark']
+          const skin = themeSkin(theme, preset === 'iso' ? 'light' : 'dark')
           s.batch(() => {
             s.setSize(800, 480)
             s.setSkin(skin)
@@ -76,8 +76,8 @@ test('Neon City orbit, printed lines, type badges and playback without tray butt
     const moduleAt = (path: string) => import(path)
     const { Scene3D } = await moduleAt('/src/canvas3d/Scene3D.ts')
     const { themeFor3d } = await moduleAt('/src/plugins/theme3d.ts')
-    const { skinVariants } = await moduleAt('/src/skins/variants.ts')
-    const skin = skinVariants.cyberpunk.dark
+    const { themeSkin } = await moduleAt('/src/themes/registry.ts')
+    const skin = themeSkin('cyberpunk', 'dark')
     const s = new Scene3D(document.querySelector('canvas'), {})
     s.batch(() => {
       s.setSize(800, 480)

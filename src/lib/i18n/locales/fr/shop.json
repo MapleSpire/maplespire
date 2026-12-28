@@ -7,7 +7,8 @@
       "update": "Mettre à jour",
       "reportTitle": "Signaler ce thème",
       "byAuthor": "par {{author}}",
-      "theCommunity": "la communauté"
+      "theCommunity": "la communauté",
+      "removeTitle": "Retirer ce thème"
     },
     "communityGallery": {
       "title": "Galerie",
@@ -16,6 +17,8 @@
       "publishedSample": "« Blueprint » a été publié dans la galerie.",
       "confirmReport": "Signaler « {{name}} » pour modération ?",
       "reportedNotice": "« {{name}} » a été signalé. Merci de votre vigilance.",
+      "installRefused": "« {{name}} » n’a pas été installé : ses données de thème sont invalides.",
+      "installNotKept": "« {{name}} » est installé jusqu’au rechargement : ce navigateur n’a pas pu l’enregistrer.",
       "loadingGallery": "Chargement de la galerie…",
       "serverOffline": "Le serveur de la galerie est hors ligne.",
       "startItWith": "Démarrez-le avec",
@@ -42,14 +45,11 @@
       "equipped": "Équipé",
       "equip": "Équiper",
       "yourSkins": "Vos skins",
-      "noSkinsYet": "Aucun skin dans votre collection pour l'instant.",
-      "visitShopToBuy": "Rendez-vous dans la boutique pour en acheter."
+      "confirmRemove": "Retirer « {{name}} » de ce navigateur ? Les diagrammes qui l’utilisent y prendront le thème par défaut. Vous pourrez le réinstaller sans payer tant qu’il est dans la galerie."
     },
     "skinCard": {
       "equipped": "Équipé",
-      "equip": "Équiper",
-      "purchased": "Acheté",
-      "priceVBux": "{{price}} V-Bux"
+      "equip": "Équiper"
     },
     "themeEditor": {
       "title": "Créer un thème",

@@ -27,7 +27,7 @@ function options(gap = 240): CableOptions {
     pts: samplePath(cablePath(link, start, { ...end, x: start.w + gap })),
     fromY: 16, toY: 18, fromTop: 36, toTop: 50, supportY: 0,
     signal: '#ffaa33', jacket: '#454e56', clock: { value: 1 }, phase: .63,
-    opacity: 1, highlighted: false, compact: false, dash: null, neon: false, lit: true,
+    opacity: 1, highlighted: false, compact: false, dash: null, lit: true,
   }
 }
 
@@ -37,8 +37,9 @@ describe('physical connections', () => {
     for (let i = 1; i < pts.length; i++) expect(pts[i].x).toBeGreaterThan(pts[i - 1].x)
   })
 
-  it.each([132, 210])('keeps the arrow continuous across the transition at %i', gap => {
-    const cable = (n: number) => buildCable({ ...options(n), neon: gap === 132 })!
+  it('keeps the arrow continuous across the transition', () => {
+    const gap = 210
+    const cable = (n: number) => buildCable(options(n))!
     const a = cable(gap - .01), b = cable(gap + .01)
     expect(Math.hypot(a.head.x - b.head.x, a.head.y - b.head.y)).toBeLessThan(.1)
   })
@@ -118,7 +119,7 @@ describe('physical connections', () => {
 
   it.each([1, 30, 40, 88, 180, 500])('has finite indexed geometry and a shared clock at gap %i', gap => {
     const o = options(gap)
-    const { mesh } = buildCable({ ...o, neon: true })!
+    const { mesh } = buildCable({ ...o, lit: false })!
     const g = mesh.geometry
     expect(g.groups).toHaveLength(0)
     expect(g.index!.count % 3).toBe(0)
@@ -181,7 +182,7 @@ describe('physical connections', () => {
     const b = { ...options(), clock: a.clock }
     expect(sameCable(a, b)).toBe(true)
     for (const change of [{ clock: { value: 1 } }, { opacity: .4 }, { dash: [2, 3] as const },
-      { fromTop: 45 }, { highlighted: true }, { signal: '#ff0000' }, { compact: true }, { neon: true }]) {
+      { fromTop: 45 }, { highlighted: true }, { signal: '#ff0000' }, { compact: true }, { lit: false }]) {
       expect(sameCable(a, { ...b, ...change })).toBe(false)
     }
     b.pts[4].x++

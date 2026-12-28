@@ -32,7 +32,8 @@
 import { undoHistory } from '../history/undoHistory'
 import { useUIStore } from '../../stores/uiStore'
 import { save, type Doc } from '@automerge/automerge'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
+import { itInParts } from '../../testing/splitSuite.testkit'
 import * as repoModule from './repo'
 import { repo } from './repo'
 import { OVERLAY_WRITE_HEAD_VERSION } from './overlayWriteHead'
@@ -51,6 +52,10 @@ import { __resetDurabilityNamespacesForTest } from './durabilityNamespace'
 import { useModelStore } from '../../stores/modelStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { useEpochOverridesStore } from '../../stores/epochOverridesStore'
+
+// Too slow for one file: its tests run in 3, this one and its `.part` siblings
+// (src/testing/splitSuite.testkit.ts).
+const it = itInParts(3, import.meta.url)
 
 vi.mock('../api/http', async (importOriginal) => ({
   ...await importOriginal<typeof import('../api/http')>(),
@@ -717,6 +722,7 @@ describe('a diagram’s members changed offline follow the default version (boot
     await eventually(() => { expect(members(v2.doc).objects).toEqual(['o-a', 'o-b', 'o-c']) })
   })
 
+  it.together((it) => {
   describe('the same version, reopened', () => {
     for (const [title, gesture, colleague, end] of [
       ['put on, then taken off by a colleague: stays off', () => store().addObjectToDiagram('o-c'), { objectIds: ['o-a', 'o-b'], connectionIds: [LINK.id] }, { objects: ['o-a', 'o-b'], connections: [LINK.id] }],
@@ -737,6 +743,7 @@ describe('a diagram’s members changed offline follow the default version (boot
         expect(review().rows).toEqual([])
       })
     }
+  })
   })
 
   it('a diagram that is not open takes what is put on and off it: its document and the registry’s copy', async () => {
@@ -1068,12 +1075,26 @@ describe('a diagram’s members changed offline follow the default version (boot
       expect(store().connections.some((c) => c.id === 'k-far'), 'positive control: off this window').toBe(false)
       expect(store().diagrams.find((d) => d.id === ELSEWHERE)!.connectionIds, 'positive control: listed').toEqual(['k-far'])
       store().deleteObject('o-c')
-      expect(store().diagrams.find((d) => d.id === ELSEWHERE)!.connectionIds, 'positive control: the store dropped it').toEqual([])
+      expect(store().diagrams.find((d) => d.id === ELSEWHERE)!.connectionIds, 'the store keeps it too').toEqual(['k-far'])
       await settleWrites()
       await moveTo(v2, 'follow')
       await settleWrites(); await pause(2500)
       expect(members(v2.other)).toEqual({ objects: far.objectIds, connections: far.connectionIds })
       expect(members(v1.other).connections).toEqual(far.connectionIds)
+    }, 40_000)
+
+    it('a connection this window does not hold leaves a list, whatever the reason: not a gesture to carry', async () => {
+      const v1 = versionGraph()
+      await openOnV1(v1)
+      const journal = await jr()
+      const list = (connectionIds: string[]) => useModelStore.setState((s) => ({
+        diagrams: s.diagrams.map((d) => (d.id === ELSEWHERE ? { ...d, connectionIds } : d)),
+      }))
+      list(['k-far'])
+      list([])
+      expect(journal.pendingCount(KEY2)).toBe(0)
+      store().addObjectToDiagram('o-c')
+      expect(journal.pendingCount(KEY2), 'positive control: a gesture is journaled').toBe(1)
     }, 40_000)
 
     it('put on, then deleted from the model: no row about it', async () => {

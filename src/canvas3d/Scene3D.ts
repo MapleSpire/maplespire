@@ -70,7 +70,6 @@ import { cableProfileFor, cableYAt, type CableProfile } from './cableProfile'
 import { buildCable, sameCable, type CableOptions, type SkyWire } from './cable'
 import { blueprintBoundary, finishLabelPlate, finishStudioLip } from './lit/cardFinish'
 import { buildArchitecture } from './lit/architecture'
-import { buildPatchPanel } from './lit/patchPanel'
 import { finishTray } from './lit/trayFinish'
 import { avenue, deskHardware, draftingTools, drumHousing, trayHardware } from './lit/miniatures'
 import { fnv1a } from './decor/decorSpec'
@@ -201,7 +200,7 @@ import type { SkyStage } from './sky/stage'
 import {
   boardFor, CARD_FLOORS, CARD_HEIGHT, hubOf, PERSON_HEIGHT, SKY_BARS, SKY_VIEW, skyHeadroom, UNIT as SKY_UNIT, type Board as SkyBoard, type SkyNode,
 } from './sky/layout'
-import { lidLook, ROOF_STAGES, roofLook, roofStage, type RoofLook } from './sky/roof'
+import { layOnRoof, lidLook, ROOF_STAGES, roofLook, roofStage, type RoofLook, type RoofSpot } from './sky/roof'
 import { inks as skyInks, skyTheme, wires as skyWires, finishes as skyPaints } from './sky/paints'
 import { CableSignals, type SignalRoute } from './cableSignals'
 import { SkyTag } from './sky/tag'
@@ -241,10 +240,11 @@ import { sceneArchetypes, getDecorPack } from './decor/registry'
 import { inkDirectionFinder, setInkDirection } from './inkDirection'
 import { Tabletop, type TableLayout } from './decor/tabletop'
 import { buildDecorMeshes, disposeDecorBuild, disposeDecorGeometries, type DecorBuildResult } from './decor/build'
-import { arcadeDrive, arcadeTown, cartridgeFace } from './decor/arcade'
+import { arcadeTown } from './decor/arcade'
 import { neonDistrict, neonGround } from './decor/neonDistrict'
 import { penFinish, penLabel } from './lit/sketch'
 import { applyCityShade, CITY_SUN, cityLighting } from './decor/cityShade'
+import { boardStyle, type BoardStyle3D } from './boardStyle'
 import { assetsForProps, decorAsset, loadDecorAssets, pendingDecorAsset, releaseDecorAssetGpu } from './decor/glbAssets'
 import {
   acquireRoomEnvironmentAsync,
@@ -347,8 +347,7 @@ const approxTextWidth = (text: string, fontSize: number) => text.length * fontSi
  * et l'icône par rapport à avant") and the base typography is restored. */
 /** Where a mark or a text of a roof goes at each stage (sky/roof.ts); null
  * when that stage leaves it out. */
-type RoofSpot = { x: number; z: number; sx: number; sy: number } | null
-type RoofSpots = [RoofSpot, RoofSpot, RoofSpot]
+type RoofSpots = [RoofSpot | null, RoofSpot | null, RoofSpot | null]
 
 function storeTagText(o: C4Object): string {
   return o.name
@@ -2066,7 +2065,7 @@ export class Scene3D {
     // renderer starts at the canvas default 300 x 150, which a first call of
     // that exact size must still apply to the rig)
     if (this.hostSize && this.hostSize.w === width && this.hostSize.h === height) return
-    const followPreset = this.hostSize && (this.renderProfile === 'lit' || this.skin?.id === 'eightbit') && this.safeAreaProvider &&
+    const followPreset = this.hostSize && this.renderProfile === 'lit' && this.safeAreaProvider &&
       !this.rig.dirty && !this.rig.isAnimating() && !this.enterPending && !this.showcase && this.pointer.mode === 'idle'
     this.hostSize = { w: width, h: height }
     this.lastFitInsets = null
@@ -2215,8 +2214,7 @@ export class Scene3D {
     this.updateEditHandles()
     this.updateInkBeads()
     if (this.post) {
-      this.post.render(this.focusBox, this.bgWorldBuilt === 'workbench' && this.skin?.id === 'cyberpunk',
-        this.skin?.id === 'graffiti' ? (this.palette?.dark ? 'dark' : 'light') : undefined)
+      this.post.render(this.focusBox, this.style.picture === 'drawn' ? (this.palette?.dark ? 'dark' : 'light') : undefined)
       return
     }
     this.renderer.render(this.scene, this.rig.camera)
@@ -2489,12 +2487,12 @@ export class Scene3D {
     const span = Math.max(w, h)
     spot.position.set(cx - span * .5, span * .58, cz + span * .18)
     spot.target.position.set(cx - w * .26, 0, cz - h * .18)
-    spot.color.set(palette.studioNight ? '#fff1dc' : '#ffcc91')
+    spot.color.set(palette.nightStone ? '#fff1dc' : '#ffcc91')
     spot.decay = 0
     spot.penumbra = 1
     spot.distance = 0
     spot.angle = .76
-    spot.intensity = palette.studioNight ? .36 : palette.dark ? .58 : .98
+    spot.intensity = palette.nightStone ? .36 : palette.dark ? .58 : .98
   }
 
   /** Intensity of the desk lamp and of the board's light, when they are lit. */
@@ -2613,7 +2611,7 @@ export class Scene3D {
     this.disposePost()
     const intro = !this.skyOpened && !this.rig.prefersReducedMotion() && this.sceneMotion
     this.skyOpened = true
-    const sky = new SkyWorld(this.renderer, this.scene, this.rig.camera, this.qualityTier, skyTheme(this.skin?.id), this.resolvedTheme === 'dark', intro)
+    const sky = new SkyWorld(this.renderer, this.scene, this.rig.camera, this.qualityTier, skyTheme(this.style.scenery), this.resolvedTheme === 'dark', intro)
     const size = this.renderer.getSize(new THREE.Vector2())
     sky.stage.setSize(size.x, size.y)
     this.scene.add(sky.group, sky.fill, sky.fill.target)
@@ -2681,7 +2679,7 @@ export class Scene3D {
         : tray === 'clay' ? { ground: '#c9774f', rim: '#b2623c', base: '#8f4f31', grid: '#a45f3d' }
           : tray === 'paper-grid' ? { ground: '#f3ede0', rim: '#e2d9c6', base: '#b3a88f', grid: '#8f9da3' } : undefined
     sky.compose({
-      theme: skyTheme(this.skin?.id), board: this.skyBoard, nodes, taken, names: this.skyNames(), lines: [...this.connLines.values()],
+      theme: skyTheme(this.style.scenery), board: this.skyBoard, nodes, taken, names: this.skyNames(), lines: [...this.connLines.values()],
       seed: this.sceneDecor?.seed ?? 1965, parks: this.parkDensity(), bare: this.bareBoard, paints,
     })
     this.applySkyGrid()
@@ -2808,7 +2806,7 @@ export class Scene3D {
   /** The signals outlive a rebuild of the cables they travel on. */
   private followSignals(routes: SignalRoute[]): void {
     const style = this.highlightStyle
-    const wear = this.sky ? skyTheme(this.skin?.id) : null
+    const wear = this.sky ? skyTheme(this.style.scenery) : null
     const { sky } = this
     // the sky world sets their light, and maps their tones
     if (this.cableSignals && (this.cableSignals.capacity < CableSignals.room(routes.length / 1.5) || this.cableSignals.power !== (sky?.signal.power ?? this.signalPower))) {
@@ -2861,7 +2859,7 @@ export class Scene3D {
     })
     const kind = i18n.t(`canvasEngine.shapeTypeBadge.${object.type}`)
     const tech = orderedTechnologyUsages(object.technologyUsages, object.technologyUsageOrder)[0]?.snapshot.name
-    this.skyTag.show({ theme: skyTheme(this.skin?.id), name: object.name, type: `[${tech ? `${kind}: ${tech}` : kind}]`, links: [...new Set(links)] }, () => {
+    this.skyTag.show({ theme: skyTheme(this.style.scenery), name: object.name, type: `[${tech ? `${kind}: ${tech}` : kind}]`, links: [...new Set(links)] }, () => {
       const unit = this.nodeGroups.get(object.id)
       if (!unit) return null
       const r = this.objectRect(object)
@@ -2880,7 +2878,7 @@ export class Scene3D {
         uFitting: { value: new THREE.Color() }, uPower: sky.signal.power, uJoin: sky.signal.join,
       }
     }
-    this.skyWire!.uFitting.value.set(skyWires.metal[skyTheme(this.skin?.id)])
+    this.skyWire!.uFitting.value.set(skyWires.metal[skyTheme(this.style.scenery)])
     return this.skyWire!
   }
 
@@ -3532,7 +3530,7 @@ export class Scene3D {
   private enterTargetPose(): CameraPose {
     const bounds = this.contentBounds()
     const base = this.rig.presetPoseFor(this.preset, bounds)
-    if ((this.renderProfile !== 'lit' && this.skin?.id !== 'eightbit' && !this.sky) || !this.safeAreaProvider) return base
+    if (this.renderProfile !== 'lit' || !this.safeAreaProvider) return base
     const fit = this.defaultFramingPose()
     if (this.sky) return fit // the whole board, afloat among the clouds
     if (fit.distance <= base.distance) return { ...fit, distance: base.distance }
@@ -4910,7 +4908,7 @@ export class Scene3D {
         this.sky.fitShadow(this.litRig, true)
       } else if (lighting) {
         const dusk = this.homeWorld === 'city'
-        const tuned = dusk && this.palette ? cityLighting(lighting, this.palette, this.skin?.id !== 'slate') : lighting
+        const tuned = dusk && this.palette ? cityLighting(lighting, this.palette, !this.style.cityLight) : lighting
         this.litRig = mountLightRig(this.scene, this.litRig, tuned)
         this.scene.environmentIntensity = (lighting.ibl?.intensity ?? 0.35) * (dusk ? 0.42 : 1)
         this.litRig.sun.shadow.radius = dusk ? 4 : 2
@@ -4986,12 +4984,7 @@ export class Scene3D {
         const spots: RoofSpots | undefined = child.userData.roofSpots
         if (spots) {
           const spot = projW >= LOD_NAME_PX ? spots[stage] : null
-          if (spot && (spot.x !== child.position.x || spot.z !== child.position.z || spot.sx !== child.scale.x || spot.sy !== child.scale.y)) {
-            child.position.x = spot.x
-            child.position.z = spot.z
-            child.scale.set(spot.sx, spot.sy, 1)
-            changed = true
-          }
+          if (spot && layOnRoof(child, spot)) changed = true
           if (child.visible !== !!spot) {
             child.visible = !!spot
             changed = true
@@ -5563,7 +5556,7 @@ export class Scene3D {
       {
         enabled: this.renderProfile === 'lit' && lighting.shadows?.enabled !== false,
         mapSize: lighting.shadows?.mapSize,
-        intensity: dusk && !this.palette?.studioNight ? 0.91 : lighting.shadows?.opacity,
+        intensity: dusk && !this.palette?.nightStone ? 0.91 : lighting.shadows?.opacity,
         cover,
       },
     )
@@ -5636,7 +5629,7 @@ export class Scene3D {
     }
     const lit = this.renderProfile === 'lit'
     const world = this.decorWorld()
-    const bench = lit && world === 'workbench' && this.skin?.id !== 'cyberpunk'
+    const bench = lit && world === 'workbench' && this.style.desk !== 'console'
     const archetypes = lit ? sceneArchetypes(pack, world, bench) : pack.archetypes
     const ids = assetsForProps(archetypes)
     const key = ids.join(',')
@@ -5869,17 +5862,21 @@ export class Scene3D {
     return !s || s === 'default' ? null : s
   }
 
-  /** These themes wear the district of maplespire.ca (sky/), the others their
-   * own cards on a slab. Only the theme decides, never the background. */
+  /** What the active look asks of the board, beyond its colors. */
+  private get style(): BoardStyle3D {
+    return boardStyle(this.skin)
+  }
+
+  /** The objects are the district of maplespire.ca (sky/), not cards on a slab.
+   * Only the look decides, never the background. */
   private get wearsDistrict(): boolean {
-    return ['studio', 'cyberpunk', 'eightbit'].includes(this.skin?.id ?? '')
+    return this.style.home === 'sky'
   }
 
   /** The place each theme was drawn for. It sets the light and the finish of
    * the board, wherever the user puts it. */
   private get homeWorld(): 'sky' | 'workbench' | 'city' {
-    if (this.wearsDistrict) return 'sky'
-    return ['slate', 'graffiti', 'c4'].includes(this.skin?.id ?? '') ? 'city' : 'workbench'
+    return this.style.home ?? 'workbench'
   }
 
   /** Use the selected world, or the theme's own setting for an undecorated board. */
@@ -5895,7 +5892,7 @@ export class Scene3D {
    * PREVIOUS frame on screen until the new world is complete and its
    * programs are linked — never a half-built city, never a frozen page. */
   private mountCity(floor: THREE.Group, opts: CityGeometryOpts, makeMat: MakeMat, ground: THREE.Material): void {
-    if (this.skin?.id === 'cyberpunk') {
+    if (this.style.town === 'neon') {
       const district = neonDistrict(opts.hole.w, opts.hole.h, opts.seed, true, this.sceneTime, this.decorPower)
       district.position.set(opts.hole.x, opts.baseY, opts.hole.z)
       floor.add(district)
@@ -5915,9 +5912,9 @@ export class Scene3D {
     holder.name = 'city-holder'
     floor.add(holder)
     const attach = (geom: CityGeometry): void => {
-      if (geom.shade) applyCityShade(ground, geom.shade, true, this.palette?.dark, this.skin?.id)
+      if (geom.shade) applyCityShade(ground, geom.shade, true, this.palette?.dark, this.style.town)
       holder.add(assembleCityBackground(geom, makeMat, {
-        sharedGeometry: true, evening: this.palette?.dark, style: this.skin?.id, power: this.decorPower,
+        sharedGeometry: true, evening: this.palette?.dark, style: this.style.town, power: this.decorPower,
       }).group)
       if (this.wearsDistrict) fadeToHorizon(floor, this.horizon)
       if (geom.mount?.source === 'procedural') {
@@ -6162,10 +6159,10 @@ export class Scene3D {
         if (look.fill) pal.platformFill = look.fill
       } else {
         const drafting = tray === 'paper-grid'
-        const isometric = !drafting && this.skin?.id === 'c4'
+        const printed = drafting ? {} : this.style.grid ?? {}
         const baseCss = drafting ? (palette.dark ? '#273847' : '#F3EDE0') : colorAlpha(palette.floorBg).color
-        const gridCol = drafting ? (palette.dark ? '#5D7F90' : '#8F9DA3') : isometric ? (palette.dark ? '#304863' : '#A7BFD6') : this.homeWorld === 'city' ? mixColors(baseCss, colorAlpha(gridCss).color, this.skin?.id === 'graffiti' ? .86 : .26) : colorAlpha(gridCss).color
-        pairOn = paperBoardTextures({ isometric, base: baseCss, grid: gridCol, showGrid: fs?.grid !== 'none' })
+        const gridCol = drafting ? (palette.dark ? '#5D7F90' : '#8F9DA3') : printed.color ? printed.color : this.homeWorld === 'city' ? mixColors(baseCss, colorAlpha(gridCss).color, printed.strength ?? .26) : colorAlpha(gridCss).color
+        pairOn = paperBoardTextures({ isometric: printed.isometric, base: baseCss, grid: gridCol, showGrid: fs?.grid !== 'none' })
         pairDrag = pairOn // drafting paper keeps one look
         pairOff = paperBoardTextures({ base: baseCss, grid: gridCol, showGrid: false })
       }
@@ -6214,7 +6211,7 @@ export class Scene3D {
     // deliberately omits those continuous contours: a perfect rectangle would
     // visually seal the surface before the broken cells can continue it.
     if (lighting && finish && Math.min(slabW, slabH) >= 140) {
-      const fittings = trayHardware(slabW, slabH, floorD, finish, this.skin?.id === 'slate')
+      const fittings = trayHardware(slabW, slabH, floorD, finish, !!this.style.avenue)
       this.regFloorFade(fittings.material)
       floor.add(bottom(fittings))
     }
@@ -6243,8 +6240,8 @@ export class Scene3D {
       floor.add(inset)
     }
 
-    // Slate's board carries its own avenue, wherever it stands
-    if (lighting && this.skin?.id === 'slate' && slabW >= 240 && slabH >= 200) {
+    // an avenue belongs to the board, wherever it stands
+    if (lighting && this.style.avenue && slabW >= 240 && slabH >= 200) {
       this.decorInset = 48
       const { streets, cars, advance } = avenue(slabW, slabH, this.bareBoard)
       if (cars.count) {
@@ -6320,16 +6317,16 @@ export class Scene3D {
     this.bgWorldBuilt = world
     if (world === 'sky') this.hasAmbientMotion = true // the clouds drift
     else {
-      const controls = this.skin?.id === 'cyberpunk' && world === 'workbench'
-      const arcade = this.skin?.id === 'eightbit' && world === 'city'
+      const controls = this.style.desk === 'console' && world === 'workbench'
+      const arcade = this.style.town === 'arcade' && world === 'city'
       const deskY = -floorD - 16
       // one material seam for the background builders: a FRESH instance per
       // call (builders mutate .side), riding the 2D↔3D floor fade like every
       // board dressing; the emissive role keeps its glow knobs.
       // Reduce diffuse bounce from pale streets at night. Leave the window
       // emissions, traffic, and diagram lighting independent.
-      const electric = world === 'city' && this.skin?.id === 'cyberpunk'
-      const cityAlbedo = electric ? .065 : world === 'city' && palette.studioNight ? .42 : 1
+      const electric = world === 'city' && this.style.town === 'neon'
+      const cityAlbedo = electric ? .065 : world === 'city' && palette.nightStone ? .42 : 1
       const makeMat: MakeMat = (role, css, opts = {}) => {
         const m = new THREE.MeshStandardMaterial({
           color: new THREE.Color(css).multiplyScalar(role === 'decor' ? cityAlbedo : 1),
@@ -6395,8 +6392,8 @@ export class Scene3D {
         wood.roughnessMap.repeat.set(1, 1)
         wood.normalMap.repeat.set(1, 1)
         const deskMat = new THREE.MeshStandardMaterial({
-          // Smoked walnut for Studio dark, using the same grain and relief.
-          color: new THREE.Color().setScalar(!city && palette.studioNight ? .36 : cityAlbedo),
+          // Smoked walnut under a night stone board, using the same grain and relief.
+          color: new THREE.Color().setScalar(!city && palette.nightStone ? .36 : cityAlbedo),
           map: wood.map,
           roughnessMap: wood.roughnessMap,
           normalMap: wood.normalMap,
@@ -6526,7 +6523,7 @@ export class Scene3D {
         floor.add(podium)
       } else if (world === 'studio') {
         const studio = buildStudioBackground({
-          paperTint: this.skin?.id === 'cyberpunk' ? '#4a3f78' : this.skin?.id === 'eightbit' && palette.dark ? '#6d5c86' : palette.studioNight?.paper,
+          paperTint: this.style.backdrop ?? palette.nightStone?.paper,
           // radius sized so the sweep (r = radius/2.5) stands ~2000+ world
           // units out: a smaller shell only wedges the frame's LEFT edge at
           // wide framing, leaving the bare scene background visible above
@@ -6977,8 +6974,9 @@ export class Scene3D {
     const skin = this.skin!
     const r = this.groupRect(g)
     const selected = this.selectedIds.has(g.id)
-    const wear = this.sky ? skyTheme(skin.id) : null
-    const ground = wear !== null ? withAlpha(skyPaints.walk[wear], [0.5, 0.34, 0.42][wear]) : null
+    const blueprint = this.style.groups === 'blueprint'
+    const wear = this.sky ? skyTheme(this.style.scenery) : null
+    const ground = wear !== null ? withAlpha(skyPaints.walk[wear], [0.5, 0.34, 0.42, 0.48, 0.4][wear]) : null
     const unit = new THREE.Group()
     unit.position.set(r.x, 0, r.y)
     unit.userData.topY = plat
@@ -6997,11 +6995,11 @@ export class Scene3D {
       r.w,
       r.h,
       this.pxr(14),
-      skin.id === 'c4' ? (selected ? 3 : 2.5) : selected ? 2.5 : 1.5,
+      blueprint ? (selected ? 3 : 2.5) : selected ? 2.5 : 1.5,
       this.surface('platformRing', selected ? skin.selection.stroke : (g.borderColor ??
-        (wear !== null ? skyPaints.timber[wear] : skin.id === 'c4' ? (palette.dark ? '#73C1FF' : '#226CAD') : palette.platformStroke)), { depthWrite: false }),
+        (wear !== null ? skyPaints.timber[wear] : palette.platformStroke)), { depthWrite: false }),
     )
-    if (skin.id === 'c4' && !selected) blueprintBoundary(border.material as THREE.Material, r.w, r.h)
+    if (blueprint && !selected) blueprintBoundary(border.material as THREE.Material, r.w, r.h)
     border.position.y = plat + 0.1
     unit.add(border)
 
@@ -7106,22 +7104,17 @@ export class Scene3D {
   private hasAmbientMotion = false
 
   private isBuildingCard(o: C4Object): boolean {
-    return !this.sky && this.renderProfile === 'lit' && (this.skin?.id === 'slate' || this.skin?.id === 'c4') && !this.isPersonActor(o)
+    return !this.sky && this.renderProfile === 'lit' && (this.style.cards === 'building' || this.style.cards === 'curtain-wall') && !this.isPersonActor(o)
   }
 
   private hasFacadeSpace(o: C4Object): boolean {
     return o.size.width >= 80 && o.size.height >= 60
   }
 
-  private isPanelCard(o: C4Object): boolean {
-    return !this.sky && this.renderProfile === 'lit' && this.skin?.id === 'cyberpunk' && !this.isPersonActor(o) && this.hasFacadeSpace(o)
-  }
-
   private cardDepth(o: C4Object): number {
     if (this.sky) return this.isPersonActor(o) ? PERSON_HEIGHT : CARD_HEIGHT
-    if (this.skin?.id === 'graffiti') return this.preset === 'iso' ? 22 : 17
+    if (this.style.cards === 'drawn') return this.preset === 'iso' ? 22 : 17
     if (this.isBuildingCard(o)) return BUILDING_HEIGHT
-    if (this.isPanelCard(o)) return this.preset === 'iso' ? 30 : 24
     return CAMERA_PRESETS[this.preset].depth
   }
 
@@ -7153,14 +7146,14 @@ export class Scene3D {
       zTop: baseY + presetDepth,
     }) ?? null
     const building = this.isBuildingCard(o)
-    const panel = this.isPanelCard(o)
-    const detailed = panel || (building && this.hasFacadeSpace(o))
-    const sketch = !roof && skin.id === 'graffiti' && this.renderProfile === 'lit'
-    const stone = !roof && this.renderProfile === 'lit' ? palette.studioNight : null
+    const detailed = building && this.hasFacadeSpace(o)
+    const { cards, card: tones = {} } = this.style
+    const curtain = cards === 'curtain-wall'
+    const sketch = !roof && cards === 'drawn' && this.renderProfile === 'lit'
+    const stone = !roof && this.renderProfile === 'lit' ? palette.nightStone : null
     if (stone) cardBg = external ? stone.external : stone.face
     cardBg = spec?.materials?.top ?? cardBg
-    if (sketch) cardBg = palette.dark ? (external ? '#393633' : '#49423B') : (external ? '#EBDCC6' : '#FFF5DF')
-    if (panel) cardBg = palette.dark ? (external ? '#F7D89B' : '#F3AF2B') : (external ? '#B7CDD2' : '#D6D6CF')
+    if (sketch) cardBg = (external ? tones.external : tones.face) ?? cardBg
 
     if (roof) cardBg = roof.css
 
@@ -7242,9 +7235,7 @@ export class Scene3D {
     const facadeHeight = detailed ? depth - CARD_CAP_HEIGHT : 0
     if (detailed) {
       const opts = { w, h, depth: facadeHeight, radius, id: o.id, external, kind: o.type }
-      const facade = panel
-        ? buildPatchPanel({ ...opts, light: !palette.dark }, this.slabGeoCache, this.slabGeoUsed, this.sceneTime)
-        : buildArchitecture(opts, this.slabGeoCache, this.slabGeoUsed, this.sceneTime, palette.dark, skin.id === 'c4')
+      const facade = buildArchitecture(opts, this.slabGeoCache, this.slabGeoUsed, this.sceneTime, palette.dark, curtain)
       facade.position.y = baseY
       this.hasAmbientMotion = true
       facade.userData.pick = { kind: 'object', id: o.id } satisfies PickTarget
@@ -7252,15 +7243,15 @@ export class Scene3D {
       unit.add(facade)
     }
     const sideMat = cardLighting
-      ? sketch ? this.surface('cardCap', palette.dark ? '#51473E' : '#D2B897')
-        : panel ? this.surface('cardCap', cardBg) : this.frostedWall(walls.front)
+      ? sketch ? this.surface('cardCap', tones.side ?? cardBg)
+        : this.frostedWall(walls.front)
       : this.wallMaterial(
           walls.front,
           walls.side,
           ps ? { h: Math.max(ps * 2, Math.round((depth * 0.25) / ps) * ps), depth } : undefined,
         )
     if (sketch) penFinish(sideMat, palette.dark, w, h, depth, true)
-    if ((detailed && !panel) || skin.id === 'c4') finishStudioLip(sideMat, skin.id === 'c4' ? '#A1C9EB' : stone?.edge)
+    if (detailed || curtain) finishStudioLip(sideMat, tones.lip ?? stone?.edge)
     const body = person
       ? this.slab(w, h, radius, depth, capMat, sideMat, { key: 'person', build: () => this.personShape(w, h) })
       : this.slab(w, h, radius, depth - facadeHeight, capMat, sideMat)
@@ -7273,13 +7264,13 @@ export class Scene3D {
     if (roof) this.addSkyHitBox(unit, o, baseY, w, depth, h)
     else unit.add(body)
 
-    if (cardLighting && !panel && !sketch) {
+    if (cardLighting && !sketch) {
       // A sidewalk or walnut plinth wider than
       // the slab so the dark base rims the card and shows through the
       // frosted walls. Height 2.6 (an ink head pointing at a card on a
       // group platform rises over it: Scene3D.inkHeadLift).
       const plinthMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(skin.id === 'c4' ? '#92B1CA' : stone?.edge ?? (detailed ? '#BDAD98' : '#4E3A28')),
+        color: new THREE.Color(tones.plinth ?? stone?.edge ?? (detailed ? '#BDAD98' : '#4E3A28')),
         roughness: 0.5,
         metalness: 0,
         clearcoat: 0.25,
@@ -7313,9 +7304,8 @@ export class Scene3D {
       fillPlate.position.set(0, topY + 0.15, 0)
     } else {
       const insetRadius = Math.max(this.pxr(1), radius - borderW)
-      if (skin.id === 'eightbit') cartridgeFace(fillMat, w - 2 * borderW, h - 2 * borderW, palette.dark)
       if (sketch) penFinish(fillMat, palette.dark, w - 2 * borderW, h - 2 * borderW, insetRadius)
-      if (detailed) finishLabelPlate(fillMat, w - 2 * borderW, h - 2 * borderW, insetRadius, skin.id === 'c4')
+      if (detailed) finishLabelPlate(fillMat, w - 2 * borderW, h - 2 * borderW, insetRadius, curtain)
       fillPlate = this.plate(w - 2 * borderW, h - 2 * borderW, insetRadius, fillMat)
       fillPlate.position.set(borderW, topY + 0.15, borderW)
     }
@@ -7357,7 +7347,7 @@ export class Scene3D {
 
     // selection ring (kit: 4px accent @15% around the card)
     if (selected) {
-      const ringCss = roof ? skyWires.signal[skyTheme(skin.id)] : withAlpha(objSkin.strokeSelected, 0.15)
+      const ringCss = roof ? skyWires.signal[skyTheme(this.style.scenery)] : withAlpha(objSkin.strokeSelected, 0.15)
       const ringMat = this.surface('selectionRing', ringCss, { depthWrite: false })
       const ring = person
         ? this.personRing(w, h, 4, 0, ringMat)
@@ -7428,9 +7418,7 @@ export class Scene3D {
     }
     const onIcon = ({ icon }: RoofLook) => icon && { z: icon.z, sx: icon.size / 20 }
     const typeColor = roof ? roof.mark : external ? objSkin.iconExternal : objSkin.icon
-    const techTex = o.icon
-      ? techIconTexture(o, () => this.requestRender(), this.resolvedTheme)
-      : null
+    const techTex = o.icon ? this.objectIcon(o) : null
     // The 20-px icon tile is the base design at every framing (user decision
     // 2026-10-10: the grow/hide badge rule of pass "labels" is gone).
     unit.userData.hasTech = !!o.icon
@@ -7480,7 +7468,7 @@ export class Scene3D {
         text: iconLetters[o.type] ?? '?',
         font: 'inter600',
         size: 10,
-        color: roof ? roof.css : panel ? ensureContrast(cardBg, typeColor, LIT_SMALL_INK_CONTRAST) : colorAlpha(skin.connections.labelBg).color,
+        color: roof ? roof.css : colorAlpha(skin.connections.labelBg).color,
         anchorX: 'center',
         anchorY: 'middle',
       })
@@ -7496,9 +7484,9 @@ export class Scene3D {
     const nameInk = external ? objSkin.textExternal : objSkin.text
     const name = this.addText({
       text: title.text,
-      font: 'inter600',
+      font: roof && this.style.scenery === 'sketch' ? 'hand' : 'inter600',
       size: NAME_SIZE,
-      color: roof ? roof.ink : panel ? '#18121A' : sketch ? (palette.dark ? '#FFF6DD' : '#24130F') : ensureContrast(nameInk, cardBg, LIT_SMALL_INK_CONTRAST),
+      color: roof ? roof.ink : sketch ? (palette.dark ? '#FFF6DD' : '#24130F') : ensureContrast(nameInk, cardBg, LIT_SMALL_INK_CONTRAST),
       anchorX: 'center',
       anchorY: 'middle',
       align: 'center',
@@ -7518,7 +7506,7 @@ export class Scene3D {
       // (WCAG formula, computed 2026-10-08) — floored at AAA
       // (LIT_SMALL_INK_CONTRAST) against the card fill; the AA floor still
       // read near-white on cream at 10.5 px (loop 4 r3 workbench-labels.png)
-      const subCss = roof ? roof.quiet : panel ? '#30232A' : external ? objSkin.descriptionExternal : objSkin.description
+      const subCss = roof ? roof.quiet : external ? objSkin.descriptionExternal : objSkin.description
       const subColor = this.renderProfile === 'lit' && !roof
         ? ensureContrast(subCss, colorAlpha(cardBg).color, LIT_SMALL_INK_CONTRAST)
         : subCss
@@ -7547,7 +7535,7 @@ export class Scene3D {
     // perspective bars; this identity line is stable and localized like 2D.
     if (showBadge) {
       const badgeLayout = { width: pillW, cx: content.centerX, bottom: badgeBottom, compactScale }
-      const chip = roof ? roof.chip : skin.id === 'c4' ? (palette.dark ? '#102742' : '#DFEFFF') : objSkin.badgeBg
+      const chip = roof ? roof.chip : tones.badge ?? objSkin.badgeBg
       const pill = this.plate(pillW, PILL_H, this.pxr(PILL_RADIUS), this.surface('chrome', chip, { depthWrite: false }))
       pill.userData.cardContentRole = 'typeBadge'
       pill.userData.cardContentAnchor = { x: content.centerX, z: content.typeBadgeTopY }
@@ -7627,13 +7615,18 @@ export class Scene3D {
     return unit
   }
 
+  private objectIcon(o: C4Object) {
+    const tile = !!this.sky && this.style.scenery === 'atlas'
+    return techIconTexture(o, () => this.requestRender(), tile ? 'light' : this.resolvedTheme, tile)
+  }
+
   /** Paint and lettering of a roof of the sky world. */
   private skyRoof(o: C4Object): { css: string; ink: string; quiet: string; chip: string; mark: string } {
-    const theme = skyTheme(this.skin?.id)
+    const theme = skyTheme(this.style.scenery)
     const hub = o.id === this.skyHub, guest = !hub && o.scope === 'external'
     const css = skyPaints[hub ? 'api' : guest ? 'guest' : 'roof'][theme]
     // the greyed roof of a guest is mid-tone once the light is low
-    const pale = hub || (guest && (theme === 1 || this.resolvedTheme === 'dark'))
+    const pale = hub || theme === 4 || (guest && (theme === 1 || this.resolvedTheme === 'dark'))
     const ink = pale ? skyInks.light : skyInks.dark
     return {
       css, ink, quiet: pale ? skyInks.faint : skyInks.quiet, chip: mixColors(css, ink, pale ? 0.18 : 0.1),
@@ -7668,7 +7661,7 @@ export class Scene3D {
     const techName = orderedTechnologyUsages(o.technologyUsages, o.technologyUsageOrder)[0]?.snapshot.name
     unit.userData.hasTech = !!o.icon || !!techName
     this.addSkyHitBox(unit, o, baseY, w, DRUM_H, h)
-    const texture = o.icon ? techIconTexture(o, () => this.requestRender(), this.resolvedTheme) : iconTexture('database', roof.mark)
+    const texture = o.icon ? this.objectIcon(o) : iconTexture('database', roof.mark)
     // a long name reads larger on two lines, a short one leaves the mark more room
     const caption = storeTagText(o)
     const title = inkWidth(caption, NAME_SIZE) <= DRUM_R * 1.35
@@ -7693,7 +7686,7 @@ export class Scene3D {
       unit.add(badge)
     }
     const text = this.addText({
-      text: title.text, font: 'inter600', size: NAME_SIZE, color: roof.ink,
+      text: title.text, font: this.style.scenery === 'sketch' ? 'hand' : 'inter600', size: NAME_SIZE, color: roof.ink,
       anchorX: 'center', anchorY: 'middle', align: 'center', lineHeight: TITLE_STEP,
     })
     text.userData.storeTag = 'text'
@@ -7717,7 +7710,7 @@ export class Scene3D {
     if (this.selectedIds.has(o.id)) {
       const ring = new THREE.Mesh(
         new THREE.RingGeometry(DRUM_R + 0.5, DRUM_R + 4.5, 48),
-        this.surface('selectionRing', skyWires.signal[skyTheme(skin.id)], { depthWrite: false }),
+        this.surface('selectionRing', skyWires.signal[skyTheme(this.style.scenery)], { depthWrite: false }),
       )
       ring.rotation.x = -Math.PI / 2
       ring.position.set(cx, top + 0.2, cz)
@@ -7806,7 +7799,8 @@ export class Scene3D {
     const cz = h / 2
     const lift = selected ? SELECTED_LIFT * 0.5 : 0
     const techName = orderedTechnologyUsages(o.technologyUsages, o.technologyUsageOrder)[0]?.snapshot.name
-    let drumTint = skin.id === 'c4' ? (o.scope === 'external' ? objSkin.fillExternal : objSkin.fill)
+    const { store: tones = {} } = this.style
+    let drumTint = tones.ownFill ? (o.scope === 'external' ? objSkin.fillExternal : objSkin.fill)
       : techColor(skin, techName) ?? objSkin.icon
 
     // Theme node spec for the standee: tint + spin/bob.
@@ -7902,8 +7896,7 @@ export class Scene3D {
     const drumLighting = this.renderProfile === 'lit' ? this.lighting3d : null
     let drum: THREE.Mesh
     if (drumLighting) {
-      const shell = skin.id === 'c4' ? drumTint : skin.id === 'graffiti' ? (palette.dark ? '#554D44' : '#C9AD89')
-        : palette.studioNight?.face ?? (skin.id === 'cyberpunk' ? '#554B62' : '#62595a')
+      const shell = tones.ownFill ? drumTint : tones.shell ?? palette.nightStone?.face ?? '#62595a'
       drum = new THREE.Mesh(
         new THREE.CylinderGeometry(DRUM_R, DRUM_R, DRUM_H, 48, 1, true, theta0),
         litSurface('drum', shell, {}, drumLighting),
@@ -7947,7 +7940,6 @@ export class Scene3D {
       }
       drumGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
       drum = new THREE.Mesh(drumGeo, new THREE.MeshBasicMaterial({ vertexColors: true }))
-      if (skin.id === 'eightbit') arcadeDrive(drum.material as THREE.Material, false, palette.dark)
     }
     drum.position.set(cx, baseY + lift + DRUM_H / 2, cz)
     drum.userData.pick = { kind: 'object', id: o.id } satisfies PickTarget
@@ -8006,15 +7998,14 @@ export class Scene3D {
     // base and replace the ring with a real ceramic lip the light can catch.
     const surface = skin.connections.labelBg
     const lit = this.renderProfile === 'lit'
-    const ceramic = skin.id === 'cyberpunk' ? (palette.dark ? '#CB9649' : '#BDD6DB') : skin.id === 'c4' ? '#90BCD8' : skin.id === 'graffiti' ? (palette.dark ? '#615140' : '#FFE9C4') : palette.studioNight?.edge ?? '#EFE7D8'
+    const ceramic = tones.lid ?? palette.nightStone?.edge ?? '#EFE7D8'
     const lidCss = lit ? mixColors(ceramic, drumTint, 0.1) : mixColors(surface, drumTint, 0.26)
     const lid = new THREE.Mesh(new THREE.CircleGeometry(DRUM_R + 1, radial, theta0), this.surface('drumLid', lidCss))
-    if (skin.id === 'eightbit') arcadeDrive(lid.material, true, palette.dark)
     lid.rotation.x = -Math.PI / 2
     lid.position.set(cx, baseY + lift + DRUM_H + 0.2, cz)
     unit.add(lid)
     if (lit) {
-      const housing = drumHousing(DRUM_R, DRUM_H, skin.id === 'cyberpunk', this.sceneTime)
+      const housing = drumHousing(DRUM_R, DRUM_H, this.sceneTime)
       housing.position.set(cx, baseY + lift, cz)
       // The ribs separate charcoal stores from their shadows at fit-to-view.
       housing.userData.lod = LOD_PRIMARY
@@ -8053,7 +8044,7 @@ export class Scene3D {
       // the icon a matching disk so white glyphs still read over the ribs.
       const z = cz + DRUM_R + (lit ? 2.2 : 1.2)
       if (lit) {
-        const disk = skin.id === 'c4' || skin.id === 'cyberpunk' ? (palette.dark ? '#142944' : '#F6FBFF') : palette.studioNight && this.resolvedTheme === 'dark' ? objSkin.badgeBg : '#F7EAD9'
+        const disk = tones.disk ?? (palette.nightStone && this.resolvedTheme === 'dark' ? objSkin.badgeBg : '#F7EAD9')
         const backing = new THREE.Mesh(new THREE.CircleGeometry(17, 36), this.surface('chrome', disk))
         backing.userData.lod = LOD_PRIMARY
         backing.position.set(cx, baseY + lift + DRUM_H / 2, z - .4)
@@ -8341,7 +8332,7 @@ export class Scene3D {
     // In flat mode the lit profile prints a casing and core on the board.
     const lit = this.renderProfile === 'lit'
     const inkSet = lit && !this.cableMode ? this.inkSet() : null
-    const neon = skin.id === 'cyberpunk'
+    const { cable: wire = {}, captions } = this.style
     const socket = (id: string, object: C4Object | undefined) => {
       const unit = this.nodeGroups.get(id)
       if (!unit) return { top: presetPose.plat - layerY, y: presetPose.plat + 4 - layerY }
@@ -8460,21 +8451,20 @@ export class Scene3D {
       let labelProfile: CableProfile | null = null
       if (this.cableMode) {
         const seed = fnv1a(conn.id)
-        const wear = this.sky ? skyTheme(skin.id) : null
+        const wear = this.sky ? skyTheme(this.style.scenery) : null
         const dash: [number, number] | null = conn.type === 'dashed' ? [10, 6] : conn.type === 'dotted' ? [3, 5] : null
         const signal = highlighted || isLower || perspectiveColor
           ? colorAlpha(strokeCss).color
           : wear !== null ? skyWires.signal[wear]
-          : neon ? ['#48fff3', '#cb85ff', '#ff9e4c'][seed % 3]
-            : skin.id === 'c4' ? '#37c9ff' : skin.id === 'slate' || skin.id === 'graffiti' ? '#ff983a' : colorAlpha(skin.connections.highlight).color
+          : wire.signal ?? colorAlpha(skin.connections.highlight).color
         const from = socket(conn.fromId, fromObject)
         const to = socket(conn.toId, toObject)
         const options: CableOptions = {
           pts, clock: this.sparkTime, phase: seed / 0x100000000, signal, dash, opacity: alpha,
           fromY: from.y, toY: to.y, fromTop: from.top, toTop: to.top,
           supportY: wear !== null ? SKY_PIPE_Y - layerY : (this.data.groups.length ? presetPose.plat : 0) - layerY,
-          jacket: wear !== null ? skyWires.casing[wear] : neon ? '#dccbbc' : skin.id === 'c4' ? '#1d4876' : skin.id === 'graffiti' ? '#906649' : skin.id === 'slate' ? '#976444' : colorAlpha(strokeCss).color,
-          lit, neon: neon && wear === null, sketch: skin.id === 'graffiti' && wear === null, sky: this.sky ? this.wireFor(this.sky) : undefined, highlighted, compact: !highlighted && this.data.connections.length > 96,
+          jacket: wear !== null ? skyWires.casing[wear] : wire.jacket ?? colorAlpha(strokeCss).color,
+          lit, sketch: wire.finish === 'drawn' && wear === null, sky: this.sky ? this.wireFor(this.sky) : undefined, highlighted, compact: !highlighted && this.data.connections.length > 96,
         }
         const old = oldCables.get(conn.id)
         const cable = old && sameCable(old.options, options) ? old : buildCable(options)
@@ -8668,12 +8658,12 @@ export class Scene3D {
         // plate behind a card still hides, and nothing beneath shows through.
         // The flat profile keeps the 2D rule (the skin's plate, on the line).
         const labelBg = labelProfile
-          ? colorAlpha(this.palette && (this.palette.studioNight || skin.id === 'graffiti') ? this.palette.tagBg : skin.connections.labelBg).color
+          ? colorAlpha(this.palette && (this.palette.nightStone || captions === 'drawn') ? this.palette.tagBg : skin.connections.labelBg).color
           : skin.connections.labelBg
         const plateMat = this.surface('connLabel', labelBg)
         if (labelProfile) plateMat.transparent = true
         const plate = this.plate(lw, plateH, this.pxr(5), plateMat)
-        if (skin.id === 'graffiti') {
+        if (captions === 'drawn') {
           // Let the ink pass see the solid paper instead of outlining a
           // hidden cable through the middle of its caption.
           plateMat.depthWrite = true
@@ -8723,7 +8713,7 @@ export class Scene3D {
         this.connLayer.add(label)
         // lit: the label may GROW at far framings (labelLegibility.ts) —
         // never while it is being dragged (the gesture reads its plate)
-        if ((lit || skin.id === 'eightbit') && labelProfile && !draggingLabel) {
+        if (lit && labelProfile && !draggingLabel) {
           // it grows about its wire point (connLabelPlacement.wireAnchor):
           // the wire stays under the plate at every scale
           const at = this.connLabelOffsets.get(conn.id)?.t ?? t
@@ -10473,7 +10463,7 @@ export class Scene3D {
       if (detached) {
         if (!s.leader) {
           const material = new THREE.MeshBasicMaterial({
-            color: this.skin?.id === 'slate' ? '#8D603A' : '#B7AAA3',
+            color: this.style.cable?.leader ?? '#B7AAA3',
             transparent: true, opacity: cable.options.opacity,
           })
           s.leader = new THREE.Mesh(new THREE.CylinderGeometry(.95, .95, 1, 6), material)

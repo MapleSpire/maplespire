@@ -73,6 +73,9 @@ export interface ApplyState {
   flows?: readonly Flow[]
   /** The diagram on screen: the only one whose composition an undo may grow. */
   currentDiagramId?: string | null
+  /** Whether an object missing from the lists above is still in the model, out
+   * of this window. Absent: the lists are the whole model. */
+  offWindow?: (id: string) => boolean
 }
 
 export interface PlacementWrite {
@@ -167,11 +170,13 @@ export function planApply(diff: ModelDiff, direction: Direction, state: ApplySta
   /** A shape that will exist once this step is applied. */
   const shapeWillExist = (id: string): boolean =>
     restoring.has(id) || lookup('object', id) !== undefined || lookup('group', id) !== undefined
+  /** …or an end that is in the model, out of this window. */
+  const endWillExist = (id: string): boolean => shapeWillExist(id) || state.offWindow?.(id) === true
   // A connection comes back only if BOTH ends exist after this step: a peer may
   // have deleted an endpoint since, and a dangling connection would be written
   // durably and listed as "Unknown → Unknown" on Model Connections.
   for (const c of connectionRestores) {
-    if (shapeWillExist(c.fromId) && shapeWillExist(c.toId)) restoring.add(c.id)
+    if (endWillExist(c.fromId) && endWillExist(c.toId)) restoring.add(c.id)
   }
 
   const noteEndpoints = (kind: EntityKind, entity: object | undefined): void => {
@@ -250,7 +255,7 @@ export function planApply(diff: ModelDiff, direction: Direction, state: ApplySta
             // Re-attaching a connection end to a shape a peer deleted since
             // would leave it dangling.
             if (change.kind === 'connection' && (field === 'fromId' || field === 'toId')
-              && !shapeWillExist(value as string)) continue
+              && !endWillExist(value as string)) continue
             values[field] = value
             appliedFields.push(field)
           }

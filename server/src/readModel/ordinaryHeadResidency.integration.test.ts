@@ -1561,17 +1561,28 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
    *  - `flicker`: `stillOwned()` reads false from the product's creation
    *    until its claim (a lease-renewal flip: process-local, not the
    *    database's answer) — the build must NOT stop for it;
-   *  - `fence`: the write fence moves to another instance — nothing may be
-   *    claimed or listed, and the unnamed product's lease goes at once;
+   *  - `fence`: the write fence moves to another instance, COMMITTED before
+   *    the build reads it (started at the product's creation and not
+   *    awaited, the move could commit after that read, and the claim was then
+   *    legitimate) — nothing may be claimed or listed, and the unnamed
+   *    product's lease goes at once;
+   *  - `fence-after-check`: the same move, committed between that read and the
+   *    claim's INSERT — the claim lands, nothing else does;
    *  - `stop`: `stop()` — nothing may be claimed or listed. */
-  async function foldBuildDisturbed(mode: 'flicker' | 'fence' | 'stop') {
+  async function foldBuildDisturbed(mode: 'flicker' | 'fence' | 'fence-after-check' | 'stop') {
     process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
     const log = logLines()
     let owned = true
     let productId: string | null = null
-    let fenceMoved: Promise<unknown> = Promise.resolve()
+    let fenceMoves = 0
+    const moveFence = async () => {
+      const moved = await db.pool.query(
+        `UPDATE read_model_projection_state SET write_fence = 'someone-else' WHERE landscape_id = $1 AND version_id = $2`,
+        [WS.landscapeId, WS.versionId])
+      fenceMoves += moved.rowCount ?? 0
+    }
     let stopFn: () => void = () => {}
     const originalCreate = ws.repo.create.bind(ws.repo) as (...args: unknown[]) => DocHandle<unknown>
     const createSpy = vi.spyOn(ws.repo, 'create').mockImplementation(((...args: unknown[]) => {
@@ -1580,18 +1591,23 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
       if (init && typeof init === 'object' && ORDINARY_FOLD_SOURCES_FIELD in init) {
         productId = String(handle.documentId)
         if (mode === 'flicker') owned = false
-        if (mode === 'fence') {
-          fenceMoved = db.pool.query(
-            `UPDATE read_model_projection_state SET write_fence = 'someone-else' WHERE landscape_id = $1 AND version_id = $2`,
-            [WS.landscapeId, WS.versionId])
-        }
         if (mode === 'stop') setTimeout(() => stopFn(), 0)
       }
       return handle
     }) as unknown as typeof ws.repo.create)
+    // The product's flush is the last thing awaited before the build reads the
+    // fence: the move is committed when it returns.
+    const originalFlush = ws.repo.flush.bind(ws.repo)
+    const flushSpy = vi.spyOn(ws.repo, 'flush').mockImplementation(async (documentIds) => {
+      await originalFlush(documentIds)
+      if (mode === 'fence' && fenceMoves === 0 && documentIds?.map(String).includes(productId!)) await moveFence()
+    })
     // The claim ends the flicker: ownership reads true again from there on.
     const restoreClaim = setWorkspaceDocumentsRegistrationForTest(async ({ landscapeId, versionId, documentIds }) => {
-      if (productId && documentIds.includes(productId)) owned = true
+      if (productId && documentIds.includes(productId)) {
+        owned = true
+        if (mode === 'fence-after-check') await moveFence()
+      }
       for (const documentId of documentIds) {
         await db.pool.query(
           'INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
@@ -1620,21 +1636,27 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
         expect(await until(() => log.events('read_model.ordinary_chain_folded').map((line) => line.product), (products) => products.includes(productId))).toContain(productId)
         return
       }
-      await fenceMoved
-      if (mode === 'fence') {
-        // The build stopped at its claim: its unnamed document gives its lease
-        // back (the projector still runs: no `releaseOwner` did it).
+      if (mode === 'fence' || mode === 'fence-after-check') {
+        // The pass is over, on the fence: at the build's own read, or (moved
+        // after it) in the record's transaction. Its unnamed document gives its
+        // lease back (the projector still runs: no `releaseOwner` did it).
+        const authorityLost = () => log.events('read_model.ordinary_chain_fold_pass')
+          .some((line) => line.outcome === 'authority-lost')
+        expect(await until(authorityLost, (v) => v, 15_000)).toBe(true)
+        expect(fenceMoves).toBe(1) // witness
         expect(await until(() => residency.isLeased(productId!), (leased) => !leased, 15_000)).toBe(false)
         expect(await until(() => fenceLost, (n) => n >= 1, 15_000)).toBeGreaterThanOrEqual(1)
       }
       await settle(1_500)
-      expect(await claimedRows()).toBe(0)
+      expect(await claimedRows()).toBe(mode === 'fence-after-check' ? 1 : 0)
+      expect((await db.pool.query('SELECT 1 FROM read_model_ordinary_chain_folds')).rowCount).toBe(0)
       // Nothing names it: ModelMeta still lists the sources, not the product.
       expect(listed()).toBe(false)
     } finally {
       owned = true
       stop()
       createSpy.mockRestore()
+      flushSpy.mockRestore()
       restoreClaim()
       log.restore()
       delete process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS
@@ -1649,7 +1671,11 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     await foldBuildDisturbed('fence')
   }, 180_000)
 
-  it('the large-workspace read-model work M3 (QA): a stop() while the fold product is being built: the build stops before the claim', async () => {
+  it('the write fence lost between the build\'s fence read and its claim: claimed, but not recorded, not listed, and the lease goes back', async () => {
+    await foldBuildDisturbed('fence-after-check')
+  }, 180_000)
+
+  it('a stop() while the fold product is being built: the build stops before the claim', async () => {
     await foldBuildDisturbed('stop')
   }, 180_000)
 

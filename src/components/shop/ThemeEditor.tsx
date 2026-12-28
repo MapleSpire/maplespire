@@ -18,7 +18,7 @@ import { motion } from 'framer-motion'
 import { X, Loader2, UploadCloud, AlertTriangle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { SkinConfig } from '../../skins/types'
-import { defaultSkin } from '../../skins/defaultSkin'
+import { defaultSkin } from '../../themes/default/light'
 import { renderThemeThumbnailDetailed } from '../../plugins/sandbox/thumbnail'
 import { publishGalleryTheme } from '../../lib/themeGallery'
 

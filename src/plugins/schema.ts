@@ -13,39 +13,25 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from '../skins/types'
-import type { ThemePlugin, ThemePluginManifest } from './types'
+import type { ThemePlugin } from './sdk/contract'
+import { isSafeColor } from './color'
+import { builtinThemes } from '../themes/registry'
 
 /**
  * Lightweight, dependency-free validation for theme plugins (data part).
  *
- * Built-in plugins are trusted and skip this; it exists to guard the *import*
- * path (local file import, gallery download) so a malformed or hostile config can
- * never reach the canvas engine. The same checks run again server-side in the
- * gallery — never trust the client.
+ * Built-in plugins are trusted and skip this; it guards community installs
+ * (`installCommunityTheme`) so a malformed or hostile config never reaches the
+ * canvas engine. The gallery server checks only the envelope and sizes
+ * (`server/src/themes.ts`), so this is the one check of the config's content.
  *
  * NOTE: this is intentionally a hand-rolled validator to avoid adding a runtime
- * dependency. If it is ever swapped for a schema library, keep the public
- * `validateThemePlugin` signature stable so call sites don't change.
+ * dependency.
  */
 
 export interface ValidationResult {
   ok: boolean
   errors: string[]
-}
-
-// CSS color values we accept. Anything outside this (notably `url(...)`,
-// `image-set(...)`, `expression(...)`, `javascript:`) is rejected.
-const HEX = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
-const RGB = /^rgba?\(\s*[\d.\s,%/]+\)$/
-const HSL = /^hsla?\(\s*[\d.\s,%/deg]+\)$/
-const COLOR_KEYWORDS = new Set(['transparent', 'none', 'white', 'black', 'currentcolor'])
-
-export function isSafeColor(value: unknown): boolean {
-  if (typeof value !== 'string') return false
-  const v = value.trim().toLowerCase()
-  if (v.length === 0 || v.length > 64) return false
-  if (COLOR_KEYWORDS.has(v)) return true
-  return HEX.test(v) || RGB.test(v) || HSL.test(v)
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -58,6 +44,14 @@ function isFiniteNumber(value: unknown): value is number {
 const COLOR_KEY = /(color|colour|fill|stroke|bg|grid|text|icon|badge|glow|shadow(?!blur)|gap|reveal|label|description|background)/i
 // Numeric fields that must be >= 0 when present.
 const NON_NEGATIVE_KEY = /(width|blur|radius|height|offset|size|count|density|opacity|alpha|intensity|roughness|speed|duration|interval|segment)/i
+
+// Strings whose name matches COLOR_KEY but which are not colors: the theme's own
+// description, an enum, and an asset id (checked by `sanitizeEnvironment3d`).
+const NOT_A_COLOR = new Set(['description', 'bottomBar.tagColorMode', 'three.environment.floorTexture'])
+// Offsets along an axis go both ways.
+const SIGNED_KEY = /offset[xy]$/i
+// Renderers step through some sizes one by one: a huge one hangs the page.
+const MAX_NUMBER = 100_000
 
 function walk(node: unknown, path: string, errors: string[], depth: number): void {
   if (depth > 12) {
@@ -73,13 +67,13 @@ function walk(node: unknown, path: string, errors: string[], depth: number): voi
   for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
     const childPath = path ? `${path}.${key}` : key
     if (typeof value === 'string') {
-      if (COLOR_KEY.test(key) && !isSafeColor(value)) {
+      if (COLOR_KEY.test(key) && !NOT_A_COLOR.has(childPath) && !isSafeColor(value)) {
         errors.push(`${childPath}: unsafe color value "${value}"`)
       }
     } else if (typeof value === 'number') {
-      if (!isFiniteNumber(value)) {
-        errors.push(`${childPath}: not a finite number`)
-      } else if (NON_NEGATIVE_KEY.test(key) && value < 0) {
+      if (!isFiniteNumber(value) || Math.abs(value) > MAX_NUMBER) {
+        errors.push(`${childPath}: not a finite number within ${MAX_NUMBER}`)
+      } else if (NON_NEGATIVE_KEY.test(key) && !SIGNED_KEY.test(key) && value < 0) {
         errors.push(`${childPath}: must be >= 0`)
       }
     } else if (value && typeof value === 'object') {
@@ -90,22 +84,61 @@ function walk(node: unknown, path: string, errors: string[], depth: number): voi
 
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
-function validateManifest(manifest: unknown, errors: string[]): void {
-  if (!manifest || typeof manifest !== 'object') {
-    errors.push('manifest: missing')
+const SECTIONS = [
+  'canvas', 'objects', 'groups', 'connections', 'connectionAnimation', 'selection', 'flow',
+  'comments', 'resizeHandles', 'anchors', 'copyCursor', 'bottomBar', 'renderStyle',
+] as const satisfies readonly (keyof SkinConfig)[]
+// Optional although every built-in sets them. An optional field added to all the
+// built-ins belongs here too, or themes made before it stop being accepted.
+const OPTIONAL = new Set([
+  'connectionAnimation', 'connectionAnimation.color', 'connectionAnimation.highlight',
+  'connectionAnimation.strands', 'connectionAnimation.electric',
+  'renderStyle.fontFamily', 'renderStyle.solidExternal', 'renderStyle.titleShadow.shadows[].alpha',
+])
+// Free-form maps: their keys are data.
+const OPEN_MAPS = new Set(['bottomBar.technology'])
+
+const BUILTINS: unknown[] = builtinThemes.flatMap((theme) => [theme.light, theme.dark])
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value)
+
+const kindOf = (value: unknown): string => (Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value)
+
+/**
+ * Compare a value with what the built-in themes hold at the same place. The
+ * renderers read these fields without a guard, and a throw inside the draw loop
+ * stops the canvas for good, so: a field every built-in has is required, and a
+ * field any of them has keeps its type (and stays a color if it is one).
+ */
+function checkShape(value: unknown, examples: unknown[], path: string, errors: string[]): void {
+  const pattern = path.replace(/\[\d+\]/g, '[]')
+  if (value === undefined) {
+    if (!OPTIONAL.has(pattern) && examples.every((example) => example !== undefined)) errors.push(`${path}: required`)
     return
   }
-  const m = manifest as Partial<ThemePluginManifest>
-  if (typeof m.id !== 'string' || m.id.length === 0) errors.push('manifest.id: required')
-  if (typeof m.name !== 'string' || m.name.length === 0) errors.push('manifest.name: required')
-  if (typeof m.author !== 'string' || m.author.length === 0) errors.push('manifest.author: required')
-  if (typeof m.version !== 'string' || !SEMVER.test(m.version)) errors.push('manifest.version: invalid semver')
-  if (typeof m.sdkVersion !== 'string' || !SEMVER.test(m.sdkVersion)) errors.push('manifest.sdkVersion: invalid semver')
-  if (m.source !== 'builtin' && m.source !== 'community') errors.push('manifest.source: invalid')
-  if (m.price !== undefined && (!isFiniteNumber(m.price) || m.price < 0)) errors.push('manifest.price: must be >= 0')
+  const known = examples.filter((example) => example !== undefined)
+  if (!known.some((example) => kindOf(example) === kindOf(value))) {
+    errors.push(`${path}: must be of type ${kindOf(known[0])}`)
+  } else if (Array.isArray(value)) {
+    const items = known.filter(Array.isArray).flat()
+    if (items.length > 0) value.forEach((item, i) => checkShape(item, items, `${path}[${i}]`, errors))
+  } else if (isRecord(value)) {
+    if (OPEN_MAPS.has(path)) return
+    const records = known.filter(isRecord)
+    for (const key of new Set(records.flatMap(Object.keys))) {
+      checkShape(value[key], records.map((record) => record[key]), `${path}.${key}`, errors)
+    }
+  } else if (
+    // the keys COLOR_KEY knows are reported by `walk`
+    typeof value === 'string' && (path.endsWith(']') || !COLOR_KEY.test(path.slice(path.lastIndexOf('.') + 1)))
+    && known.every(isSafeColor) && !isSafeColor(value)
+  ) {
+    errors.push(`${path}: unsafe color value "${value}"`)
+  }
 }
 
-/** Validate a config payload (without manifest). Use for the no-code editor. */
+/** Validate a base look. */
 export function validateSkinConfig(config: unknown): ValidationResult {
   const errors: string[] = []
   if (!config || typeof config !== 'object') {
@@ -113,30 +146,28 @@ export function validateSkinConfig(config: unknown): ValidationResult {
   }
   const c = config as Partial<SkinConfig>
   if (typeof c.id !== 'string' || c.id.length === 0) errors.push('config.id: required')
-  if (!c.canvas || typeof c.canvas !== 'object') errors.push('config.canvas: required')
-  if (!c.objects || typeof c.objects !== 'object') errors.push('config.objects: required')
-  if (!c.renderStyle || typeof c.renderStyle !== 'object') errors.push('config.renderStyle: required')
+  for (const section of SECTIONS) {
+    checkShape(c[section], BUILTINS.map((skin) => (skin as SkinConfig)[section]), section, errors)
+  }
+  // 3D: every field is an optional color, but `environment`, which
+  // `sanitizeEnvironment3d` cleans where it is used, and `board`, which a
+  // community theme loses when it is installed (`installCommunityTheme`).
+  for (const [key, value] of Object.entries(c.three ?? {})) {
+    if (key !== 'environment' && key !== 'board' && value !== undefined && !isSafeColor(value) && !(typeof value === 'string' && COLOR_KEY.test(key))) {
+      errors.push(`three.${key}: unsafe color value "${String(value)}"`)
+    }
+  }
   walk(config, '', errors, 0)
   return { ok: errors.length === 0, errors }
 }
 
-/** Validate a full theme plugin (manifest + config) before registering it. */
-export function validateThemePlugin(plugin: unknown): ValidationResult {
-  if (!plugin || typeof plugin !== 'object') {
-    return { ok: false, errors: ['plugin: must be an object'] }
-  }
-  const p = plugin as Partial<ThemePlugin>
+/** What is wrong with a theme (identity + base look); empty when it is valid. */
+export function validateTheme(meta: ThemePlugin['meta'], config: SkinConfig): string[] {
   const errors: string[] = []
-  validateManifest(p.manifest, errors)
-  const configResult = validateSkinConfig(p.config)
-  errors.push(...configResult.errors)
-  // Guard against id mismatch between manifest and config.
-  if (
-    p.manifest && typeof p.manifest === 'object' &&
-    p.config && typeof p.config === 'object' &&
-    (p.manifest as ThemePluginManifest).id !== (p.config as SkinConfig).id
-  ) {
-    errors.push('manifest.id and config.id must match')
-  }
-  return { ok: errors.length === 0, errors }
+  if (typeof meta.name !== 'string' || !meta.name) errors.push('meta.name: required')
+  if (!SEMVER.test(meta.version)) errors.push('meta.version: invalid semver')
+  if (meta.sdkVersion !== undefined && !SEMVER.test(meta.sdkVersion)) errors.push('meta.sdkVersion: invalid semver')
+  errors.push(...validateSkinConfig(config).errors)
+  if (config && meta.id !== config.id) errors.push('meta.id and config.id must match')
+  return errors
 }

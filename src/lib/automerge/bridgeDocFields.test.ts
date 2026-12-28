@@ -31,7 +31,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
+import { itInParts } from '../../testing/splitSuite.testkit'
 import * as A from '@automerge/automerge'
 import { orderedFlowSteps, planStepMove } from '../flows/stepOrder'
 import * as repoModule from './repo'
@@ -45,6 +46,10 @@ import { diffModel } from '../history/modelDiff'
 import { gatherRoutes } from './routeFields'
 import { lowerConnectionId } from '../diagrams/lowerRouting'
 import type { ModelMeta, RegistryShard, RootDoc } from './types'
+
+// Too slow for one file: its tests run in 5, this one and its `.part` siblings
+// (src/testing/splitSuite.testkit.ts).
+const it = itInParts(5, import.meta.url)
 
 const kv = new Map<string, unknown>()
 vi.mock('../modelQuery/kvStore', () => ({

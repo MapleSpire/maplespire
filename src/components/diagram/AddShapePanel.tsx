@@ -36,10 +36,14 @@ import {
   AlertCircle,
   WifiOff,
 } from 'lucide-react'
+import { isWorkspaceOpen } from '../../stores/automergeStatusStore'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 import { useAuthStore } from '../../stores/authStore'
 import { cn } from '../../lib/utils'
+import { OPENING_LOCK_STYLE, useOpeningLock } from '../common/openingLock'
+import { OpeningMenuNote } from '../common/OpeningMenuNote'
+import { exitPop } from '../../lib/motion'
 import { getModelQuery } from '../../lib/modelQuery'
 import { tombstoneObjectOffWindow } from '../../lib/automerge/bridge'
 import { useModelIndexVersion } from '../../lib/modelQuery/indexSync'
@@ -207,6 +211,7 @@ export function AddShapePanel({ onDragStart }: AddShapePanelProps) {
           <input
             type="text"
             data-testid="add-shape-search"
+            data-saves-while-typing
             placeholder={t('diagramChrome.addShape.searchPlaceholder')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -225,7 +230,7 @@ export function AddShapePanel({ onDragStart }: AddShapePanelProps) {
               <Filter className="w-3.5 h-3.5" />
             </button>
             {filterOpen && (
-              <div className="absolute right-0 top-full mt-1 w-64 max-h-[min(32rem,calc(100vh-6rem))] overflow-y-auto bg-surface-100 border border-line rounded-lg shadow-lg z-30 py-2">
+              <div ref={exitPop} className="ms-pop absolute right-0 top-full mt-1 w-64 max-h-[min(32rem,calc(100vh-6rem))] overflow-y-auto bg-surface-100 border border-line rounded-lg shadow-lg z-30 py-2">
                 <div className="px-3 py-1 text-[11px] font-semibold text-fg-subtle uppercase tracking-wide">
                   {t('diagramChrome.addShape.filter.type')}
                 </div>
@@ -441,6 +446,7 @@ function TreeNodeRow({
   const menuRef = useRef<HTMLDivElement>(null)
   const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null)
   const addObjectToModel = useModelStore((s) => s.addObjectToModel)
+  const { locked, hint } = useOpeningLock()
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
@@ -474,7 +480,8 @@ function TreeNodeRow({
     if (isGroup) return
     // Resolve via the seam (the node can be outside the windowed store).
     const original = await getModelQuery().object(node.id)
-    if (!original) return
+    // Asked again: the workspace may have closed while the object was read.
+    if (!original || !isWorkspaceOpen()) return
     addObjectToModel({
       ...original,
       name: t('diagramChrome.addShape.copySuffix', { name: original.name }),
@@ -618,7 +625,8 @@ function TreeNodeRow({
         </button>
         {menuOpen && menuPos && (
           <div
-            className="fixed w-48 bg-surface-100 border border-line rounded-lg shadow-lg z-50 py-1"
+            ref={exitPop}
+            className="ms-pop fixed w-48 bg-surface-100 border border-line rounded-lg shadow-lg z-50 py-1"
             style={{ top: menuPos.top, right: menuPos.right }}
           >
             <button
@@ -651,7 +659,9 @@ function TreeNodeRow({
             {!isGroup && (
               <button
                 onClick={handleDuplicate}
-                className="flex items-center gap-2 w-full px-3 py-2 text-[12px] text-fg-secondary hover:bg-surface-50"
+                disabled={locked}
+                title={hint}
+                className={cn('flex items-center gap-2 w-full px-3 py-2 text-[12px] text-fg-secondary hover:bg-surface-50 disabled:hover:bg-transparent', OPENING_LOCK_STYLE)}
               >
                 <Copy className="w-3.5 h-3.5" />
                 {t('diagramChrome.addShape.menu.duplicate')}
@@ -674,11 +684,14 @@ function TreeNodeRow({
                 onDelete()
                 setMenuOpen(false)
               }}
-              className="flex items-center gap-2 w-full px-3 py-2 text-[12px] text-error-text hover:bg-error-bg"
+              disabled={locked}
+              title={hint}
+              className={cn('flex items-center gap-2 w-full px-3 py-2 text-[12px] text-error-text hover:bg-error-bg disabled:hover:bg-transparent', OPENING_LOCK_STYLE)}
             >
               <Trash2 className="w-3.5 h-3.5" />
               {t('common.delete')}
             </button>
+            <OpeningMenuNote hint={hint} />
           </div>
         )}
       </div>

@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 import { cn } from '../../lib/utils'
+import { exitPop } from '../../lib/motion'
 import { getModelQuery, residentModelQuery } from '../../lib/modelQuery'
 import { useModelIndexVersion } from '../../lib/modelQuery/indexSync'
 import type { PickerEntry } from '../../lib/modelQuery/types'
@@ -155,7 +156,7 @@ export function FocusPicker({ focusId }: { focusId: string | null }) {
       {open && (
         <>
           <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} />
-          <div className="absolute top-full left-0 right-0 mt-1.5 bg-surface-100 border border-line rounded-lg shadow-xl z-30 overflow-hidden">
+          <div ref={exitPop} className="ms-pop absolute top-full left-0 right-0 mt-1.5 bg-surface-100 border border-line rounded-lg shadow-xl z-30 overflow-hidden">
             <div className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-fg-subtle">
               {t('dataViewsA.focusPicker.objectOfFocus')}
             </div>
@@ -166,6 +167,7 @@ export function FocusPicker({ focusId }: { focusId: string | null }) {
                   type="text"
                   autoFocus
                   data-testid="focus-picker-search"
+                  data-saves-while-typing
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={t('dataViewsA.focusPicker.searchPlaceholder')}
@@ -214,7 +216,7 @@ export function FocusPicker({ focusId }: { focusId: string | null }) {
                               <Icon className="w-4 h-4 text-fg-subtle shrink-0" />
                             )}
                             <span className="flex-1 truncate">{r.name}</span>
-                            <span className="text-[10px] text-fg-subtle capitalize">{r.kind === 'group' ? t('dataViewsA.focusPicker.group') : r.type}</span>
+                            <span className="text-[10px] text-fg-subtle">{t(`dataViewsB.view.types.${r.kind === 'group' ? 'group' : r.type}`)}</span>
                           </button>
                         ) : (
                           <div className="px-3 py-1.5 text-[12px] text-fg-subtle">…</div>

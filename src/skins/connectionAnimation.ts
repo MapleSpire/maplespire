@@ -24,10 +24,8 @@
  *   - the woven `strands` style reads the `strands` palette.
  *
  * Resolution order (see {@link resolveConnectionAnimation}):
- *   1. an explicit `skin.connectionAnimation` override (community/custom themes),
- *   2. the built-in per-theme palette below (keyed by `skin.id`, shared by a
- *      skin's light + dark variants — same id),
- *   3. the classic-blue default.
+ *   1. the theme's own `connectionAnimation`,
+ *   2. the classic-blue default.
  *
  * Everything falls back to the classic blue, so a theme that says nothing keeps
  * today's look.
@@ -62,66 +60,10 @@ const CLASSIC_BLUE: ResolvedConnectionAnimation = {
   electric: '#7DF9FF',
 }
 
-/*
- * Per-theme palettes for the built-in skins. Each palette is EXPORTED and set as
- * the matching skin's `connectionAnimation`, so the plugin theme itself provides
- * the color that every animation style (traveling-dot, pulse, …, strands) uses —
- * change a theme's palette here and all of its styles re-tint. A skin that ships
- * no `connectionAnimation` (community / custom) inherits the classic blue.
- */
-
-/** Clean — warm stone + clay-coral: coral / amber / terracotta / soft periwinkle,
- *  pulled from the theme's own accent + system-icon hues (the vivid rainbow default
- *  clashes with the calm warm palette). */
-export const CLEAN_ANIM: ConnectionAnimationColors = {
-  color: '#D97A3D',
-  highlight: '#E7B98A',
-  strands: ['#D9743C', '#E0A63E', '#CE6A57', '#6F86CF'],
-  electric: '#E8944A', // warm electric to match the clay-coral theme
-}
-/** Slate / Blueprint — cool blues + violets (the theme's accent + app-icon violet). */
-export const SLATE_ANIM: ConnectionAnimationColors = {
-  color: '#3B82F6',
-  highlight: '#C4B5FD',
-  strands: ['#3B82F6', '#7C3AED', '#38BDF8', '#A78BFA'],
-  electric: '#67E8F9',
-}
-/** Neon City — the theme's exact neon trio (red / cyan / yellow) + a hot magenta. */
-export const CYBERPUNK_ANIM: ConnectionAnimationColors = {
-  color: '#00F0FF',
-  highlight: '#FCEE0A',
-  strands: ['#FF003C', '#00F0FF', '#FCEE0A', '#FF2CF1'],
-  electric: '#00F0FF', // the theme's own neon cyan
-}
-/** 8-Bit Retro — the NES quartet the theme paints its objects with. */
-export const EIGHTBIT_ANIM: ConnectionAnimationColors = {
-  color: '#0058F8',
-  highlight: '#3CBCFC',
-  strands: ['#E4000F', '#0058F8', '#00A800', '#F8B800'],
-  electric: '#3CBCFC', // NES light blue
-}
-/** Street Sketch — a monochrome skin, so lean into the graffiti idea with vivid
- *  spray-can colors. */
-export const GRAFFITI_ANIM: ConnectionAnimationColors = {
-  color: '#FF2E97',
-  highlight: '#FDE047',
-  strands: ['#FF2E97', '#22D3EE', '#FFD43B', '#7C4DFF'],
-  electric: '#39F5C8', // electric spray teal
-}
-
-/** C4 Model — the notation's own blue ladder (Person → Component) plus the
- *  theme's amber selection accent. */
-export const C4_ANIM: ConnectionAnimationColors = {
-  color: '#1168BD',
-  highlight: '#85BBF0',
-  strands: ['#08427B', '#1168BD', '#438DD5', '#F59E0B'],
-  electric: '#5AA6F2',
-}
-
 /**
  * Resolve the effective animation colors a skin provides, filling every field from
  * the classic-blue default. The color comes straight from the theme's own
- * `connectionAnimation` (set on the built-in skins above); a theme that provides
+ * `connectionAnimation`; a theme that provides
  * nothing inherits the blue default.
  */
 export function resolveConnectionAnimation(

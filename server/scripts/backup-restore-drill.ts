@@ -73,7 +73,9 @@ async function main(): Promise<void> {
   // of the drop — never from argv, which would state an intention and print it
   // as an observation.
   console.log(drillSummary(outcome, { keepTargetRequested: process.argv.includes('--keep-target') }))
-  if (outcome.failure) process.exitCode = 1
+  // The report's verdict, not `outcome.failure`: a source-integrity finding fails
+  // the drill without throwing, so there is no exception to look at.
+  if (outcome.signed.report.outcome !== 'passed') process.exitCode = 1
 }
 
 main().catch((error) => {

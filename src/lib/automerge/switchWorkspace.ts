@@ -40,6 +40,13 @@ let chain: Promise<void> = Promise.resolve()
  * none is queued), and the number of that request. */
 let pendingTarget: WorkspaceRef | null = null
 let switchRequests = 0
+let loadsStarted = 0
+
+/** Workspaces a switch or a reload began to load so far. A boot still choosing
+ * its workspace compares it: once it moves, that load owns the bridge. */
+export function workspaceLoadsStarted(): number {
+  return loadsStarted
+}
 
 function serialize(work: () => Promise<void>): Promise<void> {
   chain = chain.then(work, work)
@@ -52,6 +59,7 @@ async function loadWorkspace(
   preferDiagram = false,
   afterStop?: () => void,
 ): Promise<void> {
+  loadsStarted += 1
   const t0 = import.meta.env.DEV ? performance.now() : 0
   // A real (re)load ENDS any transport hold, by definition: the hold exists to
   // keep a live session on the version it was editing, and this is the session

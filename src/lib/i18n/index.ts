@@ -27,15 +27,30 @@ import LanguageDetector from 'i18next-browser-languagedetector'
  *   and parallel translation work never collides on a single big JSON.
  * - Detection precedence: our localStorage key (an explicit choice) → the
  *   browser's `navigator.language(s)`. `load: 'languageOnly'` +
- *   `nonExplicitSupportedLngs` collapse regional tags onto the two base
+ *   `nonExplicitSupportedLngs` collapse regional tags onto the base
  *   languages: `fr-FR`/`fr-CA` → `fr`, `en-US`/`en-GB` → `en`, and anything with
  *   no match falls back to `en`.
  * - A signed-in user's server-stored `users.locale` (cross-device) is applied
  *   AFTER the session resolves, via `applyServerLocale` (see authStore.load).
  */
 
-export const SUPPORTED_LANGUAGES = ['en', 'fr'] as const
-export type AppLanguage = (typeof SUPPORTED_LANGUAGES)[number]
+/**
+ * The languages the app speaks, in menu order. `name` is the language's name in
+ * that language: whoever is looking for theirs can read it whatever is on screen.
+ * A new language is one line here, one `locales/<code>/` folder, and the `locale`
+ * check of the server's profile route (server/src/auth/devLogin.ts). The account
+ * menu and the public picker then list it on their own.
+ */
+export const LANGUAGES = [
+  { code: 'en', name: 'English' },
+  { code: 'fr', name: 'Français' },
+] as const
+export type AppLanguage = (typeof LANGUAGES)[number]['code']
+const FALLBACK_LANGUAGE: AppLanguage = 'en'
+
+export function languageName(code: AppLanguage): string {
+  return LANGUAGES.find((l) => l.code === code)?.name ?? code
+}
 
 type ResourceTree = Record<string, unknown>
 
@@ -52,42 +67,34 @@ function deepMerge(a: ResourceTree, b: ResourceTree): ResourceTree {
   return out
 }
 
+const localeFiles = import.meta.glob('./locales/*/*.json', { eager: true, import: 'default' })
+
 /** Merge every `locales/<lng>/*.json` area file into one resource tree. */
-function loadNamespace(files: Record<string, unknown>): ResourceTree {
-  return Object.values(files).reduce<ResourceTree>(
-    (acc, mod) => (isPlainObject(mod) ? deepMerge(acc, mod) : acc),
+function loadNamespace(lng: AppLanguage): ResourceTree {
+  return Object.entries(localeFiles).reduce<ResourceTree>(
+    (acc, [path, mod]) => (path.startsWith(`./locales/${lng}/`) && isPlainObject(mod) ? deepMerge(acc, mod) : acc),
     {}
   )
 }
-
-const en = loadNamespace(
-  import.meta.glob('./locales/en/*.json', { eager: true, import: 'default' })
-)
-const fr = loadNamespace(
-  import.meta.glob('./locales/fr/*.json', { eager: true, import: 'default' })
-)
 
 /** localStorage key — product-namespaced like `maplespire:theme`. Also the
  * detector's cache key, so a choice made while signed out is remembered. */
 export const LANGUAGE_STORAGE_KEY = 'maplespire:language'
 
-/** Collapse any BCP-47 tag (or stored value) onto one of our two languages.
- * `fr`, `fr-FR`, `fr-ca` → `fr`; everything else → `en`. */
+/** Collapse any BCP-47 tag (or stored value) onto one of our languages.
+ * `fr`, `fr-FR`, `fr-ca` → `fr`; a language we do not speak → `en`. */
 export function normalizeLanguage(raw: string | null | undefined): AppLanguage {
   const base = (raw ?? '').toLowerCase().split('-')[0]
-  return base === 'fr' ? 'fr' : 'en'
+  return LANGUAGES.find((l) => l.code === base)?.code ?? FALLBACK_LANGUAGE
 }
 
 void i18n
   .use(LanguageDetector)
   .use(initReactI18next)
   .init({
-    resources: {
-      en: { translation: en },
-      fr: { translation: fr },
-    },
-    fallbackLng: 'en',
-    supportedLngs: [...SUPPORTED_LANGUAGES],
+    resources: Object.fromEntries(LANGUAGES.map(({ code }) => [code, { translation: loadNamespace(code) }])),
+    fallbackLng: FALLBACK_LANGUAGE,
+    supportedLngs: LANGUAGES.map((l) => l.code),
     // Strip the region so `fr-CA`/`fr-FR` resolve to `fr` and `en-*` to `en`.
     load: 'languageOnly',
     nonExplicitSupportedLngs: true,

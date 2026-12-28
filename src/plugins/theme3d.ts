@@ -17,7 +17,7 @@ import type { Theme3dSource } from '../canvas3d/specs'
 import { sanitizeEnvironment3d, sanitizeFloorSpec3d, sanitizeNodeSpec3d } from '../canvas3d/specs'
 import { gateAssetManifest } from '../canvas3d/assetLimits'
 import { isDark } from '../canvas3d/palette'
-import { getOfficialTheme } from './official/registry'
+import { DEFAULT_THEME, getTheme, isCommunityTheme } from '../themes/registry'
 import { communityThemeFor3d } from './theme3dCommunity'
 import { createRng } from './sdk/rng'
 
@@ -36,7 +36,9 @@ import { createRng } from './sdk/rng'
  * execute in the worker sandbox via `resolveTheme3d` below (theme3dCommunity).
  */
 export function themeFor3d(skin: SkinConfig): Theme3dSource | null {
-  const plugin = getOfficialTheme(skin.id)
+  // a community theme's hooks never run here, only its declarative half
+  const theme = getTheme(skin.id)
+  const { plugin } = theme && !isCommunityTheme(theme) ? theme : DEFAULT_THEME
   const environment = sanitizeEnvironment3d(skin.three?.environment)
   const pixelSnap = plugin.meta.pixelSnap ?? null
   const assets = gateAssetManifest(plugin.meta.id, plugin.meta.assets)

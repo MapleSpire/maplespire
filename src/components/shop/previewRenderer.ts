@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { SkinConfig } from '../../skins/types'
-import { buildImperfectPath, drawScratchOverlay } from '../../canvas/engine/cyberpunkEffects'
+import { buildImperfectPath, drawScratchOverlay } from '../../canvas/engine/grungeEffects'
 import { storeCapRy, buildCylinderPath, strokeStoreLid, drawPixelArtCylinder, lightenHex } from '../../canvas/engine/objectBox'
 import { personGeometry, tracePersonOutline } from '../../canvas/personShape'
 
@@ -75,8 +75,8 @@ function drawPixelArtRect(
 }
 
 /**
- * Draw the store sample as a database cylinder, theme-adapted (pixel drum for
- * 8-bit, double-stroke for cyberpunk/graffiti, smooth otherwise) so shop cards
+ * Draw the store sample as a database cylinder, as the look asks (pixel drum for
+ * looks with a `pixelSize`, double stroke, smooth otherwise) so shop cards
  * match the canvas. Mirrors the engine's per-theme store box.
  */
 function drawPreviewStore(
@@ -87,17 +87,16 @@ function drawPreviewStore(
   const s = skin.objects.store
   const { x, y, w, h } = obj
   const cap = storeCapRy(w, h)
-  const mode = skin.renderStyle.mode
+  const { pixelSize, monochrome, scratchPaint } = skin.renderStyle
 
-  if (mode === 'eightbit') {
-    const ps = skin.renderStyle.pixelSize || 2
-    drawPixelArtCylinder(ctx, x, y, w, h, s.fill, s.stroke, s.shadowColor, ps)
+  if (pixelSize) {
+    drawPixelArtCylinder(ctx, x, y, w, h, s.fill, s.stroke, s.shadowColor, pixelSize)
     return
   }
 
   ctx.save()
   ctx.shadowColor = s.shadowColor
-  ctx.shadowBlur = mode === 'graffiti' ? 0 : s.shadowBlur
+  ctx.shadowBlur = s.shadowBlur
   ctx.shadowOffsetY = s.shadowOffsetY
   buildCylinderPath(ctx, x, y, w, h, cap)
   ctx.fillStyle = s.fill
@@ -124,12 +123,11 @@ function drawPreviewStore(
     buildCylinderPath(ctx, x, y, w, h, cap); ctx.stroke()
   }
 
-  // Graffiti draws the lid seam in the dark body ink (matches the canvas hook),
-  // everything else uses the faint cylinderLine.
-  const graffitiLid = mode === 'graffiti'
-  ctx.strokeStyle = graffitiLid ? s.stroke : s.cylinderLine
-  ctx.lineWidth = graffitiLid ? (skin.renderStyle.doubleStroke?.innerWidth ?? 1.5) : 1
-  strokeStoreLid(ctx, x, y, w, cap, mode === 'default' ? lightenHex(s.fill, 0.25) : undefined)
+  // A one-ink look draws the lid seam in the body's ink, the others in the
+  // faint cylinderLine. A one-ink or scratched lid is not lightened.
+  ctx.strokeStyle = monochrome ? s.stroke : s.cylinderLine
+  ctx.lineWidth = monochrome ? (ds?.innerWidth ?? 1.5) : 1
+  strokeStoreLid(ctx, x, y, w, cap, monochrome || scratchPaint?.enabled ? undefined : lightenHex(s.fill, 0.25))
 }
 
 /**
@@ -279,10 +277,10 @@ export function renderSkinPreview(
     // Double curve — cyberpunk (colored + offset) or graffiti (offset same color)
     if (hasDoubleStrokeConn) {
       const ds = skin.renderStyle.doubleStroke!
-      const isCyberpunkDouble = ds.outerColor || ds.innerColor
+      const twoColors = ds.outerColor || ds.innerColor
       const offset = ds.offset ?? 2
 
-      if (isCyberpunkDouble) {
+      if (twoColors) {
         // Outer (yellow) — offset up
         ctx.save()
         ctx.strokeStyle = ds.outerColor || skin.connections.normal
@@ -357,8 +355,8 @@ export function renderSkinPreview(
   // Draw objects
   for (const obj of sampleObjects) {
     const objSkin = skin.objects[obj.type]
-    const isEightBit = skin.renderStyle.mode === 'eightbit'
-    const r = isEightBit ? 0 : objSkin.cornerRadius
+    const ps = skin.renderStyle.pixelSize
+    const r = objSkin.cornerRadius
 
     // Stores render as a database cylinder (its own per-theme box + name); the
     // shared rect/icon path below is skipped for them. So does an actor under
@@ -378,8 +376,7 @@ export function renderSkinPreview(
       continue
     }
 
-    if (isEightBit && r === 0) {
-      const ps = skin.renderStyle.pixelSize || 2
+    if (ps) {
       drawPixelArtRect(
         ctx, obj.x, obj.y, obj.w, obj.h,
         objSkin.fill,
@@ -396,26 +393,15 @@ export function renderSkinPreview(
         ? 1 + Math.sin(time / neonGlow.pulseSpeed) * 0.25 * neonGlow.intensity
         : 1
 
-      if (skin.renderStyle.mode === 'cyberpunk') {
-        ctx.shadowColor = objSkin.shadowColor
-        ctx.shadowBlur = objSkin.shadowBlur * glowPulse
-        ctx.shadowOffsetY = objSkin.shadowOffsetY
-      } else if (skin.renderStyle.mode === 'graffiti') {
-        ctx.shadowColor = objSkin.shadowColor
-        ctx.shadowBlur = 0
-        ctx.shadowOffsetY = objSkin.shadowOffsetY
-      } else {
-        ctx.shadowColor = objSkin.shadowColor
-        ctx.shadowBlur = objSkin.shadowBlur
-        ctx.shadowOffsetY = objSkin.shadowOffsetY
-      }
+      ctx.shadowColor = objSkin.shadowColor
+      ctx.shadowBlur = objSkin.shadowBlur * glowPulse
+      ctx.shadowOffsetY = objSkin.shadowOffsetY
 
-      // Cyberpunk grunge
-      const isCyberpunk = skin.renderStyle.mode === 'cyberpunk'
+      // Grunge
       const imperfect = skin.renderStyle.imperfectShapes
       const scratch = skin.renderStyle.scratchPaint
-      const useImperfect = isCyberpunk && imperfect?.enabled
-      const useScratch = isCyberpunk && scratch?.enabled
+      const useImperfect = imperfect?.enabled
+      const useScratch = scratch?.enabled
 
       // Background
       if (useImperfect) {
@@ -576,12 +562,12 @@ export function renderSkinPreview(
       // Double border — cyberpunk (colored + offset) or graffiti (rotated)
       if (hasDoubleStroke) {
         const ds = skin.renderStyle.doubleStroke!
-        const isCyberpunkDouble = ds.outerColor || ds.innerColor
+        const twoColors = ds.outerColor || ds.innerColor
         const offset = ds.offset ?? 2
         const cx = obj.x + obj.w / 2
         const cy = obj.y + obj.h / 2
 
-        if (isCyberpunkDouble) {
+        if (twoColors) {
           // Outer (yellow) — offset up-left
           ctx.save()
           ctx.strokeStyle = ds.outerColor || objSkin.stroke

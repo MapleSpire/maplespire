@@ -59,6 +59,8 @@ export interface SpotlightRow {
   readonly mono?: boolean
   /** What → completes the query to (the ghost text). Defaults to the title. */
   readonly completion?: string
+  /** Greyed, and choosing it does nothing; `subtitle` says why. */
+  readonly locked?: boolean
 }
 
 export interface SpotlightSection {
@@ -196,7 +198,7 @@ function PreviewPane({ row, data, mod, onChoose }: {
         )}
       </div>
       <div className="ms-spot__acts">
-        <button type="button" className="ms-spot__act ms-spot__act--primary" onMouseDown={preventDefault} onClick={() => onChoose(row, 'none')}>
+        <button type="button" className="ms-spot__act ms-spot__act--primary disabled:cursor-wait disabled:opacity-50" disabled={row.locked} onMouseDown={preventDefault} onClick={() => onChoose(row, 'none')}>
           {data.primaryLabel}<Kbd>{'↵'}</Kbd>
         </button>
         {data.secondaryLabel && (
@@ -398,7 +400,7 @@ export function Spotlight({
 
   const close = () => onOpenChange(false)
   const choose = (row: SpotlightRow | null, modifier: 'none' | 'meta' = 'none') => {
-    if (row) onChoose(row, modifier)
+    if (row && !row.locked) onChoose(row, modifier)
   }
   const move = (d: number) => {
     if (!flat.length) return
@@ -571,6 +573,7 @@ export function Spotlight({
                                 ref={(el) => { if (el) rowRefs.current.set(i, el); else rowRefs.current.delete(i) }}
                                 role="option"
                                 aria-selected={i === activeIndex}
+                                aria-disabled={row.locked || undefined}
                                 data-testid="spotlight-row"
                                 data-key={row.key}
                                 data-first={j === 0 ? '1' : undefined}
@@ -578,6 +581,7 @@ export function Spotlight({
                                   'ms-spot__row',
                                   isTop && 'ms-spot__row--top',
                                   i === activeIndex && 'ms-spot__row--active',
+                                  row.locked && 'cursor-wait opacity-50',
                                   fresh && 'ms-spot__in',
                                 )}
                                 style={staggerStyle(i + k + 1)}

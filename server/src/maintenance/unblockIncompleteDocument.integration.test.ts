@@ -389,14 +389,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('the check before an upgrade', (
       await t.cut(lost)
       const stored = await t.stored()
       const damaged = await checkStoredDocuments(t.db.pool)
-      expect(damaged.affected).toEqual([{ workspace: 'incomplete-holes/v1', documentId: t.a.documentId, role: 'shard', reason: 'unreadable', effect: 'refused' }])
+      expect(damaged.affected).toEqual([{ workspace: `${key.landscapeId}/v1`, documentId: t.a.documentId, role: 'shard', reason: 'unreadable', effect: 'refused' }])
       expect(checkExitCode(damaged)).toBe(1)
       expect(describeCheck(damaged).join('\n')).toContain('Do not upgrade')
       expect(await t.stored()).toEqual(stored)
       // A workspace whose root is not there was not checked.
-      await t.db.pool.query(`INSERT INTO versions VALUES ('incomplete-holes', 'v2', 'automerge:4NMNnkMhL8jXrdJ9jamS58PAVdXu')`)
+      await t.db.pool.query(`INSERT INTO versions VALUES ('${key.landscapeId}', 'v2', 'automerge:4NMNnkMhL8jXrdJ9jamS58PAVdXu')`)
       const rootless = await checkStoredDocuments(t.db.pool)
-      expect(rootless.rootless).toEqual(['incomplete-holes/v2'])
+      expect(rootless.rootless).toEqual([`${key.landscapeId}/v2`])
       expect(checkExitCode(rootless)).toBe(2)
       expect(checkExitCode({ ...healthy, workspaces: 0 })).toBe(2)
       // A document no workspace claims, and an empty database.

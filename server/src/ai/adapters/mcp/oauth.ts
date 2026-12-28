@@ -112,6 +112,7 @@ export function registerMcpOAuthRoutes(app: Express): void {
   // nosemgrep: sr-authz-route-without-middleware -- public: OAuth dynamic client registration (RFC 7591) runs before any sign-in
   // Each handler RETURNS its promise: the app
   // holds a mutating handler until it settles (`holdMutatingRoutes`).
+  // nosemgrep: sr-authz-route-without-middleware -- public: OAuth dynamic client registration (RFC 7591) runs before any sign-in
   app.post('/api/auth/mcp/register', (req, res) => {
     return (async () => {
       const body = (req.body ?? {}) as { redirect_uris?: unknown; client_name?: unknown }

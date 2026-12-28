@@ -30,6 +30,7 @@ import { timeAgo } from '../../lib/orgAdmin/timeAgo'
 import { VirtualList } from '../common/VirtualList'
 import { Button } from '../ui/button'
 import { Modal } from '../ui/modal'
+import { SegmentedTabs } from '../ui/SegmentedTabs'
 import { EmptyState, InlineError } from './shared'
 
 type DetailTab = 'assignments' | 'activity'
@@ -154,14 +155,16 @@ export function TagGovernanceDetails({ orgId, tag, onClose }: TagGovernanceDetai
         </div>
       </div>
 
-      <div className="mt-4 flex items-center gap-1 rounded-lg bg-surface-200 p-1" role="tablist">
-        <DetailTabButton active={tab === 'assignments'} onClick={() => setTab('assignments')}>
-          <Layers3 className="h-3.5 w-3.5" />{t('admin.tags.details.assignments')}
-        </DetailTabButton>
-        <DetailTabButton active={tab === 'activity'} onClick={() => setTab('activity')}>
-          <History className="h-3.5 w-3.5" />{t('admin.tags.details.activity')}
-        </DetailTabButton>
-      </div>
+      <SegmentedTabs
+        size="sm"
+        className="mt-4"
+        tabs={[
+          { id: 'assignments', icon: <Layers3 className="h-3.5 w-3.5" />, label: t('admin.tags.details.assignments') },
+          { id: 'activity', icon: <History className="h-3.5 w-3.5" />, label: t('admin.tags.details.activity') },
+        ]}
+        value={tab}
+        onChange={setTab}
+      />
 
       {tab === 'assignments' ? (
         <div className="mt-3">
@@ -237,10 +240,6 @@ export function TagGovernanceDetails({ orgId, tag, onClose }: TagGovernanceDetai
       )}
     </Modal>
   )
-}
-
-function DetailTabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return <button type="button" role="tab" aria-selected={active} onClick={onClick} className={`flex h-7 flex-1 items-center justify-center gap-1.5 rounded-md text-[11px] font-medium transition-colors ${active ? 'bg-surface-100 text-fg shadow-sm' : 'text-fg-subtle hover:text-fg'}`}>{children}</button>
 }
 
 function FilterButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {

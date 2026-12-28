@@ -15,61 +15,6 @@
 import * as THREE from 'three'
 import { BlockField, streets } from './blockField'
 
-/** A cartridge-like raised edge, screen-printed corner pads and pixel trim.
- * The central area stays flat to protect the type's original contrast. */
-export function cartridgeFace(mat: THREE.Material, w: number, h: number, dark: boolean) {
-  mat.customProgramCacheKey = () => 'cartridge'
-  mat.onBeforeCompile = shader => {
-    shader.uniforms.uSize = new THREE.Uniform(new THREE.Vector2(w,h))
-    shader.uniforms.uPlastic = new THREE.Uniform(new THREE.Color(dark ? '#77C9FE' : '#2B4795'))
-    const coord = 'varying vec2 vTile;\n'
-    shader.vertexShader = coord + shader.vertexShader.replace('#include <begin_vertex>', `
-      #include <begin_vertex>
-      vTile = position.xz;`)
-    shader.fragmentShader = coord + 'uniform vec2 uSize; uniform vec3 uPlastic;\n'
-      + shader.fragmentShader.replace('#include <color_fragment>', `
-        #include <color_fragment>
-        vec2 q = floor(min(vTile, uSize-vTile)/2.);
-        float d = min(q.x,q.y);
-        float bevel = step(min(vTile.x,vTile.y),min(uSize.x-vTile.x,uSize.y-vTile.y));
-        if (d < 1.) diffuseColor.rgb = mix(uPlastic*.28, vec3(.96), bevel);
-        else if (d < 2.) diffuseColor.rgb *= .67;
-        if (max(q.x,q.y) < 7. && d >= 3.) {
-          diffuseColor.rgb = max(q.x,q.y) < 5. ? vec3(.88) : uPlastic;
-        }
-        if (q.y == 3. && q.x > 9. && q.x < 16. && mod(q.x,2.) == 0.) diffuseColor.rgb = uPlastic;
-      `)
-  }
-}
-
-/** The flat facets keep their own vertex colours behind the stacked
- * storage bays. The lid carries a punched three-slot vent. */
-export function arcadeDrive(material: THREE.Material, lid: boolean, night: boolean) {
-  material.customProgramCacheKey = () => lid ? 'pixel-vent' : 'pixel-drive'
-  material.onBeforeCompile = shader => {
-    const coord = 'varying vec3 vDrive;\n'
-    shader.uniforms.uTrim = new THREE.Uniform(new THREE.Color(night ? '#499CDD' : '#344D85'))
-    shader.vertexShader = coord + shader.vertexShader.replace('#include <begin_vertex>', `
-      #include <begin_vertex>
-      vDrive = position;`)
-    shader.fragmentShader = coord + 'uniform vec3 uTrim;\n'
-      + shader.fragmentShader.replace('#include <color_fragment>', `
-        #include <color_fragment>
-        ${lid ? `
-          vec2 p = abs(floor(vDrive.xy / 4.)+.5);
-          if (p.x < 4. && (p.y < 1. || (p.y > 2. && p.y < 4.))) diffuseColor.rgb = uTrim * .37;
-          if (length(p) > 9.5) diffuseColor.rgb = uTrim;` : `
-          float y = abs(vDrive.y);
-          float u = abs(atan(vDrive.x, vDrive.z))*46.;
-          if (y > 27. || abs(y-16.)<2.) diffuseColor.rgb = uTrim;
-          else if (y < 11. && u > 19.) {
-            vec2 px = floor(vec2(u,vDrive.y+12.)/4.);
-            diffuseColor.rgb = mod(px.x,4.) < 2. && px.y < 3. ? vec3(.16,.88,.63) : uTrim*.3;
-          }`}
-      `)
-  }
-}
-
 const vertex = /* glsl */ `
   attribute vec4 block;
   varying vec3 vLocal;

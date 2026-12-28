@@ -157,6 +157,7 @@ export function createSkyStage(
   const vectors = () => moodColors(emptyMood()).map((c) => c.clone())
   const light = {
     uFrom: { value: vectors() }, uTo: { value: vectors() },
+    uMedium: { value: new THREE.Vector4() },
     uStyleFrom: { value: new THREE.Vector4() }, uStyleTo: { value: new THREE.Vector4() },
     uWave: { value: new THREE.Vector4(1e4, 1, 0, 0) },
   }
@@ -356,6 +357,7 @@ export function createSkyStage(
       const { mood, next } = at
       moodColors(mood).forEach((c, i) => light.uFrom.value[i].copy(c))
       moodColors(next).forEach((c, i) => light.uTo.value[i].copy(c))
+      light.uMedium.value.set(mood.levels.sketch, mood.levels.atlas, next.levels.sketch, next.levels.atlas)
       light.uStyleFrom.value.set(mood.levels.night, mood.levels.stars, mood.levels.neon, mood.levels.retro)
       light.uStyleTo.value.set(next.levels.night, next.levels.stars, next.levels.neon, next.levels.retro)
       light.uWave.value.set(at.wave, 1.4 + at.wave * 0.07, at.flash, 0)

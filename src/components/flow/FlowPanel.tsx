@@ -32,7 +32,11 @@ import {
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { cn } from '../../lib/utils'
+import { isWorkspaceOpen } from '../../stores/automergeStatusStore'
+import { useOpeningLock } from '../common/openingLock'
+import { exitPop } from '../../lib/motion'
 import { useUIStore } from '../../stores/uiStore'
+import { leftPanelBeside, rightPanelBeside } from '../../lib/sidePanels'
 import type { CanvasViewportInsets } from '../../canvas/engine/CanvasEngine'
 import { editorCanvasInsets } from '../diagram/canvasViewportControls'
 import { useModelStore } from '../../stores/modelStore'
@@ -78,6 +82,7 @@ export function FlowPanel() {
   const connections = useModelStore((s) => s.connections)
   const groups = useModelStore((s) => s.groups)
   const selectedItems = useModelStore((s) => s.selectedItems)
+  const { locked, hint } = useOpeningLock()
 
   const [flowDropdownOpen, setFlowDropdownOpen] = useState(false)
   const [editingFlowName, setEditingFlowName] = useState<string | null>(null)
@@ -285,8 +290,8 @@ export function FlowPanel() {
     if (engine?.focusOnFlowStep) {
       // This panel sits in the left sidebar that overlays the canvas: frame the
       // step between the open panels, as the canvas Fit button does.
-      const { leftSidebarOpen, rightSidebarOpen } = useUIStore.getState()
-      engine.focusOnFlowStep(currentFlow, index, editorCanvasInsets(leftSidebarOpen, rightSidebarOpen))
+      const ui = useUIStore.getState()
+      engine.focusOnFlowStep(currentFlow, index, editorCanvasInsets(leftPanelBeside(ui), rightPanelBeside(ui)))
     }
   }
 
@@ -304,7 +309,7 @@ export function FlowPanel() {
 
   const handleDrop = (e: React.DragEvent, targetStepId: string) => {
     e.preventDefault()
-    if (!currentFlow || !draggedStepId || draggedStepId === targetStepId) {
+    if (!currentFlow || !draggedStepId || draggedStepId === targetStepId || !isWorkspaceOpen()) {
       setDraggedStepId(null)
       setDragOverStepId(null)
       return
@@ -332,7 +337,14 @@ export function FlowPanel() {
   const diagramConnections = connections.filter((c) => currentDiagram?.connectionIds.includes(c.id))
 
   return (
-    <div className="flex flex-col h-full">
+    // A disabled fieldset greys every field and button of the panel at once.
+    <fieldset
+      disabled={locked}
+      title={hint}
+      data-testid="flow-fields"
+      data-saves-while-typing
+      className={cn('flex h-full min-w-0 flex-col', locked && 'cursor-wait opacity-50')}
+    >
       {/* Header */}
       <div className="px-3 py-2 border-b border-line">
         <div className="relative" ref={dropdownRef}>
@@ -346,7 +358,7 @@ export function FlowPanel() {
           </button>
 
           {flowDropdownOpen && (
-            <div className="absolute top-full left-0 right-0 mt-1 bg-surface-100 border border-line rounded-lg shadow-lg z-20 py-1">
+            <div ref={exitPop} className="ms-pop absolute top-full left-0 right-0 mt-1 bg-surface-100 border border-line rounded-lg shadow-lg z-20 py-1">
               {diagramFlows.map((flow) => (
                 <div key={flow.id} className="flex items-center justify-between px-3 py-1.5 hover:bg-surface-50 group">
                   {editingFlowName === flow.id ? (
@@ -524,7 +536,7 @@ export function FlowPanel() {
           {currentFlow.steps.map((step, index) => (
             <div key={step.id}>
               <div
-                draggable
+                draggable={!locked}
                 onDragStart={(e) => handleDragStart(e, step.id)}
                 onDragOver={(e) => handleDragOver(e, step.id)}
                 onDrop={(e) => handleDrop(e, step.id)}
@@ -578,7 +590,7 @@ export function FlowPanel() {
                     <MoreHorizontal className="w-3.5 h-3.5" />
                   </button>
                   {stepMenuOpen === step.id && (
-                    <div className="absolute right-0 top-full mt-1 bg-surface-100 border border-line rounded-lg shadow-lg z-20 py-1 min-w-[140px]">
+                    <div ref={exitPop} className="ms-pop absolute right-0 top-full mt-1 bg-surface-100 border border-line rounded-lg shadow-lg z-20 py-1 min-w-[140px]">
                       <button
                         onClick={() => {
                           duplicateFlowStep(currentFlow.id, step.id)
@@ -646,7 +658,7 @@ export function FlowPanel() {
           onUpdate={(data) => updateFlowStep(currentFlow.id, currentFlow.steps[currentFlowStepIndex].id, data)}
         />
       )}
-    </div>
+    </fieldset>
   )
 }
 

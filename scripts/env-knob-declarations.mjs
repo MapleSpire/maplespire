@@ -169,7 +169,6 @@ export const DECLARED_BARE_ENV_PARSES = [
   { file: 'server/scripts/seed-workspace.ts', knob: 'AM_MODEL_SHARD_SIZE', blank: 'zero-size', why: 'blank gives shard size 0' },
   { file: 'server/scripts/seed-workspace.ts', knob: 'AM_SHARD_SIZE', blank: 'zero-size', why: 'blank gives shard size 0' },
   { file: 'server/src/ai/core/modelOps.ts', knob: 'AM_SHARD_SIZE', blank: 'zero-size', why: 'blank gives shard size 0' },
-  { file: 'server/src/automergeMigrate.ts', knob: 'AM_SHARD_SIZE', blank: 'zero-size', why: 'blank gives shard size 0' },
   { file: 'server/src/draft/applyMerge.ts', knob: 'AM_SHARD_SIZE', blank: 'zero-size', why: 'blank gives shard size 0' },
   { file: 'server/src/index.ts', knob: 'PORT', blank: 'zero-size', why: 'blank gives `listen(0)` — a random port, but a loud one' },
   { file: 'server/src/readModel/compaction.ts', knob: 'AM_MODEL_SHARD_SIZE', blank: 'zero-size', why: 'blank gives shard size 0' },

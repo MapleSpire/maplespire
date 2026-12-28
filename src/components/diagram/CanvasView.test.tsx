@@ -27,6 +27,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { primeActiveWorkspaceRef } from '../../lib/automerge/workspace'
+import { useModelStore } from '../../stores/modelStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { useUIStore } from '../../stores/uiStore'
 
@@ -96,6 +98,23 @@ class NoopObserver {
 }
 globalThis.ResizeObserver ??= NoopObserver as unknown as typeof ResizeObserver
 globalThis.IntersectionObserver ??= NoopObserver as unknown as typeof IntersectionObserver
+
+// The server's answer about one object, and what the bridge does with it: into
+// the window. No bridge runs here.
+const askedObject = vi.fn()
+vi.mock('../../lib/modelQuery', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/modelQuery')>()
+  return {
+    ...actual,
+    getModelQuery: () => new Proxy(actual.getModelQuery(), {
+      get: (target, property) => (property === 'object' ? askedObject : Reflect.get(target, property)),
+    }),
+  }
+})
+vi.mock('../../lib/automerge/bridge', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/automerge/bridge')>()),
+  seedObjectForEdit: (object: never) => useModelStore.setState((s) => ({ objects: [...s.objects, object] })),
+}))
 
 const { CanvasView } = await import('./CanvasView')
 
@@ -195,6 +214,66 @@ describe('CanvasView zoom', () => {
     expect(overlayRenders.count).toBe(rendersBefore)
     expect(screen.getByTestId('canvas-zoom-fit').textContent).toBe('75%')
     expect(engineSetZoom).toHaveBeenLastCalledWith(0.75)
+  })
+})
+
+// The object dragged from the left panel is not in the window, so the
+// drop asks the server for it. The user can leave the diagram meanwhile.
+describe('CanvasView drop of an object the window does not hold', () => {
+  const place = { x: 5, y: 5 }
+  let answer: () => Promise<void>
+
+  beforeEach(() => {
+    const diagram = (id: string) => ({ id, name: id, type: 'context', objectIds: [], connectionIds: [], groupIds: [], layouts: {} })
+    useModelStore.setState({
+      objects: [], groups: [], connections: [], diagrams: [diagram('A'), diagram('B')] as never,
+      currentDiagramId: 'A', selectedItems: [], workspaceReadOnly: false,
+    })
+    primeActiveWorkspaceRef({ landscapeId: 'default', versionId: 'current' })
+    useUIStore.setState({ currentView: 'diagram' })
+    useAutomergeStatus.setState({ status: 'ready', visualReady: true, editReady: true, error: null })
+    let resolve: (value: unknown) => void = () => {}
+    askedObject.mockReset().mockImplementation(() => new Promise((done) => { resolve = done }))
+    answer = async () => act(async () => {
+      resolve({ id: 'far', type: 'system', name: 'far', position: place, size: { width: 100, height: 50 }, tagAssignments: {}, tagOrder: [], properties: {} })
+      await new Promise((done) => setTimeout(done, 0))
+    })
+  })
+
+  function drop(): void {
+    const { getByTestId } = render(<CanvasView />)
+    fireEvent.drop(getByTestId('canvas-2d'), {
+      dataTransfer: { getData: () => JSON.stringify({ type: 'existing', id: 'far' }) },
+    })
+  }
+  const drawn = () => Object.fromEntries(useModelStore.getState().diagrams.map((d) => [d.id, d.objectIds]))
+  const placed = () => useModelStore.getState().diagrams.map((d) => d.layouts?.far?.position)
+
+  it('lands on the diagram it was dropped on', async () => {
+    drop()
+    await answer()
+    expect(drawn()).toEqual({ A: ['far'], B: [] })
+    // Centred under the pointer, at the origin here.
+    expect(placed()).toEqual([{ x: -50, y: -25 }, undefined])
+    expect(useModelStore.getState().selectedItems).toEqual([{ id: 'far', type: 'object' }])
+  })
+
+  it.each([
+    ['another diagram is open', () => useModelStore.setState({ currentDiagramId: 'B' })],
+    ['another page is open', () => useUIStore.setState({ currentView: 'model-objects' })],
+    ['the same diagram is opening again', () => useAutomergeStatus.setState({ editReady: false })],
+    ['the diagram is locked', () => useModelStore.setState((s) => ({ diagrams: s.diagrams.map((d) => ({ ...d, readonly: true })) }))],
+    // Versions of a landscape share their diagrams' ids.
+    ['another version is open', () => primeActiveWorkspaceRef({ landscapeId: 'default', versionId: 'other' })],
+    ['the workspace is read-only', () => useModelStore.setState({ workspaceReadOnly: true })],
+  ] as const)('adds, moves and selects nothing when %s before the server answers', async (_what, leave) => {
+    drop()
+    act(() => { leave() })
+    await answer()
+    expect(drawn()).toEqual({ A: [], B: [] })
+    expect(placed()).toEqual([undefined, undefined])
+    expect(useModelStore.getState().objects, 'nor brought into the window').toEqual([])
+    expect(useModelStore.getState().selectedItems).toEqual([])
   })
 })
 

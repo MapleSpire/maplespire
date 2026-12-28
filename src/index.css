@@ -182,7 +182,7 @@
   --color-semantic-error: #DC2626;
   --color-semantic-info: #3A6DD9;
 
-  --color-connection: #B7B1A8;
+  --color-connection: #85817B;
   --color-connection-highlight: #D97A3D;
 
   /* Soft coral focus ring (DS name: --shadow-glow; the -blue suffix is a
@@ -196,6 +196,14 @@
   --radius-xl: 12px;
   --radius-full: 9999px;
 }
+
+/* Room left between the floating panels of a workspace page, published by
+   WorkspaceShell as `data-room`. `below-wide:hidden` drops a table column when
+   the panels, not only the window, leave too little space for it. */
+@custom-variant below-wide (&:is([data-room='medium'] *, [data-room='narrow'] *, [data-room='tight'] *, [data-room='mini'] *));
+@custom-variant below-medium (&:is([data-room='narrow'] *, [data-room='tight'] *, [data-room='mini'] *));
+@custom-variant tight-room (&:is([data-room='tight'] *, [data-room='mini'] *));
+@custom-variant mini-room (&:is([data-room='mini'] *));
 
 /* Collaboration presence colors are runtime styles rather than utility
    classes. `static` keeps every token in the emitted light-theme CSS. */
@@ -226,6 +234,18 @@
   --elevation-lg: 0 4px 14px rgba(38, 34, 28, 0.08);
   --elevation-xl: 0 12px 32px rgba(38, 34, 28, 0.14);
   --elevation-card: 0 1px 2px rgba(38, 34, 28, 0.06);
+
+  /* Motion, from the design system (tokens/spacing.css). Named --motion-*: a
+     global --ease-out would retarget Tailwind's own `ease-out` utility. */
+  --motion-fast: 150ms;
+  --motion-pop: 200ms;
+  --motion-overlay: 300ms;
+  --motion-ease-standard: cubic-bezier(0.175, 0.885, 0.32, 1.1);
+  --motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+
+  /* The raised pill of a segmented control. */
+  --segment-pill: var(--color-surface-100);
 }
 
 /*
@@ -346,7 +366,7 @@
   --color-semantic-error: #E5806F;
   --color-semantic-info: #7FA8E6;
 
-  --color-connection: #46423C;
+  --color-connection: #67645F;
   --color-connection-highlight: #E89456;
 
   --presence-saturation: 52%;
@@ -365,6 +385,10 @@
   --elevation-card: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.03);
   --shadow-glow: 0 0 0 3px rgba(232, 148, 86, 0.28);
   --shadow-glow-blue: 0 0 0 3px rgba(232, 148, 86, 0.28);
+
+  /* On dark, surface-100 is DARKER than the surface-200 track: the pill read as
+     a hole. A lighter plane keeps it raised, as it is on light. */
+  --segment-pill: #3D3832;
 
   color-scheme: dark;
 }
@@ -661,20 +685,101 @@ textarea.adr-textarea:focus-visible {
 
 /*
  * ───────────────────────────────────────────────────────────────────────────
+ *  Segmented control (components/ui/SegmentedTabs.tsx), from the design
+ *  system's components/navigation/SegmentedTabs: 3px of track around the pill
+ *  on the four sides, and a track radius DERIVED from the pill's (8 + 3 = 11,
+ *  7 + 3 = 10) so both curves stay concentric. Those are the only sanctioned
+ *  radii outside the ladder. Every height is a whole pixel, so the gap above
+ *  the pill and the gap below it are rounded the same way.
+ * ───────────────────────────────────────────────────────────────────────────
+ */
+.ms-seg {
+  --seg-gap: 3px;
+  position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  gap: var(--seg-gap); padding: var(--seg-gap); border-radius: 11px; background: var(--color-surface-200);
+}
+.ms-seg__pill {
+  position: absolute; top: var(--seg-gap); bottom: var(--seg-gap); left: var(--seg-gap); border-radius: 8px;
+  width: calc((100% - var(--seg-gap) * (var(--seg-count) + 1)) / var(--seg-count));
+  transform: translateX(calc(var(--seg-index) * (100% + var(--seg-gap))));
+  background: var(--segment-pill); box-shadow: var(--shadow-sm);
+  transition: transform var(--motion-pop) var(--motion-ease-out);
+}
+.ms-seg__tab {
+  position: relative; display: flex; min-width: 0; align-items: center; justify-content: center; gap: 6px;
+  height: 30px; padding: 0 8px; border-radius: 8px; background: transparent; color: var(--color-fg-subtle);
+  font-size: 12.5px; line-height: 18px; font-weight: 600; white-space: nowrap;
+  transition: color var(--motion-fast) var(--motion-ease-out);
+}
+.ms-seg__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ms-seg__tab:hover:not(:disabled) { color: var(--color-fg-secondary); }
+.ms-seg__tab[aria-selected='true'], .ms-seg__tab[aria-checked='true'],
+.ms-seg__tab[aria-selected='true']:hover, .ms-seg__tab[aria-checked='true']:hover { color: var(--color-fg); }
+.ms-seg__tab:disabled { opacity: 0.5; cursor: not-allowed; }
+.ms-seg__tab:focus-visible { outline-offset: -2px; }
+.ms-seg--sm { border-radius: 10px; }
+.ms-seg--sm .ms-seg__pill { border-radius: 7px; }
+.ms-seg--sm .ms-seg__tab { height: 28px; padding: 0 5px; border-radius: 7px; font-size: 12px; line-height: 16px; }
+
+/*
+ * ───────────────────────────────────────────────────────────────────────────
+ *  Motion. Short, physical, never decorative: 150ms for a state, 200ms for a
+ *  popover, 300ms for an overlay. `backwards` and not `both`: a filled
+ *  animation keeps its stacking context after the end. The way out is in
+ *  lib/motion.ts.
+ * ───────────────────────────────────────────────────────────────────────────
+ */
+.ms-pop {
+  --pop-x: 0px; --pop-y: -6px;
+  transform-origin: top; animation: ms-pop-in var(--motion-pop) var(--motion-ease-out) backwards;
+}
+/* A menu takes the focus itself when it opens; its items show where one is. */
+.ms-pop:focus-visible { outline: none; }
+.ms-pop--above { --pop-y: 6px; transform-origin: bottom; }
+.ms-pop--right { --pop-x: -6px; --pop-y: 0px; transform-origin: left; }
+.ms-pop--left { --pop-x: 6px; --pop-y: 0px; transform-origin: right; }
+.ms-scrim, .ms-page { animation: ms-fade-in var(--motion-pop) var(--motion-ease-out) backwards; }
+.ms-dialog { animation: ms-dialog-in var(--motion-overlay) var(--motion-ease-standard) backwards; }
+.ms-slide-from-left { --slide-x: -16px; animation: ms-slide-in var(--motion-overlay) var(--motion-ease-out) backwards; }
+.ms-slide-from-right { --slide-x: 16px; animation: ms-slide-in var(--motion-overlay) var(--motion-ease-out) backwards; }
+@keyframes ms-pop-in { from { opacity: 0; transform: translate(var(--pop-x), var(--pop-y)) scale(0.98); } }
+@keyframes ms-fade-in { from { opacity: 0; } }
+@keyframes ms-dialog-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+@keyframes ms-slide-in { from { opacity: 0; transform: translateX(var(--slide-x)); } }
+
+/* Reduced motion: surfaces appear in place and state changes are immediate.
+   Loading spinners keep turning, they carry information. */
+@media (prefers-reduced-motion: reduce) {
+  .ms-pop, .ms-scrim, .ms-page, .ms-dialog, .ms-slide-from-left, .ms-slide-from-right { animation: none; }
+  *, *::before, *::after { transition-duration: 0.01ms !important; transition-delay: 0s !important; }
+}
+
+/* Native selects: one chevron, drawn by the app, at the same place everywhere. A
+   select that draws its own opts out with `appearance-none`. */
+select:not([multiple]):not([size]):not(.appearance-none) {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238F8A81' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 14px 14px;
+  padding-right: 28px;
+}
+
+/*
+ * ───────────────────────────────────────────────────────────────────────────
  *  Spotlight — global search (components/spotlight/Spotlight.tsx), ported
  *  from the design system's components/navigation/Spotlight. Values are the
- *  kit's, exactly. The kit's motion tokens are scoped here as --spot-*: the
- *  app does not define them globally, and a global --ease-out would retarget
- *  Tailwind's own `ease-out` utility everywhere.
+ *  kit's, exactly. --spot-* are the app's --motion-* tokens under their
+ *  Spotlight name.
  * ───────────────────────────────────────────────────────────────────────────
  */
 .ms-spot {
-  --spot-ease-standard: cubic-bezier(0.175, 0.885, 0.32, 1.1);
-  --spot-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --spot-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-  --spot-fast: 150ms;
-  --spot-pop: 200ms;
-  --spot-overlay: 300ms;
+  --spot-ease-standard: var(--motion-ease-standard);
+  --spot-ease-out: var(--motion-ease-out);
+  --spot-ease-in-out: var(--motion-ease-in-out);
+  --spot-fast: var(--motion-fast);
+  --spot-pop: var(--motion-pop);
+  --spot-overlay: var(--motion-overlay);
   position: fixed; inset: 0; z-index: 50; font-family: var(--font-sans);
 }
 .ms-spot__scrim { position: absolute; inset: 0; }

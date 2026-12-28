@@ -70,7 +70,9 @@ describe('the version named for a tab held on the previous default', () => {
         ref: { landscapeId: 'L1', versionId: 'current' },
         landscapes: [{ id: 'L1', name: 'Mine', defaultVersionId: 'V2', versions: [version('V1', 'Old one'), version('V2', 'New one')] }],
       } as never)
-      const { container } = render(menu)
+      const rendered = render(menu)
+      // The menu lists every version: only its heading names the tab's.
+      const container = screen.queryByTestId('workspace-active-version') ?? rendered.container
       expect(container.textContent).toContain('New one · default')
       act(() => useAutomergeStatus.getState().noteWorkspacePinnedAfterRepoint({ landscapeId: 'L1', versionId: 'V1' }, 'server-unreachable'))
       expect(container.textContent).toContain('Old one')
@@ -161,5 +163,20 @@ describe('WorkspaceMenu — enterprise workspace at creation', () => {
     useWorkspaceStore.setState({ error: 'created as an ORDINARY workspace' })
     openLandscapes()
     expect(screen.getByTestId('new-landscape-error').textContent).toContain('ORDINARY')
+    expect(screen.queryByTestId('workspace-error'), 'said once').toBeNull()
+  })
+
+  it('shows a version\'s failure under the versions, not under the landscapes', async () => {
+    signIn(false)
+    useWorkspaceStore.setState({
+      ref: { landscapeId: 'L1', versionId: 'current' },
+      landscapes: [{ id: 'L1', name: 'Mine', defaultVersionId: 'V1', versions: [{ id: 'V1', label: 'Main', createdAt: '2026-12-16T00:00:00Z' }] }],
+      newVersion: vi.fn(async () => { useWorkspaceStore.setState({ error: 'The label is taken' }); return null }),
+    } as never)
+    render(<WorkspaceMenu onClose={() => undefined} />)
+    fireEvent.change(screen.getByTestId('new-version-label'), { target: { value: 'Main' } })
+    fireEvent.click(screen.getByTestId('new-version-add'))
+    await waitFor(() => expect(screen.getByTestId('workspace-error').textContent).toBe('The label is taken'))
+    expect(screen.queryByTestId('new-landscape-error')).toBeNull()
   })
 })

@@ -81,7 +81,6 @@ async function waitBridgeReady(page: Page): Promise<void> {
 test.describe('workspace isolation — new landscape', () => {
   test('new landscape is empty, writable, persistent, and leak-free both ways', async ({ page }) => {
     const name = `e2e-ws-${Date.now().toString(36)}`
-    page.on('dialog', (d) => void d.accept())
 
     await enterBootApp(page)
     expect(await activeLandscapeId(page)).toBe(DEFAULT_LANDSCAPE_ID)
@@ -146,15 +145,16 @@ test.describe('workspace isolation — new landscape', () => {
     )
     expect(leaked, 'the new landscape’s object must not appear in the default landscape').toBe(false)
 
-    // ── cleanup: delete the test landscape (confirm dialog auto-accepted) ──
-    // NOTE: the mega menu STAYS OPEN after a landscape switch (it expands the
-    // version section) — clicking nav-menu again would toggle it closed.
+    // ── cleanup: delete the test landscape ──
+    // NOTE: the mega menu STAYS OPEN after a landscape switch — clicking
+    // nav-menu again would toggle it closed.
     await page.getByTestId('workspace-landscapes').click()
     const row = page.locator('div.group', { has: page.getByTestId('landscape-switch').filter({ hasText: name }) })
     await row.hover()
     // The per-row icon buttons are opacity-0 until :hover — Playwright's visibility
     // check can race the transition, so force the (hover-revealed) click.
     await row.getByTestId('landscape-delete').click({ force: true })
+    await page.getByTestId('confirm-accept').click()
     await expect(page.getByTestId('landscape-switch').filter({ hasText: name })).toHaveCount(0, { timeout: 15_000 })
   })
 

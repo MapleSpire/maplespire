@@ -51,7 +51,6 @@ const peer = (n: number, over: { direct?: number; lower?: number } = {}): PeerGr
   lowerCount: over.lower ?? 0,
   domainName: 'No domain',
   objectType: 'app',
-  techLine: '',
 })
 
 const peers = (n: number) => Array.from({ length: n }, (_, i) => peer(i + 1))

@@ -16,6 +16,7 @@ import {
   Counter, ImmutableString, decodeChange, getAllChanges, getBackend, getChangesSince, getObjectId, hasHeads, isCounter, view,
 } from '@automerge/automerge'
 import type { DecodedChange, Doc, Heads } from '@automerge/automerge'
+import { DUPLICATE_JOURNAL } from './modelEpochOverrides.js'
 import type { WorkspaceKey } from './projector.js'
 import type { Queryable } from './types.js'
 
@@ -622,6 +623,9 @@ export async function usersOfActors(db: Queryable, key: WorkspaceKey, actors: re
  * dismissals the prune moved to `read_model_model_epoch_dismissals` (the static-plane ageing work
  * exit (2), the dismissal rule across the prune), each with the users who wrote it. None
  * when the table does not exist (`AM_MODEL_EPOCHS` never on).
+ *
+ * Not the values kept from a duplicate: nobody declined the edit of a
+ * cleared entry there, and one that waits, maybe for ever, would hold it back.
  */
 export async function declinedOverrideWrites(
   db: Queryable, key: WorkspaceKey, collection: 'object' | 'connection', ids: readonly string[],
@@ -650,7 +654,7 @@ export async function declinedOverrideWrites(
     `SELECT d.entity_id, d.path, d.late_value, d.state, ${users} AS users FROM (
        SELECT entity_id, path, late_value, state, late_actors FROM read_model_model_epoch_overrides
         WHERE landscape_id = $1 AND version_id = $2 AND entity_kind = $3 AND state IN ('dismissed', 'pending')
-          AND entity_id = ANY($4::text[])
+          AND entity_id = ANY($4::text[]) AND NOT starts_with(journal_id, '${DUPLICATE_JOURNAL}')
        ${present[0].recorded ? `UNION ALL
        SELECT entity_id, path, late_value, 'dismissed', late_actors FROM read_model_model_epoch_dismissals
         WHERE landscape_id = $1 AND version_id = $2 AND entity_kind = $3 AND entity_id = ANY($4::text[])` : ''}

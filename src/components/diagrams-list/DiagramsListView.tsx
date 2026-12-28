@@ -34,6 +34,10 @@ import type { TFunction } from 'i18next'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 import { cn } from '../../lib/utils'
+import { isWorkspaceOpen } from '../../stores/automergeStatusStore'
+import { useOpeningLock } from '../common/openingLock'
+import { OpeningMenuNote } from '../common/OpeningMenuNote'
+import { exitPop } from '../../lib/motion'
 import type { Diagram } from '../../types'
 import { GitSyncModal } from '../git/GitSyncModal'
 import { ImportModal } from '../modals/ImportModal'
@@ -227,7 +231,7 @@ function CardMenu({
         ref={panelRef}
         role="menu"
         tabIndex={-1}
-        className="fixed z-[61] min-w-[150px] rounded-lg border border-line-strong bg-surface-100 px-1 py-1 shadow-lg focus:outline-none"
+        className="ms-pop fixed z-[61] min-w-[150px] rounded-lg border border-line-strong bg-surface-100 px-1 py-1 shadow-lg focus:outline-none"
         // Hidden for the first paint only, while the height needed to decide
         // flip-up is measured.
         style={style ? { top: style.top, right: style.right } : { top: 0, right: 0, visibility: 'hidden' }}
@@ -264,6 +268,8 @@ export function DiagramsListView() {
   // View-only session: creating/renaming/deleting diagrams are model writes the
   // sync gate drops — hide those controls (opening a diagram, a read, stays).
   const canManage = !useModelStore((s) => s.workspaceReadOnly)
+  // Apart from `canManage`, which also decides where the list is read from.
+  const { locked, hint } = useOpeningLock()
   // Editability and registry residency are independent. Large performance
   // workspaces remain editable while their 30k-entry registry stays paged.
   // Summary-only is the mode where the resident array is a bounded WINDOW
@@ -609,6 +615,8 @@ export function DiagramsListView() {
         setDuplicateError(t('dataViewsB.diagrams.duplicateFailed', { name: item.name }))
         return
       }
+      // Asked again: the workspace may have closed while the source was read.
+      if (!isWorkspaceOpen()) return
       const name = t('dataViewsB.diagrams.copySuffix', { name: source.diagram.name })
       const newId = duplicateDiagram(source.diagram, source.flows, name)
       if (serverPaged) {
@@ -635,6 +643,8 @@ export function DiagramsListView() {
   }
 
   const handleSaveEdit = () => {
+    // The page is opening again under an open field: keep the text, write nothing.
+    if (!isWorkspaceOpen()) return
     if (editingId && editName.trim()) {
       const name = editName.trim()
       updateDiagram(editingId, { name })
@@ -683,7 +693,7 @@ export function DiagramsListView() {
   const createMenu = createMenuOpen && (
     <div className="relative mt-2">
       <div className="fixed inset-0" onClick={() => setCreateMenuOpen(false)} />
-      <div className="relative z-10 w-[240px] rounded-lg border border-line bg-surface-100 p-1.5 shadow-xl">
+      <div ref={exitPop} className="ms-pop relative z-10 w-[240px] rounded-lg border border-line bg-surface-100 p-1.5 shadow-xl">
         <button
           data-testid="create-blank"
           onClick={handleCreateBlank}
@@ -781,9 +791,10 @@ export function DiagramsListView() {
               label: t('dataViewsB.diagrams.newDiagram'),
               onClick: () => setCreateMenuOpen((o) => !o),
               testId: 'create-diagram-button',
+              locked,
             } : undefined}
           />
-          {canManage && createMenu}
+          {canManage && !locked && createMenu}
         </>
       }
       right={rightPanel || undefined}
@@ -986,6 +997,8 @@ export function DiagramsListView() {
                                 <button
                                   role="menuitem"
                                   data-testid={`diagram-rename-${d.id}`}
+                                  disabled={locked}
+                                  title={hint}
                                   onClick={(e) => {
                                     e.stopPropagation()
                                     setEditingId(d.id)
@@ -1003,7 +1016,8 @@ export function DiagramsListView() {
                                   // Scoped to THIS card: a duplicate already in
                                   // flight elsewhere is no reason to grey out an
                                   // item whose label says nothing about it.
-                                  disabled={duplicatingId === d.id}
+                                  disabled={locked || duplicatingId === d.id}
+                                  title={hint}
                                   onClick={(e) => {
                                     e.stopPropagation()
                                     void handleDuplicate(d)
@@ -1023,6 +1037,8 @@ export function DiagramsListView() {
                                 <button
                                   role="menuitem"
                                   data-testid="diagram-delete"
+                                  disabled={locked}
+                                  title={hint}
                                   onClick={(e) => {
                                     e.stopPropagation()
                                     // Deliberately no optimistic removal from
@@ -1038,6 +1054,7 @@ export function DiagramsListView() {
                                   <Trash2 className="h-3.5 w-3.5 shrink-0" />
                                   {t('common.delete')}
                                 </button>
+                                <OpeningMenuNote hint={hint} />
                             </CardMenu>
                           )}
                         </div>

@@ -260,7 +260,11 @@ suite('search_document readers: the trigram index changes no result', () => {
       expect(unindexed[q], JSON.stringify(q)).toEqual(before[q])
       expect(plain[q], JSON.stringify(q)).toEqual(before[q])
     }
-  })
+    // Its own limit, as the setup has: three full reads, 1 947 statements, and
+    // nothing here is about time. 4 s alone, but 17.5 s in a green full CI run
+    // and past the default 20 s in a red one
+    // (measured 2026-12-26).
+  }, 120_000)
 
   it('the baseline reports an INVALID search index loudly; REINDEX CONCURRENTLY repairs it (a database 0007 went through)', async () => {
     // The state an interrupted 0007 drop left: DROP INDEX CONCURRENTLY marks

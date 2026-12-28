@@ -407,16 +407,18 @@ suite('ordinary chain fold, projector side (G4-16b phase 4 step 1) — projector
   })
 
   it.each(['object', 'connection'] as const)(
-    'CONTROL: the same %s substitution WITHOUT the marker is applied, and the older value regresses the newer row',
+    'CONTROL: the same %s substitution WITHOUT the marker attaches the product as any shard: no source detached, and its older value stays under the write head\'s',
     async (kind) => {
       const ws = await workspace()
       const log = detachLog()
       const stop = await start(ws)
       try {
         const { retired } = await rotatedWithNewerValue(ws, kind)
-        await substitute(ws, kind, [retired], { marked: false })
+        const product = await substitute(ws, kind, [retired], { marked: false })
+        const attached = async () => (await pool!.query('SELECT 1 FROM read_model_document_watermarks WHERE document_id = $1', [product.documentId])).rowCount
+        expect(await until(attached, (rows) => rows === 1)).toBe(1)
         const { id, field } = probe[kind]
-        expect((await until(() => roRow(kind, id), (v) => v?.[field] === 'old'))?.[field]).toBe('old')
+        expect((await roRow(kind, id))?.[field]).toBe('new')
         expect(log.lines).toEqual([])
       } finally {
         stop()

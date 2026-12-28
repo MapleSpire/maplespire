@@ -18,7 +18,7 @@ import { describe, expect, it } from 'vitest'
 import type { C4Object, Connection, Diagram, Group } from '../../types'
 import type { Box } from './geometry'
 import { connectionGeometry, pathPointAt, pathTangentAt } from './geometry'
-import { makeRoomForLabels } from './graph'
+import { makeRoomForLabels, placeLabels } from './graph'
 import { bestLayout, layoutDiagram } from './index'
 import { runChain } from './search/chain'
 
@@ -35,13 +35,40 @@ function hidden({ layouts, connPatches }: Awaited<ReturnType<typeof bestLayout>>
   const box = (of: string): Box => ({ ...layouts[of].position, ...layouts[of].size })
   const patch = connPatches[id]
   const { segments } = connectionGeometry(box(fromId), box(toId), patch)
-  const at = pathPointAt(segments, patch.labelPosition ?? 0.5), along = pathTangentAt(segments, patch.labelPosition ?? 0.5), offset = patch.labelOffset ?? 12
+  const at = pathPointAt(segments, patch.labelPosition ?? 0.5), along = pathTangentAt(segments, patch.labelPosition ?? 0.5), offset = patch.labelOffset ?? 0
   const width = label!.length * 5.5 + 16, x = at.x - along.y * offset - width / 2, y = at.y + along.x * offset - 10
   return [fromId, toId].map(box).reduce((sum, one) => {
     const [wide, high] = [Math.min(x + width, one.x + one.width) - Math.max(x, one.x), Math.min(y + 20, one.y + one.height) - Math.max(y, one.y)]
     return sum + (wide > 0 && high > 0 ? wide : 0)
   }, 0)
 }
+
+describe('placeLabels', () => {
+  const level = (length: number) => [{ x0: 0, y0: 0, cp1x: length / 3, cp1y: 0, cp2x: (length * 2) / 3, cp2y: 0, x1: length, y1: 0 }]
+
+  it('puts a label on its line, and beside a line it would hide', () => {
+    const placed = placeLabels([{ id: 'long', segments: level(300), label: 'reads' }], [])
+    expect(placed.get('long')).toMatchObject({ t: 0.5, offset: 0 })
+    const short = placeLabels([{ id: 'short', segments: level(60), label: 'reads' }], []).get('short')!
+    expect(Math.abs(short.offset)).toBeGreaterThan(8)
+    expect(short.at.y).toBe(short.offset)
+  })
+
+  it('puts a wide label beside a short line that goes down', () => {
+    const down = [{ x0: 0, y0: 0, cp1x: 0, cp1y: 17, cp2x: 0, cp2y: 33, x1: 0, y1: 50 }]
+    const { at, offset } = placeLabels([{ id: 'down', segments: down, label: 'x'.repeat(17) }], []).get('down')!
+    expect(offset).not.toBe(0)
+    // Half of the 101 px box, then clear of the line.
+    expect(Math.abs(at.x)).toBeGreaterThan(50)
+  })
+
+  it('does not put a label on the arrowhead of its line, nor on another one', () => {
+    const line = [{ x0: 0, y0: 0, cp1x: 40, cp1y: 0, cp2x: 80, cp2y: 0, x1: 120, y1: 0 }]
+    // A shape over the first half: only the end of the line is free.
+    const { at } = placeLabels([{ id: 'one', segments: line, label: 'x'.repeat(8) }], [{ id: 's', x: -200, y: -100, width: 262, height: 200 }]).get('one')!
+    expect(at.x + 26 > 108 && Math.abs(at.y) < 15).toBe(false)
+  })
+})
 
 describe('a label between two shapes', () => {
   it.each(['lr', 'tb', undefined] as const)('is not under them in the layout of a context view (%s)', async (hint) => {

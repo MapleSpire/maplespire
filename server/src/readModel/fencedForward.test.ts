@@ -23,10 +23,13 @@ import {
   FENCED_RECORD_CONCURRENCY,
   applyEntityDelta,
   buildFencedChangeForwarder,
+  resendRequest,
   buildFencedShadow,
   mergeWriterDelta,
   causalOrder,
   decodeFencedChanges,
+  decodeFencedEntries,
+  decodeFencedMessage,
   fencedBaselineDeletions,
   fencedRegistrySource,
   isForwardableFencedKind,
@@ -37,24 +40,11 @@ type Obj = { id: string; name: string; description?: string }
 type Objects = { objects: Record<string, Obj> }
 type Registry = { diagrams: Record<string, Record<string, unknown>> }
 
+/** What a writer sends to a server holding `to`. Asked with a filter that covers
+ * nothing: the ordinary one hides a change of a hundred, at random. */
 function sync(from: A.Doc<unknown>, to: A.Doc<unknown>): Uint8Array[] {
-  // What the writer's first sync message carries to a server holding `to`.
-  let writer = A.initSyncState()
-  let server = A.initSyncState()
-  let serverDoc = to
-  for (let round = 0; round < 6; round += 1) {
-    const [nextWriter, message] = A.generateSyncMessage(from, writer)
-    writer = nextWriter
-    if (message) {
-      const changes = A.decodeSyncMessage(message).changes
-      if (changes.length) return changes
-      ;[serverDoc, server] = A.receiveSyncMessage(serverDoc, server, message)
-    }
-    const [nextServer, reply] = A.generateSyncMessage(serverDoc, server)
-    server = nextServer
-    if (reply) [from, writer] = A.receiveSyncMessage(from, writer, reply)
-  }
-  return []
+  const [writer, state] = A.receiveSyncMessage(from, A.initSyncState(), resendRequest(to)!)
+  return A.decodeSyncMessage(A.generateSyncMessage(writer, state)[1]!).changes
 }
 
 describe('decodeFencedChanges', () => {
@@ -69,6 +59,93 @@ describe('decodeFencedChanges', () => {
     expect(decoded.map((change) => change.hash)).toContain(own)
     expect(decodeFencedChanges([A.getLastLocalChange(writer)!]).map((change) => change.hash)).toEqual([own])
     expect(decodeFencedChanges([new Uint8Array([1, 2, 3])]), 'garbage is skipped, never thrown').toEqual([])
+  })
+})
+
+describe('decodeFencedEntries', () => {
+  const written = (count: number) => {
+    let baseline = A.from<Objects>({ objects: { o1: { id: 'o1', name: 'one' } } })
+    for (let n = 0; n < 30; n += 1) baseline = A.change(baseline, (doc) => { doc.objects.o1.name = `history ${n}` })
+    let writer = A.clone(baseline)
+    const own: string[] = []
+    for (let n = 0; n < count; n += 1) {
+      // One of them long enough that Automerge compresses its chunk.
+      writer = A.change(writer, (doc) => { doc.objects.o1.name = n === 1 ? 'long '.repeat(400) : `edit ${n}` })
+      own.push(A.getHeads(writer)[0])
+    }
+    return { baseline, writer, own }
+  }
+
+  it('reads SEVERAL changes in one entry, as the sync protocol sends them; each stored alone applies', () => {
+    const { baseline, writer, own } = written(4)
+    const entries = sync(writer, baseline)
+    expect(entries, 'VACUITY: one entry holds the four').toHaveLength(1)
+    const { changes, unreadable } = decodeFencedEntries(entries)
+    expect(changes.map((change) => change.hash)).toEqual(own)
+    expect(unreadable).toBe(0)
+    const stored = changes.map((change) => decodeFencedEntries([new Uint8Array(change.bytes)]).changes[0])
+    const shadow = buildFencedShadow(baseline, stored)
+    expect(shadow.incomplete).toBe(false)
+    expect(shadow.doc.objects.o1.name).toBe('edit 3')
+  })
+
+  it('never reads a damaged change as another one, whichever byte is damaged', () => {
+    const { baseline } = written(1)
+    const [good] = A.getChanges(baseline, A.change(A.clone(baseline), (doc) => { doc.objects.o1.name = 'short' }))
+    let otherwiseRead = 0
+    for (let at = 0; at < good.byteLength; at += 1) {
+      const bad = new Uint8Array(good)
+      bad[at] ^= 0x01
+      try { if (A.decodeChange(bad).hash) otherwiseRead += 1 } catch { /* refused */ }
+      expect(decodeFencedEntries([bad]), `byte ${at}`).toEqual({ changes: [], unreadable: 1 })
+    }
+    expect(otherwiseRead, 'VACUITY: the library reads some of them').toBeGreaterThan(10)
+  })
+
+  it('counts what it cannot read, and keeps what it can', () => {
+    const { baseline, writer, own } = written(3)
+    const [entry] = sync(writer, baseline)
+    const [first, second] = decodeFencedEntries([entry]).changes
+    const damaged = new Uint8Array(entry)
+    damaged[first.bytes.byteLength + second.bytes.byteLength - 1] ^= 0xff
+    const partly = decodeFencedEntries([damaged])
+    expect(partly.changes.map((change) => change.hash), 'the damaged one is not among them').toEqual([own[0], own[2]])
+    expect(partly.unreadable).toBe(1)
+    for (const [what, bytes] of [
+      ['garbage', new Uint8Array([1, 2, 3])],
+      ['cut short', entry.subarray(0, entry.byteLength - 1)],
+      ['trailing bytes', new Uint8Array([...entry, 0])],
+      ['a length without end', new Uint8Array([...entry.subarray(0, 9), ...new Array(40).fill(0xff)])],
+    ] as const) expect(decodeFencedEntries([bytes]), what).toEqual({ changes: [], unreadable: 1 })
+    expect(decodeFencedEntries([])).toEqual({ changes: [], unreadable: 0 })
+    expect(decodeFencedMessage(new Uint8Array([9, 9, 9])), 'a message that is none').toEqual({ changes: [], unreadable: 1, heads: [] })
+  })
+})
+
+describe('resendRequest', () => {
+  it('makes the writer send everything after the server\'s heads, once, and leaves its session working', () => {
+    let baseline = A.from<Objects>({ objects: { o1: { id: 'o1', name: 'one' } } })
+    for (let n = 0; n < 30; n += 1) baseline = A.change(baseline, (doc) => { doc.objects.o1.name = `history ${n}` })
+    let writer = A.clone(baseline)
+    let state = A.initSyncState()
+    const heard = () => {
+      [writer, state] = A.receiveSyncMessage(writer, state, resendRequest(baseline)!)
+      const [next, reply] = A.generateSyncMessage(writer, state)
+      state = next
+      return reply ? decodeFencedEntries(A.decodeSyncMessage(reply).changes).changes.map((change) => change.hash) : []
+    }
+    for (const round of [1, 2]) {
+      const own: string[] = []
+      for (let n = 0; n < 3; n += 1) {
+        writer = A.change(writer, (doc) => { doc.objects.o1.name = `round ${round} edit ${n}` })
+        own.push(A.getHeads(writer)[0])
+      }
+      expect(heard().sort(), `round ${round}`).toEqual([...own].sort())
+      expect(heard(), 'asked again, nothing is sent twice').toEqual([])
+    }
+    const { have, need, changes, heads } = A.decodeSyncMessage(resendRequest(baseline)!)
+    expect(have.map((one) => [one.lastSync, one.bloom.byteLength]), 'a filter that covers nothing').toEqual([[A.getHeads(baseline), 0]])
+    expect([need, changes, heads]).toEqual([[], [], A.getHeads(baseline)])
   })
 })
 

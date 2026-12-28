@@ -14,7 +14,7 @@
 
 import { beforeAll, describe, expect, it } from 'vitest'
 import type { C4Object } from '../../types'
-import { defaultSkin } from '../../skins/defaultSkin'
+import { defaultSkin } from '../../themes/default/light'
 import i18n from '../i18n'
 import { exportIconHrefs, exportIconPath, inlineExportIcons, renderExportSvg, type SvgScene } from './svg'
 import {

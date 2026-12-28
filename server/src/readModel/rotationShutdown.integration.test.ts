@@ -41,6 +41,9 @@
  *     still running: no `published` row while the durable ModelMeta does not
  *     name the new head, and the admitted-rotation recovery publishes it once
  *     it does.
+ *  6. the same eviction, but the head's obligation is re-derived BEFORE the
+ *     recovery runs: a second rotation is published in its place, and the
+ *     recovery closes the first one. Both orders are the projector's.
  *  3. a `stop()` whose in-flight work outlives its ceiling still returns, and
  *     says so (`read_model.static_stop_drain_overdue`).
  */
@@ -61,6 +64,8 @@ import { StaticDeltaProjector } from './staticDeltaProjector.js'
 
 const CONNECTION = process.env.TEST_DATABASE_URL
 const WS = { landscapeId: 'ls-rotation-shutdown', versionId: 'v1' }
+/** Longer than any case of this file may last (their timeout is 60 s). */
+const NO_OTHER_ROTATION_MS = 600_000
 
 type ConnectionHead = { connections: Record<string, { id: string; fromId: string; toId: string }>; writeHeadVersion: number; writeBatchIds: string[] }
 type ObjectHead = { objects: Record<string, { id: string; name: string }>; writeHeadVersion: number; writeBatchIds: string[] }
@@ -198,7 +203,14 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (B) — a rotation is published only once
     return { connectionHead, meta }
   }
 
-  /** Start a projector whose startup rotation is HELD at its advisory lock. */
+  /** Start a projector whose startup rotation is HELD at its advisory lock.
+   * From then on no OTHER rotation comes due. A held rotation that gives up
+   * leaves the old head current, so the next obligation step asks for a second
+   * rotation, and a reload tick that read the admitted rows before the first
+   * one was there takes that step before the next recovery: the second one was
+   * published first in a loaded CI run
+   * (2026-12-26). The cases
+   * about the recovery must not depend on that race; case 6 is the other order. */
   async function startWithHeldRotation(reloadMs: number) {
     const { connectionHead, meta } = await summaryWorkspace()
     const rotationHeld = deferred()
@@ -217,7 +229,23 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (B) — a rotation is published only once
     )
     await projector.start()
     await rotationHeld.promise
+    rotationDelay(NO_OTHER_ROTATION_MS)
     return { connectionHead, meta: meta as DocHandle<unknown>, releaseRotation }
+  }
+
+  /** How long the projector waits before a rotation it is asked for from now on. */
+  const rotationDelay = (ms: number) => {
+    const fields = { overlayRotationQuietMs: ms, overlayRotationMaxDelayMs: ms }
+    // Private fields, and no type check covers this file: a rename must be loud.
+    for (const field of Object.keys(fields)) expect(projector, 'control: the projector still has this field').toHaveProperty(field)
+    Object.assign(projector!, fields)
+  }
+
+  /** The eviction `stop()` used to cause, without the stop: the ModelMeta's
+   * residency lease released while the rotation holds its handle. */
+  const evictModelMeta = (meta: DocHandle<unknown>) => {
+    const owner = `static-control:${WS.landscapeId}\u0000${WS.versionId}:model-meta`
+    expect(residency.release(meta.documentId, owner), 'control: the projector leased the ModelMeta').toBe(true)
   }
 
   it('1. stop() during a held rotation: after it, a `published` rotation is named by the DURABLE ModelMeta', async () => {
@@ -248,20 +276,20 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (B) — a rotation is published only once
 
   it('2. the ModelMeta evicted under a held rotation: no `published` row until the durable ModelMeta names the head, then the recovery publishes it', async () => {
     const { meta, releaseRotation } = await startWithHeldRotation(400)
-    // The eviction `stop()` used to cause, without the stop: the ModelMeta's
-    // residency lease released while the rotation holds its handle.
-    const owner = `static-control:${WS.landscapeId}\u0000${WS.versionId}:model-meta`
-    expect(residency.release(meta.documentId, owner), 'control: the projector leased the ModelMeta').toBe(true)
+    evictModelMeta(meta)
     const violations: string[] = []
     let durable: string | undefined
     const check = async () => {
+      // The statuses FIRST: the other way round, a publication between the two
+      // reads is taken for one ahead of its ModelMeta.
+      const rotations = await connectionRotations()
       durable = await durableConnectionHead(meta.documentId)
-      for (const rotation of await connectionRotations()) {
+      for (const rotation of rotations) {
         if (rotation.status === 'published' && rotation.new_url !== durable) {
           violations.push(`${rotation.new_url} published while the durable ModelMeta names ${durable}`)
         }
       }
-      return (await connectionRotations()).some((rotation) => rotation.status === 'published' && rotation.new_url === durable)
+      return rotations.some((rotation) => rotation.status === 'published' && rotation.new_url === durable)
     }
     releaseRotation.resolve()
     await until('the rotation is eventually published, and durable', check)
@@ -286,6 +314,59 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (B) — a rotation is published only once
       const first = (await connectionRotations())[0]
       return first?.status === 'published' && first.new_url === durable
     })
+  }, 60_000)
+
+  it('6. the head\'s obligation re-derived BEFORE the recovery: a second rotation is published instead, durably, and the recovery closes the first', async () => {
+    // No reload tick: the case runs a tick's two steps itself, in the order of
+    // a tick that read the admitted rotations before this one was there.
+    const { meta, releaseRotation } = await startWithHeldRotation(600_000)
+    const steps = projector as unknown as {
+      rotatingHeads: Set<string>
+      pendingRotations: Map<string, unknown>
+      recoverCurrentOverlayRotationObligations(): Promise<void>
+      recoverAdmittedOverlayRotations(): Promise<void>
+    }
+    const statuses = async () => (await connectionRotations()).map((rotation) => rotation.status)
+    evictModelMeta(meta)
+    releaseRotation.resolve()
+    await until('the held rotation ended', () => steps.rotatingHeads.size === 0)
+    expect(await statuses(), 'control: it gave up, its ModelMeta not durable').toEqual(['admitted'])
+
+    rotationDelay(50)
+    await steps.recoverCurrentOverlayRotationObligations()
+    await until('the second rotation is published', async () => (await statuses()).includes('published'))
+    await until('the second rotation ended', () => steps.rotatingHeads.size === 0)
+    expect(await statuses()).toEqual(['admitted', 'published'])
+    const [first, second] = await connectionRotations()
+    expect(await durableConnectionHead(meta.documentId), 'published ⇒ durable').toBe(second!.new_url)
+
+    // Repeated, as ticks repeat it: a projection of the new ModelMeta may hold
+    // the rotation key, and the recovery never waits for it (`refused`).
+    await until('the recovery settles the overtaken rotation', async () => {
+      await steps.recoverAdmittedOverlayRotations()
+      return (await statuses())[0] !== 'admitted'
+    })
+    // TWO rotations and no more. The other cases hold every later rotation
+    // back, so a projector that keeps asking for one would only show here.
+    await until('the projector asks for no third rotation', async () => {
+      await steps.recoverCurrentOverlayRotationObligations()
+      return steps.pendingRotations.size === 0 && steps.rotatingHeads.size === 0
+    })
+    expect(await statuses(), 'the overtaken rotation is closed, never published').toEqual(['superseded', 'published'])
+    expect(await durableConnectionHead(meta.documentId), 'and the durable head did not move').toBe(second!.new_url)
+    const readSegments = async () => (await database.pool.query<{ segment_url: string; is_current: boolean; expires: boolean }>(
+      `SELECT segment_url, is_current, retain_until IS NOT NULL AS expires FROM read_model_overlay_segments
+        WHERE landscape_id = $1 AND version_id = $2 AND collection = 'connection'`,
+      [WS.landscapeId, WS.versionId])).rows
+    // Waited for: a ModelMeta pass begun before the rotation may still write
+    // the old head as current, until the next pass corrects it.
+    let segments = await readSegments()
+    await until('the second rotation\'s head is the one current head', async () => {
+      segments = await readSegments()
+      return segments.filter((segment) => segment.is_current).map((segment) => segment.segment_url).join() === second!.new_url
+    })
+    expect(segments.find((segment) => segment.segment_url === first!.new_url), 'the overtaken head\'s segment is no longer kept for ever')
+      .toMatchObject({ is_current: false, expires: true })
   }, 60_000)
 
   it('3. a stop() whose in-flight work outlives its ceiling returns and logs read_model.static_stop_drain_overdue', async () => {
@@ -338,7 +419,11 @@ describe.skipIf(!CONNECTION)('T-ZEROWM (B) — a rotation is published only once
       storage: new PostgresStorageAdapter({ db: database.pool, trackStaticReadModel: true }), network: [], saveDebounceRate: 0,
     })
     residency = new AutomergeResidencyLeases(repo)
-    projector = new StaticDeltaProjector(repo, database.pool, 250, 400, () => true, undefined, residency, undefined, undefined, 50, 100)
+    // No OTHER rotation comes due (see `startWithHeldRotation`): a recovery that
+    // finds the rotation key taken is redone by a tick, not overtaken.
+    projector = new StaticDeltaProjector(
+      repo, database.pool, 250, 400, () => true, undefined, residency, undefined, undefined, NO_OTHER_ROTATION_MS, NO_OTHER_ROTATION_MS,
+    )
     await projector.start()
     await until('the next boot publishes the admitted rotation, durably', async () => {
       const durable = await durableConnectionHead(meta.documentId)

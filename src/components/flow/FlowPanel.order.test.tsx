@@ -20,6 +20,7 @@
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 import { orderedFlowSteps } from '../../lib/flows/stepOrder'
@@ -38,6 +39,7 @@ const flow = (): Flow => ({
 })
 
 beforeEach(() => {
+  useAutomergeStatus.setState({ projectedWorkspace: 'l1/current' }) // the page has finished opening
   useModelStore.setState({
     diagrams: [{ id: 'd', name: 'D', type: 'container', objectIds: [], connectionIds: [], groupIds: [] } as never],
     currentDiagramId: 'd', flows: [flow()], objects: [], connections: [], groups: [], selectedItems: [],

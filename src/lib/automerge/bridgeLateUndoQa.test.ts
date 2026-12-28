@@ -23,7 +23,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
+import { itInParts } from '../../testing/splitSuite.testkit'
 import * as repoModule from './repo'
 import { repo } from './repo'
 import { pendingEntityIntents } from './entityIntents'
@@ -42,6 +43,10 @@ import { undoHistory } from '../history/undoHistory'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
+
+// Too slow for one file: its tests run in 4, this one and its `.part` siblings
+// (src/testing/splitSuite.testkit.ts).
+const it = itInParts(4, import.meta.url)
 
 vi.mock('../api/http', async (importOriginal) => ({
   ...await importOriginal<typeof import('../api/http')>(),
@@ -1142,7 +1147,8 @@ describe('independent scenarios: an undo after the page has read the server agai
 
   const results = new Map<string, unknown>()
   for (const [seed, model] of [[1, false], [2, false], [3, false], [4, true], [5, true], [6, true]] as const) {
-    for (const withReads of [false, true]) {
+    // « with » is compared with the result « without » left: one part for both.
+    it.together((it) => { for (const withReads of [false, true]) {
       it(`S7 random sequence ${seed}${model ? ' with model edits' : ''}, ${withReads ? 'with' : 'without'} re-reads and visits`, async () => {
         let state = seed * 7919
         const next = (n: number) => { state = (state * 1103515245 + 12345) % 2147483648; return Math.floor((state / 2147483648) * n) }
@@ -1177,7 +1183,8 @@ describe('independent scenarios: an undo after the page has read the server agai
         if (withReads) await rereads()
         const snapshot = () => ({
           log: [...log], listed: listed(w),
-          deleted: [...read(w.meta).deletedObjectIds, ...read(w.meta).deletedConnectionIds].map(String).sort(),
+          // An id deleted twice between two writes may be listed twice.
+          deleted: [...new Set([...read(w.meta).deletedObjectIds, ...read(w.meta).deletedConnectionIds].map(String))].sort(),
           descriptions: Object.fromEntries(shown().objects.map((id) => [id, store().objects.find((o) => o.id === id)!.description])),
           shown: shown(), said: said.map(([, d]) => d),
         })
@@ -1192,6 +1199,6 @@ describe('independent scenarios: an undo after the page has read the server agai
         if (!withReads) results.set(`${seed}`, all)
         else expect(all, log.join(', ')).toEqual(results.get(`${seed}`))
       }, 90_000)
-    }
+    } })
   }
 })

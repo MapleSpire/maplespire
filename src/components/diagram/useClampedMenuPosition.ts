@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { useLayoutEffect, useRef, useState } from 'react'
+import { useExitMotion } from '../../lib/motion'
 
 /**
  * Keeps a context menu inside the viewport. The menu is measured after mount
@@ -23,12 +24,16 @@ import { useLayoutEffect, useRef, useState } from 'react'
 export function useClampedMenuPosition(x: number, y: number) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: x, top: y })
+  useExitMotion(ref)
 
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
     const margin = 8
-    const { width, height } = el.getBoundingClientRect()
+    // The laid out size: the rectangle on screen is a little smaller while the
+    // menu eases in.
+    const width = el.offsetWidth
+    const height = el.offsetHeight
     const vw = window.innerWidth
     const vh = window.innerHeight
     let left = x

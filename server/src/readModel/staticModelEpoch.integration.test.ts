@@ -36,7 +36,8 @@ import { PostgresStorageAdapter } from '../automergeStorage.js'
 import { readMetaUrl, readMetaUrls } from '../modelMetaUrls.js'
 import { PerformanceSeedPlan } from '../performanceSeed/generator.js'
 import { TEST_PERFORMANCE_SEED_SCALE } from '../performanceSeed/types.js'
-import { createPerformanceWorkspaceRoot, type PerformanceWorkspaceResult } from '../performanceSeed/workspace.js'
+import type { PerformanceWorkspaceResult } from '../performanceSeed/workspace.js'
+import { createSeededWorkspaceRoot } from '../testing/seededWorkspace.js'
 import { materializePerformanceReadModel, performanceWorkspaceTransportDocuments } from '../performanceSeed/readModel.js'
 import { setWorkspaceDocumentsRegistrationForTest } from '../rbac/docScope.js'
 import { ensureMaintenanceSchema } from '../maintenance/schema.js'
@@ -151,7 +152,7 @@ describe.skipIf(!CONNECTION)('the static-plane epoch — the ModelMeta epoch on 
     // Its own landscape id: the advisory lock keys are DATABASE-wide, and
     // `staticModelEpochs.integration.test.ts` runs in parallel on `ls-static-epoch`.
     key = { landscapeId: 'ls-static-epoch-roll', versionId: `v${run}` }
-    seeded = await createPerformanceWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
+    seeded = await createSeededWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
     await database.pool.query(
       `INSERT INTO versions (landscape_id, id, root_url) VALUES ($1, $2, $3)`,
       [key.landscapeId, key.versionId, seeded.rootUrl],

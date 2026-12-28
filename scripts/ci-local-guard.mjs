@@ -31,7 +31,9 @@ import path from 'node:path'
 
 export const USAGE = `Usage:
   node scripts/ci-local.mjs              services up, full test job, skip check
-  node scripts/ci-local.mjs --static     also lint/build (the other CI job)
+  node scripts/ci-local.mjs --static     all of the above AND lint/build (the
+                                         other CI job): the full check, so do not
+                                         also run the line above
   node scripts/ci-local.mjs --update-allowlist
   node scripts/ci-local.mjs --compat     also the N-1 <-> N compatibility harness
                                          (scripts/compat-n-1.mjs, its own stack;
@@ -41,9 +43,11 @@ export const USAGE = `Usage:
 
 The containers are shared by every worktree on this machine and each run
 recreates the CI database and flushes Redis, so only one run at a time may use
-a pair: a second one refuses to start. For a separate pair, set BOTH
-CI_LOCAL_PG_PORT and CI_LOCAL_REDIS_PORT — the containers are named after
-their ports.`
+a pair. For a separate pair, set BOTH CI_LOCAL_PG_PORT and
+CI_LOCAL_REDIS_PORT — the containers are named after their ports.
+
+Whatever the pair, one run at a time per machine: a second one waits up to
+CI_LOCAL_WAIT_MINUTES (60 by default), then exits 3 having started nothing.`
 
 const KNOWN = new Set(['--static', '--update-allowlist', '--down', '--compat', '--help', '-h'])
 

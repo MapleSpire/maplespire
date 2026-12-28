@@ -42,7 +42,8 @@ import { guardIdleClientErrors } from '../db/poolErrorGuard.js'
 import { PostgresStorageAdapter } from '../automergeStorage.js'
 import { PerformanceSeedPlan } from '../performanceSeed/generator.js'
 import { TEST_PERFORMANCE_SEED_SCALE, type PerformanceTagSnapshot } from '../performanceSeed/types.js'
-import { createPerformanceWorkspaceRoot, type PerformanceWorkspaceResult } from '../performanceSeed/workspace.js'
+import type { PerformanceWorkspaceResult } from '../performanceSeed/workspace.js'
+import { createSeededWorkspaceRoot } from '../testing/seededWorkspace.js'
 import { materializePerformanceReadModel, performanceWorkspaceTransportDocuments } from '../performanceSeed/readModel.js'
 import { ensureReadModelSchema } from './schema.js'
 import { markStaticReadModelWorkspace } from './staticWorkspace.js'
@@ -142,7 +143,7 @@ describe.skipIf(!CONNECTION)('QA — seed and witness edges (Postgres)', () => {
     forceRefusal.on = false
     run += 1
     key = { landscapeId: 'ls-baseline-seed-qa', versionId: `v${run}` }
-    seeded = await createPerformanceWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
+    seeded = await createSeededWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
     await database.pool.query(
       `INSERT INTO versions (landscape_id, id, root_url) VALUES ($1, $2, $3)`,
       [key.landscapeId, key.versionId, seeded.rootUrl],

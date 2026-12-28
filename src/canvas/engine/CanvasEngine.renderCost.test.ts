@@ -26,7 +26,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { C4Object, Connection } from '../../types'
-import { defaultSkin } from '../../skins/defaultSkin'
+import { defaultSkin } from '../../themes/default/light'
 import { CanvasEngine, DATA_RENDER_MAX_GAP_MS, DATA_RENDER_SLOW_FRAME_MS } from './CanvasEngine'
 
 function object(id: string, x: number, extra: Partial<C4Object> = {}): C4Object {

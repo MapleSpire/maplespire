@@ -14,12 +14,12 @@
 
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
-import { getSkinById } from '../../skins/registry'
+import { themeSkin } from '../../themes/registry'
 import { resolve3dPalette } from '../palette'
 import { dressPlanting, foliageOf, wearFoliage } from './foliage'
 
 const of = (id: string) => {
-  const skin = getSkinById(id)!
+  const skin = themeSkin(id, 'light')
   return foliageOf(skin, resolve3dPalette(skin))
 }
 

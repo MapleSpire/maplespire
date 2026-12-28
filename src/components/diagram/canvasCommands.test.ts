@@ -15,6 +15,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
+import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import type { C4Object, Connection, Diagram } from '../../types'
 import { undoHistory } from '../../lib/history/undoHistory'
 import { resolveConnectionRouting } from '../../lib/diagrams/lowerRouting'
@@ -49,6 +50,7 @@ const nextGesture = () => { undoHistory.seal(); undoHistory.endTask() }
 
 beforeEach(() => {
   resetCanvasClipboard()
+  useAutomergeStatus.setState({ editReady: true })
   useUIStore.setState({ canvasViewMode: '2d', currentView: 'diagram' })
   useModelStore.setState({
     objects: [object('A', 0), object('B', 300)],

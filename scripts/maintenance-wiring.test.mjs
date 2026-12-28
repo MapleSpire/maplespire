@@ -90,6 +90,14 @@ const WIRED = [
     scheduler: 'setInterval',
     stop: 'clearInterval(versionCopyTimer)',
   },
+  {
+    // Without it, an element held twice waits for a nightly fold that
+    // most workspaces never get.
+    job: 'elements held twice',
+    tick: 'duplicateShardSweepTick()',
+    scheduler: 'setInterval',
+    stop: 'clearInterval(duplicateShardSweepTimer)',
+  },
 ]
 
 /** The trimmed lines between `start` (exactly once in index.ts) and the next `end`. */
@@ -192,6 +200,19 @@ const KNOWN_UNWIRED = [
     owner: 'T-26 / T-27',
   },
 ]
+
+// With the tick commented out, or the sweep given no static
+// fence, the substring form stayed green both times.
+test('the sweep of the elements held twice has the fence of each plane and the shared slot, and its timer ticks unconditionally', () => {
+  const lines = linesOf('const duplicateShardSweepTick = createDuplicateShardSweepTick({', 'const duplicateShardSweepTimer')
+  for (const line of [
+    'residentProjectorInstanceId: epochSweepCommon.residentProjectorInstanceId,',
+    'staticFence: epochSweepCommon.staticFence,',
+    'owns: epochSweepCommon.owns,',
+    'exclusion: poolHeavyPasses,',
+  ]) assert.ok(lines.includes(line), `the sweep's construction lost the line \`${line}\``)
+  assert.equal(linesOf('const duplicateShardSweepTimer = setInterval(() => {', '}, DUPLICATE_SHARD_SWEEP_INTERVAL_MS)')[1], 'void duplicateShardSweepTick()')
+})
 
 test('every wired maintenance tick is actually reached from a scheduler', () => {
   for (const entry of WIRED) {

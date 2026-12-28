@@ -17,6 +17,7 @@ import { versionUnavailable } from '../landscapes/versionStatus'
 import { checkWorkspaceReadAccess, myOrgs } from '../auth/api'
 import {
   CURRENT_VERSION_ID,
+  currentWorkspaceRef,
   primeActiveWorkspaceRef,
   setActiveWorkspaceRef,
   setWorkspaceOrgScope,
@@ -65,10 +66,14 @@ export function primeBootWorkspaceRef(pathname: string): UrlWorkspaceTarget | nu
  * their ref is validated through the authoritative workspace-access endpoint.
  * A foreign/inaccessible ref falls through to persisted/default while the route
  * layer surfaces the 403.
+ *
+ * `superseded`: a switch the user made meanwhile owns the active ref; from then
+ * on this resolution only repeats that ref to the store.
  */
 export async function resolveBootWorkspaceRef(
   orgId: string | null,
-  preferredRef?: WorkspaceRef | null
+  preferredRef?: WorkspaceRef | null,
+  superseded: () => boolean = () => false,
 ): Promise<WorkspaceRef> {
   // Keep a synchronously primed URL target active while listLandscapes() is in
   // flight. The returned persisted ref remains available for validated fallback.
@@ -85,9 +90,13 @@ export async function resolveBootWorkspaceRef(
     // e.g. EditorToolPill's drafts load). Set here, alongside the real ref, so
     // the flip and the ref update land in the same store write.
     void import('../../stores/workspaceStore').then(({ useWorkspaceStore }) =>
-      useWorkspaceStore.setState({ ref, bootResolved: true })
+      useWorkspaceStore.setState({ ref: superseded() ? currentWorkspaceRef() : ref, bootResolved: true })
     )
     return ref
+  }
+  const adopt = (ref: WorkspaceRef): WorkspaceRef => {
+    if (!superseded()) setActiveWorkspaceRef(ref)
+    return mirror(ref)
   }
 
   let landscapes: landscapesApi.LandscapeInfo[]
@@ -96,9 +105,7 @@ export async function resolveBootWorkspaceRef(
   } catch {
     // Offline-first: no registry to validate against — boot the deep-linked ref if
     // one was given (its root URL may be cached locally), else the persisted ref.
-    const offlineRef = preferredRef ?? persisted
-    if (preferredRef) setActiveWorkspaceRef(preferredRef)
-    return mirror(offlineRef)
+    return preferredRef ? adopt(preferredRef) : mirror(persisted)
   }
 
   const stillExists = (ref: WorkspaceRef): boolean => {
@@ -111,8 +118,7 @@ export async function resolveBootWorkspaceRef(
   }
   // A deep-linked URL ref wins over the persisted one when it's accessible in this org.
   if (preferredRef && stillExists(preferredRef)) {
-    setActiveWorkspaceRef(preferredRef)
-    return mirror(preferredRef)
+    return adopt(preferredRef)
   }
   if (preferredRef) {
     // Draft ids intentionally live outside LandscapeInfo.versions. Treat the
@@ -124,13 +130,11 @@ export async function resolveBootWorkspaceRef(
       preferredRef.versionId,
     )
     if (access !== 'forbidden') {
-      setActiveWorkspaceRef(preferredRef)
-      return mirror(preferredRef)
+      return adopt(preferredRef)
     }
   }
   if (stillExists(persisted)) {
-    setActiveWorkspaceRef(persisted)
-    return mirror(persisted)
+    return adopt(persisted)
   }
 
   let defaultLandscapeId: string | null = null
@@ -149,11 +153,9 @@ export async function resolveBootWorkspaceRef(
     // Zero visible landscapes (org-less invite-intent session, or an emptied
     // org) — nothing valid to point at; keep the persisted ref and let the
     // bridge surface its normal unavailable-workspace handling.
-    setActiveWorkspaceRef(persisted)
-    return mirror(persisted)
+    return adopt(persisted)
   }
 
   const ref: WorkspaceRef = { landscapeId: target.id, versionId: CURRENT_VERSION_ID }
-  setActiveWorkspaceRef(ref)
-  return mirror(ref)
+  return adopt(ref)
 }

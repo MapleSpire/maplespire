@@ -15,7 +15,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
-import { decodeChange, getChangesSince, getMissingDeps, hasHeads, load, merge, type Doc, type Heads } from '@automerge/automerge'
+import { decodeChange, free, getChangesSince, getMissingDeps, hasHeads, load, merge, type Doc, type Heads } from '@automerge/automerge'
 import type { AutomergeUrl, DocHandle, DocumentId, Repo } from '@automerge/automerge-repo'
 import type { Pool, PoolClient } from 'pg'
 import {
@@ -95,6 +95,7 @@ import {
   type StaticMembershipValue,
 } from './staticDeltaStore.js'
 import { isStaticReadModelWorkspace, registerStaticReadModelDocuments } from './staticWorkspace.js'
+import { DUPLICATE_JOURNAL } from './modelEpochOverrides.js'
 import { fencedTransactionOn } from './modelEpochStep.js'
 import type { FencedTransaction } from './modelEpochStore.js'
 import { noteLiveDuplicateIds, resolveHandleWithRetry } from './projectorService.js'
@@ -189,6 +190,7 @@ import {
   type OverlayConflictInput,
   recordEpochForwardEntityBases,
 } from './overlayHistoryStore.js'
+import type { OverlayCollection } from './overlayHistoryProtocol.js'
 import {
   readStaticBaselineEntities,
   readStaticBaselineMergeBases,
@@ -882,6 +884,189 @@ function effectiveOverlayState<T extends { id: string }>(
   for (const id of tombstones) effective.delete(id)
   return effective
 }
+/** Rows restored in one transaction, per collection, at most. */
+const RESTORED_ROWS_LIMIT = 200
+/** How long a repair that gave up, failed, or had to leave an entity aside
+ * waits before it is tried again by the tick. */
+const MISSING_ROWS_RETRY_MS = 60_000
+
+type EntityIds = Record<OverlayCollection, string[]>
+const OVERLAY_COLLECTIONS: readonly OverlayCollection[] = ['object', 'connection']
+
+interface RestorableRow<T> {
+  value: T
+  /** The listed segment whose entry wins; absent when the baseline holds it. */
+  holder?: { documentId: string; key: string }
+}
+
+const isEntity = (value: unknown): value is { id: string } => {
+  const id = (value as { id?: unknown } | null | undefined)?.id
+  return typeof id === 'string' && id !== ''
+}
+
+/**
+ * The rows of `ids` (map keys, a tombstone's space, or inner ids): the value
+ * the listed segments and the baseline give them NOW, by the rule the overlay
+ * passes use. An id nothing holds, or whose value has no id, yields no row.
+ *
+ * From the segments as the database recorded them, not from the projector's
+ * memory. Only the entries under the keys and inner ids asked for leave the
+ * database.
+ */
+async function restorableRows<T extends { id: string }>(
+  db: Queryable,
+  key: WorkspaceKey,
+  collection: OverlayCollection,
+  orderedDocumentIds: readonly string[],
+  tombstones: ReadonlySet<string>,
+  ids: Iterable<string>,
+): Promise<RestorableRow<T>[]> {
+  const wanted = unique([...ids]).filter((id) => !tombstones.has(id))
+  if (!wanted.length) return []
+  const { rows: entries } = await db.query<{ document_id: string; key: string; value: T }>(
+    `WITH segment AS (
+       SELECT document_id, last_projected_snapshot AS snapshot FROM read_model_overlay_segments
+        WHERE landscape_id = $1 AND version_id = $2 AND collection = $3 AND document_id = ANY($4::text[])
+          AND jsonb_typeof(last_projected_snapshot) = 'object'
+     ), entry AS (
+       SELECT entry.key, entry.value->>'id' AS inner_id
+         FROM segment CROSS JOIN LATERAL jsonb_each(segment.snapshot) entry
+     ), inner_id AS (
+       SELECT inner_id FROM entry WHERE key = ANY($5::text[]) UNION SELECT unnest($5::text[])
+     ), wanted AS (
+       SELECT key FROM entry JOIN inner_id USING (inner_id)
+       UNION SELECT unnest($5::text[])
+     )
+     SELECT segment.document_id, entry.key, entry.value
+       FROM segment CROSS JOIN LATERAL jsonb_each(segment.snapshot) WITH ORDINALITY entry(key, value, place)
+      WHERE entry.key IN (SELECT key FROM wanted)
+      ORDER BY segment.document_id, entry.place`,
+    [key.landscapeId, key.versionId, collection, [...orderedDocumentIds], wanted],
+  )
+  const segments = new Map<string, Record<string, T>>()
+  const holders = new Map<T, { documentId: string; key: string }>()
+  for (const { document_id: documentId, key: entryKey, value } of entries) {
+    const segment = segments.get(documentId) ?? {}
+    segment[entryKey] = value
+    segments.set(documentId, segment)
+    if (isEntity(value)) holders.set(value, { documentId, key: entryKey })
+  }
+  const effective = effectiveOverlayState(orderedDocumentIds, segments, tombstones)
+  for (const [entryKey, { value }] of effective) if (!isEntity(value)) effective.delete(entryKey)
+  const innerIds = unique(wanted.flatMap((id) => {
+    const held = effective.get(id)
+    return held ? [id, innerIdOf(held.value)] : [id]
+  }))
+  const resolved = resolveStaticOverlayInnerIds(collection, orderedDocumentIds, segments, effective, innerIds)
+  const { upserts } = await withStaticBaselineFallback(
+    db, key, collection, resolved.upserts, resolved.deleteIds, tombstones,
+  )
+  return upserts
+    .filter((value) => isEntity(value) && !tombstones.has(value.id))
+    .map((value) => ({ value, holder: holders.get(value) }))
+}
+
+/** What each of `documentIds` has recorded under `keys`; a segment never
+ * projected is left out. */
+async function recordedOverlayEntries(
+  db: Queryable, key: WorkspaceKey, collection: OverlayCollection, documentIds: readonly string[], keys: readonly string[],
+): Promise<{ documentId: string; entries: Record<string, ObjectInput & ConnectionInput> }[]> {
+  const { rows } = await db.query<{ document_id: string; entries: Record<string, ObjectInput & ConnectionInput> | null }>(
+    `SELECT segment.document_id, (
+         SELECT jsonb_object_agg(entry.key, entry.value) FROM jsonb_each(segment.last_projected_snapshot) entry
+          WHERE entry.key = ANY($5::text[])) AS entries
+       FROM read_model_overlay_segments segment
+      WHERE segment.landscape_id = $1 AND segment.version_id = $2 AND segment.collection = $3
+        AND segment.document_id = ANY($4::text[]) AND jsonb_typeof(segment.last_projected_snapshot) = 'object'
+        AND NOT (segment.last_projected_revision = 0 AND segment.last_projected_snapshot = '{}'::jsonb)`,
+    [key.landscapeId, key.versionId, collection, [...documentIds], [...keys]],
+  )
+  return rows.map((row) => ({ documentId: row.document_id, entries: row.entries ?? {} }))
+}
+
+/** ModelMeta's tombstones as the STORAGE holds them, whoever wrote them; null
+ * when it holds no ModelMeta, or not all of it. */
+async function storedTombstones(db: Queryable, documentId: string): Promise<Record<OverlayCollection, string[]> | null> {
+  const { rows } = await db.query<{ key: string; data: Uint8Array }>(
+    `SELECT storage.key, storage.data FROM automerge_storage storage
+      WHERE split_part(storage.key, '/', 1) = $1 AND ${documentContentChunkFilter('storage.key')}
+      ORDER BY storage.key`,
+    [documentId],
+  )
+  const bytes = concatDocumentChunks(rows.map((row) => ({ key: row.key.split('/'), data: row.data })))
+  if (!bytes) return null
+  const stored = load<StaticMetaLike>(bytes)
+  try {
+    if (getMissingDeps(stored, []).length) return null
+    return { object: [...stored.deletedObjectIds ?? []], connection: [...stored.deletedConnectionIds ?? []] }
+  } finally {
+    free(stored)
+  }
+}
+
+/** Of `ids`, those no row serves. */
+async function idsWithoutRow(
+  db: Queryable, key: WorkspaceKey, collection: OverlayCollection, ids: readonly string[],
+): Promise<string[]> {
+  if (!ids.length) return []
+  const { rows } = await db.query<{ id: string }>(
+    `SELECT id FROM ${collection === 'object' ? 'ro_objects' : 'ro_connections'}
+      WHERE landscape_id = $1 AND version_id = $2 AND id = ANY($3::text[])`,
+    [key.landscapeId, key.versionId, [...ids]],
+  )
+  const served = new Set(rows.map((row) => row.id))
+  return ids.filter((id) => !served.has(id))
+}
+
+/** The inner ids the listed segments (the last one listed wins, key by key)
+ * or the baseline hold, not tombstoned, with no row and not in `except`: at
+ * most {@link RESTORED_ROWS_LIMIT}. A sparse draft reads its base version's
+ * rows, so its baseline half says nothing about a missing row and is left
+ * out. */
+async function entitiesWithoutRow(
+  db: Queryable,
+  key: WorkspaceKey,
+  collection: OverlayCollection,
+  documentIds: readonly string[],
+  tombstones: ReadonlySet<string>,
+  except: ReadonlySet<string>,
+): Promise<string[]> {
+  const { rows } = await db.query<{ id: string }>(
+    `SELECT held.id
+       FROM (
+         SELECT winner.inner_id AS id
+           FROM (
+             SELECT DISTINCT ON (entry.key) entry.key,
+                    CASE WHEN jsonb_typeof(entry.value->'id') = 'string' THEN entry.value->>'id' END AS inner_id
+               FROM read_model_overlay_segments segment
+               CROSS JOIN LATERAL jsonb_each(
+                 CASE WHEN jsonb_typeof(segment.last_projected_snapshot) = 'object'
+                      THEN segment.last_projected_snapshot ELSE '{}'::jsonb END) entry
+              WHERE segment.landscape_id = $1 AND segment.version_id = $2 AND segment.collection = $3
+                AND segment.document_id = ANY($4::text[])
+              ORDER BY entry.key, array_position($4::text[], segment.document_id) DESC
+           ) winner
+          WHERE winner.inner_id <> '' AND NOT (winner.key = ANY($5::text[]))
+         UNION
+         SELECT baseline.entity_id
+           FROM read_model_static_baseline_entities baseline
+           JOIN read_model_static_workspaces workspace
+             ON workspace.landscape_id = baseline.landscape_id AND workspace.version_id = baseline.version_id
+            AND workspace.base_version_id IS NULL
+          WHERE baseline.landscape_id = $1 AND baseline.version_id = $2 AND baseline.collection = $3
+            AND baseline.data->>'id' <> ''
+       ) held
+      WHERE NOT (held.id = ANY($5::text[])) AND NOT (held.id = ANY($6::text[]))
+        AND NOT EXISTS (
+          SELECT 1 FROM ${collection === 'object' ? 'ro_objects' : 'ro_connections'} served
+           WHERE served.landscape_id = $1 AND served.version_id = $2 AND served.id = held.id)
+      ORDER BY held.id
+      LIMIT ${RESTORED_ROWS_LIMIT}`,
+    [key.landscapeId, key.versionId, collection, [...documentIds], [...tombstones], [...except]],
+  )
+  return rows.map((row) => row.id)
+}
+
 // `Math.max(FLOOR, Number(env))` READS as a floor and is not one:
 // `Math.max(8, NaN)` is NaN. So each knob is parsed safely FIRST (`envNumber`),
 // then clamped. Resulting behaviour:
@@ -1511,6 +1696,8 @@ export function updateStaticOverlaySegment<T extends { id: string }>(
    * entry instead would forget the keys it removed since its last
    * projection, leaving their rows for good (measured). */
   full = false,
+  /** Keys diffed too, whichever segment holds them. */
+  also: ReadonlyMap<string, unknown> = new Map(),
 ): { ready: boolean; upserts: T[]; deleteIds: string[]; touchedInnerIds: string[]; revert: () => void } {
   const wasReady = orderedDocumentIds.every((id) => segments.has(id))
   const hadSegment = segments.has(documentId)
@@ -1556,6 +1743,7 @@ export function updateStaticOverlaySegment<T extends { id: string }>(
     for (const id of Object.keys(previousSegment)) touched.add(id)
     for (const id of Object.keys(nextSegment)) touched.add(id)
   }
+  for (const id of also.keys()) touched.add(id)
   const upserts: T[] = []
   const deleteIds: string[] = []
   for (const id of touched) {
@@ -1705,6 +1893,25 @@ export class StaticDeltaProjector {
   /** Per workspace, when the repair tick last walked
    * the unprojected DiagramDocs; cleared by `start()`. */
   private readonly unprojectedReopenedAt = new Map<string, number>()
+  /** When {@link restoreMissingRowsOnTick} last searched each workspace. */
+  private readonly missingRowsCheckedAt = new Map<string, number>()
+  /** Per workspace, the tombstones LIFTED (they left the fact) whose rows are
+   * not known to be served again: kept until {@link restoreRows} judged them,
+   * so a refused publish or a failed repair does not lose the lift. */
+  private readonly liftsOwed = new Map<string, Record<OverlayCollection, Set<string>>>()
+  /** The lifts no committed ModelMeta publish has followed yet. A tick can judge
+   * them before that, when a commit queued ahead of the publish has not yet
+   * recorded the entity: it finds nothing to restore. Owed again once it commits. */
+  private readonly liftsUnpublished = new Map<string, Record<OverlayCollection, Set<string>>>()
+  /** No earlier than this does the tick retry {@link liftsOwed}. */
+  private readonly liftsRetryAt = new Map<string, number>()
+  /** Per `workspace NUL collection`, the entries {@link restoreRows} wrote and
+   * the current head's next pass must look at again, by map key. */
+  private readonly rowsToRevise = new Map<string, Map<string, { id: string }>>()
+  /** Per workspace, the entities a recorded snapshot names and the segment's
+   * document does not hold: left out of the search until one found fewer than
+   * its limit, so they cannot hide the ones after them. */
+  private readonly unprovenRows = new Map<string, Record<OverlayCollection, Set<string>>>()
   /** {@link UNPROJECTED_REOPEN_INTERVAL_MS}; a field so a
    * test can pass the interval. */
   private unprojectedReopenIntervalMs = UNPROJECTED_REOPEN_INTERVAL_MS
@@ -2077,6 +2284,12 @@ export class StaticDeltaProjector {
     this.life = { leasesReleased: false }
     // The first repair tick after a start walks again.
     this.unprojectedReopenedAt.clear()
+    this.missingRowsCheckedAt.clear()
+    this.liftsOwed.clear()
+    this.liftsUnpublished.clear()
+    this.rowsToRevise.clear()
+    this.liftsRetryAt.clear()
+    this.unprovenRows.clear()
     // `stop()` took it out of the set /metrics reads; a start after a stop
     // (the constructor's add is the only other one) puts it back.
     liveStaticProjectors.add(this)
@@ -2479,6 +2692,12 @@ export class StaticDeltaProjector {
       this.detach(documentId)
     }
     this.overlayState.delete(workspace)
+    this.missingRowsCheckedAt.delete(workspace)
+    this.liftsOwed.delete(workspace)
+    this.liftsUnpublished.delete(workspace)
+    for (const kind of OVERLAY_KINDS) this.rowsToRevise.delete(`${workspace}\u0000${kind}`)
+    this.liftsRetryAt.delete(workspace)
+    this.unprovenRows.delete(workspace)
     this.overlaysAwaitingMeta.delete(workspace)
     this.overlayDeferredWarnedAt.delete(workspace)
     for (const kind of OVERLAY_KINDS) this.overlayHeadsNotReady.delete(`${workspace}\u0000${kind}`)
@@ -2996,7 +3215,7 @@ export class StaticDeltaProjector {
    * workspace's tail (`workspace\0documentId`), and the rest of one that could
    * not finish (1 s doubling to 5 min, the fold's rule). */
   private readonly fencedForwardsPending = new Set<string>()
-  private readonly fencedForwardRest = new Map<string, { until: number; delayMs: number }>()
+  private readonly fencedForwardRest = new Map<string, { until: number; delayMs: number; gap?: boolean }>()
 
   private registryFoldResting(documentId: string): boolean {
     const rest = this.registryFoldRest.get(documentId)
@@ -4409,39 +4628,71 @@ export class StaticDeltaProjector {
     handle: DocHandle<unknown>,
     watch: PassWatch,
   ): Promise<void> {
-    // Before the sample, with no await between the two.
+    // Before the sample; a handle once loaded stays so (evicted, it keeps its content).
     if (!this.contentLoaded(handle)) { this.deferUntilLoaded(descriptor, handle); return }
     this.endLoadDeferral(descriptor.documentId)
     const startedAt = performance.now()
     const timings: Record<string, number> = {}
-    // Capture one immutable source revision, then flush that document before
-    // reading its durable queue revision or publishing any derived rows/batch
-    // acknowledgement. A takeover must never observe an acknowledged read-model
-    // value whose Automerge source still existed only in the former owner's RAM.
-    let phaseStartedAt = performance.now()
-    // the zero-watermark fixes (1): a handle the Repo no longer holds when the pass samples
-    // it was taken away BEFORE the sample (an eviction between `trigger` and
-    // here): withdrawn from the start — its certificate leaves the document
-    // owed rather than refusing it with 0.
-    const sampledState = this.repo.synchronizer.docSynchronizers[handle.documentId]?.query.peek()
-    if (!(sampledState?.state === 'ready' && sampledState.handle === handle)) watch.withdrawn = true
-    const liveDoc = handle.doc() as Record<string, unknown> | undefined
-    const snapshot = plain<Record<string, unknown>>(liveDoc)
-    timings.snapshotMs = performance.now() - phaseStartedAt
-    if (!this.ownsWorkspace(descriptor) || !this.passMayWrite()) return Promise.resolve()
-    phaseStartedAt = performance.now()
-    await this.repo.flush([handle.documentId])
-    timings.flushMs = performance.now() - phaseStartedAt
-    if (!this.ownsWorkspace(descriptor) || !this.passMayWrite()) return Promise.resolve()
-    // A save racing after the captured snapshot increments a newer revision and
-    // remains pending; it cannot be hidden by publication of this older snapshot.
-    phaseStartedAt = performance.now()
-    const sourceRevision = await this.sourceRevision(descriptor)
-    // what its withdrawal holds back if it is fenced from here.
-    watch.fence.sampledRevision = sourceRevision
-    timings.sourceRevisionMs = performance.now() - phaseStartedAt
-    if (!this.ownsWorkspace(descriptor) || !this.passMayWrite()) return Promise.resolve()
-    // the durable witness of THIS sample, prepared OUTSIDE every
+    // A pass publishes ONE content under ONE revision, and the content
+    // is never older than the revision, as long as this Repo is the document's
+    // only writer (the owned cell): a pass whose revision counted a save its
+    // content lacked acknowledged that save unread, and the re-run of a
+    // ModelMeta then returned at `metaSourceAlreadyProjected` (a deletion never
+    // applied, restart included). So: flush, read the revision, THEN sample.
+    // Nor is it published before it is saved: a takeover must never observe an
+    // acknowledged read-model value whose Automerge source still existed only
+    // in the former owner's RAM. When the document did not move since before
+    // the flush, that flush saved the sample. When it did:
+    //  - the revision is still owed: flush the sample too, and publish it. The
+    //    save that carries the move has a later revision, which stays owed;
+    //  - the revision is already projected: every reader of it (the ModelMeta
+    //    short circuit, a retired head's checkpoint) would take the sample for
+    //    what was projected. Again, on the revision that move's save makes.
+    let revision: number
+    let liveDoc: Record<string, unknown> | undefined
+    let sampledHeads: readonly string[] | null
+    let snapshot!: Record<string, unknown>
+    timings.flushMs = 0
+    timings.sourceRevisionMs = 0
+    timings.snapshotMs = 0
+    const flush = async () => {
+      const flushStartedAt = performance.now()
+      await this.repo.flush([handle.documentId])
+      timings.flushMs! += performance.now() - flushStartedAt
+      return this.ownsWorkspace(descriptor) && this.passMayWrite()
+    }
+    for (;;) {
+      const flushedHeads = automergeHeadsOrNull(handle.doc())
+      if (!(await flush())) return
+      const revisionStartedAt = performance.now()
+      const source = await this.sourceRevision(descriptor)
+      revision = source?.revision ?? 0
+      // What its withdrawal holds back if it is fenced from here.
+      watch.fence.sampledRevision = revision
+      timings.sourceRevisionMs += performance.now() - revisionStartedAt
+      if (!this.ownsWorkspace(descriptor) || !this.passMayWrite()) return
+      const snapshotStartedAt = performance.now()
+      // A handle the Repo no longer holds when the pass samples
+      // it was taken away BEFORE the sample (an eviction between `trigger` and
+      // here): withdrawn from the start — its certificate leaves the document
+      // owed rather than refusing it with 0.
+      const sampledState = this.repo.synchronizer.docSynchronizers[handle.documentId]?.query.peek()
+      if (!(sampledState?.state === 'ready' && sampledState.handle === handle)) watch.withdrawn = true
+      liveDoc = handle.doc() as Record<string, unknown> | undefined
+      sampledHeads = automergeHeadsOrNull(liveDoc)
+      const comparable = Boolean(flushedHeads && sampledHeads)
+      const unmoved = comparable && headsEqual(flushedHeads!, sampledHeads!)
+      // (No queue row: a root, or a document not saved since it was enrolled,
+      // whose move makes its first revision, owed.)
+      const again = comparable && !unmoved && source !== null && source.projected >= revision
+      if (!again) snapshot = plain<Record<string, unknown>>(liveDoc)
+      timings.snapshotMs += performance.now() - snapshotStartedAt
+      if (again) continue
+      if (!unmoved && !(await flush())) return
+      break
+    }
+    const sourceRevision = revision
+    // The durable witness of THIS sample, prepared OUTSIDE every
     // projection transaction (`arrivalWatermark.ts`, the ordinary protocol:
     // capture wPost, drain in-flight saves, read and decode the durable
     // chunks). Its certificate is written only inside the transaction that
@@ -4453,7 +4704,7 @@ export class StaticDeltaProjector {
     // certificate. That is the refusing direction — the document's previous
     // certificate is below the arrival this pass projects, so the proof stays
     // refused until a pass that can prove it — and it is said, not silent.
-    phaseStartedAt = performance.now()
+    const phaseStartedAt = performance.now()
     const storage = this.repo.storageSubsystem
     let prepared: PreparedDocumentWatermarks | null = null
     try {
@@ -4473,7 +4724,7 @@ export class StaticDeltaProjector {
     if (!this.ownsWorkspace(descriptor) || !this.passMayWrite()) return Promise.resolve()
     const stamp = prepared ? {
       revision: sourceRevision,
-      sampledHeads: automergeHeadsOrNull(liveDoc),
+      sampledHeads,
       readCurrentHeads: () => {
         // Refuse a handle replaced or removed since the sample, as the
         // ordinary shard stamp does (`projectorService.ts`).
@@ -4756,13 +5007,16 @@ export class StaticDeltaProjector {
     )))
   }
 
-  private async sourceRevision(descriptor: StaticDocumentDescriptor): Promise<number> {
-    const { rows } = await this.db.query<{ revision: string | number }>(
-      `SELECT revision FROM read_model_static_document_queue
+  /** The document's queue row: what is saved, and what a pass has projected
+   * of it. Null when it has none. */
+  private async sourceRevision(descriptor: StaticDocumentDescriptor): Promise<{ revision: number; projected: number } | null> {
+    const { rows } = await this.db.query<{ revision: string | number; projected_revision: string | number }>(
+      `SELECT revision, projected_revision FROM read_model_static_document_queue
        WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
       [descriptor.landscapeId, descriptor.versionId, descriptor.documentId],
     )
-    return Math.max(0, Number(rows[0]?.revision ?? 0))
+    const row = rows[0]
+    return row ? { revision: Math.max(0, Number(row.revision)), projected: Number(row.projected_revision) } : null
   }
 
   private async projectMeta(
@@ -4841,6 +5095,18 @@ export class StaticDeltaProjector {
     // from the rows. Never `new Set()` — that is the replay-everything value.
     const stillTombstoned = (applied: ReadonlySet<string> | undefined, fact: ReadonlySet<string>) =>
       applied ? new Set([...applied].filter((id) => fact.has(id))) : undefined
+    // The snapshots above were awaited. A pass fenced meanwhile (its document
+    // evicted, the workspace released) must not install the tombstones of its
+    // sample over a newer pass's: an entity deleted since would read as live.
+    this.assertPassCurrent()
+    const lifted = {
+      object: [...previousOverlayState?.deletedObjectIds ?? []].filter((id) => !deletedObjectSet.has(id)),
+      connection: [...previousOverlayState?.deletedConnectionIds ?? []].filter((id) => !deletedConnectionSet.has(id)),
+    }
+    if (lifted.object.length || lifted.connection.length) {
+      this.oweLifts(keyOf(descriptor), lifted)
+      this.oweLifts(keyOf(descriptor), lifted, this.liftsUnpublished)
+    }
     this.overlayState.set(keyOf(descriptor), {
       objectDocumentIds: nextObjectDocumentIds,
       connectionDocumentIds: nextConnectionDocumentIds,
@@ -4925,6 +5191,9 @@ export class StaticDeltaProjector {
         && (!previousDocumentIds.has(document.documentId) || !preserveConnectionState)
     })
     const sourceAlreadyProjected = await this.metaSourceAlreadyProjected(descriptor, sourceRevision)
+      && !(sourceRevision > 0 && await this.servesTombstoned(
+        descriptor, previousOverlayState, nextDeletedObjectIds, nextDeletedConnectionIds,
+      ))
     const metadataUnchanged = previousSemanticFingerprint === semanticFingerprint
     if (sourceAlreadyProjected || metadataUnchanged) {
       if (!sourceAlreadyProjected) {
@@ -5139,6 +5408,11 @@ export class StaticDeltaProjector {
         publishedState.appliedDeletedObjectIds = new Set(nextDeletedObjectIds)
         publishedState.appliedDeletedConnectionIds = new Set(nextDeletedConnectionIds)
       }
+      const unpublished = this.liftsUnpublished.get(keyOf(descriptor))
+      this.liftsUnpublished.delete(keyOf(descriptor))
+      if (unpublished) this.oweLifts(keyOf(descriptor), unpublished)
+      // At once, not at the next tick: the author of an undo is waiting.
+      if (this.liftsOwed.has(keyOf(descriptor))) this.scheduleOwedLifts(descriptor)
     }
     phaseTimings.publishMs = performance.now() - phaseStartedAt
     phaseStartedAt = performance.now()
@@ -5161,6 +5435,22 @@ export class StaticDeltaProjector {
         key, Math.round(value * 100) / 100,
       ])),
     }))
+  }
+
+  /** A deletion this revision counts and an earlier build acknowledged
+   * unread. Its row is still served, and nothing but a later change of
+   * ModelMeta would remove it: the pass publishes instead of short-circuiting.
+   * Asked only while no pass of this process has applied the tombstones. */
+  private async servesTombstoned(
+    key: WorkspaceKey,
+    state: StaticOverlayState | undefined,
+    objectIds: readonly string[],
+    connectionIds: readonly string[],
+  ): Promise<boolean> {
+    if (!state?.appliedDeletedObjectIds
+      && (await unappliedTombstones(this.db, key, 'ro_objects', objectIds, undefined)).length) return true
+    return !state?.appliedDeletedConnectionIds
+      && (await unappliedTombstones(this.db, key, 'ro_connections', connectionIds, undefined)).length > 0
   }
 
   private async metaSourceAlreadyProjected(
@@ -5299,8 +5589,18 @@ export class StaticDeltaProjector {
       ))
       : []
     const materialised: MaterialisedOverlaySegment[] = []
-    if (holes.length) {
-      const found = await this.materialiseOverlaySegments(descriptor, kind, holes)
+    // Rows put back by `restoreRows`: taken again whatever memory says of them.
+    const revisedKey = `${workspace}\u0000${kind}`
+    const revised = new Map(currentDocumentId === descriptor.documentId ? this.rowsToRevise.get(revisedKey) : undefined)
+    if (holes.length || revised.size) {
+      const found = holes.length ? await this.materialiseOverlaySegments(descriptor, kind, holes) : []
+      let recorded: Awaited<ReturnType<typeof recordedOverlayEntries>> = []
+      // On the workspace's tail, not on the pool: a pass of the head this one
+      // replaced moved its segment in memory BEFORE its publish, queued there;
+      // read ahead of that commit, its older entry would be put back.
+      if (revised.size && !await this.transactionOnly(descriptor, async (tx) => {
+        recorded = await recordedOverlayEntries(tx, descriptor, kind, orderedIds.filter((id) => id !== descriptor.documentId), [...revised.keys()])
+      })) revised.clear()
       // Every await above may have moved what was read before it: a ModelMeta
       // pass can install a new state, a rotation can append to (or replace)
       // this one, and this head can stop being current. Then this pass is
@@ -5323,6 +5623,19 @@ export class StaticDeltaProjector {
         segmentsBefore.set(segment.documentId, segment.snapshot)
         materialised.push(segment)
       }
+      for (const { documentId, entries } of recorded) {
+        const known = segmentsBefore.get(documentId)
+        if (!known || materialised.some((segment) => segment.documentId === documentId)) continue
+        segmentsBefore.set(documentId, {
+          ...Object.fromEntries(Object.entries(known).filter(([key]) => !revised.has(key))), ...entries,
+        })
+      }
+      const effectiveNow = (kind === 'object' ? state.effectiveObjects : state.effectiveConnections) as EffectiveOverlay<{ id: string }>
+      for (const [key, value] of revised) {
+        const known = effectiveNow.get(key)
+        if (!known) noteEffectiveEntry(misfiledByInnerId.get(effectiveNow as EffectiveOverlay<unknown>), key, undefined, value)
+        effectiveNow.set(key, { fingerprint: '', value: known?.value ?? value })
+      }
       // A segment read from its document was never in `effective`, so this
       // pass is a FULL one (`fullPass` below): every key of every segment, of
       // this head's replaced entry and of `effective` is diffed against
@@ -5341,7 +5654,11 @@ export class StaticDeltaProjector {
       }
     }
     const fullPass = materialised.length > 0
-    // held (idempotent if the materialisation above took
+    const revisedDone = () => {
+      const owed = this.rowsToRevise.get(revisedKey)
+      for (const [key, value] of revised) if (owed?.get(key) === value) owed.delete(key)
+    }
+    // Held (idempotent if the materialisation above took
     // it) from here until this pass's in-memory move is settled — applied,
     // undone, or a return that leaves nothing to undo.
     const releaseMemory = this.holdOverlayMemory()
@@ -5359,6 +5676,7 @@ export class StaticDeltaProjector {
         documentSnapshot,
         state?.deletedObjectIds ?? new Set(),
         fullPass,
+        revised,
       )
       // `segmentDelta` is keyed by MAP KEY; the rows by inner id, and one
       // inner id can sit under two keys. Every inner id it touched is
@@ -5391,6 +5709,7 @@ export class StaticDeltaProjector {
             'projected', sourceRevision, 0,
           )
         })
+        revisedDone()
         await this.pruneForwardedBatchIds(handle, snapshot)
         await this.maybeRotateOverlayHead(descriptor, 'object', snapshot)
         return
@@ -5443,6 +5762,7 @@ export class StaticDeltaProjector {
       // Applied: the shared state is what the rows now hold.
       releaseMemory()
       if (!objectsApplied) return
+      revisedDone()
       noteLiveDuplicateIds('object-shard', descriptor, `automerge:${descriptor.documentId}`, droppedObjects)
       const publishMs = performance.now() - publishStartedAt
       await this.pruneForwardedBatchIds(handle, snapshot)
@@ -5474,6 +5794,7 @@ export class StaticDeltaProjector {
       documentSnapshot,
       state?.deletedConnectionIds ?? new Set(),
       fullPass,
+      revised,
     )
     // As the object branch above: map keys are not inner ids.
     const { dropped: droppedConnections, ...rows } = segmentDelta.ready
@@ -5501,6 +5822,7 @@ export class StaticDeltaProjector {
           'projected', sourceRevision, 0,
         )
       })
+      revisedDone()
       await this.pruneForwardedBatchIds(handle, snapshot)
       await this.maybeRotateOverlayHead(descriptor, 'connection', snapshot)
       return
@@ -5543,6 +5865,7 @@ export class StaticDeltaProjector {
     // Applied: the shared state is what the rows now hold.
     releaseMemory()
     if (!connectionsApplied) return
+    revisedDone()
     noteLiveDuplicateIds('connection-shard', descriptor, `automerge:${descriptor.documentId}`, droppedConnections)
     const publishMs = performance.now() - publishStartedAt
     await this.pruneForwardedBatchIds(handle, snapshot)
@@ -6256,9 +6579,9 @@ export class StaticDeltaProjector {
           const { rows } = await tx.query(
             `SELECT 1 FROM read_model_model_epoch_overrides
               WHERE landscape_id = $1 AND version_id = $2 AND entity_kind = $3
-                AND entity_id = ANY($4::text[]) AND state = 'pending'
+                AND entity_id = ANY($4::text[]) AND state = 'pending' AND NOT starts_with(journal_id, $5)
               FOR SHARE`,
-            [key.landscapeId, key.versionId, kind, [...heldIds]])
+            [key.landscapeId, key.versionId, kind, [...heldIds], DUPLICATE_JOURNAL])
           stillPending = rows.length > 0
         }
         await overlayClearScanStore(tx, key).save(kind, [scan])
@@ -8283,27 +8606,33 @@ export class StaticDeltaProjector {
    * workspace's tail (a second note while one is pending is absorbed: the
    * pending pass reads every stored change). Called by the sync path's
    * forwarder and by the recovery tick.
+   *
+   * After a pass that found a gap (a change whose dependency is not stored), a
+   * NEW record runs at once: it may be the missing change. The recovery waits
+   * out the rest, as after a failure.
    */
-  noteFencedChanges(key: WorkspaceKey, documentId: string): void {
+  noteFencedChanges(key: WorkspaceKey, documentId: string, from: 'record' | 'recovery' = 'record'): void {
     if (this.stopped) return
     const pendingKey = `${keyOf(key)}\u0000${documentId}`
     if (this.fencedForwardsPending.has(pendingKey)) return
     const rest = this.fencedForwardRest.get(pendingKey)
-    if (rest && rest.until > Date.now()) return
+    if (rest && rest.until > Date.now() && !(rest.gap && from === 'record')) return
     this.fencedForwardsPending.add(pendingKey)
     void this.onWorkspaceTail(key, async () => {
       this.fencedForwardsPending.delete(pendingKey)
       const done = await this.forwardFencedDocumentNow(key, documentId)
-      if (done) {
+      if (done === true) {
         this.fencedForwardRest.delete(pendingKey)
         return
       }
       const delayMs = Math.min(300_000, (rest?.delayMs ?? 500) * 2)
-      this.fencedForwardRest.set(pendingKey, { until: Date.now() + delayMs, delayMs })
+      // Not finished for another reason: a gap found before may still be there.
+      this.fencedForwardRest.set(pendingKey, { until: Date.now() + delayMs, delayMs, gap: done === 'gap' || rest?.gap })
     }).catch((error) => {
       this.fencedForwardsPending.delete(pendingKey)
       const delayMs = Math.min(300_000, (rest?.delayMs ?? 500) * 2)
-      this.fencedForwardRest.set(pendingKey, { until: Date.now() + delayMs, delayMs })
+      // The gap, if there was one, is still there.
+      this.fencedForwardRest.set(pendingKey, { until: Date.now() + delayMs, delayMs, gap: rest?.gap })
       console.error(JSON.stringify({
         event: 'read_model.fenced_forward_failed',
         documentId,
@@ -8334,7 +8663,7 @@ export class StaticDeltaProjector {
       if (this.stopped) return
       const key = { landscapeId: row.landscapeId, versionId: row.versionId }
       if (!this.rootDescriptorOf(key) || !this.ownsWorkspace(key)) continue
-      this.noteFencedChanges(key, row.documentId)
+      this.noteFencedChanges(key, row.documentId, 'recovery')
     }
   }
 
@@ -8348,8 +8677,13 @@ export class StaticDeltaProjector {
    * contributions and `forwarded_revision` in one fenced transaction. A crash
    * anywhere before the last step re-forwards (idempotent: the merge sees its
    * own value already current); no transaction is held across the flush.
+   *
+   * `'gap'`: some stored change waits for a dependency that is not stored. What
+   * could be applied is forwarded, and the revision is NOT acknowledged: it
+   * stays owed, so the reaper keeps a superseded base the rest still needs
+   * (`staticPlaneReaper.ts`, `forwarding`).
    */
-  private async forwardFencedDocumentNow(key: WorkspaceKey, documentId: string): Promise<boolean> {
+  private async forwardFencedDocumentNow(key: WorkspaceKey, documentId: string): Promise<boolean | 'gap'> {
     if (this.stopped || !this.ownsWorkspace(key)) return false
     const fenced = await readFencedDocument(this.db, key, documentId)
     if (!fenced) return true
@@ -8402,6 +8736,7 @@ export class StaticDeltaProjector {
         descriptor, source as unknown as RegistryShardLike, 0, null,
       )
       if (!folded) return false
+      if (shadow.incomplete) return 'gap'
       return this.transactionNow(descriptor, (tx) => markFencedForwarded(tx, key, documentId, row.receivedRevision))
     }
 
@@ -8539,15 +8874,16 @@ export class StaticDeltaProjector {
       }
       await this.repo.flush(flushed as DocumentId[])
     }
-    return this.transactionNow(descriptor, async (tx) => {
+    const recorded = await this.transactionNow(descriptor, async (tx) => {
       if (plan.conflicts.length) {
         await recordOverlayConflicts(
           tx, key, overlayKind, documentId, currentId, [`fenced-${documentId}`], plan.conflicts,
         )
       }
       await recordFencedContributions(tx, key, documentId, plan.records)
-      await markFencedForwarded(tx, key, documentId, row.receivedRevision)
+      if (!shadow.incomplete) await markFencedForwarded(tx, key, documentId, row.receivedRevision)
     })
+    return recorded && shadow.incomplete ? 'gap' : recorded
   }
 
   /** Exit (2), the second door: a head an older build writes DIRECTLY can
@@ -9158,9 +9494,34 @@ export class StaticDeltaProjector {
             error,
           )
         }
+        // On its own: neither repair keeps the other from running.
+        try {
+          if (Date.now() >= (this.liftsRetryAt.get(workspace) ?? 0)) await this.restoreOwedLifts(attached)
+        } catch (error) {
+          console.error(`[read-model] restored rows failed for ${attached.landscapeId}/${attached.versionId}`, error)
+        }
+        try {
+          await this.restoreMissingRowsOnTick(attached)
+        } catch (error) {
+          console.error(`[read-model] missing row repair failed for ${attached.landscapeId}/${attached.versionId}`, error)
+        }
       })
       this.retiredRepairChain = run.finally(() => { this.retiredRepairsInFlight.delete(workspace) })
     }
+  }
+
+  /** {@link restoreOwedLifts}, queued behind the repairs of the tick. */
+  private scheduleOwedLifts(attached: StaticDocumentDescriptor): void {
+    this.retiredRepairChain = this.retiredRepairChain.then(async () => {
+      if (this.stopped || !this.ownsWorkspace(attached)) return
+      try {
+        await this.restoreOwedLifts(attached)
+      } catch (error) {
+        console.error(
+          `[read-model] restored rows failed for ${attached.landscapeId}/${attached.versionId}; a later tick retries them`, error,
+        )
+      }
+    })
   }
 
   /** Schedules the repairs and waits for THEM (tests, and an operator
@@ -9265,6 +9626,335 @@ export class StaticDeltaProjector {
         reopened,
       }))
     }
+  }
+
+  /** The overlay state, when a ModelMeta pass installed it: another one knows
+   * no tombstone. */
+  private stateWithTombstones(workspace: string): StaticOverlayState | undefined {
+    const state = this.overlayState.get(workspace)
+    return !this.stopped && state?.metaDeletedDiagramIds ? state : undefined
+  }
+
+  private oweLifts(workspace: string, lifted: Record<OverlayCollection, Iterable<string>>, into = this.liftsOwed): void {
+    const owed = into.get(workspace) ?? { object: new Set(), connection: new Set() }
+    for (const collection of OVERLAY_COLLECTIONS) for (const id of lifted[collection]) owed[collection].add(id)
+    into.set(workspace, owed)
+  }
+
+  /**
+   * A LIFTED tombstone owes the entity its row. The entity's own overlay pass
+   * may already have run, and skipped it as tombstoned; nothing else would
+   * ever write it.
+   */
+  private async restoreOwedLifts(attached: StaticDocumentDescriptor): Promise<void> {
+    const workspace = keyOf(attached)
+    const owed = this.liftsOwed.get(workspace)
+    if (!owed) return
+    // Taken out, so a lift noted from here on is one more to judge, even of an
+    // id being judged (lifted, deleted again, lifted again); put back unless judged.
+    this.liftsOwed.delete(workspace)
+    this.liftsRetryAt.set(workspace, Date.now() + MISSING_ROWS_RETRY_MS)
+    let judged = false
+    try {
+      const { gaveUp, postponed } = await this.restoreRows(attached, { object: [...owed.object], connection: [...owed.connection] })
+      judged = !gaveUp && !postponed
+      // ModelMeta moved under it: the author is waiting, so at the next tick.
+      if (judged || gaveUp) this.liftsRetryAt.delete(workspace)
+    } finally {
+      if (!judged && this.attachedWorkspaces.has(workspace)) this.oweLifts(workspace, owed)
+    }
+  }
+
+  /**
+   * The entities a listed segment or the baseline holds and no row serves,
+   * though no tombstone names them: a deletion lifted while no ModelMeta pass
+   * of a live process could see the lift (across a restart), or a row lost by
+   * an earlier version. An untouched ModelMeta is short-circuited after a
+   * restart, so nothing else repairs them.
+   *
+   * On the first tick of a workspace whose ModelMeta is read, then at most
+   * every {@link unprojectedReopenIntervalMs}; at the next tick when more than
+   * {@link RESTORED_ROWS_LIMIT} are missing.
+   */
+  private async restoreMissingRowsOnTick(attached: StaticDocumentDescriptor): Promise<void> {
+    const workspace = keyOf(attached)
+    const state = this.stateWithTombstones(workspace)
+    const last = this.missingRowsCheckedAt.get(workspace)
+    if (!state || (last !== undefined && Date.now() - last < this.unprojectedReopenIntervalMs)) return
+    // Before the search: one that throws waits its turn like the others.
+    this.missingRowsCheckedAt.set(workspace, Date.now())
+    const unproven = this.unprovenRows.get(workspace)
+    const missing = {
+      object: await entitiesWithoutRow(
+        this.db, attached, 'object', state.objectDocumentIds, state.deletedObjectIds, unproven?.object ?? new Set()),
+      connection: await entitiesWithoutRow(
+        this.db, attached, 'connection', state.connectionDocumentIds, state.deletedConnectionIds, unproven?.connection ?? new Set()),
+    }
+    // The repair of a lost deletion whose publish applied nothing: its
+    // revision is acknowledged already, so nothing else runs the pass again.
+    if (await this.servesTombstoned(attached, state, [...state.deletedObjectIds], [...state.deletedConnectionIds])) {
+      const meta = [...this.descriptors.values()].find((candidate) => candidate.kind === 'model-meta' && keyOf(candidate) === workspace)
+      const listened = meta && this.listened.get(meta.documentId)
+      if (listened) this.trigger(meta, listened.handle, true)
+    }
+    if (!missing.object.length && !missing.connection.length) return
+    const { restored, unproved, postponed, gaveUp } = await this.restoreRows(attached, missing)
+    const full = OVERLAY_COLLECTIONS.some((collection) => missing[collection].length >= RESTORED_ROWS_LIMIT)
+    // Judged again at the next search: what a document lacks today can be
+    // written in it again, with the very value the snapshot recorded.
+    if (!full) this.unprovenRows.delete(workspace)
+    if (gaveUp) {
+      this.missingRowsCheckedAt.set(workspace, Date.now() - Math.max(0, this.unprojectedReopenIntervalMs - MISSING_ROWS_RETRY_MS))
+    } else if (full && restored + unproved > 0) this.missingRowsCheckedAt.delete(workspace)
+    if (restored || unproved || postponed || gaveUp) console.warn(JSON.stringify({
+      event: 'read_model.static_missing_rows_restored',
+      workspace: `${attached.landscapeId}/${attached.versionId}`,
+      found: missing.object.length + missing.connection.length,
+      restored, unproved, postponed, gaveUp,
+    }))
+  }
+
+  /**
+   * Writes the rows of `ids` that have none. Never over an existing row, and
+   * never for an entity really deleted, which is judged by DOCUMENTS and not
+   * by projections:
+   *  - no tombstone names it, neither in the last ModelMeta a pass read nor in
+   *    the STORED one, which another server may have written;
+   *  - the document of the segment whose recorded entry wins still holds it. A
+   *    recorded snapshot can be older than the workspace's last promotion:
+   *    deleted and compacted while the workspace was ordinary, the entity left
+   *    the documents and its tombstone went, the snapshot stayed;
+   *  - no listed segment nobody projected yet holds it: that one's pass owes
+   *    the value.
+   *
+   * Read on the pool, the mutex being taken only to write; under it, ModelMeta's
+   * stored revision must not have moved since the read, else `gaveUp`.
+   * `postponed`: entities left aside because an unprojected segment holds them
+   * or a document could not be read.
+   *
+   * Nothing at all while the workspace keeps a ModelMeta epoch that was
+   * replaced: it may hold deletions the current one lacks.
+   */
+  private async restoreRows(
+    attached: StaticDocumentDescriptor,
+    ids: EntityIds,
+  ): Promise<{ restored: number; unproved: number; postponed: number; gaveUp: boolean }> {
+    const workspace = keyOf(attached)
+    const outcome = { restored: 0, unproved: 0, postponed: 0, gaveUp: false }
+    const state = this.stateWithTombstones(workspace)
+    const metaDocumentId = [...this.descriptors.values()].find((candidate) => (
+      candidate.kind === 'model-meta' && keyOf(candidate) === workspace
+    ))?.documentId
+    if (!state || !metaDocumentId) return { ...outcome, gaveUp: true }
+    const missing = {
+      object: await idsWithoutRow(this.db, attached, 'object', ids.object),
+      connection: await idsWithoutRow(this.db, attached, 'connection', ids.connection),
+    }
+    if (!missing.object.length && !missing.connection.length) return outcome
+    const proven: Record<OverlayCollection, Map<string, string | undefined>> = { object: new Map(), connection: new Map() }
+    for (const collection of OVERLAY_COLLECTIONS) {
+      if (!missing[collection].length) continue
+      const { held, unheld, postponed } = await this.provenRows(attached, collection, state, missing[collection])
+      proven[collection] = held
+      outcome.postponed += postponed
+      outcome.unproved += unheld.length
+      if (unheld.length && this.attachedWorkspaces.has(workspace)) {
+        const known = this.unprovenRows.get(workspace) ?? { object: new Set(), connection: new Set() }
+        for (const id of unheld) known[collection].add(id)
+        this.unprovenRows.set(workspace, known)
+      }
+    }
+    if (!proven.object.size && !proven.connection.size) return outcome
+    // BEFORE the stored ModelMeta: a write stored after this read moves it.
+    const revision = await this.modelMetaRevision(this.db, attached, metaDocumentId)
+    if (revision === null) return outcome
+    const stored = await storedTombstones(this.db, metaDocumentId)
+    // Incomplete in storage: another tick, after the back-off.
+    if (!stored) return { ...outcome, postponed: outcome.postponed + 1 }
+    const tombstones = {
+      object: new Set([...state.deletedObjectIds, ...stored.object]),
+      connection: new Set([...state.deletedConnectionIds, ...stored.connection]),
+    }
+    const pending = { object: [...proven.object.keys()], connection: [...proven.connection.keys()] }
+    try {
+      while (pending.object.length || pending.connection.length) {
+        const batch = {
+          object: pending.object.splice(0, RESTORED_ROWS_LIMIT),
+          connection: pending.connection.splice(0, RESTORED_ROWS_LIMIT),
+        }
+        let unmoved = false
+        const written: Record<OverlayCollection, RestorableRow<{ id: string }>[]> = { object: [], connection: [] }
+        const committed = await this.transactionOnly(attached, async (tx) => {
+          const now = this.stateWithTombstones(workspace)
+          if (!now || await this.modelMetaRevision(tx, attached, metaDocumentId) !== revision) return
+          unmoved = true
+          const heads = this.currentOverlayDocumentIds.get(workspace)
+          const objects = await this.rowsToRestore<ObjectInput>(
+            tx, attached, 'object', now.objectDocumentIds, new Set([...tombstones.object, ...now.deletedObjectIds]), batch.object, proven.object)
+          const connections = await this.rowsToRestore<ConnectionInput>(
+            tx, attached, 'connection', now.connectionDocumentIds, new Set([...tombstones.connection, ...now.deletedConnectionIds]),
+            batch.connection, proven.connection)
+          const objectIds = objects.map(({ value }) => value.id)
+          const connectionIds = connections.map(({ value }) => value.id)
+          if (!objectIds.length && !connectionIds.length) return
+          const change: ReadModelChangePayload = objectIds.length && connectionIds.length
+            ? { kind: 'reset', scope: 'all' }
+            : objectIds.length
+              ? await objectChangeWithCacheNeighbours(tx, attached, { kind: 'objects', upsertIds: objectIds, deleteIds: [] })
+              : { kind: 'connections', upsertIds: connectionIds, deleteIds: [] }
+          // Not `publish()`: it would stamp the descriptor's document as
+          // projected (see `publishC4ParentRepair`).
+          await withCarriedSeals(tx, attached, async () => {
+            const token = await advanceReadModelGenerationWithinTransaction(tx, attached, attached.orgId)
+            // What every overlay pass does before it writes a row: the drafts'
+            // and the head's own merge bases captured, the renders invalidated.
+            await captureSparseDraftEntityBases(tx, attached, 'object', objectIds)
+            await captureSparseDraftEntityBases(tx, attached, 'connection', connectionIds)
+            const heldBy = <T extends { id: string }>(rows: RestorableRow<T>[], head: string) => rows
+              .filter(({ holder }) => holder?.documentId === head).map(({ value }) => value.id)
+            if (heads?.object) {
+              await captureOverlayEntityBases(tx, attached, 'object', heads.object, heldBy(objects, heads.object))
+            }
+            if (heads?.connection) {
+              await captureOverlayEntityBases(tx, attached, 'connection', heads.connection, heldBy(connections, heads.connection))
+            }
+            await bumpDiagramRenderGenerations(tx, attached, token.generation, { objectIds, connectionIds })
+            await upsertObjects(tx, attached, attached.orgId, objects.map(({ value }) => value))
+            await upsertConnections(tx, attached, attached.orgId, connections.map(({ value }) => value))
+            await appendReadModelChange(tx, attached, token, change)
+          })
+          written.object = objects
+          written.connection = connections
+        })
+        if (!committed || !unmoved) return { ...outcome, gaveUp: true }
+        outcome.restored += written.object.length + written.connection.length
+        for (const collection of OVERLAY_COLLECTIONS) this.reviseLater(workspace, collection, written[collection])
+      }
+    } finally {
+      // Once for all the batches, and for those written before a give-up.
+      for (const collection of OVERLAY_COLLECTIONS) if (this.rowsToRevise.get(`${workspace}\u0000${collection}`)?.size) {
+        const head = this.currentOverlayDocumentIds.get(workspace)?.[collection]
+        const listened = head ? this.listened.get(head) : undefined
+        const descriptor = head ? this.descriptors.get(head) : undefined
+        if (listened && descriptor) this.trigger(descriptor, listened.handle, true)
+      }
+    }
+    return outcome
+  }
+
+  /**
+   * The rows `written` came from the recorded snapshots, which this projector's
+   * memory may be behind: a ModelMeta pass installs what it read BEFORE an
+   * overlay pass queued ahead of it committed. An edit that returns to the
+   * value the memory holds would then change nothing, and the restored one
+   * would stay served. So the head's next pass takes these entries again, over
+   * what the other segments have recorded.
+   */
+  private reviseLater(workspace: string, collection: OverlayCollection, written: readonly RestorableRow<{ id: string }>[]): void {
+    const state = this.overlayState.get(workspace)
+    const effective: ReadonlyMap<string, unknown> | undefined = collection === 'object' ? state?.effectiveObjects : state?.effectiveConnections
+    if (!this.attachedWorkspaces.has(workspace)) return
+    const owed = this.rowsToRevise.get(`${workspace}\u0000${collection}`) ?? new Map<string, { id: string }>()
+    for (const { value, holder } of written) {
+      // From the baseline: only if memory thinks a segment holds it.
+      if (holder || effective?.has(value.id)) owed.set(holder?.key ?? value.id, value)
+    }
+    this.rowsToRevise.set(`${workspace}\u0000${collection}`, owed)
+  }
+
+  /** {@link restorableRows}, of those still without a row and whose winning
+   * entry is where `proven` says. */
+  private async rowsToRestore<T extends { id: string }>(
+    tx: Queryable,
+    key: WorkspaceKey,
+    collection: OverlayCollection,
+    documentIds: readonly string[],
+    tombstones: ReadonlySet<string>,
+    ids: readonly string[],
+    proven: ReadonlyMap<string, string | undefined>,
+  ): Promise<RestorableRow<T>[]> {
+    const rows = (await restorableRows<T>(tx, key, collection, documentIds, tombstones, ids))
+      .filter(({ value, holder }) => proven.has(value.id) && proven.get(value.id) === holder?.documentId)
+    const missing = new Set(await idsWithoutRow(tx, key, collection, rows.map(({ value }) => value.id)))
+    return rows.filter(({ value }) => missing.has(value.id))
+  }
+
+  /**
+   * Of `ids`, the inner ids the documents themselves hold (`held`, with the
+   * document of the winning segment, undefined for the baseline), and those a
+   * recorded snapshot alone names (`unheld`). `postponed` counts the others:
+   * held by a segment without a usable snapshot, or in a document that could
+   * not be read (none is proven when an unprojected one could not).
+   */
+  private async provenRows(
+    attached: StaticDocumentDescriptor,
+    collection: OverlayCollection,
+    state: StaticOverlayState,
+    ids: readonly string[],
+  ): Promise<{ held: Map<string, string | undefined>; unheld: string[]; postponed: number }> {
+    const [documentIds, tombstones] = collection === 'object'
+      ? [state.objectDocumentIds, state.deletedObjectIds]
+      : [state.connectionDocumentIds, state.deletedConnectionIds]
+    const rows = await restorableRows(this.db, attached, collection, documentIds, tombstones, ids)
+    const { rows: recorded } = await this.db.query<{ document_id: string }>(
+      `SELECT document_id FROM read_model_overlay_segments
+        WHERE landscape_id = $1 AND version_id = $2 AND collection = $3 AND document_id = ANY($4::text[])
+          AND last_projected_snapshot IS NOT NULL
+          AND NOT (last_projected_revision = 0 AND last_projected_snapshot = '{}'::jsonb)`,
+      [attached.landscapeId, attached.versionId, collection, [...documentIds]],
+    )
+    const projected = new Set(recorded.map((row) => row.document_id))
+    const entries = new Map<string, Record<string, unknown> | null>()
+    /** The document's entries; null when it cannot be read, or not all of it. */
+    const read = async (documentId: string) => {
+      const known = entries.get(documentId)
+      if (known !== undefined) return known
+      let found: Record<string, unknown> | null = null
+      try {
+        const handle = await resolveHandleWithRetry(
+          this.repo, `automerge:${documentId}` as AutomergeUrl, { tries: 3, delayMs: 100 },
+        ) as DocHandle<ObjectOverlayLike & ConnectionOverlayLike>
+        if (this.contentLoaded(handle)) found = (collection === 'object' ? handle.doc()?.objects : handle.doc()?.connections) ?? {}
+      } catch (error) {
+        console.error(`[read-model] ${collection} segment ${documentId} could not be read to restore rows`, error)
+      }
+      entries.set(documentId, found)
+      return found
+    }
+    const held = new Map<string, string | undefined>()
+    const unheld: string[] = []
+    const awaited = new Set<string>()
+    for (const documentId of rows.length ? documentIds : []) {
+      if (projected.has(documentId)) continue
+      const unprojected = await read(documentId)
+      if (!unprojected) return { held, unheld, postponed: rows.length }
+      for (const [key, value] of Object.entries(unprojected)) {
+        awaited.add(key)
+        if (isEntity(value)) awaited.add(value.id)
+      }
+    }
+    let postponed = 0
+    for (const { value, holder } of rows) {
+      const document = holder ? await read(holder.documentId) : undefined
+      if (document === null || awaited.has(value.id) || (holder && awaited.has(holder.key))) postponed += 1
+      else if (document && !Object.hasOwn(document, holder!.key)) unheld.push(value.id)
+      else held.set(value.id, holder?.documentId)
+    }
+    return { held, unheld, postponed }
+  }
+
+  /** ModelMeta's revision in the queue, which the storage moves in the very
+   * statement that saves a change; null while an epoch of ModelMeta that was
+   * replaced may still hold deletions the current one lacks. */
+  private async modelMetaRevision(db: Queryable, key: WorkspaceKey, documentId: string): Promise<number | null> {
+    const { rows } = await db.query<{ revision: string | null; replaced: boolean }>(
+      `SELECT (SELECT revision FROM read_model_static_document_queue
+                WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3)::text AS revision,
+              EXISTS (SELECT 1 FROM read_model_static_documents
+                WHERE landscape_id = $1 AND version_id = $2 AND kind = 'model-epoch-source') AS replaced`,
+      [key.landscapeId, key.versionId, documentId],
+    )
+    return rows[0].replaced ? null : Number(rows[0].revision ?? 0)
   }
 
   private async repairRetiredDiagramRowsOf(attached: StaticDocumentDescriptor): Promise<void> {
@@ -10116,15 +10806,20 @@ export class StaticDeltaProjector {
     kind: 'object' | 'connection',
     documentIds: readonly string[],
   ): Promise<MaterialisedOverlaySegment[]> {
-    const read: { documentId: string; handle: DocHandle<unknown>; snapshot: Record<string, ObjectInput | ConnectionInput> }[] = []
+    const read: {
+      documentId: string; handle: DocHandle<unknown>; heads: readonly string[] | null
+      snapshot: Record<string, ObjectInput | ConnectionInput>
+    }[] = []
     for (const documentId of documentIds) {
       if (this.stopped) return []
       try {
         const handle = await this.resolveDocumentHandle<ObjectOverlayLike | ConnectionOverlayLike>(documentId)
-        const doc = plain<ObjectOverlayLike | ConnectionOverlayLike>(handle.doc())
+        const live = handle.doc()
+        const doc = plain<ObjectOverlayLike | ConnectionOverlayLike>(live)
         read.push({
           documentId,
           handle,
+          heads: automergeHeadsOrNull(live),
           snapshot: kind === 'object'
             ? (doc as ObjectOverlayLike).objects ?? {}
             : (doc as ConnectionOverlayLike).connections ?? {},
@@ -10155,6 +10850,10 @@ export class StaticDeltaProjector {
     for (const segment of read) {
       const checkpoint = checkpoints.get(segment.documentId) ?? { revision: 0, projected: 0 }
       if (checkpoint.revision > checkpoint.projected) continue
+      // Moved since it was read, so the checkpoint may count a write the
+      // snapshot lacks. A hole until the next pass.
+      const heads = automergeHeadsOrNull(segment.handle.doc())
+      if (!this.repoHolds(segment.handle) || !segment.heads || !heads || !headsEqual(segment.heads, heads)) continue
       settled.push({ documentId: segment.documentId, snapshot: segment.snapshot, revision: Math.max(0, checkpoint.revision) })
     }
     return settled

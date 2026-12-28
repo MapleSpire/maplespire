@@ -311,11 +311,11 @@ export function ViewerCanvas({
     engineRef.current?.setSelectedItems(selected)
   }, [selected, engineRef])
 
-  // Re-resolve the skin when the app theme flips.
+  // Follow the skin: the app theme flips, or an installed theme finishes loading.
   useEffect(() => {
-    engineRef.current?.setSkin(useSkinStore.getState().getResolvedSkin(sd?.skinId, appTheme))
+    engineRef.current?.setSkin(resolvedSkin)
     engineRef.current?.setResolvedTheme(appTheme)
-  }, [appTheme, sd, engineRef])
+  }, [appTheme, resolvedSkin, engineRef])
 
   return (
     <div data-testid="viewer-canvas-2d" className="relative h-full w-full overflow-hidden bg-app">

@@ -79,11 +79,14 @@ describe.skipIf(!TEST_DATABASE_URL)('writeDefaultVersion at its edges (live Post
   afterEach(async () => {
     const leaks = (await Promise.allSettled(allGivenBack.map((check) => check()))).filter((outcome) => outcome.status === 'rejected')
     expect(leaks).toEqual([])
+    // Per case, and after the check: kept to the end, they add up to 35 connections.
+    allGivenBack.length = 0
+    await Promise.all(pools.splice(0).map((made) => made.end()))
   })
 
   afterAll(async () => {
     process.off('uncaughtException', onUncaught)
-    for (const made of pools) await made.end()
+    await Promise.all(pools.map((made) => made.end()))
     await db?.teardown()
   })
 

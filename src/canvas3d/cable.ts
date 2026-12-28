@@ -41,7 +41,6 @@ export interface CableOptions {
   dash: readonly [number, number] | null
   highlighted: boolean
   compact: boolean
-  neon: boolean
   sketch?: boolean
   lit: boolean
   /** Lit by the hour of the sky world and drawn like the pipes of the site. */
@@ -268,7 +267,7 @@ export function sameCable(a: CableOptions, b: CableOptions): boolean {
   return a.fromY === b.fromY && a.toY === b.toY && a.fromTop === b.fromTop && a.toTop === b.toTop &&
     a.supportY === b.supportY && a.signal === b.signal && a.jacket === b.jacket && a.clock === b.clock &&
     a.phase === b.phase && a.opacity === b.opacity && a.highlighted === b.highlighted &&
-    a.compact === b.compact && a.neon === b.neon && a.sketch === b.sketch && a.lit === b.lit && a.sky === b.sky &&
+    a.compact === b.compact && a.sketch === b.sketch && a.lit === b.lit && a.sky === b.sky &&
     a.dash?.[0] === b.dash?.[0] && a.dash?.[1] === b.dash?.[1] &&
     a.pts.length === b.pts.length && a.pts.every((p, i) => p.x === b.pts[i].x && p.y === b.pts[i].y)
 }
@@ -285,7 +284,7 @@ export function buildCable(o: CableOptions) {
   const profile = cableProfileFor(o.fromY, o.toY, o.supportY + radius + 0.6, total)
   // On a close pair the face in front would hide the whole run. Move the
   // sockets up the walls and bridge the gap without moving either shape.
-  const range = o.sky ? 0 : o.neon ? 132 : 210
+  const range = o.sky ? 0 : 210
   if (total < range) {
     const f = THREE.MathUtils.smoothstep(range - total, 0, range * .55)
     profile.yFrom += Math.max(0, o.fromTop - 7 - o.fromY) * f
@@ -313,15 +312,15 @@ export function buildCable(o: CableOptions) {
   } else if (compact || total < 35) {
     sweep.tube(route, radius * .72, 0, 1, 7)
   } else {
-    const offset = radius * (o.sketch ? 1.24 : o.neon ? 1.14 : .92)
-    const rail = radius * (o.sketch ? .53 : o.neon ? .47 : .34)
+    const offset = radius * (o.sketch ? 1.24 : .92)
+    const rail = radius * (o.sketch ? .53 : .34)
     for (const sign of [-1, 1]) sweep.tube(route, rail, sign * offset, 2, 8)
     sweep.tube(route, radius * .55, 0, 1, 10)
     for (const end of [false, true]) {
       const dir = end ? -1 : 1
       const anchor = end ? total : 0
       const fit = Math.min(1, total / 115)
-      const studio = !o.neon && o.lit
+      const studio = o.lit
       const ring = (a: number, b: number, r: number, role: number, endR = r) => {
         const p = atDistance(route, anchor + dir * (a > 0 ? a * fit : a))
         const q = atDistance(route, anchor + dir * b * fit)

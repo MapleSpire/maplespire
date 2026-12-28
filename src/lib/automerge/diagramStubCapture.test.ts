@@ -106,6 +106,107 @@ describe('DiagramStubCapture — capture', () => {
     expect(journal.pending(WS)[0]?.typed).toEqual(['name'])
   })
 
+  // `previous` is the slice just before the tick, as `detectEdits` passes it.
+  const nameAsserted = (journal: PendingEntityIntents, inRegistry: string) => {
+    const [intent] = journal.pending(WS)
+    const plan = planDiagramStubReplay({
+      intents: [intent], currentMetaStubs: new Map([['d1', { name: inRegistry, type: intent.op === 'upsert' ? (intent.snapshot as Diagram).type : '' }]]),
+      metasComplete: true,
+    } as Parameters<typeof planDiagramStubReplay>[0])
+    return plan.replayStubPatches[0]?.fields.name ?? inRegistry
+  }
+
+  it('a name put back is recorded against the one given up, whichever the registry holds, and through a later edit', () => {
+    const capture = new DiagramStubCapture()
+    const journal = new PendingEntityIntents()
+    const d1 = diagram('d1', 'Saved')
+    capture.seed([d1])
+    const given = { ...d1, name: 'Given up' }
+    capture.diff([given], journal, WS, journalAll, [d1])
+    const back = { ...given, name: 'Saved' }
+    const outcome = capture.diff([back], journal, WS, journalAll, [given])
+    expect(outcome).toMatchObject({ recorded: true, persistImmediately: true })
+    expect([nameAsserted(journal, 'Given up'), nameAsserted(journal, 'Saved')]).toEqual(['Saved', 'Saved'])
+    capture.diff([{ ...back, type: 'component' }], journal, WS, journalAll, [back])
+    expect(nameAsserted(journal, 'Given up')).toBe('Saved')
+    expect(journal.pending(WS)[0]?.typed).toEqual(expect.arrayContaining(['name', 'type']))
+  })
+
+  it.each([['renamed', ['Mine']], ['put back', ['Given up', 'Saved']]])('a name %s, then projected: a later change of type does not assert it over a colleague\u2019s', (_what, names) => {
+    const capture = new DiagramStubCapture()
+    const journal = new PendingEntityIntents()
+    let now = diagram('d1', 'Saved')
+    capture.seed([now])
+    for (const name of names) {
+      const next = { ...now, name }
+      capture.diff([next], journal, WS, journalAll, [now])
+      now = next
+    }
+    const projected = { ...now }
+    capture.seed([projected])
+    capture.diff([{ ...projected, type: 'component' }], journal, WS, journalAll, [projected])
+    expect(nameAsserted(journal, 'Hers')).toBe('Hers')
+  })
+
+  /** The baseline name and type recorded after each step, from « Saved », `container`. */
+  const recorded = (...steps: Array<Partial<Diagram>>) => {
+    const capture = new DiagramStubCapture()
+    const journal = new PendingEntityIntents()
+    let now = diagram('d1', 'Saved')
+    capture.seed([now])
+    return steps.map((step) => {
+      const next = { ...now, ...step }
+      const { persistImmediately } = capture.diff([next], journal, WS, journalAll, [now])
+      now = next
+      const [intent] = journal.pending(WS)
+      const { name, type } = (intent.op === 'upsert' ? intent.baseline : undefined) as Diagram
+      return { name, type, persistImmediately }
+    })
+  }
+
+  it('two fields put back one after the other are both recorded against the value given up', () => {
+    expect(recorded({ name: 'Given up', type: 'component' }, { name: 'Saved' }, { type: 'container' }).at(-1))
+      .toMatchObject({ name: 'Given up', type: 'component' })
+  })
+
+  it('put back twice: the baseline is the last name given up; only a put-back is persisted at once', () => {
+    expect(recorded({ name: 'First' }, { name: 'Saved' }, { name: 'Second' }, { name: 'Third' }, { name: 'Saved' })).toEqual([
+      { name: 'Saved', type: 'container', persistImmediately: false },
+      { name: 'First', type: 'container', persistImmediately: true },
+      { name: 'Saved', type: 'container', persistImmediately: false },
+      { name: 'Saved', type: 'container', persistImmediately: false },
+      { name: 'Third', type: 'container', persistImmediately: true },
+    ])
+  })
+
+  it('a value received since the last edit is not one the user put back', () => {
+    const capture = new DiagramStubCapture()
+    const journal = new PendingEntityIntents()
+    const d1 = diagram('d1', 'Saved')
+    capture.seed([d1])
+    capture.diff([{ ...d1, name: 'Mine' }], journal, WS, journalAll, [d1])
+    const received = { ...d1, name: 'Saved' }
+    capture.seed([received])
+    capture.diff([{ ...received, objectIds: ['o1'] }], journal, WS, journalAll, [received])
+    expect(journal.pending(WS)[0]).toMatchObject({ snapshot: { name: 'Mine' }, revision: 1 })
+  })
+
+  it('a replayed patch takes a parent off only when this user did', () => {
+    const patchOf = (before: Partial<Diagram>, after: Partial<Diagram>, meta: Record<string, unknown>) => {
+      const capture = new DiagramStubCapture()
+      const journal = new PendingEntityIntents()
+      const d1 = diagram('d1', 'Saved', before)
+      capture.seed([d1])
+      capture.diff([diagram('d1', 'Saved', after)], journal, WS, journalAll, [d1])
+      return planDiagramStubReplay({
+        intents: journal.pending(WS), currentMetaStubs: new Map([['d1', { name: 'Saved', type: 'container', ...meta }]]), metasComplete: true,
+      } as Parameters<typeof planDiagramStubReplay>[0]).replayStubPatches[0]
+    }
+    expect(patchOf({ parentObjectId: 'o1' }, {}, { parentObjectId: 'o1' })).toMatchObject({ parentTakenOff: true })
+    expect(patchOf({}, { name: 'New' }, {})).toEqual({ id: 'd1', fields: { name: 'New', type: 'container' } })
+    expect(patchOf({ parentObjectId: 'o1' }, { name: 'New', parentObjectId: 'o1' }, {})).toEqual({ id: 'd1', fields: { name: 'New', type: 'container' } })
+  })
+
   it('a pending CREATION refreshes its full snapshot on every ref change and STAYS a creation across reseeds', () => {
     const capture = new DiagramStubCapture()
     const journal = new PendingEntityIntents()
@@ -483,5 +584,122 @@ describe('diagramStubOf', () => {
       layouts: { o1: { position: { x: 0, y: 0 }, size: { width: 1, height: 1 } } },
     }))
     expect(stub).toEqual({ name: 'N', type: 'container', parentObjectId: 'p1' })
+  })
+})
+
+// Faults that the tests above let through.
+function session(start: Diagram[]) {
+  const capture = new DiagramStubCapture()
+  const journal = new PendingEntityIntents()
+  let now = start
+  capture.seed(start)
+  return {
+    capture, journal,
+    tick(next: Diagram[]) { const out = capture.diff(next, journal, WS, journalAll, now); now = next; return out },
+    record: (id = 'd1') => journal.pending(WS).find((i) => i.id === id) as any, // eslint-disable-line @typescript-eslint/no-explicit-any
+  }
+}
+
+describe('a name put back — further cases', () => {
+  it('put back, then renamed again: the baseline is the durable name', () => {
+    const d = diagram('d1', 'Saved')
+    const s = session([d])
+    for (const name of ['A', 'Saved', 'B']) s.tick([{ ...d, name }])
+    expect(s.record()).toMatchObject({ baseline: { name: 'Saved' }, snapshot: { name: 'B' } })
+  })
+
+  it('put back, then composition only: nothing recorded again', () => {
+    const d = diagram('d1', 'Saved')
+    const s = session([d])
+    s.tick([{ ...d, name: 'A' }])
+    const back = { ...d }
+    s.tick([back])
+    const revision = s.record().revision
+    expect(s.tick([{ ...back, objectIds: ['o1'] }]).recorded).toBe(false)
+    expect(s.record().revision).toBe(revision)
+  })
+
+  it('put back in the tick that reorders the list: found by id', () => {
+    const [a, b] = [diagram('d1', 'Saved'), diagram('d2', 'Second')]
+    const s = session([a, b])
+    const given = { ...a, name: 'A' }
+    s.tick([given, b])
+    s.tick([b, { ...a }])
+    expect(s.record()).toMatchObject({ baseline: { name: 'A' }, snapshot: { name: 'Saved' } })
+    expect(s.journal.pending(WS)).toHaveLength(1)
+  })
+
+  it('put back after the record was confirmed, offline: noted as typed offline', () => {
+    const d = diagram('d1', 'Saved')
+    const s = session([d])
+    s.tick([{ ...d, name: 'A' }])
+    s.journal.acknowledge(WS, 'diagram', ['d1'], s.journal.revisionNow)
+    s.journal.trackConnection(() => false)
+    s.tick([{ ...d }])
+    expect(s.record()).toMatchObject({ typed: ['name'], typedOffline: ['name'] })
+  })
+
+  it('a pending creation, reseeded with its own record, is not recorded again by an unrelated tick', () => {
+    const s = session([])
+    const fresh = diagram('d1', 'Fresh')
+    s.tick([fresh])
+    s.capture.seed([fresh])
+    expect(s.tick([fresh]).recorded).toBe(false)
+  })
+
+  it('put back over a name laid over a reseeded baseline: noted as typed', () => {
+    const capture = new DiagramStubCapture()
+    const journal = new PendingEntityIntents()
+    const d = diagram('d1', 'Saved')
+    capture.seed([d])
+    capture.diff([{ ...d }], journal, WS, journalAll, [{ ...d, name: 'Given up' }])
+    expect(journal.pending(WS)[0]?.typed).toEqual(['name'])
+  })
+
+  it('a description received on a pending creation is not typed by the next edit', () => {
+    const s = session([])
+    const fresh = diagram('d1', 'Fresh')
+    s.tick([fresh])
+    const received = { ...fresh, description: 'hers' }
+    s.capture.seed([received])
+    s.capture.diff([{ ...received, objectIds: ['o1'] }], s.journal, WS, journalAll, [received])
+    expect(s.record().typed).toContain('objectIds')
+    expect(s.record().typed).not.toContain('description')
+  })
+
+  it('undeleted: the flip is persisted at once', () => {
+    const d = diagram('d1', 'Saved')
+    const s = session([d])
+    s.tick([])
+    expect(s.tick([d]).persistImmediately).toBe(true)
+  })
+
+  it('a creation re-recorded offline names what it typed', () => {
+    const s = session([])
+    const fresh = diagram('d1', 'Fresh')
+    s.tick([fresh])
+    s.capture.seed([fresh])
+    s.journal.trackConnection(() => false)
+    s.tick([{ ...fresh, objectIds: ['o1'] }])
+    expect(s.record().typedOffline).toEqual(['objectIds'])
+  })
+
+  const offParent = (carried: boolean, before: string | undefined, after: string | undefined, meta: Record<string, unknown>) => planDiagramStubReplay({
+    intents: [{
+      workspaceKey: WS, revision: 1, recordedAt: 0, kind: 'diagram', op: 'upsert', id: 'd1',
+      baseline: diagram('d1', 'Saved', { parentObjectId: before }), snapshot: diagram('d1', 'New', { parentObjectId: after }),
+      ...(carried ? { carried: true, carriedTyped: ['name', 'parentObjectId'] } : {}),
+    } as unknown as Parameters<typeof planDiagramStubReplay>[0]['intents'][number]],
+    currentMetaStubs: new Map([['d1', { name: 'Saved', type: 'container', ...meta }]]), metasComplete: true,
+  }).replayStubPatches[0]
+
+  it('a parent taken off, carried to another version, is flagged', () => {
+    expect(offParent(true, 'o1', undefined, { parentObjectId: 'o1' })).toMatchObject({ parentTakenOff: true })
+  })
+
+  it('carried: a parent the new version changed is kept, and not flagged', () => {
+    const patch = offParent(true, 'o1', undefined, { parentObjectId: 'o2' })
+    expect(patch.fields.parentObjectId).toBe('o2')
+    expect(patch.parentTakenOff).toBeUndefined()
   })
 })

@@ -12,7 +12,12 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { SDK_VERSION } from '../types'
+/**
+ * Version of the Theme SDK that the host implements. Community themes declare
+ * the `sdkVersion` they target. Bump the MAJOR when the SDK makes a breaking
+ * change to the contract a theme's render code relies on.
+ */
+export const SDK_VERSION = '1.0.0'
 
 /**
  * Shared semver helpers for theme compatibility. Lives in the SDK layer (no app

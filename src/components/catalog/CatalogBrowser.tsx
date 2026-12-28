@@ -69,6 +69,7 @@ export function CatalogBrowser<T>({
             <input
               type="search"
               data-testid={searchTestId}
+              data-saves-while-typing
               aria-label={searchLabel}
               placeholder={searchPlaceholder}
               value={query}

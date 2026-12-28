@@ -250,8 +250,8 @@ function harness(options: {
       }
     }
     if (text.includes('RETURNING observed_generation')) return { rows: [{ observed_generation: 2 }], rowCount: 1 }
-    if (text.includes('SELECT revision FROM read_model_static_document_queue')) {
-      return { rows: [{ revision: 1 }], rowCount: 1 }
+    if (/SELECT revision(, projected_revision)? FROM read_model_static_document_queue/.test(text)) {
+      return { rows: [{ revision: 1, projected_revision: 0 }], rowCount: 1 }
     }
     return { rows: [], rowCount: 1 }
   })
@@ -1219,8 +1219,8 @@ describe('D3 — la passe ne retient pas le pool, et il n en tourne qu une', () 
       if (text.includes("nextval('automerge_arrival_seq')")) return { rows: [{ w: '1' }], rowCount: 1 }
       if (text.includes('AS durable')) return { rows: [{ durable: true }], rowCount: 1 }
       if (text.includes('RETURNING observed_generation')) return { rows: [{ observed_generation: 2 }], rowCount: 1 }
-      if (text.includes('SELECT revision FROM read_model_static_document_queue')) {
-        return { rows: [{ revision: 1 }], rowCount: 1 }
+      if (/SELECT revision(, projected_revision)? FROM read_model_static_document_queue/.test(text)) {
+        return { rows: [{ revision: 1, projected_revision: 0 }], rowCount: 1 }
       }
       return { rows: [], rowCount: 1 }
     })

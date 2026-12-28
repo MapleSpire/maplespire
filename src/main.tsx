@@ -16,7 +16,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App'
-import { installSampleCommunityThemes } from './plugins/community/samples'
+import { installSampleTheme, restoreCommunityThemes } from './themes/community'
 // Side-effect import: initializes i18next (bundled FR/EN resources + browser
 // language detection) and sets <html lang> before the app renders.
 import './lib/i18n'
@@ -29,6 +29,7 @@ import { primeBootWorkspaceRef } from './lib/automerge/bootRef'
 import { installAccountNamespaceListener } from './lib/auth/accountNamespace'
 import { useModelStore } from './stores/modelStore'
 import { useWorkspaceStore } from './stores/workspaceStore'
+import { installSidePanelRoom } from './stores/sidePanelRoom'
 
 // A direct versioned URL is authoritative from the first synchronous turn. Do
 // this before background services or React effects can build workspace-scoped
@@ -42,9 +43,12 @@ if (initialWorkspaceTarget) {
   }
 }
 
+// Gallery themes this browser installed in an earlier session.
+void restoreCommunityThemes()
+
 // Demo only — ships the sample community theme in dev so the sandbox is testable
 // from the skin picker. Production installs come from the theme gallery.
-if (import.meta.env.DEV) installSampleCommunityThemes()
+if (import.meta.env.DEV) void installSampleTheme()
 
 // Dev is always instrumented. Production enables this through a sampled/configured
 // VITE_CLIENT_PERF_DIAGNOSTICS build flag; no model content or search text is kept.
@@ -58,6 +62,9 @@ if (import.meta.hot) import.meta.hot.dispose(stopModelReadCacheChangeFeed)
 // right account's storage (accountNamespace.ts).
 const stopAccountNamespaceListener = installAccountNamespaceListener()
 if (import.meta.hot) import.meta.hot.dispose(stopAccountNamespaceListener)
+// Before the first render: a panel that will not fit is never drawn open.
+const stopSidePanelRoom = installSidePanelRoom()
+if (import.meta.hot) import.meta.hot.dispose(stopSidePanelRoom)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

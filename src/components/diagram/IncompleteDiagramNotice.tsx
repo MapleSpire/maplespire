@@ -17,6 +17,8 @@ import { AlertTriangle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { subscribeActiveDiagramHandle } from '../../lib/automerge/bridge'
 import { fetchDiagramIncomplete } from '../../lib/modelQuery/diagramStoredState'
+import { cn } from '../../lib/utils'
+import { BAR_MESSAGE } from './barMessage'
 
 /** The server judges a document once it has loaded it, which opening it
  * causes: asked again soon after, then now and then. */
@@ -70,11 +72,11 @@ export function IncompleteDiagramNotice({ diagramId }: { diagramId: string | nul
   const shown = documentId !== null && incomplete === documentId
   return (
     // Always there: a live region that appears with its text is not announced.
-    <div role="status" aria-live="polite" className="pointer-events-none absolute inset-x-4 top-[4.75rem] z-40 flex justify-center lg:inset-x-[340px]">
+    <div role="status" aria-live="polite" className="pointer-events-none">
       {shown && (
         <div
           data-testid="incomplete-diagram-notice"
-          className="flex w-fit items-center gap-3 rounded-lg border border-warning-border bg-warning-bg px-4 py-2 text-[12.5px] font-medium text-warning-text shadow-lg"
+          className={cn(BAR_MESSAGE, 'flex items-center gap-3 border border-warning-border bg-warning-bg text-warning-text')}
         >
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           {t('canvasViewChrome.incompleteDiagram')}

@@ -7,7 +7,8 @@
       "update": "Update",
       "reportTitle": "Report this theme",
       "byAuthor": "by {{author}}",
-      "theCommunity": "the community"
+      "theCommunity": "the community",
+      "removeTitle": "Remove this theme"
     },
     "communityGallery": {
       "title": "Gallery",
@@ -16,6 +17,8 @@
       "publishedSample": "Published \"Blueprint\" to the gallery.",
       "confirmReport": "Report \"{{name}}\" for moderation?",
       "reportedNotice": "Reported \"{{name}}\". Thanks for flagging it.",
+      "installRefused": "\"{{name}}\" was not installed: its theme data is invalid.",
+      "installNotKept": "\"{{name}}\" is installed until you reload: this browser could not store it.",
       "loadingGallery": "Loading gallery…",
       "serverOffline": "Gallery server is offline.",
       "startItWith": "Start it with",
@@ -42,14 +45,11 @@
       "equipped": "Equipped",
       "equip": "Equip",
       "yourSkins": "Your skins",
-      "noSkinsYet": "No skins in your collection yet.",
-      "visitShopToBuy": "Visit the shop to buy some."
+      "confirmRemove": "Remove “{{name}}” from this browser? Diagrams that use it will show the default theme here. You can install it again for free while it is in the gallery."
     },
     "skinCard": {
       "equipped": "Equipped",
-      "equip": "Equip",
-      "purchased": "Purchased",
-      "priceVBux": "{{price}} V-Bux"
+      "equip": "Equip"
     },
     "themeEditor": {
       "title": "Create a theme",

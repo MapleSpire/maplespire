@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { extname, join, normalize, sep } from 'node:path'
@@ -85,6 +86,40 @@ function devIconAssets(roots: readonly string[]): Plugin {
   }
 }
 
+/**
+ * The identity of a build of the client: a digest of what Vite bundles (the files
+ * copied from `public/` are not in it), written
+ * into `index.html` (read by the tab that opens it) and into `/version.json`
+ * (read later by the same tab, `src/lib/version/versionWatch.ts`). Opaque on
+ * purpose: no commit, date or path. Two builds of the same content share it, so
+ * an update that leaves the client as it is asks nobody to reload. No dev server
+ * has one, and the tab then never compares.
+ */
+export function clientBuildStamp(): Plugin {
+  return {
+    name: 'maplespire:client-build-stamp',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        const shell = bundle['index.html']
+        if (shell?.type !== 'asset') return
+        const digest = createHash('sha256')
+        for (const file of Object.keys(bundle).sort()) {
+          const item = bundle[file]
+          digest.update(`${file}\0`).update(item.type === 'chunk' ? item.code : item.source).update('\0')
+        }
+        const build = digest.digest('hex').slice(0, 16)
+        const html = String(typeof shell.source === 'string' ? shell.source : Buffer.from(shell.source).toString('utf8'))
+        if (!html.includes('</head>')) throw new Error('index.html has no </head>: the build stamp has nowhere to go')
+        shell.source = html.replace('</head>', `  <meta name="maplespire-build" content="${build}" />\n  </head>`)
+        this.emitFile({ type: 'asset', fileName: 'version.json', source: `${JSON.stringify({ build })}\n` })
+      },
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   // Per-worktree isolation: a gitignored .env.local can point this instance at its
@@ -112,6 +147,7 @@ export default defineConfig(({ mode }) => {
       wasm(),
       react(),
       tailwindcss(),
+      clientBuildStamp(),
       ...(iconTarget ? [] : [devIconAssets([
         normalize(join(process.cwd(), 'docker', 'icons')),
         // The committed PWA icons (icon-192 / icon-512 / maskable) live here and

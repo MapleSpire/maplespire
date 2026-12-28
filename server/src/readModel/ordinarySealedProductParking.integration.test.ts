@@ -386,6 +386,263 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     delete process.env.READ_MODEL_SEALED_CACHE
   })
 
+  const buryObject = (ws: Workspace, id: string) => ws.meta.change((doc) => {
+    const target = doc as Meta & { deletedObjectIds?: string[] }
+    if (!target.deletedObjectIds) target.deletedObjectIds = []
+    target.deletedObjectIds.push(id)
+  })
+  const liftObject = (meta: DocHandle<Meta>, id: string) => meta.change((doc) => {
+    const ids = (doc as Meta & { deletedObjectIds: string[] }).deletedObjectIds
+    ids.splice(ids.indexOf(id), 1)
+  })
+
+  // Restored by the client's own order: the entity into the write head,
+  // THEN the tombstone lifted. In between, the head leaves for a shard that never
+  // projects again. `b` also has an OLDER copy in the base shard.
+  const restored = { id: 'b', name: 'Restored', type: 'system' }
+  const deletedThenRewritten = async (ws: Workspace, d: Driven): Promise<string> => {
+    buryObject(ws, 'b')
+    expect(await until(() => roObject('b'), (row) => !row)).toBeUndefined()
+    const retired = await fillAndRotate(ws, 'restored', d, restored)
+    await settle()
+    expect(await roObject('b'), 'still deleted').toBeUndefined()
+    return retired
+  }
+  it('the head an entity was restored into is RETIRED before its tombstone is lifted: that copy is served, and it wins the next pass', async () => {
+    const ws = await workspace(storageRepo())
+    const stop = await start(ws.repo, ws.rootUrl, new AutomergeResidencyLeases(ws.repo))
+    try {
+      await deletedThenRewritten(ws, driven())
+      liftObject(ws.meta, 'b')
+      expect((await until(() => roObject('b'), Boolean))?.name).toBe('Restored')
+      const base = await ws.repo.find<ObjHead>(ws.meta.doc()!.objectShardUrls[0] as AutomergeUrl)
+      base.change((doc) => { doc.objects.after = { id: 'after', name: 'After', type: 'system' } })
+      expect((await until(() => roObject('after'), Boolean))?.name).toBe('After')
+      expect((await roObject('b'))?.name).toBe('Restored')
+    } finally { stop() }
+  }, 120_000)
+  it('written in the current head WHILE its row is given back from a retired one: the newer value stays', async () => {
+    const ws = await workspace(storageRepo())
+    const stop = await start(ws.repo, ws.rootUrl, new AutomergeResidencyLeases(ws.repo))
+    try {
+      const retired = await deletedThenRewritten(ws, driven())
+      const head = await ws.repo.find<ObjHead>(currentHead(ws) as AutomergeUrl)
+      const flush = ws.repo.flush.bind(ws.repo)
+      let written: string | undefined
+      let given = false
+      ws.repo.flush = async (ids) => {
+        // The one-row write saves the retired head alone, before it writes.
+        if (written !== undefined || ids?.length !== 1 || String(ids[0]) !== retired) return flush(ids)
+        written = ''
+        head.change((doc) => { doc.objects.b = { id: 'b', name: 'New', type: 'system' } })
+        written = (await until(() => roObject('b'), (row) => row?.name === 'New', 5_000))?.name
+        await flush(ids)
+        given = true
+      }
+      liftObject(ws.meta, 'b')
+      expect(await until(() => given, Boolean)).toBe(true)
+      expect(written, 'the current head projected first').toBe('New')
+      await settle(1_500)
+      expect((await roObject('b'))?.name).toBe('New')
+    } finally { stop() }
+  }, 120_000)
+  it('two rows to give back from a retired head, one refused by PostgreSQL: the other is served', async () => {
+    const ws = await workspace(storageRepo())
+    let refused = false
+    const pool = poolBeforeQuery((text, params) => {
+      if (refused && text.includes('INSERT INTO ro_objects ') && JSON.stringify(params ?? null).includes('"b"')) throw new Error('injected test: refused')
+    })
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const stop = await start(ws.repo, ws.rootUrl, new AutomergeResidencyLeases(ws.repo), pool)
+    try {
+      const head = await ws.repo.find<ObjHead>(currentHead(ws) as AutomergeUrl)
+      head.change((doc) => { doc.objects.two = { id: 'two', name: 'Two', type: 'system' } })
+      expect((await until(() => roObject('two'), Boolean))?.name).toBe('Two')
+      buryObject(ws, 'two')
+      await deletedThenRewritten(ws, driven())
+      refused = true
+      ws.meta.change((doc) => { const ids = (doc as Meta & { deletedObjectIds: string[] }).deletedObjectIds; ids.splice(0, ids.length) })
+      expect((await until(() => roObject('two'), Boolean))?.name).toBe('Two')
+      expect(await roObject('b')).toBeUndefined()
+      refused = false
+      expect((await until(() => roObject('b'), Boolean, 15_000))?.name, 'the other, later').toBe('Restored')
+    } finally { stop(); errors.mockRestore() }
+  }, 120_000)
+  it('lifted at the moment a fold takes the head holding the copy out of the list: the row comes back', async () => {
+    const ws = await workspace(storageRepo())
+    const stop = await start(ws.repo, ws.rootUrl, new AutomergeResidencyLeases(ws.repo))
+    const d = driven()
+    try {
+      const retired = await deletedThenRewritten(ws, d)
+      let lifted = false
+      ws.meta.on('change', () => {
+        if (lifted || ws.meta.doc()!.objectShardUrls.some((url) => docId(url) === retired)) return
+        lifted = true
+        queueMicrotask(() => liftObject(ws.meta, 'b'))
+      })
+      for (let i = 0; i < 4 && !lifted; i += 1) {
+        await fillAndRotate(ws, `folded${i}`, d)
+        await until(() => lifted, Boolean, 3_000)
+      }
+      // A fold refused its keys by a rotation is tried again later.
+      expect(await until(() => lifted, Boolean, 60_000)).toBe(true)
+      expect((await until(() => roObject('b'), Boolean, 15_000))?.name).toBe('Restored')
+    } finally { stop() }
+  }, 120_000)
+  it('one row owed from a retired head, another from a sealed product that cannot be read: the first is served', async () => {
+    const ws = await workspace(storageRepo())
+    const residency = new AutomergeResidencyLeases(ws.repo)
+    const log = logLines()
+    const d = driven()
+    let refused = false
+    let refusals = 0
+    const pool = poolBeforeQuery((text) => {
+      if (!refused || !text.includes('read_model_sealed_product_entities') || !text.trimStart().startsWith('SELECT')) return
+      refusals += 1
+      throw new Error('injected test: refused')
+    })
+    const stop = await start(ws.repo, ws.rootUrl, residency, pool)
+    try {
+      const [product] = await sealAndPark(ws, residency, log, 1, d)
+      const [sealed] = productEntities(d, log, product!)
+      await awaitSealedProductCacheWrites(WS)
+      expect(await until(() => cachedEntityIds(product!), (ids) => ids.includes(sealed!))).toContain(sealed)
+      buryObject(ws, sealed!)
+      expect(await until(() => roObject(sealed!), (row) => !row)).toBeUndefined()
+      await deletedThenRewritten(ws, d)
+      refused = true
+      ws.meta.change((doc) => { const ids = (doc as Meta & { deletedObjectIds: string[] }).deletedObjectIds; ids.splice(0, ids.length) })
+      expect((await until(() => roObject('b'), Boolean))?.name).toBe('Restored')
+      expect(refusals).toBeGreaterThan(0)
+      expect(await roObject(sealed!)).toBeUndefined()
+      refused = false
+      expect((await until(() => roObject(sealed!), Boolean, 15_000))?.name, 'the other, later').toBe(sealed)
+    } finally { stop(); log.restore() }
+  }, 120_000)
+  it('the change feed names a row given back from a retired head, and its parent', async () => {
+    const ws = await workspace(storageRepo())
+    const stop = await start(ws.repo, ws.rootUrl, new AutomergeResidencyLeases(ws.repo))
+    try {
+      const base = await ws.repo.find<ObjHead>(ws.meta.doc()!.objectShardUrls[0] as AutomergeUrl)
+      base.change((doc) => { doc.objects.par = { id: 'par', name: 'Par', type: 'system' } })
+      expect((await until(() => roObject('par'), Boolean))?.name).toBe('Par')
+      buryObject(ws, 'b')
+      expect(await until(() => roObject('b'), (row) => !row)).toBeUndefined()
+      await fillAndRotate(ws, 'restored', driven(), { ...restored, type: 'app', parentId: 'par' })
+      await settle(800)
+      const before = (await projectionState())!.projected_generation
+      liftObject(ws.meta, 'b')
+      expect((await until(() => roObject('b'), Boolean))?.name).toBe('Restored')
+      const { rows } = await db.pool.query<{ payload: unknown }>(
+        'SELECT payload FROM read_model_change_events WHERE landscape_id = $1 AND version_id = $2 AND generation > $3::bigint',
+        [WS.landscapeId, WS.versionId, before])
+      const feed = JSON.stringify(rows)
+      expect(feed).toContain('"b"')
+      expect(feed).toContain('"par"')
+    } finally { stop() }
+  }, 120_000)
+  it('that head is retired, FOLDED, sealed and parked before the lift: the sealed copy is served, not the older one', async () => {
+    const ws = await workspace(storageRepo())
+    const residency = new AutomergeResidencyLeases(ws.repo)
+    const log = logLines()
+    const d = driven()
+    const stop = await start(ws.repo, ws.rootUrl, residency)
+    try {
+      await deletedThenRewritten(ws, d)
+      const [product] = await sealAndPark(ws, residency, log, 1, d)
+      expect(productEntities(d, log, product!)).toContain('b')
+      expect(await roObject('b'), 'still deleted').toBeUndefined()
+      liftObject(ws.meta, 'b')
+      expect((await until(() => roObject('b'), Boolean))?.name).toBe('Restored')
+    } finally { stop(); log.restore() }
+  }, 120_000)
+  it('a PARKED head whose copy is out of date is not served: the late write is', async () => {
+    process.env.AM_ORDINARY_RETIRED_HEAD_PARK_MS = '300'
+    process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '4000'
+    const ws = await workspace(storageRepo())
+    const residency = new AutomergeResidencyLeases(ws.repo)
+    const log = logLines()
+    const unfolded = { ...config() }
+    delete (unfolded as { chainFold?: unknown }).chainFold
+    const stop = await startReadModelProjector(ws.repo, ws.rootUrl, db.pool, WS, residency, 0, undefined, undefined, undefined, undefined, unfolded)
+    const seen = new Set<unknown>()
+    let watching = true
+    try {
+      const retired = await deletedThenRewritten(ws, driven())
+      const parked = () => log.events('read_model.ordinary_retired_head_parked').filter((line) => docId(String(line.url)) === retired).length
+      expect(await until(parked, (n) => n > 0, 30_000)).toBeGreaterThan(0)
+      await until(async () => { await residency.drain(); return resident(ws.repo, retired) }, (still) => !still, 15_000)
+      const other = storageRepo()
+      const late = await other.find<ObjHead>(`automerge:${retired}` as AutomergeUrl)
+      late.change((doc) => { doc.objects.b!.name = 'Late' })
+      await other.flush()
+      const watch = (async () => {
+        while (watching) { seen.add((await roObject('b'))?.name); await settle(10) }
+      })()
+      liftObject(ws.meta, 'b')
+      expect((await until(() => roObject('b'), (row) => row?.name === 'Late', 40_000))?.name).toBe('Late')
+      watching = false
+      await watch
+      expect([...seen], 'never the copy known to be old').not.toContain('Restored')
+    } finally {
+      watching = false
+      stop()
+      log.restore()
+      delete process.env.AM_ORDINARY_RETIRED_HEAD_PARK_MS
+    }
+  }, 120_000)
+  it('a sealed entity whose id is not its key, deleted then restored: its row comes back, and the ModelMeta passes stop', async () => {
+    const ws = await workspace(storageRepo())
+    const residency = new AutomergeResidencyLeases(ws.repo)
+    const log = logLines()
+    const d = driven()
+    const stop = await start(ws.repo, ws.rootUrl, residency)
+    try {
+      const head = await ws.repo.find<ObjHead>(currentHead(ws) as AutomergeUrl)
+      head.change((doc) => { doc.objects.akey = { id: 'inner', name: 'inner', type: 'system' } })
+      await sealAndPark(ws, residency, log, 1, d)
+      expect((await roObject('inner'))?.name).toBe('inner')
+      for (const id of ['inner', 'akey']) buryObject(ws, id)
+      expect(await until(() => roObject('inner'), (row) => !row)).toBeUndefined()
+      for (const id of ['inner', 'akey']) liftObject(ws.meta, id)
+      expect((await until(() => roObject('inner'), Boolean))?.name).toBe('inner')
+      await settle(1_500)
+      const before = (await projectionState())!.projected_generation
+      await settle(1_500)
+      expect((await projectionState())!.projected_generation, 'no pass without a change').toBe(before)
+    } finally { stop(); log.restore() }
+  }, 120_000)
+
+  it('a sealed value that cannot be read holds back its own row only, and is asked for again', async () => {
+    const ws = await workspace(storageRepo())
+    const residency = new AutomergeResidencyLeases(ws.repo)
+    const log = logLines()
+    const d = driven()
+    let refused = false
+    let refusals = 0
+    const pool = poolBeforeQuery((text) => {
+      if (!refused || !text.includes('read_model_sealed_product_entities') || !text.trimStart().startsWith('SELECT')) return
+      refusals += 1
+      throw new Error('injected test: refused')
+    })
+    const stop = await start(ws.repo, ws.rootUrl, residency, pool)
+    try {
+      const [product] = await sealAndPark(ws, residency, log, 1, d)
+      const [sealed] = productEntities(d, log, product!)
+      await awaitSealedProductCacheWrites(WS)
+      expect(await until(() => cachedEntityIds(product!), (ids) => ids.includes(sealed!))).toContain(sealed)
+      for (const id of [sealed!, 'b']) buryObject(ws, id)
+      expect(await until(async () => [await roObject(sealed!), await roObject('b')], (rows) => rows.every((row) => !row))).toEqual([undefined, undefined])
+      refused = true
+      ws.meta.change((doc) => { const ids = (doc as Meta & { deletedObjectIds: string[] }).deletedObjectIds; ids.splice(0, ids.length) })
+      expect((await until(() => roObject('b'), Boolean))?.name, 'the readable one').toBe('B')
+      expect(refusals).toBeGreaterThan(0)
+      expect(await roObject(sealed!)).toBeUndefined()
+      refused = false
+      expect((await until(() => roObject(sealed!), Boolean, 15_000))?.name, 'the other, later').toBe(sealed)
+    } finally { stop(); log.restore() }
+  }, 120_000)
+
   it('T1 + T4 + T5: three sealed products are parked — not leased, not in the Repo cache — and neither a fold pass nor a registry edit loads one back', async () => {
     const ws = await workspace(storageRepo())
     const residency = new AutomergeResidencyLeases(ws.repo)
@@ -582,6 +839,26 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     const lines = log.events('read_model.cold_build_phases')
     return lines[lines.length - 1] as Record<string, number>
   }
+  /** A cold build may write extracts all the same: the first process can stop with a fold done and its product not cached
+   * yet. ONLY those: every extract the drains since `drained` wrote is a row absent from `known`, one write each, of a
+   * product a fold made, holding exactly the entities of its sources. Any other write breaks the count. Not asked: that
+   * the product was logged as parked — one folded just before the stop is parked by the next cold build, which logs none. */
+  async function onlyLateProductsWritten(log: ReturnType<typeof logLines>, d: Driven, known: ReadonlySet<string>, drained: number) {
+    const written = () => log.events('read_model.sealed_product_cache_drained').slice(drained)
+      .reduce((n, line) => n + Number(line.written ?? 0), 0)
+    const late = async () => (await db.pool.query<{ id: string }>(
+      'SELECT product_document_id AS id FROM read_model_sealed_product_extracts ORDER BY 1')).rows
+      .map((row) => row.id).filter((id) => !known.has(id))
+    // Read together, a late write in between aside: its line follows its row.
+    const { rows, writes } = await until(async () => ({ rows: await late(), writes: written() }),
+      (now) => now.rows.length === now.writes, 5_000)
+    expect(writes, `one write per late product (${JSON.stringify(rows)}), and no other`).toBe(rows.length)
+    const folded = log.events('read_model.ordinary_chain_folded').map((line) => String(line.product))
+    expect(rows.filter((id) => !folded.includes(id)), 'late products no fold made').toEqual([])
+    for (const id of rows) {
+      expect((await cachedEntityIds(id)).sort(), `the late product ${id} is cached whole`).toEqual([...new Set(productEntities(d, log, id))].sort())
+    }
+  }
   /** A new process over the same storage, cold-building. */
   async function coldStart(rootUrl: string) {
     const repo2 = storageRepo()
@@ -603,8 +880,17 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
       await ws.repo.flush()
       await settle()
       // Every product's header now says "refused" over the very rows it was written from.
-      const marked = await db.pool.query(`UPDATE read_model_sealed_product_extracts SET refused_reason = 'insert-refused', entity_count = 0`)
-      expect(marked.rowCount).toBeGreaterThanOrEqual(parked.length)
+      const marked = (await db.pool.query<{ id: string }>(
+        `UPDATE read_model_sealed_product_extracts SET refused_reason = 'insert-refused', entity_count = 0
+          RETURNING product_document_id AS id`)).rows.map((row) => row.id)
+      expect(marked.length).toBeGreaterThanOrEqual(parked.length)
+      // The products marked, not every row: a late one is cached by the second process, rightly
+      // (`onlyLateProductsWritten`; every red of a replay under load on 2026-12-27, 5 in 336 passes).
+      const refused = async () => (await db.pool.query<{ id: string; at: string }>(
+        `SELECT product_document_id AS id, refused_reason, entity_count, updated_at::text AS at
+           FROM read_model_sealed_product_extracts WHERE product_document_id = ANY($1) ORDER BY 1`, [marked])).rows
+      const refusedBefore = await refused()
+      expect(refusedBefore).toHaveLength(marked.length)
       await db.pool.query('DELETE FROM read_model_sealed_product_entities')
       const before = log.events('read_model.sealed_product_cache_drained').length
       const b = await coldStart(ws.rootUrl)
@@ -622,9 +908,9 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
       expect(drains.length).toBeGreaterThan(0)
       const skippedAny = drains.reduce((n, line) => n + Object.values((line.skipped as Record<string, number>) ?? {})
         .reduce((a, b2) => a + b2, 0), 0)
-      const written = drains.reduce((n, line) => n + Number(line.written ?? 0), 0)
       expect(skippedAny, 'products with a remembered refusal over their current rows are not queued at all').toBe(0)
-      expect(written).toBe(0)
+      expect(await refused(), 'nor written').toEqual(refusedBefore)
+      await onlyLateProductsWritten(log, d, new Set(marked), before)
     } finally {
       stopB?.()
       stopA()
@@ -648,13 +934,18 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
         `SELECT product_document_id AS id, updated_at::text AS at FROM read_model_sealed_product_extracts ORDER BY 1`)).rows
       const before = await stamps()
       expect(before.length).toBeGreaterThanOrEqual(parked.length)
+      const drained = log.events('read_model.sealed_product_cache_drained').length
       const b = await coldStart(ws.rootUrl)
       stopB = b.stop2
       expect(lastPhases(log).cacheHits).toBe(parked.length)
       await awaitSealedProductCacheWrites(WS)
       await settle(1_500)
       await awaitSealedProductCacheWrites(WS)
-      expect(await stamps()).toEqual(before)
+      // The products served, not every row: a late one is cached by this process, rightly
+      // (`onlyLateProductsWritten`; every red of a replay under load on 2026-12-27, 5 in 346 passes, no row rewritten).
+      const served = new Set(before.map((row) => row.id))
+      expect((await stamps()).filter((row) => served.has(row.id))).toEqual(before)
+      await onlyLateProductsWritten(log, d, served, drained)
     } finally {
       stopB?.()
       stopA()
@@ -1525,6 +1816,8 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
     }
   }, 300_000)
 
+  // The products are overlay segments: the order they are read in is that of
+  // `editsObjectShardUrls`.
   for (const rewrite of ['swap', 'unlist'] as const) {
     it(`T10 (${rewrite}): a client rewrite of ModelMeta that ${rewrite === 'swap' ? 'swaps two parked products' : 'unlists a parked product'} leaves the index unable to answer — every parked product is degraded (list-order-changed)`, async () => {
       const ws = await workspace(storageRepo())
@@ -1539,13 +1832,14 @@ suite('ordinary sealed fold products are parked (G4-16f) — real projector, lea
         const list = ws.meta.doc()!.objectShardUrls
         const [first, second] = parked.map((id) => `automerge:${id}`).sort((a, b) => list.indexOf(a) - list.indexOf(b))
         ws.meta.change((meta) => {
-          const i = meta.objectShardUrls.indexOf(first!)
-          const j = meta.objectShardUrls.indexOf(second!)
           if (rewrite === 'swap') {
-            meta.objectShardUrls[i] = second!
-            meta.objectShardUrls[j] = first!
+            const segments = meta.editsObjectShardUrls!
+            const i = segments.indexOf(first!)
+            const j = segments.indexOf(second!)
+            segments[i] = second!
+            segments[j] = first!
           } else {
-            meta.objectShardUrls.splice(j, 1)
+            meta.objectShardUrls.splice(meta.objectShardUrls.indexOf(second!), 1)
           }
         })
         const changed = await until(

@@ -31,7 +31,6 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { createServer, type AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { createClient } from 'redis'
@@ -39,6 +38,8 @@ import { Repo } from '@automerge/automerge-repo'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { workspacePartition } from './assignment.js'
 import { CellPool } from './routerCellPool.js'
+import { claimPort, untilOwnServerReady } from '../testing/ownServer.js'
+import { SPAWNED_SERVER_POOLS } from '../testing/spawnedServerPools.js'
 
 const CONNECTION = process.env.TEST_DATABASE_URL
 const REDIS = process.env.TEST_REDIS_URL
@@ -51,15 +52,6 @@ interface Cell { child: ChildProcess; port: number; output: () => string }
 interface Answer { status: number; route: string | null; retryAfter: string | null; json: Record<string, unknown>; text: string }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-async function freePort(): Promise<number> {
-  const probe = createServer()
-  probe.listen(0, '127.0.0.1')
-  await once(probe, 'listening')
-  const { port } = probe.address() as AddressInfo
-  await new Promise<void>((resolve) => probe.close(() => resolve()))
-  return port
-}
 
 describe.skipIf(!CONNECTION || !REDIS)('real cells, two slots', () => {
   const stamp = `${process.pid}_${Date.now()}`
@@ -82,11 +74,12 @@ describe.skipIf(!CONNECTION || !REDIS)('real cells, two slots', () => {
   async function boot(name: CellName): Promise<Cell> {
     const url = new URL(CONNECTION!)
     url.pathname = `/${database}`
-    const port = await freePort()
+    const port = await claimPort()
     const child = spawn(process.execPath, ['--import', 'tsx', name === 'r' ? 'src/syncCells/routerMain.ts' : 'src/index.ts'], {
       cwd: SERVER_DIR,
       env: {
         ...process.env,
+        ...SPAWNED_SERVER_POOLS,
         PORT: String(port), BIND_ADDRESS: '127.0.0.1', DATABASE_URL: url.toString(),
         AUTH: 'off', NODE_ENV: 'development', READ_MODEL: 'on',
         REDIS_URL: REDIS!, REDIS_TLS: 'off', REDIS_KEY_PREFIX: prefix,
@@ -94,7 +87,7 @@ describe.skipIf(!CONNECTION || !REDIS)('real cells, two slots', () => {
         SYNC_CELL_ID: `rc33-${name}`, SYNC_CELL_ADVERTISE_URL: `http://127.0.0.1:${port}`,
         SYNC_CELL_RECONCILE_INTERVAL_MS: '1000',
         ...(name === 'r' ? {
-          SYNC_ROUTER_METRICS_PORT: String(await freePort()),
+          SYNC_ROUTER_METRICS_PORT: String(await claimPort()),
           SYNC_ROUTER_CELLS: (['a', 'b', 'c'] as const).map((id) => `rc33-${id}=http://127.0.0.1:${cells[id].port}`).join(','),
         } : {}),
       },
@@ -104,13 +97,7 @@ describe.skipIf(!CONNECTION || !REDIS)('real cells, two slots', () => {
     let out = ''
     child.stdout!.on('data', (chunk) => { out += String(chunk) })
     child.stderr!.on('data', (chunk) => { out += String(chunk) })
-    const by = Date.now() + 120_000
-    const bound = name === 'r' ? '' : `MapleSpire sync server running on http://localhost:${port}`
-    while (!(out.includes(bound) && await fetch(`http://127.0.0.1:${port}/api/ready`).then((r) => r.ok).catch(() => false))) {
-      if (child.exitCode !== null) throw new Error(`cell ${name} exited ${child.exitCode}:\n${out.slice(-4000)}`)
-      if (Date.now() > by) { child.kill('SIGKILL'); throw new Error(`cell ${name} never ready:\n${out.slice(-4000)}`) }
-      await sleep(250)
-    }
+    await untilOwnServerReady({ child, port, output: () => out }, `cell ${name}`)
     return { child, port, output: () => out }
   }
 

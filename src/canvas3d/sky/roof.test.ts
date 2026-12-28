@@ -12,9 +12,10 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { Box3, Mesh, PlaneGeometry, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 import { TITLE_SIZE, TITLE_STEP } from '../boardType'
-import { lidLook, roofLook, roofStage, ROOF_STAGES, type RoofStage } from './roof'
+import { layOnRoof, lidLook, roofLook, roofStage, ROOF_STAGES, type RoofStage } from './roof'
 
 const LINE = TITLE_SIZE * TITLE_STEP
 const room = { top: 6, bottom: 93, width: 142 }
@@ -82,5 +83,38 @@ describe('the lid of a store', () => {
     expect(t.z - half).toBeGreaterThanOrEqual(icon.z + icon.size / 2)
     // it used to be 14 beside a name of two lines, 22 beside a short one
     expect(icon.size).toBeGreaterThanOrEqual(title.height > LINE * 2.5 ? 22 : title.height > LINE ? 28 : 38)
+  })
+})
+
+describe('laying a mark on the roof', () => {
+  // the default mark of a shape without an icon: a disc and its letter
+  const disc = () => new Mesh(new PlaneGeometry(20, 20).translate(10, -10, 0).rotateX(-Math.PI / 2))
+  const letter = () => {
+    const mesh = new Mesh(new PlaneGeometry(8, 8))
+    mesh.rotation.x = -Math.PI / 2
+    return mesh
+  }
+  const measure = (mesh: Mesh) => {
+    const box = new Box3().setFromObject(mesh)
+    return { size: box.getSize(new Vector3()), center: box.getCenter(new Vector3()) }
+  }
+
+  it.each([1, 2.2])('keeps the disc round and the letter in its middle at scale %s', (s) => {
+    const plate = disc(), text = letter()
+    expect(layOnRoof(plate, { x: 100 - 10 * s, z: 40 - 10 * s, sx: s, sy: s })).toBe(true)
+    layOnRoof(text, { x: 100, z: 40, sx: s, sy: s })
+    const a = measure(plate), b = measure(text)
+    expect(a.size.x).toBeCloseTo(20 * s)
+    expect(a.size.z).toBeCloseTo(20 * s)
+    expect(b.size.z).toBeCloseTo(8 * s)
+    for (const { center } of [a, b]) {
+      expect(center.x).toBeCloseTo(100)
+      expect(center.z).toBeCloseTo(40)
+    }
+  })
+
+  it('says when nothing moved', () => {
+    const plate = disc(), spot = { x: 1, z: 2, sx: 2, sy: 3 }
+    expect([layOnRoof(plate, spot), layOnRoof(plate, spot)]).toEqual([true, false])
   })
 })

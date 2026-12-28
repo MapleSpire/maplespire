@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import i18n from '../../lib/i18n'
 import { cn } from '../../lib/utils'
+import { useOpeningLock } from '../common/openingLock'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 import { useAuthStore } from '../../stores/authStore'
@@ -52,6 +53,7 @@ export function CommentsPanel() {
   const currentDiagramId = useModelStore((s) => s.currentDiagramId)
   const toggleResolved = useModelStore((s) => s.toggleResolved)
   const viewer = useAuthStore((s) => s.user)
+  const { locked, hint } = useOpeningLock()
   const filter = useUIStore((s) => s.commentsFilter)
   const setFilter = useUIStore((s) => s.setCommentsFilter)
   const setOpenCommentId = useUIStore((s) => s.setOpenCommentId)
@@ -166,11 +168,13 @@ export function CommentsPanel() {
                             e.stopPropagation()
                             toggleResolved(comment.id)
                           }}
+                          disabled={locked}
                           className={cn(
-                            'p-1 rounded hover:bg-surface-200 opacity-0 group-hover:opacity-100 transition-opacity',
+                            'p-1 rounded hover:bg-surface-200 opacity-0 transition-opacity disabled:cursor-wait',
+                            locked ? 'group-hover:opacity-40' : 'group-hover:opacity-100',
                             comment.resolved ? 'text-success-text' : 'text-fg-subtle'
                           )}
-                          title={comment.resolved ? t('comments.detail.unresolve') : t('comments.detail.resolve')}
+                          title={hint ?? (comment.resolved ? t('comments.detail.unresolve') : t('comments.detail.resolve'))}
                         >
                           <CheckSquare className="w-3.5 h-3.5" />
                         </button>

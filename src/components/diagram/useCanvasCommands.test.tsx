@@ -27,6 +27,7 @@ import { copySelection, resetCanvasClipboard } from './canvasCommands'
 import { undoHistory } from '../../lib/history/undoHistory'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
+import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import type { C4Object, Diagram } from '../../types'
 
 const object = (id: string, x: number): C4Object => ({
@@ -38,6 +39,7 @@ let field: HTMLInputElement
 
 beforeEach(() => {
   resetCanvasClipboard()
+  useAutomergeStatus.setState({ editReady: true })
   useUIStore.setState({ canvasViewMode: '2d', currentView: 'diagram' })
   useModelStore.setState({
     objects: [object('A', 0)],
@@ -144,6 +146,78 @@ describe('clipboard events', () => {
     expect(onPage.defaultPrevented).toBe(true)
     expect(useModelStore.getState().objects).toHaveLength(2)
   })
+})
+
+// The menu's Paste reads the system clipboard, which can wait for the
+// user's permission. The user can open another diagram meanwhile.
+describe('a paste from the menu', () => {
+  let give: () => Promise<void>
+  beforeEach(() => {
+    const { html } = copySelection()!
+    // Copied in another tab: this one remembers nothing.
+    resetCanvasClipboard()
+    useModelStore.setState((s) => ({ diagrams: [...s.diagrams, { ...s.diagrams[0], id: 'd2', objectIds: [] }] }))
+    let resolve: (items: unknown) => void = () => {}
+    const read = () => new Promise((done) => { resolve = done })
+    Object.defineProperty(navigator, 'clipboard', { value: { read }, configurable: true })
+    give = async () => {
+      resolve([{ types: ['text/html'], getType: async () => ({ text: async () => html }) }])
+    }
+  })
+  afterEach(() => { delete (navigator as { clipboard?: unknown }).clipboard })
+  const count = () => useModelStore.getState().objects.length
+
+  it.each(['paste', 'pasteAsCopy'] as const)('%s lands on the diagram it was asked on', async (command) => {
+    const { result } = mount()
+    const done = result.current.run(command)
+    await give()
+    expect(await done).toBe(true)
+    expect(count()).toBe(2)
+    expect(useModelStore.getState().diagrams.map((d) => d.objectIds.length)).toEqual([2, 0])
+  })
+
+  it.each([
+    ['another diagram is open', () => useModelStore.setState({ currentDiagramId: 'd2' })],
+    ['another page is open', () => useUIStore.setState({ currentView: 'model-objects' })],
+    ['the same diagram is opening again', () => useAutomergeStatus.setState({ editReady: false })],
+  ] as const)('pastes nothing when %s before the clipboard is read', async (_what, leave) => {
+    for (const command of ['paste', 'pasteAsCopy'] as const) {
+      const { result } = mount()
+      const done = result.current.run(command)
+      leave()
+      await give()
+      expect(await done).toBe(false)
+      expect(count()).toBe(1)
+      useModelStore.setState({ currentDiagramId: 'd1' })
+      useUIStore.setState({ currentView: 'diagram' })
+      useAutomergeStatus.setState({ editReady: true })
+    }
+  })
+})
+
+// Ctrl+V with shapes the window does not hold asks the server for them first.
+it('Ctrl+V pastes nothing when another diagram is open before the shapes come', async () => {
+  const { html } = copySelection()!
+  useModelStore.setState((s) => ({ objects: [], diagrams: [{ ...s.diagrams[0], objectIds: [] }, { ...s.diagrams[0], id: 'd2', objectIds: [] }], selectedItems: [] }))
+  let give: () => void = () => {}
+  const { getModelQuery } = await import('../../lib/modelQuery')
+  const asked = vi.spyOn(getModelQuery(), 'object').mockImplementation(() => new Promise((done) => { give = () => done(undefined) }))
+  const seedAndGive = () => { useModelStore.setState({ objects: [object('A', 0)] }); give() }
+  const drawn = () => useModelStore.getState().diagrams.map((d) => d.objectIds.length)
+  for (const [leave, want] of [[true, [0, 0]], [false, [1, 0]]] as const) {
+    asked.mockClear()
+    useModelStore.setState({ objects: [], currentDiagramId: 'd1' })
+    mount()
+    const event = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'clipboardData', { value: { getData: (type: string) => (type === 'text/html' ? html : '') } })
+    document.body.dispatchEvent(event)
+    expect(asked, 'void-run guard: the server is asked').toHaveBeenCalled()
+    if (leave) useModelStore.setState({ currentDiagramId: 'd2' })
+    seedAndGive()
+    await new Promise((done) => setTimeout(done, 0))
+    expect(drawn()).toEqual(want)
+    cleanup()
+  }
 })
 
 describe('gesture boundaries', () => {

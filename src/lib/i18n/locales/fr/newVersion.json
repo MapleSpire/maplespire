@@ -1,0 +1,21 @@
+{
+  "newVersion": {
+    "news": "Nouvelle version disponible. Rechargez la page.",
+    "reload": "Recharger",
+    "later": "Plus tard",
+    "saving": "Enregistrement de vos modifications…",
+    "unreachable": "Le serveur est injoignable : la page ne pourrait pas se rouvrir. Gardez cet onglet ouvert et rechargez au retour de la connexion.",
+    "retry": "Réessayer",
+    "working": "Une action est encore en cours (un import, une création ou un renommage). Recharger pourrait l’interrompre.",
+    "text": "Ce texte n’est peut-être pas enregistré : « {{text}} ». Recharger pourrait le faire perdre.",
+    "backToText": "Revenir au texte",
+    "unsaved_one": "Le serveur n’a pas encore confirmé {{count}} modification.",
+    "unsaved_other": "Le serveur n’a pas encore confirmé {{count}} modifications.",
+    "unsavedNamed_one": "Le serveur n’a pas encore confirmé {{count}} modification : {{names}}.",
+    "unsavedNamed_other": "Le serveur n’a pas encore confirmé {{count}} modifications, dont : {{names}}.",
+    "unsavedUnknown": "Le serveur n’a pas encore confirmé vos dernières modifications.",
+    "refused": "Le serveur a refusé une de vos actions : elle n’est pas enregistrée.",
+    "wait": "Attendre",
+    "reloadAnyway": "Recharger quand même"
+  }
+}

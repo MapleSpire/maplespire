@@ -153,7 +153,8 @@ Default off → the server announces every doc (legacy behaviour).
 | `SYNC_CELL_PARTITION_COUNT` | `1` | Stable cluster-wide workspace partition count (1–1024). Keep at `1` until the public sync router is deployed. |
 | `SYNC_CELL_TOPOLOGY_GENERATION` | `v1` | Stable topology identity stored in critical Redis; a mismatch fails boot. |
 | `SYNC_CELL_ADVERTISE_URL` | *(unset)* | Internal `http(s)://host:port` origin for exactly one sync cell. Required before another cell can route a WebSocket to it; `compose.maplespire.yml` sets one per cell (`api`, `api-b`). |
-| `AM_SHARD_SIZE` | `200` | Server-side registry shard size used during the one-time `entities`→Automerge migration. |
+| `AM_SHARD_SIZE` | `200` | Diagrams per registry shard, wherever the server fills one: a new default workspace (the demo, or the one-time `entities`→Automerge migration), merges, AI writes. |
+| `AM_MODEL_SHARD_SIZE` | `512` | Objects or connections per model shard when the server creates the default workspace or folds edits into it. |
 | `AM_IDLE_MS` | `300000` (5 min) | Idle-eviction threshold: unload docs idle longer than this **and** with no connected peer. `0` disables. Auto-disabled when `READ_MODEL=on`. |
 | `AM_SWEEP_MS` | `60000` (1 min) | How often the idle-eviction sweep runs. |
 | `METRICS_TOKEN` | *(unset)* | Bearer token for `GET /metrics` (Prometheus). **Unset ⇒ the endpoint 404s**, deliberately: failing open would publish workspace counts and process memory to anything that reaches the port, and scrape endpoints get exposed through an ingress by accident more than any other route. |
@@ -228,7 +229,7 @@ Seam selection order in `getModelQuery()`: **server read model** → **IndexedDB
 | `__seedRich(opts?)` | Seed a realistic enterprise workspace (200 diagrams / 20k objects / 30k connections, C4 hierarchy, hubs, ADRs, flows, tags, technologies). |
 | `__clearLoad()` | Remove the seeded load/hub/rich data. |
 | `__editObject(id?, patch?)` | Programmatically edit one object (used to measure write latency). |
-| `__canvasEngine`, `__themeSandbox` | Canvas-engine / theme-sandbox dev introspection. |
+| `__canvasEngine` | Canvas-engine dev introspection. |
 
 > Seeded data is written through the store, so it round-trips to the docs and
 > persists. Use `__clearLoad()` (or `server/scripts/reset-automerge.mjs`) to reset.

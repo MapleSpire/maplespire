@@ -213,19 +213,21 @@ export function overrideRowId(journalId: string, targetDoc: string, path: Path):
 }
 
 export async function insertOverrides(tx: Queryable, key: WorkspaceKey, rows: readonly OverrideInsert[]): Promise<void> {
-  for (const row of rows) {
-    const path = row.override.target
-    await tx.query(
-      `INSERT INTO read_model_model_epoch_overrides
-         (id, landscape_id, version_id, journal_id, source_doc, target_doc, entity_kind, entity_id, path, reason,
-          late_value, current_value_at_forward, current_heads_at_forward, late_actors)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12::jsonb, $13::text[], $14::text[])
-       ON CONFLICT (id) DO NOTHING`,
-      [overrideRowId(row.journalId, row.targetDoc, path), key.landscapeId, key.versionId, row.journalId, row.sourceDoc, row.targetDoc,
-        ENTITY_KIND[String(path[0])] ?? 'meta', path.length > 1 ? String(path[1]) : null, JSON.stringify(path), row.override.reason,
-        JSON.stringify(row.override.late ?? null), JSON.stringify(row.override.current ?? null),
-        row.currentHeadsAtForward, row.lateActors])
-  }
+  for (const row of rows) await insertOverride(tx, key, row)
+}
+
+function insertOverride(tx: Queryable, key: WorkspaceKey, row: OverrideInsert, onConflict = 'DO NOTHING') {
+  const path = row.override.target
+  return tx.query(
+    `INSERT INTO read_model_model_epoch_overrides
+       (id, landscape_id, version_id, journal_id, source_doc, target_doc, entity_kind, entity_id, path, reason,
+        late_value, current_value_at_forward, current_heads_at_forward, late_actors)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12::jsonb, $13::text[], $14::text[])
+     ON CONFLICT (id) ${onConflict}`,
+    [overrideRowId(row.journalId, row.targetDoc, path), key.landscapeId, key.versionId, row.journalId, row.sourceDoc, row.targetDoc,
+      ENTITY_KIND[String(path[0])] ?? 'meta', path.length > 1 ? String(path[1]) : null, JSON.stringify(path), row.override.reason,
+      JSON.stringify(row.override.late ?? null), JSON.stringify(row.override.current ?? null),
+      row.currentHeadsAtForward, row.lateActors])
 }
 
 export interface OverrideRow {
@@ -242,9 +244,47 @@ export interface OverrideRow {
   createdAt: Date
 }
 
+/**
+ * A value kept from the older of two copies of an element
+ * (`maintenance/duplicateShardRepair.ts`) is a row like any other, whose
+ * journal is this prefix, the shard it was found in and a digest of the value.
+ * The id of a row starts with its journal's: a tab knows it by that.
+ */
+export const DUPLICATE_JOURNAL = 'duplicate:'
+
 /** The PENDING rows whose late actors intersect `actors` (the tab's own). */
 export async function listOverridesForActors(db: Queryable, key: WorkspaceKey, actors: readonly string[]): Promise<OverrideRow[]> {
-  if (actors.length === 0) return []
+  return actors.length === 0 ? [] : listPending(db, key, 'late_actors && $3::text[]', [...actors])
+}
+
+/** The PENDING values kept from a duplicate, for whoever may write: who
+ * typed one is seldom known here, and may be gone. */
+export async function listDuplicateOverrides(db: Queryable, key: WorkspaceKey): Promise<OverrideRow[]> {
+  return listPending(db, key, 'starts_with(journal_id, $3)', DUPLICATE_JOURNAL)
+}
+
+/**
+ * Keep these values, each once whatever was decided of it since. An older
+ * value of the same field that still waits is `stale`: the same shard holds a
+ * newer one. Typed there again, it waits again: nobody decided on it.
+ */
+export async function insertDuplicateOverrides(tx: Queryable, key: WorkspaceKey, rows: readonly OverrideInsert[]): Promise<number> {
+  let inserted = 0
+  for (const row of rows) {
+    const { rowCount } = await insertOverride(tx, key, row, `DO UPDATE SET state = 'pending', resolved_at = NULL, current_value_at_forward = EXCLUDED.current_value_at_forward
+       WHERE read_model_model_epoch_overrides.state = 'stale'`)
+    if (!rowCount) continue
+    inserted += 1
+    await tx.query(
+      `UPDATE read_model_model_epoch_overrides SET state = 'stale', resolved_at = now()
+        WHERE landscape_id = $1 AND version_id = $2 AND source_doc = $3 AND path = $4::jsonb
+          AND state = 'pending' AND starts_with(journal_id, $5) AND journal_id <> $6`,
+      [key.landscapeId, key.versionId, row.sourceDoc, JSON.stringify(row.override.target), DUPLICATE_JOURNAL, row.journalId])
+  }
+  return inserted
+}
+
+async function listPending(db: Queryable, key: WorkspaceKey, which: string, value: string | string[]): Promise<OverrideRow[]> {
   const { rows } = await db.query<{
     id: string; entity_kind: string; entity_id: string | null; path: Path; reason: string; late_value: unknown
     current_value_at_forward: unknown; current_heads_at_forward: string[]; target_doc: string; state: OverrideState; created_at: Date
@@ -252,9 +292,9 @@ export async function listOverridesForActors(db: Queryable, key: WorkspaceKey, a
     `SELECT id, entity_kind, entity_id, path, reason, late_value, current_value_at_forward, current_heads_at_forward,
             target_doc, state, created_at
        FROM read_model_model_epoch_overrides
-      WHERE landscape_id = $1 AND version_id = $2 AND state = 'pending' AND late_actors && $3::text[]
+      WHERE landscape_id = $1 AND version_id = $2 AND state = 'pending' AND ${which}
       ORDER BY created_at, id`,
-    [key.landscapeId, key.versionId, [...actors]])
+    [key.landscapeId, key.versionId, value])
   return rows.map((r) => ({
     id: r.id, entityKind: r.entity_kind, entityId: r.entity_id, path: r.path, reason: r.reason, lateValue: r.late_value,
     currentValueAtForward: r.current_value_at_forward, currentHeadsAtForward: r.current_heads_at_forward,
@@ -360,19 +400,21 @@ export async function owePassToParkedClearEdits(tx: Queryable, key: WorkspaceKey
  * A `dismissed` row is MOVED to `read_model_model_epoch_dismissals` by the
  * SAME statement: no instant where her dismissal is
  * in neither table. A row with no entity (none of the clear repair's) is
- * only pruned. */
+ * only pruned. A value kept from a duplicate stays while it waits:
+ * nothing else holds it, and nobody may have been offered it yet. */
 export async function pruneOverridesOfRetiredSources(tx: Queryable, key: WorkspaceKey): Promise<number> {
   const { rows } = await tx.query<{ pruned: string }>(
     `WITH gone AS (
        DELETE FROM read_model_model_epoch_overrides o
         WHERE o.landscape_id = $1 AND o.version_id = $2
           AND EXISTS (SELECT 1 FROM read_model_model_epoch_docs d WHERE d.document_id = o.source_doc AND d.state = 'retired')
+          AND NOT (o.state = 'pending' AND starts_with(o.journal_id, $3))
        RETURNING o.*
      ), dismissed AS (
        SELECT gone.*, md5(COALESCE(gone.late_value::text, 'null')) AS value_key,
               jsonb_build_array(gone.entity_kind, gone.entity_id, gone.path, md5(COALESCE(gone.late_value::text, 'null'))) AS key_of
          FROM gone
-        WHERE gone.state = 'dismissed' AND gone.entity_id IS NOT NULL
+        WHERE gone.state = 'dismissed' AND gone.entity_id IS NOT NULL AND NOT starts_with(gone.journal_id, $3)
      ), kept AS (
        INSERT INTO read_model_model_epoch_dismissals (
          landscape_id, version_id, entity_kind, entity_id, path, late_value, value_key,
@@ -394,7 +436,7 @@ export async function pruneOverridesOfRetiredSources(tx: Queryable, key: Workspa
            ELSE ARRAY(SELECT DISTINCT a FROM unnest(read_model_model_epoch_dismissals.late_actors || EXCLUDED.late_actors) AS a ORDER BY a) END
      )
      SELECT count(*)::text AS pruned FROM gone`,
-    [key.landscapeId, key.versionId])
+    [key.landscapeId, key.versionId, DUPLICATE_JOURNAL])
   const rowCount = Number(rows[0]?.pruned ?? '0')
   // A pending row pruned is a decision that will never come: the edit it
   // held is owed its pass now.

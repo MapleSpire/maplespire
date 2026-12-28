@@ -12,6 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { once } from 'node:events'
+import type { PoolClient } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { StorageKey } from '@automerge/automerge-repo'
 import { PostgresStorageAdapter, StaleSyncCellWriteError } from './automergeStorage.js'
@@ -183,11 +185,19 @@ describe.skipIf(!TEST_DATABASE_URL)('PostgresStorageAdapter transactional fencin
       .rejects.toBeInstanceOf(StaleSyncCellWriteError)
   })
 
+  // No duration is compared here: that the configured ceiling is the one sent to PostgreSQL is pinned by "bounds the
+  // deliberately paused lock-order test transaction" (`automergeStorage.test.ts`).
   it('releases an ownership lock when the old cell is paused mid-transaction', async () => {
     await setOwner('12')
     const key: StorageKey = [DOCUMENT_ID, 'incremental', 'paused-cell-lock']
+    let resume!: () => void
+    const resumed = new Promise<void>((resolve) => { resume = resolve })
     let signalLocked!: () => void
     const locked = new Promise<void>((resolve) => { signalLocked = resolve })
+    let borrowed: PoolClient | undefined
+    const noteBorrowed = (client: PoolClient) => { borrowed = client }
+    db.pool.on('acquire', noteBorrowed)
+    let told!: Promise<unknown>
     const oldCell = new PostgresStorageAdapter({
       db: db.pool,
       ownership: { fencingToken: () => '12' },
@@ -197,19 +207,25 @@ describe.skipIf(!TEST_DATABASE_URL)('PostgresStorageAdapter transactional fencin
       // in another one.
       ceilingRetryDelaysMs: [50],
       afterFenceLocked: async () => {
+        db.pool.off('acquire', noteBorrowed)
+        told = once(borrowed!, 'error')
         signalLocked()
-        await new Promise((resolve) => setTimeout(resolve, 500))
+        await resumed
       },
     })
 
     const abandonedWrite = oldCell.save(key, new Uint8Array([12]))
+    const abandoned = expect(abandonedWrite).rejects.toMatchObject({ code: '25P03' })
     await locked
-    const handoffStartedAt = performance.now()
-    await setOwner('13')
-    const handoffElapsedMs = performance.now() - handoffStartedAt
-
-    expect(handoffElapsedMs).toBeLessThan(1_000)
-    await expect(abandonedWrite).rejects.toMatchObject({ code: '25P03' })
+    // The old cell stays paused until the handoff is DONE: only the ceiling can have released its lock. No duration is
+    // compared (1 013 ms against a limit of 1 000 under load, 2026-12-27); a lock never released is this test's timeout.
+    // It resumes once PostgreSQL's notice has reached it: resumed before, it writes to a session already closed and fails
+    // with a bare "Connection terminated unexpectedly" (17 passes out of 3 900, 2026-12-28).
+    try {
+      await setOwner('13')
+      expect(await told, 'the ceiling ended the session').toMatchObject([{ code: '25P03' }])
+    } finally { resume() }
+    await abandoned
     expect(await oldCell.load(key)).toBeUndefined()
     // Its retry meets the new fence: refused, and the document is no longer
     // held as this cell's unsaved write.

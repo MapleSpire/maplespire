@@ -355,6 +355,11 @@ export class UndoHistory {
 
   getSnapshot = (): UndoAvailability => this.snapshot
 
+  /** Nothing to undo or redo on ANY diagram, whichever is open. */
+  isEmpty(): boolean {
+    return [...this.stacks.values()].every((stack) => stack.undo.length === 0 && stack.redo.length === 0)
+  }
+
   /** Recompute availability for the current scope and tell subscribers. */
   notify(): void {
     this.needed = null

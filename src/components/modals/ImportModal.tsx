@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { trackRunningWork } from '../../lib/version/runningWork'
 import { useDepsChanged } from '../../hooks/useDepsChanged'
 import { X, FileInput, AlertTriangle, CheckCircle2, Layers, Sparkles, Upload } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -31,6 +32,7 @@ import { importSources, type ImportResult, type ImportSource } from '../../lib/i
 import { parseMapleSpireJson, planJsonImport, existingIdsFromState } from '../../lib/import/maplespireJson'
 import type { Diagram } from '../../types'
 import { cn } from '../../lib/utils'
+import { exitFade } from '../../lib/motion'
 import { ensureMintedIdCapacity } from '../../lib/automerge/mintedIdSupply'
 import { importDocumentIdBudget } from '../../lib/automerge/shardSizes'
 import { documentsWorkspaceFor, installedSessionRootUrl } from '../../lib/automerge/workspaceBinding'
@@ -489,7 +491,7 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[8vh]" onClick={onClose}>
+    <div ref={exitFade} className="ms-scrim fixed inset-0 z-50 flex items-start justify-center pt-[8vh]" onClick={onClose}>
       <div className="absolute inset-0 bg-modal-backdrop" />
 
       <div
@@ -498,7 +500,7 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="import-modal-title"
-        className="relative w-full max-w-3xl mx-4 bg-surface-100 rounded-xl shadow-xl border border-line overflow-hidden flex flex-col max-h-[84vh]"
+        className="ms-dialog relative w-full max-w-3xl mx-4 bg-surface-100 rounded-xl shadow-xl border border-line overflow-hidden flex flex-col max-h-[84vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -541,7 +543,7 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
           {offerLocal && (
             <button
               data-testid="import-local-fallback"
-              onClick={() => { setOfferLocal(false); void handleGenerate({ local: true }) }}
+              onClick={() => { setOfferLocal(false); trackRunningWork(handleGenerate({ local: true })) }}
               disabled={busy}
               className="px-3 py-1.5 text-[12px] font-medium text-fg bg-surface-200 rounded-md hover:bg-surface-300 transition-colors disabled:opacity-40"
             >
@@ -890,7 +892,7 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
           ) : (
             <button
               data-testid="import-generate"
-              onClick={() => void handleGenerate()}
+              onClick={() => trackRunningWork(handleGenerate())}
               disabled={
                 busy ||
                 serverRunning ||

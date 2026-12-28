@@ -112,52 +112,127 @@ export interface DecodedFencedChange {
   bytes: Uint8Array
 }
 
+/** Null: not this change as its writer made it. `decodeChange` does not compare
+ * the checksum (the first four bytes of the hash): a damaged body can read as
+ * ANOTHER change, which must not be stored. */
 function decodeOne(bytes: Uint8Array): DecodedFencedChange | null {
   const decoded = A.decodeChange(bytes)
-  if (!decoded.hash) return null
+  if (!decoded.hash || Buffer.from(bytes.subarray(4, 8)).toString('hex') !== decoded.hash.slice(0, 8)) return null
   return { hash: decoded.hash, deps: [...decoded.deps], timeMs: Math.max(0, Number(decoded.time ?? 0)) * 1000, bytes }
+}
+
+/** Magic number, checksum, type: what precedes a chunk's length. */
+const CHUNK_PREFIX_BYTES = 9
+const CHUNK_MAGIC = [0x85, 0x6f, 0x4a, 0x83] as const
+
+/** The Automerge chunks an entry holds, end to end; null when the bytes are
+ * not exactly that. Only the framing is read: the decoder checks the rest. */
+function chunksOf(entry: Uint8Array): Uint8Array[] | null {
+  const chunks: Uint8Array[] = []
+  let start = 0
+  while (start < entry.byteLength) {
+    if (CHUNK_MAGIC.some((byte, index) => entry[start + index] !== byte)) return null
+    // The body's length, unsigned LEB128.
+    let cursor = start + CHUNK_PREFIX_BYTES
+    let length = 0
+    for (let scale = 1; ; scale *= 128) {
+      const byte = entry[cursor]
+      if (byte === undefined || scale > 2 ** 42) return null
+      cursor += 1
+      length += (byte & 0x7f) * scale
+      if (byte < 0x80) break
+    }
+    const end = cursor + length
+    if (end > entry.byteLength) return null
+    chunks.push(entry.subarray(start, end))
+    start = end
+  }
+  return chunks
+}
+
+export interface DecodedFencedEntries {
+  changes: DecodedFencedChange[]
+  /** Chunks (or whole entries, when not even the framing reads) that could not
+   * be decoded: a write this module does NOT hold. Never ignore it. */
+  unreadable: number
 }
 
 /**
  * Decode the entries of a sync message's `changes` into single changes.
  *
- * An entry is NOT always one change chunk: measured (milestone D, a first
- * sync of an edited clone), the sync protocol can ship a whole DOCUMENT chunk
- * there — `decodeChange` refuses it ("wrong chunk type") while `load` reads
- * it, with the full history inside. Both shapes are accepted; a document
- * chunk is expanded into its changes. An entry neither can read is skipped
- * (it cannot be applied either), never thrown.
+ * An entry is NOT always one change chunk. Measured on Automerge 3.2.6:
+ *  - a whole DOCUMENT chunk, with the full history inside, when the writer
+ *    sends most of its document (a baseline with little history);
+ *  - SEVERAL change chunks end to end, when it sends two changes or more of a
+ *    document with more history. Neither `decodeChange` nor `load` reads that,
+ *    and it used to be skipped in silence: two edits made together, or resent
+ *    by a new session, were recorded nowhere.
+ * What cannot be read is counted, never thrown.
  */
-export function decodeFencedChanges(changes: readonly Uint8Array[]): DecodedFencedChange[] {
+export function decodeFencedEntries(entries: readonly Uint8Array[]): DecodedFencedEntries {
   const out = new Map<string, DecodedFencedChange>()
-  for (const bytes of changes) {
-    try {
-      const one = decodeOne(bytes)
-      if (one) out.set(one.hash, one)
+  let unreadable = 0
+  for (const entry of entries) {
+    const chunks = chunksOf(entry)
+    if (!chunks) {
+      unreadable += 1
       continue
-    } catch {
-      /* not a change chunk: maybe a document chunk */
     }
-    try {
-      for (const change of A.getAllChanges(A.load(bytes))) {
-        const one = decodeOne(change)
+    for (const chunk of chunks) {
+      try {
+        const one = decodeOne(chunk)
         if (one) out.set(one.hash, one)
+        else unreadable += 1
+        continue
+      } catch {
+        /* not a change chunk: maybe a document chunk */
       }
-    } catch {
-      /* skipped: nothing this module can apply */
+      try {
+        for (const change of A.getAllChanges(A.load(chunk))) {
+          const one = decodeOne(change)
+          if (one) out.set(one.hash, one)
+          else unreadable += 1
+        }
+      } catch {
+        unreadable += 1
+      }
     }
   }
-  return [...out.values()]
+  return { changes: [...out.values()], unreadable }
 }
 
-/** The changes a sync/request message carries, or none. */
-export function changesOfSyncMessage(data: Uint8Array | undefined): Uint8Array[] {
-  if (!data || data.byteLength === 0) return []
+/** The changes alone, for bytes this module wrote itself (its own rows). */
+export function decodeFencedChanges(entries: readonly Uint8Array[]): DecodedFencedChange[] {
+  return decodeFencedEntries(entries).changes
+}
+
+/**
+ * The sync message that makes a writer resend EVERYTHING after the server's
+ * heads that this session has not sent yet.
+ *
+ * A new session starts with the server's Bloom filter of what it holds, and a
+ * change that is a false positive of it (about 1 %) is not sent. Normally the
+ * receiver sees the missing dependency and asks for it. Here the fence drops
+ * the message, so the Repo never sees the gap; and the baseline is frozen, so
+ * the filter, hence the gap, is the same in every later session. This message
+ * is the ordinary one of a session whose shared heads are the server's heads:
+ * its filter covers nothing, so it has no false positive.
+ */
+export function resendRequest(doc: A.Doc<unknown>): Uint8Array | null {
+  const state = A.decodeSyncState(A.encodeSyncState({ ...A.initSyncState(), sharedHeads: A.getHeads(doc) }))
+  return A.generateSyncMessage(doc, state)[1]
+}
+
+/** What a dropped sync/request message carries. A message that cannot be read
+ * at all counts as one unreadable entry: the fence drops it as a write. */
+export function decodeFencedMessage(data: Uint8Array): DecodedFencedEntries & { heads: string[] } {
+  let message: { heads: string[]; changes: Uint8Array[] }
   try {
-    return decodeSyncMessage(data).changes
+    message = decodeSyncMessage(data)
   } catch {
-    return []
+    return { changes: [], unreadable: 1, heads: [] }
   }
+  return { ...decodeFencedEntries(message.changes), heads: [...message.heads] }
 }
 
 export interface FencedShadow<T = unknown> {
@@ -173,9 +248,8 @@ export interface FencedShadow<T = unknown> {
 /**
  * The document as the fenced writer sees it: the server's copy plus every
  * stored change. Automerge queues a change whose dependencies are missing, so
- * the shadow is always a causally consistent prefix; the rest arrives with
- * the writer's next sync session (which resends everything after the heads
- * the server acknowledged — and the server acknowledged none of these).
+ * the shadow is always a causally consistent prefix; the rest is ASKED FOR
+ * when the gap is recorded ({@link resendRequest}).
  */
 export function buildFencedShadow<T>(baseline: A.Doc<T>, stored: readonly DecodedFencedChange[]): FencedShadow<T> {
   let doc = A.clone(baseline)
@@ -515,7 +589,9 @@ export type RecordOutcome =
   | { status: 'ambiguous'; workspaces: number }
   | { status: 'not-forwardable'; key: WorkspaceKey; kind: string }
   | { status: 'capacity'; key: WorkspaceKey; kind: ForwardableFencedKind }
-  | { status: 'recorded'; key: WorkspaceKey; kind: ForwardableFencedKind; inserted: number }
+  // `missing`: dependencies of the changes offered that are neither among them
+  // nor stored. The baseline's own changes are in it: the caller filters them.
+  | { status: 'recorded'; key: WorkspaceKey; kind: ForwardableFencedKind; inserted: number; missing: string[] }
 
 /**
  * Store a dropped message's changes for the static document it targets.
@@ -583,16 +659,19 @@ export async function recordFencedChanges(
         WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
       [key.landscapeId, key.versionId, documentId],
     )
+    const offered = new Set(changes.map((change) => change.hash))
+    const outside = [...new Set(changes.flatMap((change) => change.deps))].filter((dep) => !offered.has(dep))
     const { rows: known } = await client.query<{ change_hash: string }>(
       `SELECT change_hash FROM read_model_fenced_changes
         WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3 AND change_hash = ANY($4::text[])`,
-      [key.landscapeId, key.versionId, documentId, changes.map((change) => change.hash)],
+      [key.landscapeId, key.versionId, documentId, [...offered, ...outside]],
     )
     const knownHashes = new Set(known.map((row) => row.change_hash))
+    const missing = outside.filter((dep) => !knownHashes.has(dep))
     const fresh = [...new Map(changes.filter((change) => !knownHashes.has(change.hash)).map((change) => [change.hash, change])).values()]
     if (!fresh.length) {
       await client.query('COMMIT')
-      return { status: 'recorded', key, kind, inserted: 0 }
+      return { status: 'recorded', key, kind, inserted: 0, missing }
     }
     const count = Number(held[0]?.count ?? 0) + fresh.length
     const bytes = Number(held[0]?.bytes ?? 0) + fresh.reduce((sum, change) => sum + change.bytes.byteLength, 0)
@@ -613,7 +692,7 @@ export async function recordFencedChanges(
       [key.landscapeId, key.versionId, documentId],
     )
     await client.query('COMMIT')
-    return { status: 'recorded', key, kind, inserted: fresh.length }
+    return { status: 'recorded', key, kind, inserted: fresh.length, missing }
   } catch (error) {
     // A connection whose ROLLBACK fails is not handed back to the pool.
     const rolledBack = await client.query('ROLLBACK').then(() => true, () => false)
@@ -623,6 +702,19 @@ export async function recordFencedChanges(
   } finally {
     if (!released) client.release()
   }
+}
+
+/** Which of these changes are not stored for the document. */
+export async function notStored(
+  db: Queryable, key: WorkspaceKey, documentId: string, hashes: readonly string[],
+): Promise<string[]> {
+  const { rows } = await db.query<{ change_hash: string }>(
+    `SELECT change_hash FROM read_model_fenced_changes
+      WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3 AND change_hash = ANY($4::text[])`,
+    [key.landscapeId, key.versionId, documentId, [...hashes]],
+  )
+  const stored = new Set(rows.map((row) => row.change_hash))
+  return hashes.filter((hash) => !stored.has(hash))
 }
 
 export async function readFencedDocument(
@@ -752,9 +844,18 @@ export const FENCED_RECORD_ATTEMPTS = 3
  * permission lookup, a record that failed {@link FENCED_RECORD_ATTEMPTS}
  * times) therefore makes the writer RECONNECT (`onUnrecorded`, production:
  * the socket closed with 1013): a new session resends everything after the
- * heads the server acknowledged — all of them. The size and per-document
+ * heads the server acknowledged, but for what the server's filter hides (the
+ * gap below). The size and per-document
  * bounds refuse PERMANENTLY instead (a reconnect would loop): logged, and the
- * write stays where it was before this module, unacknowledged.
+ * write stays where it was before this module, unacknowledged. What cannot be
+ * decoded makes the writer reconnect too, at most once a minute for one writer
+ * and document (the same bytes may come back); in between it is logged, and
+ * offered again when the client starts its sync over on its own.
+ *
+ * A set recorded with a GAP (a dependency, or a head the writer announces with
+ * it, neither stored nor in the server's copy) makes the server ask the writer for the rest (`requestResend`), in the
+ * same session, also when the set itself was already stored: a gap left by an
+ * earlier session, or by a build that never asked, is closed the same way.
  */
 export function buildFencedChangeForwarder(options: {
   pool: Pool
@@ -764,13 +865,19 @@ export function buildFencedChangeForwarder(options: {
   /** Told after changes were recorded, to schedule the forward. */
   onRecorded: (key: WorkspaceKey, documentId: string) => void
   /** Told when a set could not be recorded for a transient reason: the writer
-   * must start a new sync session (it resends the whole unacknowledged set). */
+   * must start a new sync session (it resends what it holds after the server's heads). */
   onUnrecorded?: (peerId: string, documentId: string, reason: string) => void
   /** The server's resident copy of the document, when it has one: a change
    * it already holds (the baseline's own history, which a document chunk
    * carries whole) is not stored. Absent: everything decoded is offered to
    * the record, which dedupes by hash and is bounded per document. */
   serverDoc?: (documentId: string) => A.Doc<unknown> | undefined
+  /** The server's copy, loaded when it is not resident: only to tell a gap from
+   * a dependency on the baseline itself. After the record, off its slot. */
+  loadServerDoc?: (documentId: string) => Promise<A.Doc<unknown> | undefined>
+  /** Send this writer {@link resendRequest} of `doc`. False: not sent (its
+   * socket is closing), and its next session closes the gap. */
+  requestResend?: (peerId: string, documentId: string, doc: A.Doc<unknown>) => boolean
   log?: (line: Record<string, unknown>) => void
   /** Injectable for tests: the pause before a record is retried. */
   retryDelayMs?: number
@@ -778,6 +885,8 @@ export function buildFencedChangeForwarder(options: {
   const log = options.log ?? ((line) => console.warn(JSON.stringify(line)))
   const retryDelayMs = options.retryDelayMs ?? 250
   let inFlight = 0
+  /** The records under way, per writer and document. */
+  const underWay = new Map<string, Set<Promise<void>>>()
   const loggedAt = new Map<string, number>()
   const throttled = (key: string): boolean => {
     const now = Date.now()
@@ -786,17 +895,73 @@ export function buildFencedChangeForwarder(options: {
     loggedAt.set(key, now)
     return true
   }
-  const unrecorded = (message: FencedMessage, reason: string, extra: Record<string, unknown> = {}) => {
+  /** Apart from the log's throttle, whose map is cleared when it is full: that
+   * would allow a reconnect too many. */
+  const reconnectedAt = new Map<string, number>()
+  const mayReconnect = (writer: string): boolean => {
+    const now = Date.now()
+    if (reconnectedAt.size > 1_000) for (const [key, at] of reconnectedAt) if (now - at >= 60_000) reconnectedAt.delete(key)
+    if (now - (reconnectedAt.get(writer) ?? 0) < 60_000) return false
+    reconnectedAt.set(writer, now)
+    return true
+  }
+  const unrecorded = (message: FencedMessage, reason: string, extra: Record<string, unknown> = {}, reconnect = true) => {
     log({ event: 'sync.baseline_fence.forward_unrecorded', documentId: message.documentId, peerId: message.peerId, reason, ...extra })
+    if (!reconnect) return
     try {
       options.onUnrecorded?.(message.peerId, message.documentId, reason)
     } catch (error) {
       log({ event: 'sync.baseline_fence.forward_reconnect_failed', documentId: message.documentId, error: String((error as Error)?.message ?? error) })
     }
   }
+  const serverCopy = async (documentId: string): Promise<A.Doc<unknown> | undefined> => {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return options.serverDoc?.(documentId) ?? await options.loadServerDoc?.(documentId)
+      } catch (error) {
+        // Tried again here: a later edit depends on the set just stored, not
+        // on what it lacks, so nothing else asks before the next session.
+        if (attempt >= FENCED_RECORD_ATTEMPTS) throw error
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs))
+      }
+    }
+  }
+  /** Never throws: the set IS recorded, so no fault here may reconnect. */
+  const closeGap = async (
+    key: WorkspaceKey, message: FencedMessage, dependencies: readonly string[], earlier: ReadonlyArray<Promise<void>>,
+  ): Promise<void> => {
+    const beyond = (doc: A.Doc<unknown> | undefined, hashes: readonly string[]) => (
+      doc ? hashes.filter((hash) => !A.hasHeads(doc, [hash])) : hashes
+    )
+    try {
+      let missing = beyond(options.serverDoc?.(message.documentId), dependencies)
+      if (!missing.length) return
+      // Messages of one writer are recorded concurrently, and a change is sent
+      // after its dependencies: those may still be on their way to the store.
+      await Promise.all(earlier)
+      missing = await notStored(options.pool, key, message.documentId, missing)
+      if (!missing.length) return
+      const doc = await serverCopy(message.documentId)
+      missing = beyond(doc, missing)
+      if (!missing.length) return
+      const sent = doc ? (options.requestResend?.(message.peerId, message.documentId, doc) ?? false) : false
+      if (!throttled(`gap/${sent}/${message.peerId}/${message.documentId}`)) return
+      log({
+        event: 'sync.baseline_fence.forward_gap', documentId: message.documentId, peerId: message.peerId,
+        missing: missing.length, serverCopy: Boolean(doc), resendRequested: sent,
+      })
+    } catch (error) {
+      if (!throttled(`gap-fault/${message.documentId}`)) return
+      log({
+        event: 'sync.baseline_fence.forward_gap_failed', documentId: message.documentId, peerId: message.peerId,
+        error: String((error as Error)?.message ?? error),
+      })
+    }
+  }
   return (message) => {
-    const size = message.data?.byteLength ?? 0
-    if (!size) return
+    const { data } = message
+    const size = data?.byteLength ?? 0
+    if (!data || !size) return
     if (size > FENCED_MESSAGE_BYTES_CAP) {
       if (throttled(`too-large/${message.documentId}`)) {
         log({ event: 'sync.baseline_fence.forward_too_large', documentId: message.documentId, peerId: message.peerId, bytes: size })
@@ -808,7 +973,11 @@ export function buildFencedChangeForwarder(options: {
       return
     }
     inFlight += 1
-    void (async () => {
+    const writer = `${message.peerId}/${message.documentId}`
+    const records = underWay.get(writer) ?? new Set()
+    const earlier = [...records]
+    // Never rejects: every fault inside is handled there.
+    const record = (async () => {
       try {
         let allowed: boolean
         try {
@@ -825,7 +994,12 @@ export function buildFencedChangeForwarder(options: {
         }
         // The decode on a later turn, never inside the gate's synchronous call.
         await new Promise<void>((resolve) => setImmediate(resolve))
-        let changes = decodeFencedChanges(changesOfSyncMessage(message.data))
+        const decoded = decodeFencedMessage(data)
+        if (decoded.unreadable) {
+          const reconnect = mayReconnect(writer)
+          unrecorded(message, 'unreadable', { unreadable: decoded.unreadable, read: decoded.changes.length, bytes: size, reconnect }, reconnect)
+        }
+        let changes = decoded.changes
         let resident: A.Doc<unknown> | undefined
         try {
           resident = options.serverDoc?.(message.documentId)
@@ -856,6 +1030,12 @@ export function buildFencedChangeForwarder(options: {
           return
         }
         if (outcome.status === 'recorded') {
+          // Detached, before the forward is scheduled: a throw there is a
+          // fault of its own, and the gap must be asked for all the same.
+          const sentNow = new Set(decoded.changes.map((change) => change.hash))
+          const announced = decoded.heads.filter((hash) => !sentNow.has(hash))
+          const wanted = [...new Set([...outcome.missing, ...announced])]
+          if (wanted.length) void closeGap(outcome.key, message, wanted, earlier)
           if (outcome.inserted > 0) options.onRecorded(outcome.key, message.documentId)
           return
         }
@@ -881,5 +1061,11 @@ export function buildFencedChangeForwarder(options: {
         inFlight -= 1
       }
     })()
+    records.add(record)
+    underWay.set(writer, records)
+    void record.finally(() => {
+      records.delete(record)
+      if (!records.size && underWay.get(writer) === records) underWay.delete(writer)
+    })
   }
 }

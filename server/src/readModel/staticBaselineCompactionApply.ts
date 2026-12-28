@@ -30,6 +30,7 @@ import { buildEpochDocument, copyTypedValue, detachTypedValue, writeDetachedType
 import { readMetaUrls, withMetaUrlView, writeMetaUrls } from '../modelMetaUrls.js'
 import { createClaimedDocumentFromBinary } from '../rbac/docScope.js'
 import { EpochRollStuck, modelEpochLockKey, recoverModelEpoch, rollModelEpoch, type RollResult } from './modelEpochRoll.js'
+import { repairBeforeFold } from '../maintenance/duplicateShardRepair.js'
 import { modelEpochForwardPending, storageDurableHeads, type FencedTransaction } from './modelEpochStore.js'
 import { staticEpochRollPorts, staticEpochWork, type StaticEpochOptions } from './staticModelEpoch.js'
 import type { OverlayCollection } from './overlayHistoryProtocol.js'
@@ -454,6 +455,7 @@ export async function applyStaticBaselineCompaction(options: StaticCompactionApp
       outcome = foldAnswer?.outcome ?? 'nothing-to-compact'
       reason = foldAnswer?.reason ?? 'no interrupted fold to finish'
     } else {
+      await repairDuplicates()
       const plan = await reportStaticBaselineCompaction(planOptions)
       result.plan = plan
       if (plan.outcome !== 'planned' || plan.digest !== pre.digest || plan.baselineVerdict !== 'complete') {
@@ -478,7 +480,46 @@ export async function applyStaticBaselineCompaction(options: StaticCompactionApp
     return done(outcome, reason)
   }
 
-  /** a roll the root does not agree with (`EpochRollStuck`: the root
+  /**
+   * The fold keeps one copy of each entity in the bases. What a user
+   * typed in another one, on a workspace promoted since, joins the write head or
+   * is offered BEFORE it, or nothing is folded. In the live repo, as step 7: the
+   * shards are opened only when the ModelMeta lists a base after a segment, and
+   * those this opened are released, the ModelMeta by the fold.
+   */
+  async function repairDuplicates(): Promise<void> {
+    const fence = options.staticFence()
+    if (!fence) throw new Refused('not-owned', 'this cell does not hold the workspace')
+    const rootUrl = (await db.query<{ root_url: string | null }>(
+      'SELECT root_url FROM versions WHERE landscape_id = $1 AND id = $2', [key.landscapeId, key.versionId])).rows[0]?.root_url
+    if (!rootUrl) throw new Refused('plan-moved', 'the workspace lost its root')
+    const resident = new Set(Object.keys(cachedHandles(options.repo)))
+    const opened = new Set<string>()
+    const client = await db.connect()
+    let broken: Error | undefined
+    try {
+      const report = await repairBeforeFold({
+        repo: options.repo, rootUrl, workspace: key, db, fenced: fence(client), mayWrite: () => options.staticFence() !== null, opened,
+      })
+      if (report.unread.length > 0) throw new Error(`documents with a part missing: ${report.unread.join(', ')}`)
+      if (report.merged + report.offered > 0) log(`[static-baseline-compaction] duplicates repaired: ${JSON.stringify(report)}`)
+    } catch (error) {
+      // Perhaps still in its transaction: destroyed, not given back.
+      broken = error instanceof Error ? error : new Error(String(error))
+      throw new Refused('contended', `duplicate_repair_pending: ${broken.message}`)
+    } finally {
+      client.release(broken)
+      const handles = cachedHandles(options.repo)
+      const root = handles[metaDocumentIdOf(rootUrl) as DocumentId]?.doc() as Record<string, unknown> | undefined
+      const metaId = metaDocumentIdOf(root?.modelMetaUrl)
+      const made = [...opened].filter((id) => !resident.has(id)).flatMap((id) => handles[id as DocumentId] ?? [])
+      // The ModelMeta is kept for the fold, which gives it back.
+      foldMeta = made.filter((handle) => handle.documentId === metaId).map((handle) => ({ handle, wasResident: false }))[0] ?? null
+      await releaseAll(made.filter((handle) => handle.documentId !== metaId))
+    }
+  }
+
+  /** A roll the root does not agree with (`EpochRollStuck`: the root
    * names neither the predecessor nor the new meta, or not the published
    * one) fails the pass on every attempt, and R0 runs before the fold, so
    * this workspace's folds wait too. Never silent (silent-failures.md): an
@@ -659,7 +700,7 @@ export async function applyStaticBaselineCompaction(options: StaticCompactionApp
     // for a state of 48 k ops. Step 7
     // changes it there anyway; the locks held keep its lists still. Released
     // after when this pass made it resident.
-    const metaWasResident = cachedHandles(options.repo)[metaId as DocumentId] !== undefined
+    const metaWasResident = !foldMeta && cachedHandles(options.repo)[metaId as DocumentId] !== undefined
     const metaHandle = await findReadyDocument<Record<string, unknown>>(options.repo, urlOf(metaId), options.resolveTimeoutMs ?? 60_000)
     foldMeta = { handle: metaHandle as DocHandle<unknown>, wasResident: metaWasResident }
     const meta = withMetaUrlView(A.toJS(metaHandle.doc() as A.Doc<Record<string, unknown>>)) as Record<string, unknown>

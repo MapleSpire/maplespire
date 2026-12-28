@@ -171,6 +171,7 @@ export function techIconTexture(
   shape: { icon?: string; iconAssignment?: ShapeIconAssignment },
   onReady?: () => void,
   resolvedTheme: 'light' | 'dark' = 'light',
+  tile = false,
 ): THREE.CanvasTexture | null {
   const iconName = shape.iconAssignment?.displayName ?? shape.icon ?? ''
   const artwork = shapeIconArtwork(shape)
@@ -182,7 +183,7 @@ export function techIconTexture(
     abbr: iconName.length <= 2 ? iconName.toUpperCase() : iconName.slice(0, 1).toUpperCase(),
   }
   if (!iconName) return null
-  const cacheKey = `${resolvedTheme}:${iconName}:${iconLightPath ?? ''}:${iconDarkPath ?? ''}`
+  const cacheKey = `${tile ? 'tile:' : ''}${resolvedTheme}:${iconName}:${iconLightPath ?? ''}:${iconDarkPath ?? ''}`
   const cached = techTextureCache.get(cacheKey)
   if (cached) return cached
 
@@ -220,8 +221,14 @@ export function techIconTexture(
       ctx.beginPath()
       ctx.roundRect(0, 0, size, size, size * 0.2) // the 2D 4px@20px clip, scaled
       ctx.clip()
+      // A blue or transparent logo needs a light inset on a blue roof.
+      const inset = tile ? size * .09 : 0
+      if (tile) {
+        ctx.fillStyle = '#f5fbff'
+        ctx.fillRect(0, 0, size, size)
+      }
       // Aspect-fit, as the 2D renderTechnologyIcon: never stretch a wide logo.
-      const fit = containIconRect(img.naturalWidth, img.naturalHeight, 0, 0, size)
+      const fit = containIconRect(img.naturalWidth, img.naturalHeight, inset, inset, size - 2 * inset)
       ctx.drawImage(img, fit.x, fit.y, fit.width, fit.height)
       ctx.restore()
       tex.needsUpdate = true

@@ -23,10 +23,14 @@ import {
   personPathD,
   personTextBox,
 } from '../../canvas/personShape'
+import { ARROW_SIZE, arrowheadPoints, dashPattern, pathBounds, plainConnectionColors } from '../../canvas/connectionStroke'
+import { LABEL_FONT_SIZE, LABEL_LINE_HEIGHT, LABEL_PADDING_Y, labelBox, labelSize } from '../../canvas/connectionLabelLayout'
+import { legibleInk } from '../../canvas/legibleInk'
 import {
   DESCRIPTION_TO_TYPE_BADGE_GAP,
   TYPE_BADGE_BOTTOM_INSET,
   TYPE_BADGE_HEIGHT,
+  descriptionTopOffset,
 } from '../../canvas/objectContentLayout'
 import { legendSize, legendSvgFragment, type LegendModel } from './legend'
 import { objectTypeBadgeLabel } from '../objectTypeBadge'
@@ -215,7 +219,14 @@ export function renderExportSvg(
   const font = (size: number, weight: number, color: string, anchor: 'middle' | 'start' = 'middle') =>
     `font-family="${esc(fontFamily)}" font-size="${size}" font-weight="${weight}" fill="${color}" text-anchor="${anchor}"`
 
-  // ── Bounds: objects + group boxes + slack for connection labels ──────────────
+  // ── Bounds: objects + group boxes + connections with their labels ────────────
+  const connById = new Map(scene.connections.map((c) => [c.id, c]))
+  const labels = scene.connectionGeoms.flatMap((cg) => {
+    const label = cg.segments.length > 0 && connById.get(cg.id)?.label
+    if (!label || !cg.labelAt) return []
+    const size = labelSize(label, (line) => measure(line, LABEL_FONT_SIZE, 400))
+    return [{ lines: label.split('\n'), at: cg.labelAt, box: labelBox(cg.labelAt, size) }]
+  })
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
   const include = (x: number, y: number, w: number, h: number) => {
     minX = Math.min(minX, x); minY = Math.min(minY, y)
@@ -224,11 +235,11 @@ export function renderExportSvg(
   for (const o of scene.objects) include(o.position.x, o.position.y, o.size.width, o.size.height)
   for (const g of scene.groups) include(g.bounds.x, g.bounds.y, g.bounds.width, g.bounds.height)
   for (const cg of scene.connectionGeoms) {
-    for (const s of cg.segments) {
-      include(Math.min(s.x0, s.x1), Math.min(s.y0, s.y1), Math.abs(s.x1 - s.x0), Math.abs(s.y1 - s.y0))
-    }
-    if (cg.labelAt) include(cg.labelAt.x - 60, cg.labelAt.y - 14, 120, 28)
+    if (cg.segments.length === 0) continue
+    const b = pathBounds(cg.segments)
+    include(b.x, b.y, b.width, b.height)
   }
+  for (const { box } of labels) include(box.x, box.y, box.width, box.height)
   if (!Number.isFinite(minX)) { minX = 0; minY = 0; maxX = 400; maxY = 300 }
   const pad = 48
   const W = Math.round(maxX - minX + pad * 2)
@@ -275,9 +286,13 @@ export function renderExportSvg(
     const isParentWrapper = !!group.parentObjectId
     const fill = isParentWrapper ? skin.groups.parentWrapperFill : (group.color || skin.groups.parentWrapperFill)
     const fillOpacity = isParentWrapper ? 1 : group.fillTransparent ? 0 : group.fillOpacity ?? skin.groups.standardFillAlpha
-    const stroke = group.borderColor || group.color || skin.groups.label
+    // The canvas's own border (CanvasEngine.renderGroup): a model-level frame takes the
+    // theme's colour, never the group's, and a chosen colour is drawn opaque.
+    const stroke = isParentWrapper ? skin.groups.navColor : group.borderColor || group.color || skin.groups.navColor
+    const strokeOpacity = isParentWrapper || group.borderColor || group.color ? 1 : skin.groups.standardStrokeAlpha
+    const strokeWidth = isParentWrapper ? 1 : group.borderWidth || 1
     parts.push(
-      `<rect x="${tx(b.x)}" y="${ty(b.y)}" width="${n(b.width)}" height="${n(b.height)}" rx="12" fill="${fill}" fill-opacity="${n(fillOpacity)}" stroke="${stroke}" stroke-opacity="${n(skin.groups.standardStrokeAlpha)}" stroke-width="1.5"${isParentWrapper ? '' : ' stroke-dasharray="6 4"'}/>`,
+      `<rect x="${tx(b.x)}" y="${ty(b.y)}" width="${n(b.width)}" height="${n(b.height)}" rx="12" fill="${fill}" fill-opacity="${n(fillOpacity)}" stroke="${stroke}" stroke-opacity="${n(strokeOpacity)}" stroke-width="${n(strokeWidth)}"${isParentWrapper ? '' : ' stroke-dasharray="6 4"'}/>`,
     )
     if (isParentWrapper) {
       // Centered identity stack in the reserved header band (title → type → description).
@@ -302,50 +317,36 @@ export function renderExportSvg(
   }
 
   // ── Connections: the engine's exact cubic segments ───────────────────────────
-  const connById = new Map(scene.connections.map((c) => [c.id, c]))
   for (const cg of scene.connectionGeoms) {
     const conn = connById.get(cg.id)
     if (!conn || cg.segments.length === 0) continue
-    const color = conn.kind === 'lower' ? skin.connections.lower : skin.connections.normal
-    const dash = conn.type === 'dashed' ? ' stroke-dasharray="6 4"' : conn.type === 'dotted' ? ' stroke-dasharray="2 3"' : ''
+    const color = conn.kind === 'lower' ? skin.connections.lower : plainConnectionColors(skin)[0]
+    const pattern = dashPattern(conn.type)
+    const dash = pattern.length ? ` stroke-dasharray="${pattern.join(' ')}"` : ''
     const first = cg.segments[0]
     const d =
       `M ${tx(first.x0)} ${ty(first.y0)} ` +
       cg.segments.map((s) => `C ${tx(s.cp1x)} ${ty(s.cp1y)} ${tx(s.cp2x)} ${ty(s.cp2y)} ${tx(s.x1)} ${ty(s.y1)}`).join(' ')
     parts.push(`<path d="${d}" fill="none" stroke="${color}" stroke-width="${skin.connections.strokeWidth}"${dash}/>`)
 
-    // Arrowhead oriented by the approach direction (preTip → tip).
-    const angle = Math.atan2(cg.toEdge.y - cg.preTip.y, cg.toEdge.x - cg.preTip.x)
-    const aLen = 9
-    const aHalf = 3.5
-    const tipX = cg.toEdge.x, tipY = cg.toEdge.y
-    const bx = tipX - aLen * Math.cos(angle), by = tipY - aLen * Math.sin(angle)
-    const p1x = bx + aHalf * Math.sin(angle), p1y = by - aHalf * Math.cos(angle)
-    const p2x = bx - aHalf * Math.sin(angle), p2y = by + aHalf * Math.cos(angle)
-    parts.push(
-      `<path d="M ${tx(tipX)} ${ty(tipY)} L ${tx(p1x)} ${ty(p1y)} L ${tx(p2x)} ${ty(p2y)} Z" fill="${color}"/>`,
-    )
+    // The canvas's arrowhead, along the end of the curve.
+    const last = cg.segments[cg.segments.length - 1]
+    const angle = Math.atan2(cg.toEdge.y - last.cp2y, cg.toEdge.x - last.cp2x)
+    const head = arrowheadPoints(cg.toEdge.x, cg.toEdge.y, angle, ARROW_SIZE)
+    parts.push(`<path d="M ${head.map(([hx, hy]) => `${tx(hx)} ${ty(hy)}`).join(' L ')} Z" fill="${color}"/>`)
     // Always-on source-anchor dot.
     parts.push(`<circle cx="${tx(cg.fromEdge.x)}" cy="${ty(cg.fromEdge.y)}" r="3.5" fill="${color}"/>`)
-
-    if (conn.label && cg.labelAt) {
-      const lines = conn.label.split('\n')
-      const lineH = 12
-      const padX = 8, padY = 4
-      const textW = Math.max(...lines.map((l) => measure(l, 10, 400)))
-      const w = textW + padX * 2
-      const h = lines.length * lineH + padY * 2
-      const lx = cg.labelAt.x - w / 2
-      const lyTop = cg.labelAt.y - h / 2
+  }
+  // Labels after every line, as on the canvas: a line written later would cross one out.
+  for (const { lines, at, box } of labels) {
+    parts.push(
+      `<rect x="${tx(box.x)}" y="${ty(box.y)}" width="${n(box.width)}" height="${n(box.height)}" rx="4" fill="${skin.connections.labelBg}" stroke="${skin.connections.labelStroke}"/>`,
+    )
+    lines.forEach((line, i) => {
       parts.push(
-        `<rect x="${tx(lx)}" y="${ty(lyTop)}" width="${n(w)}" height="${n(h)}" rx="4" fill="${skin.connections.labelBg}" stroke="${skin.connections.labelStroke}"/>`,
+        `<text x="${tx(at.x)}" y="${ty(box.y + LABEL_PADDING_Y + LABEL_LINE_HEIGHT / 2 + i * LABEL_LINE_HEIGHT + 3.5)}" ${font(LABEL_FONT_SIZE, 400, skin.connections.labelText)}>${esc(line)}</text>`,
       )
-      lines.forEach((line, i) => {
-        parts.push(
-          `<text x="${tx(cg.labelAt!.x)}" y="${ty(lyTop + padY + lineH / 2 + i * lineH + 3.5)}" ${font(10, 400, skin.connections.labelText)}>${esc(line)}</text>`,
-        )
-      })
-    }
+    })
   }
 
   // ── Nodes (CanvasEngine.renderObject's layout recipe) ────────────────────────
@@ -416,7 +417,7 @@ export function renderExportSvg(
       } else {
         const letter = o.type === 'system' ? 'S' : o.type === 'app' ? 'A' : 'C'
         parts.push(`<circle cx="${tx(cx)}" cy="${ty(iconY)}" r="10" fill="${iconColor}"/>`)
-        parts.push(`<text x="${tx(cx)}" y="${ty(iconY + 3.5)}" ${font(10, 700, skin.connections.labelBg)}>${letter}</text>`)
+        parts.push(`<text x="${tx(cx)}" y="${ty(iconY + 3.5)}" ${font(10, 700, legibleInk([skin.connections.labelBg, fill], iconColor, fill, 3))}>${letter}</text>`)
       }
     }
 
@@ -429,22 +430,34 @@ export function renderExportSvg(
     while (titleSize > titleMin && measure(o.name, titleSize, 600) > textMaxWidth) titleSize -= 0.5
     const title = truncate(o.name, textMaxWidth, titleSize, 600, measure)
     const description = objectShortDescription(o)
-    // A person's text block is centred in its body, under the head.
-    const contentTop = person
-      ? personContentTop({
-          width: w,
-          height: h,
-          descriptionLines: description ? wrapText(description, textMaxWidth, 11, measure).length : 0,
-          titleSize: titleBase,
-        })
-      : 0
+    const badgeY = y + h - TYPE_BADGE_HEIGHT - TYPE_BADGE_BOTTOM_INSET
+    const layoutFor = (titleRoom: number) => {
+      // A person's text block is centred in its body, under the head.
+      const contentTop = person
+        ? personContentTop({
+            width: w,
+            height: h,
+            descriptionLines: description ? wrapText(description, textMaxWidth, 11, measure).length : 0,
+            titleSize: description ? titleRoom : titleBase,
+          })
+        : 0
+      const descriptionTopY = y + descriptionTopOffset(titleRoom) + contentTop
+      const available = Math.max(0, badgeY - DESCRIPTION_TO_TYPE_BADGE_GAP - descriptionTopY)
+      const maxLines = available < 9 ? 0 : Math.max(1, Math.floor(available / (9 * 1.15)))
+      return { contentTop, descriptionTopY, available, maxLines }
+    }
+    // Room for the title as it is drawn, unless that costs a line of the
+    // description (CanvasEngine.getObjectTextLayout).
+    let layout = layoutFor(titleSize)
+    if (description && wrapText(description, textMaxWidth, 9, measure).length > layout.maxLines) {
+      const tighter = layoutFor(0)
+      if (tighter.maxLines > layout.maxLines) layout = tighter
+    }
+    const { contentTop, descriptionTopY, available, maxLines } = layout
     parts.push(`<text x="${tx(cx)}" y="${ty(y + 38 + contentTop + titleSize * 0.8)}" ${font(titleSize, 600, textColor)}>${esc(title)}</text>`)
 
     // Description — the canvas's vertical fit: try 11px down to 9px until the
     // wrapped block fits above the badge, else truncate to the lines that do.
-    const badgeY = y + h - TYPE_BADGE_HEIGHT - TYPE_BADGE_BOTTOM_INSET
-    const descriptionTopY = y + 54 + contentTop
-    const available = Math.max(0, badgeY - DESCRIPTION_TO_TYPE_BADGE_GAP - descriptionTopY)
     if (description && available >= 9) {
       const descColor = isExternal ? objSkin.descriptionExternal : objSkin.description
       let descSize = 9
@@ -459,7 +472,6 @@ export function renderExportSvg(
       }
       if (!lines) {
         lines = wrapText(description, textMaxWidth, descSize, measure)
-        const maxLines = Math.max(1, Math.floor(available / (descSize * 1.15)))
         if (lines.length > maxLines) {
           lines = lines.slice(0, maxLines)
           lines[lines.length - 1] = truncate(lines[lines.length - 1] + '…', textMaxWidth, descSize, 400, measure)
@@ -481,7 +493,7 @@ export function renderExportSvg(
       `<rect x="${tx(badgeX)}" y="${ty(badgeY)}" width="${n(badgeW)}" height="${TYPE_BADGE_HEIGHT}" rx="4" fill="${objSkin.badgeBg}"/>`,
     )
     parts.push(
-      `<text x="${tx(cx)}" y="${ty(badgeY + TYPE_BADGE_HEIGHT / 2 + 3)}" ${font(9, 500, objSkin.badgeText)}>${esc(badgeText)}</text>`,
+      `<text x="${tx(cx)}" y="${ty(badgeY + TYPE_BADGE_HEIGHT / 2 + 3)}" ${font(9, 500, legibleInk([objSkin.badgeText, textColor], objSkin.badgeBg, fill, 4.5))}>${esc(badgeText)}</text>`,
     )
     parts.push('</g>')
   }

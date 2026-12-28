@@ -30,7 +30,7 @@ const API_BASE = process.env.E2E_BOOT_API ?? 'http://localhost:3002'
 const NETFLIX = 're-netflix-sys'
 
 // English copy + a viewport wide enough for the table's "In diagrams" column
-// (hidden below 1360px).
+// (hidden when the open panels leave less than 980px).
 test.use({ locale: 'en-US', viewport: { width: 1600, height: 950 } })
 
 async function serverTruth(page: import('@playwright/test').Page, id: string) {

@@ -43,7 +43,7 @@ import { openBootstrapScope } from '../bootstrapScope.js'
 import { createSparseDraftRoot } from '../draft/sparse.js'
 import { PerformanceSeedPlan } from '../performanceSeed/generator.js'
 import { TEST_PERFORMANCE_SEED_SCALE } from '../performanceSeed/types.js'
-import { createPerformanceWorkspaceRoot } from '../performanceSeed/workspace.js'
+import { createSeededWorkspaceRoot } from '../testing/seededWorkspace.js'
 import { materializePerformanceReadModel, performanceWorkspaceTransportDocuments } from '../performanceSeed/readModel.js'
 import { fsckWorkspace } from './workspaceFsck.js'
 import { promoteSummaryWorkspace } from './promoteSummaryWorkspace.js'
@@ -215,15 +215,41 @@ describe.skipIf(!TEST_DATABASE_URL)('migrating summary workspaces into the serve
       reloadDescriptors(): Promise<void>
       recoverChangedDocuments(): Promise<void>
       maybeScheduleRegistryHeadRotation(): Promise<void>
+      descriptors: Map<string, Record<string, unknown>>
+      docRuns: Map<string, { running: boolean; timer?: unknown; handle?: DocHandle<unknown>; run?: Promise<void> }>
+      workspaceTails: Map<string, Promise<void>>
+      trigger(descriptor: Record<string, unknown>, handle: DocHandle<unknown>, immediate: boolean): Promise<void> | undefined
+    }
+    /** Until the projector has nothing left to do by itself: runs now the passes
+     * it armed for later, waits for those in flight and for the workspace's
+     * tail. The queue is read only then: a ModelMeta pass acknowledges its own
+     * row BEFORE it enrols the inboxes it declares, so a queue read during that
+     * pass is empty while an inbox is still to be folded. */
+    const finishPasses = async (): Promise<void> => {
+      for (;;) {
+        const owed = [...internal.docRuns].filter(([, run]) => run.running || run.timer)
+        const tails = [...internal.workspaceTails.values()]
+        for (const [documentId, run] of owed) {
+          const descriptor = internal.descriptors.get(documentId)
+          if (run.running) await run.run
+          else if (descriptor && run.handle) await internal.trigger(descriptor, run.handle, true)
+        }
+        await Promise.all(tails)
+        await repo.flush()
+        const moved = [...internal.workspaceTails.values()].some((tail) => !tails.includes(tail))
+        if (!owed.length && !moved) return
+        if (Date.now() > deadline) throw new Error(`the projector is still busy with ${key.landscapeId}`)
+        await new Promise((resolve) => setImmediate(resolve)) // timers run between two rounds
+      }
     }
     // A server from before the server-owned registry's rotation: it projects, never rotates.
     if (options.olderServer) internal.maybeScheduleRegistryHeadRotation = async () => undefined
+    const deadline = Date.now() + 30_000
     try {
-      const deadline = Date.now() + 30_000
       for (;;) {
         await internal.reloadDescriptors()
         await internal.recoverChangedDocuments()
-        await new Promise((resolve) => setTimeout(resolve, 150))
+        await finishPasses()
         const { rows } = await db.pool.query<{ n: string }>(
           `SELECT (SELECT count(*) FROM read_model_static_document_queue
                     WHERE landscape_id = $1 AND version_id = $2 AND revision > projected_revision)
@@ -233,6 +259,7 @@ describe.skipIf(!TEST_DATABASE_URL)('migrating summary workspaces into the serve
         )
         if (Number(rows[0].n) === 0) break
         if (Date.now() > deadline) throw new Error(`the projector did not drain ${key.landscapeId}: ${rows[0].n} owed`)
+        await new Promise((resolve) => setTimeout(resolve, 25))
       }
     } finally {
       await projector.stop()
@@ -760,7 +787,7 @@ describe.skipIf(!TEST_DATABASE_URL)('migrating summary workspaces into the serve
       teamIds: Array.from({ length: TEST_PERFORMANCE_SEED_SCALE.teams }, (_, index) => `team-${index}`),
       seed: 11,
     })
-    const fixture = await createPerformanceWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
+    const fixture = await createSeededWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
     await db.pool.query('INSERT INTO versions (landscape_id, id, root_url) VALUES ($1, $2, $3)', [key.landscapeId, key.versionId, fixture.rootUrl])
     // The seed's own claim batch (`provision.ts`): every document it made.
     for (const url of fixture.documentUrls) await claim(key, idOf(url))

@@ -57,6 +57,7 @@ import {
 import { currentWorkspaceRef, subscribeWorkspaceRef, workspaceRefKey } from '../lib/automerge/workspace'
 import { durabilityKvStore } from '../lib/automerge/durabilityNamespace'
 import { executePlan, planApply, selectionOnDiagram, type Direction } from '../lib/history/applyDiff'
+import { offWindowShape } from '../lib/history/offWindowShapes'
 import type { ModelDiff } from '../lib/history/modelDiff'
 import { undoHistory, type ApplyOutcome } from '../lib/history/undoHistory'
 import type { PastePlan } from '../lib/clipboard/pastePlan'
@@ -1751,6 +1752,16 @@ function forgetRouteIntents(diagramId: string, connectionIds: Iterable<string>):
   if (typeof indexedDB !== 'undefined') schedulePersistPlacementIntents(durabilityKvStore(), workspaceKey)
 }
 
+/**
+ * The connections of the store with an end in `ids`: what leaves a diagram with
+ * them. A listed connection the store does not hold is NOT one of them.
+ * Under boot-from-server the store is a window, so that says nothing about its
+ * ends; dropped from the list, it was written as this user's removal.
+ */
+function connectionsEndingOn(connections: readonly Connection[], ids: ReadonlySet<string>): Set<string> {
+  return new Set(connections.filter(({ fromId, toId }) => ids.has(fromId) || ids.has(toId)).map(({ id }) => id))
+}
+
 export const useModelStore = create<ModelState>()(
   immer((set, get) => ({
     objects: [],
@@ -1780,7 +1791,7 @@ export const useModelStore = create<ModelState>()(
 
     applyHistoryDiff: (diff, direction, selection) => {
       const before = get()
-      const plan = planApply(diff, direction, before)
+      const plan = planApply(diff, direction, { ...before, offWindow: offWindowShape })
       if (plan.applied.size === 0) return { applied: plan.applied, skipped: plan.skipped }
       // Journal every placement the commit writes, per (diagram, layer), BEFORE
       // the commit — the same contract as a drag (`updatePlacementsBatch`).
@@ -2045,16 +2056,14 @@ export const useModelStore = create<ModelState>()(
             state.pendingDeletedConnectionIds.push(connectionId)
           }
         }
+        const leaving = connectionsEndingOn(state.connections, new Set([id]))
         state.objects = state.objects.filter((o) => o.id !== id)
         state.connections = state.connections.filter(
           (c) => c.fromId !== id && c.toId !== id
         )
         state.diagrams.forEach((d) => {
           d.objectIds = d.objectIds.filter((oid) => oid !== id)
-          d.connectionIds = d.connectionIds.filter((cid) => {
-            const conn = state.connections.find((c) => c.id === cid)
-            return conn && conn.fromId !== id && conn.toId !== id
-          })
+          d.connectionIds = d.connectionIds.filter((cid) => !leaving.has(cid))
           if (d.layouts) {
             delete d.layouts[id]
           }
@@ -2911,6 +2920,7 @@ export const useModelStore = create<ModelState>()(
           || groupIds.includes(connection.fromId)
           || groupIds.includes(connection.toId)
         const removedConnectionIds = state.connections.filter(removed).map((c) => c.id)
+        const leaving = new Set(removedConnectionIds)
         const removedModelConnectionIds = state.connections
           .filter((connection) => connection.kind !== 'lower' && removed(connection))
           .map((connection) => connection.id)
@@ -2940,11 +2950,7 @@ export const useModelStore = create<ModelState>()(
         const droppedIds = [...objectIds, ...groupIds, ...removedConnectionIds]
         state.diagrams.forEach((d) => {
           d.objectIds = d.objectIds.filter((oid) => !objectIds.includes(oid))
-          d.connectionIds = d.connectionIds.filter((cid) => {
-            if (connectionIds.includes(cid)) return false
-            const conn = state.connections.find((c) => c.id === cid)
-            return conn && !objectIds.includes(conn.fromId) && !objectIds.includes(conn.toId) && !groupIds.includes(conn.fromId) && !groupIds.includes(conn.toId)
-          })
+          d.connectionIds = d.connectionIds.filter((cid) => !connectionIds.includes(cid) && !leaving.has(cid))
           d.groupIds = d.groupIds.filter((gid) => !groupIds.includes(gid))
           for (const droppedId of droppedIds) {
             if (d.layouts) delete d.layouts[droppedId]
@@ -3218,10 +3224,8 @@ export const useModelStore = create<ModelState>()(
         const diagram = state.diagrams.find((d) => d.id === targetDiagramId)
         if (!diagram) return
         diagram.objectIds = diagram.objectIds.filter((id) => id !== objectId)
-        diagram.connectionIds = diagram.connectionIds.filter((cid) => {
-          const conn = state.connections.find((c) => c.id === cid)
-          return conn && conn.fromId !== objectId && conn.toId !== objectId
-        })
+        const leaving = connectionsEndingOn(state.connections, new Set([objectId]))
+        diagram.connectionIds = diagram.connectionIds.filter((cid) => !leaving.has(cid))
         state.selectedItems = state.selectedItems.filter((s) => !(s.type === 'object' && s.id === objectId))
       })
       get().syncLowerConnections(targetDiagramId)
@@ -3235,10 +3239,8 @@ export const useModelStore = create<ModelState>()(
         const diagram = state.diagrams.find((d) => d.id === targetDiagramId)
         if (!diagram) return
         diagram.objectIds = diagram.objectIds.filter((id) => !idSet.has(id))
-        diagram.connectionIds = diagram.connectionIds.filter((cid) => {
-          const conn = state.connections.find((c) => c.id === cid)
-          return conn && !idSet.has(conn.fromId) && !idSet.has(conn.toId)
-        })
+        const leaving = connectionsEndingOn(state.connections, idSet)
+        diagram.connectionIds = diagram.connectionIds.filter((cid) => !leaving.has(cid))
         state.selectedItems = state.selectedItems.filter((s) => !(s.type === 'object' && idSet.has(s.id)))
       })
       get().syncLowerConnections(targetDiagramId)
@@ -3283,10 +3285,9 @@ export const useModelStore = create<ModelState>()(
         // endpoint it cannot resolve — and cannot offer it either, so it becomes
         // invisible AND unreachable while still counting in every diagram total.
         // `deleteGroup` already sweeps for the same reason; this path did not.
-        diagram.connectionIds = diagram.connectionIds.filter((cid) => {
-          const conn = state.connections.find((c) => c.id === cid)
-          return conn && conn.fromId !== groupId && conn.toId !== groupId
-        })
+        // Only those the store holds: see `connectionsEndingOn`.
+        const leaving = connectionsEndingOn(state.connections, new Set([groupId]))
+        diagram.connectionIds = diagram.connectionIds.filter((cid) => !leaving.has(cid))
         state.selectedItems = state.selectedItems.filter((s) => !(s.type === 'group' && s.id === groupId))
       })
       get().syncLowerConnections(targetDiagramId)
@@ -3301,10 +3302,8 @@ export const useModelStore = create<ModelState>()(
         if (!diagram) return
         diagram.groupIds = diagram.groupIds.filter((id) => !idSet.has(id))
         // Same orphan sweep as the single-group path above.
-        diagram.connectionIds = diagram.connectionIds.filter((cid) => {
-          const conn = state.connections.find((c) => c.id === cid)
-          return conn && !idSet.has(conn.fromId) && !idSet.has(conn.toId)
-        })
+        const leaving = connectionsEndingOn(state.connections, idSet)
+        diagram.connectionIds = diagram.connectionIds.filter((cid) => !leaving.has(cid))
         state.selectedItems = state.selectedItems.filter((s) => !(s.type === 'group' && idSet.has(s.id)))
       })
       get().syncLowerConnections(targetDiagramId)

@@ -15,6 +15,7 @@
 import * as React from "react"
 import { X } from "lucide-react"
 import { useTranslation } from "react-i18next"
+import { useExitMotion } from "../../lib/motion"
 import { cn } from "../../lib/utils"
 
 export interface ModalProps {
@@ -28,6 +29,8 @@ export interface ModalProps {
   closeDisabled?: boolean
   /** Card width; defaults to the design system's standard 420px dialog. */
   maxWidthClassName?: string
+  /** Overlay classes, for a dialog that must sit above another overlay. */
+  overlayClassName?: string
   /** Optional sizing/layout hook for complex virtualized dialog bodies. */
   contentClassName?: string
   "data-testid"?: string
@@ -39,8 +42,10 @@ export interface ModalProps {
  * Small and dependency-free on purpose — it renders in place (no portal) since
  * every caller mounts it at screen level where `fixed` already wins.
  */
-export function Modal({ title, onClose, children, footer, closeDisabled = false, maxWidthClassName = "max-w-[420px]", contentClassName, ...rest }: ModalProps) {
+export function Modal({ title, onClose, children, footer, closeDisabled = false, maxWidthClassName = "max-w-[420px]", overlayClassName, contentClassName, ...rest }: ModalProps) {
   const { t } = useTranslation()
+  const overlay = React.useRef<HTMLDivElement>(null)
+  useExitMotion(overlay, "fade")
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !closeDisabled) onClose()
@@ -51,7 +56,8 @@ export function Modal({ title, onClose, children, footer, closeDisabled = false,
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-modal-backdrop px-4"
+      ref={overlay}
+      className={cn("ms-scrim fixed inset-0 z-50 flex items-center justify-center bg-modal-backdrop px-4", overlayClassName)}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !closeDisabled) onClose()
       }}
@@ -61,7 +67,7 @@ export function Modal({ title, onClose, children, footer, closeDisabled = false,
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={cn("w-full rounded-xl border border-line bg-surface-100 p-5 shadow-xl", maxWidthClassName)}
+        className={cn("ms-dialog w-full rounded-xl border border-line bg-surface-100 p-5 shadow-xl", maxWidthClassName)}
       >
         <div className="mb-4 flex items-start justify-between gap-2">
           <h2 className="text-[15px] font-semibold text-fg">{title}</h2>

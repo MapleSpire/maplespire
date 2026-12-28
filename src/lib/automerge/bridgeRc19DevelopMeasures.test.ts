@@ -514,7 +514,7 @@ const EVERYTHING = import.meta.env.MODE === 'rc19-measures'
 const measure = (title: string, body: () => Promise<void>, timeout: number): void => { if (EVERYTHING) it(title, body, timeout) }
 
 interface Seen { value: unknown; rows: unknown[] }
-/** Plays a sequence and expects what the user gets. What develop lost here
+/** Plays a sequence and expects what the user gets. What was lost here
  * before the per-record journal. */
 function wanted(title: string, { inCi }: { inCi: boolean }, play: () => Promise<Seen | Seen[]>, expected: Seen | Seen[]): void {
   if (!inCi && !EVERYTHING) return
@@ -579,7 +579,7 @@ describe('the sequences measured before the per-record journal, and what each gi
   })
 
   describe('served path (BFS), the one the shipped image uses', () => {
-    for (const { how, reload } of HOWS) wanted(`B1 and (b), served, ${how}: a field typed in V1 is kept when another one is typed in V2 before the carry ends, in V2 and in V3`, { inCi: !reload }, async () => {
+    for (const { how, reload } of HOWS) wanted(`(b), served, ${how}: a field typed in V1 is kept when another one is typed in V2 before the carry ends, in V2 and in V3`, { inCi: !reload }, async () => {
       const v1 = await onV1('served')
       goOffline()
       await typedIn(v1, { shortDescription: 'typed in V1' })
@@ -621,19 +621,19 @@ describe('the sequences measured before the per-record journal, and what each gi
       expect(await left(v3)).toEqual({ value: 'typed in V2 | known | typed in V1', rows: [], journal: ['upsert sent@default/V3'], badge: 0 })
     }, 90_000)
 
-    /** B2: Paul puts back the Z Marie deleted (`name` his). */
+    /** Paul puts back the Z Marie deleted (`name` his). */
     const paulPutsBack = async (v1: Graph, name: string) => {
       expect(deletedIn(v1, 'object'), 'her delete is in ModelMeta').toContain(ids.z)
       paulWrites(v1, ids.z, { name })
       v1.meta.change((doc: any) => { doc.deletedObjectIds.splice(doc.deletedObjectIds.indexOf(ids.z), 1) })
       await settle()
       expect(objectIn(v1, ids.z)?.name, 'Paul’s Z is in V1').toBe(name)
-      expect(shown(ids.z), 'and Marie’s tab does not show it').toBeUndefined()
+      expect(shown(ids.z)?.name, 'and Marie’s tab shows it').toBe(name)
     }
     const paulsV2 = () => knownWith((c) => { c.objects.z.name = 'Paul again'; c.connections = {}; c.diagrams.d1.connectionIds = [] })
 
-    // V1's: à inverser quand ce défaut sera corrigé.
-    for (const { how, reload } of HOWS) wanted(`B2, served, ${how}: Paul’s re-created Z is perdu in V1 after Marie’s next write, gardé in V2`, { inCi: !reload }, async () => {
+    // V1's case is fixed.
+    for (const { how, reload } of HOWS) wanted(`re-created Z, served, ${how}: Paul’s re-created Z is gardé in V1 after Marie’s next write, and in V2`, { inCi: !reload }, async () => {
       const v1 = await onV1('served')
       servers.get('V1')!.confirms = false
       await deletedInV1(v1)
@@ -645,9 +645,9 @@ describe('the sequences measured before the per-record journal, and what each gi
       await replayedIn(v2, 'V2')
       // A row may ask her about the delete: only his object is judged here.
       return [inV1, await left(v2)].map(({ value }) => ({ value, rows: [] }))
-    }, [{ value: null, rows: [] }, { value: 'Paul again | known | known', rows: [] }])
+    }, [{ value: 'Paul again | known | known', rows: [] }, { value: 'Paul again | known | known', rows: [] }])
 
-    for (const { how, reload } of HOWS) measure(`B2 with undo, served, ${how}: Paul’s Z gardé in V1 and in V2, the connection V2 lacks in a ligne`, async () => {
+    for (const { how, reload } of HOWS) measure(`re-created Z with undo, served, ${how}: Paul’s Z gardé in V1 and in V2, her delete asked about there, the connection V2 lacks in a ligne`, async () => {
       const v1 = await onV1('served')
       servers.get('V1')!.confirms = false
       await deletedInV1(v1)
@@ -655,18 +655,21 @@ describe('the sequences measured before the per-record journal, and what each gi
       expect(undo()).toBe(true)
       await until(() => expect(objectIn(v1, ids.z)?.name).toBe('Paul again'))
       await settle()
-      expect(await left(v1)).toEqual({ value: 'Paul again | known | known', rows: [], journal: SENT_V1, badge: 0 })
+      // Already back when she undoes: the undo restores the line alone,
+      // and her delete of Z waits here for the server's word, never given in this case.
+      expect(await left(v1)).toEqual({ value: 'Paul again | known | known', rows: [], journal: DELETE_V1, badge: 0 })
       await deleteControl(v1)
       goOffline()
       const v2 = await moveTo('served', 'V2', paulsV2(), { reload })
       await replayedIn(v2, 'V2')
-      expect(await left(v2)).toEqual({ value: 'Paul again | known | known', rows: [], journal: SENT_V2, badge: 0 })
+      // Kept, and that delete is asked about though undone.
+      expect(await left(v2)).toEqual({ value: 'Paul again | known | known', rows: ['delete-held'], journal: [], badge: 0 })
       // Undone in V1, never in V2: nobody can tell whose delete V2 has.
       expect(await left(v2, ids.link, 'connection')).toMatchObject({ value: null, rows: ['entity-deleted', 'diagram-member'] })
     }, 90_000)
 
-    // à inverser quand ce défaut sera corrigé.
-    for (const { how, reload } of HOWS) for (const confirmed of [true, false]) measure(`lifted tombstone, served, ${how}, delete ${confirmed ? 'confirmed: perdu in V1, gardé in V2' : 'unconfirmed: perdu in V1 and in V2'} — a lifted tombstone is written again at the next edit of anything`, async () => {
+    // V1's case is fixed.
+    for (const { how, reload } of HOWS) for (const confirmed of [true, false]) measure(`lifted tombstone, served, ${how}, delete ${confirmed ? 'confirmed: gardé in V1 and in V2' : 'unconfirmed: gardé in V1, perdu in V2'} — a lifted tombstone is not written again at the next edit of anything`, async () => {
       const v1 = await onV1('served')
       servers.get('V1')!.confirms = confirmed
       await deletedInV1(v1)
@@ -677,8 +680,8 @@ describe('the sequences measured before the per-record journal, and what each gi
       edit(ids.y, { technology: 'other' })
       await until(() => expect(objectIn(v1, ids.y).technology).toBe('other'))
       await settle()
-      expect(deletedIn(v1, 'object'), 'the tombstone is back').toEqual([ids.z])
-      expect(await left(v1)).toEqual({ value: null, rows: [], journal: confirmed ? [] : DELETE_V1, badge: 0 })
+      expect(deletedIn(v1, 'object'), 'the tombstone stays lifted').toEqual([])
+      expect(await left(v1)).toEqual({ value: 'Z | known | known', rows: [], journal: confirmed ? [] : DELETE_V1, badge: 0 })
       await deleteControl(v1)
       goOffline()
       const v2 = await moveTo('served', 'V2', known(), { reload })
@@ -688,7 +691,7 @@ describe('the sequences measured before the per-record journal, and what each gi
         : { value: null, rows: [], journal: DELETE_V2, badge: 0 })
     }, 90_000)
 
-    for (const { how, reload } of HOWS) measure(`B3, served, ${how}: Z and the held text gardés`, async () => {
+    for (const { how, reload } of HOWS) measure(`held text, served, ${how}: Z and the held text gardés`, async () => {
       const v1 = await onV1('served')
       defaultVersion = 'V2' // V1's server confirms, and names V2: her records are held.
       await typedIn(v1, { shortDescription: 'typed in V1' })
@@ -723,7 +726,7 @@ describe('the sequences measured before the per-record journal, and what each gi
       return left(v2)
     }, { value: 'Z | known | typed in V1', rows: [] })
 
-    for (const { how, reload } of HOWS) measure(`B4, served, ${how}, V2 copied before the delete: gardé — Z on both diagrams`, async () => {
+    for (const { how, reload } of HOWS) measure(`V2 and delete order, served, ${how}, V2 copied before the delete: gardé — Z on both diagrams`, async () => {
       const v1 = await onV1('served', known(true))
       expect(timesPlaced(v1)).toEqual([1, 1])
       goOffline()
@@ -741,7 +744,7 @@ describe('the sequences measured before the per-record journal, and what each gi
     }, 90_000)
 
     // The review offers the lost place (« diagram-member »). Asked, not put back: nobody can tell whose delete V2 has.
-    for (const { how, reload } of HOWS) measure(`B4, served, ${how}, V2 copied after the delete: lignes « entity-deleted » and « diagram-member » — Z absent from V2, off D1, despite the undo`, async () => {
+    for (const { how, reload } of HOWS) measure(`V2 and delete order, served, ${how}, V2 copied after the delete: lignes « entity-deleted » and « diagram-member » — Z absent from V2, off D1, despite the undo`, async () => {
       const v1 = await onV1('served', known(true))
       servers.get('V1')!.confirms = false
       await deletedInV1(v1)

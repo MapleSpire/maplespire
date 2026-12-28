@@ -41,8 +41,7 @@
       "selectObject": "Sélectionner un objet…",
       "objectOfFocus": "Objet au centre",
       "searchPlaceholder": "Rechercher des objets",
-      "noMatches": "Aucun résultat",
-      "group": "groupe"
+      "noMatches": "Aucun résultat"
     }
   }
 }

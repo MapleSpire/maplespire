@@ -18,7 +18,7 @@ import type { QualityTier } from '../lit/post'
 import type { SkyInfo } from '../scene3dProbe'
 import { createAlive, NodeTable, ROOF_NEAR } from './alive'
 import { createDirector } from './director'
-import { layBoard, lawnArea, lightStreets, plantParks, raise } from './district'
+import { dressBoard, layBoard, lawnArea, lightStreets, plantParks, raise } from './district'
 import { DRUM_STOREYS, STOREY_GAP, UNIT, type Board, type SkyNode } from './layout'
 import { createLeaves } from './leaves'
 import { Mesher } from './mesher'
@@ -230,6 +230,7 @@ export class SkyWorld {
     const grounds = new Mesher()
     this.trees = 0
     layBoard(grounds, board.cx, board.cz, board.X, board.Z, board.street)
+    if (!bare) dressBoard(grounds, board.cx, board.cz, board.X, board.Z, board.street, theme, this.before)
     if (!bare) lightStreets(grounds, board.cx, board.cz, board.X, board.Z, board.street)
     if (parks) {
       const plan = planParks({

@@ -21,6 +21,7 @@ import type { CanvasEngine } from '../../canvas/engine/CanvasEngine'
 import { isEditableTarget, isMacPlatform, resolveCanvasShortcut, type CanvasCommand } from './canvasShortcuts'
 import {
   copySelection,
+  diagramOnScreen,
   cutSelection,
   duplicateSelection,
   pastePayload,
@@ -147,8 +148,10 @@ export function useCanvasCommands({ engineRef, canvasRef, isReadonly, disabled, 
       }
       case 'paste':
       case 'pasteAsCopy': {
+        // The browser may ask the user first: read the target before.
+        const stillThere = diagramOnScreen()
         const payload = await readSystemClipboardPayload()
-        if (!payload) return false
+        if (!payload || !stillThere()) return false
         const plan = await pastePayload(payload, { forceCopy: command === 'pasteAsCopy', anchor, visibleRect: visibleRect() })
         return plan !== null
       }

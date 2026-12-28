@@ -363,7 +363,7 @@ function TeamMultiSelect({
         {t('admin.members.edit')}
       </button>
       {open && (
-        <div className="absolute right-0 top-[calc(100%+4px)] z-40 w-52 rounded-lg border border-line bg-surface-100 p-1.5 shadow-xl">
+        <div className="ms-pop absolute right-0 top-[calc(100%+4px)] z-40 w-52 rounded-lg border border-line bg-surface-100 p-1.5 shadow-xl">
           {live.map((team) => {
             const checked = selectedIds.includes(team.id)
             return (

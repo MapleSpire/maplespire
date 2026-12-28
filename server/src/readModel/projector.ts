@@ -1534,7 +1534,7 @@ export interface ColdBuildResult {
  * WHY LAST, NOT FIRST: so the server serves what the client shows. The
  * client reads the same documents in the same order (`Object.values` of the
  * same maps; `mergeObjectShards`/`mergeConnectionShards`, which
- * `Object.assign` the shards in list order, `src/lib/automerge/projection.ts`)
+ * `Object.assign` the shards in the order of `rankModelShards`, `src/lib/automerge/projection.ts`)
  * and keeps BOTH copies in its store arrays; every by-id view it builds from
  * them is last-wins — the canvas' `objectMap`/`groupMap`
  * (`new Map(list.map((x) => [x.id, x]))`, `CanvasEngine.ts`), the diagram

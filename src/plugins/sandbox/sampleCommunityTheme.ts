@@ -14,7 +14,7 @@
 
 import type { ThemePlugin } from '../sdk/contract'
 import type { SkinConfig } from '../../skins/types'
-import { defaultSkin } from '../../skins/defaultSkin'
+import { defaultSkin } from '../../themes/default/light'
 
 /**
  * Sample community theme exercising the sandbox end-to-end. Authored

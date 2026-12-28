@@ -158,6 +158,19 @@ const passDeps = (ws: World, fleet: WorkspaceCompactionDeps['fleet']): Workspace
 } as WorkspaceCompactionDeps)
 
 const acknowledged = () => until(() => readProjectionAcknowledgement(db.pool, WS), (ack) => ack.acknowledged)
+/**
+ * One compaction, asked again while it answers `projection_not_acknowledged`,
+ * as the production queue does (`compactionQueue.ts`): the pass gives that
+ * answer before it writes or detaches anything. An "acknowledged" read just
+ * before does not rule it out. The projector may begin one more pass between
+ * the two reads: in the crash test below it makes three object passes for the
+ * two writes the test waits for, and beginning the third between the reads was
+ * red 20 times out of 20
+ * (measured 2026-12-26).
+ */
+const compactOnceAcknowledged = (deps: WorkspaceCompactionDeps) => until(
+  () => runWorkspaceCompaction(WS, deps), (outcome) => outcome.result.skippedReason !== 'projection_not_acknowledged',
+  10_000) // half the 20 s test timeout: a pass that refuses for ever fails its caller with the reason
 const roData = async (id: string) => (await db.pool.query<{ data: Record<string, unknown> }>(
   'SELECT data FROM ro_objects WHERE landscape_id = $1 AND version_id = $2 AND id = $3', [WS.landscapeId, WS.versionId, id],
 )).rows[0]?.data
@@ -190,8 +203,8 @@ async function rolled(ws: World, rotation?: OrdinaryHeadRotationConfig) {
   const projector = projectorFleet(ws, rotation)
   await projector.start()
   await acknowledged()
-  const outcome = await runWorkspaceCompaction(WS, passDeps(ws, projector.fleet))
-  expect(outcome.epoch).toMatchObject({ outcome: 'rolled', epochNo: 1 })
+  const outcome = await compactOnceAcknowledged(passDeps(ws, projector.fleet))
+  expect(outcome.epoch, JSON.stringify(outcome.result)).toMatchObject({ outcome: 'rolled', epochNo: 1 })
   await acknowledged()
   const metaUrl = (ws.root.doc() as Meta).modelMetaUrl as string
   const currentMeta = await ws.repo.find<Meta>(metaUrl as AutomergeUrl)
@@ -364,11 +377,12 @@ suite('the epoch forwarder (G4-16f)', () => {
       // watermark was "acknowledged" one instant, the projector then saw the
       // base write and the pass refused with `projection_not_acknowledged`).
       // So: first the read model SERVES both writes (observed and projected),
-      // then the watermark.
+      // then the watermark, then a pass that may still be told to ask again
+      // (`compactOnceAcknowledged`).
       expect(await until(() => roData('c'), (d) => Array.isArray(d?.tags) && (d!.tags as string[]).includes('once'))).toMatchObject({ tags: ['x', 'once'] })
       expect(await until(() => roData('b'), (d) => d?.type === 'container')).toMatchObject({ type: 'container' })
       expect((await acknowledged()).acknowledged).toBe(true)
-      const pass = await runWorkspaceCompaction(WS, passDeps(ws, projector.fleet))
+      const pass = await compactOnceAcknowledged(passDeps(ws, projector.fleet))
       expect(pass.result.skippedReason).toBeUndefined()
       expect(pass.forwarded).toMatchObject({ outcome: 'ran' })
       // The replay SKIPPED the written target: nothing was written twice, so
@@ -390,7 +404,7 @@ suite('the epoch forwarder (G4-16f)', () => {
       await db.pool.query(
         `INSERT INTO read_model_model_epoch_forwards (id, landscape_id, version_id, source_document_id, from_heads, to_heads, owner_instance)
          VALUES ('j-live', $1, $2, $3, '{}', '{}', 'cell-b')`, [WS.landscapeId, WS.versionId, String(ws.base.documentId)])
-      const outcome = await runWorkspaceCompaction(WS, passDeps(ws, projector.fleet))
+      const outcome = await compactOnceAcknowledged(passDeps(ws, projector.fleet))
       expect(outcome.result.skippedReason).toBe('epoch_forward_pending')
       expect(outcome.reattach).toBe('not_detached')
       // The lease: the pass's forwarder left the live owner's journal alone.
@@ -612,7 +626,7 @@ suite('the epoch forwarder (G4-16f)', () => {
       // (The watermark only once Carl's head write is projected: see the crash test.)
       expect(await until(() => roData('b'), (d) => d?.type === 'container')).toMatchObject({ type: 'container' })
       expect((await acknowledged()).acknowledged).toBe(true)
-      const pass = await runWorkspaceCompaction(WS, passDeps(ws, projector.fleet))
+      const pass = await compactOnceAcknowledged(passDeps(ws, projector.fleet))
       expect(pass.result.skippedReason).toBeUndefined()
       expect(head.doc()!.objects.b).toBeUndefined()
       expect(currentBase.doc()!.objects.b).toMatchObject({ name: 'Base B', type: 'container' })
@@ -652,7 +666,7 @@ suite('the epoch forwarder (G4-16f)', () => {
       expect(await until(() => roData('b'), (d) => d?.name === 'Paul B' && d?.type === 'container')).toMatchObject({ name: 'Paul B', type: 'container' })
       expect((await acknowledged()).acknowledged).toBe(true)
       const later = { ...passDeps(ws, projector.fleet), modelEpochs: { ...modelEpochs(), now: () => new Date(Date.now() + 40 * 86_400_000) } }
-      const roll = await runWorkspaceCompaction(WS, later)
+      const roll = await compactOnceAcknowledged(later)
       expect(roll.epoch).toMatchObject({ outcome: 'rolled', epochNo: 2 })
       const qd = { db: db.pool, connect: () => db.pool.connect(), key: WS }
       expect(await withFence(projector.instance(), (fenced) => releaseQuarantinedForward({ ...qd, fenced }, journal!.id))).toEqual({
@@ -1361,7 +1375,7 @@ suite('the epoch forwarder (G4-16f)', () => {
       // BOTH AT ONCE, as the timers can fire: compaction holds the slot, the sweep is skipped.
       expect((await acknowledged()).acknowledged).toBe(true)
       peak = 0
-      const pass = exclusion.run(() => runWorkspaceCompaction(WS, { ...passDeps(ws, projector.fleet), db: pool10, connect: () => pool10.connect() }))
+      const pass = exclusion.run(() => compactOnceAcknowledged({ ...passDeps(ws, projector.fleet), db: pool10, connect: () => pool10.connect() }))
       const sweep = sweepModelEpochs(WS, sweepDeps)
       // …while the HTTP path keeps asking the same pool for a connection.
       const probes: Array<Promise<number>> = []
@@ -1651,7 +1665,8 @@ suite('the epoch forwarder (G4-16f)', () => {
     const { projector, currentBase } = await rolled(ws)
     const flush = ws.repo.flush.bind(ws.repo)
     const f = await forwarder(ws, projector.instance(), { flushTimeoutMs: 100 })
-    const outcomeOf = async () => ((await f.run()) as { sources: Array<{ documentId: string; outcome: string }> }).sources
+    let last: typeof f | undefined
+    const outcomeOf = async (by = f) => ((await by.run()) as { sources: Array<{ documentId: string; outcome: string }> }).sources
       .find((s) => s.documentId === String(ws.base.documentId))!.outcome
     const storedName = async () => (await storageRepo().find<Shard>(currentBase.url)).doc()!.objects.c!.name
     try {
@@ -1663,10 +1678,12 @@ suite('the epoch forwarder (G4-16f)', () => {
       expect(await storedName(), 'control: not stored').toBe('Base C')
       expect(await journals()).toHaveLength(1)
       ws.repo.flush = flush
-      expect(await outcomeOf()).toBe('forwarded')
+      // The saves end again: under the default ceiling, the 100 ms above being there to cut the one that never does.
+      last = await forwarder(ws, projector.instance())
+      expect(await outcomeOf(last)).toBe('forwarded')
       expect(await journals()).toEqual([])
       expect(await storedName()).toBe('Marie C')
-    } finally { ws.repo.flush = flush; f.release(); projector.stop() }
+    } finally { ws.repo.flush = flush; f.release(); last?.release(); projector.stop() }
   })
 
   it('a dedupe sweep that yields RESUMES with the least recently checked row, not the oldest again', async () => {

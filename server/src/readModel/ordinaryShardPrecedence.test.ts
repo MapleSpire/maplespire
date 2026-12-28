@@ -17,8 +17,8 @@ import { entitiesLeftAsServed, shardsRankedAbove } from './ordinaryShardPreceden
 
 type Entity = { id: string; name: string; at?: { x: number; y: number } }
 const byId = (...entities: Entity[]) => new Map(entities.map((entity) => [entity.id, entity]))
-const left = (published: Map<string, Entity>, next: Map<string, Entity>, above: string[], head: string[] = []) =>
-  [...entitiesLeftAsServed(published, next, (id) => above.includes(id), (id) => head.includes(id))].sort()
+const left = (published: Map<string, Entity>, next: Map<string, Entity>, above: string[], head: string[] = [], overlay = true) =>
+  [...entitiesLeftAsServed(published, next, (id) => above.includes(id), (id) => head.includes(id), overlay)].sort()
 
 describe('entitiesLeftAsServed', () => {
   const a: Entity = { id: 'a', name: 'A' }
@@ -28,7 +28,12 @@ describe('entitiesLeftAsServed', () => {
     expect(left(byId(a, b), byId(a, b), ['b'])).toEqual(['b'])
     expect(left(byId(a, b), byId(a, b), [])).toEqual([])
   })
-  it('writes what this shard changed or created, held above or not', () => {
+  it('leaves whatever a base shard holds under another, changed or new', () => {
+    expect(left(byId(a, b), byId(a, { ...b, at: { x: 1, y: 3 } }), ['b'], [], false)).toEqual(['b'])
+    expect(left(byId(a), byId(a, b), ['b'], [], false)).toEqual(['b'])
+    expect(left(byId(), byId(a, b), [], [], false)).toEqual([])
+  })
+  it('writes what an overlay segment changed or created, held above or not', () => {
     expect(left(byId(a, b), byId(a, { ...b, at: { x: 1, y: 3 } }), ['b'], ['b'])).toEqual([])
     expect(left(byId(a), byId(a, b), ['b'], ['b'])).toEqual([])
   })
@@ -53,9 +58,9 @@ describe('shardsRankedAbove', () => {
   })
   it('puts overlays over a base shard listed after them, and the write head over all', () => {
     const listed = ['s1', 'o1', 'head', 's2', 'o2']
-    expect(above('s2', listed)).toEqual(['o1', 'head', 'o2'])
-    expect(above('s1', listed)).toEqual(['o1', 'head', 's2', 'o2'])
-    expect(above('o1', listed)).toEqual(['head', 'o2'])
+    expect(above('s2', listed)).toEqual(['o1', 'o2', 'head'])
+    expect(above('s1', listed)).toEqual(['s2', 'o1', 'o2', 'head'])
+    expect(above('o1', listed)).toEqual(['o2', 'head'])
     expect(above('o2', listed)).toEqual(['head'])
     expect(above('head', listed)).toEqual([])
   })

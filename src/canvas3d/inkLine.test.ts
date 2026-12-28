@@ -85,8 +85,8 @@ import {
 } from './inkLine'
 import { contrastRatio, resolve3dPalette, colorAlpha } from './palette'
 import { TRAY_BASE_CSS, TRAY_VARIANTS } from './lit/boards'
-import { studioSkin } from '../skins/studioSkin'
-import { studioSkinDark } from '../skins/studioSkinDark'
+import { slateSkin } from '../themes/slate/light'
+import { slateSkinDark } from '../themes/slate/dark'
 
 const base = {
   set: 'darkInk' as InkSetId,
@@ -111,8 +111,8 @@ describe('ink set — the board decides, not the appearance', () => {
   it('every tray variant × appearance picks a set reading >= 3:1 on its base', () => {
     const boards: { name: string; css: string }[] = [
       ...TRAY_VARIANTS.map((v) => ({ name: v, css: TRAY_BASE_CSS[v] })),
-      { name: 'paper (light)', css: colorAlpha(resolve3dPalette(studioSkin).floorBg).color },
-      { name: 'paper (dark)', css: colorAlpha(resolve3dPalette(studioSkinDark).floorBg).color },
+      { name: 'paper (light)', css: colorAlpha(resolve3dPalette(slateSkin).floorBg).color },
+      { name: 'paper (dark)', css: colorAlpha(resolve3dPalette(slateSkinDark).floorBg).color },
     ]
     for (const b of boards) {
       const pick = inkSetFor(b.css)

@@ -1,0 +1,36 @@
+<!doctype html>
+<!--
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (c) 2026 Olivier Albertini
+
+  This file is part of MapleSpire.
+  MapleSpire is free software: you can redistribute it and/or modify
+  it under the terms of the GNU Affero General Public License as published
+  by the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  MapleSpire is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  GNU Affero General Public License for more details.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Canvas 2D theme gallery</title>
+    <link rel="stylesheet" href="../../src/fonts.css" />
+    <style>
+      /* The three theme faces src/index.css declares outside fonts.css. */
+      @font-face { font-family: 'Refinery'; src: url('/fonts/Refinery-25SemiBold.woff2') format('woff2'); font-weight: 600; }
+      @font-face { font-family: 'Blender Pro'; src: url('/fonts/BlenderPro-Book.woff2') format('woff2'); font-weight: 400; }
+      @font-face { font-family: 'Sketch Me'; src: url('/fonts/SketchMeFreeVersion.ttf') format('truetype'); font-weight: 400; }
+      body { margin: 0; background: #888; }
+      #stage { position: relative; width: 1600px; height: 1000px; overflow: hidden; }
+      #stage canvas { display: block; }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <script type="module" src="./gallery.ts"></script>
+  </body>
+</html>

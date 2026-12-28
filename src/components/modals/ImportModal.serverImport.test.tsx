@@ -17,6 +17,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ImportResult, ImportSource } from '../../lib/import/types'
 import type { ServerImportJob, StartServerImport } from '../../lib/import/serverImport'
+import { isWorkRunning } from '../../lib/version/runningWork'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 
 /**
@@ -202,6 +203,7 @@ describe('ImportModal — the DSL is imported by the server', () => {
     expect(screen.getByText('modalsCore.import.server.queueOff')).toBeTruthy()
     expect(mocks.importModel).not.toHaveBeenCalled()
     fireEvent.click(screen.getByTestId('import-local-fallback'))
+    expect(isWorkRunning()).toBe(true) // a reload would cut it
     await waitFor(() => { expect(mocks.importModel).toHaveBeenCalledTimes(1) })
   })
 

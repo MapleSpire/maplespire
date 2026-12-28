@@ -32,6 +32,7 @@ import { useWorkspaceStore } from './stores/workspaceStore'
 import { checkWorkspaceReadAccess } from './lib/auth/api'
 import { setWorkspaceNavigator } from './lib/appNavigate'
 import { Button } from './components/ui/button'
+import { ConfirmHost } from './components/ui/ConfirmHost'
 import { AppShell } from './components/layout/AppShell'
 import { CanvasView } from './components/diagram/CanvasView'
 import { ModelObjectsView } from './components/model-objects/ModelObjectsView'
@@ -74,6 +75,7 @@ import { stashPostLoginPath } from './lib/auth/postLoginPath'
 import { setTransportCloseObserver } from './lib/automerge/adaptiveWebSocketClientAdapter'
 import { WorkspaceContractBanner } from './components/layout/WorkspaceContractBanner'
 import { WorkspaceRepointBanner } from './components/layout/WorkspaceRepointBanner'
+import { NewVersionStrip } from './components/layout/NewVersionNotice'
 import { ServerImportBanner } from './components/layout/ServerImportBanner'
 import { EpochHopOverlay } from './components/layout/EpochHopOverlay'
 import { EpochRetiredBanner } from './components/layout/EpochRetiredBanner'
@@ -343,10 +345,12 @@ const rootRoute = createRootRoute({
       <WorkspaceContractBanner />
       <WorkspaceRepointBanner />
       <ServerImportBanner />
+      <NewVersionStrip />
       <EpochRetiredBanner />
       <EpochHopOverlay />
       <EpochOverridesPanel />
       <Outlet />
+      <ConfirmHost />
     </>
   ),
 })

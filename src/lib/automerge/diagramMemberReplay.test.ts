@@ -65,6 +65,28 @@ describe('replay: a gesture made in this version', () => {
     expect(plan([gesture('a', false, { carried: undefined })], doc)).toEqual({ ...nothing, write: { a: false }, expressed: ['a'] })
   })
 
+  it('gives a member put on the place its user chose, not over a colleague\'s when it only went back where it was', () => {
+    const at = (x: number) => ({ position: { x, y: 0 }, size: { width: 10, height: 10 } })
+    const places = (more: Partial<DiagramMemberIntent>, now = ['a']) => planMemberReplay({
+      records: [gesture('a', true, { carried: undefined, ...more })], now: membersOf(from(drawn(now))),
+      holds: () => false, copy: () => ({ had: () => false, listedSince: () => false }), entity: () => 'present', ends: () => undefined, incident: () => new Set(),
+    }).places
+    const two = { id: 'a', layer: 'layouts', place: at(2) }
+    const three = { id: 'a', layer: 'layouts3d', place: at(3) }
+    const leftAt = { layout: at(2), layout3d: at(3) }
+    expect(places({ layout: at(2), layout3d: at(3) }, [])).toEqual([two, three])
+    expect(places({ layout: at(2), layout3d: at(3) })).toEqual([])
+    expect(places({ layout: at(2), layout3d: at(3), leftAt })).toEqual([])
+    expect(places({ layout: at(2), layout3d: at(3), leftAt: { ...leftAt, layout: at(1) } })).toEqual([two])
+    expect(places({ layout: at(2), layout3d: at(3), leftAt: { ...leftAt, layout3d: at(1) } })).toEqual([three])
+    expect(places({ layout: at(2), leftAt: { layout: at(1) }, present: false })).toEqual([])
+    expect(places({ layout: at(2), layout3d: at(2), leftAt: { layout: at(2) } }), 'a copy of the 2D place').toEqual([])
+    expect(places({ layout: at(2), layout3d: at(2), leftAt: { layout: at(1) } }), 'moved in 2D, then copied').toEqual([two])
+    expect(places({ layout: at(2), layout3d: at(3), leftAt: { layout: at(2) } }), 'moved in 3D').toEqual([three])
+    expect(places({ layout: at(2), leftAt: {} }), 'nobody knows where it was').toEqual([])
+    expect(places({ layout: at(2), carried: true }, [])).toEqual([])
+  })
+
   it.each([['added', true], ['taken off', false]] as const)('%s and written: the opposite gesture of a colleague since stands', (_name, present) => {
     const mine = change(from(drawn()), (d) => { if (present) d.objectIds.push('c'); else take(d.objectIds, 'a') })
     const id = present ? 'c' : 'a'

@@ -12,14 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  LayoutGrid,
-  Box,
-  ArrowLeftRight,
-  Route,
-  GitBranch,
-  ClipboardList,
   PanelLeft,
   PanelRight,
   Settings,
@@ -36,15 +30,18 @@ import {
   History,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { TFunction } from 'i18next'
 import { cn } from '../../lib/utils'
-import { useUIStore, type AppView } from '../../stores/uiStore'
+import { OPENING_LOCK_STYLE, useOpeningLock } from '../common/openingLock'
+import { exitPop } from '../../lib/motion'
+import { aiAssistBeside } from '../../lib/sidePanels'
+import { useUIStore } from '../../stores/uiStore'
 import { syncBadgeStatus, useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { requestReview, useKeptEditsToReview } from '../../stores/epochOverridesStore'
 import { useRoutedRetriesInFlight } from '../../lib/api/useRoutedRetries'
 import { OrgSwitcherMenu } from './OrgSwitcherMenu'
+import { PillZone, REOPEN_BUTTON_RESERVE } from './PillZone'
+import { workspaceNavItems, type WorkspaceNavKey } from './workspaceNav'
 import { AccountBadge } from '../auth/AccountBadge'
-import { ViewerGlyph } from '../model-viewer/ViewerGlyph'
 
 /**
  * The shared workspace-page shell (design system `ui_kits/shell`): the six
@@ -64,20 +61,6 @@ import { ViewerGlyph } from '../model-viewer/ViewerGlyph'
  * - `--pad-l` / `--pad-r` on the stage let full-bleed rows clear the floating
  *   sidebars (they reflow when a sidebar collapses).
  */
-
-export type WorkspaceNavKey = Exclude<AppView, 'diagram'>
-
-function navItems(t: TFunction): { key: WorkspaceNavKey; label: string; Icon: React.ElementType }[] {
-  return [
-    { key: 'diagrams', label: t('layoutNav.shell.nav.diagrams'), Icon: LayoutGrid },
-    { key: 'model-viewer', label: t('layoutNav.shell.nav.modelViewer'), Icon: ViewerGlyph },
-    { key: 'model-objects', label: t('layoutNav.shell.nav.modelObjects'), Icon: Box },
-    { key: 'connections', label: t('layoutNav.shell.nav.connections'), Icon: ArrowLeftRight },
-    { key: 'dependencies', label: t('layoutNav.shell.nav.dependencies'), Icon: Route },
-    { key: 'drafts', label: t('layoutNav.shell.nav.drafts'), Icon: GitBranch },
-    { key: 'decision-records', label: t('layoutNav.shell.nav.decisionRecords'), Icon: ClipboardList },
-  ]
-}
 
 interface WorkspaceShellProps {
   active: WorkspaceNavKey
@@ -145,13 +128,42 @@ function persistWorkspaceRightPanelWidth(active: WorkspaceNavKey, width: number)
   }
 }
 
+/**
+ * How much room the content has BETWEEN the floating panels. A table drops its
+ * secondary columns on this, not on the window width: a 1440px window with both
+ * panels open leaves less room than a 1200px one with both closed.
+ */
+type StageRoom = 'wide' | 'medium' | 'narrow' | 'tight' | 'mini'
+
+function stageRoom(free: number): StageRoom {
+  if (free >= 980) return 'wide'
+  if (free >= 700) return 'medium'
+  if (free >= 540) return 'narrow'
+  return free >= 440 ? 'tight' : 'mini'
+}
+
+/** Width of an element, 0 until it has been laid out. */
+function useElementWidth(ref: React.RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (!element || typeof ResizeObserver === 'undefined') return
+    const read = () => setWidth(element.clientWidth)
+    read()
+    const observer = new ResizeObserver(read)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [ref])
+  return width
+}
+
 export function WorkspaceShell({ active, pill, right, rightResizable = false, footer, children }: WorkspaceShellProps) {
   const { t } = useTranslation()
   const navOpen = useUIStore((s) => s.workspaceNavOpen)
   const setNavOpen = useUIStore((s) => s.setWorkspaceNavOpen)
   const rightOpen = useUIStore((s) => s.rightSidebarOpen)
   const setRightOpen = useUIStore((s) => s.setRightSidebarOpen)
-  const aiAssistOpen = useUIStore((s) => s.aiAssistOpen)
+  const assistBeside = useUIStore(aiAssistBeside)
   const aiAssistWidth = useUIStore((s) => s.aiAssistWidth)
   const [rightPanelWidth, setRightPanelWidth] = useState(() => (
     rightResizable ? readWorkspaceRightPanelWidth(active) : FLOATING_SIDEBAR_WIDTH
@@ -194,16 +206,25 @@ export function WorkspaceShell({ active, pill, right, rightResizable = false, fo
 
   // Keep one full spacing step between floating chrome (including its shadow)
   // and page content. This reserve is shared by every full-bleed workspace page.
-  const aiAssistOwnsLeftRail = active === 'decision-records' && aiAssistOpen
+  // A panel lying over the page (narrow window) reserves nothing in it.
+  const over = useUIStore((s) => s.sidePanelsOver)
+  const aiAssistOwnsLeftRail = active === 'decision-records' && assistBeside
+  const navBeside = navOpen && !over
   const padL = aiAssistOwnsLeftRail
     ? FLOATING_SIDEBAR_INSET + aiAssistWidth + SHELL_EDGE_PADDING
-    : navOpen ? FLOATING_SIDEBAR_RESERVE : SHELL_EDGE_PADDING
-  const padR = right && rightOpen
+    : navBeside ? FLOATING_SIDEBAR_RESERVE : SHELL_EDGE_PADDING
+  const padR = right && rightOpen && !over
     ? FLOATING_SIDEBAR_INSET + rightPanelWidth + SHELL_EDGE_PADDING
     : SHELL_EDGE_PADDING
+  // Without a right panel, the same margin on both sides keeps the pill centered.
+  const pillRight = right || padL === SHELL_EDGE_PADDING ? Math.max(padR, REOPEN_BUTTON_RESERVE) : padR
+  const stage = useRef<HTMLDivElement>(null)
+  const stageWidth = useElementWidth(stage)
 
   return (
     <div
+      ref={stage}
+      data-room={stageWidth ? stageRoom(stageWidth - padL - padR) : undefined}
       // No overflow-hidden: the floating sidebars' DS `--shadow-xl` halo must not
       // be clipped at the shell edge (the base plane below clips its own content).
       className="relative h-full w-full bg-app"
@@ -211,14 +232,19 @@ export function WorkspaceShell({ active, pill, right, rightResizable = false, fo
     >
       {/* Base plane: full-bleed below the pill band. */}
       <div className="absolute inset-x-0 bottom-0 top-[70px] flex flex-col overflow-hidden border-t border-line bg-surface-100">
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
+        {/* Each page mounts its own shell: only the content fades in, the chrome
+            around it stays put. */}
+        <div className="ms-page flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
         <ShellFooter stats={footer} />
       </div>
 
       {/* Floating left nav sidebar */}
       <div
+        // Hidden is out of reach too: Tab must not walk through a closed panel.
+        inert={!navOpen}
         className={cn(
-          'absolute bottom-3.5 left-3.5 top-3.5 z-30 transition-all duration-300',
+          'absolute bottom-3.5 left-3.5 top-3.5 transition-[opacity,translate] duration-300',
+          over ? 'z-50' : 'z-30',
           !navOpen && 'pointer-events-none -translate-x-4 opacity-0'
         )}
       >
@@ -226,9 +252,10 @@ export function WorkspaceShell({ active, pill, right, rightResizable = false, fo
       </div>
       {!navOpen && (
         <button
+          data-testid="show-navigation"
           onClick={() => setNavOpen(true)}
           title={t('layoutNav.shell.showNavigation')}
-          className="absolute left-3.5 top-4 z-30 flex h-[34px] w-[34px] items-center justify-center rounded-[10px] border border-line bg-surface-100 text-fg-secondary shadow-lg transition-colors hover:bg-surface-50 hover:text-fg"
+          className="absolute left-3.5 top-4 z-30 flex h-[34px] w-[34px] items-center justify-center rounded-[10px] border border-line bg-surface-100 text-fg-secondary shadow-lg transition-colors hover:bg-surface-hover hover:text-fg"
         >
           <PanelLeft className="h-4 w-4" />
         </button>
@@ -236,20 +263,20 @@ export function WorkspaceShell({ active, pill, right, rightResizable = false, fo
 
       {/* Centered action pill — centered between the two sidebars, not the viewport. */}
       {pill && (
-        <div
-          className="absolute top-3 z-40 flex -translate-x-1/2 flex-col items-center transition-[left] duration-300"
-          style={{ left: 'calc((var(--pad-l) + 100% - var(--pad-r)) / 2)' }}
-        >
+        <PillZone left={Math.max(padL, REOPEN_BUTTON_RESERVE)} right={pillRight} className="top-3 z-40">
           {pill}
-        </div>
+        </PillZone>
       )}
 
       {/* Floating right details sidebar (page-provided panel) */}
       {right && (
         <div
           data-testid="workspace-right-panel-shell"
+          inert={!rightOpen}
           className={cn(
-            'absolute bottom-3.5 right-3.5 top-3.5 z-30 transition-[opacity,transform] duration-300',
+            // Tailwind 4 moves with the `translate` property, not `transform`.
+            'absolute bottom-3.5 right-3.5 top-3.5 max-w-[calc(100vw-28px)] transition-[opacity,translate] duration-300',
+            over ? 'z-50' : 'z-30',
             !rightOpen && 'pointer-events-none translate-x-4 opacity-0'
           )}
           style={{ width: rightPanelWidth }}
@@ -282,7 +309,7 @@ export function WorkspaceShell({ active, pill, right, rightResizable = false, fo
         <button
           onClick={() => setRightOpen(true)}
           title={t('layoutNav.shell.showDetails')}
-          className="absolute right-3.5 top-4 z-30 flex h-[34px] w-[34px] items-center justify-center rounded-[10px] border border-line bg-surface-100 text-fg-secondary shadow-lg transition-colors hover:bg-surface-50 hover:text-fg"
+          className="absolute right-3.5 top-4 z-30 flex h-[34px] w-[34px] items-center justify-center rounded-[10px] border border-line bg-surface-100 text-fg-secondary shadow-lg transition-colors hover:bg-surface-hover hover:text-fg"
         >
           <PanelRight className="h-4 w-4" />
         </button>
@@ -295,7 +322,7 @@ function WorkspaceNavSidebar({ active, onCollapse }: { active: WorkspaceNavKey; 
   const { t } = useTranslation()
   const setCurrentView = useUIStore((s) => s.setCurrentView)
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen)
-  const NAV = navItems(t)
+  const NAV = workspaceNavItems(t)
 
   return (
     <aside
@@ -303,12 +330,12 @@ function WorkspaceNavSidebar({ active, onCollapse }: { active: WorkspaceNavKey; 
       className="flex h-full w-[312px] flex-col overflow-hidden rounded-[20px] border border-line bg-surface-100 elevation-xl"
     >
       {/* Landscape/version trigger — the editor's mega-menu, same test ids. */}
-      <div className="flex h-14 shrink-0 items-center gap-1.5 border-b border-line px-3">
+      <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-line pl-4 pr-3.5">
         <OrgSwitcherMenu />
         <button
           onClick={onCollapse}
           title={t('layoutNav.shell.hidePanel')}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg-subtle transition-colors hover:bg-surface-200 hover:text-fg-secondary"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg-secondary"
         >
           <PanelLeft className="h-4 w-4" />
         </button>
@@ -327,7 +354,7 @@ function WorkspaceNavSidebar({ active, onCollapse }: { active: WorkspaceNavKey; 
               'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors',
               active === key
                 ? 'bg-accent-subtle font-medium text-accent'
-                : 'text-fg-secondary hover:bg-surface-50 hover:text-fg'
+                : 'text-fg-secondary hover:bg-surface-hover hover:text-fg'
             )}
           >
             <Icon className="h-4 w-4 shrink-0" />
@@ -340,7 +367,7 @@ function WorkspaceNavSidebar({ active, onCollapse }: { active: WorkspaceNavKey; 
         <nav className="flex flex-col border-t border-line p-2">
           <button
             onClick={() => setSettingsOpen(true)}
-            className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] text-fg-secondary transition-colors hover:bg-surface-50 hover:text-fg"
+            className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg"
           >
             <Settings className="h-4 w-4 shrink-0" />
             {t('layoutNav.shell.workspaceSettings')}
@@ -498,10 +525,15 @@ interface WorkspacePillProps {
     onClear?: () => void
   }
   /** Accent add action at the pill's right edge. */
-  add?: { label: string; onClick: () => void; testId?: string }
+  /** `locked`: greyed while the workspace opens. */
+  add?: { label: string; onClick: () => void; testId?: string; locked?: boolean }
   /** Page-specific extra controls, placed before the share button. */
   extra?: React.ReactNode
 }
+
+/** The words beside an icon, dropped when the PillZone has no room for them. The
+ * button keeps its name for a screen reader. */
+const PILL_LABEL = '@max-[480px]:hidden'
 
 /** The centered action pill (kit `mo-pill`): search · filter · share · add. */
 export function WorkspacePill({
@@ -515,6 +547,7 @@ export function WorkspacePill({
 }: WorkspacePillProps) {
   const { t } = useTranslation()
   const setShareOpen = useUIStore((s) => s.setShareOpen)
+  const { hint } = useOpeningLock()
   const wrapRef = useRef<HTMLDivElement>(null)
 
   // Close the filter popover on outside click / Escape (the popover lives
@@ -536,16 +569,17 @@ export function WorkspacePill({
   }, [filter])
 
   return (
-    <div ref={wrapRef} className="flex flex-col items-center">
-      <div className="flex items-center gap-1.5 rounded-[15px] border border-line bg-surface-100 p-1.5 shadow-xl">
-        <div className="flex h-[34px] items-center gap-2 px-2">
+    <div ref={wrapRef} className="flex max-w-full flex-col items-center">
+      <div className="flex max-w-full items-center gap-1.5 rounded-[15px] border border-line bg-surface-100 p-1.5 shadow-xl">
+        <div className="flex h-[34px] min-w-0 items-center gap-2 px-2">
           <Search className="h-[15px] w-[15px] shrink-0 text-fg-subtle" />
           <input
             data-testid={searchTestId}
+            data-saves-while-typing
             value={searchValue}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder={searchPlaceholder}
-            className="w-[180px] bg-transparent text-[13px] text-fg outline-none placeholder:text-fg-subtle"
+            className="w-[200px] min-w-10 bg-transparent text-[13px] text-fg outline-none placeholder:text-fg-subtle"
           />
         </div>
         {filter && (
@@ -553,15 +587,17 @@ export function WorkspacePill({
             <span className="h-[22px] w-px bg-line" />
             <button
               onClick={() => filter.onToggle(!filter.open)}
+              // Read when the label is hidden; never at odds with what is shown.
+              aria-label={filter.active > 0 ? `${t('layoutNav.shell.filter')} ${filter.active}` : t('layoutNav.shell.filter')}
               className={cn(
-                'flex h-[34px] items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium transition-colors',
+                'flex h-[34px] shrink-0 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium transition-colors @max-[480px]:px-2',
                 filter.open || filter.active > 0
                   ? 'bg-accent-subtle text-accent'
                   : 'text-fg-secondary hover:bg-surface-hover hover:text-fg'
               )}
             >
               <Filter className="h-[15px] w-[15px]" />
-              {t('layoutNav.shell.filter')}
+              <span className={PILL_LABEL}>{t('layoutNav.shell.filter')}</span>
               {filter.active > 0 && (
                 <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-bold text-accent-text">
                   {filter.active}
@@ -573,7 +609,7 @@ export function WorkspacePill({
               <button
                 onClick={filter.onClear}
                 title={t('layoutNav.shell.clearFilters')}
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-fg-subtle transition-colors hover:bg-surface-200 hover:text-fg-secondary"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg-subtle transition-colors hover:bg-surface-200 hover:text-fg-secondary"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -581,11 +617,11 @@ export function WorkspacePill({
           </>
         )}
         <span className="h-[22px] w-px bg-line" />
-        {extra}
+        {extra && <div className="shrink-0">{extra}</div>}
         <button
           onClick={() => setShareOpen(true)}
           title={t('layoutNav.shell.share')}
-          className="flex h-[34px] w-[34px] items-center justify-center rounded-[10px] text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg"
+          className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg"
         >
           <Share2 className="h-4 w-4" />
         </button>
@@ -593,10 +629,13 @@ export function WorkspacePill({
           <button
             data-testid={add.testId}
             onClick={add.onClick}
-            className="flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-accent px-3.5 text-[12.5px] font-semibold text-accent-text transition-colors hover:bg-accent-hover"
+            disabled={add.locked}
+            aria-label={add.label}
+            title={(add.locked && hint) || add.label}
+            className={cn('flex h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-accent px-3.5 text-[12.5px] font-semibold text-accent-text transition-colors hover:bg-accent-hover disabled:hover:bg-accent @max-[480px]:px-2.5', OPENING_LOCK_STYLE)}
           >
             <Plus className="h-[15px] w-[15px]" />
-            {add.label}
+            <span className={PILL_LABEL}>{add.label}</span>
           </button>
         )}
       </div>
@@ -608,7 +647,8 @@ export function WorkspacePill({
 /** Filter popover container under the pill (kit `mo-filterpop`). */
 export function PillFilterPopover({ children }: { children: React.ReactNode }) {
   return (
-    <div className="mt-2 w-[340px] rounded-lg border border-line bg-surface-100 p-3.5 shadow-xl">
+    // The model objects have more filters than an 800px window is tall.
+    <div ref={exitPop} className="ms-pop mt-2 max-h-[calc(100vh-88px)] w-[340px] max-w-[calc(100vw-28px)] overflow-y-auto rounded-lg border border-line bg-surface-100 p-3.5 shadow-xl">
       {children}
     </div>
   )
