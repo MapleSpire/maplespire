@@ -444,8 +444,11 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
               // hears a change event (on the CI, the load's own; replayed
               // here, so that it never lands before the listener — measured
               // under load, 1 run in 11, with a scan merely run during the find).
+              // Not replayed when the load's own event already started the pass: a second one while it runs is a change
+              // the pass must run again for (8 of the 9 reds in 3 171 passes under load, 2026-12-27).
               scanning.scanResidentHandles()
-              handle.emit('change', { handle, doc: handle.doc(), patches: [], patchInfo: { before: handle.doc(), after: handle.doc(), source: 'change' } } as never)
+              const heardTheLoad = starts.some((start) => start.documentId === owedId)
+              if (!heardTheLoad) handle.emit('change', { handle, doc: handle.doc(), patches: [], patchInfo: { before: handle.doc(), after: handle.doc(), source: 'change' } } as never)
               const deadline = Date.now() + 5_000
               while (!starts.some((start) => start.documentId === owedId) && Date.now() < deadline) await sleep(5)
               startedFirst = starts.some((start) => start.documentId === owedId)
@@ -635,7 +638,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
           // Pass 6 — the first one to back off — held at its source-revision
           // read (after its sample, BEFORE any workspace-tail work, which the
           // reload chain awaits) across five reload ticks.
-          if (attempts.length === 5 && heldUntil === 0 && sql.includes('SELECT revision FROM read_model_static_document_queue')
+          if (attempts.length === 5 && heldUntil === 0 && sql.includes('SELECT revision, projected_revision FROM read_model_static_document_queue')
             && Array.isArray(values) && values[2] === documentId) {
             heldUntil = -1
             heldFrom = Date.now()
@@ -1101,7 +1104,7 @@ describe.skipIf(!CONNECTION)('T-ZEROWM-3 — the static recovery pass is leased 
     return { id, diagram }
   }
   const sourceRevisionRead = (sql: string, values: unknown[] | undefined, documentId: string) =>
-    sql.includes('SELECT revision FROM read_model_static_document_queue') && Array.isArray(values) && values[2] === documentId
+    sql.includes('SELECT revision, projected_revision FROM read_model_static_document_queue') && Array.isArray(values) && values[2] === documentId
   /** The pass's durable read (`prepareDocumentWatermarkProofs`): AFTER its
    * source-revision read, BEFORE its stamp. */
   const durableRead = (sql: string, values: unknown[] | undefined, documentId: string) =>

@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../../lib/i18n'
 import { DEFAULT_WORKSPACE_REF, setActiveWorkspaceRef } from '../../lib/automerge/workspace'
 import { __setSpotlightFetchForTest } from '../../lib/search/spotlightServer'
+import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
@@ -73,6 +74,7 @@ beforeEach(async () => {
     domains: [], tags: [], currentDiagramId: 'd1', workspaceReadOnly: false,
   })
   useUIStore.setState({ searchOpen: true, currentView: 'diagram' })
+  useAutomergeStatus.setState({ projectedWorkspace: 'l1/current' }) // the page has finished opening
   opened.mockClear()
 })
 afterEach(async () => {
@@ -82,6 +84,24 @@ afterEach(async () => {
 })
 
 describe('SpotlightSearch', () => {
+  it('greys "New diagram" while the workspace opens, by Enter and by click, then runs it', () => {
+    act(() => useAutomergeStatus.getState().beginWorkspaceSwitch())
+    render(<SpotlightSearch />)
+    type('new diagram')
+    const row = () => document.querySelector('[data-key="page:newDiagram"]')!
+    expect(row().getAttribute('aria-disabled')).toBe('true')
+    expect(row().textContent).toContain('Available as soon as the page has finished opening.')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    fireEvent.click(row())
+    expect(useModelStore.getState().diagrams).toHaveLength(1)
+    expect(useUIStore.getState().searchOpen).toBe(true)
+
+    act(() => useAutomergeStatus.getState().markWorkspaceProjected('l1/v1'))
+    expect(row().getAttribute('aria-disabled')).toBeNull()
+    fireEvent.click(row())
+    expect(useModelStore.getState().diagrams).toHaveLength(2)
+  })
+
   it('ranks the resident model: an accent-free query finds the accented name as top hit', () => {
     render(<SpotlightSearch />)
     type('energie')

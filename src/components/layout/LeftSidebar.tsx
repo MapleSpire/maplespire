@@ -17,6 +17,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useUIStore } from '../../stores/uiStore'
 import { OrgSwitcherMenu } from './OrgSwitcherMenu'
+import { SlidingPanel } from './SlidingPanel'
 import { SegmentedTabs } from '../ui/SegmentedTabs'
 import { AddShapePanel } from '../diagram/AddShapePanel'
 import { FlowPanel } from '../flow/FlowPanel'
@@ -30,9 +31,8 @@ export function LeftSidebar() {
   const toggleLeft = useUIStore((s) => s.toggleLeftSidebar)
   const [activeTab, setActiveTab] = useState<LeftPanelTab>('shapes')
 
-  if (!open) return null
-
   return (
+    <SlidingPanel side="left" open={open} className="h-full">
     <aside
       data-testid="diagram-left-sidebar"
       className="w-[312px] h-full bg-surface-100 border border-line rounded-[20px] elevation-xl flex flex-col shrink-0 z-10 overflow-hidden"
@@ -70,5 +70,6 @@ export function LeftSidebar() {
           Renders nothing at auth stage 'off'. */}
       <AccountBadge variant="row" />
     </aside>
+    </SlidingPanel>
   )
 }

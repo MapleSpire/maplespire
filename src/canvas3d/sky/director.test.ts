@@ -25,6 +25,16 @@ function settle(director: ReturnType<typeof createDirector>, theme: number, dark
 }
 
 describe('the director of the sky', () => {
+  it('keeps the paper and blue finishes when a wave changes the hour', () => {
+    for (const [theme, surface] of [[3, 'sketch'], [4, 'atlas']] as const) {
+      const director = createDirector(theme, false, false)
+      const change = director.advance(theme, true, 1 / 60, false, false)
+      expect(change.mood.levels).toMatchObject({ [surface]: 1, retro: 0, stars: 0 })
+      expect(change.next.levels).toMatchObject({ [surface]: 1, night: 1, stars: 1 })
+      expect(Number.isFinite(settle(director, theme, true))).toBe(true)
+    }
+  })
+
   it('builds the city once, then rests', () => {
     const director = createDirector(0, false, true)
     expect(director.advance(0, false, 1 / 60, false, false).build).toBeLessThan(0.05)

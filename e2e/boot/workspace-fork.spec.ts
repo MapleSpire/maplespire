@@ -65,7 +65,6 @@ async function waitForMarkerContent(page: Page, objectId: string): Promise<void>
 test.describe('workspace forks — duplicate version + draft stay in their landscape', () => {
   test('duplicate and draft of a non-default landscape carry ITS content, not the default one', async ({ page }) => {
     const name = `e2e-fork-${Date.now().toString(36)}`
-    page.on('dialog', (d) => void d.accept())
 
     await enterBootApp(page)
 
@@ -120,6 +119,7 @@ test.describe('workspace forks — duplicate version + draft stay in their lands
     const row = page.locator('div.group', { has: page.getByTestId('landscape-switch').filter({ hasText: name }) })
     await row.hover()
     await row.getByTestId('landscape-delete').click({ force: true })
+    await page.getByTestId('confirm-accept').click()
     await expect(page.getByTestId('landscape-switch').filter({ hasText: name })).toHaveCount(0, { timeout: 15_000 })
   })
 })

@@ -35,7 +35,10 @@ import {
   FilePlus2,
   Loader2,
 } from 'lucide-react'
+import { OPENING_LOCK_STYLE, useOpeningLock } from '../common/openingLock'
 import { useUIStore } from '../../stores/uiStore'
+import { aiAssistBeside, leftPanelBeside, rightPanelBeside } from '../../lib/sidePanels'
+import { PillZone, REOPEN_BUTTON_RESERVE } from '../layout/PillZone'
 import { useModelStore } from '../../stores/modelStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useDraftsStore } from '../../stores/draftsStore'
@@ -44,7 +47,11 @@ import { ChangesDropdown } from '../drafts/ChangesDropdown'
 import { GitSyncModal } from '../git/GitSyncModal'
 import { ImportModal } from '../modals/ImportModal'
 import { cn } from '../../lib/utils'
+import { exitPop } from '../../lib/motion'
 import { undoHistory } from '../../lib/history/undoHistory'
+import { IncompleteDiagramNotice } from './IncompleteDiagramNotice'
+import { ThemeNotice } from './ThemeNotice'
+import { NewVersionBarNotice } from '../layout/NewVersionNotice'
 import { UndoNotice } from './UndoNotice'
 import { isMacPlatform, shortcutLabel } from './canvasShortcuts'
 
@@ -56,6 +63,9 @@ const SHOW_THEME_SHOP = false
  * leftover global utilities merged in): Select/Connection/Pan · Undo/Redo · Add ·
  * Search/Draft/Shop/Settings/Help · panel toggle.
  */
+/** A 312px side panel, its 14px from the edge and 12px of air. */
+const PANEL_RESERVE = 338
+
 interface EditorToolPillProps {
   /**
    * Navigation utilities stay available during workspace boot, while controls
@@ -66,8 +76,15 @@ interface EditorToolPillProps {
 
 export function EditorToolPill({ editReady = true }: EditorToolPillProps) {
   const { t } = useTranslation()
+  // An add menu can stay open while the page opens again.
+  const { locked, hint: openingHint } = useOpeningLock()
+  const leftBeside = useUIStore(leftPanelBeside)
+  const rightBeside = useUIStore(rightPanelBeside)
+  const assistBeside = useUIStore(aiAssistBeside)
+  const aiAssistWidth = useUIStore((s) => s.aiAssistWidth)
   const toolMode = useUIStore((s) => s.toolMode)
   const setToolMode = useUIStore((s) => s.setToolMode)
+  const commentMode = useUIStore((s) => s.commentMode)
   const canvasViewMode = useUIStore((s) => s.canvasViewMode)
   const setCanvasViewMode = useUIStore((s) => s.setCanvasViewMode)
   const requestCameraReset = useUIStore((s) => s.requestCameraReset)
@@ -204,14 +221,38 @@ export function EditorToolPill({ editReady = true }: EditorToolPillProps) {
     { mode: 'connection' as const, Icon: Link2, title: t('diagramChrome.toolPill.tool.connection') },
     { mode: 'pan' as const, Icon: GripHorizontal, title: t('diagramChrome.toolPill.tool.pan') },
   ]
-  const divider = <span className="mx-0.5 h-5 w-px bg-line" />
+  const hint = commentMode ? t('canvasViewChrome.comment.placeHint')
+    : toolMode === 'connection' ? t('canvasViewChrome.toolMode.connection')
+      : toolMode === 'pan' ? t('canvasViewChrome.toolMode.pan')
+        : null
+  // Without them the icons hold on one line down to a 600px window; on two lines
+  // they would hang at the end of a row.
+  const divider = <span className="mx-0.5 h-5 w-px bg-line @max-[520px]:hidden" />
   const ghost = 'flex h-[34px] w-8 items-center justify-center rounded-[10px] text-fg-secondary transition-colors hover:bg-surface-hover'
   const editControlDisabled = 'disabled:cursor-wait disabled:opacity-40 disabled:hover:bg-transparent'
 
   return (
     <>
-    <UndoNotice />
-    <div className="absolute left-1/2 top-3.5 z-30 flex -translate-x-1/2 items-center gap-1 rounded-[15px] border border-line bg-surface-100 p-1.5 shadow-xl">
+    <PillZone
+      left={assistBeside ? aiAssistWidth + 26 : leftBeside ? PANEL_RESERVE : REOPEN_BUTTON_RESERVE}
+      right={rightBeside ? PANEL_RESERVE : REOPEN_BUTTON_RESERVE}
+      className="top-3.5 z-30"
+    >
+    <div className="relative flex max-w-full flex-wrap items-center justify-center gap-1 rounded-[15px] border border-line bg-surface-100 p-1.5 shadow-xl">
+      {/* Hung from the bar, so that they stay under it when it takes two lines,
+          and never lie over each other. First the one that stays: those that
+          come and go do not move it. */}
+      <div className="pointer-events-none absolute left-1/2 top-full flex w-max max-w-full -translate-x-1/2 flex-col items-center">
+        <NewVersionBarNotice />
+        <IncompleteDiagramNotice diagramId={currentDiagramId} />
+        {hint && (
+          <div className="ms-pop mt-2 rounded-[15px] bg-inverse px-3 py-1.5 text-center text-[11px] font-medium text-on-inverse shadow-lg">
+            {hint}
+          </div>
+        )}
+        <UndoNotice />
+        <ThemeNotice />
+      </div>
       {tools.map(({ mode, Icon, title }) => (
         <button
           key={mode}
@@ -275,7 +316,7 @@ export function EditorToolPill({ editReady = true }: EditorToolPillProps) {
               <X className="h-3 w-3" />
             </button>
           </div>
-          <div className="relative" ref={changesRef}>
+          <div className="relative @max-[640px]:static" ref={changesRef}>
             <button
               data-testid="changes-dropdown-trigger"
               disabled={!editReady}
@@ -359,7 +400,9 @@ export function EditorToolPill({ editReady = true }: EditorToolPillProps) {
       </div>
 
       {divider}
-      <div ref={addMenuRef} className="relative">
+      {/* Its menu hangs from the pill, not from the button, which a narrow window
+          sends to a second line where the menu would leave the screen. */}
+      <div ref={addMenuRef}>
         <button
           data-testid="add-shape-button"
           disabled={!editReady || workspaceReadOnly}
@@ -374,6 +417,7 @@ export function EditorToolPill({ editReady = true }: EditorToolPillProps) {
           aria-expanded={addMenuOpen}
           aria-haspopup="dialog"
           title={t('diagramChrome.toolPill.addMenu.open')}
+          aria-label={t('diagramChrome.toolPill.add')}
           className={cn(
             'flex h-[34px] items-center gap-1.5 rounded-[10px] bg-accent px-3.5 text-[12.5px] font-semibold transition-colors hover:bg-accent-hover',
             editControlDisabled,
@@ -381,7 +425,8 @@ export function EditorToolPill({ editReady = true }: EditorToolPillProps) {
           )}
           style={{ color: 'var(--color-accent-text)' }}
         >
-          <Plus className="h-4 w-4" /> {t('diagramChrome.toolPill.add')}
+          <Plus className="h-4 w-4" />
+          <span className="@max-[570px]:hidden">{t('diagramChrome.toolPill.add')}</span>
         </button>
 
         {addMenuOpen && (
@@ -389,7 +434,8 @@ export function EditorToolPill({ editReady = true }: EditorToolPillProps) {
             data-testid="editor-add-menu"
             role="dialog"
             aria-label={t('diagramChrome.toolPill.addMenu.title')}
-            className="absolute right-0 top-[calc(100%+10px)] w-[336px] max-w-[calc(100vw-24px)] overflow-hidden rounded-xl border border-line bg-surface-100 shadow-xl"
+            ref={exitPop}
+            className="ms-pop absolute right-1.5 top-[calc(100%+4px)] @max-[480px]:left-1/2 @max-[480px]:right-auto @max-[480px]:-translate-x-1/2 w-[336px] max-w-[calc(100vw-24px)] overflow-hidden rounded-xl border border-line bg-surface-100 shadow-xl"
           >
             {addMenuStep === 'choices' ? (
               <>
@@ -439,7 +485,9 @@ export function EditorToolPill({ editReady = true }: EditorToolPillProps) {
                       data-testid="add-blank-diagram-option"
                       type="button"
                       onClick={handleCreateBlankDiagram}
-                      className="group rounded-[10px] border border-transparent p-2.5 text-left transition-all hover:-translate-y-0.5 hover:border-line hover:bg-surface-50 hover:shadow-sm"
+                      disabled={locked}
+                      title={openingHint}
+                      className={cn('group flex flex-col items-start rounded-[10px] border border-transparent p-2.5 text-left transition-all enabled:hover:-translate-y-0.5 enabled:hover:border-line enabled:hover:bg-surface-50 enabled:hover:shadow-sm', OPENING_LOCK_STYLE)}
                     >
                       <FilePlus2 className="mb-2 h-[18px] w-[18px] text-accent" />
                       <span className="block text-[12px] font-semibold text-fg">{t('diagramChrome.toolPill.addMenu.blankTitle')}</span>
@@ -452,7 +500,7 @@ export function EditorToolPill({ editReady = true }: EditorToolPillProps) {
                         closeAddMenu()
                         setImportOpen(true)
                       }}
-                      className="group rounded-[10px] border border-transparent p-2.5 text-left transition-all hover:-translate-y-0.5 hover:border-line hover:bg-surface-50 hover:shadow-sm"
+                      className="group flex flex-col items-start rounded-[10px] border border-transparent p-2.5 text-left transition-all hover:-translate-y-0.5 hover:border-line hover:bg-surface-50 hover:shadow-sm"
                     >
                       <FileInput className="mb-2 h-[18px] w-[18px] text-accent" />
                       <span className="block text-[12px] font-semibold text-fg">{t('diagramChrome.toolPill.addMenu.importTitle')}</span>
@@ -539,6 +587,7 @@ export function EditorToolPill({ editReady = true }: EditorToolPillProps) {
         )}
       </div>
     </div>
+    </PillZone>
     <ImportModal open={importOpen} onClose={() => setImportOpen(false)} />
     {gitOpen && <GitSyncModal onClose={() => setGitOpen(false)} />}
     </>

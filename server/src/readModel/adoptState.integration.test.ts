@@ -208,10 +208,13 @@ const adoptIds = async () => (await db.pool.query<{ id: string }>(
 
 /** THE TOPOLOGY DIGEST, written here from its documented field list
  * (`adoptTopologyDigest`'s doc comment), never by calling it. */
+const headLast = (urls: string[] | undefined, head: string | undefined) =>
+  urls ? [...urls.filter((url) => url !== head), ...urls.filter((url) => url === head)] : null
 const expectedTopology = (root: Partial<Root> | undefined, meta: Partial<Meta> | undefined): string =>
   createHash('sha256').update(JSON.stringify([
     root?.modelMetaUrl ?? null, root?.modelUrl ?? null, root?.shardUrls ? [...root.shardUrls] : null,
-    meta?.objectShardUrls ? [...meta.objectShardUrls] : null, meta?.connectionShardUrls ? [...meta.connectionShardUrls] : null,
+    // In the order they are read: here, the one write head after the others.
+    headLast(meta?.objectShardUrls, meta?.editsObjectShardUrl), headLast(meta?.connectionShardUrls, meta?.editsConnectionShardUrl),
     meta?.editsObjectShardUrl ?? null, meta?.editsObjectShardUrls ? [...meta.editsObjectShardUrls] : null,
     meta?.editsConnectionShardUrl ?? null, meta?.editsConnectionShardUrls ? [...meta.editsConnectionShardUrls] : null,
   ])).digest('hex')
@@ -388,22 +391,43 @@ suite('G4-16f C2 — adopt watermarks and adopt state, writers only (real projec
       if (text.includes('UNION SELECT object_id FROM ro_group_objects')) passes += 1
     })
     const stop = await startReadModelProjector(ws.repo, ws.root.url, pool, WS)
+    // THE DEBOUNCE IS HELD BY HAND (it is the 250 ms timer, as in S6), so the
+    // whole burst falls inside ONE window on any machine. With real time it
+    // did not: at 200 ms more per pass the six changes, 30 ms apart, were
+    // coalesced into two passes, and the case was red 10 times out of 10
+    // (measured 2026-12-26).
+    const realSet = globalThis.setTimeout
+    const debounces: Array<() => void> = []
+    let holding = false
     try {
-      await new Promise((r) => setTimeout(r, 400))
+      await awaitAdoptStamps(WS) // the attach's own stamp is done
+      vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+        if (!holding || ms !== 250) return realSet(fn as never, ms, ...rest)
+        debounces.push(fn)
+        return realSet(() => {}, 60_000) // what `stop()` clears; never the job
+      }) as never)
+      holding = true
       armed = true
       for (let at = 0; at < 6; at += 1) {
         ws.meta.change((meta) => { meta.groups[`b${at}`] = { id: `b${at}`, name: `burst ${at}` } })
-        await new Promise((r) => setTimeout(r, 30))
+        // Its own pass has COMMITTED before the next change: six passes, never fewer.
+        expect(await until(async () => (await db.pool.query(
+          'SELECT 1 FROM ro_groups WHERE landscape_id = $1 AND id = $2', [WS.landscapeId, `b${at}`])).rowCount, (n) => n === 1)).toBe(1)
       }
-      await new Promise((r) => setTimeout(r, 1500))
-      expect(passes).toBeGreaterThanOrEqual(3)
+      expect(passes).toBeGreaterThanOrEqual(6)
+      expect(debounces, 'one debounce for the whole burst').toHaveLength(1)
+      expect(stamps - passes, 'no stamp job before the debounce fires').toBe(0)
+      holding = false
+      debounces[0]!()
+      const certified = await until(() => adoptWatermark(String(ws.meta.documentId)), (w) => w !== null && w !== '0')
+      await awaitAdoptStamps(WS)
       // Each pass writes its own refusal (an INSERT too); the rest are stamp jobs.
       const jobs = stamps - passes
-      expect(jobs, `passes=${passes} stamps=${stamps}`).toBeGreaterThanOrEqual(1)
-      expect(jobs, `passes=${passes} stamps=${stamps}`).toBeLessThanOrEqual(2)
+      expect(jobs, `passes=${passes} stamps=${stamps}`).toBe(1)
       // And the burst ends certified.
-      expect(BigInt((await adoptWatermark(String(ws.meta.documentId)))!)).toBeGreaterThan(0n)
+      expect(BigInt(certified!)).toBeGreaterThan(0n)
     } finally {
+      vi.mocked(globalThis.setTimeout).mockRestore?.()
       stop()
     }
   }, 60_000)
@@ -880,7 +904,7 @@ suite('G4-16f C2 — adopt watermarks and adopt state, writers only (real projec
   const idOf = (handle: DocHandle<unknown>) => String(handle.documentId)
   const headsOf = (handle: DocHandle<unknown>) => Automerge.getHeads(handle.doc() as Automerge.Doc<unknown>)
 
-  it('V1: a cold build binds the adopt row to the fence it claimed, writes the id lists in list order WITH the duplicate, the default posture and seal, and the row is adoptable on the plane\'s own terms', async () => {
+  it('V1: a cold build binds the adopt row to the fence it claimed, writes the id lists in the order they are read WITH the duplicate, the default posture and seal, and the row is adoptable on the plane\'s own terms', async () => {
     const ws = await v2Workspace(storageRepo())
     let instance: string | null = null
     const stop = await startReadModelProjector(ws.repo, ws.root.url, db.pool, WS, undefined, 0, undefined, undefined, undefined,
@@ -894,13 +918,13 @@ suite('G4-16f C2 — adopt watermarks and adopt state, writers only (real projec
         adoptVersion: ADOPT_STATE_VERSION,
         rootDocumentId: idOf(ws.root),
         metaDocumentId: idOf(ws.meta),
-        objectShardIds: [idOf(ws.base), idOf(ws.head), idOf(ws.base)],
+        objectShardIds: [idOf(ws.base), idOf(ws.base), idOf(ws.head)],
         connectionShardIds: [idOf(ws.connHead)],
         registryShardIds: [idOf(ws.regA), idOf(ws.regB)],
         sealedCeiling: OVERLAY_SEGMENT_ENTITY_CEILING,
         posture: 'rotation=off;fold=off;parking=off;cache=off',
       })
-      expect(ADOPT_STATE_VERSION).toBe(2)
+      expect(ADOPT_STATE_VERSION).toBe(3)
       expect(PROJECTION_FORMAT_VERSION, 'C6b must not move the projection version (it keys the extract cache)').toBe(1)
       expect(adoptRefusal(row)).toBeNull()
       // The digest is still the one of the same read (one adoptTopology call).
@@ -1111,7 +1135,7 @@ suite('G4-16f C2 — adopt watermarks and adopt state, writers only (real projec
       await ws.repo.flush([extra.documentId])
       await claim(idOf(extra))
       ws.meta.change((meta) => { meta.objectShardUrls.push(extra.url) })
-      const objects = [idOf(ws.base), idOf(ws.head), idOf(ws.base), idOf(extra)]
+      const objects = [idOf(ws.base), idOf(ws.base), idOf(extra), idOf(ws.head)]
       const afterMeta = await until(() => readAdoptPlane(db.pool, WS),
         (row) => JSON.stringify(row?.objectShardIds) === JSON.stringify(objects), 15_000)
       expect(afterMeta?.objectShardIds).toEqual(objects)
@@ -1126,7 +1150,7 @@ suite('G4-16f C2 — adopt watermarks and adopt state, writers only (real projec
       await ws.repo.flush([connExtra.documentId])
       await claim(idOf(connExtra))
       ws.meta.change((meta) => { meta.connectionShardUrls.push(connExtra.url, ws.connHead.url) })
-      const connections = [idOf(ws.connHead), idOf(connExtra), idOf(ws.connHead)]
+      const connections = [idOf(connExtra), idOf(ws.connHead), idOf(ws.connHead)]
       const afterConn = await until(() => readAdoptPlane(db.pool, WS),
         (row) => JSON.stringify(row?.connectionShardIds) === JSON.stringify(connections), 15_000)
       expect(afterConn?.connectionShardIds).toEqual(connections)

@@ -22,7 +22,7 @@ import { copyRootShape, type WorkspaceRootShape } from './rootShape.js'
 import { emptyMonolithModel } from './modelCollections.js'
 import { rollbackForkedDocuments } from './forkRollback.js'
 import type { BootstrapScope } from './bootstrapScope.js'
-import { withMetaUrlView } from './modelMetaUrls.js'
+import { modelShardReadOrder, withMetaUrlView } from './modelMetaUrls.js'
 import { EPOCH_META_HINT_FIELDS } from './modelEpochs.js'
 
 /**
@@ -211,6 +211,22 @@ export async function forkRoot(
     transform?.(copy)
     return create(copy)
   }
+  /** The copy has no history: an element held twice gets everywhere the value the
+   * source shows. Two values would be offered for review with nothing to judge
+   * by; the older one stays in the source. */
+  const cloneModelShards = async (meta: MetaLike, kind: 'objects' | 'connections'): Promise<string[]> => {
+    const urls = ((kind === 'objects' ? meta.objectShardUrls : meta.connectionShardUrls) ?? []).filter((url) => isValidAutomergeUrl(url))
+    const copies = new Map<string, Record<string, unknown>>()
+    for (const url of urls) if (!copies.has(url)) copies.set(url, plain(await readDoc(repo, url)) as Record<string, unknown>)
+    const held = (url: string) => (copies.get(url)?.[kind] ?? {}) as Record<string, unknown>
+    const shown = new Map(modelShardReadOrder(meta, kind).flatMap((url) => Object.entries(held(String(url)))))
+    const clones: string[] = []
+    for (const url of urls) {
+      for (const id of Object.keys(held(url))) held(url)[id] = shown.get(id)
+      clones.push(await create(copies.get(url)!))
+    }
+    return clones
+  }
 
   try {
     const srcRoot = (await readDoc(repo, sourceRootUrl)) as Partial<WorkspaceRootShape>
@@ -227,14 +243,8 @@ export async function forkRoot(
     // copy it (leave newModelUrl empty).
     if (srcRoot.modelMetaUrl && isValidAutomergeUrl(srcRoot.modelMetaUrl)) {
       const meta = withMetaUrlView((await readDoc(repo, srcRoot.modelMetaUrl)) as MetaLike)
-      const newObjectShardUrls: string[] = []
-      for (const u of meta.objectShardUrls ?? []) {
-        if (isValidAutomergeUrl(u)) newObjectShardUrls.push(await cloneDoc(u))
-      }
-      const newConnectionShardUrls: string[] = []
-      for (const u of meta.connectionShardUrls ?? []) {
-        if (isValidAutomergeUrl(u)) newConnectionShardUrls.push(await cloneDoc(u))
-      }
+      const newObjectShardUrls = await cloneModelShards(meta, 'objects')
+      const newConnectionShardUrls = await cloneModelShards(meta, 'connections')
       const newDecisionRecordShardUrls: string[] = []
       for (const u of meta.decisionRecordShardUrls ?? []) {
         if (isValidAutomergeUrl(u)) newDecisionRecordShardUrls.push(await cloneDoc(u))

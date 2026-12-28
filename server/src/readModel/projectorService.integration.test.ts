@@ -208,10 +208,11 @@ suite('read-model projector wiring (in-process Automerge → Postgres)', () => {
       const xMoved = (await servedX()) !== xBefore
       expect(xMoved, 'fixture no longer moves the shared row; the arm would be vacuous').toBe(true)
       expect(shared).toEqual([{ generation: expect.any(Number), upsertIds: ['o6', 'x'], deleteIds: [] }])
-      // `x` in both shards again, its row last written by os0 (a CHANGE is
-      // published whoever else holds the entity): os1's next pass moves it.
+      // `x` in both shards again: os0's own change of it moves no row.
       await objectsEventsOf(() => os1.change((d: Shard) => { d.objects.x = { id: 'x', name: 'overlay3' } }))
-      await objectsEventsOf(() => os0.change((d: Shard) => { d.objects.x.name = 'base2' }))
+      expect(await objectsEventsOf(() => os0.change((d: Shard) => { d.objects.x.name = 'base2' })))
+        .toEqual([{ generation: expect.any(Number), upsertIds: [], deleteIds: [] }])
+      expect((await roObject(pool!, WS, 'x'))?.name).toBe('overlay3')
 
       // A shard attached after boot goes through the initial apply, the other
       // writer of this feed: its new rows, and the parent they land under.
@@ -232,13 +233,9 @@ suite('read-model projector wiring (in-process Automerge → Postgres)', () => {
       // old whole-shard listing never named it either; it only got refreshed by
       // luck on os2's next edit, which a precise feed no longer provides.
       expect((await roObjectCacheByIds(pool!, WS, ['n2'])).items[0]?.parentId).toBe('p')
-      const xBeforeReRoot = await servedX()
       const reRooted = await objectsEventsOf(() => os1.change((d: Shard) => { delete d.objects.p }))
       expect((await roObjectCacheByIds(pool!, WS, ['n2'])).items[0]?.parentId).toBeNull()
-      // os1 also re-writes its own `x` over the row os0 last wrote — the shared
-      // row moves again, so it is listed again (same rule as the shared arm).
-      expect(await servedX(), 'x must have moved for it to be expected below').not.toBe(xBeforeReRoot)
-      expect(reRooted).toEqual([{ generation: expect.any(Number), upsertIds: ['n2', 'x'], deleteIds: ['p'] }])
+      expect(reRooted).toEqual([{ generation: expect.any(Number), upsertIds: ['n2'], deleteIds: ['p'] }])
 
       // Past the by-ids endpoint's 500: a model shard holds up to 512, and the
       // digest must see every one of them, the last included.
@@ -399,19 +396,18 @@ suite('read-model projector wiring (in-process Automerge → Postgres)', () => {
 
       // Shard deletes move manifests too: c1 leaves its shard (d1 lists it),
       // then `a` leaves its shard (d1 lists it; `p` loses its only child).
-      // The shard pass also re-writes c0, which the tombstone above deleted
-      // but which is still IN this shard: its row comes back, and the feed
-      // says so (the tombstone/shard precedence is not this change's to settle).
+      // c0, which the tombstone above deleted but which is still IN this
+      // shard, does not come back with it.
       expect(await eventsOf(() => cs0.change((d: { connections: Record<string, unknown> }) => {
         delete d.connections.c1
       }))).toEqual([{ kind: 'reset', payload: { scope: 'all', exact: {
-        connections: ids(['c0'], ['c1']), diagrams: ids(['d1']),
+        connections: ids([], ['c1']), diagrams: ids(['d1']),
       } } }])
-      // Same for b: tombstoned above, still in os0, so this os0 pass brings it back.
+      // Same for b: tombstoned above, still in os0.
       expect(await eventsOf(() => os0.change((d: { objects: Record<string, unknown> }) => {
         delete d.objects.a
       }))).toEqual([{ kind: 'reset', payload: { scope: 'all', exact: {
-        objects: ids(['b', 'p'], ['a']), diagrams: ids(['d1']),
+        objects: ids(['p'], ['a']), diagrams: ids(['d1']),
       } } }])
     } finally {
       stop()

@@ -34,10 +34,13 @@ import {
 import { useTranslation } from 'react-i18next'
 import { useUIStore } from '../../stores/uiStore'
 import { useModelStore } from '../../stores/modelStore'
-import { useAutomergeStatus } from '../../stores/automergeStatusStore'
+import { isWorkspaceOpen } from '../../stores/automergeStatusStore'
+import { OPENING_LOCK_STYLE, useOpeningLock } from '../common/openingLock'
+import { OpeningMenuNote } from '../common/OpeningMenuNote'
 import { cn } from '../../lib/utils'
+import { exitPop } from '../../lib/motion'
 import { getModelQuery, residentModelQuery } from '../../lib/modelQuery'
-import { seedObjectForEdit, tombstoneObjectOffWindow } from '../../lib/automerge/bridge'
+import { seedObjectForEdit, isBootFromServerActive, tombstoneObjectOffWindow } from '../../lib/automerge/bridge'
 import { useModelIndexVersion } from '../../lib/modelQuery/indexSync'
 import type { ModelObjectRow } from '../../lib/modelQuery/types'
 import { TechIconBadge } from '../shared/TechIconBadge'
@@ -178,6 +181,7 @@ export function ModelObjectsTable({
   const domainId = useUIStore((s) => s.modelObjectsDomainId)
   const getDefaultDomain = useModelStore((s) => s.getDefaultDomain)
   const workspaceReadOnly = useModelStore((s) => s.workspaceReadOnly)
+  const { locked, hint } = useOpeningLock()
   // Re-query when the persisted index changes (e.g. the background cold-build
   // completes, or an incremental shard update lands) so a windowed store still
   // refreshes to the whole model once the index is ready.
@@ -281,7 +285,7 @@ export function ModelObjectsTable({
 
   const handleDrop = useCallback(async (target: RowData) => {
     const source = draggedRow
-    if (!canDropOn(source, target) || !source) {
+    if (!canDropOn(source, target) || !source || !isWorkspaceOpen()) {
       finishDrag()
       return
     }
@@ -291,6 +295,8 @@ export function ModelObjectsTable({
     // the reparenting durable offline and syncs it on reconnection.
     if (!useModelStore.getState().objects.some((object) => object.id === source.id)) {
       const object = await getModelQuery().object(source.id)
+      // Asked again: the workspace may have closed while the object was read.
+      if (!isWorkspaceOpen()) { finishDrag(); return }
       if (object) seedObjectForEdit(object)
     }
     updateObject(source.id, { parentId: target.id })
@@ -300,12 +306,14 @@ export function ModelObjectsTable({
 
   const handleDropAtRoot = useCallback(async () => {
     const source = draggedRow
-    if (!source || source.isGroup) {
+    if (!source || source.isGroup || !isWorkspaceOpen()) {
       finishDrag()
       return
     }
     if (!useModelStore.getState().objects.some((object) => object.id === source.id)) {
       const object = await getModelQuery().object(source.id)
+      // Asked again: the workspace may have closed while the object was read.
+      if (!isWorkspaceOpen()) { finishDrag(); return }
       if (object) seedObjectForEdit(object)
     }
     // `parentId: undefined` means a top-level model object. updateObject
@@ -420,22 +428,23 @@ export function ModelObjectsTable({
               <th style={{ paddingLeft: 'var(--pad-l)' }} className="pr-3 text-[10px] font-semibold text-fg-subtle uppercase tracking-wide">
                 {t('dataViewsB.table.headers.objectName')}
               </th>
-              <th className="whitespace-nowrap px-3 text-[10px] font-semibold text-fg-subtle uppercase tracking-wide text-center w-16">
+              <th className="whitespace-nowrap px-3 text-[10px] font-semibold text-fg-subtle uppercase tracking-wide text-center w-16 mini-room:hidden">
                 {t('dataViewsB.table.headers.apps')}
               </th>
-              <th className="whitespace-nowrap px-3 text-[10px] font-semibold text-fg-subtle uppercase tracking-wide text-center w-16">
+              <th className="whitespace-nowrap px-2 text-[10px] font-semibold text-fg-subtle uppercase tracking-wide text-center w-20 mini-room:hidden">
                 {t('dataViewsB.table.headers.stores')}
               </th>
-              <th className="whitespace-nowrap px-3 text-[10px] font-semibold text-fg-subtle uppercase tracking-wide text-center w-28 max-[1080px]:hidden">
+              <th className="whitespace-nowrap px-3 text-[10px] font-semibold text-fg-subtle uppercase tracking-wide text-center w-28 below-medium:hidden">
                 {t('dataViewsB.table.headers.components')}
               </th>
               <th className="whitespace-nowrap px-3 text-[10px] font-semibold text-fg-subtle uppercase tracking-wide text-center w-28">
                 {t('dataViewsB.table.headers.connections')}
               </th>
-              <th className="whitespace-nowrap px-3 text-[10px] font-semibold text-fg-subtle uppercase tracking-wide text-center w-28 max-[1360px]:hidden">
+              {/* Wraps: the French label is wider than any count under it. */}
+              <th className="px-3 text-[10px] font-semibold leading-tight text-fg-subtle uppercase tracking-wide text-center w-28 below-wide:hidden">
                 {t('dataViewsB.table.headers.inDiagrams')}
               </th>
-              <th className="px-3 text-[10px] font-semibold text-fg-subtle uppercase tracking-wide text-left w-32 max-[1360px]:hidden">
+              <th className="px-3 text-[10px] font-semibold text-fg-subtle uppercase tracking-wide text-left w-32 below-wide:hidden">
                 {t('dataViewsB.table.headers.domain')}
               </th>
               <th
@@ -513,7 +522,9 @@ export function ModelObjectsTable({
                                 e.stopPropagation()
                                 if (row.parentId) addChild(row.parentId, addType as ChildType)
                               }}
-                              className="flex items-center gap-1 px-2 py-1 text-[11px] text-fg-subtle bg-surface-50 border border-line rounded hover:bg-surface-200 hover:text-fg-secondary transition-colors"
+                              disabled={locked}
+                              title={hint}
+                              className={cn('flex items-center gap-1 px-2 py-1 text-[11px] text-fg-subtle bg-surface-50 border border-line rounded hover:bg-surface-200 hover:text-fg-secondary transition-colors', OPENING_LOCK_STYLE)}
                             >
                               <Plus className="w-3 h-3" />
                               {addType === 'app'
@@ -526,12 +537,12 @@ export function ModelObjectsTable({
                         </div>
                       </div>
                     </td>
+                    <td className="mini-room:hidden" />
+                    <td className="mini-room:hidden" />
+                    <td className="below-medium:hidden" />
                     <td />
-                    <td />
-                    <td className="max-[1080px]:hidden" />
-                    <td />
-                    <td className="max-[1360px]:hidden" />
-                    <td className="max-[1360px]:hidden" />
+                    <td className="below-wide:hidden" />
+                    <td className="below-wide:hidden" />
                     <td />
                   </tr>
                 )
@@ -544,9 +555,9 @@ export function ModelObjectsTable({
                   data-index={vRow.index}
                   ref={measureElement}
                   aria-rowindex={vRow.index + 1}
-                  draggable={!workspaceReadOnly && !row.isGroup && !row.isInlineAdd}
+                  draggable={!workspaceReadOnly && !locked && !row.isGroup && !row.isInlineAdd}
                   onDragStart={(event) => {
-                    if (workspaceReadOnly || row.isGroup || row.isInlineAdd) return
+                    if (workspaceReadOnly || locked || row.isGroup || row.isInlineAdd) return
                     event.dataTransfer.effectAllowed = 'move'
                     event.dataTransfer.setData('text/plain', row.id)
                     setDraggedRow(row)
@@ -579,7 +590,7 @@ export function ModelObjectsTable({
                   onClick={() => handleRowClick(row)}
                   className={cn(
                     'transition-colors group',
-                    !workspaceReadOnly && !row.isGroup ? 'mo-object-row--draggable' : 'cursor-pointer',
+                    !workspaceReadOnly && !locked && !row.isGroup ? 'mo-object-row--draggable' : 'cursor-pointer',
                     draggedRow?.id === row.id && 'opacity-40',
                     isDropTarget
                       ? 'bg-accent-subtle outline outline-1 -outline-offset-1 outline-accent'
@@ -646,27 +657,28 @@ export function ModelObjectsTable({
                         )}
                       </span>
                       {!row.isInlineAdd && <OverrideRowMarker entityId={row.id} testIdPrefix="mo-override" />}
-                      <span className="shrink-0 text-[10px] text-fg-muted bg-surface-200 px-1.5 py-0.5 rounded capitalize max-[1080px]:hidden">{row.type}</span>
+                      <span className="shrink-0 text-[10px] text-fg-muted bg-surface-200 px-1.5 py-0.5 rounded below-medium:hidden">{t(`dataViewsB.view.types.${row.type}`)}</span>
                       {row.scope && (
-                        <span className="shrink-0 text-[10px] text-fg-subtle max-[920px]:hidden">{row.scope}</span>
+                        <span className="shrink-0 text-[10px] text-fg-subtle tight-room:hidden">{t(`dataViewsB.view.scope.${row.scope}`)}</span>
                       )}
                       {showsExternalUsage(row) && (
                         <span
                           data-testid={`mo-external-usage-${row.id}`}
-                          title={t('dataViewsB.table.externalUsageHint', { scope: row.scope })}
-                          className="shrink-0 rounded bg-surface-200 px-1.5 py-0.5 text-[10px] text-fg-muted max-[920px]:hidden"
+                          title={t('dataViewsB.table.externalUsageHint', { scope: row.scope && t(`dataViewsB.view.scope.${row.scope}`) })}
+                          // Gives way before the name does; its hint keeps the full text.
+                          className="min-w-0 shrink-[20] truncate rounded bg-surface-200 px-1.5 py-0.5 text-[10px] text-fg-muted tight-room:hidden"
                         >
                           {t('dataViewsB.table.externalUsage', { external: row.externalDiagramCount, count: row.diagramCount })}
                         </span>
                       )}
                     </div>
                   </td>
-                  <td className="px-3 py-2.5 text-center text-[13px] text-fg-subtle font-mono tabular-nums">{row.appCount > 0 ? row.appCount : '-'}</td>
-                  <td className="px-3 py-2.5 text-center text-[13px] text-fg-subtle font-mono tabular-nums">{row.storeCount > 0 ? row.storeCount : '-'}</td>
-                  <td className="px-3 py-2.5 text-center text-[13px] text-fg-subtle font-mono tabular-nums max-[1080px]:hidden">{row.componentCount > 0 ? row.componentCount : '-'}</td>
+                  <td className="px-3 py-2.5 text-center text-[13px] text-fg-subtle font-mono tabular-nums mini-room:hidden">{row.appCount > 0 ? row.appCount : '-'}</td>
+                  <td className="px-3 py-2.5 text-center text-[13px] text-fg-subtle font-mono tabular-nums mini-room:hidden">{row.storeCount > 0 ? row.storeCount : '-'}</td>
+                  <td className="px-3 py-2.5 text-center text-[13px] text-fg-subtle font-mono tabular-nums below-medium:hidden">{row.componentCount > 0 ? row.componentCount : '-'}</td>
                   <td className="px-3 py-2.5 text-center text-[13px] text-fg-subtle font-mono tabular-nums">{row.connectionCount > 0 ? row.connectionCount : '-'}</td>
-                  <td className="px-3 py-2.5 text-center text-[13px] text-fg-subtle font-mono tabular-nums max-[1360px]:hidden">{row.diagramCount > 0 ? row.diagramCount : '-'}</td>
-                  <td className="px-3 py-2.5 max-[1360px]:hidden">
+                  <td className="px-3 py-2.5 text-center text-[13px] text-fg-subtle font-mono tabular-nums below-wide:hidden">{row.diagramCount > 0 ? row.diagramCount : '-'}</td>
+                  <td className="px-3 py-2.5 below-wide:hidden">
                     <DomainCell
                       row={row}
                       domains={domains}
@@ -680,6 +692,7 @@ export function ModelObjectsTable({
                         // no-ops. Groups are always resident, so they skip this.
                         if (!useModelStore.getState().objects.some((o) => o.id === row.id)) {
                           const o = await getModelQuery().object(row.id)
+                          if (!isWorkspaceOpen()) return
                           if (o) seedObjectForEdit(o)
                         }
                         updateObject(row.id, { domainId })
@@ -737,10 +750,12 @@ function RowActions({ row, onDelete, onAddChild }: {
   onAddChild: (type: ChildType) => void
 }) {
   const { t } = useTranslation()
-  // Not before the bridge has wired the store to this workspace's documents: an
-  // object created then reaches no document (as for the page's Add control).
-  const projected = useAutomergeStatus((s) => s.projectedWorkspace !== null)
-  const addTypes = projected && !row.isGroup ? childTypes(row.type) : []
+  // Greyed before the bridge has wired the store to this workspace's documents:
+  // nothing done then reaches a document (as for the page's Add control).
+  const { locked, hint } = useOpeningLock()
+  // Measured for objects only: the delete of a group stays greyed.
+  const del = useOpeningLock({ keptAfterFailure: !row.isGroup && isBootFromServerActive() })
+  const addTypes = !row.isGroup ? childTypes(row.type) : []
   const [open, setOpen] = useState(false)
   const addObjectToModel = useModelStore((s) => s.addObjectToModel)
   // Duplicate/delete are model writes the sync gate drops for a view-only
@@ -783,13 +798,15 @@ function RowActions({ row, onDelete, onAddChild }: {
       {open && (
         <>
           <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 top-full mt-1 w-52 bg-surface-100 border border-line rounded-lg shadow-xl z-30 py-1 text-left">
+          <div ref={exitPop} className="ms-pop absolute right-0 top-full mt-1 w-52 bg-surface-100 border border-line rounded-lg shadow-xl z-30 py-1 text-left">
             {addTypes.map((type) => (
               <button
                 key={type}
                 data-testid={`mo-row-add-${type}-${row.id}`}
                 onClick={(e) => { e.stopPropagation(); onAddChild(type); setOpen(false) }}
-                className="flex items-center gap-2 w-full px-3 py-2 text-[12px] text-fg-secondary hover:bg-surface-200"
+                disabled={locked}
+                title={hint}
+                className={cn('flex items-center gap-2 w-full px-3 py-2 text-[12px] text-fg-secondary hover:bg-surface-200 disabled:hover:bg-transparent', OPENING_LOCK_STYLE)}
               >
                 <Plus className="w-3.5 h-3.5" />
                 {t(`dataViewsB.table.rowMenu.add.${type}`)}
@@ -797,19 +814,26 @@ function RowActions({ row, onDelete, onAddChild }: {
             ))}
             <button
               onClick={(e) => { e.stopPropagation(); handleDuplicate() }}
-              className="flex items-center gap-2 w-full px-3 py-2 text-[12px] text-fg-secondary hover:bg-surface-200"
+              disabled={locked}
+              title={hint}
+              className={cn('flex items-center gap-2 w-full px-3 py-2 text-[12px] text-fg-secondary hover:bg-surface-200 disabled:hover:bg-transparent', OPENING_LOCK_STYLE)}
             >
               <Copy className="w-3.5 h-3.5" />
               {t('dataViewsB.table.rowMenu.duplicate')}
             </button>
+            {/* Above a delete that still works: the note is not about it. */}
+            {!del.locked && <OpeningMenuNote hint={hint} />}
             <button
               data-testid={`mo-row-delete-${row.id}`}
               onClick={(e) => { e.stopPropagation(); onDelete(); setOpen(false) }}
-              className="flex items-center gap-2 w-full px-3 py-2 text-[12px] text-error-text hover:bg-surface-200"
+              disabled={del.locked}
+              title={del.hint}
+              className={cn('flex items-center gap-2 w-full px-3 py-2 text-[12px] text-error-text hover:bg-surface-200 disabled:hover:bg-transparent', OPENING_LOCK_STYLE)}
             >
               <Trash2 className="w-3.5 h-3.5" />
               {t('common.delete')}
             </button>
+            {del.locked && <OpeningMenuNote hint={hint} />}
           </div>
         </>
       )}
@@ -827,12 +851,15 @@ function DomainCell({
   onChange: (domainId: string | undefined) => void
 }) {
   const [editing, setEditing] = useState(false)
+  const { locked, hint } = useOpeningLock()
   const currentDomain = domains.find((d) => d.id === row.domainId)
 
   if (editing) {
     return (
       <select
         autoFocus
+        disabled={locked}
+        title={hint}
         value={row.domainId || ''}
         onChange={(e) => {
           const value = e.target.value
@@ -859,7 +886,9 @@ function DomainCell({
         e.stopPropagation()
         setEditing(true)
       }}
-      className="flex items-center gap-1.5 text-[11px] text-fg-subtle hover:text-fg-secondary transition-colors"
+      disabled={locked}
+      title={hint}
+      className={cn('flex items-center gap-1.5 text-[11px] text-fg-subtle hover:text-fg-secondary transition-colors', OPENING_LOCK_STYLE)}
     >
       {currentDomain ? (
         <>

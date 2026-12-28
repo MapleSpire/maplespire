@@ -13,8 +13,10 @@
 // GNU Affero General Public License for more details.
 
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useAutomergeStatus } from '../../stores/automergeStatusStore'
+import { useThemeNoticeStore } from '../../stores/themeNoticeStore'
 import { EditorToolPill } from './EditorToolPill'
 
 const mocks = vi.hoisted(() => ({
@@ -109,12 +111,20 @@ vi.mock('../modals/ImportModal', () => ({
 }))
 
 afterEach(cleanup)
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  useAutomergeStatus.setState({ projectedWorkspace: 'l1/current' }) // the page has finished opening
+})
 
 describe('EditorToolPill loading behavior', () => {
-  it('carries the place where a refused undo is said', () => {
+  it('carries the places where a new version, a lost part, a refused undo and a stopped theme are said', () => {
     render(<EditorToolPill />)
-    expect(screen.getByRole('status').getAttribute('aria-live')).toBe('polite')
+    const places = screen.getAllByRole('status')
+    expect(places.map((place) => place.getAttribute('aria-live'))).toEqual(['polite', 'polite', 'polite', 'polite'])
+    act(() => useThemeNoticeStore.getState().say('stopped'))
+    expect(places[3]!.textContent).toBe('stopped')
+    // One place for all, so that they stack instead of lying over each other.
+    expect(new Set(places.map((place) => place.parentElement)).size).toBe(1)
   })
 
   it('keeps navigation menus usable but disables diagram mutations until ready', () => {
@@ -150,6 +160,14 @@ describe('EditorToolPill loading behavior', () => {
     expect(screen.getByTestId('add-blank-diagram-option')).toBeTruthy()
     expect(screen.getByTestId('add-import-option')).toBeTruthy()
     expect(mocks.toggleLeftSidebar).not.toHaveBeenCalled()
+  })
+
+  it('an add menu left open while the page opens again creates nothing', () => {
+    render(<EditorToolPill />)
+    fireEvent.click(screen.getByTestId('add-shape-button'))
+    act(() => useAutomergeStatus.getState().beginWorkspaceSwitch())
+    fireEvent.click(screen.getByTestId('add-blank-diagram-option'))
+    expect(mocks.addDiagram).not.toHaveBeenCalled()
   })
 
   it('creates and selects a blank context diagram', () => {

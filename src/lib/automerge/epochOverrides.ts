@@ -149,6 +149,14 @@ export function memberOf(row: OverrideRow): MemberRowValue | null {
   return value && MEMBER_COLLECTIONS[value.list] ? value : null
 }
 
+/**
+ * A value the server kept from the older of two copies of an element
+ * (`server/src/maintenance/duplicateShardRepair.ts`), offered to every writer:
+ * not an edit of this user, nor one made offline. Its id starts with its
+ * journal's (`DUPLICATE_JOURNAL`, `server/src/readModel/modelEpochOverrides.ts`).
+ */
+export const isDuplicateRow = (rowId: string): boolean => rowId.startsWith('duplicate:')
+
 /** What the current version no longer has room for: said, never re-applied. */
 const MEMBER_SAID_ONLY: ReadonlySet<string> = new Set(['end-off', 'entity-deleted'])
 
@@ -307,9 +315,12 @@ export function rowStatuses(rows: readonly OverrideRow[], replica: ReplicaView):
 
 /** Default selection: EVERY row checked — except the ones that cannot
  * be applied as they stand (changed since, endpoint deleted, unsupported).
- * A row `elsewhere` stays checked: it is applied once its diagram is open. */
+ * A row `elsewhere` stays checked: it is applied once its diagram is open.
+ * Not a value kept from a duplicate, often the older of the two: checked,
+ * one click would put old values back over the current ones. */
 export function defaultChecked(rows: readonly OverrideRow[], statuses: ReadonlyMap<string, RowStatus>): Set<string> {
   return new Set(rows.filter((r) => {
+    if (isDuplicateRow(r.id)) return false
     const s = statuses.get(r.id)?.kind ?? 'ready'
     return s === 'ready' || s === 'needs' || s === 'elsewhere'
   }).map((r) => r.id))
@@ -415,7 +426,8 @@ export function planReapply(
       plan.reapplied.push(row.id)
       continue
     }
-    const late = plainOf(row.lateValue)
+    // The older copy lacks the field: re-applied, the field is removed.
+    const late = isDuplicateRow(row.id) && row.lateValue === null ? undefined : plainOf(row.lateValue)
     if (t.field.length === 0) {
       plan.recreate.push({ collection: t.collection, entity: late as Record<string, unknown> })
     } else {
@@ -451,13 +463,12 @@ export function isReapplyMessage(message: string | null | undefined, batchId: st
 
 // ── the routes ──────────────────────────────────────────────────────────────
 
-/** `signedIn`: the server adds the actors
+/** Signed in, the server adds the actors
  * the user's other tabs and devices asked with, so a device that never
- * wrote — no actor of its own — still asks. Without a session the route
- * lists only the actors asked: none, nothing to ask. */
-export async function fetchOverrides(actors: readonly string[], signal?: AbortSignal, signedIn = false): Promise<OverrideRow[]> {
-  if (actors.length === 0 && !signedIn) return []
-  const query = withWorkspaceParams(new URLSearchParams({ actors: actors.join(',') }).toString())
+ * wrote — no actor of its own — still asks. Asked with no actor and no
+ * session too, for the values kept from a duplicate, which have no owner. */
+export async function fetchOverrides(actors: readonly string[], signal?: AbortSignal): Promise<OverrideRow[]> {
+  const query = withWorkspaceParams(new URLSearchParams({ actors: actors.join(','), duplicates: '1' }).toString())
   const response = await apiFetch(`${API_BASE}/api/model/epoch-overrides?${query}`, signal ? { signal } : {})
   if (!response.ok) throw new Error(`epoch-overrides → HTTP ${response.status}`)
   const body = await response.json() as { overrides?: OverrideRow[] }

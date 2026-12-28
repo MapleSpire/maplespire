@@ -16,32 +16,29 @@ import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { get, set } from 'idb-keyval'
 import type { SkinConfig } from '../skins/types'
-import { getSkinById, skinDefinitions } from '../skins/registry'
-import { builtinPlugins, DEFAULT_PLUGIN_ID } from '../plugins/builtin'
-import { resolveSkinForTheme } from '../skins/variants'
+import { builtinThemes, DEFAULT_THEME_ID, themeSkin } from '../themes/registry'
 import { useThemeStore, type ResolvedTheme } from './themeStore'
 
-// Themes installed out of the box = every built-in plugin.
-const builtinSkinIds = builtinPlugins.map((p) => p.manifest.id)
+// Themes installed out of the box = every built-in.
+const builtinSkinIds = builtinThemes.map((theme) => theme.plugin.meta.id)
 
 interface SkinState {
   installedSkinIds: string[]
+  /** Community themes removed from here: installing them again is free. */
+  ownedSkinIds: string[]
   defaultSkinId: string
   currency: number
   featuredSkinIds: string[]
   dailySkinIds: string[]
   rotationExpiresAt: number
 
-  installSkin: (skinId: string) => void
-  uninstallSkin: (skinId: string) => void
+  /** The store's half of `removeCommunityTheme`; call that instead. */
+  dropSkin: (skinId: string) => void
   setDefaultSkin: (skinId: string) => void
   spendCurrency: (amount: number) => boolean
   earnCurrency: (amount: number) => void
   refreshRotation: () => void
-  getSkinById: (id: string) => SkinConfig | undefined
   getResolvedSkin: (diagramSkinId?: string, appTheme?: ResolvedTheme) => SkinConfig
-  isInstalled: (skinId: string) => boolean
-  canAfford: (price: number) => boolean
 }
 
 // Deterministic seeded random for rotation
@@ -68,10 +65,10 @@ function getRotationSeed(): string {
 function computeRotation(): { featured: string[]; daily: string[]; expiresAt: number } {
   const seed = getRotationSeed()
   const rng = seededRandom(seed)
-  const shopSkins = skinDefinitions.filter((d) => d.id !== 'default')
+  const shopSkins = builtinSkinIds.filter((id) => id !== DEFAULT_THEME_ID)
   const shuffled = [...shopSkins].sort(() => rng() - 0.5)
-  const featured = shuffled.slice(0, 2).map((s) => s.id)
-  const daily = shuffled.slice(2, 6).map((s) => s.id)
+  const featured = shuffled.slice(0, 2)
+  const daily = shuffled.slice(2, 6)
   const now = new Date()
   const expiresAt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + (2 - (now.getDate() % 2)), 0, 0, 0).getTime()
   return { featured, daily, expiresAt }
@@ -96,26 +93,19 @@ export const useSkinStore = create<SkinState>()(
       const rotation = computeRotation()
       return {
         installedSkinIds: builtinSkinIds,
-        defaultSkinId: DEFAULT_PLUGIN_ID,
+        ownedSkinIds: [],
+        defaultSkinId: DEFAULT_THEME_ID,
         currency: 5000,
         featuredSkinIds: rotation.featured,
         dailySkinIds: rotation.daily,
         rotationExpiresAt: rotation.expiresAt,
 
-        installSkin: (skinId: string) => {
-          const state = getState()
-          if (state.installedSkinIds.includes(skinId)) return
-          setState({ installedSkinIds: [...state.installedSkinIds, skinId] })
-        },
-
-        uninstallSkin: (skinId: string) => {
-          const state = getState()
-          if (skinId === DEFAULT_PLUGIN_ID) return
-          const next = state.installedSkinIds.filter((id) => id !== skinId)
-          setState({
-            installedSkinIds: next,
-            defaultSkinId: state.defaultSkinId === skinId ? DEFAULT_PLUGIN_ID : state.defaultSkinId,
-          })
+        dropSkin: (skinId: string) => {
+          setState((s) => ({
+            installedSkinIds: s.installedSkinIds.filter((id) => id !== skinId),
+            ownedSkinIds: [...s.ownedSkinIds.filter((id) => id !== skinId), skinId],
+            defaultSkinId: s.defaultSkinId === skinId ? DEFAULT_THEME_ID : s.defaultSkinId,
+          }))
         },
 
         setDefaultSkin: (skinId: string) => {
@@ -148,25 +138,17 @@ export const useSkinStore = create<SkinState>()(
           })
         },
 
-        getSkinById: (id: string) => getSkinById(id),
-
         getResolvedSkin: (diagramSkinId?: string, appTheme?: ResolvedTheme) => {
           const state = getState()
           const skinId = diagramSkinId && state.installedSkinIds.includes(diagramSkinId)
             ? diagramSkinId
             : state.defaultSkinId
-          const base = getSkinById(skinId) ?? getSkinById(DEFAULT_PLUGIN_ID)!
           // Follow the app theme: a dark app uses the skin's dark variant (and
-          // vice-versa). Skins without a registered variant pair fall back to
-          // their single config. Callers may pass an explicit theme (e.g. the
+          // vice-versa). Callers may pass an explicit theme (e.g. the
           // canvas, so it re-resolves reactively when the theme flips).
           const theme = appTheme ?? useThemeStore.getState().resolved
-          return resolveSkinForTheme(base, theme)
+          return themeSkin(skinId, theme)
         },
-
-        isInstalled: (skinId: string) => getState().installedSkinIds.includes(skinId),
-
-        canAfford: (price: number) => getState().currency >= price,
       }
     },
     {

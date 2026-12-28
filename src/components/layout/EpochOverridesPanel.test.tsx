@@ -182,17 +182,41 @@ describe('EpochOverridesPanel', () => {
     expect(screen.getByTestId('override-current-r-y').textContent).toBe('Paul')
   })
 
-  it('a device with NO actor of its own asks with the session when signed in (the rows of her other devices), never signed out', async () => {
-    const epochOverrides = await import('../../lib/automerge/epochOverrides')
-    const fetch = vi.mocked(epochOverrides.fetchOverrides)
-    for (const signedIn of [true, false]) {
-      uninstall()
-      fetch.mockClear()
-      uninstall = controller.installEpochOverrides({ ...ports(), actorIds: () => [], signedIn: async () => signedIn })
-      await act(async () => { await controller.refreshOverrides({ force: true }) })
-      expect(fetch).toHaveBeenCalled()
-      expect(fetch.mock.calls.every((call) => (call as unknown[])[2] === signedIn)).toBe(true)
+  it('a device with NO actor of its own asks all the same', async () => {
+    const { fetchOverrides } = await import('../../lib/automerge/epochOverrides')
+    const fetch = vi.mocked(fetchOverrides)
+    uninstall()
+    fetch.mockClear()
+    uninstall = controller.installEpochOverrides({ ...ports(), actorIds: () => [] })
+    await act(async () => { await controller.refreshOverrides({ force: true }) })
+    expect(fetch).toHaveBeenCalled()
+    expect(fetch.mock.calls.every(([actors]) => actors.length === 0)).toBe(true)
+  })
+
+  it('a value kept from a duplicate has its own words, is decided on the server without epochs too, and its undo as well', async () => {
+    serverRows = [row('duplicate:shard:1:a', 'y', 'name', 'Marie', 'Paul'), { ...row('duplicate:shard:2:b', 'w', 'description', '', 'theirs'), lateValue: null }]
+    allRows = serverRows
+    uninstall()
+    uninstall = controller.installEpochOverrides({ ...ports(), serverRows: () => false })
+    await act(async () => { await controller.refreshOverrides({ force: true }) })
+    const { container } = render(<EpochOverridesPanel />)
+    expect(container.textContent).toContain('epochs.overrides.duplicate.notice')
+    fireEvent.click(screen.getByTestId('epoch-overrides-review'))
+    for (const name of ['title', 'explain', 'yours', 'current', 'when', 'dismissAll']) expect(container.textContent).toContain(`epochs.overrides.duplicate.${name}`)
+    // Often the older value: nothing is put back that was not checked.
+    for (const { id } of serverRows) {
+      const box = screen.getByTestId(`override-check-${id}`) as HTMLInputElement
+      expect(box.checked).toBe(false)
+      fireEvent.click(box)
     }
+    await act(async () => { await controller.reapplyChecked(); await settle() })
+    const objects = useModelStore.getState().objects
+    expect(objects.find((o) => o.id === 'y')!.name).toBe('Marie')
+    // The older copy lacks the field: removed, never a null.
+    expect(objects.find((o) => o.id === 'w')!.description).toBeUndefined()
+    expect(resolveCalls).toHaveLength(1)
+    await act(async () => { undoHistory.undo(); await settle() })
+    expect(resolveCalls.at(-1)).toEqual({ revert: (resolveCalls[0] as { batchId: string }).batchId })
   })
 
   it('Review moves the focus into the panel; Escape closes it', async () => {

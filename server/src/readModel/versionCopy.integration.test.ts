@@ -44,7 +44,8 @@ import { PostgresStorageAdapter } from '../automergeStorage.js'
 import { readMetaUrl } from '../modelMetaUrls.js'
 import { PerformanceSeedPlan } from '../performanceSeed/generator.js'
 import { TEST_PERFORMANCE_SEED_SCALE, type PerformanceTagSnapshot } from '../performanceSeed/types.js'
-import { createPerformanceWorkspaceRoot, type PerformanceWorkspaceResult } from '../performanceSeed/workspace.js'
+import type { PerformanceWorkspaceResult } from '../performanceSeed/workspace.js'
+import { createSeededWorkspaceRoot } from '../testing/seededWorkspace.js'
 import { materializePerformanceReadModel, performanceWorkspaceTransportDocuments } from '../performanceSeed/readModel.js'
 import { diagramStoredState } from './diagramStoredState.js'
 import { ensureReadModelSchema } from './schema.js'
@@ -149,7 +150,7 @@ describe.skipIf(!CONNECTION)('the asynchronous copy of a summary workspace (Post
   beforeEach(async () => {
     run += 1
     source = { landscapeId: LANDSCAPE, versionId: `source-${run}` }
-    seeded = await createPerformanceWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
+    seeded = await createSeededWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
     await database.pool.query(`INSERT INTO versions (id, landscape_id, root_url) VALUES ($1, $2, $3)`,
       [source.versionId, source.landscapeId, seeded.rootUrl])
     await materializePerformanceReadModel({

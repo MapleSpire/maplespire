@@ -16,6 +16,7 @@ import * as THREE from 'three'
 import { finishUV, type StudioFinish } from './studioRelief'
 import { miniatureMesh } from './miniatureMesh'
 import { dressPlanting, LEAF_SPAN, LEAF_U, LEAF_V } from './foliage'
+import type { BoardStyle3D } from '../boardStyle'
 import { applyCityShade, bakeCityShade, type CityShade } from './cityShade'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import {
@@ -545,7 +546,7 @@ export function buildCityGeometrySliced(
 export function assembleCityBackground(
   geom: CityGeometry,
   makeMat: MakeMat,
-  opts: { sharedGeometry?: boolean; evening?: boolean; style?: string; power?: THREE.IUniform<number> } = {},
+  opts: { sharedGeometry?: boolean; evening?: boolean; style?: BoardStyle3D['town']; power?: THREE.IUniform<number> } = {},
 ): BackgroundBuild {
   const group = new THREE.Group()
   // ONE vertex-colored matte material serves every part, the river included

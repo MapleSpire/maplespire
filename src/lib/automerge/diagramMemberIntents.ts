@@ -65,6 +65,9 @@ export interface MemberGesture {
   toId?: string
   layout?: MemberLayout
   layout3d?: MemberLayout
+  /** Where it was when the user took it off. Kept when they put it on again
+   * before any write: put back elsewhere, the new place is theirs to save. */
+  leftAt?: Pick<MemberGesture, 'layout' | 'layout3d'>
   /** Taking an object or a group off: the connections that left with it. */
   removedWith?: string[]
   /** The DiagramDoc the gesture was made on, and its first change: what tells
@@ -149,8 +152,11 @@ export class DiagramMemberIntents {
    * nothing sent) but keeps the base of the series it continues. */
   record(workspaceKey: string, gesture: MemberGesture, now: number = Date.now()): DiagramMemberIntent {
     const earlier = this.records(workspaceKey).get(memberKey(gesture))
+    const unwritten = earlier && !earlier.expressedIn && !earlier.sent ? earlier.leftAt : undefined
+    const leftAt = unwritten ?? gesture.leftAt
     const record = clone({
       ...gesture,
+      ...(leftAt ? { leftAt } : {}),
       workspaceKey,
       base: earlier ? earlier.base : !gesture.present,
       revision: ++this.revision,
@@ -387,9 +393,14 @@ export class DiagramMemberIntents {
     const changed: DiagramMemberIntent[] = []
     for (const record of this.pending(workspaceKey).filter(judged)) {
       const other = last[memberKey(record)]
-      if (!other || other.by === record.by || other.present === record.present || other.recordedAt < record.recordedAt) continue
+      if (!other || other.by === record.by || other.recordedAt < record.recordedAt) continue
       // The clock was set back since: that date orders nothing.
       if (other.recordedAt > now) continue
+      if (other.present === record.present) {
+        // The same gesture, later: the place it gave stands too.
+        if (record.present && record.leftAt && other.recordedAt > record.recordedAt) this.records(workspaceKey).set(memberKey(record), { ...record, leftAt: undefined })
+        continue
+      }
       if (other.recordedAt > record.recordedAt) this.drop(workspaceKey, memberKey(record))
       else if (record.contested) continue
       else {

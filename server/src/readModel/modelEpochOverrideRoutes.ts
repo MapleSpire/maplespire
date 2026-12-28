@@ -15,7 +15,7 @@
 import type { Express, Request, RequestHandler, Response } from 'express'
 import type { Pool } from 'pg'
 import { canonicalWorkspaceKey, canWriteVersion, checkWorkspaceAccess, requireVersionWrite } from '../rbac/workspaceGate.js'
-import { listOverridesForActors, overrideActorsOfUser, parseResolveRequest, resolveOverrides } from './modelEpochOverrides.js'
+import { listDuplicateOverrides, listOverridesForActors, overrideActorsOfUser, parseResolveRequest, resolveOverrides } from './modelEpochOverrides.js'
 import type { WorkspaceKey } from './projector.js'
 
 /**
@@ -56,11 +56,17 @@ export function registerModelEpochOverrideRoutes(app: Express, deps: ModelEpochO
     // for a writer — a reader has no rows of its own, and this GET is open
     // to readers.
     const userId = req.auth?.userId
-    const byActors = userId
-      ? await overrideActorsOfUser(deps.pool, key, userId, actors, await canWriteVersion(deps.pool, req, key.landscapeId, key.versionId))
-      : actors
+    const canWrite = await canWriteVersion(deps.pool, req, key.landscapeId, key.versionId)
+    const byActors = userId ? await overrideActorsOfUser(deps.pool, key, userId, actors, canWrite) : actors
+    const overrides = await listOverridesForActors(deps.pool, key, byActors)
+    // The values kept from a duplicate, for every writer, whoever typed
+    // them. Only for a tab that asks: another would call them its own edits.
+    if (req.query.duplicates === '1' && canWrite) {
+      const own = new Set(overrides.map(({ id }) => id))
+      overrides.push(...(await listDuplicateOverrides(deps.pool, key)).filter(({ id }) => !own.has(id)))
+    }
     res.setHeader('Cache-Control', 'private, no-store')
-    res.json({ overrides: await listOverridesForActors(deps.pool, key, byActors) })
+    res.json({ overrides })
   }))
   app.post('/api/model/epoch-overrides/resolve', deps.route(async (req, res) => {
     const key = await overrideWorkspace(deps, req, res)

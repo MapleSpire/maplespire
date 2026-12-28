@@ -174,7 +174,7 @@ export function FloatingPicker({
       aria-label={title}
       data-testid={testId}
       className={cn(
-        'fixed z-[70] flex flex-col overflow-hidden rounded-xl border border-line bg-surface-100 shadow-xl',
+        'ms-pop fixed z-[70] flex flex-col overflow-hidden rounded-xl border border-line bg-surface-100 shadow-xl',
         className,
         !position && 'invisible',
       )}

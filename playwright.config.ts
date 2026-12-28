@@ -30,6 +30,8 @@ const AUTH_DEV_LOGIN_SPECS = [
   '**/canvas-undo-clipboard.spec.ts',
   '**/auth-admin-permissions.spec.ts',
   '**/server-dsl-import.spec.ts',
+  // The account menu exists only for a signed-in user.
+  '**/menu-layout.spec.ts',
 ]
 
 // E2E tests drive the REAL app (two isolated browser contexts) against the

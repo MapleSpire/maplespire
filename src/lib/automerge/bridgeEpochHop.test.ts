@@ -1829,6 +1829,24 @@ describe('the live epoch hop, through the bridge', () => {
     })
   }
 
+  it('her edit is still owed when only an older copy, in a shard listed last, holds the same value', async () => {
+    const ws = workspace()
+    const overlay = repoModule.repo.create<any>({ objects: { o9: objectEntity('o9') } })
+    const head = repoModule.repo.create<any>({ objects: { o9: objectEntity('o9') } })
+    const late = repoModule.repo.create<any>({ objects: { o9: { ...objectEntity('o9'), description: 'Hers, offline' } } })
+    ws.m0.change((m: any) => {
+      m.objectShardUrls.push(overlay.url, head.url, late.url)
+      m.editsObjectShardUrls = [overlay.url, head.url]
+      m.editsObjectShardUrl = head.url
+    })
+    await boot(ws, { extra: [overlay, head, late] })
+    await expect.poll(() => useModelStore.getState().objects.some((o) => o.id === 'o9'), POLL).toBe(true)
+    const serverOverlay = A.clone(overlay.doc()!, { actor: 'cc'.repeat(16) })
+    overlay.change((d: any) => { d.objects.o9.description = 'Hers, offline' })
+    overlay.update((d: any) => A.merge(d, A.change(serverOverlay, { message: OVERLAY_COMPACTION_CLEAR_MESSAGE }, (d2: any) => { delete d2.objects.o9 })))
+    await expect.poll(() => (head.doc() as any).objects.o9.description, POLL).toBe('Hers, offline')
+  })
+
   it('a rescue still waiting for its entity is PERSISTED, survives a reload, keeps the badge on "Saving", and is applied once the folded copy arrives', async () => {
     const ws = workspace()
     const store = await memoryStore()
@@ -2427,28 +2445,6 @@ describe('the live epoch hop, through the bridge', () => {
     const realSynced = repoCompatModule.syncedHandle
     vi.spyOn(repoCompatModule, 'syncedHandle').mockImplementation((r: any, id: any) => (id === ws.objectShard.documentId ? undefined : realSynced(r, id)) as any)
     expect(ports.carrierHeads([ws.objectShard.documentId])).toEqual(heads)
-  })
-
-  it('the override port `signedIn` — true with a user under an auth stage other than `off`, false with auth off or no user', async () => {
-    const ws = workspace()
-    await (await memoryStore()).set('epoch-capability:v1', true)
-    const install = vi.spyOn(controllerModule, 'installEpochOverrides')
-    await boot(ws)
-    await expect.poll(() => install.mock.calls.length, POLL).toBeGreaterThan(0)
-    const ports = install.mock.calls.at(-1)![0]
-    const { useAuthStore } = await import('../../stores/authStore')
-    const before = useAuthStore.getState()
-    const user = { id: 'u-1', email: 'marie@example.test' } as any
-    try {
-      useAuthStore.setState({ config: { ...(before.config ?? {}), stage: 'on' } as any, user })
-      expect(await ports.signedIn!()).toBe(true)
-      useAuthStore.setState({ config: { ...(before.config ?? {}), stage: 'off' } as any, user })
-      expect(await ports.signedIn!()).toBe(false)
-      useAuthStore.setState({ config: { ...(before.config ?? {}), stage: 'on' } as any, user: null })
-      expect(await ports.signedIn!()).toBe(false)
-    } finally {
-      useAuthStore.setState({ config: before.config, user: before.user })
-    }
   })
 
   it('the override port reads the profile\'s actor journal AGAIN at each refresh — an actor another open tab of Marie recorded since this one booted is asked with', async () => {

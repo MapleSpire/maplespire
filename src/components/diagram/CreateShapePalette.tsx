@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { X, GripHorizontal, User, Monitor, Box, Database, Shapes, Square } from 'lucide-react'
 import { useUIStore } from '../../stores/uiStore'
+import { aiAssistBeside, leftPanelBeside, rightPanelBeside } from '../../lib/sidePanels'
 import { useModelStore } from '../../stores/modelStore'
 import type { C4Type } from '../../types'
 import { defaultShapeSize } from '../../lib/shapeDefaults'
@@ -79,11 +80,11 @@ export function CreateShapePalette() {
   const setOpen = useUIStore((s) => s.setCreatePaletteOpen)
   const pos = useUIStore((s) => s.createPalettePos)
   const setPos = useUIStore((s) => s.setCreatePalettePos)
-  const leftOpen = useUIStore((s) => s.leftSidebarOpen)
-  const rightOpen = useUIStore((s) => s.rightSidebarOpen)
+  const leftOpen = useUIStore(leftPanelBeside)
+  const rightOpen = useUIStore(rightPanelBeside)
   // The AI Assist panel (when open) occupies the same left slot as the Shapes
   // panel, at its own resizable width — the palette's safe zone must track it.
-  const aiAssistOpen = useUIStore((s) => s.aiAssistOpen)
+  const aiAssistOpen = useUIStore(aiAssistBeside)
   const aiAssistWidth = useUIStore((s) => s.aiAssistWidth)
   const leftGutter = aiAssistOpen ? EDGE + aiAssistWidth : leftOpen ? PANEL : EDGE
 
@@ -202,7 +203,7 @@ export function CreateShapePalette() {
     <div
       ref={ref}
       data-testid="create-shape-palette"
-      className="absolute z-30 w-[240px] overflow-hidden rounded-[15px] border border-line bg-surface-100 shadow-xl"
+      className="ms-pop absolute z-30 w-[240px] overflow-hidden rounded-[15px] border border-line bg-surface-100 shadow-xl"
       style={{ left: p.x, top: p.y }}
     >
       {/* Header — drag handle */}

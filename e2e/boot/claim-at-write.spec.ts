@@ -93,8 +93,6 @@ async function waitWorkspaceReady(page: Page): Promise<void> {
 }
 
 test('boot + create diagram + edit on a covered workspace: docscope walks delta = 0', async ({ page }) => {
-  page.on('dialog', (dialog) => void dialog.accept())
-
   // Enter the app (default workspace — its legacy covering walk, if any, is
   // NOT part of the measured window and touches a workspace we never edit).
   await enterBootApp(page)
@@ -173,6 +171,7 @@ test('boot + create diagram + edit on a covered workspace: docscope walks delta 
     const row = page.locator('div.group', { has: page.getByTestId('landscape-switch').filter({ hasText: name }) })
     await row.hover()
     await row.getByTestId('landscape-delete').click({ force: true })
+    await page.getByTestId('confirm-accept').click()
     await expect(page.getByTestId('landscape-switch').filter({ hasText: name })).toHaveCount(0, { timeout: 15_000 })
   } catch {
     /* cleanup only — the assertion above already decided the test */

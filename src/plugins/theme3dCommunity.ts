@@ -16,9 +16,10 @@ import type { SkinConfig } from '../skins/types'
 import type { FloorSpec3D, NodeSpec3D, Theme3dSource } from '../canvas3d/specs'
 import { sanitizeEnvironment3d, sanitizeFloorSpec3d, sanitizeNodeSpec3d } from '../canvas3d/specs'
 import { gateAssetManifest } from '../canvas3d/assetLimits'
-import { getCommunityTheme } from './community/registry'
+import { isDark } from '../canvas3d/palette'
+import { getTheme, isCommunityTheme } from '../themes/registry'
 import type { HostToWorker, Spec3dFloorArgs, Spec3dObjectArgs, WorkerToHost } from './sandbox/snapshot'
-import { SDK_VERSION } from './types'
+import { SDK_VERSION } from './sdk/version'
 
 /**
  * Community execution of the 3D spec hooks: the untrusted theme's
@@ -60,11 +61,17 @@ const floorKey = (a: FloorArgs) => `${a.bounds.x}|${a.bounds.y}|${a.bounds.w}|${
  * `onUpdate` fires when async specs land — re-push `source` into the scene.
  */
 export function communityThemeFor3d(skin: SkinConfig, onUpdate: () => void): Community3dClient | null {
-  const plugin = getCommunityTheme(skin.id)
-  if (!plugin?.code) return null
+  const theme = getTheme(skin.id)
+  if (!theme || !isCommunityTheme(theme)) return null
+  const { plugin } = theme
+  const { code } = plugin
+  if (!code) return null
 
   const environment = sanitizeEnvironment3d(skin.three?.environment)
   const pixelSnap = plugin.meta.pixelSnap ?? null
+  // Same rule as `themeFor3d`. Not read off the floor request: the floor is
+  // usually served from the cache, so most requests carry none.
+  const dark = isDark(skin.canvas.bg)
 
   let worker: Worker | null = null
   let failed = false
@@ -148,7 +155,7 @@ export function communityThemeFor3d(skin: SkinConfig, onUpdate: () => void): Com
         fail(msg.message)
       }
     }
-    worker.postMessage({ type: 'init3d', code: plugin.code, sdkVersion: SDK_VERSION } satisfies HostToWorker)
+    worker.postMessage({ type: 'init3d', code: code, sdkVersion: SDK_VERSION } satisfies HostToWorker)
   }
 
   const flush = () => {
@@ -176,7 +183,7 @@ export function communityThemeFor3d(skin: SkinConfig, onUpdate: () => void): Com
       type: 'spec3d',
       requestId,
       timeMs: performance.now(),
-      dark: floor?.dark ?? false,
+      dark,
       objects,
       floor,
     } satisfies HostToWorker)

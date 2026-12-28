@@ -77,8 +77,8 @@ export interface InviteInfo {
 
 /** On any failure (old/offline server, network error) the caller should treat auth
  * as absent — this fetcher throws and lets authStore.load() decide the fallback. */
-export async function getConfig(): Promise<AuthConfig> {
-  const res = await fetch(`${API_BASE}/api/auth/config`, { credentials: 'include' })
+export async function getConfig(signal?: AbortSignal): Promise<AuthConfig> {
+  const res = await fetch(`${API_BASE}/api/auth/config`, { credentials: 'include', signal })
   if (!res.ok) throw new Error(`auth config failed: HTTP ${res.status}`)
   return (await res.json()) as AuthConfig
 }
@@ -112,8 +112,8 @@ export type MeOutcome =
 /** `me()` with the 401's reason kept. Throws on anything that is not an answer
  * about the session (network failure, 5xx) — callers must not read an
  * unreachable server as a signed-out user. */
-export async function meWithReason(): Promise<MeOutcome> {
-  const res = await fetch(`${API_BASE}/api/auth/me`, { credentials: 'include' })
+export async function meWithReason(signal?: AbortSignal): Promise<MeOutcome> {
+  const res = await fetch(`${API_BASE}/api/auth/me`, { credentials: 'include', signal })
   if (res.status === 401) {
     const body = (await res.json().catch(() => null)) as { code?: string } | null
     return { kind: 'signed-out', reason: body?.code === 'session_stale' ? 'permissions-changed' : 'signed-out' }

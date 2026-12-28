@@ -17,8 +17,10 @@ import { useTranslation } from 'react-i18next'
 import { AlignHorizontalJustifyCenter } from 'lucide-react'
 import { useShallow } from 'zustand/shallow'
 import { cn } from '../../lib/utils'
+import { confirmAction } from '../../lib/confirm'
 import { useModelStore, getDiagramIndex } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
+import { leftPanelBeside, rightPanelBeside } from '../../lib/sidePanels'
 import { useSkinStore } from '../../stores/skinStore'
 import { useThemeStore } from '../../stores/themeStore'
 import { filterAndMergeDiagramData } from '../../lib/viewLayouts'
@@ -151,8 +153,8 @@ export function Canvas3DView({
   const cameraPreset = useUIStore((s) => s.cameraPreset)
   const setCameraPreset = useUIStore((s) => s.setCameraPreset)
   const cameraResetRequestId = useUIStore((s) => s.cameraResetRequestId)
-  const leftSidebarOpen = useUIStore((s) => s.leftSidebarOpen)
-  const rightSidebarOpen = useUIStore((s) => s.rightSidebarOpen)
+  const leftSidebarOpen = useUIStore(leftPanelBeside)
+  const rightSidebarOpen = useUIStore(rightPanelBeside)
   const setCanvasViewMode = useUIStore((s) => s.setCanvasViewMode)
 
   const appTheme = useThemeStore((s) => s.resolved)
@@ -548,10 +550,15 @@ export function Canvas3DView({
           {!isReadonly && (currentDiagram?.layouts3d || hasRoutes3d(currentDiagram?.lowerRouting)) && (
             <button
               data-testid="camera-align-2d"
-              onClick={() => {
-                if (window.confirm(t('canvasViewChrome.camera.alignConfirm'))) {
-                  resetDiagram3dLayout()
-                }
+              onClick={async () => {
+                const asked = currentDiagramId
+                const accepted = await confirmAction({
+                  message: t('canvasViewChrome.camera.alignConfirm'),
+                  confirmLabel: t('canvasViewChrome.camera.align'),
+                  tone: 'danger',
+                })
+                // The reset applies to the CURRENT diagram: only to the one asked about.
+                if (accepted && useModelStore.getState().currentDiagramId === asked) resetDiagram3dLayout()
               }}
               title={t('canvasViewChrome.camera.alignTitle')}
               className={cn(

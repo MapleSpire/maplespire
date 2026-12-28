@@ -31,7 +31,7 @@ import {
 import { CAMERA_PRESETS, FOV_REFERENCE_HEIGHT } from './presets'
 import * as THREE from 'three'
 import { drumFaceColor, mixColors, parseColor, resolve3dPalette, withAlpha } from './palette'
-import { defaultSkin } from '../skins/defaultSkin'
+import { defaultSkin } from '../themes/default/light'
 import {
   ANCHOR_COUNT,
   anchorPoint,

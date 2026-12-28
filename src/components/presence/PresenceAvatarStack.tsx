@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../lib/utils'
+import { exitPop } from '../../lib/motion'
 import { assignPresenceAppearances, type PresenceAppearance } from '../../lib/presence/colors'
 import { diagramPresenceParticipants, useDiagramPresenceStore, type DiagramPresenceParticipant } from '../../stores/diagramPresenceStore'
 
@@ -102,7 +103,8 @@ export function PresenceAvatarStack() {
         <div
           role="dialog"
           aria-label={t('presence.connectedUsers')}
-          className="absolute left-0 top-[38px] z-50 w-[248px] rounded-[14px] border border-line bg-surface-100 p-2 shadow-xl"
+          ref={exitPop}
+          className="ms-pop absolute left-0 top-[38px] z-50 w-[248px] rounded-[14px] border border-line bg-surface-100 p-2 shadow-xl"
         >
           <div className="flex items-center gap-2 border-b border-line px-2 pb-2 pt-1">
             <Users className="h-3.5 w-3.5 text-fg-subtle" />

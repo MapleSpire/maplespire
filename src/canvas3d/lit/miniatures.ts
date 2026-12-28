@@ -417,24 +417,24 @@ export function draftingTools(w: number, h: number) {
   return m.finish()
 }
 
-export function drumHousing(r: number, h: number, neon: boolean, time: THREE.IUniform<number>) {
+export function drumHousing(r: number, h: number, time: THREE.IUniform<number>) {
   const m = new Miniatures(time)
   for (let i = 0; i < 4; i++) {
     const y = 5 + (h - 10) * i / 3
-    m.piece(wheel, 0, y, 0, r * 2 + 3, 3, r * 2 + 3, neon ? ALLOY : 0xd7c0aa)
+    m.piece(wheel, 0, y, 0, r * 2 + 3, 3, r * 2 + 3, 0xd7c0aa)
     m.piece(wheel, 0, y - 2, 0, r * 2 + 2, 1.3, r * 2 + 2, INK)
   }
   for (let i = 0; i < 40; i++) {
     const yaw = i * Math.PI / 20
     m.face(r * Math.sin(yaw), r * Math.cos(yaw), yaw)
     if (i < 3 || i > 37) continue
-    m.piece(box, 0, h / 2, 0, neon ? 2 : 2.6, h - 9, 2.5, neon ? GRAPHITE : 0xd4bfa4)
-    if (i % 2 === 0) m.piece(box, 3.4, h - 10, .3, 3.4, 2, 1, neon ? 0x31ffec : 0xffb060, 0, 1, i * 1.3)
+    m.piece(box, 0, h / 2, 0, 2.6, h - 9, 2.5, 0xd4bfa4)
+    if (i % 2 === 0) m.piece(box, 3.4, h - 10, .3, 3.4, 2, 1, 0xffb060, 0, 1, i * 1.3)
   }
   m.face(0, 0, 0)
-  m.piece(wheel, 0, h + .5, 0, r * 1.36, 1, r * 1.36, neon ? INK : 0x9f8569)
-  m.piece(wheel, 0, h + 1.3, 0, r * 1.26, 1, r * 1.26, neon ? 0x413a46 : 0xe1cdb5)
-  for (let i = -2; i <= 2; i++) m.piece(box, 0, h + 2, i * 6, 30 - 3 * Math.abs(i), 1, 2.8, neon ? 0x40e5e0 : 0x766458, 0, neon ? 1 : 0, i)
+  m.piece(wheel, 0, h + .5, 0, r * 1.36, 1, r * 1.36, 0x9f8569)
+  m.piece(wheel, 0, h + 1.3, 0, r * 1.26, 1, r * 1.26, 0xe1cdb5)
+  for (let i = -2; i <= 2; i++) m.piece(box, 0, h + 2, i * 6, 30 - 3 * Math.abs(i), 1, 2.8, 0x766458, 0, 0, i)
   return m.finish()
 }
 

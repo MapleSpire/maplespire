@@ -30,12 +30,13 @@
 
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { createServer, type AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { decode } from 'cbor-x'
 import pg from 'pg'
 import { WebSocket } from 'ws'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { claimPort, untilOwnServerReady } from '../testing/ownServer.js'
+import { SPAWNED_SERVER_POOLS } from '../testing/spawnedServerPools.js'
 
 const SERVER_DIR = fileURLToPath(new URL('../..', import.meta.url))
 const CONNECTION = process.env.TEST_DATABASE_URL
@@ -46,42 +47,13 @@ interface Frame { type?: string; [key: string]: unknown }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function freePort(): Promise<number> {
-  const probe = createServer()
-  probe.listen(0, '127.0.0.1')
-  await once(probe, 'listening')
-  const { port } = probe.address() as AddressInfo
-  await new Promise<void>((resolve) => probe.close(() => resolve()))
-  return port
-}
-
-/**
- * `freePort` closes its probe before the child binds, and the server suite runs
- * files in parallel: another test can take the port in between. Then
- * `/api/ready` is answered by THAT server, and this test talks to a stranger.
- * Measured once, cause inferred, not observed: in a second CI run of
- * 2026-12-20 POST /api/landscapes answered 404 and the whole file took 2.2 s,
- * while the same boot, alone, answers 200. So the child must also say it bound
- * this port, and a child that died on its bind is replaced on another port.
- */
 async function bootServer(databaseUrl: string): Promise<ServerProcess> {
-  let lastError: unknown
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      return await bootServerOnce(databaseUrl)
-    } catch (error) {
-      lastError = error
-    }
-  }
-  throw lastError
-}
-
-async function bootServerOnce(databaseUrl: string): Promise<ServerProcess> {
-  const port = await freePort()
+  const port = await claimPort()
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
     cwd: SERVER_DIR,
     env: {
       ...process.env,
+      ...SPAWNED_SERVER_POOLS,
       PORT: String(port),
       BIND_ADDRESS: '127.0.0.1',
       DATABASE_URL: databaseUrl,
@@ -96,19 +68,7 @@ async function bootServerOnce(databaseUrl: string): Promise<ServerProcess> {
   let out = ''
   child.stdout!.on('data', (chunk) => { out += String(chunk) })
   child.stderr!.on('data', (chunk) => { out += String(chunk) })
-  const readyBy = Date.now() + 120_000
-  const bound = `MapleSpire sync server running on http://localhost:${port}`
-  for (;;) {
-    if (child.exitCode !== null) throw new Error(`server exited ${child.exitCode} before ready:\n${out.slice(-4000)}`)
-    const ok = out.includes(bound)
-      && await fetch(`http://127.0.0.1:${port}/api/ready`).then((r) => r.ok).catch(() => false)
-    if (ok && child.exitCode === null) break
-    if (Date.now() > readyBy) {
-      child.kill('SIGKILL')
-      throw new Error(`server never ready:\n${out.slice(-4000)}`)
-    }
-    await sleep(250)
-  }
+  await untilOwnServerReady({ child, port, output: () => out })
   return { child, port, output: () => out }
 }
 

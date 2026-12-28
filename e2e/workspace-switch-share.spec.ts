@@ -95,7 +95,6 @@ test.describe.serial('workspace switching + Share dialog keep the sync topology 
     test.setTimeout(6 * 60_000)
     context = await browser.newContext()
     page = await context.newPage()
-    page.on('dialog', (d) => void d.accept()) // landscape delete confirms (cleanup)
 
     // (A) Socket recorder — installed BEFORE the first navigation, as an init
     // script so it also witnesses sockets from inside the page after reloads.
@@ -152,6 +151,7 @@ test.describe.serial('workspace switching + Share dialog keep the sync topology 
         })
         await row.hover({ timeout: 10_000 })
         await row.getByTestId('landscape-delete').click({ force: true, timeout: 10_000 })
+        await page.getByTestId('confirm-accept').click({ timeout: 10_000 })
         await page.waitForTimeout(2_000)
       } catch {
         /* ignore */

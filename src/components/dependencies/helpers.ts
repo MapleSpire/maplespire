@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { ElementType } from 'react'
+import type { TFunction } from 'i18next'
 import { Box, Database, User, Monitor, Puzzle } from 'lucide-react'
 import type { C4Object } from '../../types'
 import { orderedTechnologyUsages } from '../../lib/technologyUsage'
@@ -42,13 +43,14 @@ export function typeTint(type?: string): string {
   return v ? `color-mix(in srgb, var(${v}) 16%, var(--color-surface-200))` : 'var(--color-surface-200)'
 }
 
-/** Builds the "App · Cloud Run · Node · REST · External" middot-joined meta line. */
-export function techSummary(o: C4Object): string {
-  const label = o.type.charAt(0).toUpperCase() + o.type.slice(1)
+/** Builds the "App · Cloud Run · Node · REST · External" middot-joined meta line,
+ * in the reader's language: call it while rendering, never store the result. */
+export function techSummary(o: C4Object, t: TFunction): string {
+  const label = t(`dataViewsB.view.types.${o.type}`)
   const tech = orderedTechnologyUsages(o.technologyUsages, o.technologyUsageOrder).flatMap((usage) =>
     [usage.snapshot.name, usage.usedVersion, usage.role].filter(Boolean) as string[]
   )
   const parts = [label, ...tech]
-  if (o.scope === 'external') parts.push('External')
+  if (o.scope === 'external') parts.push(t('dataViewsB.view.scope.external'))
   return parts.join(' · ')
 }

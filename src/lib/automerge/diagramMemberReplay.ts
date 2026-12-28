@@ -13,7 +13,8 @@
 // GNU Affero General Public License for more details.
 
 import type { CopyReference, DiagramMembers } from './diagramMemberHistory'
-import type { DiagramMemberIntent, MemberList } from './diagramMemberIntents'
+import type { DiagramMemberIntent, MemberLayout, MemberList } from './diagramMemberIntents'
+import { deepEqualPlain } from './entityIntents'
 
 /**
  * What to do with the pending membership records of ONE diagram.
@@ -71,6 +72,10 @@ export interface MemberReplayInput {
 export interface MemberReplayPlan {
   /** Per list, the presence to write. */
   write: Record<MemberList, Map<string, { present: boolean }>>
+  /** The places this user gave members they put on: they go over the ones the
+   * document has. A member it still lists, taken off and put back where it
+   * was, has none: a colleague may have moved it. */
+  places: Array<{ id: string; layer: 'layouts' | 'layouts3d'; place: MemberLayout }>
   /** The document says what these want once `write` is applied. */
   expressed: DiagramMemberIntent[]
   rows: MemberRow[]
@@ -83,7 +88,7 @@ export interface MemberReplayPlan {
 export function planMemberReplay(input: MemberReplayInput): MemberReplayPlan {
   const plan: MemberReplayPlan = {
     write: { objectIds: new Map(), connectionIds: new Map(), groupIds: new Map() },
-    expressed: [], rows: [], settled: [], waiting: [],
+    places: [], expressed: [], rows: [], settled: [], waiting: [],
   }
   const listed = {
     objectIds: new Set(input.now.objectIds), connectionIds: new Set(input.now.connectionIds), groupIds: new Set(input.now.groupIds),
@@ -110,7 +115,20 @@ export function planMemberReplay(input: MemberReplayInput): MemberReplayPlan {
     plan.expressed.push(record)
     if (record.contested) row(record, 'contested')
   }
+  const placeOf = (record: DiagramMemberIntent) => {
+    const { list, id, leftAt } = record
+    const there = listed[list].has(id)
+    if (!record.present || record.carried || (there && !leftAt)) return
+    for (const [layer, place, left] of [
+      ['layouts', record.layout, leftAt?.layout],
+      // The first move in 3D copies every 2D place: a copy is no move.
+      ['layouts3d', record.layout3d, leftAt?.layout3d ?? record.layout],
+    ] as const) {
+      if (place && (!there || (left && !deepEqualPlain(place, left)))) plan.places.push({ id, layer, place })
+    }
+  }
   const express = (record: DiagramMemberIntent) => {
+    placeOf(record)
     const { list, id, present } = record
     // A copy listed twice by a merge is written again: `applyMembers` leaves one.
     if (listed[list].has(id) !== present || (present && input.now[list].indexOf(id) !== input.now[list].lastIndexOf(id))) {

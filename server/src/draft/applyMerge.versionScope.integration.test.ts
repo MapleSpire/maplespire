@@ -720,6 +720,28 @@ describe.skipIf(!TEST_DATABASE_URL)('the "Merge: …" version is reachable as so
     }
   })
 
+  it.each(['the draft', 'the parent'] as const)('an older copy listed after the write head of %s does not lose what the draft changed', async (where) => {
+    const landscape = await cellA.landscapes.createLandscape(repo, `older copy, ${where}`, orgId)
+    const main = landscape.versions[0]!
+    /** What a browser that loads the shards leaves when it adds one (`bridgeShardReadOrder.test.ts`). */
+    const copiedAfterTheHead = async (rootUrl: string) => {
+      const root = (await findReadyDocument<Record<string, unknown>>(repo, rootUrl)).doc()!
+      const meta = await findReadyDocument<{ objectShardUrls: string[] }>(repo, String(root.modelMetaUrl))
+      const late = repo.create({ objects: { o1: { id: 'o1', name: 'before', type: 'system' } } })
+      meta.change((doc) => { doc.objectShardUrls.push(late.url) })
+      await repo.flush()
+    }
+    if (where === 'the parent') await writeObject(main.rootUrl, 'before')
+    await copiedAfterTheHead(main.rootUrl)
+    const draft = await cellA.landscapes.createDraft(repo, landscape.id, 'drafted')
+    await writeObject(draft!.rootUrl, 'draft edit')
+    const mergeId = mergedId(await cellA.applyMerge(repo, landscape.id, draft!.id))
+    const name = async (rootUrl: string) => ((await materializeFullModel(repo, rootUrl)).objects.o1 as { name: string }).name
+    expect(await name(main.rootUrl)).toBe('draft edit')
+    const { rows } = await pool.query<{ root_url: string }>('SELECT root_url FROM versions WHERE id = $1', [mergeId])
+    expect(await name(rows[0]!.root_url)).toBe('draft edit')
+  })
+
   it('a merge refused for conflicts creates no version and no scope; resolved, it creates both', async () => {
     const landscape = await cellA.landscapes.createLandscape(repo, 'conflict', orgId)
     const main = landscape.versions[0]!

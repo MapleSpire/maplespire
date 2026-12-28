@@ -49,6 +49,21 @@ describe('diagram member journal', () => {
     expect(journal.serialize(WS)[0]).not.toHaveProperty('expressedIn')
   })
 
+  it('keeps where the member was before the series, until a write', () => {
+    const at = (x: number) => ({ layout: { position: { x, y: 0 }, size: { width: 3, height: 4 } } })
+    const journal = new DiagramMemberIntents('t1')
+    journal.record(WS, put('a', false, { leftAt: at(1) }))
+    expect(journal.record(WS, put('a', true, at(2))).leftAt).toEqual(at(1))
+    expect(journal.record(WS, put('a', false, { leftAt: at(2) })).leftAt).toEqual(at(1))
+    const back = journal.record(WS, put('a', true, at(3)))
+    expect(back.leftAt).toEqual(at(1))
+    journal.noteExpressed(WS, [back], { id: 'doc', heads: ['h'] })
+    const off = journal.record(WS, put('a', false, { leftAt: at(4) }))
+    expect(off.leftAt, 'written since: where it is now').toEqual(at(4))
+    journal.markSent(WS, [off], sent())
+    expect(journal.record(WS, put('a', true, at(5)))).not.toHaveProperty('leftAt')
+  })
+
   it('a mark for a gesture replaced since touches nothing', () => {
     const journal = new DiagramMemberIntents('t1')
     const old = journal.record(WS, put('a'))
@@ -234,6 +249,16 @@ describe('open tabs, through the last gesture they share', () => {
     expect(mine.arbitrate(KEY, { [memberKey(record)]: { ...later, by: 'a', present: true } }, all)).toEqual([])
     expect(mine.arbitrate(KEY, { [memberKey(record)]: { ...later, present: true } }, () => false)).toEqual([])
     expect(mine.pending(KEY)).toEqual([record])
+  })
+
+  it('put on again by both: the later one gives the place; taken off by both, mine is remembered', () => {
+    const leftAt = { layout: { position: { x: 1, y: 2 }, size: { width: 3, height: 4 } } }
+    for (const [present, at, kept] of [[true, 2_000, false], [true, 999, true], [true, 1_000, true], [false, 2_000, true]] as const) {
+      const mine = new DiagramMemberIntents('a')
+      const record = mine.record(KEY, { ...gesture(present), leftAt }, 1_000)
+      expect(mine.arbitrate(KEY, { [memberKey(record)]: { present, recordedAt: at, by: 'b' } }, all)).toEqual([])
+      expect(mine.pending(KEY)[0].leftAt, `${present} ${at}`).toEqual(kept ? leftAt : undefined)
+    }
   })
 
   it('no order: the member is kept and its removal offered, once', () => {

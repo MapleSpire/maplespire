@@ -177,8 +177,13 @@
  * `COMPACTION_WORKSPACE_ALLOWLIST` (read at boot). `SUMMARY_E2E_CLIENT_ROOT`
  * builds the client from another checkout: the negative control.
  *
+ * `--suite=members-before-attach` (NOT in CI) runs
+ * `members-before-attach.spec.ts` on an ordinary org-demo landscape AND the
+ * summary fixture: « Expand », a drop, a paste, an object deleted elsewhere.
+ * `SUMMARY_E2E_CLIENT_ROOT` as above.
+ *
  * Usage:
- *   node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down|registry-concurrency|ordinary-concurrency|doc-fields-concurrency|rotated-promotion|rotated-ordinary|version-copy|deep-draft-merge|seed-written|born|offline-copy|ledger-ref] [--arm=fixture|promoted|both] [--stack-only] [-- <playwright args>]
+ *   node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down|registry-concurrency|ordinary-concurrency|doc-fields-concurrency|members-before-attach|rotated-promotion|rotated-ordinary|version-copy|deep-draft-merge|seed-written|born|offline-copy|ledger-ref] [--arm=fixture|promoted|both] [--stack-only] [-- <playwright args>]
  *
  * Exit: 0 GREEN, 1 RED (a test failed, or a report is not what a full run
  * produces), 2 VOID (no database to run against, the database or a port in use,
@@ -197,7 +202,7 @@ import { findFreePorts, isPortFree } from './free-ports.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SERVER_DIR = path.join(ROOT, 'server')
-const SUITES = ['visibility', 'offline', 'replay', 'resurrection', 'switch-down', 'registry-concurrency', 'ordinary-concurrency', 'doc-fields-concurrency', 'rotated-promotion', 'rotated-ordinary', 'version-copy', 'deep-draft-merge', 'seed-written', 'born', 'offline-copy', 'ledger-ref']
+const SUITES = ['visibility', 'offline', 'replay', 'resurrection', 'switch-down', 'registry-concurrency', 'ordinary-concurrency', 'doc-fields-concurrency', 'members-before-attach', 'rotated-promotion', 'rotated-ordinary', 'version-copy', 'deep-draft-merge', 'seed-written', 'born', 'offline-copy', 'ledger-ref']
 const DB_NAME = 'maplespire_summary_e2e'
 const PAUL = 'paul@summary.e2e.test'
 const MARIE = 'marie@summary.e2e.test'
@@ -210,7 +215,7 @@ const OFFLINE_CELLS = 4
 const CONTROL_SUITES = ['switch-down', 'registry-concurrency', 'version-copy', 'offline-copy', 'ledger-ref']
 
 export const USAGE = `Usage:
-  node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down|registry-concurrency|ordinary-concurrency|doc-fields-concurrency|rotated-promotion|rotated-ordinary|version-copy|deep-draft-merge|seed-written|born|offline-copy|ledger-ref] [--arm=fixture|promoted|both] [--client=bfs|classic|both] [--stack-only] [-- <playwright args>]`
+  node scripts/e2e-summary-visibility.mjs [--suite=visibility|offline|replay|resurrection|switch-down|registry-concurrency|ordinary-concurrency|doc-fields-concurrency|members-before-attach|rotated-promotion|rotated-ordinary|version-copy|deep-draft-merge|seed-written|born|offline-copy|ledger-ref] [--arm=fixture|promoted|both] [--client=bfs|classic|both] [--stack-only] [-- <playwright args>]`
 
 export function parseArgs(argv) {
   const dash = argv.indexOf('--')
@@ -1051,7 +1056,7 @@ async function main() {
       await db.query(`INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, 'admin') ON CONFLICT DO NOTHING`, [paulOrg, marie.body.user.id])
       await db.query('UPDATE users SET last_org_id = $1 WHERE id = $2', [paulOrg, marie.body.user.id])
 
-      if ((args.suite === 'visibility' && args.arm !== 'promoted') || args.suite === 'replay' || args.suite === 'resurrection' || args.suite === 'switch-down' || args.suite === 'registry-concurrency' || args.suite === 'doc-fields-concurrency' || args.suite === 'version-copy' || args.suite === 'deep-draft-merge' || args.suite === 'offline-copy') {
+      if ((args.suite === 'visibility' && args.arm !== 'promoted') || args.suite === 'replay' || args.suite === 'resurrection' || args.suite === 'switch-down' || args.suite === 'registry-concurrency' || args.suite === 'doc-fields-concurrency' || args.suite === 'version-copy' || args.suite === 'deep-draft-merge' || args.suite === 'offline-copy' || args.suite === 'members-before-attach') {
         // The seeder refuses a live server (storage-fence races), so it runs
         // between two boots. the complete offline copy: the offline-copy suite needs the
         // 10 000-diagram profile.
@@ -1068,7 +1073,7 @@ async function main() {
         server = startServer()
         await serverReady('server (after seed)', server)
       }
-      if ((args.suite === 'visibility' && args.arm !== 'fixture') || args.suite === 'switch-down' || args.suite === 'registry-concurrency' || args.suite === 'ordinary-concurrency' || args.suite === 'doc-fields-concurrency' || args.suite === 'version-copy') ordinary = await seedOrdinaryLandscape(db, paul)
+      if ((args.suite === 'visibility' && args.arm !== 'fixture') || args.suite === 'switch-down' || args.suite === 'registry-concurrency' || args.suite === 'ordinary-concurrency' || args.suite === 'doc-fields-concurrency' || args.suite === 'version-copy' || args.suite === 'members-before-attach') ordinary = await seedOrdinaryLandscape(db, paul)
       if (args.suite === 'resurrection') {
         ordinary = await seedOrdinaryLandscape(db, paul)
         // The compaction allow-list is read at boot: restart with this
@@ -1374,6 +1379,13 @@ async function main() {
         DATABASE_URL,
         E2E_DOCFIELDS_OBSERVATIONS: path.join(logDir, 'doc-fields-concurrency-observations.jsonl'),
       }, 2))
+    } else if (args.suite === 'members-before-attach') {
+      verdicts.push(await runSpec('members-before-attach', {
+        E2E_BOOT_URL: bfsUrl,
+        E2E_SUMMARY_SPEC: 'members-before-attach.spec.ts',
+        E2E_MEMBERS_WORKSPACES: JSON.stringify({ ordinary, fixture }),
+        E2E_MEMBERS_OBSERVATIONS: path.join(logDir, 'members-before-attach-observations.jsonl'),
+      }, 30))
     } else if (args.suite === 'rotated-ordinary') {
       // the same spec, no promotion: the ordinary forwarder carries
       // Paul's late write. No static cold build witness (nothing was promoted).

@@ -1288,16 +1288,15 @@ describe.each(['ordinary', 'summary'] as const)('%s: both write into a head that
   })
 })
 
-/** A base shard can be listed after the head (`readModel/ordinaryShardPrecedence.ts`). The model
- * is read in the order of the list, so its older copy hides what the head has. */
+/** A base shard can be listed after the head (`modelMetaUrls.ts`, `rankModelShards`).
+ * Its older copy must not hide what the head has. */
 describe.each(['ordinary, held', 'summary, held'] as const)('%s: a base shard listed after the head holds the element too', (plane) => {
-  it.fails('NOT FIXED: what the AI is told is written is what is read', async () => {
+  it('what the AI is told is written is what is read', async () => {
     const w = await world(plane)
     const late = w.ctx.repo.create<Doc>({ objects: { a: seed().objects.a! } } as unknown as Doc)
     w.heads.meta!.change((meta) => { ((meta as unknown as Entity).objectShardUrls as string[]).push(late.url) })
-    const answer = await executeAiTool(w.ctx, 'update_model_object', { id: 'a', name: 'By the AI' }).catch((error: Error) => ({ refused: error.message }))
-    // Outside `expect`: a refusal, or a write elsewhere, must turn this case red, not keep it "failing".
-    if ('refused' in (answer as Entity) || (w.heads.objects!.doc()!.objects!.a as Entity).name !== 'By the AI') return
+    await executeAiTool(w.ctx, 'update_model_object', { id: 'a', name: 'By the AI' })
+    expect((w.heads.objects!.doc()!.objects!.a as Entity).name).toBe('By the AI')
     expect((await w.now('objects', 'a'))!.name).toBe('By the AI')
   })
 })

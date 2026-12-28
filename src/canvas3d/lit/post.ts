@@ -36,7 +36,7 @@ export interface PostStack {
   /** Live pass count (the sceneStats probe reports it). */
   readonly passCount: number
   setLighting(lighting: Lighting3D): void
-  render(board: { x: number; z: number; w: number; h: number } | null, bench?: boolean, sketch?: 'light' | 'dark'): void
+  render(board: { x: number; z: number; w: number; h: number } | null, sketch?: 'light' | 'dark'): void
   /** Logical (CSS) size — the composer picks up renderer.getPixelRatio(). */
   setSize(width: number, height: number): void
   /** The buffer the RenderPass draws the scene into. three keys a program on
@@ -120,7 +120,7 @@ export function createPostStack(
   const worldFromClip = new THREE.Matrix4()
   const viewRay = new THREE.Vector3()
   const focus = new THREE.Vector2()
-  const falloff = new THREE.Vector2()
+  const falloff = new THREE.Vector2(50, 355)
   const samples = tier === 'high' ? 16 : 6
   const ink = new THREE.Uniform(0)
   const lens = new Effect('Miniature', /* glsl */ `
@@ -193,10 +193,8 @@ export function createPostStack(
     get passCount() {
       return composer.passes.length
     },
-    render(board, bench, sketch) {
+    render(board, sketch) {
       ink.value = sketch === 'dark' ? 2 : sketch ? 1 : 0
-      if (bench) falloff.set(12, 187)
-      else falloff.set(50, 355)
       if (board) outline.set(board.x + board.w / 2, board.z + board.h / 2, board.w / 2, board.h / 2)
       else outline.set(0, 0, 1e8, 1e8)
       camera.updateMatrixWorld()

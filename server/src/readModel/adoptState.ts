@@ -184,7 +184,8 @@ export const PROJECTION_FORMAT_VERSION = 1
  * cache is keyed by the projection version (`sealedProductCache.ts`), so
  * bumping that one to retire adopt rows would also throw away every cached
  * extract. A row whose `adopt_version` is not this one — NULL on every row
- * written before C6b — is not adoptable ({@link adoptRefusal}).
+ * written before this column — is not adoptable ({@link adoptRefusal}): the next owner
+ * cold-builds.
  *
  * Version 2 adds, on `read_model_adopt_state`:
  *  - `fence_binding`: the write fence the row was written under (THE FENCE
@@ -198,7 +199,15 @@ export const PROJECTION_FORMAT_VERSION = 1
  * and on `read_model_document_watermarks`, `projected_heads`
  * (`arrivalWatermark.ts`).
  *
- * THE FENCE BINDING (an invariant of the adopt protocol): `fence_binding = F`
+ * Version 3 adds no column: it changes what a shard's
+ * `projected_heads` cover. An entity those heads hold can have NO row, left out
+ * because it was tombstoned; when the tombstone is lifted while no owner runs,
+ * only the B4 of a build that knows it gives the row back. An older build would
+ * adopt the row as complete and never serve the entity: it refuses version 3,
+ * and this one refuses version 2, whose rows it could trust, only because one
+ * number serves both ways.
+ *
+ * THE FENCE BINDING: `fence_binding = F`
  * is only ever written by {@link bindAdoptFence}, which locks the fence row
  * and refuses unless `write_fence = F` IN THE WRITING TRANSACTION. Fence
  * values are unique (a projector's `randomUUID`, a lifecycle value minted per
@@ -217,7 +226,7 @@ export const PROJECTION_FORMAT_VERSION = 1
  * a hand edit is a hand edit; a verifier still checks the rows themselves
  * (the content digests) and does not read a binding as a content proof.
  */
-export const ADOPT_STATE_VERSION = 2
+export const ADOPT_STATE_VERSION = 3
 
 /**
  * Run adopt writes inside the caller's projection transaction under a

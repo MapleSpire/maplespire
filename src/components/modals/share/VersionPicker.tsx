@@ -17,6 +17,7 @@ import { ChevronDown, Check, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import i18n from '../../../lib/i18n'
 import { cn } from '../../../lib/utils'
+import { exitPop } from '../../../lib/motion'
 import type { Checkpoint } from '../../../lib/automerge/types'
 
 /**
@@ -74,7 +75,7 @@ export function VersionPicker({
         </button>
 
         {open && (
-          <div className="absolute left-0 right-0 top-full z-10 mt-1 rounded-lg border border-line bg-surface-100 py-1 shadow-lg">
+          <div ref={exitPop} className="ms-pop absolute left-0 right-0 top-full z-10 mt-1 rounded-lg border border-line bg-surface-100 py-1 shadow-lg">
             <button
               onClick={() => {
                 onSelectCurrent()

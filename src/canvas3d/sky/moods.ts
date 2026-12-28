@@ -19,7 +19,7 @@ import { Color } from 'three';
 // a light of their own, with a darker variant for the night chapters.
 const tints = ['zenith', 'horizon', 'halo', 'sun', 'lit', 'shade', 'deep', 'haze', 'glow', 'accent', 'sky', 'ground'] as const;
 type Tint = (typeof tints)[number];
-const levels = ['key', 'fill', 'night', 'stars', 'neon', 'retro', 'fog', 'disc'] as const;
+const levels = ['key', 'fill', 'night', 'stars', 'neon', 'retro', 'sketch', 'atlas', 'fog', 'disc'] as const;
 type Level = (typeof levels)[number];
 export type Mood = { colors: Record<Tint, Color>; levels: Record<Level, number> };
 
@@ -67,6 +67,30 @@ const recipes = {
     lit: '#fff6d2', shade: '#f3ab76', deep: '#c96a7c', haze: '#ffdc98',
     glow: '#ffc64d', accent: '#ff7a59', sky: '#fff6dc', ground: '#e6bf90',
     key: 2.55, fill: 1.55, night: 0.05, retro: 1, fog: 0.0122, disc: 1,
+  },
+  sketch: {
+    zenith: '#8abac0', horizon: '#ffe4b2', halo: '#ffaf54', sun: '#fff4cc',
+    lit: '#fff6dd', shade: '#e0b692', deep: '#9d6755', haze: '#f7dabc',
+    glow: '#ff9854', accent: '#e4491a', sky: '#fff3df', ground: '#f6c997',
+    key: 2.65, fill: 1.6, night: 0.03, sketch: 1, fog: 0.013, disc: 0.7,
+  },
+  graphite: {
+    zenith: '#15182f', horizon: '#b75e4b', halo: '#ea7135', sun: '#ffe9ab',
+    lit: '#cf99a1', shade: '#493953', deep: '#201635', haze: '#614256',
+    glow: '#ff9a3c', accent: '#ffc882', sky: '#beb6ce', ground: '#ab7058',
+    key: 1.45, fill: 1.08, night: 1, stars: 1, sketch: 1, fog: 0.013, disc: 0.7,
+  },
+  atlas: {
+    zenith: '#4898e6', horizon: '#e6faff', halo: '#92e6ff', sun: '#fffaff',
+    lit: '#f6fcff', shade: '#9ac9f3', deep: '#477ebc', haze: '#c1e4ff',
+    glow: '#48d1ff', accent: '#1474dd', sky: '#f2fbff', ground: '#c1dafa',
+    key: 2.65, fill: 1.65, atlas: 1, fog: 0.0105, disc: 0.4,
+  },
+  blueprint: {
+    zenith: '#040f2c', horizon: '#125fa5', halo: '#2384d9', sun: '#aadcff',
+    lit: '#74b6ed', shade: '#193f78', deep: '#09173f', haze: '#183c71',
+    glow: '#48baff', accent: '#4de1ff', sky: '#a4d7ff', ground: '#5b8bd4',
+    key: 1.37, fill: 1.03, night: 1, stars: 1, atlas: 1, fog: 0.012, disc: 0.4,
   },
   arcade: {
     zenith: '#141433', horizon: '#c1476a', halo: '#ff8a4a', sun: '#ffcf8a',

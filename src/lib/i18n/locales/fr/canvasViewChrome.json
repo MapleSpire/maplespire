@@ -10,6 +10,11 @@
       "failed": "La recherche d’une meilleure disposition a échoué : celle-ci reste."
     },
     "incompleteDiagram": "Une partie de ce diagramme est manquante. Prévenez votre administrateur. Vous pouvez continuer à le modifier.",
+    "theme": {
+      "needsNewerApp": "Le thème « {{name}} » demande une version plus récente de l’application. Le thème par défaut reste en place.",
+      "needsNewerBrowser": "Le thème « {{name}} » demande un navigateur plus récent. Le thème par défaut reste en place.",
+      "stopped": "Le thème « {{name}} » a cessé de fonctionner. Le thème par défaut est de retour."
+    },
     "bootFailed": {
       "title": "Ce paysage n’a pas fini de charger",
       "body": "L’espace de travail se synchronisait encore quand le chargement a abandonné. Rien n’est perdu — réessayez, ou rechargez la page.",

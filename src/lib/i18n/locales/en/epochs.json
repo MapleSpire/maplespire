@@ -133,6 +133,25 @@
         "resolved": "Resolved",
         "summary": "Summary",
         "content": "Content"
+      },
+      "duplicate": {
+        "notice_one": "{{count}} field has another saved value to review.",
+        "notice_other": "{{count}} fields have another saved value to review.",
+        "pill_one": "{{count}} value to review",
+        "pill_other": "{{count}} values to review",
+        "reviewing_one": "Reviewing {{count}} value",
+        "reviewing_other": "Reviewing {{count}} values",
+        "title": "Values to review",
+        "explain": "These fields had two saved values. The one shown is kept. Check the other if it is the right one, then re-apply: the values left unchecked are discarded. You can undo. Your choice applies to everyone.",
+        "yours": "Other value",
+        "current": "Shown now",
+        "when": "Found {{date}}",
+        "dismissAll": "Discard the other values",
+        "discardConfirm_one": "Discard {{count}} value set aside? The one shown stays, for everyone.",
+        "discardConfirm_other": "Discard {{count}} values set aside? The ones shown stay, for everyone.",
+        "discarded": "The other values were discarded.",
+        "marker": "This field has another saved value",
+        "markerShort": "To review"
       }
     }
   }

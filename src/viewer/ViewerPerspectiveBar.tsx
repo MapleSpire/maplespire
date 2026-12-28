@@ -34,6 +34,7 @@ import { resolveStatusColor, resolveTeamColor, resolveTechnologyColor } from '..
 import type { Scene3D } from '../canvas3d'
 import { referencedTagSnapshots } from '../lib/tags/assignments'
 import { cn } from '../lib/utils'
+import { exitPop } from '../lib/motion'
 import { useSkinStore } from '../stores/skinStore'
 import { useThemeStore } from '../stores/themeStore'
 import type { Tag } from '../types'
@@ -292,7 +293,8 @@ export function ViewerPerspectiveBar({
       {catalogOpen && active && (
         <div
           data-testid="viewer-perspective-catalog"
-          className="absolute bottom-full left-0 right-0 mb-2 max-h-[300px] overflow-y-auto rounded-[14px] border border-line bg-surface-100 p-3 shadow-xl"
+          ref={exitPop}
+          className="ms-pop ms-pop--above absolute bottom-full left-0 right-0 mb-2 max-h-[300px] overflow-y-auto rounded-[14px] border border-line bg-surface-100 p-3 shadow-xl"
         >
           <div className="mb-2 flex items-center justify-between">
             <span className="text-[12px] font-semibold text-fg">

@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { isDeepStrictEqual } from 'node:util'
+import { rankModelShards } from '../modelMetaUrls.js'
 
 /**
  * WHAT A SHARD DELTA MUST LEAVE AS IT IS SERVED (ordinary plane).
@@ -32,8 +33,12 @@ import { isDeepStrictEqual } from 'node:util'
  * (`modelEpochForwarder.ts`) and by a client that loads the model shards
  * (`writeModelShards`, `bridge.ts`).
  *
- *  - an entity the shard did NOT change since it last published is left alone
- *    when a shard ranked above holds it ({@link shardsRankedAbove});
+ *  - an entity of a BASE shard is left alone when a shard ranked above holds it
+ *    ({@link shardsRankedAbove}), changed or not, on the shard's attach too: no
+ *    client and no cold build shows that copy. A value typed there is
+ *    joined or offered before the nightly fold writes over it
+ *    (`maintenance/duplicateShardRepair.ts`);
+ *  - an entity of an OVERLAY segment, only if the segment did not change it;
  *  - an entity that LEFT the shard keeps its row when the current write head
  *    holds it. That head only: its own drop is always projected, so a deletion
  *    still ends in a deleted row, where a retired head or a fold product may
@@ -43,22 +48,20 @@ import { isDeepStrictEqual } from 'node:util'
  *    deletion looks before its tombstone lands (T-VANISH,
  *    `vanishedObjects.integration.test.ts`).
  *
- * An entity the shard DID change is written, whoever else holds it: a late edit
- * in a head retired without a forwarding row stays visible
+ * An entity an overlay segment DID change is written, whoever else holds it: a
+ * late edit in a head retired without a forwarding row stays visible
  * (`ordinaryHeadForwarding.integration.test.ts`, "keeps TODAY'S behaviour").
- * Tombstones are not looked at: a tombstoned entity still in a shard is
- * rewritten by that shard's next delta, as before.
+ * Tombstones are not looked at here: `writeShardRows` (`projectorService.ts`)
+ * leaves out a tombstoned entity that has no row.
  */
 
 /**
  * The listed shards whose copy of an entity is served over `url`'s: the current
  * write head over everything, then the overlay segments, then the base shards,
- * each in list order (later wins). In the usual list — base shards, then
- * overlays, the current head last — this IS the list order, the cold build's.
- * A base shard can also be appended AFTER the head (a client's rollover, an
- * overflow shard the epoch forwarder adopts); its old copy must not go over the
- * head's value there either. The cold build does not make that distinction: it
- * merges in list order alone, so it serves the base shard's copy there.
+ * each in list order (later wins): `rankModelShards`, the cold build's order. In
+ * the usual list — base shards, then overlays, the current head last — this IS
+ * the list order. A base shard can also be appended AFTER the head (a client's
+ * rollover, an overflow shard the epoch forwarder adopts).
  */
 export function shardsRankedAbove(
   url: string,
@@ -66,11 +69,9 @@ export function shardsRankedAbove(
   overlays: readonly string[],
   writeHead: string | undefined,
 ): string[] {
-  const overlay = new Set(overlays)
-  const rank = (shard: string, index: number): number =>
-    shard === writeHead ? Infinity : overlay.has(shard) ? listed.length + index : index
-  const own = rank(url, listed.lastIndexOf(url))
-  return listed.filter((shard, index) => shard !== url && rank(shard, index) > own)
+  // `url` first: a shard the list lacks is under all those of its kind.
+  const ranked = rankModelShards([url, ...listed], overlays, writeHead)
+  return ranked.slice(ranked.indexOf(url) + 1)
 }
 
 /** The ids a delta must neither upsert nor delete. Pure. */
@@ -81,14 +82,16 @@ export function entitiesLeftAsServed<T>(
   next: ReadonlyMap<string, T>,
   heldAbove: (id: string) => boolean,
   heldByWriteHead: (id: string) => boolean,
+  /** The shard is an overlay segment, not a base shard. */
+  overlay: boolean,
 ): Set<string> {
   const out = new Set<string>()
-  for (const [id, before] of published) {
-    const entity = next.get(id)
-    if (entity === undefined) {
-      if (heldByWriteHead(id)) out.add(id)
-      // Key order ignored: a boot baseline is a copy, the live value a document's.
-    } else if (heldAbove(id) && (before === entity || isDeepStrictEqual(before, entity))) out.add(id)
+  for (const id of published.keys()) if (!next.has(id) && heldByWriteHead(id)) out.add(id)
+  for (const [id, entity] of next) {
+    if (!heldAbove(id)) continue
+    const before = published.get(id)
+    // Key order ignored: a boot baseline is a copy, the live value a document's.
+    if (!overlay || before === entity || (before !== undefined && isDeepStrictEqual(before, entity))) out.add(id)
   }
   return out
 }

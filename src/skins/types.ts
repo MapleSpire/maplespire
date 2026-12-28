@@ -14,11 +14,10 @@
 
 import type { C4Type, FlowStepType } from '../types'
 import type { Lighting3D } from '../canvas3d/specs'
+import type { BoardStyle3D } from '../canvas3d/boardStyle'
 import type { ConnectionAnimationColors } from './connectionAnimation'
 
 export type SkinRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary'
-
-export type SkinRenderMode = 'default' | 'cyberpunk' | 'eightbit' | 'graffiti'
 
 /**
  * 3D "blueprint board" colors (the 2D/3D canvas view). EVERY field is optional:
@@ -51,6 +50,10 @@ export interface SkinThreeConfig {
   tagBg?: string
   tagText?: string
   /**
+   * The cards, town, cables and plants of the board (built-in themes only).
+   */
+  board?: BoardStyle3D
+  /**
    * WebGL-only environment: scene background (color or vertical gradient),
    * clamped exponential fog, and shading modifiers scaling the pre-mixed depth
    * cues. Sanitized through `canvas3d/specs.sanitizeEnvironment3d` before the
@@ -75,10 +78,9 @@ export interface SkinConfig {
   name: string
   description: string
   rarity: SkinRarity
-  price: number
   /**
    * Which app theme this palette is designed for. A theme can ship a `light`
-   * and a `dark` variant (see `src/skins/variants.ts`); the skin store resolves
+   * and a `dark` variant (see `src/themes/types.ts`); the skin store resolves
    * the one matching the active app theme. If a theme provides only one variant,
    * it is used for both. Defaults to `'light'` when omitted.
    */
@@ -202,7 +204,6 @@ export interface SkinConfig {
   /** 3D board colors — optional, fully derived from the skin when omitted. */
   three?: SkinThreeConfig
   renderStyle: {
-    mode: SkinRenderMode
     /**
      * When true, external-scope objects are NOT dimmed with the default 0.55 alpha
      * fade — the internal↔external difference is carried by the quieter `*External`
@@ -218,10 +219,9 @@ export interface SkinConfig {
      * object's box, so layout and hit-testing are unchanged. Omit for the card.
      */
     actorShape?: 'person'
-    glowIntensity?: number
-    roughness?: number
+    /** Pixel size of a pixel-art look, which also sets `meta.pixelSnap`. */
     pixelSize?: number
-    ditherPattern?: boolean
+    /** One ink: the shop preview draws the lid of a store in the ink of its body. */
     monochrome?: boolean
     fontFamily?: string
     titleFontFamily?: string
@@ -245,7 +245,6 @@ export interface SkinConfig {
       enabled: boolean
       outerWidth: number
       innerWidth: number
-      gapColor: string
       outerColor?: string
       innerColor?: string
       offset?: number
@@ -291,13 +290,4 @@ export interface SkinConfig {
     /** Cyberpunk: colour of the screen-space scan-line overlay. */
     scanLineColor?: string
   }
-}
-
-export interface SkinDefinition {
-  id: string
-  name: string
-  description: string
-  rarity: SkinRarity
-  price: number
-  config: SkinConfig
 }

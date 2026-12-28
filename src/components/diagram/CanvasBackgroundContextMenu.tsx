@@ -64,7 +64,7 @@ export function CanvasBackgroundContextMenu({
   return (
     <div
       ref={ref}
-      className="fixed z-50 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[180px]"
+      className="ms-pop fixed z-50 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[180px]"
       style={{ left: pos.left, top: pos.top }}
       onClick={(e) => e.stopPropagation()}
     >

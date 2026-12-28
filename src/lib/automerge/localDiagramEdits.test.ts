@@ -146,6 +146,28 @@ describe('LocalDiagramEdits', () => {
     expect(edits.elementsOwed('a', 'objectIds')).toBeUndefined()
   })
 
+  it('leaveMembers: only these gestures, in the direction named, and a list with none left is owed no more', () => {
+    const edits = new LocalDiagramEdits()
+    const a = diagram('a')
+    const b = { ...a, name: 'renamed', objectIds: [...a.objectIds, 'x', 'y'], groupIds: [...a.groupIds, 'x'] }
+    edits.note([a], [b])
+    edits.leaveMembers('a', [{ list: 'objectIds', id: 'y', present: false }, { list: 'connectionIds', id: 'x', present: true }])
+    expect([...edits.elementsOwed('a', 'objectIds')!.keys()]).toEqual(['x', 'y'])
+    edits.leaveMembers('a', [{ list: 'objectIds', id: 'x', present: true }])
+    expect([...edits.elementsOwed('a', 'objectIds')!.keys()]).toEqual(['y'])
+    expect([...edits.elementsOwed('a', 'groupIds')!.keys()]).toEqual(['x'])
+    edits.leaveMembers('a', [{ list: 'objectIds', id: 'y', present: true }, { list: 'groupIds', id: 'x', present: true }])
+    expect(['objectIds', 'groupIds', 'name'].map((field) => edits.fieldOwed('a', field as 'name'))).toEqual([false, false, true])
+    edits.expressed('a')
+    edits.note([a], [{ ...a, objectIds: [...a.objectIds, 'x'] }])
+    edits.leaveMembers('a', [{ list: 'objectIds', id: 'x', present: true }])
+    expect(edits.size, 'nothing owed: no record of the diagram').toBe(0)
+    // A creation is owed whole.
+    edits.note([], [diagram('n')])
+    edits.leaveMembers('n', [{ list: 'objectIds', id: 'x', present: true }])
+    expect(edits.fieldOwed('n', 'objectIds')).toBe(true)
+  })
+
   it('expressed and removalExpressed settle; reset forgets', () => {
     const edits = new LocalDiagramEdits()
     const a = diagram('a')

@@ -420,6 +420,22 @@ test('the router alerts retain their severity, windows and positive/negative fix
   }
 })
 
+test('six alerts name the procedure an operator of the public release can open', () => {
+  // Their former targets are documents of this private repository.
+  const kit = 'https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/'
+  for (const [name, target] of [
+    ...['NotLoaded', 'Unconfirmed', 'ListenerFlapping', 'Misses']
+      .map((suffix) => [`SyncRouterDirectory${suffix}`, 'sync-cell-ownership.md#respond-to-a-router-directory-alert.']),
+    ['DocScopeWalkSlow', 'read-model-projector-health.md#runbook-docscopewalkslow'],
+    ['DocumentGrowthSampleStale', 'read-model-projector-health.md#runbook-documentgrowthsamplestale'],
+  ]) {
+    const block = alertsSource.split(`- alert: ${name}\n`)[1]?.split('- alert:')[0] ?? ''
+    // In the description for the first four, under `runbook:` for the others.
+    const written = name.startsWith('Sync') ? `${kit}${target}` : `runbook: ${kit}${target}`
+    assert.ok(block.split(/\r?\n/).some((line) => line.trim() === written), name)
+  }
+})
+
 test('cell ownership and critical Redis alerts retain severity, windows and both fixture directions', () => {
   for (const [name, severity, window] of [
     ['SyncCellCoverageGap', 'page', '2m'],

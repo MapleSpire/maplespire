@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import type { SkinConfig, SkinRenderMode } from '../../skins/types'
+import type { SkinConfig } from '../../skins/types'
 import type { C4Type } from '../../types'
 import type { FloorSpec3D, NodeSpec3D } from '../../canvas3d/specs'
 
@@ -128,6 +128,8 @@ export interface ObjectArgs {
   type: C4Type
   name: string
   geom: ObjectGeom
+  /** Where the title and the description will be drawn: keep strong decoration out of it. */
+  textBox?: { x: number; y: number; w: number; h: number }
   state: ObjectState
   fill: string
   stroke: string
@@ -239,8 +241,8 @@ export type Seam =
   | 'grid'
   | 'group'
   | 'connectionLine'
-  | 'object'
   | 'connectionOverlay'
+  | 'object'
   | 'selection'
   | 'screenOverlay'
 
@@ -255,16 +257,12 @@ export interface ThemePlugin {
     trust: 'official' | 'community'
     /** SDK version the theme targets; used to gate activation (community themes). */
     sdkVersion?: string
-    /** The render mode this theme maps to (transitional — engine still branches on it for unmigrated seams). */
-    mode?: SkinRenderMode
-    fonts?: { family: string; src?: string; minSize?: number }[]
     /**
      * Pixel-snap step (px). When set, the engine snaps object/group geometry to
-     * this grid and forces sharp corners — a plugin-declared capability that
-     * replaces the old `mode === 'eightbit'` geometry checks.
+     * this grid and forces sharp corners.
      */
     pixelSnap?: number
-    /** Minimum font size (px) the theme enforces. Replaces the eightbit font floor. */
+    /** Minimum font size (px) the theme enforces. */
     fontMinSize?: number
     /**
      * Embedded 3D assets for the board: GLTF models / textures a
@@ -275,7 +273,7 @@ export interface ThemePlugin {
      */
     assets?: Record<string, { kind: 'gltf' | 'texture'; dataUri: string }>
   }
-  /** Declarative half — the existing SkinConfig surface. */
+  /** Community themes: the render style their own hooks read as `ctx.style`. */
   style?: Partial<SkinConfig>
 
   onActivate?(host: ThemeHost): void

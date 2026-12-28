@@ -490,9 +490,69 @@ export function onlyFields(owed: Owed | undefined, only: ReadonlySet<string>): O
   return children.size > 0 ? { kind: 'node', children } : undefined
 }
 
+/** The root tree restricted to the marks of these member gestures and to the
+ * places of their members. These are the recorded nodes: a later gesture or
+ * move has its own, which `settle` keeps. */
+export function onlyMemberMarks(
+  owed: Owed | undefined, gestures: ReadonlyArray<{ readonly list: string; readonly id: string; readonly present: boolean }>,
+): Owed | undefined {
+  if (!owed || owed.kind !== 'node') return undefined
+  const children = new Map<string, Owed>()
+  for (const list of MEMBERSHIP_FIELDS) {
+    const members = owed.children.get(list)
+    if (members?.kind !== 'members') continue
+    const present = new Map([...members.present].filter(([id, mark]) => gestures.some(
+      (gesture) => gesture.list === list && gesture.id === id && gesture.present === mark.present)))
+    if (present.size > 0) children.set(list, { kind: 'members', present })
+  }
+  const placed = new Set([...children].flatMap(([list, marks]) => (
+    list !== 'connectionIds' && marks.kind === 'members' ? [...marks.present.keys()] : [])))
+  for (const layer of ['layouts', 'layouts3d']) {
+    const places = owed.children.get(layer)
+    if (places?.kind !== 'node') continue
+    const theirs = new Map([...places.children].filter(([id]) => placed.has(id)))
+    if (theirs.size > 0) children.set(layer, { kind: 'node', children: theirs })
+  }
+  return children.size > 0 ? { kind: 'node', children } : undefined
+}
+
 /** True when the root tree records field `field`. */
 export function owesField(owed: Owed | undefined, field: string): boolean {
   return owed?.kind === 'node' && owed.children.has(field)
+}
+
+/**
+ * The DiagramDoc fields a projection does not take from this record: the
+ * comment, flow, placement and member journals carry them, under
+ * boot-from-server only (with it off nothing does: a known loss,
+ * measured), and the store never writes
+ * checkpoints. Every OTHER field is a diagram setting: the theme, the
+ * decor, the name, the scopes, and any field added later.
+ */
+export const PROJECTION_CARRIED_FIELDS: ReadonlySet<string> = new Set([
+  'objectIds', 'connectionIds', 'groupIds', 'layouts', 'layouts3d', 'lowerRouting',
+  'comments', 'flows', 'checkpoints',
+])
+
+/**
+ * `projected` (a diagram rebuilt from the documents) with the recorded changes
+ * `owed` laid over it, their values taken from `resident`, the store's copy
+ * the projection is about to replace. Same rules as the write (`applyOwed`),
+ * so the screen shows what the write will save: a field this session did not
+ * change keeps the projected value. `projected` itself when nothing differs.
+ */
+export function withOwedFields<T extends object>(projected: T, owed: Owed | undefined, resident: T): T {
+  if (!owed || owed.kind !== 'node') return projected
+  const source = projected as unknown as Plain
+  const local = resident as unknown as Plain
+  let next: Plain | null = null
+  for (const [key, child] of owed.children) {
+    if (deepEqual(source[key], local[key])) continue
+    next ??= { ...source }
+    if (next[key] !== undefined) next[key] = clonePlain(next[key])
+    applyOwedAt(next, key, child, local[key], schemaOfKey(DIAGRAM_DOC_SCHEMA, key))
+  }
+  return (next ?? projected) as unknown as T
 }
 
 /** Write the root tree `owed` into a document draft, `local` being the
@@ -544,6 +604,16 @@ export class LocalDocEdits {
    * colleague's newer ones at its next open. */
   retainOnly(diagramId: string | null): void {
     for (const id of [...this.owed.keys()]) if (id !== diagramId) this.owed.delete(id)
+  }
+
+  /** Every record but `diagramId`'s keeps only the fields `kept`. */
+  keepOnlyFieldsExcept(diagramId: string | null, kept: ReadonlySet<string>): void {
+    for (const [id, owed] of [...this.owed]) {
+      if (id === diagramId) continue
+      const rest = onlyFields(owed, kept)
+      if (rest) this.owed.set(id, rest)
+      else this.owed.delete(id)
+    }
   }
 
   get size(): number {

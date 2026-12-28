@@ -17,6 +17,7 @@ import { Clock, CheckCircle2, XCircle, ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { cn } from '../../lib/utils'
+import { exitPop } from '../../lib/motion'
 import type { ADRStatus } from '../../types'
 
 interface ADRStatusBadgeProps {
@@ -88,7 +89,7 @@ export function ADRStatusBadge({ status, editable = false, onChange }: ADRStatus
       </button>
 
       {open && editable && (
-        <div className="absolute top-full left-0 mt-1 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[140px] z-50">
+        <div ref={exitPop} className="ms-pop absolute top-full left-0 mt-1 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[140px] z-50">
           {(Object.keys(STATUS_CONFIG) as ADRStatus[]).map((s) => {
             const c = STATUS_CONFIG[s]
             const SIcon = c.icon

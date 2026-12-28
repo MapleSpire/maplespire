@@ -25,6 +25,9 @@ import { sortDecisionRecordsNewestFirst } from './adrFiltering'
 import { useAuthStore } from '../../stores/authStore'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
+import { isWorkspaceOpen } from '../../stores/automergeStatusStore'
+import { cn } from '../../lib/utils'
+import { useOpeningLock } from '../common/openingLock'
 import { Modal } from '../ui/modal'
 import type { ADRStatus } from '../../types'
 
@@ -36,6 +39,7 @@ export function ADRDetail({ forceReadOnly = false }: { forceReadOnly?: boolean }
   const deleteDecisionRecord = useModelStore((s) => s.deleteDecisionRecord)
   const currentUserId = useAuthStore((s) => s.user?.id)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const { locked, hint } = useOpeningLock()
   // A view-only session can't edit records (the sync gate drops the write);
   // fold it into `editable` so the Edit button, inline title/summary fields, the
   // rich editor, AND the status selector all lock.
@@ -85,6 +89,7 @@ export function ADRDetail({ forceReadOnly = false }: { forceReadOnly?: boolean }
   }
 
   const handleDelete = () => {
+    if (!isWorkspaceOpen()) return
     const deletedId = record.id
     // Move the selection on before the record disappears: the auto-select effect
     // only fires when selectedADRId is falsy, so a stale id would leave the
@@ -103,7 +108,13 @@ export function ADRDetail({ forceReadOnly = false }: { forceReadOnly?: boolean }
     <div className="flex-1 h-full overflow-y-auto">
       <div className="px-10 py-8 max-[1440px]:px-6">
         {/* Document column — centered and capped for readability (kit dr2-doc) */}
-        <div className="mx-auto min-w-0 max-w-[680px]">
+        {/* A disabled fieldset greys every field and button of the record at once. */}
+        <fieldset
+          disabled={locked}
+          title={hint}
+          data-testid="adr-fields"
+          className={cn('mx-auto min-w-0 max-w-[680px]', locked && 'cursor-wait [&_button]:opacity-40 [&_input]:opacity-60 [&_textarea]:opacity-60')}
+        >
           {/* ADR number — the kit's mono coral eyebrow */}
           <div className="mb-3.5 inline-block border-b-2 border-accent-subtle pb-2 font-mono text-[11px] font-semibold tracking-[0.04em] text-accent">
             ADR-{record.number}
@@ -113,6 +124,7 @@ export function ADRDetail({ forceReadOnly = false }: { forceReadOnly?: boolean }
           {editable ? (
             <input
               type="text"
+              data-saves-while-typing
               value={record.title}
               onChange={(e) => handleUpdate({ title: e.target.value })}
               className="w-full border-none bg-transparent px-0 text-[25px] font-[650] leading-tight text-fg placeholder:text-fg-subtle focus:outline-none focus:ring-0"
@@ -125,6 +137,7 @@ export function ADRDetail({ forceReadOnly = false }: { forceReadOnly?: boolean }
           {/* Summary */}
           {editable ? (
             <textarea
+              data-saves-while-typing
               value={record.summary}
               onChange={(e) => handleUpdate({ summary: e.target.value })}
               placeholder={t('decisionRecords.detail.summaryPlaceholder')}
@@ -158,7 +171,7 @@ export function ADRDetail({ forceReadOnly = false }: { forceReadOnly?: boolean }
 
           {/* Content */}
           <div className="mt-6">
-            {editable && editMode ? (
+            {editable && editMode && !locked ? (
               <ADRRichEditor
                 key={record.id}
                 value={record.content}
@@ -203,7 +216,7 @@ export function ADRDetail({ forceReadOnly = false }: { forceReadOnly?: boolean }
               </>
             )}
           </div>
-        </div>
+        </fieldset>
       </div>
 
       {confirmingDelete && (
@@ -223,8 +236,10 @@ export function ADRDetail({ forceReadOnly = false }: { forceReadOnly?: boolean }
               <button
                 type="button"
                 onClick={handleDelete}
+                disabled={locked}
+                title={hint}
                 data-testid="adr-delete-confirm-button"
-                className="h-8 rounded-lg bg-error px-3 text-[12px] font-semibold text-on-inverse transition-colors hover:bg-error/90"
+                className="h-8 rounded-lg bg-error px-3 text-[12px] font-semibold text-on-inverse transition-colors hover:bg-error/90 disabled:cursor-wait disabled:opacity-40"
               >
                 {t('common.delete')}
               </button>

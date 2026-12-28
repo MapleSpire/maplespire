@@ -97,7 +97,8 @@ describe('CanvasEngine placement gesture', () => {
       [{ id: 'c1', fromId: 'A', toId: 'B', type: 'solid' } as Connection],
     )
     const internals = engine as unknown as GestureInternals
-    internals.connectionGeometryCache.set('c1', {})
+    engine.getExportConnectionGeometries()
+    expect(internals.connectionGeometryCache.has('c1')).toBe(true)
 
     internals.onMouseDown(mouse(10, 10))
     internals.onMouseMove(mouse(70, 40))

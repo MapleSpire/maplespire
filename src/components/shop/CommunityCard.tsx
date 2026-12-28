@@ -14,7 +14,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
-import { Users, ArrowUp, Flag } from 'lucide-react'
+import { Users, ArrowUp, Flag, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ThemePlugin } from '../../plugins/sdk/contract'
 import { renderThemeThumbnail } from '../../plugins/sandbox/thumbnail'
@@ -33,13 +33,15 @@ interface CommunityCardProps {
   onUpdate?: () => void
   /** Show a report/flag button. */
   onReport?: () => void
+  /** Show a remove button. */
+  onRemove?: () => void
 }
 
 // Cache rendered thumbnails by theme id so re-opening the shop doesn't re-spawn
 // a worker each time.
 const thumbCache = new Map<string, string>()
 
-export function CommunityCard({ plugin, baseBg, author, primaryLabel, primaryDisabled = false, onPrimary, updateAvailable = false, onUpdate, onReport }: CommunityCardProps) {
+export function CommunityCard({ plugin, baseBg, author, primaryLabel, primaryDisabled = false, onPrimary, updateAvailable = false, onUpdate, onReport, onRemove }: CommunityCardProps) {
   const { t } = useTranslation()
   const [dataUrl, setDataUrl] = useState<string | null>(thumbCache.get(plugin.meta.id) ?? null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>(
@@ -111,6 +113,17 @@ export function CommunityCard({ plugin, baseBg, author, primaryLabel, primaryDis
               className="w-6 h-6 rounded-full flex items-center justify-center bg-black/40 text-fg-subtle hover:text-error-text hover:bg-black/60 transition-colors"
             >
               <Flag className="w-3 h-3" />
+            </button>
+          )}
+          {onRemove && (
+            <button
+              data-testid={`community-remove-${plugin.meta.id}`}
+              onClick={onRemove}
+              title={t('shop.communityCard.removeTitle')}
+              aria-label={t('shop.communityCard.removeTitle')}
+              className="w-6 h-6 rounded-full flex items-center justify-center bg-black/40 text-fg-subtle hover:text-error-text hover:bg-black/60 transition-colors"
+            >
+              <Trash2 className="w-3 h-3" />
             </button>
           )}
         </div>

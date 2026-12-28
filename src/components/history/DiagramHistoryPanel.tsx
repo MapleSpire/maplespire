@@ -18,6 +18,8 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useUIStore } from '../../stores/uiStore'
 import { useModelStore } from '../../stores/modelStore'
+import { isWorkspaceOpen } from '../../stores/automergeStatusStore'
+import { useOpeningLock } from '../common/openingLock'
 import { getActiveDiagramHandle, isBootFromServerActive } from '../../lib/automerge/bridge'
 import {
   listHistory,
@@ -30,6 +32,7 @@ import {
 } from '../../lib/automerge/history'
 import type { Checkpoint, DiagramDoc } from '../../lib/automerge/types'
 import { undoHistory } from '../../lib/history/undoHistory'
+import { exitFade } from '../../lib/motion'
 
 function relativeTime(ms: number, t: TFunction): string {
   if (!ms) return ''
@@ -68,6 +71,7 @@ export function DiagramHistoryPanel() {
   const open = useUIStore((s) => s.historyOpen)
   const setOpen = useUIStore((s) => s.setHistoryOpen)
   const currentDiagramId = useModelStore((s) => s.currentDiagramId)
+  const { locked, hint } = useOpeningLock()
 
   const [entries, setEntries] = useState<HistoryEntry[]>([])
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([])
@@ -113,7 +117,7 @@ export function DiagramHistoryPanel() {
   }
 
   const doRestore = (heads: string[]) => {
-    if (!handle) return
+    if (!handle || !isWorkspaceOpen()) return
     const past = restoreTo(handle, heads)
     // The registry meta, not the DiagramDoc, decides the shown name/type
     // (resolveDiagramProjection), so a doc-only restore left the name as it
@@ -148,9 +152,9 @@ export function DiagramHistoryPanel() {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-modal-backdrop" onClick={() => setOpen(false)}>
+    <div ref={exitFade} className="ms-scrim fixed inset-0 z-50 flex items-center justify-center bg-modal-backdrop" onClick={() => setOpen(false)}>
       <div
-        className="bg-surface-100 rounded-xl shadow-xl w-[560px] max-h-[80vh] flex flex-col overflow-hidden"
+        className="ms-dialog border border-line bg-surface-100 rounded-xl shadow-xl w-[560px] max-h-[80vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-line">
@@ -202,8 +206,9 @@ export function DiagramHistoryPanel() {
                         <button
                           data-testid={`checkpoint-restore-${cp.id}`}
                           onClick={() => doRestore(cp.heads)}
-                          className="flex items-center gap-1 text-xs px-2 py-1 border border-line rounded hover:bg-surface-50 text-fg-secondary"
-                          title={t('misc.diagramHistory.restoreThisCheckpoint')}
+                          disabled={locked}
+                          className="flex items-center gap-1 text-xs px-2 py-1 border border-line rounded hover:bg-surface-50 text-fg-secondary disabled:cursor-wait disabled:opacity-40"
+                          title={hint ?? t('misc.diagramHistory.restoreThisCheckpoint')}
                         >
                           <RotateCcw className="w-3 h-3" /> {t('misc.diagramHistory.restore')}
                         </button>
@@ -244,6 +249,8 @@ export function DiagramHistoryPanel() {
                       </div>
                       <button
                         onClick={() => doRestore(e.heads)}
+                        disabled={locked}
+                        title={hint}
                         className="opacity-0 group-hover:opacity-100 flex items-center gap-1 text-xs px-2 py-1 border border-line rounded hover:bg-surface-100 text-fg-secondary shrink-0"
                         style={{ opacity: isPreviewing ? 1 : undefined }}
                       >

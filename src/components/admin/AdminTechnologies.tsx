@@ -38,6 +38,7 @@ import type { TFunction } from 'i18next'
 import * as api from '../../lib/orgAdmin/api'
 import { runInBatches } from '../../lib/asyncBatch'
 import { cn } from '../../lib/utils'
+import { exitFade } from '../../lib/motion'
 import type { TechnologyRole, TechnologyShapeType } from '../../types'
 import { TechIconBadge } from '../shared/TechIconBadge'
 import { VirtualList } from '../common/VirtualList'
@@ -794,14 +795,14 @@ function TechnologyDetail({
     }
   }
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <div ref={exitFade} className="ms-scrim fixed inset-0 z-50 flex justify-end bg-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <aside
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="technology-detail-title"
         tabIndex={-1}
-        className="flex h-full w-full max-w-[440px] flex-col border-l border-line bg-surface-100 shadow-xl outline-none"
+        className="ms-slide-from-right flex h-full w-full max-w-[440px] flex-col border-l border-line bg-surface-100 shadow-xl outline-none"
       >
         <div className="flex items-center justify-between border-b border-line px-5 py-4">
           <span id="technology-detail-title" className="text-[13px] font-semibold text-fg">{t('admin.technologies.details')}</span>

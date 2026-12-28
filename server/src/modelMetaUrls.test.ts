@@ -25,6 +25,8 @@ import {
   withMetaUrlView,
   writeMetaUrl,
   writeMetaUrls,
+  modelShardReadOrder,
+  rankModelShards,
 } from './modelMetaUrls.js'
 import { publishOverlaySegment, type OverlayMetaLike } from './overlaySegments.js'
 import { appendCompactionSegmentInPlace } from './readModel/compaction.js'
@@ -300,5 +302,31 @@ describe('witness: ops per rotation, compaction and fold', () => {
     })
     expect(totalOps(doc) - beforeStatic).toBeLessThanOrEqual(4)
     expect(readMetaUrls(doc, 'editsObjectShardUrls')!.slice(0, 3)).toEqual([url(1), url(901), url(203)])
+  })
+})
+
+describe('rankModelShards: the one rank of a model\'s shards, lowest first', () => {
+  it('is the list order in the usual list', () => {
+    expect(rankModelShards(['s1', 's2', 'o1', 'head'], ['o1', 'head'], 'head')).toEqual(['s1', 's2', 'o1', 'head'])
+  })
+  it('puts the segments over the base shards, in their own order, and the head over all, wherever they are listed', () => {
+    expect(rankModelShards(['head', 's1', 'o2', 's2', 'o1'], ['o1', 'o2', 'head'], 'head')).toEqual(['s1', 's2', 'o1', 'o2', 'head'])
+  })
+  it('takes the last segment for the head when no pointer names it, and a pointer no segment list names', () => {
+    expect(rankModelShards(['o2', 'o1', 's'], ['o1', 'o2'], undefined)).toEqual(['s', 'o1', 'o2'])
+    expect(rankModelShards(['head', 's'], [], 'head')).toEqual(['s', 'head'])
+    expect(rankModelShards(['s2', 's1'], [], undefined)).toEqual(['s2', 's1'])
+  })
+  it('gives only what is listed, each url once, at its last place, unreadable ones included', () => {
+    expect(rankModelShards(['s1', 's2', 'invalid:object', 's1'], ['gone'], 'head')).toEqual(['s2', 'invalid:object', 's1'])
+  })
+  it('reads the fields that rule, for each kind', () => {
+    const doc = A.change(A.from<Record<string, unknown>>({
+      objectShardUrls: ['head', 's'], editsObjectShardUrls: ['head'], editsObjectShardUrl: 'head',
+      connectionShardUrls: ['c-head', 'c'], editsConnectionShardUrls: ['c-head'], editsConnectionShardUrl: 'c-head',
+    }), (d) => { adoptScalarMetaUrls(d); appendMetaUrl(d, 'objectShardUrls', 'late') })
+    expect(modelShardReadOrder(doc, 'objects')).toEqual(['s', 'late', 'head'])
+    expect(modelShardReadOrder(doc, 'connections')).toEqual(['c', 'c-head'])
+    expect(modelShardReadOrder(undefined, 'objects')).toEqual([])
   })
 })

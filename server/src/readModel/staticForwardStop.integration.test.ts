@@ -216,7 +216,8 @@ describe.skipIf(!CONNECTION)('a stop between a forward\'s ledger and its write',
     const real = life.internal.resolveDocumentHandle.bind(life.projector)
     let reached = 0
     life.internal.resolveDocumentHandle = async (id) => {
-      if (!reached && (await open()).length) { reached += 1; await at() }
+      // `reached` read again after the await: two resolutions of one pass can both be waiting for `open()`.
+      if (!reached && (await open()).length && !reached) { reached += 1; await at() }
       return real(id)
     }
     try {
@@ -277,7 +278,7 @@ describe.skipIf(!CONNECTION)('a stop between a forward\'s ledger and its write',
     let interrupted = 0
     // The window of the defect: the ledger committed, the head not written.
     w.life.internal.resolveDocumentHandle = async (id) => {
-      if (!interrupted && (await open()).length) { interrupted += 1; await movedThenStopped(w)() }
+      if (!interrupted && (await open()).length && !interrupted) { interrupted += 1; await movedThenStopped(w)() }
       return real(id)
     }
     await loadedAgain(w)
@@ -442,7 +443,7 @@ describe.skipIf(!CONNECTION)('a stop between a forward\'s ledger and its write',
     const real = w.life.internal.resolveDocumentHandle.bind(w.life.projector)
     let reached = 0
     w.life.internal.resolveDocumentHandle = async (id) => {
-      if (!reached && (await open()).length) { reached += 1; await movedThenStopped(w)() }
+      if (!reached && (await open()).length && !reached) { reached += 1; await movedThenStopped(w)() }
       return real(id)
     }
     w.retired.change((doc) => { doc.objects.o1!.description = 'late'; doc.writeBatchIds!.push('b-late') })

@@ -33,9 +33,12 @@ import { useTranslation } from 'react-i18next'
 import { useUIStore } from '../../stores/uiStore'
 import { useModelStore } from '../../stores/modelStore'
 import { cn } from '../../lib/utils'
+import { OPENING_LOCK_STYLE, useOpeningLock } from '../common/openingLock'
+import { OpeningMenuNote } from '../common/OpeningMenuNote'
+import { exitPop } from '../../lib/motion'
 import type { Connection, C4Type } from '../../types'
 import { getModelQuery, residentModelQuery } from '../../lib/modelQuery'
-import { tombstoneConnectionOffWindow } from '../../lib/automerge/bridge'
+import { isBootFromServerActive, tombstoneConnectionOffWindow } from '../../lib/automerge/bridge'
 import { useModelIndexVersion } from '../../lib/modelQuery/indexSync'
 import type { ConnectionEndType, ConnectionRow } from '../../lib/modelQuery/types'
 import { useVirtualRows } from '../common/VirtualList'
@@ -62,7 +65,7 @@ function EndpointTile({ type }: { type?: ConnectionEndType }) {
   const token = cfg?.token ?? '--color-fg-muted'
   return (
     <span
-      className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md"
+      className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md mini-room:hidden"
       style={{
         backgroundColor: `color-mix(in srgb, var(${token}) 16%, transparent)`,
         color: `var(${token})`,
@@ -206,30 +209,30 @@ export function ConnectionsTable({
         {/* Full-bleed base-plane table (kit `pg-thead`/`pg-crow`): first/last
             columns pad by --pad-l/--pad-r so content clears the floating
             sidebars and reflows when they collapse. */}
-        <table aria-rowcount={total} className="w-full text-left border-collapse table-fixed">
+        <table aria-rowcount={total} className="w-full text-left border-collapse table-fixed [--name-w:150px] mini-room:[--name-w:110px]">
           <thead className="sticky top-0 bg-surface-50 z-10">
             <tr className="border-b border-line h-10">
               {/* First/last column widths INCLUDE the --pad-l/--pad-r reserve
                   (border-box), so full-bleed rows clear the floating sidebars
                   at any width; low-priority count columns drop out narrow,
                   matching the kit's responsive rules. */}
-              <th style={{ width: 'calc(var(--pad-l) + 150px)', paddingLeft: 'var(--pad-l)' }} className="pr-4">
+              <th style={{ width: 'calc(var(--pad-l) + var(--name-w))', paddingLeft: 'var(--pad-l)' }} className="pr-4 mini-room:pr-2">
                 <SortHeader label={t('dataViewsA.connectionsTable.columnName')} sortKey="name" current={sortBy} onSort={handleSort} />
               </th>
-              <th className="px-3">
+              <th className="px-3 mini-room:px-2">
                 <SortHeader label={t('dataViewsA.connectionsTable.columnSender')} sortKey="sender" current={sortBy} onSort={handleSort} />
               </th>
               {/* Arrow column — no header label, like the kit's connection grid. */}
-              <th className="w-9" />
+              <th className="w-9 mini-room:hidden" />
 
-              <th className="px-3">
+              <th className="px-3 mini-room:px-2">
                 <SortHeader label={t('dataViewsA.connectionsTable.columnReceiver')} sortKey="receiver" current={sortBy} onSort={handleSort} />
               </th>
-              <th className="px-4 text-center w-24 max-[1360px]:hidden">
-                <SortHeader label={t('dataViewsA.connectionsTable.columnDiagrams')} sortKey="diagrams" current={sortBy} onSort={handleSort} />
+              <th className="px-2 w-28 below-wide:hidden">
+                <SortHeader label={t('dataViewsA.connectionsTable.columnDiagrams')} sortKey="diagrams" current={sortBy} onSort={handleSort} centered />
               </th>
-              <th className="px-4 text-center w-20 max-[1360px]:hidden">
-                <SortHeader label={t('dataViewsA.connectionsTable.columnFlows')} sortKey="flows" current={sortBy} onSort={handleSort} />
+              <th className="px-2 w-28 below-wide:hidden">
+                <SortHeader label={t('dataViewsA.connectionsTable.columnFlows')} sortKey="flows" current={sortBy} onSort={handleSort} centered />
               </th>
               <th style={{ width: 'calc(var(--pad-r) + 44px)', paddingRight: 'var(--pad-r)' }} className="pl-2 text-center" />
             </tr>
@@ -268,7 +271,7 @@ export function ConnectionsTable({
                     selected ? 'bg-accent-subtle' : 'hover:bg-surface-50'
                   )}
                 >
-                  <td style={{ paddingLeft: 'var(--pad-l)' }} className="relative pr-4 py-2.5">
+                  <td style={{ paddingLeft: 'var(--pad-l)' }} className="relative pr-4 py-2.5 mini-room:pr-2">
                     {/* Selected rows carry the design's 3px accent bar at the row's left edge. */}
                     {selected && <div className="absolute inset-y-0 left-0 w-[3px] bg-accent" />}
                     <div className="flex min-w-0 items-center">
@@ -283,25 +286,25 @@ export function ConnectionsTable({
                       <OverrideRowMarker entityId={row.connection.id} testIdPrefix="mc-override" />
                     </div>
                   </td>
-                  <td className="px-3 py-2.5">
+                  <td className="px-3 py-2.5 mini-room:px-2">
                     <div className="flex items-center gap-2 overflow-hidden">
                       <EndpointTile type={row.fromType} />
                       <span className="truncate text-[13px] text-fg">{row.fromName}</span>
                     </div>
                   </td>
-                  <td className="py-2.5 text-center">
+                  <td className="py-2.5 text-center mini-room:hidden">
                     <ArrowRight className="w-4 h-4 text-fg-subtle mx-auto" />
                   </td>
-                  <td className="px-3 py-2.5">
+                  <td className="px-3 py-2.5 mini-room:px-2">
                     <div className="flex items-center gap-2 overflow-hidden">
                       <EndpointTile type={row.toType} />
                       <span className="truncate text-[13px] text-fg">{row.toName}</span>
                     </div>
                   </td>
-                  <td className="px-4 py-2.5 text-center max-[1360px]:hidden">
+                  <td className="px-4 py-2.5 text-center below-wide:hidden">
                     <CountCell value={row.diagramCount} />
                   </td>
-                  <td className="px-4 py-2.5 text-center max-[1360px]:hidden">
+                  <td className="px-4 py-2.5 text-center below-wide:hidden">
                     <CountCell value={row.flowCount} />
                   </td>
                   <td style={{ paddingRight: 'var(--pad-r)' }} className="pl-2 py-2.5 text-center">
@@ -336,20 +339,27 @@ function SortHeader({
   sortKey,
   current,
   onSort,
+  centered = false,
 }: {
   label: string
   sortKey: 'name' | 'sender' | 'receiver' | 'diagrams' | 'flows'
   current: string
   onSort: (key: 'name' | 'sender' | 'receiver' | 'diagrams' | 'flows') => void
+  /** Over a column of centered counts; its label may take two lines. */
+  centered?: boolean
 }) {
   const active = current === sortKey
   return (
     <button
       onClick={() => onSort(sortKey)}
-      className="flex items-center gap-1 text-[10px] font-semibold text-fg-subtle uppercase tracking-wide hover:text-fg transition-colors"
+      className={cn(
+        'flex items-center gap-1 text-[10px] font-semibold leading-tight text-fg-subtle uppercase tracking-wide hover:text-fg transition-colors',
+        centered ? 'mx-auto text-center' : 'text-left',
+      )}
     >
-      {label}
-      <ArrowUpDown className={cn('w-3 h-3', active ? 'text-fg' : 'text-fg-subtle')} />
+      {/* Capped so a label on two lines keeps its arrows beside it. */}
+      <span className={cn(centered && 'max-w-[76px]')}>{label}</span>
+      <ArrowUpDown className={cn('w-3 h-3 shrink-0', active ? 'text-fg' : 'text-fg-subtle')} />
     </button>
   )
 }
@@ -375,6 +385,7 @@ function RowActions({ id, onDelete }: { id: string; onDelete: () => void }) {
   // Deleting a connection is a model write the sync gate drops for a view-only
   // session — don't render the row menu.
   const canManage = !useModelStore((s) => s.workspaceReadOnly)
+  const { locked, hint } = useOpeningLock({ keptAfterFailure: isBootFromServerActive() })
   if (!canManage) return null
 
   return (
@@ -392,7 +403,7 @@ function RowActions({ id, onDelete }: { id: string; onDelete: () => void }) {
       {open && (
         <>
           <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 top-full mt-1 w-40 bg-surface-100 border border-line rounded-lg shadow-xl z-30 py-1">
+          <div ref={exitPop} className="ms-pop absolute right-0 top-full mt-1 w-48 bg-surface-100 border border-line rounded-lg shadow-xl z-30 py-1">
             <button
               data-testid={`connection-row-delete-${id}`}
               onClick={(e) => {
@@ -400,11 +411,14 @@ function RowActions({ id, onDelete }: { id: string; onDelete: () => void }) {
                 onDelete()
                 setOpen(false)
               }}
-              className="flex items-center gap-2 w-full px-3 py-2 text-[12px] text-error-text hover:bg-surface-200"
+              disabled={locked}
+              title={hint}
+              className={cn('flex items-center gap-2 w-full px-3 py-2 text-[12px] text-error-text hover:bg-surface-200 disabled:hover:bg-transparent', OPENING_LOCK_STYLE)}
             >
               <Trash2 className="w-3.5 h-3.5" />
               {t('common.delete')}
             </button>
+            <OpeningMenuNote hint={hint} />
           </div>
         </>
       )}

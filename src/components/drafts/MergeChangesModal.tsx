@@ -18,6 +18,7 @@ import { X, Plus, Pencil, Trash2, AlertTriangle, ArrowRight, GitMerge } from 'lu
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { cn } from '../../lib/utils'
+import { exitFade } from '../../lib/motion'
 import { SegmentedTabs } from '../ui/SegmentedTabs'
 import { useUIStore } from '../../stores/uiStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
@@ -126,10 +127,10 @@ export function MergeChangesModal() {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh]" onClick={() => setOpen(false)}>
+    <div ref={exitFade} className="ms-scrim fixed inset-0 z-50 flex items-start justify-center pt-[10vh]" onClick={() => setOpen(false)}>
       <div className="absolute inset-0 bg-modal-backdrop" />
       <div
-        className="relative w-full max-w-2xl bg-surface-100 rounded-xl shadow-xl border border-line overflow-hidden flex flex-col max-h-[80vh]"
+        className="ms-dialog relative w-full max-w-2xl bg-surface-100 rounded-xl shadow-xl border border-line overflow-hidden flex flex-col max-h-[80vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

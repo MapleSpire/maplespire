@@ -39,6 +39,11 @@
  * Usage:
  *   node scripts/run-harness-suites.mjs            # every suite and check
  *   node scripts/run-harness-suites.mjs --list     # print them and exit
+ *   … --without-real-time   # all but the `realTime` suites, which it names
+ *   … --real-time-only      # the `realTime` suites alone, and no check
+ *
+ * The last two are the two halves of one run: `ci-local.mjs` runs the second
+ * beside everything else, because it waits on real clocks and uses little CPU.
  */
 
 import { spawnSync } from 'node:child_process'
@@ -65,7 +70,7 @@ const SUITES = [
   { cwd: ROOT, script: 'test:readiness-consumers' },
   { cwd: ROOT, script: 'test:monitoring' },
   // Two real-time arms (560 + 240 s ceilings), plus process/report overhead.
-  { cwd: ROOT, script: 'test:alert-delivery', timeoutMs: 860000 },
+  { cwd: ROOT, script: 'test:alert-delivery', timeoutMs: 860000, realTime: true },
   { cwd: ROOT, script: 'test:ci-diagnostics' },
   { cwd: ROOT, script: 'test:automerge-patch' },
   // The STALE half of the env-knob detector. `npm run lint` is the other half
@@ -181,9 +186,23 @@ function main() {
     return
   }
 
+  const realTimeOnly = process.argv.includes('--real-time-only')
+  const withoutRealTime = process.argv.includes('--without-real-time')
+  if (realTimeOnly && withoutRealTime) {
+    console.error('--real-time-only and --without-real-time are the two halves of one run; pass one of them')
+    process.exit(1)
+  }
+  const suites = SUITES.filter((suite) => (realTimeOnly ? suite.realTime : !(withoutRealTime && suite.realTime)))
+
   const problems = []
+  // An empty half would report success having run nothing.
+  if (suites.length === 0) problems.push('no suite was selected')
+  // Said, never passed over: the same rule as the DEFERRED checks below.
+  for (const suite of SUITES.filter((s) => !suites.includes(s) && s.realTime)) {
+    console.log(`${label(suite).padEnd(48)} NOT RUN HERE — real time; run with --real-time-only`)
+  }
   let totalTests = 0
-  for (const suite of SUITES) {
+  for (const suite of suites) {
     const result = spawnSync('npm', ['run', '--silent', suite.script], {
       cwd: suite.cwd,
       encoding: 'utf8',
@@ -226,12 +245,13 @@ function main() {
     console.error('--with-database was passed but TEST_DATABASE_URL is unset')
     process.exit(1)
   }
-  const deferred = CHECKS.filter((check) => check.needsDatabase && !withDatabase)
+  const checks = realTimeOnly ? [] : CHECKS
+  const deferred = checks.filter((check) => check.needsDatabase && !withDatabase)
   for (const check of deferred) {
     console.log(`${label(check).padEnd(48)} DEFERRED — needs a database; run with --with-database`)
   }
 
-  for (const check of CHECKS.filter((c) => !c.needsDatabase || withDatabase)) {
+  for (const check of checks.filter((c) => !c.needsDatabase || withDatabase)) {
     const result = spawnSync('npm', ['run', '--silent', check.script], {
       cwd: check.cwd,
       encoding: 'utf8',
@@ -268,12 +288,12 @@ function main() {
     for (const problem of problems) console.error(`  - ${problem}`)
     process.exit(1)
   }
-  // The witnessed count is COUNTED, not assumed to be `CHECKS.length`. With a
+  // The witnessed count is COUNTED, not assumed to be `checks.length`. With a
   // DB-needing check deferred, that constant would assert a check ran when it
   // provably did not.
   console.log(
-    `\n${SUITES.length} harness suites, ${totalTests} tests, none skipped; ` +
-    `${CHECKS.length - deferred.length} check(s) witnessed` +
+    `\n${suites.length} harness suite(s), ${totalTests} tests, none skipped; ` +
+    `${checks.length - deferred.length} check(s) witnessed` +
     (deferred.length ? `, ${deferred.length} DEFERRED (no database here).` : '.'),
   )
 }

@@ -28,6 +28,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { cn } from '../../lib/utils'
+import { exitPop } from '../../lib/motion'
 import { useModelStore } from '../../stores/modelStore'
 import { useAuthStore } from '../../stores/authStore'
 import { commentAuthorLabel, commentAuthorshipFor } from '../../lib/comments/authorship'
@@ -117,7 +118,8 @@ export function CommentDetail({
 
   return (
     <div
-      className="absolute z-30 bg-surface-100 border border-line rounded-lg shadow-xl w-[340px] overflow-hidden"
+      ref={exitPop}
+      className="ms-pop absolute z-30 bg-surface-100 border border-line rounded-lg shadow-xl w-[340px] overflow-hidden"
       style={{ left: screenX, top: screenY }}
     >
       {/* Header — drag handle */}
@@ -171,7 +173,7 @@ export function CommentDetail({
               <MoreHorizontal className="w-3.5 h-3.5" />
             </button>
             {menuOpen && (
-              <div className="absolute right-0 top-full mt-1 bg-surface-100 border border-line rounded-lg shadow-lg z-40 py-1 min-w-[140px]">
+              <div ref={exitPop} className="ms-pop absolute right-0 top-full mt-1 bg-surface-100 border border-line rounded-lg shadow-lg z-40 py-1 min-w-[140px]">
                 <button
                   disabled={readonly}
                   onClick={() => {

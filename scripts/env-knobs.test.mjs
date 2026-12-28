@@ -279,12 +279,12 @@ describe('DECLARED_BARE_ENV_PARSES', () => {
       },
       // All six categories are pinned, not just the total, so a declaration
       // that moves an entry between categories fails here.
-      { safe: 21, disables: 8, spins: 3, zeroSize: 12, wrongValue: 2, unaudited: 59 },
+      { safe: 21, disables: 8, spins: 3, zeroSize: 11, wrongValue: 2, unaudited: 59 },
     )
-    assert.equal(DECLARED_BARE_ENV_PARSES.length, 105)
+    assert.equal(DECLARED_BARE_ENV_PARSES.length, 104)
     assert.equal(
       DECLARED_BARE_ENV_PARSES.reduce((total, entry) => total + (entry.count ?? 1), 0),
-      110,
+      109,
     )
   })
 
@@ -377,7 +377,7 @@ describe('DECLARED_BARE_ENV_PARSES', () => {
     const shipped = DECLARED_BARE_ENV_PARSES.filter(
       (entry) => entry.file.startsWith('server/src/') || entry.file.startsWith('src/'),
     )
-    assert.equal(shipped.length, 27)
+    assert.equal(shipped.length, 26)
     assert.deepEqual(shipped.filter((entry) => entry.blank === 'unaudited'), [])
   })
 })

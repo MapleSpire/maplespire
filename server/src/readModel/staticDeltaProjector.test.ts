@@ -917,7 +917,7 @@ describe('StaticDeltaProjector', () => {
       if (sql.includes('WHERE queue.revision > queue.projected_revision')) {
         return { rows: [{ document_id: handle.documentId }], rowCount: 1 }
       }
-      if (sql.includes('SELECT revision FROM read_model_static_document_queue')) {
+      if (sql.includes('SELECT revision, projected_revision FROM read_model_static_document_queue')) {
         return { rows: [{ revision: 7 }], rowCount: 1 }
       }
       return { rows: [], rowCount: 1 }
@@ -1119,7 +1119,7 @@ describe('StaticDeltaProjector', () => {
         pendingScans += 1
         return { rows: [{ document_id: handle.documentId }], rowCount: 1 }
       }
-      if (sql.includes('SELECT revision FROM read_model_static_document_queue')) {
+      if (sql.includes('SELECT revision, projected_revision FROM read_model_static_document_queue')) {
         return { rows: [{ revision: 9 }], rowCount: 1 }
       }
       return { rows: [], rowCount: 1 }
@@ -1270,7 +1270,7 @@ describe('StaticDeltaProjector', () => {
       if (isPlaneCheck(sql)) return planeAnswer(planeParams)
       if (sql.includes('LEFT JOIN read_model_static_documents document')) return { rows: descriptors, rowCount: descriptors.length }
       if (sql.includes('RETURNING observed_generation')) return { rows: [{ observed_generation: 2 }], rowCount: 1 }
-      if (sql.includes('SELECT revision FROM read_model_static_document_queue')) return { rows: [{ revision: 1 }], rowCount: 1 }
+      if (sql.includes('SELECT revision, projected_revision FROM read_model_static_document_queue')) return { rows: [{ revision: 1 }], rowCount: 1 }
       return { rows: [], rowCount: 1 }
     })
     const residency = new AutomergeResidencyLeases(repo)
@@ -1325,7 +1325,7 @@ describe('StaticDeltaProjector', () => {
           rowCount: 2,
         }
       }
-      if (sql.includes('SELECT revision FROM read_model_static_document_queue')) {
+      if (sql.includes('SELECT revision, projected_revision FROM read_model_static_document_queue')) {
         return { rows: [{ revision: 1 }], rowCount: 1 }
       }
       return { rows: [], rowCount: 1 }
@@ -1397,7 +1397,7 @@ describe('StaticDeltaProjector', () => {
         return { rows: ids.map((id) => ({ document_id: id })), rowCount: ids.length }
       }
       if (sql.includes('RETURNING observed_generation')) return { rows: [{ observed_generation: 2 }], rowCount: 1 }
-      if (sql.includes('SELECT revision FROM read_model_static_document_queue')) return { rows: [{ revision: 1 }], rowCount: 1 }
+      if (sql.includes('SELECT revision, projected_revision FROM read_model_static_document_queue')) return { rows: [{ revision: 1 }], rowCount: 1 }
       return { rows: [], rowCount: 1 }
     })
     const client = { query, release: vi.fn() }
@@ -1504,7 +1504,7 @@ describe('StaticDeltaProjector', () => {
         }
       }
       if (sql.includes('RETURNING observed_generation')) return { rows: [{ observed_generation: 2 }], rowCount: 1 }
-      if (sql.includes('SELECT revision FROM read_model_static_document_queue')) return { rows: [{ revision: 1 }], rowCount: 1 }
+      if (sql.includes('SELECT revision, projected_revision FROM read_model_static_document_queue')) return { rows: [{ revision: 1 }], rowCount: 1 }
       return { rows: [], rowCount: 1 }
     })
     const client = { query, release: vi.fn() }

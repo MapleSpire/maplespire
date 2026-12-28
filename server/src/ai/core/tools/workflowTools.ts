@@ -39,7 +39,7 @@ import { operationIdParam, runOperation } from '../operations.js'
  *
  * Sealing into that family would mean adding an opening at each of its
  * **seventeen** `repo.create` sites — `forkRoot.ts` (1), `automergeServer.ts`
- * `createEmptyRoot` (7), `draft/sparse.ts` `createSparseDraftRoot` (6),
+ * `createEmptyRoot` (7, through `workspaceDocuments.ts`), `draft/sparse.ts` `createSparseDraftRoot` (6),
  * `applyMerge.ts` (3) — which trades one honest boundary for seventeen.
  *
  * This is also the WIDEST of the seal's three widenings, and the only one

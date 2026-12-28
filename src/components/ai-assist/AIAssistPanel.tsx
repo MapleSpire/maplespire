@@ -41,6 +41,7 @@ import type { TFunction } from 'i18next'
 import { useUIStore } from '../../stores/uiStore'
 import { useModelStore } from '../../stores/modelStore'
 import { cn } from '../../lib/utils'
+import { exitPop } from '../../lib/motion'
 import {
   AI_API_BASE, getAiStatus,
   listAiConversations, getAiConversation, deleteAiConversation,
@@ -110,6 +111,7 @@ function newConversationId(): string {
 export function AIAssistPanel() {
   const { t } = useTranslation()
   const open = useUIStore((s) => s.aiAssistOpen)
+  const over = useUIStore((s) => s.sidePanelsOver)
   const setOpen = useUIStore((s) => s.setAIAssistOpen)
   const width = useUIStore((s) => s.aiAssistWidth)
   const setWidth = useUIStore((s) => s.setAIAssistWidth)
@@ -326,10 +328,13 @@ export function AIAssistPanel() {
   return (
     <div
       data-testid="ai-assist-panel"
-      aria-hidden={!open}
+      // Closed, it stays mounted: Tab must not walk through it either.
+      inert={!open}
       className={cn(
-        'absolute left-3.5 top-3.5 bottom-3.5 z-30',
-        'transition-[opacity,transform] duration-300 ease-out',
+        'absolute left-3.5 top-3.5 bottom-3.5 max-w-[calc(100vw-28px)]',
+        over ? 'z-50' : 'z-30',
+        // Tailwind 4 moves with the `translate` property, not `transform`.
+        'transition-[opacity,translate] duration-300 ease-out',
         open ? 'opacity-100 translate-x-0 pointer-events-auto' : 'opacity-0 -translate-x-6 pointer-events-none'
       )}
       style={{ width }}
@@ -396,7 +401,8 @@ export function AIAssistPanel() {
         {historyOpen && (
           <div
             data-testid="ai-assist-history"
-            className="absolute left-2 right-2 top-[60px] z-20 max-h-72 overflow-y-auto rounded-xl border border-line bg-surface-100 p-1.5 shadow-xl"
+            ref={exitPop}
+            className="ms-pop absolute left-2 right-2 top-[60px] z-20 max-h-72 overflow-y-auto rounded-xl border border-line bg-surface-100 p-1.5 shadow-xl"
           >
             <button
               onClick={startNewConversation}

@@ -30,10 +30,9 @@
  * Not covered here, deliberately:
  *  - `scripts/seed-workspace.ts` — a top-level operator script (opens the pg
  *    pool at import); it builds its root through the mapper, untested here.
- *  - `ensureRootDoc` (automergeServer.ts) — needs `automerge_meta`; it builds
- *    from the same `buildEmptyRootShape()` as `createEmptyRoot`, which IS run.
- *  - in-place mutators (client `publishNewRegistryShard`, automergeMigrate's
- *    shard appends, repair scripts) — a mutation cannot lose fields it does
+ *  - `ensureRootDoc` (automergeServer.ts) — it creates its documents with the
+ *    same `createWorkspaceDocuments` as `createEmptyRoot`, which IS run.
+ *  - in-place mutators (client `publishNewRegistryShard`, repair scripts) — a mutation cannot lose fields it does
  *    not touch; forcing a rebuild there would be the disease, not the cure.
  */
 

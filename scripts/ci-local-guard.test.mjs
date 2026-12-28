@@ -25,6 +25,7 @@ import {
   lockPath,
   parseCiLocalArgs,
 } from './ci-local-guard.mjs'
+import { findFreePorts } from './free-ports.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const tempDir = () => mkdtempSync(path.join(os.tmpdir(), 'ci-lock-'))
@@ -191,7 +192,7 @@ test('a lock that names this very pid (a reused pid) does not lock this run out'
 // container step. Run for real, but with nothing it could reach: no docker or
 // npm on PATH, a private temp dir for the lock, ports nobody uses — so even a
 // regression here cannot touch the shared containers.
-test('the script refuses to start while another run holds the lock, starting nothing', () => {
+test('the script refuses to start while another run holds the lock, starting nothing', async () => {
   const dir = tempDir()
   try {
     const pgPort = '59977'
@@ -204,6 +205,8 @@ test('the script refuses to start while another run holds the lock, starting not
       PATH: path.dirname(process.execPath),
       TEMP: dir, TMP: dir, TMPDIR: dir,
       CI_LOCAL_PG_PORT: pgPort, CI_LOCAL_REDIS_PORT: redisPort,
+      // Its own machine lock: this suite runs inside a ci-local that holds the real one.
+      CI_LOCAL_LOCK_PORT: String((await findFreePorts(1))[0]),
     })
     const run = spawnSync(process.execPath, ['scripts/ci-local.mjs'], { cwd: ROOT, encoding: 'utf8', env, timeout: 20_000 })
     assert.equal(run.status, 3, run.stdout + run.stderr)

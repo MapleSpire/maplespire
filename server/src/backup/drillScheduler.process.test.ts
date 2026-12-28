@@ -15,13 +15,13 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SIGNAL_ARGS, SIGNAL_STDIO, signalChild } from '../testing/childSignal.js'
+import { claimPort } from '../testing/ownServer.js'
 import { BAD_PASSWORD, NO_SLOT_LEFT, STARTING_UP, startRefusingCluster, type Refusal } from '../testing/refusingCluster.js'
 
 /**
@@ -39,15 +39,6 @@ const LOCK_APPLICATION = 'maplespire-backup-drill'
 
 type Line = { event: string; [field: string]: unknown }
 
-async function freePort(): Promise<number> {
-  const server = createServer()
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const { port } = server.address() as AddressInfo
-  await new Promise<void>((settle) => server.close(() => settle()))
-  return port
-}
-
 const cleanups: (() => Promise<unknown>)[] = []
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
@@ -64,7 +55,7 @@ async function startAgainst(
 async function startScheduler(databaseUrl: string, extraEnv: Record<string, string> = {}) {
   const bundles = await mkdtemp(join(tmpdir(), 'drill-readiness-'))
   cleanups.push(() => rm(bundles, { recursive: true, force: true }))
-  const metricsPort = await freePort()
+  const metricsPort = await claimPort()
   const env: NodeJS.ProcessEnv = { ...process.env }
   for (const key of Object.keys(env)) if (key.startsWith('BACKUP_')) delete env[key]
   const child: ChildProcess = spawn(process.execPath, [...SIGNAL_ARGS, '--import', 'tsx', 'src/backup/drillScheduler.ts'], {

@@ -28,7 +28,7 @@ import { PostgresStorageAdapter } from '../automergeStorage.js'
 import { PerformanceSeedPlan } from '../performanceSeed/generator.js'
 import { materializePerformanceReadModel, performanceWorkspaceTransportDocuments } from '../performanceSeed/readModel.js'
 import { TEST_PERFORMANCE_SEED_SCALE } from '../performanceSeed/types.js'
-import { createPerformanceWorkspaceRoot } from '../performanceSeed/workspace.js'
+import { createSeededWorkspaceRoot } from '../testing/seededWorkspace.js'
 import { appendReadModelChange, readHistoryMark, roReadModelChanges } from './changeFeed.js'
 import {
   advanceReadModelGenerationWithinTransaction,
@@ -189,7 +189,7 @@ describe.skipIf(!CONNECTION)('the history mark', () => {
       seed: 11,
     })
     const storage = new PostgresStorageAdapter({ db: db.pool, trackStaticReadModel: true })
-    const seeded = await createPerformanceWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
+    const seeded = await createSeededWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
     await db.pool.query('INSERT INTO versions (landscape_id, id, root_url) VALUES ($1, $2, $3)',
       [key.landscapeId, key.versionId, seeded.rootUrl])
     const seed = () => materializePerformanceReadModel({

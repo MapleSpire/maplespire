@@ -260,6 +260,172 @@ describe.skipIf(!CONNECTION || !PARSER)('Git sync (Postgres, official parser)', 
     expect(git.pulls).toEqual([])
   }, 120_000)
 
+  /** What a browser that loads the shards leaves when it adds one: a base shard after the write
+   * head (`bridgeShardReadOrder.test.ts`), here with the copy of `name` as it is now. */
+  const copiedAfterTheHead = async (name: string) => {
+    const item = await named(name)
+    const root = (await repo.find<{ modelMetaUrl: AutomergeUrl }>(rootUrl as AutomergeUrl)).doc()
+    const meta = await repo.find<{ objectShardUrls: string[] }>(root.modelMetaUrl)
+    const late = repo.create({ objects: { [item.id]: JSON.parse(JSON.stringify(item)) as Item } })
+    meta.change((doc) => { doc.objectShardUrls.push(late.url) })
+    await repo.flush()
+  }
+
+  it('a change of Git is not undone in Git by an older copy listed after the write head', async () => {
+    await linked({ autoPublish: true, publishMode: 'direct' })
+    await copiedAfterTheHead('Bank')
+    const theirs = DSL.replace('Takes the money', 'Keeps the money')
+    git.push({ 'shop.dsl': theirs })
+    const view = await sync(4)
+    // The branch first: with the older copy read, the sync wrote it there by itself.
+    expect(git.files()['shop.dsl']).toBe(theirs)
+    expect(view).toMatchObject({ ...settled, review: { totals: { outbound: 0, conflicts: 0 } } })
+    expect((await named('Bank')).description).toBe('Keeps the money')
+  }, 120_000)
+
+  it('a change of MapleSpire goes to Git though an older copy is listed after the write head', async () => {
+    await linked()
+    await copiedAfterTheHead('Bank')
+    await edit('Bank', { description: 'Lends the money' })
+    await ask({ publish: 'a' })
+    const { edits } = await sync()
+    expect(edits).not.toBeNull()
+    expect(git.files(edits!.branch)['shop.dsl']).toBe(DSL.replace('Takes the money', 'Lends the money'))
+  }, 120_000)
+
+  // With the old reading order (the write head before a base shard listed after it), all of these but the deletion are red.
+  describe('late shard:', () => {
+    const DIRECT = { autoPublish: true, publishMode: 'direct' } as const
+    const quiet = { ...settled, review: { totals: { outbound: 0, conflicts: 0, gone: 0 } } }
+    type Shards = Record<'objectShardUrls' | 'connectionShardUrls', string[]>
+    const metaOf = async () => {
+      const root = (await repo.find<{ modelMetaUrl: AutomergeUrl }>(rootUrl as AutomergeUrl)).doc()
+      return repo.find<Shards>(root.modelMetaUrl)
+    }
+    /** The item as a tab that added it last leaves it: in a base shard after the write head, and there only. */
+    const bornAfterTheHead = async (name: string, { ago = 3600, whole = false } = {}) => {
+      const A = await import('@automerge/automerge')
+      const item = await named(name)
+      const collection = item.name === undefined ? 'connections' : 'objects'
+      const list = `${collection === 'objects' ? 'object' : 'connection'}ShardUrls` as const
+      const meta = await metaOf()
+      for (const url of meta.doc()[list]) {
+        const shard = await repo.find<Record<string, Record<string, Item>>>(url as AutomergeUrl)
+        if (shard.doc()[collection]?.[item.id]) shard.change((doc) => { delete doc[collection][item.id] })
+      }
+      const time = Math.floor(Date.now() / 1000) - ago
+      const late = repo.create<Record<string, Record<string, Item>>>()
+      // As the browser does it: an empty shard, then the items. `whole`: at once, as an import does.
+      if (!whole) late.update((doc) => A.change(doc, { time }, (d) => { d[collection] = {} }))
+      late.update((doc) => A.change(doc, { time }, (d) => { if (whole) d[collection] = {}; d[collection][item.id] = JSON.parse(JSON.stringify(item)) as Item }))
+      meta.change((doc) => { doc[list].push(late.url) })
+      await repo.flush()
+      expect(await named(name)).toEqual(item)
+      return { item, late: late as unknown as import('@automerge/automerge-repo').DocHandle<{ objects: Record<string, Item> }> }
+    }
+
+    it('two changes of Git to an object stay, and nothing goes back', async () => {
+      await linked(DIRECT)
+      await bornAfterTheHead('Bank')
+      for (const text of ['Keeps the money', 'Lends the money']) {
+        const theirs = DSL.replace('Takes the money', text)
+        git.push({ 'shop.dsl': theirs })
+        const end = git.branches.get('main')
+        const view = await sync(12)
+        expect([git.files()['shop.dsl'] === theirs, git.branches.get('main') === end, (await named('Bank')).description]).toEqual([true, true, text])
+        expect(view).toMatchObject(quiet)
+      }
+    }, 120_000)
+
+    it('a change of Git to a relationship stays, and nothing goes back', async () => {
+      await linked(DIRECT)
+      const { item } = await bornAfterTheHead('Calls')
+      const theirs = DSL.replace('"Calls"', '"Asks"')
+      git.push({ 'shop.dsl': theirs })
+      const end = git.branches.get('main')
+      const view = await sync(12)
+      expect([git.files()['shop.dsl'] === theirs, git.branches.get('main') === end, ((await model()).connections[item.id] as Item).label]).toEqual([true, true, 'Asks'])
+      expect(view).toMatchObject(quiet)
+    }, 120_000)
+
+    it('a change of MapleSpire to a relationship goes to Git', async () => {
+      await linked(DIRECT)
+      await bornAfterTheHead('Calls')
+      await edit('Calls', { label: 'Asks' })
+      const view = await sync(6)
+      expect(git.files()['shop.dsl']).toBe(DSL.replace('"Calls"', '"Asks"'))
+      expect(view).toMatchObject(quiet)
+    }, 120_000)
+
+    for (const choice of ['git', 'app'] as const) it(`both sides changed it: one question with the right values, answer ${choice}`, async () => {
+      await linked(DIRECT)
+      await bornAfterTheHead('Bank')
+      await edit('Bank', { description: 'Ours' })
+      git.push({ 'shop.dsl': DSL.replace('Takes the money', 'Theirs') })
+      const { review, error } = await sync(12)
+      expect(error).toBeNull()
+      expect(review).toMatchObject({ conflicts: [{ git: 'Theirs', app: 'Ours' }], totals: { conflicts: 1, outbound: 0 } })
+      await decide({ [review!.conflicts[0].key]: { choice, seen: { git: 'Theirs', app: 'Ours' } } })
+      const view = await sync(6)
+      const kept = choice === 'git' ? 'Theirs' : 'Ours'
+      expect([git.files()['shop.dsl'], (await named('Bank')).description]).toEqual([DSL.replace('Takes the money', kept), kept])
+      expect(view).toMatchObject(quiet)
+    }, 120_000)
+
+    it('deleted in Git, "delete" answered, after a change: it does not come back', async () => {
+      await linked()
+      const { item } = await bornAfterTheHead('Bank')
+      await edit('Bank', { description: 'Ours' })
+      git.push({ 'shop.dsl': DSL.replace(/^.*(Takes the money|"Pays").*\n/gm, '') })
+      const { review } = await sync()
+      expect(review!.gone).toHaveLength(1)
+      await decide({ [review!.gone[0].key]: { choice: 'delete', seen: { git: '', app: review!.gone[0].signature } } })
+      expect(await sync(4)).toMatchObject({ ...quiet, decided: 0 })
+      expect((await model()).objects[item.id]).toBeUndefined()
+    }, 120_000)
+
+    for (const [born, options] of Object.entries({ 'an hour ago': {}, 'an hour ago, whole': { whole: true }, 'in the same second': { ago: 0 } })) it(`born ${born}, the repair of doubles between two passes: nothing offered, nothing sent, then only what a user typed`, async () => {
+      await linked(DIRECT)
+      const { item, late } = await bornAfterTheHead('Bank', options)
+      const theirs = DSL.replace('Takes the money', 'Keeps the money')
+      git.push({ 'shop.dsl': theirs })
+      await sync(3)
+      const { repairDuplicateShardCopies } = await import('../maintenance/duplicateShardRepair.js')
+      const repair = () => repairDuplicateShardCopies({ repo, db: pool, rootUrl, workspace: key, mayWrite: () => true, fenced: async (fn) => fn(pool) } as never)
+      expect(await repair()).toMatchObject({ merged: 0, offered: 0, unread: [] })
+      expect(await sync(3)).toMatchObject(quiet)
+      expect(git.files()['shop.dsl']).toBe(theirs)
+      // A tab that was offline: it knows only the shard where the item was born.
+      const A = await import('@automerge/automerge')
+      late.update((doc) => A.change(doc, { time: Math.floor(Date.now() / 1000) + 60 }, (d) => { d.objects[item.id].name = 'The Bank' }))
+      const whole = 'whole' in options
+      // No history to say which came first: the repair asks the user, and Git gets nothing.
+      expect(await repair()).toMatchObject(whole ? { merged: 0, offered: 1 } : { merged: 1, offered: 0 })
+      const view = await sync(4)
+      if (whole) {
+        expect(git.files()['shop.dsl']).toBe(theirs)
+        expect(view).toMatchObject(quiet)
+        return
+      }
+      expect(git.files()['shop.dsl']).toBe(theirs.replace('"Bank"', '"The Bank"'))
+      expect((await model()).objects[item.id]).toMatchObject({ name: 'The Bank', description: 'Keeps the money' })
+      expect(view).toMatchObject(quiet)
+    }, 120_000)
+
+    it('a stale copy after the write head: the question comes at the first pass, and the link does not stall', async () => {
+      await linked()
+      const bank = await named('Bank')
+      await edit('Bank', { description: 'Ours' })
+      const shard = repo.create({ objects: { [bank.id]: structuredClone(bank) } })
+      const meta = await metaOf()
+      meta.change((doc) => { doc.objectShardUrls = [...doc.objectShardUrls, shard.url] })
+      expect((await named('Bank')).description).toBe('Ours')
+      git.push({ 'shop.dsl': DSL.replace('Takes the money', 'Lends the money') })
+      expect(await sync()).toMatchObject({ ...settled, review: { conflicts: [{ git: 'Lends the money', app: 'Ours' }] } })
+      expect((await sync(queues.STALLED_AFTER + 2)).error).toBeNull()
+    }, 120_000)
+  })
+
   it('sends changes as one pull request, brings it up to date, and sees it merged', async () => {
     await linked()
     await edit('API', { description: 'Answers "all" pages' })
@@ -728,17 +894,17 @@ describe.skipIf(!CONNECTION || !PARSER)('Git sync (Postgres, official parser)', 
     expect((await model()).objects[id]).toBeUndefined()
   }, 120_000)
 
-  // The known defect of a base shard listed after the head: the older copy is read, the head is written.
+  // A damaged list, which lacks the write head: the sync reads an older copy, and the head is written.
   it('says that it does not get to the end, when a field is never what was read', async () => {
     const { STALLED_AFTER } = queues
     await linked()
-    const bank = await named('Bank')
+    const { objects } = structuredClone(await model())
     await edit('Bank', { description: 'Ours' })
     const root = (await repo.find<{ modelMetaUrl: AutomergeUrl }>(rootUrl as AutomergeUrl)).doc()
-    const shard = repo.create({ objects: { [bank.id]: structuredClone(bank) } })
+    const shard = repo.create({ objects })
     const meta = await repo.find<{ objectShardUrls?: string[] }>(root.modelMetaUrl)
     const before = [...meta.doc().objectShardUrls ?? []]
-    meta.change((doc) => { doc.objectShardUrls = [...before, shard.url] })
+    meta.change((doc) => { doc.objectShardUrls = [shard.url] })
     expect(await named('Bank')).toMatchObject({ description: 'Takes the money' })
     git.push({ 'shop.dsl': DSL.replace('Takes the money', 'Lends the money') })
     expect(await sync(STALLED_AFTER - 1)).toMatchObject({ error: null })

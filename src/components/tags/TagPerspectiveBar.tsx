@@ -44,6 +44,7 @@ import { useRoutedRetriesInFlight } from '../../lib/api/useRoutedRetries'
 import { useAuthStore } from '../../stores/authStore'
 import { getDiagramIndex, useModelStore } from '../../stores/modelStore'
 import { useUIStore, type BottomTab, type ManagedPerspective } from '../../stores/uiStore'
+import { leftPanelBeside, rightPanelBeside } from '../../lib/sidePanels'
 import { useSkinStore } from '../../stores/skinStore'
 import { useThemeStore } from '../../stores/themeStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
@@ -442,8 +443,8 @@ export function TagPerspectiveBar() {
   const appTheme = useThemeStore((state) => state.resolved)
   const skin = useSkinStore((state) => state.getResolvedSkin(currentDiagram?.skinId, appTheme))
   const workspace = useWorkspaceStore((state) => state.ref)
-  const leftSidebarOpen = useUIStore((state) => state.leftSidebarOpen)
-  const rightSidebarOpen = useUIStore((state) => state.rightSidebarOpen)
+  const leftSidebarOpen = useUIStore(leftPanelBeside)
+  const rightSidebarOpen = useUIStore(rightPanelBeside)
   const canvasViewMode = useUIStore((state) => state.canvasViewMode)
   const bottomTab = useUIStore((state) => state.bottomTab)
   const setBottomTab = useUIStore((state) => state.setBottomTab)
@@ -918,7 +919,7 @@ export function TagPerspectiveBar() {
           maxWidth: barLayout.availableWidth,
         }}
         className={cn(
-          'absolute z-20 flex min-w-0 flex-col gap-2 overflow-hidden rounded-[14px] border border-line bg-surface-100/95 p-2 pr-5 shadow-lg backdrop-blur-sm transition-[bottom,left,width,max-width] duration-300 ease-out',
+          'absolute z-20 flex min-w-0 flex-col gap-2 overflow-hidden rounded-[14px] border border-line bg-surface-100/95 p-2 pr-9 shadow-lg backdrop-blur-sm transition-[bottom,left,width,max-width] duration-300 ease-out',
           cameraClearance,
         )}
       >
@@ -927,7 +928,7 @@ export function TagPerspectiveBar() {
           onClick={() => setMode('fab')}
           aria-label={t('layoutChrome.bottomBar.collapseToButton')}
           title={t('layoutChrome.bottomBar.collapseToButton')}
-          className="absolute bottom-0 right-0 top-0 flex w-4 items-center justify-center rounded-r-[13px] text-fg-subtle transition-colors hover:bg-accent-subtle hover:text-accent"
+          className="absolute right-1.5 top-2 flex h-[30px] w-6 items-center justify-center rounded-lg text-fg-subtle transition-colors hover:bg-surface-200 hover:text-fg-secondary"
         >
           <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
         </button>

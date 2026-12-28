@@ -17,6 +17,7 @@ import { X, Plus, Pencil, Trash2, AlertTriangle, RefreshCw, GitMerge, ArrowRight
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { cn } from '../../lib/utils'
+import { exitPop } from '../../lib/motion'
 import { useDraftsStore } from '../../stores/draftsStore'
 import { useUIStore } from '../../stores/uiStore'
 import { SegmentedTabs } from '../ui/SegmentedTabs'
@@ -81,7 +82,7 @@ export function ChangesDropdown({ draft, onClose }: { draft: DraftInfo; onClose:
   }
 
   return (
-    <div className="absolute top-full right-0 mt-2 bg-surface-100 border border-line rounded-lg shadow-xl z-50 w-[400px] max-h-[520px] flex flex-col">
+    <div ref={exitPop} className="ms-pop absolute top-full right-0 @max-[640px]:left-1/2 @max-[640px]:right-auto @max-[640px]:-translate-x-1/2 mt-2 bg-surface-100 border border-line rounded-lg shadow-xl z-50 w-[400px] max-w-[calc(100vw-24px)] max-h-[520px] flex flex-col">
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-line">
         <div className="flex items-center gap-2">

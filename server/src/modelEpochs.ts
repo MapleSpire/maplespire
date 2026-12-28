@@ -433,16 +433,12 @@ export interface EpochMetaLists {
  * replaced IN PLACE by its new-epoch URL (`baseShardUrl`), every overlay
  * segment kept as-is, and the ORDER UNCHANGED.
  *
- * In place, not "base first, then overlays": the list order is precedence —
- * a later shard wins an entity over an earlier one for every reader (the cold
- * build, the browser) — and a base shard CAN follow an overlay segment: a
- * resident browser appends its overflow shard at the END
- * (`bridge.ts` `publishModelShardReference`), after the segments and the
- * head. Moving it in front of them would hand those entities to the overlay
- * and change what is served. (A "base before overlay" order would reorder
- * exactly this case, so the builder keeps the order instead —
- * the mutant that reorders is killed by `modelEpochs.test.ts`, "keeps an
- * interleaved order".) Pure, exported for its own tests.
+ * In place, not "base first, then overlays": a base shard CAN follow an overlay
+ * segment (a resident browser appends its overflow shard at the END, `bridge.ts`
+ * `publishModelShardReference`). Every reader of this version ranks the segments
+ * over it all the same (`rankModelShards`), but a tab loaded before that rule
+ * still reads the list order, and the repair of the elements held twice finds
+ * them by it. (`modelEpochs.test.ts`, "keeps an interleaved order".) Pure, exported for its own tests.
  */
 export function planEpochMetaLists(predecessorAtCut: unknown, plan: Pick<EpochMetaPlan, 'baseShardUrl'>): EpochMetaLists {
   const slots: string[] = []

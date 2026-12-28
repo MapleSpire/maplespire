@@ -4,8 +4,7 @@
 
 ## How it was verified
 
-- [ ] `npm run ci:local` is green (skips are not passes: check the skip count)
-- [ ] `node scripts/ci-local.mjs --static` is green (lint, build, typecheck)
+- [ ] `node scripts/ci-local.mjs --static` is green: one run covers lint, build, typecheck and every `ci:local` test (skips are not passes: check the skip count)
 - [ ] A user-visible change was checked in a real browser (Canvas, Diagrams, Model Objects, Model Connections, Dependencies)
 - [ ] A reported defect has a regression test that was red before the fix
 

@@ -56,6 +56,17 @@ export class Mesher {
     }
   }
 
+  /** Bake a non-axis-aligned prop into the same animated district batch. */
+  ornament(finish: number, shape: THREE.BufferGeometry, x: number, y: number, z: number, unit: number): void {
+    const { position, normal } = shape.attributes
+    const { start, vertex } = this.open(finish, x, y, z, false)
+    for (let i = 0; i < position.count; i++) {
+      vertex(x + position.getX(i) * unit, y + position.getY(i) * unit, z + position.getZ(i) * unit,
+        normal.getX(i), normal.getY(i), normal.getZ(i))
+    }
+    for (let i = 0; i < (shape.index?.count ?? position.count); i++) this.index.push(start + (shape.index?.getX(i) ?? i))
+  }
+
   /** Axis-aligned block, centred on x and z, standing on y. */
   box(finish: number, x: number, y: number, z: number, w: number, h: number, d: number, fixed = false): void {
     const { start, vertex } = this.open(finish, x, y, z, fixed)

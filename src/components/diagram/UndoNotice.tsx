@@ -16,6 +16,8 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { undoHistory } from '../../lib/history/undoHistory'
 import type { Direction } from '../../lib/history/applyDiff'
+import { cn } from '../../lib/utils'
+import { BAR_MESSAGE } from './barMessage'
 
 /** Long enough to read the sentence twice. */
 export const UNDO_NOTICE_MS = 8_000
@@ -34,9 +36,9 @@ export function UndoNotice() {
   }, [notice])
   // The live region stays mounted: one that appears with its text is not read.
   return (
-    <div role="status" aria-live="polite" className="pointer-events-none absolute left-1/2 top-[70px] z-30 -translate-x-1/2">
+    <div role="status" aria-live="polite" className="pointer-events-none">
       {notice && (
-        <p data-testid="undo-notice" className="w-max max-w-[min(90vw,30rem)] rounded-lg bg-info-bg px-3 py-2 text-center text-[12.5px] font-medium text-info-text shadow-md">
+        <p data-testid="undo-notice" className={cn(BAR_MESSAGE, 'bg-info-bg text-center text-info-text')}>
           {t(notice.direction === 'undo' ? 'diagramChrome.toolPill.undoRefused' : 'diagramChrome.toolPill.redoRefused')}
         </p>
       )}

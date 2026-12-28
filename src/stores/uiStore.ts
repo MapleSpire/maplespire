@@ -16,6 +16,7 @@ import { create } from 'zustand'
 import { immer } from 'zustand/middleware/immer'
 import type { C4Type } from '../types'
 import { accountStorageKey } from '../lib/auth/accountNamespace'
+import { NO_SIDE_PANEL } from '../lib/sidePanels'
 
 // AI Assist panel width — resizable (drag handle on the panel's right edge),
 // persisted like every other manually-persisted setting ('maplespire:' key,
@@ -117,6 +118,9 @@ interface UIState {
    * of the editor's Shapes panel (`leftSidebarOpen`) so collapsing one doesn't
    * collapse the other. */
   workspaceNavOpen: boolean
+  /** The window is too narrow for a panel beside the content: an open one lies
+   * over the page, one at a time. Set by `stores/sidePanelRoom.ts`. */
+  sidePanelsOver: boolean
   leftSidebarTab: SidebarTab
   propertyTab: PropertyTab
   bottomTab: BottomTab
@@ -257,6 +261,8 @@ interface UIState {
   toggleRightSidebar: () => void
   setRightSidebarOpen: (open: boolean) => void
   setWorkspaceNavOpen: (open: boolean) => void
+  /** Closes what lies over the page; panels beside it stay as they are. */
+  closePanelsOverPage: () => void
   setLeftSidebarTab: (tab: SidebarTab) => void
   setPropertyTab: (tab: PropertyTab) => void
   setBottomTab: (tab: BottomTab) => void
@@ -351,6 +357,7 @@ export const useUIStore = create<UIState>()(
     leftSidebarOpen: true,
     rightSidebarOpen: true,
     workspaceNavOpen: true,
+    sidePanelsOver: false,
     leftSidebarTab: 'view',
     propertyTab: 'details',
     bottomTab: null,
@@ -441,6 +448,10 @@ export const useUIStore = create<UIState>()(
     setWorkspaceNavOpen: (open) =>
       set((state) => {
         state.workspaceNavOpen = open
+      }),
+    closePanelsOverPage: () =>
+      set((state) => {
+        if (state.sidePanelsOver) Object.assign(state, NO_SIDE_PANEL)
       }),
 
     setLeftSidebarTab: (tab) =>

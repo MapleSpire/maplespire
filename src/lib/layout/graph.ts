@@ -23,12 +23,18 @@
 
 import type { C4Object, Connection, Diagram, Group, Position, Size } from '../../types'
 import { autoSizedInnerGroupIds, isAutoSized } from '../groupNesting'
+import { besideOffset, fitsOnLine, LABEL_OFFSET_LIMIT, settleLabelOffset } from '../../canvas/connectionLabelLayout'
+import { connectionLanes, laneEnds, type Lane } from '../../canvas/connectionLanes'
+import { arrowheadBox, pathLength } from '../../canvas/connectionStroke'
 import type { LayoutEdgeInput, LayoutNodeInput } from './engine'
 import {
+  buildSegments,
   connectionGeometry,
+  edgePoint,
   pathPointAt,
   pathTangentAt,
   polylineLength,
+  resolveEndpoints,
   type Box,
   type CubicSeg,
   type EdgeStyle,
@@ -815,40 +821,54 @@ export interface LabelPlacement {
 // deviation. Offsets stay inside the canvas ±40 clamp. Sliding t spreads the labels
 // of near-parallel edges along their own paths (the dominant collision on dense
 // hubs); the perpendicular offset nudges a label off a neighbour or off a node.
+// On the line (0) comes first, unless the label would hide the line.
 const LABEL_TS = [0.5, 0.42, 0.58, 0.36, 0.64, 0.3, 0.7, 0.25, 0.75]
-const LABEL_OFFSETS = [12, -12, 22, -22, 32, -32]
+const LABEL_OFFSETS = [0, 12, -12, 22, -22, 32, -32]
+const LABEL_OFFSETS_BESIDE = [22, -22, 32, -32, 0]
 
 /**
  * Deterministic edge-label de-collision. For each labelled edge it picks the
  * (labelPosition, labelOffset) whose faithful label box (centre = pathPoint(t) +
  * normal·offset) least collides with already-placed labels, with nodes, and with the
- * `avoid` zones (boundary description bands), preferring the canvas default (0.5, 12).
+ * `avoid` zones (boundary description bands), preferring the canvas default (0.5, 0).
  *
  * Run at the single `measureLaidOut` chokepoint so the metric, the SVG preview, and
  * the connection patches written to the model all see the SAME label positions —
  * pixels == numbers == canvas. Order-independent: edges are processed sorted by id.
  */
 export function placeLabels(
-  items: Array<{ id: string; segments: CubicSeg[]; label: string }>,
+  /** `outward`: away from the other connections of the same two shapes. */
+  items: Array<{ id: string; segments: CubicSeg[]; label: string; outward?: Pt }>,
   nodeRects: Rect[],
   avoid: Rect[] = [],
 ): Map<string, LabelPlacement> {
   const out = new Map<string, LabelPlacement>()
   const placed: Rect[] = []
   const sorted = [...items].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const arrows = sorted.flatMap(({ id, segments }): Rect[] => {
+    const end = segments[segments.length - 1]
+    return end ? [{ id, ...arrowheadBox(end.x1, end.y1, Math.atan2(end.y1 - end.cp2y, end.x1 - end.cp2x)) }] : []
+  })
   for (const it of sorted) {
     if (it.segments.length === 0 || !it.label) continue
     let bestPl: LabelPlacement | null = null
     let bestPenalty = Infinity
     let bestDev = Infinity
+    const size = labelRect(it.id, { x: 0, y: 0 }, it.label)
+    const onLine = fitsOnLine(pathLength(it.segments), size, pathTangentAt(it.segments, 0.5))
     for (let ti = 0; ti < LABEL_TS.length; ti++) {
       const t = LABEL_TS[ti]
       const pt = pathPointAt(it.segments, t)
       const tan = pathTangentAt(it.segments, t)
       const nx = -tan.y
       const ny = tan.x
-      for (let oi = 0; oi < LABEL_OFFSETS.length; oi++) {
-        const off = LABEL_OFFSETS[oi]
+      // Just clear of the line, whichever way it runs: 12 is on it when it goes down.
+      const beside = Math.max(12, besideOffset(size, tan))
+      const offsets = onLine ? LABEL_OFFSETS : [beside, -beside, ...LABEL_OFFSETS_BESIDE]
+      const side = it.outward && nx * it.outward.x + ny * it.outward.y < 0 ? -1 : 1
+      for (let oi = 0; oi < offsets.length; oi++) {
+        // Where the canvas will draw it: on the line or clear of it, never across.
+        const off = settleLabelOffset(side * offsets[oi], size, tan)
         const c = { x: pt.x + nx * off, y: pt.y + ny * off }
         const box = labelRect(it.id, c, it.label)
         let penalty = 0
@@ -856,10 +876,14 @@ export function placeLabels(
         for (const r of nodeRects) if (rectsOverlap(box, r)) penalty += 40
         for (const z of avoid) if (rectsOverlap(box, z)) penalty += 25
         const dev = ti + oi
+        // Looked at last: most places have lost by now, and there is one arrowhead per edge.
+        if (penalty < bestPenalty || (penalty === bestPenalty && dev < bestDev)) {
+          for (const a of arrows) if (rectsOverlap(box, a)) penalty += 25
+        }
         if (penalty < bestPenalty || (penalty === bestPenalty && dev < bestDev)) {
           bestPenalty = penalty
           bestDev = dev
-          bestPl = { at: c, t, offset: off }
+          bestPl = { at: c, t, offset: Math.max(-LABEL_OFFSET_LIMIT, Math.min(LABEL_OFFSET_LIMIT, off)) }
         }
       }
     }
@@ -914,6 +938,20 @@ const labelWidth = (label: string): number => Math.max(...label.split('\n').map(
 const LABEL_HEIGHT = 20
 const LABEL_CLEARANCE = 6
 
+/** The line of an edge that shares it with another one, where the canvas draws it (CanvasEngine.getConnectionGeometry). */
+function laneSegments(from: Box, to: Box, edge: LaidEdge, lane: Lane): CubicSeg[] {
+  const ends = resolveEndpoints(from, to, edge)
+  const source = { edge: ends.fromEdge, cx: from.x + from.width / 2, cy: from.y + from.height / 2, width: from.width, height: from.height }
+  const target = { edge: ends.toEdge, cx: to.x + to.width / 2, cy: to.y + to.height / 2, width: to.width, height: to.height }
+  const at = laneEnds(source, target, lane)
+  return buildSegments(
+    edgePoint(from, at.from),
+    edgePoint(to, at.to),
+    [],
+    edge.shape ?? 'curved',
+  )
+}
+
 /**
  * Faithful measurement: build the real canvas geometry for each edge, place its label
  * (de-collided), and score it. `objectBoxes` are the object rectangles (the only ones
@@ -933,7 +971,14 @@ export function measureLaidOut(
   for (const [id, b] of objectBoxes) rects.push({ id, x: b.x, y: b.y, width: b.width, height: b.height })
 
   const edgeGeoms: EdgeGeom[] = []
-  const labelItems: Array<{ id: string; segments: CubicSeg[]; label: string }> = []
+  const labelItems: Parameters<typeof placeLabels>[0] = []
+  const lanes = connectionLanes(edges.filter((e) => e.real), (e) => {
+    const from = objectBoxes.get(e.fromId)
+    const to = objectBoxes.get(e.toId)
+    if (!from || !to) return null
+    const { fromEdge, toEdge } = resolveEndpoints(from, to, e)
+    return { from: fromEdge, to: toEdge }
+  })
   for (const e of edges) {
     const fromBox = objectBoxes.get(e.fromId)
     const toBox = objectBoxes.get(e.toId)
@@ -947,7 +992,12 @@ export function measureLaidOut(
     })
     const label = e.real ? labelById.get(e.id) : undefined
     edgeGeoms.push({ id: e.id, fromId: e.fromId, toId: e.toId, points: geom.polyline, label })
-    if (label) labelItems.push({ id: e.id, segments: geom.segments, label })
+    const lane = lanes.get(e.id)
+    if (label && lane) {
+      const segments = laneSegments(fromBox, toBox, e, lane)
+      const [own, alone] = [segments[0], geom.segments[0]]
+      labelItems.push({ id: e.id, segments, label, outward: { x: own.x0 - alone.x0, y: own.y0 - alone.y0 } })
+    } else if (label) labelItems.push({ id: e.id, segments: geom.segments, label })
   }
 
   const labelPlacements = placeLabels(labelItems, rects, groupTextBands(boundaries))

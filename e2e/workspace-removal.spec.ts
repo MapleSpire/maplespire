@@ -393,7 +393,6 @@ test.describe('workspace removal', () => {
     const recorder = await installSocketRecorder(page)
     const apiUrl = trackApiOrigin(page)
     cleanupApiUrl = apiUrl
-    page.on('dialog', (dialog) => void dialog.accept())
 
     const orgId = await signInAsNewUser(page, 'ver', apiUrl)
     test.skip(!orgId, 'needs the authenticated stack (AUTH=on + AUTH_DEV_LOGIN=on) for an isolated personal org')
@@ -433,6 +432,7 @@ test.describe('workspace removal', () => {
     await expect(deleteSecond, 'a non-default version is deletable').toBeEnabled()
     mark = recorder.mark()
     await deleteSecond.click()
+    await page.getByTestId('confirm-accept').click()
 
     const followsDefault: Ref = { landscapeId: landscape.landscapeId, versionId: 'current' }
     await expectUrlRef(page, followsDefault, 'deleting the active version follows the landscape default')
@@ -470,7 +470,6 @@ test.describe('workspace removal', () => {
     const recorder = await installSocketRecorder(page)
     const apiUrl = trackApiOrigin(page)
     cleanupApiUrl = apiUrl
-    page.on('dialog', (dialog) => void dialog.accept())
 
     const orgId = await signInAsNewUser(page, 'ls', apiUrl)
     test.skip(!orgId, 'needs the authenticated stack (AUTH=on + AUTH_DEV_LOGIN=on) for an isolated personal org')
@@ -508,6 +507,7 @@ test.describe('workspace removal', () => {
     await expect(deleteDoomed, 'with two landscapes, deleting one is offered').toBeEnabled()
     mark = recorder.mark()
     await deleteDoomed.click()
+    await page.getByTestId('confirm-accept').click()
 
     const landing: Ref = { landscapeId: expectedFallback, versionId: 'current' }
     await expectUrlRef(page, landing, 'deleting the active landscape moves to the remaining one')
@@ -552,7 +552,6 @@ test.describe('workspace removal', () => {
     const recorder = await installSocketRecorder(page)
     const apiUrl = trackApiOrigin(page)
     cleanupApiUrl = apiUrl
-    page.on('dialog', (dialog) => void dialog.accept())
 
     const orgId = await signInAsNewUser(page, 'guard', apiUrl)
     test.skip(!orgId, 'needs the authenticated stack (AUTH=on + AUTH_DEV_LOGIN=on) for an isolated personal org')
@@ -576,10 +575,8 @@ test.describe('workspace removal', () => {
     // What the UI does about that refusal: NOT "call and report the failure" —
     // it disables the affordance and explains through the tooltip, so the server
     // guard is never reached from here. That is the truth being asserted; it is
-    // neither a visible error nor a silent no-op. (Finding, not asserted here
-    // because no UI path reaches it: `workspaceStore.error` is rendered ONLY
-    // inside the VERSION panel — `workspace-error` — so a landscape-level failure
-    // that DID reach the store would have nowhere to appear.)
+    // neither a visible error nor a silent no-op. (A landscape-level failure that
+    // DID reach the store shows under the landscape list, `new-landscape-error`.)
     await expandLandscapes(page)
     const homeRow = page.getByTestId(`landscape-row-${home.landscapeId}`)
     await homeRow.hover()

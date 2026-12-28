@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { beforeAll, describe, expect, it } from 'vitest'
-import type { C4Object, Connection, Diagram, Flow } from '../../types'
+import type { C4Object, Connection, Diagram, Flow, Group } from '../../types'
 import { seededTechnologyUsages } from '../technologyUsage'
 import { parseMapleSpireJson } from '../import/maplespireJson'
 import type { ExportBundle } from './types'
@@ -31,8 +31,13 @@ import {
 } from './structurizrJson/types'
 import { buildMermaid } from './mermaid'
 import { slug } from './download'
-import { defaultSkin } from '../../skins/defaultSkin'
-import { defaultSkinDark } from '../../skins/defaultSkinDark'
+import { LABEL_LINE_HEIGHT } from '../../canvas/connectionLabelLayout'
+import { ARROW_SIZE } from '../../canvas/connectionStroke'
+import { contrastRatio } from '../../canvas3d/palette'
+import { cyberpunkSkin } from '../../themes/cyberpunk/dark'
+import { defaultSkin } from '../../themes/default/light'
+import { defaultSkinDark } from '../../themes/default/dark'
+import { builtinThemes } from '../../themes/registry'
 import i18n from '../i18n'
 
 // These renderers pull their chrome text (section headers, "Legend", etc.) live from
@@ -315,6 +320,103 @@ describe('renderExportSvg', () => {
     expect(svg).toContain('A ')
     // External store keeps the quieter external fill.
     expect(svg).toContain(defaultSkin.objects.store.fillExternal)
+  })
+
+  it('draws the arrowhead and the dots of the canvas, not its own', () => {
+    const dotted = scene()
+    dotted.connections = dotted.connections.map((c) => ({ ...c, type: 'dotted' as const }))
+    const svg = renderExportSvg(dotted, { measure: (t, size) => t.length * size * 0.55 })
+    expect(svg).toContain('stroke-dasharray="2 3"')
+    const head = /<path d="M ([\d.-]+) ([\d.-]+) L ([\d.-]+) ([\d.-]+) L ([\d.-]+) ([\d.-]+) Z"/.exec(svg)!
+    const [x, y, ...base] = head.slice(1).map(Number)
+    for (const i of [0, 2]) expect(Math.hypot(base[i] - x, base[i + 1] - y)).toBeCloseTo(ARROW_SIZE, 0)
+    // The curve arrives level, though it comes from higher up: so does the arrowhead.
+    expect((base[1] + base[3]) / 2).toBeCloseTo(y)
+    expect((base[0] + base[2]) / 2).toBeLessThan(x)
+  })
+
+  it('makes the page large enough for a curve that goes past its ends', () => {
+    const bulging = scene()
+    bulging.connectionGeoms = bulging.connectionGeoms.map((g) => ({ ...g, labelAt: null, segments: [{ x0: 100, y0: 100, cp1x: 1300, cp1y: 100, cp2x: 1300, cp2y: 160, x1: 250, y1: 160 }] }))
+    const width = (s: SvgScene) => Number(/viewBox="0 0 ([\d.]+) /.exec(renderExportSvg(s, { measure: (t) => t.length * 6 }))![1])
+    // The curve reaches x = 1019, its control points 1300.
+    expect(width(bulging) - width(scene())).toBeGreaterThan(300)
+    expect(width(bulging)).toBeLessThan(1019 + 200)
+  })
+
+  it('writes the lines of a label one under the other', () => {
+    const two = scene()
+    two.connections = two.connections.map((c) => ({ ...c, label: 'reads orders\nand writes them' }))
+    const svg = renderExportSvg(two, { measure: (t, size) => t.length * size * 0.55 })
+    const y = (line: string) => Number(new RegExp(`<text x="[\\d.-]+" y="([\\d.-]+)"[^>]*>${line}<`).exec(svg)![1])
+    expect(y('and writes them') - y('reads orders')).toBe(LABEL_LINE_HEIGHT)
+  })
+
+  it.each(builtinThemes.flatMap(({ plugin: { meta: { id } }, light, dark }) => [[`${id} light`, light], [`${id} dark`, dark]] as const))(
+    'draws the line, its arrowhead and its dot in a colour one can follow: %s', (_name, skin) => {
+      const themed = { ...scene(), skin }
+      const svg = renderExportSvg(themed, { measure: (t, size) => t.length * size * 0.55 })
+      const line = /<path [^>]*fill="none" stroke="(#\w+)"/.exec(svg)![1]
+      const head = / Z" fill="(#\w+)"/.exec(svg)![1]
+      const dot = /r="3.5" fill="(#\w+)"/.exec(svg)![1]
+      expect([head, dot]).toEqual([line, line])
+      expect(contrastRatio(line, skin.canvas.bg)).toBeGreaterThanOrEqual(3)
+    },
+  )
+
+  it('draws a connection to a lower level in its own colour', () => {
+    const lower = scene()
+    lower.connections = lower.connections.map((c) => ({ ...c, kind: 'lower' }))
+    const svg = renderExportSvg(lower, { measure: (t, size) => t.length * size * 0.55 })
+    expect(/<path [^>]*fill="none" stroke="(#\w+)"/.exec(svg)![1]).toBe(defaultSkin.connections.lower)
+  })
+
+  it('writes every label after every line, so none is crossed out', () => {
+    const crossed = scene()
+    const down = { ...crossed.connectionGeoms[0], id: 'c2', segments: [{ x0: 175, y0: 20, cp1x: 175, cp1y: 90, cp2x: 175, cp2y: 160, x1: 175, y1: 240 }], fromEdge: { x: 175, y: 20 }, toEdge: { x: 175, y: 240 }, labelAt: null }
+    crossed.connectionGeoms = [...crossed.connectionGeoms, down]
+    const svg = renderExportSvg(crossed, { measure: (t, size) => t.length * size * 0.55 })
+    const lines = [...svg.matchAll(/<path [^>]*fill="none" stroke="#85817B"/g)].map((m) => m.index)
+    expect(lines).toHaveLength(2)
+    expect(svg.indexOf('Reads, writes')).toBeGreaterThan(Math.max(...lines))
+  })
+
+  it('makes the page large enough for a long label at its edge', () => {
+    const wide = scene()
+    wide.connections = wide.connections.map((c) => ({ ...c, label: 'x'.repeat(60) }))
+    wide.connectionGeoms = [{ ...wide.connectionGeoms[0], labelAt: { x: 400, y: 130 } }]
+    const svg = renderExportSvg(wide, { measure: (t, size) => t.length * size * 0.55 })
+    const page = Number(/viewBox="0 0 ([\d.]+) /.exec(svg)![1])
+    const label = new RegExp(`<rect x="([\\d.-]+)" y="[\\d.-]+" width="([\\d.]+)"[^>]*fill="${defaultSkin.connections.labelBg}"`).exec(svg)!
+    expect(Number(label[1]) + Number(label[2])).toBeLessThanOrEqual(page)
+    expect(Number(label[1])).toBeGreaterThanOrEqual(0)
+  })
+
+  it('keeps both lines of a description in a theme with tall titles', () => {
+    const tall = scene()
+    tall.skin = cyberpunkSkin
+    tall.objects = [obj({ id: 'api', name: 'API', size: { width: 160, height: 100 }, shortDescription: 'Stores the orders placed by customers' })]
+    const svg = renderExportSvg(tall, { measure: (t) => t.length * 6 })
+    expect(svg).toContain('>Stores the orders placed<')
+    expect(svg).toContain('>by customers<')
+  })
+
+  it('frames groups with the border of the canvas', () => {
+    const frame = (group: Partial<Group>, skin: SvgScene['skin'] = defaultSkin) => {
+      const framed = scene()
+      const base = { id: 'g1', name: 'Platform', objectIds: [], createdAt: 0, updatedAt: 0 }
+      framed.groups = [{ group: { ...base, ...group } as Group, bounds: { x: 0, y: 0, width: 300, height: 200 } }]
+      framed.skin = skin
+      const svg = renderExportSvg(framed, { measure: (t, size) => t.length * size * 0.55 })
+      const rect = /<rect [^>]*width="300" height="200"[^>]*>/.exec(svg)![0]
+      return ['stroke', 'stroke-opacity', 'stroke-width'].map((name) => new RegExp(` ${name}="([^"]*)"`).exec(rect)![1])
+    }
+    // An imported system frame carries a pale colour of its own that the canvas ignores.
+    const wrapper = { parentObjectId: 'sys', color: '#F1F5F9' }
+    expect(frame(wrapper)).toEqual([defaultSkin.groups.navColor, '1', '1'])
+    expect(frame(wrapper, defaultSkinDark)).toEqual([defaultSkinDark.groups.navColor, '1', '1'])
+    expect(frame({ color: '#3366CC', borderWidth: 3 })).toEqual(['#3366CC', '1', '3'])
+    expect(frame({})).toEqual([defaultSkin.groups.navColor, String(defaultSkin.groups.standardStrokeAlpha), '1'])
   })
 
   it('follows the dark skin for the dark theme', () => {

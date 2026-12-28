@@ -13,11 +13,10 @@
 // GNU Affero General Public License for more details.
 
 import { useEffect, useRef, useState } from 'react'
-import {
-  Layers, GitBranch, Check, ChevronDown, Plus, Star, Copy, Pencil, Trash2, Loader2,
-} from 'lucide-react'
+import { Check, Plus, Star, Copy, Pencil, Trash2, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../lib/utils'
+import { confirmAction } from '../../lib/confirm'
 import { CURRENT_VERSION_ID } from '../../lib/automerge/workspace'
 import { useHeldVersionId } from '../../stores/automergeStatusStore'
 import { bornLandscapeVersion, useWorkspaceStore } from '../../stores/workspaceStore'
@@ -26,15 +25,15 @@ import { useAuthStore } from '../../stores/authStore'
 import { versionUnavailable } from '../../lib/landscapes/versionStatus'
 
 /**
- * Workspace context for the top header mega-menu: switch between
- * landscapes and between a landscape's editable versions; set a version as the
- * landscape default; create / rename / delete / duplicate landscapes and versions.
+ * WHERE the user works, first column of the mega menu: the landscapes, and the
+ * editable versions of the open one. Both lists are always in view, so switching
+ * is one click and the pair "landscape + version" reads at a glance. Create,
+ * rename, duplicate, set a version as the landscape default, delete.
  * Each version is its own editable Automerge root, so switching loads a different
  * workspace.
  */
 export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation()
-  const [expanded, setExpanded] = useState<'landscape' | 'version' | null>(null)
   const [newLsName, setNewLsName] = useState('')
   const [newVerLabel, setNewVerLabel] = useState('')
   const [renaming, setRenaming] = useState<{ type: 'landscape' | 'version'; id: string } | null>(null)
@@ -79,7 +78,6 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
   useEffect(() => { void load() }, [load])
 
   const activeLandscape = landscapes.find((l) => l.id === ref.landscapeId)
-  const landscapeName = activeLandscape?.name ?? ref.landscapeId
   const versions = activeLandscape?.versions ?? []
   const followingDefault = ref.versionId === CURRENT_VERSION_ID
   const heldVersionId = useHeldVersionId(ref)
@@ -87,21 +85,25 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
   const activeVersion = versions.find((v) => v.id === activeVersionId)
   const versionLabel = activeVersion ? activeVersion.label : t('layoutNav.workspaceMenu.currentVersion')
 
-  const rowClass = 'flex items-center justify-between w-full px-3 py-2 text-[12px] rounded-md hover:bg-surface-50'
-  const itemClass = 'flex items-center justify-between gap-2 w-full px-3 py-1.5 text-[12px] rounded-md hover:bg-surface-50'
-  const iconBtn = 'p-1 rounded hover:bg-surface-100 shrink-0 text-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity disabled:opacity-40'
+  // The store has one error for both lists: it shows under the list acted upon.
+  const [actedOn, setActedOn] = useState<'landscape' | 'version'>('landscape')
+  const onVersions = actedOn === 'version' || error === 'version-preparing'
+    || error === 'version-copy-failed' || error === 'default-version-unconfirmed'
 
+  // The list stays up after a landscape switch: its versions are right below.
   const doSwitchLandscape = async (id: string) => {
+    setActedOn('landscape')
     await switchTo(id, CURRENT_VERSION_ID)
-    setExpanded('version')
   }
   const doSwitchVersion = async (versionId: string) => {
+    setActedOn('version')
     await switchTo(ref.landscapeId, versionId)
     onClose()
   }
   const addLandscape = async () => {
     const n = newLsName.trim()
     if (!n) return
+    setActedOn('landscape')
     setNewLsName('')
     const summary = canChooseSummary && newLsSummary
     const landed = await newLandscape(n, summary ? { summary: true } : undefined)
@@ -114,17 +116,20 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
   const addVersion = async () => {
     const l = newVerLabel.trim()
     if (!l) return
+    setActedOn('version')
     setNewVerLabel('')
     await newVersion(ref.landscapeId, l)
     onClose()
   }
   const duplicateVersion = async (versionId: string, label: string) => {
+    setActedOn('version')
     const landed = await newVersion(ref.landscapeId, t('layoutNav.workspaceMenu.copySuffix', { label }), versionId)
     // the copy of a summary workspace is PREPARED asynchronously —
     // nothing was switched, and the menu stays open on its "preparing" row.
     if (landed || useWorkspaceStore.getState().error) onClose()
   }
   const doMakeDefault = async (versionId: string) => {
+    setActedOn('version')
     await makeDefault(ref.landscapeId, versionId)
   }
 
@@ -141,15 +146,20 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
     if (renameEscaped.current) { renameEscaped.current = false; return }
     const value = renameDraft.trim()
     if (!value) return
+    setActedOn(r.type)
     if (r.type === 'landscape') await renameLandscape(r.id, value)
     else await renameVersion(ref.landscapeId, r.id, value)
   }
+  const askDelete = (message: string) =>
+    confirmAction({ message, confirmLabel: t('common.delete'), tone: 'danger' })
   const doDeleteLandscape = async (id: string, name: string) => {
-    if (!window.confirm(t('layoutNav.workspaceMenu.confirmDeleteLandscape', { name }))) return
+    if (!(await askDelete(t('layoutNav.workspaceMenu.confirmDeleteLandscape', { name })))) return
+    setActedOn('landscape')
     await removeLandscape(id)
   }
   const doDeleteVersion = async (versionId: string, label: string) => {
-    if (!window.confirm(t('layoutNav.workspaceMenu.confirmDeleteVersion', { label }))) return
+    if (!(await askDelete(t('layoutNav.workspaceMenu.confirmDeleteVersion', { label })))) return
+    setActedOn('version')
     await removeVersion(ref.landscapeId, versionId)
   }
 
@@ -160,286 +170,321 @@ export function WorkspaceMenu({ onClose }: { onClose: () => void }) {
       onChange={(e) => setRenameDraft(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur()
-        else if (e.key === 'Escape') { renameEscaped.current = true; e.currentTarget.blur() }
+        else if (e.key === 'Escape') {
+          // Cancels the rename only: the menu around it stays open.
+          e.stopPropagation()
+          renameEscaped.current = true
+          e.currentTarget.blur()
+        }
       }}
       onBlur={() => void submitRename()}
-      className="flex-1 min-w-0 px-1.5 py-0.5 text-[12px] bg-surface-50 border border-line rounded focus:outline-none focus:ring-2 focus:ring-accent"
+      className="h-7 min-w-0 flex-1 rounded-md border border-accent bg-surface-50 px-2 text-[12.5px] text-fg outline-none"
     />
   )
 
   return (
-    <div className="p-2 border-b border-line">
-      {/* Switch landscape */}
-      <button
-        data-testid="workspace-landscapes"
-        onClick={() => setExpanded(expanded === 'landscape' ? null : 'landscape')}
-        className={cn(rowClass, 'font-medium text-fg-secondary')}
-      >
-        <span className="flex items-center gap-2">
-          <Layers className="w-3.5 h-3.5 text-fg-subtle" />
-          {t('layoutNav.workspaceMenu.switchLandscape')}
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="text-[11px] text-fg-subtle max-w-[140px] truncate">{landscapeName}</span>
-          {busy && <Loader2 className="w-3 h-3 text-fg-subtle animate-spin" />}
-          <ChevronDown className={cn('w-3 h-3 text-fg-subtle transition-transform', expanded === 'landscape' && 'rotate-180')} />
-        </span>
-      </button>
-      {expanded === 'landscape' && (
-        <div className="pl-3 pr-1 pb-1">
-          {loading && <Loading />}
+    <div className="flex flex-col gap-4">
+      <section aria-label={t('layoutNav.workspaceMenu.landscapes')}>
+        <SectionTitle testid="workspace-landscapes" title={t('layoutNav.workspaceMenu.landscapes')} busy={busy || loading} />
+        <div className="max-h-[232px] overflow-y-auto overflow-x-hidden">
           {landscapes.map((l) => {
-            const isRenaming = renaming?.type === 'landscape' && renaming.id === l.id
             const isActive = l.id === ref.landscapeId
             // an « espace entreprise » its owner cell is still
             // promoting — listed, labelled, not openable.
             const landscapePreparing = bornLandscapeVersion(landscapes, l.id)?.status === 'preparing'
+            const only = landscapes.length <= 1
             return (
-              <div key={l.id} data-testid={`landscape-row-${l.id}`} className={cn('group flex items-center gap-1 px-3 py-1.5 rounded-md hover:bg-surface-50', isActive && !isRenaming && 'bg-accent-subtle')}>
-                {isRenaming ? renameInput : (
+              <Row key={l.id} data-testid={`landscape-row-${l.id}`} active={isActive}>
+                {renaming?.type === 'landscape' && renaming.id === l.id ? renameInput : (
                   <>
                     <button
                       data-testid="landscape-switch"
                       data-landscape-id={l.id}
                       onClick={() => void doSwitchLandscape(l.id)}
                       disabled={busy || landscapePreparing}
-                      title={landscapePreparing ? t('layoutNav.workspaceMenu.enterprisePreparingHint') : undefined}
-                      className={cn('flex items-center gap-2 min-w-0 flex-1 text-left text-[12px] disabled:cursor-not-allowed', isActive ? 'text-accent' : 'text-fg-secondary', landscapePreparing && 'text-fg-subtle')}
+                      aria-current={isActive || undefined}
+                      title={landscapePreparing ? t('layoutNav.workspaceMenu.enterprisePreparingHint') : l.name}
+                      className={cn(rowButton, canManage && 'group-focus-within:pr-14 group-hover:pr-14', landscapePreparing && 'text-fg-subtle')}
                     >
                       <span className="truncate">{l.name}</span>
-                      {landscapePreparing && (
-                        <span data-testid={`landscape-preparing-${l.id}`} className="flex items-center gap-1 text-[10px] text-fg-subtle shrink-0">
-                          <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                          {t('layoutNav.workspaceMenu.preparingBadge')}
-                        </span>
-                      )}
-                      {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      {landscapePreparing && <Preparing testid={`landscape-preparing-${l.id}`} />}
+                      {isActive && <Check className={rowCheck} />}
                     </button>
                     {canManage && (
-                      <>
-                        <button onClick={() => startRename('landscape', l.id, l.name)} disabled={busy} title={t('layoutNav.workspaceMenu.renameLandscape')} className={iconBtn}>
-                          <Pencil className="w-3 h-3" />
+                      <RowActions>
+                        <button onClick={() => startRename('landscape', l.id, l.name)} disabled={busy} title={t('layoutNav.workspaceMenu.renameLandscape')} className={rowAction}>
+                          <Pencil className="h-3 w-3" />
                         </button>
                         <button
                           data-testid="landscape-delete"
                           onClick={() => void doDeleteLandscape(l.id, l.name)}
-                          disabled={busy || landscapes.length <= 1}
-                          title={landscapes.length <= 1 ? t('layoutNav.workspaceMenu.cannotDeleteOnlyLandscape') : t('layoutNav.workspaceMenu.deleteLandscape')}
-                          className={cn(iconBtn, 'hover:text-error-text')}
+                          disabled={busy || only}
+                          title={only ? t('layoutNav.workspaceMenu.cannotDeleteOnlyLandscape') : t('layoutNav.workspaceMenu.deleteLandscape')}
+                          className={cn(rowAction, 'hover:bg-error-bg hover:text-error-text')}
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <Trash2 className="h-3 w-3" />
                         </button>
-                      </>
+                      </RowActions>
                     )}
                   </>
                 )}
-              </div>
+              </Row>
             )
           })}
-          {canManage && (
-            <div className="flex items-center gap-2 px-3 pt-2">
-              <input
-                type="text"
-                data-testid="new-landscape-name"
-                value={newLsName}
-                onChange={(e) => setNewLsName(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') void addLandscape() }}
-                placeholder={t('layoutNav.workspaceMenu.newLandscapePlaceholder')}
-                className="flex-1 min-w-0 px-2 py-1.5 text-[12px] bg-surface-50 border border-line rounded-md focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
-              />
-              <button
-                data-testid="new-landscape-add"
-                onClick={() => void addLandscape()}
-                disabled={busy || !newLsName.trim()}
-                className="flex items-center gap-1 text-[11px] px-2 py-1.5 rounded-md bg-accent text-accent-text hover:bg-accent-hover disabled:opacity-40"
-              >
-                <Plus className="w-3 h-3" /> {t('layoutNav.workspaceMenu.add')}
-              </button>
-            </div>
-          )}
-          {canManage && canChooseSummary && (
-            <label className="flex items-start gap-2 px-3 pt-1.5 text-[11px] text-fg-secondary cursor-pointer">
-              <input
-                type="checkbox"
-                data-testid="new-landscape-summary"
-                checked={newLsSummary}
-                onChange={(e) => setNewLsSummary(e.target.checked)}
-                disabled={busy}
-                className="mt-0.5"
-              />
-              <span>
-                <span className="font-medium">{t('layoutNav.workspaceMenu.enterpriseWorkspace')}</span>
-                <span className="block text-[10px] text-fg-subtle">{t('layoutNav.workspaceMenu.enterpriseWorkspaceHint')}</span>
-              </span>
-            </label>
-          )}
-          {bornPending && (
-            <p data-testid="new-landscape-summary-preparing" role="status" className="flex items-center gap-1.5 px-3 pt-1.5 text-[11px] text-fg-secondary">
-              <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-              {t('layoutNav.workspaceMenu.enterprisePreparing', { name: bornPending.name })}
-            </p>
-          )}
-          {bornRefused && (
-            <p data-testid="new-landscape-summary-refused" role="alert" className="px-3 pt-1.5 text-[11px] text-error-text">
-              {t(bornRefused.failed ? 'layoutNav.workspaceMenu.enterpriseFailed' : 'layoutNav.workspaceMenu.enterpriseRefused', {
-                name: bornRefused.name, reason: bornRefused.reason,
-              })}
-            </p>
-          )}
-          {error && error !== 'version-preparing' && error !== 'version-copy-failed' && (
-            <p data-testid="new-landscape-error" className="px-3 pt-1.5 text-[11px] text-error-text">{error}</p>
-          )}
         </div>
-      )}
+        {canManage && (
+          <AddRow
+            inputTestid="new-landscape-name"
+            buttonTestid="new-landscape-add"
+            value={newLsName}
+            onChange={setNewLsName}
+            onSubmit={() => void addLandscape()}
+            placeholder={t('layoutNav.workspaceMenu.newLandscapePlaceholder')}
+            busy={busy}
+          />
+        )}
+        {canManage && canChooseSummary && (
+          <label className="flex cursor-pointer items-start gap-2 px-2.5 pt-1.5 text-[11px] text-fg-secondary">
+            <input
+              type="checkbox"
+              data-testid="new-landscape-summary"
+              checked={newLsSummary}
+              onChange={(e) => setNewLsSummary(e.target.checked)}
+              disabled={busy}
+              className="mt-0.5"
+            />
+            <span>
+              <span className="font-medium">{t('layoutNav.workspaceMenu.enterpriseWorkspace')}</span>
+              <span className="block text-[10.5px] text-fg-subtle">{t('layoutNav.workspaceMenu.enterpriseWorkspaceHint')}</span>
+            </span>
+          </label>
+        )}
+        {bornPending && (
+          <p data-testid="new-landscape-summary-preparing" role="status" className="flex items-center gap-1.5 px-2.5 pt-1.5 text-[11px] text-fg-secondary">
+            <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+            {t('layoutNav.workspaceMenu.enterprisePreparing', { name: bornPending.name })}
+          </p>
+        )}
+        {bornRefused && (
+          <p data-testid="new-landscape-summary-refused" role="alert" className="px-2.5 pt-1.5 text-[11px] text-error-text">
+            {t(bornRefused.failed ? 'layoutNav.workspaceMenu.enterpriseFailed' : 'layoutNav.workspaceMenu.enterpriseRefused', {
+              name: bornRefused.name, reason: bornRefused.reason,
+            })}
+          </p>
+        )}
+        {error && !onVersions && (
+          <p data-testid="new-landscape-error" role="alert" className="px-2.5 pt-1.5 text-[11px] text-error-text">{error}</p>
+        )}
+      </section>
 
-      {/* Version */}
-      <button
-        data-testid="workspace-versions"
-        onClick={() => setExpanded(expanded === 'version' ? null : 'version')}
-        className={cn(rowClass, 'font-medium text-fg-secondary')}
-      >
-        <span className="flex items-center gap-2">
-          <GitBranch className="w-3.5 h-3.5 text-fg-subtle" />
-          {t('layoutNav.workspaceMenu.version')}
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="text-[11px] text-fg-subtle max-w-[140px] truncate">
+      <section aria-label={t('layoutNav.workspaceMenu.versions')}>
+        <SectionTitle testid="workspace-versions" title={t('layoutNav.workspaceMenu.versions')}>
+          <span data-testid="workspace-active-version" className="min-w-0 truncate text-[11px] text-fg-subtle">
             {versionLabel}{followingDefault && !heldVersionId ? ` · ${t('layoutNav.workspaceMenu.defaultSuffix')}` : ''}
           </span>
-          <ChevronDown className={cn('w-3 h-3 text-fg-subtle transition-transform', expanded === 'version' && 'rotate-180')} />
-        </span>
-      </button>
-      {expanded === 'version' && (
-        <div className="pl-3 pr-1 pb-1">
-          {/* Follow-default entry */}
-          <button
-            data-testid="version-follow-default"
-            onClick={() => void doSwitchVersion(CURRENT_VERSION_ID)}
-            disabled={busy}
-            className={cn(itemClass, followingDefault ? 'bg-accent-subtle text-accent' : 'text-fg-secondary')}
-          >
-            <span>{t('layoutNav.workspaceMenu.currentFollowDefault')}</span>
-            {followingDefault && <Check className="w-3.5 h-3.5 shrink-0" />}
-          </button>
-
-          {loading && <Loading />}
+        </SectionTitle>
+        <div className="max-h-[232px] overflow-y-auto overflow-x-hidden">
+          <Row active={followingDefault}>
+            <button
+              data-testid="version-follow-default"
+              onClick={() => void doSwitchVersion(CURRENT_VERSION_ID)}
+              disabled={busy}
+              aria-current={followingDefault || undefined}
+              className={rowButton}
+            >
+              <span className="truncate">{t('layoutNav.workspaceMenu.currentFollowDefault')}</span>
+              {followingDefault && <Check className="ml-auto h-3.5 w-3.5 shrink-0" />}
+            </button>
+          </Row>
           {versions.map((v) => {
             const isActive = !followingDefault && v.id === ref.versionId
             const isDefault = v.id === activeLandscape?.defaultVersionId
-            const isRenaming = renaming?.type === 'version' && renaming.id === v.id
-            // a summary copy being prepared, or whose copy failed —
+            const only = versions.length <= 1
+            // A summary copy being prepared, or whose copy failed —
             // listed, honestly labelled, and not openable.
             const unavailable = versionUnavailable(v)
             return (
-              <div key={v.id} data-testid={`version-row-${v.id}`} data-default={isDefault ? 'true' : 'false'} data-active={isActive ? 'true' : 'false'} className={cn('group flex items-center gap-1 px-3 py-1.5 rounded-md hover:bg-surface-50', isActive && !isRenaming && 'bg-accent-subtle')}>
-                {isRenaming ? renameInput : (
+              <Row
+                key={v.id}
+                data-testid={`version-row-${v.id}`}
+                data-default={isDefault ? 'true' : 'false'}
+                data-active={isActive ? 'true' : 'false'}
+                active={isActive}
+              >
+                {renaming?.type === 'version' && renaming.id === v.id ? renameInput : (
                   <>
                     <button
                       data-testid="version-switch"
                       onClick={() => void doSwitchVersion(v.id)}
                       disabled={busy || Boolean(unavailable)}
+                      aria-current={isActive || undefined}
                       title={unavailable === 'preparing' ? t('layoutNav.workspaceMenu.preparingHint')
-                        : unavailable === 'copy-failed' ? t('layoutNav.workspaceMenu.copyFailedHint') : undefined}
-                      className={cn('flex items-center gap-2 min-w-0 flex-1 text-left text-[12px] disabled:cursor-not-allowed', isActive ? 'text-accent' : 'text-fg-secondary', unavailable && 'text-fg-subtle')}
+                        : unavailable === 'copy-failed' ? t('layoutNav.workspaceMenu.copyFailedHint') : v.label}
+                      className={cn(rowButton, canManage && 'group-focus-within:pr-26 group-hover:pr-26', unavailable && 'text-fg-subtle')}
                     >
                       <span className="truncate">{v.label}</span>
-                      {isDefault && <span className="text-[10px] text-fg-subtle shrink-0">{t('layoutNav.workspaceMenu.defaultBadge')}</span>}
-                      {unavailable === 'preparing' && (
-                        <span data-testid={`version-preparing-${v.id}`} className="flex items-center gap-1 text-[10px] text-fg-subtle shrink-0">
-                          <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                          {t('layoutNav.workspaceMenu.preparingBadge')}
+                      {isDefault && (
+                        <span className="shrink-0 rounded-full bg-surface-200 px-1.5 py-0.5 text-[10px] font-medium leading-none text-fg-muted">
+                          {t('layoutNav.workspaceMenu.defaultBadge')}
                         </span>
                       )}
+                      {unavailable === 'preparing' && <Preparing testid={`version-preparing-${v.id}`} />}
                       {unavailable === 'copy-failed' && (
-                        <span data-testid={`version-copy-failed-${v.id}`} className="text-[10px] text-error-text shrink-0">
+                        <span data-testid={`version-copy-failed-${v.id}`} className="shrink-0 text-[10px] text-error-text">
                           {t('layoutNav.workspaceMenu.copyFailedBadge')}
                         </span>
                       )}
-                      {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      {isActive && <Check className={rowCheck} />}
                     </button>
                     {canManage && (
-                      <>
-                        <button onClick={() => startRename('version', v.id, v.label)} disabled={busy} title={t('layoutNav.workspaceMenu.renameVersion')} className={iconBtn}>
-                          <Pencil className="w-3 h-3" />
+                      <RowActions>
+                        <button onClick={() => startRename('version', v.id, v.label)} disabled={busy} title={t('layoutNav.workspaceMenu.renameVersion')} className={rowAction}>
+                          <Pencil className="h-3 w-3" />
                         </button>
-                        <button data-testid="version-duplicate" onClick={() => void duplicateVersion(v.id, v.label)} disabled={busy || Boolean(unavailable)} title={t('layoutNav.workspaceMenu.duplicateVersion')} className={iconBtn}>
-                          <Copy className="w-3 h-3" />
+                        <button data-testid="version-duplicate" onClick={() => void duplicateVersion(v.id, v.label)} disabled={busy || Boolean(unavailable)} title={t('layoutNav.workspaceMenu.duplicateVersion')} className={rowAction}>
+                          <Copy className="h-3 w-3" />
                         </button>
                         <button
                           data-testid={`version-make-default-${v.id}`}
                           onClick={() => void doMakeDefault(v.id)}
                           disabled={busy || isDefault || Boolean(unavailable)}
                           title={isDefault ? t('layoutNav.workspaceMenu.isDefaultVersion') : t('layoutNav.workspaceMenu.makeDefault')}
-                          className={cn('p-1 rounded hover:bg-surface-100 shrink-0 disabled:opacity-40', isDefault ? 'text-accent' : 'text-fg-subtle opacity-0 group-hover:opacity-100 transition-opacity')}
+                          className={rowAction}
                         >
-                          <Star className={cn('w-3 h-3', isDefault && 'fill-current')} />
+                          <Star className={cn('h-3 w-3', isDefault && 'fill-current text-accent')} />
                         </button>
                         <button
                           data-testid="version-delete"
                           onClick={() => void doDeleteVersion(v.id, v.label)}
-                          disabled={busy || isDefault || versions.length <= 1}
-                          title={isDefault ? t('layoutNav.workspaceMenu.setAnotherDefaultFirst') : versions.length <= 1 ? t('layoutNav.workspaceMenu.cannotDeleteOnlyVersion') : t('layoutNav.workspaceMenu.deleteVersion')}
-                          className={cn(iconBtn, 'hover:text-error-text')}
+                          disabled={busy || isDefault || only}
+                          title={isDefault ? t('layoutNav.workspaceMenu.setAnotherDefaultFirst') : only ? t('layoutNav.workspaceMenu.cannotDeleteOnlyVersion') : t('layoutNav.workspaceMenu.deleteVersion')}
+                          className={cn(rowAction, 'hover:bg-error-bg hover:text-error-text')}
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <Trash2 className="h-3 w-3" />
                         </button>
-                      </>
+                      </RowActions>
                     )}
                   </>
                 )}
-              </div>
+              </Row>
             )
           })}
-
-          {/* New version */}
-          {canManage && (
-            <>
-              <div className="flex items-center gap-2 px-3 pt-2">
-                <input
-                  type="text"
-                  data-testid="new-version-label"
-                  value={newVerLabel}
-                  onChange={(e) => setNewVerLabel(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') void addVersion() }}
-                  placeholder={t('layoutNav.workspaceMenu.newVersionPlaceholder')}
-                  className="flex-1 min-w-0 px-2 py-1.5 text-[12px] bg-surface-50 border border-line rounded-md focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
-                />
-                <button
-                  data-testid="new-version-add"
-                  onClick={() => void addVersion()}
-                  disabled={busy || !newVerLabel.trim()}
-                  className="flex items-center gap-1 text-[11px] px-2 py-1.5 rounded-md bg-accent text-accent-text hover:bg-accent-hover disabled:opacity-40"
-                >
-                  <Plus className="w-3 h-3" /> {t('layoutNav.workspaceMenu.add')}
-                </button>
-              </div>
-              <p className="px-3 pt-1.5 text-[10px] text-fg-subtle">{t('layoutNav.workspaceMenu.versionHoverHint')}</p>
-            </>
-          )}
-
-          {preparingNotice && (
-            <p data-testid="version-preparing-notice" role="status" className="px-3 pt-1.5 text-[11px] text-fg-secondary">
-              {t('layoutNav.workspaceMenu.preparingNotice', { label: preparingNotice })}
-            </p>
-          )}
-          {error && (
-            <p data-testid="workspace-error" className="px-3 pt-1.5 text-[11px] text-error-text">
-              {error === 'version-preparing' ? t('layoutNav.workspaceMenu.preparingHint')
-                : error === 'version-copy-failed' ? t('layoutNav.workspaceMenu.copyFailedHint')
-                  : error === 'default-version-unconfirmed' ? t('layoutNav.workspaceMenu.defaultUnconfirmedHint') : error}
-            </p>
-          )}
         </div>
-      )}
+        {canManage && (
+          <AddRow
+            inputTestid="new-version-label"
+            buttonTestid="new-version-add"
+            value={newVerLabel}
+            onChange={setNewVerLabel}
+            onSubmit={() => void addVersion()}
+            placeholder={t('layoutNav.workspaceMenu.newVersionPlaceholder')}
+            busy={busy}
+          />
+        )}
+        {preparingNotice && (
+          <p data-testid="version-preparing-notice" role="status" className="px-2.5 pt-1.5 text-[11px] text-fg-secondary">
+            {t('layoutNav.workspaceMenu.preparingNotice', { label: preparingNotice })}
+          </p>
+        )}
+        {error && onVersions && (
+          <p data-testid="workspace-error" role="alert" className="px-2.5 pt-1.5 text-[11px] text-error-text">
+            {error === 'version-preparing' ? t('layoutNav.workspaceMenu.preparingHint')
+              : error === 'version-copy-failed' ? t('layoutNav.workspaceMenu.copyFailedHint')
+                : error === 'default-version-unconfirmed' ? t('layoutNav.workspaceMenu.defaultUnconfirmedHint') : error}
+          </p>
+        )}
+      </section>
     </div>
   )
 }
 
-function Loading() {
+const rowButton =
+  'flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 text-left text-[12.5px] disabled:cursor-not-allowed'
+/** Gives its place to the row's actions while they show. */
+const rowCheck = 'ml-auto h-3.5 w-3.5 shrink-0 group-focus-within:invisible group-hover:invisible'
+const rowAction =
+  'flex h-6 w-6 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-surface-300 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40'
+
+function SectionTitle({ testid, title, busy, children }: { testid: string; title: string; busy?: boolean; children?: React.ReactNode }) {
+  return (
+    <div data-testid={testid} className="flex h-6 items-center justify-between gap-3 px-2.5">
+      <h3 className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-fg-subtle">{title}</h3>
+      {busy && <Loader2 className="h-3 w-3 animate-spin text-fg-subtle" aria-hidden="true" />}
+      {children}
+    </div>
+  )
+}
+
+function Row({ active, className, ...rest }: React.HTMLAttributes<HTMLDivElement> & { active: boolean }) {
+  return (
+    <div
+      className={cn(
+        'group relative flex items-center rounded-md transition-colors',
+        active ? 'bg-accent-subtle font-medium text-accent' : 'text-fg-secondary hover:bg-surface-hover hover:text-fg',
+        className,
+      )}
+      {...rest}
+    />
+  )
+}
+
+/** Over the end of the row, so a name keeps the full width until it is hovered. */
+function RowActions({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+      {children}
+    </span>
+  )
+}
+
+function Preparing({ testid }: { testid: string }) {
   const { t } = useTranslation()
   return (
-    <div className="flex items-center gap-2 px-3 py-2 text-[11px] text-fg-subtle">
-      <Loader2 className="w-3 h-3 animate-spin" /> {t('common.loading')}
+    <span data-testid={testid} className="flex shrink-0 items-center gap-1 text-[10px] text-fg-subtle">
+      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+      {t('layoutNav.workspaceMenu.preparingBadge')}
+    </span>
+  )
+}
+
+/** A quiet line that turns into a field once it is used. */
+function AddRow({ inputTestid, buttonTestid, value, onChange, onSubmit, placeholder, busy }: {
+  inputTestid: string
+  buttonTestid: string
+  value: string
+  onChange: (value: string) => void
+  onSubmit: () => void
+  placeholder: string
+  busy: boolean
+}) {
+  const { t } = useTranslation()
+  const filled = value.trim() !== ''
+  return (
+    <div className="relative mt-0.5">
+      <Plus className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-subtle" aria-hidden="true" />
+      <input
+        type="text"
+        data-testid={inputTestid}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter') onSubmit() }}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        className={cn(
+          'h-8 w-full rounded-md border border-transparent bg-transparent pl-8 text-[12.5px] text-fg outline-none transition-colors placeholder:text-fg-subtle hover:bg-surface-hover focus:border-accent focus:bg-surface-100',
+          filled ? 'pr-20' : 'pr-2.5',
+        )}
+      />
+      {filled && (
+        <button
+          data-testid={buttonTestid}
+          onClick={onSubmit}
+          disabled={busy}
+          className="absolute right-1 top-1 h-6 rounded-md bg-accent px-2 text-[11px] font-medium text-accent-text transition-colors hover:bg-accent-hover disabled:opacity-40"
+        >
+          {t('layoutNav.workspaceMenu.add')}
+        </button>
+      )}
     </div>
   )
 }

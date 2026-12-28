@@ -29,7 +29,7 @@
  * mutation cannot lose the fields it does not touch) and deliberately do NOT go
  * through this module: the client's `publishNewRegistryShard`
  * (src/lib/automerge/bridge.ts, `shardUrls.push` + `registryWriteUrl =`),
- * `automergeMigrate.ts`'s shard appends, `staticRegistryReferenceRepair.ts`,
+ * `staticRegistryReferenceRepair.ts`,
  * and the operator scripts `repair-performance-read-model.ts` /
  * `slim-performance-model-meta.ts` all mutate an existing root in place and are
  * out of scope BY DESIGN — forcing them through a rebuild would turn safe

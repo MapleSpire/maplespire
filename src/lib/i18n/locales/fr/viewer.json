@@ -25,7 +25,7 @@
   "viewerDetails": {
     "description": "Description",
     "technology": "Technologie",
-    "tags": "Étiquettes",
+    "tags": "Tags",
     "links": "Liens",
     "connectionFallback": "Connexion",
     "flow": "Flux",

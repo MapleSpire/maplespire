@@ -786,7 +786,14 @@ suite('a static pass never reads a document still loading', () => {
       next.internals.storedChunksReader = {
         loadRange: async (prefix: StorageKey) => { const rows = await own.loadRange(prefix); read += 1; await rereadAnswer; return rows },
       }
-      cleanups.push(() => { answerFirst(); answerReread() })
+      // The hydration of `start()` asks again 250 ms after the unavailable answer:
+      // it would attach the live handle, whose pass ends the wait on the dead one.
+      let hydrate = () => {}
+      const hydration = new Promise<void>((resolve) => { hydrate = resolve })
+      const control = next.internals as unknown as { hydrateControlDocuments(): Promise<void> }
+      const hydrateControlDocuments = control.hydrateControlDocuments.bind(next.statik)
+      control.hydrateControlDocuments = async () => { await hydration; return hydrateControlDocuments() }
+      cleanups.push(() => { answerFirst(); answerReread(); hydrate() })
       next.repo.findWithProgress(url(w.metaId))
       const dead = queryOf(next, w.metaId)!.handle
       void next.statik.start()

@@ -168,9 +168,9 @@ describe.skipIf(!CONNECTION)('server-side DSL import (Postgres)', () => {
       teamIds: Array.from({ length: TEST_PERFORMANCE_SEED_SCALE.teams }, (_, index) => `team-${index}`),
       seed: 11 + run,
     })
-    const workspace = await import('../performanceSeed/workspace.js')
+    const workspace = await import('../testing/seededWorkspace.js')
     const readModel = await import('../performanceSeed/readModel.js')
-    const seeded = await workspace.createPerformanceWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
+    const seeded = await workspace.createSeededWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
     await pool.query('INSERT INTO landscapes (id, default_version_id, org_id) VALUES ($1, $2, $3)', [key.landscapeId, key.versionId, ORG])
     await pool.query('INSERT INTO versions (id, landscape_id, root_url) VALUES ($1, $2, $3)', [key.versionId, key.landscapeId, seeded.rootUrl])
     await readModel.materializePerformanceReadModel({

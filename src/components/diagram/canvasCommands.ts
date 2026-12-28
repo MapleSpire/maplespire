@@ -15,6 +15,7 @@
 import i18n from '../../lib/i18n'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
+import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { generateId } from '../../lib/utils'
 import { getModelQuery } from '../../lib/modelQuery'
 import { seedConnectionForEdit, seedObjectForEdit } from '../../lib/automerge/bridge'
@@ -127,6 +128,25 @@ export function selectAllOnDiagram(): void {
   })
 }
 
+/**
+ * What a gesture that must wait (the server, the clipboard) was made on. The
+ * answer says, when the wait is over, whether that diagram is still the one on
+ * screen and open for editing: landing on another diagram, or off the canvas,
+ * is not what was asked.
+ */
+export function diagramOnScreen(): () => boolean {
+  const { currentDiagramId: id } = useModelStore.getState()
+  const view = useUIStore.getState().currentView
+  const workspace = workspaceKey()
+  return () => {
+    const state = useModelStore.getState()
+    const diagram = state.diagrams.find((d) => d.id === id)
+    return state.currentDiagramId === id && useUIStore.getState().currentView === view && workspaceKey() === workspace
+      && diagram !== undefined && !diagram.readonly && !state.workspaceReadOnly
+      && useAutomergeStatus.getState().editReady
+  }
+}
+
 export interface PasteOptions {
   /** "Paste as copy" (Ctrl+Shift+V) and Duplicate: never reference. */
   forceCopy?: boolean
@@ -174,16 +194,14 @@ function intersects(a: { x: number; y: number; width: number; height: number }, 
 export async function pastePayload(payload: CanvasClipboardPayload, options: PasteOptions = {}): Promise<PastePlan | null> {
   const forceCopy = options.forceCopy ?? false
   // The paste belongs to the diagram on screen when the user pressed the key.
-  const targetId = useModelStore.getState().currentDiagramId
-  const view = useUIStore.getState().currentView
+  const stillThere = diagramOnScreen()
   if (!forceCopy && payload.workspaceKey === workspaceKey()) await ensureResident(payload)
 
   const state = useModelStore.getState()
-  // Moved on while the elements were fetched: landing on another diagram (or
-  // off the canvas, where it would not even be undoable) is not what was asked.
-  if (state.currentDiagramId !== targetId || useUIStore.getState().currentView !== view) return null
+  // Moved on while the elements were fetched.
+  if (!stillThere()) return null
   const target = state.diagrams.find((d) => d.id === state.currentDiagramId)
-  if (!target || state.workspaceReadOnly || target.readonly) return null
+  if (!target) return null
   const objects = new Set(state.objects.map((o) => o.id))
   const groups = new Set(state.groups.map((g) => g.id))
   const connections = new Set(state.connections.map((c) => c.id))

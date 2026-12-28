@@ -49,7 +49,7 @@ async function landed(page: Page) {
 
 const pickTheme = (page: Page, theme: string) => page.getByTestId('diagram-skin-select').selectOption(theme)
 
-async function openSky(page: Page, tag: string) {
+async function openSky(page: Page, tag: string, reopen = false) {
   await enterAppWorkspace(page, `e2e-sky-${tag}-${Date.now()}@example.com`)
   await page.getByTestId('nav-menu').click()
   await page.getByTestId('nav-diagrams').click()
@@ -59,6 +59,7 @@ async function openSky(page: Page, tag: string) {
   await page.getByTestId('import-parse').click()
   await page.getByTestId('import-generate').click()
   await page.waitForURL('**/diagram/**', { timeout: 60_000 })
+  if (reopen) await page.reload()
   await page.getByTestId('view-3d').click()
   await pickTheme(page, 'studio')
   await landed(page)
@@ -101,6 +102,36 @@ test('another theme arrives by a wave that keeps drawing', async ({ page }) => {
   }, undefined, { timeout: 10_000 })
   await landed(page)
   expect(await page.evaluate(() => window.__scene3d!.skyInfo()!.theme)).toBe(1)
+})
+
+test('Street Sketch and C4 Model keep the same live diagram across both waves', async ({ page }, info) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', message => {
+    if (message.type() === 'error' && /WebGL|shader|THREE/i.test(message.text())) errors.push(message.text())
+  })
+  await openSky(page, 'districts', true)
+  const graph = () => page.evaluate(() => {
+    const scene = window.__scene3d!
+    return { count: scene.nodeCount(), edges: scene.connectionIds().slice().sort() }
+  })
+  const original = await graph()
+  expect(original.edges.length).toBeGreaterThan(0)
+  for (const [id, theme] of [['graffiti', 3], ['c4', 4]] as const) {
+    await pickTheme(page, id)
+    await page.waitForFunction(() => window.__scene3d!.skyInfo()?.waving)
+    await landed(page)
+    expect(await graph()).toEqual(original)
+    expect(await page.evaluate(() => window.__scene3d!.skyInfo()!.theme)).toBe(theme)
+    await page.screenshot({ path: info.outputPath(id + '.png') })
+    const { x, y, empty } = await places(page)
+    await page.mouse.move(x, y)
+    await expect(page.locator('.sky-tag')).toHaveAttribute('data-lettering', String(theme))
+    await expect(page.locator('.sky-tag')).toHaveAttribute('data-shown', 'true')
+    await page.mouse.move(empty[0], empty[1])
+    await expect(page.locator('.sky-tag')).toHaveAttribute('data-shown', 'false')
+  }
+  expect(errors).toEqual([])
 })
 
 test('a building opens under the pointer and shows its note, then closes', async ({ page }) => {
@@ -318,7 +349,7 @@ test('themes, worlds and 2D/3D trips give back what they allocate', async ({ pag
   }, name, { timeout: 30_000 })
   /** Every theme once, the city and back: the caches are full after one. */
   const tour = async () => {
-    for (const theme of ['cyberpunk', 'eightbit', 'studio']) {
+    for (const theme of ['cyberpunk', 'eightbit', 'graffiti', 'c4', 'studio']) {
       await pickTheme(page, theme)
       await landed(page)
     }

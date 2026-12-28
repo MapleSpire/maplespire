@@ -32,13 +32,23 @@ export const EDGE_IMAGE_ENV = Object.fromEntries(
     .map(([, name, value]) => [name, value]),
 )
 
+/** The /etc/hosts of a container. */
+const CONTAINER_HOSTS = '127.0.0.1 localhost\n::1 localhost ip6-localhost\n'
+
+// The script reads /etc/hosts. Here it gets `hosts` instead: the file of the machine
+// that runs the tests may not name localhost (on Windows, those lines are comments).
+const READ_HOSTS = `awk() {
+  [ $# = 4 ] && [ "$4" = /etc/hosts ] || { echo 'renderEdge: unexpected call to awk' >&2; exit 97; }
+  printf '%s' "$RENDER_EDGE_HOSTS" | command awk "$1" "$2" "$3"
+}`
+
 /** @returns {{ status: number, stderr: string, config: string | null }} */
-export function renderEdge(environment = {}, { resolvers = '127.0.0.11' } = {}) {
+export function renderEdge(environment = {}, { resolvers = '127.0.0.11', hosts = CONTAINER_HOSTS } = {}) {
   const names = ['EDGE_HTTP_SERVERS', 'EDGE_WS_SERVERS']
   // `set -eu` is what 15-local-resolvers.envsh leaves behind for this script.
-  const shell = spawnSync('sh', ['-c', `set -eu; . "$0"; ${names.map((name) => `printf '%s\\0' "$${name}"`).join('; ')}`, EDGE_SCRIPT], {
+  const shell = spawnSync('sh', ['-c', `${READ_HOSTS}\nset -eu; . "$0"; ${names.map((name) => `printf '%s\\0' "$${name}"`).join('; ')}`, EDGE_SCRIPT], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, ...EDGE_IMAGE_ENV, NGINX_LOCAL_RESOLVERS: resolvers, ...environment },
+    env: { PATH: process.env.PATH, ...EDGE_IMAGE_ENV, NGINX_LOCAL_RESOLVERS: resolvers, RENDER_EDGE_HOSTS: hosts, ...environment },
   })
   if (shell.error) throw shell.error
   if (shell.status !== 0) return { status: shell.status, stderr: shell.stderr, config: null }

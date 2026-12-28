@@ -14,25 +14,41 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Globe, Check } from 'lucide-react'
+import { ChevronDown, Globe } from 'lucide-react'
 import { useLanguageStore } from '../../stores/languageStore'
-import { SUPPORTED_LANGUAGES, type AppLanguage } from '../../lib/i18n'
+import { LANGUAGES, languageName } from '../../lib/i18n'
 import { cn } from '../../lib/utils'
+import { PopSurface } from '../ui/pop-surface'
+import { MenuOption } from '../ui/submenu'
 
-const LABEL_KEY: Record<AppLanguage, string> = {
-  en: 'language.english',
-  fr: 'language.french',
+/** The languages, each under its own name. `testidPrefix` + code names a row. */
+export function LanguageOptions({ testidPrefix, onDone }: { testidPrefix: string; onDone: () => void }) {
+  const language = useLanguageStore((s) => s.language)
+  const setLanguage = useLanguageStore((s) => s.setLanguage)
+  return LANGUAGES.map(({ code, name }) => (
+    <MenuOption
+      key={code}
+      lang={code}
+      selected={language === code}
+      data-testid={`${testidPrefix}${code}`}
+      onClick={() => {
+        setLanguage(code)
+        onDone()
+      }}
+    >
+      {name}
+    </MenuOption>
+  ))
 }
 
 /**
  * Compact globe language picker for PUBLIC surfaces (landing, login, share
  * viewer) where the signed-in account menu (AccountBadge) isn't rendered —
  * AccountBadge returns null at AUTH stage 'off' and while signed out. Signed-in
- * chrome uses the segmented toggle inside AccountBadge instead.
+ * chrome lists the same languages from the "Language" row of that menu.
  */
 export function LanguageMenu({ className }: { className?: string }) {
   const language = useLanguageStore((s) => s.language)
-  const setLanguage = useLanguageStore((s) => s.setLanguage)
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -42,8 +58,15 @@ export function LanguageMenu({ className }: { className?: string }) {
     const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
     }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
     document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [open])
 
   return (
@@ -53,32 +76,23 @@ export function LanguageMenu({ className }: { className?: string }) {
         data-testid="language-menu"
         onClick={() => setOpen((o) => !o)}
         aria-label={t('language.switchTo')}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={languageName(language)}
         className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg"
       >
         <Globe className="h-4 w-4" />
         <span className="uppercase">{language}</span>
+        <ChevronDown className={cn('h-3 w-3 text-fg-subtle transition-transform duration-200', open && 'rotate-180')} />
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-1 min-w-[160px] rounded-lg border border-line bg-surface-100 p-1 shadow-lg">
-          {SUPPORTED_LANGUAGES.map((code) => (
-            <button
-              key={code}
-              type="button"
-              data-testid={`language-option-${code}`}
-              onClick={() => {
-                setLanguage(code)
-                setOpen(false)
-              }}
-              className={cn(
-                'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors',
-                language === code ? 'text-fg' : 'text-fg-secondary hover:bg-surface-hover'
-              )}
-            >
-              {t(LABEL_KEY[code])}
-              {language === code && <Check className="h-3.5 w-3.5 text-accent" />}
-            </button>
-          ))}
-        </div>
+        <PopSurface
+          role="menu"
+          aria-label={t('language.label')}
+          className="absolute right-0 top-full z-50 mt-1 max-h-[320px] w-44 overflow-y-auto rounded-lg border border-line bg-surface-100 p-1.5 shadow-xl"
+        >
+          <LanguageOptions testidPrefix="language-option-" onDone={() => setOpen(false)} />
+        </PopSurface>
       )}
     </div>
   )

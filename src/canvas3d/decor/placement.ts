@@ -206,7 +206,7 @@ export interface PlacementInput {
   bounds: Rect
   /** Resolved floor padding around the bounds. */
   pad: { x: number; y: number }
-  /** Grid-fracture inset (eightbit) — keep props off the missing terrain. */
+  /** Grid-fracture inset — keep props off the missing terrain. */
   fractureBand: number
   /** Width occupied by the built-in streetscape or control strip. */
   boardInset?: number

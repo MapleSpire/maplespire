@@ -37,7 +37,7 @@ import {
   type SparseDraftManifest,
 } from './manifest.js'
 import { findReadyDocument } from '../automergeRepoCompat.js'
-import { withMetaUrlView } from '../modelMetaUrls.js'
+import { modelShardReadOrder, rankModelShards, withMetaUrlView } from '../modelMetaUrls.js'
 
 type Json = Record<string, unknown>
 
@@ -529,6 +529,18 @@ async function capturedBases(
   }]))
 }
 
+/** The shards that hold what the draft wrote, lowest rank first: its overlay
+ * segments, those the shard list lacks before the others; all its listed shards
+ * for a draft with no segment list. */
+function draftShardUrls(meta: MetaLike, kind: 'objects' | 'connections'): string[] {
+  const [listed = [], segments, head] = kind === 'objects'
+    ? [meta.objectShardUrls, meta.editsObjectShardUrls, meta.editsObjectShardUrl]
+    : [meta.connectionShardUrls, meta.editsConnectionShardUrls, meta.editsConnectionShardUrl]
+  if (!segments) return modelShardReadOrder(meta, kind)
+  const kept = [...segments.filter((url) => !listed.includes(url)), ...listed.filter((url) => segments.includes(url))]
+  return rankModelShards(kept, segments, head)
+}
+
 async function overlayValues(repo: SealedRepo, urls: string[], field: 'objects' | 'connections'): Promise<Record<string, Json>> {
   const values: Record<string, Json> = {}
   for (const url of urls) {
@@ -590,8 +602,8 @@ export async function materializeSparseDraftModels(
   // The ruling URL values, plain strings.
   const meta = withMetaUrlView((await find<MetaLike>(repo, root.modelMetaUrl!)).doc()!)
 
-  const draftObjects = await overlayValues(repo, meta.editsObjectShardUrls ?? meta.objectShardUrls ?? [], 'objects')
-  const draftConnections = await overlayValues(repo, meta.editsConnectionShardUrls ?? meta.connectionShardUrls ?? [], 'connections')
+  const draftObjects = await overlayValues(repo, draftShardUrls(meta, 'objects'), 'objects')
+  const draftConnections = await overlayValues(repo, draftShardUrls(meta, 'connections'), 'connections')
   await fillSparseCollection(db, base.objects, ours.objects, theirs.objects, {
     parent, draftId, kind: 'object', table: 'ro_objects', draftValues: draftObjects,
     deletedIds: meta.deletedObjectIds,

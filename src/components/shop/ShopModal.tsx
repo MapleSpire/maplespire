@@ -18,9 +18,10 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { X, Coins, Sparkles, RotateCcw, Star, Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSkinStore } from '../../stores/skinStore'
-import { getShopSkins, getSkinById } from '../../skins/registry'
-import { getAllCommunityThemes } from '../../plugins/community/registry'
-import { fetchGalleryThemes, installGalleryTheme, compareSemver, type GalleryTheme } from '../../lib/themeGallery'
+import { confirmAction } from '../../lib/confirm'
+import { builtinThemes, DEFAULT_THEME, getThemes, isCommunityTheme } from '../../themes/registry'
+import { removeCommunityTheme } from '../../themes/community'
+import { fetchGalleryThemes, galleryThemeProblem, installGalleryTheme, compareSemver, type GalleryTheme } from '../../lib/themeGallery'
 import { SkinCard } from './SkinCard'
 import { CommunityCard } from './CommunityCard'
 import { CommunityGallery } from './CommunityGallery'
@@ -39,9 +40,7 @@ export function ShopModal({ open, onClose }: ShopModalProps) {
   const currency = useSkinStore((s) => s.currency)
   const featuredSkinIds = useSkinStore((s) => s.featuredSkinIds)
   const dailySkinIds = useSkinStore((s) => s.dailySkinIds)
-  const installSkin = useSkinStore((s) => s.installSkin)
   const setDefaultSkin = useSkinStore((s) => s.setDefaultSkin)
-  const spendCurrency = useSkinStore((s) => s.spendCurrency)
   const refreshRotation = useSkinStore((s) => s.refreshRotation)
   const earnCurrency = useSkinStore((s) => s.earnCurrency)
 
@@ -51,11 +50,10 @@ export function ShopModal({ open, onClose }: ShopModalProps) {
     refreshRotation()
   }, [refreshRotation])
 
-  const shopSkins = getShopSkins()
+  const shopSkins = builtinThemes.filter((theme) => theme !== DEFAULT_THEME).map((theme) => theme[theme.cover ?? 'light'])
   const featured = shopSkins.filter((s) => featuredSkinIds.includes(s.id))
   const daily = shopSkins.filter((s) => dailySkinIds.includes(s.id))
-  const collection = shopSkins.filter((s) => installedSkinIds.includes(s.id))
-  const communityThemes = getAllCommunityThemes()
+  const communityThemes = getThemes().filter(isCommunityTheme)
 
   // Gallery list, shared by the installed section (for update badges) and the
   // gallery section below. Fetched when the Community tab is open.
@@ -83,11 +81,21 @@ export function ShopModal({ open, onClose }: ShopModalProps) {
     return m
   }, [galleryThemes])
 
-  const handlePurchase = (skinId: string, price: number) => {
-    const success = spendCurrency(price)
-    if (success) {
-      installSkin(skinId)
+  const [updateNotice, setUpdateNotice] = useState<string | null>(null)
+  const handleUpdate = async (theme: GalleryTheme) => {
+    setUpdateNotice(null)
+    const problem = galleryThemeProblem(theme)
+    if (problem) {
+      console.warn(`[theme] "${theme.id}" refused: ${problem}`)
+      setUpdateNotice(t('shop.communityGallery.installRefused', { name: theme.name }))
+      return
     }
+    const { kept } = await installGalleryTheme(theme)
+    if (!kept) setUpdateNotice(t('shop.communityGallery.installNotKept', { name: theme.name }))
+  }
+
+  const handleRemove = async (id: string, name: string) => {
+    if (await confirmAction({ message: t('shop.modal.confirmRemove', { name }) })) await removeCommunityTheme(id)
   }
 
   const handleEquip = (skinId: string) => {
@@ -201,11 +209,8 @@ export function ShopModal({ open, onClose }: ShopModalProps) {
                         {featured.map((skin) => (
                           <SkinCard
                             key={skin.id}
-                            skin={skin.config}
-                            owned={installedSkinIds.includes(skin.id)}
+                            skin={skin}
                             equipped={defaultSkinId === skin.id}
-                            currency={currency}
-                            onPurchase={() => handlePurchase(skin.id, skin.price)}
                             onEquip={() => handleEquip(skin.id)}
                             featured
                           />
@@ -227,11 +232,8 @@ export function ShopModal({ open, onClose }: ShopModalProps) {
                         {daily.map((skin) => (
                           <SkinCard
                             key={skin.id}
-                            skin={skin.config}
-                            owned={installedSkinIds.includes(skin.id)}
+                            skin={skin}
                             equipped={defaultSkinId === skin.id}
-                            currency={currency}
-                            onPurchase={() => handlePurchase(skin.id, skin.price)}
                             onEquip={() => handleEquip(skin.id)}
                           />
                         ))}
@@ -250,13 +252,14 @@ export function ShopModal({ open, onClose }: ShopModalProps) {
                         {t('shop.modal.yourCommunityThemes')}
                       </h3>
                     </div>
+                    {updateNotice && <p className="text-[11px] text-info-text mb-3">{updateNotice}</p>}
                     {communityThemes.length === 0 ? (
                       <p className="text-fg-muted text-[12px] py-2">
                         {t('shop.modal.noCommunityThemesYet')}
                       </p>
                     ) : (
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                        {communityThemes.map((plugin) => {
+                        {communityThemes.map(({ plugin, light }) => {
                           const equipped = defaultSkinId === plugin.meta.id
                           const latest = latestById.get(plugin.meta.id)
                           const updateAvailable = !!latest && compareSemver(latest.version, plugin.meta.version) > 0
@@ -264,12 +267,13 @@ export function ShopModal({ open, onClose }: ShopModalProps) {
                             <CommunityCard
                               key={plugin.meta.id}
                               plugin={plugin}
-                              baseBg={getSkinById(plugin.meta.id)?.canvas.bg ?? '#0b1220'}
+                              baseBg={light.canvas.bg}
                               primaryLabel={equipped ? t('shop.modal.equipped') : t('shop.modal.equip')}
                               primaryDisabled={equipped}
                               onPrimary={() => handleEquip(plugin.meta.id)}
                               updateAvailable={updateAvailable}
-                              onUpdate={latest ? () => installGalleryTheme(latest) : undefined}
+                              onUpdate={latest ? () => void handleUpdate(latest) : undefined}
+                              onRemove={() => void handleRemove(plugin.meta.id, plugin.meta.name)}
                             />
                           )
                         })}
@@ -287,26 +291,16 @@ export function ShopModal({ open, onClose }: ShopModalProps) {
                   <h3 className="text-[11px] font-semibold text-fg-subtle uppercase tracking-wide mb-4">
                     {t('shop.modal.yourSkins')}
                   </h3>
-                  {collection.length === 0 ? (
-                    <div className="text-center py-12">
-                      <p className="text-fg-muted text-[14px]">{t('shop.modal.noSkinsYet')}</p>
-                      <p className="text-fg-subtle text-[12px] mt-1">{t('shop.modal.visitShopToBuy')}</p>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      {collection.map((skin) => (
-                        <SkinCard
-                          key={skin.id}
-                          skin={skin.config}
-                          owned
-                          equipped={defaultSkinId === skin.id}
-                          currency={currency}
-                          onPurchase={() => {}}
-                          onEquip={() => handleEquip(skin.id)}
-                        />
-                      ))}
-                    </div>
-                  )}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {shopSkins.map((skin) => (
+                      <SkinCard
+                        key={skin.id}
+                        skin={skin}
+                        equipped={defaultSkinId === skin.id}
+                        onEquip={() => handleEquip(skin.id)}
+                      />
+                    ))}
+                  </div>
                 </section>
               )}
             </div>

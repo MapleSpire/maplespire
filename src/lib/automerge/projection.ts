@@ -90,8 +90,9 @@ export function sliceToRootModel(slice: ModelSlice): RootModel {
 // inline on the ModelMeta. These pure converters are the spine of correctness:
 // merge(split(model)) deep-equals model. No Automerge/store coupling here.
 
-/** Merge every object shard's `objects` map into one id-keyed map (shard order =
- * meta.objectShardUrls order; a later shard wins on the impossible id collision). */
+/** Merge every object shard's `objects` map into one id-keyed map. A later shard
+ * wins, and one id IS in several (a base shard keeps the old copy of an element
+ * edited in the write head): give them in the order of `modelShardReadOrder`. */
 export function mergeObjectShards(shards: readonly ObjectShard[]): Record<string, C4Object> {
   const out: Record<string, C4Object> = {}
   for (const shard of shards) Object.assign(out, shard.objects)

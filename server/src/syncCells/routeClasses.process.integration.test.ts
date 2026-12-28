@@ -42,12 +42,13 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { writeFileSync } from 'node:fs'
-import { createServer, type AddressInfo } from 'node:net'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import pg from 'pg'
 import { createClient } from 'redis'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ROUTE_TABLE } from './routeClasses.js'
+import { claimPort } from '../testing/ownServer.js'
+import { SPAWNED_SERVER_POOLS } from '../testing/spawnedServerPools.js'
 
 const CONNECTION = process.env.TEST_DATABASE_URL
 const REDIS = process.env.TEST_REDIS_URL
@@ -57,15 +58,6 @@ const INJECT = fileURLToPath(new URL('../../qa/routeClasses/injectUnclassifiedRo
 const PAST_GATE = fileURLToPath(new URL('../../qa/routeClasses/injectPastTheGate.mjs', import.meta.url))
 const CENSUS = '"http.route_classes"'
 
-async function freePort(): Promise<number> {
-  const probe = createServer()
-  probe.listen(0, '127.0.0.1')
-  await once(probe, 'listening')
-  const { port } = probe.address() as AddressInfo
-  await new Promise<void>((resolve) => probe.close(() => resolve()))
-  return port
-}
-
 interface Boot { out: string; census: string | undefined; exitCode: number | null }
 
 /** Starts `index.ts` with every conditional mount on, and returns once it has
@@ -73,11 +65,12 @@ interface Boot { out: string; census: string | undefined; exitCode: number | nul
 async function boot(database: string, preload: string[] = [], extraEnv: Record<string, string> = {}): Promise<Boot> {
   const url = new URL(CONNECTION!)
   url.pathname = `/${database}`
-  const port = await freePort()
+  const port = await claimPort()
   const child = spawn(process.execPath, ['--import', 'tsx', ...preload.flatMap((file) => ['--import', pathToFileURL(file).href]), 'src/index.ts'], {
     cwd: SERVER_DIR,
     env: {
       ...process.env,
+      ...SPAWNED_SERVER_POOLS,
       PORT: String(port),
       BIND_ADDRESS: '127.0.0.1',
       DATABASE_URL: url.toString(),
@@ -132,7 +125,8 @@ describe.skipIf(!CONNECTION)('the real server and the route gate', () => {
       await admin?.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`).catch(() => undefined)
     }
     await admin?.end()
-  })
+    // Two databases to drop: over the default 30 s once, 16 workers on the machine (2026-12-27).
+  }, 120_000)
 
   it('every conditional mount on: it starts, and registers EVERY row of the table', async () => {
     const { out, census } = await boot(databases[0]!)

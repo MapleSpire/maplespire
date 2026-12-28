@@ -27,6 +27,7 @@ import {
 import { useModelStore, getDiagramIndex } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 import type { AppView } from '../../stores/uiStore'
+import { isWorkspaceOpen } from '../../stores/automergeStatusStore'
 import { useThemeStore } from '../../stores/themeStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { loadEntityDiagramUsage, loadObjectDiagramUsage, openEntityInDiagram, openFlowInDiagram } from '../entityUsage'
@@ -41,6 +42,8 @@ export interface SpotlightCommand {
   readonly icon: LucideIcon
   readonly shortcut?: string
   readonly run: () => void
+  /** Shown but greyed: the workspace is still opening. */
+  readonly locked?: boolean
 }
 
 function goTo(view: AppView): () => void {
@@ -50,8 +53,9 @@ function goTo(view: AppView): () => void {
 /** The commands available right now (a read-only workspace cannot create a
  *  diagram; 3D and history need an open diagram). Built when the Spotlight
  *  opens, so availability follows the current state. `blankDiagramName` is the
- *  translated default name, as the tool pill's "Blank diagram" uses. */
-export function spotlightCommands({ blankDiagramName }: { blankDiagramName: string }): SpotlightCommand[] {
+ *  translated default name, as the tool pill's "Blank diagram" uses. `opening`:
+ *  the workspace is not open yet, so the commands that write are greyed. */
+export function spotlightCommands({ blankDiagramName, opening = false }: { blankDiagramName: string; opening?: boolean }): SpotlightCommand[] {
   const model = useModelStore.getState()
   const ui = useUIStore.getState()
   const theme = useThemeStore.getState()
@@ -66,7 +70,7 @@ export function spotlightCommands({ blankDiagramName }: { blankDiagramName: stri
     { id: 'goDrafts', icon: GitBranch, run: goTo('drafts') },
   ]
   if (!model.workspaceReadOnly) {
-    commands.push({ id: 'newDiagram', icon: Plus, run: () => createBlankDiagram(blankDiagramName) })
+    commands.push({ id: 'newDiagram', icon: Plus, run: () => createBlankDiagram(blankDiagramName), locked: opening })
   }
   if (onDiagram) {
     const to3d = ui.canvasViewMode !== '3d'
@@ -88,6 +92,7 @@ export function spotlightCommands({ blankDiagramName }: { blankDiagramName: stri
 
 /** Same as the tool pill's "Blank diagram" (EditorToolPill). */
 function createBlankDiagram(name: string): void {
+  if (!isWorkspaceOpen()) return
   const model = useModelStore.getState()
   const id = model.addDiagram({
     name,

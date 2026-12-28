@@ -19,6 +19,7 @@ import type { TFunction } from 'i18next'
 import { useUIStore } from '../../stores/uiStore'
 import { useThemeStore, type ThemeMode } from '../../stores/themeStore'
 import { cn } from '../../lib/utils'
+import { exitFade } from '../../lib/motion'
 import { AiConfigForm } from '../ai-assist/AiConfigForm'
 import { getAiStatus } from '../../lib/ai/api'
 import { currentWorkspaceRef } from '../../lib/automerge/workspace'
@@ -139,7 +140,8 @@ export function SettingsModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh]"
+      ref={exitFade}
+      className="ms-scrim fixed inset-0 z-50 flex items-start justify-center pt-[12vh]"
       onClick={() => setSettingsOpen(false)}
     >
       {/* Backdrop */}
@@ -147,7 +149,7 @@ export function SettingsModal() {
 
       {/* Modal */}
       <div
-        className="relative flex max-h-[76vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-line bg-surface-100 shadow-xl"
+        className="ms-dialog relative flex max-h-[76vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-line bg-surface-100 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

@@ -16,7 +16,9 @@ import { Plus, MessageSquare, Sparkles, Wand2, History } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../lib/utils'
 import { useUIStore } from '../../stores/uiStore'
+import { aiAssistBeside } from '../../lib/sidePanels'
 import { useModelStore } from '../../stores/modelStore'
+import { OPENING_LOCK_STYLE, useOpeningLock } from '../common/openingLock'
 import { useAutoLayout } from '../../hooks/useAutoLayout'
 
 /**
@@ -39,6 +41,7 @@ export function CanvasToolbar({
   const toggleCreatePalette = useUIStore((s) => s.toggleCreatePalette)
   const setHistoryOpen = useUIStore((s) => s.setHistoryOpen)
   const { autoLaying, autoLayout } = useAutoLayout()
+  const { locked, hint } = useOpeningLock()
 
   const comments = useModelStore((s) => s.comments)
   const currentDiagramId = useModelStore((s) => s.currentDiagramId)
@@ -50,7 +53,8 @@ export function CanvasToolbar({
   // The AI Assist panel (when open) sits on top of the Shapes panel in the same
   // slot at its own resizable width; the Shapes panel alone is a fixed 312px —
   // in both cases the toolbar clears the panel's right edge by a 12px gap.
-  const leftOffset = aiAssistOpen ? aiAssistWidth + 26 : leftSidebarOpen ? 338 : 12
+  const assistBeside = useUIStore(aiAssistBeside)
+  const leftOffset = assistBeside ? aiAssistWidth + 26 : leftSidebarOpen ? 338 : 12
 
   return (
     <div
@@ -71,10 +75,10 @@ export function CanvasToolbar({
 
         <button
           onClick={() => void autoLayout()}
-          disabled={autoLaying}
+          disabled={autoLaying || locked}
           data-testid="auto-layout"
-          title={t('comments.toolbar.autoLayout')}
-          className={cn(btn, ghost, autoLaying && 'animate-pulse')}
+          title={hint ?? t('comments.toolbar.autoLayout')}
+          className={cn(btn, ghost, autoLaying && 'animate-pulse', locked && OPENING_LOCK_STYLE)}
         >
           <Wand2 className="h-[18px] w-[18px]" />
         </button>

@@ -59,10 +59,10 @@ export function TechIconBadge({
   const text = icon?.text ?? '#FFFFFF'
   const abbr = icon?.abbr ?? (name.length <= 2 ? name : name.charAt(0))
   const dims = size === 'sm'
-    ? 'w-4 h-4 text-[8px]'
+    ? 'shrink-0 w-4 h-4 text-[8px]'
     : size === 'lg'
-      ? 'w-8 h-8 text-[11px]'
-      : 'w-5 h-5 text-[9px]'
+      ? 'shrink-0 w-8 h-8 text-[11px]'
+      : 'shrink-0 w-5 h-5 text-[9px]'
   const snapshotPath = resolveTechnologyIconPath(resolvedTheme, iconLightPath, iconDarkPath)
   const imagePath = snapshotPath ?? (resolvedTheme === 'dark'
     ? icon?.iconDark ?? icon?.iconLight

@@ -34,8 +34,13 @@ export interface SnapshotObject {
   hovered: boolean
   external: boolean
   alpha: number
+  /** Colors as the engine resolved them (state + scope applied). */
+  fill: string
+  stroke: string
+  strokeWidth: number
 }
 
+/** Resolved colors: same meaning as the fields of the SDK's `GroupArgs`. */
 export interface SnapshotGroup {
   id: string
   isParentWrapper: boolean
@@ -45,6 +50,12 @@ export interface SnapshotGroup {
   h: number
   cornerRadius: number
   selected: boolean
+  fill: string
+  stroke: string
+  fillAlpha: number
+  strokeAlpha: number
+  strokeWidth: number
+  customColors: boolean
 }
 
 export interface SnapshotConnection {
@@ -67,6 +78,8 @@ export interface SnapshotConnection {
   hovered: boolean
   highlighted: boolean
   alpha: number
+  stroke: string
+  strokeWidth: number
 }
 
 export interface FrameSnapshot {
@@ -76,6 +89,11 @@ export interface FrameSnapshot {
   canvas: { width: number; height: number }
   timeMs: number
   fastMode: boolean
+  /** The diagram's animation switch: off = `animate` is not called and
+   *  time only moves when the engine redraws. */
+  animationsEnabled: boolean
+  /** Whether the engine shows its grid (the `grid` seam follows it). */
+  showGrid: boolean
   bg: string
   objects: SnapshotObject[]
   groups: SnapshotGroup[]
@@ -100,8 +118,9 @@ export interface Spec3dFloorArgs {
   dark: boolean
 }
 
-/** Messages host → worker. */
+/** Messages host → worker. `ping`: the watchdog's question; a hung theme cannot answer `pong`. */
 export type HostToWorker =
+  | { type: 'ping' }
   | { type: 'init'; canvas: OffscreenCanvas; code: string; sdkVersion: string }
   | { type: 'frame'; snapshot: FrameSnapshot }
   | { type: 'resize'; width: number; height: number; dpr: number }
@@ -116,9 +135,10 @@ export type HostToWorker =
 
 /** Messages worker → host. */
 export type WorkerToHost =
+  /** `seams`: the ones the theme REPLACES, whose base the engine must not draw. */
   | { type: 'ready'; seams: string[] }
   | { type: 'error'; message: string }
-  | { type: 'tick'; frame: number }
+  | { type: 'pong' }
   | { type: 'blocked'; api: string }
   | { type: 'thumbnail'; bitmap: ImageBitmap }
   | { type: 'ready3d'; hasObject3d: boolean; hasFloor3d: boolean }

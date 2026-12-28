@@ -17,6 +17,7 @@ import { X, Settings as SettingsIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useUIStore } from '../../stores/uiStore'
 import { cn } from '../../lib/utils'
+import { exitFade } from '../../lib/motion'
 import { SegmentedTabs } from '../ui/SegmentedTabs'
 import { ShareMainView } from './share/ShareMainView'
 import { ManageSharingView } from './share/ManageSharingView'
@@ -53,12 +54,12 @@ export function ShareModal() {
       : t('shareDialog.header.shareSubtitle')
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh]" onClick={() => setShareOpen(false)}>
+    <div ref={exitFade} className="ms-scrim fixed inset-0 z-50 flex items-start justify-center pt-[10vh]" onClick={() => setShareOpen(false)}>
       <div className="absolute inset-0 bg-modal-backdrop" />
 
       <div
         data-testid="share-modal"
-        className="relative w-full max-w-[640px] overflow-hidden rounded-xl border border-line bg-surface-100 shadow-xl"
+        className="ms-dialog relative w-full max-w-[640px] overflow-hidden rounded-xl border border-line bg-surface-100 shadow-xl"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"

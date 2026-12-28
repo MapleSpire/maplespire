@@ -4825,6 +4825,227 @@ function autoSizedInnerGroupIds(group, groups, isOnDiagram) {
 function isAutoSized(group) {
 	return !group.parentObjectId && group.autoSize !== false;
 }
+const ARROW_HALF_ANGLE = Math.PI / 6;
+14 * Math.cos(ARROW_HALF_ANGLE) - .6;
+function arrowheadPoints(x, y, angle, size = 14) {
+	return [
+		[x, y],
+		[x - size * Math.cos(angle - ARROW_HALF_ANGLE), y - size * Math.sin(angle - ARROW_HALF_ANGLE)],
+		[x - size * Math.cos(angle + ARROW_HALF_ANGLE), y - size * Math.sin(angle + ARROW_HALF_ANGLE)]
+	];
+}
+function arrowheadBox(x, y, angle) {
+	const points = arrowheadPoints(x, y, angle);
+	const xs = points.map(([px]) => px);
+	const ys = points.map(([, py]) => py);
+	const left = Math.min(...xs);
+	const top = Math.min(...ys);
+	return {
+		x: left,
+		y: top,
+		width: Math.max(...xs) - left,
+		height: Math.max(...ys) - top
+	};
+}
+function pointAt(s, t) {
+	const u = 1 - t;
+	const a = u * u * u;
+	const b = 3 * u * u * t;
+	const c = 3 * u * t * t;
+	const e = t * t * t;
+	return {
+		x: a * s.x0 + b * s.cp1x + c * s.cp2x + e * s.x1,
+		y: a * s.y0 + b * s.cp1y + c * s.cp2y + e * s.y1
+	};
+}
+function pathLength(segments, perSegment = 12) {
+	let length = 0;
+	for (const s of segments) {
+		let previous = pointAt(s, 0);
+		for (let i = 1; i <= perSegment; i++) {
+			const next = pointAt(s, i / perSegment);
+			length += Math.hypot(next.x - previous.x, next.y - previous.y);
+			previous = next;
+		}
+	}
+	return length;
+}
+const CLEARANCE$1 = 2;
+const MAGNET = 20;
+const VISIBLE_LINE = 40;
+const SLIDES = [
+	.5,
+	.42,
+	.58,
+	.34,
+	.66,
+	.26,
+	.74,
+	.18,
+	.82,
+	.12,
+	.88
+];
+const ON_LINE = SLIDES.map((t) => ({
+	t,
+	side: 0
+}));
+const BESIDE = SLIDES.flatMap((t) => [{
+	t,
+	side: 1
+}, {
+	t,
+	side: -1
+}]);
+[...ON_LINE, ...BESIDE];
+[...BESIDE, ...ON_LINE];
+function halfAcross(size, tangent) {
+	return (Math.abs(tangent.y) * size.width + Math.abs(tangent.x) * size.height) / 2;
+}
+function halfAlong(size, tangent) {
+	return (Math.abs(tangent.x) * size.width + Math.abs(tangent.y) * size.height) / 2;
+}
+function besideOffset(size, tangent) {
+	return halfAcross(size, tangent) + CLEARANCE$1;
+}
+function settleLabelOffset(offset, size, tangent) {
+	const half = halfAcross(size, tangent);
+	const asked = Math.abs(offset);
+	if (asked <= Math.min(half / 2, MAGNET)) return 0;
+	return Math.sign(offset) * Math.max(besideOffset(size, tangent), Math.min(40, asked));
+}
+function fitsOnLine(length, size, tangent) {
+	return length - 2 * halfAlong(size, tangent) >= VISIBLE_LINE;
+}
+const FACE_SHARE = .7;
+const SAME_LINE = 4;
+function connectionLanes(connections, endsOf) {
+	const pairs = new Map();
+	for (const c of connections) {
+		if (c.fromId === c.toId || (c.waypoints?.length ?? 0) > 0) continue;
+		const key = c.fromId < c.toId ? `${c.fromId}|${c.toId}` : `${c.toId}|${c.fromId}`;
+		const pair = pairs.get(key);
+		if (pair) pair.push(c);
+		else pairs.set(key, [c]);
+	}
+	const lanes = new Map();
+	for (const line of [...pairs.values()].flatMap((pair) => sharedLines(pair, endsOf))) {
+		if (line.length < 2) continue;
+		line.sort((a, b) => {
+			const aForward = a.fromId < a.toId;
+			if (aForward !== b.fromId < b.toId) return aForward ? -1 : 1;
+			return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+		});
+		line.forEach((c, i) => {
+			const step = i - (line.length - 1) / 2;
+			lanes.set(c.id, {
+				step: c.fromId < c.toId ? step : -step || 0,
+				count: line.length
+			});
+		});
+	}
+	return lanes;
+}
+function sharedLines(pair, endsOf) {
+	if (pair.length < 2) return [];
+	const anchors = (c) => {
+		const [from, to] = c.lockedToAnchors ? [c.fromAnchor ?? "*", c.toAnchor ?? "*"] : ["*", "*"];
+		return c.fromId < c.toId ? `${from}|${to}` : `${to}|${from}`;
+	};
+	const ends = new Map();
+	const endsFrom = (c) => {
+		if (!ends.has(c)) {
+			const own = endsOf?.(c) ?? null;
+			ends.set(c, own && c.fromId > c.toId ? {
+				from: own.to,
+				to: own.from
+			} : own);
+		}
+		return ends.get(c);
+	};
+	const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < SAME_LINE;
+	const onSameLine = (a, b) => {
+		if (anchors(a) === anchors(b)) return true;
+		const [one, other] = [endsFrom(a), endsFrom(b)];
+		return !!one && !!other && near(one.from, other.from) && near(one.to, other.to);
+	};
+	const lines = [];
+	for (const c of [...pair].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) {
+		const line = lines.find(([first]) => onSameLine(first, c));
+		if (line) line.push(c);
+		else lines.push([c]);
+	}
+	return lines;
+}
+const CORNER = 12;
+const LEVEL = 48;
+const alongFace = (end) => end.edge.face === "left" || end.edge.face === "right" ? end.height : end.width;
+function laneGap(count, source, target) {
+	const shorter = Math.max(0, Math.min(alongFace(source), alongFace(target)));
+	return Math.min(24, shorter * FACE_SHARE / Math.max(1, count - 1));
+}
+const OUTWARD = {
+	top: {
+		x: 0,
+		y: -1
+	},
+	bottom: {
+		x: 0,
+		y: 1
+	},
+	left: {
+		x: -1,
+		y: 0
+	},
+	right: {
+		x: 1,
+		y: 0
+	}
+};
+const isUpright = ({ edge }) => edge.face === "left" || edge.face === "right";
+const along = (end) => isUpright(end) ? end.edge.y : end.edge.x;
+function slide(end, lane, gap) {
+	const centre = isUpright(end) ? end.cy : end.cx;
+	const room = Math.max(0, alongFace(end) / 2 - CORNER - (lane.count - 1) / 2 * gap);
+	return {
+		least: centre - room - along(end),
+		most: centre + room - along(end)
+	};
+}
+const nearestToZero = ({ least, most }) => Math.max(least, Math.min(most, 0));
+function shifted({ edge }, side, lane, gap, at) {
+	const out = OUTWARD[edge.face];
+	const d = (side === "source" ? 1 : -1) * lane.step * gap;
+	return out.x !== 0 ? {
+		x: edge.x,
+		y: at + out.x * d
+	} : {
+		x: at - out.y * d,
+		y: edge.y
+	};
+}
+function laneEnds(source, target, lane) {
+	const gap = laneGap(lane.count, source, target);
+	const [a, b] = [slide(source, lane, gap), slide(target, lane, gap)];
+	let [from, to] = [nearestToZero(a), nearestToZero(b)];
+	const tilt = isUpright(source) === isUpright(target) ? Math.abs(along(source) - along(target)) : LEVEL;
+	if (tilt < LEVEL) {
+		const both = {
+			least: Math.max(a.least, b.least),
+			most: Math.min(a.most, b.most)
+		};
+		const missing = Math.max(0, both.least - both.most);
+		const into = Math.min(missing / 2, Math.max(0, CORNER - missing / 2));
+		const together = missing === 0 ? [nearestToZero(both), nearestToZero(both)] : a.least > b.most ? [a.least - into, b.most + into] : [a.most + into, b.least - into];
+		const share = 1 - tilt / LEVEL;
+		from += (together[0] - from) * share;
+		to += (together[1] - to) * share;
+	}
+	return {
+		from: shifted(source, "source", lane, gap, along(source) + from),
+		to: shifted(target, "target", lane, gap, along(target) + to)
+	};
+}
 // src/lib/layout/graph.ts
 function analyzeGraphComplexity(nodes, edges) {
 	const degree = new Map();
@@ -5440,6 +5661,7 @@ const LABEL_TS = [
 	.75
 ];
 const LABEL_OFFSETS = [
+	0,
 	12,
 	-12,
 	22,
@@ -5447,23 +5669,49 @@ const LABEL_OFFSETS = [
 	32,
 	-32
 ];
+const LABEL_OFFSETS_BESIDE = [
+	22,
+	-22,
+	32,
+	-32,
+	0
+];
 function placeLabels(items, nodeRects, avoid = []) {
 	const out = new Map();
 	const placed = [];
 	const sorted = [...items].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+	const arrows = sorted.flatMap(({ id, segments }) => {
+		const end = segments[segments.length - 1];
+		return end ? [{
+			id,
+			...arrowheadBox(end.x1, end.y1, Math.atan2(end.y1 - end.cp2y, end.x1 - end.cp2x))
+		}] : [];
+	});
 	for (const it of sorted) {
 		if (it.segments.length === 0 || !it.label) continue;
 		let bestPl = null;
 		let bestPenalty = Infinity;
 		let bestDev = Infinity;
+		const size = labelRect(it.id, {
+			x: 0,
+			y: 0
+		}, it.label);
+		const onLine = fitsOnLine(pathLength(it.segments), size, pathTangentAt(it.segments, .5));
 		for (let ti = 0; ti < LABEL_TS.length; ti++) {
 			const t = LABEL_TS[ti];
 			const pt = pathPointAt(it.segments, t);
 			const tan = pathTangentAt(it.segments, t);
 			const nx = -tan.y;
 			const ny = tan.x;
-			for (let oi = 0; oi < LABEL_OFFSETS.length; oi++) {
-				const off = LABEL_OFFSETS[oi];
+			const beside = Math.max(12, besideOffset(size, tan));
+			const offsets = onLine ? LABEL_OFFSETS : [
+				beside,
+				-beside,
+				...LABEL_OFFSETS_BESIDE
+			];
+			const side = it.outward && nx * it.outward.x + ny * it.outward.y < 0 ? -1 : 1;
+			for (let oi = 0; oi < offsets.length; oi++) {
+				const off = settleLabelOffset(side * offsets[oi], size, tan);
 				const c = {
 					x: pt.x + nx * off,
 					y: pt.y + ny * off
@@ -5475,12 +5723,15 @@ function placeLabels(items, nodeRects, avoid = []) {
 				for (const z of avoid) if (rectsOverlap(box, z)) penalty += 25;
 				const dev = ti + oi;
 				if (penalty < bestPenalty || penalty === bestPenalty && dev < bestDev) {
+					for (const a of arrows) if (rectsOverlap(box, a)) penalty += 25;
+				}
+				if (penalty < bestPenalty || penalty === bestPenalty && dev < bestDev) {
 					bestPenalty = penalty;
 					bestDev = dev;
 					bestPl = {
 						at: c,
 						t,
-						offset: off
+						offset: Math.max(-40, Math.min(40, off))
 					};
 				}
 			}
@@ -5522,6 +5773,23 @@ function makeRoomForLabels(boxes, edges, labelById) {
 const labelWidth = (label) => Math.max(...label.split("\n").map((line) => line.length)) * 5.5 + 16;
 const LABEL_HEIGHT = 20;
 const LABEL_CLEARANCE = 6;
+function laneSegments(from, to, edge, lane) {
+	const ends = resolveEndpoints(from, to, edge);
+	const at = laneEnds({
+		edge: ends.fromEdge,
+		cx: from.x + from.width / 2,
+		cy: from.y + from.height / 2,
+		width: from.width,
+		height: from.height
+	}, {
+		edge: ends.toEdge,
+		cx: to.x + to.width / 2,
+		cy: to.y + to.height / 2,
+		width: to.width,
+		height: to.height
+	}, lane);
+	return buildSegments(edgePoint(from, at.from), edgePoint(to, at.to), [], edge.shape ?? "curved");
+}
 function measureLaidOut(objectBoxes, edges, labelById, boundaries = []) {
 	const rects = [];
 	for (const [id, b] of objectBoxes) rects.push({
@@ -5533,6 +5801,16 @@ function measureLaidOut(objectBoxes, edges, labelById, boundaries = []) {
 	});
 	const edgeGeoms = [];
 	const labelItems = [];
+	const lanes = connectionLanes(edges.filter((e) => e.real), (e) => {
+		const from = objectBoxes.get(e.fromId);
+		const to = objectBoxes.get(e.toId);
+		if (!from || !to) return null;
+		const { fromEdge, toEdge } = resolveEndpoints(from, to, e);
+		return {
+			from: fromEdge,
+			to: toEdge
+		};
+	});
 	for (const e of edges) {
 		const fromBox = objectBoxes.get(e.fromId);
 		const toBox = objectBoxes.get(e.toId);
@@ -5552,7 +5830,20 @@ function measureLaidOut(objectBoxes, edges, labelById, boundaries = []) {
 			points: geom.polyline,
 			label
 		});
-		if (label) labelItems.push({
+		const lane = lanes.get(e.id);
+		if (label && lane) {
+			const segments = laneSegments(fromBox, toBox, e, lane);
+			const [own, alone] = [segments[0], geom.segments[0]];
+			labelItems.push({
+				id: e.id,
+				segments,
+				label,
+				outward: {
+					x: own.x0 - alone.x0,
+					y: own.y0 - alone.y0
+				}
+			});
+		} else if (label) labelItems.push({
 			id: e.id,
 			segments: geom.segments,
 			label

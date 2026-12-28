@@ -18,8 +18,8 @@
  * then teardown. The shape is `scripts/compat-n-1.mjs`'s:
  *
  *  1. a FRESH Postgres container `ui-epochs-pg-<port>` (removed after);
- *  2. a SHARDED workspace (an epoch needs a ModelMeta; the boot demo is a
- *     monolith): one server boot for the schema, then `dev-boot.mjs
+ *  2. a SHARDED workspace larger than the boot demo (an epoch needs a
+ *     ModelMeta): one server boot for the schema, then `dev-boot.mjs
  *     --reseed`'s wipe + `seed-workspace.ts real` with the server DOWN;
  *  3. this checkout's sync server (`tsx src/index.ts`, AUTH off, the read
  *     model on, epochs ON with a 1-day period — so the FIRST roll is due on

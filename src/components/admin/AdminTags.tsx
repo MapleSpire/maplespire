@@ -52,6 +52,7 @@ import { TagCatalogPicker } from '../tags/TagCatalogPicker'
 import { TagGroupCatalogPicker } from '../tags/TagGroupCatalogPicker'
 import { Button } from '../ui/button'
 import { Modal } from '../ui/modal'
+import { SegmentedTabs } from '../ui/SegmentedTabs'
 import { EmptyState, InlineError } from './shared'
 import { TagGovernanceDetails } from './TagGovernanceDetails'
 import { getReadModelHealth, type OrgReadModelHealth, type ReadModelWorkspaceStatus } from '../../lib/orgAdmin/api'
@@ -457,18 +458,16 @@ export function AdminTags() {
         </div>
       </div>
 
-      <div className="mb-3 flex items-center gap-1 rounded-lg bg-surface-200 p-1 self-start">
-        {(['tags', 'groups'] as const).map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            onClick={() => setView(tab)}
-            className={`h-7 rounded-md px-3 text-[11px] font-semibold transition-colors ${view === tab ? 'bg-surface-100 text-fg shadow-xs' : 'text-fg-secondary hover:text-fg'}`}
-          >
-            {tab === 'tags' ? t('admin.tags.tagsTab') : t('admin.tags.groupsTab')}
-          </button>
-        ))}
-      </div>
+      <SegmentedTabs
+        size="sm"
+        className="mb-3 w-[260px]"
+        tabs={[
+          { id: 'tags', label: t('admin.tags.tagsTab') },
+          { id: 'groups', label: t('admin.tags.groupsTab') },
+        ]}
+        value={view}
+        onChange={setView}
+      />
 
       <div className="mb-3 grid grid-cols-[minmax(240px,1fr)_180px_220px] gap-2">
         <label className="relative">

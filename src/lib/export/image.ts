@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { pathBounds } from '../../canvas/connectionStroke'
 import { CanvasEngine } from '../../canvas/engine/CanvasEngine'
 import { useSkinStore } from '../../stores/skinStore'
 import type { C4Object, Connection, Diagram, Flow, Group, Tag } from '../../types'
@@ -104,7 +105,7 @@ function resolveExportSkin(scene: DiagramScene, theme: ImageTheme): SkinConfig {
   return useSkinStore.getState().getResolvedSkin(scene.diagram.skinId, theme)
 }
 
-/** Content bounds: objects plus computed group boxes (world coordinates). */
+/** Content bounds: objects, computed group boxes, connections and their labels (world coordinates). */
 function contentBounds(engine: CanvasEngine, scene: DiagramScene) {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
   const include = (x: number, y: number, w: number, h: number) => {
@@ -114,6 +115,13 @@ function contentBounds(engine: CanvasEngine, scene: DiagramScene) {
   for (const o of scene.objects) include(o.position.x, o.position.y, o.size.width, o.size.height)
   for (const g of scene.groups) {
     const b = engine.getGroupBounds(g)
+    if (b) include(b.x, b.y, b.width, b.height)
+  }
+  // Only the connections that are drawn; a bend, or a label beside its line, can be the outermost thing.
+  for (const { id, segments } of engine.getExportConnectionGeometries()) {
+    const line = pathBounds(segments)
+    include(line.x, line.y, line.width, line.height)
+    const b = engine.getConnectionLabelBounds(id)
     if (b) include(b.x, b.y, b.width, b.height)
   }
   if (!Number.isFinite(minX)) return { x: 0, y: 0, width: 400, height: 300 }

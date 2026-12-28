@@ -56,6 +56,8 @@ import {
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { cn } from '../../lib/utils'
+import { confirmAction } from '../../lib/confirm'
+import { exitPop } from '../../lib/motion'
 import { ShapeIconPickerModal } from '../icon-picker/ShapeIconPickerModal'
 import { TechnologyPickerModal } from '../technologies/TechnologyPickerModal'
 import { TechnologyShapeWarning } from '../technologies/TechnologyShapeWarning'
@@ -67,9 +69,11 @@ import { useUIStore } from '../../stores/uiStore'
 import { useModelStore, getDiagramIndex } from '../../stores/modelStore'
 import { parentLookup, resolveObjectScope } from '../../lib/diagrams/objectScope'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
+import { useOpeningLock } from '../common/openingLock'
 import { getModelQuery } from '../../lib/modelQuery'
 import { projectDecisionRecordPage, seedObjectForEdit, seedConnectionForEdit } from '../../lib/automerge/bridge'
 import { useModelIndexVersion } from '../../lib/modelQuery/indexSync'
+import { isWorkspaceSummaryActive } from '../../lib/modelQuery/summaryTier'
 import { PresenceAvatarStack } from '../presence/PresenceAvatarStack'
 import { orderedTagIds } from '../../lib/tags/assignments'
 import { assignOwner, orderedOwnerAssignments, removeOwner } from '../../lib/owners'
@@ -81,7 +85,7 @@ import {
 } from '../../lib/objectDescription'
 import { useSkinStore } from '../../stores/skinStore'
 import { useThemeStore, type ResolvedTheme } from '../../stores/themeStore'
-import { getSkinById, getAllSkins } from '../../skins/registry'
+import { getThemes, themeSkin } from '../../themes/registry'
 import type { SkinConfig } from '../../skins/types'
 import type { C4Object, Connection, DecisionRecord, TagSnapshot, TechnologyRole, TechnologyUsage, ConnectionHighlightStyle, ConnectionShape, Group, ShapeType, ObjectLinkValue, ObjectScope } from '../../types'
 import { fetchLinkMetadataTitle } from '../../lib/linkMetadata'
@@ -126,6 +130,40 @@ function propertyTabs(t: TFunction) {
   ]
 }
 
+type TechnologyChanges = Pick<C4Object, 'technologyUsages' | 'technologyUsageOrder' | 'icon' | 'iconAssignment'>
+
+/** Remove a technology from one shape, asking first when it supplies the icon the
+ *  user chose. `reread` gives the shape as it is once the question is answered:
+ *  a collaborator may have edited it meanwhile. */
+async function dropTechnology<E extends C4Object | Group>(
+  t: TFunction,
+  shape: E,
+  usageId: string,
+  reread: () => E | undefined,
+  apply: (changes: TechnologyChanges) => void,
+): Promise<void> {
+  let next = removeTechnologyUsage(shape, usageId)
+  if (next.blocked) {
+    const accepted = await confirmAction({
+      message: t('layoutNav.rightSidebar.removeExplicitIconTechnology', {
+        defaultValue: 'This technology supplies the icon explicitly selected for this shape. Remove the technology and clear the icon?',
+        technology: shape.technologyUsages?.[usageId]?.snapshot.name ?? '',
+      }),
+      tone: 'danger',
+    })
+    const now = accepted ? reread() : undefined
+    if (!now) return
+    next = removeTechnologyUsage(now, usageId, { allowExplicitIconRemoval: true })
+  }
+  if (next.blocked) return
+  apply({
+    technologyUsages: next.technologyUsages,
+    technologyUsageOrder: next.technologyUsageOrder,
+    icon: next.icon,
+    iconAssignment: next.iconAssignment,
+  })
+}
+
 /** The design's "Type" value chip (Properties panel, line 284): a small
  *  rounded-md, normal-case, 11px/600 badge on surface-200 — NOT the uppercase
  *  status pill. Used for both the object type and a group's "Group". */
@@ -137,26 +175,18 @@ function ScopeToggle({ value, disabled, testId, onChange }: {
 }) {
   const { t } = useTranslation()
   return (
-    <div className="inline-flex rounded-lg border border-line overflow-hidden" data-testid={testId}>
-      {(['internal', 'external'] as const).map((scope, i) => (
-        <button
-          key={scope}
-          type="button"
-          aria-pressed={value === scope}
-          onClick={() => !disabled && onChange(scope)}
-          disabled={disabled}
-          className={cn(
-            'px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors disabled:opacity-50',
-            i > 0 && 'border-l border-line',
-            value === scope
-              ? 'bg-accent-subtle text-accent'
-              : 'bg-surface-100 text-fg-subtle hover:text-fg-secondary'
-          )}
-        >
-          {scope === 'internal' ? t('layoutNav.rightSidebar.scope.internal') : t('layoutNav.rightSidebar.scope.external')}
-        </button>
-      ))}
-    </div>
+    <SegmentedTabs
+      size="sm"
+      semantics="choice"
+      data-testid={testId}
+      disabled={disabled}
+      tabs={[
+        { id: 'internal', label: t('layoutNav.rightSidebar.scope.internal') },
+        { id: 'external', label: t('layoutNav.rightSidebar.scope.external') },
+      ]}
+      value={value}
+      onChange={onChange}
+    />
   )
 }
 
@@ -427,6 +457,8 @@ export function RightSidebar() {
   return (
     <aside
       data-testid="workspace-right-sidebar"
+      // Its fields write into the model at each keystroke (`lib/version/unsavedText.ts`).
+      data-saves-while-typing
       className="w-[312px] h-full bg-surface-100 flex flex-col shrink-0 z-10 border border-line rounded-[20px] elevation-xl overflow-hidden"
     >
       {currentView === 'diagram' && (
@@ -667,24 +699,11 @@ export function RightSidebar() {
                     [usage.id]: usage,
                   },
                 })}
-                onRemove={(usageId) => {
-                  let next = removeTechnologyUsage(selectedGroup, usageId)
-                  if (next.blocked) {
-                    const source = selectedGroup.technologyUsages?.[usageId]
-                    if (!window.confirm(t('layoutNav.rightSidebar.removeExplicitIconTechnology', {
-                      defaultValue: 'This technology supplies the icon explicitly selected for this shape. Remove the technology and clear the icon?',
-                      technology: source?.snapshot.name ?? '',
-                    }))) return
-                    next = removeTechnologyUsage(selectedGroup, usageId, { allowExplicitIconRemoval: true })
-                  }
-                  if (next.blocked) return
-                  updateGroup(selectedGroup.id, {
-                    technologyUsages: next.technologyUsages,
-                    technologyUsageOrder: next.technologyUsageOrder,
-                    icon: next.icon,
-                    iconAssignment: next.iconAssignment,
-                  })
-                }}
+                onRemove={(usageId) => dropTechnology(
+                  t, selectedGroup, usageId,
+                  () => useModelStore.getState().groups.find((g) => g.id === selectedGroup.id),
+                  (changes) => updateGroup(selectedGroup.id, changes),
+                )}
                 onOrderChange={(technologyUsageOrder) => updateGroup(selectedGroup.id, { technologyUsageOrder })}
                 onPick={(usageId, trigger) => {
                   technologyPickerTriggerRef.current = trigger
@@ -937,27 +956,19 @@ export function RightSidebar() {
                   straight: t('layoutNav.rightSidebar.shape.straight'),
                 }
                 return (
-                  <div className="inline-flex rounded-md border border-line overflow-hidden">
-                    {(['curved', 'straight'] as const).map((shape, i) => (
-                      <button
-                        key={shape}
-                        data-testid={`connection-shape-${shape}`}
-                        onClick={() =>
-                          !isReadonly && updateConnection(selectedConnection.id, { shape })
-                        }
-                        disabled={isReadonly}
-                        className={cn(
-                          'px-2.5 py-0.5 text-[11px] capitalize transition-colors disabled:opacity-50',
-                          i > 0 && 'border-l border-line',
-                          effectiveShape === shape
-                            ? 'bg-accent-subtle text-accent font-medium'
-                            : 'bg-surface-100 text-fg-subtle hover:text-fg-secondary'
-                        )}
-                      >
-                        {shapeLabels[shape]}
-                      </button>
-                    ))}
-                  </div>
+                  <SegmentedTabs
+                    size="sm"
+                    semantics="choice"
+                    aria-label={t('layoutNav.rightSidebar.field.shape')}
+                    disabled={isReadonly}
+                    tabs={(['curved', 'straight'] as const).map((shape) => ({
+                      id: shape,
+                      label: shapeLabels[shape],
+                      testid: `connection-shape-${shape}`,
+                    }))}
+                    value={effectiveShape}
+                    onChange={(shape) => updateConnection(selectedConnection.id, { shape })}
+                  />
                 )
               })()}
             </FieldRow>}
@@ -975,22 +986,16 @@ export function RightSidebar() {
                   { value: 'dotted', dash: '1.5 3' },
                 ]
                 return (
-                  <div className="inline-flex rounded-md border border-line overflow-hidden">
-                    {options.map((opt, i) => (
-                      <button
-                        key={opt.value}
-                        title={lineLabels[opt.value]}
-                        data-testid={`connection-line-${opt.value}`}
-                        onClick={() => !isReadonly && updateConnection(selectedConnection.id, { type: opt.value })}
-                        disabled={isReadonly}
-                        className={cn(
-                          'flex items-center justify-center px-2 py-1 transition-colors disabled:opacity-50',
-                          i > 0 && 'border-l border-line',
-                          lineStyle === opt.value
-                            ? 'bg-accent-subtle text-accent'
-                            : 'bg-surface-100 text-fg-subtle hover:text-fg-secondary'
-                        )}
-                      >
+                  <SegmentedTabs
+                    size="sm"
+                    semantics="choice"
+                    aria-label={t('layoutNav.rightSidebar.field.line')}
+                    disabled={isReadonly}
+                    tabs={options.map((opt) => ({
+                      id: opt.value,
+                      title: lineLabels[opt.value],
+                      testid: `connection-line-${opt.value}`,
+                      icon: (
                         <svg width="22" height="8" viewBox="0 0 22 8" aria-hidden="true">
                           <line
                             x1="1"
@@ -1003,9 +1008,11 @@ export function RightSidebar() {
                             strokeLinecap={opt.value === 'dotted' ? 'round' : 'butt'}
                           />
                         </svg>
-                      </button>
-                    ))}
-                  </div>
+                      ),
+                    }))}
+                    value={lineStyle}
+                    onChange={(type) => updateConnection(selectedConnection.id, { type })}
+                  />
                 )
               })()}
             </FieldRow>
@@ -1253,7 +1260,7 @@ export function RightSidebar() {
                 {/* Core fields */}
                 <div className="space-y-2.5">
                   <FieldRow label={t('layoutNav.rightSidebar.field.type')}>
-                    <TypeBadge>{selected.type}</TypeBadge>
+                    <TypeBadge>{t(`dataViewsB.view.types.${selected.type}`)}</TypeBadge>
                   </FieldRow>
                   <FieldRow label={t('layoutNav.rightSidebar.field.icon')}>
                     <button
@@ -1277,7 +1284,7 @@ export function RightSidebar() {
                   </FieldRow>
                   {selectedScope && currentDiagram && (
                     <FieldRow label={t('layoutNav.rightSidebar.field.scopeOnDiagram')}>
-                      <div className="flex flex-col items-start gap-1">
+                      <div className="flex flex-col items-end gap-1">
                         <ScopeToggle
                           value={selectedScope.scope}
                           disabled={isReadonly}
@@ -1400,24 +1407,11 @@ export function RightSidebar() {
                             [usage.id]: usage,
                           },
                         })}
-                        onRemove={(usageId) => {
-                          let next = removeTechnologyUsage(selected, usageId)
-                          if (next.blocked) {
-                            const source = selected.technologyUsages?.[usageId]
-                            if (!window.confirm(t('layoutNav.rightSidebar.removeExplicitIconTechnology', {
-                              defaultValue: 'This technology supplies the icon explicitly selected for this shape. Remove the technology and clear the icon?',
-                              technology: source?.snapshot.name ?? '',
-                            }))) return
-                            next = removeTechnologyUsage(selected, usageId, { allowExplicitIconRemoval: true })
-                          }
-                          if (next.blocked) return
-                          updateObject(selected.id, {
-                            technologyUsages: next.technologyUsages,
-                            technologyUsageOrder: next.technologyUsageOrder,
-                            icon: next.icon,
-                            iconAssignment: next.iconAssignment,
-                          })
-                        }}
+                        onRemove={(usageId) => dropTechnology(
+                          t, selected, usageId,
+                          () => useModelStore.getState().objects.find((o) => o.id === selected.id),
+                          (changes) => updateObject(selected.id, changes),
+                        )}
                         onOrderChange={(technologyUsageOrder) => updateObject(selected.id, { technologyUsageOrder })}
                         onPick={(usageId, trigger) => {
                           technologyPickerTriggerRef.current = trigger
@@ -1715,7 +1709,7 @@ function GroupColorPicker({
         <span className="text-[12px] text-fg-secondary">{label}</span>
       </button>
       {open && (
-        <div className="absolute right-0 top-full mt-1 bg-surface-100 border border-line rounded-lg shadow-lg p-3 z-20 w-[236px] space-y-3">
+        <div ref={exitPop} className="ms-pop absolute right-0 top-full mt-1 bg-surface-100 border border-line rounded-lg shadow-lg p-3 z-20 w-[236px] space-y-3">
           {/* Live preview — resolved fill + border */}
           <div className="rounded-md bg-surface-50 p-2">
             <div className="h-12 rounded-md" style={previewStyle} />
@@ -1939,7 +1933,7 @@ function StatusPicker({
         </Badge>
       </button>
       {open && (
-        <div className="absolute right-0 top-full mt-1 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[140px] z-20">
+        <div ref={exitPop} className="ms-pop absolute right-0 top-full mt-1 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[140px] z-20">
           {STATUS_OPTIONS.map((o) => (
             <button
               key={o.value}
@@ -2023,7 +2017,7 @@ function MembershipEditor({
             {t('layoutNav.rightSidebar.add')}
           </button>
           {open && (
-            <div className="absolute right-0 top-full mt-1 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[140px] max-h-[200px] overflow-y-auto z-20">
+            <div ref={exitPop} className="ms-pop absolute right-0 top-full mt-1 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[140px] max-h-[200px] overflow-y-auto z-20">
               {available.map((g) => (
                 <button
                   key={g.id}
@@ -2079,7 +2073,7 @@ function AddMemberDropdown({
         {t('layoutNav.rightSidebar.addMember')}
       </button>
       {open && (
-        <div className="absolute left-0 top-full mt-1 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[160px] max-h-[220px] overflow-y-auto z-20">
+        <div ref={exitPop} className="ms-pop absolute left-0 top-full mt-1 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[160px] max-h-[220px] overflow-y-auto z-20">
           {candidates.map((o) => {
             const Icon = typeIcons[o.type] || Box
             return (
@@ -2701,10 +2695,10 @@ import { TechIconBadge } from '../shared/TechIconBadge'
 
 /** Thin wrapper over the ui/Switch primitive (one switch spec app-wide) that
  * keeps row-click isolation — these toggles live inside clickable rows. */
-function ToggleSwitch({ checked, onChange }: { checked: boolean; onChange: () => void }) {
+function ToggleSwitch({ checked, onChange, disabled }: { checked: boolean; onChange: () => void; disabled?: boolean }) {
   return (
     <span className="inline-flex shrink-0" onClick={(e) => e.stopPropagation()}>
-      <Switch checked={checked} onCheckedChange={onChange} />
+      <Switch checked={checked} onCheckedChange={onChange} disabled={disabled} />
     </span>
   )
 }
@@ -2865,7 +2859,7 @@ function ConnectionsPanel({ selected, readonly }: { selected: C4Object; readonly
                 <ChevronDown className={cn('w-3 h-3 transition-transform', filterOpen && 'rotate-180')} />
               </button>
               {filterOpen && (
-                <div className="absolute right-0 top-full mt-1 bg-surface-100 border border-line rounded-md shadow-lg py-1 min-w-[120px] z-10">
+                <div ref={exitPop} className="ms-pop absolute right-0 top-full mt-1 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[120px] z-10">
                   <button
                     onClick={() => { setFilter('all'); setFilterOpen(false) }}
                     className={cn(
@@ -2911,7 +2905,7 @@ function ConnectionsPanel({ selected, readonly }: { selected: C4Object; readonly
                 <ChevronDown className={cn('w-3 h-3 transition-transform', kindFilterOpen && 'rotate-180')} />
               </button>
               {kindFilterOpen && (
-                <div className="absolute right-0 top-full mt-1 bg-surface-100 border border-line rounded-md shadow-lg py-1 min-w-[120px] z-10">
+                <div ref={exitPop} className="ms-pop absolute right-0 top-full mt-1 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[120px] z-10">
                   <button
                     onClick={() => { setKindFilter('all'); setKindFilterOpen(false) }}
                     className={cn(
@@ -3222,7 +3216,17 @@ function DiagramSettingsPanel() {
   const currentDiagram = useModelStore((s) => s.getCurrentDiagram())
   const rawUpdateDiagram = useModelStore((s) => s.updateDiagram)
   const workspaceReadOnly = useModelStore((s) => s.workspaceReadOnly)
+  // A name typed before the opening ends is written over a colleague's newer
+  // one.
+  const { locked: openingLocked, hint: openingHint } = useOpeningLock()
   const domains = useModelStore((s) => s.domains)
+  // These settings live in the diagram's own document: until it is there they
+  // show nothing it holds, and a choice would have nowhere to go. The name is
+  // in the registry too, and a summary workspace keeps the choice until the
+  // document arrives (`owedDiagramDocEdits`).
+  const editReady = useAutomergeStatus((s) => s.editReady)
+  // Nor before the workspace is open, summary or not.
+  const settingsLocked = openingLocked || (!editReady && !isWorkspaceSummaryActive())
   // Diagram settings live in the shared doc — a workspace viewer can't change
   // them (the server would drop the write; don't pretend otherwise).
   const updateDiagram: typeof rawUpdateDiagram = (id, data) => {
@@ -3287,7 +3291,8 @@ function DiagramSettingsPanel() {
               value={currentDiagram.name}
               onChange={(e) => updateDiagram(currentDiagram.id, { name: e.target.value.slice(0, 120) })}
               maxLength={120}
-              disabled={readonly}
+              disabled={readonly || openingLocked}
+              title={openingHint}
               className="w-full px-3 py-1.5 text-[13px] text-fg bg-surface-100 border border-line rounded-md focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent disabled:opacity-50"
             />
           </div>
@@ -3296,7 +3301,7 @@ function DiagramSettingsPanel() {
             <select
               value={currentDiagram.domainId || ''}
               onChange={(e) => updateDiagram(currentDiagram.id, { domainId: e.target.value || undefined })}
-              disabled={readonly}
+              disabled={readonly || settingsLocked}
               className="w-full px-3 py-1.5 text-[12px] bg-surface-100 border border-line rounded-md focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent disabled:opacity-50"
             >
               <option value="">{t('layoutNav.rightSidebar.noneOptionDash')}</option>
@@ -3340,7 +3345,7 @@ function DiagramSettingsPanel() {
               <h3 className="text-[13px] font-medium text-fg">{t('layoutNav.rightSidebar.diagramSettings.connectionAnimations')}</h3>
               <p className="text-[11px] text-fg-subtle">{t('layoutNav.rightSidebar.diagramSettings.animateHighlighted')}</p>
             </div>
-            <ToggleSwitch checked={animationsEnabled} onChange={() => setAnimationsEnabled(!animationsEnabled)} />
+            <ToggleSwitch checked={animationsEnabled} onChange={() => setAnimationsEnabled(!animationsEnabled)} disabled={settingsLocked} />
           </div>
         </div>
 
@@ -3351,7 +3356,7 @@ function DiagramSettingsPanel() {
               <h3 className="text-[13px] font-medium text-fg">{t('layoutNav.rightSidebar.diagramSettings.readOnlyMode')}</h3>
               <p className="text-[11px] text-fg-subtle">{t('layoutNav.rightSidebar.diagramSettings.preventAccidentalEdits')}</p>
             </div>
-            <ToggleSwitch checked={readonly} onChange={() => setReadonly(!readonly)} />
+            <ToggleSwitch checked={readonly} onChange={() => setReadonly(!readonly)} disabled={settingsLocked} />
           </div>
         </div>
 
@@ -3363,25 +3368,18 @@ function DiagramSettingsPanel() {
           <p className="text-[11px] text-fg-subtle -mt-1">
             {t('layoutNav.rightSidebar.diagramSettings.defaultShapeHint')}
           </p>
-          <div className="inline-flex w-full rounded-md border border-line overflow-hidden">
-            {(['auto', 'curved', 'straight'] as const).map((shape, i) => (
-              <button
-                key={shape}
-                aria-pressed={defaultConnectionShape === shape}
-                onClick={() => setDefaultConnectionShape(shape === 'auto' ? undefined : shape)}
-                disabled={readonly}
-                className={cn(
-                  'flex-1 px-2.5 py-1.5 text-[12px] capitalize transition-colors disabled:opacity-50',
-                  i > 0 && 'border-l border-line',
-                  defaultConnectionShape === shape
-                    ? 'bg-accent-subtle text-accent font-medium'
-                    : 'bg-surface-100 text-fg-muted hover:text-fg-secondary'
-                )}
-              >
-                {t(`layoutNav.rightSidebar.shape.${shape}`)}
-              </button>
-            ))}
-          </div>
+          <SegmentedTabs
+            size="sm"
+            semantics="choice"
+            aria-label={t('layoutNav.rightSidebar.diagramSettings.defaultConnectionShape')}
+            disabled={readonly || settingsLocked}
+            tabs={(['auto', 'curved', 'straight'] as const).map((shape) => ({
+              id: shape,
+              label: t(`layoutNav.rightSidebar.shape.${shape}`),
+            }))}
+            value={defaultConnectionShape}
+            onChange={(shape) => setDefaultConnectionShape(shape === 'auto' ? undefined : shape)}
+          />
         </div>
 
         {/* Diagram Skin Selector */}
@@ -3393,11 +3391,12 @@ function DiagramSettingsPanel() {
             data-testid="diagram-skin-select"
             value={currentDiagram?.skinId ?? ''}
             onChange={(e) => setDiagramSkin(e.target.value || undefined)}
-            disabled={readonly}
+            disabled={readonly || settingsLocked}
             className="w-full px-3 py-1.5 text-[12px] bg-surface-100 border border-line rounded-md focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent disabled:opacity-50"
           >
-            <option value="">{t('layoutNav.rightSidebar.diagramSettings.defaultSkinOption', { name: getSkinById(defaultSkinId)?.name ?? t('layoutNav.rightSidebar.diagramSettings.cleanSkinFallback') })}</option>
-            {getAllSkins()
+            <option value="">{t('layoutNav.rightSidebar.diagramSettings.defaultSkinOption', { name: themeSkin(defaultSkinId, 'light').name })}</option>
+            {getThemes()
+              .map((theme) => theme.light)
               .filter((skin) => skin.id !== defaultSkinId)
               .map((skin) => (
                 <option key={skin.id} value={skin.id}>
@@ -3408,7 +3407,8 @@ function DiagramSettingsPanel() {
           {currentDiagram?.skinId && (
             <button
               onClick={() => setDiagramSkin(undefined)}
-              className="text-[11px] text-accent hover:underline"
+              disabled={settingsLocked}
+              className="text-[11px] text-accent hover:underline disabled:opacity-50"
             >
               {t('layoutNav.rightSidebar.diagramSettings.resetToDefault')}
             </button>
@@ -3430,8 +3430,9 @@ function DiagramSettingsPanel() {
                     key={option.value}
                     data-testid={`anim-style-${option.value}`}
                     onClick={() => setHighlightStyle(option.value)}
+                    disabled={settingsLocked}
                     className={cn(
-                      'flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition-all',
+                      'flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition-all disabled:opacity-50',
                       isActive
                         ? 'border-accent bg-accent-subtle ring-1 ring-accent'
                         : 'border-line bg-surface-100 hover:bg-surface-50'
@@ -3554,21 +3555,24 @@ function MultiSelectPanel({
    * partial success still counts as applied" is the same rule copy-style
    * follows: one shape that cannot take the change must not veto the rest.
    */
-  const removeTechnologyEverywhere = (technologyId: string, name: string) => {
+  const removeTechnologyEverywhere = async (technologyId: string, name: string) => {
     const first = planBulkTechnologyRemove(objects, technologyId)
     if (first.blockedIds.length === 0) {
       updateEntitiesBatch({ objects: first.updates })
       return
     }
-    if (!window.confirm(t('layoutNav.rightSidebar.removeTechnologyIconConflict', {
-      technology: name,
-      count: first.blockedIds.length,
-    }))) {
-      updateEntitiesBatch({ objects: first.updates })
-      return
-    }
-    const forced = planBulkTechnologyRemove(objects, technologyId, { allowExplicitIconRemoval: true })
-    updateEntitiesBatch({ objects: forced.updates })
+    const asked = new Set(objects.map((o) => o.id))
+    const accepted = await confirmAction({
+      message: t('layoutNav.rightSidebar.removeTechnologyIconConflict', {
+        technology: name,
+        count: first.blockedIds.length,
+      }),
+      tone: 'danger',
+    })
+    // Planned again on the shapes as they are now, not as they were when asked.
+    const now = useModelStore.getState().objects.filter((o) => asked.has(o.id))
+    const plan = planBulkTechnologyRemove(now, technologyId, { allowExplicitIconRemoval: accepted })
+    updateEntitiesBatch({ objects: plan.updates })
   }
 
   return (

@@ -29,6 +29,7 @@ import { ensureReadModelSchema } from './readModel/schema.js'
 import { awaitAdoptStamps, startReadModelProjector } from './readModel/projectorService.js'
 import type { OrdinaryHeadRotationConfig } from './readModel/ordinaryHeadRotation.js'
 import { readOrdinaryHeadRetirement } from './readModel/ordinaryHeadForwarding.js'
+import { ORDINARY_FOLD_SOURCES_FIELD } from './readModel/ordinaryChainFold.js'
 import type { WorkspaceKey } from './readModel/projector.js'
 
 /**
@@ -702,6 +703,100 @@ suite('G4-16c — a retired ordinary head through a real destructive GC pass (Po
     await destructiveGc()
     await expectSwept(ws.repo, product)
   }, 60_000)
+
+  /** A real fold whose write fence is taken over around its product's
+   * REAL claim (`WorkspaceDocIndex`, not the seam's INSERT): committed before
+   * the build reads the fence (`before-check`), or after that read and before
+   * the claim's INSERT (`after-check`). */
+  async function fenceLostAroundRealClaim(moment: 'before-check' | 'after-check') {
+    process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
+    const ws = await workspace(res.repo(storageRepo()))
+    let product: string | null = null
+    let fenceMoves = 0
+    let claimInserts = 0
+    const moveFence = async () => {
+      const moved = await db.pool.query(
+        `UPDATE read_model_projection_state SET write_fence = 'someone-else' WHERE landscape_id = $1 AND version_id = $2`,
+        [WS.landscapeId, WS.versionId])
+      fenceMoves += moved.rowCount ?? 0
+    }
+    const create = ws.repo.create.bind(ws.repo) as (...args: unknown[]) => DocHandle<unknown>
+    vi.spyOn(ws.repo, 'create').mockImplementation(((...args: unknown[]) => {
+      const handle = create(...args)
+      if (ORDINARY_FOLD_SOURCES_FIELD in (args[0] as object)) product = String(handle.documentId)
+      return handle
+    }) as unknown as typeof ws.repo.create)
+    const flush = ws.repo.flush.bind(ws.repo)
+    vi.spyOn(ws.repo, 'flush').mockImplementation(async (documentIds) => {
+      await flush(documentIds)
+      if (moment === 'before-check' && fenceMoves === 0 && product && documentIds?.map(String).includes(product)) await moveFence()
+    })
+    const claimPool = new Proxy(db.pool, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target) as unknown
+        if (typeof value !== 'function') return value
+        if (prop !== 'query') return (value as (...a: unknown[]) => unknown).bind(target)
+        return async (...args: unknown[]) => {
+          const ids = (args[1] as unknown[] | undefined)?.[0]
+          if (String(args[0]).includes('INSERT INTO automerge_document_workspace')
+            && Array.isArray(ids) && product && ids.includes(product)) {
+            claimInserts += 1
+            if (moment === 'after-check') await moveFence()
+          }
+          return (target.query as unknown as (...a: unknown[]) => unknown)(...args)
+        }
+      },
+    }) as IsolatedSchemaDb['pool']
+    // Its constructor installs the production registration over the seam's.
+    new WorkspaceDocIndex(ws.repo, claimPool)
+    const stop = res.stop(await startProjector(ws, true))
+    const sources = [docId(await fillAndRotate(ws, 'h0')), docId(await fillAndRotate(ws, 'h1'))]
+    const authorityLost = () => log.events('read_model.ordinary_chain_fold_pass')
+      .some((line) => line.outcome === 'authority-lost')
+    expect(await until(authorityLost, Boolean, 30_000)).toBe(true)
+    expect(fenceMoves).toBe(1) // witness
+    stop()
+    await settle()
+    // Whatever the claim did, the fold did not happen: no record, no listing,
+    // and both sources are still listed and still `retired`.
+    expect((await db.pool.query('SELECT 1 FROM read_model_ordinary_chain_folds')).rowCount).toBe(0)
+    const listed = ws.meta.doc()!.editsObjectShardUrls.map(docId)
+    expect(listed).not.toContain(product)
+    for (const id of sources) {
+      expect(listed).toContain(id)
+      expect(await readOrdinaryHeadRetirement(db.pool, WS, 'object', id)).toMatchObject({ status: 'retired' })
+    }
+    return { ws, product: product as unknown as string, sources, claimInserts }
+  }
+
+  it('the write fence lost BEFORE the fold build reads it: the real claim is never asked, and the unclaimed product is swept', async () => {
+    const lost = await fenceLostAroundRealClaim('before-check')
+    expect(lost.claimInserts).toBe(0)
+    expect(await claimed(lost.product)).toBe(false)
+    expect(await storedChunks(lost.product)).toBeGreaterThan(0)
+    await destructiveGc()
+    await expectSwept(lost.ws.repo, lost.product)
+  }, 180_000)
+
+  it('the write fence lost AFTER that read: the real claim lands on a product nothing names; the sweep takes storage and claim, the sources stay, and the next owner folds them', async () => {
+    const lost = await fenceLostAroundRealClaim('after-check')
+    expect(lost.claimInserts).toBe(1)
+    await expectKept(lost.ws.repo, lost.product)
+    await destructiveGc()
+    await expectSwept(lost.ws.repo, lost.product)
+    for (const id of lost.sources) await expectKept(lost.ws.repo, id)
+
+    // Nothing lost: the workspace's next owner folds the same sources.
+    await lost.ws.repo.flush()
+    const repo = res.repo(storageRepo())
+    const next: Workspace = { repo, rootUrl: lost.ws.rootUrl, meta: await repo.find<Meta>(lost.ws.meta.url) }
+    new WorkspaceDocIndex(repo, db.pool)
+    res.stop(await startProjector(next, true))
+    const folded = await until(() => log.events('read_model.ordinary_chain_folded'), (lines) => lines.length >= 1, 30_000)
+    expect(folded[0]).toMatchObject({ sources: lost.sources })
+    expect(folded[0]!.product).not.toBe(lost.product)
+    expect(await roNamed('n0', 'h1-0')).toBe('h1-0')
+  }, 180_000)
 
   it('the sweep removes a swept document\'s arrival-watermark row with it', async () => {
     const ws = await workspace(res.repo(storageRepo()))

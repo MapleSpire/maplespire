@@ -24,7 +24,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
+import { itInParts } from '../../testing/splitSuite.testkit'
 import * as repoModule from './repo'
 import { repo } from './repo'
 import { pendingEntityIntents } from './entityIntents'
@@ -41,6 +42,10 @@ import { createMemoryKvStore, __setWorkspaceKvBaseForTest } from '../modelQuery/
 import { __setServerFetchForTest } from '../modelQuery/server'
 import { useModelStore } from '../../stores/modelStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
+
+// Too slow for one file: its tests run in 4, this one and its `.part` siblings
+// (src/testing/splitSuite.testkit.ts).
+const it = itInParts(4, import.meta.url)
 
 vi.mock('../api/http', async (importOriginal) => ({
   ...await importOriginal<typeof import('../api/http')>(),

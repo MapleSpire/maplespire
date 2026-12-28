@@ -17,7 +17,7 @@ import { useTranslation } from 'react-i18next'
 
 import { VirtualList } from '../common/VirtualList'
 import { useModelStore } from '../../stores/modelStore'
-import { typeIcons, typeTint, typeColorVar } from './helpers'
+import { techSummary, typeIcons, typeTint, typeColorVar } from './helpers'
 import { TechIconBadge } from '../shared/TechIconBadge'
 import { type PeerGroup } from './useDependencies'
 import type { DependencyDirection } from '../../lib/modelQuery/types'
@@ -125,7 +125,9 @@ export function DependencyPeerList({
                 )}
                 <span className="flex min-w-0 flex-col leading-tight">
                   <span className="truncate text-[12.5px] font-semibold text-fg">{peer.peerName}</span>
-                  <span className="truncate text-[10.5px] text-fg-subtle">{peer.techLine}</span>
+                  <span className="truncate text-[10.5px] text-fg-subtle">
+                    {peer.object ? techSummary(peer.object, t) : t('dataViewsA.dependenciesView.group')}
+                  </span>
                 </span>
               </button>
               <DependencyCounts direct={peer.directCount} lower={peer.lowerCount} />

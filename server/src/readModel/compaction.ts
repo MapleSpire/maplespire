@@ -15,11 +15,12 @@
 import { isLoadedShort } from './incompleteDocumentGuards.js'
 import type { Repo, DocHandle } from '@automerge/automerge-repo'
 import { isValidAutomergeUrl } from '@automerge/automerge-repo'
-import { Float64, getHeads, isCounter, isImmutableString } from '@automerge/automerge'
+import { isDeepStrictEqual } from 'node:util'
+import { Float64, getHeads, type Heads, isCounter, isImmutableString, view } from '@automerge/automerge'
 import type { WorkspaceKey } from './projector.js'
 import type { Queryable } from './types.js'
 import { findReadyDocument } from '../automergeRepoCompat.js'
-import { appendMetaUrl, readMetaUrl, readMetaUrls, writeMetaUrl, writeMetaUrls } from '../modelMetaUrls.js'
+import { appendMetaUrl, modelShardReadOrder, readMetaUrl, readMetaUrls, writeMetaUrl, writeMetaUrls } from '../modelMetaUrls.js'
 import { createClaimedDocument } from '../rbac/docScope.js'
 import { OVERLAY_WRITE_HEAD_VERSION } from '../modelMeta.js'
 import { BoundedResolveDeadlineError, SERVER_SHARD_RESOLVE_BATCH_SIZE, resolveWithBoundedConcurrency } from './batchedResolve.js'
@@ -264,6 +265,10 @@ const DEFAULT_SHARD_SIZE = Number(process.env.AM_MODEL_SHARD_SIZE ?? 512)
  */
 export const OVERLAY_COMPACTION_CLEAR_MESSAGE = 'maplespire:overlay-compaction-clear'
 
+/** The change that writes the folded values over a base shard's older copies: the
+ * repair of elements held twice reads by it that no user typed them there. */
+export const OVERLAY_COMPACTION_FOLD_MESSAGE = 'maplespire:overlay-compaction-fold'
+
 export interface CompactionResult {
   objectsFolded: number
   connectionsFolded: number
@@ -461,6 +466,10 @@ export interface CompactionOptions {
    * one is neither folded, cleared nor repaired: what it lost would be missing
    * from the base shards, and would come back into a cleared segment. */
   incomplete?: ReadonlySet<string>
+  /** The heads of the shards when the repair of the elements held twice
+   * read them (`repairBeforeFold`). Two copies that differ, one of them changed
+   * since, are left as they are for the next pass to repair and fold. */
+  repairedAt?: ReadonlyMap<string, Heads>
   /** TEST SEAM: the pass's single resolution ceiling, default
    * {@link COMPACTION_RESOLVE_DEADLINE_MS}. */
   resolveDeadlineMs?: number
@@ -539,7 +548,7 @@ export async function compactOverlay(repo: Repo, rootUrl: string, opts: Compacti
   // older than the objects writes; that is the conditional clear's ordinary
   // case (an entry that changed after its snapshot is kept).
   const nothing: FoldOutcome = { folded: 0, kept: 0, deleted: 0 }
-  let objPrepared = refused.objects ? nothing : await prepareFold(repo, resolve, metaHandle, 'objects', 'objectShardUrls', 'editsObjectShardUrl', 'editsObjectShardUrls', 'deletedObjectIds', shardSize, opts.mode, claim, opts.stillSafeToWrite, opts.lateWritesPending, opts.settleRewrittenSegments, resolveDeadlineAt)
+  let objPrepared = refused.objects ? nothing : await prepareFold(repo, resolve, metaHandle, 'objects', 'objectShardUrls', 'editsObjectShardUrl', 'editsObjectShardUrls', 'deletedObjectIds', shardSize, opts.mode, claim, opts.stillSafeToWrite, opts.lateWritesPending, opts.settleRewrittenSegments, resolveDeadlineAt, opts.repairedAt)
   // The connections pass is SKIPPED once the objects pass has refused: the
   // predicate said this process may no longer write, and starting a second
   // collection would be writing anyway. Its own guard would catch it, but
@@ -548,7 +557,7 @@ export async function compactOverlay(repo: Repo, rootUrl: string, opts: Compacti
   const refusedEarly = !('apply' in objPrepared) && objPrepared.aborted
   let connPrepared = refusedEarly
     ? { folded: 0, kept: 0, deleted: 0, aborted: true as const }
-    : refused.connections ? nothing : await prepareFold(repo, resolve, metaHandle, 'connections', 'connectionShardUrls', 'editsConnectionShardUrl', 'editsConnectionShardUrls', 'deletedConnectionIds', shardSize, opts.mode, claim, opts.stillSafeToWrite, opts.lateWritesPending, opts.settleRewrittenSegments, resolveDeadlineAt)
+    : refused.connections ? nothing : await prepareFold(repo, resolve, metaHandle, 'connections', 'connectionShardUrls', 'editsConnectionShardUrl', 'editsConnectionShardUrls', 'deletedConnectionIds', shardSize, opts.mode, claim, opts.stillSafeToWrite, opts.lateWritesPending, opts.settleRewrittenSegments, resolveDeadlineAt, opts.repairedAt)
   // Every document of both collections is loaded now.
   const loaded = askRefused()
   if (loaded.objects && 'apply' in objPrepared) objPrepared = nothing
@@ -619,8 +628,8 @@ export async function compactOverlay(repo: Repo, rootUrl: string, opts: Compacti
  *    from what the clear saw and the documents still hold what it saw — a
  *    later write (her browser's rescue, a colleague's) wins.
  *  - Written in place (`foldValueInPlace`, change message
- *    `maplespire:overlay-clear-rematerialize`) into the LAST listed shard
- *    holding the id — the copy the read model and the browsers project.
+ *    `maplespire:overlay-clear-rematerialize`) into the holder ranked last
+ *    (`modelShardReadOrder`) — the copy the read model and the browsers show.
  *  - Under the pass's ownership guard, flushed, and only then is the scan
  *    recorded. A failure is reported and costs nothing: the fold goes on, and
  *    the next pass reads the same changes again.
@@ -771,6 +780,7 @@ async function rematerializeClearedEdits(
       const tombstones = new Set((meta?.[tombstoneField] ?? []).filter((id): id is string => typeof id === 'string'))
       const bySegmentUrl = new Map([...byId.values()].map((handle) => [handle.url as string, handle]))
       const others = listed.filter((url) => !bySegmentUrl.has(url))
+      const ranked = modelShardReadOrder(meta, collKey)
       const resolved = await resolveCompactionShards(resolve, others, `rematerialize ${collKey} shards`, resolveDeadlineAt)
       const byUrl = new Map<string, DocHandle<ShardDoc>>([...bySegmentUrl, ...others.map((url, i) => [url, resolved[i]] as const)])
       // Loaded short by this step. No write, no scan recorded.
@@ -796,9 +806,9 @@ async function rematerializeClearedEdits(
         const declinedPaths = declined.get(edit.id) ?? []
         // the owner decision's verdict, shared with the static plane (`declineVerdict`).
         const { isDeclined, heldByPending } = declineVerdict(declinedPaths, edit, (actor) => users.get(actor))
-        // Where it lives now: the LAST listed shard holding it (list order is precedence).
+        // Where it lives now: the shard whose copy is shown.
         let home: DocHandle<ShardDoc> | undefined
-        for (const url of listed) {
+        for (const url of ranked) {
           const handle = byUrl.get(url)
           if (handle?.doc()?.[collKey]?.[edit.id] !== undefined) home = handle
         }
@@ -967,6 +977,7 @@ async function prepareFold(
   lateWritesPending?: CompactionOptions['lateWritesPending'],
   settleRewrittenSegments?: CompactionOptions['settleRewrittenSegments'],
   resolveDeadlineAt: number = Date.now() + COMPACTION_RESOLVE_DEADLINE_MS,
+  repairedAt?: CompactionOptions['repairedAt'],
 ): Promise<FoldOutcome | { apply: () => Promise<FoldOutcome>; baseHandles: DocHandle<ShardDoc>[] }> {
   const none = { folded: 0, kept: 0, deleted: 0 }
   const meta = metaHandle.doc()
@@ -1074,7 +1085,7 @@ async function prepareFold(
     apply: () => applyFold({
       repo, metaHandle, collKey, urlsField, overlayField, overlayUrlsField, tombstoneField, shardSize, claim,
       stillSafeToWrite, tombstones, tombSet, overlayHandles, segmentSnapshots, snapshot, ids, overlaySet,
-      baseHandles, idToShard, existingByShard, created, currentIndex, settleRewrittenSegments,
+      baseHandles, idToShard, existingByShard, created, currentIndex, settleRewrittenSegments, repairedAt,
     }),
   }
 }
@@ -1107,11 +1118,12 @@ async function applyFold(prepared: {
   /** Index in `overlayHandles` of the current write head, or -1. */
   currentIndex: number
   settleRewrittenSegments?: CompactionOptions['settleRewrittenSegments']
+  repairedAt?: CompactionOptions['repairedAt']
 }): Promise<FoldOutcome> {
   const {
     repo, metaHandle, collKey, urlsField, overlayField, overlayUrlsField, tombstoneField, shardSize, claim,
     stillSafeToWrite, tombstones, tombSet, overlayHandles, segmentSnapshots, snapshot, ids, overlaySet,
-    baseHandles, idToShard, existingByShard, created, currentIndex, settleRewrittenSegments,
+    baseHandles, idToShard, existingByShard, created, currentIndex, settleRewrittenSegments, repairedAt,
   } = prepared
   // OWNERSHIP GUARD, first consultation — the last instant before this function writes
   // anything. Everything above was reads, and resolving the base shards is an
@@ -1123,15 +1135,33 @@ async function applyFold(prepared: {
 
   // Fold edits in place — the overlay entry is the authoritative current value, so
   // the result is a full replace, written field by field (`foldValueInPlace`).
+  const keptIds = new Set<string>()
+  // Same synchronous turn as the writes.
+  const repairedCopies = (handle: DocHandle<ShardDoc>): Record<string, unknown> | undefined => {
+    const heads = repairedAt?.get(handle.url)
+    return heads && ((view(handle.doc()! as never, [...heads]) as ShardDoc)[collKey] ?? {})
+  }
+  const segmentsAtRepair = repairedAt ? overlayHandles.map(repairedCopies) : []
+  // The copy that the repair saw win; none if a segment it did not read has one.
+  const shownAtRepair = (id: string) => segmentsAtRepair.reduce<unknown>(
+    (shown, copies, index) => (copies ? copies[id] ?? shown : id in segmentSnapshots[index] ? undefined : shown), undefined)
   for (const [idx, shardIds] of existingByShard) {
+    if (repairedAt) {
+      const now = baseHandles[idx].doc()![collKey] ?? {}
+      const then = repairedCopies(baseHandles[idx])
+      for (const id of shardIds) {
+        if (isDeepStrictEqual(now[id], snapshot[id])) continue
+        if (!then || !isDeepStrictEqual(then[id], now[id]) || !isDeepStrictEqual(shownAtRepair(id), snapshot[id])) keptIds.add(id)
+      }
+    }
     baseHandles[idx].change((s) => {
       // Assign, then RE-READ: `s[k] ?? (s[k] = {})` yields the plain `{}`, not
       // the document's map, and the fold would land on a detached object right
       // before the overlay copy is cleared below.
       if (!s[collKey]) s[collKey] = {}
       const coll = s[collKey]
-      for (const id of shardIds) foldValueInPlace(coll, id, snapshot[id])
-    })
+      for (const id of shardIds) if (!keptIds.has(id)) foldValueInPlace(coll, id, snapshot[id])
+    }, { message: OVERLAY_COMPACTION_FOLD_MESSAGE })
   }
 
   // Place created ids: fill base shards that have room, then create new shards for the
@@ -1249,15 +1279,14 @@ async function applyFold(prepared: {
     // been flushed. Reporting `folded: 0` alongside a non-zero `deleted` would
     // be one object making two contradictory claims about a single pass — and it
     // reaches an operator through `POST /api/model/compact`. `kept: 0` is
-    // accurate: `keptIds` is populated by the clear, which did not run.
+    // accurate: nothing was cleared.
     //
     // Read WITH `skippedReason: 'ownership_lost_mid_fold'`, `folded` here means
     // "folded into the base, and still present in the overlay" — the safe,
     // idempotent half. The next pass folds them again.
-    return { folded: ids.length, kept: 0, deleted, aborted: true }
+    return { folded: ids.length - keptIds.size, kept: 0, deleted, aborted: true }
   }
 
-  const keptIds = new Set<string>()
   if (ids.length) {
     overlayHandles.forEach((overlayHandle, segmentIndex) => overlayHandle.change((s) => {
       // Nothing to clear in a segment without the map (and creating one here
@@ -1265,10 +1294,11 @@ async function applyFold(prepared: {
       const coll = s[collKey] as Record<string, unknown> | undefined
       if (!coll) return
       for (const [id, captured] of Object.entries(segmentSnapshots[segmentIndex])) {
-        if (tombSet.has(id)) continue
+        if (tombSet.has(id) || keptIds.has(id)) continue
         const cur = coll[id]
         if (cur === undefined) continue
-        if (JSON.stringify(cur) === JSON.stringify(captured)) delete coll[id]
+        // Key order ignored: a field added in place is listed last in one, not in the other.
+        if (isDeepStrictEqual(JSON.parse(JSON.stringify(cur)), JSON.parse(JSON.stringify(captured)))) delete coll[id]
         else keptIds.add(id)
       }
     }, { message: OVERLAY_COMPACTION_CLEAR_MESSAGE }))

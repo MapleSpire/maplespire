@@ -17,6 +17,7 @@ import { DiagramDocumentGuard, loadedShort, rereadStored, settleLoadedShort } fr
 import { isValidAutomergeUrl, parseAutomergeUrl, stringifyAutomergeUrl, type AutomergeUrl } from '@automerge/automerge-repo'
 import { getHeads, init as initDoc, loadIncremental, merge as mergeDocs, view as viewDoc, type Doc } from '@automerge/automerge'
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import {
   headsEqual as watermarkHeadsEqual,
   recordSampledDocumentWatermark,
@@ -52,6 +53,7 @@ import {
   markReadModelProjectorAttached,
   markReadModelProjectorDetached,
   markReadModelWorkspaceDegraded,
+  setReadModelDegradationIfFenced,
   ReadModelWriteFenceError,
   readWriteFence,
   type DegradationKind,
@@ -219,6 +221,7 @@ import {
   type OrdinaryHeadRotationConfig,
 } from './ordinaryHeadRotation.js'
 import { entitiesLeftAsServed, shardsRankedAbove } from './ordinaryShardPrecedence.js'
+import { OwedRows } from './ordinaryOwedRows.js'
 import {
   acknowledgeOverlayBatches,
   captureOverlayEntityBases,
@@ -237,7 +240,7 @@ import {
   refineRetiredHeadPlan as refineSharedRetiredHeadPlan,
   type RetiredHeadPlanChain,
 } from './retiredHeadPlanRefinement.js'
-import { withMetaUrlView } from '../modelMetaUrls.js'
+import { modelShardReadOrder, withMetaUrlView } from '../modelMetaUrls.js'
 
 /**
  * The live server-side projector, one per workspace.
@@ -266,9 +269,22 @@ interface RootLike { modelUrl?: string; modelMetaUrl?: string; shardUrls?: strin
 /** ModelMeta as its RULING URL values, plain strings (the
  * text fields, or their scalar copies once the document's marker says so).
  * Every read of a ModelMeta in this file goes through it; a change callback
- * writes through `modelMetaUrls.ts` instead. A materialized document only. */
-export const metaView = (doc: unknown): MetaLike | undefined =>
-  doc && typeof doc === 'object' ? withMetaUrlView(doc as MetaLike) : undefined
+ * writes through `modelMetaUrls.ts` instead. A materialized document only.
+ * The two shard lists are in the order of THE rank (`modelShardReadOrder`),
+ * so whoever merges them last-wins serves what a client shows. A url
+ * listed twice stays twice: that is refused by name elsewhere. */
+export const metaView = (doc: unknown): MetaLike | undefined => {
+  if (!doc || typeof doc !== 'object') return undefined
+  const view = withMetaUrlView(doc as MetaLike)
+  if (view.objectShardUrls) view.objectShardUrls = inReadOrder(view, 'objects', view.objectShardUrls)
+  if (view.connectionShardUrls) view.connectionShardUrls = inReadOrder(view, 'connections', view.connectionShardUrls)
+  return view
+}
+
+const inReadOrder = (view: MetaLike, kind: 'objects' | 'connections', listed: readonly string[]): string[] => {
+  const place = new Map(modelShardReadOrder(view, kind).map((url, index) => [url, index]))
+  return [...listed].sort((a, b) => place.get(a)! - place.get(b)!)
+}
 
 interface MetaLike {
   objectShardUrls?: string[]
@@ -751,7 +767,7 @@ async function readModelEntities(
     }
     const objectShardUrls = meta.objectShardUrls ?? []
     const connectionShardUrls = meta.connectionShardUrls ?? []
-    // DEDUP by id, last shard wins. The client "edits" shard (appended LAST) holds
+    // DEDUP by id, last shard wins. The client "edits" shard (last in `metaView`) holds
     // overlay copies of EDITED existing objects, so the same id appears in its
     // original shard AND the edits shard — flatMap would emit duplicates and the bulk
     // upsert ("ON CONFLICT … cannot affect row a second time") would crash. Object
@@ -862,8 +878,8 @@ async function readModelEntities(
       defects,
     }
   }
-  // Neither reference. `emptyRoot()` writes `modelUrl: ''` and a SEPARATE
-  // `rootHandle.change()` fills it in — but `createEmptyRoot` does not return the
+  // Neither reference. `createWorkspaceDocuments` creates the root with
+  // `modelUrl: ''` and fills it in with a SEPARATE change — but its callers do not publish the
   // url until after `repo.flush()`, so no reader can observe the gap. A root that
   // reaches here has genuinely lost its model pointer.
   defects.push({ kind: 'root-no-model-reference', source: 'root', url: null })
@@ -1138,6 +1154,13 @@ async function attachReadModelProjector(
   // — a `let` read before its initializer is a TDZ ReferenceError. Full
   // rationale on the comment block down at that section.
   let stopped = false
+  /** Owed rows (`ordinaryOwedRows.ts`), served by `serveOwedRows`. Here for the
+   * cold build, which leaves the tombstoned entities out itself. */
+  const owedRows = { object: new OwedRows(), connection: new OwedRows() }
+  const oweTombstoned = (meta: MetaLike | undefined): void => {
+    for (const id of meta?.deletedObjectIds ?? []) owedRows.object.add(id)
+    for (const id of meta?.deletedConnectionIds ?? []) owedRows.connection.add(id)
+  }
 
   // Health persistence must never become a second failure mode for the
   // projector. A telemetry write can degrade independently while the actual
@@ -1240,12 +1263,16 @@ async function attachReadModelProjector(
         // outside the transaction, and a disowned pass's begin bumps the new
         // owner's `observed_generation` — which walks its status to
         // `catching_up`, refuses `absenceProvable` and blocks compaction
-        // until the owner's next pass. Reading the fence first keeps a
-        // known-dead pass from touching the row at all; the raced case (fence
-        // taken between this read and the commit) still bumps once and is
-        // repaired by the recycle. The cold build is exempt: claiming the
-        // fence is its job. INSIDE the try, so the fence-lost latch below sees
-        // this throw too and the recycle fires.
+        // until the owner's next pass. The begin itself refuses a fence that
+        // moved after this read (`fence` below), a cold build's included,
+        // against the value its claim expects. A begin that lands BEFORE the
+        // claim still bumps: an ordinary takeover that cold-builds finds it at
+        // its attach (`behind`), an adopting one completes above it in B4; a
+        // promotion to the static plane does not look for it. The pre-check
+        // stays for a MISSING row, which the begin would insert. The cold
+        // build is exempt from it: claiming the fence is its job. INSIDE the
+        // try, so the fence-lost latch below sees this throw too and the
+        // recycle fires.
         if (kind !== 'cold_build') {
           const held = await readWriteFence(db, key)
           if (held !== projectorInstanceId) {
@@ -1266,7 +1293,11 @@ async function attachReadModelProjector(
         if (await isStaticReadModelWorkspace(db, key)) {
           throw new ReadModelPlaneError(key, 'ordinary')
         }
-        token = await beginReadModelProjection(db, key, orgId, kind).catch((error) => {
+        token = await beginReadModelProjection(db, key, orgId, kind, {
+          instanceId: projectorInstanceId,
+          expected: kind === 'cold_build' ? fenceObservedAtStart : projectorInstanceId,
+        }).catch((error) => {
+          if (isReadModelAuthorityLoss(error)) throw error
           console.error('[read-model] failed to begin projection health span', error)
           return null
         })
@@ -1371,7 +1402,22 @@ async function attachReadModelProjector(
     return task
   }
 
-  const coalescedProjection = (label: string, project: () => Promise<void>) => {
+  const FORWARD_RETRY_DELAYS_MS = [1_000, 5_000, 30_000, 60_000]
+  /** `retry`: a run that FAILED is started again on a capped backoff, until one
+   * succeeds (asked at each failure). Without it a shard's or
+   * ModelMeta's failed pass waited for that document's next change, its edit
+   * missing from the rows meanwhile. Never after a lost authority. */
+  const coalescedProjection = (label: string, project: () => Promise<void>, retry: () => boolean = () => false) => {
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
+    let failures = 0
+    const retryLater = (error: unknown): void => {
+      if (disposed || stopped || retryTimer || isReadModelAuthorityLoss(error) || !retry()) return
+      retryTimer = setTimeout(() => { retryTimer = null; if (!stopped && !fenceLostReported) kick() },
+        FORWARD_RETRY_DELAYS_MS[Math.min(failures, FORWARD_RETRY_DELAYS_MS.length - 1)])
+      retryTimer.unref?.()
+      failures += 1
+    }
+    const dropRetry = (): void => { if (retryTimer) clearTimeout(retryTimer); retryTimer = null }
     let running = false
     let pending = false
     let disposed = false
@@ -1393,8 +1439,11 @@ async function attachReadModelProjector(
           await project()
         } while (pending && !disposed)
         lastRunFailed = false
+        failures = 0
+        dropRetry()
       } catch (error) {
         lastRunFailed = true
+        retryLater(error)
         console.error(`[read-model] ${label} failed`, error)
       } finally {
         running = false
@@ -1403,7 +1452,7 @@ async function attachReadModelProjector(
     }
     return {
       trigger: () => { if (!disposed) kick() },
-      dispose: () => { disposed = true; pending = false },
+      dispose: () => { disposed = true; pending = false; dropRetry() },
       /** Resolves once no run is in flight. After `dispose()` nothing starts
        * another, so dispose-then-idle is "this watcher has finished". */
       idle: async () => {
@@ -2645,7 +2694,10 @@ async function attachReadModelProjector(
       extractionHandles.set(url, handle)
       const doc = handle.doc()
       noteSampledHeads(extractionSampledHeads, url, doc)
-      if (url === rootDoc.modelMetaUrl) extractionMeta = metaView(doc)
+      if (url === rootDoc.modelMetaUrl) {
+        extractionMeta = metaView(doc)
+        oweTombstoned(extractionMeta)
+      }
       return doc
     }, streamShard)
     coldBuildControlHeads = {
@@ -3062,7 +3114,17 @@ async function attachReadModelProjector(
    * transient ownership blip cannot silently swallow it — see
    * `publishDegradation`. First one wins: the row records the incident, not
    * every document in it. */
-  let pendingDegradation: { kind: DegradationKind; error: unknown } | null = null
+  let pendingDegradation: { kind: DegradationKind; error: unknown; fenced: boolean } | null = null
+  /** The owed rows put this workspace in `degradedShards` since the last
+   * clear, so the clear is written under the fence like that mark. */
+  let clearUnderFence = false
+  /** A mark or a clear (null) that only the fence's holder may write.
+   * Lost: nothing is written, and nothing is held to be written again. */
+  const writeDegradationUnderFence = async (mark: { kind: DegradationKind; error: unknown } | null): Promise<void> => {
+    if (await setReadModelDegradationIfFenced(db, key, projectorInstanceId, mark)) return
+    reportFenceLost(mark?.kind === 'connection_shard' ? 'connection_shard' : 'object_shard',
+      new ReadModelWriteFenceError(key, projectorInstanceId, await readWriteFence(db, key).catch(() => null)))
+  }
   /**
    * Hoisted above the health publish deliberately, not just for the closure at
    * the bottom of this function.
@@ -3196,7 +3258,7 @@ async function attachReadModelProjector(
   // degradation into hundreds of identical UPDATEs. The stored `degraded_since`
   // and the first error code describe the incident; the per-document detail
   // lives in the logs and in the retry-queue metrics.
-  const publishDegradation = (kind: DegradationKind, error: unknown): void => {
+  const publishDegradation = (kind: DegradationKind, error: unknown, fenced = false): void => {
     // The same two gates the health publish uses, for the same reason. A
     // projector that has been torn down, or that this cell no longer serves,
     // must not write ANYTHING about the workspace — a mark it leaves behind
@@ -3217,7 +3279,7 @@ async function attachReadModelProjector(
       // silently forgotten — the row saying healthy while the projector knows it
       // is not, which is the direction this whole section argues is the worse
       // one.
-      pendingDegradation ??= { kind, error }
+      pendingDegradation ??= { kind, error, fenced }
       return
     }
     // Before the dedup, not after: a degradation of the SAME kind still means
@@ -3228,7 +3290,7 @@ async function attachReadModelProjector(
     degradationPublished = kind
     queueHealthWrite(
       'persist degraded state',
-      () => markReadModelWorkspaceDegraded(db, key, orgId, kind, error),
+      () => fenced ? writeDegradationUnderFence({ kind, error }) : markReadModelWorkspaceDegraded(db, key, orgId, kind, error),
       () => {
         // Record the failure and decide NOTHING here. Both judgements this
         // rollback could plausibly make — is the incident still real, and may
@@ -3254,7 +3316,7 @@ async function attachReadModelProjector(
         // The clear's rollback holds nothing, so it needs none of this. Its
         // redundant re-issue is a no-op at the database: the statement carries
         // `WHERE degraded_since IS NOT NULL`.
-        pendingDegradation ??= { kind, error }
+        pendingDegradation ??= { kind, error, fenced }
       },
     )
   }
@@ -3339,7 +3401,9 @@ async function attachReadModelProjector(
       // attached again", NOT "for ever": a fresh projector starts
       // `healthPublished === false` precisely so it can retract a previous
       // process's degradation.
-      if (degradedDocuments.size || degradedShards.size) publishDegradation(held.kind, held.error)
+      // Under the fence too when rows are owed, whichever incident was
+      // held: the owed rows alone may be what keeps it alive.
+      if (degradedDocuments.size || degradedShards.size) publishDegradation(held.kind, held.error, held.fenced || degradedShards.has(OWED_ROWS))
     }
   }
 
@@ -3350,12 +3414,14 @@ async function attachReadModelProjector(
     if (queue.pendingDepth > 0 || queue.activeResolutions > 0) return
     healthPublished = true
     degradationPublished = null
+    const fenced = clearUnderFence
+    clearUnderFence = false
     queueHealthWrite(
       'clear degraded state',
-      () => clearReadModelWorkspaceDegraded(db, key),
+      () => fenced ? writeDegradationUnderFence(null) : clearReadModelWorkspaceDegraded(db, key),
       // The row never learned this workspace is healthy, so this projector must
       // not go on believing it did. The beat re-decides.
-      () => { healthPublished = false },
+      () => { healthPublished = false; clearUnderFence ||= fenced },
     )
   }
   const clearDegradationIfRecovered = publishHealthIfNothingOutstanding
@@ -4130,6 +4196,15 @@ async function attachReadModelProjector(
     }
     return served
   }
+  /** The entity map of a listed shard, resident or a parked retired head;
+   * undefined for any other, a parked sealed product included. */
+  const entitiesInMemory = (collection: 'object' | 'connection', shard: string): Record<string, unknown> | undefined => {
+    const documentId = metaDocumentIdOf(shard)
+    const handle = documentId ? syncedHandle(repo, documentId) : undefined
+    const source = parkedRetiredHeads.get(shard)?.snapshot
+      ?? (handle?.state === 'ready' ? handle.doc() as Record<string, unknown> | undefined : undefined)
+    return source?.[entityFieldOf(collection)] as Record<string, unknown> | undefined
+  }
   /** The ids a delta of the shard `url` must leave as they are served
    * (`ordinaryShardPrecedence.ts`). Called INSIDE the projection's action, right
    * before its rows are written: projections of a workspace run one after the
@@ -4146,22 +4221,309 @@ async function attachReadModelProjector(
     const [listed, overlays, writeHead] = collection === 'object'
       ? [meta?.objectShardUrls, meta?.editsObjectShardUrls, meta?.editsObjectShardUrl]
       : [meta?.connectionShardUrls, meta?.editsConnectionShardUrls, meta?.editsConnectionShardUrl]
-    const field = entityFieldOf(collection)
     const holds = (shard: string): ((id: string) => boolean) => {
       if (parkedSealedProducts.has(shard)) return (id) => sealedIndex[collection].wins(shard, id)
-      const documentId = metaDocumentIdOf(shard)
-      const handle = documentId ? syncedHandle(repo, documentId) : undefined
-      const source = parkedRetiredHeads.get(shard)?.snapshot
-        ?? (handle?.state === 'ready' ? handle.doc() as Record<string, unknown> | undefined : undefined)
-      const entities = source?.[field] as Record<string, unknown> | undefined
+      const entities = entitiesInMemory(collection, shard)
       return (id) => Boolean(entities && Object.prototype.hasOwnProperty.call(entities, id))
     }
     const above = shardsRankedAbove(url, listed ?? [], overlays ?? [], writeHead)
     const holders = above.map(holds)
     return entitiesLeftAsServed(published, next,
       (id) => holders.some((held) => held(id)),
-      writeHead && above.includes(writeHead) ? holds(writeHead) : () => false)
+      writeHead && above.includes(writeHead) ? holds(writeHead) : () => false,
+      url === writeHead || Boolean(overlays?.includes(url)))
   }
+  /** ModelMeta's live tombstones for a kind; null: it cannot be read. */
+  const liveTombstones = (collection: 'object' | 'connection'): Set<string> | null => {
+    const meta = metaView(metaHandle?.doc())
+    return meta ? new Set((collection === 'object' ? meta.deletedObjectIds : meta.deletedConnectionIds) ?? []) : null
+  }
+  /** The copy of an entity that must be served, the highest listed shard's.
+   * `by`: `pass`, its shard projects it; `row`, its shard never projects again
+   * (a forwarded retired head, a fold product), so its one row is written
+   * (`projectOwedRows`); `attach`, its shard is being attached. `value`: none
+   * for a parked sealed product, whose values are in SQL. */
+  interface OwedCopy { url: string; key: string; by: 'pass' | 'row' | 'attach'; value?: Record<string, unknown> }
+  /** For each INNER id, its copy, in `metaView`'s order (`leftAsServed`'s).
+   * `unread`: a listed shard is not in memory, so an id without a copy may
+   * still have one. An entity stored under another key than its id is looked
+   * for only when the key is not found. Synchronous, loads nothing. */
+  const owedCopies = (collection: 'object' | 'connection', ids: readonly string[]): {
+    copies: Map<string, OwedCopy>
+    unread: boolean
+  } => {
+    const copies = new Map<string, OwedCopy>()
+    let unread = false
+    const meta = metaView(metaHandle?.doc())
+    const index = sealedIndex[collection]
+    const by = (url: string): OwedCopy['by'] => {
+      if (parkedSealedProducts.has(url) || parkedRetiredHeads.has(url)) return 'row'
+      const documentId = shardStops.get(url)?.documentId
+      if (!documentId) return 'attach'
+      return isForwardedHead(collection, documentId, url) || hasOrdinaryFoldMarker(syncedHandle(repo, documentId)?.doc()) ? 'row' : 'pass'
+    }
+    const highestFirst = [...((collection === 'object' ? meta?.objectShardUrls : meta?.connectionShardUrls) ?? [])].reverse()
+    for (const url of highestFirst) {
+      const wanted = ids.filter((id) => !copies.has(id))
+      if (!wanted.length) break
+      if (parkedSealedProducts.has(url)) {
+        const missing = new Set(wanted)
+        for (const id of wanted) if (index.wins(url, id) && index.innerIdOf(id) === id) { copies.set(id, { url, key: id, by: 'row' }); missing.delete(id) }
+        if (missing.size) {
+          for (const entityKey of index.idsWonBy(url)) {
+            const inner = index.innerIdOf(entityKey)
+            if (inner !== null && missing.has(inner)) copies.set(inner, { url, key: entityKey, by: 'row' })
+          }
+        }
+        continue
+      }
+      const entities = entitiesInMemory(collection, url)
+      if (!entities) { unread = true; continue }
+      const missing = new Set(wanted)
+      const take = (id: string, entityKey: string, value: unknown): void => {
+        copies.set(id, { url, key: entityKey, by: by(url), value: value as Record<string, unknown> })
+        missing.delete(id)
+      }
+      for (const id of wanted) {
+        const value = Object.prototype.hasOwnProperty.call(entities, id) ? entities[id] : undefined
+        if ((value as { id?: unknown } | null | undefined)?.id === id) take(id, id, value)
+      }
+      if (missing.size) {
+        for (const [entityKey, value] of Object.entries(entities)) {
+          const inner = (value as { id?: unknown } | null | undefined)?.id
+          if (typeof inner === 'string' && missing.has(inner)) take(inner, entityKey, value)
+        }
+      }
+    }
+    return { copies, unread }
+  }
+  /** What `writeShardRows` writes. `ids`: the rows to delete unless `entities`
+   * has them (what the shard published before). `leave`: the ids neither
+   * written nor deleted, asked synchronously right before the write.
+   * `servedBy`: the shard an entity comes from. */
+  interface ShardRows {
+    entities: ReadonlyArray<ObjectInput | ConnectionInput>
+    ids?: readonly string[]
+    candidateIds: readonly string[]
+    deletedIds?: readonly string[]
+    leave: () => ReadonlySet<string>
+    servedBy: (id: string) => string | undefined
+    before?: (tx: Queryable) => Promise<void>
+    after?: (tx: Queryable) => Promise<void>
+  }
+  /**
+   * THE ONLY WRITER IN SERVICE of a sharded workspace's object and connection rows: a shard's first
+   * apply, its deltas, and the rows owed from a shard that no longer projects.
+   * (The ModelMeta pass deletes rows; it writes none.)
+   *
+   * A tombstoned entity WITHOUT a row is left out, and owed. One that
+   * still has its row is written as before: the ModelMeta pass has not deleted
+   * it yet. The tombstones are read after that look at the rows, synchronously
+   * before the write: one set later is the ModelMeta pass's to apply, one
+   * lifted later finds the debt already noted (`serveOwedRows`). Left out means
+   * not deleted either: a delete takes the id out of the diagrams' manifests.
+   */
+  const writeShardRows = async (collection: 'object' | 'connection', rows: ShardRows): Promise<DroppedDuplicateId[]> => {
+    const owed = owedRows[collection]
+    let dropped: DroppedDuplicateId[] = []
+    let served = new Map<string, number>()
+    const write = async (tx: Queryable): Promise<void> => {
+      const holds = new Set(rows.entities.map((entity) => entity.id))
+      const tombstoned = [...liveTombstones(collection) ?? []].filter((id) => holds.has(id))
+      const present = tombstoned.length ? new Set((await tx.query<{ id: string }>(
+        `SELECT id FROM ${collection === 'object' ? 'ro_objects' : 'ro_connections'}
+          WHERE landscape_id = $1 AND version_id = $2 AND id = ANY($3::text[])`,
+        [key.landscapeId, key.versionId, tombstoned])).rows.map((row) => row.id)) : new Set<string>()
+      // Synchronous from here to the write.
+      const now = tombstoned.length ? liveTombstones(collection) : null
+      const out = new Set(rows.leave())
+      for (const id of tombstoned) if (!present.has(id) && now?.has(id)) { owed.add(id); out.add(id) }
+      const entities = rows.entities.filter((entity) => !out.has(entity.id))
+      const ids = (rows.ids ?? []).filter((id) => !out.has(id))
+      served = owed.stampsOf(entities.map((entity) => entity.id))
+      if (served.size) {
+        const { copies } = owedCopies(collection, [...served.keys()])
+        for (const id of served.keys()) if (copies.get(id)?.url !== rows.servedBy(id)) served.delete(id)
+      }
+      dropped = collection === 'object'
+        ? await applyObjectShardDelta(tx, key, orgId, ids, entities as ObjectInput[])
+        : await applyConnectionShardDelta(tx, key, orgId, ids, entities as ConnectionInput[])
+    }
+    const deletedIds = [...rows.deletedIds ?? []]
+    try {
+      await runTracked(
+        collection === 'object' ? 'object_shard' : 'connection_shard',
+        async (tx) => {
+          await rows.before?.(tx)
+          // A delete also rewrites the manifests that list the id.
+          let changes: ServedRowChanges = { upsertIds: [], deleteIds: [] }
+          const diagrams = await servedDiagramRowsChangedBy(tx, key,
+            () => collection === 'object' ? diagramIdsReferencing(tx, key, deletedIds, []) : diagramIdsReferencing(tx, key, [], deletedIds),
+            async () => {
+              changes = await (collection === 'object' ? servedObjectRowsChangedBy : servedConnectionRowsChangedBy)(
+                tx, key, [...rows.candidateIds], () => write(tx))
+            })
+          await rows.after?.(tx)
+          return collection === 'object' ? { objects: changes, diagrams } : { connections: changes, diagrams }
+        },
+        // A row that vanished is a delete; one that appeared or moved, an
+        // upsert. One kind only — the plain event — unless a manifest moved.
+        (changes): ReadModelChangePayload => ({ kind: 'exact', changes }),
+        // One shard's ids are not the workspace's, so its kind cannot be
+        // re-sealed here; it is MAINTAINED instead (the ids that entered
+        // and left are XORed into the seal). The other three are untouched and
+        // keep theirs.
+        collection === 'object'
+          ? { unchanged: ['connection', 'group', 'diagram'], maintained: ['object'] }
+          : { unchanged: ['object', 'group', 'diagram'], maintained: ['connection'] },
+      )
+      owed.settle(served)
+      if (served.size) owedAttempt = 0
+    } finally {
+      serveOwedRows()
+    }
+    return dropped
+  }
+  /** Ids lifted and still without their row, at the last look. */
+  let owedOutstanding = 0
+  let owedAttempt = 0
+  let owedTimer: ReturnType<typeof setTimeout> | null = null
+  /** In `degradedShards`: rows still owed a second after they were asked for. */
+  const OWED_ROWS = 'owed-rows'
+  /**
+   * ASK FOR THE ROWS A LIFTED TOMBSTONE GIVES BACK. A client writes the
+   * entity it restores, THEN lifts its tombstone, in another document
+   * (`bridge.ts`, `writeEditsShards` then `writeTombstones`): the shard's pass
+   * can run between the two, leave the entity out, and never run again.
+   *
+   * Called at every ModelMeta change (not through its pass, which can be
+   * waiting minutes for a shard), and after every pass that writes rows or
+   * deletes them. The shard holding the copy projects again; a copy whose shard
+   * never projects is written on its own (`projectOwedRows`). Each id is asked
+   * for ONCE; what is still owed afterwards — a pass that failed, or ended
+   * without the row — is asked for again on the backoff, never at once.
+   * Nothing lifted: two set lookups per owed id, no shard read.
+   */
+  const serveOwedRows = (again = false): void => {
+    if (stopped || fenceLostReported || !(owedRows.object.size || owedRows.connection.size || owedOutstanding)) return
+    let outstanding = 0
+    let alone = false
+    const wake = new Set<string>()
+    for (const collection of ['object', 'connection'] as const) {
+      const owed = owedRows[collection]
+      const tombstoned = owed.size ? liveTombstones(collection) : null
+      const lifted = tombstoned ? owed.lifted(tombstoned) : []
+      if (!lifted.length) continue
+      const { copies, unread } = owedCopies(collection, lifted)
+      for (const id of lifted) {
+        const copy = copies.get(id)
+        // Never while a listed shard cannot be read: it may be the one.
+        if (!copy && !unread) { owed.forget(id); continue }
+        outstanding += 1
+        if (!copy || copy.by === 'attach' || !owed.ask(id, again)) continue
+        if (copy.by === 'pass') wake.add(shardStops.get(copy.url)!.documentId)
+        else alone = true
+      }
+    }
+    owedOutstanding = outstanding
+    if (!outstanding) {
+      if (owedTimer) clearTimeout(owedTimer)
+      owedTimer = null
+      owedAttempt = 0
+      if (degradedShards.delete(OWED_ROWS)) clearDegradationIfRecovered()
+      return
+    }
+    if (!owedTimer) {
+      const delay = FORWARD_RETRY_DELAYS_MS[Math.min(owedAttempt, FORWARD_RETRY_DELAYS_MS.length - 1)]
+      owedAttempt += 1
+      owedTimer = setTimeout(() => {
+        owedTimer = null
+        serveOwedRows(true)
+        if (!stopped && !fenceLostReported && owedOutstanding && !degradedShards.has(OWED_ROWS)) {
+          // Under the fence: the pass just started is what would find it lost.
+          degradedShards.add(OWED_ROWS)
+          clearUnderFence = true
+          publishDegradation('object_shard', new Error(`${owedOutstanding} restored row(s) not served yet`), true)
+        }
+      }, delay)
+      owedTimer.unref?.()
+    }
+    for (const documentId of wake) shardTriggers.get(documentId as DocumentId)?.()
+    if (alone) owedRowsPass.trigger()
+  }
+  cleanups.push(() => { if (owedTimer) clearTimeout(owedTimer); owedTimer = null })
+  /**
+   * The rows owed whose copy is in a shard that never projects again: those
+   * rows, through the shards' own writer. What the copy was read from is made
+   * durable first (`projectLatest` of a shard, same order); a parked head's
+   * snapshot is used only if nothing arrived in storage since. Right before the
+   * write each copy is looked at again: tombstoned meanwhile, held higher, or
+   * changed, it is not written and stays owed. One unreadable copy holds back
+   * its own row only, and so does a row PostgreSQL refuses (halved until it is
+   * alone).
+   */
+  const projectOwedRows = async (): Promise<void> => {
+    let failure: unknown = null
+    for (const collection of ['object', 'connection'] as const) {
+      const tombstoned = liveTombstones(collection)
+      if (!tombstoned) continue
+      const planned = [...owedCopies(collection, owedRows[collection].lifted(tombstoned)).copies].filter(([, copy]) => copy.by === 'row')
+      const ready = new Map<string, OwedCopy>()
+      for (const url of new Set(planned.map(([, copy]) => copy.url))) {
+        const mine = planned.filter(([, copy]) => copy.url === url)
+        try {
+          let values: Map<string, unknown> | undefined
+          if (parkedSealedProducts.has(url)) values = (await parkedSealedValues([url], mine.map(([, copy]) => copy.key))).get(url)
+          else {
+            const parked = parkedRetiredHeads.get(url)
+            const documentId = parked?.documentId ?? metaDocumentIdOf(url)
+            if (parked) {
+              const arrived = (await documentContentArrivals(db, [parked.documentId])).get(parked.documentId) ?? null
+              if (arrivalAbove(arrived, parked.watermark)) throw new Error('late writes not loaded yet')
+            } else if (documentId) await repo.flush([documentId as DocumentId])
+          }
+          for (const [id, copy] of mine) {
+            const value = (values ? values.get(copy.key) : copy.value) as Record<string, unknown> | undefined
+            if (value?.id === id) ready.set(id, { ...copy, value: JSON.parse(JSON.stringify(value)) as Record<string, unknown> })
+          }
+        } catch (error) {
+          failure = error
+          if (!stopped) console.error(`[read-model] owed ${collection} rows of ${key.landscapeId}/${key.versionId} not read from ${url}`, error)
+        }
+      }
+      const write = async (ids: readonly string[]): Promise<void> => {
+        if (!ids.length || stopped) return
+        const entities = ids.map((id) => ready.get(id)!.value as unknown as ObjectInput)
+        try {
+          await writeShardRows(collection, {
+            entities,
+            candidateIds: entities.flatMap((entity) => (entity.parentId ? [entity.id, entity.parentId] : [entity.id])),
+            servedBy: (id) => ready.get(id)?.url,
+            leave: () => {
+              const nowTombstoned = liveTombstones(collection)
+              const { copies } = owedCopies(collection, ids)
+              return new Set(ids.filter((id) => {
+                const [was, now] = [ready.get(id)!, copies.get(id)]
+                return !nowTombstoned || nowTombstoned.has(id) || now?.url !== was.url || now.key !== was.key
+                  || (now.value !== undefined && !isDeepStrictEqual(JSON.parse(JSON.stringify(now.value)), was.value))
+              }))
+            },
+          })
+        } catch (error) {
+          if (isReadModelAuthorityLoss(error) || isProjectionMutexTimeout(error)) throw error
+          failure = error
+          if (ids.length === 1) return
+          const half = ids.length >> 1
+          await write(ids.slice(0, half))
+          await write(ids.slice(half))
+        }
+      }
+      await write([...ready.keys()])
+    }
+    if (failure) throw failure
+  }
+  const owedRowsPass = coalescedProjection('owed rows', projectOwedRows)
+  cleanups.push(() => owedRowsPass.dispose())
   /**
    * the chain a retired head's forward refinement takes its bases
    * from (`retiredHeadPlanRefinement.ts`, `chainEntityBases`) — ModelMeta's
@@ -4427,7 +4789,6 @@ async function attachReadModelProjector(
    * longer forwarded — lifts what this path raised; `not-owner` and
    * `not-retired` lift nothing.
    */
-  const FORWARD_RETRY_DELAYS_MS = [1_000, 5_000, 30_000, 60_000]
   const forwardRetries = new Map<string, { timer: ReturnType<typeof setTimeout>; attempt: number }>()
   const scheduleForwardRetry = (documentId: string): void => {
     if (stopped) return
@@ -4994,8 +5355,11 @@ async function attachReadModelProjector(
               // answer is asked below and in the record's transaction.
               proceed: () => !stopped,
               // The write fence, read from the database once the product is
-              // whole and flushed: a lost fence claims nothing (thrown as an
-              // authority loss, reported like every other).
+              // whole and flushed: a fence lost by THEN claims nothing (thrown
+              // as an authority loss, reported like every other). Lost after
+              // this read, the claim lands and the record's transaction
+              // refuses: an orphan GC sweeps with its claim, as long as the
+              // workspace stays ordinary.
               beforeClaim: async () => {
                 const held = await readWriteFence(db, key)
                 if (held !== projectorInstanceId) throw new ReadModelWriteFenceError(key, projectorInstanceId, held)
@@ -6364,29 +6728,25 @@ async function attachReadModelProjector(
       const candidateIds = [...initial.map((object) => object.id), ...parentIds]
       await repo.flush([h.documentId])
       const preparedWatermarks = await prepareShardWatermarks([h.documentId])
-      let initialDropped: DroppedDuplicateId[] = []
-      await runTracked(
-        'object_shard',
-        async (tx) => {
+      // See projectLatest below: only the ids whose served row changed.
+      const initialDropped = await writeShardRows('object', {
+        entities: initial,
+        candidateIds: candidateIds,
+        leave: () => {
+          const shard = new Map(initial.map((object) => [object.id, object]))
+          return leftAsServed('object', url, shard, shard)
+        },
+        servedBy: () => url,
+        before: async (tx) => {
           if (currentOverlayAtAttach) {
             await captureOverlayEntityBases(
               tx, key, 'object', h.documentId, initial.map((object) => object.id),
             )
           }
           await acknowledgeOverlayBatches(tx, key, 'object', h.documentId, attachBatchIds, 'projected', 0, 0)
-          const changes = await servedObjectRowsChangedBy(tx, key, candidateIds,
-            async () => { initialDropped = await applyObjectShardDelta(tx, key, orgId, [], initial) })
-          await recordShardWatermark(tx, h, attachHeads, preparedWatermarks)
-          return changes
         },
-        // See projectLatest below: only the ids whose served row changed.
-        (changes) => ({ kind: 'objects', ...changes }),
-        // One shard's ids are not the workspace's, so `object` cannot be
-        // re-sealed here; it is MAINTAINED instead (C6a: the ids that entered
-        // and left ro_objects are XORed into the seal). The other three are
-        // untouched and keep theirs.
-        { unchanged: ['connection', 'group', 'diagram'], maintained: ['object'] },
-      )
+        after: (tx) => recordShardWatermark(tx, h, attachHeads, preparedWatermarks),
+      })
       notePublished(h.documentId, attachHeads)
       noteLiveDuplicateIds('object-shard', key, url, initialDropped)
       for (const batchId of attachBatchIds) acknowledgedBatchIds.add(batchId)
@@ -6508,10 +6868,14 @@ async function attachReadModelProjector(
         // on the shard's next edit and a precise feed would otherwise never name
         // (`servedObjectRowsChangedBy`).
         const candidateIds = [...objects.map((object) => object.id), ...parentIds, ...deletedIds]
-        let dropped: DroppedDuplicateId[] = []
-        await runTracked(
-          'object_shard',
-          async (tx) => {
+        const dropped = await writeShardRows('object', {
+          entities: objects,
+          ids: oldIds,
+          candidateIds,
+          deletedIds,
+          leave: () => leftAsServed('object', url, snap, next),
+          servedBy: () => url,
+          before: async (tx) => {
             // LOAD-BEARING for two online first writes into a fresh head after a
             // rotation: this captures the SERVED value as the heal base
             // before the first client's put is projected. Without it, a second
@@ -6525,27 +6889,12 @@ async function attachReadModelProjector(
               )
             }
             await acknowledgeOverlayBatches(tx, key, 'object', h.documentId, batchIds, 'projected', 0, 0)
-            // `deleteObjects` also rewrites the manifests listing a deleted id.
-            let objectChanges: ServedRowChanges = { upsertIds: [], deleteIds: [] }
-            const diagramChanges = await servedDiagramRowsChangedBy(tx, key,
-              () => diagramIdsReferencing(tx, key, deletedIds, []),
-              async () => {
-                objectChanges = await servedObjectRowsChangedBy(tx, key, candidateIds,
-                  async () => {
-                    const left = leftAsServed('object', url, snap, next)
-                    dropped = await applyObjectShardDelta(tx, key, orgId,
-                      oldIds.filter((id) => !left.has(id)), objects.filter((object) => !left.has(object.id)))
-                  })
-              })
+          },
+          after: async (tx) => {
             await recordShardWatermark(tx, h, sampledHeads, preparedWatermarks)
             await recordRetiredHeadStamps(tx, stamps, preparedWatermarks)
-            return { objects: objectChanges, diagrams: diagramChanges }
           },
-          // A row that vanished is a delete; one that appeared or moved, an
-          // upsert. Objects only — the plain event — unless a manifest moved.
-          (changes): ReadModelChangePayload => ({ kind: 'exact', changes }),
-          { unchanged: ['connection', 'group', 'diagram'], maintained: ['object'] },
-        )
+        })
         stampsPublished = true
         // Advance only after rows + feed + generation commit atomically.
         snap = next
@@ -6559,7 +6908,9 @@ async function attachReadModelProjector(
       }
     }
     const coalescer = coalescedProjection('object shard delta',
-      foldProduct ? refuseFoldProductChange(url, 'object_shard') : projectLatest)
+      foldProduct ? refuseFoldProductChange(url, 'object_shard') : projectLatest,
+      // A failed FORWARD has its own (`scheduleForwardRetry`).
+      () => !foldProduct && !forwardRetries.has(h.documentId))
     const onChange = coalescer.trigger
     h.on('change', onChange)
     shardTriggers.set(h.documentId, coalescer.trigger)
@@ -6636,25 +6987,25 @@ async function attachReadModelProjector(
     if (applyInitial && initial.length && !forwardedAtAttach) {
       await repo.flush([h.documentId])
       const preparedWatermarks = await prepareShardWatermarks([h.documentId])
-      let initialDropped: DroppedDuplicateId[] = []
-      await runTracked(
-        'connection_shard',
-        async (tx) => {
+      // See watchObjectShard: only the ids whose served row changed.
+      const initialDropped = await writeShardRows('connection', {
+        entities: initial,
+        candidateIds: initial.map((connection) => connection.id),
+        leave: () => {
+          const shard = new Map(initial.map((connection) => [connection.id, connection]))
+          return leftAsServed('connection', url, shard, shard)
+        },
+        servedBy: () => url,
+        before: async (tx) => {
           if (currentOverlayAtAttach) {
             await captureOverlayEntityBases(
               tx, key, 'connection', h.documentId, initial.map((connection) => connection.id),
             )
           }
           await acknowledgeOverlayBatches(tx, key, 'connection', h.documentId, attachBatchIds, 'projected', 0, 0)
-          const changes = await servedConnectionRowsChangedBy(tx, key, initial.map((connection) => connection.id),
-            async () => { initialDropped = await applyConnectionShardDelta(tx, key, orgId, [], initial) })
-          await recordShardWatermark(tx, h, attachHeads, preparedWatermarks)
-          return changes
         },
-        // See watchObjectShard: only the ids whose served row changed.
-        (changes) => ({ kind: 'connections', ...changes }),
-        { unchanged: ['object', 'group', 'diagram'], maintained: ['connection'] },
-      )
+        after: (tx) => recordShardWatermark(tx, h, attachHeads, preparedWatermarks),
+      })
       notePublished(h.documentId, attachHeads)
       noteLiveDuplicateIds('connection-shard', key, url, initialDropped)
       for (const batchId of attachBatchIds) acknowledgedBatchIds.add(batchId)
@@ -6718,10 +7069,17 @@ async function attachReadModelProjector(
         const next = new Map(connections.map((c) => [c.id, c]))
         const deletedIds = oldIds.filter((id) => !next.has(id))
         const batchIds = unacknowledged(source)
-        let dropped: DroppedDuplicateId[] = []
-        await runTracked(
-          'connection_shard',
-          async (tx) => {
+        // Same rule as the object shard: the whole shard is rewritten, the
+        // feed names the served rows that moved (a shared id included — a
+        // base shard and an overlay head both carry an edited connection).
+        const dropped = await writeShardRows('connection', {
+          entities: connections,
+          ids: oldIds,
+          candidateIds: [...connections.map((connection) => connection.id), ...deletedIds],
+          deletedIds,
+          leave: () => leftAsServed('connection', url, snap, next),
+          servedBy: () => url,
+          before: async (tx) => {
             if (isCurrentOverlay) {
               await captureOverlayEntityBases(
                 tx, key, 'connection', h.documentId,
@@ -6729,29 +7087,12 @@ async function attachReadModelProjector(
               )
             }
             await acknowledgeOverlayBatches(tx, key, 'connection', h.documentId, batchIds, 'projected', 0, 0)
-            // Same rule as the object shard: the whole shard is rewritten, the
-            // feed names the served rows that moved (a shared id included — a
-            // base shard and an overlay head both carry an edited connection).
-            // `deleteConnections` also rewrites the manifests listing a deleted id.
-            let connectionChanges: ServedRowChanges = { upsertIds: [], deleteIds: [] }
-            const diagramChanges = await servedDiagramRowsChangedBy(tx, key,
-              () => diagramIdsReferencing(tx, key, [], deletedIds),
-              async () => {
-                connectionChanges = await servedConnectionRowsChangedBy(tx, key,
-                  [...connections.map((connection) => connection.id), ...deletedIds],
-                  async () => {
-                    const left = leftAsServed('connection', url, snap, next)
-                    dropped = await applyConnectionShardDelta(tx, key, orgId,
-                      oldIds.filter((id) => !left.has(id)), connections.filter((connection) => !left.has(connection.id)))
-                  })
-              })
+          },
+          after: async (tx) => {
             await recordShardWatermark(tx, h, sampledHeads, preparedWatermarks)
             await recordRetiredHeadStamps(tx, stamps, preparedWatermarks)
-            return { connections: connectionChanges, diagrams: diagramChanges }
           },
-          (changes): ReadModelChangePayload => ({ kind: 'exact', changes }),
-          { unchanged: ['object', 'group', 'diagram'], maintained: ['connection'] },
-        )
+        })
         stampsPublished = true
         snap = next
         for (const batchId of batchIds) acknowledgedBatchIds.add(batchId)
@@ -6764,7 +7105,9 @@ async function attachReadModelProjector(
       }
     }
     const coalescer = coalescedProjection('connection shard delta',
-      foldProduct ? refuseFoldProductChange(url, 'connection_shard') : projectLatest)
+      foldProduct ? refuseFoldProductChange(url, 'connection_shard') : projectLatest,
+      // A failed FORWARD has its own (`scheduleForwardRetry`).
+      () => !foldProduct && !forwardRetries.has(h.documentId))
     const onChange = coalescer.trigger
     h.on('change', onChange)
     shardTriggers.set(h.documentId, coalescer.trigger)
@@ -7062,6 +7405,8 @@ async function attachReadModelProjector(
 
   /** The ModelMeta pass (set below on a sharded workspace), for B4. */
   let adoptMetaPass: (() => Promise<void>) | null = null
+  /** The same pass, coalesced and retried. */
+  let triggerMetaPass: (() => void) | null = null
   // Monolith fallback (not sharded): re-extract + cold build on the model doc's change.
   if (!rootDoc.modelMetaUrl && rootDoc.modelUrl) {
     const modelHandle = await resolveHandle(rootDoc.modelUrl)
@@ -7123,7 +7468,11 @@ async function attachReadModelProjector(
       const metaAdoptSamples: AdoptSample[] = [{ documentId: metaHandle.documentId, sampledHeads: tryGetAutomergeHeads(metaDoc),
         readCurrentHeads: adoptLiveHeads(metaHandle.documentId, metaHandle) }]
       const metaAdoptRefused = adoptRefusalsOf(metaAdoptSamples)
+      // No `await` between the read of ModelMeta above and `runTracked`: two
+      // passes that overlap (B4's and a change's) commit in the order they read.
       await runTracked('metadata', async (tx) => {
+        // Before the deletes: a commit whose answer is lost still owes them.
+        oweTombstoned(meta)
         let connections: ServedRowChanges = { upsertIds: [], deleteIds: [] }
         let objects: ServedRowChanges = { upsertIds: [], deleteIds: [] }
         // The tombstone deletes also rewrite the manifests that list them.
@@ -7170,7 +7519,8 @@ async function attachReadModelProjector(
         digests: { group: digestOfIds(groups.map((group) => group.id)) },
         unchanged: ['diagram'],
         maintained: ['object', 'connection'],
-      })
+      // A tombstone lifted since ModelMeta was read: its row was just deleted.
+      }).finally(serveOwedRows)
       noteAdoptProjected(metaAdoptSamples, metaAdoptRefused)
       noteLiveDuplicateIds('model-meta', key, rootDoc.modelMetaUrl ?? null, groupsDropped)
       // A `field-not-a-map` reaches here rather than the refusal above: the field
@@ -7514,6 +7864,7 @@ async function attachReadModelProjector(
           checkSealedIndexOrder(metaView(metaHandle.doc()))
         }
       })
+      serveOwedRows()
       if (failed) scheduleAttachRetry()
       else if (!attachRetry?.timer) attachRetry = null
       // Outside the guard, and that is the point: inside it this call would
@@ -7524,8 +7875,9 @@ async function attachReadModelProjector(
     // B4 of an adopting attach runs this pass once and awaits it: groups and
     // tombstones may have moved while no owner ran.
     adoptMetaPass = projectLatest
-    const coalescer = coalescedProjection('meta sync', projectLatest)
-    const onChange = coalescer.trigger
+    const coalescer = coalescedProjection('meta sync', projectLatest, () => true)
+    triggerMetaPass = () => coalescer.trigger()
+    const onChange = () => { coalescer.trigger(); serveOwedRows() }
     metaHandle.on('change', onChange)
     cleanups.push(() => { coalescer.dispose(); metaHandle.off('change', onChange) })
     // the diagram-definition fixes (A): the extraction gap (see `controlGapSince`) — a
@@ -7711,8 +8063,13 @@ async function attachReadModelProjector(
   // promotion) while the kept rows are caught up. B4 first, then B5 sets it
   // in ONE fenced transaction with the adopt row's binding.
   if (!adoptClaim) {
-    await markReadModelProjectorAttached(db, key, orgId, projectorInstanceId)
-      .catch((error) => console.error('[read-model] failed to mark projector attached', error))
+    const behind = await markReadModelProjectorAttached(db, key, orgId, projectorInstanceId)
+      .catch((error) => { console.error('[read-model] failed to mark projector attached', error); return false })
+    // A generation above the cold build's can be the previous owner's, a
+    // pass it retried before this build's claim and that can no longer commit.
+    // Nothing else completes above it on a quiet workspace, which would stay
+    // `failed` or `catching_up`: one real pass does. An adopting attach has B4's.
+    if (behind && !stopped) triggerMetaPass?.()
   } else {
     // ---- B4: what moved while no owner ran, projected and AWAITED before
     // the row may say attached. Each await checked.
@@ -7725,6 +8082,29 @@ async function attachReadModelProjector(
         if (entry) sealedProductChanged(url, entry, 'changed-while-ownerless')
       }
       if (!adoptMetaPass) throw new ReadModelAdoptAttachError('B4', 'no-meta-pass')
+      // The previous owner can have left an entity out for a tombstone
+      // and gone before it was lifted; its shard's projected heads cover that
+      // entity, so no gap pass serves it. Every entity without a row is owed.
+      for (const kind of ['object', 'connection'] as const) {
+        const ids = new Set<string>()
+        for (const seed of (kind === 'object' ? model.objectsByShardUrl : model.connectionsByShardUrl).values()) {
+          for (const entity of Object.values(seed) as Array<{ id?: unknown } | null>) if (typeof entity?.id === 'string') ids.add(entity.id)
+        }
+        for (const [url, entry] of parkedSealedProducts) {
+          if (entry.kind !== kind) continue
+          for (const entityKey of sealedIndex[kind].idsWonBy(url)) {
+            const inner = sealedIndex[kind].innerIdOf(entityKey)
+            if (inner !== null) ids.add(inner)
+          }
+        }
+        const { rows } = await db.query<{ id: string }>(
+          `SELECT held.id FROM unnest($3::text[]) AS held(id)
+            WHERE NOT EXISTS (SELECT 1 FROM ${kind === 'object' ? 'ro_objects' : 'ro_connections'} AS served
+              WHERE served.landscape_id = $1 AND served.version_id = $2 AND served.id = held.id)`,
+          [key.landscapeId, key.versionId, [...ids]])
+        assertAdoptLive('B4')
+        for (const row of rows) owedRows[kind].add(row.id)
+      }
       await adoptMetaPass()
       assertAdoptLive('B4')
       // B1 read the root, and its watcher is
@@ -7749,6 +8129,15 @@ async function attachReadModelProjector(
       // cold-builds once).
       const failedGaps = [...shardStops.entries()].filter(([, entry]) => entry.failed()).map(([url]) => url)
       if (failedGaps.length) throw new ReadModelAdoptAttachError('B4', `gap-failed: ${failedGaps.slice(0, 3).join(',')}`)
+      // B5 may not certify a row still owed. Asked for again twice: a
+      // copy can change while its row is written.
+      for (let tries = 0; ; tries += 1) {
+        await Promise.all([owedRowsPass.idle(), ...[...shardStops.values()].map((entry) => entry.idle())])
+        assertAdoptLive('B4')
+        serveOwedRows(tries < 2)
+        if (!owedOutstanding) break
+        if (tries >= 2) throw new ReadModelAdoptAttachError('B4', `restored-rows-owed: ${owedOutstanding}`)
+      }
     })
     adoptPhases.b4Ms = performance.now() - b4At
     // ---- B5: on the tail (no pass interleaves), ONE fenced transaction —

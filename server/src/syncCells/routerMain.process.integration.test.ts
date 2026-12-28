@@ -27,6 +27,7 @@ import { installPlacementGroupSchema } from '../testing/placementGroupSchema.js'
 import { createTcpProxy, type TcpProxy } from '../testing/tcpProxy.js'
 import { syncCellPartitionConfig } from './assignment.js'
 import { ensureSyncCellOwnershipSchema, FencedPartitionLeaseStore } from './ownership.js'
+import { claimPort } from '../testing/ownServer.js'
 import { topologyFingerprint } from './routerHttpMetrics.js'
 
 const { TEST_DATABASE_URL, TEST_REDIS_URL } = process.env
@@ -64,12 +65,6 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('the router process and P
   const listen = async (server: http.Server) => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     return (server.address() as AddressInfo).port
-  }
-  const freePort = async () => {
-    const server = http.createServer()
-    const free = await listen(server)
-    await new Promise<void>((resolve) => server.close(() => resolve()))
-    return free
   }
   const ready = async () => {
     // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- the router under test listens on loopback only
@@ -168,8 +163,8 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('the router process and P
     cleanups.push(() => redisProxy.stop())
     const url = new URL(proxy.url)
     url.searchParams.set('options', `-c search_path=${db.schema}`)
-    port = await freePort()
-    metricsPort = await freePort()
+    port = await claimPort()
+    metricsPort = await claimPort()
     child = spawn(process.execPath, [...SIGNAL_ARGS, '--import', 'tsx', 'src/syncCells/routerMain.ts'], {
       cwd: SERVER_DIR,
       env: {
@@ -404,9 +399,9 @@ describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('the router process and P
     const refused = spawn(process.execPath, ['--import', 'tsx', 'src/syncCells/routerMain.ts'], {
       cwd: SERVER_DIR,
       env: {
-        ...process.env, ...topology, NODE_ENV: 'development', PORT: String(await freePort()), DATABASE_URL: TEST_DATABASE_URL,
+        ...process.env, ...topology, NODE_ENV: 'development', PORT: String(await claimPort()), DATABASE_URL: TEST_DATABASE_URL,
         DB_POOL_MAX: '2', REDIS_URL: TEST_REDIS_URL, REDIS_REQUIRED: 'on', REDIS_KEY_PREFIX: prefix,
-        METRICS_TOKEN: token, SYNC_ROUTER_METRICS_PORT: String(await freePort()),
+        METRICS_TOKEN: token, SYNC_ROUTER_METRICS_PORT: String(await claimPort()),
       },
       stdio: ['ignore', 'ignore', 'pipe'],
     })

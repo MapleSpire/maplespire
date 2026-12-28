@@ -102,6 +102,10 @@ void main() {
   // The low sun shines through the blade.
   c += vPaint * tint(SUN, s) * pow(max(dot(view, uKey) * 0.5 + 0.5, 0.0), 4.0) * 0.55;
   c = mix(c, mix(tint(ACCENT, s), tint(GLOW, s), step(0.5, fract(vLeaf * 13.0))) * 1.7, style.z);
+  vec2 medium = mediumAt(s);
+  float face = .5 + .5 * dot(n, uKey);
+  c = mix(c, mix(vec3(.025,.21,.71), vec3(.51,.96,1.), face), medium.y);
+  c *= 1.0 - medium.x * (.08 + .15 * step(.6, sin(dot(gl_FragCoord.xy, vec2(1.6)))));
   gl_FragColor = vec4(c, 1.0);
 }
 `;

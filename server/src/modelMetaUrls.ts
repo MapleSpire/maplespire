@@ -183,6 +183,43 @@ export function readMetaUrl(meta: unknown, field: MetaUrlHeadField): string | un
   return metaUrlValue((meta as MetaRecord)[authorityKey(meta, field)])
 }
 
+/**
+ * THE rank of a model's shards, lowest first: a reader that applies them in
+ * this order, each over the ones before, shows for every element the copy that
+ * wins. Pure. By the KIND of the shard, not by date: nothing stored says
+ * which of two copies was written last.
+ *
+ * The base shards in list order, then the overlay segments in the order of their
+ * own list, then the current write head. The list order alone is NOT the rank: a client that loads
+ * the shards appends the base shard it adds, so after the head
+ * (`src/lib/automerge/bridgeShardReadOrder.test.ts`), and an element copied into
+ * the head since is then in both. With no pointer to the head, the last of
+ * `overlays` is the head, the one the writers append to (`overlaySegments.ts`,
+ * `overlaySegmentUrls`).
+ *
+ * `listed` only, unreadable elements included, each url once, at its last place.
+ */
+export function rankModelShards(
+  listed: readonly string[],
+  overlays: readonly string[],
+  writeHead: string | undefined,
+): string[] {
+  const head = writeHead ?? overlays.at(-1)
+  const place = new Map(listed.map((url, index) => [url, index]))
+  const segments = new Map(overlays.map((url, index) => [url, listed.length + index]))
+  const rank = (url: string): number => (url === head ? Infinity : segments.get(url) ?? place.get(url)!)
+  return [...place.keys()].sort((a, b) => (rank(a) < rank(b) ? -1 : 1))
+}
+
+/** {@link rankModelShards} of one ModelMeta. Everything is read from `meta`: for
+ * a past instant, give the ModelMeta as it was then. */
+export function modelShardReadOrder(meta: unknown, kind: 'objects' | 'connections'): string[] {
+  const [listed, segments, head] = kind === 'objects'
+    ? ['objectShardUrls', 'editsObjectShardUrls', 'editsObjectShardUrl'] as const
+    : ['connectionShardUrls', 'editsConnectionShardUrls', 'editsConnectionShardUrl'] as const
+  return rankModelShards(readMetaUrls(meta, listed) ?? [], readMetaUrls(meta, segments) ?? [], readMetaUrl(meta, head))
+}
+
 function readCopy(meta: unknown, key: string): string[] | undefined {
   if (typeof meta !== 'object' || meta === null) return undefined
   const raw = (meta as MetaRecord)[key]

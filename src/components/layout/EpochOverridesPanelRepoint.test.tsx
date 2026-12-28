@@ -44,10 +44,9 @@ vi.mock('react-i18next', async (importOriginal) => ({
 
 const resolveCalls: unknown[] = []
 let serverRows: OverrideRow[] = []
-let fetches = 0
 vi.mock('../../lib/automerge/epochOverrides', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../lib/automerge/epochOverrides')>(),
-  fetchOverrides: vi.fn(async () => { fetches += 1; return serverRows }),
+  fetchOverrides: vi.fn(async () => serverRows),
   resolveOverrides: vi.fn(async (request: { revert?: string; reapplied?: string[]; dismissed?: string[] }) => {
     resolveCalls.push(request)
     if (!request.revert) serverRows = serverRows.filter((r) => !request.reapplied?.includes(r.id) && !request.dismissed?.includes(r.id))
@@ -112,7 +111,6 @@ describe('the default-version carry work: the edits a repoint kept out, in the r
   beforeEach(async () => {
     resolveCalls.length = 0
     kv.clear()
-    fetches = 0
     serverRows = []
     serverAsked = true
     uuidCounter = 0
@@ -144,11 +142,11 @@ describe('the default-version carry work: the edits a repoint kept out, in the r
     vi.unstubAllGlobals()
   })
 
-  it('a workspace WITHOUT epochs never asks the server, and still offers the kept edits — all checked', async () => {
+  it('a workspace WITHOUT epochs asks the server for no actor\'s rows, and still offers the kept edits — all checked', async () => {
     serverAsked = false
     uninstall = controller.installEpochOverrides(ports())
     await act(async () => { await controller.refreshOverrides({ force: true }) })
-    expect(fetches).toBe(0)
+    expect(vi.mocked(epochOverridesModule.fetchOverrides).mock.lastCall![0]).toEqual([])
     expect(offered()).toEqual([nameRow.id, noteRow.id].sort())
     render(<EpochOverridesPanel />)
     fireEvent.click(screen.getByTestId('epoch-overrides-review'))
@@ -540,7 +538,7 @@ describe('the default-version carry work: the edits a repoint kept out, in the r
         expect(offered()).toEqual([nameRow.id, noteRow.id].sort())
         expect(useEpochOverridesStore.getState().error).toBe('offline')
       } finally {
-        fetchMock.mockImplementation(async () => { fetches += 1; return serverRows })
+        fetchMock.mockImplementation(async () => serverRows)
       }
     })
   })

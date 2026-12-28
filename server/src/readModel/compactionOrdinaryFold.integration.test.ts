@@ -270,6 +270,24 @@ function deps(ws: Workspace, fleet: WorkspaceCompactionDeps['fleet'], over: Part
 }
 
 const acknowledged = () => until(() => readProjectionAcknowledgement(db.pool, WS), (ack) => ack.acknowledged, 15_000)
+/**
+ * One compaction, asked again while it answers `projection_not_acknowledged`,
+ * as the production queue does (`compactionQueue.ts`): the pass gives that
+ * answer before it writes or detaches anything. `acknowledged()` just before
+ * does not rule it out: a fold publishes in ModelMeta, and the projection of
+ * that change can begin after the read that said yes
+ * (seen 2026-12-27).
+ */
+const compactOnceAcknowledged = (passDeps: WorkspaceCompactionDeps) => until(
+  async () => {
+    const outcome = await runWorkspaceCompaction(WS, passDeps)
+    if (outcome.result.skippedReason === 'projection_not_acknowledged') {
+      expect(outcome.reattach, 'this refusal comes before any detach, or asking again would hide it').toBe('not_detached')
+    }
+    return outcome
+  },
+  (outcome) => outcome.result.skippedReason !== 'projection_not_acknowledged',
+  15_000) // a pass that refuses for ever fails its caller, with the reason
 
 suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real storage, projector, PostgreSQL', () => {
   beforeAll(async () => {
@@ -330,7 +348,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
 
       // Compaction #1: the product is listed, so it is folded and cleared.
       const replaced = docId(currentHead(ws))
-      const first = await runWorkspaceCompaction(WS, deps(ws, projector.fleet))
+      const first = await compactOnceAcknowledged(deps(ws, projector.fleet))
       expect(first.result.skippedReason).toBeUndefined()
       expect(first.result.objectsFolded).toBeGreaterThan(0)
       expect(first.reattach).toBe('reattached')
@@ -364,7 +382,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
 
       // Compaction #2: the previous release refused here, `retired_head_forward_pending`,
       // naming the product compaction #1 cleared — and every one after it.
-      const second = await runWorkspaceCompaction(WS, deps(ws, projector.fleet))
+      const second = await compactOnceAcknowledged(deps(ws, projector.fleet))
       expect(log.events('compaction.refused').flatMap((line) => line.segments as string[])).not.toContain(product)
       expect(log.events('compaction.refused')).toEqual([])
       expect(second.result.skippedReason).toBeUndefined()
@@ -432,7 +450,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
         endCompactionWindow: (key) => fleet.endCompactionWindow(key),
         residentProjectorInstanceId: (key) => fleet.residentProjectorInstanceId(key),
       }
-      const outcome = await runWorkspaceCompaction(WS, deps(ws, adapter))
+      const outcome = await compactOnceAcknowledged(deps(ws, adapter))
       expect(outcome.result.skippedReason).toBeUndefined()
       expect(outcome.reattach).toBe('reattached')
       expect(log.events('read_model.adopt_verdict').length - verdicts, 'the re-attach verified nothing: it never adopts').toBe(0)
@@ -479,7 +497,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
           },
         })
       }
-      await expect(runWorkspaceCompaction(WS, deps(ws, projector.fleet, { connect: failing }))).rejects.toThrow('w2: injected settle failure')
+      await expect(compactOnceAcknowledged(deps(ws, projector.fleet, { connect: failing }))).rejects.toThrow('w2: injected settle failure')
       // Witness: the clear ran (the product is rewritten), the settle did not,
       // and ModelMeta was not repointed.
       expect(armed).toBe(false)
@@ -497,7 +515,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
       await acknowledged()
       await settle(500)
 
-      const next = await runWorkspaceCompaction(WS, deps(ws, projector.fleet))
+      const next = await compactOnceAcknowledged(deps(ws, projector.fleet))
       expect(log.events('compaction.refused')).toEqual([])
       expect(next.result.skippedReason).toBeUndefined()
       expect((await readOrdinaryHeadRetirement(db.pool, WS, 'object', product))?.forwardedHeads).toEqual(headsOf(productHandle))
@@ -597,7 +615,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
         connect: async () => { await giveBackHolder(); return db.pool.connect() },
         warn: (message) => warned.push(message),
       })
-      const first = await runWorkspaceCompaction(WS, gated)
+      const first = await compactOnceAcknowledged(gated)
       const firstBaseHeads = headsOf(ws.base)
       const firstSourceHeads = sources.map(headsOf)
 
@@ -612,7 +630,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
       expect(ws.meta.doc()!.objectShardUrls).toContain(productUrl)
       await acknowledged()
       await settle(1_000)
-      const second = await runWorkspaceCompaction(WS, deps(ws, projector.fleet))
+      const second = await compactOnceAcknowledged(deps(ws, projector.fleet))
 
       // What a later process serves.
       await projector.restart()
@@ -732,7 +750,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
           },
         })
       }
-      const result = await runWorkspaceCompaction(WS, deps(ws, projector.fleet, { connect: racing }))
+      const result = await compactOnceAcknowledged(deps(ws, projector.fleet, { connect: racing }))
       // Refused: the fold finishes now, as it would have.
       releaseProduct()
       const folded = await foldRunning
@@ -785,7 +803,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
       const countsBefore = projector.counts()
       const instanceBefore = projector.instance()
       expect(instanceBefore).not.toBeNull()
-      const refused = await runWorkspaceCompaction(WS, deps(ws, projector.fleet))
+      const refused = await compactOnceAcknowledged(deps(ws, projector.fleet))
       expect(refused.result.skippedReason).toBe('overlay_rotation_lock_contended')
       // Taken BEFORE the detach: a contended skip costs no detach and no cold
       // build — the projector that was attached is still the one attached.
@@ -831,7 +849,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
           return typeof value === 'function' ? value.bind(target) : value
         },
       }) as unknown as IsolatedSchemaDb['pool']
-      const compaction = runWorkspaceCompaction(WS, deps(ws, projector.fleet, {
+      const compaction = compactOnceAcknowledged(deps(ws, projector.fleet, {
         db: pausingDb,
         ownership: {
           owns: () => {
@@ -947,7 +965,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
           return typeof value === 'function' ? value.bind(target) : value
         },
       }) as unknown as IsolatedSchemaDb['pool']
-      const result = await runWorkspaceCompaction(WS, deps(ws, projector.fleet, { connect: () => hooked.connect() }))
+      const result = await compactOnceAcknowledged(deps(ws, projector.fleet, { connect: () => hooked.connect() }))
       expect(result.result.skippedReason).toBeUndefined()
       expect(fired).toBe(true)
       expect(currentHead(ws)).not.toBe(replacedUrl)
@@ -1028,7 +1046,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
       await acknowledged()
       await settle(500)
       recording = true
-      const result = await runWorkspaceCompaction(WS, deps(ws, projector.fleet, { db: recorded, connect: () => recorded.connect() }))
+      const result = await compactOnceAcknowledged(deps(ws, projector.fleet, { db: recorded, connect: () => recorded.connect() }))
       recording = false
       expect(result.result.skippedReason).toBeUndefined()
       expect(result.result.objectsFolded).toBeGreaterThan(0)
@@ -1121,7 +1139,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
 
       // The compaction detaches the projector, clears what it folds (the
       // parked product among them), and re-attaches with a cold build.
-      const first = await runWorkspaceCompaction(WS, deps(ws, projector.fleet))
+      const first = await compactOnceAcknowledged(deps(ws, projector.fleet))
       expect(first.result.skippedReason).toBeUndefined()
       expect(first.result.objectsFolded).toBeGreaterThan(0)
       expect(first.reattach).toBe('reattached')

@@ -131,25 +131,52 @@ suite('ordinary plane: a shard delta leaves what a shard ranked above serves', (
       late.change((d) => { d.objects.m!.name = 'M2' })
       expect(await until(() => served('ro_objects', 'm'), (row) => row?.name === 'M2')).toMatchObject({ name: 'M2' })
       expect(await served('ro_objects', 'n')).toMatchObject({ name: 'Head N' })
-      // A change IS published, over the head's; the head's next pass puts its own back.
-      late.change((d) => { d.objects.n!.name = 'N2' })
-      expect(await until(() => served('ro_objects', 'n'), (row) => row?.name === 'N2')).toMatchObject({ name: 'N2' })
-      ws.head.change((d) => { d.objects.z = { id: 'z', name: 'Z' } })
-      expect(await until(() => served('ro_objects', 'n'), (row) => row?.name === 'Head N')).toMatchObject({ name: 'Head N' })
+      // Nor does its own change of that object.
+      late.change((d) => { d.objects.n!.name = 'N2'; d.objects.m!.name = 'M3' })
+      expect(await until(() => served('ro_objects', 'm'), (row) => row?.name === 'M3')).toMatchObject({ name: 'M3' })
+      expect(await served('ro_objects', 'n')).toMatchObject({ name: 'Head N' })
     } finally { stop() }
   })
 
-  it('CONTROL: what the base shard itself changed is published, held by the head or not; a restart then serves the head\'s value', async () => {
+  // It was published, and gone at the next restart, where a client showed the head's all along.
+  it('what a base shard changes is published unless a shard ranked above holds it, before a restart as after', async () => {
     const ws = await workspace()
     let stop = await startReadModelProjector(ws.repo, ws.root.url, db.pool, WS)
     try {
       ws.head.change((d) => { d.objects.b = { id: 'b', name: 'Head B', type: 'container' } })
       expect(await until(() => served('ro_objects', 'b'), (row) => row?.name === 'Head B')).toMatchObject({ name: 'Head B' })
-      ws.base.change((d) => { d.objects.b!.name = 'Late B' })
-      expect(await until(() => served('ro_objects', 'b'), (row) => row?.name === 'Late B')).toMatchObject({ name: 'Late B' })
+      ws.base.change((d) => { d.objects.b!.name = 'Late B'; d.objects.c!.name = 'C2' })
+      expect(await until(() => served('ro_objects', 'c'), (row) => row?.name === 'C2')).toMatchObject({ name: 'C2' })
+      expect(await served('ro_objects', 'b')).toMatchObject({ name: 'Head B' })
       stop()
       stop = await startReadModelProjector(ws.repo, ws.root.url, db.pool, WS)
       expect(await served('ro_objects', 'b')).toMatchObject({ name: 'Head B' })
+    } finally { stop() }
+  })
+
+  it('a base shard that arrives after the head with an older copy: the same rows live and after a cold build', async () => {
+    const ws = await workspace()
+    ws.head.change((d) => { d.objects.b = { id: 'b', name: 'Head B', type: 'container' } })
+    ws.connHead.change((d) => { d.connections.k = { id: 'k', fromId: 'b', toId: 'c', label: 'Head K' } })
+    let stop = await startReadModelProjector(ws.repo, ws.root.url, db.pool, WS)
+    const rows = async () => (await db.pool.query(`SELECT id, data FROM ro_objects UNION ALL SELECT id, data FROM ro_connections ORDER BY 1`)).rows
+    try {
+      const late = ws.repo.create<ObjectShard>({ objects: {
+        b: { id: 'b', name: 'Old B', type: 'system' }, n: { id: 'n', name: 'New N', type: 'system' },
+      } })
+      const connLate = ws.repo.create<ConnectionShard>({ connections: {
+        k: { id: 'k', fromId: 'b', toId: 'c', label: 'Old K' }, o: { id: 'o', fromId: 'c', toId: 'n', label: 'New O' },
+      } })
+      ws.meta.change((d) => { (d.objectShardUrls as string[]).push(late.url); (d.connectionShardUrls as string[]).push(connLate.url) })
+      expect(await until(() => served('ro_objects', 'n'), (row) => row !== undefined)).toMatchObject({ name: 'New N' })
+      expect(await until(() => served('ro_connections', 'o'), (row) => row !== undefined)).toMatchObject({ label: 'New O' })
+      expect(await served('ro_objects', 'b')).toMatchObject({ name: 'Head B' })
+      expect(await served('ro_connections', 'k')).toMatchObject({ label: 'Head K' })
+      const live = await rows()
+      stop()
+      stop = await startReadModelProjector(ws.repo, ws.root.url, db.pool, WS)
+      expect(await rows()).toEqual(live)
+      expect(live.map(({ id }) => id)).toEqual(['b', 'c', 'k', 'l', 'n', 'o'])
     } finally { stop() }
   })
 

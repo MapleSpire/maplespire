@@ -12,67 +12,99 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { useRef } from 'react'
 import { cn } from '../../lib/utils'
 
 export interface SegmentedTab<T extends string> {
   id: T
-  label: string
+  /** Leave it out for an icon alone, and name the option with `title`. */
+  label?: React.ReactNode
+  /** Before the label, and never cut when the label is. */
+  icon?: React.ReactNode
   testid?: string
   badge?: React.ReactNode
+  title?: string
+  disabled?: boolean
 }
 
-// The design draws the control in two sizes: the left panel (Shapes/Flows) uses
-// an 11px track / 8px pill / 12.5px text; the right panel (Details/Connections)
-// uses a slightly tighter 10px / 7px / 12px. The 3px gap + 3px padding are
-// off the 4px spacing scale, so they go through inline style (eslint forbids the
-// arbitrary `gap-[3px]` utility form).
-//
-// RADIUS RULE (design-system ruling): a segmented control's track radius is
-// DERIVED — pill radius + track padding (md: 8+3=11, sm: 7+3=10) — so the pill
-// sits optically concentric inside the track. These are the only sanctioned
-// radii outside the global ladder; don't "fix" them to a ladder step.
-const SIZES = {
-  md: { track: 'rounded-[11px]', pill: 'rounded-[8px]', text: 'text-[12.5px]' },
-  sm: { track: 'rounded-[10px]', pill: 'rounded-[7px]', text: 'text-[12px]' },
-} as const
-
 /**
- * The design's segmented pill tab control: a tinted track with a raised active
- * pill. Shared by the left sidebar (Shapes/Flows) and the right sidebar
- * (Properties/Comments, Details/Connections) so they all read identically.
+ * The design's segmented pill control: a tinted track with ONE raised pill that
+ * slides under the active label. Its geometry lives in `.ms-seg` (index.css);
+ * use this component for every segmented choice instead of drawing another one.
+ *
+ * `semantics="tabs"` (default) switches a panel. `"choice"` picks a value, like
+ * the theme or a connection shape, and reads as a radio group.
  */
 export function SegmentedTabs<T extends string>({
   tabs,
   value,
   onChange,
   size = 'md',
+  semantics = 'tabs',
+  disabled = false,
   className,
+  'aria-label': ariaLabel,
+  'data-testid': testId,
 }: {
   tabs: SegmentedTab<T>[]
   value: T
   onChange: (id: T) => void
-  size?: keyof typeof SIZES
+  size?: 'md' | 'sm'
+  semantics?: 'tabs' | 'choice'
+  disabled?: boolean
   className?: string
+  'aria-label'?: string
+  'data-testid'?: string
 }) {
-  const s = SIZES[size]
+  const track = useRef<HTMLDivElement>(null)
+  const active = tabs.findIndex((tab) => tab.id === value)
+  const choice = semantics === 'choice'
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+    if (!step || disabled) return
+    const reachable = tabs.map((tab, index) => ({ tab, index })).filter(({ tab }) => !tab.disabled)
+    if (reachable.length === 0) return
+    event.preventDefault()
+    const from = reachable.findIndex(({ index }) => index === active)
+    const next = reachable[(from + step + reachable.length) % reachable.length]
+    onChange(next.tab.id)
+    track.current?.querySelectorAll<HTMLButtonElement>(':scope > button')[next.index]?.focus()
+  }
+
   return (
-    <div style={{ gap: 3, padding: 3 }} className={cn('flex bg-surface-200', s.track, className)}>
-      {tabs.map((t) => (
-        <button
-          key={t.id}
-          data-testid={t.testid}
-          onClick={() => onChange(t.id)}
-          className={cn(
-            'flex flex-1 items-center justify-center gap-1.5 py-1.5 font-semibold transition-colors',
-            s.text,
-            s.pill,
-            value === t.id ? 'bg-surface-100 text-fg shadow-sm' : 'text-fg-subtle hover:text-fg-secondary'
-          )}
-        >
-          {t.label}
-          {t.badge}
-        </button>
-      ))}
+    <div
+      ref={track}
+      role={choice ? 'radiogroup' : 'tablist'}
+      aria-label={ariaLabel}
+      data-testid={testId}
+      onKeyDown={onKeyDown}
+      style={{ '--seg-count': tabs.length, '--seg-index': Math.max(active, 0) } as React.CSSProperties}
+      className={cn('ms-seg', size === 'sm' && 'ms-seg--sm', className)}
+    >
+      {active >= 0 && <span aria-hidden="true" className="ms-seg__pill" />}
+      {tabs.map((tab, index) => {
+        const on = index === active
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role={choice ? 'radio' : 'tab'}
+            aria-checked={choice ? on : undefined}
+            aria-selected={choice ? undefined : on}
+            tabIndex={on || (active < 0 && index === 0) ? 0 : -1}
+            data-testid={tab.testid}
+            title={tab.title}
+            disabled={disabled || tab.disabled}
+            onClick={() => onChange(tab.id)}
+            className="ms-seg__tab"
+          >
+            {tab.icon}
+            {tab.label != null && <span className="ms-seg__label">{tab.label}</span>}
+            {tab.badge}
+          </button>
+        )
+      })}
     </div>
   )
 }

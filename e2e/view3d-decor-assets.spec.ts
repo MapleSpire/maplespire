@@ -47,7 +47,7 @@ test('delayed scenery, superseded packs and repeated decoration refreshes', asyn
     const moduleAt = (path: string) => import(path)
     const { Scene3D } = await moduleAt('/src/canvas3d/Scene3D.ts')
     const { themeFor3d } = await moduleAt('/src/plugins/theme3d.ts')
-    const { studioSkin } = await moduleAt('/src/skins/studioSkin.ts')
+    const { studioSkin } = await moduleAt('/src/themes/studio/light.ts')
     const s = new Scene3D(document.querySelector('canvas'), {})
     s.batch(() => {
       s.setSize(720, 480)

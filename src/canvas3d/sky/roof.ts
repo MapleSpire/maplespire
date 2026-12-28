@@ -20,6 +20,7 @@
  * of the two. The type joins them as soon as it can be read; the description
  * comes last and is the first to leave. */
 
+import type { Object3D } from 'three'
 import { TITLE_SIZE, TITLE_STEP } from '../boardType'
 
 /** 0: mark and name. 1: and the type. 2: and the description. */
@@ -45,6 +46,21 @@ export interface RoofLook {
   title: { z: number; sx: number; sy: number }
   description: { z: number } | null
   badge: { z: number } | null
+}
+
+/** The place of one mark or text: `sx` across the roof, `sy` along it. */
+export interface RoofSpot { x: number; z: number; sx: number; sy: number }
+
+/** Puts a flat child in its place; false when it is there already. The depth
+ * of a child is its y when the mesh is turned to lie down (texts, icons), its
+ * z when the geometry already lies flat (plates): both take `sy`. */
+export function layOnRoof(child: Object3D, { x, z, sx, sy }: RoofSpot): boolean {
+  const { position, scale } = child
+  if (position.x === x && position.z === z && scale.x === sx && scale.y === sy && scale.z === sy) return false
+  position.x = x
+  position.z = z
+  scale.set(sx, sy, sy)
+  return true
 }
 
 const GAP = 3

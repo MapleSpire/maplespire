@@ -39,6 +39,16 @@ test('the reader finds the four doors and the writes sent once, and no proxy_pas
   assert.equal(withoutComments(EDGE_TEMPLATE).match(/proxy_pass/g).length, proxied.length)
 })
 
+test('each door keeps its target: the path of a request reaches the API as it came', () => {
+  assert.deepEqual(Object.fromEntries(proxied.map(({ path, body }) => [path, /^\s*proxy_pass (\S+);$/m.exec(body)[1]])), {
+    '/api/': 'http://edge_http',
+    '@once': 'http://edge_http',
+    '= /mcp': 'http://edge_http/mcp',
+    '^~ /.well-known/oauth-': 'http://edge_http',
+    '= /automerge': 'http://edge_ws/automerge',
+  })
+})
+
 test('two routers: both groups hold both of them, resolved again and again', () => {
   const { status, stderr, config } = renderEdge(TWO)
   assert.equal(status, 0, stderr)
@@ -50,7 +60,7 @@ test('two routers: both groups hold both of them, resolved again and again', () 
     for (const server of servers) assert.match(server, /^\S+ resolve max_fails=3 fail_timeout=10s$/)
     const block = new RegExp(`upstream ${upstream} \\{([^}]*)\\}`).exec(config)[1]
     assert.match(block, /^\s*zone \S+ \d+k;/m, '`resolve` needs a shared zone')
-    assert.match(block, /resolver 127\.0\.0\.11 valid=5s ipv6=off;/)
+    assert.match(block, /resolver 127\.0\.0\.11 valid=5s ipv6=off;\n {4}resolver_timeout 5s;/)
     assert.doesNotMatch(block, /ip_hash|least_conn|\bhash\b|sticky/, 'no affinity')
   }
   assert.doesNotMatch(config, /\$\{/, 'nothing is left to substitute')
@@ -64,13 +74,55 @@ test('the resolver is the one of the container, not Docker\'s written down', () 
   assert.match(none.stderr, /resolver/)
 })
 
-test('without the list, the image keeps its old contract: one server per pair, resolved once', () => {
-  const { config } = renderEdge({ BACKEND_HOST: 'api', BACKEND_PORT: '3001', SYNC_WS_HOST: 'ws', SYNC_WS_PORT: '3010' })
-  assert.deepEqual(serversOf(config, 'edge_http'), ['api:3001'])
-  assert.deepEqual(serversOf(config, 'edge_ws'), ['ws:3010'])
-  assert.doesNotMatch(withoutComments(config), /\bresolver?\b/)
-  assert.deepEqual(serversOf(renderEdge().config, 'edge_http'), ['backend:3001'], 'the image defaults')
+const SINGLE = { BACKEND_HOST: 'api', BACKEND_PORT: '3001', SYNC_WS_HOST: 'ws', SYNC_WS_PORT: '3010' }
+
+test('REGRESSION: without the list, on a Docker network, one server per pair, resolved again and again', () => {
+  // `docker compose up -d` recreated the API at another address: 502 on every
+  // request, all containers healthy, until nginx was restarted.
+  for (const resolvers of ['127.0.0.11', '127.0.0.11 [fd00::1]']) {
+    const { config } = renderEdge(SINGLE, { resolvers })
+    assert.deepEqual(serversOf(config, 'edge_http'), ['api:3001 resolve'])
+    assert.deepEqual(serversOf(config, 'edge_ws'), ['ws:3010 resolve'])
+    assert.equal(withoutComments(config).match(/^ {4}resolver 127\.0\.0\.11 valid=5s ipv6=off;\n {4}resolver_timeout 5s;$/gm).length, 2)
+    assert.doesNotMatch(config, /\$\{/)
+  }
+  for (const host of ['my_api', 'api.internal', 'API', '1api', 'api-b']) {
+    assert.deepEqual(serversOf(renderEdge({ ...SINGLE, BACKEND_HOST: host }).config, 'edge_http'), [`${host}:3001 resolve`])
+  }
+  assert.deepEqual(serversOf(renderEdge().config, 'edge_http'), ['backend:3001 resolve'], 'the image defaults')
   assert.equal(renderEdge({ SYNC_ROUTER_UPSTREAMS: 'none' }).config, renderEdge().config)
+})
+
+test('without the list, anywhere else, the name is resolved once at start', () => {
+  // Kubernetes: the short name of a Service needs the search domains `resolve` ignores.
+  for (const resolvers of ['10.96.0.10', '10.127.0.0.11', '']) {
+    const { status, config } = renderEdge(SINGLE, { resolvers })
+    assert.equal(status, 0)
+    assert.deepEqual(serversOf(config, 'edge_http'), ['api:3001'])
+    assert.deepEqual(serversOf(config, 'edge_ws'), ['ws:3010'])
+    assert.doesNotMatch(withoutComments(config), /\bresolver?\b/)
+  }
+  // What Docker's DNS does not answer for: addresses, and the names of /etc/hosts.
+  for (const host of ['127.0.0.1', '[::1]', 'localhost', 'LOCALHOST']) {
+    const { config } = renderEdge({ ...SINGLE, BACKEND_HOST: host })
+    assert.deepEqual(serversOf(config, 'edge_http'), [`${host}:3001`])
+    assert.deepEqual(serversOf(config, 'edge_ws'), ['ws:3010 resolve'], 'each pair is judged alone')
+  }
+})
+
+test('the names of /etc/hosts are read from the file the test gives, never from this machine', () => {
+  const httpOf = (hosts) => serversOf(renderEdge(SINGLE, { hosts }).config, 'edge_http')
+  assert.deepEqual(httpOf('10.0.0.5 other api # extra_hosts\n'), ['api:3001'])
+  assert.deepEqual(httpOf('# 10.0.0.5 api\n10.0.0.5 other # api\n'), ['api:3001 resolve'], 'a comment names nothing')
+  const local = renderEdge({ ...SINGLE, BACKEND_HOST: 'localhost' }, { hosts: '' })
+  assert.deepEqual(serversOf(local.config, 'edge_http'), ['localhost:3001 resolve'])
+})
+
+test('nginx lets through every body the API accepts', () => {
+  const api = readFileSync(new URL('../server/src/index.ts', import.meta.url), 'utf8')
+  const [, limit] = /^app\.use\(express\.json\(\{ limit: '(\d+)mb' \}\)\)$/m.exec(api)
+  // On the server and nowhere else: a location could only lower it.
+  assert.deepEqual(withoutComments(EDGE_TEMPLATE).match(/^.*client_max_body_size.*$/gm), [`    client_max_body_size ${limit}m;`])
 })
 
 for (const list of ['', ' ', 'sync-ws-router', 'sync-ws-router:', ':3010', 'a:3010,b:3010', 'http://a:3010', 'a:3010;', 'a:30x', 'a:3010 a:3010', '*:3010']) {
@@ -162,11 +214,12 @@ test('nothing rests on a default of nginx, whose version floats', () => {
 })
 
 test('the bench has the settings of the image: a proof made there holds here', () => {
-  const settings = (source) => withoutComments(source).match(/^\s*(?:proxy_http_version|proxy_connect_timeout|proxy_next_upstream\w*|keepalive) [^;]+;/gm).map((line) => line.trim())
+  const settings = (source) => withoutComments(source).match(/^\s*(?:client_max_body_size|proxy_http_version|proxy_connect_timeout|proxy_next_upstream\w*|keepalive) [^;]+;/gm).map((line) => line.trim())
   const bench = readFileSync(new URL('../infra/compose/sync-cell-router.nginx.conf', import.meta.url), 'utf8')
   // The image has a second group, for an installation without a router.
   const [, ...image] = settings(EDGE_TEMPLATE)
   assert.deepEqual(settings(bench), image)
+  assert.match(bench, /^ {2}resolver 127\.0\.0\.11 valid=5s ipv6=off;\n {2}resolver_timeout 5s;$/m)
   assert.deepEqual(serversOf(bench, 'sync_routers'), serversOf(renderEdge(TWO).config, 'edge_http'))
 })
 

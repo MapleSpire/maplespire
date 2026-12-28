@@ -4,19 +4,20 @@
       "workspaceFallback": "Workspace",
       "currentVersion": "Current",
       "defaultSuffix": "default",
-      "searchPlaceholder": "Search all diagrams",
-      "createNewDiagram": "Create new diagram",
-      "noneOfType": "No {{type}}",
-      "newDiagramName": "New {{type}} diagram",
-      "nav": {
-        "diagrams": "View all diagrams",
-        "modelViewer": "Model viewer",
-        "modelObjects": "Model objects",
-        "connections": "Model connections",
-        "dependencies": "Dependencies",
-        "decisionRecords": "Decision records",
-        "drafts": "View all drafts"
+      "menuLabel": "Landscape, version and navigation",
+      "goTo": "Go to",
+      "diagrams": "Diagrams",
+      "searchPlaceholder": "Search diagrams",
+      "clearSearch": "Clear search",
+      "noMatch": "No diagram matches “{{query}}”.",
+      "emptyLevel": "No diagram at this level",
+      "createDiagram": "New",
+      "createDiagramHint": {
+        "context": "Create a context diagram",
+        "container": "Create an app diagram",
+        "component": "Create a component diagram"
       },
+      "newDiagramName": "New {{type}} diagram",
       "diagramType": {
         "context": "Context diagrams",
         "container": "App diagrams",
@@ -29,10 +30,10 @@
       }
     },
     "workspaceMenu": {
-      "switchLandscape": "Switch landscape",
-      "version": "Version",
+      "landscapes": "Landscapes",
+      "versions": "Versions",
       "currentVersion": "Current",
-      "currentFollowDefault": "Current (follow default)",
+      "currentFollowDefault": "Follow the default version",
       "defaultSuffix": "default",
       "defaultBadge": "default",
       "renameLandscape": "Rename landscape",
@@ -45,10 +46,9 @@
       "makeDefault": "Make default for this landscape",
       "isDefaultVersion": "This is the default version",
       "setAnotherDefaultFirst": "Set another version as default first",
-      "newLandscapePlaceholder": "New landscape name…",
-      "newVersionPlaceholder": "New empty version…",
+      "newLandscapePlaceholder": "New landscape",
+      "newVersionPlaceholder": "New empty version",
       "add": "Add",
-      "versionHoverHint": "Hover a version to rename, duplicate, set default, or delete.",
       "confirmDeleteLandscape": "Delete landscape “{{name}}”?\n\nThis permanently removes the landscape and ALL its versions.",
       "confirmDeleteVersion": "Delete version “{{label}}”?\n\nThis can't be undone.",
       "copySuffix": "{{label}} copy",
@@ -75,6 +75,8 @@
       "filter": "Filter",
       "clearFilters": "Clear filters",
       "share": "Share",
+      "openingHint": "Available as soon as the page has finished opening.",
+      "notOpenHint": "Unavailable: the workspace could not be opened. Try again when the connection is back.",
       "syncConnecting": "Connecting…",
       "syncSaving": "Saving…",
       "syncOffline": "Offline",
@@ -92,6 +94,15 @@
         "dependencies": "Dependencies",
         "drafts": "Drafts",
         "decisionRecords": "Decision records"
+      },
+      "navHint": {
+        "diagrams": "Browse, open and organize",
+        "modelViewer": "The whole model on one map",
+        "modelObjects": "Systems, apps, components",
+        "connections": "The links between objects",
+        "dependencies": "What depends on what",
+        "drafts": "Changes to merge",
+        "decisionRecords": "Architecture choices"
       }
     },
     "rightSidebar": {
@@ -411,7 +422,6 @@
         "defaultShapeHint": "For new connections, and for every connection at the next Auto-layout. Automatic: Auto-layout chooses the shape of each line.",
         "diagramSkin": "Diagram skin",
         "defaultSkinOption": "Default ({{name}})",
-        "cleanSkinFallback": "Clean",
         "resetToDefault": "Reset to default",
         "animationStyle": "Animation style",
         "infoHint": "Select an object or connection on the canvas to view and edit its properties. Animations only play on highlighted connections.",

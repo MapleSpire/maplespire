@@ -15,8 +15,8 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useDepsChanged } from '../../../hooks/useDepsChanged'
-import { cn } from '../../../lib/utils'
 import type { ShareAudience } from '../../../lib/share/types'
+import { SegmentedTabs } from '../../ui/SegmentedTabs'
 
 const AUDIENCES: ShareAudience[] = ['public', 'org', 'domain']
 
@@ -53,23 +53,19 @@ export function ShareAudienceControl({
       <div className="text-[10px] font-semibold uppercase tracking-wide text-fg-subtle">
         {t('shareDialog.audience.label')}
       </div>
-      <div className="flex gap-1 rounded-lg bg-surface-200 p-0.5">
-        {AUDIENCES.map((a) => (
-          <button
-            key={a}
-            type="button"
-            data-testid={`${idPrefix}-audience-${a}`}
-            disabled={disabled}
-            onClick={() => onChange(a)}
-            className={cn(
-              'flex-1 rounded-md py-1 text-[11.5px] font-medium transition-colors disabled:opacity-50',
-              audience === a ? 'bg-surface-100 text-fg shadow-sm' : 'text-fg-subtle hover:text-fg-secondary',
-            )}
-          >
-            {t(`shareDialog.audience.${a}`)}
-          </button>
-        ))}
-      </div>
+      <SegmentedTabs
+        size="sm"
+        semantics="choice"
+        aria-label={t('shareDialog.audience.label')}
+        disabled={disabled}
+        tabs={AUDIENCES.map((a) => ({
+          id: a,
+          label: t(`shareDialog.audience.${a}`),
+          testid: `${idPrefix}-audience-${a}`,
+        }))}
+        value={audience}
+        onChange={(a) => onChange(a)}
+      />
       {audience === 'domain' && (
         <div className="flex items-center gap-2">
           <input

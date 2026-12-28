@@ -172,6 +172,29 @@ describe('WorkspaceShell right details panel', () => {
     expect(screen.getByTestId('workspace-right-panel-shell').style.width).toBe('362px')
   })
 
+  // At 1440px with both panels open the object names had no room left: columns
+  // were dropped on the window width, which the panels do not change.
+  it.each([
+    [1800, 'wide'],
+    [1440, 'medium'],
+    [1200, 'tight'],
+    [1024, 'mini'],
+  ])('tells the tables how much room the open panels leave at %ipx', (width, room) => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width)
+    try {
+      const { container } = render(
+        <WorkspaceShell active="model-objects" right={<ShellRightPanel title="Object"><span>Body</span></ShellRightPanel>}>
+          <span>Content</span>
+        </WorkspaceShell>,
+      )
+      expect(container.querySelector('[data-room]')?.getAttribute('data-room')).toBe(room)
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('places the collapse control before the panel title', () => {
     render(<ShellRightPanel title="Decision record"><span>Body</span></ShellRightPanel>)
 

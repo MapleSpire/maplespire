@@ -13,9 +13,10 @@
 // GNU Affero General Public License for more details.
 
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../../stores/authStore'
+import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { useModelStore } from '../../stores/modelStore'
 import type { ObjectExplorerPage, ObjectExplorerRow } from '../../lib/modelQuery/types'
 import { AddShapePanel } from './AddShapePanel'
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   objectTreePage: vi.fn(),
   objectSearchPage: vi.fn(),
   allObjects: vi.fn(),
+  object: vi.fn(),
   listSelectableTechnologies: vi.fn(),
   resolveSelectableTechnologies: vi.fn(),
 }))
@@ -34,6 +36,7 @@ vi.mock('../../lib/modelQuery', () => ({
     objectTreePage: mocks.objectTreePage,
     objectSearchPage: mocks.objectSearchPage,
     allObjects: mocks.allObjects,
+    object: mocks.object,
   }),
 }))
 
@@ -115,6 +118,52 @@ describe('AddShapePanel shared model filters', () => {
     })
     expect(mocks.listSelectableTechnologies).toHaveBeenCalledWith('org-1', '', expect.any(AbortSignal))
     expect(mocks.allObjects).not.toHaveBeenCalled()
+  })
+
+  describe('while the workspace is not open', () => {
+    const shop: ObjectExplorerRow = {
+      id: 'shop', name: 'Shop', kind: 'object', type: 'system', parentId: null,
+      childCount: 0, hasChildren: false, canAcceptChildren: true, ...noMetrics, inDiagram: false, breadcrumb: [],
+    }
+    const status = () => useAutomergeStatus.getState()
+    const openMenu = async () => {
+      mocks.objectTreePage.mockResolvedValue({ projectionGeneration: 1, items: [shop], nextCursor: null })
+      act(() => status().beginWorkspaceSwitch())
+      act(() => status().markWorkspaceProjected('l1/v1'))
+      render(<AddShapePanel />)
+      fireEvent.click(await screen.findByTestId('tree-node-menu-shop'))
+      return [
+        screen.getByText('diagramChrome.addShape.menu.duplicate').closest('button')!,
+        screen.getByTestId('tree-node-delete-shop') as HTMLButtonElement,
+      ]
+    }
+
+    it('greys Duplicate and Delete while it opens, stalls or has failed', async () => {
+      const controls = await openMenu()
+      const disabled = () => controls.map((control) => control.disabled)
+      expect(disabled()).toEqual([false, false])
+      act(() => status().beginWorkspaceSwitch())
+      expect(disabled()).toEqual([true, true])
+      act(() => useAutomergeStatus.setState({ openingStalled: true }))
+      expect(disabled()).toEqual([true, true])
+      act(() => status().setStatus('error'))
+      expect(disabled()).toEqual([true, true])
+      act(() => status().markWorkspaceProjected('l1/v1'))
+      expect(disabled()).toEqual([false, false])
+    })
+
+    it.each([[true, 1], [false, 0]])('Duplicate, its object read while the workspace stays open (%s): %i copy', async (open, copies) => {
+      let answer: (o: object) => void = () => {}
+      mocks.object.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+      const [duplicate] = await openMenu()
+      fireEvent.click(duplicate)
+      if (!open) act(() => status().beginWorkspaceSwitch())
+      await act(async () => answer({
+        id: 'shop', type: 'system', name: 'Shop', position: { x: 0, y: 0 }, size: { width: 1, height: 1 },
+        tagAssignments: {}, tagOrder: [], scope: 'internal', status: 'live', properties: {},
+      }))
+      expect(useModelStore.getState().objects).toHaveLength(copies)
+    })
   })
 
   it('shows a chevron only for rows that actually have children', async () => {

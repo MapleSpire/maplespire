@@ -36,9 +36,10 @@ import { createHash } from 'node:crypto'
  *
  * ## Overlay-last-wins, stated because it is the whole subtlety
  *
- * `ModelMeta.objectShardUrls` keeps the overlay segments LAST, so a later shard
- * shadows an earlier one for the same id. Walking in array order and letting the
- * last write win reproduces what a reader sees. Tombstones are applied AFTER the
+ * `ModelMeta.objectShardUrls` usually keeps the overlay segments LAST, but a
+ * client can append a base shard after them. Walking the base shards, then the
+ * segments, then the write head, and letting the last write win reproduces what a
+ * reader sees. Tombstones are applied AFTER the
  * shards, so a tombstone for an id no shard carries is a visible no-op rather
  * than something that silently shapes the result.
  *
@@ -63,19 +64,31 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * `metaUrlFormat: 2` the `…Refs` list of `ImmutableString`s (`.val`). Read
  * from the document's shape, not through `modelMetaUrls.ts`, for the reason
  * the header gives: a witness must not share the code under test. */
-function ruledShardList(meta: Record<string, unknown>, field: 'objectShardUrls' | 'connectionShardUrls'): unknown {
-  const scalar = meta.metaUrlFormat === 2
-  const raw = meta[scalar ? (field === 'objectShardUrls' ? 'objectShardRefs' : 'connectionShardRefs') : field]
-  if (!Array.isArray(raw)) return raw
-  return raw.map((entry: unknown) => {
+function ruledShardList(meta: Record<string, unknown>, field: string): unknown {
+  const raw = meta[meta.metaUrlFormat === 2 ? field.replace('Url', 'Ref') : field]
+  const plain = (entry: unknown) => {
     if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return entry
     const val = (entry as { val?: unknown }).val
     return typeof val === 'string' ? val : entry
-  })
+  }
+  return Array.isArray(raw) ? raw.map(plain) : plain(raw)
 }
 
 const stringArray = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []
+
+/** The shards as a reader merges them: base shards, segments, write head. */
+function walkOrder(meta: Record<string, unknown>, kind: 'Object' | 'Connection'): string[] {
+  const listed = stringArray(ruledShardList(meta, `${kind.toLowerCase()}ShardUrls`))
+  const segments = stringArray(ruledShardList(meta, `edits${kind}ShardUrls`))
+  const pointer = ruledShardList(meta, `edits${kind}ShardUrl`)
+  const head = typeof pointer === 'string' ? pointer : segments.at(-1)
+  return [
+    ...listed.filter((url) => url !== head && !segments.includes(url)),
+    ...segments.filter((url) => url !== head && listed.includes(url)),
+    ...listed.filter((url) => url === head),
+  ]
+}
 
 /**
  * A stable hash of a value, independent of key insertion order.
@@ -112,7 +125,7 @@ async function walkCollection(
   tombstones: readonly string[],
 ): Promise<Map<string, string>> {
   const seen = new Map<string, string>()
-  // ARRAY ORDER, and last-write-wins: the overlay segments are kept last, so
+  // In `walkOrder`, and last-write-wins: the overlay segments come last, so
   // this is what shadows a base value with its edited copy. Reversing this loop
   // would witness the pre-edit value and call a correct fold a regression.
   for (const url of shardUrls) {
@@ -140,10 +153,10 @@ export async function collectContentWitness(
   const meta = await readDoc(resolve, modelMetaUrl, 'ModelMeta')
   return {
     objects: await walkCollection(
-      resolve, stringArray(ruledShardList(meta, 'objectShardUrls')), 'objects', stringArray(meta.deletedObjectIds),
+      resolve, walkOrder(meta, 'Object'), 'objects', stringArray(meta.deletedObjectIds),
     ),
     connections: await walkCollection(
-      resolve, stringArray(ruledShardList(meta, 'connectionShardUrls')), 'connections', stringArray(meta.deletedConnectionIds),
+      resolve, walkOrder(meta, 'Connection'), 'connections', stringArray(meta.deletedConnectionIds),
     ),
   }
 }

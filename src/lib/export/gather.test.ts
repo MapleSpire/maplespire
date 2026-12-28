@@ -218,6 +218,21 @@ describe('gatherExportBundle — landscape scope', () => {
     expect(bundle.model?.missing).toEqual({ objects: 0, connections: 0, groups: 0 })
   })
 
+  it('exports the copy written last, wherever its shard is listed', async () => {
+    shardedWorkspace({ meta: {
+      objectShardUrls: [URL_OBJECT_SHARD, URL_DIAGRAM_DOC], editsObjectShardUrl: URL_OBJECT_SHARD, editsObjectShardUrls: [URL_OBJECT_SHARD],
+      connectionShardUrls: [URL_CONNECTION_SHARD, URL_MONOLITH], editsConnectionShardUrl: URL_CONNECTION_SHARD, editsConnectionShardUrls: [URL_CONNECTION_SHARD],
+    } as Partial<ModelMeta> })
+    const recent = { [URL_OBJECT_SHARD]: { objects: byId(ALL_OBJECTS) }, [URL_CONNECTION_SHARD]: { connections: byId(ALL_CONNECTIONS) } }
+    const older = { [URL_DIAGRAM_DOC]: { objects: { o30: { ...object('o30'), name: 'older' } } }, [URL_MONOLITH]: { connections: { c41: { ...connection('c41'), label: 'older' } } } }
+    getModelShardHandles.mockImplementation(async (urls: readonly string[]) => urls.map((url) => handleOf(({ ...recent, ...older } as Record<string, object>)[url]!)))
+
+    const bundle = await gatherExportBundle('landscape')
+
+    expect(bundle.objects.find(({ id }) => id === 'o30')?.name).toBe('Object o30')
+    expect(bundle.connections.find(({ id }) => id === 'c41')?.label).toBe('')
+  })
+
   it('resolves every document for the ACTIVE workspace, never the default one', async () => {
     // The gatherer must pass the ACTIVE ref explicitly. Resolving the 'default'
     // landscape's documents from another landscape would also — because

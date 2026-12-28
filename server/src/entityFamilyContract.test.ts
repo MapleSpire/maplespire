@@ -119,7 +119,7 @@ describe('entity-family contract — the server mirror (modelCollections.ts)', (
 
   it('every hand-written empty-model literal is gone: each site derives from the mirror', () => {
     const sites = [
-      './automergeServer.ts', './forkRoot.ts', './maintenance/degenerateRootRepair.ts',
+      './workspaceDocuments.ts', './forkRoot.ts', './maintenance/degenerateRootRepair.ts',
       './draft/materialize.ts', './draft/sparse.ts',
     ]
     for (const site of sites) {
@@ -172,7 +172,10 @@ describe('entity-family contract — drafts', () => {
     }
     for (const family of sharded) {
       const shards = family.shards!
-      expect(text, shards.urlsField).toMatch(new RegExp(`for \\(const u of meta\\.${shards.urlsField} \\?\\? \\[\\]\\)`))
+      // The objects and the connections by the one rank.
+      const inOrder = family.collection === 'objects' || family.collection === 'connections'
+        ? `modelShardReadOrder\\(meta, '${family.collection}'\\)` : `meta\\.${shards.urlsField} \\?\\? \\[\\]`
+      expect(text, shards.urlsField).toMatch(new RegExp(`for \\(const u of ${inOrder}\\)`))
       expect(text, shards.tombstonesField).toMatch(
         new RegExp(`for \\(const id of meta\\.${shards.tombstonesField} \\?\\? \\[\\]\\) delete model\\.${family.collection}\\[id\\]`),
       )

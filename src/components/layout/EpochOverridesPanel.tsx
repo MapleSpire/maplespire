@@ -19,7 +19,8 @@ import { useEpochOverridesStore } from '../../stores/epochOverridesStore'
 import { useEpochHopStore } from '../../stores/epochHopStore'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
-import { groupByEntity, heldDeleteOf, memberOf, missingDiagramOf, overrideTarget, type OverrideRow, type RowStatus } from '../../lib/automerge/epochOverrides'
+import { leftPanelBeside, rightPanelBeside } from '../../lib/sidePanels'
+import { groupByEntity, heldDeleteOf, isDuplicateRow, memberOf, missingDiagramOf, overrideTarget, type OverrideRow, type RowStatus } from '../../lib/automerge/epochOverrides'
 import {
   closeReview, dismissAll, entityLabel, entityName, expandReview, heldConnectionsShown, openDiagramForReapply, openReview, reapplyChecked, recomputeStatuses,
   setAllChecked, setRowChecked, showInDiagram, undoDiscard,
@@ -64,6 +65,10 @@ function useViewportWidth(active: boolean): number {
   }, [active])
   return width
 }
+
+/** A value kept from a duplicate is nobody's offline edit: the review
+ * that holds one, and its row, have texts of their own. */
+const textKey = (name: string, duplicate: boolean): string => `epochs.overrides.${duplicate ? 'duplicate.' : ''}${name}`
 
 function rowField(row: OverrideRow): string {
   const target = overrideTarget(row)
@@ -133,8 +138,8 @@ export function EpochOverridesPanel() {
   const modelFlows = useModelStore((s) => s.flows)
   const openDiagramId = useModelStore((s) => s.currentDiagramId)
   const groups = useMemo(() => groupByEntity(rows), [rows])
-  const besideInspector = useUIStore((s) => s.rightSidebarOpen)
-  const listOpen = useUIStore((s) => s.leftSidebarOpen)
+  const besideInspector = useUIStore(rightPanelBeside)
+  const listOpen = useUIStore(leftPanelBeside)
   const viewMode = useUIStore((s) => s.canvasViewMode)
   const retiredBannerUp = useEpochHopStore((s) => s.retired !== null)
   const viewportWidth = useViewportWidth(rows.length > 0 || lastDiscard !== null)
@@ -158,6 +163,8 @@ export function EpochOverridesPanel() {
   // "Discard my edits" asks first, inline (no browser dialog: a blocked or
   // auto-dismissed `window.confirm` would swallow the question silently).
   const [confirmingDiscard, setConfirmingDiscard] = useState(false)
+  // Whether the last discard held a duplicate: its toast shows once its rows are gone.
+  const [discardedDuplicate, setDiscardedDuplicate] = useState(false)
   // The question belongs to one open/compact state of the panel: closing,
   // folding or reopening drops it (state adjusted while rendering, not in an effect).
   const viewKey = `${panelOpen}-${compact}`
@@ -211,7 +218,7 @@ export function EpochOverridesPanel() {
   const discardToast = lastDiscard ? (
     <div data-testid="epoch-overrides-discard-toast" className={cn('fixed z-[9990] flex items-center gap-3 rounded-lg border border-line bg-surface-100 px-3 py-2 shadow-lg', corner)}
       style={narrow ? topSlot : undefined}>
-      <span role="status" className="text-[12.5px] text-fg">{t('epochs.overrides.discarded')}</span>
+      <span role="status" className="text-[12.5px] text-fg">{t(textKey('discarded', discardedDuplicate))}</span>
       <button data-testid="epoch-overrides-undo-discard" onClick={() => void undoDiscard()} className="text-[12.5px] font-semibold text-orange-text hover:underline">
         {t('epochs.overrides.undo')}
       </button>
@@ -219,6 +226,7 @@ export function EpochOverridesPanel() {
   ) : null
 
   if (rows.length === 0) return discardToast
+  const duplicate = rows.some(({ id }) => isDuplicateRow(id))
   const checkedCount = rows.filter((r) => checked.has(r.id)).length
 
   if (!panelOpen) {
@@ -232,13 +240,13 @@ export function EpochOverridesPanel() {
             className="inline-flex items-center gap-1.5 rounded-full border border-warning-border bg-warning-bg px-3 py-1.5 text-[12px] font-semibold text-warning-text shadow-md hover:bg-warning-text/10"
           >
             <History className="h-3.5 w-3.5" aria-hidden="true" />
-            {t('epochs.overrides.pill', { count: rows.length })}
+            {t(textKey('pill', duplicate), { count: rows.length })}
           </button>
         ) : (
           <div data-testid="epoch-overrides-notice" className="flex max-w-sm items-start gap-3 rounded-lg border border-line bg-surface-100 p-3 shadow-lg">
             <History className="mt-0.5 h-4 w-4 shrink-0 text-warning-text" aria-hidden="true" />
             <div className="min-w-0 flex-1">
-              <p role="status" aria-live="polite" className="text-[13px] font-medium text-fg">{t('epochs.overrides.notice', { count: rows.length })}</p>
+              <p role="status" aria-live="polite" className="text-[13px] font-medium text-fg">{t(textKey('notice', duplicate), { count: rows.length })}</p>
               <div className="mt-2 flex gap-2">
                 <button data-testid="epoch-overrides-review" onClick={openReview} className="rounded-md bg-accent px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-accent-hover">
                   {t('epochs.overrides.review')}
@@ -274,7 +282,7 @@ export function EpochOverridesPanel() {
         style={narrow ? topSlot : undefined}
       >
         <History className="h-4 w-4 shrink-0 text-warning-text" aria-hidden="true" />
-        <span className="text-[12.5px] font-medium text-fg">{t('epochs.overrides.reviewing', { count: rows.length })}</span>
+        <span className="text-[12.5px] font-medium text-fg">{t(textKey('reviewing', duplicate), { count: rows.length })}</span>
         <button data-testid="epoch-overrides-back" onClick={expandReview} className="text-[12.5px] font-semibold text-orange-text hover:underline">
           {t('epochs.overrides.backToReview')}
         </button>
@@ -295,7 +303,7 @@ export function EpochOverridesPanel() {
       ref={panelRef}
       tabIndex={-1}
       data-testid="epoch-overrides-panel"
-      aria-label={t('epochs.overrides.title')}
+      aria-label={t(textKey('title', duplicate))}
       className={cn(
         'fixed z-[9990] flex w-[312px] max-w-[calc(100vw-1.75rem)] flex-col overflow-hidden rounded-[20px] border border-line bg-surface-100 shadow-xl focus:outline-none',
         // Narrow: the inspector's column, below the tool row, to its
@@ -309,13 +317,13 @@ export function EpochOverridesPanel() {
     >
       <header className="flex items-center gap-2 border-b border-line px-4 py-3">
         <History className="h-4 w-4 text-warning-text" aria-hidden="true" />
-        <h2 className="flex-1 text-[14px] font-semibold text-fg">{t('epochs.overrides.title')}</h2>
+        <h2 className="flex-1 text-[14px] font-semibold text-fg">{t(textKey('title', duplicate))}</h2>
         <button data-testid="epoch-overrides-close" aria-label={t('epochs.overrides.close')} onClick={closeReview} className="rounded p-1 text-fg-muted hover:bg-surface-200">
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </header>
       <div className="border-b border-line px-4 py-2 text-[12px] text-fg-secondary">
-        <p>{t('epochs.overrides.explain')}</p>
+        <p>{t(textKey('explain', duplicate))}</p>
         <div className="mt-1.5 flex gap-3">
           <button data-testid="epoch-overrides-all" onClick={() => setAllChecked(true)} className="font-medium text-orange-text hover:underline">{t('epochs.overrides.all')}</button>
           <button data-testid="epoch-overrides-none" onClick={() => setAllChecked(false)} className="font-medium text-orange-text hover:underline">{t('epochs.overrides.none')}</button>
@@ -400,7 +408,7 @@ export function EpochOverridesPanel() {
                         )}
                         {!whole && !held && !missing && !member && (
                           <span className="mt-1 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-0.5 text-[11.5px]">
-                            <span className="text-fg-muted">{t('epochs.overrides.current')}</span>
+                            <span className="text-fg-muted">{t(textKey('current', isDuplicateRow(row.id)))}</span>
                             <span
                               data-testid={`override-current-${row.id}`}
                               title={fullValue(row.currentValueAtForward)}
@@ -410,7 +418,7 @@ export function EpochOverridesPanel() {
                             </span>
                             <span className="inline-flex items-center gap-1 text-fg-muted">
                               <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                              {t('epochs.overrides.yours')}
+                              {t(textKey('yours', isDuplicateRow(row.id)))}
                             </span>
                             <span
                               data-testid={`override-yours-${row.id}`}
@@ -422,7 +430,7 @@ export function EpochOverridesPanel() {
                           </span>
                         )}
                         <span className="mt-0.5 block text-[10.5px] text-fg-muted" title={new Date(row.createdAt).toLocaleString(i18n.language)}>
-                          {t('epochs.overrides.when', { date: relativeTime(row.createdAt, i18n.language) })}
+                          {t(textKey('when', isDuplicateRow(row.id)), { date: relativeTime(row.createdAt, i18n.language) })}
                         </span>
                         <StatusNote status={status} row={row} />
                       </span>
@@ -447,11 +455,11 @@ export function EpochOverridesPanel() {
       {error && <p role="alert" className="border-t border-line bg-error-bg px-4 py-2 text-[12px] text-error-text">{error}</p>}
       {confirmingDiscard && (
         <div data-testid="epoch-overrides-discard-confirm" role="alert" className="border-t border-line bg-warning-bg px-4 py-2.5 text-[12px] text-warning-text">
-          <p>{t('epochs.overrides.discardConfirm', { count: rows.length })}</p>
+          <p>{t(textKey('discardConfirm', duplicate), { count: rows.length })}</p>
           <div className="mt-2 flex gap-2">
             <button
               data-testid="epoch-overrides-discard-yes"
-              onClick={() => { setConfirmingDiscard(false); void dismissAll() }}
+              onClick={() => { setConfirmingDiscard(false); setDiscardedDuplicate(duplicate); void dismissAll() }}
               disabled={busy || readOnly}
               className="rounded-md bg-error px-2.5 py-1 text-[12px] font-semibold text-on-inverse hover:opacity-90 disabled:opacity-50"
             >
@@ -476,7 +484,7 @@ export function EpochOverridesPanel() {
           disabled={busy || readOnly || confirmingDiscard}
           className="rounded-md border border-line px-3 py-1.5 text-[12.5px] font-medium text-fg-secondary hover:bg-surface-200 disabled:opacity-50"
         >
-          {t('epochs.overrides.dismissAll')}
+          {t(textKey('dismissAll', duplicate))}
         </button>
         <span className="flex-1" />
         <button

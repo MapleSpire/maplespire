@@ -31,6 +31,9 @@ export interface ImpersonationClaim {
   by: string
 }
 
+/** What the server just said: `session` unless the stage is 'off'. */
+export interface KnownSession { config: api.AuthConfig; session?: api.MeOutcome }
+
 interface AuthStoreState {
   config: api.AuthConfig | null
   user: api.AuthUser | null
@@ -41,8 +44,10 @@ interface AuthStoreState {
   /** Non-null while the current session is an impersonation (see ImpersonationClaim). */
   impersonation: ImpersonationClaim | null
   /** Fetch config, then (if not 'off') try to resolve the current session. Never
-   * throws — an old/offline server or a 401 both resolve to a signed-out state. */
-  load: () => Promise<void>
+   * throws — an old/offline server or a 401 both resolve to a signed-out state.
+   * `known`: answers the caller has just received, used instead of asking again —
+   * a second question that fails would turn a known viewer into nobody. */
+  load: (known?: KnownSession) => Promise<void>
   devLogin: (email: string, intent?: 'invite') => Promise<void>
   passwordLogin: (email: string, password: string, legalVersion: string, intent?: 'invite') => Promise<void>
   logout: () => Promise<void>
@@ -75,11 +80,11 @@ export const useAuthStore = create<AuthStoreState>((set) => ({
   impersonation: null,
   sessionEnded: null,
 
-  load: async () => {
+  load: async (known) => {
     set({ loading: true })
     let config: api.AuthConfig
     try {
-      config = await api.getConfig()
+      config = known?.config ?? await api.getConfig()
     } catch {
       // Old/offline server (no /api/auth/config route, or unreachable) — behave as
       // if auth doesn't exist. Never blocks or breaks the rest of the app.
@@ -91,7 +96,7 @@ export const useAuthStore = create<AuthStoreState>((set) => ({
       return
     }
     try {
-      const session = await api.meWithReason()
+      const session = known?.session ?? await api.meWithReason()
       const result = session.kind === 'signed-in' ? session.result : null
       // A cookie the server just refused as stale: the login page says why.
       if (session.kind === 'signed-out' && session.reason === 'permissions-changed') {

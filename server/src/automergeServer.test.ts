@@ -178,6 +178,24 @@ describe('createEmptyRoot durable bootstrap', () => {
     expect(registry.doc()).toMatchObject({ diagrams: expect.any(Object) })
   })
 
+  it('gives every workspace its own starter diagram, born with its scope map', async () => {
+    const starterOf = async () => {
+      const repo = new Repo({ network: [] })
+      const read = async (url: string) => (await repo.find(url as AutomergeUrl)).doc() as Record<string, unknown>
+      const { rootUrl } = await createEmptyRoot(repo, openBootstrapScope({ landscapeId: 'L-test', versionId: 'V-test' }, { kind: 'unfenced', reason: 'no-forker' }), { starterDiagram: true })
+      const root = await read(rootUrl) as { shardUrls: string[] }
+      const { diagrams } = await read(root.shardUrls[0]) as { diagrams: Record<string, { docUrl: string }> }
+      const [[id, { docUrl }]] = Object.entries(diagrams)
+      return { id, doc: await read(docUrl) }
+    }
+
+    const [first, second] = [await starterOf(), await starterOf()]
+
+    expect(first.id).not.toBe(second.id)
+    // Two people who each create the map on a document without one keep only one map.
+    expect(first.doc).toMatchObject({ name: 'New context diagram', type: 'context', objectScopes: {} })
+  })
+
   it('is not refused for the unsaved change of another workspace, and still refused for its own', async () => {
     const refused = new Set<string>()
     let refusals = 0

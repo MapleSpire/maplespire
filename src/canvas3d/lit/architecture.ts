@@ -186,9 +186,9 @@ function lobby(f: Facade, x: number, width: number, height: number, trim: number
   f.relief(l - 1, r + 1, SIDEWALK + 0.5, SIDEWALK + 1, -1.5, 3, trim)
 }
 
-function facadeGeometry({ w, h, radius, depth, external }: CardBody, variant: number, c4: boolean) {
+function facadeGeometry({ w, h, radius, depth, external }: CardBody, variant: number, curtainWall: boolean) {
   const f = new Facade()
-  const style = c4 ? CURTAIN_WALLS[variant] : STYLES[variant]
+  const style = curtainWall ? CURTAIN_WALLS[variant] : STYLES[variant]
   // Leave room under the cap's bevel for a recessed fascia.
   const height = depth - Math.min(depth * .16, 3.4)
   const visible = height - SIDEWALK
@@ -213,7 +213,7 @@ function facadeGeometry({ w, h, radius, depth, external }: CardBody, variant: nu
     f.glazing(-end, -RECESS, end, -RECESS, height, style.style, floors, 0, bays, style.glass)
     // A recessed cornice and a broad stone water table bookend the glazing.
     f.relief(-end, end, height, depth, -RECESS, -.32, style.trim, 'cornice', bays / 2)
-    f.relief(-end, end, 0, SIDEWALK + .68, -RECESS, -.08, c4 ? 0xa9c3d9 : 0xb29b82, 'stone', bays / 2)
+    f.relief(-end, end, 0, SIDEWALK + .68, -RECESS, -.08, curtainWall ? 0xa9c3d9 : 0xb29b82, 'stone', bays / 2)
     for (let i = 0; i <= bays; i++) {
       const cx = -end + i * bayW
       f.relief(cx - halfPier, cx + halfPier, SIDEWALK, height, -RECESS, -.15, style.pier,
@@ -223,7 +223,7 @@ function facadeGeometry({ w, h, radius, depth, external }: CardBody, variant: nu
       const y = SIDEWALK + pitch * i
       f.relief(-end, end, y - .67, y + .68, -RECESS, -.65, style.lintel, masonry, bays / 2, .15)
     }
-    if (c4) {
+    if (curtainWall) {
       // A continuous projecting sunshade and alternate bay fins cast real
       // shadows on the glazing, batched with the other façade surfaces.
       f.relief(-end, end, height - 1.1, height, -.45, 2.2, style.trim, 'cornice', bays / 2)
@@ -288,13 +288,13 @@ export function buildArchitecture(
   used?: Set<string>,
   time: THREE.IUniform<number> = { value: 0 },
   night = false,
-  c4 = false,
+  curtainWall = false,
 ): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> {
   const { w, h, depth, radius, kind, external, id } = opts
   const hash = fnv1a(id)
-  const variant = c4 ? (external ? 2 : kind === 'system' ? 0 : 1)
+  const variant = curtainWall ? (external ? 2 : kind === 'system' ? 0 : 1)
     : external ? 3 : kind === 'system' ? 0 : hash % 3
-  const key = `architecture|${c4 ? 'c4' : 'studio'}|${w}|${h}|${depth}|${radius}|${variant}`
+  const key = `architecture|${curtainWall ? 'curtain' : 'stone'}|${w}|${h}|${depth}|${radius}|${variant}`
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 })
   dressCityMaterial(mat, 'strip')
   mat.onBeforeCompile = shader => {
@@ -305,7 +305,7 @@ export function buildArchitecture(
     shader.fragmentShader = 'uniform float uStudioSeconds;\nuniform float uBlockSeed;\n' +
       shader.fragmentShader.replace('#include <emissivemap_fragment>', WINDOW_LIGHTS)
   }
-  if (c4) mat.color.setRGB(.79, .95, 1.1)
+  if (curtainWall) mat.color.setRGB(.79, .95, 1.1)
   mat.customProgramCacheKey = () => 'studio-windows-2'
-  return cardMesh(key, () => facadeGeometry(opts, variant, c4), mat, cache, used)
+  return cardMesh(key, () => facadeGeometry(opts, variant, curtainWall), mat, cache, used)
 }

@@ -73,7 +73,7 @@ import { DEFAULT_REMATERIALIZE_GRACE_MS, d75DecisionReads, declinedOverrideWrite
 import { forwardRetiredHead, readOrdinaryHeadRetirement, recordOrdinaryHeadRetirement } from './ordinaryHeadForwarding.js'
 import { StaticDeltaProjector } from './staticDeltaProjector.js'
 import { repairClearedEntriesOfRetiredHead } from './staticClearRepair.js'
-import { insertOverrides, overrideActorsOfUser, owePassToParkedClearEdits, pruneOverridesOfRetiredSources, resolveOverrides } from './modelEpochOverrides.js'
+import { DUPLICATE_JOURNAL, insertOverrides, overrideActorsOfUser, owePassToParkedClearEdits, pruneOverridesOfRetiredSources, resolveOverrides } from './modelEpochOverrides.js'
 import { runStaticPlaneReaper } from './staticPlaneReaper.js'
 import { randomUUID } from 'node:crypto'
 import { runWorkspaceCompaction, settleCompactedOrdinarySegments, type WorkspaceCompactionDeps } from './workspaceCompaction.js'
@@ -925,6 +925,12 @@ describe.skipIf(!CONNECTION)('an edit inside a cleared overlay entry, across a s
       }])
       const overrideId = (await database.pool.query<{ id: string }>(
         'SELECT id FROM read_model_model_epoch_overrides WHERE landscape_id = $1 AND version_id = $2', [key.landscapeId, key.versionId])).rows[0]!.id
+      // The offer of an element held twice holds no late write back.
+      await insertOverrides(database.pool, key, [{
+        journalId: `${DUPLICATE_JOURNAL}mid-pass`, sourceDoc: segId, targetDoc: segId,
+        override: { target: ['objects', 'o1', 'type'], late: 'hers', current: 'v1', reason: 'leaf' },
+        currentHeadsAtForward: [], lateActors: [],
+      }])
       plane = await staticPlane(key, w.rootUrl)
       await plane.settle()
       let decided = 0

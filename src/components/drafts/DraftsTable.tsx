@@ -31,6 +31,7 @@ import { useDraftsStore } from '../../stores/draftsStore'
 import { useUIStore } from '../../stores/uiStore'
 import { useModelStore } from '../../stores/modelStore'
 import { cn } from '../../lib/utils'
+import { exitPop } from '../../lib/motion'
 import { DraftStatusBadge } from './DraftStatusBadge'
 import * as api from '../../lib/drafts/api'
 import type { DraftInfo } from '../../lib/drafts/api'
@@ -169,7 +170,7 @@ export function DraftsTable() {
   const newDraftPopover = newOpen && (
     <div className="relative mt-2">
       <div className="fixed inset-0" onClick={() => setNewOpen(false)} />
-      <div className="relative z-10 w-[260px] rounded-lg border border-line bg-surface-100 p-3 shadow-xl">
+      <div ref={exitPop} className="ms-pop relative z-10 w-[260px] rounded-lg border border-line bg-surface-100 p-3 shadow-xl">
         <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wide text-fg-subtle">
           {t('drafts.table.draftName')}
         </label>
@@ -390,7 +391,7 @@ export function DraftsTable() {
                               setOpenMenuId(null)
                             }}
                           />
-                          <div className="absolute right-0 top-full z-20 mt-1 min-w-[160px] rounded-lg border border-line bg-surface-100 py-1 shadow-xl">
+                          <div ref={exitPop} className="ms-pop absolute right-0 top-full z-20 mt-1 min-w-[160px] rounded-lg border border-line bg-surface-100 py-1 shadow-xl">
                             <button
                               onClick={(e) => {
                                 e.stopPropagation()

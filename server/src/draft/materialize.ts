@@ -18,7 +18,7 @@ import type { SealedRepo } from '../rbac/sealedRepo.js'
 import { gatherRoutes } from '../routeFields.js'
 import { findReadyDocument } from '../automergeRepoCompat.js'
 import { emptyMonolithModel } from '../modelCollections.js'
-import { withMetaUrlView } from '../modelMetaUrls.js'
+import { modelShardReadOrder, withMetaUrlView } from '../modelMetaUrls.js'
 
 /**
  * Materialize a whole workspace root into a normalized, id-keyed snapshot for the
@@ -229,13 +229,14 @@ export async function materializeFullModel(
       Object.assign(model.groups, meta.groups ?? {})
       Object.assign(model.domains, meta.domains ?? {})
       Object.assign(model.tagSnapshots, meta.tagSnapshots ?? {})
-      // Object/connection shards — last-wins (the edits overlay is appended last), then
-      // honour delete tombstones (mirrors projectorService.extractModelEntities).
-      for (const u of meta.objectShardUrls ?? []) {
+      // Object/connection shards, the one written last over the others (`meta` is
+      // already the one of the instant asked for, so is the rank), then the
+      // delete tombstones.
+      for (const u of modelShardReadOrder(meta, 'objects')) {
         const s = await materializeDoc<ObjShardLike & object>(repo, u, atHeads, missing, 'objectShard', true)
         if (s?.objects) Object.assign(model.objects, s.objects)
       }
-      for (const u of meta.connectionShardUrls ?? []) {
+      for (const u of modelShardReadOrder(meta, 'connections')) {
         const s = await materializeDoc<ConnShardLike & object>(repo, u, atHeads, missing, 'connectionShard', true)
         if (s?.connections) Object.assign(model.connections, s.connections)
       }

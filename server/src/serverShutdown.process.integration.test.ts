@@ -28,24 +28,16 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { Agent, request, type IncomingMessage } from 'node:http'
-import { createServer, type AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { SIGNAL_ARGS, SIGNAL_STDIO, signalChild } from './testing/childSignal.js'
+import { claimPort, untilOwnServerReady } from './testing/ownServer.js'
+import { SPAWNED_SERVER_POOLS } from './testing/spawnedServerPools.js'
 
 const CONNECTION = process.env.TEST_DATABASE_URL
 const SERVER_DIR = fileURLToPath(new URL('..', import.meta.url))
-
-async function freePort(): Promise<number> {
-  const probe = createServer()
-  probe.listen(0, '127.0.0.1')
-  await once(probe, 'listening')
-  const { port } = probe.address() as AddressInfo
-  await new Promise<void>((resolve) => probe.close(() => resolve()))
-  return port
-}
 
 function get(port: number, path: string, agent: Agent): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
@@ -74,11 +66,12 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF (4) — SIGTERM with a browser connected
   it('exits by itself, complete, in a few seconds — not on the 30 s forced exit', async () => {
     const url = new URL(CONNECTION!)
     url.pathname = `/${database}`
-    const port = await freePort()
+    const port = await claimPort()
     child = spawn(process.execPath, [...SIGNAL_ARGS, '--import', 'tsx', 'src/index.ts'], {
       cwd: SERVER_DIR,
       env: {
         ...process.env,
+        ...SPAWNED_SERVER_POOLS,
         PORT: String(port),
         BIND_ADDRESS: '127.0.0.1',
         DATABASE_URL: url.toString(),
@@ -96,13 +89,7 @@ describe.skipIf(!CONNECTION)('T-DIAGDEF (4) — SIGTERM with a browser connected
     const exited = once(child, 'exit') as Promise<[number | null, string | null]>
 
     // Ready (schema, Automerge, read model).
-    const readyBy = Date.now() + 120_000
-    for (;;) {
-      const ok = await fetch(`http://127.0.0.1:${port}/api/ready`).then((r) => r.ok).catch(() => false)
-      if (ok) break
-      if (Date.now() > readyBy || child.exitCode !== null) throw new Error(`server never ready:\n${out.slice(-4000)}`)
-      await new Promise((resolve) => setTimeout(resolve, 250))
-    }
+    await untilOwnServerReady({ child, port, output: () => out })
 
     // What an open page holds.
     const agent = new Agent({ keepAlive: true, maxSockets: 8 })

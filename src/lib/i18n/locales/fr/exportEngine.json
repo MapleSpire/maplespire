@@ -12,13 +12,13 @@
       "markdown": "Couvre {{scope}} — {{objects}} objets · {{connections}} connexions · {{flows}} flux. Généré le {{date}} par MapleSpire.",
       "htmlOrPdf": "Couvre {{scope}} — {{objects}} objets · {{connections}} connexions · {{flows}} flux · généré le {{date}} par MapleSpire"
     },
-    "llmsBlurb": "Un modèle d'architecture C4 de {{landscape}}, couvrant {{scope}} : objets du modèle, connexions, flux et étiquettes.",
+    "llmsBlurb": "Un modèle d'architecture C4 de {{landscape}}, couvrant {{scope}} : objets du modèle, connexions, flux et tags.",
     "sections": {
       "domains": "Domaines",
       "modelObjects": "Objets du modèle",
       "connections": "Connexions",
       "flows": "Flux",
-      "tags": "Étiquettes"
+      "tags": "Tags"
     },
     "flowStep": {
       "message": "{{from}} → {{to}} : {{title}}",
@@ -28,7 +28,7 @@
       "external": "externe",
       "domain": "domaine : {{name}}",
       "inside": "à l'intérieur de : {{name}}",
-      "tags": "étiquettes : {{names}}"
+      "tags": "tags : {{names}}"
     },
     "objectCount": "{{count}} objets",
     "legend": {

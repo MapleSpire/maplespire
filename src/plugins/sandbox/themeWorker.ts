@@ -14,7 +14,7 @@
 
 /// <reference lib="webworker" />
 import { createRng } from '../sdk/rng'
-import { defineTheme, type ThemePlugin, type RenderContext, type Seam, type XY } from '../sdk/contract'
+import { defineTheme, type AnimBag, type ThemePlugin, type RenderContext, type Seam, type XY } from '../sdk/contract'
 import type { FrameSnapshot, HostToWorker, SnapshotConnection, SnapshotGroup, SnapshotObject, WorkerToHost } from './snapshot'
 import { compileTheme } from './compile'
 
@@ -76,7 +76,6 @@ let snapshot: FrameSnapshot | null = null
 let dpr = 1
 let cssW = 0
 let cssH = 0
-let frameCount = 0
 let rafId = 0
 
 /** Compile + instantiate the untrusted theme. The single SDK capability
@@ -94,21 +93,26 @@ function loadTheme(code: string): ThemePlugin {
   return result as ThemePlugin
 }
 
-function listSeams(p: ThemePlugin): Seam[] {
+/** Seams whose base primitive the engine must leave out. `pre`/`post` hooks only
+ *  add to it. A hook without a valid mode counts as `replace`. */
+function replacedSeams(p: ThemePlugin): Seam[] {
   const all: Seam[] = ['background', 'grid', 'group', 'connectionLine', 'object', 'connectionOverlay', 'selection', 'screenOverlay']
-  return all.filter((s) => !!p[s])
+  return all.filter((s) => {
+    const hook = p[s]
+    return !!hook && hook.mode !== 'pre' && hook.mode !== 'post'
+  })
 }
 
-function makeContext(space: 'world' | 'screen', snap: FrameSnapshot, p: ThemePlugin): RenderContext {
+function makeContext(space: 'world' | 'screen', snap: FrameSnapshot, p: ThemePlugin, timeMs: number, anim: AnimBag): RenderContext {
   const vp = snap.viewport
   return {
     space,
     viewport: vp,
     dpr: snap.dpr,
     canvas: snap.canvas,
-    timeMs: snap.timeMs,
+    timeMs,
     fastMode: snap.fastMode,
-    anim: {},
+    anim,
     style: (p.style?.renderStyle ?? {}) as RenderContext['style'],
     worldToScreen: (q: XY) => ({ x: q.x * vp.scale + vp.x, y: q.y * vp.scale + vp.y }),
     screenToWorld: (q: XY) => ({ x: (q.x - vp.x) / vp.scale, y: (q.y - vp.y) / vp.scale }),
@@ -124,9 +128,9 @@ function objectArgs(rc: RenderContext, o: SnapshotObject) {
     name: o.name,
     geom: { x: o.x, y: o.y, w: o.w, h: o.h, cornerRadius: o.cornerRadius, cx: o.x + o.w / 2, cy: o.y + o.h / 2 },
     state: { selected: o.selected, hovered: o.hovered, connectedToHover: false, focused: false, external: o.external, alpha: o.alpha },
-    fill: '',
-    stroke: '',
-    strokeWidth: 0,
+    fill: o.fill,
+    stroke: o.stroke,
+    strokeWidth: o.strokeWidth,
   }
 }
 
@@ -137,12 +141,12 @@ function groupArgs(rc: RenderContext, g: SnapshotGroup) {
     isParentWrapper: g.isParentWrapper,
     geom: { x: g.x, y: g.y, w: g.w, h: g.h, cornerRadius: g.cornerRadius },
     state: { selected: g.selected },
-    fill: '',
-    stroke: '',
-    fillAlpha: g.isParentWrapper ? 1 : 0.3,
-    strokeAlpha: g.isParentWrapper ? 1 : (g.selected ? 0.9 : 0.5),
-    strokeWidth: 0,
-    customColors: false,
+    fill: g.fill,
+    stroke: g.stroke,
+    fillAlpha: g.fillAlpha,
+    strokeAlpha: g.strokeAlpha,
+    strokeWidth: g.strokeWidth,
+    customColors: g.customColors,
   }
 }
 
@@ -164,8 +168,8 @@ function connectionArgs(rc: RenderContext, c: SnapshotConnection) {
     id: c.id,
     type: c.type,
     state: { hovered: c.hovered, highlighted: c.highlighted, focused: false, alpha: c.alpha, flowState: 'normal' as const },
-    stroke: '',
-    strokeWidth: 0,
+    stroke: c.stroke,
+    strokeWidth: c.strokeWidth,
     from: { x: c.fromEdgeX, y: c.fromEdgeY },
     to: { x: c.toEdgeX, y: c.toEdgeY },
     bezierAt: (t: number) => bezierPoint(c, t),
@@ -189,8 +193,11 @@ function drawScene(
   dprLocal: number,
   w: number,
   h: number,
+  timeMs: number,
   fillBackground = false,
 ) {
+  let anim: AnimBag = {}
+  if (snap.animationsEnabled) safeHook(() => { anim = p.animate?.(timeMs) ?? {} })
   const draw = ctx2d as unknown as import('../sdk/contract').Draw
   ctx2d.setTransform(dprLocal, 0, 0, dprLocal, 0, 0)
   ctx2d.clearRect(0, 0, w, h)
@@ -202,20 +209,35 @@ function drawScene(
   }
 
   if (p.background) {
-    const rc = makeContext('screen', snap, p)
+    const rc = makeContext('screen', snap, p, timeMs, anim)
     safeHook(() => p.background!.draw(draw, { ctx: rc, width: snap.canvas.width, height: snap.canvas.height, bg: snap.bg }))
   }
 
-  // World-space seams (draw order matches the engine: groups → connections → objects)
+  // World-space seams, in the engine's draw order. `selection` follows each
+  // group and each object, once that item is drawn.
   ctx2d.translate(snap.viewport.x, snap.viewport.y)
   ctx2d.scale(snap.viewport.scale, snap.viewport.scale)
-  const worldCtx = makeContext('world', snap, p)
-  if (p.group) for (const g of snap.groups) safeHook(() => p.group!.draw(draw, groupArgs(worldCtx, g)))
+  const worldCtx = makeContext('world', snap, p, timeMs, anim)
+  if (p.grid && snap.showGrid) safeHook(() => p.grid!.draw(draw, { ctx: worldCtx }))
+  if (p.group || p.selection) {
+    for (const g of snap.groups) {
+      const args = groupArgs(worldCtx, g)
+      if (p.group) safeHook(() => p.group!.draw(draw, args))
+      if (p.selection) safeHook(() => p.selection!.draw(draw, { ctx: worldCtx, target: args }))
+    }
+  }
   if (p.connectionLine) for (const c of snap.connections) safeHook(() => p.connectionLine!.draw(draw, connectionArgs(worldCtx, c)))
-  if (p.object) for (const o of snap.objects) safeHook(() => p.object!.draw(draw, objectArgs(worldCtx, o)))
+  if (p.connectionOverlay) for (const c of snap.connections) safeHook(() => p.connectionOverlay!.draw(draw, connectionArgs(worldCtx, c)))
+  if (p.object || p.selection) {
+    for (const o of snap.objects) {
+      const args = objectArgs(worldCtx, o)
+      if (p.object) safeHook(() => p.object!.draw(draw, args))
+      if (p.selection) safeHook(() => p.selection!.draw(draw, { ctx: worldCtx, target: args }))
+    }
+  }
   if (p.screenOverlay) {
     ctx2d.setTransform(dprLocal, 0, 0, dprLocal, 0, 0)
-    const rc = makeContext('screen', snap, p)
+    const rc = makeContext('screen', snap, p, timeMs, anim)
     safeHook(() => p.screenOverlay!.draw(draw, { ctx: rc }))
   }
 }
@@ -223,9 +245,10 @@ function drawScene(
 function renderFrame() {
   rafId = self.requestAnimationFrame(renderFrame)
   if (!ctx || !plugin || !snapshot) return
-  drawScene(ctx, plugin, snapshot, dpr, cssW, cssH)
-  frameCount++
-  ctxPost({ type: 'tick', frame: frameCount })
+  // Snapshots stop while the canvas is idle, so an animation needs its own clock
+  // (same epoch as the engine's `timeMs`).
+  const timeMs = snapshot.animationsEnabled ? Date.now() : snapshot.timeMs
+  drawScene(ctx, plugin, snapshot, dpr, cssW, cssH, timeMs)
 }
 
 /** 3D-spec mode: run the theme's object3d/floor3d PURE-DATA hooks
@@ -266,6 +289,8 @@ self.onmessage = (e: MessageEvent<HostToWorker>) => {
     } catch (err) {
       ctxPost({ type: 'error', message: (err as Error)?.message ?? String(err) })
     }
+  } else if (msg.type === 'ping') {
+    ctxPost({ type: 'pong' })
   } else if (msg.type === 'spec3d') {
     runSpec3d(msg)
   } else if (msg.type === 'init') {
@@ -273,7 +298,7 @@ self.onmessage = (e: MessageEvent<HostToWorker>) => {
       canvas = msg.canvas
       ctx = canvas.getContext('2d')
       plugin = loadTheme(msg.code)
-      ctxPost({ type: 'ready', seams: listSeams(plugin) })
+      ctxPost({ type: 'ready', seams: replacedSeams(plugin) })
       rafId = self.requestAnimationFrame(renderFrame)
     } catch (err) {
       ctxPost({ type: 'error', message: (err as Error)?.message ?? String(err) })
@@ -295,7 +320,7 @@ self.onmessage = (e: MessageEvent<HostToWorker>) => {
       const oc = new OffscreenCanvas(Math.round(msg.width * msg.dpr), Math.round(msg.height * msg.dpr))
       const octx = oc.getContext('2d')
       if (!octx) throw new Error('no 2d context')
-      drawScene(octx, p, msg.snapshot, msg.dpr, msg.width, msg.height, true)
+      drawScene(octx, p, msg.snapshot, msg.dpr, msg.width, msg.height, msg.snapshot.timeMs, true)
       const bitmap = oc.transferToImageBitmap()
       ;(self as DedicatedWorkerGlobalScope).postMessage({ type: 'thumbnail', bitmap }, [bitmap])
     } catch (err) {

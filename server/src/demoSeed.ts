@@ -12,18 +12,19 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import type { Repo, DocHandle } from '@automerge/automerge-repo'
-import { writeWorkspaceContent } from './automergeMigrate.js'
-import { findReadyDocument } from './automergeRepoCompat.js'
-import { DEMO_SEED, type DemoSeed } from './demoSeed.gen.js'
+import { DEMO_SEED } from './demoSeed.gen.js'
+import type { WorkspaceContent } from './workspaceDocuments.js'
 
 /**
- * Seed the demo into the default workspace's root while it is still
- * UNPUBLISHED — `ensureRootDoc` calls this before `repo.flush()` and before it
- * writes `root_url`, so the whole demo is durable before any client can reach
- * the root, and no client can ever see part of it.
+ * What the default workspace holds when it is created: the content of the legacy
+ * `entities` table if there was any, else the demo, else nothing. A migration
+ * wins even when it brought no object: the user's groups or domains are content.
  *
- * Why the browser no longer does this: it wrote the DiagramDocs, the model and
+ * The content is written into documents that are still UNPUBLISHED
+ * (`ensureRootDoc` flushes them all, then writes `root_url`), so no client can
+ * ever see part of the demo.
+ *
+ * Why the browser no longer seeds: it wrote the DiagramDocs, the model and
  * a registry entry as separate documents, which reach the server
  * independently. Measured 2026-10-18 (dev:local, AUTH off, fresh database), a
  * tab closed ~1.5 s after load left one of two partial seeds, depending on
@@ -33,24 +34,10 @@ import { DEMO_SEED, type DemoSeed } from './demoSeed.gen.js'
  * client's writes cannot fix the first: two documents never land atomically.
  * Publishing the root is the one atomic act available, so the seed goes
  * before it.
- *
- * Seeds only an EMPTY workspace (no model object, no registry entry), the same
- * rule the client applied, so a legacy migration that produced content wins.
- * Returns whether it seeded.
  */
-export async function seedDemoIntoUnpublishedRoot(
-  repo: Repo,
-  rootHandle: DocHandle<Record<string, unknown>>,
-  modelHandle: DocHandle<Record<string, unknown>>,
-  seed: DemoSeed = DEMO_SEED,
-): Promise<boolean> {
-  const model = modelHandle.doc() as { objects?: Record<string, unknown> } | undefined
-  if (Object.keys(model?.objects ?? {}).length > 0) return false
-  const root = rootHandle.doc() as { shardUrls?: string[] } | undefined
-  for (const url of root?.shardUrls ?? []) {
-    const shard = await findReadyDocument<{ diagrams?: Record<string, unknown> }>(repo, url)
-    if (Object.keys(shard.doc()?.diagrams ?? {}).length > 0) return false
-  }
-  await writeWorkspaceContent(repo, rootHandle, modelHandle, seed.model, seed.diagrams)
-  return true
+export function defaultWorkspaceContent(
+  migrated: WorkspaceContent | null,
+  seedDemo: boolean,
+): WorkspaceContent | undefined {
+  return migrated ?? (seedDemo ? DEMO_SEED : undefined)
 }

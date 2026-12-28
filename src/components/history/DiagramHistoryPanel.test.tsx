@@ -25,6 +25,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, within } from '@testing-library/react'
+import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 
@@ -53,6 +54,7 @@ function restoreTheCheckpoint(): void {
 
 describe('DiagramHistoryPanel restore', () => {
   beforeEach(() => {
+    useAutomergeStatus.setState({ projectedWorkspace: 'l1/current' }) // the page has finished opening
     bootFromServer = false
     useModelStore.setState({
       diagrams: [{

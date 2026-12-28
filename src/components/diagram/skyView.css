@@ -32,6 +32,8 @@
 }
 .sky-tag[data-lettering='1'] { font-family: 'Sky Neon', var(--font-sans, 'Inter'), sans-serif; }
 .sky-tag[data-lettering='2'] { font-family: 'Sky Retro', var(--font-sans, 'Inter'), sans-serif; }
+.sky-tag[data-lettering='3'] { font-family: 'Sketch Me', var(--font-sans, 'Inter'), sans-serif; }
+.sky-tag[data-lettering='4'] { font-family: 'JetBrains Mono', monospace; }
 
 /* C4 notation over the building under the pointer (canvas3d/sky/tag.ts). */
 .sky-tag {

@@ -19,7 +19,7 @@ import type { TFunction } from 'i18next'
 import { useUIStore } from '../../stores/uiStore'
 import { useModelStore } from '../../stores/modelStore'
 import { useAuthStore } from '../../stores/authStore'
-import { useAutomergeStatus } from '../../stores/automergeStatusStore'
+import { useOpeningLock } from '../common/openingLock'
 import { getModelQuery } from '../../lib/modelQuery'
 import { cn } from '../../lib/utils'
 import {
@@ -82,13 +82,12 @@ export function ModelObjectsView() {
   const getDefaultDomain = useModelStore((s) => s.getDefaultDomain)
   // View-only session: creating objects/groups is a model write the sync gate
   // drops, so don't offer the Add control (server enforces regardless).
-  // Nor before the bridge has wired the store to this
-  // workspace's documents (`projectedWorkspace`). The canvas waits for
-  // `editReady`; this view did not, and an object added while the boot was
+  const canManage = !useModelStore((s) => s.workspaceReadOnly)
+  // Nor does Add work before the bridge has wired the
+  // store to this workspace's documents: an object added while the boot was
   // still opening the active diagram reached no document — lost with the tab
-  // while the badge said "Synced".
-  const projected = useAutomergeStatus((s) => s.projectedWorkspace !== null)
-  const canManage = !useModelStore((s) => s.workspaceReadOnly) && projected
+  // while the badge said "Synced". Greyed now; it used to be hidden.
+  const { locked } = useOpeningLock()
   const orgId = useAuthStore((s) => s.orgId)
 
   const [filterOpen, setFilterOpen] = useState(false)
@@ -308,7 +307,7 @@ export function ModelObjectsView() {
   const addMenu = addOpen && (
     <div className="relative mt-2">
       <div className="fixed inset-0" onClick={() => setAddOpen(false)} />
-      <div className="relative z-10 w-[200px] rounded-lg border border-line bg-surface-100 p-1.5 shadow-xl">
+      <div className="ms-pop relative z-10 w-[200px] rounded-lg border border-line bg-surface-100 p-1.5 shadow-xl">
         <div className="px-2 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wide text-fg-subtle">
           {t('dataViewsB.view.addMenu.title')}
         </div>
@@ -344,9 +343,9 @@ export function ModelObjectsView() {
               panel: filterPanel,
               onClear: clearFilters,
             }}
-            add={canManage ? { label: t('dataViewsB.view.addObject'), onClick: () => setAddOpen((o) => !o), testId: 'mo-add-object' } : undefined}
+            add={canManage ? { label: t('dataViewsB.view.addObject'), onClick: () => setAddOpen((o) => !o), testId: 'mo-add-object', locked } : undefined}
           />
-          {canManage && addMenu}
+          {canManage && !locked && addMenu}
         </>
       }
       right={hasSelection ? <RightSidebar /> : undefined}

@@ -41,6 +41,17 @@ describe('objectContentLayout', () => {
     expect(layout.typeBadgeTopY).toBe(10)
   })
 
+  it('moves the description down for a theme with taller titles, and only then', () => {
+    const top = (titleSize?: number) => {
+      const layout = objectContentLayout({ x: 0, y: 0, width: 200, height: 120, titleSize })
+      return layout.descriptionTopY - layout.titleTopY
+    }
+    // Graffiti and cyberpunk write titles at 17 px: their descenders ran into the description.
+    expect(top(17)).toBeGreaterThan(17)
+    expect(top(13)).toBe(top())
+    expect(top(9)).toBe(top())
+  })
+
   it('centres the identity stack while reserving the 2D type-badge space', () => {
     expect(centeredObjectContentTop({
       height: 100,

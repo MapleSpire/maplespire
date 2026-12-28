@@ -34,7 +34,8 @@ import { PostgresStorageAdapter } from '../automergeStorage.js'
 import { readMetaUrl, readMetaUrls, writeMetaUrls } from '../modelMetaUrls.js'
 import { PerformanceSeedPlan } from '../performanceSeed/generator.js'
 import { TEST_PERFORMANCE_SEED_SCALE } from '../performanceSeed/types.js'
-import { createPerformanceWorkspaceRoot, type PerformanceWorkspaceResult } from '../performanceSeed/workspace.js'
+import type { PerformanceWorkspaceResult } from '../performanceSeed/workspace.js'
+import { createSeededWorkspaceRoot } from '../testing/seededWorkspace.js'
 import { materializePerformanceReadModel, performanceWorkspaceTransportDocuments } from '../performanceSeed/readModel.js'
 import { staticBaselineCompactionMode } from '../maintenance/staticBaselineCompactionQueue.js'
 import { acquireLifecycleApplyLock, releaseLifecycleApplyLock } from '../maintenance/lifecycleApplyLock.js'
@@ -61,7 +62,7 @@ import { AutomergeResidencyLeases } from '../automergeResidency.js'
 import { STATIC_COMPACTION_MEMORY_MODEL, estimateStaticCompactionMemory, type CompactionMemoryUsage } from './staticCompactionMemory.js'
 import { cachedHandles } from '../automergeRepoCompat.js'
 import { OVERLAY_CLEAR_MESSAGE } from './overlayClearRematerialize.js'
-import { insertOverrides } from './modelEpochOverrides.js'
+import { insertOverrides, listDuplicateOverrides } from './modelEpochOverrides.js'
 
 /** the release as index.ts wires it (the residency's `evict`), and
  * room enough that the memory guard never refuses here: the guard's own
@@ -163,7 +164,7 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
   beforeEach(async () => {
     run += 1
     key = { landscapeId: 'ls-compaction-apply', versionId: `v${run}` }
-    seeded = await createPerformanceWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
+    seeded = await createSeededWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
     await database.pool.query(
       `INSERT INTO versions (landscape_id, id, root_url) VALUES ($1, $2, $3)`,
       [key.landscapeId, key.versionId, seeded.rootUrl],
@@ -276,8 +277,10 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
   }
 
   /** Three retired heads (3 entities each, object 0 in all three, one brand
-   * new object in the first), then the head. Every write projected. */
-  async function age(world: Live): Promise<string[]> {
+   * new object in the first), then the head. Every write projected. `time`:
+   * the second its FIRST round is dated, one more for each round after; the
+   * clock's own by default. */
+  async function age(world: Live, time?: number): Promise<string[]> {
     const meta = await metaOf(world)
     for (let round = 0; round < 3; round += 1) {
       const headUrl = readMetaUrl(meta.doc() as never, 'editsObjectShardUrl')!
@@ -288,7 +291,7 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
           doc.objects[object.id] = JSON.parse(JSON.stringify({ ...object, name: `Round ${round}` }))
         }
         if (round === 0) doc.objects['brand-new'] = JSON.parse(JSON.stringify({ ...plan.objectAt(9), id: 'brand-new', name: 'Brand new' }))
-      })
+      }, time === undefined ? {} : { time: time + round })
       await world.settle()
       await world.internal.rotateOverlayHead(world.internal.descriptors.get(headUrl.slice('automerge:'.length))!, 'object')
       await world.settle()
@@ -297,8 +300,8 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
   }
 
   /** Aged, seeded and witnessed `complete`: what the pass requires. */
-  async function ready(world: Live): Promise<string[]> {
-    const listed = await age(world)
+  async function ready(world: Live, time?: number): Promise<string[]> {
+    const listed = await age(world, time)
     expect((await seedStaticBaseline({ db: database.pool, storage, workspace: key })).outcome).toBe('seeded')
     expect((await witnessStaticBaseline({ db: database.pool, storage, workspace: key })).outcome).toBe('complete')
     expect((await report()).outcome, 'control: the plan').toBe('planned')
@@ -790,6 +793,44 @@ describe.skipIf(!CONNECTION)('the static baseline compaction that applies (Postg
       holder.release()
       await world.stop()
     }
+  }, 120_000)
+
+  it('a base listed after the segments holds another value a user typed in the same second: offered before the fold, or no fold', async () => {
+    const world = await live()
+    try {
+      const id = plan.objectAt(0).id
+      const base = (await holderOf(world, id))!
+      const handle = await world.find<{ objects: Record<string, Json> }>(`automerge:${base.id}`)
+      // The first segment writes the same field in the SAME second: nothing says
+      // which came last, so it is offered, whatever the later segments wrote. A second later they would win with no
+      // message, and the clock would choose what this test sees.
+      const time = Math.floor(Date.now() / 1000)
+      handle.change((doc) => { doc.objects[base.mapKey]!.name = 'By the user' }, { time })
+      await world.repo.flush()
+      await ready(world, time)
+      const meta = await metaOf(world)
+      meta.change((doc) => { writeMetaUrls(doc, 'objectShardUrls', [...readMetaUrls(doc, 'objectShardUrls')!.filter((url) => url !== handle.url), handle.url]) })
+      await world.settle()
+      const offers = () => listDuplicateOverrides(database.pool, key)
+
+      const before = await allowList()
+      const refused = await apply(world, { staticFence: () => () => async () => { throw new Error('fence lost') } })
+      expect(refused).toMatchObject({ outcome: 'contended', reason: expect.stringContaining('duplicate_repair_pending') })
+      expect(await allowList()).toEqual(before)
+      expect(await offers()).toEqual([])
+
+      // A shard that lacks a part is not looked at: nothing is folded either.
+      const ahead = A.change(A.change(A.clone(handle.doc()!), (doc) => { doc.objects[base.mapKey]!.status = 'one' }), (doc) => { doc.objects[base.mapKey]!.status = 'two' })
+      const [first, second] = A.getChanges(handle.doc()!, ahead)
+      handle.update((doc) => A.applyChanges(doc, [second!])[0])
+      expect(await apply(world)).toMatchObject({ outcome: 'contended', reason: expect.stringContaining('documents with a part missing') })
+      handle.update((doc) => A.applyChanges(doc, [first!])[0])
+      await world.settle()
+
+      const applied = await apply(world)
+      expect(applied, String(applied.reason)).toMatchObject({ outcome: 'applied' })
+      expect((await offers()).map((row) => [row.entityId, row.path.at(-1), row.lateValue])).toContainEqual([id, 'name', 'By the user'])
+    } finally { await world.stop() }
   }, 120_000)
 
   it('the lifecycle lock held (a promotion or demotion): contended, and nothing is written', async () => {

@@ -32,12 +32,6 @@ import { getFleetReadModelStatusCounts, getWorkspaceProjectionFreshness } from '
 const CONNECTION = process.env.TEST_DATABASE_URL
 const REDIS = process.env.TEST_REDIS_URL
 
-/** One workspace, one reader: small pools, because the suites that boot real
- * servers share PostgreSQL's 100 connections. */
-const SMALL_POOLS = {
-  DB_POOL_MAX: '5', DB_READ_MODEL_POOL_MAX: '2', SYNC_CELL_DB_POOL_MAX: '2', AM_STORAGE_WRITE_DB_POOL_MAX: '2',
-}
-
 interface ObjectsDoc { objects?: Record<string, { id: string; name: string }> }
 
 describe.skipIf(!CONNECTION || !REDIS)('the workspace of a killed server', () => {
@@ -48,7 +42,7 @@ describe.skipIf(!CONNECTION || !REDIS)('the workspace of a killed server', () =>
   afterAll(() => cells?.cleanup(), 90_000)
 
   it('stale while nobody owns it, idle under its new owner, and its content is read when it is opened', async () => {
-    const first = await cells.boot('rc41-first', SMALL_POOLS)
+    const first = await cells.boot('rc41-first', {})
     const landscape = (await cells.ok(first, 'POST', '/api/landscapes', { name: 'killed' })).landscape as { id: string; defaultVersionId: string }
     const key = { landscapeId: landscape.id, versionId: landscape.defaultVersionId }
     const scope = [key.landscapeId, key.versionId]
@@ -96,7 +90,7 @@ describe.skipIf(!CONNECTION || !REDIS)('the workspace of a killed server', () =>
     expect(await status(), 'nobody owns it: the alert rings').toBe('stale')
     expect((await getFleetReadModelStatusCounts(cells.db)).stale).toBeGreaterThanOrEqual(1)
 
-    const second = await cells.boot('rc41-second', SMALL_POOLS)
+    const second = await cells.boot('rc41-second', {})
     await vi.waitFor(async () => {
       const { rows } = await cells.db.query('SELECT cell_id FROM sync_workspace_ownership WHERE landscape_id = $1 AND version_id = $2 AND released_at IS NULL', scope)
       expect(rows).toEqual([{ cell_id: 'rc41-second' }])

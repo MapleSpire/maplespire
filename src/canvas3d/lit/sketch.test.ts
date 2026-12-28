@@ -14,20 +14,17 @@
 
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
-import { graffitiSkin } from '../../skins/graffitiSkin'
-import { graffitiSkinDark } from '../../skins/graffitiSkinDark'
-import { themeFor3d } from '../../plugins/theme3d'
-import { resolve3dPalette } from '../palette'
-import { CITY_SUN, cityLighting } from '../decor/cityShade'
+import { graffitiSkin } from '../../themes/graffiti/light'
+import { graffitiSkinDark } from '../../themes/graffiti/dark'
+import { skyTheme } from '../sky/paints'
 import { penLabel } from './sketch'
 
 describe('Street Sketch', () => {
-  it('keeps the paper lighting on the city with either ink palette', () => {
+  it('uses the hand-drawn district for both palettes', () => {
     for (const skin of [graffitiSkin, graffitiSkinDark]) {
-      const lighting = themeFor3d(skin)!.environment!.lighting!
-      const town = cityLighting(lighting, resolve3dPalette(skin), true)
-      expect(town.sun).toEqual({ ...lighting.sun, ...CITY_SUN })
-      expect(town.ambient).toEqual(lighting.ambient)
+      const board = skin.three!.board!
+      expect(board.home).toBe('sky')
+      expect(skyTheme(board.scenery)).toBe(3)
     }
   })
 

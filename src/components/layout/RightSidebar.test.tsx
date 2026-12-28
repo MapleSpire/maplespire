@@ -23,6 +23,7 @@ import { useUIStore } from '../../stores/uiStore'
 import { RightSidebar } from './RightSidebar'
 import { __setModelQueryForTest } from '../../lib/modelQuery'
 import { residentModelQuery } from '../../lib/modelQuery/resident'
+import { setWorkspaceSummaryActive } from '../../lib/modelQuery/summaryTier'
 import { shapePreferenceOf } from '../../lib/layout/router'
 
 const mocks = vi.hoisted(() => ({
@@ -135,6 +136,62 @@ describe('RightSidebar descriptions and connection metadata', () => {
   afterEach(() => {
     cleanup()
     vi.useRealTimers()
+  })
+
+  it('keeps the diagram settings locked until the diagram document is there; the name needs the open workspace only', () => {
+    const themed: Diagram = { ...diagram, skinId: 'c4' }
+    act(() => {
+      useModelStore.setState({ diagrams: [themed] })
+      useAutomergeStatus.setState({ editReady: false, projectedWorkspace: 'l1/v1' })
+    })
+    render(<RightSidebar />)
+    const settings = () => [
+      screen.getByTestId('diagram-skin-select'),
+      screen.getByTestId('anim-style-sparkle'),
+      ...screen.getAllByRole('switch'),
+      ...screen.getAllByRole('radio'),
+    ] as HTMLButtonElement[]
+    expect(settings().length).toBeGreaterThanOrEqual(7)
+    expect(settings().filter((control) => !control.disabled)).toEqual([])
+    expect((screen.getByTestId('diagram-name') as HTMLInputElement).disabled).toBe(false)
+    fireEvent.click(screen.getByTestId('anim-style-sparkle'))
+    expect(useModelStore.getState().diagrams[0]).toEqual(themed)
+
+    act(() => { useAutomergeStatus.setState({ editReady: true }) })
+    expect(settings().filter((control) => control.disabled)).toEqual([])
+    fireEvent.change(screen.getByTestId('diagram-skin-select'), { target: { value: 'studio' } })
+    expect(useModelStore.getState().diagrams[0].skinId).toBe('studio')
+  })
+
+  it('leaves them open in a summary workspace, which keeps the choice until the document arrives', () => {
+    setWorkspaceSummaryActive(true)
+    try {
+      useAutomergeStatus.setState({ editReady: false, projectedWorkspace: 'l1/v1' })
+      render(<RightSidebar />)
+      expect((screen.getByTestId('diagram-skin-select') as HTMLSelectElement).disabled).toBe(false)
+    } finally {
+      setWorkspaceSummaryActive(false)
+    }
+  })
+
+  it('greys the diagram name until the workspace is open', () => {
+    act(() => useAutomergeStatus.getState().beginWorkspaceSwitch())
+    render(<RightSidebar />)
+    const name = screen.getByTestId('diagram-name') as HTMLInputElement
+    expect(name.disabled).toBe(true)
+    expect(name.title).not.toBe('')
+    setWorkspaceSummaryActive(true)
+    try {
+      cleanup()
+      render(<RightSidebar />)
+      expect((screen.getByTestId('diagram-skin-select') as HTMLSelectElement).disabled).toBe(true)
+    } finally {
+      setWorkspaceSummaryActive(false)
+    }
+    cleanup()
+    render(<RightSidebar />)
+    act(() => useAutomergeStatus.getState().markWorkspaceProjected('l1/v1'))
+    expect((screen.getByTestId('diagram-name') as HTMLInputElement).disabled).toBe(false)
   })
 
   it('edits short and detailed shape descriptions independently', () => {
@@ -328,12 +385,12 @@ describe('RightSidebar descriptions and connection metadata', () => {
 
   it('shows a diagram without a line shape as Automatic, and lets the user come back to it', () => {
     render(<RightSidebar />)
-    const pressed = () => ['Automatic', 'Curved', 'Straight'].filter((name) => screen.getByRole('button', { name }).getAttribute('aria-pressed') === 'true')
+    const pressed = () => ['Automatic', 'Curved', 'Straight'].filter((name) => screen.getByRole('radio', { name }).getAttribute('aria-checked') === 'true')
     const preference = () => shapePreferenceOf(useModelStore.getState().diagrams[0])
     expect([pressed(), preference()]).toEqual([['Automatic'], 'auto'])
-    fireEvent.click(screen.getByRole('button', { name: 'Curved' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Curved' }))
     expect([pressed(), preference()]).toEqual([['Curved'], 'curved'])
-    fireEvent.click(screen.getByRole('button', { name: 'Automatic' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Automatic' }))
     expect([pressed(), preference()]).toEqual([['Automatic'], 'auto'])
   })
 
@@ -454,10 +511,10 @@ describe('RightSidebar per-diagram scope', () => {
     id: 'drill', name: 'Host containers', type: 'container', parentObjectId: 'host',
     objectIds: ['neighbour'], connectionIds: [], groupIds: [],
   }
-  // Buttons are [internal, external]; the pressed one's index.
+  // Options are [internal, external]; the chosen one's index.
   const pressedIndex = (testId: string) =>
     Array.from(screen.getByTestId(testId).querySelectorAll('button'))
-      .findIndex((b) => b.getAttribute('aria-pressed') === 'true')
+      .findIndex((b) => b.getAttribute('aria-checked') === 'true')
   const press = (testId: string, index: number) =>
     fireEvent.click(screen.getByTestId(testId).querySelectorAll('button')[index])
 

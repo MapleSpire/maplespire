@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Diagram } from '../../types'
 
@@ -52,6 +52,7 @@ vi.mock('../../lib/modelQuery/tierFlag', () => ({ isServerReadModelEnabled: () =
 
 const { DiagramsListView } = await import('./DiagramsListView')
 const { useModelStore } = await import('../../stores/modelStore')
+const { useAutomergeStatus } = await import('../../stores/automergeStatusStore')
 
 const source: Diagram = {
   id: 'dg1',
@@ -69,6 +70,7 @@ const openDuplicate = () => {
 }
 
 beforeEach(() => {
+  useAutomergeStatus.setState({ projectedWorkspace: 'l1/current' }) // the page has finished opening
   vi.clearAllMocks()
   useModelStore.setState({
     diagrams: [source],
@@ -95,6 +97,16 @@ describe('duplicating a diagram from the list', () => {
     expect(copy.objectIds).toEqual(['o1'])
     expect(copy.layouts).toEqual(source.layouts)
     expect(useModelStore.getState().objects).toEqual([])
+  })
+
+  it('makes no copy when the workspace closed while the source was read', async () => {
+    let release!: (value: object) => void
+    mocks.loadDiagramDuplicateSource.mockReturnValue(new Promise((resolve) => { release = resolve }))
+    render(<DiagramsListView />)
+    fireEvent.click(openDuplicate())
+    act(() => useAutomergeStatus.getState().beginWorkspaceSwitch())
+    await act(async () => release({ diagram: source, flows: [], via: 'store' }))
+    expect(useModelStore.getState().diagrams).toHaveLength(1)
   })
 
   it('shows the refusal instead of a copy when the source cannot be resolved', async () => {

@@ -161,12 +161,20 @@ function msSince(value: Date | string | null, nowMs: number): number | null {
 /** Atomically records one server-observed source event and allocates its
  * monotonic generation. This measures projector backlog after the server sees
  * a document change; it deliberately does not claim to measure client-to-server
- * network latency. */
+ * network latency.
+ *
+ * `fence`: allocate only while `write_fence` still holds `expected`, checked by
+ * the statement that bumps; otherwise `ReadModelWriteFenceError`, the row
+ * untouched. A fence read before the begin cannot say it: a takeover can claim
+ * and attach in between, and the generation then belongs to a pass that can no
+ * longer commit — on a quiet workspace nothing completes above it. As in
+ * {@link claimReadModelWriteFence}, a MISSING row is inserted unchecked. */
 export async function beginReadModelProjection(
   db: Queryable,
   key: WorkspaceKey,
   orgId: string | null,
-  kind: ProjectionKind
+  kind: ProjectionKind,
+  fence?: { instanceId: string; expected: string | null }
 ): Promise<ProjectionToken> {
   const { rows } = await db.query<{ observed_generation: string | number }>(
     `INSERT INTO read_model_projection_state (
@@ -180,9 +188,13 @@ export async function beginReadModelProjection(
        projection_started_at = now(),
        last_projection_kind = EXCLUDED.last_projection_kind,
        updated_at = now()
+     ${fence ? 'WHERE read_model_projection_state.write_fence IS NOT DISTINCT FROM $5' : ''}
      RETURNING observed_generation`,
-    [key.landscapeId, key.versionId, orgId, kind]
+    fence ? [key.landscapeId, key.versionId, orgId, kind, fence.expected] : [key.landscapeId, key.versionId, orgId, kind]
   )
+  if (fence && rows.length === 0) {
+    throw new ReadModelWriteFenceError(key, fence.instanceId, await readWriteFence(db, key).catch(() => null))
+  }
   return { generation: Number(rows[0].observed_generation), startedAtMs: Date.now() }
 }
 
@@ -371,13 +383,42 @@ export async function clearReadModelWorkspaceDegraded(
   )
 }
 
+/**
+ * {@link markReadModelWorkspaceDegraded} (`mark`) or its clear, by the
+ * holder of the write fence only. The fence is a column of the row written, so
+ * one statement checks it and writes: a takeover commits before it, and nothing
+ * is written, or after it, and the next owner's own clear follows.
+ * `stillOwned` cannot say this: it is process-local, and a server that lost the
+ * workspace learns it from the fence of its next pass.
+ *
+ * False: another owner holds the fence, or the row is gone.
+ */
+export async function setReadModelDegradationIfFenced(
+  db: Queryable,
+  key: WorkspaceKey,
+  instanceId: string,
+  mark: { kind: DegradationKind; error: unknown } | null,
+): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE read_model_projection_state SET
+       degraded_since = CASE WHEN $4::text IS NULL THEN NULL ELSE COALESCE(degraded_since, now()) END,
+       degraded_kind = $4::text,
+       degraded_error_code = $5::text,
+       updated_at = now()
+     WHERE landscape_id = $1 AND version_id = $2 AND write_fence = $3`,
+    [key.landscapeId, key.versionId, instanceId, mark?.kind ?? null, mark ? boundedErrorCode(mark.error) : null],
+  )
+  return (result.rowCount ?? 0) > 0
+}
+
+/** True: a generation was allocated that no projection has completed. */
 export async function markReadModelProjectorAttached(
   db: Queryable,
   key: WorkspaceKey,
   orgId: string | null,
   instanceId: string
-): Promise<void> {
-  await db.query(
+): Promise<boolean> {
+  const result = await db.query<{ behind: boolean }>(
     `INSERT INTO read_model_projection_state (
        landscape_id, version_id, org_id, projector_attached, projector_instance_id, updated_at
      ) VALUES ($1, $2, $3, true, $4, now())
@@ -385,9 +426,11 @@ export async function markReadModelProjectorAttached(
        org_id = COALESCE(EXCLUDED.org_id, read_model_projection_state.org_id),
        projector_attached = true,
        projector_instance_id = EXCLUDED.projector_instance_id,
-       updated_at = now()`,
+       updated_at = now()
+     RETURNING projected_generation < observed_generation AS behind`,
     [key.landscapeId, key.versionId, orgId, instanceId]
   )
+  return result?.rows?.[0]?.behind === true
 }
 
 /**

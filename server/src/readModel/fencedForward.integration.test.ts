@@ -37,11 +37,11 @@ import { createServer, type Server } from 'node:http'
 import { WebSocketServer } from 'ws'
 import * as A from '@automerge/automerge'
 import { getChanges, getHeads } from '@automerge/automerge'
-import { Repo, type AutomergeUrl, type DocHandle, type DocumentId, type PeerId } from '@automerge/automerge-repo'
+import { Repo, type AutomergeUrl, type DocHandle, type PeerId } from '@automerge/automerge-repo'
 import { NodeWSServerAdapter, BrowserWebSocketClientAdapter } from '@automerge/automerge-repo-network-websocket'
 
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
-import { AuthenticatedWSServerAdapter } from '../automergeServer.js'
+import { AuthenticatedWSServerAdapter, fencedForwarderPeers, fencedWriteSink } from '../automergeServer.js'
 import { createSyncWriteGate } from '../syncWriteGate.js'
 import { buildBaselineWriteFence } from '../rbac/docScope.js'
 import { ensureReadModelSchema } from './schema.js'
@@ -79,8 +79,9 @@ async function until(what: string, predicate: () => Promise<boolean> | boolean, 
   expect(await predicate(), what).toBe(true)
 }
 
-function client(port: number, peerId: string): { repo: Repo; close: () => Promise<void> } {
-  const adapter = new BrowserWebSocketClientAdapter(`ws://127.0.0.1:${port}`)
+/** `retryMs`: the client's own reconnect delay (5 s when a browser runs it). */
+function client(port: number, peerId: string, retryMs = 5_000): { repo: Repo; close: () => Promise<void> } {
+  const adapter = new BrowserWebSocketClientAdapter(`ws://127.0.0.1:${port}`, retryMs)
   const repo = new Repo({ network: [adapter], sharePolicy: async () => true, peerId: peerId as PeerId })
   return {
     repo,
@@ -102,6 +103,18 @@ describe.skipIf(!CONNECTION)('T-SUM-1 (4) — a fenced baseline write is FORWARD
   let forwardingOn: boolean
   let authorizeFaults = 0
   let reconnects = 0
+  let resends = 0
+  /** Off: the server that never asked (the defect). */
+  let resendsOn = true
+  /** Off: the baseline was evicted, the forwarder has to load it. */
+  let resident = true
+  /** Off: the workspace was demoted, its documents are ordinary again. */
+  let fenceUp = true
+  /** Pauses of the next permission lookups, in order. */
+  let authorizeWaits: number[] = []
+  /** Loads of an evicted baseline that fail. */
+  let loadFaults = 0
+  const forwarderLog: Array<Record<string, unknown>> = []
   const clients: Array<{ close: () => Promise<void> }> = []
   let base: DocHandle<ObjectDoc>
   let overlayHead: DocHandle<ObjectDoc>
@@ -147,6 +160,13 @@ describe.skipIf(!CONNECTION)('T-SUM-1 (4) — a fenced baseline write is FORWARD
     forwardingOn = true
     authorizeFaults = 0
     reconnects = 0
+    resends = 0
+    resendsOn = true
+    resident = true
+    fenceUp = true
+    authorizeWaits = []
+    loadFaults = 0
+    forwarderLog.length = 0
     http = createServer()
     wss = new WebSocketServer({ noServer: true })
     http.on('upgrade', (req, socket, headBytes) => wss.handleUpgrade(req, socket, headBytes, (ws) => wss.emit('connection', ws, req)))
@@ -154,32 +174,40 @@ describe.skipIf(!CONNECTION)('T-SUM-1 (4) — a fenced baseline write is FORWARD
     const adapter = new AuthenticatedWSServerAdapter(wss as unknown as WssParam)
     serverRepo = new Repo({ network: [adapter], sharePolicy: async () => true })
     projector = new StaticDeltaProjector(serverRepo, database.pool)
+    const peers = fencedForwarderPeers(adapter, serverRepo)
     const forwarder = buildFencedChangeForwarder({
       pool: database.pool,
       authorize: async () => {
+        const wait = authorizeWaits.shift()
+        if (wait) await sleep(wait)
         if (authorizeFaults > 0) {
           authorizeFaults -= 1
           throw new Error('the permission lookup failed (injected)')
         }
         return authorized
       },
-      // The production remedy (automergeServer.ts): a new sync session.
-      onUnrecorded: (peerId) => { reconnects += Number(adapter.reconnectPeer(peerId, 'test')) },
       onRecorded: (key, documentId) => { if (forwardingOn) projector.noteFencedChanges(key, documentId) },
-      serverDoc: (documentId) => {
-        const handle = serverRepo.handles[documentId as DocumentId]
-        return handle?.isReady() ? handle.doc() : undefined
+      ...peers,
+      // The production remedy, counted: a new sync session.
+      onUnrecorded: (...args) => { reconnects += 1; peers.onUnrecorded(...args) },
+      requestResend: (...args) => { resends += 1; return resendsOn && peers.requestResend(...args) },
+      loadServerDoc: async (documentId) => {
+        if (loadFaults > 0) {
+          loadFaults -= 1
+          throw new Error('the load failed (injected)')
+        }
+        return peers.loadServerDoc(documentId)
       },
-      log: () => undefined,
+      serverDoc: (documentId) => (resident ? peers.serverDoc(documentId) : undefined),
+      log: (line) => { forwarderLog.push(line) },
     })
     // The production wiring (automergeServer.ts): the REAL fence, its drop
     // handed to the forwarder. No RBAC gate: the AUTH=off chain.
+    const fence = buildBaselineWriteFence(database.pool)
     adapter.baselineWriteFence = createSyncWriteGate({
       stage: () => 'on',
-      canWrite: buildBaselineWriteFence(database.pool),
-      onDropped: (message) => forwarder({
-        peerId: String(message.senderId), documentId: String(message.documentId), data: message.data,
-      }),
+      canWrite: async (peerId, documentId) => !fenceUp || fence(peerId, documentId),
+      onDropped: fencedWriteSink(adapter, () => forwarder),
     })
     await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
     port = (http.address() as { port: number }).port
@@ -221,8 +249,8 @@ describe.skipIf(!CONNECTION)('T-SUM-1 (4) — a fenced baseline write is FORWARD
     await new Promise<void>((resolve) => http.close(() => resolve()))
   })
 
-  async function open<T>(peer: string, url: AutomergeUrl): Promise<{ repo: Repo; handle: DocHandle<T> }> {
-    const tab = client(port, peer)
+  async function open<T>(peer: string, url: AutomergeUrl, retryMs?: number): Promise<{ repo: Repo; handle: DocHandle<T> }> {
+    const tab = client(port, peer, retryMs)
     clients.push(tab)
     const handle = await tab.repo.find<T>(url)
     await handle.whenReady()
@@ -280,6 +308,384 @@ describe.skipIf(!CONNECTION)('T-SUM-1 (4) — a fenced baseline write is FORWARD
       && overlayHead.doc()?.objects?.o1?.description === 'Second edit'
     ), 20_000)
   }, 40_000)
+
+  /** What a new session makes the tab send while the server applies nothing:
+   * fresh sync states on both sides, and no answer to a message with changes. */
+  function sentInANewSession(server: A.Doc<ObjectDoc>, tab: A.Doc<ObjectDoc>): Set<string> {
+    let [here, there] = [A.clone(server), A.clone(tab)]
+    let [s, c] = [A.initSyncState(), A.initSyncState()]
+    const sent = new Set<string>()
+    for (let round = 0; round < 10; round += 1) {
+      const [nextC, up] = A.generateSyncMessage(there, c)
+      c = nextC
+      if (up) {
+        const { changes } = A.decodeSyncMessage(up)
+        for (const one of decodeFencedChanges(changes)) sent.add(one.hash)
+        if (!changes.length) [here, s] = A.receiveSyncMessage(here, s, up)
+      }
+      const [nextS, down] = A.generateSyncMessage(here, s)
+      s = nextS
+      if (down) [there, c] = A.receiveSyncMessage(there, c, down)
+    }
+    return sent
+  }
+
+  /** Two edits by the tab, the first of which a new session does NOT send: a
+   * false positive of the server's Bloom filter, searched for (about 1 %). */
+  function editWithAFalsePositive(tab: DocHandle<ObjectDoc>): string {
+    const first = (n: number) => (doc: ObjectDoc) => { doc.objects.o1.name = `First edit ${n}` }
+    const second = (doc: ObjectDoc) => { doc.objects.o1.description = 'Second edit' }
+    const actor = A.getActorId(tab.doc()!)
+    for (let n = 0; n < 20_000; n += 1) {
+      const one = A.change(A.clone(tab.doc()! as A.Doc<ObjectDoc>, { actor }), { time: 1 }, first(n))
+      const two = A.change(one, { time: 1 }, second)
+      if (sentInANewSession(base.doc()! as A.Doc<ObjectDoc>, two).has(getHeads(one)[0])) continue
+      tab.change(first(n), { time: 1 })
+      expect(getHeads(tab.doc()!), 'the change searched for is the one made').toEqual(getHeads(one))
+      tab.change(second, { time: 1 })
+      return `First edit ${n}`
+    }
+    throw new Error('no false positive found')
+  }
+  const revisions = async () => (await database.pool.query<{ received: string; forwarded: string }>(
+    `SELECT received_revision::text AS received, forwarded_revision::text AS forwarded FROM read_model_fenced_documents
+      WHERE landscape_id = $1 AND version_id = $2 AND document_id = $3`,
+    [WS.landscapeId, WS.versionId, base.documentId],
+  )).rows[0]
+  const bothEditsArrived = (name: string) => () => (
+    overlayHead.doc()?.objects?.o1?.name === name && overlayHead.doc()?.objects?.o1?.description === 'Second edit'
+  )
+
+  it.each([
+    ['resident', true],
+    ['not resident, so loaded, at the second attempt', false],
+  ])('an edit that the new session does not send (a Bloom false positive) is ASKED for, and both edits arrive (the baseline %s)', async (_what, isResident) => {
+    authorizeFaults = 1
+    resident = isResident
+    loadFaults = isResident ? 0 : 1
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url, 300)
+    const name = editWithAFalsePositive(paul.handle)
+    await until('the tab was made to reconnect', () => reconnects > 0)
+    await until('both edits reached the head', bothEditsArrived(name), 20_000)
+    expect(resends, 'the server had to ask').toBeGreaterThan(0)
+    let messages = 0
+    for (const socket of wss.clients) socket.on('message', () => { messages += 1 })
+    await sleep(500)
+    expect(messages, 'the exchange ended: the tab and the server do not answer each other for ever').toBeLessThan(5)
+    await until('acknowledged once whole', async () => {
+      const row = await revisions()
+      return Number(row?.received) > 0 && row?.forwarded === row?.received
+    })
+    expect(forwarderLog.filter((line) => line.event === 'sync.baseline_fence.forward_gap').map((line) => [line.missing, line.serverCopy, line.resendRequested]))
+      .toEqual([[1, true, true]])
+  }, 60_000)
+
+  it('a set with a gap stays OWED, and a later session closes a gap that an earlier build left', async () => {
+    authorizeFaults = 1
+    resendsOn = false
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url, 300)
+    const name = editWithAFalsePositive(paul.handle)
+    await until('the second edit is recorded alone', async () => await fencedRows() === 1, 20_000)
+    await sleep(1_000)
+    expect(await revisions(), 'not acknowledged: the reaper keeps this base').toEqual({ received: '1', forwarded: '0' })
+    expect(overlayHead.doc()?.objects?.o1).toBeUndefined()
+    // The build before this change acknowledged it all the same.
+    await database.pool.query('UPDATE read_model_fenced_documents SET forwarded_revision = received_revision WHERE document_id = $1', [base.documentId])
+    resendsOn = true
+    for (const socket of wss.clients) socket.close(1013, 'a new session')
+    await until('both edits reached the head', bothEditsArrived(name), 20_000)
+  }, 60_000)
+
+  it('a tab whose writes were fenced reconnects: the exchange ends, and its later edits and the server\'s news still pass', async () => {
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url, 300)
+    paul.handle.change((doc) => { doc.objects.o1.name = 'First edit' })
+    await until('the edit reached the head', () => overlayHead.doc()?.objects?.o1?.name === 'First edit')
+    let messages = 0
+    wss.on('connection', (socket) => socket.on('message', () => { messages += 1 }))
+    for (const socket of wss.clients) socket.close(1013, 'a new session')
+    await until('the tab is back', () => messages > 2)
+    await sleep(500)
+    const before = messages
+    await sleep(1_000)
+    expect(messages - before, 'messages of the tab in one quiet second').toBe(0)
+
+    paul.handle.change((doc) => { doc.objects.o1.description = 'Later edit' })
+    await until('a later edit reached the head', () => overlayHead.doc()?.objects?.o1?.description === 'Later edit')
+    // The server's own copy moves (a demotion lifts the fence): the tab hears it.
+    base.change((doc) => { doc.objects.o2.name = 'Billing, changed on the server' })
+    await until('the tab has the server\'s news', () => paul.handle.doc()?.objects.o2.name === 'Billing, changed on the server')
+    expect(paul.handle.doc()?.objects.o1.description, 'with its own edits').toBe('Later edit')
+  }, 30_000)
+
+  it('asking a tab that has nothing more to send starts no exchange without end', async () => {
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url, 300)
+    paul.handle.change((doc) => { doc.objects.o1.name = 'First edit' })
+    await until('the edit is recorded', async () => await fencedRows() === 1)
+    // What a change refused for good (too large) leaves behind: a dependency
+    // that the tab counts as sent.
+    await database.pool.query('DELETE FROM read_model_fenced_changes WHERE document_id = $1', [base.documentId])
+    paul.handle.change((doc) => { doc.objects.o1.description = 'Second edit' })
+    await until('the server asked', () => resends > 0)
+    let messages = 0
+    for (const socket of wss.clients) socket.on('message', () => { messages += 1 })
+    await sleep(500)
+    expect(messages).toBeLessThan(5)
+  }, 30_000)
+
+  /** What the client does after three answers "not durable yet"
+   * (`resetDocumentSyncState`), on the same socket. */
+  const startOver = (tab: { repo: Repo }): void => {
+    const synchronizer = tab.repo.synchronizer.docSynchronizers[base.documentId]
+    for (const peerId of tab.repo.synchronizer.peers) synchronizer.addPeer(peerId, Promise.resolve(A.initSyncState()))
+  }
+
+  it('a tab that starts its sync over on the same socket, after it was asked, sends everything again', async () => {
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url)
+    paul.handle.change((doc) => { doc.objects.o1.name = 'First edit' })
+    await until('the edit is recorded', async () => await fencedRows() === 1)
+    await database.pool.query('DELETE FROM read_model_fenced_changes WHERE document_id = $1', [base.documentId])
+    paul.handle.change((doc) => { doc.objects.o1.description = 'Second edit' })
+    await until('the server asked', () => resends > 0)
+    await until('the second is recorded, the first is missing', async () => await fencedRows() === 1)
+    startOver(paul)
+    await until('the first came again', async () => await fencedRows() === 2)
+    await until('both edits reached the head', bothEditsArrived('First edit'))
+    let messages = 0
+    for (const socket of wss.clients) socket.on('message', () => { messages += 1 })
+    await sleep(300)
+    const before = messages
+    await sleep(700)
+    expect(messages - before, 'and the exchange ends again').toBeLessThan(5)
+    expect(reconnects, 'VACUITY: the same socket').toBe(0)
+  }, 30_000)
+
+  it('the fence lifted, a tab that starts over on the same socket gives the server its edits', async () => {
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url)
+    paul.handle.change((doc) => { doc.objects.o1.name = 'First edit' })
+    await until('the edit is recorded', async () => await fencedRows() === 1)
+    await sleep(300)
+    fenceUp = false
+    startOver(paul)
+    await until('the server has the edit itself', () => base.doc()?.objects?.o1?.name === 'First edit')
+    paul.handle.change((doc) => { doc.objects.o1.description = 'Second edit' })
+    await until('and the next one', () => base.doc()?.objects?.o1?.description === 'Second edit')
+    expect(reconnects, 'VACUITY: the same socket').toBe(0)
+  }, 30_000)
+
+  /** The next `left` messages with changes leave this tab damaged. */
+  function damageMessages(tab: { repo: Repo }, left: number): { left: number; done: number } {
+    const [adapter] = tab.repo.networkSubsystem.adapters
+    const send = adapter.send.bind(adapter)
+    const wire = { left, done: 0 }
+    adapter.send = (message) => {
+      const decoded = message.type === 'sync' && message.data ? A.decodeSyncMessage(message.data) : null
+      if (!decoded?.changes.length || wire.left <= 0) return send(message)
+      wire.left -= 1
+      wire.done += 1
+      // A wrong checksum: the framing reads, the change does not.
+      const changes = decoded.changes.map((entry) => { const copy = new Uint8Array(entry); copy[4] ^= 0xff; return copy })
+      return send({ ...message, data: A.encodeSyncMessage({ ...decoded, changes } as never) } as typeof message)
+    }
+    return wire
+  }
+
+  it('one tab\'s unreadable entry does not use up another tab\'s reconnect', async () => {
+    for (const [name, edit] of [
+      ['paul', (doc: ObjectDoc) => { doc.objects.o1.name = 'First edit' }],
+      ['ann', (doc: ObjectDoc) => { doc.objects.o1.description = 'Second edit' }],
+    ] as const) {
+      const tab = await open<ObjectDoc>(name, base.url, 300)
+      damageMessages(tab, 1)
+      tab.handle.change(edit)
+    }
+    await until('both edits reached the head', bothEditsArrived('First edit'))
+    expect(reconnects).toBe(2)
+  }, 30_000)
+
+  it('an entry that does not read makes the tab reconnect, once a minute at most, and the edit arrives', async () => {
+    for (let n = 0; n < 30; n += 1) base.change((doc) => { doc.objects.o2.name = `Billing ${n}` })
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url, 300)
+    const wire = damageMessages(paul, 1)
+    paul.handle.change((doc) => { doc.objects.o1.name = 'First edit' })
+    paul.handle.change((doc) => { doc.objects.o1.description = 'Second edit' })
+    await until('both edits reached the head all the same', bothEditsArrived('First edit'))
+    expect(wire.done, 'VACUITY').toBe(1)
+    expect(forwarderLog.filter((line) => line.reason === 'unreadable'))
+      .toMatchObject([{ event: 'sync.baseline_fence.forward_unrecorded', unreadable: 1 }])
+
+    // A second one within the minute: no reconnect. The client's own reset,
+    // after three answers "not durable", brings it back.
+    wire.left = 1
+    paul.handle.change((doc) => { doc.objects.o1.name = 'Second damage' })
+    await until('VACUITY: damaged again', () => wire.done === 2)
+    await sleep(300)
+    expect(overlayHead.doc()?.objects?.o1?.name, 'VACUITY: held up').toBe('First edit')
+    expect(forwarderLog.filter((line) => line.reason === 'unreadable').map((line) => line.reconnect)).toEqual([true, false])
+    startOver(paul)
+    await until('it arrived', () => overlayHead.doc()?.objects?.o1?.name === 'Second damage')
+
+    wire.left = Infinity
+    paul.handle.change((doc) => { doc.objects.o1.name = 'Never readable' })
+    await until('VACUITY: damaged again', () => wire.done > 2)
+    await sleep(1_000)
+    expect(wire.done, 'no exchange without end').toBeLessThan(5)
+    expect(reconnects, 'the same bytes over and over: no reconnect loop').toBe(1)
+  }, 30_000)
+
+  it('a HEAD the writer announces and does not send (two edits side by side, one hidden by the filter) is asked for', async () => {
+    for (let n = 0; n < 30; n += 1) base.change((doc) => { doc.objects.o2.name = `Billing ${n}` })
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url, 300)
+    await until('the tab has the baseline', () => paul.handle.doc()?.objects.o2.name === 'Billing 29')
+    const [adapter] = paul.repo.networkSubsystem.adapters
+    const send = adapter.send.bind(adapter)
+    const mine = A.clone(paul.handle.doc()! as A.Doc<ObjectDoc>)
+    const one = A.change(A.clone(mine), (doc) => { doc.objects.o1.name = 'First edit' })
+    const two = A.change(A.clone(mine), (doc) => { doc.objects.o1.description = 'Second edit' })
+    const [hidden] = getHeads(one)
+    // What the filter does to one change of a hundred: announced, not sent.
+    let hid = 0
+    adapter.send = (message) => {
+      const decoded = message.type === 'sync' && message.data ? A.decodeSyncMessage(message.data) : null
+      const sent = decodeFencedChanges(decoded?.changes ?? [])
+      if (hid || !decoded || !sent.some((change) => change.hash === hidden)) return send(message)
+      hid += 1
+      const changes = sent.filter((change) => change.hash !== hidden).map((change) => change.bytes)
+      return send({ ...message, data: A.encodeSyncMessage({ ...decoded, changes } as never) } as typeof message)
+    }
+    paul.handle.update((doc) => A.merge(A.merge(doc, one as never), two as never))
+    expect(getHeads(paul.handle.doc()!), 'VACUITY: two heads').toHaveLength(2)
+    await until('the second is recorded', async () => await fencedRows() >= 1)
+    expect(hid, 'VACUITY').toBe(1)
+    await until('the server asked', () => resends > 0)
+    expect(forwarderLog).toMatchObject([{ event: 'sync.baseline_fence.forward_gap', missing: 1, resendRequested: true }])
+  }, 30_000)
+
+  it('a gap pass forwards what it can; when the rest arrives, a colleague\'s later rename stands, with no false conflict', async () => {
+    let doc = A.clone(base.doc()! as A.Doc<ObjectDoc>)
+    const make = (edit: (d: ObjectDoc) => void) => {
+      doc = A.change(doc, edit)
+      return decodeFencedChanges([A.getLastLocalChange(doc)!])
+    }
+    const first = make((d) => { d.objects.o1.name = 'Paul' })
+    const second = make((d) => { d.objects.o1.description = 'By Paul' })
+    const third = make((d) => { d.objects.o2.name = 'Paul too' })
+    const internal = projector as unknown as { forwardFencedDocumentNow(key: typeof WS, documentId: string): Promise<boolean | 'gap'> }
+    const forward = () => internal.forwardFencedDocumentNow(WS, base.documentId)
+    await recordFencedChanges(database.pool, base.documentId, first)
+    await recordFencedChanges(database.pool, base.documentId, third)
+    expect(await forward()).toBe('gap')
+    expect(overlayHead.doc()?.objects?.o1?.name).toBe('Paul')
+    overlayHead.change((d) => { d.objects.o1.name = 'Marie' })
+    await recordFencedChanges(database.pool, base.documentId, second)
+    expect(await forward()).toBe(true)
+    expect(overlayHead.doc()?.objects?.o1).toMatchObject({ name: 'Marie', description: 'By Paul' })
+    const { rows } = await database.pool.query('SELECT conflict_paths FROM read_model_overlay_conflicts WHERE landscape_id = $1', [WS.landscapeId])
+    expect(rows).toEqual([])
+  }, 30_000)
+
+  it('a baseline that is not resident is loaded before a gap is declared: nothing is asked', async () => {
+    resident = false
+    for (let n = 0; n < 30; n += 1) base.change((doc) => { doc.objects.o2.name = `Billing ${n}` })
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url, 300)
+    await until('the tab has the baseline', () => paul.handle.doc()?.objects.o2.name === 'Billing 29')
+    paul.handle.change((doc) => { doc.objects.o1.name = 'First edit' })
+    await until('the first', () => overlayHead.doc()?.objects?.o1?.name === 'First edit')
+    paul.handle.change((doc) => { doc.objects.o1.description = 'Second edit' })
+    await until('both edits reached the head', bothEditsArrived('First edit'))
+    await sleep(500)
+    expect(resends).toBe(0)
+  }, 30_000)
+
+  it('two messages recorded out of order are no gap: nothing is asked', async () => {
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url, 300)
+    authorizeWaits = [500]
+    paul.handle.change((doc) => { doc.objects.o1.name = 'First edit' })
+    await until('the first message is on its way', () => authorizeWaits.length === 0)
+    paul.handle.change((doc) => { doc.objects.o1.description = 'Second edit' })
+    await until('the second is recorded', async () => await fencedRows() === 1)
+    const { rows } = await database.pool.query<{ change: Buffer }>('SELECT change FROM read_model_fenced_changes WHERE document_id = $1', [base.documentId])
+    expect(A.decodeChange(new Uint8Array(rows[0].change)).hash, 'VACUITY: the second alone').toBe(getHeads(paul.handle.doc()!)[0])
+    await until('both edits reached the head', bothEditsArrived('First edit'))
+    await sleep(500)
+    expect(resends).toBe(0)
+  }, 30_000)
+
+  it.each([
+    ['made together', 0],
+    ['resent together by a new session', 1],
+  ])('two edits of a baseline WITH A HISTORY, %s, both arrive (one entry of the message holds both)', async (_how, faults) => {
+    // With little history the writer sends its whole document instead.
+    for (let n = 0; n < 30; n += 1) base.change((doc) => { doc.objects.o2.name = `Billing ${n}` })
+    const paul = await open<ObjectDoc>('paul-classic-tab', base.url, 300)
+    await until('the tab has the baseline', () => paul.handle.doc()?.objects.o2.name === 'Billing 29')
+    authorizeFaults = faults
+    paul.handle.change((doc) => { doc.objects.o1.name = 'First edit' })
+    paul.handle.change((doc) => { doc.objects.o1.description = 'Second edit' })
+    await until('both edits reached the head', bothEditsArrived('First edit'), 20_000)
+    expect(reconnects).toBe(faults)
+    expect(await fencedRows(), 'the baseline\'s own history is not stored').toBe(2)
+    expect(forwarderLog.filter((line) => line.reason === 'unreadable')).toEqual([])
+    // The ids are random: in a new session the filter hides one of the two now
+    // and then (3 runs of 400), and only then may the server ask.
+    const frozen = base.doc()! as A.Doc<ObjectDoc>
+    const mine = decodeFencedChanges(A.getChanges(frozen, paul.handle.doc()! as A.Doc<ObjectDoc>))
+    const sent = sentInANewSession(frozen, paul.handle.doc()! as A.Doc<ObjectDoc>)
+    const hidden = mine.filter((change) => !sent.has(change.hash)).length
+    expect(resends, 'a dependency on the baseline itself is no gap: nothing is asked').toBe(faults && hidden === 1 ? 1 : 0)
+  }, 60_000)
+
+  it('a REGISTRY gap stays owed too; the recovery waits out its rest, and the missing change does not', async () => {
+    const mine = A.clone(frozenRegistry.doc()! as A.Doc<Shard>)
+    const created = A.change(mine, (doc) => { doc.diagrams['dg-gap'] = meta('dg-gap', 'Created') })
+    const renamed = A.change(created, (doc) => { doc.diagrams['dg-gap'].name = 'Renamed' })
+    const [creation, rename] = decodeFencedChanges(A.getChanges(frozenRegistry.doc()! as A.Doc<Shard>, renamed))
+    const internal = projector as unknown as {
+      forwardFencedDocumentNow(key: typeof WS, documentId: string): Promise<boolean | 'gap'>
+      recoverFencedForwards(): Promise<void>
+    }
+    const passes: Array<boolean | 'gap' | 'fault'> = []
+    let faults = 0
+    const forward = internal.forwardFencedDocumentNow.bind(projector)
+    internal.forwardFencedDocumentNow = async (...args) => {
+      if (faults > 0) {
+        faults -= 1
+        passes.push('fault')
+        throw new Error('the forward failed (injected)')
+      }
+      const outcome = await forward(...args)
+      passes.push(outcome)
+      return outcome
+    }
+    const record = async (change: typeof creation) => {
+      const outcome = await recordFencedChanges(database.pool, frozenRegistry.documentId, [change])
+      projector.noteFencedChanges(WS, frozenRegistry.documentId)
+      return outcome
+    }
+    const owed = async () => (await database.pool.query(
+      `SELECT 1 FROM read_model_fenced_documents WHERE document_id = $1 AND forwarded_revision < received_revision`, [frozenRegistry.documentId],
+    )).rows.length
+
+    expect(await record(rename)).toMatchObject({ status: 'recorded', inserted: 1, missing: [creation.hash] })
+    await until('the first pass', () => passes.length === 1)
+    await internal.recoverFencedForwards()
+    await sleep(300)
+    expect(passes, 'the recovery does not run it again at once').toEqual(['gap'])
+    expect(await owed()).toBe(1)
+
+    faults = 1
+    await record(rename)
+    await until('a pass that failed on the way', () => passes.length === 2)
+    await sleep(50)
+
+    await record(creation)
+    await until('the diagram reached the registry head', () => head.doc()?.diagrams?.['dg-gap']?.name === 'Renamed', 900)
+    await until('acknowledged', async () => await owed() === 0)
+    expect(passes).toEqual(['gap', 'fault', true])
+    const again = A.change(A.clone(renamed), (doc) => { doc.diagrams['dg-gap'].name = 'Renamed again' })
+    const [last] = decodeFencedChanges([A.getLastLocalChange(again)!])
+    expect(last.deps, 'VACUITY').toEqual([rename.hash])
+    expect(await record(last), 'a stored dependency is not missing').toMatchObject({ inserted: 1, missing: [] })
+  }, 30_000)
 
   it('a RE-EDIT by the open tab after another writer\'s rename wins (it is the latest edit)', async () => {
     const paul = await open<ObjectDoc>('paul-classic-tab', base.url)

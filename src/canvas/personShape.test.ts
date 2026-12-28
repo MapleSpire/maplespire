@@ -27,6 +27,8 @@ import {
   personNeckSeamOpacity,
   personOutlinePoints,
   personPathD,
+  personSide,
+  personSidePoint,
   personTextBox,
   personTopAt,
   type Box,
@@ -371,6 +373,30 @@ describe('personAnchorPoint — the 12 anchors sit on the figure', () => {
       // shoulders nor the head: the engine paints it in a canvas colour
       expect(cy + 6).toBeLessThan(g.bodyY)
       expect(left + 26).toBeLessThan(g.headCx - g.headR)
+    }
+  })
+})
+
+describe('personSide', () => {
+  it('is the head for a few connections from above, the shoulders for more than it holds', () => {
+    const g = personGeometry(0, 0, 160, 100)
+    expect(personSide(g, 'top', 3).width).toBe(2 * g.headR)
+    expect(personSide(g, 'top', 4).width).toBe(g.bodyW)
+    expect(personSide(g, 'bottom', 2).width).toBe(g.bodyW)
+  })
+})
+
+describe('personSidePoint', () => {
+  it.each(SIZES)('is on the outline all along each side (%i×%i)', (w, h) => {
+    const g = personGeometry(0, 0, w, h)
+    for (const face of ['top', 'bottom', 'left', 'right'] as const) {
+      const side = personSide(g, face, 2)
+      const n = NORMAL[face]
+      for (let k = -0.45; k <= 0.45; k += 0.05) {
+        const p = personSidePoint(g, face, { x: side.cx + k * side.width, y: side.cy + k * side.height })
+        expect(personContains(g, p.x - n.x, p.y - n.y), `inside the ${face}, at ${k}`).toBe(true)
+        expect(personContains(g, p.x + n.x, p.y + n.y), `outside the ${face}, at ${k}`).toBe(false)
+      }
     }
   })
 })

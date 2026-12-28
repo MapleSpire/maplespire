@@ -137,6 +137,29 @@ describe('forkRoot — forking a SHARDED source', () => {
     expect(Object.keys((forkedMonolith.objects as object) ?? {})).toHaveLength(0)
   })
 
+  it('gives an element held twice the value the source shows, in every shard', async () => {
+    const repo = new Repo({ network: [] })
+    const head = repo.create({ objects: { x: { id: 'x', name: 'recent' }, y: { id: 'y', name: 'Y' } } })
+    const late = repo.create({ objects: { x: { id: 'x', name: 'older' }, z: { id: 'z', name: 'Z' } } })
+    const connectionHead = repo.create({ connections: { c: { id: 'c', label: 'recent' } } })
+    const connectionLate = repo.create({ connections: { c: { id: 'c', label: 'older' } } })
+    const meta = repo.create({
+      objectShardUrls: [head.url, late.url], editsObjectShardUrl: head.url, editsObjectShardUrls: [head.url],
+      connectionShardUrls: [connectionHead.url, connectionLate.url], editsConnectionShardUrl: connectionHead.url, editsConnectionShardUrls: [connectionHead.url],
+      groups: {}, domains: {}, tagSnapshots: {}, decisionRecords: {},
+    })
+    const root = repo.create({ modelUrl: '', modelMetaUrl: meta.url, shardUrls: [] })
+    const { rootUrl } = await forkRoot(repo, root.url, openBootstrapScope({ landscapeId: 'L-test', versionId: 'V-fork' }, { kind: 'unfenced', reason: 'no-forker' }))
+    const forkedMeta = await readDoc(repo, (await readDoc(repo, rootUrl)).modelMetaUrl as string)
+    const shards = async (urls: unknown) => Promise.all((urls as string[]).map((url) => readDoc(repo, url)))
+    expect(await shards(forkedMeta.objectShardUrls)).toEqual([
+      { objects: { x: { id: 'x', name: 'recent' }, y: { id: 'y', name: 'Y' } } },
+      { objects: { x: { id: 'x', name: 'recent' }, z: { id: 'z', name: 'Z' } } },
+    ])
+    expect(await shards(forkedMeta.connectionShardUrls)).toEqual(Array(2).fill({ connections: { c: { id: 'c', label: 'recent' } } }))
+    expect(late.doc()!.objects.x.name, 'the source is left as it is').toBe('older')
+  })
+
   it('carries the overlay write heads of a buildModelMeta source through the fork (L8)', async () => {
     // The loss window this closes: remapModelMeta remaps heads by POSITION in the
     // base list, so a head absent from that list is silently dropped and the fork

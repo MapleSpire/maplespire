@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../../stores/authStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
@@ -39,8 +39,8 @@ vi.mock('../../lib/technologies/api', () => ({
 
 vi.mock('../layout/WorkspaceShell', () => ({
   WorkspaceShell: ({ pill, children }: { pill?: React.ReactNode; children: React.ReactNode }) => <>{pill}{children}</>,
-  WorkspacePill: ({ filter, add }: { filter: { panel: React.ReactNode }; add?: { label: string; testId?: string } }) =>
-    <>{filter.panel}{add ? <button data-testid={add.testId}>{add.label}</button> : null}</>,
+  WorkspacePill: ({ filter, add }: { filter: { panel: React.ReactNode }; add?: { label: string; testId?: string; locked?: boolean; onClick: () => void } }) =>
+    <>{filter.panel}{add ? <button data-testid={add.testId} disabled={add.locked} onClick={add.onClick}>{add.label}</button> : null}</>,
   PillFilterPopover: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }))
 
@@ -78,15 +78,20 @@ describe('ModelObjectsView team facets', () => {
     expect(mocks.modelObjectFacets).toHaveBeenCalledTimes(1)
   })
 
-  it('offers no Add before the bridge has wired the store to this workspace\'s documents', async () => {
+  it('greys Add until the bridge has wired the store to this workspace\'s documents', async () => {
     useModelStore.setState({ workspaceReadOnly: false })
-    useAutomergeStatus.setState({ projectedWorkspace: null })
+    useAutomergeStatus.getState().beginWorkspaceSwitch()
     const view = render(<ModelObjectsView />)
-    await screen.findByText('team-off-window')
-    expect(screen.queryByTestId('mo-add-object')).toBeNull()
+    expect((await screen.findByTestId('mo-add-object') as HTMLButtonElement).disabled).toBe(true)
     view.unmount()
     useAutomergeStatus.setState({ projectedWorkspace: 'default/current' })
     render(<ModelObjectsView />)
-    expect(await screen.findByTestId('mo-add-object')).toBeTruthy()
+    expect((await screen.findByTestId('mo-add-object') as HTMLButtonElement).disabled).toBe(false)
+    // A menu already open goes away with the workspace, and is back after it.
+    fireEvent.click(screen.getByTestId('mo-add-object'))
+    const items = () => document.body.textContent!.includes('addMenu.title')
+    expect(items()).toBe(true)
+    act(() => useAutomergeStatus.getState().beginWorkspaceSwitch())
+    expect(items()).toBe(false)
   })
 })

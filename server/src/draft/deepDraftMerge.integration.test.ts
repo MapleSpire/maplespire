@@ -136,9 +136,9 @@ describe.skipIf(!CONNECTION)('merging a deep draft into its summary parent (Post
   beforeEach(async () => {
     run += 1
     parent = { landscapeId: `${LANDSCAPE}-${run}`, versionId: `parent-${run}` }
-    const workspace = await import('../performanceSeed/workspace.js')
+    const workspace = await import('../testing/seededWorkspace.js')
     const readModel = await import('../performanceSeed/readModel.js')
-    seeded = await workspace.createPerformanceWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
+    seeded = await workspace.createSeededWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
     await pool.query(`INSERT INTO landscapes (id, default_version_id, org_id) VALUES ($1, $2, $3)`,
       [parent.landscapeId, parent.versionId, ORG])
     await pool.query(`INSERT INTO versions (id, landscape_id, root_url) VALUES ($1, $2, $3)`,

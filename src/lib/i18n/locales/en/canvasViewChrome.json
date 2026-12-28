@@ -10,6 +10,11 @@
       "failed": "The search for a better layout failed. This one stays."
     },
     "incompleteDiagram": "Part of this diagram is missing. Tell your administrator. You can keep editing it.",
+    "theme": {
+      "needsNewerApp": "The theme “{{name}}” needs a newer version of the app. The default theme stays.",
+      "needsNewerBrowser": "The theme “{{name}}” needs a newer browser. The default theme stays.",
+      "stopped": "The theme “{{name}}” stopped working. The default theme is back."
+    },
     "bootFailed": {
       "title": "This landscape didn’t finish loading",
       "body": "The workspace was still syncing when the load gave up. Nothing was lost — try again, or reload the page.",

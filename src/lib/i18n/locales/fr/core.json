@@ -1,6 +1,7 @@
 {
   "common": {
     "cancel": "Annuler",
+    "confirm": "Confirmer",
     "back": "Précédent",
     "save": "Enregistrer",
     "close": "Fermer",
@@ -22,8 +23,6 @@
   },
   "language": {
     "label": "Langue",
-    "english": "English",
-    "french": "Français",
     "switchTo": "Changer de langue"
   },
   "appearance": {
@@ -33,13 +32,18 @@
     "system": "Système"
   },
   "account": {
+    "menu": "Menu du compte",
     "signIn": "Se connecter",
     "signInSubtitle": "Accéder à vos organisations",
     "signInTooltip": "Se connecter",
     "signOut": "Se déconnecter",
     "signOutFailed": "La déconnexion a échoué. Vérifiez votre connexion et réessayez.",
     "settings": "Paramètres du compte",
+    "organization": "Organisation",
     "organizations": "Organisations",
+    "searchOrganizations": "Rechercher une organisation",
+    "noOrganizationMatch": "Aucune organisation ne correspond.",
+    "suspended": "Suspendue",
     "newOrg": "Nouvelle organisation",
     "orgAdmin": "Administration de l'organisation",
     "platformAdmin": "Administration de la plateforme",

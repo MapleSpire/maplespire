@@ -1,6 +1,7 @@
 {
   "common": {
     "cancel": "Cancel",
+    "confirm": "Confirm",
     "back": "Back",
     "save": "Save",
     "close": "Close",
@@ -22,8 +23,6 @@
   },
   "language": {
     "label": "Language",
-    "english": "English",
-    "french": "Français",
     "switchTo": "Change language"
   },
   "appearance": {
@@ -33,13 +32,18 @@
     "system": "System"
   },
   "account": {
+    "menu": "Account menu",
     "signIn": "Sign in",
     "signInSubtitle": "Access your organizations",
     "signInTooltip": "Sign in",
     "signOut": "Sign out",
     "signOutFailed": "Sign-out failed. Check your connection and try again.",
     "settings": "Account settings",
+    "organization": "Organization",
     "organizations": "Organizations",
+    "searchOrganizations": "Search organizations",
+    "noOrganizationMatch": "No organization matches.",
+    "suspended": "Suspended",
     "newOrg": "New organization",
     "orgAdmin": "Organization admin",
     "platformAdmin": "Platform admin",

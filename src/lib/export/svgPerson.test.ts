@@ -15,9 +15,9 @@
 import { describe, expect, it } from 'vitest'
 import type { C4Object } from '../../types'
 import { renderExportSvg, type SvgScene } from './svg'
-import { defaultSkin } from '../../skins/defaultSkin'
-import { c4Skin } from '../../skins/c4Skin'
-import { c4SkinDark } from '../../skins/c4SkinDark'
+import { defaultSkin } from '../../themes/default/light'
+import { c4Skin } from '../../themes/c4/light'
+import { c4SkinDark } from '../../themes/c4/dark'
 import { personGeometry, personNeckPathD, personPathD } from '../../canvas/personShape'
 
 const measure = (t: string, size: number) => t.length * size * 0.55

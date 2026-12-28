@@ -19,7 +19,7 @@ import { CanvasEngine } from './CanvasEngine'
 
 type CanvasCallbacks = ConstructorParameters<typeof CanvasEngine>[1]
 import { parentWrapperBox, parentWrapperHeaderBand } from '../parentWrapperBox'
-import { defaultSkin } from '../../skins/defaultSkin'
+import { defaultSkin } from '../../themes/default/light'
 import type { C4Object, Group } from '../../types'
 
 /**

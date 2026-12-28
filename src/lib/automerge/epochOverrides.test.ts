@@ -44,6 +44,9 @@ describe('the review rows', () => {
     const statuses = rowStatuses([y, w, u], later)
     expect(statuses.get('r-y')).toEqual({ kind: 'changed-since', now: 'Paul again' })
     expect(defaultChecked([y, w, u], statuses).has('r-y')).toBe(false)
+    // The value kept from a duplicate waits for a choice.
+    const kept = { ...w, id: 'duplicate:doc:digest:doc:[]' }
+    expect(defaultChecked([kept], new Map([[kept.id, { kind: 'ready' as const }]])).size).toBe(0)
   })
 
   it('groups by entity', () => {
@@ -153,13 +156,10 @@ describe('the batch message', () => {
 describe('fetchOverrides', () => {
   afterEach(() => { vi.unstubAllGlobals() })
 
-  it('with no actor of its own, a SIGNED-IN device still asks (the server adds the actors her other devices recorded); signed out it asks nothing', async () => {
+  it('asks with no actor of its own: the server adds those of her other devices, and the values kept from a duplicate', async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({ overrides: [{ id: 'r1' }] }), { status: 200 }))
     vi.stubGlobal('fetch', fetch)
-    expect(await fetchOverrides([])).toEqual([])
-    expect(fetch).not.toHaveBeenCalled()
-    expect(await fetchOverrides([], undefined, true)).toEqual([{ id: 'r1' }])
-    expect(fetch).toHaveBeenCalledTimes(1)
-    expect(String((fetch.mock.calls[0] as unknown[])[0])).toContain('/api/model/epoch-overrides?')
+    expect(await fetchOverrides([])).toEqual([{ id: 'r1' }])
+    expect(String((fetch.mock.calls[0] as unknown[])[0])).toMatch(/epoch-overrides\?actors=&duplicates=1/)
   })
 })

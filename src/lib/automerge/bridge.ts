@@ -17,6 +17,7 @@ import { isValidAutomergeUrl, parseAutomergeUrl } from '@automerge/automerge-rep
 import { decodeChange, diff, getActorId, getAllChanges, getChangesMetaSince, getChangesSince, getHeads, hasHeads, ImmutableString, view as viewAt } from '@automerge/automerge'
 import { useModelStore } from '../../stores/modelStore'
 import { undoHistory } from '../history/undoHistory'
+import { setOffWindowShapes } from '../history/offWindowShapes'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import {
   repo,
@@ -227,12 +228,15 @@ import {
   diagramMemberIntents,
   hydrateDiagramMemberIntents,
   lastGestures,
+  type LastMemberGestures,
+  memberKey,
   MEMBER_LISTS,
   noteLastGestures,
   persistDiagramMemberIntents,
   persistDiagramMemberIntentsNow,
   type DiagramMemberIntent,
   type MemberGesture,
+  type MemberLayout,
   type MemberList,
 } from './diagramMemberIntents'
 import { copyReference, firstChangeOf, holdsGesture, membersOf, needsSourceDocument, type DiagramMembers } from './diagramMemberHistory'
@@ -320,8 +324,11 @@ import {
   diffMembers,
   LocalDocEdits,
   onlyFields,
+  onlyMemberMarks,
   owesField,
+  PROJECTION_CARRIED_FIELDS,
   withMembers,
+  withOwedFields,
   withoutFields,
   type Owed,
 } from './localDocEdits'
@@ -353,7 +360,7 @@ import type {
   Tag,
   DecisionRecord,
 } from '../../types'
-import { appendMetaUrl, readMetaUrl, readMetaUrls, withMetaUrlView, writeMetaUrls } from './modelMetaUrls'
+import { appendMetaUrl, modelShardReadOrder, readMetaUrl, readMetaUrls, withMetaUrlView, writeMetaUrls } from './modelMetaUrls'
 import { mergeStoredOwedEdits, OwedDiagramDocEdits, type StoredOwedEdits } from './owedDiagramDocEdits'
 /**
  * The bridge between the Zustand model store (which the canvas/UI read & write)
@@ -421,6 +428,11 @@ const writeScheduler = new PlacementWriteScheduler(() => {
   }
   try {
     flushWrite()
+    // A setting changed on a diagram that is not open: the pass wrote what
+    // the registry carries of it, and step 3 writes the open document only.
+    // Kept, the record would lay this session's old value over a colleague's
+    // later one when that diagram opens (`withLocalDiagramSettings`).
+    localDocEdits.keepOnlyFieldsExcept(activeDiagramId, PROJECTION_CARRIED_FIELDS)
   } finally {
     scheduleDurableAcknowledgement(0)
     armHeldDeletionRetry()
@@ -1863,6 +1875,9 @@ function settleOwedDiagramDocEdits(id: string, handle: DocHandle<DiagramDoc>): v
   }
   const doc = handle.doc() as unknown as Record<string, unknown> | undefined
   if (!doc) return
+  // The recency rule decides these fields here: `localDocEdits` must not lay
+  // a yielded or already written value over the document afterwards.
+  localDocEdits.settle(id, onlyFields(localDocEdits.owedFor(id), new Set(Object.keys(owedDiagramDocEdits.fields(id) ?? {}))))
   if (!owedDiagramDocEdits.differs(id, doc)) return
   const plan = owedDiagramDocEdits.planLateWrite(id, doc, (key, at) => diagramDocFieldChangedSince(doc, key, at))
   for (const key of plan.yield) owedDiagramDocEdits.dropField(id, key)
@@ -1974,6 +1989,9 @@ function drainOwedDiagramDocEdits(): void {
       // forgotten meanwhile: not this edit's document any more.
       if (!started || epoch !== durableAckEpoch || docUrlById.get(id) !== url) return
       settleOwedDiagramDocEdits(id, handle)
+      // A value the document already held changes nothing, so nothing else
+      // asks the badge to look again.
+      if (id === activeDiagramId) scheduleDurableAcknowledgement(0)
       owedDiagramDocEdits.retire(id, handle.doc() as unknown as Record<string, unknown> | undefined)
       schedulePersistOwedDiagramDocEdits()
       if (owedDiagramDocEdits.has(id)) {
@@ -2541,6 +2559,21 @@ export function __pauseWritesAsByHopForTest(paused: boolean): void {
   writesPausedByHop = paused
 }
 
+/** A diagram setting changed while the boot runs is recorded at once, so the
+ * boot's own projections (the open of the first diagram) keep it. Only the
+ * fields of diagrams on both sides: a list that grows or shrinks during the
+ * boot is `BootLocalEdits`' to judge, never a removal noted here. */
+function noteBootDiagramSettings(state: ModelStoreSnapshot, previous: ModelStoreSnapshot): void {
+  if (state.diagrams === previous.diagrams) return
+  const now = new Set(state.diagrams.map((diagram) => diagram.id))
+  const before = previous.diagrams.filter((diagram) => now.has(diagram.id))
+  const known = new Set(before.map((diagram) => diagram.id))
+  const after = state.diagrams.filter((diagram) => known.has(diagram.id))
+  noteLocalDocEdits({ ...previous, diagrams: before }, { ...previous, diagrams: after })
+  if (registrySummaryOnly) owedDiagramDocEdits.note(before, after)
+  else localDiagramEdits.note(before, after)
+}
+
 function watchBootEdits(): void {
   stopWatchingBootEdits()
   bootLocalEdits = new BootLocalEdits()
@@ -2555,6 +2588,7 @@ function watchBootEdits(): void {
       if (residentPendingWrites.size > 0) residentDebtDriver?.arm()
     }
     if (persistentSlicesChanged(state, previous)) bootLocalEdits?.note(previous as never, state as never)
+    noteBootDiagramSettings(state, previous)
   })
 }
 
@@ -2720,7 +2754,7 @@ let lastConnectionShardSlices: Connection[][] = []
 // OR edited — by ref), keep their authoritative data in these maps (NOT derived from
 // the windowed store, so a re-projection can't drop them), and write them into a
 // PERSISTENT, model-level "edits overlay" shard. The overlay shadows originals
-// last-write-wins (it's the LAST entry in ModelMeta.objectShardUrls, so the server
+// last-write-wins (it ranks above every base shard, `rankModelShards`, so the server
 // read-model upsert + mergeShards dedup pick it). `rendered*` hold the render's
 // entities BY REF — the detection baseline.
 //
@@ -2835,7 +2869,7 @@ function pendingDurabilityCount(): number {
     // longer lists the id (`retirePendingLocalDiagrams`). Boot-from-server
     // counts the same delete through its entity-intent journal.
     durableHeadCount: durableHeads.size + pendingOverlayRescues.size + residentPendingWrites.size
-      + (bfsActive ? 0 : localDiagramHold.heldDeletions),
+      + (bfsActive ? 0 : localDiagramHold.heldDeletions) + unwrittenDiagramSettingsCount(),
     durableLedgerHydrated: durableLedgerHydrated(),
     writeSchedulerPending: writeScheduler.pending,
     entityIntentCount: pendingEntityIntents.pendingCount(workspaceRefKey(currentRef)),
@@ -2845,6 +2879,10 @@ function pendingDurabilityCount(): number {
     diagramMemberCount: diagramMemberIntents.pendingCount(workspaceRefKey(currentRef)),
     diagramMembersHydrated,
   })
+}
+/** TEST-ONLY: what the badge counts as not saved yet. */
+export function __pendingDurabilityCountForTest(): number {
+  return pendingDurabilityCount()
 }
 /** id → last-written entity REF, so writeEditsShards sets ONLY the entries that
  * actually changed (targeted O(changed) write), keeping per-edit cost flat regardless
@@ -3113,6 +3151,149 @@ function owesDelete(kind: EntityIntentKind, id: string): boolean {
 // undo isn't permanently deleted server-side.
 const unTombObjects = new Set<string>()
 const unTombConnections = new Set<string>()
+/**
+ * The deletes made here that ModelMeta does not carry yet, and the only
+ * tombstones this tab writes. The sets above also hold what ModelMeta said at
+ * boot and what this tab wrote long ago: written again from them, an entity a
+ * colleague (an undo, a merged draft) had put back was deleted once more by
+ * the next edit of any tab opened during the delete.
+ */
+const tombstonesToWrite = { object: new Set<string>(), connection: new Set<string>(), diagram: new Set<string>() }
+/** Ids `releaseLiftedTombstones` took out of the sets above: put back by
+ * somebody, or folded away by the compaction. */
+const releasedTombstones = { object: new Set<string>(), connection: new Set<string>() }
+/** Of those, the ones the store has not held since: the undo hold still takes them for
+ * deleted here (`letGo`), as it did when a tab never let go of a tombstone. */
+const undoTombstones = { object: new Set<string>(), connection: new Set<string>() }
+/** Every id ModelMeta said deleted while this workspace was open: the
+ * compaction clears its list, and the entity is no less gone
+ * (`goneFromModel`). Kept, like the undo history that asks (cleared on a change
+ * of workspace), when the bridge restarts. */
+const seenDeleted = { object: new Set<string>(), connection: new Set<string>() }
+/** Every group ModelMeta held while this workspace was open. */
+const groupsSeen = new Set<string>()
+
+function noteShapesSeen(meta: ModelMeta): void {
+  for (const id of meta.deletedObjectIds ?? []) seenDeleted.object.add(id)
+  for (const id of meta.deletedConnectionIds ?? []) seenDeleted.connection.add(id)
+  for (const id of Object.keys(meta.groups ?? {})) groupsSeen.add(id)
+}
+
+/**
+ * Once written, a tombstone is ModelMeta's, not this tab's. An id that
+ * left the list without a delete still owed here was put back (or folded away
+ * with its entity): the tab stops hiding it.
+ *
+ * The ids a colleague ADDS are not taken on (diagrams have their own rule,
+ * `adoptRemoteDiagramTombstones`): the store may still show the entity, and
+ * `detectEdits` would read that as the user putting it back.
+ */
+function releaseLiftedTombstones(): void {
+  const meta = bfsActive ? modelMetaHandle?.doc() : undefined
+  if (!meta) return
+  const lists = { object: meta.deletedObjectIds, connection: meta.deletedConnectionIds }
+  noteShapesSeen(meta)
+  for (const [kind, held] of [['object', tombstoneObjects], ['connection', tombstoneConnections]] as const) {
+    const written = new Set(lists[kind] ?? [])
+    for (const id of written) releasedTombstones[kind].delete(id)
+    for (const id of held) {
+      if (written.has(id) || tombstonesToWrite[kind].has(id)) continue
+      held.delete(id)
+      releasedTombstones[kind].add(id)
+      undoTombstones[kind].add(id)
+    }
+  }
+  if (!registrySummaryOnly) return
+  const written = new Set(meta.deletedDiagramIds ?? [])
+  const lifted = [...tombstoneDiagrams].filter((id) => !written.has(id) && !tombstonesToWrite.diagram.has(id))
+  for (const id of lifted) tombstoneDiagrams.delete(id)
+  if (lifted.length > 0) publishDiagramTombstones()
+}
+
+/**
+ * Deleted, as far as this tab can tell. An id that LEFT ModelMeta's list was
+ * put back or folded away with its entity, and the list alone does not say
+ * which: put back, it is in an edits overlay, or in an answer the server gave
+ * since (`noteServed`). A cached render proves nothing: it may predate the delete.
+ */
+function goneFromModel(kind: 'object' | 'connection', id: string): boolean {
+  return deletedNow(kind, id) ?? (seenDeleted[kind].has(id)
+    && !(kind === 'object' ? effectiveObjectOverlay : effectiveConnectionOverlay).has(id)
+    // Its value waits here to be written (an undo with no write head yet).
+    && !(kind === 'object' ? dirtyObjectIds : dirtyConnectionIds).has(id))
+}
+
+/** What the tombstones alone say; undefined for an id no longer listed. */
+function deletedNow(kind: 'object' | 'connection', id: string): boolean | undefined {
+  const meta = modelMetaHandle?.doc()
+  const [held, lifted, listed] = kind === 'object'
+    ? [tombstoneObjects, unTombObjects, meta?.deletedObjectIds]
+    : [tombstoneConnections, unTombConnections, meta?.deletedConnectionIds]
+  if (held.has(id)) return true
+  if (lifted.has(id)) return false
+  return isListed(listed, id) || undefined
+}
+
+/** A lookup per version of the list: it is asked for every entity projected. */
+const listedIds = new WeakMap<readonly string[], ReadonlySet<string>>()
+function isListed(list: readonly string[] | undefined, id: string): boolean {
+  if (!list) return false
+  let ids = listedIds.get(list)
+  if (!ids) listedIds.set(list, ids = new Set([...list].map(String)))
+  return ids.has(id)
+}
+
+/** The server's own answer holds them, once their delete is no longer listed. */
+function noteServed(render: DiagramRenderResult): void {
+  const meta = modelMetaHandle?.doc()
+  for (const [seen, served, listed] of [
+    [seenDeleted.object, render.objects, meta?.deletedObjectIds],
+    [seenDeleted.connection, render.connections, meta?.deletedConnectionIds],
+  ] as const) {
+    if (seen.size > 0) for (const { id } of served) if (seen.has(id) && !isListed(listed, id)) seen.delete(id)
+  }
+}
+
+function withoutGone(render: DiagramRenderResult): DiagramRenderResult {
+  if (seenDeleted.object.size + seenDeleted.connection.size === 0) return render
+  return {
+    ...render,
+    objects: render.objects.filter(({ id }) => !goneFromModel('object', id)),
+    connections: render.connections.filter(({ id }) => !goneFromModel('connection', id)),
+  }
+}
+
+/** A session begins or ends: nothing owed or released yet. */
+function forgetTombstoneDebts(): void {
+  for (const ids of [tombstonesToWrite, releasedTombstones, undoTombstones].flatMap((sets) => Object.values(sets))) ids.clear()
+}
+
+/** Whether a store entity is one deleted and now put back by the user. One
+ * whose tombstone is not held here counts while the store did not show it
+ * before: put back, folded away, or deleted again by a colleague since. Not a
+ * copy the server gave for editing. */
+function takeBackTombstone(kind: 'object' | 'connection', entity: { id: string }, shownBefore: (id: string) => unknown): boolean {
+  const { id } = entity
+  undoTombstones[kind].delete(id)
+  if ((kind === 'object' ? tombstoneObjects : tombstoneConnections).delete(id)) {
+    tombstonesToWrite[kind].delete(id)
+    return true
+  }
+  if (!seenDeleted[kind].has(id) || shownBefore(id) !== undefined) return false
+  if ((kind === 'object' ? hydratedForEdit : hydratedConnForEdit).get(id) === entity) return false
+  releasedTombstones[kind].delete(id)
+  return true
+}
+
+/** The undo's question (`planApply`): the store is a window, so a shape
+ * missing from it is gone only if ModelMeta says so, or said so while this
+ * workspace was open. The store holds every group: one missing is deleted.
+ * NOT covered: an object deleted AND folded away while this tab was offline,
+ * or absent from the version `current` now names; nothing here can tell. */
+setOffWindowShapes((id) => {
+  if (!bfsActive || tombstoneGroups.has(id) || groupsSeen.has(id)) return false
+  return !goneFromModel('object', id)
+})
 /**
  * DIAGRAM delete tombstones, the fourth member of the family.
  *
@@ -3474,15 +3655,16 @@ function isOverlaySegmentUrl(url: string): boolean {
 }
 
 /**
- * With or without epochs (`overlayClearRescue.ts`): a REMOTE change deleted an
- * overlay entry that held an edit its author never saw — her offline edit,
- * inside an entry the compaction cleared meanwhile. Her value is applied again
- * AS AN EDIT of the entity where it lives now (`applyPendingOverlayRescues`),
- * once the projection shows it again: the compaction folded the entry into a
- * base shard, which may come AFTER the overlay segment in the meta's order and
- * so outrank anything written back into the segment (measured: 40 of 68 written
- * back there stayed hidden until the next compaction folded them). An entity
- * tombstoned here (a real delete) is left deleted.
+ * With the flag off too (`overlayClearRescue.ts`): a
+ * REMOTE change deleted an overlay entry that held an edit its author never
+ * saw — her offline edit, inside an entry the compaction cleared meanwhile.
+ * Her value is applied again AS AN EDIT of the entity where it lives now
+ * (`applyPendingOverlayRescues`), once the projection shows it again: the
+ * compaction folded the entry into a base shard, which, listed after the
+ * overlay segment, outranked anything written back into the segment until
+ * shards had a rank of their own (measured before it: 40 of 68 written back there stayed hidden until
+ * the next compaction folded them; a retired segment still loses to the head). An entity tombstoned here (a real
+ * delete) is left deleted.
  */
 function rescueClearedOverlayEdits(handle: DocHandle<unknown>, payload: DocHandleChangePayload<unknown>): void {
   if (!payload.patches.some((p) => p.action === 'del' && p.path.length === 2)) return
@@ -3597,10 +3779,9 @@ function applyPendingOverlayRescues(): void {
       finished.push(rescue)
       continue
     }
-    // The entity as the DOCUMENTS hold it (not as the store shows it), merged
-    // as the projection merges them.
-    if (objects) objectsInDocs ??= mergeObjectShards(objectShardHandles.map((h) => h.doc() ?? { objects: {} })) as Record<string, unknown>
-    else connectionsInDocs ??= mergeConnectionShards(connectionShardHandles.map((h) => h.doc() ?? { connections: {} })) as Record<string, unknown>
+    // The entity as the DOCUMENTS hold it, merged as the projection merges them.
+    if (objects) objectsInDocs ??= objectsInShards(objectShardHandles) as Record<string, unknown>
+    else connectionsInDocs ??= connectionsInShards(connectionShardHandles) as Record<string, unknown>
     const inDocs = (objects ? objectsInDocs : connectionsInDocs)![rescue.id] as Record<string, unknown> | undefined
     const inStore = (objects ? state.objects : state.connections).find((e) => e.id === rescue.id) as Record<string, unknown> | undefined
     if (!inDocs || !inStore) continue
@@ -3646,6 +3827,7 @@ function attachModelShardListener(handle: DocHandle<unknown>): void {
     // re-published by the next write pass. A remote disappearance must NOT
     // produce a local intent — it IS the tombstone — so nothing is journaled.
     if (handle === modelMetaHandle && registrySummaryOnly) adoptRemoteDiagramTombstones()
+    if (handle === modelMetaHandle) releaseLiftedTombstones()
     reprojectFromChange()
     // A shard the meta lists now (a compaction's new base shard) is projected.
     if (handle === modelMetaHandle) followListedModelShards()
@@ -3794,6 +3976,13 @@ async function ensureModelSharded(): Promise<boolean> {
       // tombstones (see tombstoneGroups), so a fresh attach starts empty.
       tombstoneGroups.clear()
       groupDeletesToWrite.clear()
+      forgetTombstoneDebts()
+      if (undoHistory.isEmpty()) {
+        seenDeleted.object.clear()
+        seenDeleted.connection.clear()
+        groupsSeen.clear()
+      }
+      noteShapesSeen(meta)
       for (const id of meta.deletedObjectIds ?? []) tombstoneObjects.add(id)
       for (const id of meta.deletedConnectionIds ?? []) tombstoneConnections.add(id)
       // Diagram tombstones: same hydration, same branch. This set is BOTH the
@@ -3850,8 +4039,9 @@ async function ensureModelSharded(): Promise<boolean> {
   attachModelShardListener(modelMetaHandle as DocHandle<unknown>)
   for (const h of objectShardHandles) attachModelShardListener(h as DocHandle<unknown>)
   for (const h of connectionShardHandles) attachModelShardListener(h as DocHandle<unknown>)
-  // Listed between the list's read and the listener's attach.
+  // Listed between the list's read and the listener's attach; or lifted.
   followListedModelShards()
+  releaseLiftedTombstones()
   return true
 }
 
@@ -4039,15 +4229,30 @@ function resetModelShardProjectionCaches(): void {
  * would re-append every one to the new meta. */
 function hydrateTombstonesFrom(meta: ModelMeta): void {
   const journaled = pendingEntityIntents.pending(workspaceRefKey(currentRef)).filter((intent) => intent.op === 'delete')
-  tombstoneObjects.clear()
-  tombstoneConnections.clear()
-  for (const id of meta.deletedObjectIds ?? []) tombstoneObjects.add(id)
-  for (const id of meta.deletedConnectionIds ?? []) tombstoneConnections.add(id)
-  for (const intent of journaled) {
-    if (intent.kind === 'object') tombstoneObjects.add(intent.id)
-    else if (intent.kind === 'connection') tombstoneConnections.add(intent.id)
+  noteShapesSeen(meta)
+  for (const [kind, held, listed] of [
+    ['object', tombstoneObjects, new Set(meta.deletedObjectIds ?? [])],
+    ['connection', tombstoneConnections, new Set(meta.deletedConnectionIds ?? [])],
+  ] as const) {
+    // Not on its way either: the swap waits until the new meta holds what the
+    // old one's forward wrote (`pollUntilSettled`), and the user's own deletes
+    // are blocked from then on.
+    for (const id of held) if (!listed.has(id)) releasedTombstones[kind].add(id)
+    held.clear()
+    undoTombstones[kind].clear()
+    for (const id of listed) held.add(id)
   }
-  for (const id of meta.deletedDiagramIds ?? []) tombstoneDiagrams.add(id)
+  for (const intent of journaled) {
+    if (intent.kind !== 'object' && intent.kind !== 'connection') continue
+    const held = intent.kind === 'object' ? tombstoneObjects : tombstoneConnections
+    if (!held.has(intent.id)) tombstonesToWrite[intent.kind].add(intent.id)
+    held.add(intent.id)
+  }
+  // The diagrams by the same rule: one neither listed nor owed was put back.
+  const listed = new Set(meta.deletedDiagramIds ?? [])
+  for (const intent of journaled) if (intent.kind === 'diagram' && !listed.has(intent.id)) tombstonesToWrite.diagram.add(intent.id)
+  tombstoneDiagrams.clear()
+  for (const id of [...listed, ...tombstonesToWrite.diagram]) tombstoneDiagrams.add(id)
   publishDiagramTombstones()
 }
 
@@ -4189,7 +4394,12 @@ async function swapEpoch(next: EpochHandles, retired: readonly string[] = []): P
   const prevObjects = objectShardHandles
   const prevConnections = connectionShardHandles
   const prevUrl = bootedMetaUrl
-  const prevTombstones = { objects: [...tombstoneObjects], connections: [...tombstoneConnections], diagrams: [...tombstoneDiagrams] }
+  const prevTombstones = {
+    objects: [...tombstoneObjects], connections: [...tombstoneConnections], diagrams: [...tombstoneDiagrams],
+    toWrite: { object: [...tombstonesToWrite.object], connection: [...tombstonesToWrite.connection], diagram: [...tombstonesToWrite.diagram] },
+    released: { object: [...releasedTombstones.object], connection: [...releasedTombstones.connection] },
+    undo: { object: [...undoTombstones.object], connection: [...undoTombstones.connection] },
+  }
   const prevDoc = prevMeta.doc()
   const prevView = prevDoc ? withMetaUrlView(prevDoc) : undefined
   // Overflow shards this tab created: carried, so their objects never leave
@@ -4213,6 +4423,13 @@ async function swapEpoch(next: EpochHandles, retired: readonly string[] = []): P
     tombstoneObjects.clear(); for (const id of prevTombstones.objects) tombstoneObjects.add(id)
     tombstoneConnections.clear(); for (const id of prevTombstones.connections) tombstoneConnections.add(id)
     tombstoneDiagrams.clear(); for (const id of prevTombstones.diagrams) tombstoneDiagrams.add(id)
+    for (const kind of ['object', 'connection', 'diagram'] as const) {
+      tombstonesToWrite[kind].clear(); for (const id of prevTombstones.toWrite[kind]) tombstonesToWrite[kind].add(id)
+    }
+    for (const kind of ['object', 'connection'] as const) {
+      releasedTombstones[kind].clear(); for (const id of prevTombstones.released[kind]) releasedTombstones[kind].add(id)
+      undoTombstones[kind].clear(); for (const id of prevTombstones.undo[kind]) undoTombstones[kind].add(id)
+    }
   }
   try {
     runAtomically([
@@ -4446,14 +4663,6 @@ function installEpochOverridePorts(): () => void {
     actorIds: async () => {
       await hydrateLocalActors()
       return [...localActorIds]
-    },
-    // Signed in, a device that never wrote asks too — the server lists the rows
-    // of the actors her other devices recorded. Installed only on a workspace
-    // with epochs: flag off, never.
-    signedIn: async () => {
-      const { useAuthStore } = await import('../../stores/authStore')
-      const auth = useAuthStore.getState()
-      return Boolean(auth.config && auth.config.stage !== 'off' && auth.user)
     },
     // A re-apply during a hop (latch, paused or deferred writes, or a hop in
     // flight) is refused: its flush could land on the epoch being left.
@@ -4693,8 +4902,8 @@ function epochHopPorts(): EpochHopPorts<EpochHandles> {
           currentShardsUnknown: bfsActive,
           current: {
             meta: plainDocument(loaded?.meta as DocHandle<unknown> | undefined),
-            objects: mergeObjectShards((loaded?.objects ?? []).map((h) => h.doc() ?? { objects: {} })) as Record<string, unknown>,
-            connections: mergeConnectionShards((loaded?.connections ?? []).map((h) => h.doc() ?? { connections: {} })) as Record<string, unknown>,
+            objects: objectsInShards(loaded?.objects ?? [], loaded?.meta.doc()) as Record<string, unknown>,
+            connections: connectionsInShards(loaded?.connections ?? [], loaded?.meta.doc()) as Record<string, unknown>,
           },
         }),
       })
@@ -5153,44 +5362,45 @@ export function projectDecisionRecordPage(
 
 /** Rebuild id → shard-index from loaded shard CONTENTS (the authoritative source
  * for stable routing). Cheap O(model) map fill; runs only when a shard doc changed. */
-function rebuildObjectRoute(docs: (ObjectShard | undefined)[], listed: readonly boolean[] = []): void {
-  rebuildRoute(shardIndexByObjectId, docs.map((d) => d?.objects), listed)
+function rebuildObjectRoute(docs: (ObjectShard | undefined)[], order: readonly number[]): void {
+  rebuildRoute(shardIndexByObjectId, docs.map((d) => d?.objects), order)
 }
-function rebuildConnectionRoute(docs: (ConnectionShard | undefined)[], listed: readonly boolean[] = []): void {
-  rebuildRoute(shardIndexByConnectionId, docs.map((d) => d?.connections), listed)
+function rebuildConnectionRoute(docs: (ConnectionShard | undefined)[], order: readonly number[]): void {
+  rebuildRoute(shardIndexByConnectionId, docs.map((d) => d?.connections), order)
 }
 
 /**
- * id → shard index, from the shards' contents: among the shards the meta
- * LISTS, the last one holding an id wins (list order is precedence). In
- * defence: a shard the meta does not list (carried, or loaded from
- * the held queue) never takes an id a listed shard holds — a recreated copy
- * (X′) must not be routed past, or it looks empty and the next flush empties
- * it. `listed[i]` absent: listed.
+ * id → shard index, from the shards' contents: the last one in `order`
+ * ({@link shardReadOrder}) holding an id wins, so an element is written where
+ * the copy on screen comes from. In defence: a shard the meta does
+ * not list (carried, or loaded from the held queue) never takes an id a listed
+ * shard holds — a recreated copy (X′) must not be routed past, or it looks empty
+ * and the next flush empties it.
  */
-function rebuildRoute(route: Map<string, number>, collections: Array<Record<string, unknown> | undefined>, listed: readonly boolean[]): void {
+function rebuildRoute(route: Map<string, number>, collections: Array<Record<string, unknown> | undefined>, order: readonly number[]): void {
   route.clear()
-  for (let i = 0; i < collections.length; i++) {
-    if (listed[i] === false) continue
-    for (const id of Object.keys(collections[i] ?? {})) route.set(id, i)
-  }
-  for (let i = 0; i < collections.length; i++) {
-    if (listed[i] !== false) continue
-    for (const id of Object.keys(collections[i] ?? {})) if (!route.has(id)) route.set(id, i)
-  }
+  for (const i of order) for (const id of Object.keys(collections[i] ?? {})) route.set(id, i)
 }
 
-/** Per held shard, whether the current meta lists it. */
-function listedInMeta(handles: readonly DocHandle<unknown>[], field: 'objectShardUrls' | 'connectionShardUrls'): boolean[] {
-  const doc = modelMetaHandle?.doc()
-  const urls = new Set(doc ? readMetaUrls(doc, field) ?? [] : [])
-  return handles.map((h) => urls.has(h.url))
+/**
+ * The indices of `handles`, lowest rank first: a merge in this order shows the
+ * copy written last (`modelShardReadOrder`, the server's rule too). In
+ * list order, a tab kept showing the old copy of a shard it had added after the
+ * write head, and its next save took the new one out of the head. The shards
+ * the meta does not list come first, as held: a listed copy wins.
+ */
+function shardReadOrder(handles: readonly DocHandle<unknown>[], kind: 'objects' | 'connections', meta: unknown = modelMetaHandle?.doc()): number[] {
+  const rank = new Map(modelShardReadOrder(meta, kind).map((url, index) => [url as string, index]))
+  const rankOf = (index: number) => rank.get(handles[index].url) ?? -1
+  return handles.map((_, index) => index).sort((a, b) => rankOf(a) - rankOf(b))
 }
 
-/** Merge order with the unlisted shards FIRST: the merge's later-wins makes a
- * listed shard's copy of an id the projected one. */
-function listedLast<T>(docs: readonly T[], listed: readonly boolean[]): T[] {
-  return [...docs.filter((_, i) => listed[i] === false), ...docs.filter((_, i) => listed[i] !== false)]
+/** What the documents hold, merged in {@link shardReadOrder}. */
+function objectsInShards(handles: readonly DocHandle<ObjectShard>[], meta?: unknown): Record<string, C4Object> {
+  return mergeObjectShards(shardReadOrder(handles as DocHandle<unknown>[], 'objects', meta).map((i) => handles[i].doc() ?? { objects: {} }))
+}
+function connectionsInShards(handles: readonly DocHandle<ConnectionShard>[], meta?: unknown): Record<string, Connection> {
+  return mergeConnectionShards(shardReadOrder(handles as DocHandle<unknown>[], 'connections', meta).map((i) => handles[i].doc() ?? { connections: {} }))
 }
 
 /**
@@ -5208,14 +5418,15 @@ function reconcileModelShardBucket(
   handle: DocHandle<ObjectShard> | DocHandle<ConnectionShard>,
   key: 'objects' | 'connections',
   bucket: readonly { id: string }[],
-  /** In defence: ids this (unlisted) shard holds but that are
-   * routed to a LISTED shard — left as they are, never deleted here (a delete
-   * in a superseded shard is forwarded into the current epoch's copy). */
-  keepForeign?: (id: string) => boolean,
+  /** Ids this shard holds but that are routed to ANOTHER: left as they are, never
+   * deleted here. In a superseded shard the delete is forwarded into the current
+   * epoch's copy. In a listed one it can be the last copy: a tab
+   * of a build that ranks the shards otherwise deletes the one kept here. */
+  keepForeign: (id: string) => boolean,
 ): void {
   const target = byIdMap(bucket) as Record<string, unknown>
   const materialized = (handle.doc() as unknown as Record<string, Record<string, unknown> | undefined> | undefined)?.[key]
-  if (keepForeign && materialized && typeof materialized === 'object' && !Array.isArray(materialized)) {
+  if (materialized && typeof materialized === 'object' && !Array.isArray(materialized)) {
     for (const [id, value] of Object.entries(materialized)) if (!(id in target) && keepForeign(id)) target[id] = value
   }
   // Only a by-id MAP can be planned key by key; an array (a corrupt or
@@ -5237,8 +5448,25 @@ function reconcileModelShardBucket(
   })
 }
 
-/** The concrete workspace a new model-shard entry is recorded in, or nothing
- * when the session cannot name it. */
+/** The ids of the last written slices that `route` no longer holds: deleted since. */
+function removedIds(slices: readonly (readonly { id: string }[])[], route: ReadonlyMap<string, number>): string[] {
+  return slices.flatMap((slice) => slice.filter(({ id }) => !route.has(id)).map(({ id }) => id))
+}
+
+/** A deleted element leaves EVERY shard that holds a copy: the one it was routed
+ * to alone, and a copy kept elsewhere ({@link reconcileModelShardBucket}) comes back. */
+function deleteFromShards(
+  handles: readonly (DocHandle<ObjectShard> | DocHandle<ConnectionShard>)[], key: 'objects' | 'connections', ids: readonly string[],
+): void {
+  if (ids.length === 0) return
+  for (const handle of handles as unknown as DocHandle<Record<string, Record<string, unknown> | undefined>>[]) {
+    const held = ids.filter((id) => handle.doc()?.[key]?.[id] !== undefined)
+    if (held.length > 0) changeAndTrack(handle, (s) => { for (const id of held) delete s[key]![id] })
+  }
+}
+
+/** The concrete workspace a new model-shard entry is recorded in,
+ * or nothing when the session cannot name it. */
 function workspaceTag(): { workspace?: string } {
   const workspace = documentsWorkspaceKey()
   return workspace ? { workspace } : {}
@@ -6015,8 +6243,8 @@ function offerRetiredShardExport(reference: DeferredReference, handle: DocHandle
     retiredConnectionShards: objects ? [] : [plainDocument(handle)],
     current: {
       meta: null,
-      objects: mergeObjectShards(others(objectShardHandles).map((h) => h.doc() ?? { objects: {} })) as Record<string, unknown>,
-      connections: mergeConnectionShards(others(connectionShardHandles).map((h) => h.doc() ?? { connections: {} })) as Record<string, unknown>,
+      objects: objectsInShards(others(objectShardHandles)) as Record<string, unknown>,
+      connections: connectionsInShards(others(connectionShardHandles)) as Record<string, unknown>,
     },
     // Boot-from-server holds no base shard, so "absent from the current epoch"
     // cannot be told here.
@@ -6214,8 +6442,8 @@ async function collectOrphanedRetired(orphaned: readonly string[]): Promise<void
     currentShardsUnknown: bfsActive,
     current: {
       meta: plainDocument(meta as DocHandle<unknown>),
-      objects: mergeObjectShards(objectShardHandles.map((h) => h.doc() ?? { objects: {} })) as Record<string, unknown>,
-      connections: mergeConnectionShards(connectionShardHandles.map((h) => h.doc() ?? { connections: {} })) as Record<string, unknown>,
+      objects: objectsInShards(objectShardHandles) as Record<string, unknown>,
+      connections: connectionsInShards(connectionShardHandles) as Record<string, unknown>,
     },
   })
   // Only what her own changes touched; everything when her actors are unknown.
@@ -6667,15 +6895,16 @@ function writeModelShards(
     publishModelShardReference('objectShardUrls', h)
   }
   const objBuckets = partitionByShard(objects, objPlan.route, objectShardHandles.length)
-  const objListed = listedInMeta(objectShardHandles as DocHandle<unknown>[], 'objectShardUrls')
+  const objPlanGone = removedIds(lastObjectShardSlices, objPlan.route)
   for (let i = 0; i < objBuckets.length; i++) {
     if (!sameRefs(objBuckets[i], lastObjectShardSlices[i] ?? [])) {
       reconcileModelShardBucket(objectShardHandles[i], 'objects', objBuckets[i],
-        objListed[i] === false ? (id) => { const at = objPlan.route.get(id); return at !== undefined && at !== i } : undefined)
+        (id) => { const at = objPlan.route.get(id); return at !== undefined && at !== i })
       lastObjectShardSlices[i] = objBuckets[i]
     }
   }
   lastObjectShardSlices.length = objBuckets.length
+  deleteFromShards(objectShardHandles, 'objects', objPlanGone)
   for (const [id, idx] of objPlan.route) shardIndexByObjectId.set(id, idx)
 
   // Connections (lower already excluded by the caller) ─────────────────────────
@@ -6694,15 +6923,16 @@ function writeModelShards(
     publishModelShardReference('connectionShardUrls', h)
   }
   const connBuckets = partitionByShard(connections, connPlan.route, connectionShardHandles.length)
-  const connListed = listedInMeta(connectionShardHandles as DocHandle<unknown>[], 'connectionShardUrls')
+  const connPlanGone = removedIds(lastConnectionShardSlices, connPlan.route)
   for (let i = 0; i < connBuckets.length; i++) {
     if (!sameRefs(connBuckets[i], lastConnectionShardSlices[i] ?? [])) {
       reconcileModelShardBucket(connectionShardHandles[i], 'connections', connBuckets[i],
-        connListed[i] === false ? (id) => { const at = connPlan.route.get(id); return at !== undefined && at !== i } : undefined)
+        (id) => { const at = connPlan.route.get(id); return at !== undefined && at !== i })
       lastConnectionShardSlices[i] = connBuckets[i]
     }
   }
   lastConnectionShardSlices.length = connBuckets.length
+  deleteFromShards(connectionShardHandles, 'connections', connPlanGone)
   for (const [id, idx] of connPlan.route) shardIndexByConnectionId.set(id, idx)
 
   // Small collections → meta doc (guarded: reconcile only when one changed) ─────
@@ -7494,6 +7724,7 @@ async function replayDiagramStubIntents(): Promise<void> {
     // the user had just clicked Delete.
     for (const id of plan.replayTombstones) {
       tombstoneDiagrams.add(id)
+      tombstonesToWrite.diagram.add(id)
       unTombDiagrams.delete(id)
     }
     // The mirror arm, which prevents a silent LOSS. A journaled creation of a
@@ -7505,6 +7736,7 @@ async function replayDiagramStubIntents(): Promise<void> {
     // acknowledges the creation against that same flush.
     for (const id of plan.replayLifts) {
       tombstoneDiagrams.delete(id)
+      tombstonesToWrite.diagram.delete(id)
       unTombDiagrams.add(id)
     }
     if (plan.replayTombstones.length || plan.replayLifts.length) publishDiagramTombstones()
@@ -7527,11 +7759,15 @@ async function replayDiagramStubIntents(): Promise<void> {
         const s = useModelStore.getState()
         const deletes = new Set(plan.replayDeletes)
         const patchById = new Map(plan.replayStubPatches.map((patch) => [patch.id, patch.fields]))
+        const parentTakenOff = new Set(plan.replayStubPatches.filter((patch) => patch.parentTakenOff).map((patch) => patch.id))
         let diagrams = s.diagrams
           .filter((diagram) => !deletes.has(diagram.id))
           .map((diagram) => {
             const fields = patchById.get(diagram.id)
-            return fields ? { ...diagram, ...fields } as Diagram : diagram
+            if (!fields) return diagram
+            const patched = { ...diagram, ...fields } as Diagram
+            if (parentTakenOff.has(diagram.id)) delete patched.parentObjectId
+            return patched
           })
         const have = new Set(diagrams.map((diagram) => diagram.id))
         const created: Diagram[] = []
@@ -7968,6 +8204,7 @@ async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }):
     // in; a text typed would have taken the delete back) must not follow it.
     for (const id of plan.deleteObjectIds) {
       tombstoneObjects.add(id)
+      tombstonesToWrite.object.add(id)
       unTombObjects.delete(id)
       editsObjects.delete(id)
       dirtyObjectIds.delete(id)
@@ -7977,6 +8214,7 @@ async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }):
     }
     for (const id of plan.deleteConnectionIds) {
       tombstoneConnections.add(id)
+      tombstonesToWrite.connection.add(id)
       unTombConnections.delete(id)
       editsConnections.delete(id)
       dirtyConnectionIds.delete(id)
@@ -7989,6 +8227,8 @@ async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }):
     for (const { kind, id, base, overEdit } of plan.writes) {
       if (base || overEdit) continue
       const [tombstones, lifts] = kind === 'object' ? [tombstoneObjects, unTombObjects] : [tombstoneConnections, unTombConnections]
+      tombstonesToWrite[kind].delete(id)
+      undoTombstones[kind].delete(id)
       if (tombstones.delete(id) || deletedHere[kind].has(id)) lifts.add(id)
     }
     // Surface the replayed entities in the local paging index NOW — the global
@@ -8206,16 +8446,8 @@ async function maybeReplayEntityIntentsResident(): Promise<void> {
     const currentObjects = new Map<string, C4Object>()
     const currentConnections = new Map<string, Connection>()
     if (sharded && modelMetaHandle) {
-      for (const handle of objectShardHandles) {
-        for (const [id, object] of Object.entries(handle.doc()?.objects ?? {})) {
-          currentObjects.set(id, object as C4Object)
-        }
-      }
-      for (const handle of connectionShardHandles) {
-        for (const [id, connection] of Object.entries(handle.doc()?.connections ?? {})) {
-          currentConnections.set(id, connection as Connection)
-        }
-      }
+      for (const [id, object] of Object.entries(objectsInShards(objectShardHandles))) currentObjects.set(id, object)
+      for (const [id, connection] of Object.entries(connectionsInShards(connectionShardHandles))) currentConnections.set(id, connection)
     } else if (modelHandle) {
       const doc = modelHandle.doc()
       for (const [id, object] of Object.entries(doc?.objects ?? {})) {
@@ -8781,7 +9013,9 @@ function writeEditsShards(): void {
       objectCycleBase.delete(id)
     }
     objectOverlayWrites += 1
-    void persistOverlayBatchJournal(durabilityKvStore(), workspaceRefKey(currentRef))
+    void persistOverlayBatchJournal(durabilityKvStore(), workspaceRefKey(currentRef)).catch((error: unknown) => {
+      console.warn('overlay batch journal could not be persisted', error)
+    })
     // Stamp the intents this batch expressed and persist the stamp NOW: if the
     // tab dies after the doc write but before the acknowledgement below, the
     // replay finds batchId ∈ shard.writeBatchIds and acknowledges without
@@ -8837,7 +9071,9 @@ function writeEditsShards(): void {
       connectionCycleBase.delete(id)
     }
     connectionOverlayWrites += 1
-    void persistOverlayBatchJournal(durabilityKvStore(), workspaceRefKey(currentRef))
+    void persistOverlayBatchJournal(durabilityKvStore(), workspaceRefKey(currentRef)).catch((error: unknown) => {
+      console.warn('overlay batch journal could not be persisted', error)
+    })
     noteOverlayWritten('connection', wroteConn.map((c) => c.id), batchId, editsConnectionShardHandle.documentId, inConnectionDoc, editsConnectionShardHandle.doc()?.connections ?? {})
     persistEntityIntentsNow(durabilityKvStore(), workspaceRefKey(currentRef))
     acknowledgeEntityIntentBatch(
@@ -8965,9 +9201,11 @@ function writeSmallCollections(state: ReturnType<typeof useModelStore.getState>)
   if (ackPlan.survivors) scheduleSmallCollectionReplay()
 }
 
-/** Persist delete tombstones to ModelMeta (boot-from-server). Append-only (union of new
- * ids) so concurrent deletes from multiple clients merge and a daily-compaction clear
- * isn't immediately clobbered. The server read model excludes + deletes these ids; the
+/** Persist delete tombstones to ModelMeta (boot-from-server): the deletes made here and
+ * not written yet (`tombstonesToWrite`), pushed one by one so concurrent deletes from
+ * multiple clients merge. An id already listed is pushed again: the entry there may be
+ * one whose lift is on its way, which would take this newer delete with it. The server
+ * read model excludes + deletes these ids; the
  * daily compaction removes them from the base shards then clears the arrays. */
 function writeTombstones(): void {
   if (!modelMetaHandle) return
@@ -8983,8 +9221,8 @@ function writeTombstones(): void {
       .filter((intent) => intent.op === 'delete')
       .map((intent) => `${intent.kind}:${intent.id}`),
   )
-  const ackObjDeletes = [...tombstoneObjects].filter((id) => journaled.has(`object:${id}`))
-  const ackConnDeletes = [...tombstoneConnections].filter((id) => journaled.has(`connection:${id}`))
+  const ackObjDeletes = [...tombstoneObjects, ...releasedTombstones.object].filter((id) => journaled.has(`object:${id}`))
+  const ackConnDeletes = [...tombstoneConnections, ...releasedTombstones.connection].filter((id) => journaled.has(`connection:${id}`))
   const acknowledgeDeleteIntents = () => {
     // An entity put back is in two documents, the overlay's flush is
     // `writeEditsShards`'s; here the tombstone's.
@@ -8994,12 +9232,16 @@ function writeTombstones(): void {
   }
   const haveObj = new Set(meta?.deletedObjectIds ?? [])
   const haveConn = new Set(meta?.deletedConnectionIds ?? [])
-  // Adds: tombstones not yet in meta. Removes: ids un-tombstoned this session (an undo /
-  // re-create) that ARE in meta — splice them so the undo isn't permanently deleted.
-  const addObj = [...tombstoneObjects].filter((id) => !haveObj.has(id))
-  const addConn = [...tombstoneConnections].filter((id) => !haveConn.has(id))
+  // Removes: ids un-tombstoned this session (an undo / re-create) that ARE in
+  // meta — splice them so the undo isn't permanently deleted.
+  const addObj = [...tombstonesToWrite.object]
+  const addConn = [...tombstonesToWrite.connection]
   const remObj = [...unTombObjects].filter((id) => haveObj.has(id))
   const remConn = [...unTombConnections].filter((id) => haveConn.has(id))
+  // A lift with nothing to lift is over (an undo before the delete was
+  // written): kept, it would take out a colleague's later delete.
+  for (const id of unTombObjects) if (!haveObj.has(id)) unTombObjects.delete(id)
+  for (const id of unTombConnections) if (!haveConn.has(id)) unTombConnections.delete(id)
   if (addObj.length === 0 && addConn.length === 0 && remObj.length === 0 && remConn.length === 0) {
     // Nothing to write, but a re-delete of an already-tombstoned id still holds
     // a journal entry — it is durable already, so let it die here.
@@ -9024,6 +9266,8 @@ function writeTombstones(): void {
       for (let i = m.deletedConnectionIds.length - 1; i >= 0; i--) if (remConnSet.has(m.deletedConnectionIds[i])) m.deletedConnectionIds.splice(i, 1)
     }
   })
+  for (const id of addObj) tombstonesToWrite.object.delete(id)
+  for (const id of addConn) tombstonesToWrite.connection.delete(id)
   for (const id of remObj) unTombObjects.delete(id)
   for (const id of remConn) unTombConnections.delete(id)
   acknowledgeDeleteIntents()
@@ -9055,11 +9299,11 @@ function writeDiagramTombstones(): void {
   const existingTombstones = meta?.deletedDiagramIds ?? []
   const plan = planDiagramTombstones({
     registrySummaryOnly,
-    tombstonedIds: [...tombstoneDiagrams],
+    tombstonedIds: [...tombstonesToWrite.diagram],
     unTombstonedIds: [...unTombDiagrams],
     summaryLocalDiagramIds,
-    existingTombstones,
-
+    // One owed here is pushed though listed, as in `writeTombstones`.
+    existingTombstones: existingTombstones.filter((id) => !tombstonesToWrite.diagram.has(id)),
   })
   // What the meta EXPRESSES once this change lands: what it already carries,
   // plus the adds, minus the lifts. Computed from the DOCUMENT, never from the
@@ -9120,6 +9364,7 @@ function writeDiagramTombstones(): void {
       }
     }
   })
+  for (const id of plan.add) tombstonesToWrite.diagram.delete(id)
   for (const id of plan.remove) unTombDiagrams.delete(id)
   // Dependent intents die with the diagram, same rule and same reason as the
   // session-local path: flushWrite step 3 only covers the ACTIVE diagram and a
@@ -9172,12 +9417,17 @@ function detectEdits(previous: ModelStoreSnapshot): void {
   const restoredObjects = new Map<string, C4Object>()
   const restoredConnections = new Map<string, Connection>()
   for (const o of s.objects) {
-    const reAddedObject = tombstoneObjects.delete(o.id)
+    const reAddedObject = takeBackTombstone('object', o, objectBefore)
     if (reAddedObject) { lastWrittenObj.delete(o.id); unTombObjects.add(o.id) } // re-added → un-delete
     // A merely-hydrated off-window entity (seeded for edit) keeps its baseline ref until
     // the user actually changes it (immer then gives it a new ref). Skip the unchanged
     // baseline so browsing off-window objects doesn't write no-op copies into the overlay.
     if (hydratedForEdit.get(o.id) === o) continue
+    // Listed as deleted, still on screen until the next projection, and not what
+    // this tick changed: no edit. Its overlay entry gone, it is in no baseline, and an
+    // edit of anything else wrote it back whole. Only while listed: one put back since is
+    // captured as before, or the replay of a text typed on it asks a needless question.
+    if (!reAddedObject && objectBefore(o.id) === o && deletedNow('object', o.id)) continue
     if (renderedObjects.get(o.id) !== o && editsObjects.get(o.id) !== o) {
       editsObjects.set(o.id, o)
       if (!dirtyObjectIds.has(o.id)) {
@@ -9208,9 +9458,10 @@ function detectEdits(previous: ModelStoreSnapshot): void {
   }
   for (const c of s.connections) {
     if (c.kind === 'lower') continue
-    const reAddedConnection = tombstoneConnections.delete(c.id)
+    const reAddedConnection = takeBackTombstone('connection', c, connectionBefore)
     if (reAddedConnection) { lastWrittenConn.delete(c.id); unTombConnections.add(c.id) }
     if (hydratedConnForEdit.get(c.id) === c) continue
+    if (!reAddedConnection && connectionBefore(c.id) === c && deletedNow('connection', c.id)) continue
     if (renderedConnections.get(c.id) !== c && editsConnections.get(c.id) !== c) {
       editsConnections.set(c.id, c)
       if (!dirtyConnectionIds.has(c.id)) {
@@ -9293,6 +9544,7 @@ function detectEdits(previous: ModelStoreSnapshot): void {
       && !localDiagramHold.has(dg.id)
       && !pendingEntityIntents.pendingCreation(workspaceKey, 'diagram', dg.id)) continue
     tombstoneDiagrams.delete(dg.id)
+    tombstonesToWrite.diagram.delete(dg.id)
     unTombDiagrams.add(dg.id)
   }
   const finishStubDiff = startClientTimelineMeasure('bridge.capture.stubDiff')
@@ -9312,6 +9564,7 @@ function detectEdits(previous: ModelStoreSnapshot): void {
     // would be a live resurrection path. `bridgeSummaryDelete.test.ts` pins
     // the refusal.
     (id) => !registrySummaryOnly || summaryLocalDiagramIds.has(id),
+    previous.diagrams,
   )
   finishStubDiff({ diagrams: s.diagrams.length })
   if (smallOutcome.newIntentKey || diagramOutcome.newIntentKey || stubOutcome.newIntentKey) {
@@ -9355,6 +9608,7 @@ function captureExplicitDeletes(state: ModelStoreSnapshot, previous: ModelStoreS
   for (const id of state.pendingDeletedObjectIds) {
     const seen = objectBefore(id) ?? editsObjects.get(id) ?? effectiveObjectOverlay.get(id)
     tombstoneObjects.add(id)
+    tombstonesToWrite.object.add(id)
     unTombObjects.delete(id)
     editsObjects.delete(id)
     dirtyObjectIds.delete(id)
@@ -9366,6 +9620,7 @@ function captureExplicitDeletes(state: ModelStoreSnapshot, previous: ModelStoreS
   for (const id of state.pendingDeletedConnectionIds) {
     const seen = connectionBefore(id) ?? editsConnections.get(id) ?? effectiveConnectionOverlay.get(id)
     tombstoneConnections.add(id)
+    tombstonesToWrite.connection.add(id)
     unTombConnections.delete(id)
     editsConnections.delete(id)
     dirtyConnectionIds.delete(id)
@@ -9381,6 +9636,7 @@ function captureExplicitDeletes(state: ModelStoreSnapshot, previous: ModelStoreS
   // once the tombstone is expressed.
   for (const id of state.pendingDeletedDiagramIds) {
     tombstoneDiagrams.add(id)
+    tombstonesToWrite.diagram.add(id)
     unTombDiagrams.delete(id)
     pendingEntityIntents.recordDelete(workspaceKey, 'diagram', id)
   }
@@ -9786,6 +10042,7 @@ export function tombstoneObjectOffWindow(id: string): void {
   if (useModelStore.getState().objects.some((o) => o.id === id)) return
   const seen = editsObjects.get(id) ?? effectiveObjectOverlay.get(id) ?? hydratedForEdit.get(id)
   tombstoneObjects.add(id)
+  tombstonesToWrite.object.add(id)
   editsObjects.delete(id)
   dirtyObjectIds.delete(id)
   lastWrittenObj.delete(id)
@@ -9924,6 +10181,7 @@ export function tombstoneConnectionOffWindow(id: string, row?: Connection): void
   if (useModelStore.getState().connections.some((c) => c.id === id)) return
   const seen = editsConnections.get(id) ?? effectiveConnectionOverlay.get(id) ?? hydratedConnForEdit.get(id) ?? row
   tombstoneConnections.add(id)
+  tombstonesToWrite.connection.add(id)
   editsConnections.delete(id)
   dirtyConnectionIds.delete(id)
   lastWrittenConn.delete(id)
@@ -10073,8 +10331,67 @@ function buildDiagramsArray(): Diagram[] {
   // no DiagramDoc holds yet stays on screen — the registry meta projected
   // here can predate it (the open of a new diagram projected the default name
   // back over a rename the debounced flush had not written: measured).
-  const held = localDiagramHold.apply(projected, useModelStore.getState().diagrams)
+  const resident = useModelStore.getState().diagrams
+  const held = withLocalDiagramSettings(localDiagramHold.apply(projected, resident), resident)
   return registrySummaryOnly ? owedDiagramDocEdits.overlay(held) : held
+}
+
+/** The settings recorded for `id` and not written yet; undefined: none. */
+function owedDiagramSettings(id: string): Owed | undefined {
+  return withoutFields(localDocEdits.owedFor(id), PROJECTION_CARRIED_FIELDS)
+}
+
+/** id → what the last `buildDiagramsArray` projected before the settings
+ * below were laid over it: the capture's baseline (`stubBaselines`). */
+const projectedBeforeSettings = new Map<string, Diagram>()
+
+/**
+ * A diagram setting this session changed stays in the store until a document
+ * holds it. The write is debounced, and a projection landing before it used to
+ * put the document's older value back — which the write then saved: the choice
+ * was lost with no message (`bridgeDiagramSettingsRace.test.ts`).
+ *
+ * The record is the one the write reads, and the write settles it: from then
+ * on a colleague's change shows. Until then this session's value wins, even
+ * over a newer one of hers (outside summary, a choice made while the page
+ * opens). `localDocEdits` for the open
+ * diagram, `localDiagramEdits` for the scalars an ordinary workspace's registry
+ * owns (name, type, parent), whichever diagram they belong to. Under a summary
+ * registry `owedDiagramDocEdits` keeps those three.
+ */
+function withLocalDiagramSettings(projected: Diagram[], resident: readonly Diagram[]): Diagram[] {
+  projectedBeforeSettings.clear()
+  const open = activeDiagramId ? withoutFields(owedDiagramSettings(activeDiagramId), META_SCALAR_FIELD_NAMES) : undefined
+  if (!open && (registrySummaryOnly || localDiagramEdits.size === 0)) return projected
+  let residentById: Map<string, Diagram> | null = null
+  return projected.map((diagram) => {
+    const owed = diagram.id === activeDiagramId ? open : undefined
+    const scalars = registrySummaryOnly
+      ? []
+      : META_SCALAR_FIELDS.filter((field) => localDiagramEdits.fieldOwed(diagram.id, field))
+    if (!owed && scalars.length === 0) return diagram
+    residentById ??= new Map(resident.map((candidate) => [candidate.id, candidate]))
+    const local = residentById.get(diagram.id)
+    if (!local) return diagram
+    let next = withOwedFields(diagram, owed, local)
+    for (const field of scalars) {
+      if (next[field] === local[field]) continue
+      if (local[field] !== undefined) next = { ...next, [field]: local[field] }
+      else if (field === 'parentObjectId') {
+        const { parentObjectId: _cleared, ...rest } = next
+        next = rest
+      }
+    }
+    if (next !== diagram) projectedBeforeSettings.set(diagram.id, diagram)
+    return next
+  })
+}
+
+/** The diagram-stub capture's baselines are what the documents hold, never a
+ * value laid over them here (the overlay is not durable). */
+function stubBaselines(diagrams: Diagram[]): Diagram[] {
+  if (projectedBeforeSettings.size === 0) return diagrams
+  return diagrams.map((diagram) => projectedBeforeSettings.get(diagram.id) ?? diagram)
 }
 
 function retirePendingLocalDiagrams(): void {
@@ -10149,6 +10466,7 @@ async function loadDiagramRenderForProjection(
   const epoch = durableAckEpoch
   try {
     const render = await fetchDiagramRender(diagramId)
+    if (render && epoch === durableAckEpoch) noteServed(render)
     // The render fetch reaching the server (200 OR 404) means we're connected. If the
     // badge was showing offline (the server had been unreachable in boot-from-server
     // mode, where navigator.onLine can't see a dead :3002), reflect the reconnection.
@@ -10189,11 +10507,11 @@ async function loadDiagramRenderForProjection(
       useAutomergeStatus.getState().setStatus('offline')
     }
     const cached = await readCachedDiagramRender(diagramId)
-    if (cached) return cached
+    if (cached) return withoutGone(cached)
     if (isIndexReady()) {
       try {
         const local = await buildLocalDiagramRender(workspaceKvStore(), diagramId)
-        if (local) return local
+        if (local) return withoutGone(local)
       } catch (e2) {
         console.error('local diagram-render fallback failed:', e2)
       }
@@ -10286,6 +10604,10 @@ function refreshUndoHold(): void {
   void readUndoHold(ids).then((reads) => {
     if (undoHoldReading !== run) return // the bridge stopped meanwhile
     undoHoldReading = null
+    // Alive in the server's word; an unproved copy may be the base version's.
+    for (const [kind, read] of [['object', reads.objects], ['connection', reads.connections]] as const) {
+      for (const id of read.found.keys()) if (!read.unproved.has(id) && deletedNow(kind, id) === undefined) seenDeleted[kind].delete(id)
+    }
     const s = useModelStore.getState()
     const next = {
       objects: takeUndoHoldRead(s.objects, objects, reads.objects, {
@@ -10423,8 +10745,11 @@ async function projectActiveFromServer(
   // The active diagram's connectionIds (from its doc) exclude lower connections (not
   // persisted); append the server-computed lower ids so the canvas — which selects
   // connections by the diagram's connectionIds — draws them.
+  // Closed too, a diagram is as the user left it. Opened again before
+  // the write, its first image is this copy, not the coming projection.
+  const owing = new Set(diagramMemberIntents.pendingDiagramIds(workspaceRefKey(currentRef)))
   let diagrams = buildDiagramsArray().map((d) => {
-    if (d.id !== diagramId) return d
+    if (d.id !== diagramId) return owing.has(d.id) ? withPendingMembers(d) : d
     const drawn = withoutDeletedMembers(withPendingMembers(d))
     return lowerIds.length ? { ...drawn, connectionIds: [...drawn.connectionIds, ...lowerIds] } : drawn
   })
@@ -10458,19 +10783,24 @@ async function projectActiveFromServer(
     const deleted = new Set(ids ?? [])
     return (id: string) => own.has(id) || (deleted.has(id) && !lifted.has(id))
   }
+  // A delete this tab held and let go of when it left the list stays its own
+  // here, unless the entity was put back.
+  const letGo = (kind: 'object' | 'connection', id: string) => undoTombstones[kind].has(id) && goneFromModel(kind, id)
+  const deletedObj = deletedInModel(meta?.deletedObjectIds, tombstoneObjects, unTombObjects)
+  const deletedConn = deletedInModel(meta?.deletedConnectionIds, tombstoneConnections, unTombConnections)
   const undoObj = planUndoHold<C4Object>({
     needed: undoNeeds.objects, held: heldForUndoObj, next: nextRenderedObjects, rendered: renderedObjects,
     overlay: effectiveObjectOverlay, hydrated: hydratedForEdit, edits: editsObjects,
     lastWritten: lastWrittenObj, knownServer: knownServerObj, superseded: supersededObj,
     inUse: (id) => activeObjIds.has(id) || selectedIds.has(id),
-    gone: deletedInModel(meta?.deletedObjectIds, tombstoneObjects, unTombObjects),
+    gone: (id) => deletedObj(id) || letGo('object', id),
   })
   const undoConn = planUndoHold<Connection>({
     needed: undoNeeds.connections, held: heldForUndoConn, next: nextRenderedConnections, rendered: renderedConnections,
     overlay: effectiveConnectionOverlay, hydrated: hydratedConnForEdit, edits: editsConnections,
     lastWritten: lastWrittenConn, knownServer: knownServerConn, superseded: supersededConn,
     inUse: (id) => activeConnIds.has(id) || selectedIds.has(id),
-    gone: deletedInModel(meta?.deletedConnectionIds, tombstoneConnections, unTombConnections),
+    gone: (id) => deletedConn(id) || letGo('connection', id),
   })
   const objectsOverlaid = renderObjects.map((o) => editsObjects.get(o.id) ?? o)
   const extraObj = new Map<string, C4Object>()
@@ -10631,7 +10961,7 @@ async function projectActiveFromServer(
     // store received (identity fields only are diffed, so the placement
     // overlay's geometry patches are invisible to it).
     diagramCapture.seed({ comment: durableComments, flow: durableFlows })
-    stubCapture.seed((patch.diagrams as Diagram[] | undefined) ?? diagrams)
+    stubCapture.seed(stubBaselines((patch.diagrams as Diagram[] | undefined) ?? diagrams))
   }
   finishStoreProjection({
     objects: allObj.length,
@@ -10765,20 +11095,20 @@ function projectAll(): void {
     // cheap Object.assign union — the expensive proxy walk is gone from the WRITE.
     const objDocs = objectShardHandles.map((h) => h.doc())
     if (!sameRefs(objDocs, lastObjectShardDocs)) {
-      const listed = listedInMeta(objectShardHandles as DocHandle<unknown>[], 'objectShardUrls')
+      const order = shardReadOrder(objectShardHandles as DocHandle<unknown>[], 'objects')
       // The local writes no document holds yet stay.
       patch.objects = residentPendingWrites.overlay('objects',
-        Object.values(mergeObjectShards(listedLast(objDocs, listed).map((d) => d ?? { objects: {} }))) as C4Object[])
-      rebuildObjectRoute(objDocs, listed)
+        Object.values(mergeObjectShards(order.map((i) => objDocs[i] ?? { objects: {} }))) as C4Object[])
+      rebuildObjectRoute(objDocs, order)
       lastObjectShardDocs = objDocs
     }
     const connDocs = connectionShardHandles.map((h) => h.doc())
     if (!sameRefs(connDocs, lastConnectionShardDocs)) {
-      const listed = listedInMeta(connectionShardHandles as DocHandle<unknown>[], 'connectionShardUrls')
+      const order = shardReadOrder(connectionShardHandles as DocHandle<unknown>[], 'connections')
       patch.connections = residentPendingWrites.overlay('connections', Object.values(
-        mergeConnectionShards(listedLast(connDocs, listed).map((d) => d ?? { connections: {} }))
+        mergeConnectionShards(order.map((i) => connDocs[i] ?? { connections: {} }))
       ) as Connection[])
-      rebuildConnectionRoute(connDocs, listed)
+      rebuildConnectionRoute(connDocs, order)
       lastConnectionShardDocs = connDocs
     }
     // An owed edit whose entity this merge no longer holds: released when its grace ends.
@@ -10826,7 +11156,7 @@ function projectAll(): void {
     lastDiagramsActiveId = activeDiagramId
     // Wholesale slice replacement → same-tick baseline reseed (the
     // stub diff would otherwise read a registry catch-up as user deletes).
-    stubCapture.seed(patch.diagrams as Diagram[])
+    stubCapture.seed(stubBaselines(patch.diagrams as Diagram[]))
   }
 
   // Comments + flows depend only on the active diagram doc.
@@ -10960,7 +11290,8 @@ function attachActive(id: string, handle: DocHandle<DiagramDoc>): void {
   // touching every diagram) is not written into its DiagramDoc by step 3 at
   // all — its own carriers are the placement journal and the registry — so
   // its record is dropped here rather than written at a later open from
-  // whatever that open's projection put in the store.
+  // whatever that open's projection put in the store. The record of THIS
+  // diagram stays, its members excepted (below).
   localDocEdits.retainOnly(id)
   activeDiagramId = id
   activeDiagramHandle = handle
@@ -10985,6 +11316,14 @@ function attachActive(id: string, handle: DocHandle<DiagramDoc>): void {
   if (pendingPlacementIntents.hasPending(workspaceRefKey(currentRef), id)) {
     scheduleWrite('placement')
   }
+  // A member put on or taken off before this document came is the
+  // replay's to write, as for a closed diagram, and no longer this session's
+  // write pass's: another tab may have made a later gesture meanwhile, and only
+  // the replay compares them (`arbitrateDiagramMembers`).
+  forgetMemberEdits(id, diagramMemberIntents.pending(workspaceRefKey(currentRef), id))
+  // A setting chosen while this document was loading: the pass its edit asked
+  // for had no document to write it in. During the boot, the boot's end does it.
+  if (!bootEditWatch && owedDiagramSettings(id)) scheduleWrite('normal')
   scheduleDiagramMemberReplay()
 }
 
@@ -10993,11 +11332,30 @@ interface PreparedDiagramOpen {
   bootstrap?: Promise<DiagramBootstrap | undefined>
 }
 
+/** 1 while the open diagram owes a setting and its document is not there yet:
+ * no write is scheduled for it, the attach asks for one. Not the fields an
+ * ordinary registry holds: a rename is saved there without the document. */
+function unwrittenDiagramSettingsCount(): number {
+  if (!started || !activeDiagramId || activeDiagramHandle) return 0
+  const owed = owedDiagramSettings(activeDiagramId)
+  return (registrySummaryOnly ? owed : withoutFields(owed, META_SCALAR_FIELD_NAMES)) ? 1 : 0
+}
+
 async function switchActiveDiagram(
   id: string | null,
   prepared: PreparedDiagramOpen = {},
 ): Promise<void> {
   if (id === activeDiagramId && activeDiagramHandle) return
+  // A diagram left before its document arrived: nothing will write its record,
+  // and laid over a later open's projection it would put this visit's leftovers
+  // (a stub without a theme) over what the document holds. The settings panel
+  // waits for the document (RightSidebar, `settingsLocked`), so no user choice
+  // is in it; the name goes through the registry.
+  if (id !== activeDiagramId) {
+    const counted = unwrittenDiagramSettingsCount()
+    localDocEdits.keepOnlyFieldsExcept(id, PROJECTION_CARRIED_FIELDS)
+    if (counted > 0) scheduleDurableAcknowledgement(0)
+  }
   detachActive()
   activeDiagramId = id
   useAutomergeStatus.getState().beginDiagramOpen()
@@ -11594,6 +11952,7 @@ function writeSummaryLocalRegistry(
       // ModelMeta tombstone for a diagram that is already durably gone —
       // growth for nothing, and a second truth about the same removal.
       tombstoneDiagrams.delete(id)
+      tombstonesToWrite.diagram.delete(id)
       unTombDiagrams.delete(id)
       // …but NOT the published deletion: the server-paged list hides a card
       // only behind the store's `deletedDiagramIds` (the diagram-definition fixes (1)).
@@ -11751,7 +12110,9 @@ const DOC_COMPOSITION_FIELDS: readonly DiagramMetaStoreField[] = ['objectIds', '
 /** The scalars whose authority is the registry meta on an ordinary workspace. */
 const META_SCALAR_FIELDS: readonly ('name' | 'type' | 'parentObjectId')[] = ['name', 'type', 'parentObjectId']
 
-/** the view fields the targeted fast path writes. */
+const META_SCALAR_FIELD_NAMES: ReadonlySet<string> = new Set(META_SCALAR_FIELDS)
+
+/** The view fields the targeted fast path writes. */
 const VIEW_FIELD_NAMES: ReadonlySet<string> = new Set(DIAGRAM_VIEW_FIELDS)
 /** The DiagramDoc fields step 3 does not take from `localDocEdits` under
  * boot-from-server: the scalars whose authority depends on the registry mode,
@@ -12040,13 +12401,13 @@ function flushWrite(): void {
     // under boot-from-server the store's view fields are
     // not re-projected from the document, so only the ones this session
     // changed are written (a colleague's skin survives a decor pick here).
-    const viewWritten = bfsActive && viewDiagram
+    const viewWritten = viewDiagram
       ? onlyFields(localDocEdits.owedFor(activeDiagramId), VIEW_FIELD_NAMES)
       : undefined
     changeAndTrack(activeDiagramHandle, (doc) => {
       if (placementSnapshot) applyPlacementSnapshotToDiagramDoc(doc, placementSnapshot)
       if (viewDiagram && !bfsActive) applyDiagramViewFields(doc, viewDiagram)
-      if (viewWritten) {
+      if (viewWritten && bfsActive) {
         applyOwed(doc as unknown as Record<string, unknown>, viewWritten, viewDiagram as unknown as Record<string, unknown>, DIAGRAM_DOC_SCHEMA)
       }
     })
@@ -12334,7 +12695,10 @@ function flushWrite(): void {
     const list = (field: 'objectIds' | 'connectionIds' | 'groupIds', store: string[]): string[] => {
       if (!mirror(field)) return healed[field]
       const changed = elements(field)
-      return changed ? withMembers(healed[field], changed) : store
+      if (!changed) return store
+      // A member gesture on an existing entry never goes ahead of the
+      // document. Another tab's later one may still win over it.
+      return attached ? withMembers(healed[field], changed) : healed[field]
     }
     const scopes = (): Diagram['objectScopes'] => {
       if (!mirror('objectScopes')) return healed.objectScopes
@@ -12534,7 +12898,8 @@ function flushWrite(): void {
   // a rehome in flight — owes its fields to both) and the active document
   // took them (step 3 reads them). The ACTIVE diagram's COMPOSITION stays owed
   // until its document was written (an edit made before the
-  // document attached would otherwise be kept out of it by step 3's rule);
+  // document attached would otherwise be kept out of it by step 3's rule; the
+  // members the journal owes leave for the replay at the attach);
   // its scalars settle at once — step 3 takes those from the meta — so a
   // document that never attaches does not keep the store's name, type or
   // parent written over a colleague's later edit.
@@ -13070,9 +13435,9 @@ function persistDiagramMembers(made: readonly DiagramMemberIntent[] = []): void 
 /**
  * Journal the membership changes of one LOCAL store change.
  *
- * The store is a window, so a list can lose an id for a reason that is no
- * gesture: `deleteObject` and `removeObjectsFromDiagram` drop every connection
- * the store does not hold. A member is journaled as taken off only when its
+ * The store is a window, so an id that leaves a list proves no gesture on its
+ * own: the store may never have held it. (`deleteObject` and its kin dropped
+ * such connections at one time.) A member is journaled as taken off only when its
  * entity is in the store before AND after; as put on, only when it is there
  * after. An entity gone after was DELETED: its own journal has that.
  */
@@ -13111,6 +13476,13 @@ function memberPlace(diagram: Diagram, id: string): Pick<MemberGesture, 'layout'
   return { layout: diagram.layouts?.[id], layout3d: diagram.layouts3d?.[id] }
 }
 
+/** A diagram whose document has not come may list its members without their
+ * places. Put on again, one then gets the entity's own (`addObjectToDiagram`). */
+function placeLeft(diagram: Diagram, id: string, { position, size }: Partial<MemberLayout>): Pick<MemberGesture, 'layout' | 'layout3d'> {
+  const { layout, layout3d } = memberPlace(diagram, id)
+  return { layout: layout ?? (position && size ? { position, size } : undefined), layout3d }
+}
+
 function memberGestures(before: Diagram, after: Diagram, previous: ModelStoreSnapshot, next: ModelStoreSnapshot): MemberGesture[] {
   const moved = MEMBER_LISTS.flatMap((list) => (before[list] === after[list] ? [] : [...diffMembers(before[list] ?? [], after[list] ?? [])]
     .filter(([id]) => list !== 'connectionIds' || !isLowerConnectionId(id))
@@ -13118,7 +13490,7 @@ function memberGestures(before: Diagram, after: Diagram, previous: ModelStoreSna
   if (moved.length === 0) return []
   const byId = (state: ModelStoreSnapshot) => Object.fromEntries(MEMBER_LISTS.map((list) =>
     [list, new Map((state[MEMBER_FAMILIES[list].slice] as ReadonlyArray<{ id: string }>).map((entity) => [entity.id, entity]))],
-  )) as unknown as Record<MemberList, Map<string, { name?: string; label?: string } & Partial<Connection>>>
+  )) as unknown as Record<MemberList, Map<string, { name?: string; label?: string } & Partial<Connection & MemberLayout>>>
   const [held, holds] = [byId(previous), byId(next)]
   const gone = moved.filter(({ list, id, present }) => list === 'connectionIds' && !present && holds[list].has(id) && held[list].has(id))
     .flatMap(({ id }) => {
@@ -13143,7 +13515,7 @@ function memberGestures(before: Diagram, after: Diagram, previous: ModelStoreSna
       diagramId: after.id, diagramName: after.name, list, id, present,
       entityName: entity.name ?? entity.label ?? '',
       ...(list === 'connectionIds' ? { fromId: entity.fromId, toId: entity.toId } : {}),
-      ...(present && list !== 'connectionIds' ? memberPlace(after, id) : {}),
+      ...(list === 'connectionIds' ? {} : present ? memberPlace(after, id) : { leftAt: placeLeft(before, id, entity) }),
       ...(removedWith.length > 0 ? { removedWith } : {}),
       ...source,
       ...(workspace ? { writtenInWorkspace: workspace } : {}),
@@ -13169,7 +13541,7 @@ function owesMember(owed: Owed | undefined, record: DiagramMemberIntent): boolea
   return list?.kind === 'members' && list.present.get(record.id)?.present === record.present
 }
 
-/** The open diagram as the user left it, while the journal still owes it. */
+/** The diagram as the user left it, while the journal still owes it. */
 function withPendingMembers(diagram: Diagram): Diagram {
   const doc = diagram.id === activeDiagramId ? activeDiagramDoc() : undefined
   const owed = diagramMemberIntents.pending(workspaceRefKey(currentRef), diagram.id)
@@ -13290,6 +13662,7 @@ function resetDiagramMemberRetry(): void {
   diagramMemberReplayTimer = null
   diagramMemberRetryMs = 0
   diagramMembersWaitedFor.clear()
+  resetLastGesturesFailures()
 }
 
 /** Entities the last pass could not tell present or deleted. */
@@ -13330,14 +13703,20 @@ async function replayDiagramMembers(): Promise<void> {
   const epoch = durableAckEpoch
   const live = () => started && epoch === durableAckEpoch
   let waiting = false
+  lastGesturesFailedInPass = false
+  lastGesturesHeldInPass = false
   try {
     // The carry rides on the first; the second is this journal's own.
     await entityIntentHydration
     await diagramMemberHydration
     if (!live()) return
     diagramMembersWaitedFor.clear()
-    await arbitrateDiagramMembers(live)
+    const compared = await arbitrateDiagramMembers(live)
     if (!live()) return
+    if (!compared) {
+      waiting = true
+      return
+    }
     for (const diagramId of diagramMemberIntents.pendingDiagramIds(workspaceRefKey(currentRef))) {
       try {
         if (!await replayMembersOf(diagramId, live)) waiting = true
@@ -13346,11 +13725,16 @@ async function replayDiagramMembers(): Promise<void> {
         console.warn(`[diagram-members] replaying ${diagramId} failed; it stays pending`, error)
       }
       if (!live()) return
+      // One try per pass, whatever the number of diagrams: a failed reading
+      // that made gestures wait. Only then: gestures that are on no disk wait for no other.
+      if (lastGesturesHeldInPass) return
     }
   } finally {
     if (epoch === durableAckEpoch) {
       diagramMemberReplaying = false
       if (!waiting) diagramMemberRetryMs = 0
+      // Something else may still wait, a document for one: the tries are not its.
+      if (!waiting || !lastGesturesFailedInPass) resetLastGesturesFailures()
       if (diagramMemberReplayFollowUp) {
         diagramMemberReplayFollowUp = false
         scheduleDiagramMemberReplay()
@@ -13385,9 +13769,14 @@ async function replayMembersOf(diagramId: string, live: () => boolean): Promise<
   if (!live()) return true
   const evidence = await memberEvidence(handle, due())
   if (!live()) return true
+  // Again: another tab's gesture may have come during those waits.
+  const compared = await arbitrateDiagramMembers(live, true)
+  if (!live()) return true
+  if (!compared) return false
   // From here to the write, nothing is awaited but the rows' record.
   if (writesPausedByHop || (diagramId === activeDiagramId) !== opened || (opened && activeDiagramHandle !== handle)) return false
   const records = due()
+  const owed = localDocEdits.owedFor(diagramId)
   const doc = handle.doc()!
   /** Each reads a whole history: once per document the gestures were made on. */
   const copies = new Map<string, ReturnType<typeof copyReference>>()
@@ -13415,31 +13804,113 @@ async function replayMembersOf(diagramId: string, live: () => boolean): Promise<
   writeMemberPlan(handle, plan)
   const said = diagramMembersExpressed(handle, diagramId, plan.expressed)
   const settled = [...plan.settled, ...plan.rows.flatMap((row) => row.covered)]
+  // The document has these gestures now, so no later pass of this
+  // session writes them, or the places they came with, over a colleague's
+  // change. Should the registry or the flush fail, the journal has them.
+  forgetMemberEdits(diagramId, plan.expressed, owed)
   if (diagramMemberIntents.settle(workspaceKey, settled) > 0) persistDiagramMembers()
   if (opened) showMembers(diagramId, handle, [...plan.expressed, ...settled], evidence)
+  else {
+    const now = membersOf(handle.doc()!)
+    redrawClosedMembers([...plan.expressed, ...settled], (record) => now[record.list].includes(record.id))
+  }
   scheduleDurableAcknowledgement(0)
   return said && plan.waiting.length === 0
 }
 
+/** These gestures are the replay's to write or to drop: no write pass of
+ * this session makes them, in the document or in the registry. */
+function forgetMemberEdits(
+  diagramId: string, gestures: readonly DiagramMemberIntent[], owed: Owed | undefined = localDocEdits.owedFor(diagramId),
+): void {
+  localDocEdits.settle(diagramId, onlyMemberMarks(owed, gestures))
+  localDiagramEdits.leaveMembers(diagramId, gestures)
+}
+
+/** Failed readings of the tabs' gestures, in this episode, before this tab's
+ * are written without them. Triggers may follow each other closely: failures
+ * nearer than the first retry count once. An episode ends with a pass whose
+ * readings all answered or that leaves nothing waiting, or when no pass has
+ * failed for longer than any retry waits. */
+const LAST_GESTURES_TRIES = 3
+let lastGesturesFailures = 0
+let lastGesturesFailedAt = -Infinity
+let lastGesturesFailedInPass = false
+/** One of those made this tab's gestures wait: they are on the disk. */
+let lastGesturesHeldInPass = false
+
+function resetLastGesturesFailures(): void {
+  lastGesturesFailures = 0
+  lastGesturesFailedAt = -Infinity
+}
+
+/** What the browser's tabs last did, or null when it cannot be read now and
+ * this tab's own gestures are safe on the disk: they wait, for a bounded number
+ * of tries. After those, or with a database that takes nothing either (or not
+ * in time), they are compared with nothing: were the failure for good, they
+ * would never leave. */
+async function lastGesturesOrNull(workspaceKey: string, live: () => boolean, beforeWrite: boolean): Promise<LastMemberGestures | null> {
+  try {
+    return await withinDeadline(lastGestures(workspaceKey), DIAGRAM_MEMBER_ASK_MS)
+  } catch (error) {
+    console.warn('[diagram-members] the other tabs\' gestures cannot be read', error)
+  }
+  // A stopped session's reading is no failure of the next one.
+  if (!live()) return null
+  lastGesturesFailedInPass = true
+  const now = performance.now()
+  // Not within a pass: one over many unreachable diagrams is long by itself.
+  if (!beforeWrite && now - lastGesturesFailedAt > 2 * DIAGRAM_MEMBER_RETRY_MAX_MS) lastGesturesFailures = 0
+  if (now - lastGesturesFailedAt >= DIAGRAM_MEMBER_RETRY_FIRST_MS * 0.9) {
+    lastGesturesFailures += 1
+    lastGesturesFailedAt = now
+  }
+  let reason = 'tries'
+  if (lastGesturesFailures < LAST_GESTURES_TRIES) {
+    try {
+      await withinDeadline(persistDiagramMemberIntents(durabilityKvStore(), workspaceKey), DIAGRAM_MEMBER_ASK_MS)
+      // A stopped session's holds nothing in the next one's pass.
+      if (live()) lastGesturesHeldInPass = true
+      return null
+    } catch {
+      reason = 'not-on-disk'
+    }
+  }
+  if (beforeWrite && live()) {
+    markClientTimeline('diagram-members.uncompared', { reason, failures: lastGesturesFailures })
+    console.error(`[diagram-members] not compared with the other tabs' gestures (${reason}, ${lastGesturesFailures} failed readings)`)
+  }
+  return {}
+}
+
 /** Another open tab may have made a later gesture on the same member, and be
  * done with it: this tab's older one must not win for being replayed last. The
- * open diagram's own edits of this session are its write pass's. */
-async function arbitrateDiagramMembers(live: () => boolean): Promise<void> {
+ * open diagram's own edits of this session are its write pass's. False: the
+ * tabs' gestures cannot be compared now, so nothing may be written yet. */
+async function arbitrateDiagramMembers(live: () => boolean, beforeWrite = false): Promise<boolean> {
   const workspaceKey = workspaceRefKey(currentRef)
-  if (diagramMemberIntents.pendingCount(workspaceKey) === 0) return
-  const last = await lastGestures(workspaceKey).catch(() => ({}))
-  if (!live()) return
+  if (diagramMemberIntents.pendingCount(workspaceKey) === 0) return true
+  const last = await lastGesturesOrNull(workspaceKey, live, beforeWrite)
+  if (!live()) return true
+  if (!last) return false
   const owed = activeDiagramId ? localDocEdits.owedFor(activeDiagramId) : undefined
   const changed = diagramMemberIntents.arbitrate(workspaceKey, last,
     (record) => record.diagramId !== activeDiagramId || !owesMember(owed, record))
-  if (changed.length === 0) return
+  if (changed.length === 0) return true
+  for (const record of changed) forgetMemberEdits(record.diagramId, [record])
   persistDiagramMembers()
   scheduleDurableAcknowledgement(0)
+  // Opposite and later, theirs is the one; at the same instant, the member is kept.
+  redrawClosedMembers(changed, (record) => {
+    const theirs = last[memberKey(record)]
+    return theirs.present || theirs.recordedAt === record.recordedAt
+  })
   const [diagramId, handle] = [activeDiagramId, activeDiagramHandle]
   const shown = changed.filter((record) => record.diagramId === diagramId)
-  if (!diagramId || !handle?.doc() || shown.length === 0) return
+  if (!diagramId || !handle?.doc() || shown.length === 0) return true
   const evidence = await memberEvidence(handle, [])
   if (live() && activeDiagramHandle === handle) showMembers(diagramId, handle, shown, evidence)
+  return true
 }
 
 /** Where a diagram's document is: its url; `missing` when the version is
@@ -13634,14 +14105,20 @@ function memberFindings(plan: MemberReplayPlan, connection: MemberEvidence['conn
 }
 
 function writeMemberPlan(handle: DocHandle<DiagramDoc>, plan: MemberReplayPlan): void {
-  if (MEMBER_LISTS.every((list) => plan.write[list].size === 0)) return
+  if (plan.places.length === 0 && MEMBER_LISTS.every((list) => plan.write[list].size === 0)) return
   changeAndTrack(handle, (doc) => {
     for (const list of MEMBER_LISTS) {
       if (plan.write[list].size === 0) continue
       if (!doc[list]) doc[list] = []
       applyMembers(doc[list], plan.write[list])
     }
-    // A member put on keeps the place it was given, unless it has one there.
+    for (const { id, layer, place } of plan.places) {
+      // The 3D layer exists once someone placed something in 3D.
+      if (layer === 'layouts3d' && !doc.layouts3d) continue
+      if (!doc[layer]) doc[layer] = {}
+      doc[layer]![id] = structuredClone(place)
+    }
+    // One carried from another version: unless it has a place there.
     for (const { list, id, layout, layout3d } of plan.expressed) {
       if (!plan.write[list].get(id)?.present) continue
       if (layout) {
@@ -13652,6 +14129,25 @@ function writeMemberPlan(handle: DocHandle<DiagramDoc>, plan: MemberReplayPlan):
       if (layout3d && doc.layouts3d && !doc.layouts3d[id]) doc.layouts3d[id] = structuredClone(layout3d)
     }
   })
+}
+
+/** The store's copy of a closed diagram had these gestures while they were owed
+ * (`withPendingMembers`), and no projection need follow what became of them:
+ * the next open starts from it, an undo reads it, and in a summary workspace
+ * the registry's copy of a diagram this session writes there is made from it. */
+function redrawClosedMembers(records: readonly DiagramMemberIntent[], present: (record: DiagramMemberIntent) => boolean): void {
+  const { diagrams } = useModelStore.getState()
+  const stale = records.filter((record) => {
+    const shown = record.diagramId === activeDiagramId ? undefined : diagrams.find(({ id }) => id === record.diagramId)
+    return shown && (shown[record.list] ?? []).includes(record.id) !== present(record)
+  })
+  if (stale.length === 0) return
+  withRemote(() => useModelStore.setState({
+    diagrams: diagrams.map((diagram) => {
+      const own = stale.filter((record) => record.diagramId === diagram.id)
+      return own.length === 0 ? diagram : drawMembers(diagram, own, present, () => ({}))
+    }),
+  }))
 }
 
 /** The open diagram shows what its document says of these members now. Its own
@@ -15556,9 +16052,9 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
     void hydrateLocalActors().then(() => {
       if (!started || overridesSession !== durableAckEpoch) return
       overridesReady = true
-      // installed on every workspace, so the repoint rows (the field-merge rule on a
-      // change of default version) are offered without epochs; the SERVER is
-      // asked only with them (`serverRows`, review A3).
+      // Installed on every workspace, so the repoint rows (on a
+      // change of default version) are offered without epochs; the SERVER's
+      // are asked by actor only with them (`serverRows`).
       if (!uninstallEpochOverrides) uninstallEpochOverrides = installEpochOverridePorts()
       void probeEpochCapability()
     })
@@ -16054,6 +16550,7 @@ export function stopBridge(): void {
   tombstoneConnections.clear()
   tombstoneGroups.clear()
   groupDeletesToWrite.clear()
+  forgetTombstoneDebts()
   unTombObjects.clear()
   unTombConnections.clear()
   tombstoneDiagrams.clear()

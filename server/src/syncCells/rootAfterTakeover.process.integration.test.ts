@@ -22,7 +22,6 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { createServer, type AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { createClient } from 'redis'
@@ -31,6 +30,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresStorageAdapter } from '../automergeStorage.js'
 import { findReadyDocument } from '../automergeRepoCompat.js'
 import { guardIdleClientErrors } from '../db/poolErrorGuard.js'
+import { claimPort, untilOwnServerReady } from '../testing/ownServer.js'
+import { SPAWNED_SERVER_POOLS } from '../testing/spawnedServerPools.js'
 
 const CONNECTION = process.env.TEST_DATABASE_URL
 const REDIS = process.env.TEST_REDIS_URL
@@ -43,15 +44,6 @@ interface Root { shardUrls?: string[] }
 interface Shard { diagrams?: Record<string, { name?: string; docUrl?: string }> }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-async function freePort(): Promise<number> {
-  const probe = createServer()
-  probe.listen(0, '127.0.0.1')
-  await once(probe, 'listening')
-  const { port } = probe.address() as AddressInfo
-  await new Promise<void>((resolve) => probe.close(() => resolve()))
-  return port
-}
 
 describe.skipIf(!CONNECTION || !REDIS)('the root after a takeover, one slot and a standby', () => {
   const stamp = `${process.pid}_${Date.now()}`
@@ -68,11 +60,12 @@ describe.skipIf(!CONNECTION || !REDIS)('the root after a takeover, one slot and 
   async function boot(name: CellName): Promise<Cell> {
     const url = new URL(CONNECTION!)
     url.pathname = `/${database}`
-    const port = await freePort()
+    const port = await claimPort()
     const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
       cwd: SERVER_DIR,
       env: {
         ...process.env,
+        ...SPAWNED_SERVER_POOLS,
         PORT: String(port), BIND_ADDRESS: '127.0.0.1', DATABASE_URL: url.toString(),
         AUTH: 'off', NODE_ENV: 'development', READ_MODEL: 'on', AM_SHARD_SIZE: '1', GC_MINIMUM_AGE_MS: '1',
         REDIS_URL: REDIS!, REDIS_TLS: 'off', REDIS_KEY_PREFIX: prefix,
@@ -86,13 +79,7 @@ describe.skipIf(!CONNECTION || !REDIS)('the root after a takeover, one slot and 
     let out = ''
     child.stdout!.on('data', (chunk) => { out += String(chunk) })
     child.stderr!.on('data', (chunk) => { out += String(chunk) })
-    const by = Date.now() + 120_000
-    const bound = `MapleSpire sync server running on http://localhost:${port}`
-    while (!(out.includes(bound) && await fetch(`http://127.0.0.1:${port}/api/ready`).then((r) => r.ok).catch(() => false))) {
-      if (child.exitCode !== null) throw new Error(`cell ${name} exited ${child.exitCode}:\n${out.slice(-4000)}`)
-      if (Date.now() > by) { child.kill('SIGKILL'); throw new Error(`cell ${name} never ready:\n${out.slice(-4000)}`) }
-      await sleep(250)
-    }
+    await untilOwnServerReady({ child, port, output: () => out }, `cell ${name}`)
     return { child, port, output: () => out }
   }
 

@@ -19,6 +19,7 @@ import canopy from './canopy.json'
 import { graphite } from '../lit/sketch'
 import { mixColors, type Palette3d } from '../palette'
 import type { SkinConfig } from '../../skins/types'
+import { boardStyle } from '../boardStyle'
 
 /** The two adjacent crown tiles share one 4-bit bake. Value zero is a gap.
  * Expand it only for a scene that needs trees. Mipmaps average the light
@@ -100,15 +101,15 @@ export function dressPlanting(mat: THREE.Material): void {
   mat.onBeforeCompile = shadeCanopy
 }
 
-/** What the plants of a board are made of. Slate keeps the natural trees of
- * its avenue, Graffiti draws them, and every other theme cuts them out of the
- * material of its own shapes: blue for C4, white card for the plain theme.
- * The themes of the district plant their own trees (sky/district.ts). */
+/** What the plants of a board are made of: natural, drawn, or else cut out
+ * of the material of the theme's own shapes. A sky district plants its own
+ * trees (sky/district.ts). */
 export type Foliage = { kind: 'natural' } | { kind: 'drawn'; night: boolean } | { kind: 'cut'; shade: string; light: string }
 
 export function foliageOf(skin: SkinConfig | null | undefined, palette: Palette3d | null | undefined): Foliage {
-  if (!skin || !palette || skin.id === 'slate') return { kind: 'natural' }
-  if (skin.id === 'graffiti') return { kind: 'drawn', night: palette.dark }
+  const { plants, scenery } = boardStyle(skin)
+  if (!skin || !palette || plants === 'natural') return { kind: 'natural' }
+  if (plants === 'drawn' || scenery === 'sketch') return { kind: 'drawn', night: palette.dark }
   const { fill } = skin.objects.app
   const matter = mixColors(fill, palette.floorBg, 0.2)
   return palette.dark

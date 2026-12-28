@@ -126,13 +126,32 @@
         "type": "Type",
         "scope": "Portée",
         "owners": "Responsables",
-        "tags": "Étiquettes",
+        "tags": "Tags",
         "properties": "Propriétés",
         "text": "Texte",
         "title": "Titre",
         "resolved": "Résolu",
         "summary": "Résumé",
         "content": "Contenu"
+      },
+      "duplicate": {
+        "notice_one": "{{count}} champ a une autre valeur enregistrée, à vérifier.",
+        "notice_other": "{{count}} champs ont une autre valeur enregistrée, à vérifier.",
+        "pill_one": "{{count}} valeur à vérifier",
+        "pill_other": "{{count}} valeurs à vérifier",
+        "reviewing_one": "Revue de {{count}} valeur",
+        "reviewing_other": "Revue de {{count}} valeurs",
+        "title": "Valeurs à vérifier",
+        "explain": "Ces champs avaient deux valeurs enregistrées. Celle qui est affichée est conservée. Cochez l’autre si c’est la bonne, puis réappliquez : les valeurs non cochées sont écartées. C’est annulable. Votre choix vaut pour tout le monde.",
+        "yours": "Autre valeur",
+        "current": "Affichée",
+        "when": "Trouvée {{date}}",
+        "dismissAll": "Écarter les autres valeurs",
+        "discardConfirm_one": "Écarter {{count}} valeur mise de côté ? Celle qui est affichée reste, pour tout le monde.",
+        "discardConfirm_other": "Écarter {{count}} valeurs mises de côté ? Celles qui sont affichées restent, pour tout le monde.",
+        "discarded": "Les autres valeurs ont été écartées.",
+        "marker": "Ce champ a une autre valeur enregistrée",
+        "markerShort": "À vérifier"
       }
     }
   }

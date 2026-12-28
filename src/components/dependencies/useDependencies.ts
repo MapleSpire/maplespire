@@ -12,7 +12,6 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { techSummary } from './helpers'
 import { useDependencyPeerPage } from './useDependencyPeerPage'
 import type { DependencyPeer } from '../../lib/modelQuery/types'
 import type { Connection, C4Object, C4Type } from '../../types'
@@ -31,7 +30,8 @@ export interface PeerGroup {
   icon?: string
   objectType?: C4Type
   description?: string
-  techLine: string
+  /** The peer itself, for its type and technology line; absent for a group. */
+  object?: C4Object
 }
 
 export function peerPresentation(item: DependencyPeer, domainNameById: Map<string, string>): PeerGroup {
@@ -48,7 +48,7 @@ export function peerPresentation(item: DependencyPeer, domainNameById: Map<strin
     icon: entity?.icon,
     objectType: isObject ? (entity as C4Object).type : undefined,
     description: entity?.description,
-    techLine: isObject ? techSummary(entity as C4Object) : 'Group',
+    object: isObject ? (entity as C4Object) : undefined,
   }
 }
 

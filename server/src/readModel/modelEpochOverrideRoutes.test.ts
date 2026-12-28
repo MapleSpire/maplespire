@@ -27,6 +27,7 @@ import type { Server } from 'node:http'
 const role = { value: 'writer' as 'reader' | 'writer' | 'none' }
 const resolveMock = vi.fn()
 const listMock = vi.fn()
+const duplicatesMock = vi.fn()
 const userActorsMock = vi.fn()
 /** The request's session (null: AUTH off, no `req.auth`). */
 const session = { userId: 'marie' as string | null }
@@ -46,6 +47,7 @@ vi.mock('./modelEpochOverrides.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./modelEpochOverrides.js')>()),
   resolveOverrides: (...a: unknown[]) => resolveMock(...a),
   listOverridesForActors: (...a: unknown[]) => listMock(...a),
+  listDuplicateOverrides: (...a: unknown[]) => duplicatesMock(...a),
   overrideActorsOfUser: (...a: unknown[]) => userActorsMock(...a),
 }))
 
@@ -85,6 +87,7 @@ describe('override routes over HTTP', () => {
     role.value = 'writer'
     resolveMock.mockReset().mockResolvedValue({ reapplied: 1, dismissed: 0, reverted: 0 })
     listMock.mockReset().mockResolvedValue([])
+    duplicatesMock.mockReset().mockResolvedValue([{ id: 'duplicate:1' }, { id: 'duplicate:2' }])
     userActorsMock.mockReset().mockImplementation(async (_db: unknown, _key: unknown, _user: string, asked: string[]) => [...asked, 'bb'])
     session.userId = 'marie'
   })
@@ -160,6 +163,21 @@ describe('override routes over HTTP', () => {
       expect((await fetch(`${url}/api/model/epoch-overrides?actors=aa`)).status).toBe(200)
       expect(userActorsMock).not.toHaveBeenCalled()
       expect(listMock).toHaveBeenLastCalledWith(expect.anything(), { landscapeId: 'l', versionId: 'v' }, ['aa'])
+    } finally { await close() }
+  })
+
+  it('a value kept from a duplicate goes to any writer whose tab asks, once, with no session too; never to a reader', async () => {
+    const { url, close } = await start()
+    const ids = async (query: string) => ((await (await fetch(`${url}/api/model/epoch-overrides?${query}`)).json()) as { overrides: Array<{ id: string }> }).overrides.map((r) => r.id)
+    try {
+      listMock.mockImplementation(async () => [{ id: 'mine' }, { id: 'duplicate:1' }])
+      expect(await ids('actors=aa&duplicates=1')).toEqual(['mine', 'duplicate:1', 'duplicate:2'])
+      session.userId = null
+      expect(await ids('actors=&duplicates=1')).toEqual(['mine', 'duplicate:1', 'duplicate:2'])
+      // An older tab does not ask: it would call them its own offline edits.
+      expect(await ids('actors=aa')).toEqual(['mine', 'duplicate:1'])
+      role.value = 'reader'
+      expect(await ids('actors=aa&duplicates=1')).toEqual(['mine', 'duplicate:1'])
     } finally { await close() }
   })
 })

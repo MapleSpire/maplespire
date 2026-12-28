@@ -22,6 +22,7 @@ import * as api from '../../lib/orgAdmin/api'
 import { Button } from '../ui/button'
 import { InlineError, SkeletonRows, EmptyState, SectionCard } from './shared'
 import { AccessPreviewPanel } from './AccessPreviewPanel'
+import { exitFade } from '../../lib/motion'
 
 /** Access level a cell can be in — the tri-state the matrix cycles through. */
 type Level = 'none' | 'view' | 'edit'
@@ -476,8 +477,8 @@ function ReviewApplyModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-modal-backdrop px-4">
-      <div className="flex max-h-[80vh] w-full max-w-[560px] flex-col rounded-xl border border-line bg-surface-100 shadow-xl">
+    <div ref={exitFade} className="ms-scrim fixed inset-0 z-50 flex items-center justify-center bg-modal-backdrop px-4">
+      <div className="ms-dialog flex max-h-[80vh] w-full max-w-[560px] flex-col rounded-xl border border-line bg-surface-100 shadow-xl">
         <div className="flex items-center justify-between border-b border-line px-5 py-4">
           <h2 className="text-[15px] font-semibold text-fg">{t('admin.access.reviewChanges')}</h2>
           <button onClick={onClose} className="flex h-7 w-7 items-center justify-center rounded-md text-fg-subtle hover:bg-surface-hover">

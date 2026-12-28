@@ -42,7 +42,8 @@ import { PostgresStorageAdapter } from '../automergeStorage.js'
 import { readMetaUrl } from '../modelMetaUrls.js'
 import { PerformanceSeedPlan } from '../performanceSeed/generator.js'
 import { TEST_PERFORMANCE_SEED_SCALE, type PerformanceTagSnapshot } from '../performanceSeed/types.js'
-import { createPerformanceWorkspaceRoot, type PerformanceWorkspaceResult } from '../performanceSeed/workspace.js'
+import type { PerformanceWorkspaceResult } from '../performanceSeed/workspace.js'
+import { createSeededWorkspaceRoot } from '../testing/seededWorkspace.js'
 import { materializePerformanceReadModel, performanceWorkspaceTransportDocuments } from '../performanceSeed/readModel.js'
 import { ensureReadModelSchema } from './schema.js'
 import { StaticDeltaProjector } from './staticDeltaProjector.js'
@@ -128,7 +129,7 @@ describe.skipIf(!CONNECTION)('the static cold build rebuilds ro_* of a summary w
     key = { landscapeId: 'ls-cold-build', versionId: `v${run}` }
     // Fresh documents for every case: the edit cases change them, and no
     // case may inherit another's edits.
-    seeded = await createPerformanceWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
+    seeded = await createSeededWorkspaceRoot(storage, plan, { modelShardSize: 200, registryShardSize: 4 })
     await database.pool.query(
       `INSERT INTO versions (landscape_id, id, root_url) VALUES ($1, $2, $3)`,
       [key.landscapeId, key.versionId, seeded.rootUrl],
@@ -177,7 +178,12 @@ describe.skipIf(!CONNECTION)('the static cold build rebuilds ro_* of a summary w
     const internal = projector as unknown as {
       reloadDescriptors(): Promise<void>
       project(descriptor: Record<string, unknown>, handle: DocHandle<unknown>): Promise<void>
+      scheduleOverlayRotation(): void
     }
+    // The passes are driven here, by `settle`; the rotation of the seed's v1
+    // heads is not one of them. Left to its quiet timer (5 s) it saved
+    // documents under a build slow enough to meet it: rightly inconclusive.
+    internal.scheduleOverlayRotation = () => {}
     await internal.reloadDescriptors()
     const find = async <T>(url: string) => {
       const handle = await repo.find<T>(url as AutomergeUrl)

@@ -17,6 +17,7 @@ import { Plus, X, Link2, FileText, LayoutGrid, GitBranch, Loader2, Unlink2, Circ
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { cn, generateId } from '../../lib/utils'
+import { exitPop } from '../../lib/motion'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 import { isRegistrySummaryOnlyActive } from '../../lib/automerge/bridge'
@@ -307,7 +308,7 @@ export function ADRRelatedLinks({ links, editable = false, onChange, selfId }: A
           </button>
 
           {open && (
-            <div className="absolute top-full left-0 mt-1 bg-surface-100 border border-line rounded-lg shadow-xl z-50 w-[280px] p-3">
+            <div ref={exitPop} className="ms-pop absolute top-full left-0 mt-1 bg-surface-100 border border-line rounded-lg shadow-xl z-50 w-[280px] p-3">
               <h4 className="text-[12px] font-semibold text-fg mb-2">{t('decisionRecords.relatedLinks.addItem')}</h4>
 
               <div className="space-y-2">

@@ -16,8 +16,8 @@
  * The geometry changed just after the default version changed, while
  * the tab is still bound to the old one. `bridgeHoldWindowDiagram.test.ts` has
  * the place of a shape; here are its size, a frame, the route of a line, and
- * shapes a colleague moved in the new version meanwhile. Two
- * neighbouring gaps found on the way are not fixed, and say so in their title.
+ * shapes a colleague moved in the new version meanwhile. A
+ * neighbouring loss found on the way is not addressed, and says so in its title.
  *
  * One scenario per answer of the old version runs the gestures and notes what
  * the new version holds. Its guards and witnesses fail THERE; each `it.fails`
@@ -281,7 +281,7 @@ async function placementsAnswered(graph: Graph, answer: Answer): Promise<void> {
   }
 }
 
-/** `it.fails` for a loss (`lost`: the task that ends it), `it` for a witness. Without a noted value the first
+/** `it.fails` for a loss (`lost`: the label of the loss), `it` for a witness. Without a noted value the first
  * one does not throw, which makes an `it.fails` red. */
 function verdict<T>(lost: string | false, title: string, noted: () => T | null, check: (value: T) => void): void {
   ;(lost ? it.fails : it)(`${lost ? `${lost} (todo): ` : ''}${title}`, () => {
@@ -428,7 +428,7 @@ describe('the geometry of a diagram (boot-from-server)', () => {
           members = found
         }, 30_000)
 
-        verdict(!answer.round && 'no task yet', 'the first edit, the member put in the frame, is in V2', () => members, (value) => {
+        verdict(!answer.round && 'known loss', 'the first edit, the member put in the frame, is in V2', () => members, (value) => {
           expect(value, 'V2 lost the member o-b of the frame').toEqual(['o-c', 'o-b'])
         })
       })
@@ -487,7 +487,8 @@ describe('the geometry of a diagram (boot-from-server)', () => {
 
   /** Another door, same version: a refresh asked for before the gesture lands
    * before its write. The placement is laid over it, and written from its
-   * journal; the view fields are not, and are written from the store. */
+   * journal; the view fields are laid over it from the record the write reads
+   * (`withLocalDiagramSettings`, `bridgeDiagramSettingsRace.test.ts`). */
   describe('a refresh of the diagram lands between the gesture and its write', () => {
     const LOOK = { skinId: 'studio', sceneDecor: { packId: 'canadiana', background: 'workbench' } }
     let look: unknown = null
@@ -517,7 +518,7 @@ describe('the geometry of a diagram (boot-from-server)', () => {
       look = { skinId, sceneDecor }
     }, 30_000)
 
-    verdict('no task yet', 'the theme and the 3D decor chosen at the same moment are kept', () => look, (value) => {
+    verdict(false, 'the theme and the 3D decor chosen at the same moment are kept', () => look, (value) => {
       expect(value, 'the document lost the theme and the decor').toEqual(LOOK)
     })
   })

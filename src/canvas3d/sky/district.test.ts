@@ -13,10 +13,29 @@
 // GNU Affero General Public License for more details.
 
 import { describe, expect, it } from 'vitest'
-import { raise } from './district'
+import { dressBoard, raise } from './district'
 import { CARD_FLOORS, CARD_HEIGHT, STOREY, UNIT } from './layout'
 import { Mesher } from './mesher'
 import { finish, type Finish } from './paints'
+
+it('fits the notebook and dashed boundary to a rectangular board in both directions', () => {
+  for (const theme of [3, 4] as const) {
+    const mesher = new Mesher()
+    dressBoard(mesher, 80, -40, 160, 96, 12, theme, theme === 3 ? 4 : 3)
+    const geometry = mesher.geometry()
+    const { position, aMeta } = geometry.attributes
+    const swaps = new Set<number>()
+    for (let i = 0; i < position.count; i++) {
+      swaps.add(aMeta.getZ(i))
+      const dx = Math.abs(position.getX(i) - 80), dz = Math.abs(position.getZ(i) + 40)
+      if (dx < 160 - 1.3 * 12 && dz < 96 - 1.3 * 12) throw new Error('Fitting inside diagram')
+    }
+    expect(swaps).toEqual(new Set([1, 2]))
+    expect(mesher.swap).toBe(0)
+    expect(position.array.every(Number.isFinite)).toBe(true)
+    geometry.dispose()
+  }
+})
 
 describe('raise', () => {
   const mesher = new Mesher()

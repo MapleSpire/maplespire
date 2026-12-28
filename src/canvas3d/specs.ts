@@ -26,7 +26,7 @@
  * SDK contract — keep it dependency-free (no three, no engine imports).
  */
 
-import { isSafeColor } from '../plugins/schema'
+import { isSafeColor } from '../plugins/color'
 import type { ThemeAssetDecl } from './assetLimits'
 
 /** meta.assets id — short, filesystem-safe (same charset the manifest gate uses). */
@@ -36,7 +36,7 @@ const ASSET_ID = /^[\w.-]{1,64}$/
  * Per-theme LIT render profile (the PBR switch).
  * The PRESENCE of this block flips the engine from the historical unlit
  * pipeline to the lit one for that theme; themes migrate one by one and the
- * unlit reference themes ('default', eightbit) simply never declare it.
+ * unlit reference theme ('default') simply never declares it.
  *
  * The light topology is FIXED — one directional key + one hemisphere fill +
  * procedural IBL (PMREM of RoomEnvironment) — themes tune parameters, never
@@ -147,7 +147,7 @@ export interface NodeSpec3D {
   depthScale?: number
   /** Top-face corner radius override (clamp [0, 20]). */
   cornerRadius?: number
-  /** Neon rim strip around the top face edge (the cyberpunk signature). */
+  /** Neon rim strip around the top face edge. */
   edgeGlow?: { color: string; width?: number }
   /** Slow yaw spin, degrees/second (drums only — cards carry flat text). */
   spin?: { speed: number }

@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronRight, Home, Settings2 } from 'lucide-react'
 import { cn } from '../../lib/utils'
+import { exitPop } from '../../lib/motion'
 import type { ModelViewerOptions } from '../../stores/uiStore'
 import { levelKind, type ParentId, type ViewerModel } from '../../lib/modelViewer/levels'
 
@@ -39,10 +40,11 @@ export function ViewerBreadcrumb({
   return (
     <div
       data-testid="mv-breadcrumb"
-      className="absolute bottom-4 z-30 transition-[left] duration-300"
+      // Beside the zoom controls, or above them where both do not fit on a line.
+      className="absolute bottom-4 z-30 transition-[left] duration-300 tight-room:bottom-16 [--zoom-w:260px] tight-room:[--zoom-w:0px]"
       style={{ left: 'var(--pad-l)' }}
     >
-      <div className="flex max-w-[min(72vw,660px)] items-center gap-px rounded-xl border border-line bg-surface-100 py-1 pl-1.5 pr-1.5 shadow-lg">
+      <div className="flex max-w-[min(660px,calc(100vw-var(--pad-l)-var(--pad-r)-var(--zoom-w)))] items-center gap-px rounded-xl border border-line bg-surface-100 py-1 pl-1.5 pr-1.5 shadow-lg">
         {items.map((item, idx) => {
           const last = idx === items.length - 1
           return (
@@ -168,7 +170,7 @@ export function ViewerBottomControls({
           {t('modelViewer.view.button')}
         </button>
         {open && (
-          <div className="absolute bottom-full right-0 mb-2.5 w-[264px] rounded-lg border border-line bg-surface-100 p-2 shadow-xl">
+          <div ref={exitPop} className="ms-pop ms-pop--above absolute bottom-full right-0 mb-2.5 w-[264px] rounded-lg border border-line bg-surface-100 p-2 shadow-xl">
             <OptLabel>{t('modelViewer.view.connections')}</OptLabel>
             <OptRow label={t('modelViewer.view.routing')}>
               <Seg

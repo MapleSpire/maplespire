@@ -16,7 +16,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SkinConfig } from '../skins/types'
 import type { HostToWorker, WorkerToHost } from './sandbox/snapshot'
 import { communityThemeFor3d } from './theme3dCommunity'
-import { registerCommunityTheme } from './community/registry'
+import { resolveTheme3d } from './theme3d'
+import { addTheme } from '../themes/registry'
 import { defineTheme } from './sdk/contract'
 
 /**
@@ -59,24 +60,49 @@ const OBJ_ARGS = {
   zTop: 30,
 }
 
-function makeSkin(id: string): SkinConfig {
-  return { id, three: undefined } as unknown as SkinConfig
+function makeSkin(id: string, bg = '#FFFFFF'): SkinConfig {
+  return { id, canvas: { bg }, three: undefined } as unknown as SkinConfig
 }
 
 describe('communityThemeFor3d', () => {
   beforeEach(() => {
     MockWorker.instances = []
     vi.stubGlobal('Worker', MockWorker)
-    registerCommunityTheme(
-      defineTheme({
+    addTheme({
+      plugin: defineTheme({
         meta: { id: 'community:test:specs', name: 'Specs', version: '1.0.0', trust: 'community' },
         code: 'return defineTheme({ meta: {} })', // compiled only by the real worker
       }),
-    )
+      light: makeSkin('community:test:specs'),
+      dark: makeSkin('community:test:specs'),
+    })
   })
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+
+  it('is what a board gets for an installed theme, and dispose() ends its worker', async () => {
+    const { source, dispose } = resolveTheme3d(makeSkin('community:test:specs'), () => {})
+    source!.objectSpec(OBJ_ARGS)
+    await flushMicrotasks()
+    expect(MockWorker.instances).toHaveLength(1)
+    dispose()
+    expect(MockWorker.instances[0].terminated).toBe(true)
+  })
+
+  it('refuses assets that are not embedded in the theme', () => {
+    const id = 'community:test:assets'
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const install = (dataUri: string) => addTheme({
+      plugin: { code: 'x', meta: { id, name: 'A', version: '1.0.0', trust: 'community', assets: { sky: { kind: 'texture', dataUri } } } },
+      light: makeSkin(id), dark: makeSkin(id),
+    })
+    install('data:image/png;base64,iVBORw0KGgo=')
+    expect(communityThemeFor3d(makeSkin(id), () => {})!.source.assets).toBeTruthy() // control
+    install('https://example.com/sky.png')
+    expect(communityThemeFor3d(makeSkin(id), () => {})!.source.assets).toBeNull()
+    vi.restoreAllMocks()
   })
 
   it('returns null for a skin with no installed community plugin', () => {
@@ -149,6 +175,32 @@ describe('communityThemeFor3d', () => {
     expect(client.source.objectSpec(OBJ_ARGS)).toEqual({ depthScale: 1.5 })
     worker.reply({ type: 'spec3d', requestId: req2.requestId, objects: { late: { depthScale: 0.5 } }, floor: null })
     expect(client.source.objectSpec({ ...OBJ_ARGS, id: 'late' })).toEqual({ depthScale: 0.5 })
+    client.dispose()
+  })
+
+  it('tells object hooks the board is dark on every request, not only when the floor rides along', async () => {
+    const client = communityThemeFor3d(makeSkin('community:test:specs', '#0B1220'), () => {})!
+    const worker = MockWorker.instances[0]
+    const floor = { bounds: { x: 0, y: 0, w: 100, h: 80 }, dark: true }
+    client.source.objectSpec(OBJ_ARGS)
+    client.source.floorSpec(floor)
+    await flushMicrotasks()
+    worker.reply({ type: 'spec3d', requestId: 1, objects: {}, floor: null })
+    // selecting a node: the floor is served from the cache
+    client.source.objectSpec({ ...OBJ_ARGS, selected: true })
+    client.source.floorSpec(floor)
+    await flushMicrotasks()
+    const requests = worker.posted.filter((m) => m.type === 'spec3d') as Extract<HostToWorker, { type: 'spec3d' }>[]
+    expect(requests.map((r) => [r.dark, !!r.floor])).toEqual([[true, true], [true, false]])
+    client.dispose()
+  })
+
+  it('tells object hooks the board is light when it is', async () => {
+    const client = communityThemeFor3d(makeSkin('community:test:specs'), () => {})!
+    client.source.objectSpec(OBJ_ARGS)
+    await flushMicrotasks()
+    const request = MockWorker.instances[0].posted.find((m) => m.type === 'spec3d')
+    expect(request).toMatchObject({ dark: false })
     client.dispose()
   })
 

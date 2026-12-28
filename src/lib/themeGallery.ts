@@ -14,8 +14,8 @@
 
 import type { SkinConfig } from '../skins/types'
 import type { ThemePlugin } from '../plugins/sdk/contract'
-import { SDK_VERSION } from '../plugins/types'
-import { installCommunityTheme } from '../plugins/community/registry'
+import { SDK_VERSION } from '../plugins/sdk/version'
+import { communityThemeProblem, installCommunityTheme } from '../themes/community'
 import { apiFetch } from './api/http'
 
 export { compareSemver, isSdkCompatible } from '../plugins/sdk/version'
@@ -82,10 +82,17 @@ export function galleryThemeToPlugin(theme: GalleryTheme): ThemePlugin {
   }
 }
 
-/** Install a gallery theme locally so it's selectable like any skin. */
-export function installGalleryTheme(theme: GalleryTheme): void {
-  installCommunityTheme(galleryThemeToPlugin(theme), theme.baseConfig)
+/** Why this gallery theme cannot be installed, or null when it can. */
+export function galleryThemeProblem(theme: GalleryTheme): string | null {
+  return communityThemeProblem(galleryThemeToPlugin(theme), theme.baseConfig)
+}
+
+/** Install (or update) a gallery theme here and count the install. See
+ * `installCommunityTheme` for `kept` and for when it rejects. */
+export async function installGalleryTheme(theme: GalleryTheme): Promise<{ kept: boolean }> {
+  const result = await installCommunityTheme(galleryThemeToPlugin(theme), theme.baseConfig)
   void apiFetch(`${API_BASE_URL}/api/themes/${encodeURIComponent(theme.id)}/install`, { method: 'POST' }).catch(() => {})
+  return result
 }
 
 /** Report a theme for moderation (auto-hidden server-side past a threshold). */

@@ -261,6 +261,7 @@ export function DependenciesView() {
     ? focusEntity ?? undefined
     : idx.objectById.get(effectiveFocusId) ?? idx.groupById.get(effectiveFocusId)
   const focusObject = displayEntity && 'type' in displayEntity ? (displayEntity as C4Object) : undefined
+  const metaLine = (object?: C4Object) => object ? techSummary(object, t) : t('dataViewsA.dependenciesView.group')
   const handleSelectFocus = () => {
     if (focusObject) selectObjects([effectiveFocusId])
     else selectGroup(effectiveFocusId)
@@ -381,7 +382,7 @@ export function DependenciesView() {
             >
               <FanCard
                 name={g.peerName}
-                sub={g.techLine}
+                sub={metaLine(g.object)}
                 type={g.objectType}
                 icon={g.icon}
                 selected={selectedIds.has(g.peerId)}
@@ -417,7 +418,7 @@ export function DependenciesView() {
             >
               <FanCard
                 name={g.peerName}
-                sub={g.techLine}
+                sub={metaLine(g.object)}
                 type={g.objectType}
                 icon={g.icon}
                 selected={selectedIds.has(g.peerId)}
@@ -457,7 +458,7 @@ export function DependenciesView() {
             <FanCard
               testid="dep-card-focus"
               name={displayEntity?.name ?? t('dataViewsA.dependenciesView.unknown')}
-              sub={focusObject ? techSummary(focusObject) : t('dataViewsA.dependenciesView.group')}
+              sub={metaLine(focusObject)}
               type={focusObject?.type}
               icon={displayEntity?.icon}
               focus

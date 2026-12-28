@@ -1194,7 +1194,7 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
   // refuses (`adoptRefusal`). ONE statement, so the columns arrive together
   // or not at all, GUARDED like the ALTERs above (an ALTER takes ACCESS
   // EXCLUSIVE on every boot otherwise). No backfill and no ledger entry:
-  // NULL is the correct value for an old row.
+  // NULL is the correct value for an old row. (Version 3 adds none.)
   if (!(await currentSchemaHasColumn(db, 'read_model_adopt_state', 'adopt_version'))) {
     await db.query(`ALTER TABLE read_model_adopt_state
       ADD COLUMN IF NOT EXISTS adopt_version INT,

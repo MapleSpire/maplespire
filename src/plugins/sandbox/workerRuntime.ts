@@ -12,15 +12,18 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import i18n from '../../lib/i18n'
 import type { AnimBag, Draw, Seam, ThemeHost, ThemePlugin } from '../sdk/contract'
 import type { ThemeRuntime } from '../sdk/runtime'
 import type { FrameSnapshot, WorkerToHost } from './snapshot'
-import { SDK_VERSION } from '../types'
-import { isSdkCompatible } from '../sdk/version'
+import { isSdkCompatible, SDK_VERSION } from '../sdk/version'
 
 const EMPTY_ANIM: AnimBag = Object.freeze({})
-/** Terminate the worker if it misses heartbeats for this long (≈15 frames). */
-const WATCHDOG_TIMEOUT_MS = 250
+const WATCHDOG_INTERVAL_MS = 100
+/** Terminate the worker after this many pings in a row without an answer.
+ * Pings, not frames: a worker draws none while its tab is hidden. Pings, not
+ * elapsed time: while this thread is frozen, no ping is counted. */
+const WATCHDOG_MAX_MISSED = 10
 
 /**
  * Runs an untrusted community theme in a sandboxed worker that owns a transferred
@@ -28,7 +31,7 @@ const WATCHDOG_TIMEOUT_MS = 250
  * trusted runtime, but: seam draws happen on the worker's overlay (not the main
  * ctx), so `runSeam` only reports whether the base primitive should be suppressed;
  * the per-frame scene is shipped via `postFrame`. A main-thread watchdog
- * terminates a hung/slow worker and reverts to the default theme.
+ * terminates a hung worker and reverts to the default theme.
  */
 export class WorkerRuntime implements ThemeRuntime {
   private readonly plugin: ThemePlugin
@@ -38,7 +41,7 @@ export class WorkerRuntime implements ThemeRuntime {
   private replacedSeams = new Set<Seam>()
   private ready = false
   private failed = false
-  private lastTickAt = 0
+  private missedPings = 0
   private watchdogId = 0
 
   constructor(plugin: ThemePlugin, host: ThemeHost) {
@@ -55,7 +58,7 @@ export class WorkerRuntime implements ThemeRuntime {
     const themeSdk = this.plugin.meta.sdkVersion
     if (themeSdk && !isSdkCompatible(themeSdk)) {
       this.failed = true
-      this.host.notify(`"${this.plugin.meta.name}" needs a newer version of the app. Keeping the default theme.`)
+      this.host.notify(i18n.t('canvasViewChrome.theme.needsNewerApp', { name: this.plugin.meta.name }))
       this.host.revertToDefault()
       return
     }
@@ -63,7 +66,7 @@ export class WorkerRuntime implements ThemeRuntime {
     if (typeof OffscreenCanvas === 'undefined' ||
         typeof HTMLCanvasElement.prototype.transferControlToOffscreen !== 'function') {
       this.failed = true
-      this.host.notify(`"${this.plugin.meta.name}" needs a newer browser (OffscreenCanvas). Keeping the default theme.`)
+      this.host.notify(i18n.t('canvasViewChrome.theme.needsNewerBrowser', { name: this.plugin.meta.name }))
       this.host.revertToDefault()
       return
     }
@@ -84,8 +87,7 @@ export class WorkerRuntime implements ThemeRuntime {
       [offscreen],
     )
 
-    this.lastTickAt = performanceNow()
-    this.watchdogId = self.setInterval(() => this.checkWatchdog(), 100)
+    this.watchdogId = self.setInterval(() => this.checkWatchdog(), WATCHDOG_INTERVAL_MS)
   }
 
   private onMessage(msg: WorkerToHost): void {
@@ -93,8 +95,8 @@ export class WorkerRuntime implements ThemeRuntime {
       this.ready = true
       this.replacedSeams = new Set(msg.seams as Seam[])
       this.host.requestRender()
-    } else if (msg.type === 'tick') {
-      this.lastTickAt = performanceNow()
+    } else if (msg.type === 'pong') {
+      this.missedPings = 0
     } else if (msg.type === 'blocked') {
       // A neutralized API was reached — log; the call already threw in the worker.
       console.warn(`[theme-sandbox] blocked ${msg.api} attempt by community theme`)
@@ -105,9 +107,12 @@ export class WorkerRuntime implements ThemeRuntime {
 
   private checkWatchdog(): void {
     if (this.failed || !this.ready) return
-    if (performanceNow() - this.lastTickAt > WATCHDOG_TIMEOUT_MS) {
+    if (this.missedPings >= WATCHDOG_MAX_MISSED) {
       this.fail('community theme unresponsive (watchdog)')
+      return
     }
+    this.missedPings += 1
+    this.worker?.postMessage({ type: 'ping' })
   }
 
   private fail(reason: string): void {
@@ -115,13 +120,19 @@ export class WorkerRuntime implements ThemeRuntime {
     this.failed = true
     console.error(`[theme-sandbox] ${reason} — reverting to default theme`)
     this.teardown()
-    this.host.notify(`"${this.plugin.meta.name}" was disabled (${reason}). Reverted to the default theme.`)
+    this.host.notify(i18n.t('canvasViewChrome.theme.stopped', { name: this.plugin.meta.name }))
     this.host.revertToDefault()
   }
 
   private teardown(): void {
     if (this.watchdogId) { self.clearInterval(this.watchdogId); this.watchdogId = 0 }
-    if (this.worker) { this.worker.terminate(); this.worker = null }
+    if (this.worker) {
+      // An event already queued must not reach the host after this theme is gone.
+      this.worker.onmessage = null
+      this.worker.onerror = null
+      this.worker.terminate()
+      this.worker = null
+    }
     this.host.releaseOverlayCanvas()
     this.overlay = null
     this.ready = false
@@ -166,8 +177,4 @@ export class WorkerRuntime implements ThemeRuntime {
   ownsOverlay(seam: Seam): boolean {
     return this.ready && this.replacedSeams.has(seam)
   }
-}
-
-function performanceNow(): number {
-  return performance.now()
 }

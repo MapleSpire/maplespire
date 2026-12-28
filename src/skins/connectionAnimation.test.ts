@@ -20,11 +20,11 @@ import {
   isDarkColor,
   STRANDS_DEFAULT_COLORS,
 } from './connectionAnimation'
-import { defaultSkin } from './defaultSkin'
-import { slateSkin } from './slateSkin'
-import { cyberpunkSkin } from './cyberpunkSkin'
-import { eightBitSkin } from './eightBitSkin'
-import { graffitiSkin } from './graffitiSkin'
+import { defaultSkin } from '../themes/default/light'
+import { slateSkin } from '../themes/slate/light'
+import { cyberpunkSkin } from '../themes/cyberpunk/dark'
+import { eightBitSkin } from '../themes/eightbit/light'
+import { graffitiSkin } from '../themes/graffiti/light'
 
 describe('hexToRgba', () => {
   it('expands #RRGGBB', () => {

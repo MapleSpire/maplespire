@@ -16,23 +16,21 @@ import type { Server } from 'node:http'
 import type { IncomingMessage } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { WebSocket, WebSocketServer } from 'ws'
-import { Repo, type DocHandle, type AutomergeUrl, type DocumentId } from '@automerge/automerge-repo'
+import { Repo, type DocHandle, type AutomergeUrl, type DocumentId, type PeerId } from '@automerge/automerge-repo'
 import { NodeWSServerAdapter } from '@automerge/automerge-repo-network-websocket'
 import * as Automerge from '@automerge/automerge'
 import { PostgresStorageAdapter, type SnapshotCompactionOutcome, type StorageFenceSnapshot } from './automergeStorage.js'
 import { cachedHandles, drainEntries, syncedHandle } from './automergeRepoCompat.js'
 import { pool, storageWritePool } from './db.js'
 import { envNumber } from './envNumber.js'
-import { migrateEntitiesIntoRoot } from './automergeMigrate.js'
-import { seedDemoIntoUnpublishedRoot } from './demoSeed.js'
-import { buildModelMeta } from './modelMeta.js'
-import { emptyMonolithModel } from './modelCollections.js'
-import { buildEmptyRootShape } from './rootShape.js'
+import { readLegacyEntities } from './automergeMigrate.js'
+import { defaultWorkspaceContent } from './demoSeed.js'
+import { createWorkspaceDocuments, type WorkspaceContent, type WorkspaceDiagram } from './workspaceDocuments.js'
 import type { BootstrapScope } from './bootstrapScope.js'
 import { createSelectiveSync, stageAwareAccessCheck } from './selectiveSync.js'
 import { createSyncWriteGate, throttledOnce, type GateMessage, type SyncWriteGate, type WriteCheck } from './syncWriteGate.js'
 import type { WorkspaceKey } from './readModel/projector.js'
-import { buildFencedChangeForwarder, type FencedMessage } from './readModel/fencedForward.js'
+import { buildFencedChangeForwarder, resendRequest, type FencedMessage } from './readModel/fencedForward.js'
 import { authStage } from './auth/middleware.js'
 import { authenticateUpgrade, createCachedUpgradeSessionVerifier, rejectUpgrade, ConnectionRegistry, startEpochRevocation } from './auth/wsAuth.js'
 import { sharedSessionEpochValidator } from './auth/sessionEpoch.js'
@@ -198,7 +196,40 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
     }
   }
 
+  /**
+   * Would this message of the Repo only keep a peer with FENCED writes busy?
+   *
+   * The Repo never sees a write the baseline fence dropped, but it does hear the
+   * peer's heads. So it asks for them in answer to every message, and the peer
+   * answers every ask: after a reconnect the two exchanged empty messages
+   * without end.
+   * Once a write of the peer was dropped, two kinds of messages about that
+   * document are not sent any more:
+   *  - the very bytes of the previous one, with no change sent in between;
+   *  - after a resend request, one with the heads of the request (see
+   *    `requestResend`).
+   * One that carries changes, or other heads, always goes. All of it is
+   * forgotten when the peer starts its sync over (`noteStartedOver`).
+   */
+  private repeatsItself(message: Parameters<NodeWSServerAdapter['send']>[0]): boolean {
+    const socket = (this.sockets as Record<string, WebSocket | undefined>)[message.targetId]
+    const documents = socket && this.fencedWriters.get(socket)
+    if (!documents || message.type !== 'sync' || !('documentId' in message) || !message.data) return false
+    const told = documents.get(String(message.documentId))
+    if (!told) return false
+    const { heads, changes } = Automerge.decodeSyncMessage(message.data)
+    if (changes.length > 0) {
+      told.last = undefined
+      return false
+    }
+    if (told.requestedAt === headsKey(heads)) return true
+    if (told.last && Buffer.compare(told.last, message.data) === 0) return true
+    told.last = message.data
+    return false
+  }
+
   send(message: Parameters<NodeWSServerAdapter['send']>[0]): void {
+    if (this.repeatsItself(message)) return
     const socket = this.sockets[message.targetId] as WebSocket | undefined
     if (!socket) {
       this.transportTelemetry?.recordDisconnectedDrop()
@@ -251,6 +282,61 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
     return true
   }
 
+  /** The documents a write of this session was fenced on, with what the peer
+   * was told last (see `repeatsItself`). Held by the socket: ends with it. */
+  private readonly fencedWriters = new WeakMap<WebSocket, Map<string, { last?: Uint8Array; requestedAt?: string }>>()
+
+  /** The baseline fence dropped a write of this peer on this document. */
+  noteFencedWrite(peerId: string, documentId: string): void {
+    const socket = (this.sockets as Record<string, WebSocket | undefined>)[peerId]
+    if (!socket) return
+    const documents = this.fencedWriters.get(socket) ?? new Map()
+    if (!documents.has(documentId)) documents.set(documentId, {})
+    this.fencedWriters.set(socket, documents)
+  }
+
+  /** A client whose document stays unacknowledged replaces its sync state
+   * without reconnecting (`resetDocumentSyncState`, client side). It then
+   * sends no change before it has heard the server's heads again: nothing said
+   * to it so far counts any more. Such a message has no `lastSync`. */
+  private noteStartedOver(message: GateMessage): void {
+    const documents = this.lastSocket && this.fencedWriters.get(this.lastSocket)
+    const documentId = String(message.documentId)
+    if (!documents?.has(documentId) || !message.data) return
+    try {
+      const { have } = Automerge.decodeSyncMessage(message.data)
+      if (have.every((one) => one.lastSync.length === 0)) documents.set(documentId, {})
+    } catch { /* not a sync message: the gates and the Repo judge it */ }
+  }
+
+  /** Ask one peer for everything it holds after `doc`'s heads and has not sent
+   * in this session (`resendRequest`: why the Repo cannot ask by itself).
+   * Returns whether the message was handed to a socket that is still open (the
+   * backpressure bound may close it instead of sending).
+   *
+   * The request must stay the last thing the peer heard about the document: an
+   * ordinary message of the Repo right behind it brings the filter back before
+   * the client has answered (measured: 3 sessions of 14).
+   * So until the
+   * peer disconnects or starts over, the Repo's messages with no change and the
+   * same heads are not sent. */
+  requestResend(peerId: string, documentId: string, doc: Automerge.Doc<unknown>): boolean {
+    const socket = (this.sockets as Record<string, WebSocket | undefined>)[peerId]
+    if (!socket || !this.peerId) return false
+    const data = resendRequest(doc)
+    if (!data) return false
+    // Not this message itself, when the peer is asked a second time.
+    this.fencedWriters.get(socket)?.delete(documentId)
+    this.send({
+      type: 'sync', senderId: this.peerId, targetId: peerId as PeerId, documentId: documentId as DocumentId, data,
+    })
+    if (socket.readyState !== WebSocket.OPEN) return false
+    const documents = this.fencedWriters.get(socket) ?? new Map()
+    documents.set(documentId, { requestedAt: headsKey(Automerge.getHeads(doc)) })
+    this.fencedWriters.set(socket, documents)
+    return true
+  }
+
   /** Read by the `peer-candidate` listener registered in `startAutomergeSync`
    * — valid only synchronously within the `receiveMessage` call that produced
    * the event, which is exactly when the listener runs. */
@@ -288,6 +374,10 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
       }
     }
     if (event === 'message') this.transportTelemetry?.recordInboundMessage(args[0] as TransportMessage)
+    if (event === 'message') {
+      const message = args[0] as GateMessage | undefined
+      if (message?.type === 'sync' && message.documentId != null) this.noteStartedOver(message)
+    }
     if (event === 'message' && this.documentMessage) {
       const message = args[0] as GateMessage | undefined
       if (message && (message.type === 'sync' || message.type === 'request') && message.documentId != null) {
@@ -369,17 +459,49 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
   }
 }
 
-/** Empty root document shape — from the ONE root-shape module (rootShape.ts),
- * which mirrors the client's `emptyRootDoc()` without depending on client
- * source. The `change` blocks that fill it below are in-place mutations of a
- * doc this process just created, touching only fields inside the closed
- * ROOT_SHAPE_FIELDS list. */
-function emptyRoot(): Record<string, unknown> {
-  return buildEmptyRootShape() as unknown as Record<string, unknown>
+const headsKey = (heads: readonly string[]): string => [...heads].sort().join()
+
+/** Ceiling on loading a baseline that is not resident, to look for a gap. */
+const FENCED_SERVER_COPY_DEADLINE_MS = 10_000
+
+/** What the baseline fence does with each message it drops. Shared with the
+ * forwarder's integration test, like {@link fencedForwarderPeers}. */
+export function fencedWriteSink(
+  adapter: AuthenticatedWSServerAdapter,
+  forwarder: () => ((message: FencedMessage) => void) | null,
+): (message: GateMessage) => void {
+  return (message) => {
+    const [peerId, documentId] = [String(message.senderId), String(message.documentId)]
+    adapter.noteFencedWrite(peerId, documentId)
+    forwarder()?.({ peerId, documentId, data: message.data })
+  }
 }
 
-function emptyModelDoc(): Record<string, unknown> {
-  return emptyMonolithModel()
+/** What the fenced-change forwarder needs from the wire and the Repo. Shared
+ * with its integration test, so that the wiring tested is the one shipped. */
+export function fencedForwarderPeers(adapter: AuthenticatedWSServerAdapter, repo: Repo) {
+  return {
+    onUnrecorded: (peerId: string, documentId: string, reason: string): void => {
+      const closed = adapter.reconnectPeer(peerId, `fenced change set not recorded (${reason})`)
+      console.warn(JSON.stringify({ event: 'sync.baseline_fence.forward_reconnect', peerId, documentId, reason, closed }))
+    },
+    // The resident copy only (never a `find`: the record does not wait for a
+    // load): a document chunk carries the baseline's whole history, which is
+    // not stored again.
+    serverDoc: (documentId: string): Automerge.Doc<unknown> | undefined => {
+      const handle = cachedHandles(repo)[documentId as DocumentId]
+      return handle?.isReady() ? handle.doc() as Automerge.Doc<unknown> : undefined
+    },
+    loadServerDoc: async (documentId: string): Promise<Automerge.Doc<unknown> | undefined> => {
+      const handle = await repo.find<unknown>(`automerge:${documentId}` as AutomergeUrl, {
+        signal: AbortSignal.timeout(FENCED_SERVER_COPY_DEADLINE_MS),
+      })
+      return handle.isReady() ? handle.doc() as Automerge.Doc<unknown> : undefined
+    },
+    requestResend: (peerId: string, documentId: string, doc: Automerge.Doc<unknown>): boolean => (
+      adapter.requestResend(peerId, documentId, doc)
+    ),
+  }
 }
 
 async function getMeta(key: string): Promise<string | null> {
@@ -390,29 +512,32 @@ async function getMeta(key: string): Promise<string | null> {
   return rows[0]?.value ?? null
 }
 
-async function setMeta(key: string, value: string): Promise<void> {
+/**
+ * Publish the default workspace's root, once for the whole database: the FIRST
+ * url written stays, and every caller gets that one back. Two servers starting
+ * together on a fresh database each build a root; overwriting here would leave
+ * them serving two different ones.
+ */
+async function publishRootUrl(url: string): Promise<string> {
   await pool.query(
-    `INSERT INTO automerge_meta (key, value) VALUES ($1, $2)
-     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
-    [key, value]
+    `INSERT INTO automerge_meta (key, value) VALUES ('root_url', $1)
+     ON CONFLICT (key) DO NOTHING`,
+    [url]
   )
+  const published = await getMeta('root_url')
+  if (!published) throw new Error('automerge_meta.root_url is absent right after it was published')
+  return published
 }
 
-/** Minimal per-diagram doc (mirrors the client's `diagramToDiagramDoc` output
+/** One empty Context diagram (mirrors the client's `diagramToDiagramDoc` output
  * for a brand-new empty diagram — src/lib/automerge/types.ts DiagramDoc; kept
- * inline like `emptyRoot` so the server has no dependency on client source). */
-function starterDiagramDoc(name: string): Record<string, unknown> {
+ * inline so the server has no dependency on client source). */
+function starterDiagram(): WorkspaceDiagram {
+  const name = 'New context diagram' // matches the client's seedStarterDiagram copy
+  const composition = { name, type: 'context', objectIds: [], connectionIds: [], groupIds: [] }
   return {
-    name,
-    type: 'context',
-    objectIds: [],
-    connectionIds: [],
-    groupIds: [],
-    layouts: {},
-    objectScopes: {},
-    comments: {},
-    flows: {},
-    checkpoints: [],
+    meta: { id: randomBytes(12).toString('base64url'), ...composition },
+    doc: { ...composition, layouts: {}, objectScopes: {}, comments: {}, flows: {}, checkpoints: [] },
   }
 }
 
@@ -460,59 +585,10 @@ export async function createEmptyRoot(
   // — the claim cannot happen here, where no versions row exists yet (the
   // claims table derives landscape/version from it, by FK and by anti-spoof
   // design).
-  const create = <T extends object>(value: T) => scope.create(repo, value)
-  const rootHandle = create(emptyRoot())
-  await rootHandle.whenReady()
-  const modelHandle = create(emptyModelDoc())
-  await modelHandle.whenReady()
-
-  let diagrams: Record<string, unknown> = {}
-  if (opts?.starterDiagram) {
-    const diagramId = randomBytes(12).toString('base64url')
-    const name = 'New context diagram' // matches the client's seedStarterDiagram copy
-    const diagramHandle = create(starterDiagramDoc(name))
-    await diagramHandle.whenReady()
-    diagrams = {
-      [diagramId]: {
-        id: diagramId,
-        name,
-        type: 'context',
-        docUrl: diagramHandle.url,
-        objectIds: [],
-        connectionIds: [],
-        groupIds: [],
-      },
-    }
-  }
-
-  // UNCONDITIONAL (see the doc comment): a monolith sharded later by the
-  // browser gets a ModelMeta with no write heads and cannot durably hold an
-  // object. `buildModelMeta` makes the heads impossible to omit. The single
-  // object/connection shard doubles as the persistent edits overlay (kept last
-  // in its shard-url list). `writeBatchIds` from birth: the client's first push
-  // created it lazily, so two people's first edits on a new landscape each
-  // created a list and Automerge kept one — the other batch id vanished
-  // (`server/qa/loadUsersCore.mjs` records the fresh head's shape, an earlier change; the
-  // one-list-survives merge is measured in modelMeta.test.ts).
-  const objectShard = create({ objects: {}, writeBatchIds: [] as string[] })
-  await objectShard.whenReady()
-  const connectionShard = create({ connections: {}, writeBatchIds: [] as string[] })
-  await connectionShard.whenReady()
-  const metaHandle = create(buildModelMeta({
-    objectWriteHead: objectShard.url,
-    connectionWriteHead: connectionShard.url,
-  }))
-  await metaHandle.whenReady()
-  const modelMetaUrl: string = metaHandle.url
-
-  const firstShard = create({ diagrams })
-  await firstShard.whenReady()
-  rootHandle.change((r) => {
-    const root = r as { modelUrl: string; shardUrls: string[]; modelMetaUrl?: string }
-    root.modelUrl = modelHandle.url
-    root.shardUrls = [firstShard.url]
-    root.modelMetaUrl = modelMetaUrl
-  })
+  const rootHandle = await createWorkspaceDocuments(
+    (value) => scope.create(repo, value),
+    { model: {}, diagrams: opts?.starterDiagram ? [starterDiagram()] : [] },
+  )
   // `Repo.create()` saves through a debounced storage writer. Do not return a
   // root URL before every document it references has reached durable storage:
   // an interrupted process could otherwise persist the root first, leaving a
@@ -578,72 +654,64 @@ async function findBootDocument(repo: Repo, url: string, what: string): Promise<
  * the legacy single workspace, registered as the 'default' landscape's 'Main'
  * version (see ensureDefaultLandscape).
  *
- * On first boot the server also creates the ModelDoc (the sharded C4 model) and
- * stores its URL inside the root so clients can find it.
+ * On first boot the server creates that workspace with the same documents as a
+ * landscape made from the menu (`createWorkspaceDocuments`), and its first
+ * content. A
+ * database that already has a `root_url` keeps its workspace as it is.
  */
 export interface RootBootstrapDeps {
   getMeta(key: string): Promise<string | null>
-  setMeta(key: string, value: string): Promise<void>
-  /** Folds legacy `entities` rows into the root; true when it wrote anything. */
-  migrate(
-    repo: Repo,
-    rootHandle: DocHandle<Record<string, unknown>>,
-    modelHandle: DocHandle<Record<string, unknown>>,
-  ): Promise<boolean>
+  /** Publishes the root's url unless one is there; returns the published one. */
+  publishRootUrl(url: string): Promise<string>
+  /** The legacy `entities` content, or null when there is none. */
+  readLegacy(): Promise<WorkspaceContent | null>
   /** Seed the demo into a fresh root. Off for a process that must not write
    *  content into the database it boots against (the backup drill's cold server). */
   seedDemo: boolean
 }
 
-const rootBootstrapDeps: RootBootstrapDeps = {
+/** Exported for ensureRootDoc.integration.test.ts. */
+export const rootBootstrapDeps: RootBootstrapDeps = {
   getMeta,
-  setMeta,
-  migrate: migrateEntitiesIntoRoot,
+  publishRootUrl,
+  readLegacy: readLegacyEntities,
   seedDemo: process.env.DEMO_SEED !== 'off',
 }
 
-/** Exported for demoSeed.ensureRootDoc.test.ts; production passes no `deps`. */
+/** Exported for the ensureRootDoc suites; production passes no `deps`. */
 export async function ensureRootDoc(repo: Repo, deps: RootBootstrapDeps = rootBootstrapDeps): Promise<string> {
   const existing = await deps.getMeta('root_url')
   if (existing) return existing
 
-  // Create the root doc first (just shard list + model pointer).
-  const rootHandle = repo.create(emptyRoot())
-  await rootHandle.whenReady()
+  const migrated = await deps.readLegacy()
+  const content = defaultWorkspaceContent(migrated, deps.seedDemo)
+  // Plain `repo.create`, NOT a `BootstrapScope` like the other workspaces: a
+  // workspace-bound id names a version, and this root outlives its version. The
+  // server cannot boot without the document `root_url` names, yet the 'default'
+  // landscape can be deleted once its organisation has another. Its documents
+  // would then be bound to no version and unclaimed, and the minted-orphan
+  // reaper (`mintedOrphanReaper.ts`) deletes exactly those. It never touches a
+  // legacy id, and the GC anchors `root_url` (`gc.ts`).
+  const documentIds: DocumentId[] = []
+  const rootHandle = await createWorkspaceDocuments((value) => {
+    const handle = repo.create(value)
+    documentIds.push(handle.documentId)
+    return handle
+  }, content)
 
-  // Create the model doc (the sharded C4 model — six empty collections).
-  const modelHandle = repo.create(emptyModelDoc())
-  await modelHandle.whenReady()
+  // Publish the root URL only after every document it reaches is durable. See
+  // the matching flush in createEmptyRoot(). A stop anywhere before the publish
+  // leaves unreferenced documents for the GC, and the next boot starts over.
+  await repo.flush(documentIds)
 
-  // Create the initial empty registry shard.
-  const firstShard = repo.create({ diagrams: {} })
-  await firstShard.whenReady()
-
-  // Store the model URL and the first shard URL in the root.
-  rootHandle.change((r) => {
-    const root = r as { modelUrl: string; shardUrls: string[] }
-    root.modelUrl = modelHandle.url
-    root.shardUrls = [firstShard.url]
-  })
-
-  // First-ever boot: fold any legacy `entities` data into the model doc + per-
-  // diagram docs, before anyone connects, so existing workspaces carry over.
-  // Pass the repo + rootHandle so migration can create additional shards when
-  // the diagram count exceeds AM_SHARD_SIZE.
-  const migrated = await deps.migrate(repo, rootHandle, modelHandle)
-  // A fresh install gets the demo HERE, inside the unpublished root, never
-  // from a browser (see demoSeed.ts for the partial seeds that caused). Not
-  // after a migration: `writeWorkspaceContent` replaces whole collections, so
-  // seeding over migrated groups/domains/ADRs would erase them.
-  const seeded = deps.seedDemo && !migrated && await seedDemoIntoUnpublishedRoot(repo, rootHandle, modelHandle)
-
-  // Publish the root URL only after its model and registry documents are
-  // durable. See the matching flush in createEmptyRoot().
-  await repo.flush()
-
-  await deps.setMeta('root_url', rootHandle.url)
-  console.log('Created shared Automerge root document', rootHandle.url, '+ model doc', modelHandle.url, seeded ? '(demo seeded)' : '')
-  return rootHandle.url
+  const published = await deps.publishRootUrl(rootHandle.url)
+  if (published !== rootHandle.url) {
+    console.log('Another server published the shared Automerge root first; using', published)
+    return published
+  }
+  console.log('Created shared Automerge root document', published,
+    migrated ? '(legacy entities migrated)' : content ? '(demo seeded)' : '')
+  return published
 }
 
 /**
@@ -1376,6 +1444,7 @@ export async function startAutomergeSync(
   const setFencedChangeForwarding = (onRecorded: ((key: WorkspaceKey, documentId: string) => void) | null): void => {
     fencedChangeSink = onRecorded
       ? buildFencedChangeForwarder({
+        ...fencedForwarderPeers(adapter, repo),
         pool,
         // The verdict the RBAC write gate BEHIND the fence would have given:
         // the fence runs first, so a fenced message never meets that gate.
@@ -1384,17 +1453,6 @@ export async function startAutomergeSync(
           return rbacWriteCheck(peerId, documentId)
         },
         onRecorded,
-        onUnrecorded: (peerId, documentId, reason) => {
-          const closed = adapter.reconnectPeer(peerId, `fenced change set not recorded (${reason})`)
-          console.warn(JSON.stringify({ event: 'sync.baseline_fence.forward_reconnect', peerId, documentId, reason, closed }))
-        },
-        // The resident copy only (never a `find`: no await on this path): a
-        // document chunk carries the baseline's whole history, which is not
-        // stored again.
-        serverDoc: (documentId) => {
-          const handle = cachedHandles(repo)[documentId as DocumentId]
-          return handle?.isReady() ? handle.doc() : undefined
-        },
       })
       : null
   }
@@ -1427,11 +1485,7 @@ export async function startAutomergeSync(
       // forwarder (`readModel/fencedForward.ts`) once the read-model
       // projector exists (`setFencedChangeForwarding`); until then it is
       // dropped as before, and the writer resends it on its next session.
-      onDropped: (message) => fencedChangeSink?.({
-        peerId: String(message.senderId),
-        documentId: String(message.documentId),
-        data: message.data,
-      }),
+      onDropped: fencedWriteSink(adapter, () => fencedChangeSink),
       onDenied: ({ peerId, documentId }) => {
         // One line per (peer, doc) per window — pinned in both directions by
         // syncWriteGate.test.ts (`throttledOnce`): spam AND silence both fall.

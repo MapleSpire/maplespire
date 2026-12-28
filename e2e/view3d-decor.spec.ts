@@ -310,7 +310,7 @@ test.describe('scene decoration (real UI)', () => {
     await page.waitForFunction((n) => Math.abs(window.__scene3d!.skyInfo()!.trees - n) <= 3, auto.trees)
 
     // a theme without a district plants props, and "None" removes them too
-    await skin.selectOption('c4')
+    await skin.selectOption('slate')
     await pick('greenery')
     await page.waitForFunction(() => window.__scene3d!.decorInfo().archetypes.some((a) => a.id.startsWith('tree-') && a.count > 0))
     await pick('none')

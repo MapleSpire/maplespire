@@ -17,7 +17,7 @@ import { isValidAutomergeUrl, type AutomergeUrl, type DocHandle } from '@automer
 import { findReadyDocument, syncedHandle } from '../../automergeRepoCompat.js'
 import type { FullModel } from '../../draft/materialize.js'
 import { changeNoted } from '../../durableWrites.js'
-import { withMetaUrlView } from '../../modelMetaUrls.js'
+import { rankModelShards, withMetaUrlView } from '../../modelMetaUrls.js'
 import { createOverlayHead, overlaySegmentUrls, type OverlayMetaLike } from '../../overlaySegments.js'
 import { changeStaticHead, recordStaticHeadBase } from '../../readModel/staticHeadWrite.js'
 import type { Queryable } from '../../readModel/types.js'
@@ -58,6 +58,8 @@ interface Live {
   head: DocHandle<Doc> | undefined
   /** The head has its own copy. */
   held: boolean
+  /** The document `current` was read from. */
+  holder: DocHandle<Doc> | undefined
   meta: DocHandle<OverlayMetaLike> | undefined
   isStatic: boolean
 }
@@ -70,22 +72,24 @@ const TOMBSTONES: Partial<Record<UpdatableColl, string>> = {
 }
 
 /** The documents that may hold an element, the one that wins first: the overlay
- * segments, the current head before the others, then the base shards.
- * `undefined` head: no overlay segment yet. `materializeFullModel` follows the
- * list alone: it reads the same unless a base shard is listed AFTER the head
- * (`readModel/ordinaryShardPrecedence.ts`). There it reads the older copy of
- * that shard, and not what is written here: a known defect
- * (`alignment.baseShardAfterHead`). */
+ * segments, the current head before the others, then the base shards
+ * (`rankModelShards`), with the segments that the shard list lacks. The head is
+ * first even then, since it is where the change goes. `undefined` head: no
+ * overlay segment yet. */
 function layers(meta: DocHandle<OverlayMetaLike>, coll: UpdatableColl): { head: string | undefined; urls: string[] } {
   if (coll === 'groups' || coll === 'domains') return { head: meta.url, urls: [meta.url] }
+  if (coll === 'objects' || coll === 'connections') return entityLayers(meta.doc() as OverlayMetaLike, coll)
   const view = withMetaUrlView(meta.doc() as OverlayMetaLike)
-  if (coll === 'decisionRecords') {
-    return { head: meta.url, urls: [meta.url, ...[...(view.decisionRecordShardUrls as string[] | undefined ?? [])].reverse()] }
-  }
-  const segments = overlaySegmentUrls(meta.doc(), coll)
-  const shards = [...((coll === 'objects' ? view.objectShardUrls : view.connectionShardUrls) ?? [])]
-    .filter((url) => !segments.includes(url))
-  return { head: segments.at(-1), urls: [...[...segments].reverse(), ...shards.reverse()] }
+  return { head: meta.url, urls: [meta.url, ...[...(view.decisionRecordShardUrls as string[] | undefined ?? [])].reverse()] }
+}
+
+/** {@link layers} of the objects or the connections of one ModelMeta. */
+export function entityLayers(meta: OverlayMetaLike, coll: EntityColl): { head: string | undefined; urls: string[] } {
+  const view = withMetaUrlView(meta)
+  const segments = overlaySegmentUrls(meta, coll)
+  const listed = (coll === 'objects' ? view.objectShardUrls : view.connectionShardUrls) ?? []
+  const unlisted = segments.filter((url) => !listed.includes(url))
+  return { head: segments.at(-1), urls: rankModelShards([...unlisted, ...listed], segments, segments.at(-1)).reverse() }
 }
 
 function modelOf(root: DocHandle<RootLike>): { sharded: boolean; modelUrl: AutomergeUrl; isSummary: boolean } {
@@ -133,6 +137,7 @@ async function withLive<T>(ctx: EntityPlace, coll: UpdatableColl, id: string, ac
       current: deleted ? undefined : clonePlain(holds(holder)!),
       head,
       held: !!head && holder === head,
+      holder,
       meta,
       isStatic: isSummary && (coll === 'objects' || coll === 'connections'),
     })
@@ -164,6 +169,13 @@ export async function changeEntity(
       const { current, head, meta } = live
       const { next, written } = decide(current && clonePlain(current))
       if (!current) throw new Error(`${coll} "${id}" does not exist`) // a creation is `createModelEntities`
+      // Nothing to change: no copy goes in the head. A copy says that something
+      // changed (`possibleSources`). The holder is noted: it may not be stored yet.
+      if (!live.held && !live.isStatic && isDeepStrictEqual(current, next)) {
+        changeNoted(live.holder!, () => {})
+        written?.()
+        return { kind: 'written' as const }
+      }
       if (!head) return { kind: 'no-head' as const, meta: meta! }
       if (!live.held && live.isStatic && head.url !== created
         && !(recorded?.headUrl === head.url && isDeepStrictEqual(recorded.base, current))) {

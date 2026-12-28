@@ -25,10 +25,12 @@ import { getModelQuery } from '../../lib/modelQuery'
 import { seedObjectForEdit } from '../../lib/automerge/bridge'
 import { reloadWorkspace } from '../../lib/automerge/switchWorkspace'
 import { useUIStore } from '../../stores/uiStore'
+import { leftPanelBeside, rightPanelBeside } from '../../lib/sidePanels'
 import { useAuthStore } from '../../stores/authStore'
 import { commentAuthorshipFor } from '../../lib/comments/authorship'
 import { useSkinStore } from '../../stores/skinStore'
 import { useThemeStore } from '../../stores/themeStore'
+import { useThemeNoticeStore } from '../../stores/themeNoticeStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
 import { takeInitialViewMode } from '../../lib/deepLinkView'
 import { ExpandMenu } from './ExpandMenu'
@@ -58,7 +60,7 @@ import { editorCanvasInsets, fitActiveCanvas, zoomActiveCanvas } from './canvasV
 import { usesMultiSelectMenu } from './contextMenuTarget'
 import { useCanvasCommands } from './useCanvasCommands'
 import { undoHistory } from '../../lib/history/undoHistory'
-import { rememberedClipboard } from './canvasCommands'
+import { diagramOnScreen, rememberedClipboard } from './canvasCommands'
 import { ClipboardCommandRows, type ClipboardMenuProps } from './ClipboardCommandRows'
 import { CanvasBackgroundContextMenu } from './CanvasBackgroundContextMenu'
 import { useClampedMenuPosition } from './useClampedMenuPosition'
@@ -76,7 +78,6 @@ import type { CanvasViewportInsets, ObjectTextBand } from '../../canvas/engine/C
 import { publishDiagramCursor } from '../../lib/presence/diagramPresence'
 import { RemoteCursorOverlay } from '../presence/RemoteCursorOverlay'
 import { AutoLayoutNotice } from './AutoLayoutNotice'
-import { IncompleteDiagramNotice } from './IncompleteDiagramNotice'
 
 import { CommentDetail } from '../comments/CommentDetail'
 import { CommentComposer } from '../comments/CommentComposer'
@@ -271,8 +272,8 @@ export function CanvasView() {
   // leave the 2D canvas hidden with nothing covering it.
   if (isLoading && covered3d) setCovered3d(false)
   const toolMode = useUIStore((s) => s.toolMode)
-  const leftSidebarOpen = useUIStore((s) => s.leftSidebarOpen)
-  const rightSidebarOpen = useUIStore((s) => s.rightSidebarOpen)
+  const leftSidebarOpen = useUIStore(leftPanelBeside)
+  const rightSidebarOpen = useUIStore(rightPanelBeside)
   const toggleGrid = useUIStore((s) => s.toggleGrid)
   const bottomTab = useUIStore((s) => s.bottomTab)
   const activeTagGroupId = useUIStore((s) => s.activeTagGroupId)
@@ -896,6 +897,9 @@ export function CanvasView() {
     }, readSkinForNewEngine())
 
     engineRef.current = engine
+    // With the engine, not in an effect of its own: the canvas is created only once
+    // the workspace has loaded, and an effect that ran before found no engine.
+    engine.setThemeNoticeHandler(useThemeNoticeStore.getState().say)
     engine.setResolvedTheme(useThemeStore.getState().resolved)
     // @ts-expect-error -- dev/debug-only global handle on window (used by E2E + console)
     window.__canvasEngine = engine
@@ -1095,38 +1099,6 @@ export function CanvasView() {
   useEffect(() => {
     engineRef.current?.setResolvedTheme(appTheme)
   }, [appTheme])
-
-  // Dev hook to exercise the community theme sandbox.
-  // Usage from the console: window.__themeSandbox.activate() / .deactivate()
-  useEffect(() => {
-    if (!import.meta.env.DEV) return
-    let cancelled = false
-    void import('../../plugins/sandbox/sampleCommunityTheme').then(({ sampleCommunityTheme }) => {
-      if (cancelled) return
-      ;(window as unknown as Record<string, unknown>).__themeSandbox = {
-        activate: () => engineRef.current?.activateCommunityTheme(sampleCommunityTheme),
-        deactivate: () => engineRef.current?.deactivateCommunityTheme(),
-        activateCode: (code: string) =>
-          engineRef.current?.activateCommunityTheme({
-            code,
-            meta: { id: 'community:test', name: 'Test', version: '1.0.0', trust: 'community' },
-          }),
-      }
-    })
-    return () => { cancelled = true }
-  }, [])
-
-  // User-facing theme notices (unsupported browser / community theme failure).
-  const [themeNotice, setThemeNotice] = useState<string | null>(null)
-  useEffect(() => {
-    const engine = engineRef.current
-    if (!engine) return
-    engine.setThemeNoticeHandler((msg) => {
-      setThemeNotice(msg)
-      window.setTimeout(() => setThemeNotice(null), 6000)
-    })
-    return () => engine.setThemeNoticeHandler(null)
-  }, [])
 
   // Sync selection to engine
   useEffect(() => {
@@ -1491,7 +1463,9 @@ export function CanvasView() {
         // the left panel may not be resident — moveObject/addObjectToDiagram would then
         // silently no-op (the drop does nothing). Hydrate it from the seam first.
         if (!obj && !grp) {
+          const stillThere = diagramOnScreen()
           const fetched = await getModelQuery().object(item.id)
+          if (!stillThere()) return
           if (fetched) {
             seedObjectForEdit(fetched)
             obj = useModelStore.getState().objects.find((o) => o.id === item.id)
@@ -1606,14 +1580,7 @@ export function CanvasView() {
       )}
 
       <RemoteCursorOverlay project={projectPresenceCursor} />
-      <IncompleteDiagramNotice diagramId={currentDiagramId} />
       <AutoLayoutNotice diagramId={currentDiagramId} />
-
-      {themeNotice && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-50 px-3 py-2 rounded-md bg-warning text-on-inverse text-[13px] shadow-lg max-w-[90%] text-center">
-          {themeNotice}
-        </div>
-      )}
 
       {/* Non-existent diagram (deleted, or a link from an older/reseeded workspace) — show a clear
           message instead of a silent blank canvas. */}
@@ -1661,15 +1628,6 @@ export function CanvasView() {
             setCurrentDiagram(id)
           }}
         />
-      )}
-
-      {/* Comment overlays */}
-      {commentMode && (
-        <div className="absolute inset-0 z-10 pointer-events-none">
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1.5 bg-inverse text-on-inverse rounded-full text-[11px] font-medium shadow-lg">
-            {t('canvasViewChrome.comment.placeHint')}
-          </div>
-        </div>
       )}
 
       {/* Comment detail overlay (only when a comment is open and positioned) */}
@@ -1956,13 +1914,6 @@ export function CanvasView() {
         </button>
       </div>
 
-      {/* Tool mode indicator */}
-      {toolMode !== 'select' && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1.5 bg-inverse text-on-inverse rounded-full text-[11px] font-medium shadow-lg pointer-events-none">
-          {toolMode === 'connection' ? t('canvasViewChrome.toolMode.connection') : t('canvasViewChrome.toolMode.pan')}
-        </div>
-      )}
-
       {/* Canvas toolbar */}
       {!isReadonly && (
         <CanvasToolbar leftSidebarOpen={leftSidebarOpen} />
@@ -2009,7 +1960,7 @@ export function ConnectionContextMenu({
   return (
     <div
       ref={ref}
-      className="fixed z-50 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[180px]"
+      className="ms-pop fixed z-50 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[180px]"
       style={{ left: pos.left, top: pos.top }}
       onClick={(e) => e.stopPropagation()}
     >
@@ -2084,7 +2035,7 @@ export function CanvasContextMenu({
       // The group rows have no upper count: the menu is bounded by the window,
       // the group list scrolls and the delete rows stay pinned at the bottom.
       // `overflow-y-auto` covers a window too low for the fixed rows themselves.
-      className="fixed z-50 flex flex-col max-h-[calc(100vh-16px)] overflow-y-auto bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[180px]"
+      className="ms-pop fixed z-50 flex flex-col max-h-[calc(100vh-16px)] overflow-y-auto bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[180px]"
       style={{
         left: pos.left,
         top: pos.top,
@@ -2239,7 +2190,7 @@ export function GroupContextMenu({
   return (
     <div
       ref={ref}
-      className="fixed z-50 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[180px]"
+      className="ms-pop fixed z-50 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[180px]"
       style={{ left: pos.left, top: pos.top }}
       onClick={(e) => e.stopPropagation()}
     >
@@ -2340,7 +2291,7 @@ export function MultiSelectContextMenu({
   return (
     <div
       ref={ref}
-      className="fixed z-50 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[180px]"
+      className="ms-pop fixed z-50 bg-surface-100 border border-line rounded-lg shadow-lg py-1 min-w-[180px]"
       style={{ left: pos.left, top: pos.top }}
       onClick={(e) => e.stopPropagation()}
     >

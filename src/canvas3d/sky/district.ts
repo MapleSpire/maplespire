@@ -14,7 +14,8 @@
 
 import { DRUM_STOREYS, STOREY, UNIT, type SkyNode } from './layout'
 import { footprint, Mesher, wound } from './mesher'
-import { finish, type Finish } from './paints'
+import { trim, landmark } from './accents'
+import { finish, type Finish, type SkyTheme } from './paints'
 import type { Parks, Plot, Tree } from './parks'
 
 /** The label-bearing roof: hops straight up with the name painted on it. */
@@ -165,12 +166,28 @@ export function lightStreets(mesher: Mesher, cx: number, cz: number, X: number, 
   }
 }
 
-function plant(mesher: Mesher, { x, z, size, kind }: Tree, pixel: boolean): void {
+/** Both sets of fittings participate in the same wave as the buildings. */
+export function dressBoard(mesher: Mesher, cx: number, cz: number, X: number, Z: number, s: number, theme: SkyTheme, before: SkyTheme | null) {
+  const draw = (which: SkyTheme, swap: number) => {
+    mesher.swap = swap
+    trim(which, X / s, Z / s, (shape, paint, x, y, z) =>
+      mesher.ornament(finish[paint], shape, cx + x * s, y * s, cz + z * s, s))
+  }
+  draw(theme, before === null ? 0 : 1)
+  if (before !== null) draw(before, 2)
+  mesher.swap = 0
+}
+
+function plant(mesher: Mesher, { x, z, size, kind }: Tree, theme: SkyTheme): void {
   const u = UNIT, h = size, y = h * 0.67 + 0.1, leaf = finish[kind]
   mesher.box(finish.timber, x, 0, z, 0.085 * u, y * u, 0.085 * u)
-  if (pixel) {
+  if (theme === 2) {
     mesher.box(leaf, x, (y - h * 0.24) * u, z, 0.58 * u, h * 0.48 * u, 0.58 * u)
     mesher.box(leaf, x, (y + h * 0.31 - 0.1) * u, z, 0.38 * u, 0.2 * u, 0.38 * u)
+  } else if (theme === 4) {
+    mesher.disc(leaf, x, (y - .33 * h) * u, z, .145 * h * u, .22 * h * u, 10, 2)
+    mesher.disc(leaf, x, (y - .11 * h) * u, z, .29 * h * u, .22 * h * u, 10)
+    mesher.disc(leaf, x, (y + .11 * h) * u, z, .29 * h * u, .22 * h * u, 10, .5)
   } else if (kind === 'pine') {
     for (let i = 0; i < 3; i++) {
       mesher.disc(leaf, x, (y + (i - 1) * 0.19 * h - 0.23 * h) * u, z, h * (0.24 - i * 0.05) * u, h * 0.46 * u, 8, 0)
@@ -178,7 +195,7 @@ function plant(mesher: Mesher, { x, z, size, kind }: Tree, pixel: boolean): void
   } else mesher.crown(leaf, x, y * u, z, 0.275 * h * u, 0.39 * h * u, x * z)
 }
 
-export function plantParks(mesher: Mesher, parks: Parks, theme: 0 | 1 | 2, before: 0 | 1 | 2 | null): void {
+export function plantParks(mesher: Mesher, parks: Parks, theme: SkyTheme, before: SkyTheme | null): void {
   const u = UNIT
   for (const { x, y, w, h } of parks.lawns) {
     mesher.prism(finish.garden, footprint(w, h, 0.21 * u), x + w / 2, 0.019 * u, y + h / 2, 0.09 * u, 0.027 * u, true)
@@ -191,14 +208,24 @@ export function plantParks(mesher: Mesher, parks: Parks, theme: 0 | 1 | 2, befor
     mesher.box(finish.timber, x, 0.23 * u, z - 0.1 * u, 0.6 * u, 0.2 * u, 0.04 * u)
     for (const leg of [-1, 1]) mesher.box(finish.metal, x + leg * 0.22 * u, 0.11 * u, z, 0.06 * u, 0.12 * u, 0.18 * u)
   }
-  const pixel = theme === 2, was = before === 2
-  // A change between leafy and pixel trees keeps both until the wave passed.
-  const both = before !== null && pixel !== was
+  // Use a tree's reserved footprint, never a model object or a wire label.
+  const back = parks.trees.reduce<Tree | undefined>((best, tree) =>
+    tree.size >= 1.1 && (!best || tree.x + tree.z < best.x + best.z) ? tree : best, undefined)
+  const plantAll = (which: SkyTheme) => {
+    for (const tree of parks.trees) {
+      if (which >= 3 && tree === back) {
+        const scale = .53 * u
+        landmark(which, 0, 0, (shape, paint, x, y, z) =>
+          mesher.ornament(finish[paint], shape, back.x + x * scale, y * scale + .06 * u, back.z + z * scale, scale))
+      } else plant(mesher, tree, which)
+    }
+  }
+  const both = before !== null && (before >= 2 || theme >= 2)
   mesher.swap = both ? 1 : 0
-  for (const tree of parks.trees) plant(mesher, tree, pixel)
+  plantAll(theme)
   if (both) {
     mesher.swap = 2
-    for (const tree of parks.trees) plant(mesher, tree, was)
+    plantAll(before)
   }
   mesher.swap = 0
 }

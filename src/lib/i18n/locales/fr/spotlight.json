@@ -58,7 +58,7 @@
       "scope": "Portée",
       "status": "Statut",
       "domain": "Domaine",
-      "tags": "Étiquettes",
+      "tags": "Tags",
       "appearsIn": "Présent dans",
       "connections": "Connexions",
       "from": "De",
@@ -109,14 +109,14 @@
     },
     "tips": {
       "kind": "Un seul genre de résultat : system, app, store, component, actor, group, diagram, flow, adr, connection ou page (genre: et les noms français fonctionnent aussi). kind:object désigne tout objet C4 ; les valeurs s’abrègent (kind:sys) ou se combinent (kind:app,store).",
-      "tag": "Les objets et connexions qui portent une étiquette (étiquette: fonctionne aussi). Tapez tag: pour choisir parmi les étiquettes de ce paysage.",
+      "tag": "Les objets et connexions qui portent un tag (étiquette: fonctionne aussi). Tapez tag: pour choisir parmi les tags de ce paysage.",
       "tech": "Tout ce qui utilise une technologie, d’après son nom : tech:postgres trouve PostgreSQL.",
       "in": "Les objets, groupes, connexions et flux placés sur un diagramme dont le nom correspond (dans: fonctionne aussi).",
       "status": "Les objets par statut (live, draft, down, unstable) ou les décisions par statut (in-progress, approved, rejected). statut: fonctionne aussi.",
       "phrase": "Les guillemets gardent les mots ensemble et dans l’ordre.",
       "exclude": "Un signe moins retire des résultats : -legacy masque tout ce qui mentionne legacy. NOT legacy fait de même.",
       "or": "OR (en majuscules) accepte l’un ou l’autre. Sans lui, tous les mots doivent correspondre.",
-      "has": "Seulement les résultats qui ont une description, un diagramme, une technologie ou une étiquette.",
+      "has": "Seulement les résultats qui ont une description, un diagramme, une technologie ou un tag.",
       "from": "Les connexions par extrémité (de: et vers: fonctionnent aussi). Combinez from: et to: pour trouver un lien précis."
     },
     "commands": {
