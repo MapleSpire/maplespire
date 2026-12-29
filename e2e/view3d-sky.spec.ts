@@ -148,9 +148,49 @@ test('a building opens under the pointer and shows its note, then closes', async
   await expect(page.locator('.sky-tag')).toHaveAttribute('data-shown', 'false')
 })
 
+test('a multiline cable caption appears once on hover, including over its plate', async ({ page }) => {
+  await openSky(page, 'caption', true)
+  const caption = 'Screenings\n(weekly)'
+  const { empty } = await places(page)
+  // Imported connections have no stable order. Pick a reachable cable, then
+  // aim at its actual wire and plate again after editing changes the layout.
+  const target = (kind: 'connection' | 'connLabel', id?: string) => page.evaluate(({ kind, id }) => {
+    const scene = window.__scene3d!
+    const paths = kind === 'connection'
+      ? scene.connLabelStates().map(l => ({ id: l.connId, points: l.wire }))
+      : scene.connLabelWireInfo().map(l => ({ id: l.connId, points: [l.centre] }))
+    for (const path of paths) {
+      if (id && path.id !== id) continue
+      for (const { x, y } of scene.projectWorld(path.points)) {
+        if (!document.elementFromPoint(x, y)?.closest('[data-testid="canvas-3d"]')) continue
+        const hit = scene.pickAt(x, y)
+        if (hit?.id === path.id && hit.kind === kind) return { x, y, id: path.id }
+      }
+    }
+    return null
+  }, { kind, id })
+  const cable = await target('connection')
+  if (!cable) throw new Error('no exposed cable')
+  await page.mouse.click(cable.x, cable.y)
+  await page.getByTestId('connection-label').fill(caption)
+  const label = () => page.evaluate(id => window.__scene3d!.connLabelStates().find(l => l.connId === id), cable.id)
+  await expect.poll(label).toMatchObject({ selected: true, drawn: true, shown: caption, textNow: caption })
+  await page.mouse.click(...empty)
+  await expect.poll(label).toMatchObject({ selected: false, hovered: false })
+  for (const kind of ['connection', 'connLabel'] as const) {
+    const point = await target(kind, cable.id)
+    if (!point) throw new Error('no exposed ' + kind)
+    await page.mouse.move(point.x, point.y)
+    await expect.poll(label).toMatchObject({ hovered: true, drawn: true, textNow: caption })
+    await page.waitForTimeout(450) // allow the delayed screen-space tooltip to appear
+    await expect(page.getByTestId('board-name')).toHaveCount(0)
+  }
+})
+
 test('a selection keeps one 3D signal per cable, in the style of the diagram', async ({ page }) => {
   await openSky(page, 'signals')
   const flow = () => page.evaluate(() => window.__scene3d!.flowInfo())
+  expect((await flow()).units).toBe(0)
   const source = await page.evaluate(() => {
     const board = new Set(window.__scene3d!.connectionIds())
     const out = window.__modelStore!.getState().connections.filter((c) => board.has(c.id))
@@ -168,6 +208,7 @@ test('a selection keeps one 3D signal per cable, in the style of the diagram', a
       await expect.poll(async () => (await flow()).phase).not.toBe(phase)
     }
     await page.evaluate(() => window.__modelStore!.getState().clearSelection())
+    await expect.poll(async () => (await flow()).units).toBe(0)
   }
 })
 

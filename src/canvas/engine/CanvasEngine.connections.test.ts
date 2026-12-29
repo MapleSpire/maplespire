@@ -129,6 +129,66 @@ const overlap = (a: DOMRectInit, b: DOMRectInit) =>
   a.x! < b.x! + b.width! && b.x! < a.x! + a.width! && a.y! < b.y! + b.height! && b.y! < a.y! + a.height!
 const middle = (r: { x: number; y: number; width: number; height: number }) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 })
 
+describe('the diagram action in a shape corner', () => {
+  it.each([
+    ['studio', 17], ['default', 16], ['slate', 14], ['eightbit', 12],
+  ] as const)('clears the %s border and keeps the click target on the icon', (id, inset) => {
+    vi.stubGlobal('Path2D', class {})
+    const obj = shape('external', 100, 100, { type: 'system', scope: 'external' })
+    const { engine, paint, inside, mouse } = engineWith([obj], [])
+    engine.setSkin(builtinThemes.find(t => t.light.id === id)!.dark)
+    const state = engine as unknown as {
+      renderExpandIcon: (...args: unknown[]) => void
+      renderPlusIcon: (...args: unknown[]) => void
+      callbacks: { onExpandClick: (...args: unknown[]) => void }
+    }
+    const expand = vi.spyOn(state, 'renderExpandIcon')
+    const plus = vi.spyOn(state, 'renderPlusIcon')
+    const click = vi.spyOn(state.callbacks, 'onExpandClick')
+    const x = 260 - inset
+    const y = 100 + inset
+    inside.onMouseMove(mouse('mousemove', x, y))
+    paint()
+    expect(plus.mock.calls[0]?.slice(1, 4)).toEqual([x, y, 10])
+    engine.setRelatedDiagramObjectIds(new Set([obj.id]))
+    paint()
+    expect(expand.mock.calls[0]?.slice(1, 4)).toEqual([x, y, 10])
+    inside.onMouseDown(mouse('mousedown', x, y + 9))
+    expect(click).toHaveBeenCalledWith(obj.id, expect.any(Number), expect.any(Number))
+    engine.destroy()
+  })
+})
+
+describe('connection motion', () => {
+  it.each(builtinThemes.map(t => [t.light.id, t.dark] as const))(
+    '%s animates only a selected connection or a selected shape’s outgoing connections', (_id, skin) => {
+      const { engine, paint } = engineWith(
+        [shape('a', 100, 100), shape('b', 500, 100), shape('c', 900, 100)],
+        [wire('ab', 'a', 'b'), wire('bc', 'b', 'c')],
+      )
+      engine.setSkin(skin)
+      const dots = () => paint().filter(o => o.op === 'arc' && o.args[2] === 2.5)
+        .map(o => Number(o.args[0]) < 580 ? 'ab' : 'bc')
+      expect(dots()).toEqual([])
+      engine.setSelectedItems([{ type: 'object', id: 'b' }])
+      expect(dots()).toEqual(['bc'])
+      engine.setSelectedItems([{ type: 'connection', id: 'ab' }])
+      expect(dots()).toEqual(['ab'])
+      engine.setConnectionAnimationsEnabled(false)
+      expect(dots()).toEqual([])
+      engine.setConnectionAnimationsEnabled(true)
+      const state = engine as unknown as { reduceMotion: { matches: boolean }; animEffects: unknown[] }
+      state.reduceMotion = { matches: true }
+      expect(dots()).toEqual([])
+      state.reduceMotion.matches = false
+      engine.setSelectedItems([])
+      expect(dots()).toEqual([])
+      expect(state.animEffects).toHaveLength(0)
+      engine.destroy()
+    },
+  )
+})
+
 describe('connections between the same two shapes', () => {
   const shapes = [shape('a', 100, 100), shape('b', 500, 100)]
 

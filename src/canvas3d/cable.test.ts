@@ -119,7 +119,7 @@ describe('physical connections', () => {
 
   it.each([1, 30, 40, 88, 180, 500])('has finite indexed geometry and a shared clock at gap %i', gap => {
     const o = options(gap)
-    const { mesh } = buildCable({ ...o, lit: false })!
+    const { mesh } = buildCable({ ...o, lit: false, highlighted: true })!
     const g = mesh.geometry
     expect(g.groups).toHaveLength(0)
     expect(g.index!.count % 3).toBe(0)
@@ -128,6 +128,15 @@ describe('physical connections', () => {
     expect(mesh.material.uniforms.uClock).toBe(o.clock)
     expect(Math.min(...g.attributes.uv.array.filter((_, i) => i % 2 === 0))).toBeLessThanOrEqual(0)
     expect(Math.max(...g.attributes.uv.array.filter((_, i) => i % 2 === 0))).toBeGreaterThanOrEqual(gap)
+  })
+
+  it('keeps an unselected cable still while a neighbour shares the moving clock', () => {
+    const o = options()
+    const idle = buildCable(o)!.mesh.material.uniforms.uClock
+    const active = buildCable({ ...o, highlighted: true })!.mesh.material.uniforms.uClock
+    o.clock.value = 23
+    expect(idle.value).toBe(-1)
+    expect(active.value).toBe(23)
   })
 
   it('rounds both Studio fittings and tilts their brass bevels away from each wall', () => {

@@ -132,10 +132,18 @@ test.describe('3D lit profile (Slate)', () => {
 
     const before = await page.evaluate(() => window.__scene3d!.connLayerInfo())
     expect(before.cables, 'both imported relationships are cables by default').toBe(2)
+    await page.waitForFunction((t) => window.__scene3d!.connLayerInfo().sceneSeconds > t, before.sceneSeconds)
+    expect(await page.evaluate(() => window.__scene3d!.connLayerInfo().signalSeconds)).toBe(before.signalSeconds)
+    await page.evaluate(() => window.__modelStore!.getState().selectConnection(window.__scene3d!.connectionIds()[0]))
     await page.waitForFunction(({ signalSeconds, sceneSeconds }) => {
       const live = window.__scene3d!.connLayerInfo()
       return live.signalSeconds > signalSeconds && live.sceneSeconds > sceneSeconds
     }, before)
+    await page.evaluate(() => window.__modelStore!.getState().clearSelection())
+    await page.waitForFunction(() => {
+      const scene = window.__scene3d!
+      return scene.flowInfo().units === 0 && !scene.isCameraAnimating()
+    })
     await page.getByTestId('camera-motion').click()
     await expect(page.getByTestId('camera-motion')).toHaveAttribute('aria-pressed', 'false')
     // Pausing both clocks returns the renderer to its on-demand path. The
@@ -146,8 +154,8 @@ test.describe('3D lit profile (Slate)', () => {
       await page.waitForTimeout(ms)
       return (await page.evaluate(() => window.__scene3d!.rendererInfo().frame)) - before
     }
-    await expect.poll(() => drawnIn(600), { message: 'the scene comes to rest', timeout: 15000 }).toBe(0)
-    expect(await drawnIn(1100), 'no render churn while nothing animates').toBe(0)
+    // Require one uninterrupted idle window, including the tail of deselection.
+    await expect.poll(() => drawnIn(1700), { message: 'no render churn while nothing animates', timeout: 15000 }).toBe(0)
 
     // Luminance ORDERING (robust to lighting tweaks — no exact hex under tone
     // mapping): some board pixel hugging a card must sit in that card's shadow

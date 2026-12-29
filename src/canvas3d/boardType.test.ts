@@ -13,11 +13,38 @@
 // GNU Affero General Public License for more details.
 
 import { describe, expect, it } from 'vitest'
-import { boardCaption, fitTitle, titleTransform } from './boardType'
+import { boardCaption, connLabelPlate, fitTitle, titleTransform } from './boardType'
 
 const measure = (value: string, em: number) => Array.from(value).length * em * .5
-it('measures pasted cable captions as one line', () => {
-  expect(boardCaption('  dépose/consulte\r\n  le\tpermis \n')).toBe('dépose/consulte le permis')
+it('keeps explicit breaks in cable captions without changing title layout', () => {
+  const pasted = '  réserve\r\n  un\tbillet \n'
+  expect(boardCaption(pasted)).toBe('réserve\nun billet')
+  expect(boardCaption('A\r\rB')).toBe('A\n\nB')
+  expect(boardCaption(' \r\n ')).toBe('')
+  expect(fitTitle(pasted, 200, 65, measure).text).toBe('réserve un billet')
+})
+
+it('wraps long cable captions without losing a word or splitting a grapheme', () => {
+  const sentence = 'Confirme la réservation et envoie les billets pour la prochaine séance'
+  const lines = boardCaption(sentence).split('\n')
+  expect(lines.length).toBeGreaterThan(1)
+  expect(lines.join(' ')).toBe(sentence)
+  const id = 'e\u0301'.repeat(64)
+  const label = boardCaption(id)
+  expect(label).toContain('\n')
+  expect(label.replaceAll('\n', '')).toBe(id)
+  expect(label).not.toContain('\n\u0301')
+})
+
+it.each([13, 10.5])('fits the widest line and every row of a %s px caption', size => {
+  const wide = 'Publishes the screening schedule'
+  const first = connLabelPlate(wide, size)
+  const second = connLabelPlate(wide + '\n(weekly)', size)
+  expect(second.w).toBe(first.w)
+  expect(first.h).toBe(size === 13 ? 21 : 17)
+  expect(second.h).toBe(size === 13 ? 37 : 30)
+  expect(connLabelPlate('a\n\n' + wide, size).h).toBe(size === 13 ? 52 : 42)
+  expect(connLabelPlate('a\n' + wide, size)).toEqual(second)
 })
 
 describe('3D name layout', () => {
