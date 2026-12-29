@@ -1,0 +1,498 @@
+{
+  "format": "maplespire-model",
+  "version": 3,
+  "landscape": "Box Office",
+  "scope": "landscape",
+  "domains": [],
+  "objects": [
+    {
+      "id": "boxoffice-system",
+      "type": "system",
+      "name": "Box Office",
+      "description": "Online ticketing",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "size": {
+        "width": 205,
+        "height": 136
+      },
+      "tagAssignments": {},
+      "tagOrder": [],
+      "links": [],
+      "scope": "internal",
+      "status": "live",
+      "properties": {}
+    },
+    {
+      "id": "boxoffice-web",
+      "type": "app",
+      "name": "Web shop",
+      "description": "Choose a seat",
+      "icon": "React",
+      "parentId": "boxoffice-system",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "size": {
+        "width": 205,
+        "height": 136
+      },
+      "tagAssignments": {},
+      "tagOrder": [],
+      "links": [],
+      "scope": "internal",
+      "status": "live",
+      "properties": {},
+      "technologyUsages": {
+        "tu_boxoffice-web_0_react": {
+          "id": "tu_boxoffice-web_0_react",
+          "technologyId": "tech_seed_react",
+          "catalogRevision": 2,
+          "role": "framework",
+          "snapshot": {
+            "schemaVersion": 1,
+            "name": "React",
+            "recommendedShapeTypes": [
+              "app",
+              "component"
+            ],
+            "defaultRole": "framework"
+          }
+        }
+      }
+    },
+    {
+      "id": "boxoffice-mobile",
+      "type": "app",
+      "name": "Mobile app",
+      "description": "Book on the go",
+      "icon": "Flutter",
+      "parentId": "boxoffice-system",
+      "position": {
+        "x": 0,
+        "y": 304
+      },
+      "size": {
+        "width": 205,
+        "height": 136
+      },
+      "tagAssignments": {},
+      "tagOrder": [],
+      "links": [],
+      "scope": "internal",
+      "status": "live",
+      "properties": {},
+      "technologyUsages": {
+        "tu_boxoffice-mobile_0_flutter": {
+          "id": "tu_boxoffice-mobile_0_flutter",
+          "technologyId": "tech_seed_flutter",
+          "catalogRevision": 2,
+          "role": "other",
+          "snapshot": {
+            "schemaVersion": 1,
+            "name": "Flutter",
+            "recommendedShapeTypes": [
+              "system",
+              "app",
+              "store",
+              "component",
+              "group"
+            ],
+            "defaultRole": "other"
+          }
+        }
+      }
+    },
+    {
+      "id": "boxoffice-booking",
+      "type": "app",
+      "name": "Booking API",
+      "description": "Ticket sales",
+      "icon": "Node.js",
+      "parentId": "boxoffice-system",
+      "position": {
+        "x": 394,
+        "y": 152
+      },
+      "size": {
+        "width": 205,
+        "height": 136
+      },
+      "tagAssignments": {},
+      "tagOrder": [],
+      "links": [],
+      "scope": "internal",
+      "status": "live",
+      "properties": {},
+      "technologyUsages": {
+        "tu_boxoffice-booking_0_nodejs": {
+          "id": "tu_boxoffice-booking_0_nodejs",
+          "technologyId": "tech_seed_nodejs",
+          "catalogRevision": 2,
+          "role": "runtime",
+          "snapshot": {
+            "schemaVersion": 1,
+            "name": "Node.js",
+            "recommendedShapeTypes": [
+              "app",
+              "component"
+            ],
+            "defaultRole": "runtime"
+          }
+        }
+      }
+    },
+    {
+      "id": "boxoffice-pay",
+      "type": "system",
+      "name": "Stripe",
+      "description": "Card payments",
+      "icon": "Stripe",
+      "position": {
+        "x": 788,
+        "y": 0
+      },
+      "size": {
+        "width": 205,
+        "height": 136
+      },
+      "tagAssignments": {},
+      "tagOrder": [],
+      "links": [],
+      "scope": "external",
+      "status": "live",
+      "properties": {}
+    },
+    {
+      "id": "boxoffice-tickets",
+      "type": "store",
+      "name": "Tickets",
+      "description": "Seats and bookings",
+      "icon": "PostgreSQL",
+      "parentId": "boxoffice-system",
+      "position": {
+        "x": 788,
+        "y": 304
+      },
+      "size": {
+        "width": 205,
+        "height": 136
+      },
+      "tagAssignments": {},
+      "tagOrder": [],
+      "links": [],
+      "scope": "internal",
+      "status": "live",
+      "properties": {},
+      "technologyUsages": {
+        "tu_boxoffice-tickets_0_postgresql": {
+          "id": "tu_boxoffice-tickets_0_postgresql",
+          "technologyId": "tech_seed_postgresql",
+          "catalogRevision": 2,
+          "role": "database",
+          "snapshot": {
+            "schemaVersion": 1,
+            "name": "PostgreSQL",
+            "recommendedShapeTypes": [
+              "store"
+            ],
+            "defaultRole": "database"
+          }
+        }
+      }
+    },
+    {
+      "id": "boxoffice-scanner",
+      "type": "app",
+      "name": "Gate scanner",
+      "description": "Read a QR code",
+      "icon": "Android",
+      "parentId": "boxoffice-system",
+      "position": {
+        "x": 0,
+        "y": 152
+      },
+      "size": {
+        "width": 205,
+        "height": 136
+      },
+      "tagAssignments": {},
+      "tagOrder": [],
+      "links": [],
+      "scope": "internal",
+      "status": "live",
+      "properties": {},
+      "technologyUsages": {
+        "tu_boxoffice-scanner_0_android": {
+          "id": "tu_boxoffice-scanner_0_android",
+          "technologyId": "tech_seed_android",
+          "catalogRevision": 2,
+          "role": "other",
+          "snapshot": {
+            "schemaVersion": 1,
+            "name": "Android",
+            "recommendedShapeTypes": [
+              "system",
+              "app",
+              "store",
+              "component",
+              "group"
+            ],
+            "defaultRole": "other"
+          }
+        }
+      }
+    },
+    {
+      "id": "boxoffice-entry",
+      "type": "app",
+      "name": "Entry API",
+      "description": "Validate a ticket",
+      "icon": "Go",
+      "parentId": "boxoffice-system",
+      "position": {
+        "x": 394,
+        "y": 152
+      },
+      "size": {
+        "width": 205,
+        "height": 136
+      },
+      "tagAssignments": {},
+      "tagOrder": [],
+      "links": [],
+      "scope": "internal",
+      "status": "live",
+      "properties": {},
+      "technologyUsages": {
+        "tu_boxoffice-entry_0_go": {
+          "id": "tu_boxoffice-entry_0_go",
+          "technologyId": "tech_seed_go",
+          "catalogRevision": 2,
+          "role": "language",
+          "snapshot": {
+            "schemaVersion": 1,
+            "name": "Go",
+            "recommendedShapeTypes": [
+              "app",
+              "component"
+            ],
+            "defaultRole": "language"
+          }
+        }
+      }
+    }
+  ],
+  "connections": [
+    {
+      "id": "boxoffice-web-booking",
+      "fromId": "boxoffice-web",
+      "toId": "boxoffice-booking",
+      "label": "Books seats",
+      "type": "solid"
+    },
+    {
+      "id": "boxoffice-mobile-booking",
+      "fromId": "boxoffice-mobile",
+      "toId": "boxoffice-booking",
+      "label": "Buys tickets",
+      "type": "solid"
+    },
+    {
+      "id": "boxoffice-booking-pay",
+      "fromId": "boxoffice-booking",
+      "toId": "boxoffice-pay",
+      "label": "Charges card",
+      "type": "solid"
+    },
+    {
+      "id": "boxoffice-booking-tickets",
+      "fromId": "boxoffice-booking",
+      "toId": "boxoffice-tickets",
+      "label": "Saves tickets",
+      "type": "solid"
+    },
+    {
+      "id": "boxoffice-scanner-entry",
+      "fromId": "boxoffice-scanner",
+      "toId": "boxoffice-entry",
+      "label": "Sends code",
+      "type": "solid"
+    },
+    {
+      "id": "boxoffice-entry-tickets",
+      "fromId": "boxoffice-entry",
+      "toId": "boxoffice-tickets",
+      "label": "Marks used",
+      "type": "solid"
+    }
+  ],
+  "groups": [],
+  "tags": [],
+  "flows": [
+    {
+      "id": "boxoffice-sale",
+      "name": "Buy a ticket",
+      "diagramId": "boxoffice-sales-view",
+      "steps": [
+        {
+          "id": "boxoffice-step-0",
+          "order": 1,
+          "type": "message",
+          "fromObjectId": "boxoffice-web",
+          "toObjectId": "boxoffice-booking",
+          "connectionId": "boxoffice-web-booking",
+          "title": "Choose a seat",
+          "description": "The web shop sends the seat number to the booking API."
+        },
+        {
+          "id": "boxoffice-step-1",
+          "order": 2,
+          "type": "message",
+          "fromObjectId": "boxoffice-booking",
+          "toObjectId": "boxoffice-pay",
+          "connectionId": "boxoffice-booking-pay",
+          "title": "Take payment",
+          "description": "Stripe charges the customer for the selected seat."
+        },
+        {
+          "id": "boxoffice-step-2",
+          "order": 3,
+          "type": "message",
+          "fromObjectId": "boxoffice-booking",
+          "toObjectId": "boxoffice-tickets",
+          "connectionId": "boxoffice-booking-tickets",
+          "title": "Issue the ticket",
+          "description": "After payment succeeds, the booking API saves the ticket for the gate scanner."
+        }
+      ]
+    }
+  ],
+  "diagrams": [
+    {
+      "id": "boxoffice-sales-view",
+      "name": "Ticket sales",
+      "type": "container",
+      "parentObjectId": "boxoffice-system",
+      "skinId": "studio",
+      "objectIds": [
+        "boxoffice-web",
+        "boxoffice-mobile",
+        "boxoffice-booking",
+        "boxoffice-pay",
+        "boxoffice-tickets"
+      ],
+      "connectionIds": [
+        "boxoffice-web-booking",
+        "boxoffice-mobile-booking",
+        "boxoffice-booking-pay",
+        "boxoffice-booking-tickets"
+      ],
+      "groupIds": [],
+      "layouts": {
+        "boxoffice-web": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "size": {
+            "width": 205,
+            "height": 136
+          }
+        },
+        "boxoffice-mobile": {
+          "position": {
+            "x": 0,
+            "y": 304
+          },
+          "size": {
+            "width": 205,
+            "height": 136
+          }
+        },
+        "boxoffice-booking": {
+          "position": {
+            "x": 394,
+            "y": 152
+          },
+          "size": {
+            "width": 205,
+            "height": 136
+          }
+        },
+        "boxoffice-pay": {
+          "position": {
+            "x": 788,
+            "y": 0
+          },
+          "size": {
+            "width": 205,
+            "height": 136
+          }
+        },
+        "boxoffice-tickets": {
+          "position": {
+            "x": 788,
+            "y": 304
+          },
+          "size": {
+            "width": 205,
+            "height": 136
+          }
+        }
+      }
+    },
+    {
+      "id": "boxoffice-entry-view",
+      "name": "At the door",
+      "type": "container",
+      "parentObjectId": "boxoffice-system",
+      "skinId": "studio",
+      "objectIds": [
+        "boxoffice-scanner",
+        "boxoffice-entry",
+        "boxoffice-tickets"
+      ],
+      "connectionIds": [
+        "boxoffice-scanner-entry",
+        "boxoffice-entry-tickets"
+      ],
+      "groupIds": [],
+      "layouts": {
+        "boxoffice-tickets": {
+          "position": {
+            "x": 788,
+            "y": 152
+          },
+          "size": {
+            "width": 205,
+            "height": 136
+          }
+        },
+        "boxoffice-scanner": {
+          "position": {
+            "x": 0,
+            "y": 152
+          },
+          "size": {
+            "width": 205,
+            "height": 136
+          }
+        },
+        "boxoffice-entry": {
+          "position": {
+            "x": 394,
+            "y": 152
+          },
+          "size": {
+            "width": 205,
+            "height": 136
+          }
+        }
+      }
+    }
+  ]
+}

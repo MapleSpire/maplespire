@@ -1,198 +1,170 @@
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="public/brand/maplespire-mark-dark.svg">
+    <img src="public/brand/maplespire-mark.svg" width="29" alt="">
+  </picture>
+  MapleSpire
+</h1>
+
 <p align="center">
-  <img src="public/brand/maplespire-logo.svg" alt="MapleSpire" width="280">
+  <strong>One C4 model for every architecture diagram.</strong><br>
+  Rename a service once. Every diagram that uses it picks up the change.
 </p>
 
 <p align="center">
-  <strong>Architecture clarity that moves teams forward.</strong><br>
-  Collaborative C4 modelling and diagramming — one trusted model instead of scattered drawings.
+  <a href="https://app.maplespire.ca/"><strong>Try the demo</strong></a> ·
+  <a href="#try-box-office">Sample model</a> ·
+  <a href="#quick-start">Quick start</a>
 </p>
 
 <p align="center">
-  <a href="https://maplespire.ca">Website</a> ·
-  <a href="https://www.youtube.com/watch?v=ZCAHP50Zly8">Video tour</a> ·
-  <a href="docs/getting-started.md">Get started</a> ·
-  <a href="docs/running-locally.md">Develop locally</a> ·
-  <a href="#sponsors">Sponsors</a> ·
-  <a href="#governance">Governance</a> ·
-  <a href="#license">License</a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-c4-dark.webp">
+    <img src="docs/screenshots/box-office-c4.webp" alt="Ticket sales in the 2D editor. The web shop and mobile app call Booking API, which charges a card through Stripe and writes to Tickets." width="100%">
+  </picture>
+  <br><sub>Ticket sales in 2D · C4 Model theme preview · <a href="#compare-diagram-themes">See other themes</a></sub>
 </p>
+
+## Try Box Office
+
+A customer buys a ticket online. A scanner checks it at the door.
+**Which services use the ticket database?** Find out with two diagrams
+that share a single data store.
+
+1. Open [`box-office.json`](docs/examples/box-office.json) and choose **Download raw file**.
+2. In the [demo](https://app.maplespire.ca/) or your [local instance](#quick-start), open a diagram and select **Add → Import diagram → JSON model**.
+3. Upload the file, select **Parse & preview**, then **New landscape → Create landscape & import**.
+
+Open **Ticket sales** and select **Flows → Buy a ticket → Play flow**. Step through
+seat selection, payment and ticket creation.
+
+### Follow a sale in 3D
+
+Switch to **3D** and follow the two cables out of **Booking API**.
+**Charges card** leads to Stripe. **Saves tickets** leads to the database.
 
 <p align="center">
-  <img src="docs/screenshots/tour-00-cover.jpg" alt="One living C4 model for every architecture diagram: the same FoodDash container diagram in the 2D editor and as a 3D city" width="900">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-c4-overview-dark.webp">
+    <img src="docs/screenshots/box-office-c4-overview.webp" alt="All five objects in the C4 sales diagram, with descriptions and types on their roofs. Web shop and Mobile app connect to Booking API, which calls Stripe and saves tickets in the Tickets data store." width="100%">
+  </picture>
+  <br><sub>C4 Model preview · Names, descriptions and types in the full diagram</sub>
 </p>
 
-## Watch the 2½-minute tour
+Now open **Dependencies** and pick **Tickets**. Both **Booking API** and **Entry API**
+use it. Rename **Tickets** to **Ticket ledger** in one diagram and open **At the door**
+to see the new name there too.
+
+<details>
+<summary><strong>See the payment step in the editor</strong></summary>
 
 <p align="center">
-  <a href="https://www.youtube.com/watch?v=ZCAHP50Zly8"><img src="docs/screenshots/youtube-tour.jpg" alt="Watch the MapleSpire product tour on YouTube" width="640"></a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-c4-flow-dark.webp">
+    <img src="docs/screenshots/box-office-c4-flow.webp" alt="Step two of Buy a ticket. The Flows panel explains the payment while the editor highlights the connection from Booking API to Stripe." width="100%">
+  </picture>
 </p>
 
-<p align="center">
-  From a system description to a living C4 model: AI, connected views, offline editing, decision records,
-  drafts, live collaboration, MCP and 3D.<br>
-  Audio and captions in 11 languages: pick yours in the player's settings.
-  More on the <a href="https://www.youtube.com/@MapleSpire">MapleSpire YouTube channel</a>.
-</p>
+</details>
 
----
+[Watch the 2½-minute tour](https://www.youtube.com/watch?v=ZCAHP50Zly8) with audio
+and captions in 11 languages, or explore the [MapleSpire channel](https://www.youtube.com/@MapleSpire).
 
-## Why MapleSpire
+## Compare diagram themes
 
-Architecture diagrams rot. They live in slides and wikis, each one a slightly
-different copy of the truth, and nobody knows which one is current.
+Switch themes and keep the same five objects and four connections.
+Here’s **Ticket sales** in 2D and 3D with three more themes.
 
-MapleSpire keeps **one model** of your systems — people, software systems,
-containers, components and the relationships between them — and every diagram
-is a **view** of that model. Rename a service once and every diagram, table and
-export follows. Move between levels of detail with a click, see who depends on
-what, and keep the decisions that shaped it right next to it.
+| Studio | Sketch | 8-Bit Retro |
+| :---: | :---: | :---: |
+| <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-studio-2d-dark.webp"> <img src="docs/screenshots/box-office-studio-2d.webp" alt="Ticket sales in 2D with the Studio theme." width="100%"> </picture> | <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-sketch-2d-dark.webp"> <img src="docs/screenshots/box-office-sketch-2d.webp" alt="Ticket sales in 2D with the Sketch theme." width="100%"> </picture> | <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-retro-2d-dark.webp"> <img src="docs/screenshots/box-office-retro-2d.webp" alt="Ticket sales in 2D with the 8-Bit Retro theme." width="100%"> </picture> |
+| <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-studio-3d-dark.webp"> <img src="docs/screenshots/box-office-studio-3d.webp" alt="Ticket sales in 3D with the Studio theme." width="100%"> </picture> | <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-sketch-3d-dark.webp"> <img src="docs/screenshots/box-office-sketch-3d.webp" alt="Ticket sales in 3D with the Sketch theme." width="100%"> </picture> | <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/box-office-retro-3d-dark.webp"> <img src="docs/screenshots/box-office-retro-3d.webp" alt="Ticket sales in 3D with the 8-Bit Retro theme." width="100%"> </picture> |
 
-## What you can do with it
+[Create your own theme](docs/creating-theme-plugins.md) with the Theme SDK.
 
-**Model, not just draw**
-- C4 modelling: System Context → Container → Component, with drill-down between levels
-- A fast canvas editor with automatic layout (ELK) and readable edge routing
-- Model Objects, Connections and Dependencies pages: the whole model as searchable tables
-- Any diagram, and the read-only Model Viewer, in 2D or as an interactive **3D** board; themes bring their own 3D scenery
+## Work with your own architecture
 
-**Work together**
-- Real-time collaboration on the same diagram, with presence and comments
-- **Offline-first**: keep working when the server is down; changes sync back when it returns (Automerge CRDT)
-- Drafts: fork the model, propose changes, review a three-way diff, then merge
-- Architecture Decision Records linked to the elements they affect
+- **Zoom into a system.** Start with a C4 context diagram and drill into containers and components, or expand a linked diagram in place. Use automatic layout, then route a connection differently in each diagram.
+- **Present in 3D.** Choose a diagram theme, switch between Tilt and Iso, and adjust lighting and motion. Use flat lines or 3D cables to show connections.
+- **Find the impact of a change.** Search **Model objects** and **Model connections**, follow incoming and outgoing dependencies, or filter the diagram by technology, team or tag.
+- **Review a proposal.** Edit together with live cursors and comments, or start a draft, compare changes and resolve conflicts before merging. Link an architecture decision record to the services it affects.
+- **Keep working offline.** Edit diagrams already available on your device. MapleSpire syncs your changes when the server is reachable again.
+- **Share a walkthrough.** Send an interactive read-only link, pin it to a version or let it follow the latest changes. Export a 3D camera view as PNG, a diagram as SVG or a model summary as Markdown, HTML or PDF.
 
-**Govern and share**
-- Organisations, teams and role-based access control; single sign-on with Google and Microsoft Entra ID
-- Tags, technology catalogue with icons, reference-integrity checks
-- Interactive read-only share links (public, organisation or email-domain audience), pinned to a version if you want
-- Import from **Structurizr DSL**; export to JSON, CSV, PDF, Markdown, HTML, Structurizr, Mermaid, SVG and PNG
+### Bring your existing tools
 
-**Extend it**
-- AI assistant with your own provider key (OpenAI, Anthropic, Google, OpenAI-compatible, LM Studio) and an **MCP server** so external agents can read and edit the model
-- Theme plugins through a sandboxed Theme SDK
-- English and French interface
+**Structurizr and Git.** Import a Structurizr DSL or JSON workspace. With the
+[server-side parser configured](docs/structurizr-git-sync.md#configuration-du-serveur),
+connect a version to one or more DSL workspaces in **Bitbucket Cloud**.
+Pull changes into the model and send edits such as names, descriptions and tags
+back by pull request or direct commit. Views import once. See
+[what syncs in each direction](docs/structurizr-git-sync.md#ce-qui-est-synchronisé) (in French).
 
-**Run it yourself**
-- Three containers and two commands to try the whole application locally
-- Production add-ons — monitoring, alerting, backup drills, multi-cell sync and cloud deployment kits — documented for [sponsors](#going-further-production-add-ons)
+**AI Assist and MCP.** Ask the assistant to draft a model or a decision record
+using your own provider. Connect external tools through the [MCP server](docs/ai-assist.md)
+or export an **LLMs.txt** summary. Other formats include MapleSpire JSON, CSV,
+Structurizr DSL and JSON, and Mermaid.
 
-## Screenshots
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/tour-02-ai.jpg" alt="The AI assistant panel next to the FoodDash container diagram it generated from a description"></td>
-    <td width="50%"><img src="docs/screenshots/tour-03-model.jpg" alt="Order Service expanded in place: its components inside the container diagram"></td>
-  </tr>
-  <tr>
-    <td><b>AI assistant</b> — describe your system and it builds a real C4 model, with your own provider key.</td>
-    <td><b>One model</b> — every box is a real object: rename it once and every diagram, table and export follows.</td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/tour-04-flows.jpg" alt="A flow playing on the diagram: the steps of a customer placing an order, the active message highlighted"></td>
-    <td><img src="docs/screenshots/tour-05-draft.jpg" alt="Merging a draft: the merge dialog listing the changes before they are applied to the live model"></td>
-  </tr>
-  <tr>
-    <td><b>Flows</b> — step-by-step message sequences, played right on the diagram.</td>
-    <td><b>Drafts</b> — fork the model, review exactly what changed, resolve conflicts, merge.</td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/tour-06-adr.jpg" alt="An architecture decision record drafted by the AI assistant, linked to the elements it affects"></td>
-    <td><img src="docs/screenshots/tour-07-3d.jpg" alt="The FoodDash container diagram as a 3D city: services as buildings, data stores as drums, streets and trees, on a board floating above the clouds"></td>
-  </tr>
-  <tr>
-    <td><b>Decision records</b> — let the AI draft the ADR from your model; the "why" stays linked to the architecture.</td>
-    <td><b>3D board</b> — present any diagram as a living city, aligned with your 2D layout, with decorations.</td>
-  </tr>
-  <tr>
-    <td colspan="2"><img src="docs/screenshots/tour-08-worlds.jpg" alt="The same diagram in 3D under four themes: Neon City, 8-Bit Retro, Street Sketch and C4 Model, above the clouds"></td>
-  </tr>
-  <tr>
-    <td colspan="2"><b>One diagram, many worlds</b> — Neon City, 8-Bit Retro, Street Sketch, C4 Model: pick a theme and the 3D board, its city and its lights follow.</td>
-  </tr>
-</table>
+**Team settings.** Manage organisations, teams, roles, tags and a shared technology
+catalogue. Configure [Google or Microsoft Entra ID sign-in](docs/auth-setup.md).
+The interface is available in English and French.
 
 ## Quick start
+
+You'll need Git, Node.js 20 or newer and Docker with Compose v2.
 
 ```bash
 git clone https://github.com/MapleSpire/maplespire.git
 cd maplespire
-node scripts/init-env.mjs                                # creates .env and generates secrets
-docker compose -f compose.quickstart.yml up -d --build   # PostgreSQL + API + web
+node scripts/init-env.mjs
 ```
 
-Open **http://localhost:8088** and create your account. The step-by-step guide —
-first administrator, confirming your email, settings and troubleshooting — is
-**[docs/getting-started.md](docs/getting-started.md)**.
+Set `PLATFORM_ADMIN_BOOTSTRAP_EMAIL` in the generated `.env` to the email
+address you'll use for the first administrator. Then start the stack.
 
-To work on the code with hot reload (no Docker needed):
+```bash
+docker compose -f compose.quickstart.yml up -d --build
+```
+
+Open [localhost:8088](http://localhost:8088), register with that address and
+[confirm your email in the local outbox](docs/getting-started.md#4-create-your-account).
+The [setup guide](docs/getting-started.md) covers settings, updates and troubleshooting.
+
+<details>
+<summary><strong>Develop locally with hot reload</strong></summary>
 
 ```bash
 npm install
 cd server && npm install && cd ..
-npm run dev:local        # embedded Postgres + API + Vite on http://localhost:5173
+npm run dev:local
 ```
 
-See [docs/running-locally.md](docs/running-locally.md).
+This starts embedded PostgreSQL, the API and Vite at [localhost:5173](http://localhost:5173).
+See [Running locally](docs/running-locally.md).
+
+</details>
 
 ## How it works
 
-```
- Browser (React + canvas, IndexedDB)
-     │  offline edits kept locally, synced when the server is reachable
-     ▼
-   nginx ── REST + Automerge WebSocket ──►  API (Node)  ──►  PostgreSQL
-                                                              Automerge documents (source of truth)
-                                                              + rebuildable read model
-```
+The [React client](src/) keeps local data in IndexedDB. The [Node server](server/)
+syncs Automerge documents over WebSockets and serves queries over HTTP.
+PostgreSQL stores the authoritative documents and a read model that can be rebuilt from them.
 
-- **Automerge documents are authoritative**; the PostgreSQL read model is a
-  cache that can always be rebuilt from them.
-- The quickstart runs a single API process. At scale, workspaces are spread
-  over several **sync cells**: each workspace is owned by one cell at a time
-  through a Redis lease, and an owner-aware router sends every WebSocket
-  straight to that cell (see [Going further](#going-further-production-add-ons)).
-
-| Area | Where |
-|---|---|
-| Web client (Vite, React, TypeScript) | [`src/`](src) — canvas in `src/canvas/`, layout in `src/lib/layout/` |
-| Server (Node, Express, Automerge Repo) | [`server/`](server) |
-| Docker images and nginx | [`docker/`](docker), [`server/Dockerfile`](server/Dockerfile) |
-| Monitoring and compose benches | [`infra/`](infra) |
-| Documentation | [`docs/`](docs) |
-
-Architecture and every server setting: [docs/architecture-and-configuration.md](docs/architecture-and-configuration.md).
+[2D canvas](src/canvas/) · [3D renderer](src/canvas3d/) · [Automatic layout](src/lib/layout/) · [Theme SDK](docs/creating-theme-plugins.md) · [Architecture and configuration](docs/architecture-and-configuration.md)
 
 ## Going further: production add-ons
 
-Everything in this repository is free and open source, and the quickstart runs
-the complete application. When you take MapleSpire to production, you can add
-around it the same pieces that run the public demo:
-
-| Add-on | What it gives you |
-|---|---|
-| **Second sync cell + owner-aware WebSocket router + Redis leases** | Failover: a standby cell takes over a workspace when its owner stops, and every WebSocket goes straight to the owning cell |
-| **Prometheus** alert rules and **Grafana** dashboards | Health of the API, read model, sync cells, Redis and backups at a glance |
-| **Alertmanager** paging | Email pages and an external heartbeat, so an outage wakes someone up |
-| **Backup-and-restore drill** | Scheduled backups that are restored into an isolated database and booted, to prove they actually work |
-| **Cloudflare tunnel** | Publish the stack without opening an inbound port |
+The quick start runs one API process. The [production Compose file](compose.maplespire.yml)
+and [monitoring configuration](infra/monitoring/) are also public. They cover
+multi-cell sync with Redis leases and owner-aware routing, Prometheus and Grafana,
+Alertmanager, backup and restore drills, and Cloudflare Tunnel.
 
 ### Production deployment kits
 
-The production-shaped Compose file (`compose.maplespire.yml`) and the
-monitoring configuration (`infra/monitoring/`) are in this repository. The
-guides to configure, run and operate them, plus the managed-cloud and
-Kubernetes kits, are in the private **MapleSpire sponsor kit**, available by
-[sponsoring the project on GitHub](https://github.com/sponsors/MapleSpire):
-
-- the production stack guide for `compose.maplespire.yml`;
-- operations runbooks: sync cells and routing, backups and restore drills,
-  alerting (email pages and external heartbeat), security checklist;
-- infrastructure as code for **AWS** (CDK: ECS Fargate, Aurora PostgreSQL, ElastiCache, CloudFront);
-- **Azure** and **portable Kubernetes** modules (Terraform: AKS, EKS, GKE, OpenShift);
-- the matching deployment pipeline and production guides — managed Redis,
-  capacity and scaling, WebSocket fan-out, Redis observability and rotation.
-
-Sponsorship funds the development of MapleSpire.
+[GitHub Sponsors](https://github.com/sponsors/MapleSpire) at the Pro and Business
+levels get the private **MapleSpire sponsor kit**. It includes the production
+Compose guide, operations runbooks, a deployment pipeline, AWS CDK infrastructure
+and Terraform modules for Azure and Kubernetes.
 
 ## Sponsors
 
@@ -250,17 +222,18 @@ a modified version over a network.
 <details>
 <summary><strong>En français</strong></summary>
 
-**MapleSpire** est un outil collaboratif de modélisation et de diagrammes
-d'architecture logicielle (modèle C4). Au lieu de diagrammes éparpillés, vous
-maintenez **un seul modèle** dont chaque diagramme est une vue : collaboration
-en temps réel, fonctionnement hors ligne, brouillons avec fusion, ADR, liens de
-partage, import Structurizr, exports multiples, vue 3D, assistant IA et serveur
-MCP, organisations, rôles et SSO. L'interface est disponible en français et en
-anglais.
+**MapleSpire** est un outil libre et collaboratif de modélisation C4.
+Dessinez votre architecture en 2D, présentez-la en 3D et retrouvez les
+dépendances d’un service dans tout le modèle.
 
-- Démarrer : [docs/getting-started.md](docs/getting-started.md)
-- Site web : [maplespire.ca](https://maplespire.ca)
-- Visite guidée en vidéo (audio et sous-titres en 11 langues, dont le français) : [YouTube](https://www.youtube.com/watch?v=ZCAHP50Zly8) · [chaîne MapleSpire](https://www.youtube.com/@MapleSpire)
-- Licence : AGPL-3.0-or-later.
+[Ouvrez la démo](https://app.maplespire.ca/) ou [installez MapleSpire](docs/getting-started.md).
+Importez [la billetterie Box Office](docs/examples/box-office.json) au format JSON.
+Suivez l’achat d’un billet, puis renommez la base **Tickets** et ouvrez
+**At the door** pour retrouver son nouveau nom au contrôle des entrées.
+
+Vous pouvez travailler hors ligne, fusionner des brouillons, lier vos décisions
+aux services concernés et [synchroniser des fichiers Structurizr DSL avec Bitbucket Cloud](docs/structurizr-git-sync.md).
+
+[Visite vidéo en français](https://www.youtube.com/watch?v=ZCAHP50Zly8) · [Site web](https://maplespire.ca/fr/) · [Licence AGPL-3.0-or-later](LICENSE)
 
 </details>
