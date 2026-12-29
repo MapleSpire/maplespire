@@ -16,7 +16,7 @@ import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { get, set } from 'idb-keyval'
 import type { SkinConfig } from '../skins/types'
-import { builtinThemes, DEFAULT_THEME_ID, themeSkin } from '../themes/registry'
+import { builtinThemes, DEFAULT_THEME_ID, getTheme, themeSkin } from '../themes/registry'
 import { useThemeStore, type ResolvedTheme } from './themeStore'
 
 // Themes installed out of the box = every built-in.
@@ -140,7 +140,7 @@ export const useSkinStore = create<SkinState>()(
 
         getResolvedSkin: (diagramSkinId?: string, appTheme?: ResolvedTheme) => {
           const state = getState()
-          const skinId = diagramSkinId && state.installedSkinIds.includes(diagramSkinId)
+          const skinId = diagramSkinId && state.installedSkinIds.includes(diagramSkinId) && getTheme(diagramSkinId)
             ? diagramSkinId
             : state.defaultSkinId
           // Follow the app theme: a dark app uses the skin's dark variant (and
@@ -154,6 +154,18 @@ export const useSkinStore = create<SkinState>()(
     {
       name: 'maplespire-skins',
       storage: createJSONStorage(() => idbStorage),
+      version: 1,
+      // Prior installs saved 'default' even when the user never picked a theme.
+      // Only upgrade that initial preference. Diagram-level choices stay intact.
+      migrate: (value, version) => {
+        const state = value as SkinState
+        if (version !== 0 || !state) return state
+        return {
+          ...state,
+          defaultSkinId: state.defaultSkinId === 'default' ? DEFAULT_THEME_ID : state.defaultSkinId,
+          rotationExpiresAt: 0,
+        }
+      },
       // Built-in skins are free and ship with the app, so a returning user must
       // always have them installed — including any added after they first persisted
       // (e.g. the original "Slate" theme). Union builtinSkinIds into the restored set

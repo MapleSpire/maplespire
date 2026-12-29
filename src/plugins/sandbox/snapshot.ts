@@ -12,7 +12,11 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import type { PublishedMetadata } from '../sdk/contract'
 import type { C4Type } from '../../types'
+
+/** Deadline for the initial ready/ready3d handshake, independent of frame deadlines. */
+export const THEME_STARTUP_TIMEOUT_MS = 5_000
 
 /**
  * Per-frame scene snapshot posted from the main thread to the sandbox worker.
@@ -140,6 +144,6 @@ export type WorkerToHost =
   | { type: 'error'; message: string }
   | { type: 'pong' }
   | { type: 'blocked'; api: string }
-  | { type: 'thumbnail'; bitmap: ImageBitmap }
+  | { type: 'thumbnail'; bitmap: ImageBitmap; meta: PublishedMetadata }
   | { type: 'ready3d'; hasObject3d: boolean; hasFloor3d: boolean }
   | { type: 'spec3d'; requestId: number; objects: Record<string, unknown>; floor: unknown }

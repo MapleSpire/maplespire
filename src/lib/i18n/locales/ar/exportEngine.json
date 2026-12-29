@@ -1,0 +1,62 @@
+{
+  "exportEngine": {
+    "docTitle": "{{landscape}} – ملخص النموذج",
+    "scope": {
+      "landscape": "المشهد بأكمله",
+      "domain": "مجال «{{name}}»",
+      "object": "عنصر «{{name}}»",
+      "diagram": "مخطط «{{name}}»",
+      "unknown": "غير معروف"
+    },
+    "meta": {
+      "markdown": "يشمل {{scope}} — {{objects}} عنصر، و{{connections}} اتصال، و{{flows}} تدفق. تم إنشاؤه في {{date}} بواسطة MapleSpire.",
+      "htmlOrPdf": "يشمل {{scope}} — {{objects}} عنصر، و{{connections}} اتصال، و{{flows}} تدفق. تم إنشاؤه في {{date}} بواسطة MapleSpire"
+    },
+    "llmsBlurb": "نموذج بنية C4 لـ {{landscape}}، يغطي {{scope}}: عناصر النموذج، الاتصالات، التدفقات والوسوم.",
+    "sections": {
+      "domains": "المجالات",
+      "modelObjects": "عناصر النموذج",
+      "connections": "الاتصالات",
+      "flows": "التدفقات",
+      "tags": "الوسوم"
+    },
+    "flowStep": {
+      "message": "{{from}} → {{to}}: {{title}}",
+      "process": "في {{obj}}: {{title}}"
+    },
+    "describe": {
+      "external": "خارجي",
+      "domain": "المجال: {{name}}",
+      "inside": "داخل: {{name}}",
+      "tags": "الوسوم: {{names}}"
+    },
+    "objectCount": "{{count}} عنصر",
+    "legend": {
+      "title": "مفتاح الرموز",
+      "external": "خارجي",
+      "boundary": "الحدود",
+      "group": "مجموعة",
+      "connection": "اتصال",
+      "dashedConnection": "الاتصال المقطوع",
+      "dottedConnection": "الاتصال المنقط",
+      "crossLevelConnection": "الاتصال عبر المستويات"
+    },
+    "errors": {
+      "noDiagramToExport": "لا يوجد مخطط للتصدير",
+      "openADiagramForImage": "افتح مخططًا لتصدير صورة",
+      "no3dView": "قم بفتح نافذة 3D قبل تصديرها",
+      "couldNotRasteriseLegend": "تعذر تحويل التوضيح إلى صورة نقطية",
+      "couldNotRasteriseDiagram": "تعذر تحويل المخطط إلى صورة نقطية",
+      "modelIncomplete": "لم يمكن قراءة المشهد بأكمله، لذا ستُفقد {{objects}} كائنات و{{connections}} اتصالات تستخدمها الرسومات. أعد الاتصال أو أعد تحميل الصفحة، أو صدّر المخطط الحالي فقط."
+    },
+    "warnings": {
+      "frameConnections_one": "استُبعد {{count}} اتصال لأنه ينتهي عند إطار لا تدعمه هذه الصيغة: {{names}}.",
+      "frameConnections_other": "استُبعد {{count}} اتصال لأنه ينتهي عند إطار لا تدعمه هذه الصيغة: {{names}}.",
+      "frameConnections_zero": "استُبعد {{count}} اتصال لأنه ينتهي عند إطار لا تدعمه هذه الصيغة: {{names}}.",
+      "frameConnections_two": "استُبعد اتصالان لأنهما ينتهيان عند إطار لا تدعمه هذه الصيغة: {{names}}.",
+      "frameConnections_few": "استُبعدت {{count}} اتصالات لأنها تنتهي عند إطار لا تدعمه هذه الصيغة: {{names}}.",
+      "frameConnections_many": "استُبعد {{count}} اتصالًا لأنه ينتهي عند إطار لا تدعمه هذه الصيغة: {{names}}.",
+      "missingReferences": "الكائنات في {{objects}} والاتصالات في {{connections}} المشار إليها في الرسومات المصدرة غير موجودة في النموذج، لذا تم استبعادها."
+    }
+  }
+}

@@ -1,0 +1,170 @@
+{
+  "shareExport": {
+    "manage": {
+      "back": "뒤로",
+      "empty": "아직 공유 링크가 없습니다.",
+      "pinned": "고정됨",
+      "pinnedWithLabel": "고정됨 · {{label}}",
+      "latest": "최신 버전",
+      "viewCount": "{{count}} 회 조회",
+      "enableLink": "링크 활성화",
+      "revokeLink": "링크 해제",
+      "editSettings": "링크 설정 편집",
+      "noPermission": "이 링크를 변경할 권한이 없습니다.",
+      "somethingWentWrong": "오류가 발생했습니다."
+    },
+    "embedGrid": {
+      "title": "임베드하기",
+      "embedInTarget": "{{name}}에 임베드",
+      "previewAriaLabel": "읽기 전용으로 임베드된 다이어그램 미리보기"
+    },
+    "embedInstructions": {
+      "liveReadOnly": "실시간으로 표시되며 읽기 전용입니다.",
+      "embedLink": "임베드 링크",
+      "copy": "복사",
+      "copied": "복사됨!",
+      "copyIframeSnippet": "iframe 코드 복사",
+      "iframeSnippetCopied": "iframe 코드가 복사되었습니다!"
+    },
+    "embedTargets": {
+      "confluence": {
+        "tagline": "Atlassian 페이지",
+        "step1": "Confluence 페이지를 편집하세요.",
+        "step2": "/iframe 을 입력하거나 Iframe 매크로를 추가하세요.",
+        "step3": "임베드 링크를 붙여넣고 업데이트하세요."
+      },
+      "notion": {
+        "tagline": "문서 및 위키",
+        "step1": "Notion 페이지를 엽니다.",
+        "step2": "링크를 붙여넣은 후 \"임베드 생성\"을 선택하세요.",
+        "step3": "다이어그램 블록 크기를 조정하려면 드래그하세요."
+      },
+      "miro": {
+        "tagline": "화이트보드",
+        "step1": "보드에서 앱 패널을 엽니다.",
+        "step2": "Iframe/Embed 앱을 추가합니다.",
+        "step3": "Embed 링크를 붙여넣어 삽입합니다."
+      },
+      "sharepoint": {
+        "tagline": "마이크로소프트 365",
+        "step1": "SharePoint 페이지를 편집합니다.",
+        "step2": "Embed 웹 파트를 추가합니다.",
+        "step3": "iframe 코드를 붙여넣고 게시합니다."
+      },
+      "iframe": {
+        "tagline": "iframe이 작동하는 곳 어디든",
+        "step1": "아래 iframe 코드를 복사합니다.",
+        "step2": "HTML/iframes 을 지원하는 페이지에 붙여넣습니다.",
+        "step3": "너비와 높이를 조절합니다."
+      }
+    },
+    "exportView": {
+      "types": {
+        "json": {
+          "blurb": "전체 모델 – 객체, 연결, 흐름, 태그, 도메인 등 모든 세부 메타데이터 포함"
+        },
+        "pdf": {
+          "blurb": "이해관계자와 공유할 형식화된 요약 문서"
+        },
+        "markdown": {
+          "blurb": "위키나 저장소에 바로 삽입할 수 있는 마크다운 요약"
+        },
+        "html": {
+          "blurb": "자체적인 HTML 요약 페이지"
+        },
+        "llms": {
+          "blurb": "대규모 언어 모델을 위한 구조화된 일반 텍스트 요약"
+        },
+        "csv": {
+          "blurb": "모델 객체 또는 연결을 담은 스프레드시트"
+        },
+        "structurizr": {
+          "blurb": "모델과 구조적 뷰를 포함한 Structurizr DSL 워크스페이스 – 여기 또는 Structurizr 에서 다시 불러올 수 있음"
+        },
+        "structurizrJson": {
+          "blurb": "Structurizr workspace.json – 같은 모델을 사용합니다. DSL과 달리 레이아웃도 함께 포함되어 있어서, 당신이 그린 다이어그램들이 원래의 형태로 표시됩니다."
+        },
+        "mermaid": {
+          "blurb": "문서, 위키 또는 mermaid.live 에 붙여넣을 수 있는 Mermaid C4 다이어그램"
+        },
+        "svg": {
+          "blurb": "확장 가능한 벡터 이미지 형식의 현재 다이어그램"
+        },
+        "png": {
+          "blurb": "고해상도 래스터 이미지 형식의 현재 다이어그램"
+        }
+      },
+      "groups": {
+        "fullModel": "전체 모델",
+        "summary": "요약",
+        "data": "데이터",
+        "code": "코드",
+        "image": "이미지"
+      },
+      "labels": {
+        "scope": "범위",
+        "landscape": "랜드스케이프",
+        "diagram": "다이어그램",
+        "domain": "도메인",
+        "modelObject": "모델 객체",
+        "orientation": "방향 설정",
+        "portrait": "세로",
+        "landscapeOrientation": "가로",
+        "diagramImage": "다이어그램 이미지",
+        "none": "없음",
+        "include": "포함하기",
+        "contents": "내용",
+        "modelObjects": "모델 객체",
+        "connections": "연결",
+        "theme": "테마",
+        "legend": "범례",
+        "separateFile": "별도의 파일로 저장",
+        "inImage": "이미지 내에 포함",
+        "resolution": "해상도",
+        "resolutionStandard": "1× – 표준 해상도",
+        "resolutionRetina": "2× – 레티나 해상도",
+        "resolutionPrint": "3× · 인쇄용 해상도",
+        "view": "보기",
+        "view2d": "2D 보드",
+        "view3d": "3D 뷰"
+      },
+      "unknown": "알 수 없음",
+      "currentDiagram": "현재 상태",
+      "scopeLabel": {
+        "landscape": "전체 랜드스케이프",
+        "domain": "\"{{name}}\" 도메인",
+        "object": "\"{{name}}\" 객체",
+        "diagram": "\"{{name}}\" 다이어그램"
+      },
+      "included": {
+        "imageBlocked": "먼저 다이어그램을 열어보세요 – 이미지 내보내기는 현재 작업 중인 다이어그램을 캡처합니다.",
+        "thisDiagram": "이 다이어그램",
+        "wholeLandscape": "전체 랜드스케이프",
+        "namedDiagram": "\"{{name}}\" 다이어그램",
+        "json": "{{scope}}: 도메인, 흐름, 모델 연결, 모델 객체, 그룹 및 태그 등 모든 메타데이터 필드",
+        "structurizr": "{{scope}} 범위의 모델 요소, 관계, 구조 뷰를 Structurizr DSL 워크스페이스로 내보냅니다.",
+        "structurizrJson": "{{scope}}는 Structurizr workspace.json으로서, 모델 요소, 관계, 뷰 및 각 뷰의 모든 도형 위치를 포함합니다. DSL 로 표현할 수 없는 내용입니다.",
+        "mermaidDiagram": "\"{{name}}\" 다이어그램은 Mermaid C4 다이어그램 형태로, 해당 레벨에 맞게 표현됩니다.",
+        "mermaidLandscape": "전체 랜드스케이프를 하나의 Mermaid C4 컨텍스트 다이어그램으로 표현하며, 시스템 경계를 포함합니다.",
+        "summary": "{{scope}}.{{diagramNote}}의 모델 객체, 연결, 흐름 및 태그",
+        "summaryDiagramNote": " \"{{name}}\" 다이어그램이 문서에 삽입됩니다.",
+        "csvConnections": "각 연결마다 한 줄: 발신자 및 수신자, 방향, 상태, 기술 및 설명",
+        "csvObjects": "각 객체마다 한 줄: 이름, 유형, 상태, 태그, 기술 및 링크. 연결과 흐름은 포함되지 않습니다.",
+        "svg": "\"{{name}}\" 다이어그램을 {{theme}} 테마의 확장 벡터로 표시합니다.",
+        "png": "\"{{name}}\" 다이어그램을 {{theme}} 테마로 표시하며, 해상도는 {{scale}}× 입니다.",
+        "png3d": "\"{{name}}\" 의 실시간 3D 보드를 프레임 그대로 {{scale}}× 해상도로 표시합니다.",
+        "legendSeparate": "도형과 연결의 레전드는 별도의 파일로 다운로드됩니다.",
+        "legendEmbedded": "도형과 연결의 레전드는 이미지에 삽입됩니다."
+      },
+      "downloaded": "다운로드됨",
+      "modelIncomplete": "현재 전체 랜드스케이프를 읽을 수 없습니다. 다이어그램에 사용되는 {{objects}}개의 객체와 {{connections}}개의 연결 정보가 누락되었습니다. 랜드스케이프 전체 형식은 로드될 때까지 사용할 수 없습니다. 다시 연결하거나 페이지를 새로고침하거나, 현재 다이어그램만 내보내세요.",
+      "notes": "수출로 정확히 표현할 수 없는 내용",
+      "preparing": "준비 중…",
+      "downloadType": "{{label}} 다운로드",
+      "errors": {
+        "readModel": "모델을 읽을 수 없습니다. 다시 시도해 주세요.",
+        "exportFailed": "수출 실패"
+      }
+    }
+  }
+}

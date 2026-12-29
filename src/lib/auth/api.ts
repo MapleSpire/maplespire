@@ -20,6 +20,7 @@
  */
 
 import { API_BASE } from '../api/base'
+import type { AppLanguage } from '../i18n/languages'
 
 export type AuthStage = 'off' | 'dual' | 'on'
 
@@ -46,7 +47,7 @@ export interface AuthUser {
   /** User-owned name parts (PATCH /api/me); filled from OIDC claims on first sight. */
   givenName?: string | null
   familyName?: string | null
-  /** UI language preference (PATCH /api/me), 'en' | 'fr'. Null = follow the
+  /** UI language preference (PATCH /api/me). Null = follow the
    * browser. Applied cross-device after the session resolves. */
   locale?: string | null
 }
@@ -175,12 +176,11 @@ export async function resendVerification(email: string): Promise<void> {
 }
 
 /** Update the signed-in user's own name parts and/or UI language. A name field
- * set to '' clears it; an omitted field is left unchanged. `locale` must be
- * 'en' | 'fr' (or '' to clear). Returns the fresh user record. */
+ * set to '' clears it. An omitted field is left unchanged. */
 export async function updateProfile(fields: {
   givenName?: string
   familyName?: string
-  locale?: string
+  locale?: AppLanguage | ''
 }): Promise<AuthUser> {
   const res = await fetch(`${API_BASE}/api/me`, {
     method: 'PATCH',

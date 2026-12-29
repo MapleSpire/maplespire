@@ -1,0 +1,13 @@
+{
+  "presence": {
+    "connectedUsers": "المستخدمون المتصلون",
+    "connectedUsersWithCount": "{{count}} مستخدم متصل",
+    "connectedUsersWithCount_other": "{{count}} مستخدم متصل",
+    "connectedUsersWithCount_zero": "{{count}} مستخدم متصل",
+    "connectedUsersWithCount_two": "مستخدمان متصلان",
+    "connectedUsersWithCount_few": "{{count}} مستخدمين متصلين",
+    "connectedUsersWithCount_many": "{{count}} مستخدمًا متصلًا",
+    "you": "أنت",
+    "online": "متصل"
+  }
+}

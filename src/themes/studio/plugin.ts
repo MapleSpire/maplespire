@@ -12,130 +12,159 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { defineTheme } from '../../plugins/sdk/contract'
-import { studioSkin } from './light'
-import { studioSkinDark } from './dark'
-import { buildRoundRectPath, buildCylinderPath, strokeStoreLid, storeCapRy, lightenHex } from '../../canvas/engine/objectBox'
+import { type Picture, type CardIllustration } from '../illustration'
+import { studio } from './scene'
+import { type Ctx, box, paint, grad, oval, shadow } from '../ink'
 
-/**
- * Official "Studio" theme — the design system palette on the canvas. It uses the
- * engine's standard node layout (icon on top, title + description centred below,
- * like Default / Slate); only the SELECTION treatment is customised here, since a
- * SkinConfig can't express it.
- *
- * The engine default selects with a 2px stroke centred on the edge (1px spills
- * OUTward) plus a blurred shadow glow. The design system instead specifies a 2px
- * accent border absorbed INward (footprint + inner content never shift) PLUS a
- * crisp `0 0 0 4px` accent@15% ring over the resting `--shadow-lg` — mirrored
- * in-app on the Dependencies cards. The `object` seam is the only one that owns
- * object selection, so the whole box is drawn here (`mode: 'replace'`); the
- * NON-selected path is byte-identical to the engine default (fill + the state
- * stroke / dash the engine already resolved onto the ctx). The engine still draws
- * the icon / title / description on top afterwards, unchanged.
- */
-
-// Relative luminance of a #RRGGBB colour → treat as a dark card below mid-grey.
-// Picks the light vs dark skin for values not carried in ObjectArgs (the store lid
-// seam colour and the selected drop shadow).
-function isDarkHex(hex: string): boolean {
-  const m = /^#([0-9a-fA-F]{6})$/.exec(hex)
-  if (!m) return false
-  const n = parseInt(m[1], 16)
-  const r = (n >> 16) & 255
-  const g = (n >> 8) & 255
-  const b = n & 255
-  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.5
+export const accents = { web: '#477bdd', mobile: '#9160d1', api: '#fa6a30', sql: '#0b9a8c', worker: '#ec9a22' }
+function enamel(c: Ctx, id: Picture, x: number, y: number, s: number) {
+  c.save()
+  c.translate(x, y)
+  c.scale(s / 64, s / 64)
+  const main = accents[id]
+  const [light, deep] = {
+    web: ['#92c5ff', '#2242ac'],
+    mobile: ['#d1aaff', '#503096'],
+    api: ['#ffc17c', '#bf3815'],
+    sql: ['#74f4da', '#04635e'],
+    worker: ['#ffdd70', '#bf5217'],
+  }[id]
+  const face = grad(c, -24, 45, light, main, deep)
+  const rim = '#ffffffac'
+  shadow(c, deep + '52', 9, 6)
+  if (id === 'web') {
+    box(c, -31, -24, 62, 49, 8, deep)
+    shadow(c)
+    box(c, -31, -27, 62, 49, 8, face, rim, 1)
+    box(c, -26, -14, 52, 31, 4, grad(c, -14, 32, '#ffffff', '#c8ddff'))
+    for (let i = 0; i < 3; i++) oval(c, -23 + i * 6, -20, 1.89, 1.89, '#fcffff')
+    box(c, -21, -9, 13, 21, 2, main)
+    for (let i = 0; i < 3; i++) box(c, -3, -9 + i * 7, i === 2 ? 13 : 23, 3, 1.5, i === 0 ? deep : light)
+  } else if (id === 'mobile') {
+    box(c, -18, -29, 36, 61, 8, deep)
+    shadow(c)
+    box(c, -18, -32, 36, 61, 8, face, rim, 1.2)
+    box(c, -14, -27, 28, 52, 5, grad(c, -27, 51, '#ebe1ff', '#fcfbff'))
+    box(c, -6, -26, 12, 3, 2, deep)
+    box(c, -10, -16, 20, 15, 4, face)
+    for (let i = 0; i < 2; i++) box(c, -9, 3 + 6 * i, 18 - i * 6, 3, 2, light)
+    box(c, -6, 20, 12, 2.5, 1.5, main)
+  } else if (id === 'api') {
+    const code = 'M-15 -13L-30 0L-15 13M7 -20L-7 20M15 -13L30 0L15 13'
+    c.translate(0, 2)
+    paint(c, code, null, deep, 9)
+    c.translate(0, -3)
+    shadow(c)
+    paint(c, code, null, '#fffcef', 8)
+  } else if (id === 'sql') {
+    for (const yy of [10, -4, -18]) {
+      c.save()
+      c.translate(0, yy)
+      paint(c, 'M-25 -2V10C-25 23 25 23 25 10V-2Z', face, deep, 1.3)
+      shadow(c)
+      oval(c, 0, -2, 25, 9, yy === -18 ? grad(c, -10, 16, '#d8ffed', light) : deep, rim, 1)
+      oval(c, 16, 9, 2.3, 2.3, '#edffee')
+      box(c, -16, 7, 5, 7, 2, '#ffffff36')
+      c.restore()
+      shadow(c)
+    }
+  } else {
+    for (const [yy, fill] of [
+      [14, deep],
+      [1, main],
+      [-12, light],
+    ] as const) {
+      c.save()
+      c.translate(0, yy)
+      paint(
+        c,
+        'M-30 -1Q-31 -3 -25 -6L-3 -17Q0 -19 4 -17L26 -6Q31 -4 30 -1V3Q30 6 25 8L4 18Q0 20 -4 18L-26 8Q-30 6 -30 3Z',
+        fill,
+      )
+      shadow(c)
+      paint(
+        c,
+        'M-27 -5L-4 -17Q0 -19 4 -17L27 -5Q33 -2 27 1L4 13Q0 15 -4 13L-27 1Q-33 -2 -27 -5Z',
+        grad(c, -18, 32, '#ffe59b', fill),
+        rim,
+        1,
+      )
+      c.restore()
+      shadow(c)
+    }
+  }
+  c.restore()
 }
 
-// #RRGGBB → rgba(r,g,b,a). Anything already non-hex passes straight through.
-function withAlpha(hex: string, a: number): string {
-  const m = /^#([0-9a-fA-F]{6})$/.exec(hex)
-  if (!m) return hex
-  const n = parseInt(m[1], 16)
-  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`
-}
-
-const RING = 4 // DS focus ring width: box-shadow 0 0 0 4px
-const RING_ALPHA = 0.15 // accent @ 15%
-
-export const studioTheme = defineTheme({
-  meta: { id: studioSkin.id, name: studioSkin.name, version: '1.0.0', trust: 'official' },
-
-  object: {
-    mode: 'replace',
-    draw(d, args) {
-      const cd = d as unknown as CanvasRenderingContext2D
-      const { geom, fill, type, state } = args
-      const { x, y, w, h, cornerRadius: r } = geom
-      const isStore = type === 'store'
-      const cap = isStore ? storeCapRy(w, h) : 0
-      // The resolved variant — the store lid seam colour and the selected drop
-      // shadow aren't in ObjectArgs, so read them off our own skin (like cyberpunk).
-      const skin = isDarkHex(fill) ? studioSkinDark : studioSkin
-      const os = skin.objects[type]
-
-      // One path builder for both silhouettes; optional outward offset for the ring.
-      const box = (o = 0) =>
-        isStore
-          ? buildCylinderPath(cd, x - o, y - o, w + o * 2, h + o * 2, cap)
-          : buildRoundRectPath(cd, x - o, y - o, w + o * 2, h + o * 2, r + o)
-
-      if (!state.selected) {
-        // Resting / hover / connected — mirror the engine default box exactly: the
-        // engine already set fill's drop shadow and the border stroke / width / dash.
-        box()
-        cd.fillStyle = fill
-        cd.fill()
-        cd.stroke()
-        if (isStore) {
-          cd.shadowColor = 'transparent'
-          cd.strokeStyle = state.external ? os.cylinderLineExternal : os.cylinderLine
-          cd.lineWidth = 1
-          strokeStoreLid(cd, x, y, w, cap, state.external ? undefined : lightenHex(os.fill, 0.25))
-        }
-        return
-      }
-
-      // SELECTED — the DS focus treatment.
-      const accent = os.strokeSelected
-      cd.setLineDash([]) // a selected component drops its dashed border (matches engine)
-
-      // 1) Card + resting --shadow-lg drop (not the engine's blurred selection glow).
-      cd.shadowColor = os.shadowColor
-      cd.shadowBlur = os.shadowBlur
-      cd.shadowOffsetX = 0
-      cd.shadowOffsetY = os.shadowOffsetY
-      box()
-      cd.fillStyle = fill
-      cd.fill()
-      cd.shadowColor = 'transparent'
-
-      // 2) Crisp 4px ring hugging the OUTSIDE of the edge, accent @ 15%. Stroking a
-      //    path offset out by RING/2 with lineWidth RING lays a band spanning
-      //    [edge, edge+4px] — the DS `0 0 0 4px` spread, corners at radius r+4.
-      cd.strokeStyle = withAlpha(accent, RING_ALPHA)
-      cd.lineWidth = RING
-      box(RING / 2)
-      cd.stroke()
-
-      // 3) 2px accent border absorbed INward — footprint unchanged. Stroking a path
-      //    inset 1px with lineWidth 2 sits the border in the outer 2px of the box
-      //    (outer edge flush with the node edge), instead of spilling outward.
-      cd.strokeStyle = accent
-      cd.lineWidth = 2
-      if (isStore) {
-        box() // a drum's border reads best on its own silhouette, not inset
-      } else {
-        buildRoundRectPath(cd, x + 1, y + 1, w - 2, h - 2, Math.max(0, r - 1))
-      }
-      cd.stroke()
-
-      // 4) Store lid seam on top (store only).
-      if (isStore) {
-        cd.strokeStyle = state.external ? os.cylinderLineExternal : os.cylinderLine
-        cd.lineWidth = 1
-        strokeStoreLid(cd, x, y, w, cap, state.external ? undefined : lightenHex(os.fill, 0.25))
-      }
-    },
+export const artwork: CardIllustration = {
+  light: {
+    bg: '#f4f3ef',
+    grid: '#d6d3d0',
+    line: '#65697d',
+    label: '#464b5f',
+    paper: '#ffffff',
+    group: '#414453',
+    accent: '#b74212',
+    signal: '#fb722e',
   },
-})
+  dark: {
+    bg: '#1e2027',
+    grid: '#3c3f4b',
+    line: '#b6b8ca',
+    label: '#f1f4ff',
+    paper: '#282935',
+    group: '#dcddea',
+    accent: '#ff9d68',
+    signal: '#ff9041',
+  },
+  title: 'Inter',
+  titleSize: 22,
+  groupSize: 14,
+  radius: 17,
+  scene: studio,
+  labelRadius: 13,
+  icon: enamel,
+  face(id, dark) {
+    const hot = id === 'api'
+    return {
+      text: hot || dark ? '#fffdfc' : '#252733',
+      sub: hot ? '#fff7f0' : dark ? '#cccbd7' : '#66636a',
+      accent: hot ? (dark ? '#ffe2a5' : '#9e3612') : dark ? '#ff9d68' : '#c54b1c',
+    }
+  },
+  plate(c, id, w, h, dark, fast) {
+    const hot = id === 'api',
+      r = Math.min(20, w * 0.103, h * 0.153)
+    const fill = hot
+      ? grad(c, 0, h, '#ff9555', '#c94917', '#ad360e')
+      : dark
+        ? grad(c, 0, h, '#393c47', '#292a33')
+        : grad(c, 0, h, '#ffffff', '#fcfbf8')
+    const pen = hot ? '#9e3612' : dark ? '#090a11' : '#c6c4c0'
+    if (!fast) shadow(c, dark ? '#00000066' : '#42342a24', 17, 10, 1)
+    box(c, 0, 3, w, h, r, hot ? '#bd4210' : dark ? '#161619' : '#e1deda', pen, 1.1)
+    shadow(c)
+    box(c, 0, 0, w, h, r, fill, hot ? '#e85f1b' : dark ? '#50505d' : '#d8d5cf', 1.1)
+    box(c, 1, 1, w - 2, h - 2, r - 1, null, hot ? '#ffb385' : dark ? '#50515a' : 'white', 1.25)
+  },
+  group(c, a, dark, p) {
+    const { w, h } = a.geom
+    const stroke = a.state.selected ? p.accent : a.customColors ? a.stroke : p.group
+    const fill =
+      a.fillAlpha === 0
+        ? null
+        : a.customColors
+          ? a.fill
+          : a.isParentWrapper
+            ? p.paper
+            : dark
+              ? '#29395778'
+              : '#fbfdff99'
+    const width = (a.strokeWidth || 1.5) + (a.state.selected ? 1 : 0)
+    c.globalAlpha = a.fillAlpha
+    box(c, 0, 0, w, h, 21, fill)
+    c.globalAlpha = a.customColors || a.state.selected ? 1 : 0.58
+    c.setLineDash([5, 5])
+    box(c, 0, 0, w, h, 21, null, stroke, width)
+  },
+}

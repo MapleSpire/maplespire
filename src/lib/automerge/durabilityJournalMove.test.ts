@@ -23,6 +23,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createMemoryKvStore, namespacedKvStore, type KvStore } from '../modelQuery/kvStore'
 import {
   DURABLE_HEAD_LEDGER_KEY,
+  FENCED_REGISTRY_DECISIONS_KEY,
   OVERLAY_RESCUES_KEY,
   OWED_DIAGRAM_DOC_EDITS_KEY,
   moveDurabilityJournals,
@@ -324,6 +325,14 @@ describe('moveDurabilityJournals', () => {
     expect(await to.get(OVERLAY_RESCUES_KEY)).toEqual([expect.objectContaining({ collection: 'objects', id: 'o1' })])
     const owedLeft = await from.get(OWED_DIAGRAM_DOC_EDITS_KEY)
     expect(owedLeft === undefined || Object.keys(owedLeft as object).length === 0, 'the source still owes what it handed over').toBe(true)
+  })
+
+  it('carries when a name was last given, the later time winning', async () => {
+    const [from, to] = [storeFor('L/current'), storeFor('L/V2')]
+    await from.set(FENCED_REGISTRY_DECISIONS_KEY, { a: { name: 5, notes: 9 }, b: { name: 1 } })
+    await to.set(FENCED_REGISTRY_DECISIONS_KEY, { a: { name: 7 } })
+    await move('L/current', 'L/V2')
+    expect(await to.get(FENCED_REGISTRY_DECISIONS_KEY)).toEqual({ a: { name: 7, notes: 9 }, b: { name: 1 } })
   })
 
   it('refuses a move into itself, into the same namespace, or into a non-concrete one', async () => {

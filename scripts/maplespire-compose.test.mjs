@@ -16,6 +16,9 @@ import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { registerDeploymentPlacementTests } from './deployment-placement.test-support.mjs'
+import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
 registerDeploymentPlacementTests(test)
 
@@ -349,6 +352,24 @@ test('container entrypoints are LF-only, so the kernel can read their shebang', 
       `server/${script} contains a CR byte; it must be checked out with LF endings`,
     )
   }
+})
+
+test('the server image names its Alpine release, which decides the PostgreSQL client of the drill', async () => {
+  // `node:22-alpine` moved to an Alpine without postgresql16-client, and the
+  // drill image no longer built (2026-12-28). This reads the file only: it does
+  // not prove that the named release has the client.
+  const dockerfile = await readFile(new URL('../server/Dockerfile', import.meta.url), 'utf8')
+  const bases = [...dockerfile.matchAll(/^FROM\s+(\S+)(?:\s+AS\s+(\S+))?\s*$/gim)].map(([, base, stage]) => [stage, base])
+  assert.deepEqual(bases.map(([stage]) => stage), ['build', 'runtime', 'drill'])
+  const { build, runtime, drill } = Object.fromEntries(bases)
+  assert.match(runtime, /^node:\d+(\.\d+)*-alpine\d+\.\d+(@sha256:[0-9a-f]{64})?$/)
+  assert.equal(build, runtime)
+  assert.equal(drill, 'runtime', 'the drill runs the deployed image')
+  assert.match(dockerfile, /^RUN apk add --no-cache "postgresql\$\{PG_MAJOR\}-client"$/m)
+  // pg_dump refuses a server newer than itself.
+  const [, major] = /^\s+image: postgres:(\d+)-alpine$/m.exec(serviceBlock('postgres'))
+  assert.equal(/^ARG PG_MAJOR=(\d+)$/m.exec(dockerfile)?.[1], major)
+  assert.equal(/^\s+PG_MAJOR: "(\d+)"$/m.exec(serviceBlock('backup-drill'))?.[1], major)
 })
 
 test('the drill container is given the bundle ROOT', () => {
@@ -793,6 +814,31 @@ test('every service built from server/Dockerfile names its stage', () => {
     assert.match(block, /dockerfile: Dockerfile/)
     assert.match(block, /\n\s+target: \S/, `${service} must name its build stage`)
   }
+})
+
+test('every Compose file of the tree names the stage it builds from server/', () => {
+  // docker-compose.yml, the one docs/running-locally.md starts, named none: its
+  // backend was the backup drill and never served.
+  const files = execFileSync('git', ['ls-files', '--', '*.yml', '*.yaml', ':!docs'], { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8' }).split('\n').filter(Boolean)
+  const builds = []
+  for (const file of files) {
+    const lines = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').split(/\r?\n/)
+    lines.forEach((line, at) => {
+      const indent = /^( +)context:\s*["']?(?:\.{1,2}\/)+server\/?["']?\s*(?:#.*)?$/.exec(line)?.[1]
+      if (!indent) return
+      const within = (text) => text.trim() === '' || text.startsWith(indent)
+      let from = at
+      let to = at
+      while (from > 0 && within(lines[from - 1])) from -= 1
+      while (to + 1 < lines.length && within(lines[to + 1])) to += 1
+      const stage = lines.slice(from, to + 1).map((text) => new RegExp(`^${indent}target:\\s*(\\S+)`).exec(text)?.[1]).find(Boolean)
+      builds.push([`${file}:${at + 1}`, stage])
+    })
+  }
+  for (const file of ['docker-compose.yml', 'docker/performance-validation.compose.yml', 'compose.maplespire.yml', 'infra/compose/sync-cell-failover.yml']) {
+    assert.ok(builds.some(([place]) => place.startsWith(`${file}:`)), `${file}: no build of server/ was read`)
+  }
+  assert.deepEqual(builds.filter(([, stage]) => !['runtime', 'drill'].includes(stage)), [])
 })
 
 test('prometheus listens where a SIBLING container can reach it', () => {

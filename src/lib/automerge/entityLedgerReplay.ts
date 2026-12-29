@@ -33,6 +33,8 @@ type Fields = Record<string, unknown>
 export interface EntityDocuments extends Omit<ReplayView, 'others' | 'live'> {
   /** `current` undefined means absent, not merely out of this tab's sight. */
   absenceProved: boolean
+  /** everyone received the user's delete, and the entity is there again. */
+  restored?: boolean
 }
 
 export interface LedgerReplayPlan {
@@ -54,6 +56,8 @@ export function planLedgerReplay(input: {
   live: ReadonlySet<string>
   /** For `planEntityIntentReplay`. */
   deletes: Omit<EntityIntentReplayInput, 'intents'>
+  /** these ledgers only; every one without it. */
+  only?: (ledger: EntityLedger) => boolean
 }): LedgerReplayPlan {
   const { set, live, deletes } = input
   const plan: LedgerReplayPlan = { decisions: [], writes: [], deleteObjectIds: [], deleteConnectionIds: [], overridden: [], deferred: 0 }
@@ -62,8 +66,22 @@ export function planLedgerReplay(input: {
   const puttingBack: Array<{ ledger: EntityLedger; decision: Decision }> = []
   const backIds = new Set<string>()
 
-  for (const ledger of set.all()) {
-    if (ledger.empty) continue
+  // what becomes of the objects their author deleted. A connection
+  // goes if one of its ends goes; otherwise, deleted by the same gesture as
+  // one of them, it stays or waits with it.
+  const objects = new Map<string, 'goes' | 'stays' | 'waits'>()
+  const fateOf = (ledger: EntityLedger) => {
+    const { goesWith = [], seen } = (ledger.kind === 'connection' && ledger.deletion()) || {}
+    if ([seen?.fromId, seen?.toId].some((id) => typeof id === 'string' && (deletes.deletedObjectIds.has(id) || objects.get(id) === 'goes'))) return 'goes'
+    // An end this pass does not judge (its delete is finished, or it is back on
+    // screen): what the server says of it, the callers ask.
+    const ends = goesWith.map((id) => objects.get(id)
+      ?? (deletes.currentObjects.has(id) ? 'stays' : deletes.witnessesReliable ? 'goes' : 'waits'))
+    return (['goes', 'waits', 'stays'] as const).find((fate) => ends.includes(fate))
+  }
+  const ledgers = set.all()
+  for (const ledger of [...ledgers.filter(({ kind }) => kind === 'object'), ...ledgers.filter(({ kind }) => kind !== 'object')]) {
+    if (ledger.empty || input.only?.(ledger) === false) continue
     const read = input.documents(ledger)
     const documents = read.current ? { ...read, current: ledger.withMet(read.current) } : read
     // Out of sight, and the server could not be asked. Only what the user made
@@ -73,11 +91,43 @@ export function planLedgerReplay(input: {
       plan.deferred += 1
       continue
     }
-    const decision = ledger.plan({ ...documents, others: set.othersOf(ledger.kind, ledger.id), live: (tab) => tab === set.tabId || live.has(tab) },
+    let decision = ledger.plan({ ...documents, others: set.othersOf(ledger.kind, ledger.id), live: (tab) => tab === set.tabId || live.has(tab) },
       { carriers: input.carriers(ledger.kind) })
-    if (decision.waits) { plan.deferred += 1; continue }
-    const item = { ledger, decision }
+    if (ledger.kind === 'object' && ledger.deletion()) {
+      const stays = documents.restored || decision.putBack || decision.rows.some((row) => row.kind === 'delete')
+      const goes = decision.remove || documents.deleting || (documents.upToDate && !documents.current)
+      const waits = decision.waits || !documents.upToDate
+      // Otherwise its delete is written already, or was taken back.
+      const owed = decision.next.acts.some((act) => act.op === 'delete')
+      objects.set(ledger.id, stays ? 'stays' : goes ? 'goes' : waits ? 'waits' : owed ? 'goes' : 'stays')
+    }
+    // Taken back since (typed in, undone), a delete is no longer to be decided,
+    // unless an end goes: nothing hangs from an object that is gone.
+    const deleted = decision.next.acts.some((act) => act.op === 'delete') || decision.rows.some((row) => row.kind === 'delete')
+    const ends = fateOf(ledger)
+    const fate = deleted || decision.waits || ends === 'goes' ? ends : undefined
+    if (fate === 'stays' && !decision.waits && !decision.putBack) {
+      const { texts, acts } = decision.next
+      // What was typed in it before the delete is owed again, if it is there.
+      const next = documents.current ? { ...decision.next, texts, acts: acts.filter((act) => act.op !== 'delete') } : withoutLife(decision).next
+      if (next.texts.length > 0) plan.deferred += 1
+      plan.decisions.push({ ledger, decision: { ...decision, next, remove: undefined } })
+      continue
+    }
+    // Finished, or to be asked about, but it would hang from nothing.
+    if (decision.waits || (fate === 'waits' && (decision.remove || documents.restored))) { plan.deferred += 1; continue }
     const intent = set.fold(ledger)?.intent
+    if (fate === 'goes' && documents.current && !documents.deleting && !decision.remove && !intent?.carried) {
+      const act = ledger.deletion()!
+      // It goes with what someone typed in it: its author is told, text included.
+      const value = { ...documents.current, ...decision.write }
+      const typedSince = [...set.othersOf(ledger.kind, ledger.id), ...ledger.texts]
+        .some((record) => record.op === 'upsert' && Object.values(record.texts).some((text) => text.at > act.at))
+      const rows = decision.rows.length > 0 || decision.write || typedSince
+        ? [{ key: `end|${set.here}|${ledger.id}`, revision: ledger.records().at(-1)!.revision, kind: 'gone' as const, value }] : []
+      decision = { ...decision, rows, write: undefined, putBack: undefined, remove: true, next: { ...decision.next, acts: [...decision.next.acts.filter(({ op }) => op !== 'delete'), act] } }
+    }
+    const item = { ledger, decision }
     if (intent?.op === 'delete' && decision.next.acts.some((act) => act.op === 'delete') && (decision.remove || ledger.kind === 'connection')) deleteIntents.push(intent)
     if (decision.remove) { removing.set(`${ledger.kind}:${ledger.id}`, item); continue }
     if (decision.putBack) { puttingBack.push(item); if (ledger.kind === 'object') backIds.add(ledger.id); continue }
@@ -105,7 +155,8 @@ export function planLedgerReplay(input: {
   plan.overridden.push(...held.overridden)
 
   const stateOf = (id: unknown) => typeof id === 'string'
-    ? connectionEndState({ ...deletes, witnessesReliable: deletes.witnessesReliable === true }, backIds, id) : 'here'
+    // Still served, but this pass takes it away.
+    ? objects.get(id) === 'goes' ? 'gone' : connectionEndState({ ...deletes, witnessesReliable: deletes.witnessesReliable === true }, backIds, id) : 'here'
   for (const { ledger, decision } of puttingBack) {
     const value = decision.putBack!
     const ends = ledger.kind === 'connection' ? [stateOf(value.fromId), stateOf(value.toId)] : []

@@ -20,7 +20,7 @@ import { useEpochHopStore } from '../../stores/epochHopStore'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 import { leftPanelBeside, rightPanelBeside } from '../../lib/sidePanels'
-import { groupByEntity, heldDeleteOf, isDuplicateRow, memberOf, missingDiagramOf, overrideTarget, type OverrideRow, type RowStatus } from '../../lib/automerge/epochOverrides'
+import { groupByEntity, heldDeleteOf, isDuplicateRow, memberOf, missingDiagramOf, overrideTarget, placesOf, type OverrideRow, type RowStatus } from '../../lib/automerge/epochOverrides'
 import {
   closeReview, dismissAll, entityLabel, entityName, expandReview, heldConnectionsShown, openDiagramForReapply, openReview, reapplyChecked, recomputeStatuses,
   setAllChecked, setRowChecked, showInDiagram, undoDiscard,
@@ -86,6 +86,10 @@ function StatusNote({ status, row }: { status: RowStatus | undefined; row: Overr
   if (memberOf(row)) {
     return status.kind !== 'changed-since' ? null
       : <span data-testid={`override-member-done-${row.id}`} className="block text-[11px] text-fg-muted">{t('epochs.overrides.member.done')}</span>
+  }
+  if (placesOf(row)) {
+    return status.kind !== 'changed-since' ? null
+      : <span data-testid={`override-places-done-${row.id}`} className="block text-[11px] text-fg-muted">{t('epochs.overrides.places.done')}</span>
   }
   if (status.kind === 'changed-since') {
     return <span data-testid={`override-changed-${row.id}`} className="block text-[11px] font-medium text-warning-text">{t('epochs.overrides.changedSince', { value: displayValue(status.now) })}</span>
@@ -355,6 +359,8 @@ export function EpochOverridesPanel() {
                 const held = heldDeleteOf(row)
                 const missing = missingDiagramOf(row)
                 const member = memberOf(row)
+                const placed = placesOf(row)
+                const shapes = new Set(placed?.places.map(({ id }) => id)).size
                 const leaving = member ? heldConnectionsShown(row) : []
                 const whole = !held && overrideTarget(row)?.field.length === 0
                 const isChecked = checked.has(row.id)
@@ -375,6 +381,7 @@ export function EpochOverridesPanel() {
                         <span className="block text-[12px] font-medium text-fg-strong">
                           {missing ? t('epochs.overrides.missingDiagram.title')
                             : member ? t(`epochs.overrides.member.${member.present ? 'putOn' : 'takeOff'}`)
+                            : placed ? t('epochs.overrides.places.title', { count: shapes })
                             : held ? t(`epochs.overrides.heldDelete.${group.collection === 'connections' ? 'titleConnection' : 'title'}`)
                             : whole ? t(`epochs.overrides.recreate.${group.collection ?? 'objects'}`) : fieldLabel(rowField(row), group.collection, t)}
                         </span>
@@ -392,6 +399,11 @@ export function EpochOverridesPanel() {
                             })}
                           </span>
                         )}
+                        {placed && (
+                          <span data-testid={`override-places-${row.id}`} className="mt-1 block text-[11.5px] text-fg-secondary">
+                            {t('epochs.overrides.places.body', { count: shapes, diagram: entityLabel(group) })}
+                          </span>
+                        )}
                         {leaving.length > 0 && (
                           <span data-testid={`override-member-with-${row.id}`} className="mt-1 block text-[11.5px] text-fg-secondary">
                             {t('epochs.overrides.member.with', { count: leaving.length, connections: connectionNames(leaving) })}
@@ -406,7 +418,7 @@ export function EpochOverridesPanel() {
                             })}
                           </span>
                         )}
-                        {!whole && !held && !missing && !member && (
+                        {!whole && !held && !missing && !member && !placed && (
                           <span className="mt-1 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-0.5 text-[11.5px]">
                             <span className="text-fg-muted">{t(textKey('current', isDuplicateRow(row.id)))}</span>
                             <span

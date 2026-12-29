@@ -1,0 +1,10 @@
+{
+  "dateTime": {
+    "justNow": "adesso",
+    "unitMinutes": "{{count}} min",
+    "unitHours": "{{count}} h",
+    "unitDays": "{{count}} g",
+    "relativeFuture": "tra {{value}}",
+    "relativePast": "{{value}} fa"
+  }
+}

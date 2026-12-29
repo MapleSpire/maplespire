@@ -27,11 +27,12 @@
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest'
 import pg from 'pg'
-import { Repo } from '@automerge/automerge-repo'
+import { Repo, type AutomergeUrl, type DocumentId, type StorageAdapterInterface, type StorageKey } from '@automerge/automerge-repo'
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from './testing/isolatedSchema.js'
 import { collectReferencedUrls, documentIdOf } from './maintenance/workspaceFsck.js'
 import { CLAIM_PROTOCOL_VERSION, CLAIM_BATCH_SIZE } from './rbac/documentClaims.js'
 import { findReadyDocument } from './automergeRepoCompat.js'
+import { AutomergeResidencyLeases } from './automergeResidency.js'
 import { buildModelMeta } from './modelMeta.js'
 import { openBootstrapScope } from './bootstrapScope.js'
 
@@ -663,7 +664,7 @@ describe.skipIf(!TEST_DATABASE_URL)('É4-F — claim-at-create bootstrap publish
       uninstall?.()
       install(false)
       const refusedBefore = bootstrapScopeModule.bootstrapScopeSnapshot().refusedAtOpen
-      await expect(sparseModule.ensureSparseDraftDiagram(repo, landscapeId, draft!.id, 'diag-1', projection))
+      await expect(sparseModule.ensureSparseDraftDiagram(repo, landscapeId, draft!.id, 'diag-1', projection, null))
         .rejects.toMatchObject({ reason: 'not-owner' })
       expect(bootstrapScopeModule.bootstrapScopeSnapshot().refusedAtOpen - refusedBefore).toBe(1)
       expect(placementModule.bootstrapPlacementSnapshot().size, 'nothing minted, nothing noted').toBe(0)
@@ -696,7 +697,7 @@ describe.skipIf(!TEST_DATABASE_URL)('É4-F — claim-at-create bootstrap publish
       // by this very call — hangs forever. Bounded so a regression fails by
       // timing, not by the suite's 20 s ceiling.
       const startedAt = Date.now()
-      const cloned = await sparseModule.ensureSparseDraftDiagram(repo, landscapeId, draft!.id, 'diag-1', projection)
+      const cloned = await sparseModule.ensureSparseDraftDiagram(repo, landscapeId, draft!.id, 'diag-1', projection, null)
       expect(Date.now() - startedAt, 'the clone must not wait on its own row lock').toBeLessThan(5_000)
       expect(cloned).toBeDefined()
       expect(String(cloned!.docUrl)).not.toBe(source.url)
@@ -720,7 +721,7 @@ describe.skipIf(!TEST_DATABASE_URL)('É4-F — claim-at-create bootstrap publish
       const claimedBeforeCommitFailure = (await claimedIds(landscapeId, draft!.id)).size
       failCommit = true
       try {
-        await expect(sparseModule.ensureSparseDraftDiagram(repo, landscapeId, draft!.id, 'diag-2', projection2))
+        await expect(sparseModule.ensureSparseDraftDiagram(repo, landscapeId, draft!.id, 'diag-2', projection2, null))
           .rejects.toThrow(/injected commit failure/)
       } finally {
         failCommit = false
@@ -732,6 +733,87 @@ describe.skipIf(!TEST_DATABASE_URL)('É4-F — claim-at-create bootstrap publish
       const { rows: manifest2 } = await realPool.query<{ base_manifest: { diagramBases: Record<string, unknown> } }>(
         'SELECT base_manifest FROM versions WHERE id = $1', [draft!.id])
       expect(manifest2[0]!.base_manifest.diagramBases['diag-2'], 'the manifest was rolled back').toBeUndefined()
+    })
+
+    /** A sparse draft over an in-memory storage, its one diagram not opened yet. */
+    async function unopenedSparseDiagram(landscapeId: string) {
+      const { ensureSparseDraftDiagram } = await import('./draft/sparse.js')
+      const chunks = new Map<string, { key: StorageKey; data: Uint8Array }>()
+      const under = (prefix: StorageKey) => [...chunks].filter(([key]) => key.startsWith(`${prefix.join('/')}/`))
+      const storage: StorageAdapterInterface = {
+        load: async (key) => chunks.get(key.join('/'))?.data,
+        save: async (key, data) => { chunks.set(key.join('/'), { key, data }) },
+        remove: async (key) => { chunks.delete(key.join('/')) },
+        loadRange: async (prefix) => under(prefix).map(([, chunk]) => chunk),
+        removeRange: async (prefix) => { for (const [key] of under(prefix)) chunks.delete(key) },
+      }
+      const stored = new Repo({ network: [], storage })
+      const residency = new AutomergeResidencyLeases(stored)
+      const mainId = `${landscapeId}-main`
+      const objects = stored.create({ objects: {}, writeHeadVersion: 1 })
+      const connections = stored.create({ connections: {}, writeHeadVersion: 1 })
+      const meta = stored.create({
+        ...buildModelMeta({ objectWriteHead: objects.url, connectionWriteHead: connections.url }), staticBaseline: true,
+      })
+      const parentRegistry = stored.create({ diagrams: {} })
+      const parentRoot = stored.create({
+        modelUrl: '', modelMetaUrl: meta.url, shardUrls: [parentRegistry.url], registryWriteUrl: parentRegistry.url,
+        registrySummaryOnly: true, diagramCount: 0,
+      })
+      await realPool.query('INSERT INTO landscapes (id, name, default_version_id, org_id) VALUES ($1, $1, $2, $3)', [landscapeId, mainId, orgId])
+      await realPool.query("INSERT INTO versions (id, landscape_id, label, root_url) VALUES ($1, $2, 'Main', $3)", [mainId, landscapeId, parentRoot.url])
+      install(true)
+      const draft = (await landscapes.createDraft(stored, landscapeId, 'registry unloaded'))!
+      const root = (await findReadyDocument<{ registryWriteUrl: AutomergeUrl }>(stored, draft.rootUrl)).doc()!
+      const source = stored.create({ name: 'Context', type: 'context', objectIds: [], connectionIds: [], groupIds: [] })
+      await stored.flush()
+      const open = () => ensureSparseDraftDiagram(stored, landscapeId, draft.id, 'diag-1',
+        { id: 'diag-1', docUrl: source.url, name: 'Context', type: 'context', objectIds: [], connectionIds: [], groupIds: [] }, residency)
+      const kept = async () => {
+        const { rows } = await realPool.query<{ base_manifest: { diagramBases: Record<string, { docUrl?: string }> } }>('SELECT base_manifest FROM versions WHERE id = $1', [draft.id])
+        const registry = await new Repo({ network: [], storage }).find<{ diagrams: Record<string, { docUrl?: string }> }>(root.registryWriteUrl)
+        const named = [rows[0]!.base_manifest.diagramBases['diag-1'], registry.doc().diagrams['diag-1']]
+        return { manifest: !!named[0], registry: !!named[1], same: named[0]?.docUrl === named[1]?.docUrl }
+      }
+      return { stored, residency, registryUrl: root.registryWriteUrl, open, kept }
+    }
+
+    it('a registry unloaded under the opening of a draft diagram: refused with nothing committed, and the next opening keeps it', async () => {
+      const { stored, residency, registryUrl, open, kept } = await unopenedSparseDiagram('L-sparse-unloaded')
+      // What a stopping projector does to it, between its lookup and the change.
+      const find = stored.find.bind(stored)
+      const lookup = vi.spyOn(stored, 'find').mockImplementation((async (...args: Parameters<typeof find>) => {
+        const handle = await find(...args)
+        if (args[0] !== registryUrl) return handle
+        lookup.mockRestore()
+        handle.removeAllListeners('heads-changed')
+        await stored.removeFromCache(handle.documentId)
+        return handle
+      }) as typeof stored.find)
+      const answer = await open().then(() => 'opened', (error: { code?: string }) => error.code)
+      expect({ answer, ...await kept() }).toEqual({ answer: 'write-not-confirmed', manifest: false, registry: false, same: true })
+      expect((await residency.snapshot()).leasedDocuments, 'a refused opening gives its lease back').toBe(0)
+      await open()
+      expect(await kept(), 'the next opening').toEqual({ manifest: true, registry: true, same: true })
+      await residency.drain()
+      expect(stored.synchronizer.docSynchronizers[documentIdOf(registryUrl) as DocumentId], 'nobody asked to unload it').toBeDefined()
+    })
+
+    it('a projector that drops the registry just after the entry is written: the opening holds it until the entry is stored', async () => {
+      const { stored, residency, registryUrl, open, kept } = await unopenedSparseDiagram('L-sparse-dropped')
+      const registry = await findReadyDocument<unknown>(stored, registryUrl)
+      residency.acquire(registry, 'projector', 'L-sparse-dropped/draft')
+      const change = registry.change.bind(registry)
+      const written = vi.spyOn(registry, 'change').mockImplementation(((...args: Parameters<typeof change>) => {
+        change(...args)
+        residency.releaseOwner('projector')
+      }) as typeof registry.change)
+      await open()
+      expect(written).toHaveBeenCalledTimes(1)
+      expect(await kept()).toEqual({ manifest: true, registry: true, same: true })
+      // The projector's wish is kept, only later: the opening leaves no lease.
+      await residency.drain()
+      expect(stored.synchronizer.docSynchronizers[registry.documentId]).toBeUndefined()
     })
 
     it('KILLS the un-retired losing fork: a merge that loses the race (UPDATE matches no row) rolls back, answers no version, and retires its snapshot notes', async () => {

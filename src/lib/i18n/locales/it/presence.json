@@ -1,0 +1,9 @@
+{
+  "presence": {
+    "connectedUsers": "Utenti connessi",
+    "connectedUsersWithCount": "{{count}} utente connesso",
+    "connectedUsersWithCount_other": "{{count}} utenti connessi",
+    "you": "Tu",
+    "online": "Online"
+  }
+}

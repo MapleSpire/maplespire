@@ -14,8 +14,9 @@
 
 import type { SkinConfig } from '../skins/types'
 import type { ThemePlugin } from './sdk/contract'
+import { isVersion } from './sdk/version'
 import { isSafeColor } from './color'
-import { builtinThemes } from '../themes/registry'
+import { skinSchema } from './sdk/skinSchema'
 
 /**
  * Lightweight, dependency-free validation for theme plugins (data part).
@@ -82,59 +83,38 @@ function walk(node: unknown, path: string, errors: string[], depth: number): voi
   }
 }
 
-const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
-const SECTIONS = [
-  'canvas', 'objects', 'groups', 'connections', 'connectionAnimation', 'selection', 'flow',
-  'comments', 'resizeHandles', 'anchors', 'copyCursor', 'bottomBar', 'renderStyle',
-] as const satisfies readonly (keyof SkinConfig)[]
-// Optional although every built-in sets them. An optional field added to all the
-// built-ins belongs here too, or themes made before it stop being accepted.
-const OPTIONAL = new Set([
-  'connectionAnimation', 'connectionAnimation.color', 'connectionAnimation.highlight',
-  'connectionAnimation.strands', 'connectionAnimation.electric',
-  'renderStyle.fontFamily', 'renderStyle.solidExternal', 'renderStyle.titleShadow.shadows[].alpha',
-])
-// Free-form maps: their keys are data.
-const OPEN_MAPS = new Set(['bottomBar.technology'])
+type Rule = 'number' | 'string' | 'boolean' | 'color' | 'colorMap' | readonly [Rule] | { readonly [key: string]: Rule }
 
-const BUILTINS: unknown[] = builtinThemes.flatMap((theme) => [theme.light, theme.dark])
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value)
-
-const kindOf = (value: unknown): string => (Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value)
-
-/**
- * Compare a value with what the built-in themes hold at the same place. The
- * renderers read these fields without a guard, and a throw inside the draw loop
- * stops the canvas for good, so: a field every built-in has is required, and a
- * field any of them has keeps its type (and stays a color if it is one).
- */
-function checkShape(value: unknown, examples: unknown[], path: string, errors: string[]): void {
-  const pattern = path.replace(/\[\d+\]/g, '[]')
+function checkShape(value: unknown, rule: Rule, path: string, errors: string[]): void {
   if (value === undefined) {
-    if (!OPTIONAL.has(pattern) && examples.every((example) => example !== undefined)) errors.push(`${path}: required`)
-    return
-  }
-  const known = examples.filter((example) => example !== undefined)
-  if (!known.some((example) => kindOf(example) === kindOf(value))) {
-    errors.push(`${path}: must be of type ${kindOf(known[0])}`)
-  } else if (Array.isArray(value)) {
-    const items = known.filter(Array.isArray).flat()
-    if (items.length > 0) value.forEach((item, i) => checkShape(item, items, `${path}[${i}]`, errors))
-  } else if (isRecord(value)) {
-    if (OPEN_MAPS.has(path)) return
-    const records = known.filter(isRecord)
-    for (const key of new Set(records.flatMap(Object.keys))) {
-      checkShape(value[key], records.map((record) => record[key]), `${path}.${key}`, errors)
+    errors.push(`${path}: required`)
+  } else if (Array.isArray(rule)) {
+    if (!Array.isArray(value)) errors.push(`${path}: expected an array`)
+    else value.forEach((item, i) => checkShape(item, rule[0], `${path}[${i}]`, errors))
+  } else if (typeof rule === 'object' || rule === 'colorMap') {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      errors.push(`${path}: expected an object`)
+      return
     }
-  } else if (
-    // the keys COLOR_KEY knows are reported by `walk`
-    typeof value === 'string' && (path.endsWith(']') || !COLOR_KEY.test(path.slice(path.lastIndexOf('.') + 1)))
-    && known.every(isSafeColor) && !isSafeColor(value)
-  ) {
-    errors.push(`${path}: unsafe color value "${value}"`)
+    const record = value as Record<string, unknown>
+    if (rule === 'colorMap') {
+      for (const [key, item] of Object.entries(record)) checkShape(item, 'color', `${path}.${key}`, errors)
+      return
+    }
+    for (const [field, child] of Object.entries(rule)) {
+      const optional = field.endsWith('?')
+      const key = optional ? field.slice(0, -1) : field
+      if (optional && record[key] === undefined) continue
+      checkShape(record[key], child, path ? `${path}.${key}` : key, errors)
+    }
+  } else if (rule === 'color') {
+    // walk() also checks new colour-like keys outside this version's schema.
+    if (typeof value !== 'string' || ((path.endsWith(']') || !COLOR_KEY.test(path.slice(path.lastIndexOf('.') + 1))) && !isSafeColor(value))) {
+      errors.push(`${path}: invalid color`)
+    }
+  } else if (typeof value !== rule) {
+    errors.push(`${path}: expected ${rule}`)
   }
 }
 
@@ -146,9 +126,7 @@ export function validateSkinConfig(config: unknown): ValidationResult {
   }
   const c = config as Partial<SkinConfig>
   if (typeof c.id !== 'string' || c.id.length === 0) errors.push('config.id: required')
-  for (const section of SECTIONS) {
-    checkShape(c[section], BUILTINS.map((skin) => (skin as SkinConfig)[section]), section, errors)
-  }
+  checkShape(c, skinSchema, '', errors)
   // 3D: every field is an optional color, but `environment`, which
   // `sanitizeEnvironment3d` cleans where it is used, and `board`, which a
   // community theme loses when it is installed (`installCommunityTheme`).
@@ -165,8 +143,8 @@ export function validateSkinConfig(config: unknown): ValidationResult {
 export function validateTheme(meta: ThemePlugin['meta'], config: SkinConfig): string[] {
   const errors: string[] = []
   if (typeof meta.name !== 'string' || !meta.name) errors.push('meta.name: required')
-  if (!SEMVER.test(meta.version)) errors.push('meta.version: invalid semver')
-  if (meta.sdkVersion !== undefined && !SEMVER.test(meta.sdkVersion)) errors.push('meta.sdkVersion: invalid semver')
+  if (!isVersion(meta.version)) errors.push('meta.version: invalid semver')
+  if (meta.sdkVersion !== undefined && !isVersion(meta.sdkVersion)) errors.push('meta.sdkVersion: invalid semver')
   errors.push(...validateSkinConfig(config).errors)
   if (config && meta.id !== config.id) errors.push('meta.id and config.id must match')
   return errors

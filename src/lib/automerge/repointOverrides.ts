@@ -14,7 +14,7 @@
 
 import type { KvStore } from '../modelQuery/kvStore'
 import type { CarriedOverrideFinding, EntityIntentKind } from './entityIntents'
-import { HELD_DELETE_REASON, MEMBER_PATH, MEMBER_REASON, MISSING_DIAGRAM_PATH, MISSING_DIAGRAM_REASON, type OverrideRow } from './epochOverrides'
+import { HELD_DELETE_REASON, MEMBER_PATH, MEMBER_REASON, MISSING_DIAGRAM_PATH, MISSING_DIAGRAM_REASON, PLACES_PATH, PLACES_REASON, placesOf, type OverrideRow } from './epochOverrides'
 
 /**
  * the default-version carry work — the field-merge and re-apply rules on a change of DEFAULT VERSION.
@@ -157,6 +157,13 @@ export function rowsFromFindings(
       })
       continue
     }
+    if (finding.places) {
+      rows.push({
+        ...base, id: `repoint|${workspace}|${intentKey}|~places|r${finding.revision}|${valueFingerprint(finding.places)}|${session}`,
+        path: [PLACES_PATH, finding.id], reason: PLACES_REASON, lateValue: finding.places, currentValueAtForward: null,
+      })
+      continue
+    }
     if (finding.deleted) {
       rows.push({
         ...base, id: `repoint|${workspace}|${intentKey}|*|r${finding.revision}|${valueFingerprint(finding.deleted)}|${session}`,
@@ -199,6 +206,27 @@ function bounded(decided: Record<string, number>): Record<string, number> {
   return Object.fromEntries(entries.sort((a, b) => a[1] - b[1]).slice(-REPOINT_DECIDED_MAX))
 }
 
+/** the places of a diagram are one row while it waits. A pending
+ * one takes the shapes of the new one with it, each with its later place: a
+ * shape can go back to one place only. Under an id of its
+ * own, so that deciding the earlier row, already on screen, drops no shape. */
+function withPendingPlaces(journal: Journal, row: RepointOverrideRow): RepointOverrideRow | null {
+  const value = placesOf(row)
+  if (!value) return row
+  const pending = Object.values(journal.rows).find((other) => other.targetDoc === row.targetDoc && placesOf(other)?.diagramId === value.diagramId)
+  if (!pending) return row
+  const key = ({ id, space }: { id: string; space: string }) => `${space} ${id}`
+  const before = placesOf(pending)!
+  const latest = new Map(before.places.map((place) => [key(place), place]))
+  for (const place of value.places) if (place.at >= (latest.get(key(place))?.at ?? 0)) latest.set(key(place), place)
+  const places = [...latest.values()]
+  const same = (list: typeof places) => valueFingerprint([...list].sort((a, b) => (key(a) < key(b) ? -1 : 1)))
+  if (same(places) === same(before.places)) return null
+  delete journal.rows[pending.id]
+  const lateValue = { ...value, places }
+  return { ...row, id: `${row.id}+${valueFingerprint(lateValue)}`, lateValue }
+}
+
 /**
  * Record `rows` (atomic). A row already decided, or already pending, is not
  * added again. Two values of the same field (two tabs, or two default moves)
@@ -215,7 +243,8 @@ export async function recordRepointOverrides(store: KvStore, rows: readonly Repo
     const journal = asJournal(stored)
     for (const row of rows) {
       if (journal.decided[row.id] !== undefined || journal.rows[row.id]) continue
-      journal.rows[row.id] = row
+      const kept = withPendingPlaces(journal, row)
+      if (kept) journal.rows[kept.id] = kept
     }
     after = journal
     return journal

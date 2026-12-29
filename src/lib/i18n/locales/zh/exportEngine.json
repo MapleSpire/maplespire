@@ -1,0 +1,58 @@
+{
+  "exportEngine": {
+    "docTitle": "{{landscape}} — 模型摘要",
+    "scope": {
+      "landscape": "整个架构全景",
+      "domain": "\"{{name}}\" 领域",
+      "object": "\"{{name}}\" 对象",
+      "diagram": "\"{{name}}\" 架构图",
+      "unknown": "未知"
+    },
+    "meta": {
+      "markdown": "涵盖 {{scope}} — {{objects}} 个对象、{{connections}} 个连接、{{flows}} 个流程。由 MapleSpire 于 {{date}} 生成。",
+      "htmlOrPdf": "涵盖 {{scope}} — {{objects}} 个对象、{{connections}} 个连接、{{flows}} 个流程。由 MapleSpire 于 {{date}} 生成。"
+    },
+    "llmsBlurb": "{{landscape}} 的 C4 架构模型，涵盖 {{scope}}：模型对象、连接、流程及标签。",
+    "sections": {
+      "domains": "领域",
+      "modelObjects": "模型对象",
+      "connections": "连接",
+      "flows": "流程",
+      "tags": "标签"
+    },
+    "flowStep": {
+      "message": "{{from}} → {{to}}: {{title}}",
+      "process": "{{obj}} 上：{{title}}"
+    },
+    "describe": {
+      "external": "外部",
+      "domain": "领域：{{name}}",
+      "inside": "内部：{{name}}",
+      "tags": "标签：{{names}}"
+    },
+    "objectCount": "{{count}} 个对象",
+    "legend": {
+      "title": "图例",
+      "external": "外部",
+      "boundary": "边界",
+      "group": "组",
+      "connection": "连接",
+      "dashedConnection": "虚线连接",
+      "dottedConnection": "点状连接",
+      "crossLevelConnection": "跨层连接"
+    },
+    "errors": {
+      "noDiagramToExport": "无法导出架构图",
+      "openADiagramForImage": "打开架构图以导出图片",
+      "no3dView": "导出前请先打开 3D 视图",
+      "couldNotRasteriseLegend": "无法将图例栅格化",
+      "couldNotRasteriseDiagram": "无法将架构图栅格化",
+      "modelIncomplete": "整个架构全景无法读取，因此此导出将缺少架构图所使用的{{objects}}个对象和{{connections}}个连接。请重新连接或刷新页面后重试，或仅导出当前架构图。"
+    },
+    "warnings": {
+      "frameConnections_one": "有{{count}}个连接终止于框架，该格式无法写入，已省略：{{names}}。",
+      "frameConnections_other": "有{{count}}个连接终止于框架，该格式无法写入，已省略：{{names}}。",
+      "missingReferences": "导出架构图引用的{{objects}}个对象和{{connections}}个连接不在模型中，已省略。"
+    }
+  }
+}

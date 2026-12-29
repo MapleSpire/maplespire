@@ -33,7 +33,7 @@ function statusConfig(t: TFunction): Record<ADRStatus, { icon: React.ElementType
 /** English ordinal suffix (1st/2nd/3rd/4th…). French dates don't use this system —
  * only the 1st of the month takes a suffix ("1er"), every other day is bare. */
 function getOrdinalSuffix(n: number): string {
-  if (i18n.language === 'fr') return n === 1 ? 'er' : ''
+  if (i18n.resolvedLanguage === 'fr') return n === 1 ? 'er' : ''
   if (n > 3 && n < 21) return 'th'
   switch (n % 10) {
     case 1: return 'st'
@@ -45,6 +45,9 @@ function getOrdinalSuffix(n: number): string {
 
 function formatDateWithOrdinal(dateStr: string): string {
   const d = new Date(dateStr)
+  if (i18n.resolvedLanguage !== 'en' && i18n.resolvedLanguage !== 'fr') {
+    return d.toLocaleDateString(i18n.language, { day: 'numeric', month: 'short', year: 'numeric' })
+  }
   return `${d.getDate()}${getOrdinalSuffix(d.getDate())} ${d.toLocaleDateString(i18n.language, { month: 'short' })}, ${d.getFullYear()}`
 }
 

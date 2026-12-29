@@ -472,12 +472,12 @@ describe('the geometry of a diagram (boot-from-server)', () => {
           after = { place, offered: rows().filter((row) => row.entityId !== 'o-a').map((row) => JSON.stringify(row)) }
         }, 30_000)
 
-        verdict(!answer.byName && 'known loss', 'the colleague’s places stay in V2', () => after, ({ place }) => {
+        verdict(false, 'the colleague’s places stay in V2', () => after, ({ place }) => {
           expect(place, `V2 lost the colleague’s places: ${JSON.stringify(COLLEAGUE)}`).toEqual(COLLEAGUE)
         })
-        // One row for the diagram. Its form is not decided; that it holds
-        // both places is all that is asked of it.
-        verdict('known loss', 'my places are offered in « Edits to review », in one row', () => after, ({ offered }) => {
+        // one row for the diagram, which holds both places. The review offers
+        // those the carry puts back; what V1 confirmed is not carried.
+        verdict(answer.byName && 'known loss', 'my places are offered in « Edits to review », in one row', () => after, ({ offered }) => {
           expect(offered, `rows offering my places back: ${JSON.stringify(MOVED)}`).toHaveLength(1)
           for (const id of SHAPES) for (const at of Object.values(MOVED[id])) expect(offered[0]).toContain(String(at))
         })

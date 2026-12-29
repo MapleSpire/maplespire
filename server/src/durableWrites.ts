@@ -14,7 +14,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import * as A from '@automerge/automerge'
-import type { ChangeFn, Doc } from '@automerge/automerge'
+import type { ChangeFn, ChangeOptions, Doc } from '@automerge/automerge'
 import type { DocHandle, DocumentId, Repo } from '@automerge/automerge-repo'
 import { holdsHeads } from './automergeHeads.js'
 import { findReadyDocument, syncedHandle } from './automergeRepoCompat.js'
@@ -96,16 +96,16 @@ export function assertMayChange(): void {
 /** `handle.change`, recorded in the ledger of the running operation, if any. A
  * change that alters nothing is recorded too: the value it found may not be
  * stored yet. */
-export function changeNoted<T>(handle: Changeable<T>, change: ChangeFn<T>): void {
+export function changeNoted<T>(handle: Changeable<T>, change: ChangeFn<T>, options?: ChangeOptions<T>): void {
   const ledger = ledgers.getStore()
   if (!ledger) {
-    handle.change(change)
+    handle.change(change, options)
     return
   }
   ledger.assertMayChange()
   const noted = handle as unknown as AnyHandle
   const before = A.getHeads(noted.doc() as Doc<unknown>)
-  handle.change(change)
+  handle.change(change, options)
   ledger.note(noted, !sameHeads(before, A.getHeads(noted.doc() as Doc<unknown>)))
 }
 

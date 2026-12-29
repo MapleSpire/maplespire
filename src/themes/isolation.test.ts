@@ -16,15 +16,16 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
-import { builtinThemes, DEFAULT_THEME_ID } from './registry'
+import { builtinThemes } from './registry'
 
 /**
  * Only `src/themes/` knows the built-in themes by name. Anywhere else, code
  * reads what a look declares, so a theme can come or go without touching it.
- * The default theme is the exception: it is the app's fallback.
+ * The historical id "default" (Clean) is also a language keyword and the
+ * name of the generic base skin. Check all other ids, including Studio.
  */
 const src = join(import.meta.dirname, '..')
-const ids = builtinThemes.map((theme) => theme.plugin.meta.id).filter((id) => id !== DEFAULT_THEME_ID)
+const ids = builtinThemes.map((theme) => theme.plugin.meta.id).filter((id) => id !== 'default')
 
 /**
  * Theme ids that are also ordinary words, and the files that use the word. A new
@@ -32,6 +33,10 @@ const ids = builtinThemes.map((theme) => theme.plugin.meta.id).filter((id) => id
  */
 const HOMONYMS: Record<string, { meaning: string; files: string[] }> = {
   c4: { meaning: 'the C4 model', files: [] },
+  maplespire: {
+    meaning: 'the application and its clipboard and import formats',
+    files: ['lib/clipboard/canvasClipboard.ts', 'lib/structurizr/json/parse.ts'],
+  },
   slate: { meaning: 'a stone', files: ['canvas3d/decor/backgrounds.ts'] },
   studio: {
     meaning: 'a light rig, and a paper background of the 3D board',

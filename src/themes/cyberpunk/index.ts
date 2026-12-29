@@ -12,15 +12,45 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-
-import type { Theme } from '../types'
+import { getCyberpunkAnimState, startCyberpunkAnimations, stopCyberpunkAnimations } from './animations'
+import { illustratedTheme } from '../illustration'
 import { cyberpunkSkinLight } from './light'
 import { cyberpunkSkin } from './dark'
-import { cyberpunkTheme } from './plugin'
+import { artwork } from './plugin'
 
-export const cyberpunkDefinition: Theme = {
-  plugin: cyberpunkTheme,
-  light: cyberpunkSkinLight,
-  dark: cyberpunkSkin,
-  cover: 'dark',
+const rs = cyberpunkSkin.renderStyle
+const look = illustratedTheme(cyberpunkSkinLight, cyberpunkSkin, artwork)
+
+export const cyberpunkDefinition = {
+  ...look,
+  cover: 'dark' as const,
+  plugin: {
+    ...look.plugin,
+    onActivate() {
+      startCyberpunkAnimations(
+        rs.neonGlow?.pulseSpeed ?? 800,
+        rs.neonGlow?.intensity ?? 1.5,
+        rs.glitch?.interval ?? 3.5,
+        rs.glitch?.duration ?? 0.12,
+        rs.glitch?.intensity ?? 2.5,
+      )
+    },
+
+    onDeactivate() {
+      stopCyberpunkAnimations()
+    },
+
+    isAnimating() {
+      // Same gate the engine's renderLoop used: keep the rAF alive while the glow
+      // pulse is off-neutral or a glitch offset is active.
+      if (!rs.neonGlow?.enabled) return false
+      const anim = getCyberpunkAnimState()
+      return Math.abs(anim.glowPulse - 1) > 0.05 || anim.glitchX !== 0 || anim.glitchY !== 0
+    },
+
+    animate() {
+      const a = getCyberpunkAnimState()
+      return { glowPulse: a.glowPulse, glitchX: a.glitchX, glitchY: a.glitchY, chromaticBoost: a.chromaticBoost }
+    },
+  },
 }

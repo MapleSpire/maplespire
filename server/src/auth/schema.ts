@@ -102,7 +102,7 @@ export async function ensureAuthSchema(pool: Pool): Promise<void> {
     await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS given_name TEXT`)
     await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS family_name TEXT`)
     await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_org_id TEXT`)
-    // UI language preference ('en' | 'fr'), user-owned via PATCH /api/me. NULL =
+    // UI language preference, user-owned via PATCH /api/me. NULL =
     // follow the browser (client-side detection); applied cross-device once the
     // session resolves. See src/lib/i18n.
     await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS locale TEXT`)

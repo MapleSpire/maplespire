@@ -1,0 +1,55 @@
+{
+  "common": {
+    "cancel": "إلغاء",
+    "confirm": "تأكيد",
+    "back": "رجوع",
+    "save": "حفظ",
+    "close": "إغلاق",
+    "delete": "حذف",
+    "loading": "جارٍ التحميل…",
+    "technologyFilter": {
+      "searchLabel": "البحث في فهرس التقنيات",
+      "searchPlaceholder": "البحث عن تقنيات",
+      "selected": "المختارة",
+      "catalogOffline": "ذاكرة التخزين المؤقت لفهرس التقنيات غير المتصل",
+      "noOrganization": "اختر مؤسسة لفلترة التقنيات",
+      "loading": "تحديث التقنيات…",
+      "unavailable": "لم يتم العثور على فهرس التقنيات المتاح",
+      "noResults": "لم يتم العثور على أي تقنية قابلة للاختيار",
+      "shortQuery": "اكتب على الأقل 3 أحرف، أو اضغط Enter للبحث عن اسم قصير",
+      "resultsLimited": "يتم عرض {{count}} نتيجة أولية. يمكنك تصفية البحث لمعرفة المزيد",
+      "moreSelected": "{{count}} مُختار آخر"
+    }
+  },
+  "language": {
+    "label": "اللغة",
+    "switchTo": "تغيير اللغة"
+  },
+  "appearance": {
+    "label": "المظهر",
+    "light": "فاتح",
+    "dark": "داكن",
+    "system": "النظام"
+  },
+  "account": {
+    "menu": "قائمة الحساب",
+    "signIn": "تسجيل الدخول",
+    "signInSubtitle": "الوصول إلى مؤسساتك",
+    "signInTooltip": "تسجيل الدخول",
+    "signOut": "تسجيل الخروج",
+    "signOutFailed": "فشل تسجيل الخروج. تحقق من اتصالك وحاول مرة أخرى.",
+    "settings": "إعدادات الحساب",
+    "organization": "المؤسسة",
+    "organizations": "المؤسسات",
+    "searchOrganizations": "البحث عن المؤسسات",
+    "noOrganizationMatch": "لا توجد مؤسسات مطابقة.",
+    "suspended": "تم إيقاف الحساب",
+    "newOrg": "مؤسسة جديدة",
+    "orgAdmin": "إدارة المؤسسة",
+    "platformAdmin": "إدارة المنصة",
+    "platformAdminBadge": "إدارة المنصة",
+    "terms": "شروط الاستخدام",
+    "privacy": "بيان الخصوصية",
+    "switching": "التبديل…"
+  }
+}

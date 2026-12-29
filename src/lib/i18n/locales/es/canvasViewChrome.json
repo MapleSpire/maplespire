@@ -1,0 +1,124 @@
+{
+  "canvasViewChrome": {
+    "autoLayout": {
+      "searching": "Buscando un mejor diseño (paso {{step}} de {{total}})",
+      "stop": "Detener",
+      "better": "Se encontró y aplicó un mejor diseño.",
+      "same": "No se encontró un mejor diseño. Este se mantiene.",
+      "stopped": "La búsqueda de un mejor diseño se detuvo: el diagrama estaba siendo editado.",
+      "refused": "No se aplicó el diseño: el diagrama estaba siendo editado.",
+      "failed": "La búsqueda de un mejor diseño falló. Este se mantiene."
+    },
+    "incompleteDiagram": "Parte de este diagrama falta. Informe al administrador. Puede seguir editándolo.",
+    "theme": {
+      "needsNewerApp": "El tema «{{name}}» requiere una versión más reciente de la aplicación. El tema predeterminado se mantiene.",
+      "needsNewerBrowser": "El tema «{{name}}» requiere un navegador más reciente. El tema predeterminado se mantiene.",
+      "startFailed": "El tema «{{name}}» no pudo iniciarse. Su elección se ha guardado.",
+      "stopped": "El tema «{{name}}» dejó de funcionar. Su elección se ha guardado."
+    },
+    "bootFailed": {
+      "title": "No se completó la carga de este panorama",
+      "body": "La carga se detuvo mientras se sincronizaba el espacio de trabajo. No se ha perdido nada. Vuelva a intentarlo o recargue la página.",
+      "unreachableBody": "No se pudo conectar al servidor y este dispositivo no tiene una copia local de este panorama para abrirlo en su lugar. No se ha perdido nada; intente nuevamente cuando el servidor vuelva a funcionar.",
+      "action": "Volver a intentarlo"
+    },
+    "placesPending": {
+      "title": "La disposición aún no ha llegado",
+      "body": "Las formas no están en su lugar real y no se puede editar nada. El diagrama se abrirá con normalidad en cuanto llegue su disposición."
+    },
+    "diagramNotFound": {
+      "title": "Diagrama no encontrado",
+      "body": "Este diagrama no existe; probablemente haya sido eliminado o este enlace proviene de una versión anterior del espacio de trabajo.",
+      "action": "Ir a un diagrama"
+    },
+    "noDiagrams": {
+      "title": "Aún no hay diagramas",
+      "body": "Este panorama no tiene ningún diagrama. Cree uno para comenzar a colocar formas.",
+      "action": "Crear un diagrama de contexto"
+    },
+    "comment": {
+      "placeHint": "Haga clic en el lienzo para colocar un comentario"
+    },
+    "zoom": {
+      "zoomOut": "Alejar",
+      "zoomToFit": "Ajustar al tamaño de la pantalla",
+      "zoomIn": "Acercar",
+      "hideScenery": "Ocultar entorno",
+      "showScenery": "Mostrar entorno",
+      "hideGrid": "Ocultar cuadrícula",
+      "showGrid": "Mostrar cuadrícula",
+      "fitToScreen": "Ajustar al tamaño de la pantalla"
+    },
+    "camera": {
+      "label": "Estilo 3D",
+      "connections": "Estilo de conexiones en este dispositivo",
+      "cables": "Cables 3D",
+      "lines": "Líneas 2D",
+      "motion": "Animar la escena 3D",
+      "pause": "Pausar las animaciones de la escena",
+      "play": "Reanudar las animaciones de la escena",
+      "lights": "Iluminación del fondo",
+      "lightsOff": "Apagar la iluminación del fondo",
+      "lightsOn": "Encender la iluminación del fondo",
+      "dragProp": "Arrastrar para mover; hacer doble clic para restaurar",
+      "reduced": "Las animaciones de la escena se detienen debido a la configuración de movimiento reducido de su dispositivo",
+      "preset": {
+        "tilt": "Inclinación",
+        "iso": "ISO"
+      },
+      "presetTitle": "Perspectiva {{name}}",
+      "reset": "Restablecer la vista (volver al ángulo preestablecido)",
+      "orbitHint": "Arrastrar con Alt para orbitar",
+      "align": "Alinear con el formato 2D",
+      "alignTitle": "Alinear el modelo 3D con los ajustes del formato 2D. — Elimina los ajustes separados del modelo 3D de este diagrama",
+      "alignConfirm": "¿Desea restablecer las posiciones 3D de este diagrama?\n\nTodos los ajustes exclusivos en 3D (posiciones, rutas de conexión) se eliminarán y la vista en 3D volverá a reflejar el arreglo en 2D. El diseño en 2D no se verá afectado."
+    },
+    "toolMode": {
+      "connection": "Modo de conexión: Haga clic en dos objetos para conectarlos",
+      "pan": "Modo de desplazamiento"
+    },
+    "contextMenu": {
+      "connectionHeader": "Conexión",
+      "unlockFromAnchors": "Desbloquear desde los anclajes",
+      "lockToAnchors": "Bloquear en los anclajes",
+      "copySize": "Copiar tamaño",
+      "copyStyle": "Copiar estilo",
+      "groups": "Grupos",
+      "removeFrom": "Eliminar de…",
+      "addTo": "Añadir a…",
+      "noGroupsAvailable": "No hay grupos disponibles",
+      "shapesSelected": "Se ha seleccionado {{count}} forma",
+      "shapesSelected_other": "Se han seleccionado {{count}} formas",
+      "removeFromDiagram": "Eliminar de este diagrama",
+      "deleteFromModel": "Eliminar del modelo",
+      "removeGroupFromDiagram": "Eliminar el grupo de este diagrama",
+      "deleteGroupFromModel": "Eliminar el grupo del modelo",
+      "removeShapesFromDiagram": "Quitar {{count}} forma de este diagrama",
+      "removeShapesFromDiagram_other": "Quitar {{count}} formas de este diagrama",
+      "deleteShapesFromModel": "Eliminar {{count}} forma del modelo",
+      "deleteShapesFromModel_other": "Eliminar {{count}} formas del modelo",
+      "cut": "Cortar",
+      "copy": "Copiar",
+      "paste": "Pegar",
+      "pasteHere": "Pegar aquí",
+      "pasteAsCopy": "Pegar como copia",
+      "duplicate": "Duplicar",
+      "selectAll": "Seleccionar todo",
+      "undo": "Deshacer",
+      "redo": "Rehacer"
+    },
+    "clipboard": {
+      "copyName": "{{name}} (copia)"
+    },
+    "inlineEdit": {
+      "object": {
+        "title": "Editar el nombre de la forma",
+        "description": "Editar la descripción de la forma"
+      },
+      "group": {
+        "title": "Editar el nombre del grupo",
+        "description": "Editar la descripción del grupo"
+      }
+    }
+  }
+}

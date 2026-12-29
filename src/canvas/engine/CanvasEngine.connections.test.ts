@@ -23,7 +23,7 @@ import { c4Skin } from '../../themes/c4/light'
 import { cyberpunkSkin } from '../../themes/cyberpunk/dark'
 import { defaultSkin } from '../../themes/default/light'
 import { eightBitSkin } from '../../themes/eightbit/light'
-import { builtinThemes } from '../../themes/registry'
+import { builtinThemes, DEFAULT_THEME } from '../../themes/registry'
 import { LabelPlacer } from '../connectionLabelLayout'
 import { plainConnectionColors } from '../connectionStroke'
 import { personContains, personGeometry } from '../personShape'
@@ -41,6 +41,7 @@ function recorder(ops: Op[]): CanvasRenderingContext2D {
   const stack: Array<Record<PropertyKey, unknown>> = []
   return new Proxy(state, {
     get(target, key) {
+      if (key === 'getTransform') return () => ({ a: 1, b: 0 })
       if (key === 'measureText') return (text: string) => ({ width: String(text).length * letter })
       if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop: () => undefined })
       if (key === 'save') return () => { stack.push({ ...target }) }
@@ -128,66 +129,6 @@ function engineWith(objects: C4Object[], connections: Connection[]) {
 const overlap = (a: DOMRectInit, b: DOMRectInit) =>
   a.x! < b.x! + b.width! && b.x! < a.x! + a.width! && a.y! < b.y! + b.height! && b.y! < a.y! + a.height!
 const middle = (r: { x: number; y: number; width: number; height: number }) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 })
-
-describe('the diagram action in a shape corner', () => {
-  it.each([
-    ['studio', 17], ['default', 16], ['slate', 14], ['eightbit', 12],
-  ] as const)('clears the %s border and keeps the click target on the icon', (id, inset) => {
-    vi.stubGlobal('Path2D', class {})
-    const obj = shape('external', 100, 100, { type: 'system', scope: 'external' })
-    const { engine, paint, inside, mouse } = engineWith([obj], [])
-    engine.setSkin(builtinThemes.find(t => t.light.id === id)!.dark)
-    const state = engine as unknown as {
-      renderExpandIcon: (...args: unknown[]) => void
-      renderPlusIcon: (...args: unknown[]) => void
-      callbacks: { onExpandClick: (...args: unknown[]) => void }
-    }
-    const expand = vi.spyOn(state, 'renderExpandIcon')
-    const plus = vi.spyOn(state, 'renderPlusIcon')
-    const click = vi.spyOn(state.callbacks, 'onExpandClick')
-    const x = 260 - inset
-    const y = 100 + inset
-    inside.onMouseMove(mouse('mousemove', x, y))
-    paint()
-    expect(plus.mock.calls[0]?.slice(1, 4)).toEqual([x, y, 10])
-    engine.setRelatedDiagramObjectIds(new Set([obj.id]))
-    paint()
-    expect(expand.mock.calls[0]?.slice(1, 4)).toEqual([x, y, 10])
-    inside.onMouseDown(mouse('mousedown', x, y + 9))
-    expect(click).toHaveBeenCalledWith(obj.id, expect.any(Number), expect.any(Number))
-    engine.destroy()
-  })
-})
-
-describe('connection motion', () => {
-  it.each(builtinThemes.map(t => [t.light.id, t.dark] as const))(
-    '%s animates only a selected connection or a selected shape’s outgoing connections', (_id, skin) => {
-      const { engine, paint } = engineWith(
-        [shape('a', 100, 100), shape('b', 500, 100), shape('c', 900, 100)],
-        [wire('ab', 'a', 'b'), wire('bc', 'b', 'c')],
-      )
-      engine.setSkin(skin)
-      const dots = () => paint().filter(o => o.op === 'arc' && o.args[2] === 2.5)
-        .map(o => Number(o.args[0]) < 580 ? 'ab' : 'bc')
-      expect(dots()).toEqual([])
-      engine.setSelectedItems([{ type: 'object', id: 'b' }])
-      expect(dots()).toEqual(['bc'])
-      engine.setSelectedItems([{ type: 'connection', id: 'ab' }])
-      expect(dots()).toEqual(['ab'])
-      engine.setConnectionAnimationsEnabled(false)
-      expect(dots()).toEqual([])
-      engine.setConnectionAnimationsEnabled(true)
-      const state = engine as unknown as { reduceMotion: { matches: boolean }; animEffects: unknown[] }
-      state.reduceMotion = { matches: true }
-      expect(dots()).toEqual([])
-      state.reduceMotion.matches = false
-      engine.setSelectedItems([])
-      expect(dots()).toEqual([])
-      expect(state.animEffects).toHaveLength(0)
-      engine.destroy()
-    },
-  )
-})
 
 describe('connections between the same two shapes', () => {
   const shapes = [shape('a', 100, 100), shape('b', 500, 100)]
@@ -483,6 +424,111 @@ describe('the number of a flow step', () => {
   })
 })
 
+function enableIllustrations() {
+  vi.stubGlobal('Path2D', class {
+    roundRect() {}
+    ellipse() {}
+    moveTo() {}
+    lineTo() {}
+    bezierCurveTo() {}
+    quadraticCurveTo() {}
+    closePath() {}
+  })
+}
+
+describe('the diagram action in a shape corner', () => {
+  it('identifies the link count in an expanded shape with the same chain icon', () => {
+    enableIllustrations()
+    const host = shape('host', 600, 200, { links: [{ url: 'https://example.org', label: 'Docs' }] })
+    const child = shape('child', 150, 200)
+    const wrapper: Group = {
+      id: 'boundary', name: 'Host', parentObjectId: host.id, objectIds: [child.id], color: '#abcdef',
+      tagAssignments: {}, tagOrder: [],
+    }
+    const { engine, paint } = engineWith([host, child], [])
+    engine.setShowScenery(false)
+    const state = engine as unknown as { renderLinkIcon: (...args: unknown[]) => void }
+    const link = vi.spyOn(state, 'renderLinkIcon')
+    engine.setData([host, child], [], [wrapper])
+    const bounds = engine.getGroupBounds(wrapper)!
+    paint()
+    expect(link).toHaveBeenCalledWith(expect.anything(), bounds.x + bounds.width - 44, bounds.y + 14, 10, expect.any(String))
+    engine.destroy()
+  })
+
+  it.each([
+    ['studio', 17, 17],
+    ['cyberpunk', 15, 26],
+    ['eightbit', 32, 19],
+    ['graffiti', 14, 14],
+    ['maplespire', 115, 24.5],
+  ] as const)('keeps the %s link and count clear of the frame, logo and diagram action', (id, left, top) => {
+    enableIllustrations()
+    const obj = shape('Storage', 100, 100, {
+      type: 'store', scope: 'external',
+      links: [{ url: 'https://example.com', label: 'One' }, { url: 'https://example.org', label: 'Two' }],
+      icon: 'DB', iconAssignment: { displayName: 'DB', source: 'generic', mode: 'explicit' },
+    })
+    const { engine, paint, inside, mouse } = engineWith([obj], [])
+    engine.setShowScenery(false)
+    engine.setSkin(builtinThemes.find(t => t.light.id === id)!.dark)
+    engine.setRelatedDiagramObjectIds(new Set([obj.id]))
+    const state = engine as unknown as {
+      renderLinkIcon: (...args: unknown[]) => void
+      renderExpandIcon: (...args: unknown[]) => void
+      linkIndicatorClickedId: string | null
+      isClickOnLinkIndicator: (o: C4Object, x: number, y: number) => boolean
+    }
+    const link = vi.spyOn(state, 'renderLinkIcon')
+    const open = vi.spyOn(state, 'renderExpandIcon')
+    const x = 100 + left
+    const y = 100 + top
+    inside.onMouseMove(mouse('mousemove', x, y))
+    const ops = paint()
+    expect(link.mock.calls[0]?.slice(1, 4)).toEqual([x, y, 10])
+    expect(ops.find(op => op.op === 'fillText' && op.args[0] === '2')?.args.slice(1, 3)).toEqual([x + 10, y])
+    expect(state.isClickOnLinkIndicator(obj, x + 14, y)).toBe(true)
+    const [, ax, ay] = open.mock.calls[0]
+    expect(state.isClickOnLinkIndicator(obj, Number(ax), Number(ay))).toBe(false)
+    if (id === 'maplespire') expect(state.isClickOnLinkIndicator(obj, 124, 124)).toBe(false)
+    inside.onMouseDown(mouse('mousedown', x, y))
+    expect(state.linkIndicatorClickedId).toBe(obj.id)
+    engine.destroy()
+  })
+
+  it.each([
+    ['studio', 17, 17],
+    ['cyberpunk', 15, 26],
+    ['eightbit', 32, 19],
+    ['maplespire', 16, 24.5],
+  ] as const)('clears the %s frame and keeps the click target on the icon', (id, right, top) => {
+    enableIllustrations()
+    const obj = shape('external', 100, 100, { type: 'system', scope: 'external' })
+    const { engine, paint, inside, mouse } = engineWith([obj], [])
+    engine.setShowScenery(false)
+    engine.setSkin(builtinThemes.find(t => t.light.id === id)!.dark)
+    const state = engine as unknown as {
+      renderExpandIcon: (...args: unknown[]) => void
+      renderPlusIcon: (...args: unknown[]) => void
+      callbacks: { onExpandClick: (...args: unknown[]) => void }
+    }
+    const expand = vi.spyOn(state, 'renderExpandIcon')
+    const plus = vi.spyOn(state, 'renderPlusIcon')
+    const click = vi.spyOn(state.callbacks, 'onExpandClick')
+    const x = 260 - right
+    const y = 100 + top
+    inside.onMouseMove(mouse('mousemove', x, y))
+    paint()
+    expect(plus.mock.calls[0]?.slice(1, 4)).toEqual([x, y, 10])
+    engine.setRelatedDiagramObjectIds(new Set([obj.id]))
+    paint()
+    expect(expand.mock.calls[0]?.slice(1, 4)).toEqual([x, y, 10])
+    inside.onMouseDown(mouse('mousedown', x, y + 4))
+    expect(click).toHaveBeenCalledWith(obj.id, expect.any(Number), expect.any(Number))
+    engine.destroy()
+  })
+})
+
 describe('the text of a shape', () => {
   it('keeps both lines of its description in a theme with tall titles', () => {
     const { engine, paint } = engineWith([shape('API', 100, 100, { shortDescription: 'Stores the orders placed by customers' })], [])
@@ -491,8 +537,27 @@ describe('the text of a shape', () => {
     expect(words).toEqual(expect.arrayContaining(['Stores the orders placed', 'by customers']))
   })
 
-  it('has no scratch of the cyberpunk theme across it', () => {
+  it('fits two lines below an illustrated title in a compact shape', () => {
+    enableIllustrations()
+    const object = shape('API', 100, 100, { shortDescription: 'Stores the orders placed by customers' })
+    const { engine, paint } = engineWith([object], [])
+    engine.setShowScenery(false)
+    engine.setSkin(cyberpunkSkin)
+    const words = paint().filter((o) => o.op === 'fillText').map((o) => String(o.args[0]))
+    expect(words).toEqual(expect.arrayContaining(['Stores the orders placed', 'by customers']))
+    const { title, description } = engine.getObjectTextBounds('API')!
+    expect(title.y + title.height).toBeLessThanOrEqual(description!.y)
+    expect(description!.y + description!.height).toBeLessThan(180)
+    engine.destroy()
+  })
+
+  it('excludes the title from Neon City scan lines', () => {
+    // A recording context has no native paths. Enable the same decorated
+    // card hook as in the browser while recording the actual clipping operations.
+    enableIllustrations()
     const { engine, paint } = engineWith([shape('Sends notifications', 100, 100)], [])
+    engine.setShowScenery(false)
+    engine.setConnectionAnimationsEnabled(false)
     engine.setSkin(cyberpunkSkin)
     const painted = paint()
     const title = painted.find((o) => o.op === 'fillText' && o.args[0] === 'Sends notifications')!
@@ -506,6 +571,7 @@ describe('the text of a shape', () => {
     expect(x + w).toBeGreaterThanOrEqual(cx + half)
     expect(y).toBeLessThanOrEqual(top)
     expect(y + h).toBeGreaterThan(top + 8)
+    engine.destroy()
   })
 })
 
@@ -517,6 +583,24 @@ describe('the colours of a connection', () => {
     const painted = paint()
     expect(painted.some((o) => o.op === 'stroke' && o.stroke === defaultSkin.connections.normal)).toBe(true)
     expect(painted.some((o) => o.op === 'fill' && o.fill === defaultSkin.connections.normal)).toBe(true)
+  })
+
+  it('matches the Neon City cable and arrow to the label for each service', () => {
+    enableIllustrations()
+    const { engine, paint } = engineWith(
+      [shape('API', 100, 100), shape('Worker', 500, 100)],
+      [wire('events', 'API', 'Worker', 'AMQP')],
+    )
+    engine.setShowScenery(false)
+    engine.setConnectionAnimationsEnabled(false)
+    engine.setSkin(cyberpunkSkin)
+    const painted = paint()
+    const label = painted.find((o) => o.op === 'fillText' && o.args[0] === 'AMQP')!
+    const curve = painted.findIndex((o) => o.op === 'bezierCurveTo')
+    expect(curve).toBeGreaterThan(-1)
+    expect(painted.slice(curve).find((o) => o.op === 'stroke')?.stroke).toBe(label.fill)
+    expect(painted.some((o, i) => o.op === 'fill' && o.fill === label.fill && painted[i - 1]?.op === 'closePath')).toBe(true)
+    engine.destroy()
   })
 
   it('show a selected connection in a theme with its own double line', () => {
@@ -1189,6 +1273,59 @@ describe('the ends of a connection', () => {
     const dot = paint().find((o) => o.op === 'arc' && o.args[2] === 3.5)
     expect(defaultSkin.connections.lower).not.toBe(plainConnectionColors(defaultSkin)[0])
     expect(dot?.fill).toBe(defaultSkin.connections.lower)
+  })
+})
+
+describe('selection on illustrated connections', () => {
+  it.each(builtinThemes.filter(t => t.canvas2d?.art).map(t => [t.light.id, t.dark] as const))(
+    '%s animates only the selected connection or the outgoing connections of a selected shape', (_id, skin) => {
+      enableIllustrations()
+      const { engine, paint } = engineWith(
+        [shape('a', 100, 100), shape('b', 500, 100), shape('c', 900, 100)],
+        [wire('ab', 'a', 'b'), wire('bc', 'b', 'c')],
+      )
+      engine.setSkin(skin)
+      engine.setShowScenery(false)
+      // The two routes lie on opposite sides of b. Observe the moving dot
+      // whether it was drawn directly or between the two cached layers.
+      const dots = () => paint().filter(o => o.op === 'arc' && o.args[2] === 2.5)
+        .map(o => Number(o.args[0]) < 580 ? 'ab' : 'bc')
+      expect(dots()).toEqual([])
+      engine.setSelectedItems([{ type: 'object', id: 'b' }])
+      expect(dots()).toEqual(['bc'])
+      engine.setSelectedItems([{ type: 'connection', id: 'ab' }])
+      expect(dots()).toEqual(['ab'])
+      engine.setConnectionAnimationsEnabled(false)
+      expect(dots()).toEqual([])
+      engine.setConnectionAnimationsEnabled(true)
+      const state = engine as unknown as { reduceMotion: { matches: boolean }; animEffects: unknown[] }
+      state.reduceMotion = { matches: true }
+      expect(dots()).toEqual([])
+      state.reduceMotion.matches = false
+      engine.setSelectedItems([])
+      expect(dots()).toEqual([])
+      expect(state.animEffects).toHaveLength(0)
+      engine.destroy()
+    },
+  )
+
+  it('leaves a slow first scene idle without a selection', () => {
+    enableIllustrations()
+    const pair = [shape('a', 100, 100), shape('b', 500, 100)]
+    const { engine } = engineWith(pair, [wire('syncs', 'a', 'b')])
+    engine.setShowScenery(false)
+    engine.setSkin(DEFAULT_THEME.light)
+    const state = engine as unknown as {
+      frameQuality: { isDegraded: () => boolean }
+      animEffects: unknown[]
+      renderLoop: () => void
+      rafId: number
+    }
+    vi.spyOn(state.frameQuality, 'isDegraded').mockReturnValue(true)
+    state.renderLoop()
+    expect(state.animEffects).toHaveLength(0)
+    expect(state.rafId).toBe(0)
+    engine.destroy()
   })
 })
 

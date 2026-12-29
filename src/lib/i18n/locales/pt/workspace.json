@@ -1,0 +1,18 @@
+{
+  "workspace": {
+    "checking": "Verificando acesso…",
+    "forbiddenTitle": "Você não tem acesso a este cenário.",
+    "forbiddenBody": "Este link compartilhado aponta para um cenário ou versão que sua conta não pode abrir. Peça ao administrador dessa organização para conceder acesso ou escolha um de seus próprios cenários.",
+    "forbiddenGoToApp": "Ir para o meu espaço de trabalho",
+    "contractChanged": {
+      "message": "Este cenário foi movido para um registro hospedado em servidor. Recarregue para continuar editando-o.",
+      "reload": "Recarregar"
+    },
+    "repointed": {
+      "messageBootFallback": "Um administrador alterou a versão padrão deste cenário e ela ainda não pôde ser carregada. Você permanece na versão salva neste dispositivo.",
+      "messageServerUnreachable": "Um administrador alterou a versão padrão deste cenário. O servidor ainda não está acessível: você continua vendo a versão anterior, offline. Suas alterações são mantidas neste dispositivo e serão mescladas com a versão padrão assim que o servidor responder.",
+      "follow": "Ir para a nova versão padrão",
+      "dismiss": "Cancelar"
+    }
+  }
+}

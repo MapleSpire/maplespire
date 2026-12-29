@@ -14,9 +14,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { cn } from '../../lib/utils'
-import { useSkinStore } from '../../stores/skinStore'
-import { useThemeStore } from '../../stores/themeStore'
-import { resolveTheme3d, themeFor3d } from '../../plugins/theme3d'
+import { initializeSceneTheme, useSceneTheme } from '../../themes/useSceneTheme'
 import { CameraControls } from '../diagram/CameraControls'
 import { bindScenePreferences } from '../diagram/scenePreferences'
 import { WebglFallback } from '../diagram/WebglFallback'
@@ -101,9 +99,6 @@ export function ModelViewer3D({
   const [renderPath, setRenderPath] = useState<string[]>(path)
   const drilling = useRef(false)
   const timers = useRef<number[]>([])
-
-  const appTheme = useThemeStore((s) => s.resolved)
-  const resolvedSkin = useSkinStore((s) => s.getResolvedSkin(undefined, appTheme))
 
   // Latest-refs for values the (mount-once) scene callbacks need.
   const modelRef = useRef(model)
@@ -231,9 +226,7 @@ export function ModelViewer3D({
         // cut-off (they still cull once genuinely unreadable).
         scene.setLodThresholds(40, 120)
         scene.setSize(wrap.clientWidth, wrap.clientHeight)
-        const skin = useSkinStore.getState().getResolvedSkin(undefined, useThemeStore.getState().resolved)
-        scene.setSkin(skin)
-        scene.setTheme3d(themeFor3d(skin))
+        initializeSceneTheme(scene)
         scene.setShowGrid(true)
         scene.setCameraPreset('iso')
         const lvl = levelScene(renderPathRef.current.length ? renderPathRef.current[renderPathRef.current.length - 1] : null)
@@ -362,15 +355,7 @@ export function ModelViewer3D({
   }, [ready, model, connections, opts.density, opts.showEmpty])
 
   // Skin/theme + selection follow the app stores.
-  useEffect(() => {
-    if (!ready || !resolvedSkin) return
-    sceneRef.current?.setSkin(resolvedSkin)
-    const resolved = resolveTheme3d(resolvedSkin, () => {
-      sceneRef.current?.setTheme3d(resolved.source)
-    })
-    sceneRef.current?.setTheme3d(resolved.source)
-    return () => resolved.dispose()
-  }, [ready, resolvedSkin])
+  useSceneTheme(sceneRef, ready)
   useEffect(() => {
     if (ready) sceneRef.current?.setSelection(selection ? [selection.id] : [])
   }, [ready, selection])
@@ -383,6 +368,7 @@ export function ModelViewer3D({
     <div ref={wrapRef} data-testid="mv-canvas-3d" className="absolute inset-0 overflow-hidden">
       <canvas
         ref={canvasRef}
+        dir="ltr"
         className={cn(
           'block h-full w-full transition-opacity duration-150 motion-reduce:transition-none',
           (faded || !ready) && 'opacity-0'

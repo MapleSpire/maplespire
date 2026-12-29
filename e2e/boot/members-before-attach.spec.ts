@@ -404,6 +404,9 @@ for (const kind of ['ordinary', 'summary'] as const) {
           const other = await context.newPage()
           await enter(other, ws, summary, b)
           await expect.poll(async () => (await lists(other, b))?.objects).toEqual([shared])
+          // Listed is not drawn: the object itself comes with the server's render.
+          // Without it nobody can take the shape off, and Undo would do nothing.
+          await other.waitForFunction((id) => (window as any).__modelStore.getState().objects.some((o: any) => o.id === id), shared)
 
           // The server is slow for the first tab only, until it is let go.
           let letGo = () => {}
@@ -423,6 +426,7 @@ for (const kind of ['ordinary', 'summary'] as const) {
             await other.evaluate((id) => (window as any).__modelStore.getState().removeObjectFromDiagram(id), shared)
             await expect.poll(async () => (await lists(other, b))?.objects).toEqual([])
             await other.waitForTimeout(700)
+            expect((await lists(other, b))?.objects, 'VOID otherwise: still off, there is something to undo').toEqual([])
             const mac = await other.evaluate(() => /mac/i.test((navigator as any).userAgentData?.platform || navigator.platform))
             await other.keyboard.press(`${mac ? 'Meta' : 'Control'}+Z`)
             await expect.poll(async () => (await lists(other, b))?.objects, { message: 'VOID otherwise: undone' }).toEqual([shared])
@@ -523,12 +527,104 @@ for (const kind of ['ordinary', 'summary'] as const) {
           const elsewhere = (await seenElsewhere(browser, ws, summary, b))!.objects
           observe({ kind, gesture: 'undo and redo at the open', readable, undo, screen, saved, refused, uncompared, elsewhere })
           if (!readable) expect(refused, 'VOID otherwise: the readings were refused').toBeGreaterThan(0)
-          // Undone and redone, this session's own write pass makes the gesture; alone, the replay does.
-          if (!undo) expect(uncompared, 'a few tries, then written, and said').toEqual([expect.stringMatching(/\(tries, [34] failed readings\)/)])
+          // the tabs' copies answer for the database, so nothing waits and nothing is left uncompared.
+          expect(uncompared).toEqual([])
           expect(screen, 'off, undone, redone: nothing else').toEqual(undo ? [false, true, false] : [false])
           expect(saved).not.toBeNull()
+          if (!readable && !undo) expect(saved, 'no wait for the database to answer again').toBeLessThan(4_000)
           expect(elsewhere).toEqual([])
         } finally { await context.close() }
+      })
+    }
+
+    // The owner's rule: the version Paul started from first, the hour of the
+    // gestures only when Marie started from the same one.
+    for (const [what, theirs, shift, mineLast] of [
+      ['Marie moves it after, from the same place: hers, Paul\'s to review', 'after', 0, false],
+      ['Marie moved it before, from the same place: Paul\'s', 'before', 0, true],
+      ['Marie moved it twice before, Paul had seen neither: hers, whatever the hour', 'twice', 0, false],
+      ['the same, Paul\'s clock an hour behind: hers', 'twice', -3_600_000, false],
+    ] as const) {
+      test(`Paul moves an object while the diagram opens, ${what}`, async ({ browser }) => {
+        const ws = workspace()
+        const { context, page } = await profile(browser, PAUL)
+        const marie = await profile(browser, MARIE)
+        try {
+          await enter(page, ws, summary)
+          const b = await blank(page, `${tag} place B ${theirs} ${shift}`)
+          const moved = await system(page, `${tag} place ${theirs} ${shift}`)
+          // Placed there once: with no place of the diagram's, nothing says what
+          // Paul started from, and the hour alone decides.
+          await page.evaluate((id) => (window as any).__modelStore.getState().moveObjectsBatch([{ id, position: { x: 100, y: 40 } }]), moved)
+          await page.waitForTimeout(1_500)
+          const a = await blank(page, `${tag} place A ${theirs} ${shift}`)
+          await page.evaluate((id) => (window as any).__modelStore.getState().addObjectToDiagram(id), moved)
+          expect(await savedWithin(page, 40_000)).not.toBeNull()
+          await enter(marie.page, ws, summary, b)
+          await enter(page, ws, summary, b)
+          await page.evaluate((id) => (window as any).__modelStore.getState().setCurrentDiagram(id), a)
+          await editable(page, a)
+          const place = (on: Page) => on.evaluate(({ diagram, id }) => {
+            const at = (window as any).__modelStore.getState().diagrams.find((d: any) => d.id === diagram)?.layouts?.[id]?.position
+            return at ? Math.round(at.x) : null
+          }, { diagram: b, id: moved })
+          const moveTo = (on: Page, x: number, clock = 0) => on.evaluate(({ id, to, by }) => {
+            const now = Date.now
+            if (by) Date.now = () => now() + by
+            try { (window as any).__modelStore.getState().moveObjectsBatch([{ id, position: { x: to, y: 40 } }]) } finally { Date.now = now }
+          }, { id: moved, to: x, by: clock })
+
+          let letGo = () => {}
+          const until = new Promise<void>((resolve) => { letGo = resolve })
+          await page.route('**/api/model/diagram-render**', async (route) => { await until; await route.continue().catch(() => {}) })
+          await page.evaluate((id) => (window as any).__modelStore.getState().setCurrentDiagram(id), b)
+          await page.waitForFunction(() => !(window as any).__automergeStatus.getState().editReady)
+          await expect.poll(async () => (await lists(page, b))?.objects, { message: 'VOID otherwise: painted' }).toEqual([moved])
+          const mine = async () => {
+            const ready = await page.evaluate(() => (window as any).__automergeStatus.getState().editReady as boolean)
+            expect(ready, 'VOID otherwise: the document is not there yet').toBe(false)
+            // A closed diagram may have no places; it never has one of hers.
+            expect([null, 100], 'VOID otherwise: Paul has seen none of her moves').toContain(await place(page))
+            await moveTo(page, 700, shift)
+          }
+          const hers = async () => {
+            for (const x of theirs === 'twice' ? [500, 300] : [300]) {
+              await moveTo(marie.page, x)
+              await marie.page.waitForTimeout(1_500)
+              expect(await savedWithin(marie.page, 30_000)).not.toBeNull()
+            }
+          }
+          // Two seconds apart: a change is dated to the second.
+          if (theirs !== 'after') { await hers(); await page.waitForTimeout(2_500); await mine() } else { await mine(); await page.waitForTimeout(2_500); await hers() }
+          letGo()
+          await editable(page, b)
+          await page.waitForTimeout(6_000)
+          // With a row to review the badge says so, and never « Synced ».
+          const status = mineLast ? 'ready' : 'review'
+          const from = Date.now()
+          await expect(syncBar(page)).toHaveAttribute('data-status', status, { timeout: 30_000 })
+          const saved = Date.now() - from
+          const seen = { paul: await place(page), marie: await place(marie.page) }
+          observe({ kind, gesture: 'two people, one place', theirs, shift, moved, seen, saved })
+          const wanted = mineLast ? 700 : 300
+          expect(seen).toEqual({ paul: wanted, marie: wanted })
+          const review = page.getByTestId('epoch-overrides-review')
+          if (mineLast) { await expect(review, 'nothing was lost').toHaveCount(0); return }
+          // Paul's place is offered back, and re-applied it is Marie's too.
+          await review.click()
+          const row = page.locator('[data-testid^="override-places-"]')
+          await expect(row).toHaveCount(1)
+          await expect(row).toContainText(`${tag} place B ${theirs} ${shift}`)
+          await page.screenshot({ path: test.info().outputPath(`places-row-${kind}.png`) })
+          await page.getByTestId('epoch-overrides-reapply').click()
+          await expect.poll(async () => ({ paul: await place(page), marie: await place(marie.page) }), { timeout: 20_000 })
+            .toEqual({ paul: 700, marie: 700 })
+          await expect(row).toHaveCount(0)
+          await expect(syncBar(page)).toHaveAttribute('data-status', 'ready', { timeout: 30_000 })
+          await page.reload()
+          await page.waitForTimeout(4_000)
+          await expect(review, 'decided: not offered again').toHaveCount(0)
+        } finally { await marie.context.close(); await context.close() }
       })
     }
 
@@ -575,7 +671,7 @@ for (const kind of ['ordinary', 'summary'] as const) {
           return { loaded, ready }
         }, { from: b, to: other, id: taken })
         expect(early, 'VOID otherwise: the object is loaded, the document is not there yet').toEqual({ loaded: true, ready: false })
-        // Before the first retry, 2 s after the gesture.
+        // Soon after the gesture: nothing may wait for the database.
         await page.waitForTimeout(1_300)
         const refused = await page.evaluate(() => (window as any).__refused as { reads: number; writes: number })
         const ready = await page.evaluate(() => (window as any).__automergeStatus.getState().editReady as boolean)

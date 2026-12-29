@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useDepsChanged } from '../../hooks/useDepsChanged'
-import { Shapes, SlidersHorizontal, Trash2, X } from 'lucide-react'
+import { Palette, Shapes, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '../../stores/authStore'
 import { cn, generateId } from '../../lib/utils'
@@ -42,6 +42,7 @@ interface TechnologyPickerModalProps {
   title?: string
   allowAssignedSelection?: boolean
   onBrowseGenericIcons?: () => void
+  onBrowseThemeIcons?: () => void
   onRemoveIcon?: () => void
   triggerRef?: React.RefObject<HTMLElement | null>
   /**
@@ -55,6 +56,7 @@ interface TechnologyPickerModalProps {
   onSelectMany?: (usages: TechnologyUsage[], technologies: CatalogTechnology[]) => void
 }
 
+const THEME_CATEGORY = 'maplespire:theme-icons'
 const EMPTY_FACETS: TechnologyCatalogFacets = { categories: [], shapeTypes: [], roles: [] }
 
 function mergeUnique(current: CatalogTechnology[], incoming: CatalogTechnology[]): CatalogTechnology[] {
@@ -121,6 +123,7 @@ export function TechnologyPickerModal({
   title,
   allowAssignedSelection = false,
   onBrowseGenericIcons,
+  onBrowseThemeIcons,
   onRemoveIcon,
   triggerRef,
   multiple = false,
@@ -289,9 +292,13 @@ export function TechnologyPickerModal({
           testId="technology-category-filter"
           label={t('layoutNav.rightSidebar.technologyCategory', { defaultValue: 'Category' })}
           value={category}
-          onChange={setCategory}
+          onChange={(value) => {
+            if (onBrowseThemeIcons && value === THEME_CATEGORY) onBrowseThemeIcons()
+            else setCategory(value)
+          }}
         >
           <option value="">{t('layoutNav.rightSidebar.allTechnologyCategories', { defaultValue: 'All categories' })}</option>
+          {onBrowseThemeIcons && <option value={THEME_CATEGORY}>{t('misc.iconPicker.theme')}</option>}
           {facets.categories.map((facet) => <option key={facet.value} value={facet.value}>{facet.value} ({facet.count})</option>)}
         </FilterSelect>
         <FilterSelect
@@ -459,8 +466,21 @@ export function TechnologyPickerModal({
             })}
           />
         )}
-        {(onBrowseGenericIcons || onRemoveIcon) && (
-          <div className="flex shrink-0 items-center gap-2 border-t border-line bg-surface-100 px-4 py-3">
+        </>
+      )}
+      {(onBrowseGenericIcons || onBrowseThemeIcons || onRemoveIcon) && (
+          <div className="mt-auto flex shrink-0 flex-wrap items-center gap-2 border-t border-line bg-surface-100 px-4 py-3">
+            {onBrowseThemeIcons && (
+              <button
+                type="button"
+                data-testid="browse-theme-icons"
+                onClick={onBrowseThemeIcons}
+                className="inline-flex h-8 items-center gap-2 rounded-lg border border-accent/30 bg-accent-subtle px-3 text-[11px] font-semibold text-accent transition-colors hover:border-accent"
+              >
+                <Palette className="h-3.5 w-3.5" aria-hidden="true" />
+                {t('misc.iconPicker.theme')}
+              </button>
+            )}
             {onBrowseGenericIcons && (
               <button
                 type="button"
@@ -485,8 +505,6 @@ export function TechnologyPickerModal({
               </button>
             )}
           </div>
-        )}
-        </>
       )}
     </FloatingPicker>
   )

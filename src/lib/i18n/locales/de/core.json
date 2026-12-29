@@ -1,0 +1,55 @@
+{
+  "common": {
+    "cancel": "Abbrechen",
+    "confirm": "Bestätigen",
+    "back": "Zurück",
+    "save": "Speichern",
+    "close": "Schließen",
+    "delete": "Löschen",
+    "loading": "Wird geladen…",
+    "technologyFilter": {
+      "searchLabel": "Im Technologiekatalog suchen",
+      "searchPlaceholder": "Technologien suchen",
+      "selected": "Ausgewählt",
+      "catalogOffline": "Offline-Cache des Katalogs",
+      "noOrganization": "Wählen Sie eine Organisation aus, um nach Technologien zu filtern.",
+      "loading": "Technologien werden geladen…",
+      "unavailable": "Der Technologiekatalog ist nicht verfügbar.",
+      "noResults": "Keine auswählbare Technologie gefunden.",
+      "shortQuery": "Geben Sie mindestens 3 Zeichen ein oder drücken Sie Enter, um nach einem Kurznamen zu suchen.",
+      "resultsLimited": "Zunächst werden {{count}} Ergebnisse angezeigt. Verfeinern Sie Ihre Suche, um weitere Ergebnisse zu finden.",
+      "moreSelected": "{{count}} weitere ausgewählt"
+    }
+  },
+  "language": {
+    "label": "Sprache",
+    "switchTo": "Sprache ändern"
+  },
+  "appearance": {
+    "label": "Darstellung",
+    "light": "Hell",
+    "dark": "Dunkel",
+    "system": "System"
+  },
+  "account": {
+    "menu": "Kontomenü",
+    "signIn": "Anmelden",
+    "signInSubtitle": "Zugriff auf Ihre Organisationen",
+    "signInTooltip": "Anmelden",
+    "signOut": "Abmelden",
+    "signOutFailed": "Die Abmeldung ist fehlgeschlagen. Bitte überprüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+    "settings": "Kontoeinstellungen",
+    "organization": "Organisation",
+    "organizations": "Organisationen",
+    "searchOrganizations": "Organisationen suchen",
+    "noOrganizationMatch": "Keine passenden Organisationen gefunden.",
+    "suspended": "Sperrung",
+    "newOrg": "Neue Organisation",
+    "orgAdmin": "Organisationsverwaltung",
+    "platformAdmin": "Plattformverwaltung",
+    "platformAdminBadge": "Plattformverwaltung",
+    "terms": "Nutzungsbedingungen",
+    "privacy": "Datenschutzerklärung",
+    "switching": "Wechseln…"
+  }
+}

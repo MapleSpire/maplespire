@@ -1,0 +1,21 @@
+{
+  "newVersion": {
+    "news": "有新版本可用。请刷新页面。",
+    "reload": "重新加载",
+    "later": "稍后",
+    "saving": "正在保存更改…",
+    "unreachable": "无法连接服务器，页面无法重新打开。请保持此标签页开启，待连接恢复后刷新。",
+    "retry": "重试",
+    "working": "操作仍在执行中（导入、创建或重命名）。刷新可能会中断该操作。",
+    "text": "以下文本可能尚未保存：“{{text}}”。重新加载可能会导致文本丢失。",
+    "backToText": "返回文本页",
+    "unsaved_one": "服务器尚未确认{{count}}项更改。",
+    "unsaved_other": "服务器尚未确认{{count}}项更改。",
+    "unsavedNamed_one": "服务器尚未确认{{count}}项更改：{{names}}。",
+    "unsavedNamed_other": "服务器尚未确认{{count}}项更改，包括：{{names}}。",
+    "unsavedUnknown": "服务器尚未确认您的最新更改。",
+    "refused": "服务器拒绝了您的操作，该操作未保存。",
+    "wait": "等待",
+    "reloadAnyway": "仍要重新加载"
+  }
+}

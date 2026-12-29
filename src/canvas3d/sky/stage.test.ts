@@ -14,7 +14,8 @@
 
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
-import { underBoard } from './stage'
+import { createDirector } from './director'
+import { createSkyStage, underBoard, type SkyShot } from './stage'
 
 const SEA = -2
 
@@ -52,4 +53,47 @@ describe('underBoard', () => {
       expect(underBoard(eye(polar, 0.15), 0.15, SEA, new THREE.Vector2()).length()).toBeLessThanOrEqual(13.001)
     }
   })
+})
+
+it('redraws a paused landscape on the same frame as its new palette, without advancing the clouds', () => {
+  const painted: { neon: number; drift: number }[] = []
+  const renderer = {
+    autoClear: true,
+    getRenderTarget: () => null,
+    getDrawingBufferSize: (size) => size.set(800, 500),
+    getClearAlpha: () => 0,
+    getClearColor: (color) => color,
+    setRenderTarget() {},
+    setClearColor() {},
+    clear() {},
+    render(scene) {
+      const quad = scene.children[0]
+      if (!(quad instanceof THREE.Mesh) || quad.material.name !== 'sky-world') return
+      const uniforms = quad.material.uniforms
+      painted.push({ neon: uniforms.uStyleTo.value.z, drift: uniforms.uDrift.value })
+    },
+  } satisfies Parameters<typeof createSkyStage>[0]
+  // Only record the fullscreen passes. No GPU or pixel readback in this test.
+  const stage = createSkyStage(renderer, new THREE.Scene(), eye(66, 0), 'low')
+  const director = createDirector('daylight', false, false)
+  const draw = (theme: 'daylight' | 'neon', still: boolean) => {
+    const d = director.advance(theme, false, 0.1, still, false)
+    const shot: SkyShot = {
+      ...d, grow: d.rise, still, dt: 0.1, time: 0, pointer: null, landscape: true,
+      center: { x: 0, z: 0 }, scale: 1, half: { x: 6, z: 6 }, open: 1, page: new THREE.Color(),
+    }
+    stage.shoot(shot)
+    stage.paint()
+  }
+  try {
+    draw('daylight', true)
+    draw('neon', true)
+    expect(painted).toEqual([{ neon: 0, drift: 0 }, { neon: 1, drift: 0 }])
+    draw('neon', true)
+    expect(painted).toHaveLength(2)
+    draw('daylight', false)
+    expect(painted.at(-1)?.drift).toBeCloseTo(0.1)
+  } finally {
+    stage.dispose()
+  }
 })

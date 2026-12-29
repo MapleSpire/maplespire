@@ -1,0 +1,58 @@
+{
+  "exportEngine": {
+    "docTitle": "{{landscape}} — 모델 요약",
+    "scope": {
+      "landscape": "전체 랜드스케이프",
+      "domain": "\"{{name}}\" 도메인",
+      "object": "\"{{name}}\" 객체",
+      "diagram": "\"{{name}}\" 다이어그램",
+      "unknown": "알 수 없음"
+    },
+    "meta": {
+      "markdown": "{{scope}} 범위 — {{objects}} 개체, {{connections}} 연결, {{flows}} 흐름 포함. MapleSpire 에서 {{date}} 생성.",
+      "htmlOrPdf": "{{scope}} 범위 — {{objects}} 개체, {{connections}} 연결, {{flows}} 흐름 포함. MapleSpire 에서 {{date}} 생성."
+    },
+    "llmsBlurb": "{{landscape}}의 C4 아키텍처 모델로, {{scope}} 범위의 모델 객체, 연결, 흐름 및 태그를 포함합니다.",
+    "sections": {
+      "domains": "도메인",
+      "modelObjects": "모델 객체",
+      "connections": "연결",
+      "flows": "흐름",
+      "tags": "태그"
+    },
+    "flowStep": {
+      "message": "{{from}} → {{to}}: {{title}}",
+      "process": "{{obj}} 에서: {{title}}"
+    },
+    "describe": {
+      "external": "외부",
+      "domain": "도메인: {{name}}",
+      "inside": "내부: {{name}}",
+      "tags": "태그: {{names}}"
+    },
+    "objectCount": "{{count}} 개체",
+    "legend": {
+      "title": "범례",
+      "external": "외부",
+      "boundary": "경계",
+      "group": "그룹",
+      "connection": "연결",
+      "dashedConnection": "점선 연결",
+      "dottedConnection": "점선 연결",
+      "crossLevelConnection": "크로스 레벨 연결"
+    },
+    "errors": {
+      "noDiagramToExport": "내보낼 다이어그램이 없습니다",
+      "openADiagramForImage": "이미지를 내보내기 위해 다이어그램을 엽니다",
+      "no3dView": "내보내기 전에 3D 뷰를 엽니다",
+      "couldNotRasteriseLegend": "레전드를 래스터화할 수 없습니다",
+      "couldNotRasteriseDiagram": "다이어그램을 래스터화할 수 없습니다",
+      "modelIncomplete": "전체 랜드스케이프를 읽을 수 없어 이 내보내기에는 다이어그램에 사용되는 {{objects}} 개체와 {{connections}} 연결이 누락됩니다. 다시 연결하거나 새로고침 후 다시 시도하거나, 현재 다이어그램만 내보내세요."
+    },
+    "warnings": {
+      "frameConnections_one": "{{count}}개의 연결이 프레임에 종료되는데 이 형식은 이를 지원하지 않아 생략되었습니다: {{names}}.",
+      "frameConnections_other": "{{count}}개의 연결이 프레임에 종료되는데 이 형식은 이를 지원하지 않아 생략되었습니다: {{names}}.",
+      "missingReferences": "내보낸 다이어그램에서 참조된 {{objects}} 개체와 {{connections}} 연결은 모델에 없으므로 생략되었습니다."
+    }
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "shop": {
+    "communityCard": {
+      "renderingPreview": "Renderizando vista previa…",
+      "previewUnavailable": "Vista previa no disponible",
+      "badge": "Comunidad",
+      "update": "Actualizar",
+      "reportTitle": "Reportar este tema",
+      "byAuthor": "por {{author}}",
+      "theCommunity": "la comunidad",
+      "removeTitle": "Eliminar este tema"
+    },
+    "communityGallery": {
+      "title": "Galería",
+      "publishSample": "Publicar muestra",
+      "createTheme": "Crear tema",
+      "publishedSample": "Se publicó «Blueprint» en la galería.",
+      "confirmReport": "¿Reportar «{{name}}» para su moderación?",
+      "reportedNotice": "Se reportó «{{name}}». Gracias por señalarlo.",
+      "installRefused": "«{{name}}» no se instaló: sus datos de tema son inválidos.",
+      "installNotKept": "«{{name}}» está instalado hasta que se recargue: este navegador no pudo almacenarlo.",
+      "loadingGallery": "Cargando galería…",
+      "serverOffline": "El servidor de la galería está sin conexión.",
+      "startItWith": "Iniciar con",
+      "noThemesYet": "Aún no se han publicado temas; intente «Publicar muestra».",
+      "install": "Instalar",
+      "installWithPrice": "Instalar · {{price}}",
+      "needsNewerApp": "Se necesita una aplicación más reciente",
+      "updateToVersion": "Actualizar a la versión v{{version}}",
+      "installed": "Instalado",
+      "needCurrency": "Se necesitan {{price}} V-Bux"
+    },
+    "modal": {
+      "title": "Tienda de temas",
+      "subtitle": "Nuevos temas cada 2 días",
+      "addCurrencyTitle": "Añadir 1000 V-Bux",
+      "addCurrencyShort": "+1k",
+      "tabShop": "Tienda",
+      "tabCommunity": "Comunidad ({{count}})",
+      "tabCollection": "Colección ({{count}})",
+      "featured": "Destacados",
+      "daily": "Diario",
+      "yourCommunityThemes": "Sus temas de comunidad",
+      "noCommunityThemesYet": "No hay ninguno instalado todavía; explore la galería de abajo. Los temas de comunidad funcionan completamente en un entorno seguro.",
+      "equipped": "En uso",
+      "equip": "Aplicar",
+      "yourSkins": "Mis temas",
+      "confirmRemove": "¿Eliminar «{{name}}» de este navegador? Los diagramas que lo utilizan mostrarán el tema predeterminado aquí. Puede instalarlo nuevamente gratuitamente mientras esté en la galería."
+    },
+    "skinCard": {
+      "equipped": "En uso",
+      "equip": "Aplicar"
+    },
+    "themeEditor": {
+      "title": "Crear un tema",
+      "subtitle": "Se ejecuta en entorno de prueba. Edite el código y observe cómo se actualiza la vista previa.",
+      "name": "Nombre",
+      "author": "Autor",
+      "priceVBux": "Precio (V-Bux)",
+      "backdrop": "Fondo",
+      "livePreview": "Vista previa en vivo",
+      "previewAlt": "Vista previa",
+      "compiling": "Compilando…",
+      "publishesAs": "Publicar como",
+      "see": "Ver",
+      "publishToGallery": "Publicar en la galería"
+    }
+  }
+}

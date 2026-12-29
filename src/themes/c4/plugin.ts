@@ -185,7 +185,7 @@ export const c4Theme = defineTheme({
         cd.fill()
       } else if (args.fillAlpha > 0) {
         buildRoundRectPath(cd, x, y, w, h, r)
-        cd.globalAlpha = args.customColors ? args.fillAlpha : 1
+        cd.globalAlpha = args.fillAlpha
         cd.fillStyle = args.customColors ? args.fill : (args.ctx.style.groupHudFill ?? 'transparent')
         cd.fill()
       }

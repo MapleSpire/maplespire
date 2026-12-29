@@ -15,7 +15,7 @@
 import i18n from '../../lib/i18n'
 import type { AnimBag, Draw, Seam, ThemeHost, ThemePlugin } from '../sdk/contract'
 import type { ThemeRuntime } from '../sdk/runtime'
-import type { FrameSnapshot, WorkerToHost } from './snapshot'
+import { THEME_STARTUP_TIMEOUT_MS, type FrameSnapshot, type WorkerToHost } from './snapshot'
 import { isSdkCompatible, SDK_VERSION } from '../sdk/version'
 
 const EMPTY_ANIM: AnimBag = Object.freeze({})
@@ -43,6 +43,8 @@ export class WorkerRuntime implements ThemeRuntime {
   private failed = false
   private missedPings = 0
   private watchdogId = 0
+  private startupId = 0
+  private finishLoading?: () => void
 
   constructor(plugin: ThemePlugin, host: ThemeHost) {
     this.plugin = plugin
@@ -56,18 +58,14 @@ export class WorkerRuntime implements ThemeRuntime {
     }
     // SDK compatibility: refuse to run a theme that targets a newer SDK major.
     const themeSdk = this.plugin.meta.sdkVersion
-    if (themeSdk && !isSdkCompatible(themeSdk)) {
-      this.failed = true
-      this.host.notify(i18n.t('canvasViewChrome.theme.needsNewerApp', { name: this.plugin.meta.name }))
-      this.host.revertToDefault()
+    if (themeSdk !== undefined && !isSdkCompatible(themeSdk)) {
+      this.revert(i18n.t('canvasViewChrome.theme.needsNewerApp', { name: this.plugin.meta.name }))
       return
     }
     // Feature-detect: community themes require OffscreenCanvas (Safari < 17).
     if (typeof OffscreenCanvas === 'undefined' ||
         typeof HTMLCanvasElement.prototype.transferControlToOffscreen !== 'function') {
-      this.failed = true
-      this.host.notify(i18n.t('canvasViewChrome.theme.needsNewerBrowser', { name: this.plugin.meta.name }))
-      this.host.revertToDefault()
+      this.revert(i18n.t('canvasViewChrome.theme.needsNewerBrowser', { name: this.plugin.meta.name }))
       return
     }
     let offscreen: OffscreenCanvas
@@ -80,18 +78,28 @@ export class WorkerRuntime implements ThemeRuntime {
       return
     }
 
-    this.worker.onmessage = (e: MessageEvent<WorkerToHost>) => this.onMessage(e.data)
-    this.worker.onerror = (e) => this.fail(`worker error: ${e.message}`)
-    this.worker.postMessage(
-      { type: 'init', canvas: offscreen, code: this.plugin.code, sdkVersion: SDK_VERSION },
-      [offscreen],
-    )
-
-    this.watchdogId = self.setInterval(() => this.checkWatchdog(), WATCHDOG_INTERVAL_MS)
+    const worker = this.worker
+    worker.onmessage = (e: MessageEvent<WorkerToHost>) => {
+      if (worker === this.worker) this.onMessage(e.data)
+    }
+    worker.onerror = (e) => { if (worker === this.worker) this.fail(`worker error: ${e.message}`) }
+    this.finishLoading = this.host.beginThemeLoading?.()
+    this.startupId = self.setTimeout(() => this.fail('theme did not initialize'), THEME_STARTUP_TIMEOUT_MS)
+    try {
+      worker.postMessage(
+        { type: 'init', canvas: offscreen, code: this.plugin.code, sdkVersion: SDK_VERSION },
+        [offscreen],
+      )
+    } catch (err) {
+      this.fail(`worker initialization failed: ${String(err)}`)
+    }
   }
 
   private onMessage(msg: WorkerToHost): void {
     if (msg.type === 'ready') {
+      if (this.ready) return
+      this.endStartup()
+      this.watchdogId = self.setInterval(() => this.checkWatchdog(), WATCHDOG_INTERVAL_MS)
       this.ready = true
       this.replacedSeams = new Set(msg.seams as Seam[])
       this.host.requestRender()
@@ -101,7 +109,8 @@ export class WorkerRuntime implements ThemeRuntime {
       // A neutralized API was reached — log; the call already threw in the worker.
       console.warn(`[theme-sandbox] blocked ${msg.api} attempt by community theme`)
     } else if (msg.type === 'error') {
-      console.error(`[theme-sandbox] ${msg.message}`)
+      if (!this.ready) this.fail(msg.message)
+      else console.error(`[theme-sandbox] ${msg.message}`)
     }
   }
 
@@ -117,14 +126,26 @@ export class WorkerRuntime implements ThemeRuntime {
 
   private fail(reason: string): void {
     if (this.failed) return
-    this.failed = true
     console.error(`[theme-sandbox] ${reason} — reverting to default theme`)
+    const key = this.ready ? 'canvasViewChrome.theme.stopped' : 'canvasViewChrome.theme.startFailed'
+    this.revert(i18n.t(key, { name: this.plugin.meta.name }))
+  }
+
+  private revert(message: string): void {
+    this.failed = true
     this.teardown()
-    this.host.notify(i18n.t('canvasViewChrome.theme.stopped', { name: this.plugin.meta.name }))
-    this.host.revertToDefault()
+    this.host.notify(message)
+    this.host.revertToDefault(message)
+  }
+
+  private endStartup() {
+    if (this.startupId) { self.clearTimeout(this.startupId); this.startupId = 0 }
+    this.finishLoading?.()
+    this.finishLoading = undefined
   }
 
   private teardown(): void {
+    this.endStartup()
     if (this.watchdogId) { self.clearInterval(this.watchdogId); this.watchdogId = 0 }
     if (this.worker) {
       // An event already queued must not reach the host after this theme is gone.
@@ -133,7 +154,7 @@ export class WorkerRuntime implements ThemeRuntime {
       this.worker.terminate()
       this.worker = null
     }
-    this.host.releaseOverlayCanvas()
+    if (this.overlay) this.host.releaseOverlayCanvas()
     this.overlay = null
     this.ready = false
   }

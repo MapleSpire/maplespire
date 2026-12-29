@@ -25,19 +25,35 @@ export const SDK_VERSION = '1.0.0'
  * circular import.
  */
 
-/** Compare two semver strings: <0, 0, >0. */
-export function compareSemver(a: string, b: string): number {
-  const pa = a.split('.').map((n) => Number(n) || 0)
-  const pb = b.split('.').map((n) => Number(n) || 0)
-  for (let i = 0; i < 3; i++) {
-    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0)
-  }
-  return 0
+/** The SDK and the gallery accept a numeric core with optional prerelease tags. */
+const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/
+
+export function isVersion(value: unknown): value is string {
+  return typeof value === 'string' && VERSION.test(value)
 }
 
-/** A theme is loadable if its targeted SDK major version is <= the app's. */
+export function compareSemver(a: string, b: string): number {
+  const left = VERSION.exec(a)
+  const right = VERSION.exec(b)
+  if (!left || !right) return 0
+  for (let i = 1; i <= 3; i++) {
+    const diff = Number(left[i]) - Number(right[i])
+    if (diff) return diff
+  }
+  if (!left[4] || !right[4]) return Number(!!right[4]) - Number(!!left[4])
+  const x = left[4].split('.')
+  const y = right[4].split('.')
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    if (x[i] === y[i]) continue
+    const nx = /^\d+$/.test(x[i]), ny = /^\d+$/.test(y[i])
+    if (nx && ny) return Number(x[i]) - Number(y[i])
+    if (nx !== ny) return nx ? -1 : 1
+    return x[i] < y[i] ? -1 : 1
+  }
+  return x.length - y.length
+}
+
+/** Old local themes may omit sdkVersion. The gallery requires it. */
 export function isSdkCompatible(themeSdkVersion: string): boolean {
-  const themeMajor = Number(themeSdkVersion.split('.')[0]) || 0
-  const appMajor = Number(SDK_VERSION.split('.')[0]) || 0
-  return themeMajor <= appMajor
+  return isVersion(themeSdkVersion) && Number(themeSdkVersion.split('.')[0]) <= Number(SDK_VERSION.split('.')[0])
 }

@@ -1,0 +1,55 @@
+{
+  "shareDialog": {
+    "header": {
+      "ariaLabel": "مشاركة هذه الرؤية",
+      "title": "مشاركة هذه الرؤية",
+      "manageSubtitle": "تفعيل أو إيقاف الروابط الفردية",
+      "exportSubtitle": "تحميل بيانات النموذج كملف",
+      "shareSubtitle": "روابط تفاعلية للقراءة فقط",
+      "manageSharing": "إدارة المشاركة",
+      "closeShare": "إغلاق المشاركة"
+    },
+    "tabs": {
+      "share": "مشاركة",
+      "export": "تصدير"
+    },
+    "mainView": {
+      "enableShareLink": "تفعيل رابط المشاركة ({{version}})",
+      "readOnly": "للقراءة فقط",
+      "limitToThisDiagram": "القيود على هذا المخطط",
+      "limitToThisDiagramHelp": "مفعّل: مشاركة هذا المخطط فقط. غير مفعّل: مشاركة المشهد بأكمله – يمكن للمشاهدين التنقل بين المخططات.",
+      "allow3d": "يُسمح بعرض 3D",
+      "allow3dHelp": "في الوضع المفتوح، يمكن للمشاهدين التبديل بين اللوحة المسطحة واللوحة 3D؛ حيث تكون البيانات متاحة للقراءة فقط، لكن منظور الرؤية مختلف. أما في الوضع المغلق، فإن الارتباط يظل موجودًا فقط بين اللوحة 2D.",
+      "updatingToCurrentVersion": "التحديث للإصدار الحالي…",
+      "alwaysReflectsCurrentVersion": "يعكس دائمًا الإصدار الحالي.",
+      "pinnedTo": "مثبت على «{{label}}» — لن يتغير هذا اللقطة.",
+      "largeShareWarning": "هذا المشاركة ضخمة ({{size}} ميجابايت) وقد تتأخر التحميل — يُفضل تقييدها على هذا المخطط فقط.",
+      "versionLinkOff": "رابط هذا الإصدار معطل. شغله للمشاركة.",
+      "openDiagramToCreate": "افتح مخططًا لإنشاء رابط مشاركة.",
+      "openDiagramToShare": "افتح مخططًا لمشاركته.",
+      "viewOnlyNote": "لديك وصول للقراءة فقط لمساحة العمل هذه، لذا لا يمكنك إنشاء أو تعديل روابط المشاركة هنا.",
+      "somethingWentWrong": "حدث خطأ ما",
+      "currentVersionLower": "الإصدار الحالي",
+      "thisVersion": "هذا الإصدار"
+    },
+    "audience": {
+      "label": "من يمكنه فتح هذا الرابط؟",
+      "public": "أي شخص",
+      "org": "مؤسستي",
+      "domain": "نطاق البريد الإلكتروني",
+      "authNote": "تتطلب الروابط المقيدة تسجيل دخول الزائر (يُطبق عند تفعيل المصادقة)."
+    },
+    "linkRow": {
+      "copied": "تم النسخ!",
+      "copyLink": "نسخ الرابط"
+    },
+    "versionPicker": {
+      "versionLabel": "الإصدار",
+      "currentVersion": "الإصدار الحالي",
+      "pinnedVersion": "الإصدار المثبت",
+      "alwaysLatest": "(دائمًا أحدث إصدار)",
+      "versionNamePlaceholder": "اسم الإصدار",
+      "saveCurrentAsVersion": "حفظ الحالي كإصدار"
+    }
+  }
+}

@@ -75,7 +75,7 @@
     "diagrams": {
       "searchPlaceholder": "Search diagrams",
       "newDiagram": "New diagram",
-      "loading": "Loadingâ€¦",
+      "loading": "Loading…",
       "loadMore": "Load more",
       "loadFailed": "Unable to load diagrams",
       "partialOffline": "Partial list — offline. Showing the diagrams available on this device.",

@@ -111,6 +111,11 @@ export class ResidentPendingWrites {
     this.entries.connections.clear()
   }
 
+  /** The creations and edits still owed. */
+  upserts(collection: ResidentCollection): Array<{ value: Entity; baseline?: Entity }> {
+    return [...this.entries[collection].values()].flatMap((entry) => (entry.op === 'upsert' ? [{ value: entry.value, baseline: entry.baseline }] : []))
+  }
+
   /** A LOCAL store change: record what it created, edited, deleted. */
   note(collection: ResidentCollection, previous: readonly Entity[], next: readonly Entity[], skip?: (entity: Entity) => boolean): void {
     if (previous === next) return

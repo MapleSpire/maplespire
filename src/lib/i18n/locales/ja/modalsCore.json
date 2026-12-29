@@ -1,0 +1,180 @@
+{
+  "modalsCore": {
+    "import": {
+      "sources": {
+        "structurizr": {
+          "description": "Structurizr DSL のワークスペース（C4 モデルとビュー）を貼り付けてください。",
+          "hint": "モデルと構造ビュー（システムランドスケープ、コンテキスト、コンテナ、コンポーネント）に対応しています。動的ビューはフローとして取り込まれます。デプロイとスタイルのブロックは無視されます。詳しくは docs.structurizr.com/dsl をご覧ください。"
+        },
+        "structurizr-json": {
+          "description": "Structurizr からエクスポートしたワークスペースの JSON（モデル、ビュー、レイアウト）を貼り付けるか、アップロードしてください。",
+          "hint": "要素の位置、グループ、デプロイ境界を維持します。動的ビューはフローとして取り込み、座標のないビューは自動で配置します。Structurizr の「Workspace → JSON」からエクスポートするか、CLI で生成した workspace.json を使用してください。"
+        },
+        "json": {
+          "label": "JSON モデル",
+          "description": "MapleSpire の「共有 → エクスポート → JSON」で書き出したファイルを貼り付けるか、アップロードしてください。",
+          "hint": "現在のランドスケープ、新しいランドスケープ、レビュー用の下書きから取り込み先を選択します。同じ ID のオブジェクトがあれば、プロパティを変更せずに再利用します。"
+        }
+      },
+      "title": "ダイアグラムをインポート",
+      "close": "閉じる",
+      "sourceLabel": "インポート元",
+      "soonBadge": "近日公開",
+      "pasteLabel": "{{label}} の内容を貼り付け",
+      "uploadFile": "ファイルをアップロード",
+      "loadSample": "サンプルを読み込む",
+      "hintDiagramsNoneCreated": "この入力からはダイアグラムを生成できません。何も作成されません。ワークスペースにソフトウェアシステムや構造的なビューが定義されているか確認してください",
+      "diagramsToCreate": "作成するダイアグラム",
+      "notes": "注意事項",
+      "targetLabel": "インポート先",
+      "target": {
+        "current": {
+          "label": "現在のランドスケープ",
+          "descReadOnly": "表示のみ – このランドスケープは編集できません",
+          "desc": "新しいダイアグラムやエンティティをここに追加します"
+        },
+        "new": {
+          "label": "新しいランドスケープ",
+          "desc": "ランドスケープを作成し、そこにインポートします"
+        },
+        "draft": {
+          "label": "レビュー用の下書き",
+          "desc": "下書きにインポートし、確認後にマージまたは破棄します"
+        }
+      },
+      "mergePreviewSummary": "オブジェクト <total>{{objects}}</total> 個、接続 <total>{{connections}}</total> 件、ダイアグラム <total>{{diagrams}}</total> 件を新規作成します。",
+      "mergePreviewReuseNote": "既存のオブジェクト {{count}} 個を再利用します。プロパティは変更されません。",
+      "newLandscapeNameLabel": "ランドスケープ名",
+      "newLandscapeNamePlaceholder": "インポートされたランドスケープ",
+      "draftLandscapeLabel": "ランドスケープ",
+      "draftNameLabel": "下書き名",
+      "draftNamePlaceholder": "インポート内容の確認",
+      "draftHint": "選択したランドスケープの下書きにインポートします。「下書き」ページで変更内容を確認し、マージするか破棄してください。",
+      "cancel": "キャンセル",
+      "parsing": "解析中…",
+      "parseAndPreview": "解析してプレビュー",
+      "importing": "インポート中…",
+      "createLandscapeAndImport": "ランドスケープを作成してインポート",
+      "createDraftAndImport": "下書きを作成してインポート",
+      "importIntoLandscape": "このランドスケープにインポート",
+      "generateDiagrams_one": "ダイアグラムを{{count}}件生成",
+      "generateDiagrams_other": "ダイアグラムを{{count}}件生成",
+      "parsedSummary": "オブジェクト <total>{{objects}}</total> 個・接続 <total>{{connections}}</total> 件・グループ <total>{{groups}}</total> 個・ダイアグラム <total>{{diagrams}}</total> 件 <levels>(L1 {{level1}} · L2 {{level2}} · L3 {{level3}})</levels>",
+      "importedLandscapeName": "\"{{name}}\"をインポート",
+      "errors": {
+        "workspaceLoadFailed": "ワークスペースの読み込みに失敗しました：{{message}}",
+        "workspaceLoadFailedGeneric": "ワークスペースの読み込みに失敗しました。",
+        "workspaceLoadTimeout": "ワークスペースの読み込みがタイムアウトしました。もう一度お試しください。",
+        "draftCreateFailed": "下書きの作成に失敗しました"
+      },
+      "typeBadge": {
+        "context": "L1 · コンテキスト",
+        "container": "L2 · コンテナ",
+        "component": "L3 · コンポーネント"
+      },
+      "mintShortfall": "インポートされたアイテムのうち{{count}}個は同期 ID の確保に失敗したため、一時的な ID で作成されました。これらのアイテムはここにあります。数秒間このタブを開いたままにし、不足しているものがあればページを再読み込みしてください。",
+      "server": {
+        "bannerTitle": "インポート",
+        "phase": {
+          "queued": "開始までの待機中…",
+          "parsing": "DSL の読み込み中…",
+          "layout": "ダイアグラムの配置中",
+          "writing": "モデルの書き込み中",
+          "projecting": "ビュー用のインデックス作成中",
+          "done": "完了"
+        },
+        "count": "{{done}} / {{total}}",
+        "applied": "インポート済み – {{count}} 件のダイアグラム",
+        "appliedIndexing": "インポート済み – インデックス作成中",
+        "failed": "インポートに失敗しました",
+        "layoutFallbacks": "{{count}} 件のダイアグラムが代替レイアウトを使用しました。",
+        "closeHint": "インポートはサーバー上で実行されます。このウィンドウを閉じても、進行状況はバナーに表示されます。",
+        "alreadyRunning": "このワークスペースではインポートが実行中です。別のインポートを行う前に完了を待ち、進行状況は以下に表示されます。新しいプロセスは開始されていません。",
+        "waitOver": "お待ちいただいていたインポートが完了しました。貼り付けたコンテンツはそのまま残っていますので、今すぐインポートできます。",
+        "versionNotActive": "このバージョンでは現在インポートできません。コピーが準備中か、コピーに失敗しているためです。何も開始されていません。",
+        "queueOff": "現在、サーバーはインポートを実行していません。",
+        "importLocally": "このタブでインポートします",
+        "startFailed": "インポートを開始できませんでした：{{message}}",
+        "offline": "サーバーに接続できないため、インポートが送信されませんでした。オンラインになったらもう一度お試しください。",
+        "unresolved": "このワークスペースのバージョンはまだ判明していません。読み込みが完了するのを待ってから、もう一度お試しください。"
+      }
+    },
+    "settings": {
+      "title": "設定",
+      "closeAria": "設定を閉じる",
+      "appearance": {
+        "title": "外観",
+        "statusSystem": "システム・{{resolved}}",
+        "dark": "ダーク",
+        "light": "ライト",
+        "darkNow": "ダークモード",
+        "lightNow": "ライトモード",
+        "systemHint": "お使いの OS に合わせる・{{resolvedHint}}",
+        "footnote": "テーマに合わせて、図形が自動的に明るい色または暗い色に切り替わり、キャンバスの背景と明確に区別されます。",
+        "options": {
+          "light": {
+            "label": "ライト",
+            "description": "鮮明でクリアな表示です"
+          },
+          "dark": {
+            "label": "ダーク",
+            "description": "目に優しいデザイン"
+          },
+          "system": {
+            "label": "システム",
+            "description": "お使いの OS に合わせる"
+          }
+        }
+      },
+      "diagrams": {
+        "title": "ダイアグラム",
+        "body": "接続アニメーションの設定は各図ごとにカスタマイズできます。右側のサイドバーにある「ダイアグラムの設定」パネルを開き、現在のダイアグラムのアニメーションをカスタマイズしてください。"
+      },
+      "offline": {
+        "title": "オフラインでの利用",
+        "versionTitle": "このランドスケープバージョン",
+        "description": "このブラウザには完全なインデックス付きのモデルを保持します。ダウンロードはページ単位で表示され、キャンセルも可能です。また、他の組織やバージョンを含むことはありません。",
+        "states": {
+          "complete": "オフラインで利用可能",
+          "partial": "最近使用した項目のみ",
+          "onlineOnly": "オンラインのみ",
+          "downloading": "ダウンロード中",
+          "paused": "ダウンロードが一時停止中",
+          "interrupted": "再開可能",
+          "quotaBlocked": "ダウンロードが一時停止されており、ストレージが満杯",
+          "failed": "ダウンロードに注意が必要"
+        },
+        "cachedSize": "{{size}}件のキャッシュ済みオブジェクト、{{objects}}件のオブジェクト、{{connections}}件の接続があります",
+        "makeAvailable": "オフラインでの利用を有効にする",
+        "refresh": "オフラインコピーを更新",
+        "pause": "一時停止",
+        "resume": "ダウンロードを再開",
+        "abandon": "ダウンロードを中止する",
+        "remove": "オフラインコピーを削除する",
+        "persistenceWarning": "ブラウザは永続的なストレージを許可していません。このコピーはオフラインで動作しますが、ストレージの負荷が高くなるとブラウザによって削除される可能性があります。",
+        "statusFailed": "このブラウザのオフライン状態を読み取ることができませんでした。",
+        "downloadFailed": "オフラインコピーの完了に失敗しました。",
+        "discardFailed": "オフラインダウンロードの中止に失敗しました。",
+        "removeFailed": "オフラインコピーの削除に失敗しました。",
+        "cancelled": "ダウンロードは最後の永続化ページで一時停止しました。",
+        "busyElsewhere": "他のタブでこのバージョンのダウンロードが実行中です。",
+        "outdatedCopy": "このコピーはサーバーのデータと一致しません。置換されるまで利用可能です。",
+        "quotaPaused": "最後の完全なコピーは利用可能です。ブラウザのストレージを解放し、その後、最後の永続化ページから再開してください。",
+        "insufficientStorage": "このブラウザでは完全なバージョンを安全に保存できません。必要：{{required}}；安全なキャッシュ予算：{{available}}。",
+        "phases": {
+          "preparing": "クォータの確認と準備",
+          "objects": "オブジェクトと検索インデックスのキャッシュ",
+          "connections": "接続のキャッシュ",
+          "diagrams": "ダイアグラム構成のキャッシュ",
+          "verifying": "プロジェクションの一貫性の確認",
+          "complete": "オフラインコピーが準備できました"
+        }
+      },
+      "ai": {
+        "title": "AI アシスタント",
+        "loadFailed": "AI 設定の読み込みにサーバーに接続できませんでした。",
+        "loading": "読み込み中…"
+      }
+    }
+  }
+}

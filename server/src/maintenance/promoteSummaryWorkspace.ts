@@ -23,7 +23,7 @@
  *
  *   {@link promoteSummaryWorkspace}  ordinary → summary (mints a write head)
  *   {@link demoteSummaryWorkspace}   summary  → ordinary (deletes the static rows)
- *   {@link repairSummaryFlag}        hybrid   → summary (the ROOT half only)
+ *   {@link repairSummaryFlag}        hybrid   → summary (the ROOT half, after what an interrupted promotion left)
  *
  * The third exists because the hybrid state is REACHABLE two ways — a crash
  * between the promotion's commit and its root flip, and a flag stripped by hand
@@ -92,7 +92,7 @@
  * a deleted shard is a repair that becomes impossible later.
  */
 
-import { getHeads } from '@automerge/automerge'
+import { getHeads, merge as mergeDocs } from '@automerge/automerge'
 import {
   Repo,
   generateAutomergeUrl,
@@ -109,7 +109,7 @@ import { copyRootShape, ROOT_SHAPE_FIELDS, type WorkspaceRootShape } from '../ro
 import { BASELINE_FENCE_ARMING_BOUND_MS, isBaselineDocumentKind } from '../rbac/docScope.js'
 import { CLAIM_PROTOCOL_VERSION, claimWorkspaceDocuments } from '../rbac/documentClaims.js'
 import { readWorkspaceCoverage } from '../rbac/claimCoverage.js'
-import { markStaticReadModelWorkspace } from '../readModel/staticWorkspace.js'
+import { markStaticReadModelWorkspace, registerStaticReadModelDocuments } from '../readModel/staticWorkspace.js'
 import { markStaticEntryWatermarks } from '../readModel/arrivalWatermark.js'
 import { verifyWorkspaceIntegrity } from '../readModel/projectionIntegrity.js'
 import { claimLifecycleWriteFence, getWorkspaceProjectionFreshness } from '../readModel/health.js'
@@ -130,7 +130,10 @@ import { modelEpochLock, type RollLock } from '../readModel/modelEpochRoll.js'
 import type { Queryable } from '../readModel/types.js'
 import { collectReferencedUrls, fsckWorkspace, type WorkspaceFsckReport } from './workspaceFsck.js'
 import { withMetaUrlView } from '../modelMetaUrls.js'
-import { documentContentChunkFilter } from '../documentContent.js'
+import { DOCUMENT_CONTENT_CHUNK_TYPES, documentContentChunkFilter } from '../documentContent.js'
+import { recordOverlaySnapshotsAtMark, repairRowsFromStaticBaseline, type StaticBaselineRowsReport } from '../readModel/staticBaselineRows.js'
+import { readOnlyStorage, readStoredDocuments } from '../readModel/storedDocuments.js'
+import { PostgresStorageAdapter } from '../automergeStorage.js'
 import { seedAfterMark, type SeedAfterMarkResult } from '../readModel/staticBaselineSeed.js'
 
 // ============================================================================
@@ -172,6 +175,284 @@ async function flushBaseDocuments(repo: Repo, documentIds: readonly DocumentId[]
     }
   }))
   if (failures.length) throw failures[0]
+}
+
+/** What an operator does when the rows are not all proved right; empty when they
+ * are. A failed or refused seed: the server may still hold an unsaved write, and
+ * a seed without `--reseed` would call a table without it complete. */
+export function rowsAdvice(seed: SeedAfterMarkResult, rows: StaticBaselineRowsReport | null): string[] {
+  const command = 'npm run seed:static-baseline -- --landscape <id> --version <id> --apply'
+  if (seed.outcome !== 'seeded') {
+    return [`the rows are NOT proved right. Wait until the server has saved its documents, then: ${command} --reseed`]
+  }
+  return rows && ['repaired', 'unchanged'].includes(rows.outcome) && rows.left === 0
+    ? [] : [`the rows are NOT all proved right. Run: ${command}`]
+}
+
+/** What a classic tab did to the diagram registry while the fence was arming. */
+export interface FrozenDiagramsReport {
+  outcome: 'settled' | 'incomplete'
+  reason: string | null
+  created: number
+  deleted: number
+  /** What the workspace holds once settled. Counted, not derived from the rows:
+   * a run interrupted after settling has already moved the documents. */
+  total: number
+}
+
+/**
+ * a diagram a classic tab created or deleted in a frozen registry shard
+ * while the fence was arming. The static plane never reads those shards: the
+ * creation goes in the write head and the deletion in ModelMeta's tombstones,
+ * where a summary client would have written them, and their own passes do the
+ * rows and the allow-list. An edit of an existing diagram needs nothing: its
+ * document holds it and is not frozen. Deleted then put back, it has ANOTHER
+ * document (`ensureDiagramDoc` in the bridge): the head names that one, unless a
+ * registry still names the row's.
+ *
+ * An id is deleted when it has a row and NO registry of the root holds it. The
+ * verdict refused a workspace where the two differed, so the row's diagram was
+ * in a registry then. EVERY registry counts, not the frozen ones alone: a head
+ * the server retired still carries its diagrams. Not a client's inbox: it keeps
+ * what the server has folded, a diagram deleted since too, and the verdict did
+ * not read it. A registry that cannot be read: nothing is written.
+ *
+ * Reads only: `write` is for the caller, once nothing can stop the flip but a
+ * failure. A shard a tab opens after that last check is missed: the time of the
+ * last writes, not of the whole wait. A tombstone left by a run that stopped
+ * would hide a diagram the tab puts back afterwards, for ever: a classic tab
+ * lifts none.
+ */
+async function settleFrozenDiagrams(input: {
+  db: Pool
+  storage: StorageAdapterInterface
+  repo: Repo
+  workspace: WorkspaceKey
+  metaHandle: DocHandle<Record<string, unknown>>
+  writeHead: DocHandle<{ diagrams: Record<string, unknown> }>
+  resolveTimeoutMs: number
+}): Promise<{ report: FrozenDiagramsReport; owed: boolean; write: () => Promise<void> }> {
+  const { db, workspace, metaHandle, writeHead } = input
+  const { rows: listed } = await db.query<{ document_id: string; kind: string }>(
+    `SELECT document_id, kind FROM read_model_static_documents
+      WHERE landscape_id = $1 AND version_id = $2 AND kind IN ('registry', 'registry-shard')`,
+    [workspace.landscapeId, workspace.versionId],
+  )
+  const writable = new Set(listed.filter((row) => row.kind !== 'registry').map((row) => row.document_id))
+  const registryIds = listed.map((row) => row.document_id)
+    .filter((id) => id !== writeHead.documentId)
+  await flushBaseDocuments(input.repo, registryIds as DocumentId[])
+  const rows = await readModelDiagramUrls(db, workspace)
+  const held = new Set(Object.keys(writeHead.doc()?.diagrams ?? {}))
+  const created = new Map<string, unknown>()
+  const unchanged = new Set<string>()
+  for await (const { documentId, doc } of readStoredDocuments(
+    readOnlyStorage(input.storage), registryIds, 1, input.resolveTimeoutMs)) {
+    if (!doc) throw new Error(`the registry ${documentId} is unreadable`)
+    for (const [id, meta] of Object.entries((doc.diagrams ?? {}) as Record<string, unknown>)) {
+      if (meta === null || typeof meta !== 'object') continue
+      const { docUrl } = meta as { docUrl?: unknown }
+      if (rows.has(id) && (!docUrl || !rows.get(id) || docUrl === rows.get(id))) unchanged.add(id)
+      if (!writable.has(documentId) && !held.has(id)) created.set(id, meta)
+      // Held elsewhere by a document clients still write: it is not lost.
+      else if (writable.has(documentId)) created.delete(id)
+      held.add(id)
+    }
+  }
+  const tombstoned = new Set((metaHandle.doc()?.deletedDiagramIds as string[] | undefined) ?? [])
+  for (const id of [...tombstoned, ...unchanged]) created.delete(id)
+  const deleted = [...rows.keys()].filter((id) => !held.has(id) && !tombstoned.has(id))
+  const total = [...held].filter((id) => !tombstoned.has(id)).length
+  // What the rows do not show yet, moved by this run or by one that died before
+  // the passes were owed.
+  const inHead = Object.entries((writeHead.doc()?.diagrams ?? {}) as Record<string, { docUrl?: unknown } | null>)
+  const owed = created.size > 0 || deleted.length > 0 || [...tombstoned].some((id) => rows.has(id))
+    || inHead.some(([id, meta]) => !tombstoned.has(id) && (!rows.has(id) || (!!meta?.docUrl && meta.docUrl !== rows.get(id))))
+  const write = async (): Promise<void> => {
+    // Before the head names them: a document no list names is not served.
+    await registerStaticReadModelDocuments(db, workspace, [...created].flatMap(([id, meta]) => {
+      const { docUrl } = meta as { docUrl?: unknown }
+      return typeof docUrl === 'string' && docUrl ? [{ documentId: documentIdOf(docUrl), kind: 'diagram' as const, entityId: id }] : []
+    }))
+    if (created.size) writeHead.change((doc) => { for (const [id, meta] of created) doc.diagrams[id] = meta })
+    if (deleted.length) {
+      metaHandle.change((doc) => {
+        if (!Array.isArray(doc.deletedDiagramIds)) doc.deletedDiagramIds = []
+        ;(doc.deletedDiagramIds as string[]).push(...deleted)
+      })
+    }
+  }
+  return { report: { outcome: 'settled', reason: null, created: created.size, deleted: deleted.length, total }, owed, write }
+}
+
+/** The baseline documents (object, connection, decision and registry shards) the
+ * root and ModelMeta name and the allow-list lacks. */
+function baselineOpenedMeanwhile(
+  root: Record<string, unknown>, modelMeta: Record<string, unknown> | undefined, writeHeadUrl: string, listed: ReadonlySet<string>,
+): AllowListEntry[] {
+  return buildPromotionAllowList({ root, modelMeta, registries: [], rootUrl: 'automerge:root', writeHeadUrl, diagramDocUrls: new Map() })
+    .entries.filter((entry) => isBaselineDocumentKind(entry.kind) && !listed.has(entry.documentId))
+}
+
+const STORED_READ_TIMEOUT_MS = 15_000
+
+/** What is stored of these documents, added to what this Repo holds. An
+ * operator script's Repo has no network: its handles stay as they were loaded,
+ * and what a tab named since, through a server, is only in storage. Bounded: a
+ * read that never ends would hold the workspace's lifecycle lock. One that ends
+ * past the bound is merged all the same: it only adds. */
+export async function addWhatIsStored(
+  repo: Repo, handles: ReadonlyArray<DocHandle<Record<string, unknown>>>, timeoutMs = STORED_READ_TIMEOUT_MS,
+): Promise<void> {
+  for (const handle of handles) {
+    const read = repo.storageSubsystem?.loadDoc<Record<string, unknown>>(handle.documentId).then((stored) => {
+      if (stored) handle.update((held) => mergeDocs(held, stored))
+    })
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([read, new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`${handle.documentId}: stored document not read within ${timeoutMs} ms`)), timeoutMs)
+    })]).finally(() => clearTimeout(timer))
+  }
+}
+
+/** A classic tab whose shard is full opens another one, during the wait too.
+ * In no list, it is neither fenced nor read by the seed: listed here, then the
+ * fence is waited for again, for that document. Twice at most: one opened after
+ * that stops the flip (`settleFrozenDocuments`), and the repair waits again. */
+async function listBaselineOpenedMeanwhile(input: {
+  db: Pool
+  repo: Repo
+  workspace: WorkspaceKey
+  rootHandle: DocHandle<Record<string, unknown>>
+  metaHandle: DocHandle<Record<string, unknown>>
+  writeHeadUrl: string
+  sleep: (ms: number) => Promise<void>
+}): Promise<void> {
+  for (let round = 0; round < 2; round += 1) {
+    const opened = await unlistedBaseline(input)
+    if (!opened.length) return
+    await registerStaticReadModelDocuments(input.db, input.workspace, opened)
+    await input.sleep(BASELINE_FENCE_ARMING_BOUND_MS)
+  }
+}
+
+async function unlistedBaseline(input: {
+  db: Pool
+  repo: Repo
+  workspace: WorkspaceKey
+  rootHandle: DocHandle<Record<string, unknown>>
+  metaHandle: DocHandle<Record<string, unknown>>
+  writeHeadUrl: string
+}): Promise<AllowListEntry[]> {
+  await addWhatIsStored(input.repo, [input.rootHandle, input.metaHandle])
+  const { rows } = await input.db.query<{ document_id: string }>(
+    'SELECT document_id FROM read_model_static_documents WHERE landscape_id = $1 AND version_id = $2',
+    [input.workspace.landscapeId, input.workspace.versionId])
+  return baselineOpenedMeanwhile(
+    input.rootHandle.doc()!, input.metaHandle.doc(), input.writeHeadUrl, new Set(rows.map((row) => row.document_id)))
+}
+
+/**
+ * Step 5b, once every server's fence is armed: no classic write can land in a
+ * frozen document any more, and every one accepted since the commit is in it.
+ *
+ *  - the seed reads DURABLE storage, so what this Repo holds is flushed first
+ *    (architect lens N4). Through the route the workspace is owned by this
+ *    server's cell and its writes land in this Repo; `scripts/promote-summary.ts`
+ *    has a Repo of its own and cannot flush what a server still holds.
+ *    `repo.flush` skips a document it does not hold;
+ *  - a refused save (the storage pool's permit timeout) is retried, then
+ *    reported as a failed seed: thrown, it would leave the static row committed
+ *    and the root not flipped; ignored, the seed would seal a baseline without
+ *    the write it could not save. `reseed`: a seed by another door since the
+ *    mark read the base documents before the fence and before this flush;
+ *  - the object and connection rows are then brought to that baseline
+ *    (`staticBaselineRows.ts`), and the diagrams to the registry.
+ * Never throws: what could not be done is in the report and logged. For the
+ * rows, the operator's answer is `seed:static-baseline -- --apply`; for the
+ * diagrams, both callers stop before the flip and the repair door does it again.
+ */
+async function settleFrozenDocuments(input: {
+  db: Pool
+  repo: Repo
+  storage: StorageAdapterInterface
+  workspace: WorkspaceKey
+  rootHandle: DocHandle<Record<string, unknown>>
+  metaHandle: DocHandle<Record<string, unknown>>
+  writeHead: DocHandle<{ diagrams: Record<string, unknown> }>
+  door: string
+  resolveTimeoutMs: number
+  sleep: (ms: number) => Promise<void>
+}): Promise<{
+  baselineSeed: SeedAfterMarkResult
+  baselineRows: StaticBaselineRowsReport | null
+  baselineDiagrams: FrozenDiagramsReport
+  /** What the flush of the documents took. */
+  baselineFlushMs: number
+}> {
+  const { db, repo, storage, workspace, door } = input
+  let baselineFlushMs = 0
+  let unlisted: unknown
+  await listBaselineOpenedMeanwhile({ ...input, writeHeadUrl: input.writeHead.url }).catch((error: unknown) => { unlisted = error })
+  const baselineSeed = await seedAfterMark(db, storage, workspace, door, {
+    reseed: true,
+    prepare: async () => {
+      const flushStarted = performance.now()
+      try {
+        const { rows: listed } = await db.query<{ document_id: string }>(
+          `SELECT document_id FROM read_model_static_documents
+            WHERE landscape_id = $1 AND version_id = $2 AND kind = ANY($3::text[])`,
+          [workspace.landscapeId, workspace.versionId,
+            ['object-base', 'connection-base', 'object-overlay', 'connection-overlay', 'model-meta']],
+        )
+        await flushBaseDocuments(repo, listed.map((row) => row.document_id as DocumentId))
+      } finally {
+        baselineFlushMs = Math.round(performance.now() - flushStarted)
+      }
+    },
+  })
+  const baselineRows = baselineSeed.outcome === 'seeded'
+    ? await repairRowsFromStaticBaseline({ db, storage, workspace })
+    : null
+  let baselineDiagrams: FrozenDiagramsReport
+  try {
+    // A shard no list names stops being served once the root is flipped.
+    if (unlisted) throw unlisted
+    // Opened since the last wait: not frozen, and read by nothing above. Asked
+    // before the registries are read, all of them listed then, and after.
+    const refuseLate = async (): Promise<void> => {
+      const late = await unlistedBaseline({ ...input, writeHeadUrl: input.writeHead.url })
+      if (late.length) throw new Error(`${late.length} baseline document(s) opened since the last wait`)
+    }
+    await refuseLate()
+    const { report, owed, write } = await settleFrozenDiagrams({
+      db, repo, storage, workspace, metaHandle: input.metaHandle, writeHead: input.writeHead,
+      resolveTimeoutMs: input.resolveTimeoutMs,
+    })
+    await refuseLate()
+    await write()
+    // `repo.flush` skips an evicted document without a word.
+    assertPromotionHandlesCached(repo, [input.metaHandle, input.writeHead])
+    await flushBaseDocuments(repo, [input.writeHead.documentId, input.metaHandle.documentId])
+    assertPromotionHandlesCached(repo, [input.metaHandle, input.writeHead])
+    // Owed a static pass. An operator script's storage does not enqueue what
+    // it saves (`trackStaticReadModel` is the sync server's). ModelMeta always:
+    // a deletion saved just before the mark is in its tombstones, was enqueued
+    // for no plane, and the row comparison leaves it to that pass. The head only
+    // when the rows lack something: until its pass fsck answers `incomplete`,
+    // and a demoted workspace could not be promoted again.
+    await enrolForwardingHeads(db, workspace, [...(owed ? [input.writeHead.documentId] : []), input.metaHandle.documentId])
+    baselineDiagrams = report
+  } catch (error) {
+    baselineDiagrams = { outcome: 'incomplete', reason: error instanceof Error ? error.message : String(error), created: 0, deleted: 0, total: 0 }
+  }
+  if (baselineDiagrams.outcome !== 'settled') {
+    console.warn(JSON.stringify({
+      event: 'read_model.frozen_diagrams_unsettled', door,
+      workspace: `${workspace.landscapeId}/${workspace.versionId}`, reason: baselineDiagrams.reason,
+    }))
+  }
+  return { baselineSeed, baselineRows, baselineDiagrams, baselineFlushMs }
 }
 
 export type StaticDocumentKind =
@@ -377,6 +658,11 @@ export interface SummaryPromotionReport {
      * (docs/operations/summary-promotion.md): unseeded, or with `busy`
      * possibly sealed by another run that read before the flush. */
     baselineSeed: SeedAfterMarkResult
+    /** The diagrams created or deleted in a frozen registry meanwhile. */
+    baselineDiagrams: FrozenDiagramsReport
+    /** The rows brought to the base documents as the fence left them; null
+     * when the baseline was not sealed, so nothing could be compared. */
+    baselineRows: StaticBaselineRowsReport | null
     /** Flushing the base documents just before that seed, in milliseconds. */
     baselineFlushMs: number
   } | null
@@ -1247,6 +1533,19 @@ class RotatedDuringPromotionError extends Error {
   }
 }
 
+/** Thrown INSIDE the step-3 transaction when a document was admitted after the
+ * list was drawn up: the ordinary compaction claims its new overlay
+ * head before ModelMeta names it. Marked without it, a promotion that then died
+ * could not be repaired: the repair refuses a document admitted before the mark
+ * that no list names. */
+class AdmittedDuringPromotionError extends Error {
+  constructor(documentIds: readonly string[]) {
+    super(`${documentIds.length} document(s) were admitted while this promotion was applying (${sample(documentIds)}). `
+      + 'The step-3 transaction was rolled back: no static row, no allow-list, no fence. Re-run.')
+    this.name = 'AdmittedDuringPromotionError'
+  }
+}
+
 /**
  * Re-read, under the lock and immediately before BEGIN, the witnesses that can
  * MOVE — and refuse the apply if any of them did.
@@ -1771,7 +2070,7 @@ async function runSummaryPromotion(
     }
     const client: PoolClient = await db.connect()
     let rollbackFailure: Error | true | undefined
-    let rotatedDuring: RotatedDuringPromotionError | undefined
+    let movedDuring: RotatedDuringPromotionError | AdmittedDuringPromotionError | undefined
     try {
       await client.query('BEGIN')
       // LOCK ORDER: this transaction is the ONE exception to the global one.
@@ -1947,6 +2246,18 @@ async function runSummaryPromotion(
       if (!sameIdentity(lateRetirements, retirementFacts!.identity)) {
         throw new RotatedDuringPromotionError(retirementFacts!.identity.length, lateRetirements.length)
       }
+      // AFTER the fence too: a compaction claims its new head, settles under this
+      // fence, then has ModelMeta name it. Settled before us, its claim is seen
+      // here; after us, the settle throws and nothing names the head. EXCEPT:
+      // the list was filled in this transaction and has no statistics.
+      const { rows: late } = await client.query<{ document_id: string }>(
+        `SELECT document_id FROM automerge_document_workspace WHERE landscape_id = $1 AND version_id = $2
+         EXCEPT
+         SELECT document_id FROM read_model_static_documents WHERE landscape_id = $1 AND version_id = $2`,
+        [workspace.landscapeId, workspace.versionId],
+      )
+      if (late.length) throw new AdmittedDuringPromotionError(late.map((row) => row.document_id))
+      await recordOverlaySnapshotsAtMark(client, workspace)
       await client.query('COMMIT')
     } catch (error) {
       // Release WITH the failure. This transaction holds FOUR row-lock sets by
@@ -1965,14 +2276,17 @@ async function runSummaryPromotion(
       // A REFUSAL, not a failure: reported as the blocker the verdict would
       // have raised. Nothing committed either way — a failed ROLLBACK destroys
       // the session below, which aborts the transaction server-side.
-      if (!(error instanceof RotatedDuringPromotionError)) throw error
-      rotatedDuring = error
+      if (!(error instanceof RotatedDuringPromotionError || error instanceof AdmittedDuringPromotionError)) throw error
+      movedDuring = error
     } finally {
       client.release(rollbackFailure)
     }
-    if (rotatedDuring) {
-      report.blockers.push({ code: 'ordinary-head-retirements', detail: rotatedDuring.message })
-      say(`REFUSED: ${rotatedDuring.message}`)
+    if (movedDuring) {
+      report.blockers.push({
+        code: movedDuring instanceof RotatedDuringPromotionError ? 'ordinary-head-retirements' : 'witness-moved',
+        detail: movedDuring.message,
+      })
+      say(`REFUSED: ${movedDuring.message}`)
       return report
     }
     const committedAt = clock()
@@ -2025,37 +2339,20 @@ async function runSummaryPromotion(
     //      row is committed, and an unseeded workspace keeps rows rather than
     //      delete them (`withStaticBaselineFallback`); the outcome is reported
     //      and a later seed completes it.
-    //      The seed reads DURABLE storage, so the base documents are flushed
-    //      first: a classic write acked inside the arming bound may still sit
-    //      behind the Repo's throttled save (architect lens N4). Through the
-    //      route, the workspace is owned by this server's cell and its writes
-    //      land in this Repo; `scripts/promote-summary.ts` has a Repo of its
-    //      own and cannot flush what a server still holds. `repo.flush` skips
-    //      a document it does not hold. Both durations sit
-    //      inside the quiesce and are reported (`applied.baselineFlushMs`,
-    //      `applied.baselineSeed.durationMs`; measured on a local stack).
+    //      Then what a classic tab wrote in a frozen document during 5, and was
+    //      acknowledged, is brought to what the summary world reads.
+    //      Shared with the door that finishes a crashed promotion
+    //      ({@link settleFrozenDocuments}).
     say('5b/6 seeding the static baseline from the frozen base documents')
-    //      A refused save (the storage pool's permit timeout) is retried, then
-    //      reported as a failed seed: thrown here, it would leave the static
-    //      row committed and the root not flipped; ignored, the seed would
-    //      seal a baseline without the write it could not save. `reseed`: the
-    //      mark is 15 s old, and a seed by another door in that window read the
-    //      base documents before the fence and before this flush.
-    const baseDocumentIds = built.entries
-      .filter((entry) => entry.kind === 'object-base' || entry.kind === 'connection-base')
-      .map((entry) => entry.documentId as DocumentId)
-    let baselineFlushMs = 0
-    const baselineSeed = await seedAfterMark(db, storage, workspace, 'promotion', {
-      reseed: true,
-      prepare: async () => {
-        const flushStarted = performance.now()
-        try {
-          await flushBaseDocuments(repo, baseDocumentIds)
-        } finally {
-          baselineFlushMs = Math.round(performance.now() - flushStarted)
-        }
-      },
+    const settled = await settleFrozenDocuments({
+      db, repo, storage, workspace, rootHandle: rootHandle!, metaHandle, writeHead, door: 'promotion', resolveTimeoutMs, sleep,
     })
+    // Flipped, nothing would settle them any more and a diagram would be lost
+    // without a word. Stopped here, `repair-summary-flag` does it again.
+    if (settled.baselineDiagrams.outcome !== 'settled') {
+      throw new Error(`the diagrams of the frozen registries could not be settled (${settled.baselineDiagrams.reason}); `
+        + 'the root is not flipped: run repair-summary-flag')
+    }
     await hooks.onStep?.('baseline-seeded')
 
     // 6 — publish ModelMeta, then the root IN PLACE through the root-shape
@@ -2064,18 +2361,20 @@ async function runSummaryPromotion(
     //     This does not drain Repo's automatic saves: after a failure, one may
     //     still finish persisting Meta in the already-partial static workspace.
     say('6/6 flipping the root to the summary contract')
-    const nextRoot = copyRootShape(root as Partial<WorkspaceRootShape>, {
-      registrySummaryOnly: true,
-      registryWriteUrl: writeHead.url,
-      diagramCount: readModelDiagrams.size,
-      shardUrls: [...urlList(root!.shardUrls), writeHead.url],
-    })
     // Forced ownership-loss eviction deliberately bypasses residency leases.
     // Refuse stale references; Repo.flush silently skips missing cache entries.
     assertPromotionHandlesCached(repo, [rootHandle, metaHandle])
     metaHandle.change((doc) => { doc.staticBaseline = true })
     await repo.flush([metaHandle.documentId])
     assertPromotionHandlesCached(repo, [rootHandle, metaHandle])
+    // Read again: a classic tab may have added a registry shard meanwhile.
+    const rootNow = rootHandle!.doc() ?? root!
+    const nextRoot = copyRootShape(rootNow as Partial<WorkspaceRootShape>, {
+      registrySummaryOnly: true,
+      registryWriteUrl: writeHead.url,
+      diagramCount: settled.baselineDiagrams.total,
+      shardUrls: [...urlList(rootNow.shardUrls), writeHead.url],
+    })
     applyRootShape(rootHandle, nextRoot)
     await repo.flush([rootHandle.documentId])
     assertPromotionHandlesCached(repo, [rootHandle, metaHandle])
@@ -2091,9 +2390,8 @@ async function runSummaryPromotion(
       allowListSize: built.entries.length,
       staticSource: PROMOTED_STATIC_SOURCE,
       fenceWaitMs: waited,
-      diagramCount: readModelDiagrams.size,
-      baselineSeed,
-      baselineFlushMs,
+      diagramCount: settled.baselineDiagrams.total,
+      ...settled,
     }
     say('promoted')
     return report
@@ -2783,7 +3081,7 @@ export async function demoteSummaryWorkspace(options: DemoteSummaryOptions): Pro
 }
 
 // ============================================================================
-// The THIRD door — regularise a HYBRID workspace (the ROOT half only)
+// The THIRD door — regularise a HYBRID workspace (the ROOT half)
 // ============================================================================
 
 export type SummaryFlagRepairBlockerCode =
@@ -2804,6 +3102,9 @@ export type SummaryFlagRepairBlockerCode =
   /** Neither the root nor the committed allow-list names a registry write head,
    * so there is nothing to point the summary contract at. */
   | 'write-head-missing'
+  /** what the frozen registries gained or lost during the crashed
+   * promotion's wait could not be settled; the root is left as it was. */
+  | 'diagrams-unsettled'
   /** More than one candidate write head in the allow-list. Picking one would be
    * a guess, and the wrong guess strands every diagram created into the other. */
   | 'write-head-ambiguous'
@@ -2848,9 +3149,16 @@ export interface SummaryFlagRepairReport {
   }
   plan: { writeHeadUrl: string; adoptedFromAllowList: boolean; diagramCount: number } | null
   applied: { writeHeadUrl: string; adoptedFromAllowList: boolean; diagramCount: number } | null
+  /** the step the crashed promotion had not reached, or not finished
+   * ({@link settleFrozenDocuments}); absent for a source it did not write. */
+  settled?: Awaited<ReturnType<typeof settleFrozenDocuments>>
 }
 
 export interface RepairSummaryFlagOptions {
+  /** Durable storage; the adapter of `db` by default. */
+  storage?: StorageAdapterInterface
+  /** Injectable for tests: the fence's arming bound. */
+  sleep?: (ms: number) => Promise<void>
   db: Pool
   /**
    * The pool the lifecycle apply LOCK TOKEN is taken from. Defaults to `db`,
@@ -2894,12 +3202,14 @@ async function readRepairFacts(db: Queryable, key: WorkspaceKey): Promise<{
   staticSource: string | null
   allowList: { documentId: string; kind: string }[]
   admitted: Set<string>
+  admittedSinceMark: Set<string>
   diagramCount: number
 }> {
   const { rows } = await db.query<{
     static_source: string | null
     allow_list: { documentId: string; kind: string }[]
     admitted: string[]
+    since_mark: string[]
     diagram_count: string
   }>(
     `SELECT
@@ -2911,6 +3221,10 @@ async function readRepairFacts(db: Queryable, key: WorkspaceKey): Promise<{
        (SELECT coalesce(json_agg(document_id), '[]'::json)
           FROM automerge_document_workspace
          WHERE landscape_id = $1 AND version_id = $2) AS admitted,
+       (SELECT coalesce(json_agg(claim.document_id), '[]'::json)
+          FROM automerge_document_workspace claim
+          JOIN read_model_static_workspaces mark USING (landscape_id, version_id)
+         WHERE claim.landscape_id = $1 AND claim.version_id = $2 AND claim.registered_at >= mark.created_at) AS since_mark,
        (SELECT count(*)::text FROM ro_diagrams
          WHERE landscape_id = $1 AND version_id = $2) AS diagram_count`,
     [key.landscapeId, key.versionId],
@@ -2920,13 +3234,14 @@ async function readRepairFacts(db: Queryable, key: WorkspaceKey): Promise<{
     staticSource: row?.static_source ?? null,
     allowList: row?.allow_list ?? [],
     admitted: new Set(row?.admitted ?? []),
+    admittedSinceMark: new Set(row?.since_mark ?? []),
     diagramCount: Number(row?.diagram_count ?? '0'),
   }
 }
 
 /**
  * Finish a HYBRID workspace — static rows committed, ordinary root — by writing
- * the ROOT half, and nothing else.
+ * the ROOT half, after what an interrupted promotion had left to do.
  *
  * WHY IT HAS TO EXIST. The hybrid state is reachable two ways:
  *
@@ -2953,12 +3268,15 @@ async function readRepairFacts(db: Queryable, key: WorkspaceKey): Promise<{
  *    it does not, the head the committed allow-list already carries is ADOPTED —
  *    it is durable and claimed, because the promotion's one transaction put it
  *    there.
- *  - it opens NO Postgres transaction. It writes two Automerge documents and
- *    reads SQL; there is no multi-row invariant to protect.
- *  - it does NOT wait out the fence. The wait exists to stop a baseline write
- *    being acked before the fence arms — and the fence is ALREADY armed here.
- *    This repair only ever removes a client's ability to write the baseline; it
- *    never grants one.
+ *  - on a workspace a promotion marked, it first does what that promotion had
+ *    left to do ({@link settleFrozenDocuments}): without it, a classic
+ *    write acknowledged before the crash is in a frozen document nobody reads.
+ *    A fixture whose flag was stripped by hand has had no such window.
+ *  - it waits out the fence's whole arming bound: a promotion that crashed
+ *    inside its own wait, repaired at once, would otherwise read frozen
+ *    documents a server still accepts writes for. Not the rest of it: the row
+ *    of the mark carries the START of its transaction, the fence arms from its
+ *    COMMIT.
  *  - it does NOT require a quiesce. A live classic tab on a hybrid workspace is
  *    already having its registry writes dropped; the flag flip is what finally
  *    TELLS it (the client's epoch guard banners and offers the reload). Refusing
@@ -2968,6 +3286,7 @@ async function readRepairFacts(db: Queryable, key: WorkspaceKey): Promise<{
 export async function repairSummaryFlag(options: RepairSummaryFlagOptions): Promise<SummaryFlagRepairReport> {
   const { db, lockDb, repo, workspace, apply = false, hooks = {}, resolveTimeoutMs = 15_000, onProgress } = options
   const say = (message: string) => onProgress?.(message)
+  const storage = options.storage ?? new PostgresStorageAdapter({ db })
   const blockers: SummaryFlagRepairReport['blockers'] = []
   const block = (code: SummaryFlagRepairBlockerCode, detail: string) => blockers.push({ code, detail })
 
@@ -2997,7 +3316,7 @@ export async function repairSummaryFlag(options: RepairSummaryFlagOptions): Prom
     return report
   }
 
-  const { staticSource, allowList, admitted, diagramCount } = await readRepairFacts(db, workspace)
+  const { staticSource, allowList, admitted, admittedSinceMark, diagramCount } = await readRepairFacts(db, workspace)
   const summaryOnly = root.registrySummaryOnly === true
   const rootWriteHeadUrl = oneUrl(root.registryWriteUrl)
 
@@ -3105,22 +3424,6 @@ export async function repairSummaryFlag(options: RepairSummaryFlagOptions): Prom
     )
   }
 
-  // |allow-list| == |automerge_document_workspace|, BOTH directions. The set
-  // comparison, not the counts: two disagreements of equal size cancel in a
-  // count and leave a document that stops resolving the moment the root flips.
-  const listed = new Set(allowList.map((entry) => entry.documentId))
-  const admittedButUnlisted = [...admitted].filter((id) => !listed.has(id))
-  const listedButUnadmitted = [...listed].filter((id) => !admitted.has(id))
-  if (admittedButUnlisted.length || listedButUnadmitted.length) {
-    block(
-      'allow-list-incomplete',
-      `|allow-list| ≠ |automerge_document_workspace|: ${admittedButUnlisted.length} admitted document(s) are `
-      + `not in the allow-list (${sample(admittedButUnlisted)}) and ${listedButUnadmitted.length} listed `
-      + `document(s) are not admitted (${sample(listedButUnadmitted)}). Flipping the root over a partial `
-      + 'allow-list arms `static_allowed` over documents it does not list — they stop resolving durably and '
-      + 'the content is stranded. This repair only completes a promotion whose durable half is COMPLETE.',
-    )
-  }
 
   const metaUrl = oneUrl(root.modelMetaUrl)
   const metaHandle = metaUrl
@@ -3131,6 +3434,44 @@ export async function repairSummaryFlag(options: RepairSummaryFlagOptions): Prom
       'meta-unresolved',
       `the root names ModelMeta ${metaUrl} and it did not resolve within ${resolveTimeoutMs} ms; `
       + '`staticBaseline` is half of the summary contract and cannot be set without it.',
+    )
+  }
+
+  // |allow-list| == |automerge_document_workspace|, BOTH directions. The set
+  // comparison, not the counts: two disagreements of equal size cancel in a
+  // count and leave a document that stops resolving the moment the root flips.
+  const listed = new Set(allowList.map((entry) => entry.documentId))
+  const unlisted = [...admitted].filter((id) => !listed.has(id))
+  // what a classic tab created while the crashed promotion waited is
+  // admitted and in no list. The settling below lists the diagrams and the
+  // baseline shards; a document admitted since the mark that nothing names (a
+  // diagram created then deleted) has no reader to lose it. Its content must be
+  // stored: a `sync-state` chunk alone says it may still be on its way.
+  const meanwhile = new Set<string>()
+  const hasContent = async (id: string): Promise<boolean> => {
+    for (const kind of DOCUMENT_CONTENT_CHUNK_TYPES) if ((await storage.loadRange([id, kind])).length > 0) return true
+    return false
+  }
+  if (unlisted.length > 0 && staticSource === PROMOTED_STATIC_SOURCE) {
+    const settled = new Set([
+      ...[...(await materializeRegistryDiagrams(storage, urlList(root.shardUrls), { resolveTimeoutMs })).diagrams.values()].map(documentIdOf),
+      ...(metaHandle && writeHeadUrl ? baselineOpenedMeanwhile(root, metaHandle.doc(), writeHeadUrl, listed) : []).map((entry) => entry.documentId),
+    ])
+    const named = new Set(collectReferencedUrls(root, metaHandle?.doc(), []).map(documentIdOf))
+    for (const id of unlisted) {
+      if (settled.has(id) || (admittedSinceMark.has(id) && metaHandle && !named.has(id) && await hasContent(id))) meanwhile.add(id)
+    }
+  }
+  const admittedButUnlisted = unlisted.filter((id) => !meanwhile.has(id))
+  const listedButUnadmitted = [...listed].filter((id) => !admitted.has(id))
+  if (admittedButUnlisted.length || listedButUnadmitted.length) {
+    block(
+      'allow-list-incomplete',
+      `|allow-list| ≠ |automerge_document_workspace|: ${admittedButUnlisted.length} admitted document(s) are `
+      + `not in the allow-list (${sample(admittedButUnlisted)}) and ${listedButUnadmitted.length} listed `
+      + `document(s) are not admitted (${sample(listedButUnadmitted)}). Flipping the root over a partial `
+      + 'allow-list arms `static_allowed` over documents it does not list — they stop resolving durably and '
+      + 'the content is stranded. This repair only completes a promotion whose durable half is COMPLETE.',
     )
   }
 
@@ -3188,27 +3529,54 @@ export async function repairSummaryFlag(options: RepairSummaryFlagOptions): Prom
       return report
     }
 
-    // The ROOT half, through the ONE root-shape mapper — in place, same url.
-    say('1/2 flipping the root to the summary contract')
     const head = report.plan.writeHeadUrl
-    const shardUrls = urlList(currentRoot.shardUrls)
-    const nextRoot = copyRootShape(currentRoot as Partial<WorkspaceRootShape>, {
+    let settledCount = diagramCount
+    if (staticSource === PROMOTED_STATIC_SOURCE) {
+      say(`waiting out the baseline write fence arming bound (${BASELINE_FENCE_ARMING_BOUND_MS} ms)`)
+      await (options.sleep ?? realSleep)(BASELINE_FENCE_ARMING_BOUND_MS)
+      say('settling what the interrupted promotion had left')
+      const writeHead = await findReadyDocument<{ diagrams: Record<string, unknown> }>(repo, head, resolveTimeoutMs)
+      report.settled = await settleFrozenDocuments({
+        db, repo, storage, workspace, rootHandle, metaHandle, writeHead,
+        door: 'repair-summary-flag', resolveTimeoutMs, sleep: options.sleep ?? realSleep,
+      })
+      // Once the root is flipped nothing settles them any more. Refused, the
+      // same command does it again; a promotion that crashed is not worse off.
+      if (report.settled.baselineDiagrams.outcome !== 'settled') {
+        block('diagrams-unsettled', `the diagrams of the frozen registries could not be settled: ${report.settled.baselineDiagrams.reason}. Re-run.`)
+        say('REFUSED: the diagrams could not be settled')
+        return report
+      }
+      assertPromotionHandlesCached(repo, [rootHandle, metaHandle])
+      settledCount = report.settled.baselineDiagrams.total
+    }
+
+    // The ModelMeta first, as the promotion does: this door refuses a root that
+    // is already flipped, so the root is the last thing written.
+    say('1/2 setting staticBaseline on the ModelMeta')
+    metaHandle.change((doc) => { doc.staticBaseline = true })
+    await repo.flush([metaHandle.documentId as DocumentId])
+    assertPromotionHandlesCached(repo, [rootHandle, metaHandle])
+    await hooks.onStep?.('meta-flagged')
+
+    // The ROOT half, through the ONE root-shape mapper — in place, same url.
+    say('2/2 flipping the root to the summary contract')
+    // Read again: the wait and the settling above take seconds.
+    const rootNow = rootHandle.doc() ?? currentRoot
+    const shardUrls = urlList(rootNow.shardUrls)
+    const nextRoot = copyRootShape(rootNow as Partial<WorkspaceRootShape>, {
       registrySummaryOnly: true,
       registryWriteUrl: head,
-      diagramCount,
+      diagramCount: settledCount,
       shardUrls: shardUrls.includes(head) ? shardUrls : [...shardUrls, head],
     })
     applyRootShape(rootHandle, nextRoot)
     await repo.flush([rootHandle.documentId as DocumentId])
+    assertPromotionHandlesCached(repo, [rootHandle, metaHandle])
     await hooks.onStep?.('root-flipped')
 
-    say('2/2 setting staticBaseline on the ModelMeta')
-    metaHandle.change((doc) => { doc.staticBaseline = true })
-    await repo.flush([metaHandle.documentId as DocumentId])
-    await hooks.onStep?.('meta-flagged')
-
     hooks.drainPeers?.(workspace, 'workspace contract repaired to the summary contract')
-    report.applied = report.plan
+    report.applied = { ...report.plan, diagramCount: settledCount }
     say('repaired')
     return report
   } finally {

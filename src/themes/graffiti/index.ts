@@ -12,14 +12,9 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-
-import type { Theme } from '../types'
+import { illustratedTheme } from '../illustration'
 import { graffitiSkin } from './light'
 import { graffitiSkinDark } from './dark'
-import { graffitiTheme } from './plugin'
+import { artwork } from './plugin'
 
-export const graffitiDefinition: Theme = {
-  plugin: graffitiTheme,
-  light: graffitiSkin,
-  dark: graffitiSkinDark,
-}
+export const graffitiDefinition = illustratedTheme(graffitiSkin, graffitiSkinDark, artwork)

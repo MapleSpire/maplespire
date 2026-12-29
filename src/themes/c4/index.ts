@@ -12,14 +12,10 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-
-import type { Theme } from '../types'
+import { illustratedTheme } from '../illustration'
 import { c4Skin } from './light'
 import { c4SkinDark } from './dark'
 import { c4Theme } from './plugin'
+import { artwork } from './artwork'
 
-export const c4Definition: Theme = {
-  plugin: c4Theme,
-  light: c4Skin,
-  dark: c4SkinDark,
-}
+export const c4Definition = illustratedTheme(c4Skin, c4SkinDark, artwork, c4Theme)

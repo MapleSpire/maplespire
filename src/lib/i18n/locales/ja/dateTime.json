@@ -1,0 +1,10 @@
+{
+  "dateTime": {
+    "justNow": "たった今",
+    "unitMinutes": "{{count}}分",
+    "unitHours": "{{count}}時間",
+    "unitDays": "{{count}}日",
+    "relativeFuture": "{{value}}後",
+    "relativePast": "{{value}}前"
+  }
+}

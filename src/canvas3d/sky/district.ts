@@ -14,7 +14,7 @@
 
 import { DRUM_STOREYS, STOREY, UNIT, type SkyNode } from './layout'
 import { footprint, Mesher, wound } from './mesher'
-import { trim, landmark } from './accents'
+import { hasLandmark, trim, landmark } from './accents'
 import { finish, type Finish, type SkyTheme } from './paints'
 import type { Parks, Plot, Tree } from './parks'
 
@@ -181,10 +181,10 @@ export function dressBoard(mesher: Mesher, cx: number, cz: number, X: number, Z:
 function plant(mesher: Mesher, { x, z, size, kind }: Tree, theme: SkyTheme): void {
   const u = UNIT, h = size, y = h * 0.67 + 0.1, leaf = finish[kind]
   mesher.box(finish.timber, x, 0, z, 0.085 * u, y * u, 0.085 * u)
-  if (theme === 2) {
+  if (theme === 'retro') {
     mesher.box(leaf, x, (y - h * 0.24) * u, z, 0.58 * u, h * 0.48 * u, 0.58 * u)
     mesher.box(leaf, x, (y + h * 0.31 - 0.1) * u, z, 0.38 * u, 0.2 * u, 0.38 * u)
-  } else if (theme === 4) {
+  } else if (theme === 'atlas') {
     mesher.disc(leaf, x, (y - .33 * h) * u, z, .145 * h * u, .22 * h * u, 10, 2)
     mesher.disc(leaf, x, (y - .11 * h) * u, z, .29 * h * u, .22 * h * u, 10)
     mesher.disc(leaf, x, (y + .11 * h) * u, z, .29 * h * u, .22 * h * u, 10, .5)
@@ -213,14 +213,16 @@ export function plantParks(mesher: Mesher, parks: Parks, theme: SkyTheme, before
     tree.size >= 1.1 && (!best || tree.x + tree.z < best.x + best.z) ? tree : best, undefined)
   const plantAll = (which: SkyTheme) => {
     for (const tree of parks.trees) {
-      if (which >= 3 && tree === back) {
+      if (hasLandmark(which) && tree === back) {
         const scale = .53 * u
         landmark(which, 0, 0, (shape, paint, x, y, z) =>
           mesher.ornament(finish[paint], shape, back.x + x * scale, y * scale + .06 * u, back.z + z * scale, scale))
       } else plant(mesher, tree, which)
     }
   }
-  const both = before !== null && (before >= 2 || theme >= 2)
+  // Daylight and neon share their trees. Other transitions swap shapes at the front.
+  const changesShape = (which: SkyTheme) => which === 'retro' || hasLandmark(which)
+  const both = before !== null && (changesShape(before) || changesShape(theme))
   mesher.swap = both ? 1 : 0
   plantAll(theme)
   if (both) {

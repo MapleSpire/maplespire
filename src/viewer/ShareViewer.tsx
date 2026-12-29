@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Lock, Maximize, Moon, Orbit, PanelLeft, PanelRight, Route, Sun, ZoomIn, ZoomOut } from 'lucide-react'
 import { Badge } from '../components/ui/badge'
+import { LanguageMenu } from '../components/i18n/LanguageMenu'
 import { cn } from '../lib/utils'
 import { getShare } from '../lib/share/api'
 import { readUrlViewMode, writeUrlViewMode } from '../lib/deepLinkView'
@@ -416,6 +417,7 @@ export function ShareViewer({ token, mode }: ShareViewerProps) {
         )}
         <Badge variant="warning">{t('viewer.readOnly')}</Badge>
         <div className="flex-1" />
+        <LanguageMenu />
       </header>
       {/* Match AppShell: the canvas clips itself, while this region deliberately
           leaves the DS elevation halo around both floating panels visible. */}

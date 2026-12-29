@@ -48,7 +48,7 @@
       "preview": "Preview",
       "markdown": "Markdown",
       "done": "Done",
-      "markdownPlaceholder": "## Context&#10;&#10;Describe the problem or context that led to this decision…&#10;&#10;## Decision&#10;&#10;State the decision clearly…",
+      "markdownPlaceholder": "## Context\n\nDescribe the problem or context that led to this decision…\n\n## Decision\n\nState the decision clearly…",
       "tool": {
         "heading": "Heading",
         "bold": "Bold",

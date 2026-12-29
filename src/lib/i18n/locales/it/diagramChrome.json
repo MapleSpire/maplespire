@@ -1,0 +1,131 @@
+{
+  "diagramChrome": {
+    "addShape": {
+      "searchPlaceholder": "Cerca oggetti",
+      "searchHint": "Inserisci almeno 2 caratteri per cercare. Le branche aperte e la posizione verranno ripristinate quando cancellerai la ricerca.",
+      "expandHere": "Disegna le sue forme all'interno di questa",
+      "noMatches": "Nessun oggetto corrisponde alla tua ricerca",
+      "loading": "Stiamo caricando gli oggetti del modello…",
+      "loadError": "Impossibile caricare gli oggetti del modello.",
+      "retry": "Riprova",
+      "partialOffline": "I risultati offline sono limitati all'insieme di lavoro corrente di questo dispositivo.",
+      "completeOffline": "Offline – Copia completa di questa versione alla generazione {{generation}}, effettuata il {{date}}. Le modifiche apportate da altri successivamente non vengono visualizzate.",
+      "completeOfflineOutdated": "Questa copia non corrisponde più ai dati del server. Rimane disponibile fino alla sostituzione.",
+      "completeOfflineUndated": "Offline – Copia completa di questa versione alla generazione {{generation}}. Le modifiche apportate da altri successivamente non vengono visualizzate.",
+      "expand": "Espandi {{name}}",
+      "collapse": "Riduci {{name}}",
+      "inDiagram": "nel diagramma",
+      "copySuffix": "{{name}} (copia)",
+      "filter": {
+        "open": "Filtrare gli oggetti del modello",
+        "type": "Tipo",
+        "scope": "Ambito predefinito",
+        "technology": "Tecnologia",
+        "technologyLoading": "Caricamento tecnologie…",
+        "technologyEmpty": "Nessuna tecnologia selezionabile",
+        "technologyUnavailable": "Catalogo tecnologie non disponibile",
+        "technologyNoOrg": "Selezionare un'organizzazione per filtrare per tecnologia",
+        "clear": "Pulisci filtri"
+      },
+      "type": {
+        "group": "Gruppo",
+        "system": "Sistema",
+        "actor": "Attore",
+        "app": "Applicazione",
+        "store": "Archivio dati",
+        "component": "Componente"
+      },
+      "scope": {
+        "internal": "Interno",
+        "external": "Esterno",
+        "any": "Qualsiasi"
+      },
+      "tooltip": {
+        "alreadyInDiagram": "{{name}} (già presente nel diagramma)",
+        "dragToAdd": "Trascina per aggiungere {{name}}"
+      },
+      "menu": {
+        "manage": "Gestisci oggetto del modello",
+        "viewDependencies": "Visualizza dipendenze",
+        "duplicate": "Duplica oggetto",
+        "getInsights": "Ottieni approfondimenti"
+      }
+    },
+    "createPalette": {
+      "title": "Crea",
+      "shape": {
+        "system": "Sistema",
+        "actor": "Attore",
+        "group": "Gruppo",
+        "app": "Applicazione",
+        "store": "Archivio dati"
+      },
+      "defaultName": {
+        "group": "Nuovo gruppo",
+        "other": "Nuovo {{type}}"
+      }
+    },
+    "transition": {
+      "diagramOfType": "Diagramma {{type}}"
+    },
+    "toolPill": {
+      "tool": {
+        "select": "Seleziona (V)",
+        "connection": "Connessione (C)",
+        "pan": "Pan (Spazio)"
+      },
+      "undo": "Annulla ({{shortcut}})",
+      "redo": "Ripeti ({{shortcut}})",
+      "undoRefused": "Non è possibile annullare la modifica: l'elemento è stato modificato da allora o si trova anche in un altro diagramma.",
+      "redoRefused": "Non è possibile ripetere la modifica: l'elemento è stato modificato da quando è stato creato o si trova in un altro diagramma.",
+      "search": "Ricerca (Ctrl+K)",
+      "draftLabel": "Bozza: {{label}}",
+      "exitDraft": "Esci dalla bozza (torna al modello attivo)",
+      "reviewChanges": "Rivedi le modifiche della bozza",
+      "changes": "Modifiche",
+      "drafts": "Bozze",
+      "themeShop": "Negozio temi",
+      "settings": "Impostazioni",
+      "help": "Aiuto",
+      "openShapesPanel": "Apri il pannello delle forme",
+      "add": "Aggiungi",
+      "addMenu": {
+        "open": "Crea una bozza o un diagramma",
+        "title": "Crea",
+        "description": "Inizia una bozza o aggiungi un diagramma a questo panorama.",
+        "draftTitle": "Nuova bozza",
+        "draftSubtitle": "Esplora le modifiche senza toccare il modello attivo.",
+        "draftFormHint": "Ramo sicuro dal modello attivo.",
+        "draftName": "Nome della bozza",
+        "draftNamePlaceholder": "es. Ridisegno dei pagamenti",
+        "createDraft": "Crea bozza",
+        "creatingDraft": "Creazione…",
+        "diagramSection": "Nuovo diagramma",
+        "blankTitle": "Diagramma vuoto",
+        "blankSubtitle": "Inizia da un foglio bianco.",
+        "blankDefaultName": "Nuovo diagramma di contesto",
+        "importTitle": "Importa diagramma…",
+        "importSubtitle": "Da Structurizr DSL, JSON e altro.",
+        "back": "Torna alle opzioni di creazione",
+        "cancel": "Annulla"
+      },
+      "viewMode": "Visualizzazione tela",
+      "view2d": "Tela piatta",
+      "view3d": "Visualizzazione in prospettiva (clicca di nuovo per resettare la telecamera)"
+    },
+    "expandMenu": {
+      "title": "Diagrammi correlati",
+      "noneFound": "Nessun diagramma correlato trovato.",
+      "noMatches": "Nessun diagramma corrisponde alla tua ricerca",
+      "searchPlaceholder": "Cerca diagrammi…",
+      "createDiagram": "Crea diagramma",
+      "create": "Crea",
+      "defaultDiagramName": "{{name}} Diagramma",
+      "section": {
+        "detail": "Diagrammi dettagliati",
+        "reference": "Diagrammi di riferimento",
+        "parent": "Diagramma genitore"
+      }
+    }
+  }
+}

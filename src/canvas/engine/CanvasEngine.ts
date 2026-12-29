@@ -12,7 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import type { C4Object, Connection, Group, Flow, Tag, SelectedItem, ConnectionHighlightStyle, ConnectionShape, Position, Comment, ShapeIconAssignment } from '../../types'
+import type { C4Object, Connection, Group, Flow, Tag, SelectedItem, ConnectionHighlightStyle, ConnectionShape, Position, Comment } from '../../types'
+import type { TechnologyBearingState } from '../../lib/technologyUsage'
 import { resolveTechnologyIconPath } from '../../lib/technologies/iconPath'
 import { cancelIconCatalogWait, isIconCatalogLoading, shapeIconArtwork } from '../../lib/technologies/shapeIconArtwork'
 import { containIconRect } from '../../lib/technologies/iconFit'
@@ -22,7 +23,8 @@ import { safeExternalHref } from '../../lib/objectLinks'
 import { useUIStore } from '../../stores/uiStore'
 import i18n from '../../lib/i18n'
 import type { SkinConfig } from '../../skins/types'
-import { defaultSkin } from '../../themes/default/light'
+import { drawBackdrop, drawSymbol, glyphFor, type Illustration } from '../../themes/illustration'
+import { drawThemeIcon, themeIconSlots } from '../../themes/iconCatalog'
 import { buildRoundRectPath, strokeSelectionGlow, storeCapRy, buildCylinderPath, strokeStoreLid, lightenHex, clipGroupAccentToBox, clipObjectAccentToBox } from './objectBox'
 import {
   offsetPerson,
@@ -70,7 +72,7 @@ import {
   type GuideRect,
   type SmartGuide,
 } from '../../lib/layout/alignmentGuides'
-import { DEFAULT_THEME, DEFAULT_THEME_ID, getTheme, isCommunityTheme, themeSkin } from '../../themes/registry'
+import { canvasVariant, DEFAULT_THEME, DEFAULT_THEME_ID, getTheme, isCommunityTheme, themeSkin } from '../../themes/registry'
 import type { FrameSnapshot, SnapshotObject } from '../../plugins/sandbox/snapshot'
 import { SpatialGridIndex, type SpatialBounds } from './spatialGrid'
 import { legibleInk } from '../legibleInk'
@@ -165,6 +167,7 @@ export interface InlineEditTarget {
 }
 
 export interface ObjectTextRect {
+  align?: 'left'
   x: number
   y: number
   width: number
@@ -253,6 +256,8 @@ interface EngineCallbacks {
    *  loaded, the back glyph appeared or went): a caller that predicted wrapper
    *  boxes (the inline-expansion planner) must predict them again. */
   onWrapperMetricsChanged?: () => void
+  onThemeLoading?: (requested: SkinConfig) => () => void
+  onThemeFallback?: (requested: SkinConfig, reason?: string) => void
 }
 
 export interface CanvasViewportInsets {
@@ -294,6 +299,11 @@ interface CubicSeg {
   cp2y: number
   x1: number
   y1: number
+}
+
+interface ConnectionEffect {
+  geom: ConnectionGeometry
+  alpha: number
 }
 
 interface ConnectionGeometry {
@@ -506,7 +516,6 @@ export class CanvasEngine {
   private connectionAnimationTime = 0
   private connectionHighlightStyle: ConnectionHighlightStyle = 'traveling-dot'
   private connectionAnimationsEnabled = true
-  private readonly reduceMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
 
   private readonly = false
   /** Whether this diagram has a resolvable parent to navigate up to, which is
@@ -571,7 +580,10 @@ export class CanvasEngine {
   private iconImageCache = new Map<string, HTMLImageElement>()
   private iconImageLoading = new Set<string>()
   private resolvedTheme: 'light' | 'dark' = 'light'
-  private skin: SkinConfig = defaultSkin
+  private skin: SkinConfig = DEFAULT_THEME.light
+  private artwork?: Illustration
+  private showScenery = true
+  private sceneryInsets: CanvasViewportInsets = {}
   /** The default theme stands in for a community theme that failed. */
   private onFallbackSkin = false
 
@@ -672,8 +684,9 @@ export class CanvasEngine {
   // kept in `animEffects` and redrawn each animation frame between the two
   // frozen layers — under (background … connection lines) and over (arrowheads,
   // shapes, overlays, comments).
-  private deferredEffects: Array<{ geom: ConnectionGeometry; alpha: number }> | null = null
-  private animEffects: Array<{ geom: ConnectionGeometry; alpha: number }> = []
+  private deferredEffects: ConnectionEffect[] | null = null
+  private animEffects: ConnectionEffect[] = []
+  private readonly reduceMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   private animUnderLayer: HTMLCanvasElement | null = null
   private animOverLayer: HTMLCanvasElement | null = null
   private animLayersValid = false
@@ -689,7 +702,7 @@ export class CanvasEngine {
     this.ctx = canvas.getContext('2d')!
     this.dpr = window.devicePixelRatio || 1
     this.callbacks = callbacks
-    this.skin = skin ?? defaultSkin
+    this.skin = skin ?? DEFAULT_THEME.light
     // The ThemeBridge object literal's getters/callbacks below need a stable reference to this
     // CanvasEngine; `this` inside them would resolve to the literal, not the instance.
     // eslint-disable-next-line @typescript-eslint/no-this-alias
@@ -702,7 +715,12 @@ export class CanvasEngine {
       },
       acquireOverlayCanvas: () => engine.acquireOverlayCanvas(),
       releaseOverlayCanvas: () => engine.releaseOverlayCanvas(),
-      revertToDefault: () => engine.applyFallbackSkin(),
+      beginThemeLoading: () => engine.callbacks.onThemeLoading?.(engine.skin),
+      revertToDefault: (reason) => {
+        const failed = engine.skin
+        engine.applyFallbackSkin()
+        engine.callbacks.onThemeFallback?.(failed, reason)
+      },
       notify: (message: string) => {
         if (engine.themeNoticeHandler) engine.themeNoticeHandler(message)
         else {
@@ -711,7 +729,7 @@ export class CanvasEngine {
         }
       },
     })
-    this.themeBridge.activate(this.themePluginFor(this.skin))
+    this.themeBridge.activate(this.activateLook(this.skin))
     this.setupEvents()
     this.startRenderLoop()
     i18n.on('languageChanged', this.onLanguageChanged)
@@ -721,9 +739,28 @@ export class CanvasEngine {
   /** Community (untrusted) themes route to the sandbox worker, official ones run
    *  on the main thread; the base skin still renders non-replaced seams. A canvas
    *  that is in no page (an image export) has nowhere to put the overlay. */
-  private themePluginFor(skin: SkinConfig): ThemePlugin {
+  private activateLook(skin: SkinConfig): ThemePlugin {
     const theme = getTheme(skin.id) ?? DEFAULT_THEME
-    return (isCommunityTheme(theme) && !this.canvas.parentElement ? DEFAULT_THEME : theme).plugin
+    const active = isCommunityTheme(theme) && !this.canvas.parentElement ? DEFAULT_THEME : theme
+    // Only registered official looks have a main-thread 2D palette. A custom
+    // skin derived from one keeps all of its own colours and measurements.
+    const mode = skin.appearance ?? 'light'
+    const variant = canvasVariant(skin, active)
+    // Older drawing surfaces without rounded paths can still use the
+    // standard shape renderer. Preserve lifecycle hooks and C4 silhouettes.
+    const paths = typeof Path2D !== 'undefined' && typeof Path2D.prototype.roundRect === 'function'
+    this.artwork = paths ? variant?.art : undefined
+    this.skin = (paths ? variant?.[mode] : undefined) ?? skin
+    if (active.canvas2d?.art?.plate && !this.artwork) {
+      return { ...active.plugin, object: undefined, group: undefined }
+    }
+    return active.plugin
+  }
+
+  setShowScenery(visible: boolean, insets: CanvasViewportInsets = {}) {
+    this.showScenery = visible
+    this.sceneryInsets = insets
+    this.scheduleRender()
   }
 
   /** The default theme, in the variant of the application mode. */
@@ -733,7 +770,6 @@ export class CanvasEngine {
   }
 
   setSkin(skin: SkinConfig) {
-    this.skin = skin
     this.onFallbackSkin = false
     // A skin change can alter the font family / floor and therefore measured glyph
     // widths, which feed group box width (title/description fit) and the header's
@@ -751,7 +787,7 @@ export class CanvasEngine {
     this.labelsStale = true
     this.shapeConnectionSidesCache.clear()
     this.connectionSpatialIndex = null
-    this.themeBridge.activate(this.themePluginFor(skin))
+    this.themeBridge.activate(this.activateLook(skin))
     this.scheduleRender()
     // The font changes the measured header floor of a parent wrapper.
     this.callbacks.onWrapperMetricsChanged?.()
@@ -1474,7 +1510,8 @@ export class CanvasEngine {
 
   /** The active theme is animating AND this diagram allows it. */
   private themeAnimating(): boolean {
-    return this.connectionAnimationsEnabled && this.themeBridge.isAnimating()
+    return this.connectionAnimationsEnabled && (!this.artwork || this.isInFocusMode())
+      && this.themeBridge.isAnimating()
   }
 
   /** Where a comment's pin is DRAWN — its caller may have displaced it from the
@@ -1514,12 +1551,12 @@ export class CanvasEngine {
 
   zoomToFit(insets: CanvasViewportInsets = {}) {
     if (this.holdFitUntilSized(() => this.zoomToFit(insets))) return
-    if (this.objects.length === 0) {
+    const bounds = this.getBounds()
+    if (!bounds) {
       this.viewport = { x: 0, y: 0, scale: 1 }
       this.scheduleRender()
       return
     }
-    const bounds = this.getBounds()
     const padding = 100
     const visible = this.visibleCanvasRect(insets)
     const scaleX = visible.width / (bounds.width + padding * 2)
@@ -2258,7 +2295,7 @@ export class CanvasEngine {
         return
       }
 
-      // Check link indicator click (top-left)
+      // Check the link badge in the card's action row.
       if (obj.links && obj.links.length > 0 && this.isClickOnLinkIndicator(obj, pos.x, pos.y)) {
         this.linkIndicatorClickedId = obj.id
       }
@@ -3554,6 +3591,12 @@ export class CanvasEngine {
       ctx.fillStyle = this.skin.canvas.bg
       ctx.fillRect(0, 0, width, height)
     }
+    if (this.showScenery && this.artwork) {
+      // Keep the skyline inside the visible stage without ever moving the diagram.
+      const { left = 0, right = 0 } = this.sceneryInsets
+      const gutter = Math.min(0.85, width * 0.48 / Math.max(1, left + right))
+      drawBackdrop(ctx, this.artwork, this.skin.appearance === 'dark', width, height, this.dpr, left * gutter, right * gutter)
+    }
     this.themeBridge.runSeamPost('background', ctx as unknown as Draw, bgArgs)
 
     // Ship the scene to the community sandbox worker (no-op for trusted themes).
@@ -3937,8 +3980,8 @@ export class CanvasEngine {
     const startX = Math.floor(worldMinX / spacing) * spacing
     const startY = Math.floor(worldMinY / spacing) * spacing
 
-    // Keep dot size roughly 1.5 screen pixels regardless of zoom
-    const radius = Math.min(2.5, Math.max(0.5, 1.5 / scale))
+    // Smaller dots over the scenic background keep high-contrast details legible.
+    const radius = Math.min(2.5, Math.max(0.5, (this.artwork && this.showScenery ? 0.85 : 1.5) / scale))
 
     ctx.fillStyle = this.skin.canvas.grid
     for (let x = startX; x <= worldMaxX; x += spacing) {
@@ -4117,7 +4160,7 @@ export class CanvasEngine {
     if (!name) return 0
     const ctx = this.ctx
     const prevFont = ctx.font
-    ctx.font = this.getCanvasFont('500', 11, 'Inter', 'groupTitle')
+    ctx.font = this.getCanvasFont(this.artwork ? '600' : '500', this.artwork?.groupSize ?? 11, 'Inter', 'groupTitle')
     const left = group.icon ? 40 : 12 // iconPad(12) + iconSize(20) + iconGap(8)
     const right = 12
     const titleWidth = ctx.measureText(name).width
@@ -4134,6 +4177,12 @@ export class CanvasEngine {
     return parentWrapperHeaderBand(group)
   }
 
+  // Shorter letterforms (handwriting, pixel type) can fill the reserved
+  // title row without changing the group's geometry or inline edit area.
+  private wrapperTitleSize(): number {
+    return Math.min(this.artwork?.groupSize ?? HDR_TITLE_BASE, Math.round(HDR_TITLE_BASE * 1.25))
+  }
+
   /** Minimum box width for a parent-wrapper's centered header: the widest of the
    *  (capped) title / type / description, plus side insets — but never narrower
    *  than the top row of corner affordances (back/up left, expand + link badge
@@ -4147,7 +4196,7 @@ export class CanvasEngine {
     const desc = group.description?.trim() || ''
     let textW = 0
     if (name) {
-      ctx.font = this.getCanvasFont('600', HDR_TITLE_BASE, 'Inter', 'groupTitle')
+      ctx.font = this.getCanvasFont('600', this.wrapperTitleSize(), 'Inter', 'groupTitle')
       textW = Math.max(textW, ctx.measureText(name).width)
     }
     if (type) {
@@ -4186,9 +4235,9 @@ export class CanvasEngine {
     const maxW = Math.max(0, boxWidth - HDR_PAD_X * 2)
 
     let titleText = ''
-    let titleSize = HDR_TITLE_BASE
+    let titleSize = this.wrapperTitleSize()
     if (name) {
-      titleSize = this.getFittedFontSize(ctx, name, maxW, HDR_TITLE_BASE, HDR_TITLE_MIN, '600', 'groupTitle')
+      titleSize = this.getFittedFontSize(ctx, name, maxW, titleSize, HDR_TITLE_MIN, '600', 'groupTitle')
       ctx.font = this.getCanvasFont('600', titleSize, 'Inter', 'groupTitle')
       titleText = this.truncateText(ctx, name, maxW)
     }
@@ -4210,7 +4259,7 @@ export class CanvasEngine {
     ctx.font = prevFont
 
     const hasIcon = !!group.icon
-    const titleLineH = Math.round(titleSize * 1.25)
+    const titleLineH = Math.round(Math.min(HDR_TITLE_BASE, titleSize) * 1.25)
     const typeLineH = Math.round(HDR_TYPE * 1.3)
     const descLineH = Math.round(descSize * 1.3)
     let stackHeight = 0
@@ -4289,9 +4338,11 @@ export class CanvasEngine {
     // skin's standard/selected values. Parent wrappers keep their solid look.
     const gAlpha = this.skin.groups
     const customColors = !isParentWrapper && !!(group.color || group.borderColor)
+    // Illustrated group fills already include the theme's own transparency.
+    const defaultAlpha = this.artwork && !customColors ? 1 : gAlpha.standardFillAlpha ?? 0.3
     const fillAlpha = isParentWrapper
       ? 1
-      : (group.fillTransparent ? 0 : (group.fillOpacity ?? gAlpha.standardFillAlpha ?? 0.3))
+      : (group.fillTransparent ? 0 : (group.fillOpacity ?? defaultAlpha))
     // A user-chosen border renders crisp/opaque (matching the picker preview);
     // the faded standard alpha is only for the default group look. Drawing a
     // thick, semi-transparent centered stroke over the fill otherwise reads as a
@@ -4388,25 +4439,13 @@ export class CanvasEngine {
       // Top-right: link count if the parent object has links (left of the expand icon).
       const parentObj = group.parentObjectId ? this.objectMap.get(group.parentObjectId) : undefined
       if (parentObj && parentObj.links && parentObj.links.length > 0) {
-        const linkX = x + w - 12 - 24
+        const linkX = x + w - 44
         ctx.fillStyle = this.skin.groups.linkColor
         ctx.font = this.getCanvasFont('500', 11)
         ctx.textAlign = 'right'
         ctx.textBaseline = 'middle'
-        ctx.fillText(String(parentObj.links.length), linkX - 14, cornerY)
-
-        ctx.strokeStyle = this.skin.groups.linkColor
-        ctx.lineWidth = 1.5
-        ctx.lineCap = 'round'
-        ctx.lineJoin = 'round'
-        ctx.beginPath()
-        ctx.moveTo(linkX - 10, cornerY - 3)
-        ctx.lineTo(linkX - 6, cornerY + 3)
-        ctx.stroke()
-        ctx.beginPath()
-        ctx.moveTo(linkX - 6, cornerY - 3)
-        ctx.lineTo(linkX - 10, cornerY + 3)
-        ctx.stroke()
+        ctx.fillText(String(parentObj.links.length), linkX - 9, cornerY)
+        this.renderLinkIcon(ctx, linkX, cornerY, 10, this.skin.groups.linkColor)
       }
 
       // Centered identity stack (icon → title → type → description), top-aligned
@@ -4506,7 +4545,8 @@ export class CanvasEngine {
       // Label
       ctx.globalAlpha = this.skin.groups.labelAlpha
       ctx.fillStyle = this.skin.groups.label
-      ctx.font = this.getCanvasFont('500', 11, 'Inter', 'groupTitle')
+      const groupSize = this.artwork?.groupSize ?? 11
+      ctx.font = this.getCanvasFont(this.artwork ? '600' : '500', groupSize, 'Inter', 'groupTitle')
       ctx.textAlign = 'left'
       ctx.textBaseline = 'middle'
       const labelX = group.icon ? x + iconPad + iconSize + iconGap : x + 12
@@ -4518,7 +4558,7 @@ export class CanvasEngine {
       // the box wide enough for the whole name — so the rect is the measurement.
       // An unnamed group still gets a band: otherwise the one group that most
       // needs naming is the one that cannot be double-clicked.
-      const labelSize = Math.max(this.themeBridge.fontMinSize ?? 11, 11)
+      const labelSize = Math.max(this.themeBridge.fontMinSize ?? groupSize, groupSize)
       // Slack past the measured text, for two reasons: the editor's textarea is
       // not laid out by the canvas font, so an exact fit wraps a title that sits
       // on one line here; and a rename usually gets LONGER. Capped at the header
@@ -4807,7 +4847,8 @@ export class CanvasEngine {
     }
     const fm = this.themeBridge.fontMinSize
     const minSize = fm ?? size
-    return `${weight} ${Math.max(minSize, size)}px ${family}`
+    const emphasis = this.artwork && role ? (this.artwork.pixel ? '400' : '700') : weight
+    return `${emphasis} ${Math.max(minSize, size)}px ${family}`
   }
 
   /**
@@ -4881,7 +4922,13 @@ export class CanvasEngine {
     h: number,
     titleRoomAsked?: number,
   ): ObjectTextLayout {
-    const titleBase = this.skin.renderStyle.titleSize?.base ?? 13
+    const header = this.artwork?.header?.(w, h)
+    const base = this.skin.renderStyle.titleSize?.base ?? 13
+    const titleLimit = description && this.artwork?.plate ? Math.min(titleRoomAsked ?? base, h - 79) : base
+    const titleBase = this.artwork
+      ? Math.max(13, Math.min(titleLimit, Math.round(base * Math.min(1, h / 125))))
+      : base
+    const descBaseSize = this.artwork && h >= 126 && this.artwork.plate ? 12 : 11
     const titleMin = this.skin.renderStyle.titleSize?.min ?? 9
     const key = `${w}|${h}|${obj.type}|${obj.icon ? 1 : 0}|${this.skin.id}|${titleBase}|${titleMin}|${this.themeBridge.fontMinSize ?? ''}|${obj.name}|${description ?? ''}`
     const cached = this.objectTextLayoutCache.get(obj.id)
@@ -4897,7 +4944,7 @@ export class CanvasEngine {
     let textWidth = ctx.measureText(titleText).width
     const titleRoom = titleRoomAsked ?? titleSize
 
-    const isStore = obj.type === 'store'
+    const isStore = obj.type === 'store' && !this.artwork?.plate
     const storeCap = isStore ? storeCapRy(w, h) : 0
     // Stores: treat icon + title + description + badge as ONE block and vertically
     // centre it in the drum body (lid lip → base), instead of anchoring the icon to
@@ -4913,10 +4960,12 @@ export class CanvasEngine {
     // estimate and reused by the fit loop's first iteration so the estimate costs
     // no extra measureText work.
     let descBaseWrap: string[] | null = null
-    if (isStore) {
+    if (header) {
+      contentTop = header.titleTop - 38
+    } else if (isStore) {
       const titleH = titleBase
       const lineH = Math.round(11 * 1.15)
-      const topOff = obj.icon ? 12 : 38 // icon top, else title top (offsets from y)
+      const topOff = obj.icon || this.artwork ? 12 : 38 // icon top, else title top (offsets from y)
       const descTopOff = descriptionTopOffset(titleRoom)
       const usableTop = 2 * storeCap + 3 // a little breathing room under the lid
       const usableH = h - 3 * storeCap - 3 // lid lip+gap → base top
@@ -4965,21 +5014,22 @@ export class CanvasEngine {
       // (availableHeight = bottom-limit − contentTop always leaves room for the block).
       let estDescLines = 0
       if (description) {
-        ctx.font = this.getCanvasFont('400', 11)
+        ctx.font = this.getCanvasFont('400', descBaseSize)
         descBaseWrap = this.wrapText(ctx, description, w - 16)
         estDescLines = descBaseWrap.length
       }
-      const blockTopOff = 12 // icon top at contentTop = 0
-      const blockBottomOff = description ? descriptionTopOffset(titleRoom) + estDescLines * Math.round(11 * 1.15) : 38 + titleBase
+      const blockTopOff = 12
+      const blockBottomOff = description ? descriptionTopOffset(titleRoom) + estDescLines * Math.round(descBaseSize * 1.15) : 38 + titleBase
       const blockH = blockBottomOff - blockTopOff
       const topInset = 10
-      const bottomReserve = 28 // localized type badge / bottom-bar reserve
+      const bottomReserve = this.artwork && h >= 116 ? 32 : 28 // localized type badge / bottom-bar reserve
       const usableH = h - topInset - bottomReserve
-      contentTop = Math.max(0, Math.round((usableH - blockH) / 2) - (blockTopOff - topInset))
+      // Allocate more of the spare height to a scalable illustration.
+      const above = this.artwork?.plate ? 0.73 : 0.5
+      contentTop = Math.max(0, Math.round((usableH - blockH) * above) - (blockTopOff - topInset))
     }
 
     // Description
-    const descBaseSize = 11
     const descMinSize = 9 // readable floor; below this we ellipsize instead of shrinking
     let descSize = descMinSize
     let lines: string[] = []
@@ -4988,9 +5038,10 @@ export class CanvasEngine {
       // Measure against the shared badge anchor so both renderers preserve the
       // same gap even when the description shrinks or wraps.
       const anchors = objectContentLayout({ x: 0, y: 0, width: w, height: h, contentTop, titleSize: titleRoom })
-      const availableHeight = Math.max(
+      const availableHeight = header ? h - header.descriptionTop - 7 : Math.max(
         0,
-        anchors.typeBadgeTopY - DESCRIPTION_TO_TYPE_BADGE_GAP - anchors.descriptionTopY,
+        anchors.typeBadgeTopY - DESCRIPTION_TO_TYPE_BADGE_GAP - anchors.descriptionTopY
+          - (this.artwork?.plate && h >= 116 ? 5 : 0),
       )
 
       // Find the largest font size where all wrapped text fits vertically
@@ -5036,8 +5087,9 @@ export class CanvasEngine {
     ctx.font = prevFont
 
     // The room left under a tall title is not worth a line of the description.
-    if (linesCut && titleRoomAsked === undefined && descriptionTopOffset(titleRoom) > descriptionTopOffset()) {
-      const tighter = this.getObjectTextLayout(ctx, obj, description, w, h, 0)
+    if (!header && linesCut && titleRoomAsked === undefined && descriptionTopOffset(titleRoom) > descriptionTopOffset()) {
+      // The larger illustrated titles must shrink with their edit band.
+      const tighter = this.getObjectTextLayout(ctx, obj, description, w, h, this.artwork ? 13 : 0)
       if (tighter.descLines.length > lines.length) return tighter
     }
 
@@ -5191,6 +5243,7 @@ export class CanvasEngine {
     // Person figure (theme `actorShape: 'person'`): fitted inside the same box.
     const person = this.objectSilhouette(obj) === 'person' ? personGeometry(x, y, w, h) : null
     const textLayout = this.getObjectTextLayout(ctx, obj, description, w, h)
+    const header = this.artwork?.header?.(w, h)
     const contentLayout = objectContentLayout({
       x,
       y,
@@ -5199,6 +5252,8 @@ export class CanvasEngine {
       contentTop: textLayout.contentTop,
       titleSize: textLayout.titleRoom,
     })
+
+    if (header) contentLayout.descriptionTopY = y + header.descriptionTop
 
     // Object box seam — the active theme's `object` replace hook owns the box
     // (pixel-art / cyberpunk grunge / graffiti double / etc.); the default path
@@ -5212,7 +5267,7 @@ export class CanvasEngine {
       name: obj.name,
       geom: { x, y, w, h, cornerRadius: cornerR, cx: x + w / 2, cy: y + h / 2 },
       textBox: {
-        x: contentLayout.centerX - textLayout.textWidth / 2,
+        x: header ? x + header.pad : contentLayout.centerX - textLayout.textWidth / 2,
         y: contentLayout.titleTopY,
         w: textLayout.textWidth,
         h: textLayout.descLines.length > 0
@@ -5270,11 +5325,42 @@ export class CanvasEngine {
     }
 
     // Icon
-    const iconY = contentLayout.iconCenterY
-    if (obj.icon) {
-      // A person carries its technology icon in its head.
-      if (person) this.renderTechnologyIcon(ctx, obj, person.headCx, person.headCy + 1)
-      else this.renderTechnologyIcon(ctx, obj, contentLayout.centerX, iconY)
+    const dark = this.skin.appearance === 'dark'
+    const glyph = this.artwork ? glyphFor(obj) : undefined
+    const face = glyph && this.artwork?.face?.(glyph, dark)
+    const ink = face?.text ?? (isExternal ? objSkin.textExternal : objSkin.text)
+    // Grow artwork only into free space above the measured title. The title,
+    // description and edit bands still use the same fitted layout.
+    const iconName = obj.iconAssignment?.displayName || obj.icon
+    const drum = isStore && !this.artwork?.plate
+    const iconRoom = contentLayout.titleTopY - y - (drum ? 2 * storeCap + 3 : 6)
+    const largeIcon = this.artwork && !person
+    const iconSize = header ? header.side * 0.64 : largeIcon ? Math.max(18, Math.min(w * 0.34, 60, iconRoom - 4)) : 20
+    const iconX = header ? x + header.pad + header.side / 2 : contentLayout.centerX
+    const iconY = header ? y + header.pad + header.side / 2
+      : largeIcon ? contentLayout.titleTopY - 4 - iconSize / 2 : contentLayout.iconCenterY
+    // A legacy name is the only record of the chosen icon. Only an
+    // automatic technology assignment can yield that slot to the theme.
+    const automatic = largeIcon && (!iconName || (w >= 120 &&
+      obj.iconAssignment?.mode === 'automatic' && obj.iconAssignment.source === 'technology'))
+    // The type badge follows the usage order even after a different theme
+    // glyph was pinned. A manually selected logo stays in the main slot.
+    const { pinned, technology } = themeIconSlots(obj, w, automatic)
+    // Pick light or dark strokes for the actual card. Saturated cards can
+    // use light text in a light app, or dark text in a dark app.
+    const darkSurface = !isDarkColor(ink)
+    if (iconName && !automatic) {
+      // A person carries its icon in its head. Theme artwork can use the
+      // full illustration slot, including when pinned from another theme.
+      const cx = person ? person.headCx : iconX
+      const cy = person ? person.headCy + 1 : iconY
+      if (pinned) {
+        drawThemeIcon(ctx, pinned, cx, cy, iconSize, darkSurface, ink)
+      } else {
+        this.renderTechnologyIcon(ctx, obj, cx, cy, Math.min(42, iconSize))
+      }
+    } else if (this.artwork && glyph && largeIcon) {
+      drawSymbol(ctx, this.artwork, glyph, iconX, iconY, iconSize, darkSurface, face?.accent ?? ink)
     } else {
       const iconColor = isExternal ? objSkin.iconExternal : objSkin.icon
 
@@ -5314,8 +5400,9 @@ export class CanvasEngine {
     // Title
     const textBox = this.objectTextBox(obj, x, w, h)
     const textMaxWidth = textBox.width
-    ctx.fillStyle = isExternal ? objSkin.textExternal : objSkin.text
-    ctx.textAlign = 'center'
+    const textX = header ? textBox.x : contentLayout.centerX
+    ctx.fillStyle = ink
+    ctx.textAlign = header ? 'left' : 'center'
     ctx.textBaseline = 'top'
     const titleSize = textLayout.titleSize
     ctx.font = this.getCanvasFont('600', titleSize, 'Inter', 'title')
@@ -5336,7 +5423,7 @@ export class CanvasEngine {
     // theme's `fontMinSize` floor (eightbit sets 8), so the two differ.
     const titleDrawnPx = Math.max(this.themeBridge.fontMinSize ?? titleSize, titleSize)
     const editingTitle = this.isEditingRun('object', obj.id, 'title')
-    if (!editingTitle) ctx.fillText(titleText, contentLayout.centerX, contentLayout.titleTopY)
+    if (!editingTitle) ctx.fillText(titleText, textX, contentLayout.titleTopY)
     // Record what was painted, for the inline editor to sit exactly on top of.
     const paintedText: ObjectTextBounds = {
       title: {
@@ -5353,8 +5440,8 @@ export class CanvasEngine {
 
     // Description
     if (description) {
-      ctx.fillStyle = isExternal ? objSkin.descriptionExternal : objSkin.description
-      ctx.textAlign = 'center'
+      ctx.fillStyle = face?.sub ?? (isExternal ? objSkin.descriptionExternal : objSkin.description)
+      ctx.textAlign = header ? 'left' : 'center'
       ctx.textBaseline = 'top'
 
       const descSize = textLayout.descSize
@@ -5365,7 +5452,7 @@ export class CanvasEngine {
       const editingDescription = this.isEditingRun('object', obj.id, 'description')
       if (!editingDescription) {
         for (let i = 0; i < lines.length; i++) {
-          ctx.fillText(lines[i], contentLayout.centerX, contentLayout.descriptionTopY + i * lineHeight)
+          ctx.fillText(lines[i], textX, contentLayout.descriptionTopY + i * lineHeight)
         }
       }
       paintedText.description = {
@@ -5392,69 +5479,70 @@ export class CanvasEngine {
       }
     }
 
-    // Localized shape-type badge. Technology remains represented by the icon
-    // and perspective bars instead of competing with the identity stack.
-    const badgeText = objectTypeBadgeLabel(obj.type)
-    ctx.font = this.getCanvasFont('500', 9)
+    if (header) {
+      paintedText.title.align = 'left'
+      if (paintedText.description) paintedText.description.align = 'left'
+    }
+    const iconSlot = technology ? 18 : 0
+    const link = this.linkIndicatorLayout(obj, frame)
+    const actionRoom = header && link ? x + w - header.pad - link.left + 3
+      : header && obj.type !== 'actor' ? 16 : 0
+    const badgeRoom = Math.max(8, textMaxWidth - (header ? header.side + 10 : 12) - iconSlot - actionRoom)
+    const typeLabel = header && badgeRoom >= 70
+      ? i18n.t(`layoutNav.rightSidebar.technologyShapeType.${obj.type}`)
+      : objectTypeBadgeLabel(obj.type)
+    const badgeContent = header ? typeLabel.toUpperCase() : this.artwork && !face ? '[' + typeLabel + ']' : typeLabel
+    const badgeWeight = header ? '600' : '500'
+    const badgeSize = this.artwork && h >= 116
+      ? this.getFittedFontSize(ctx, badgeContent, badgeRoom, 11, 9, badgeWeight)
+      : 9
+    ctx.font = this.getCanvasFont(badgeWeight, badgeSize)
+    const badgeText = this.artwork ? this.truncateText(ctx, badgeContent, badgeRoom) : badgeContent
     const textWidth = ctx.measureText(badgeText).width
-    const badgeW = Math.min(textMaxWidth, textWidth + 12)
-    const badgeH = TYPE_BADGE_HEIGHT
-    const badgeX = x + (w - badgeW) / 2
-    const badgeY = contentLayout.typeBadgeTopY
-
-    ctx.fillStyle = objSkin.badgeBg
-    ctx.beginPath()
-    ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 4)
-    ctx.fill()
+    const badgeW = Math.min(textMaxWidth, textWidth + 12 + iconSlot)
+    const compactPixel = this.artwork?.pixel && h < 116
+    const badgeH = compactPixel ? 13 : TYPE_BADGE_HEIGHT
+    const badgeX = header ? iconX + header.side / 2 + 4 : x + (w - badgeW) / 2
+    const badgeY = header ? iconY - badgeH / 2
+      : contentLayout.typeBadgeTopY - (compactPixel ? 2 : face && h >= 116 ? 5 : 0)
+    if (!header) {
+      ctx.fillStyle = face ? ink + '12' : objSkin.badgeBg
+      ctx.beginPath()
+      ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 4)
+      ctx.fill()
+    }
 
     // One badge colour serves both scopes: on an external shape's own fill the
     // shape's title ink may be the one that reads.
-    ctx.fillStyle = legibleInk([objSkin.badgeText, isExternal ? objSkin.textExternal : objSkin.text], objSkin.badgeBg, bgColor, 4.5)
+    ctx.fillStyle = face?.sub ?? legibleInk([objSkin.badgeText, isExternal ? objSkin.textExternal : objSkin.text], objSkin.badgeBg, bgColor, 4.5)
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText(badgeText, contentLayout.centerX, badgeY + badgeH / 2)
+    ctx.fillText(badgeText, header ? badgeX + 6 + iconSlot + textWidth / 2 : contentLayout.centerX + iconSlot / 2, badgeY + badgeH / 2)
+    if (technology) {
+      ctx.save()
+      const marker = badgeX + 12
+      this.renderTechnologyIcon(ctx, technology, marker, badgeY + badgeH / 2 + 1,
+        compactPixel ? 12 : 14, darkSurface ? 'dark' : 'light')
+      ctx.restore()
+    }
 
-    // Links indicator (top-left corner)
-    if (obj.links && obj.links.length > 0) {
-      const linkCount = obj.links.length
+    if (link) {
       const isLinkHovered = this.hoveredLinkId === obj.id
-      // A person's indicator sits on the canvas beside the head, outside the
-      // figure: the element's ink (white on the C4 blues) would vanish there.
-      const personLink = person ? personLinkIndicator(person, y) : null
       const linkColor = isLinkHovered
-        ? this.skin.connections.highlight
-        : personLink ? this.skin.groups.linkColor : objSkin.iconExternal
+        ? face?.accent ?? this.skin.connections.highlight
+        : person ? this.skin.groups.linkColor : face?.sub ?? objSkin.iconExternal
 
       ctx.font = this.getCanvasFont('500', 9)
       ctx.textBaseline = 'middle'
-
-      const countText = String(linkCount)
-      const countW = ctx.measureText(countText).width
-      const iconSlotW = 12
-      const gap = 4
-
-      const anchorLeft = personLink ? personLink.left : x + 4
-      // Stores: pin the top-corner indicators just below the lid (see storeIndicatorCY)
-      // — a fixed, clickable corner spot independent of the centred content block.
-      // A person's floats above its left shoulder, beside the head.
-      const indicatorY = isStore ? this.storeIndicatorCY(y, w, h) : personLink ? personLink.cy : y + 10
-      let drawX = anchorLeft
-
       ctx.textAlign = 'left'
-
-      // Draw link icon
-      this.renderLinkIcon(ctx, drawX + iconSlotW / 2, indicatorY, 10, linkColor)
-      drawX += iconSlotW + gap
-
-      // Draw count
+      this.renderLinkIcon(ctx, link.left + 6, link.cy, 10, linkColor)
       ctx.fillStyle = linkColor
-      ctx.fillText(countText, drawX, indicatorY)
-      drawX += countW + gap
-
-      // Draw "Voir" on hover
-      if (isLinkHovered) {
-        ctx.fillStyle = this.skin.connections.highlight
-        ctx.fillText(i18n.t('canvasEngine.view'), drawX, indicatorY)
+      const countX = link.left + 16
+      const end = countX + ctx.measureText(link.count).width
+      if (end <= link.right) ctx.fillText(link.count, countX, link.cy)
+      if (isLinkHovered && end + 4 < link.right) {
+        const hint = i18n.t('canvasEngine.view')
+        if (end + 4 + ctx.measureText(hint).width <= link.right) ctx.fillText(hint, end + 4, link.cy)
       }
     }
 
@@ -5464,8 +5552,8 @@ export class CanvasEngine {
     if (obj.type !== 'actor' && (hasDiagram || (!this.readonly && isHovered))) {
       const isExpandHovered = this.hoveredExpandId === obj.id
       const expandColor = isExpandHovered
-        ? this.skin.connections.highlight
-        : (isExternal ? objSkin.iconExternal : objSkin.icon)
+        ? face?.accent ?? this.skin.connections.highlight
+        : face?.sub ?? (isExternal ? objSkin.iconExternal : objSkin.icon)
       const at = this.expandIndicatorCenter(obj, frame)
       if (hasDiagram) this.renderExpandIcon(ctx, at.x, at.y, 10, expandColor)
       else this.renderPlusIcon(ctx, at.x, at.y, 10, expandColor)
@@ -5585,9 +5673,11 @@ export class CanvasEngine {
 
   private renderTechnologyIcon(
     ctx: CanvasRenderingContext2D,
-    obj: { icon?: string; iconAssignment?: ShapeIconAssignment },
+    obj: TechnologyBearingState,
     cx: number,
     cy: number,
+    size = 20,
+    appearance = this.resolvedTheme,
   ) {
     const iconName = obj.iconAssignment?.displayName ?? obj.icon ?? ''
     if (!iconName) return
@@ -5597,15 +5687,12 @@ export class CanvasEngine {
       abbr: iconName.length <= 2 ? iconName.toUpperCase() : iconName.slice(0, 1).toUpperCase(),
     }
 
-    const size = 20
     const half = size / 2
 
-    // Try to render actual icon image: the assignment's artwork, else the
-    // catalog entry a bare `icon` name points at (AI tools / imports wrote
-    // names alone before they wrote assignments).
+    // Resolve the same artwork for the main slot and the technology badge.
     const artwork = shapeIconArtwork(obj, this.onIconCatalogReady)
     const iconUrl = resolveTechnologyIconPath(
-      this.resolvedTheme,
+      appearance,
       artwork?.iconLightPath,
       artwork?.iconDarkPath,
     )
@@ -5648,30 +5735,48 @@ export class CanvasEngine {
     return y + 2 * storeCapRy(w, h) + 4
   }
 
+  /** Use the same snapped frame for drawing and picking. A leading logo
+   * occupies the left corner, so its link goes beside the diagram action. */
+  private linkIndicatorLayout(obj: C4Object, frame = this.objectFrame(obj)) {
+    if (!obj.links?.length) return null
+    const { x, y, w, h } = frame
+    const count = String(obj.links.length)
+    if (this.objectSilhouette(obj) === 'person') {
+      const at = personLinkIndicator(personGeometry(x, y, w, h), y)
+      return { ...at, count, right: at.left + 42 }
+    }
+    const header = this.artwork?.header?.(w, h)
+    const action = this.expandIndicatorCenter(obj, frame)
+    if (header) {
+      const right = obj.type === 'actor' ? x + w - header.pad : action.x - 13
+      const font = this.ctx.font
+      this.ctx.font = this.getCanvasFont('500', 9)
+      const left = right - 16 - Math.ceil(this.ctx.measureText(count).width)
+      this.ctx.font = font
+      return { left, cy: action.y, count, right }
+    }
+    // Illustrated frames reserve matching corners. Plain cards keep the
+    // original inset and real cylinders keep their links below the lid.
+    const left = this.artwork ? x + (x + w - action.x) - 6 : x + 4
+    const cy = this.artwork || obj.type === 'store' ? action.y : y + 10
+    const halfIcon = this.artwork ? Math.min(w * 0.17, 30) : 10
+    return { left, cy, count, right: Math.min(left + 52, x + w / 2 - halfIcon - 2) }
+  }
+
   private isClickOnLinkIndicator(obj: C4Object, worldX: number, worldY: number): boolean {
-    const x = obj.position.x
-    const y = obj.position.y
-    const personLink = this.objectSilhouette(obj) === 'person'
-      ? personLinkIndicator(personGeometry(x, y, obj.size.width, obj.size.height), y)
-      : null
-    const cy = obj.type === 'store' ? this.storeIndicatorCY(y, obj.size.width, obj.size.height) : personLink ? personLink.cy : y + 10
-    // Approximate hit area for the link indicator in the top-left corner
-    const left = personLink ? personLink.left : x + 4
-    const hitLeft = left - 2
-    const hitRight = left + 42
-    const hitTop = cy - 10
-    const hitBottom = cy + 10
-    return worldX >= hitLeft && worldX <= hitRight && worldY >= hitTop && worldY <= hitBottom
+    const link = this.linkIndicatorLayout(obj)
+    return !!link && worldX >= link.left - 2 && worldX <= link.right && Math.abs(worldY - link.cy) <= 10
   }
 
   private expandIndicatorCenter(obj: C4Object, { x, y, w, h } = this.objectFrame(obj)) {
-    if (obj.type === 'store') {
+    const header = this.artwork?.header?.(w, h)
+    if (header) return { x: x + w - header.pad - 5, y: y + header.pad + header.side / 2 }
+    if (obj.type === 'store' && !this.artwork?.plate) {
       return { x: x + w - 14, y: this.storeIndicatorCY(y, w, h) }
     }
-    // Keep the 10 px glyph clear of the active theme's rounded border.
-    const radius = this.themeBridge.pixelSnap ? 0 : this.skin.objects[obj.type].cornerRadius
-    const inset = Math.max(12, 10 + Math.ceil(radius / 2))
-    return { x: x + w - inset, y: y + inset }
+    const inset = Math.max(14, this.artwork?.radius ?? this.skin.objects[obj.type].cornerRadius)
+    const { right, top } = this.artwork?.expandInset ?? { right: inset, top: inset }
+    return { x: x + w - right, y: y + top }
   }
 
   private isClickOnExpandIndicator(obj: C4Object, worldX: number, worldY: number): boolean {
@@ -6028,7 +6133,8 @@ export class CanvasEngine {
    *  laid out in: a card's `x + 8`, `w − 16`; a person's body, inset alike. */
   private objectTextBox(obj: C4Object, x: number, w: number, h: number): { x: number; width: number } {
     if (this.objectSilhouette(obj) === 'person') return personTextBox(personGeometry(x, 0, w, h))
-    return { x: x + 8, width: w - 16 }
+    const pad = this.artwork?.header?.(w, h)?.pad ?? 8
+    return { x: x + pad, width: w - pad * 2 }
   }
 
   private getAnchorPoint(
@@ -6226,11 +6332,15 @@ export class CanvasEngine {
 
   // ── Connection labels ──────────────────────────────────────────────────────
 
+  private connectionLabelFont() {
+    return this.artwork ? this.getCanvasFont('600', 12) : this.getCanvasFont('400', LABEL_FONT_SIZE)
+  }
+
   private measuredLabel(label: string): LabelSize {
     const known = this.labelSizes.get(label)
     if (known) return known
     this.ctx.save()
-    this.ctx.font = this.getCanvasFont('400', LABEL_FONT_SIZE)
+    this.ctx.font = this.connectionLabelFont()
     const size = labelSize(label, (line) => this.ctx.measureText(line).width)
     this.ctx.restore()
     this.labelSizes.set(label, size)
@@ -6317,7 +6427,14 @@ export class CanvasEngine {
     this.labelsStale = false
     const shapes = new Map<string, SpatialBounds>()
     for (const object of this.objects) {
-      if (!this.hiddenObjectIds.has(object.id)) shapes.set(object.id, { ...object.position, ...object.size })
+      if (this.hiddenObjectIds.has(object.id)) continue
+      const bounds = { ...object.position, ...object.size }
+      // Leave room for the raised edge under a card when finding label spots.
+      if (this.artwork?.plate) {
+        bounds.height += 7
+        bounds.width += 4
+      }
+      shapes.set(object.id, bounds)
     }
     const lines: LabelledLine[] = []
     for (const conn of this.connections) {
@@ -6364,16 +6481,17 @@ export class CanvasEngine {
       ctx.save()
       ctx.globalAlpha = geom.alpha
       ctx.fillStyle = this.skin.connections.labelBg
-      ctx.strokeStyle = this.skin.connections.labelStroke
-      ctx.lineWidth = 1
+      const tone = this.artwork?.connectionInk ? this.connectionColor(conn, geom).color : undefined
+      ctx.strokeStyle = tone ?? this.skin.connections.labelStroke
+      ctx.lineWidth = this.artwork?.pixel ? 2 : 1
       ctx.beginPath()
       if (pixel) ctx.rect(box.x, box.y, box.width, box.height)
-      else ctx.roundRect(box.x, box.y, box.width, box.height, 4)
+      else ctx.roundRect(box.x, box.y, box.width, box.height, this.artwork?.labelRadius ?? 4)
       ctx.fill()
       ctx.stroke()
 
-      ctx.font = this.getCanvasFont('400', LABEL_FONT_SIZE)
-      ctx.fillStyle = this.skin.connections.labelText
+      ctx.font = this.connectionLabelFont()
+      ctx.fillStyle = tone ?? this.skin.connections.labelText
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
       for (let i = 0; i < size.lines.length; i++) {
@@ -6670,7 +6788,13 @@ export class CanvasEngine {
     if (geom.flowState === 'active') return { color: this.getCurrentFlowStepColor() || this.skin.flowBadgeFallback, plain: false }
     const perspective = this.connectionPerspectiveColor(conn)
     if (perspective) return { color: perspective, plain: false }
-    return conn.kind === 'lower' ? { color: connections.lower, plain: false } : { color: connections.normal, plain: true }
+    if (conn.kind === 'lower') return { color: connections.lower, plain: false }
+    if (this.artwork?.connectionInk) {
+      const from = this.objectMap.get(conn.fromId)
+      const end = from && glyphFor(from) !== 'api' ? from : this.objectMap.get(conn.toId)
+      if (end) return { color: this.artwork.connectionInk(glyphFor(end), this.skin.appearance === 'dark'), plain: true }
+    }
+    return { color: connections.normal, plain: true }
   }
 
   private connectionStroke(conn: Connection, geom: ConnectionGeometry): { stroke: string; strokeWidth: number } {
@@ -6706,7 +6830,7 @@ export class CanvasEngine {
    * plain state only: painted over a selected, hovered or "lower" connection it
    * made all of them look alike. */
   private connectionDoubleColors(color: string, plain: boolean): [outer: string, inner: string] {
-    if (!plain) return [color, color]
+    if (!plain || this.artwork?.connectionInk) return [color, color]
     return plainConnectionColors(this.skin)
   }
 
@@ -6716,10 +6840,12 @@ export class CanvasEngine {
     const geom = this.getConnectionGeometry(conn)
     if (!geom) return
 
+    const isHighlighted = geom.isHighlighted
+    const alpha = geom.alpha
     const { color, plain } = this.connectionColor(conn, geom)
 
     ctx.save()
-    ctx.globalAlpha = geom.alpha
+    ctx.globalAlpha = alpha
     // Drawn once (zoomed out, or while panning), a double line keeps its main
     // colour: the plain one is close to the canvas in the dark cyberpunk theme.
     ctx.strokeStyle = this.connectionDoubleColors(color, plain)[0]
@@ -6741,7 +6867,10 @@ export class CanvasEngine {
       ctx.fillStyle = color
       geom.pixelRuns ??= pixelRuns(geom.segments, pixel, conn.type)
       for (const run of geom.pixelRuns) ctx.fillRect(run.x, run.y, run.width, run.height)
-      this.drawSelectionEffect(ctx, geom)
+      if (this.artwork && isHighlighted && !this.frameQuality.isDegraded()) {
+        if (this.deferredEffects) this.deferredEffects.push({ geom, alpha })
+        else this.renderConnectionHighlightEffect(ctx, geom)
+      }
       ctx.restore()
       return
     }
@@ -6756,6 +6885,10 @@ export class CanvasEngine {
     const hasChromatic = !fastMode && this.skin.renderStyle.chromaticAberration?.enabled
 
     if (!hasDoubleStroke && !hasChromatic) {
+      if (this.artwork?.connectionInk && this.skin.appearance === 'dark' && !fastMode) {
+        ctx.shadowColor = color
+        ctx.shadowBlur = 7 * this.dpr
+      }
       this.traceConnectionPath(ctx, geom)
       ctx.stroke()
     }
@@ -6818,15 +6951,15 @@ export class CanvasEngine {
 
     ctx.setLineDash([])
 
-    this.drawSelectionEffect(ctx, geom)
-    ctx.restore()
-  }
+    // Highlight animation effect on selected / highlighted connection. In a
+    // layered frame (see render) it is deferred and drawn between the frozen
+    // layers, so the next animation frames can redraw it alone.
+    if (isHighlighted && !this.frameQuality.isDegraded()) {
+      if (this.deferredEffects) this.deferredEffects.push({ geom, alpha })
+      else this.renderConnectionHighlightEffect(ctx, geom)
+    }
 
-  /** Pixel and vector strokes share the same rules for selection and motion. */
-  private drawSelectionEffect(ctx: CanvasRenderingContext2D, geom: ConnectionGeometry) {
-    if (!geom.isHighlighted || !this.connectionAnimating() || this.frameQuality.isDegraded()) return
-    if (this.deferredEffects) this.deferredEffects.push({ geom, alpha: geom.alpha })
-    else this.renderConnectionHighlightEffect(ctx, geom)
+    ctx.restore()
   }
 
   private getBezierPoint(
@@ -6864,6 +6997,8 @@ export class CanvasEngine {
   }
 
   private renderConnectionHighlightEffect(ctx: CanvasRenderingContext2D, geom: ConnectionGeometry) {
+    if (!this.connectionAnimating()) return
+
     // Overall endpoints used for gradient direction / perpendicular jitter (approximate
     // for waypointed paths). Point sampling + stroking below follow the full path.
     const fromX = geom.fromEdge.x
@@ -7586,6 +7721,7 @@ export class CanvasEngine {
       : isHovered ? anchors.colorHover
       : conn.kind === 'lower' ? anchors.colorLower
       // Some themes paint the plain line with a colour of its own.
+      : this.artwork?.connectionInk ? this.connectionColor(conn, geom).color
       : plain === connections.normal ? anchors.color : plain
 
     ctx.save()
@@ -8392,7 +8528,6 @@ export class CanvasEngine {
   }
 
   private getBounds() {
-    if (this.objects.length === 0) return { x: 0, y: 0, width: 800, height: 600 }
     let minX = Infinity,
       minY = Infinity,
       maxX = -Infinity,
@@ -8403,6 +8538,17 @@ export class CanvasEngine {
       maxX = Math.max(maxX, obj.position.x + obj.size.width)
       maxY = Math.max(maxY, obj.position.y + obj.size.height)
     }
+    // A boundary's title can extend well above its first child. Fit the
+    // actual drawn box, including the header, even for auto-sized groups.
+    for (const group of this.groups) {
+      const box = this.getGroupBounds(group)
+      if (!box) continue
+      minX = Math.min(minX, box.x)
+      minY = Math.min(minY, box.y)
+      maxX = Math.max(maxX, box.x + box.width)
+      maxY = Math.max(maxY, box.y + box.height)
+    }
+    if (minX === Infinity) return null
     return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
   }
 }

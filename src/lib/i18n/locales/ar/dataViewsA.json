@@ -1,0 +1,55 @@
+{
+  "dataViewsA": {
+    "connectionsTable": {
+      "columnName": "الاسم",
+      "columnSender": "المرسل",
+      "columnReceiver": "المستلم",
+      "columnDiagrams": "في المخططات",
+      "columnFlows": "في التدفقات",
+      "unnamedConnection": "اتصال غير مسمى"
+    },
+    "connectionsView": {
+      "domain": "المجال",
+      "noDomains": "لا توجد مجالات في هذا النموذج.",
+      "searchPlaceholder": "البحث عن الاتصالات",
+      "totalConnections": "إجمالي الاتصالات"
+    },
+    "dependenciesView": {
+      "domain": "المجال",
+      "noDomains": "لا توجد مجالات في هذا النموذج.",
+      "searchPlaceholder": "البحث عن الاعتمادات",
+      "incoming": "القادمة",
+      "outgoing": "الصادرة",
+      "incomingCount": "القادمة · {{count}}",
+      "outgoingCount": "الصادرة · {{count}}",
+      "emptyTitle": "اختر عنصرًا للتركيز عليه",
+      "emptyBody": "اختر أي عنصر أو مجموعة لاستكشاف اعتماداته",
+      "goToDiagram": "أو انتقل إلى مخطط",
+      "selectConnection": "اختر اتصالًا",
+      "noPeers": "لا توجد اعتمادات",
+      "showAll": "عرض جميع {{count}}",
+      "directCount_one": "{{count}} اتصال مباشر",
+      "directCount_other": "{{count}} اتصال مباشر",
+      "directCount_zero": "{{count}} اتصال مباشر",
+      "directCount_two": "اتصالان مباشران",
+      "directCount_few": "{{count}} اتصالات مباشرة",
+      "directCount_many": "{{count}} اتصالًا مباشرًا",
+      "lowerCount_one": "{{count}} اتصال بمستوى أدنى",
+      "lowerCount_other": "{{count}} اتصال بمستوى أدنى",
+      "lowerCount_zero": "{{count}} اتصال بمستوى أدنى",
+      "lowerCount_two": "اتصالان بمستوى أدنى",
+      "lowerCount_few": "{{count}} اتصالات بمستوى أدنى",
+      "lowerCount_many": "{{count}} اتصالًا بمستوى أدنى",
+      "unknown": "غير معروف",
+      "group": "مجموعة",
+      "more": "+{{count}} إضافي",
+      "refineWithSearch": "تحسين النتائج عبر البحث"
+    },
+    "focusPicker": {
+      "selectObject": "تحديد كائن…",
+      "objectOfFocus": "كائن التركيز",
+      "searchPlaceholder": "البحث عن عناصر",
+      "noMatches": "لا توجد نتائج"
+    }
+  }
+}

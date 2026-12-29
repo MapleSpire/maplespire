@@ -1,0 +1,10 @@
+{
+  "dateTime": {
+    "justNow": "الآن",
+    "unitMinutes": "{{count}} د",
+    "unitHours": "{{count}} س",
+    "unitDays": "{{count}} ي",
+    "relativeFuture": "بعد {{value}}",
+    "relativePast": "منذ {{value}}"
+  }
+}

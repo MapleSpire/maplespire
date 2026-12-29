@@ -1,0 +1,111 @@
+{
+  "drafts": {
+    "status": {
+      "active": "قيد التنفيذ",
+      "merged": "مدمج",
+      "discarded": "محذوف",
+      "archived": "مؤرشف",
+      "preparing": "جارٍ الإعداد…",
+      "copyFailed": "فشل النسخ"
+    },
+    "collection": {
+      "object": "عنصر",
+      "connection": "اتصال",
+      "group": "مجموعة",
+      "domain": "المجال",
+      "tag": "وسم",
+      "decisionRecord": "سجل قرار",
+      "diagram": "مخطط",
+      "layout": "تخطيط",
+      "route": "مسار",
+      "flow": "تدفق"
+    },
+    "conflict": {
+      "updateUpdate": "تم التعديل من الجانبين",
+      "updateDelete": "تم تعديله هنا، وحُذف في النموذج الحَيّ",
+      "deleteUpdate": "حُذف هنا، وتم تعديله في النموذج الحَيّ",
+      "unresolved": "لا يمكن مقارنته (مصدر غير مقروء)"
+    },
+    "tabs": {
+      "all": "جميع {{count}}",
+      "created": "تم الإنشاء",
+      "updated": "تم التحديث",
+      "deleted": "تم الحذف"
+    },
+    "pill": {
+      "added": "أُضيف",
+      "edited": "تم التعديل",
+      "removed": "حُذف"
+    },
+    "changes": {
+      "title": "التغييرات",
+      "recompute": "إعادة حساب التغييرات",
+      "model": "النموذج",
+      "diagrams": "المخططات",
+      "conflicts": "التعارضات",
+      "empty": "لا توجد تغييرات بعد — عدّل المسودة لرؤيتها هنا.",
+      "loading": "جاري تحميل التغييرات…",
+      "reviewConflicts": "مراجعة التعارضات",
+      "reviewAndMerge": "مراجعة ودمج التغييرات",
+      "showOnCanvas": "عرض التغييرات على اللوحة",
+      "conflictBadge": "تعارض"
+    },
+    "table": {
+      "current": "الحالي",
+      "draftName": "اسم المسودة",
+      "draftNamePlaceholder": "مثال: إعادة تصميم المدفوعات",
+      "creating": "جارٍ الإنشاء…",
+      "createDraft": "إنشاء مسودة",
+      "draft": "مسودة",
+      "branchedFrom": "فرع من {{parent}}",
+      "status": "الحالة",
+      "created": "تم الإنشاء",
+      "changes": "التغييرات",
+      "conflicts": "التعارضات",
+      "openDraft": "فتح المسودة",
+      "archiveDraft": "تخزين المسودة",
+      "archive": "أرشفة",
+      "restoreDraft": "استعادة المسودة",
+      "restore": "استعادة",
+      "changesCount": "التغييرات · {{count}}",
+      "searchPlaceholder": "بحث عن مسودات",
+      "newDraft": "مسودة جديدة",
+      "footerLabel": "المسودات",
+      "colDraft": "مسودة",
+      "colStatus": "الحالة",
+      "colCreated": "تم الإنشاء",
+      "loading": "جاري تحميل المسودات…",
+      "empty": "لا توجد مسودات بعد — أنشئ واحدة لاستكشاف التغييرات المستقبلية معزولة.",
+      "deepDraft": "نسخة كاملة (مسودة عميقة)",
+      "deepDraftHint": "مستقلة عن التعديلات اللاحقة على النسخة الحية. تُجهّز في الخلفية: تفتح عند اكتمالها.",
+      "preparingNotice": "\"{{label}}\" قيد التحضير. سيتم فتحه من هذه القائمة عند الاستعداد — يمكنك الاستمرار في العمل."
+    },
+    "merge": {
+      "title": "دمج التغييرات",
+      "currentModel": "النموذج الحالي",
+      "live": "الحالي",
+      "updatedModel": "النموذج المحدّث",
+      "blocked": "مُعطّل",
+      "conflictsResolveEach": "نزاعات — حلّ كل نزاع للدمج",
+      "keepMine": "الاحتفاظ بقيمتي",
+      "keepLive": "الاحتفاظ بالقيمة الحالية",
+      "mineValue": "قيمتي: {{value}}",
+      "liveValue": "القيمة الحالية: {{value}}",
+      "cannotResolveHere": "\"{{reason}}\" — لا يمكن حله هنا",
+      "noChangesToMerge": "لا توجد تغييرات للدمج.",
+      "someConflictsCannotAutoResolve": "بعض النزاعات لا يمكن حلّها تلقائيًا — أصلحها في المسودة ثمّ ادمج.",
+      "chooseForEachConflict": "لكل تعارض، اختر «الاحتفاظ بقيمتي» أو «الاحتفاظ بالقيمة الحالية». عدد التعارضات المتبقية: {{count}}.",
+      "mergeExplainer": "الدمج يطبّق هذه التغييرات على النموذج الحويّ ويسجّل إصدارًا جديدًا.",
+      "merging": "جارٍ الدمج…",
+      "mergeChanges": "دمج {{count}} تعديل",
+      "mergeChanges_other": "دمج {{count}} تعديل",
+      "mergeChanges_zero": "دمج {{count}} تعديل",
+      "mergeChanges_two": "دمج تعديلين",
+      "mergeChanges_few": "دمج {{count}} تعديلات",
+      "mergeChanges_many": "دمج {{count}} تعديلًا",
+      "mustBeFixedInDraft": "يجب إصلاح بعض النزاعات في المسودة",
+      "resolveAllToMerge": "حلّ جميع النزاعات للدمج",
+      "mergeConflictsCount": "نزاعات الدمج ({{count}})"
+    }
+  }
+}

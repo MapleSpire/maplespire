@@ -1,0 +1,106 @@
+{
+  "layoutChrome": {
+    "loading": {
+      "model": "Carregando modelo…"
+    },
+    "appShell": {
+      "showShapesPanel": "Mostrar painel de formas",
+      "showPropertiesPanel": "Mostrar painel de propriedades"
+    },
+    "bottomBar": {
+      "tabs": {
+        "tags": "Tags",
+        "technology": "Tecnologia",
+        "status": "Status",
+        "teams": "Equipes"
+      },
+      "colorBy": "Colorir por {{label}}",
+      "hostnames": "Nomes de host {{count}}",
+      "region": "Região {{count}}",
+      "accessibility": "Acessibilidade {{count}}",
+      "perspectives": "Perspectivas",
+      "showPerspectives": "Mostrar perspectivas",
+      "collapseToButton": "Colapsar para botão",
+      "collapseLine": "Colapsar para uma linha",
+      "expand": "Expandir perspectivas",
+      "systemPerspective": "Essa perspectiva utiliza valores gerenciados pela organização.",
+      "managed": {
+        "pin": "Fixar {{value}}",
+        "unpin": "Desinstalar {{value}}",
+        "focus": "Focar em {{value}}",
+        "unfocus": "Remover o foco de {{value}}",
+        "hide": "Ocultar {{value}}",
+        "unhide": "Mostrar {{value}}"
+      },
+      "technology": {
+        "empty": "Nenhuma tecnologia é usada neste diagrama"
+      },
+      "status": {
+        "empty": "Nenhum status é usado neste diagrama",
+        "values": {
+          "live": "Em operação",
+          "draft": "Rascunho",
+          "down": "Indisponível",
+          "unstable": "Instável"
+        }
+      },
+      "teams": {
+        "empty": "Nenhum proprietário é atribuído neste diagrama"
+      },
+      "tags": {
+        "loading": "Carregando grupos de tags…",
+        "loadFailed": "Catálogo de tags indisponível.",
+        "createFailed": "A alteração no catálogo de tags não pôde ser salva.",
+        "noGroups": "Nenhuma tag neste diagrama",
+        "chooseGroup": "Escolha um grupo de tags",
+        "noValues": "Nenhum valor neste diagrama",
+        "newGroup": "Novo grupo",
+        "newTag": "Nova tag",
+        "managed": "Gerenciado pelo administrador",
+        "more": "Mais",
+        "pin": "Pinar {{value}}",
+        "unpin": "Desinstalar {{value}}",
+        "focus": "Focar em {{value}}",
+        "unfocus": "Remover o foco de {{value}}",
+        "hide": "Ocultar {{value}}",
+        "unhide": "Mostrar {{value}}",
+        "focusActive": "Foco ativo",
+        "clearFocus": "Limpar foco da tag",
+        "hiddenCount": "Tags ocultas: {{count}}",
+        "showAllHidden": "Mostrar todas as tags ocultas",
+        "createGroup": "Criar grupo de tags",
+        "createTag": "Criar uma tag em {{group}}",
+        "groupName": "Nome do grupo",
+        "tagName": "Nome da tag",
+        "color": "Cor",
+        "reorderGroup": "Reordenar {{value}}",
+        "reorderTag": "Reordenar {{value}}",
+        "reorderHint": "Arrastar ou usar as setas Esquerda e Direita",
+        "reorderFailed": "Não é possível salvar a nova ordem"
+      },
+      "sync": {
+        "connecting": "Conectando…",
+        "saving": "Salvando…",
+        "offline": "Offline",
+        "error": "Erro de sincronização",
+        "synced": "Sincronizado",
+        "review": "Alterações para revisar",
+        "reviewTitle_one": "{{count}} das suas alterações ficou fora da nova versão padrão. Clique para revisá-la.",
+        "reviewTitle_other": "{{count}} das suas alterações ficaram fora da nova versão padrão. Clique para revisá-las.",
+        "localFallback": "Conteúdo local — servidor indisponível"
+      },
+      "viewOnly": "Somente leitura",
+      "viewOnlyTooltip": "Seu papel neste cenário é de visualização apenas — edição desativada"
+    },
+    "consoleShell": {
+      "backToApp": "Voltar ao aplicativo"
+    },
+    "leftSidebar": {
+      "collapsePanel": "Recolher painel",
+      "tabs": {
+        "shapes": "Formas",
+        "flows": "Fluxos"
+      }
+    }
+  }
+}

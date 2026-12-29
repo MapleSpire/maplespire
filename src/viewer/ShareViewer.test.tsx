@@ -38,7 +38,8 @@ const snapshot: ShareSnapshot = {
   flowsByDiagram: { 'diagram-1': [{ id: 'flow-1', name: 'Checkout', diagramId: 'diagram-1', steps: [] }] },
 }
 
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...await importOriginal<typeof import('react-i18next')>(),
   useTranslation: () => ({
     t: (key: string) => ({
       'viewer.loading': 'Loading',

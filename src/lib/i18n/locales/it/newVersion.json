@@ -1,0 +1,21 @@
+{
+  "newVersion": {
+    "news": "È disponibile una nuova versione. Ricarica la pagina.",
+    "reload": "Ricarica",
+    "later": "Più tardi",
+    "saving": "Salvataggio delle modifiche…",
+    "unreachable": "Il server non è raggiungibile, quindi la pagina non può essere ricaricata. Mantieni questa scheda aperta e ricarica la pagina non appena la connessione sarà ripristinata.",
+    "retry": "Riprova",
+    "working": "Un'azione è ancora in corso (un import, una creazione o un rinomina). Ricaricare potrebbe interromperla.",
+    "text": "Il testo «{{text}}» potrebbe non essere stato salvato. Ricaricando la pagina potresti perderlo.",
+    "backToText": "Torna al testo",
+    "unsaved_one": "Il server non ha ancora confermato {{count}} modifica.",
+    "unsaved_other": "Il server non ha ancora confermato {{count}} modifiche.",
+    "unsavedNamed_one": "Il server non ha ancora confermato {{count}} modifica: {{names}}.",
+    "unsavedNamed_other": "Il server non ha ancora confermato {{count}} modifiche, tra cui: {{names}}.",
+    "unsavedUnknown": "Il server non ha ancora confermato le ultime modifiche.",
+    "refused": "Il server ha rifiutato una tua operazione. Non è stata salvata.",
+    "wait": "Aspetta",
+    "reloadAnyway": "Ricarica comunque"
+  }
+}

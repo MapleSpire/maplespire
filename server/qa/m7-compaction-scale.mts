@@ -405,6 +405,7 @@ async function timedPass(
   rootUrl: string,
   db: pg.Pool,
   fleet: ProjectorFleet,
+  residency: AutomergeResidencyLeases | null,
 ): Promise<PassTimings> {
   let detachMs = 0
   let detachEnd = 0
@@ -441,6 +442,7 @@ async function timedPass(
     rootUrl,
     db,
     connect: () => db.connect(),
+    residency,
     fleet: decorated,
     ownership: { owns: () => true },
     isShuttingDown: () => false,
@@ -627,7 +629,7 @@ async function measure(objectCount: number, run: number): Promise<Record<string,
     ])]
     const instanceBefore = fleet.residentProjectorInstanceId(key)
     const evictedBefore = residency ? (await residency.snapshot()).evictedDocuments : 0
-    const pass1 = await timedPass(key, repo, fixture.rootUrl, db.pool, fleet)
+    const pass1 = await timedPass(key, repo, fixture.rootUrl, db.pool, fleet, residency)
     const instanceAfter = fleet.residentProjectorInstanceId(key)
     const documentsEvictedDuringPass = residency
       ? (await residency.snapshot()).evictedDocuments - evictedBefore
@@ -758,7 +760,7 @@ async function measure(objectCount: number, run: number): Promise<Record<string,
     // control is the cross-scale ratio — see CONTROL 2 at the foot of this file.
     const ackBefore2 = await waitForAcknowledgement(db.pool, key, () => fleet!.residentProjectorInstanceId(key))
     check(ackBefore2.ok, `${label}.acknowledgedBeforePass2`, ackBefore2)
-    const pass2 = await timedPass(key, repo, fixture.rootUrl, db.pool, fleet)
+    const pass2 = await timedPass(key, repo, fixture.rootUrl, db.pool, fleet, residency)
     check(pass2.skippedReason === null, `${label}.pass2DidNotSkip`, pass2.skippedReason)
     check(
       pass2.objectsFolded === 0 && pass2.connectionsFolded === 0,
@@ -790,7 +792,7 @@ async function measure(objectCount: number, run: number): Promise<Record<string,
     check(ackBefore3.ok, `${label}.acknowledgedBeforePass3`, ackBefore3)
     fleet.release(key, 'm7-cold-entry')
     check(!fleet.isResident(key), `${label}.pass3EntersNotResident`, null)
-    const pass3 = await timedPass(key, repo, fixture.rootUrl, db.pool, fleet)
+    const pass3 = await timedPass(key, repo, fixture.rootUrl, db.pool, fleet, residency)
     check(pass3.skippedReason === null, `${label}.pass3DidNotSkip`, pass3.skippedReason)
     check(pass3.reattach === 'reattached', `${label}.pass3Reattached`, pass3.reattach)
     check(pass3.ensureCalls === 2, `${label}.pass3PaidAPreflightColdBuild`, pass3.ensureCalls)

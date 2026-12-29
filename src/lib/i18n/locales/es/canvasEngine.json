@@ -1,0 +1,17 @@
+{
+  "canvasEngine": {
+    "copySize": "Copiar tamaño",
+    "copyStyle": "Copiar estilo",
+    "copyToShapes": "{{label}} → {{n}} formas",
+    "back": "Volver",
+    "view": "Vista",
+    "shapeTypeBadge": {
+      "actor": "Persona",
+      "system": "Sistema",
+      "app": "Aplicación",
+      "store": "Almacén de datos",
+      "component": "Componente"
+    },
+    "copyChainHint": "Mantenga presionada Mayús para continuar copiando"
+  }
+}

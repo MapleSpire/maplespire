@@ -1,0 +1,18 @@
+{
+  "workspace": {
+    "checking": "Zugriff wird geprüft…",
+    "forbiddenTitle": "Sie haben keinen Zugriff auf diese Systemlandschaft",
+    "forbiddenBody": "Dieser geteilte Link verweist auf eine Systemlandschaft oder Version, die Ihr Konto nicht öffnen darf. Bitte wenden Sie sich an einen Administrator dieser Organisation, um Zugriff zu erhalten, oder wechseln Sie zu einer Ihrer eigenen Systemlandschaften.",
+    "forbiddenGoToApp": "Zu meinem Arbeitsbereich",
+    "contractChanged": {
+      "message": "Diese Systemlandschaft wurde auf ein serverseitiges Register verlegt. Laden Sie die Seite neu, um die Bearbeitung fortzusetzen.",
+      "reload": "Neu laden"
+    },
+    "repointed": {
+      "messageBootFallback": "Ein Administrator hat die Standardversion dieser Systemlandschaft geändert. Da diese noch nicht geladen werden konnte, bleiben Sie auf der Version, die lokal auf diesem Gerät gespeichert ist.",
+      "messageServerUnreachable": "Ein Administrator hat die Standardversion dieser Systemlandschaft geändert. Der Server ist derzeit nicht erreichbar; Sie sehen daher weiterhin die vorherige Version im Offline-Modus. Ihre Änderungen werden lokal gespeichert und werden übertragen, sobald der Server wieder verfügbar ist.",
+      "follow": "Zum neuen Standard wechseln",
+      "dismiss": "Schließen"
+    }
+  }
+}

@@ -46,6 +46,7 @@ import { renderedLowersOf } from '../lib/diagrams/renderedLowers'
 import { useUIStore } from './uiStore'
 import {
   pendingPlacementIntents,
+  seenPlace,
   persistPlacementIntentsNow,
   schedulePersistPlacementIntents,
   type PendingGroupPlacement,
@@ -1324,7 +1325,13 @@ function recordPlacementIntent(
   batch: PlacementIntentBatch,
 ): number {
   const workspaceKey = workspaceRefKey(currentWorkspaceRef())
-  const { revision, newKeys } = pendingPlacementIntents.record(workspaceKey, diagramId, space, batch)
+  // every caller records before it changes the store.
+  const state = useModelStore.getState()
+  const drawn = state.diagrams.find(({ id }) => id === diagramId)
+  // Before its document comes the store has none of the diagram's places, or
+  // those of its first opening: where the user last saw them goes first.
+  const { revision, newKeys } = pendingPlacementIntents.record(workspaceKey, diagramId, space, batch,
+    (id) => seenPlace(diagramId, space, id) ?? (space === '3d' ? drawn?.layouts3d : drawn?.layouts)?.[id])
   if (typeof indexedDB !== 'undefined') {
     // Leading edge for a key not yet journaled (phase B): the first record of
     // a drag used to live only in tab memory for up to the debounce window,
@@ -1831,6 +1838,12 @@ export const useModelStore = create<ModelState>()(
       for (const { id, lowerRouting } of removed.length > 0 ? before.diagrams : []) {
         if (lowerRouting) forgetRouteIntents(id, removed.filter((gone) => gone in lowerRouting))
       }
+      // Nor is the move it undoes, of a shape the store had no place for.
+      const workspaceKey = workspaceRefKey(currentWorkspaceRef())
+      const resized = new Set(plan.update.filter(({ kind, values }) => kind === 'group' && 'autoSize' in values).map(({ id }) => id))
+      const unplaced = plan.layout.filter(({ diagramId, space, id, value }) => !value
+        && pendingPlacementIntents.forgetPlace(workspaceKey, diagramId, space, id, resized.has(id)))
+      if (unplaced.length > 0 && typeof indexedDB !== 'undefined') persistPlacementIntentsNow(durabilityKvStore(), workspaceKey)
       let placementRevision: number | undefined
       for (const { diagramId, space, ...batch } of batches.values()) {
         placementRevision = recordPlacementIntent(diagramId, space, batch)

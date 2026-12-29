@@ -24,6 +24,7 @@ import {
 } from './entityIntents'
 import { adoptTabJournalNamespace } from './tabJournalAdoption'
 import { PINNED_WORKSPACE_FIELD, isStaleDurabilityStore, rekeyJournalEntries } from './durabilityNamespace'
+import { dropTabCopy, readTabCopies, writeTabCopy } from './memberJournalCopy'
 
 /**
  * The journal of what the user puts on, or takes off, a diagram.
@@ -52,6 +53,11 @@ export interface MemberLayout {
 }
 
 /** The gesture, as the capture sees it. */
+/** Where a member was when it was taken off. `ownPlace`: `layout` is the
+ * entity's own, which it gets back when it is put on again; the diagram's was
+ * not known. */
+export type LeftPlace = Pick<MemberGesture, 'layout' | 'layout3d'> & { ownPlace?: true }
+
 export interface MemberGesture {
   diagramId: string
   diagramName: string
@@ -65,9 +71,11 @@ export interface MemberGesture {
   toId?: string
   layout?: MemberLayout
   layout3d?: MemberLayout
+  /** when the user last moved it since they put it on, per layer. */
+  placedAt?: { layout?: number; layout3d?: number }
   /** Where it was when the user took it off. Kept when they put it on again
    * before any write: put back elsewhere, the new place is theirs to save. */
-  leftAt?: Pick<MemberGesture, 'layout' | 'layout3d'>
+  leftAt?: LeftPlace
   /** Taking an object or a group off: the connections that left with it. */
   removedWith?: string[]
   /** The DiagramDoc the gesture was made on, and its first change: what tells
@@ -170,13 +178,20 @@ export class DiagramMemberIntents {
 
   /** The place of a member the user put on this diagram and moved since. True
    * when a record changed. */
-  notePlace(workspaceKey: string, diagramId: string, place: (id: string) => Pick<MemberGesture, 'layout' | 'layout3d'>): boolean {
+  notePlace(
+    workspaceKey: string, diagramId: string, place: (id: string) => Pick<MemberGesture, 'layout' | 'layout3d'>, now: number = Date.now(),
+  ): boolean {
     let changed = false
     for (const [key, record] of this.records(workspaceKey)) {
       if (record.diagramId !== diagramId || !record.present || record.list === 'connectionIds') continue
       const { layout = record.layout, layout3d = record.layout3d } = place(record.id)
-      if (deepEqualPlain(layout, record.layout) && deepEqualPlain(layout3d, record.layout3d)) continue
-      this.records(workspaceKey).set(key, clone({ ...record, layout, layout3d }))
+      const moved = !deepEqualPlain(layout, record.layout)
+      const moved3d = !deepEqualPlain(layout3d, record.layout3d)
+      if (!moved && !moved3d) continue
+      // The first move in 3D copies every 2D place: a copy is no move.
+      const copied = record.layout3d === undefined && deepEqualPlain(layout3d, layout)
+      const placedAt = { ...record.placedAt, ...(moved ? { layout: now } : {}), ...(moved3d && !copied ? { layout3d: now } : {}) }
+      this.records(workspaceKey).set(key, clone({ ...record, layout, layout3d, placedAt }))
       changed = true
     }
     return changed
@@ -397,8 +412,12 @@ export class DiagramMemberIntents {
       // The clock was set back since: that date orders nothing.
       if (other.recordedAt > now) continue
       if (other.present === record.present) {
-        // The same gesture, later: the place it gave stands too.
-        if (record.present && record.leftAt && other.recordedAt > record.recordedAt) this.records(workspaceKey).set(memberKey(record), { ...record, leftAt: undefined })
+        // The same gesture, later: the place it gave stands too, over one I
+        // gave before it.
+        if (record.present && other.recordedAt > record.recordedAt) {
+          const placedAt = Object.fromEntries(Object.entries(record.placedAt ?? {}).filter(([, at]) => at > other.recordedAt))
+          this.records(workspaceKey).set(memberKey(record), { ...record, leftAt: undefined, placedAt })
+        }
         continue
       }
       if (other.recordedAt > record.recordedAt) this.drop(workspaceKey, memberKey(record))
@@ -480,31 +499,65 @@ const LAST_GESTURES_KEY = 'diagram-member-last-gestures:v1'
 /** Past either, a gesture is no longer compared across tabs. */
 const LAST_GESTURES_MAX = 5_000
 const LAST_GESTURES_MAX_AGE_MS = 30 * 24 * 3_600_000
+/** each tab's own last ones, in localStorage too (`memberJournalCopy.ts`). */
+const GESTURES_COPY = 'member-last-gestures'
+const GESTURES_COPY_MAX = 200
+const GESTURES_COPY_TABS_MAX = 30
+
+/** `into` with each of `gestures` that is later. */
+function withLaterGestures(into: LastMemberGestures, gestures: LastMemberGestures): LastMemberGestures {
+  const now = Date.now()
+  // One dated in the future comes from before the clock was set back.
+  const next: LastMemberGestures = Object.fromEntries(Object.entries(into).filter(([, { recordedAt }]) => recordedAt <= now))
+  for (const [key, { present, recordedAt, by }] of Object.entries(gestures)) {
+    const known = next[key]
+    // At the same instant, keeping the member is the safe answer.
+    if (known && (known.recordedAt > recordedAt || (known.recordedAt === recordedAt && known.by !== by && known.present))) continue
+    next[key] = { present, recordedAt, by }
+  }
+  return next
+}
+
+/** The latest `max` of them, none too old. */
+function latestGestures(gestures: LastMemberGestures, max: number): LastMemberGestures {
+  const oldest = Date.now() - LAST_GESTURES_MAX_AGE_MS
+  const kept = Object.entries(gestures).filter(([, { recordedAt }]) => recordedAt > oldest)
+  if (kept.length > max) kept.sort(([, a], [, b]) => b.recordedAt - a.recordedAt).length = max
+  return Object.fromEntries(kept)
+}
 
 /** Outlives the records: a tab that is done with its gesture must still be
  * heard by one that carries an older, opposite one. */
 export async function noteLastGestures(workspaceKey: string, records: readonly DiagramMemberIntent[]): Promise<void> {
   if (records.length === 0) return
-  await workspaceKvStore(workspaceKey).update<LastMemberGestures>(LAST_GESTURES_KEY, (stored) => {
-    const now = Date.now()
-    // One dated in the future comes from before the clock was set back.
-    const next: LastMemberGestures = Object.fromEntries(Object.entries(stored ?? {}).filter(([, { recordedAt }]) => recordedAt <= now))
-    for (const record of records) {
-      const key = memberKey(record)
-      const known = next[key]
-      // At the same instant, keeping the member is the safe answer.
-      if (known && (known.recordedAt > record.recordedAt || (known.recordedAt === record.recordedAt && known.by !== record.by && known.present))) continue
-      next[key] = { present: record.present, recordedAt: record.recordedAt, by: record.by }
-    }
-    const oldest = now - LAST_GESTURES_MAX_AGE_MS
-    const kept = Object.entries(next).filter(([, { recordedAt }]) => recordedAt > oldest)
-    if (kept.length > LAST_GESTURES_MAX) kept.sort(([, a], [, b]) => b.recordedAt - a.recordedAt).length = LAST_GESTURES_MAX
-    return Object.fromEntries(kept)
-  })
+  const made: LastMemberGestures = Object.fromEntries(records.map((record) => [memberKey(record), record]))
+  copyLastGestures(workspaceKey, records[0].by, made)
+  await workspaceKvStore(workspaceKey).update<LastMemberGestures>(LAST_GESTURES_KEY,
+    (stored) => latestGestures(withLaterGestures(stored ?? {}, made), LAST_GESTURES_MAX))
+}
+
+function copyLastGestures(workspaceKey: string, tabId: string, made: LastMemberGestures): void {
+  const copies = readTabCopies<LastMemberGestures>(GESTURES_COPY, workspaceKey)
+  if (!copies) return
+  writeTabCopy(GESTURES_COPY, workspaceKey, tabId, latestGestures(withLaterGestures(copies.get(tabId) ?? {}, made), GESTURES_COPY_MAX))
+  // Every page load is a new tab here.
+  const newest = (gestures: LastMemberGestures) => Math.max(0, ...Object.values(gestures ?? {}).map(({ recordedAt }) => recordedAt))
+  const others = [...copies].filter(([id]) => id !== tabId).map(([id, gestures]) => ({ id, at: newest(gestures) })).sort((a, b) => b.at - a.at)
+  for (const [index, { id, at }] of others.entries()) {
+    if (index >= GESTURES_COPY_TABS_MAX || at < Date.now() - LAST_GESTURES_MAX_AGE_MS) dropTabCopy(GESTURES_COPY, workspaceKey, id)
+  }
 }
 
 export async function lastGestures(workspaceKey: string): Promise<LastMemberGestures> {
   return await workspaceKvStore(workspaceKey).get<LastMemberGestures>(LAST_GESTURES_KEY) ?? {}
+}
+
+/** `stored`, what the database said (null: nothing), with what the tabs keep
+ * in localStorage. Null when neither can be read. */
+export function withCopiedGestures(workspaceKey: string, stored: LastMemberGestures | null): LastMemberGestures | null {
+  const copies = readTabCopies<LastMemberGestures>(GESTURES_COPY, workspaceKey)
+  if (!copies) return stored
+  return [...copies.values()].reduce<LastMemberGestures>((all, copy) => withLaterGestures(all, copy ?? {}), stored ?? {})
 }
 
 // ── persistence: one key per tab, a registry of the tabs ────────────────────
@@ -516,28 +569,52 @@ const tabStorageKey = (tabId: string) => `${STORAGE_PREFIX}:tab:${tabId}`
 /** What a namespace move (`durabilityJournalMove.ts`) must carry. */
 export const DIAGRAM_MEMBER_JOURNAL_LAYOUT = { registryKey: REGISTRY_KEY, keyOfTab: tabStorageKey } as const
 
+/** the journal as last written by each tab whose database has not taken
+ * it yet; normally there is none. It is newer than what the database holds of
+ * that tab, an empty one included. */
+const JOURNAL_COPY = 'member-journal'
+const copyScope = (store: KvStore, workspaceKey: string) => store.namespace ?? workspaceKey
+
 /** Adopts what closed tabs left. A tab still open keeps its own records: it
  * holds them in memory and carries them itself. */
 export async function hydrateDiagramMemberIntents(store: KvStore, workspaceKey: string): Promise<void> {
   const live = await liveEntityIntentTabs()
   const ofLiveTab = (entry: DiagramMemberIntent) => entry.owner !== entityIntentTabId && live.has(entry.owner)
+  const hydrate = (entries: DiagramMemberIntent[]) => diagramMemberIntents.hydrate(workspaceKey,
+    rekeyJournalEntries(entries.filter((entry) => !ofLiveTab(entry)), workspaceKey, store.namespace))
+  const scope = copyScope(store, workspaceKey)
+  const copies = new Map([...readTabCopies<DiagramMemberIntent[]>(JOURNAL_COPY, scope) ?? []]
+    .filter(([tabId, entries]) => Array.isArray(entries) && (tabId === entityIntentTabId || !live.has(tabId))))
+  for (const entries of copies.values()) hydrate(entries)
+  const closed = [...copies.keys()].filter((tabId) => tabId !== entityIntentTabId)
+  // Under this tab's name before they leave the closed tab's. An empty copy
+  // stays until the database has done the same: it still holds older records.
+  if (copies.size > 0 && writeTabCopy(JOURNAL_COPY, scope, entityIntentTabId, diagramMemberIntents.serialize(workspaceKey))) {
+    for (const tabId of closed) writeTabCopy(JOURNAL_COPY, scope, tabId, [])
+  }
   await adoptTabJournalNamespace<DiagramMemberIntent>({
     store,
     registryKey: REGISTRY_KEY,
     keyOfTab: tabStorageKey,
     ownTabId: entityIntentTabId,
     includeSelf: true,
-    hydrate: (entries) => diagramMemberIntents.hydrate(workspaceKey,
-      rekeyJournalEntries(entries.filter((entry) => !ofLiveTab(entry)), workspaceKey, store.namespace)),
+    hydrate: (entries, tabId) => { if (!copies.has(tabId)) hydrate(entries) },
     rehome: () => persistDiagramMemberIntents(store, workspaceKey),
     contentEquals: deepEqualPlain,
     leftToOwner: (entries) => entries.filter(ofLiveTab),
   })
+  for (const tabId of closed) dropTabCopy(JOURNAL_COPY, scope, tabId)
 }
+
+const persistTurns = new Map<string, number>()
 
 export async function persistDiagramMemberIntents(store: KvStore, workspaceKey: string): Promise<void> {
   if (isStaleDurabilityStore(store, workspaceKey)) return
   const serialized = diagramMemberIntents.serialize(workspaceKey)
+  const scope = copyScope(store, workspaceKey)
+  const turn = (persistTurns.get(scope) ?? 0) + 1
+  persistTurns.set(scope, turn)
+  writeTabCopy(JOURNAL_COPY, scope, entityIntentTabId, serialized)
   if (serialized.length > 0) {
     await store.set(tabStorageKey(entityIntentTabId), serialized)
     await store.update<string[]>(REGISTRY_KEY, (tabs) =>
@@ -546,6 +623,8 @@ export async function persistDiagramMemberIntents(store: KvStore, workspaceKey: 
     await store.del(tabStorageKey(entityIntentTabId))
     await store.update<string[]>(REGISTRY_KEY, (tabs) => (tabs ?? []).filter((tabId) => tabId !== entityIntentTabId))
   }
+  // A later one may not be there yet.
+  if (persistTurns.get(scope) === turn) dropTabCopy(JOURNAL_COPY, scope, entityIntentTabId)
 }
 
 /** A gesture is one discrete commit: written at once, never debounced (a hard

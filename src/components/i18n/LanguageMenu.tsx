@@ -36,7 +36,7 @@ export function LanguageOptions({ testidPrefix, onDone }: { testidPrefix: string
         onDone()
       }}
     >
-      {name}
+      <bdi>{name}</bdi>
     </MenuOption>
   ))
 }
@@ -52,14 +52,21 @@ export function LanguageMenu({ className }: { className?: string }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+
+  const close = () => {
+    setOpen(false)
+    trigger.current?.focus({ preventScroll: true })
+  }
 
   useEffect(() => {
     if (!open) return
+    ref.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus()
     const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key === 'Escape') close()
     }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
@@ -70,11 +77,25 @@ export function LanguageMenu({ className }: { className?: string }) {
   }, [open])
 
   return (
-    <div ref={ref} className={cn('relative', className)}>
+    <div
+      ref={ref}
+      className={cn('relative shrink-0', className)}
+      onBlur={(event) => {
+        // Tapping a button need not move focus to it. Let the click select
+        // the language in that case. Outside presses are handled above.
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}
+    >
       <button
+        ref={trigger}
         type="button"
         data-testid="language-menu"
         onClick={() => setOpen((o) => !o)}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+          event.preventDefault()
+          setOpen(true)
+        }}
         aria-label={t('language.switchTo')}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -89,9 +110,17 @@ export function LanguageMenu({ className }: { className?: string }) {
         <PopSurface
           role="menu"
           aria-label={t('language.label')}
-          className="absolute right-0 top-full z-50 mt-1 max-h-[320px] w-44 overflow-y-auto rounded-lg border border-line bg-surface-100 p-1.5 shadow-xl"
+          onKeyDown={(event) => {
+            const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
+            const at = rows.indexOf(event.target as HTMLButtonElement)
+            const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+            if (!step) return
+            event.preventDefault()
+            rows[(at + step + rows.length) % rows.length]?.focus()
+          }}
+          className="absolute end-0 top-full z-50 mt-1 max-h-[min(380px,calc(100dvh-80px))] w-44 overflow-y-auto rounded-lg border border-line bg-surface-100 p-1.5 shadow-xl"
         >
-          <LanguageOptions testidPrefix="language-option-" onDone={() => setOpen(false)} />
+          <LanguageOptions testidPrefix="language-option-" onDone={close} />
         </PopSurface>
       )}
     </div>

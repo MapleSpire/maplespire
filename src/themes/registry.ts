@@ -17,6 +17,7 @@ import type { SkinConfig } from '../skins/types'
 import type { Theme } from './types'
 import { defaultDefinition } from './default'
 import { studioDefinition } from './studio'
+import { mapleSpireDefinition } from './maplespire'
 import { slateDefinition } from './slate'
 import { cyberpunkDefinition } from './cyberpunk'
 import { eightbitDefinition } from './eightbit'
@@ -32,8 +33,9 @@ import { c4Definition } from './c4'
  * `addTheme`/`deleteTheme` directly.
  */
 export const builtinThemes: readonly Theme[] = [
-  defaultDefinition,
   studioDefinition,
+  mapleSpireDefinition,
+  defaultDefinition,
   slateDefinition,
   cyberpunkDefinition,
   eightbitDefinition,
@@ -42,7 +44,7 @@ export const builtinThemes: readonly Theme[] = [
 ]
 
 /** What a diagram falls back to when its theme is not here. */
-export const DEFAULT_THEME = defaultDefinition
+export const DEFAULT_THEME = studioDefinition
 export const DEFAULT_THEME_ID = DEFAULT_THEME.plugin.meta.id
 
 const themes = new Map(builtinThemes.map((theme) => [theme.plugin.meta.id, theme]))
@@ -51,8 +53,28 @@ export function getTheme(id: string): Theme | undefined {
   return themes.get(id)
 }
 
-export function getThemes(): Theme[] {
-  return [...themes.values()]
+// A stable snapshot lets an open picker observe additions, replacements and
+// removals even when the selected id and the default have not changed.
+let snapshot: readonly Theme[] = builtinThemes
+const listeners = new Set<() => void>()
+
+export function getThemes(): readonly Theme[] {
+  return snapshot
+}
+
+export function subscribeThemes(listener: () => void) {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+function emitThemes() {
+  snapshot = [...themes.values()]
+  for (const listener of listeners) listener()
+}
+
+/** A custom copy may reuse an official id with its own colours and metrics. */
+export function canvasVariant(skin: SkinConfig, theme = getTheme(skin.id)) {
+  if (theme && !isCommunityTheme(theme) && theme[skin.appearance ?? 'light'] === skin) return theme.canvas2d
 }
 
 export function isCommunityTheme(theme: Theme): boolean {
@@ -66,8 +88,9 @@ export function themeSkin(id: string, appearance: 'light' | 'dark'): SkinConfig 
 
 export function addTheme(theme: Theme): void {
   themes.set(theme.plugin.meta.id, theme)
+  emitThemes()
 }
 
 export function deleteTheme(id: string): void {
-  themes.delete(id)
+  if (themes.delete(id)) emitThemes()
 }

@@ -1,0 +1,58 @@
+{
+  "exportEngine": {
+    "docTitle": "{{landscape}} — モデルの概要",
+    "scope": {
+      "landscape": "全体ランドスケープ",
+      "domain": "ドメイン「{{name}}」",
+      "object": "オブジェクト「{{name}}」",
+      "diagram": "ダイアグラム「{{name}}」",
+      "unknown": "不明"
+    },
+    "meta": {
+      "markdown": "対象：{{scope}} — オブジェクト{{objects}}個、接続{{connections}}個、フロー{{flows}}個。MapleSpire 生成日：{{date}}",
+      "htmlOrPdf": "対象：{{scope}} — オブジェクト{{objects}}個、接続{{connections}}個、フロー{{flows}}個。MapleSpire 生成日：{{date}}"
+    },
+    "llmsBlurb": "{{landscape}} の C4 アーキテクチャモデル。対象：{{scope}}（モデルオブジェクト、接続、フロー、タグを含む）。",
+    "sections": {
+      "domains": "ドメイン",
+      "modelObjects": "モデルオブジェクト",
+      "connections": "接続",
+      "flows": "フロー",
+      "tags": "タグ"
+    },
+    "flowStep": {
+      "message": "{{from}} → {{to}}：{{title}}",
+      "process": "{{obj}} 上：{{title}}"
+    },
+    "describe": {
+      "external": "外部",
+      "domain": "ドメイン：{{name}}",
+      "inside": "内部：{{name}}",
+      "tags": "タグ：{{names}}"
+    },
+    "objectCount": "オブジェクト{{count}}個",
+    "legend": {
+      "title": "凡例",
+      "external": "外部",
+      "boundary": "境界",
+      "group": "グループ",
+      "connection": "接続",
+      "dashedConnection": "点線接続",
+      "dottedConnection": "破線接続",
+      "crossLevelConnection": "異レベル接続"
+    },
+    "errors": {
+      "noDiagramToExport": "エクスポート対象のダイアグラムがありません",
+      "openADiagramForImage": "画像としてエクスポートするにはダイアグラムを開いてください",
+      "no3dView": "エクスポート前に 3D ビューを開いてください",
+      "couldNotRasteriseLegend": "凡例のラスター化に失敗しました",
+      "couldNotRasteriseDiagram": "ダイアグラムのラスター化に失敗しました",
+      "modelIncomplete": "全体ランドスケープの読み込みに失敗しました。ダイアグラムに使用されているオブジェクト{{objects}}個と接続{{connections}}個が欠落します。再接続または再読み込み後、再度お試しください。または、現在のダイアグラムのみをエクスポートしてください。"
+    },
+    "warnings": {
+      "frameConnections_one": "接続{{count}} 個がフレーム上で終端されていますが、この形式では記述できないため、{{names}} は除外されました。",
+      "frameConnections_other": "接続{{count}} 個がフレーム上で終端されていますが、この形式では記述できないため、{{names}} は除外されました。",
+      "missingReferences": "エクスポートされたダイアグラムで参照されているオブジェクト{{objects}}個と接続{{connections}}個はモデルに存在しないため、除外されました。"
+    }
+  }
+}

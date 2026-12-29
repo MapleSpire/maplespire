@@ -1,0 +1,131 @@
+{
+  "diagramChrome": {
+    "addShape": {
+      "searchPlaceholder": "搜索对象",
+      "searchHint": "输入至少 2 个字符进行搜索。清空搜索后，您已打开的分支和位置将恢复。",
+      "expandHere": "在此范围内绘制其形状",
+      "noMatches": "未找到匹配的对象",
+      "loading": "正在加载模型对象……",
+      "loadError": "无法加载模型对象。",
+      "retry": "重试",
+      "partialOffline": "离线模式下，结果仅限于当前设备的工作集。",
+      "completeOffline": "离线模式——此版本在{{generation}}代（{{date}}）生成的完整副本。此后由他人进行的更改未显示。",
+      "completeOfflineOutdated": "此副本已与服务器数据不一致。它将持续可用，直到被替换。",
+      "completeOfflineUndated": "离线模式——此版本在{{generation}}代的完整副本。此后由他人进行的更改未显示。",
+      "expand": "展开{{name}}",
+      "collapse": "折叠{{name}}",
+      "inDiagram": "已在图中",
+      "copySuffix": "{{name}}（副本）",
+      "filter": {
+        "open": "筛选模型对象",
+        "type": "类型",
+        "scope": "默认范围",
+        "technology": "技术",
+        "technologyLoading": "正在加载技术……",
+        "technologyEmpty": "无可选技术",
+        "technologyUnavailable": "技术目录不可用",
+        "technologyNoOrg": "选择组织以筛选技术",
+        "clear": "清除筛选条件"
+      },
+      "type": {
+        "group": "组",
+        "system": "系统",
+        "actor": "参与者",
+        "app": "应用",
+        "store": "数据存储",
+        "component": "组件"
+      },
+      "scope": {
+        "internal": "内部",
+        "external": "外部",
+        "any": "全部"
+      },
+      "tooltip": {
+        "alreadyInDiagram": "{{name}}（已在图中）",
+        "dragToAdd": "拖拽以添加 {{name}}"
+      },
+      "menu": {
+        "manage": "管理模型对象",
+        "viewDependencies": "查看依赖关系",
+        "duplicate": "复制对象",
+        "getInsights": "获取洞察"
+      }
+    },
+    "createPalette": {
+      "title": "创建",
+      "shape": {
+        "system": "系统",
+        "actor": "参与者",
+        "group": "组",
+        "app": "应用",
+        "store": "数据存储"
+      },
+      "defaultName": {
+        "group": "新组",
+        "other": "新 {{type}}"
+      }
+    },
+    "transition": {
+      "diagramOfType": "{{type}} 图"
+    },
+    "toolPill": {
+      "tool": {
+        "select": "选择 (V)",
+        "connection": "连接 (C)",
+        "pan": "平移 (空格)"
+      },
+      "undo": "撤销 ({{shortcut}})",
+      "redo": "重做 ({{shortcut}})",
+      "undoRefused": "无法撤销更改：项目已变更或存在于其他图中。",
+      "redoRefused": "无法重做更改：项目已变更或存在于其他图中。",
+      "search": "搜索 (Ctrl+K)",
+      "draftLabel": "草稿：{{label}}",
+      "exitDraft": "退出草稿（返回活动模型）",
+      "reviewChanges": "查看草稿修改",
+      "changes": "更改",
+      "drafts": "草稿",
+      "themeShop": "主题商店",
+      "settings": "设置",
+      "help": "帮助",
+      "openShapesPanel": "打开形状面板",
+      "add": "添加",
+      "addMenu": {
+        "open": "创建草稿或图",
+        "title": "创建",
+        "description": "开始草稿或将图添加到当前架构全景。",
+        "draftTitle": "新建草稿",
+        "draftSubtitle": "在不修改实际模型的情况下探索变更",
+        "draftFormHint": "从当前模型创建独立草稿，不影响原有内容。",
+        "draftName": "草稿名称",
+        "draftNamePlaceholder": "例如：支付系统重构",
+        "createDraft": "创建草稿",
+        "creatingDraft": "正在创建…",
+        "diagramSection": "新建架构图",
+        "blankTitle": "空白架构图",
+        "blankSubtitle": "从空白画布开始",
+        "blankDefaultName": "新建上下文图",
+        "importTitle": "导入架构图…",
+        "importSubtitle": "来自 Structurizr DSL、JSON 等",
+        "back": "返回创建选项",
+        "cancel": "取消"
+      },
+      "viewMode": "画布视图",
+      "view2d": "平面画布",
+      "view3d": "透视视图（再次点击重置相机）"
+    },
+    "expandMenu": {
+      "title": "相关架构图",
+      "noneFound": "未找到相关架构图",
+      "noMatches": "无架构图匹配搜索结果",
+      "searchPlaceholder": "搜索架构图…",
+      "createDiagram": "创建架构图",
+      "create": "创建",
+      "defaultDiagramName": "{{name}} 架构图",
+      "section": {
+        "detail": "详细架构图",
+        "reference": "参考架构图",
+        "parent": "父架构图"
+      }
+    }
+  }
+}

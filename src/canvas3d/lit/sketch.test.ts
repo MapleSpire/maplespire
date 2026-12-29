@@ -19,7 +19,7 @@ import { graffitiSkinDark } from '../../themes/graffiti/dark'
 import { skyTheme } from '../sky/paints'
 import { penLabel } from './sketch'
 
-describe('Street Sketch', () => {
+describe('Sketch', () => {
   it('uses the hand-drawn district for both palettes', () => {
     for (const skin of [graffitiSkin, graffitiSkinDark]) {
       const board = skin.three!.board!

@@ -27,12 +27,17 @@ import { TITLE_SIZE, TITLE_STEP } from '../boardType'
 export type RoofStage = 0 | 1 | 2
 export const ROOF_STAGES: readonly RoofStage[] = [0, 1, 2]
 
-/** Height of a capital on screen, in CSS pixels, from which a text shows. */
-const TYPE_PX = 5.2
-const DESCRIPTION_PX = 7.4
+/** Projected capital height before the roof's own scaling, in CSS pixels.
+ * Keep details at a board overview. Tiny distant nodes still shed both rows. */
+const TYPE_PX = 2.1
+const DESCRIPTION_PX = 2.9
+// Below this width the extra rows would shrink both the title and the icon
+// to make space for unreadable text, even with a steep viewing angle.
+const DETAIL_WIDTH_PX = 88
 
 /** `capPx` is what a capital of a text of size 1 measures on screen. */
-export function roofStage(capPx: number, typeSize: number, descriptionSize: number): RoofStage {
+export function roofStage(capPx: number, typeSize: number, descriptionSize: number, projectedWidth: number): RoofStage {
+  if (projectedWidth < DETAIL_WIDTH_PX) return 0
   if (descriptionSize * capPx >= DESCRIPTION_PX) return 2
   return typeSize * capPx >= TYPE_PX ? 1 : 0
 }
@@ -44,8 +49,8 @@ export interface Block { width: number; height: number }
 export interface RoofLook {
   icon: { z: number; size: number } | null
   title: { z: number; sx: number; sy: number }
-  description: { z: number } | null
-  badge: { z: number } | null
+  description: { z: number; sx: number } | null
+  badge: { z: number; sx: number } | null
 }
 
 /** The place of one mark or text: `sx` across the roof, `sy` along it. */
@@ -86,15 +91,22 @@ function fit(title: Block, width: number, height: number) {
 export function roofLook(
   stage: RoofStage,
   room: { top: number; bottom: number; width: number },
-  content: { icon: boolean; title: Block; description: number; badge: number },
+  content: { icon: boolean; title: Block; description: number; badge: number; descriptionWidth?: number; badgeWidth?: number },
 ): RoofLook {
   const full = Math.max(1, room.bottom - room.top)
-  const badge = stage >= 1 ? content.badge : 0
+  // Leave 72 units for the mark, name and gutters. Only spend surplus
+  // space on the two small rows, and respect the actual translated widths.
+  const scale = Math.max(1, Math.min(1.75, (full - 72) / Math.max(1, content.description + content.badge)))
+  const badgeScale = Math.min(scale, room.width / Math.max(1, content.badgeWidth ?? 1))
+  const subScale = Math.min(scale, room.width / Math.max(1, content.descriptionWidth ?? 1))
+  const badge = stage >= 1 ? content.badge * badgeScale : 0
   const under = full - (badge ? badge + GAP : 0)
-  const description = stage === 2 && under - content.description - GAP >= CORE_MIN ? content.description : 0
+  const sub = content.description * subScale
+  const description = stage === 2 && under - sub - GAP >= CORE_MIN ? sub : 0
   const core = Math.max(1, under - (description ? description + GAP : 0))
   const gap = content.icon ? GAP : 0
-  const share = content.icon ? TITLE_SHARE[rows(content.title) - 1] : 1
+  // A larger subtitle needs a distinct title above it.
+  const share = content.icon ? Math.max(TITLE_SHARE[rows(content.title) - 1], description && subScale > 1 ? .46 : 0) : 1
   const { sx, sy } = fit(content.title, room.width, (core - gap) * share)
   const titleH = content.title.height * sy
   const size = content.icon ? Math.min(ICON_MAX, room.width * 0.5, core - gap - titleH) : 0
@@ -112,8 +124,8 @@ export function roofLook(
   return {
     icon: size ? { z: place(size), size } : null,
     title: { z: place(titleH), sx, sy },
-    description: description ? { z: place(description) } : null,
-    badge: badge ? { z: place(badge) } : null,
+    description: description ? { z: place(description), sx: subScale } : null,
+    badge: badge ? { z: place(badge), sx: badgeScale } : null,
   }
 }
 
@@ -133,4 +145,35 @@ export function lidLook(r: number, title: Block) {
     if (Math.min(found.sx, found.sy) > Math.min(best.sx, best.sy)) best = { z: (first + last) / 2, ...found }
   }
   return { icon: { z: top + size / 2, size }, title: best }
+}
+
+/** Keep the existing mark and name at a distance. Up close fit each row
+ * inside the narrower of the two chords at its top and bottom edges. */
+export function lidDetails(stage: RoofStage, r: number, title: Block, summary: Block, type: Block): RoofLook {
+  if (stage === 0) return { ...lidLook(r, title), description: null, badge: null }
+  const inner = r * .94
+  const gap = r * .03
+  const top = -inner * .95
+  const chord = (z: number) => 2 * Math.sqrt(Math.max(0, inner * inner - z * z))
+  let bottom = inner * .71
+  const row = (block: Block, limit: number) => {
+    const sx = Math.min(1, limit / Math.max(1, block.height), chord(bottom) / Math.max(1, block.width),
+      chord(bottom - limit) / Math.max(1, block.width))
+    const height = block.height * sx
+    const z = bottom - height / 2
+    bottom -= height + gap
+    return { z, sx }
+  }
+  const badge = row(type, r * .29)
+  const description = stage === 2 && summary.height ? row(summary, r * .53) : null
+  const room = bottom - top - gap
+  const titleShare = Math.max(TITLE_SHARE[rows(title) - 1], description ? .5 : 0)
+  const iconSize = Math.min(chord(top), room * (1 - titleShare))
+  const first = top + iconSize + gap
+  const size = fit(title, Math.min(chord(first), chord(bottom)), bottom - first)
+  return {
+    icon: { z: top + iconSize / 2, size: iconSize },
+    title: { z: (first + bottom) / 2, ...size },
+    description, badge,
+  }
 }

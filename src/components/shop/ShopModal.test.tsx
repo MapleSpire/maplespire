@@ -22,7 +22,8 @@ import type { SkinConfig } from '../../skins/types'
 const confirm = vi.hoisted(() => ({ confirmAction: vi.fn(async () => true) }))
 vi.mock('../../lib/confirm', () => confirm)
 vi.mock('idb-keyval', () => ({ get: async () => undefined, set: async () => {}, del: async () => {} }))
-vi.mock('../../lib/api/http', () => ({ apiFetch: async () => new Response('{"themes":[]}') }))
+const gallery = vi.hoisted(() => ({ themes: [] as unknown[], fetch: vi.fn<() => Promise<Response>>() }))
+vi.mock('../../lib/api/http', () => ({ apiFetch: gallery.fetch }))
 // Previews draw on real canvases and workers; which look they get is what matters.
 vi.mock('./SkinPreview', () => ({ SkinPreview: ({ skin }: { skin: SkinConfig }) => <i data-look={`${skin.id}:${skin.appearance ?? 'light'}`} /> }))
 vi.mock('../../plugins/sandbox/thumbnail', () => ({ renderThemeThumbnail: async () => null }))
@@ -36,6 +37,8 @@ const ID = 'community:me:neon'
 let root: Root
 let host: HTMLDivElement
 beforeEach(async () => {
+  gallery.themes = []
+  gallery.fetch.mockReset().mockImplementation(async () => Response.json({ themes: gallery.themes }))
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
@@ -51,13 +54,49 @@ afterEach(async () => {
 const click = (testId: string) => act(async () => host.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!.click())
 
 describe('theme shop', () => {
-  it('the collection lists every built-in but the default, each with its cover look', async () => {
+  it('the collection lists every built-in including the default, each with its cover look', async () => {
     await click('shop-tab-collection')
     const looks = [...host.querySelectorAll('[data-look]')].map((el) => el.getAttribute('data-look')!)
-    expect(looks).toHaveLength(builtinThemes.length - 1)
-    expect(looks.some((look) => look.startsWith('default:'))).toBe(false)
+    expect(looks).toHaveLength(builtinThemes.length)
+    expect(looks.some((look) => look.startsWith('default:'))).toBe(true)
     expect(looks).toContain('cyberpunk:dark')
     expect(looks).toContain('studio:light')
+  })
+
+  it.each(['2.0.0', '1.0.0'])('uses the same update decision on both cards for SDK %s', async (sdkVersion) => {
+    gallery.themes = [{
+      id: ID, name: 'Neon', version: '1.1.0', sdkVersion, author: 'me',
+      price: 10, code: 'v2', baseConfig: { ...defaultSkin, id: ID },
+    }]
+    await click('shop-tab-community')
+    const galleryButton = () => host.querySelectorAll<HTMLButtonElement>(`[data-testid="community-equip-${ID}"]`)[1]
+    const updateButton = () => host.querySelector<HTMLButtonElement>(`[data-testid="community-update-${ID}"]`)
+    if (sdkVersion === '2.0.0') {
+      expect(galleryButton().disabled).toBe(true)
+      expect(updateButton()).toBeNull()
+      expect(getTheme(ID)?.plugin.meta.version).toBe('1.0.0')
+    } else {
+      expect(galleryButton().disabled).toBe(false)
+      await click(`community-update-${ID}`)
+      expect(getTheme(ID)?.plugin.meta.version).toBe('1.1.0')
+      expect(updateButton()).toBeNull()
+      expect(galleryButton().disabled).toBe(true)
+    }
+  })
+
+  it('ignores an obsolete gallery response after reopening the tab', async () => {
+    let release!: (response: Response) => void
+    gallery.fetch.mockReturnValueOnce(new Promise((resolve) => { release = resolve }))
+    await click('shop-tab-community')
+    await click('shop-tab-collection')
+    await click('shop-tab-community')
+    const stale = {
+      id: ID, name: 'Neon', version: '1.1.0', sdkVersion: '1.0.0', author: 'me',
+      price: 0, code: 'v2', baseConfig: { ...defaultSkin, id: ID },
+    }
+    await act(async () => { release(Response.json({ themes: [stale] })) })
+    expect(gallery.fetch).toHaveBeenCalledTimes(2)
+    expect(host.querySelector(`[data-testid="community-update-${ID}"]`)).toBeNull()
   })
 
   it('removes a community theme only once confirmed', async () => {

@@ -1,0 +1,9 @@
+{
+  "presence": {
+    "connectedUsers": "已连接用户",
+    "connectedUsersWithCount": "{{count}} 位用户已连接",
+    "connectedUsersWithCount_other": "已有 {{count}} 名用户在线",
+    "you": "你",
+    "online": "在线"
+  }
+}

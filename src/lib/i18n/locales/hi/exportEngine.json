@@ -1,0 +1,58 @@
+{
+  "exportEngine": {
+    "docTitle": "{{landscape}} — मॉडल सारांश",
+    "scope": {
+      "landscape": "पूरा लैंडस्केप",
+      "domain": "\"{{name}}\" डोमेन",
+      "object": "\"{{name}}\" ऑब्जेक्ट",
+      "diagram": "\"{{name}}\" डायग्राम",
+      "unknown": "अज्ञात"
+    },
+    "meta": {
+      "markdown": "{{scope}} को कवर करता है — {{objects}} ऑब्जेक्ट्स, {{connections}} कनेक्शन्स और {{flows}} फ़्लोज़। जनरेट किया गया {{date}} पर MapleSpire द्वारा।",
+      "htmlOrPdf": "{{scope}} — {{objects}} ऑब्जेक्ट्स, {{connections}} कनेक्शन्स, {{flows}} फ़्लोज़ और {{date}} पर MapleSpire द्वारा जनरेट।"
+    },
+    "llmsBlurb": "{{landscape}} का C4 आर्किटेक्चर मॉडल, जो {{scope}} को कवर करता है: मॉडल ऑब्जेक्ट्स, कनेक्शन, फ़्लो और टैग।",
+    "sections": {
+      "domains": "डोमेन",
+      "modelObjects": "मॉडल ऑब्जेक्ट",
+      "connections": "कनेक्शन",
+      "flows": "फ़्लो",
+      "tags": "टैग"
+    },
+    "flowStep": {
+      "message": "{{from}} → {{to}}: {{title}}",
+      "process": "{{obj}} पर: {{title}}"
+    },
+    "describe": {
+      "external": "बाहरी",
+      "domain": "डोमेन: {{name}}",
+      "inside": "भीतर: {{name}}",
+      "tags": "टैग: {{names}}"
+    },
+    "objectCount": "{{count}} ऑब्जेक्ट्स",
+    "legend": {
+      "title": "संकेत सूची",
+      "external": "बाहरी",
+      "boundary": "सीमा",
+      "group": "समूह",
+      "connection": "कनेक्शन",
+      "dashedConnection": "डैश्ड कनेक्शन",
+      "dottedConnection": "डॉटेड कनेक्शन",
+      "crossLevelConnection": "क्रॉस-लेवल कनेक्शन"
+    },
+    "errors": {
+      "noDiagramToExport": "निर्यात करने के लिए कोई डायग्राम उपलब्ध नहीं है।",
+      "openADiagramForImage": "छवि निर्यात करने के लिए एक डायग्राम खोलें।",
+      "no3dView": "निर्यात करने से पहले 3D व्यू खोलें।",
+      "couldNotRasteriseLegend": "लेजेंड को रैस्टराइज़ नहीं किया जा सका।",
+      "couldNotRasteriseDiagram": "डायग्राम को रैस्टराइज़ नहीं किया जा सका।",
+      "modelIncomplete": "पूरा लैंडस्केप पढ़ा नहीं जा सका, इसलिए इस निर्यात में {{objects}} ऑब्जेक्ट्स और {{connections}} कनेक्शन शामिल नहीं होंगे जो इसके डायग्राम उपयोग करते हैं। कृपया पुनः कनेक्ट करें या पेज को रिलोड करें और फिर कोशिश करें, या केवल वर्तमान डायग्राम को ही निर्यात करें।"
+    },
+    "warnings": {
+      "frameConnections_one": "{{count}} कनेक्शन फ्रेम पर समाप्त होते हैं, जिसे इस फॉर्मेट लिख नहीं सकता, इसलिए वे छोड़ दिए गए हैं: {{names}}।",
+      "frameConnections_other": "{{count}} कनेक्शन फ्रेम पर समाप्त होते हैं, जिसे इस फॉर्मेट लिख नहीं सकता, इसलिए वे छोड़ दिए गए हैं: {{names}}।",
+      "missingReferences": "निर्यात किए गए डायग्रामों द्वारा संदर्भित {{objects}} ऑब्जेक्ट्स और {{connections}} कनेक्शन मॉडल में नहीं हैं और इसलिए वे छोड़ दिए गए हैं।"
+    }
+  }
+}

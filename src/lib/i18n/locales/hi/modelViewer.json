@@ -1,0 +1,105 @@
+{
+  "modelViewer": {
+    "breadcrumb": {
+      "root": "लैंडस्केप",
+      "level": {
+        "context": "कॉन्टेक्स्ट",
+        "container": "कंटेनर",
+        "component": "कंपोनेंट"
+      },
+      "objects": "ऑब्जेक्ट्स",
+      "connections": "कनेक्शनों"
+    },
+    "searchPlaceholder": "ऑब्जेक्ट खोजें",
+    "filterDomain": "डोमेन",
+    "boundary": {
+      "back": "वापस",
+      "backTo": "{{level}} पर वापस जाएँ"
+    },
+    "tile": {
+      "openLower": "निचले स्तर खोलें",
+      "external": "ext"
+    },
+    "zoom": {
+      "in": "ज़ूम इन करें",
+      "out": "ज़ूम आउट करें",
+      "fit": "दृश्य के अनुकूल आकार दें"
+    },
+    "view": {
+      "button": "देखें",
+      "connections": "कनेक्शन",
+      "routing": "रूटिंग",
+      "routingCurved": "वक्र",
+      "routingOrthogonal": "समकोण",
+      "routingStraight": "सीधा",
+      "layout": "लेआउट",
+      "density": "घनत्व",
+      "densityComfortable": "आरामदायक",
+      "densityCompact": "कॉम्पैक्ट",
+      "descriptions": "विवरण",
+      "on": "चालू",
+      "off": "बंद",
+      "emptyObjects": "खाली ऑब्जेक्ट्स",
+      "show": "दिखाएँ",
+      "hide": "छिपाएँ",
+      "motion": "चलन",
+      "zoomSpeed": "ज़ूम गति"
+    },
+    "mode": {
+      "flat": "2D",
+      "board": "3D"
+    },
+    "panel": {
+      "objectTitle": "ऑब्जेक्ट",
+      "connectionTitle": "कनेक्शन",
+      "viewOnly": "सिर्फ़ देखने के लिए",
+      "tabDetails": "विवरण",
+      "tabConnections": "कनेक्शन · {{count}}",
+      "type": "प्रकार",
+      "scope": "डिफॉल्ट स्कोप",
+      "status": "स्थिति",
+      "belongsTo": "संबंधित",
+      "domain": "डोमेन",
+      "noDomain": "कोई डोमेन नहीं",
+      "connectionsRow": "कनेक्शन",
+      "connectionsCount": "{{count}} कनेक्शन",
+      "inDiagramsRow": "डायग्राम में",
+      "diagramsCount": "{{count}} डायग्राम",
+      "technology": "तकनीक",
+      "tags": "टैग",
+      "links": "लिंक",
+      "openLower": "निचला स्तर खोलें",
+      "editInModelObjects": "संपादित करने के लिए मॉडल ऑब्जेक्ट में खोलें",
+      "editInConnections": "संपादित करने के लिए मॉडल कनेक्शन में खोलें",
+      "outgoing": "बाहर जाने वाले · {{count}}",
+      "incoming": "आने वाले · {{count}}",
+      "noConnections": "कोई कनेक्शन नहीं",
+      "flow": "फ़्लो",
+      "direct": "प्रत्यक्ष कनेक्शन",
+      "directMany": "प्रत्यक्ष कनेक्शन · {{count}}",
+      "directFallback": "इस स्तर पर प्रत्यक्ष कनेक्शन।",
+      "lower": "निचले स्तर के कनेक्शन",
+      "lowerCount": "निचले स्तर के कनेक्शन · {{count}}",
+      "noLower": "कोई निचला कनेक्शन नहीं — यह सबसे गहरा स्तर है।",
+      "lowerTruncated": "बड़े उप-वृक्ष — यह रोलअप अधूरा हो सकता है।",
+      "inDiagrams": "डायग्राम में · {{count}}",
+      "notInDiagrams": "अभी किसी भी डायग्राम में नहीं दिखाया गया।"
+    },
+    "footer": {
+      "objects": "ऑब्जेक्ट",
+      "connections": "कनेक्शन",
+      "level": "स्तर"
+    },
+    "window": {
+      "loadMore": "अगली विंडो लोड करें",
+      "loadingMore": "लोड हो रहा है…",
+      "objectsLimited": "कुल {{total}} ऑब्जेक्ट्स में से {{visible}} दिखाए जा रहे हैं। परिणाम सुधारने के लिए खोज या फिल्टर करें।",
+      "connectionsLimited": "रेंडरिंग प्रदर्शन के लिए दृश्यमान कनेक्शन सीमित हैं। अधिक देखने के लिए स्तर को परिष्कृत करें।",
+      "offlinePartial": "केवल ऑफलाइन वर्कसेट उपलब्ध है। पूर्ण परिणामों के लिए इस संस्करण को ऑफलाइन उपलब्ध कराएँ।"
+    },
+    "empty": {
+      "title": "अभी कुछ भी अन्वेषित नहीं है",
+      "body": "इस लैंडस्केप में कोई ऑब्जेक्ट नहीं है। इन्हें मॉडल ऑब्जेक्ट्स में जोड़ें या किसी डायग्राम पर बनाएँ।"
+    }
+  }
+}

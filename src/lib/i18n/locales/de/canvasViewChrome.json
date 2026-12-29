@@ -1,0 +1,124 @@
+{
+  "canvasViewChrome": {
+    "autoLayout": {
+      "searching": "Suche nach einer besseren Anordnung (Schritt {{step}} von {{total}})",
+      "stop": "Anhalten",
+      "better": "Eine bessere Anordnung wurde gefunden und angewendet.",
+      "same": "Keine bessere Anordnung gefunden. Diese bleibt bestehen.",
+      "stopped": "Die Suche nach einer besseren Anordnung wurde abgebrochen, da das Diagramm bearbeitet wurde.",
+      "refused": "Die Anordnung wurde nicht angewendet, da das Diagramm bearbeitet wurde.",
+      "failed": "Die Suche nach einer besseren Anordnung fehlgeschlagen. Diese bleibt bestehen."
+    },
+    "incompleteDiagram": "Ein Teil dieses Diagramms fehlt. Bitte informieren Sie Ihren Administrator. Sie können das Diagramm weiterhin bearbeiten.",
+    "theme": {
+      "needsNewerApp": "Das Design „{{name}}“ benötigt eine neuere Version der App. Das Standarddesign bleibt bestehen.",
+      "needsNewerBrowser": "Das Design „{{name}}“ benötigt einen aktuelleren Browser. Das Standarddesign bleibt bestehen.",
+      "startFailed": "Das Design „{{name}}“ konnte nicht gestartet werden. Ihre Auswahl bleibt bestehen.",
+      "stopped": "Das Design „{{name}}“ funktioniert nicht mehr. Ihre Auswahl bleibt bestehen."
+    },
+    "bootFailed": {
+      "title": "Systemlandschaft nicht vollständig geladen",
+      "body": "Beim Abbruch des Ladevorgangs lief die Synchronisierung des Arbeitsbereichs noch. Es gingen keine Daten verloren. Versuchen Sie es erneut oder laden Sie die Seite neu.",
+      "unreachableBody": "Der Server ist nicht erreichbar und dieses Gerät verfügt über keine lokale Kopie dieser Systemlandschaft als Alternative. Es wurde nichts verloren – versuchen Sie es erneut, sobald der Server wieder erreichbar ist.",
+      "action": "Erneut versuchen"
+    },
+    "placesPending": {
+      "title": "Das Layout ist noch nicht angekommen",
+      "body": "Die Formen stehen nicht an ihrem richtigen Platz, und nichts kann bearbeitet werden. Das Diagramm öffnet sich normal, sobald sein Layout ankommt."
+    },
+    "diagramNotFound": {
+      "title": "Diagramm nicht gefunden",
+      "body": "Dieses Diagramm existiert nicht – es wurde möglicherweise gelöscht oder der Link stammt von einer älteren Version des Arbeitsbereichs.",
+      "action": "Gehen Sie zu einem Diagramm"
+    },
+    "noDiagrams": {
+      "title": "Noch keine Diagramme",
+      "body": "Dieser Arbeitsbereich enthält noch keine Diagramme. Erstellen Sie eines, um Formen platzieren zu können.",
+      "action": "Ein Kontextdiagramm erstellen"
+    },
+    "comment": {
+      "placeHint": "Klicken Sie auf die Leinwand, um einen Kommentar hinzuzufügen"
+    },
+    "zoom": {
+      "zoomOut": "Verkleinern",
+      "zoomToFit": "An Fenstergröße anpassen",
+      "zoomIn": "Vergrößern",
+      "hideScenery": "Umgebung ausblenden",
+      "showScenery": "Umgebung anzeigen",
+      "hideGrid": "Raster ausblenden",
+      "showGrid": "Raster anzeigen",
+      "fitToScreen": "An Bildschirmgröße anpassen"
+    },
+    "camera": {
+      "label": "3D-Stil",
+      "connections": "Verbindungsstil auf diesem Gerät",
+      "cables": "3D-Kabel",
+      "lines": "2D-Linien",
+      "motion": "3D-Szene animieren",
+      "pause": "Szenenanimationen pausieren",
+      "play": "Szenenanimationen fortsetzen",
+      "lights": "Kulissenbeleuchtung",
+      "lightsOff": "Kulissenbeleuchtung ausschalten",
+      "lightsOn": "Kulissenbeleuchtung einschalten",
+      "dragProp": "Ziehen zum Verschieben · Doppelklick zum Zurücksetzen",
+      "reduced": "Szenenanimationen werden durch die Einstellung „Bewegung einschränken“ Ihres Geräts pausiert.",
+      "preset": {
+        "tilt": "Neigung",
+        "iso": "Iso"
+      },
+      "presetTitle": "{{name}}-Perspektive",
+      "reset": "Ansicht zurücksetzen (zur voreingestellten Winkelstellung)",
+      "orbitHint": "Alt + Ziehen zum Rotieren",
+      "align": "Ausrichten mit 2D",
+      "alignTitle": "3D-Modell an 2D-Platzierungen ausrichten – dies löscht die separaten 3D-Anpassungen dieses Diagramms",
+      "alignConfirm": "Sollen die 3D-Platzierungen dieses Diagramms zurückgesetzt werden?\n\nAlle ausschließlich auf der 3D-Ebene vorgenommenen Anpassungen (Positionen, Verbindungsroutings) werden entfernt, und die 3D-Ansicht spiegelt erneut die 2D-Anordnung wider. Die 2D-Anordnung bleibt davon unberührt."
+    },
+    "toolMode": {
+      "connection": "Verbindungsmodus – Klicken Sie auf zwei Objekte, um sie zu verbinden",
+      "pan": "Pan-Modus"
+    },
+    "contextMenu": {
+      "connectionHeader": "Verbindung",
+      "unlockFromAnchors": "Von den Ankerpunkten lösen",
+      "lockToAnchors": "An die Ankerpunkte binden",
+      "copySize": "Größe kopieren",
+      "copyStyle": "Stil kopieren",
+      "groups": "Gruppen",
+      "removeFrom": "Aus der Liste entfernen",
+      "addTo": "Zur Liste hinzufügen",
+      "noGroupsAvailable": "Keine verfügbaren Gruppen",
+      "shapesSelected": "{{count}} Form ausgewählt",
+      "shapesSelected_other": "{{count}} Formen ausgewählt",
+      "removeFromDiagram": "Aus diesem Diagramm entfernen",
+      "deleteFromModel": "Aus dem Modell löschen",
+      "removeGroupFromDiagram": "Die Gruppe aus diesem Diagramm entfernen",
+      "deleteGroupFromModel": "Die Gruppe aus dem Modell löschen",
+      "removeShapesFromDiagram": "{{count}} Form aus diesem Diagramm entfernen",
+      "removeShapesFromDiagram_other": "{{count}} Formen aus diesem Diagramm entfernen",
+      "deleteShapesFromModel": "{{count}} Form aus dem Modell löschen",
+      "deleteShapesFromModel_other": "{{count}} Formen aus dem Modell löschen",
+      "cut": "Ausschneiden",
+      "copy": "Kopieren",
+      "paste": "Einfügen",
+      "pasteHere": "Hier einfügen",
+      "pasteAsCopy": "Als Kopie einfügen",
+      "duplicate": "Duplizieren",
+      "selectAll": "Alles auswählen",
+      "undo": "Rückgängig",
+      "redo": "Wiederholen"
+    },
+    "clipboard": {
+      "copyName": "{{name}} (Kopie)"
+    },
+    "inlineEdit": {
+      "object": {
+        "title": "Namensfeld bearbeiten",
+        "description": "Beschreibungsfeld bearbeiten"
+      },
+      "group": {
+        "title": "Gruppennamen bearbeiten",
+        "description": "Gruppenbeschreibung bearbeiten"
+      }
+    }
+  }
+}

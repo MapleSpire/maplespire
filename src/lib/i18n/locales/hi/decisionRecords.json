@@ -1,0 +1,80 @@
+{
+  "decisionRecords": {
+    "status": {
+      "inProgress": "प्रक्रिया चल रही है",
+      "approved": "अनुमोदित",
+      "rejected": "अस्वीकृत"
+    },
+    "list": {
+      "windowLimit": "2,000 रिकॉर्ड लोड हो गए। खोज को परिष्कृत करें और आगे बढ़ें।",
+      "empty": "कोई निर्णय रिकॉर्ड नहीं मिला",
+      "ariaLabel": "निर्णय रिकॉर्ड"
+    },
+    "detail": {
+      "selectPrompt": "विवरण देखने के लिए किसी निर्णय रिकॉर्ड को चुनें",
+      "titlePlaceholder": "निर्णय रिकॉर्ड का शीर्षक",
+      "summaryPlaceholder": "निर्णय का संक्षिप्त सारांश…",
+      "noSummary": "कोई सारांश प्रदान नहीं किया गया।",
+      "status": "स्थिति",
+      "related": "संबंधित",
+      "edit": "बदलाव करें",
+      "noContent": "कोई सामग्री प्रदान नहीं की गई।",
+      "delete": "मिटाएँ",
+      "deleteConfirmTitle": "क्या इस निर्णय रिकॉर्ड को मिटाया जाए?",
+      "deleteConfirmBody": "\"{{title}}\" को इस लैंडस्केप से हटा दिया जाएगा। अनुमोदित रिकॉर्डों को मिटाया नहीं जा सकता — उन्हें वापस लेने के लिए स्थिति को अस्वीकृत कर दें।"
+    },
+    "relatedLinks": {
+      "type": {
+        "url": "लिंक",
+        "adr": "निर्णय रिकॉर्ड",
+        "diagram": "डायग्राम",
+        "draft": "ड्राफ़्ट"
+      },
+      "removeLink": "लिंक हटाएँ",
+      "addItem": "संबंधित आइटम जोड़ें",
+      "typeLabel": "प्रकार",
+      "urlLabel": "URL",
+      "selectLabel": "चुनें",
+      "choose": "चुनें…",
+      "labelLabel": "लेबल",
+      "displayNamePlaceholder": "प्रदर्शित नाम",
+      "add": "जोड़ें",
+      "deletedTarget": "लक्ष्य मिटा दिया गया — यह लिंक कहीं नहीं जाता",
+      "unsupportedType": "यह लिंक प्रकार इस संस्करण द्वारा समर्थित नहीं है",
+      "invalidUrl": "यह एक वैध वेब पता नहीं है",
+      "untitled": "शीर्षक रहित लिंक"
+    },
+    "editor": {
+      "preview": "पूर्वावलोकन",
+      "markdown": "Markdown",
+      "done": "हो गया",
+      "markdownPlaceholder": "## संदर्भ\n\nवह समस्या या परिस्थिति बताएँ जिसकी वजह से यह निर्णय लिया गया…\n\n## निर्णय\n\nनिर्णय को स्पष्ट शब्दों में लिखें…",
+      "tool": {
+        "heading": "शीर्षक",
+        "bold": "बोल्ड",
+        "italic": "इटैलिक",
+        "bulletedList": "बुलेट सूची",
+        "quote": "उद्धरण",
+        "link": "लिंक",
+        "linkPlaceholder": "लिंक",
+        "code": "कोड",
+        "codePlaceholder": "कोड"
+      }
+    },
+    "timeline": {
+      "noHistory": "इतिहास नहीं है"
+    },
+    "view": {
+      "newRecordTitle": "नया निर्णय रिकॉर्ड",
+      "defaultAuthor": "आप",
+      "panelTitle": "निर्णय रिकॉर्ड",
+      "author": "लेखक",
+      "updated": "अपडेट किया गया",
+      "timeline": "टाइमलाइन",
+      "searchPlaceholder": "रिकॉर्ड खोजें",
+      "newRecord": "नया रिकॉर्ड",
+      "aiAssist": "एआई सहायता",
+      "records": "रिकॉर्ड्स"
+    }
+  }
+}

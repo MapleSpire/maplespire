@@ -1,0 +1,48 @@
+{
+  "view3d": {
+    "showcase": {
+      "toggle": "自動軌道（操作中は一時停止）"
+    },
+    "webglFallback": {
+      "title": "3D ビュー不可",
+      "body": "ブラウザが WebGL を起動できませんでした。パースビューは利用できませんが、フラットキャンバスは正常に動作します。",
+      "backTo2d": "フラットキャンバスに戻る"
+    },
+    "decor": {
+      "button": "装飾",
+      "title": "シーン装飾",
+      "pack": {
+        "auto": "自動",
+        "none": "なし",
+        "maquette-people": "マキエット人物",
+        "datacenter": "データセンター",
+        "greenery": "緑化",
+        "canadiana": "カナディアナ"
+      },
+      "density": {
+        "sparse": "疎ら",
+        "normal": "通常",
+        "rich": "豊富"
+      },
+      "shuffle": "ランダム配置",
+      "densityLabel": "密度",
+      "boardLabel": "トレイ",
+      "board": {
+        "default": "自動",
+        "paper-grid": "グリッド用紙",
+        "wood": "木製",
+        "museum": "ミュージアムホワイト",
+        "clay": "クレイ"
+      },
+      "bgLabel": "背景",
+      "bg": {
+        "default": "自動",
+        "sky": "スカイ",
+        "workbench": "ワークベンチ",
+        "city": "シティ",
+        "studio": "スタジオ",
+        "void": "ヴォイド"
+      }
+    }
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "dataViewsB": {
+    "table": {
+      "headers": {
+        "objectName": "Objektname",
+        "apps": "Apps",
+        "stores": "Stores",
+        "components": "Komponenten",
+        "connections": "Verbindungen",
+        "inDiagrams": "In Diagrammen",
+        "domain": "Domäne"
+      },
+      "inlineAdd": {
+        "app": "Anwendung",
+        "store": "Datenspeicher",
+        "component": "Komponente"
+      },
+      "rowMenu": {
+        "duplicate": "Duplizieren",
+        "add": {
+          "app": "App hinzufügen",
+          "store": "Speicher hinzufügen",
+          "component": "Komponente hinzufügen"
+        }
+      },
+      "dropHint": "Zu einem kompatiblen Objekt bewegen",
+      "rootDropHint": "Hier ablegen, um zum Wurzelobjekt zu gelangen",
+      "externalUsage_one": "Extern in {{external}} von {{count}} Diagramm",
+      "externalUsage_other": "Extern in {{external}} von {{count}} Diagrammen",
+      "externalUsageHint": "Standardbereich: {{scope}}. Jedes Diagramm bestimmt seinen eigenen Bereich: zunächst der übergeordnete Bereich, dann die C4-Grenze (außerhalb des Diagrammfokus ist extern), schließlich dieser Standardbereich."
+    },
+    "view": {
+      "searchPlaceholder": "Objekte suchen",
+      "addObject": "Objekt hinzufügen",
+      "types": {
+        "actor": "Akteur",
+        "system": "System",
+        "app": "Anwendung",
+        "store": "Datenspeicher",
+        "component": "Komponente",
+        "group": "Gruppe"
+      },
+      "filters": {
+        "type": "Typ",
+        "scope": "Standardbereich",
+        "scopeOnDiagrams": "Bereich in Diagrammen",
+        "externalOnSomeDiagram": "Extern in einigen Diagrammen",
+        "status": "Status",
+        "tags": "Tags",
+        "technology": "Technologie",
+        "teams": "Teams",
+        "catalogOffline": "Offline-Katalog",
+        "noTechnologies": "Keine auswählbare Technologie verfügbar",
+        "domain": "Domäne",
+        "clearAll": "Alle Filter löschen"
+      },
+      "scope": {
+        "internal": "Intern",
+        "external": "Extern"
+      },
+      "status": {
+        "live": "In Betrieb",
+        "draft": "Entwurf",
+        "down": "Außer Betrieb",
+        "unstable": "Instabil"
+      },
+      "addMenu": {
+        "title": "Zum Modell hinzufügen"
+      },
+      "footer": {
+        "totalObjects": "Objekte insgesamt",
+        "groups": "Gruppen"
+      }
+    },
+    "diagrams": {
+      "searchPlaceholder": "Diagramme suchen",
+      "newDiagram": "Neues Diagramm",
+      "loading": "Wird geladen…",
+      "loadMore": "Mehr laden",
+      "loadFailed": "Diagramme konnten nicht geladen werden",
+      "partialOffline": "Teilliste – offline. Zeigt die auf diesem Gerät verfügbaren Diagramme an.",
+      "empty": "Keine Diagramme gefunden",
+      "copySuffix": "{{name}} (Kopie)",
+      "duplicateFailed": "„{{name}}“ konnte nicht dupliziert werden – die Positionierung der Formen ist hier nicht verfügbar. Öffnen Sie das Diagramm einmal und versuchen Sie es erneut.",
+      "levels": {
+        "level1": "Level 1",
+        "level2": "Level 2",
+        "level3": "Level 3"
+      },
+      "filters": {
+        "c4Level": "C4-Level",
+        "domain": "Domäne"
+      },
+      "createMenu": {
+        "blankTitle": "Leeres Diagramm",
+        "blankSubtitle": "Starten Sie mit einem leeren Arbeitsbereich",
+        "importTitle": "Diagramme importieren…",
+        "importSubtitle": "Von Structurizr DSL und mehr"
+      },
+      "rightPanel": {
+        "title": "Diagramm",
+        "c4TypeDiagram": "C4 · {{type}}-Diagramm",
+        "level": "Level",
+        "objects": "Objekte",
+        "connections": "Verbindungen",
+        "domain": "Domäne",
+        "openInEditor": "Im Editor öffnen"
+      },
+      "footer": {
+        "diagrams": "Diagramme"
+      },
+      "card": {
+        "objectCount": "{{count}} Objekt",
+        "objectCount_other": "{{count}} Objekte",
+        "menu": {
+          "label": "Aktionen für {{name}}",
+          "openDiagram": "Diagramm öffnen",
+          "rename": "Umbenennen",
+          "duplicate": "Duplizieren",
+          "duplicating": "Duplizieren…"
+        }
+      }
+    }
+  }
+}

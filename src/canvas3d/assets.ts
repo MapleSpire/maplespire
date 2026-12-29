@@ -162,7 +162,7 @@ export function loadThemeAsset(
   const inflight = pending.get(key)
   if (inflight) return inflight
 
-  const p: Promise<CacheEntry | null> = (async () => {
+  const decoded: Promise<CacheEntry | null> = (async () => {
     try {
       if (!decl.dataUri.startsWith('data:') || dataUriBytes(decl.dataUri) > ASSET_LIMITS.perAssetBytes) return null
       if (decl.kind === 'texture') {
@@ -190,12 +190,19 @@ export function loadThemeAsset(
     }
   })()
 
-  pending.set(key, p)
-  void p.then((entry) => {
+  const load: Promise<CacheEntry | null> = decoded.then((entry) => {
+    // Changing the manifest retires pending decodes. A new load can already
+    // own this key when the old image or mesh finally arrives.
+    if (pending.get(key) !== load) {
+      if (entry) disposeAsset(entry)
+      return null
+    }
     cache.set(key, entry)
     pending.delete(key)
+    return entry
   })
-  return p
+  pending.set(key, load)
+  return load
 }
 
 function loadTextureAsset(dataUri: string): Promise<THREE.Texture | null> {
@@ -222,18 +229,20 @@ export function getLoadedAsset(themeId: string, assetId: string): CacheEntry | n
   return cache.get(cacheKey(themeId, assetId))
 }
 
-/** Drop every decoded asset (skin change / scene teardown). */
+function disposeAsset(entry: CacheEntry) {
+  entry.texture?.dispose()
+  entry.object?.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (mesh.geometry) mesh.geometry.dispose()
+    const mat = mesh.material as THREE.Material | THREE.Material[] | undefined
+    if (Array.isArray(mat)) mat.forEach((m) => m.dispose())
+    else if (mat) mat.dispose()
+  })
+}
+
+/** Retire pending loads and release decoded assets on revision change or scene teardown. */
 export function disposeThemeAssets(): void {
-  for (const entry of cache.values()) {
-    if (!entry) continue
-    entry.texture?.dispose()
-    entry.object?.traverse((o) => {
-      const mesh = o as THREE.Mesh
-      if (mesh.geometry) mesh.geometry.dispose()
-      const mat = mesh.material as THREE.Material | THREE.Material[] | undefined
-      if (Array.isArray(mat)) mat.forEach((m) => m.dispose())
-      else if (mat) mat.dispose()
-    })
-  }
+  pending.clear()
+  for (const entry of cache.values()) if (entry) disposeAsset(entry)
   cache.clear()
 }

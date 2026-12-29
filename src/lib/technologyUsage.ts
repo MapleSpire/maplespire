@@ -152,6 +152,15 @@ export function isSeededTechnologyName(name: string): boolean {
   return SEEDED_NAMES_LOWER.has(name.trim().toLowerCase())
 }
 
+/** Older demo and import snapshots used the public starter ids without
+ * copying logo paths. Require the exact starter identity before using its art. */
+export function isLegacySeedWithoutLogo(usage: TechnologyUsage): boolean {
+  const { name, iconLightPath, iconDarkPath } = usage.snapshot
+  return usage.catalogRevision === 2 && !iconLightPath && !iconDarkPath
+    && Object.hasOwn(SEEDED_TECHNOLOGY_IDS, name)
+    && SEEDED_TECHNOLOGY_IDS[name] === usage.technologyId
+}
+
 export function seededTechnologyId(name: string): string {
   const seeded = SEEDED_TECHNOLOGY_IDS[name]
   if (seeded) return seeded

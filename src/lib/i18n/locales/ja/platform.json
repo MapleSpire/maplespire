@@ -1,0 +1,409 @@
+{
+  "platform": {
+    "impersonationBanner": {
+      "viewingAs": "{{email}}として表示中 – 読み取り専用",
+      "thisUser": "このユーザー",
+      "exiting": "終了中…",
+      "exit": "終了",
+      "exitFailed": "アイデンティティの終了に失敗しました"
+    },
+    "shell": {
+      "title": "プラットフォーム",
+      "subtitle": "すべての組織",
+      "badge": "プラットフォーム",
+      "footer": "プラットフォーム管理コンソール・オペレーター、組織間アクセス",
+      "loadFailed": "プラットフォームコンソールの読み込みに失敗しました",
+      "loadingConsole": "プラットフォームコンソールを読み込んでいます…",
+      "nav": {
+        "overview": "概要",
+        "organizations": "組織",
+        "users": "ユーザー",
+        "technologies": "技術",
+        "settings": "設定",
+        "access": "アクセス権",
+        "audit": "監査",
+        "accessDebug": "アクセス診断",
+        "referenceIntegrity": "参照整合性",
+        "workspaceRegimes": "ワークスペースの動作モード"
+      },
+      "forbidden": {
+        "title": "プラットフォーム管理者のアクセスが必要です",
+        "description": "サインインしていますが、プラットフォーム管理者ではありません。このコンソールはすべての組織で動作します。プラットフォーム管理者にアクセス権限を付与してもらってください。",
+        "backToApp": "アプリに戻る"
+      },
+      "errorScreen": {
+        "title": "プラットフォームコンソールの読み込みに失敗しました",
+        "retry": "再試行"
+      }
+    },
+    "overview": {
+      "title": "概要",
+      "subtitle": "組織間のカウンターとリアルタイムアクティビティ",
+      "loadFailed": "概要情報の読み込みに失敗しました",
+      "loadImpersonationsFailed": "アイデンティティの読み込みに失敗しました",
+      "stats": {
+        "organizations": "組織",
+        "users": "ユーザー",
+        "landscapes": "ランドスケープ",
+        "versions": "バージョン",
+        "liveConnections": "ライブ接続"
+      },
+      "activeImpersonations": {
+        "title": "アクティブな「ビューとして表示」セッション",
+        "subtitle": "すべての組織における進行中の「ビューとして表示」セッション",
+        "viewingAs": "ビューとして表示",
+        "started": "開始時刻：{{time}}",
+        "forceStop": "強制停止",
+        "forceStopHint": "強制停止によりセッション記録が終了します。対象の impersonation クッキーは自動的に無効化されます（最大 60 分）。",
+        "empty": {
+          "title": "アクティブな「ビューとして表示」セッションはありません",
+          "description": "ユーザー → Impersonate から開始されたセッションがここに表示されます。"
+        }
+      }
+    },
+    "technologies": {
+      "title": "技術",
+      "subtitle": "公開カタログを管理し、公開前に組織またはプラットフォームの提出物をレビューします。",
+      "governanceBadge": "公開カタログのガバナンス",
+      "pending": "レビュー待ち",
+      "loadFailed": "テクノロジーのレビューを読み込めませんでした",
+      "loadingMore": "読み込み中…",
+      "loadMore": "さらに読み込む",
+      "selectedCount": "{{count}} 件選択中",
+      "selectLoadedReviews": "読み込まれた有効なレビューを選択",
+      "selectReview": "{{name}} を選択",
+      "publishSelected": "選択したレビューを公開",
+      "clearSelection": "クリア",
+      "bulkPublishFailed": "{{count}} 件のレビューが公開できませんでした。選択状態は維持されます。",
+      "review": "レビュー",
+      "emptyTitle": "レビュー待ちのテクノロジーはありません",
+      "emptyDescription": "組織の提出物は、内部承認後にここに表示されます。",
+      "uncategorized": "未分類",
+      "reviewTitle": "{{name}} のレビュー",
+      "noDescription": "説明が提供されていません",
+      "category": "カテゴリー",
+      "role": "デフォルトの役割",
+      "shapes": "推奨図形",
+      "publisher": "出版社",
+      "lightPreview": "ライトプレビュー",
+      "darkPreview": "ダークプレビュー",
+      "publishTitle": "新しいテクノロジーとして公開",
+      "publishDescription": "新しい承認済み公開アイデンティティを作成し、提出されたプライベートアイデンティティをそれへリダイレクトします。",
+      "publish": "承認して公開",
+      "mergeTitle": "既存のテクノロジーと統合",
+      "mergePlaceholder": "公開テクノロジー ID",
+      "merge": "提出物の統合",
+      "compareFields": "フィールドを比較",
+      "mergeSameTechnology": "テクノロジーは自身と統合できません",
+      "mergeComparator": "フィールドごとの統合",
+      "mergeComparatorDescription": "標準レコード {{public}} と提案 {{proposal}} を比較します。この決定により監査済みの新しい公開版が作成されます。",
+      "mergeAndCreateRevision": "統合してバージョンを作成",
+      "field": "フィールド",
+      "publicValue": "公開価値",
+      "proposalValue": "提案価値",
+      "decision": "決定",
+      "mergeChoices": {
+        "keep_public": "公開を維持",
+        "take_proposal": "提案を採用",
+        "edit": "編集"
+      },
+      "mergeFields": {
+        "name": "名前",
+        "description": "説明",
+        "websiteUrl": "ウェブサイト",
+        "documentationUrl": "ドキュメント",
+        "aliases": "エイリアス",
+        "category": "カテゴリー",
+        "iconLightPath": "ライトアイコン",
+        "iconDarkPath": "ダークアイコン",
+        "recommendedShapeTypes": "推奨形状",
+        "defaultRole": "デフォルトロール"
+      },
+      "feedbackTitle": "組織に戻る",
+      "reasonPlaceholder": "必要な変更や拒否の理由を入力",
+      "requestChanges": "変更を要請",
+      "reject": "却下",
+      "actionFailed": "レビュー決定の適用に失敗しました",
+      "catalogTab": "公開カタログ",
+      "reviewsTab": "レビュー待ちリスト",
+      "catalogSearch": "公開カタログを検索",
+      "reviewStatus": "レビューステータス",
+      "allStatuses": "すべてのステータス",
+      "addPublic": "公開技術を追加",
+      "catalogEmpty": "公開技術が見つかりません",
+      "catalogEmptyDescription": "別の検索を試すか、公開下書きを作成してください",
+      "submitReview": "レビューを申請",
+      "awaitingReviewer": "他の管理者が対応中",
+      "newRevision": "新しいバージョン",
+      "createRevision": "リビジョンを作成",
+      "createDraft": "公開下書きを作成",
+      "searchBeforeCreate": "公開カタログを検索",
+      "catalogIconHint": "共有アイコンカタログから、ライトとダークの固定アートワークを選択してください",
+      "iconOrgRequiredTitle": "アップロードには組織コンテキストが必要です",
+      "iconOrgRequiredDescription": "管理されたライトとダークアイコンアセットをアップロードする前に、このプラットフォーム管理者セッションで組織コンテキストを選択してください",
+      "aiDescription": "名前とすべての空でないフィールドをコンテキストとして使用します。空のフィールドは自動的に補完され、既存値への提案変更はレビュー可能です",
+      "aiResearching": "調査中…",
+      "aiOrgRequired": "AI アシスタンスには、組織に割り当てられたプラットフォーム管理者セッションが必要です",
+      "aiNotConfiguredDescription": "公開技術メタデータを調査する前に、現在の組織向けに AI アシスタンスを設定してください",
+      "applyAiImprovements": "提案された{{count}}件の改善を適用",
+      "aiImprovementHint": "既存値は自動的に上書きされません。提案された変更を適用する前にレビューしてください",
+      "matchesFound": "公開カタログの一致候補",
+      "noMatchesFound": "公開カタログに一致する候補はありません",
+      "otherReviewerRequired": "別のプラットフォーム管理者によるレビュー決定が必要です。",
+      "platformPublishDescription": "この公開版を承認し、組織に利用可能にします。",
+      "columns": {
+        "technology": "技術",
+        "organization": "組織",
+        "guidance": "ガバナンスガイダンス",
+        "action": "操作"
+      }
+    },
+    "orgs": {
+      "title": "組織",
+      "subtitle": "プラットフォーム上のすべての組織",
+      "createOrg": "組織の作成",
+      "searchPlaceholder": "名前やスラッグで検索…",
+      "loadFailed": "組織の読み込みに失敗しました",
+      "loadMoreFailed": "組織の追加読み込みに失敗しました",
+      "loadingMore": "読み込み中…",
+      "loadMore": "さらに読み込む",
+      "statusActive": "有効",
+      "statusSuspended": "停止中",
+      "suspend": "一時停止",
+      "unsuspend": "一時停止解除",
+      "empty": {
+        "title": "組織が見つかりません",
+        "tryDifferentSearch": "別の検索を試してください。",
+        "createFirst": "最初の組織を作成して開始します。"
+      },
+      "columns": {
+        "organization": "組織",
+        "status": "ステータス",
+        "members": "メンバー",
+        "created": "作成済み"
+      },
+      "create": {
+        "title": "組織を作成",
+        "name": "名前",
+        "slug": "スラッグ",
+        "slugHint": "小文字のアルファベット、数字、ハイフンのみ — URL の一部となり、後で変更できません。",
+        "slugInvalid": "小文字のアルファベット、数字、単一のハイフンのみ使用可能です。",
+        "slugTaken": "そのスラッグは既に使用されています。別のスラッグを試してください。",
+        "createFailed": "組織の作成に失敗しました",
+        "creating": "作成中…",
+        "submit": "組織を作成"
+      },
+      "suspendModal": {
+        "suspendTitle": "組織の一時停止",
+        "unsuspendTitle": "組織の再開",
+        "suspendDescription": "<strong>{{name}}</strong> を一時停止すると、この組織内のすべてのライブセッションが即座に中断され、一時停止解除まですべてのサインインがブロックされます。メンバーは「組織が一時停止中」というメッセージが表示されます。",
+        "unsuspendDescription": "<strong>{{name}}</strong> のアクセスを復元します。これにより、メンバーは再びサインインできるようになります。",
+        "suspendFailed": "組織の一時停止に失敗しました",
+        "unsuspendFailed": "組織の一時停止解除に失敗しました"
+      }
+    },
+    "users": {
+      "title": "ユーザー",
+      "subtitle": "プラットフォーム上のすべての組織にわたるすべてのユーザーアカウントです。",
+      "searchPlaceholder": "名前またはメールアドレスで検索…",
+      "loadFailed": "ユーザーの読み込みに失敗しました",
+      "loadMoreFailed": "ユーザーの追加読み込みに失敗しました",
+      "loadingMore": "読み込み中…",
+      "loadMore": "さらに読み込む",
+      "startImpersonationFailed": "偽装の開始に失敗しました",
+      "platformAdminBadge": "プラットフォーム管理者",
+      "statusActive": "アクティブ",
+      "statusDeactivated": "非アクティブ",
+      "viewAsThisUser": "このユーザーとして表示",
+      "starting": "開始中…",
+      "impersonate": "偽装",
+      "deactivate": "非アクティブ化",
+      "reactivate": "再アクティブ化",
+      "revokePlatformAdmin": "プラットフォーム管理者権限の取り消し",
+      "grantPlatformAdmin": "プラットフォーム管理者権限の付与",
+      "empty": {
+        "title": "ユーザーが見つかりません",
+        "tryDifferentSearch": "別の検索条件を試してください",
+        "willAppear": "ユーザーがログインすると、こちらに表示されます"
+      },
+      "columns": {
+        "user": "ユーザー",
+        "status": "ステータス",
+        "organizations": "組織"
+      },
+      "deactivateModal": {
+        "deactivateTitle": "ユーザーの非アクティブ化",
+        "reactivateTitle": "ユーザーの再アクティブ化",
+        "deactivateDescription": "<strong>{{email}}</strong> の非アクティブ化は、すべての組織でログアウトし、さらにログインをブロックします。",
+        "reactivateDescription": "<strong>{{email}}</strong> のログインアクセスを復元します。",
+        "deactivateFailed": "ユーザーの非アクティブ化に失敗しました",
+        "reactivateFailed": "ユーザーの再アクティブ化に失敗しました"
+      },
+      "adminModal": {
+        "grantTitle": "プラットフォーム管理者権限の付与",
+        "revokeTitle": "プラットフォーム管理者権限の取り消し",
+        "grantDescription": "<strong>{{email}}</strong> は完全なオペレーターアクセス権を取得します。すべての組織、すべてのユーザー、偽装機能、およびプラットフォームレベルの設定にアクセスできます。",
+        "revokeDescription": "<strong>{{email}}</strong> はオペレーターアクセス権を失います。通常の組織メンバーシップは維持されます。",
+        "grant": "付与",
+        "revoke": "取り消す",
+        "grantFailed": "プラットフォーム管理者権限の付与に失敗しました",
+        "revokeFailed": "プラットフォーム管理者権限の取り消しに失敗しました",
+        "lastPlatformAdmin": "これが最後のプラットフォーム管理者です。取り消す前に、他の人に管理者権限を付与してください。"
+      }
+    },
+    "access": {
+      "title": "アクセス権",
+      "subtitle": "組織別にフィルタリングされた組織管理者権限マトリックスです。確認・編集する組織を選択してください。",
+      "loadFailed": "組織の読み込みに失敗しました",
+      "organization": "組織",
+      "selectOrganization": "組織を選択してください…",
+      "suspended": "停止中",
+      "empty": {
+        "title": "組織がありません",
+        "description": "まず「組織」の下に新しい組織を作成してください。"
+      }
+    },
+    "settings": {
+      "title": "設定",
+      "subtitle": "すべてのプラットフォーム管理者向けのグローバルガバナンス動作を設定します。",
+      "loadFailed": "プラットフォーム設定の読み込みに失敗しました",
+      "saveFailed": "プラットフォーム設定の保存に失敗しました",
+      "saving": "保存中…",
+      "activeAdmins": "アクティブなプラットフォーム管理者：{{count}} 人",
+      "governance": {
+        "title": "ガバナンス",
+        "description": "プラットフォームレベルのレビューおよび承認ワークフローの制御。"
+      },
+      "independentReview": {
+        "title": "独立した技術レビューを必須にする",
+        "description": "有効にすると、公開技術改訂を作成または提出した管理者は、その改訂に対して承認、拒否、または変更要求を行うことができません。",
+        "soleAdminTitle": "独立したレビューはスキップされます",
+        "soleAdminDescription": "アクティブなプラットフォーム管理者が 1 人だけです。別のアクティブな管理者が追加されるまで、この管理者は独自に公開技術レビューを決定できます。",
+        "effectiveTitle": "独立したレビューが有効です",
+        "effectiveDescription": "他の管理者によって作成または提出された公開技術レビューは、別のプラットフォーム管理者によって決定されます。",
+        "disabledTitle": "プラットフォームポリシーにより自己レビューが許可されています",
+        "disabledDescription": "どのプラットフォーム管理者も、自分が作成または提出した公開技術レビューを含め、すべての公開技術レビューを決定できます。"
+      }
+    },
+    "audit": {
+      "title": "監査",
+      "subtitle": "すべての組織における変更とプラットフォームレベルのイベント。",
+      "filterByOrgId": "組織 ID でフィルタリング…",
+      "filterByAction": "アクションでフィルタリング…",
+      "loadFailed": "監査ログの読み込みに失敗しました",
+      "loadMoreFailed": "追加のエントリの読み込みに失敗しました",
+      "loadingMore": "読み込み中…",
+      "loadMore": "さらに読み込む",
+      "by": "{{who}} による",
+      "empty": {
+        "title": "監査エントリが見つかりません",
+        "description": "フィルターをクリアするか、アクティビティが発生した後に再度確認してください。"
+      },
+      "columns": {
+        "when": "時刻",
+        "action": "操作",
+        "target": "対象",
+        "actor": "アクター",
+        "org": "組織"
+      }
+    },
+    "debug": {
+      "title": "アクセス診断",
+      "subtitle": "ユーザーがスコープで実行できる操作と理由（RLS 決定トレース、組織間）を確認します。",
+      "user": "ユーザー",
+      "searchPlaceholder": "名前またはメールアドレスで検索…",
+      "scopeId": "スコープ ID",
+      "scopeIdPlaceholder": "スコープ ID（ランドスケープ / バージョン / ドメイン）…",
+      "running": "実行中…",
+      "run": "実行",
+      "runFailed": "アクセスデバッグの実行に失敗しました",
+      "result": "結果",
+      "edit": "編集",
+      "view": "表示",
+      "noAccess": "アクセス不可",
+      "for": "{{email}} について",
+      "via": "{{via}} 経由",
+      "grantedAtScope": "スコープ {{scopeId}} で承認済み",
+      "rawResponse": "生応答"
+    },
+    "referenceIntegrity": {
+      "title": "参照整合性",
+      "description": "対象が存在しないクロスエンティティ参照。スキャンは読み取り専用で、修復はオプトイン方式（デフォルトはドライラン）であり、常に 1 つのワークスペースに限定されます。",
+      "landscapeId": "ランドスケープ ID",
+      "versionId": "バージョン ID",
+      "allWorkspaces": "すべてのワークスペース",
+      "scan": "スキャン",
+      "scanFailed": "スキャンに失敗しました。",
+      "repairFailed": "修復に失敗しました。",
+      "walkDocuments": "Automerge ドキュメントも確認",
+      "walkDocumentsHint": "ダイアグラムごとに 1 つのドキュメントを開きます。やや遅くなりますが、グループの親要素、レイアウトキー、フローステップ参照を確認する唯一の方法です。",
+      "walkDocumentsNeedsWorkspace": "ランドスケープとバージョンが必要です。ウォークはワークスペース単位で実行されます。",
+      "columns": {
+        "severity": "深刻度",
+        "reference": "参照",
+        "source": "ソース",
+        "target": "ターゲット"
+      },
+      "severity": {
+        "dangling": "参照先なし",
+        "orphaned": "親要素なし",
+        "unreadable": "読み取り不可",
+        "expected": "デザイン上の理由によるもの"
+      },
+      "empty": {
+        "title": "ダングリング参照は見つかりませんでした",
+        "description": "このスキャンで確認できるすべての参照は解決済みです。確認されなかった項目については、下のカバレッジノートをご覧ください。"
+      },
+      "coverage": {
+        "title": "このスキャンで確認されなかった項目",
+        "unchecked": "意図的にチェックしない項目：{{kinds}}。スキンはサーバーが解決できないクライアントプラグインであり、コメントは図形ドキュメント内部に存在するため、ダングリング状態になることはありません。",
+        "documentsNotWalked": "Automerge ドキュメントはウォークされていないため、グループの親要素、レイアウトキー、フローステップ参照は確認されていません。",
+        "diagramsSkipped": "ウォークの上限に達したため、{{count}} 件の図形ドキュメントが開けませんでした。",
+        "truncated": "結果は上限により切り詰められたため、これらの数値は下限値です。"
+      },
+      "repair": {
+        "title": "修正",
+        "dryRun": "シミュレーション",
+        "apply": "{{count}} 件の修正を適用します",
+        "description": "試行では変更内容が報告され、実際の書き込みは行われません。適用は、サーバーが安全と判断した発見事項に対してのみ提供されます。",
+        "needsWorkspace": "修復するランドスケープとバージョンを指定してください。一度に修復できるのは 1 つのワークスペースだけです。",
+        "wouldRepair": "{{count}} 件の発見事項を修正します。",
+        "applied": "{{count}} 件の発見事項を修正しました。",
+        "declinedNoReason": "サーバーがリクエストを拒否しました"
+      }
+    },
+    "workspaceRegimes": {
+      "title": "ワークスペースの動作モード",
+      "description": "各ワークスペースの動作モード（標準またはエンタープライズのサマリーモード）と、読み取りモデルから取得した規模を表示します。標準モードの実測値が目標値を超えた規模を上回ると、サマリーモードへの切り替えを推奨し、根拠となる測定結果を表示します。",
+      "thresholdsTitle": "推奨のしきい値と根拠となる実測値",
+      "neverApplied": "推奨事項が自動で適用されることはありません。モードを切り替えるとクライアントが起動時に受け取るデータが変わるため、切り替えは運用担当者が判断します。表示されたコマンドではレポートのみが生成されます。切り替えるには --apply を追加してください。",
+      "loadFailed": "ワークスペースの動作モードを読み込めませんでした",
+      "empty": "ワークスペースがありません",
+      "recommendedCount_one": "しきい値を超えたワークスペース：{{count}} 件",
+      "recommendedCount_other": "しきい値を超えたワークスペース：{{count}} 件",
+      "truncated": "リストは最大のワークスペースまで切り詰められています。",
+      "columns": {
+        "workspace": "ワークスペース",
+        "regime": "動作モード",
+        "diagrams": "ダイアグラム",
+        "objects": "オブジェクト",
+        "recommendation": "推奨事項"
+      },
+      "regime": {
+        "ordinary": "標準",
+        "summary": "エンタープライズ（サマリー）"
+      },
+      "metric": {
+        "diagrams": "ダイアグラム",
+        "objects": "オブジェクト"
+      },
+      "kind": {
+        "already-summary": "エンタープライズに切り替え済み",
+        "unmeasured": "未測定（読み取りモデルの統計情報なし）",
+        "none": "なし — すべての閾値を下回る場合",
+        "recommend-promotion": "エンタープライズモードへの移行を推奨"
+      },
+      "reason": "{{value}} {{metric}} ≥ {{threshold}}"
+    }
+  }
+}

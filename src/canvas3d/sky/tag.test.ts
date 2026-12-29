@@ -27,7 +27,7 @@ describe('SkyTag', () => {
 
   it('writes the note as text, never as markup', () => {
     const tag = new SkyTag(document.body)
-    tag.show({ theme: 0, name: '<img src=x>', type: '[App: Go]', links: ['→ API'] }, () => ({ x: 0, y: 0, z: 0 }))
+    tag.show({ theme: 'daylight', name: '<img src=x>', type: '[App: Go]', links: ['→ API'] }, () => ({ x: 0, y: 0, z: 0 }))
     expect(root().querySelector('img')).toBeNull()
     expect(root().textContent).toBe('<img src=x>[App: Go]→ API')
     expect(root().dataset.shown).toBe('true')
@@ -35,7 +35,7 @@ describe('SkyTag', () => {
 
   it('counts the links it leaves out', () => {
     const tag = new SkyTag(document.body)
-    tag.show({ theme: 0, name: 'API', type: '', links: ['a', 'b', 'c', 'd', 'e', 'f'] }, () => null)
+    tag.show({ theme: 'daylight', name: 'API', type: '', links: ['a', 'b', 'c', 'd', 'e', 'f'] }, () => null)
     expect(root().textContent).toContain('+2')
     expect(root().textContent).not.toContain('e')
   })
@@ -43,7 +43,7 @@ describe('SkyTag', () => {
   it('follows its shape and unfolds inside the view near the edges', () => {
     const tag = new SkyTag(document.body)
     const at = { x: 0, y: 0, z: 0 }
-    tag.show({ theme: 0, name: 'API', type: '', links: [] }, () => at)
+    tag.show({ theme: 'daylight', name: 'API', type: '', links: [] }, () => at)
     tag.follow(camera, view)
     expect(root().style.transform).toBe('translate3d(500.0px,300.0px,0)')
     expect(root().hasAttribute('data-left') || root().hasAttribute('data-below')).toBe(false)
@@ -59,15 +59,15 @@ describe('SkyTag', () => {
 
   it('is lettered like its theme', () => {
     const tag = new SkyTag(document.body)
-    for (const theme of [0, 1, 2] as const) {
+    for (const [theme, id] of [['retro', 2], ['atlas', 4], ['daylight', 0], ['sketch', 3], ['neon', 1]] as const) {
       tag.show({ theme, name: 'API', type: '', links: [] }, () => null)
-      expect(root().dataset.lettering).toBe(String(theme))
+      expect(root().dataset.lettering).toBe(String(id))
     }
   })
 
   it('leaves nothing behind', () => {
     const tag = new SkyTag(document.body)
-    tag.show({ theme: 0, name: 'API', type: '', links: [] }, () => null)
+    tag.show({ theme: 'daylight', name: 'API', type: '', links: [] }, () => null)
     tag.hide()
     expect(root().dataset.shown).toBe('false')
     tag.dispose()

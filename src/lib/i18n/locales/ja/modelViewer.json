@@ -1,0 +1,105 @@
+{
+  "modelViewer": {
+    "breadcrumb": {
+      "root": "ランドスケープ",
+      "level": {
+        "context": "コンテキスト",
+        "container": "コンテナ",
+        "component": "コンポーネント"
+      },
+      "objects": "オブジェクト",
+      "connections": "接続"
+    },
+    "searchPlaceholder": "オブジェクトを検索",
+    "filterDomain": "ドメイン",
+    "boundary": {
+      "back": "戻る",
+      "backTo": "{{level}} へ戻る"
+    },
+    "tile": {
+      "openLower": "下位レベルを開く",
+      "external": "ext"
+    },
+    "zoom": {
+      "in": "拡大",
+      "out": "縮小",
+      "fit": "表示に合わせる"
+    },
+    "view": {
+      "button": "表示",
+      "connections": "接続",
+      "routing": "ルーティング",
+      "routingCurved": "曲線",
+      "routingOrthogonal": "直角",
+      "routingStraight": "直線",
+      "layout": "レイアウト",
+      "density": "密度",
+      "densityComfortable": "広め",
+      "densityCompact": "コンパクト",
+      "descriptions": "説明",
+      "on": "オン",
+      "off": "オフ",
+      "emptyObjects": "空のオブジェクト",
+      "show": "表示",
+      "hide": "非表示",
+      "motion": "モーション",
+      "zoomSpeed": "ズーム速度"
+    },
+    "mode": {
+      "flat": "2D",
+      "board": "3D"
+    },
+    "panel": {
+      "objectTitle": "オブジェクト",
+      "connectionTitle": "接続",
+      "viewOnly": "閲覧のみ",
+      "tabDetails": "詳細",
+      "tabConnections": "接続数 · {{count}}",
+      "type": "種類",
+      "scope": "デフォルトスコープ",
+      "status": "ステータス",
+      "belongsTo": "属する組織",
+      "domain": "ドメイン",
+      "noDomain": "ドメインなし",
+      "connectionsRow": "接続",
+      "connectionsCount": "{{count}} 接続",
+      "inDiagramsRow": "ダイアグラム内で",
+      "diagramsCount": "{{count}} ダイアグラム",
+      "technology": "技術",
+      "tags": "タグ",
+      "links": "リンク",
+      "openLower": "下位レベルを開く",
+      "editInModelObjects": "モデルオブジェクトで開いて編集する",
+      "editInConnections": "モデル接続で開いて編集する",
+      "outgoing": "外出中 · {{count}}",
+      "incoming": "入ってくる接続 · {{count}}",
+      "noConnections": "接続なし",
+      "flow": "フロー",
+      "direct": "直接の接続",
+      "directMany": "直接の接続 · {{count}}",
+      "directFallback": "このレベルでの直接的な関係",
+      "lower": "より低い接続",
+      "lowerCount": "より低い接続 · {{count}}",
+      "noLower": "下位の接続がない – これは最も深いレベルです。",
+      "lowerTruncated": "大きなサブツリー – この集約は不完全かもしれません。",
+      "inDiagrams": "ダイアグラム内では · {{count}}",
+      "notInDiagrams": "現在のダイアグラムには表示されていません。"
+    },
+    "footer": {
+      "objects": "オブジェクト",
+      "connections": "接続",
+      "level": "レベル"
+    },
+    "window": {
+      "loadMore": "次のウィンドウを開く",
+      "loadingMore": "読み込み中…",
+      "objectsLimited": "{{visible}} 個のオブジェクトを表示しています（計 {{total}} 個）。検索またはフィルタリングで絞り込んでください。",
+      "connectionsLimited": "可視化された接続は、レンダリング性能を考慮して制限されています。さらに詳細を見るにはレベルを調整してください。",
+      "offlinePartial": "オフラインでの作業のみ可能です。完全な結果を得るには、このバージョンをオフラインで利用可能にしてください。"
+    },
+    "empty": {
+      "title": "まだ探索するべきものはありません",
+      "body": "このランドスケープにはオブジェクトがありません。モデルオブジェクトを追加するか、ダイアグラム上に描画してください。"
+    }
+  }
+}

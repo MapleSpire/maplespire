@@ -1,0 +1,170 @@
+{
+  "shareExport": {
+    "manage": {
+      "back": "Volver",
+      "empty": "Aún no hay enlaces para compartir.",
+      "pinned": "Fijado",
+      "pinnedWithLabel": "Fijado · {{label}}",
+      "latest": "La más actual",
+      "viewCount": "{{count}} vistas",
+      "enableLink": "Habilitar enlace",
+      "revokeLink": "Revocar enlace",
+      "editSettings": "Editar configuraciones de enlace",
+      "noPermission": "No tiene permiso para modificar este enlace.",
+      "somethingWentWrong": "Algo salió mal."
+    },
+    "embedGrid": {
+      "title": "Incrustar en",
+      "embedInTarget": "Incrustar en {{name}}",
+      "previewAriaLabel": "Vista previa del diagrama incrustado de solo lectura"
+    },
+    "embedInstructions": {
+      "liveReadOnly": "En vivo y de solo lectura",
+      "embedLink": "Enlace para incrustación",
+      "copy": "Copiar",
+      "copied": "¡Copiado!",
+      "copyIframeSnippet": "Copiar fragmento de iframe",
+      "iframeSnippetCopied": "¡Fragmento de iframe copiado!"
+    },
+    "embedTargets": {
+      "confluence": {
+        "tagline": "Páginas de Atlassian",
+        "step1": "Edita la página de Confluence.",
+        "step2": "Escribe /iframe (o agrega el macro Iframe).",
+        "step3": "Pega el enlace de incrustación y actualiza la página."
+      },
+      "notion": {
+        "tagline": "Documentación y wikis",
+        "step1": "Abra su página de Notion.",
+        "step2": "Pegue el enlace y seleccione «Crear contenido integrado».",
+        "step3": "Arrastre para ajustar el tamaño del bloque del diagrama."
+      },
+      "miro": {
+        "tagline": "Pizarras",
+        "step1": "Abra el panel de aplicaciones en su pizarra.",
+        "step2": "Agregue la aplicación Iframe/Embed.",
+        "step3": "Pegue el enlace de integración para colocarlo allí."
+      },
+      "sharepoint": {
+        "tagline": "Microsoft 365",
+        "step1": "Edite la página de SharePoint.",
+        "step2": "Agregue el componente web Contenido integrado.",
+        "step3": "Pegue el fragmento de código del iframe y publique."
+      },
+      "iframe": {
+        "tagline": "En cualquier lugar donde funcionen los iframes",
+        "step1": "Copie el fragmento de código del iframe a continuación.",
+        "step2": "Pegue el código en cualquier página que permita el uso de HTML/iframes.",
+        "step3": "Ajuste el ancho y la altura según sus preferencias."
+      }
+    },
+    "exportView": {
+      "types": {
+        "json": {
+          "blurb": "Todo su modelo: objetos, conexiones, flujos, etiquetas y dominios, junto con todo el metadato detallado."
+        },
+        "pdf": {
+          "blurb": "Un documento de resumen formatado para compartirlo con los interesados."
+        },
+        "markdown": {
+          "blurb": "Un resumen en formato Markdown; puede incluirse directamente en un wiki o repositorio."
+        },
+        "html": {
+          "blurb": "Una página de resumen en formato HTML, completa y con toda la información necesaria."
+        },
+        "llms": {
+          "blurb": "Un resumen en texto plano, estructurado para modelos lingüísticos de gran tamaño."
+        },
+        "csv": {
+          "blurb": "Una hoja de cálculo con los objetos o conexiones de su modelo."
+        },
+        "structurizr": {
+          "blurb": "Un espacio de trabajo DSL de Structurizr: modelos y vistas estructurales, que pueden reimportarse aquí o en Structurizr."
+        },
+        "structurizrJson": {
+          "blurb": "Un archivo workspace.json de Structurizr: el mismo modelo. A diferencia del DSL, también incluye el diseño del layout, por lo que los diagramas se presentarán tal como los dibujaste."
+        },
+        "mermaid": {
+          "blurb": "Un diagrama Mermaid C4: péguelo en documentos, wikis o en mermaid.live."
+        },
+        "svg": {
+          "blurb": "El diagrama actual en formato de imagen vectorial escalable."
+        },
+        "png": {
+          "blurb": "El diagrama actual como una imagen de alta resolución."
+        }
+      },
+      "groups": {
+        "fullModel": "Modelo completo",
+        "summary": "Resumen",
+        "data": "Datos",
+        "code": "Código",
+        "image": "Imagen"
+      },
+      "labels": {
+        "scope": "Ámbito",
+        "landscape": "Panorama",
+        "diagram": "Diagrama",
+        "domain": "Dominio",
+        "modelObject": "Objeto del modelo",
+        "orientation": "Orientación",
+        "portrait": "Vertical",
+        "landscapeOrientation": "Horizontal",
+        "diagramImage": "Imagen del diagrama",
+        "none": "Ninguno",
+        "include": "Incluir",
+        "contents": "Contenidos",
+        "modelObjects": "Objetos del modelo",
+        "connections": "Conexiones",
+        "theme": "Tema",
+        "legend": "Leyenda",
+        "separateFile": "Archivo separado",
+        "inImage": "En la imagen",
+        "resolution": "Resolución",
+        "resolutionStandard": "1× · estándar",
+        "resolutionRetina": "2× · retina",
+        "resolutionPrint": "3× · impresión",
+        "view": "Vista",
+        "view2d": "Tablero 2D",
+        "view3d": "Vista 3D"
+      },
+      "unknown": "Desconocido",
+      "currentDiagram": "Actual",
+      "scopeLabel": {
+        "landscape": "Todo el panorama",
+        "domain": "El dominio «{{name}}»",
+        "object": "El objeto «{{name}}»",
+        "diagram": "El diagrama «{{name}}»"
+      },
+      "included": {
+        "imageBlocked": "Abra un diagrama primero: las exportaciones de imagen capturan el diagrama con el que está trabajando.",
+        "thisDiagram": "Este diagrama",
+        "wholeLandscape": "Todo el panorama",
+        "namedDiagram": "El diagrama «{{name}}»",
+        "json": "{{scope}}: dominios, flujos, conexiones del modelo, objetos del modelo, grupos y etiquetas; incluye todos los campos de metadatos.",
+        "structurizr": "{{scope}} como espacio de trabajo de la DSL de Structurizr: elementos del modelo, relaciones y vistas estructurales.",
+        "structurizrJson": "{{scope}} como workspace.json de Structurizr: elementos del modelo, relaciones, vistas y la posición de cada forma en cada vista, algo que la DSL no puede expresar.",
+        "mermaidDiagram": "El diagrama «{{name}}» como diagrama Mermaid C4, a su propio nivel.",
+        "mermaidLandscape": "Todo el panorama como un único diagrama de contexto Mermaid C4 con los límites del sistema.",
+        "summary": "Objetos del modelo, conexiones, flujos y etiquetas en {{scope}}.{{diagramNote}}",
+        "summaryDiagramNote": " El diagrama «{{name}}» se integra en el documento.",
+        "csvConnections": "Una fila por conexión: emisor y receptor, dirección, estado, tecnología y descripción.",
+        "csvObjects": "Una fila por objeto: nombre, tipo, estado, etiquetas, tecnología y enlaces. No se incluyen las conexiones ni los flujos.",
+        "svg": "El diagrama «{{name}}» como vectores escalables, en el tema {{theme}}.",
+        "png": "El diagrama «{{name}}» en el tema {{theme}}, a una resolución de {{scale}}×.",
+        "png3d": "El tablero 3D en vivo de «{{name}}», tal como está enmarcado, a una resolución de {{scale}}×.",
+        "legendSeparate": "Una leyenda con las formas y conexiones se descarga como un segundo archivo.",
+        "legendEmbedded": "Una leyenda con las formas y conexiones se integra en la imagen."
+      },
+      "downloaded": "Descargado",
+      "modelIncomplete": "No se puede leer el panorama completo en este momento: faltan los objetos {{objects}} y las conexiones {{connections}} utilizados por sus diagramas. Los formatos de panorama no están disponibles hasta que se cargue; reconecte o recargue la página, o exporte solo el diagrama actual.",
+      "notes": "Lo que la exportación no pudo transcribir exactamente",
+      "preparing": "Preparando…",
+      "downloadType": "Descargar {{label}}",
+      "errors": {
+        "readModel": "No se pudo leer el modelo. Intente de nuevo.",
+        "exportFailed": "La exportación falló"
+      }
+    }
+  }
+}

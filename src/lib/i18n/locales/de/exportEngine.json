@@ -1,0 +1,58 @@
+{
+  "exportEngine": {
+    "docTitle": "{{landscape}} – Modellzusammenfassung",
+    "scope": {
+      "landscape": "Die gesamte Systemlandschaft",
+      "domain": "Die Domäne „{{name}}“",
+      "object": "Das Objekt „{{name}}“",
+      "diagram": "Das Diagramm „{{name}}“",
+      "unknown": "Unbekannt"
+    },
+    "meta": {
+      "markdown": "Umfasst {{scope}} – {{objects}} Objekte, {{connections}} Verbindungen und {{flows}} Abläufe. Generiert am {{date}} von MapleSpire.",
+      "htmlOrPdf": "Umfasst {{scope}} – {{objects}} Objekte, {{connections}} Verbindungen, {{flows}} Abläufe. Generiert am {{date}} von MapleSpire."
+    },
+    "llmsBlurb": "Ein C4-Architekturmodell der Systemlandschaft {{landscape}}, das {{scope}} abdeckt: Modellobjekte, Verbindungen, Abläufe und Tags.",
+    "sections": {
+      "domains": "Domänen",
+      "modelObjects": "Modellobjekte",
+      "connections": "Verbindungen",
+      "flows": "Abläufe",
+      "tags": "Tags"
+    },
+    "flowStep": {
+      "message": "{{from}} → {{to}}: {{title}}",
+      "process": "Auf {{obj}}: {{title}}"
+    },
+    "describe": {
+      "external": "Extern",
+      "domain": "Domaine: {{name}}",
+      "inside": "Innerhalb von: {{name}}",
+      "tags": "Tags: {{names}}"
+    },
+    "objectCount": "{{count}} Objekte",
+    "legend": {
+      "title": "Legende",
+      "external": "Extern",
+      "boundary": "Grenze",
+      "group": "Gruppe",
+      "connection": "Verbindung",
+      "dashedConnection": "Gestrichelte Verbindung",
+      "dottedConnection": "Punktierte Verbindung",
+      "crossLevelConnection": "Verbindung über Ebenen hinweg"
+    },
+    "errors": {
+      "noDiagramToExport": "Kein Diagramm zum Exportieren vorhanden",
+      "openADiagramForImage": "Öffnen Sie ein Diagramm, um ein Bild zu exportieren",
+      "no3dView": "Öffnen Sie die 3D-Ansicht, bevor Sie diese exportieren",
+      "couldNotRasteriseLegend": "Die Legende konnte nicht in ein Rasterbild umgewandelt werden",
+      "couldNotRasteriseDiagram": "Das Diagramm konnte nicht in ein Rasterbild umgewandelt werden",
+      "modelIncomplete": "Die gesamte Systemlandschaft konnte nicht gelesen werden. Daher fehlen bei diesem Export die Objekte aus {{objects}} sowie die Verbindungen aus {{connections}}, die von den Diagrammen verwendet werden. Bitte verbinden Sie sich erneut oder laden Sie die Seite neu und versuchen Sie es noch einmal, oder exportieren Sie lediglich das aktuelle Diagramm."
+    },
+    "warnings": {
+      "frameConnections_one": "{{count}} Verbindungsenden enden an einem Rahmen, der von diesem Format nicht dargestellt werden kann und daher weggelassen wurde: {{names}}.",
+      "frameConnections_other": "Dieses Format unterstützt keine Verbindungen, die an einem Rahmen enden. {{count}} Verbindungen wurden ausgelassen: {{names}}.",
+      "missingReferences": "Die {{objects}} Objekte und die {{connections}} Verbindungen, die von den exportierten Diagrammen referenziert werden, befinden sich nicht im Modell und wurden daher weggelassen."
+    }
+  }
+}

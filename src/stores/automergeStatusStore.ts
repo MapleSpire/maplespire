@@ -73,6 +73,9 @@ interface AutomergeStatusState {
   ready: boolean
   /** The active diagram has enough bounded data for its first canvas frame. */
   visualReady: boolean
+  /** The shapes of the last picture have no places yet: once displayed, the
+   * canvas says so. Nothing can be edited until the document is attached. */
+  placesPending: boolean
   /** The active DiagramDoc is attached and persistent editing can be enabled. */
   editReady: boolean
   /**
@@ -179,8 +182,10 @@ interface AutomergeStatusState {
    * reload a session that was never stale.
    */
   clearWorkspaceContractStale: () => void
-  beginDiagramOpen: () => void
+  /** `keepPicture`: the same diagram opens again, its picture stays displayed. */
+  beginDiagramOpen: (keepPicture?: boolean) => void
   markVisualReady: () => void
+  notePlacesPending: (pending: boolean) => void
   markEditReady: () => void
   /** The named workspace is booted and safe to write into. */
   markWorkspaceProjected: (workspaceKey: string) => void
@@ -200,6 +205,7 @@ export const useAutomergeStatus = create<AutomergeStatusState>((set) => ({
   status: 'connecting',
   ready: false,
   visualReady: false,
+  placesPending: false,
   editReady: false,
   projectedWorkspace: null,
   openingFailed: false,
@@ -241,19 +247,23 @@ export const useAutomergeStatus = create<AutomergeStatusState>((set) => ({
     ? prev
     : { workspaceRepointNotice: null, heldVersion: null }),
   dismissWorkspaceRepointNotice: () => set({ workspaceRepointNotice: null }),
-  beginDiagramOpen: () => set({ visualReady: false, editReady: false }),
+  beginDiagramOpen: (keepPicture = false) => set(keepPicture
+    ? { editReady: false }
+    : { visualReady: false, editReady: false, placesPending: false }),
   markVisualReady: () => set({ visualReady: true }),
+  notePlacesPending: (pending) => set((prev) => (prev.placesPending === pending ? prev : { placesPending: pending })),
   // Editing implies that a visual projection can be displayed as well. Keeping
   // this invariant here gives classic workspaces the same readiness contract.
-  markEditReady: () => set({ visualReady: true, editReady: true }),
+  markEditReady: () => set({ visualReady: true, editReady: true, placesPending: false }),
   markWorkspaceProjected: (workspaceKey) => set({ projectedWorkspace: workspaceKey }),
   // The canvas edits on `editReady`: with no bridge listening it is false too,
   // even when the same page re-boots without `beginWorkspaceSwitch`.
-  clearWorkspaceProjection: () => set({ projectedWorkspace: null, openingFailed: false, openingStalled: false, editReady: false }),
+  clearWorkspaceProjection: () => set({ projectedWorkspace: null, openingFailed: false, openingStalled: false, editReady: false, placesPending: false }),
   beginWorkspaceSwitch: () => set({
     status: 'connecting',
     ready: false,
     visualReady: false,
+    placesPending: false,
     editReady: false,
     projectedWorkspace: null,
     openingFailed: false,

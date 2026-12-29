@@ -77,19 +77,11 @@ import { fnv1a } from './decor/decorSpec'
 import {
   buildInkGeometry,
   createInkUniforms,
-  headFit,
-  inkCapGrowth,
-  headShear,
   inkHeadOnDisc,
-  inkHeadTriangle,
   inkRouteToHead,
   inkStartOnDisc,
   inkSetFor,
   inkStyle,
-  INK_CORE_MAX_CSS,
-  INK_CORE_MIN_CSS,
-  INK_CORE_W,
-  INK_DASH_MIN_CSS,
   INK_DASHED,
   INK_DOTTED,
   INK_HEAD_HALF_W,
@@ -99,10 +91,6 @@ import {
   inkBeadUniform,
   inkPacketFade,
   patchInkMaterial,
-  screenDir,
-  stripCasingWidthPx,
-  stripCoreWidthPx,
-  stripFacing,
   type InkDisc,
   type InkHead,
   type InkSetId,
@@ -148,10 +136,7 @@ import {
 import {
   cameraSide,
   hoverLabel,
-  labelAbbreviations,
   litLabelPlacement,
-  onWireMaxDistance,
-  onWireSpots,
   resolveScreenLabels,
   wireAnchor,
   type Box,
@@ -162,7 +147,6 @@ import {
 } from './connLabelPlacement'
 import {
   colorAlpha,
-  contrastRatio,
   drumFaceColor,
   ensureContrast,
   LIT_SMALL_INK_CONTRAST,
@@ -175,7 +159,7 @@ import {
   type Palette3d,
 } from './palette'
 import { disposeIconTextures, iconTexture, techIconTexture } from './icons'
-import { offsetPerson, personContentTop, personGeometry, personOutlinePoints, personTextBox } from '../canvas/personShape'
+import { personContentTop, personGeometry, personTextBox } from '../canvas/personShape'
 import { orderedTechnologyUsages } from '../lib/technologyUsage'
 import { objectShortDescription } from '../lib/objectDescription'
 import { objectTypeBadgeLabel } from '../lib/objectTypeBadge'
@@ -191,10 +175,7 @@ import {
   type SmartGuide,
 } from '../lib/layout/alignmentGuides'
 import { makeText, preloadFonts } from './text'
-import {
-  boardCaption, connLabelPlate, CONN_LABEL_LINE_HEIGHT, CONN_LABEL_SIZE_LIT, fitTitle, inkWidth,
-  prepareTitleFont, titleTransform, TITLE_SIZE as NAME_SIZE, TITLE_STEP, type TitleSpace,
-} from './boardType'
+import { boardCaption, fitTitle, inkWidth, prepareTitleFont, titleTransform, TITLE_SIZE as NAME_SIZE, TITLE_STEP, type TitleSpace } from './boardType'
 import { BoardTooltip } from './boardTooltip'
 import { SkyWorld } from './sky/world'
 import { SkyBackdrop } from './sky/backdrop'
@@ -204,24 +185,12 @@ import type { SkyStage } from './sky/stage'
 import {
   boardFor, CARD_FLOORS, CARD_HEIGHT, hubOf, PERSON_HEIGHT, SKY_BARS, SKY_VIEW, skyHeadroom, UNIT as SKY_UNIT, type Board as SkyBoard, type SkyNode,
 } from './sky/layout'
-import { layOnRoof, lidLook, ROOF_STAGES, roofLook, roofStage, type RoofLook, type RoofSpot } from './sky/roof'
-import { inks as skyInks, skyTheme, wires as skyWires, finishes as skyPaints } from './sky/paints'
+import { layOnRoof, lidDetails, ROOF_STAGES, roofLook, roofStage, type RoofLook, type RoofSpot } from './sky/roof'
+import { inks as skyInks, palettes, skyPalette, skyThemeKey } from './sky/paints'
 import { CableSignals, type SignalRoute } from './cableSignals'
 import { SkyTag } from './sky/tag'
-import {
-  BoxGrid,
-  exceptSource,
-  freeScale,
-  INTER_CAP_EM,
-  legibleScale,
-  type ObstacleSource,
-  overlapsAny,
-  roomiestSpot,
-  scaleAbout,
-  settleScales,
-  unionSource,
-} from './labelLegibility'
-import { convexGap, convexHull, convexOverlap, plaqueInFront, screenShadowOnFloor, slideClear } from './screenClearance'
+import { INTER_CAP_EM, legibleScale, scaleAbout } from './labelLegibility'
+import { convexHull, plaqueInFront, screenShadowOnFloor, slideClear } from './screenClearance'
 import {
   ANCHOR_COUNT,
   anchorPoint,
@@ -296,6 +265,23 @@ import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.j
 import { disposeThemeAssets, getLoadedAsset, loadThemeAsset } from './assets'
 import { getActiveScene3D, setActiveScene3D } from './activeScene'
 import { groupDragMoves, groupPlatformRect, startGroupDrag, type GroupDragStart } from './groupPlatform'
+import { floorMaterial, shadowMaterial, srgbUniform, unlit, wallMaterial } from './boardMaterials'
+import { boardContentProbe } from './boardContentProbe'
+import { BoardShapes, personRing, personShape } from './boardShapes'
+import { buildFlowEffect, type FlowUnit } from './connectionEffects'
+import { buildRibbon, pathLength } from './connectionRibbon'
+import { inkHeadAt, inkHeadHulls, inkLineAt, type ConnectionArrow, type InkView } from './inkProjection'
+import { arrowheadProbe } from './arrowheadProbe'
+import {
+  CONN_LABEL_SIZE_LIT,
+  CONN_LABEL_LINE_HEIGHT,
+  LABEL_SCREEN_GAP_PX,
+  connLabelPlate,
+  layoutConnectionLabels,
+  type LabelPlacement,
+  type LabelPosition,
+  type NodeSolid,
+} from './connLabelLayout'
 
 // ── DS card anatomy (design-system C4 node card / editor-3d kit) ─────────────
 const CARD_RADIUS = 14
@@ -331,10 +317,6 @@ const CONN_LABEL_PLATE_ORDER = 30
 const INK_ORDER_BASE = 1
 const INK_ORDER_SPAN = 20
 const INK_ORDER_OVER = 22
-/** A lit ink line picks within this many css px of its projected centreline
- * (inkLineAt) — the design spec's "a click within 4 css px of a line's
- * centre selects it", with a pixel of rounding. */
-const INK_PICK_PX = 5
 const PAD_R = 59
 
 /** Kit text-width heuristic (Editor3DApp uses `len * 6.2 + 14` at 10.5px). */
@@ -348,7 +330,21 @@ const approxTextWidth = (text: string, fontSize: number) => text.length * fontSi
  * et l'icône par rapport à avant") and the base typography is restored. */
 /** Where a mark or a text of a roof goes at each stage (sky/roof.ts); null
  * when that stage leaves it out. */
-type RoofSpots = [RoofSpot | null, RoofSpot | null, RoofSpot | null]
+type RoofSpots = readonly (RoofSpot | null)[]
+
+/** Both flat and round roofs precompute the places once at build time.
+ * Plates use a corner origin, while text and icons use the centre. */
+function roofPlacer(looks: RoofLook[] | null, centerX: number, centerZ = 0) {
+  return (child: THREE.Object3D, at: (look: RoofLook) => { z: number; sx: number; sy?: number } | null, corner?: { w: number; h: number }) => {
+    if (!looks) return
+    child.userData.roofSpots = looks.map((look) => {
+      const spot = at(look)
+      if (!spot) return null
+      const { z, sx, sy = sx } = spot
+      return { x: centerX - ((corner?.w ?? 0) * sx) / 2, z: centerZ + z - ((corner?.h ?? 0) * sy) / 2, sx, sy }
+    })
+  }
+}
 
 function storeTagText(o: C4Object): string {
   return o.name
@@ -413,10 +409,6 @@ const LOD_PRIMARY = 2 // name, type tile, glyph, icon — kept until very small
  * the camera like a dish. Up-screen is about (−0.58, −0.81) here. */
 const LAMP_BEARING: readonly [number, number] = [-0.6, -0.8]
 const LAMP_AIM_DIST = 40
-/** A lit connection label grows at most this much (labelLegibility.ts). */
-const CONN_LABEL_MAX_GROW = 2.2
-/** The names on the roofs of the sky world stay the largest on the board. */
-const SKY_LABEL_MAX_GROW = 1.15
 /** On-screen width of the roofs under which the cables lose their names: any
  * smaller, and these would outshine the names of the shapes. */
 const SKY_CABLE_NAME_PX = 64
@@ -432,20 +424,6 @@ const LABEL_SLICE_MS = 8
  * room for a small board's whole pass (25-29 ms on the 9-node test board,
  * me-tp4 labelPerf) so its decor is built around the placed plates. */
 const LABEL_INLINE_MS = 60
-/** Screen gap (css px) a lit label plate keeps from every card and drum at
- * the default framing (quality pass "labels": 'evaluates' read as tucked
- * under Alert manager at a 0.4 px overlap). The margin absorbs the build's
- * fit pose against the live one: they agreed within 0.2 px on one probe,
- * but a harness run (tp2-labels, first pass, margin 1.5) built 'queries'
- * >= 1.5 px clear and measured it 0.8 px live, edge to edge with
- * 'searches'. At 2.5, 'reads' and 'consumes' (1.9-2.3 px) shrink in place
- * to x1.94 / x1.89 (11.9 / 8.7 px caps). */
-const LABEL_SCREEN_GAP_PX = 2.5
-/** A label slid off a card on screen must still read: its projected cap
- * height at the default framing (the harness gate holds 8 px; the estimate
- * is the view-centre scale, measured 2 % over the true cap on the harness
- * board — 'evaluates' 9.2 estimated, 9.0 measured — so 0.5 px of margin). */
-const LABEL_SCREEN_MIN_CAP_PX = 8.5
 const LOD_SECONDARY_PX = 140 // card projected width (css px) below which tier-1 hides
 const LOD_PRIMARY_PX = 84 // …below which tier-2 hides too (a bare colored slab)
 
@@ -530,39 +508,24 @@ interface VoxelAnimation {
   duration: number
 }
 
-/** One highlighted connection's focus animation (the 2D
- * renderConnectionHighlightEffect, translated to the board — each style is a
- * real port of its flat algorithm, see buildFlowEffect). Meshes live in
- * connLayer — disposed with it on every routing refresh; `tick` mutates only
- * transforms, buffer attributes, opacities and shader uniforms. */
-interface FlowUnit {
-  kind: ConnectionHighlightStyle
-  geom: PathGeometry
-  /** Advance the animation to `now` (rAF timestamp). */
-  tick: (now: number) => void
-  /** traveling-dot / energy-beam: the traveling packet (probe handle). */
-  dot?: THREE.Object3D
-  /** A lit ink line's bead (painted in its core, no mesh of its own): where
-   * its centre is (layer-local plan), for the probe. */
-  pos?: { x: number; z: number }
-  /** …its line, the fade uniforms of the meshes that paint it, and the fade
-   * and on-screen clearance (css px) it was last drawn with. */
-  bead?: { connId: string; ks: THREE.IUniform<number>[]; fade: number; clearPx: number }
-  /** Normalized animation phase last rendered (dev probe: e2e asserts
-   * PROGRESS on the phase — world distance depends on path length/pacing). */
-  lastT?: number
-}
-
-/** A flat stroke on the board whose centerline, per-point half-width and
- * draw range are rewritten every frame — the scene-side equivalent of the 2D
- * engine re-stroking a displaced polyline (strands / electric / lightning). */
-interface DynamicStroke {
-  mesh: THREE.Mesh
-  uColor: THREE.IUniform<THREE.Color>
-  uAlpha: THREE.IUniform<number>
-  /** `fn` fills world x/z + half-width for sample i (t = i/samples); pass
-   * `active` < samples to collapse the tail (growing bolt). */
-  update(fn: (i: number, t: number, out: { x: number; z: number; hw: number }) => void, active?: number): void
+interface RenderedLabel extends LabelPlacement {
+  plate: THREE.Mesh
+  text: Text
+  kFree: number
+  cableR: number
+  leader?: THREE.Mesh
+  shown: LabelShow
+  /** The plate geometry of the whole label (w wide); an abbreviated plate
+   * wears a narrower one centred in it until the label shows whole again. */
+  fullGeo: THREE.BufferGeometry
+  plateR: number
+  /** Home, then on-wire spots, then short callouts for crowded cables.
+   * The settle pass takes the first one with room on screen. */
+  spots: LabelPosition[]
+  /** Its own placement inputs (text, preferred spot, wire, cable radius):
+   * a rebuild that leaves them alone keeps showing what the label showed
+   * until the new placement pass commits (runLabelJob). */
+  sig: string
 }
 
 /** Kinds a dragged connection endpoint may be dropped on. */
@@ -728,53 +691,7 @@ export class Scene3D {
   /** Lit connection labels that grow at far framings (labelLegibility.ts):
    * the plate + text, the label's box at its own size (centre + extent), the
    * point it grows away from, the room it has (kFree) and its current k. */
-  private connLabelScalers: {
-    plate: THREE.Mesh
-    text: Text
-    cx: number
-    cz: number
-    w: number
-    h: number
-    anchor: { x: number; y: number }
-    kFree: number
-    k: number
-    /** The connection it labels (connLabelOffsets key). */
-    connId: string
-    /** Its entry in connLabelBoxes (the decor keeps off it). */
-    boxIndex: number
-    /** Arc position + signed normal offset it sits at. */
-    t: number
-    offset: number
-    /** The arc position it prefers (stored, else the midpoint) and the side
-     * a cross-wire nudge tries first — onWireSpots' ordering. */
-    tPref: number
-    side: number
-    /** Path point + unit tangent at an arc position (its own wire). */
-    sample: (t: number) => { pt: { x: number; y: number }; tan: { x: number; y: number } }
-    /** Where the plate lands (centre + lift) at (t, offset), wire clearance
-     * enforced — litLabelPlacement in its follow-the-pointer mode. */
-    placeAt: (t: number, offset: number) => { x: number; y: number; lift: number; t: number; offset: number }
-    cableR: number
-    leader?: THREE.Mesh
-    /** The connection's whole label, and what it shows at the current
-     * framing (resolveConnLabelVisibility: whole, abbreviated or hidden). */
-    fullText: string
-    shown: LabelShow
-    /** The plate geometry of the whole label (w wide); an abbreviated plate
-     * wears a narrower one centred in it until the label shows whole again. */
-    fullGeo: THREE.BufferGeometry
-    plateR: number
-    /** Home, then on-wire spots, then short callouts for crowded cables.
-     * The settle pass takes the first one with room on screen. */
-    spots: { x: number; z: number; lift: number; t: number; offset: number; anchor: { x: number; y: number } }[]
-    /** The lift its home spot (cx, cz) floats at — the placement pass's
-     * state; the plate mesh shows it only once the pass commits. */
-    lift: number
-    /** Its own placement inputs (text, preferred spot, wire, cable radius):
-     * a rebuild that leaves them alone keeps showing what the label showed
-     * until the new placement pass commits (runLabelJob). */
-    sig: string
-  }[] = []
+  private connLabelScalers: RenderedLabel[] = []
   /** The running lit-label placement pass (connLabelLayout), sliced off the
    * build that started it; null when none is pending. */
   private labelJob: {
@@ -848,6 +765,7 @@ export class Scene3D {
   /** Host-measured overlay insets (css px) for fit-to-screen — see
    * setSafeAreaProvider. */
   private safeAreaProvider: (() => CameraViewportInsets) | null = null
+  private landscapeInsets: CameraViewportInsets = {}
   /** The insets the last fit-to-screen framed inside (see frame()). */
   private lastFitInsets: { left: number; right: number; top: number; bottom: number } | null = null
   /** batch(): nesting depth, and whether a rebuild was requested inside it. */
@@ -863,23 +781,7 @@ export class Scene3D {
    * and axis (layer-local), the target's rect, the 2D stroke and — lit — the
    * ink style it wears (inkLine.ts). Unlit ribbons keep Clean's 14 × ±5
    * triangle (`ink` null). */
-  private arrowDebug: {
-    connId: string
-    toId: string
-    kind: 'flat' | 'cable'
-    head: InkHead
-    direction?: THREE.BufferGeometry[]
-    triangle?: { x: number; y: number; z: number }[]
-    length: number
-    halfW: number
-    target: Rect
-    /** The lit line's dash pattern (world px), null when solid. */
-    dash: readonly [number, number] | null
-    highlighted: boolean
-    alpha: number
-    strokeCss: string
-    ink: InkStyle | null
-  }[] = []
+  private arrowDebug: ConnectionArrow[] = []
 
   /** The floor dressing (slab, grid, border, ground shadow) fades with the
    * 2D↔3D morph: 0 = the flat 2D reading, 1 = the dressed board. The
@@ -902,6 +804,7 @@ export class Scene3D {
   /** Theme 3D surface: sanitized spec builders + environment +
    * pixel-snap, resolved OUTSIDE the chunk (plugins/theme3d.ts). */
   private theme3d: Theme3dSource | null = null
+  private shapes = new BoardShapes()
   private env3d: Environment3D | null = null
   /** Micro-animation registry (spec spin/bob) — transform-only ticking, no
    * rebuilds. Empty for the default theme, so the idle-rAF-0 bar holds. */
@@ -1467,220 +1370,16 @@ export class Scene3D {
           return g ? { x: g.position.x, y: g.position.z } : null
         },
         anchorHeight: id => this.nodeGroups.get(id)?.userData.topY ?? this.groupPlates.get(id)?.userData.topY ?? 0,
-        nodeIds: () => [...this.nodeGroups.keys()],
-        textLegibility: () => {
-          // the projected CAP HEIGHT (css px) of every node title on screen
-          // and every connection label: the glyph's up axis (local +y) taken
-          // through the text's own world matrix and projected at its anchor
-          // (world −Z: the card title and the drum's floor-tag name lie flat)
-          const cam = this.rig.camera
-          cam.updateMatrixWorld()
-          this.scene.updateMatrixWorld()
-          const rect = this.canvas.getBoundingClientRect()
-          const a = new THREE.Vector3()
-          const b = new THREE.Vector3()
-          const capPx = (t: Text): number => {
-            a.set(0, 0, 0).applyMatrix4(t.matrixWorld)
-            b.set(0, (t.fontSize as number) * INTER_CAP_EM, 0).applyMatrix4(t.matrixWorld)
-            a.project(cam)
-            b.project(cam)
-            return Math.hypot(((b.x - a.x) / 2) * rect.width, ((b.y - a.y) / 2) * rect.height)
-          }
-          const titles: { id: string; kind: 'card' | 'store'; capPx: number }[] = []
-          for (const [id, unit] of this.nodeGroups) {
-            for (const child of unit.children) {
-              const store = child.userData.storeTag === 'text'
-              if (!child.visible || !(store || child.userData.cardContentRole === 'title')) continue
-              titles.push({ id, kind: store ? 'store' : 'card', capPx: capPx(child as Text) })
-            }
-          }
-          const labels = this.connTexts.filter((t) => t.visible).map((t) => ({ text: String(t.text), capPx: capPx(t), k: t.scale.x }))
-          return { titles, labels, growth: { ...this.connLabelGrowth, labels: this.connLabelGrowth.labels.map((l) => ({ ...l })) } }
-        },
-        nodeScreenBoxes: () => {
-          const rect = this.canvas.getBoundingClientRect()
-          const cam = this.rig.camera
-          cam.updateMatrixWorld()
-          const v = new THREE.Vector3()
-          return this.nodeFitBoxes().map(({ id, corners }) => {
-            let x0 = Infinity
-            let y0 = Infinity
-            let x1 = -Infinity
-            let y1 = -Infinity
-            for (const c of corners) {
-              v.set(c.x, c.y, c.z).project(cam)
-              const sx = rect.left + ((v.x + 1) / 2) * rect.width
-              const sy = rect.top + ((1 - v.y) / 2) * rect.height
-              x0 = Math.min(x0, sx)
-              y0 = Math.min(y0, sy)
-              x1 = Math.max(x1, sx)
-              y1 = Math.max(y1, sy)
-            }
-            return { id, x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
-          })
-        },
-        nodeFaces: () => {
-          // what each node's face shows right now (USER REGRESSION
-          // 2026-10-10: the far-title mode had replaced every card's face at
-          // the wide framing — Inter 700 at up to 34, no badge, no subtitle —
-          // and the drums' names had moved onto the drum in bold). Per node:
-          // its title text block (the card name, or the drum's floor-tag
-          // name) with font / size / visibility, its technology / type badge
-          // (shown? scale?), and any text block in a font the base design
-          // never used for a node face.
-          const BASE_FONTS = new Set(['inter400', 'inter600'])
-          const out: {
-            id: string
-            kind: 'card' | 'store'
-            hasTech: boolean
-            title: { font: string; size: number; visible: boolean } | null
-            badge: { visible: boolean; scale: number } | null
-            foreignFonts: string[]
-          }[] = []
-          for (const [id, unit] of this.nodeGroups) {
-            let title: { font: string; size: number; visible: boolean } | null = null
-            let badge: { visible: boolean; scale: number } | null = null
-            const foreignFonts: string[] = []
-            for (const child of unit.children) {
-              const font = child.userData.fontId as string | undefined // text.makeText
-              if (font !== undefined && !BASE_FONTS.has(font)) foreignFonts.push(font)
-              if (child.userData.cardContentRole === 'title' || child.userData.storeTag === 'text') {
-                title = { font: font ?? '?', size: (child as Text).fontSize as number, visible: child.visible }
-              }
-              if (child.userData.cardContentRole === 'icon' || child.userData.drumBadge === true) {
-                badge = { visible: child.visible, scale: child.scale.x }
-              }
-            }
-            out.push({
-              id,
-              kind: unit.userData.nodeKind === 'store' ? 'store' : 'card',
-              hasTech: unit.userData.hasTech === true,
-              title,
-              badge,
-              foreignFonts,
-            })
-          }
-          return out
-        },
-        labelScreenInfo: () => {
-          // every lit connection label plate's four corners as DRAWN (its
-          // geometry box through its own world matrix — scale and lift
-          // included), and every node solid's points, through the LIVE
-          // camera in client css px (quality pass "labels")
-          const rect = this.canvas.getBoundingClientRect()
-          const cam = this.rig.camera
-          cam.updateMatrixWorld()
-          this.scene.updateMatrixWorld()
-          const v = new THREE.Vector3()
-          const proj = (x: number, y: number, z: number) => {
-            v.set(x, y, z).project(cam)
-            return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height }
-          }
-          const labels = this.connLabelScalers
-            .filter((s) => s.plate.visible && s.text.visible)
-            .map((s) => {
-              const g = s.plate.geometry
-              if (!g.boundingBox) g.computeBoundingBox()
-              const bb = g.boundingBox!
-              const pts = [
-                [bb.min.x, bb.min.z],
-                [bb.max.x, bb.min.z],
-                [bb.max.x, bb.max.z],
-                [bb.min.x, bb.max.z],
-              ].map(([x, z]) => {
-                const w = new THREE.Vector3(x, bb.max.y, z).applyMatrix4(s.plate.matrixWorld)
-                return proj(w.x, w.y, w.z)
-              })
-              return { connId: s.connId, text: String(s.text.text), k: s.text.scale.x, pts }
-            })
-          const nodes = this.nodeSolids().map((n) => ({ id: n.id, kind: n.kind, pts: n.pts.map((p) => proj(p.x, p.y, p.z)) }))
-          return { labels, nodes }
-        },
-        storeTagInfo: () => {
-          // each drum's floor tag (storeTagRect): its plate's four top
-          // corners in WORLD space as drawn, its text and whether both show
-          // (LOD) — the harness frames each one and gates it whole on the
-          // canvas and clear of every node on screen (quality pass "labels"
-          // round 2: 'PostgreSQL' / 'Elasticsearch' tucked under the drums)
-          this.scene.updateMatrixWorld()
-          const out: { id: string; text: string; visible: boolean; corners: { x: number; y: number; z: number }[] }[] = []
-          for (const [id, unit] of this.nodeGroups) {
-            const plate = unit.children.find((c) => c.userData.storeTag === 'plate') as THREE.Mesh | undefined
-            const text = unit.children.find((c) => c.userData.storeTag === 'text') as Text | undefined
-            if (!plate || !text) continue
-            const g = plate.geometry
-            if (!g.boundingBox) g.computeBoundingBox()
-            const bb = g.boundingBox!
-            const corners = [
-              [bb.min.x, bb.min.z],
-              [bb.max.x, bb.min.z],
-              [bb.max.x, bb.max.z],
-              [bb.min.x, bb.max.z],
-            ].map(([x, z]) => {
-              const w = new THREE.Vector3(x, bb.max.y, z).applyMatrix4(plate.matrixWorld)
-              return { x: w.x, y: w.y, z: w.z }
-            })
-            out.push({ id, text: String(text.text), visible: plate.visible && text.visible, corners })
-          }
-          return out
-        },
+        ...boardContentProbe({
+          scene: this.scene, root: this.root, canvas: this.canvas, camera: this.rig.camera, nodes: this.nodeGroups,
+          fitBoxes: () => this.nodeFitBoxes(),
+          solids: () => this.nodeSolids(),
+          connections: () => ({
+            layer: this.connLayer, lines: this.connLines, texts: this.connTexts, plates: this.connLabelScalers,
+            selected: this.selectedIds, hovered: this.connLabelHoverId, growth: this.connLabelGrowth,
+          }),
+        }),
         connLabelPerf: () => ({ ...this.connLabelPerf }),
-        connLabelStates: () => {
-          // TASK 2: what each lit label shows at the current framing (whole,
-          // abbreviated, hidden), whether hover / selection forces it whole,
-          // and its own cable's centreline in WORLD space — the harness
-          // hovers a hidden label's wire with the real pointer
-          this.scene.updateMatrixWorld()
-          const layerM = this.connLayer.matrixWorld
-          return this.connLabelScalers.map((s) => ({
-            connId: s.connId,
-            text: s.fullText,
-            state: s.shown.state,
-            shown: s.shown.text,
-            drawn: s.plate.visible && s.text.visible,
-            textNow: String(s.text.text),
-            hovered: this.connLabelHoverId === s.connId,
-            selected: this.selectedIds.has(s.connId),
-            k: s.k,
-            spots: s.spots.length,
-            wire: (this.connLines.get(s.connId) ?? []).map((p) => {
-              const w = new THREE.Vector3(p.x, p.y, p.z).applyMatrix4(layerM)
-              return { x: w.x, y: w.y, z: w.z }
-            }),
-          }))
-        },
-        connLabelWireInfo: () => {
-          // each visible lit label plate's WORLD centre as drawn (its geometry
-          // box through its own world matrix — scale and lift included), its
-          // drawn half extents, and its own line's centreline as built (the
-          // ribbon's samples, layer-local -> world). Quality pass
-          // "labels" round 2: the harness gates plate-to-own-wire distance.
-          this.scene.updateMatrixWorld()
-          const layerM = this.connLayer.matrixWorld
-          return this.connLabelScalers
-            .filter((s) => s.plate.visible && s.text.visible)
-            .map((s) => {
-              const g = s.plate.geometry
-              if (!g.boundingBox) g.computeBoundingBox()
-              const bb = g.boundingBox!
-              const c = new THREE.Vector3((bb.min.x + bb.max.x) / 2, bb.max.y, (bb.min.z + bb.max.z) / 2).applyMatrix4(s.plate.matrixWorld)
-              const sx = new THREE.Vector3()
-              s.plate.matrixWorld.decompose(new THREE.Vector3(), new THREE.Quaternion(), sx)
-              const wire = (this.connLines.get(s.connId) ?? []).map((p) => {
-                const w = new THREE.Vector3(p.x, p.y, p.z).applyMatrix4(layerM)
-                return { x: w.x, y: w.y, z: w.z }
-              })
-              return {
-                connId: s.connId,
-                text: String(s.text.text),
-                k: s.text.scale.x,
-                centre: { x: c.x, y: c.y, z: c.z },
-                halfW: ((bb.max.x - bb.min.x) * sx.x) / 2,
-                halfH: ((bb.max.z - bb.min.z) * sx.z) / 2,
-                wire,
-              }
-            })
-        },
         /** Debug/probe: the background world's fabric manifest (walk-up /
          * cornice / roof-treatment counts for the Montréal city ring). */
         cityFabricInfo: () => {
@@ -1721,23 +1420,6 @@ export class Scene3D {
           snapped: { ...this.smartGuideSnap },
           lastDropSnap: { ...this.lastDropGuideSnap },
         }),
-        /** Debug/e2e: the expand glyph's world center + LOD visibility on a
-         * node (Model Viewer drill affordance) — read-only, so tests can aim
-         * a REAL click at the right pixels. */
-        expandGlyphInfo: (id: string) => {
-          const g = this.nodeGroups.get(id)
-          if (!g) return null
-          this.scene.updateMatrixWorld()
-          let out: { x: number; y: number; z: number; visible: boolean } | null = null
-          g.traverse((obj) => {
-            if (obj.userData.expandGlyph) {
-              const p = new THREE.Vector3()
-              obj.getWorldPosition(p) // plate origin = its top-left corner
-              out = { x: p.x + 13, y: p.y, z: p.z + 13, visible: obj.visible }
-            }
-          })
-          return out
-        },
         /** Debug/e2e: fly the camera to a world point at the given distance. */
         focusWorld: (x: number, z: number, distance: number) => {
           const pose = this.rig.getPose()
@@ -1809,71 +1491,6 @@ export class Scene3D {
               return { id: fragment.id, x: world.x, y: world.y, z: world.z }
             }),
           }
-        },
-        /** Debug/e2e: shadow shapes on the board — every rectangular caster
-         * (cards, the floor slab) must cast a roundedRect SDF shadow, not the
-         * radial blob (which reads as an oval under rectangles); drums keep
-         * the blob. */
-        shadowInfo: () => {
-          const shapes: string[] = []
-          this.root.traverse((obj) => {
-            if (typeof obj.userData.shadowShape === 'string') shapes.push(obj.userData.shadowShape)
-          })
-          return shapes
-        },
-        /** Debug/e2e: technology-icon decals on the board (obj/group icons). */
-        techIcons: () => {
-          const names: string[] = []
-          this.root.traverse((obj) => {
-            if (typeof obj.userData.techIcon === 'string') names.push(obj.userData.techIcon)
-          })
-          return names
-        },
-        /** Debug/e2e: renderer-neutral card-content anchors mapped onto the
-         * 3D card's X/Z plane. All identity roles must share the centre X. */
-        cardContentInfo: (id: string) => {
-          const unit = this.nodeGroups.get(id)
-          if (!unit) return []
-          const items: Array<{
-            role: string
-            x: number
-            z: number
-            lineCount?: number
-            fontSize?: number
-            truncated?: boolean
-            text?: string
-          }> = []
-          unit.traverse((obj) => {
-            const role = obj.userData.cardContentRole
-            const anchor = obj.userData.cardContentAnchor as { x?: number; z?: number } | undefined
-            if (typeof role === 'string' && typeof anchor?.x === 'number' && typeof anchor.z === 'number') {
-              items.push({
-                role,
-                x: anchor.x,
-                z: anchor.z,
-                lineCount: typeof obj.userData.cardContentLineCount === 'number'
-                  ? obj.userData.cardContentLineCount
-                  : undefined,
-                fontSize: typeof obj.userData.cardContentFontSize === 'number'
-                  ? obj.userData.cardContentFontSize
-                  : undefined,
-                truncated: typeof obj.userData.cardContentTruncated === 'boolean'
-                  ? obj.userData.cardContentTruncated
-                  : undefined,
-                text: typeof (obj as Text).text === 'string' ? (obj as Text).text : undefined,
-              })
-            }
-          })
-          return items
-        },
-        /** Debug/e2e: every accent-bar segment currently on the board (bottom
-         * "color by" bars) as its resolved css color. */
-        accentBars: () => {
-          const colors: string[] = []
-          this.root.traverse((obj) => {
-            if (typeof obj.userData.accentBar === 'string') colors.push(obj.userData.accentBar)
-          })
-          return colors
         },
         /** Debug/e2e: a connection ribbon's effective opacity (focus dim). */
         connectionAlpha: (id: string) => {
@@ -1989,7 +1606,7 @@ export class Scene3D {
             ? { ...scr(beadUnit.pos!.x, lineY, beadUnit.pos!.z), fade: +beadUnit.bead!.fade.toFixed(4), clearPx: +beadUnit.bead!.clearPx.toFixed(2), phase: beadUnit.lastT ?? null }
             : null
           const arrow = this.arrowDebug.find((a) => a.connId === chrome.connId)
-          const head = arrow ? this.inkHeadAt(arrow, cam, rect.height).tri.map((q) => scr(q.x, q.y, q.z)) : null
+          const head = arrow ? inkHeadAt(this.connLayer, arrow, cam, rect.height).tri.map((q) => scr(q.x, q.y, q.z)) : null
           const knob = handles.find((h) => h.role === 'knob' && h.visible)
           let gap: number | null = null
           let knobTip: number | null = null
@@ -2124,12 +1741,13 @@ export class Scene3D {
     return new Blob([bytes], { type: 'image/png' })
   }
 
-  setSkin(skin: SkinConfig): void {
+  /** Install a complete look before applying its lighting or rebuilding geometry.
+   * A palette-only edit keeps the active source. An explicit null removes it. */
+  setSkin(skin: SkinConfig, source: Theme3dSource | null = this.theme3d, mode = this.resolvedTheme): void {
     this.skin = skin
     this.palette = resolve3dPalette(skin)
-    this.applyEnvironment()
-    this.buildSignature = ''
-    this.rebuild()
+    this.resolvedTheme = mode
+    this.setTheme3d(source)
   }
 
   setResolvedTheme(theme: 'light' | 'dark'): void {
@@ -2143,8 +1761,9 @@ export class Scene3D {
    * pixel-snap. Resolved by the host via `plugins/theme3d.themeFor3d`. */
   setTheme3d(theme: Theme3dSource | null): void {
     const themeChanged = theme?.themeId !== this.theme3d?.themeId
-    // theme flip drops the previous theme's decoded assets (GPU memory)
-    if (this.theme3d && themeChanged) {
+    // A plugin update can replace the bytes while keeping both ids. A spec
+    // refresh within one revision keeps the same manifest and decoded assets.
+    if (this.theme3d && (themeChanged || theme?.assets !== this.theme3d.assets)) {
       disposeThemeAssets()
       this.floorMapClone?.clone.dispose()
       this.floorMapClone = null
@@ -2155,6 +1774,7 @@ export class Scene3D {
       this.hoveredVoxelId = null
     }
     this.theme3d = theme
+    this.shapes = new BoardShapes(theme?.pixelSnap)
     this.applyEnvironment()
     this.buildSignature = ''
     this.rebuild()
@@ -2615,7 +2235,7 @@ export class Scene3D {
     this.disposePost()
     const intro = !this.skyOpened && !this.rig.prefersReducedMotion() && this.sceneMotion
     this.skyOpened = true
-    const sky = new SkyWorld(this.renderer, this.scene, this.rig.camera, this.qualityTier, skyTheme(this.style.scenery), this.resolvedTheme === 'dark', intro)
+    const sky = new SkyWorld(this.renderer, this.scene, this.rig.camera, this.qualityTier, skyThemeKey(this.style.scenery), this.resolvedTheme === 'dark', intro)
     const size = this.renderer.getSize(new THREE.Vector2())
     sky.stage.setSize(size.x, size.y)
     this.scene.add(sky.group, sky.fill, sky.fill.target)
@@ -2651,7 +2271,7 @@ export class Scene3D {
       height: kind === 'drum' ? DRUM_H : this.cardDepth(o),
       floors: kind === 'block' ? CARD_FLOORS : 1,
       radius: DRUM_R,
-      outline: kind === 'person' ? this.personShape(r.w, r.h).getPoints(10).map((p) => ({ x: p.x, z: -p.y })) : undefined,
+      outline: kind === 'person' ? personShape(r.w, r.h).getPoints(10).map((p) => ({ x: p.x, z: -p.y })) : undefined,
       external: o.scope === 'external',
       hub: o.id === this.skyHub,
       strength: this.objectTagPerspective(o).alpha,
@@ -2683,7 +2303,7 @@ export class Scene3D {
         : tray === 'clay' ? { ground: '#c9774f', rim: '#b2623c', base: '#8f4f31', grid: '#a45f3d' }
           : tray === 'paper-grid' ? { ground: '#f3ede0', rim: '#e2d9c6', base: '#b3a88f', grid: '#8f9da3' } : undefined
     sky.compose({
-      theme: skyTheme(this.style.scenery), board: this.skyBoard, nodes, taken, names: this.skyNames(), lines: [...this.connLines.values()],
+      theme: skyThemeKey(this.style.scenery), board: this.skyBoard, nodes, taken, names: this.skyNames(), lines: [...this.connLines.values()],
       ...this.skyPlanting(), paints,
     })
     this.applySkyGrid()
@@ -2740,6 +2360,7 @@ export class Scene3D {
       leaning = this.rig.lean(at.x, at.y, this.skyBoard.scale, dt, !play)
     }
     const { moving, casting } = sky.advance({
+      insets: this.landscapeInsets,
       time: this.sceneTime.value, dt, dark: this.resolvedTheme === 'dark',
       still: !play, hurry: !idle || this.selectedIds.size > 0, open: this.floorAlpha, page: this.skyPage, landscape: this.bgWorldBuilt === 'sky', pointer, ground,
     })
@@ -2814,7 +2435,7 @@ export class Scene3D {
   /** The signals outlive a rebuild of the cables they travel on. */
   private followSignals(routes: SignalRoute[]): void {
     const style = this.highlightStyle
-    const wear = this.sky ? skyTheme(this.style.scenery) : null
+    const district = this.sky ? skyPalette(this.style.scenery) : null
     const { sky } = this
     // the sky world sets their light, and maps their tones
     if (this.cableSignals && (this.cableSignals.capacity < CableSignals.room(routes.length / 1.5) || this.cableSignals.power !== (sky?.signal.power ?? this.signalPower))) {
@@ -2827,7 +2448,7 @@ export class Scene3D {
       return
     }
     this.cableSignals ??= new CableSignals(sky?.signal.power ?? this.signalPower, CableSignals.room(routes.length), !!sky)
-    this.cableSignals.follow(routes, wear === null ? (this.resolvedTheme === 'light' ? '#ff7a1a' : '#fff3df') : skyWires.energy[wear], style)
+    this.cableSignals.follow(routes, district?.wires.energy ?? (this.resolvedTheme === 'light' ? '#ff7a1a' : '#fff3df'), style)
     this.connLayer.add(this.cableSignals.mesh)
     this.stepSignals()
   }
@@ -2870,7 +2491,7 @@ export class Scene3D {
     })
     const kind = i18n.t(`canvasEngine.shapeTypeBadge.${object.type}`)
     const tech = orderedTechnologyUsages(object.technologyUsages, object.technologyUsageOrder)[0]?.snapshot.name
-    this.skyTag.show({ theme: skyTheme(this.style.scenery), name: object.name, type: `[${tech ? `${kind}: ${tech}` : kind}]`, links: [...new Set(links)] }, () => {
+    this.skyTag.show({ theme: skyThemeKey(this.style.scenery), name: object.name, type: `[${tech ? `${kind}: ${tech}` : kind}]`, links: [...new Set(links)] }, () => {
       const unit = this.nodeGroups.get(object.id)
       if (!unit) return null
       const r = this.objectRect(object)
@@ -2889,7 +2510,7 @@ export class Scene3D {
         uFitting: { value: new THREE.Color() }, uPower: sky.signal.power, uJoin: sky.signal.join,
       }
     }
-    this.skyWire!.uFitting.value.set(skyWires.metal[skyTheme(this.style.scenery)])
+    this.skyWire!.uFitting.value.set(skyPalette(this.style.scenery).wires.metal)
     return this.skyWire!
   }
 
@@ -3014,12 +2635,6 @@ export class Scene3D {
     t.needsUpdate = true
     this.floorMapClone = { src, clone: t }
     return t
-  }
-
-  /** Pixel-snap themes force sharp corners on the board dressing (platform
-   * plates, tags, pills, tiles) — the 3D face of the 2D sharp-corner rule. */
-  private pxr(r: number): number {
-    return this.theme3d?.pixelSnap != null ? 0 : r
   }
 
   /** Resolve a `meta.assets` TEXTURE by id: apply immediately when decoded,
@@ -3389,6 +3004,13 @@ export class Scene3D {
     } else this.rig.goToPreset(this.preset, this.contentBounds(), false)
   }
 
+  /** The illustrated sky follows the panels even after a manual orbit, when
+   * resizing no longer fits the camera or measures the floating controls. */
+  setLandscapeInsets(insets: CameraViewportInsets): void {
+    this.landscapeInsets = insets
+    if (this.style.scenery === 'sketch') this.requestRender()
+  }
+
   /** The host measures what overlays the canvas (Canvas3DView: side panels,
    * tool pill, bottom toolbars — their DOMRects) at fit time. */
   setSafeAreaProvider(provider: (() => CameraViewportInsets) | null): void {
@@ -3482,8 +3104,8 @@ export class Scene3D {
    * 2.6 tall); a drum's body (16 points round its foot and its lid); a drum's
    * floor tag (flat). Their projected hulls are what a connection label
    * plate must stay off at the default framing. */
-  private nodeSolids(): { id: string; kind: 'card' | 'drum' | 'tag'; pts: { x: number; y: number; z: number }[] }[] {
-    const out: { id: string; kind: 'card' | 'drum' | 'tag'; pts: { x: number; y: number; z: number }[] }[] = []
+  private nodeSolids(): NodeSolid[] {
+    const out: NodeSolid[] = []
     const boxPts = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
       const pts: { x: number; y: number; z: number }[] = []
       for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) pts.push({ x, y, z })
@@ -4215,9 +3837,11 @@ export class Scene3D {
       this.lastRenderAt = 0 // a hold is not a frame time (governor)
       return
     }
+    // A shader compile can hold the very first frame past the end of a tween.
+    // Check before stepping too, so that frame gets the final label sizes.
+    const wasAnimating = this.wasAnimating || this.rig.isAnimating()
     const animating = this.rig.step(now)
-    // Camera just settled → the projected sizes are final; re-evaluate LOD once.
-    if (this.wasAnimating && !animating) this.timedTask('settle-lod', () => this.updateNodeLod())
+    if (wasAnimating && !animating) this.timedTask('settle-lod', () => this.updateNodeLod())
     this.wasAnimating = animating
     const fading = this.stepFloorFade(now)
     const play = this.sceneMotion && !this.rig.prefersReducedMotion() && !document.hidden
@@ -4448,22 +4072,6 @@ export class Scene3D {
   /** An actor drawn as the C4 person figure (skin `renderStyle.actorShape`). */
   private isPersonActor(o: C4Object): boolean {
     return o.type === 'actor' && this.skin?.renderStyle.actorShape === 'person'
-  }
-
-  /** The person figure's outline in the card frame (top-left origin, same
-   * axis convention as roundedShape), inflated by `offset` (negative = inset). */
-  private personShape(w: number, h: number, offset = 0): THREE.Shape {
-    const pts = personOutlinePoints(offsetPerson(personGeometry(0, 0, w, h), offset), 10)
-    return new THREE.Shape(pts.map((p) => new THREE.Vector2(p.x, -p.y)))
-  }
-
-  /** Flat person-outline band between two offsets (selection ring, edge glow). */
-  private personRing(w: number, h: number, outer: number, inner: number, material: THREE.Material): THREE.Mesh {
-    const shape = this.personShape(w, h, outer)
-    shape.holes.push(new THREE.Path(this.personShape(w, h, inner).getPoints()))
-    const geo = new THREE.ShapeGeometry(shape)
-    geo.rotateX(-Math.PI / 2)
-    return new THREE.Mesh(geo, material)
   }
 
   private captureSmartGuideCandidates(
@@ -4809,7 +4417,7 @@ export class Scene3D {
       const bg = mixColors(skin.connections.labelBg, color, 0.18)
       const width = Math.min(78, approxTextWidth(shown, 9) + 14)
       if (x + width > o.size.width - 5) break
-      const plate = this.plate(width, 15, this.pxr(5), this.surface('tagPlate', bg, { depthWrite: false }))
+      const plate = this.shapes.plate(width, 15, this.shapes.radius(5), this.surface('tagPlate', bg, { depthWrite: false }))
       plate.userData.tagPerspectiveLabel = id
       plate.userData.lod = LOD_SECONDARY
       plate.position.set(x, y, z)
@@ -5012,12 +4620,12 @@ export class Scene3D {
     // Keep the original typeface and symbols. Make use of the empty rows
     // when zoomed out, including for the smaller cards in the far row.
     const projectedUnit = this.connLabelCapPx(pose) / (CONN_LABEL_SIZE_LIT * INTER_CAP_EM)
-    const stage = this.sky ? roofStage(INTER_CAP_EM * projectedUnit, PILL_SIZE, DESCRIPTION_SIZE) : 0
     let changed = false
     let casterToggled = false
     for (const unit of this.nodeGroups.values()) {
       const size = (unit.userData.lodSize as number | undefined) ?? 200
       const projW = size * pxPerWorld
+      const stage = this.sky ? roofStage(INTER_CAP_EM * projectedUnit, PILL_SIZE, DESCRIPTION_SIZE, projW) : 0
       const showSecondary = projW >= this.lodSecondaryPx
       const details = showSecondary && SUB_SIZE * INTER_CAP_EM * projectedUnit >= 5
       const showPrimary = projW >= this.lodPrimaryPx
@@ -5067,7 +4675,7 @@ export class Scene3D {
     }
     if (this.applyConnLabelScale()) changed = true
     // …and what each shows there: a crowded label comes back whole (or
-    // longer) when another framing gives it room (TASK 2). Not mid-glide: the
+    // longer) when another framing gives it room. Not mid-glide: the
     // wheel calls this on every event while the dolly is still easing, and
     // the glide's own settle edge comes back here once it lands.
     if (!this.rig.isAnimating() && this.resolveConnLabelVisibility()) changed = true
@@ -5185,13 +4793,8 @@ export class Scene3D {
 
   // ── materials & shapes ─────────────────────────────────────────────────────
 
-  /** Role-keyed material seam (PBR migration). Unlit profile: byte-identical
-   * delegation to `unlit()` — the pinned pixel suites are the proof. The lit
-   * branch (per-role physical materials) lands with the Studio flagship; until
-   * then a lit theme renders through the same unlit materials (dark launch).
-   * Materials stay per-instance: several call sites mutate opacity/transparent
-   * after construction (spec opacity, focus dim, accent alpha), so a memoizing
-   * factory would alias unrelated meshes. */
+  /** Materials stay per-instance. Focus, selection and floor fading can
+   * change one mesh's opacity independently of its neighbours. */
   private surface(
     role: SurfaceRole,
     css: string,
@@ -5199,309 +4802,7 @@ export class Scene3D {
   ): THREE.Material {
     const lighting = this.renderProfile === 'lit' ? this.lighting3d : null
     if (lighting) return litSurface(role, css, opts, lighting)
-    return this.unlit(css, opts)
-  }
-
-  private unlit(css: string, opts: { side?: THREE.Side; depthWrite?: boolean } = {}): THREE.MeshBasicMaterial {
-    const { color, alpha } = colorAlpha(css)
-    return new THREE.MeshBasicMaterial({
-      color,
-      transparent: alpha < 1,
-      opacity: alpha,
-      side: opts.side ?? THREE.FrontSide,
-      depthWrite: opts.depthWrite ?? alpha >= 1,
-    })
-  }
-
-  /** A css color as RAW sRGB components (0..1), bypassing three's working-space
-   * conversion. Our custom shaders output these verbatim: with NoToneMapping +
-   * an sRGB canvas that reproduces the CSS hex EXACTLY — the built-in-material
-   * pipeline does its own round-trip, but a raw ShaderMaterial must not. */
-  private srgbUniform(css: string): THREE.Color {
-    const { color } = colorAlpha(css)
-    const c = new THREE.Color()
-    c.setStyle(color, THREE.LinearSRGBColorSpace) // "already linear" → no conversion
-    return c
-  }
-
-  /** Wall material — mixes the kit's front/side wall colors by face normal so
-   * the extruded rounded corners blend the two, exactly like the poster look.
-   * `band` (pixel-snap themes): a hard lighter strip along the wall's top edge
-   * — the pixel-art bevel highlight, posterized (a step, not a gradient). */
-  private wallMaterial(front: string, side: string, band?: { h: number; depth: number }): THREE.ShaderMaterial {
-    return new THREE.ShaderMaterial({
-      // fog: the scene's (clamped) FogExp2 carries a raw-sRGB color (see
-      // applyEnvironment), so mixing it with our raw-sRGB outputs stays exact.
-      fog: true,
-      defines: band ? { PIXEL_BAND: '' } : {},
-      uniforms: {
-        ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
-        uFront: { value: this.srgbUniform(front) },
-        uSide: { value: this.srgbUniform(side) },
-        uOpacity: { value: 1 },
-        uBandTop: { value: band ? band.depth - band.h : 0 },
-      },
-      vertexShader: /* glsl */ `
-        #include <fog_pars_vertex>
-        varying vec3 vNormalW;
-        varying float vLocalY;
-        varying vec2 vEdge;
-        void main() {
-          vEdge = position.xz;
-          vNormalW = normalize(mat3(modelMatrix) * normal);
-          vLocalY = position.y;
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * mvPosition;
-          #include <fog_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        #include <fog_pars_fragment>
-        uniform vec3 uFront;
-        uniform vec3 uSide;
-        uniform float uOpacity;
-        uniform float uBandTop;
-        varying vec3 vNormalW;
-        varying float vLocalY;
-        varying vec2 vEdge;
-        void main() {
-          float m = smoothstep(0.25, 0.75, abs(normalize(vNormalW).x));
-          vec3 col = mix(uFront, uSide, m);
-          #ifdef PIXEL_BAND
-          float along = mix(vEdge.x, vEdge.y, m);
-          vec2 px = floor(vec2(along, vLocalY)/3.);
-          float bank = mod(px.x, 6.);
-          float y = mod(px.y, 5.);
-          if (vLocalY > uBandTop) {
-            col = mix(col, vec3(1.), .21 + .13*step(3.,bank));
-          } else {
-            col *= .66 + .09*mod(px.y,2.);
-            bool socket = y >= 2. && y < 4. && bank > 0. && bank < 5.;
-            if (socket) {
-              vec3 light = mod(floor(px.x/6.), 3.) == 0. ? vec3(1.,.72,.21) : vec3(.08,.83,.99);
-              col = mix(vec3(.12,.13,.26),light, y == 3. && bank < 4. ? .9 : .04);
-            }
-          }
-          if (vLocalY < 2.) col *= .52;
-          #endif
-          gl_FragColor = vec4(col, uOpacity);
-          #include <fog_fragment>
-        }
-      `,
-    })
-  }
-
-  /** Floor-top material: flat fill + the kit's radial dot grid (20px spacing),
-   * procedural so it stays crisp at every zoom. An optional theme floorTexture
-   * tiles under the dots at the same 20-unit pitch (raw-sRGB passthrough —
-   * the texture is set to LinearSRGB so sampling returns authored values). */
-  private floorMaterial(bg: string, grid: string, map: THREE.Texture | null = null): THREE.ShaderMaterial {
-    return new THREE.ShaderMaterial({
-      fog: true,
-      defines: {
-        ...(map ? { USE_FLOOR_MAP: '' } : {}),
-        // pixel-snap themes: the grid dots are square "pixels", not discs
-        ...(this.theme3d?.pixelSnap != null ? { PIXEL_DOTS: '' } : {}),
-      },
-      uniforms: {
-        ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
-        uBg: { value: this.srgbUniform(bg) },
-        uGrid: { value: this.srgbUniform(grid) },
-        uMap: { value: map },
-        uOpacity: { value: 1 },
-      },
-      vertexShader: /* glsl */ `
-        #include <fog_pars_vertex>
-        varying vec3 vWorld;
-        void main() {
-          vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * mvPosition;
-          #include <fog_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        #include <fog_pars_fragment>
-        uniform vec3 uBg;
-        uniform vec3 uGrid;
-        uniform float uOpacity;
-        #ifdef USE_FLOOR_MAP
-        uniform sampler2D uMap;
-        #endif
-        varying vec3 vWorld;
-        void main() {
-          vec3 base = uBg;
-          #ifdef USE_FLOOR_MAP
-          base = texture2D(uMap, vWorld.xz / 20.0).rgb;
-          #endif
-          vec2 cell = mod(vWorld.xz, 20.0) - 10.0;
-          #ifdef PIXEL_DOTS
-          float d = max(abs(cell.x), abs(cell.y)); // Chebyshev → square dot
-          float dot = 1.0 - smoothstep(1.4, 1.9, d);
-          #else
-          float d = length(cell);
-          float dot = 1.0 - smoothstep(1.0, 1.6, d);
-          #endif
-          gl_FragColor = vec4(mix(base, uGrid, dot), uOpacity);
-          #include <fog_fragment>
-        }
-      `,
-    })
-  }
-
-  /** Soft ground shadow for a ROUNDED-RECT caster: an SDF falloff that hugs
-   * the slab's real footprint (w×h, corner r) with a `soft` penumbra
-   * straddling the edge. A radial blob reads as an OVAL under rectangular
-   * cards — drums keep the blob, they are round.
-   * Mount on a plane sized (w + 2·soft) × (h + 2·soft), centered. */
-  private shadowMaterial(
-    w: number,
-    h: number,
-    r: number,
-    css: string,
-    alphaMul: number,
-    soft: number,
-  ): THREE.ShaderMaterial {
-    const { alpha } = colorAlpha(css)
-    return new THREE.ShaderMaterial({
-      fog: true,
-      transparent: true,
-      depthWrite: false,
-      uniforms: {
-        ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
-        uColor: { value: this.srgbUniform(css) },
-        uAlpha: { value: alpha * alphaMul },
-        uOpacity: { value: 1 },
-        uHalf: { value: new THREE.Vector2(Math.max(0, w / 2 - r), Math.max(0, h / 2 - r)) },
-        uRadius: { value: r },
-        uSoft: { value: soft },
-        uSize: { value: new THREE.Vector2(w + 2 * soft, h + 2 * soft) },
-      },
-      vertexShader: /* glsl */ `
-        #include <fog_pars_vertex>
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * mvPosition;
-          #include <fog_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        #include <fog_pars_fragment>
-        uniform vec3 uColor;
-        uniform float uAlpha;
-        uniform float uOpacity;
-        uniform vec2 uHalf;
-        uniform float uRadius;
-        uniform float uSoft;
-        uniform vec2 uSize;
-        varying vec2 vUv;
-        void main() {
-          vec2 p = (vUv - 0.5) * uSize;
-          vec2 q = abs(p) - uHalf;
-          float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uRadius;
-          float fall = 1.0 - smoothstep(-uSoft, uSoft, d);
-          gl_FragColor = vec4(uColor, uAlpha * uOpacity * fall);
-          #include <fog_fragment>
-        }
-      `,
-    })
-  }
-
-  /** Rounded-rect Shape in board coords (shape.y = −world.y): origin top-left,
-   * spans x∈[0,w], world-y∈[0,h]. Per-corner radii for the status bar. */
-  /** Pixel-staircase step size for a w×h plate (in pixel-grid units, scaled by
-   * the plate's smaller dimension, capped so small tags keep a subtle notch). */
-  private pixelStep(w: number, h: number): number {
-    const ps = this.theme3d?.pixelSnap ?? 2
-    const k = Math.max(1, Math.min(4, Math.round(Math.min(w, h) / (16 * ps))))
-    const s = k * ps
-    return Math.min(w, h) > 6 * s ? s : 0
-  }
-
-  /** Pixel-art stepped-corner outline (the 3D face of drawPixelArtRect): each
-   * corner cut by a 2-step staircase of `s` instead of an arc. */
-  private pixelShape(w: number, h: number, s: number): THREE.Shape {
-    const y = (wy: number) => -wy
-    const c = 2 * s
-    const p = new THREE.Shape()
-    p.moveTo(c, y(0))
-    p.lineTo(w - c, y(0))
-    p.lineTo(w - c, y(s))
-    p.lineTo(w - s, y(s))
-    p.lineTo(w - s, y(c))
-    p.lineTo(w, y(c))
-    p.lineTo(w, y(h - c))
-    p.lineTo(w - s, y(h - c))
-    p.lineTo(w - s, y(h - s))
-    p.lineTo(w - c, y(h - s))
-    p.lineTo(w - c, y(h))
-    p.lineTo(c, y(h))
-    p.lineTo(c, y(h - s))
-    p.lineTo(s, y(h - s))
-    p.lineTo(s, y(h - c))
-    p.lineTo(0, y(h - c))
-    p.lineTo(0, y(c))
-    p.lineTo(s, y(c))
-    p.lineTo(s, y(s))
-    p.lineTo(c, y(s))
-    p.closePath()
-    return p
-  }
-
-  /** Board-dressing outline: pixel-snap themes swap the rounded corners for the
-   * 2-step pixel staircase (2D drawPixelArtRect parity — the voxel top face);
-   * everything else keeps the kit's rounded rect. */
-  private boardShape(w: number, h: number, r: number | { tl: number; tr: number; br: number; bl: number }): THREE.Shape {
-    if (this.theme3d?.pixelSnap != null && typeof r === 'number') {
-      const s = this.pixelStep(w, h)
-      if (s > 0) return this.pixelShape(w, h, s)
-      return this.roundedShape(w, h, 0)
-    }
-    return this.roundedShape(w, h, r)
-  }
-
-  private roundedShape(w: number, h: number, r: number | { tl: number; tr: number; br: number; bl: number }): THREE.Shape {
-    const rr = typeof r === 'number' ? { tl: r, tr: r, br: r, bl: r } : r
-    const y = (wy: number) => -wy
-    const s = new THREE.Shape()
-    s.moveTo(rr.tl, y(0))
-    s.lineTo(w - rr.tr, y(0))
-    s.quadraticCurveTo(w, y(0), w, y(rr.tr))
-    s.lineTo(w, y(h - rr.br))
-    s.quadraticCurveTo(w, y(h), w - rr.br, y(h))
-    s.lineTo(rr.bl, y(h))
-    s.quadraticCurveTo(0, y(h), 0, y(h - rr.bl))
-    s.lineTo(0, y(rr.tl))
-    s.quadraticCurveTo(0, y(0), rr.tl, y(0))
-    return s
-  }
-
-  /** Flat plate lying on the board (top-left origin like roundedShape). */
-  private plate(w: number, h: number, r: number | { tl: number; tr: number; br: number; bl: number }, material: THREE.Material): THREE.Mesh {
-    const geo = new THREE.ShapeGeometry(this.boardShape(w, h, r))
-    geo.rotateX(-Math.PI / 2)
-    return new THREE.Mesh(geo, material)
-  }
-
-  /** Ring band (outer rounded rect minus inner) — borders and selection rings.
-   * Pixel-snap themes: outer AND inner take the same staircase step so the
-   * band reads as the 2D pixel border with its stepped bevel corners. */
-  private ringPlate(w: number, h: number, r: number, inset: number, material: THREE.Material): THREE.Mesh {
-    const pixelS = this.theme3d?.pixelSnap != null ? this.pixelStep(w, h) : 0
-    const outer = pixelS > 0 ? this.pixelShape(w, h, pixelS) : this.roundedShape(w, h, r)
-    const innerShape =
-      pixelS > 0
-        ? this.pixelShape(w - 2 * inset, h - 2 * inset, pixelS)
-        : this.roundedShape(w - 2 * inset, h - 2 * inset, Math.max(1, r - inset))
-    const hole = new THREE.Path()
-    const pts = innerShape.getPoints(24).map((p) => new THREE.Vector2(p.x + inset, p.y - inset))
-    hole.setFromPoints(pts)
-    outer.holes.push(hole)
-    const geo = new THREE.ShapeGeometry(outer)
-    geo.rotateX(-Math.PI / 2)
-    return new THREE.Mesh(geo, material)
+    return unlit(css, opts)
   }
 
   /** Extruded slab in world frame: base y=0, top y=depth (top-left origin). */
@@ -5516,11 +4817,11 @@ export class Scene3D {
      * `key` identifies it in the lit geometry cache. */
     outline?: { key: string; build: () => THREE.Shape },
   ): THREE.Mesh {
-    const shapeOf = () => (outline ? outline.build() : this.boardShape(w, h, r))
+    const shapeOf = () => (outline ? outline.build() : this.shapes.outline(w, h, r))
     if (this.renderProfile === 'lit') {
       // cached by every input the geometry depends on (boardShape reads the
       // theme's pixel-snap); the mesh is marked so teardown keeps the buffers
-      const snap = this.theme3d?.pixelSnap != null ? this.pixelStep(w, h) : -1
+      const snap = this.shapes.pixelSnap != null ? this.shapes.pixelStep(w, h) : -1
       const key = `${w}|${h}|${r}|${depth}|${snap}${outline ? `|${outline.key}` : ''}`
       this.slabGeoUsed.add(key)
       const hit = this.slabGeoCache.get(key)
@@ -6255,13 +5556,13 @@ export class Scene3D {
       this.regFloorFade(topMat, 1)
       this.regFloorFade(wallMat, 1)
     } else {
-      const shaderTop = this.floorMaterial(palette.floorBg, this.showGrid ? gridCss : palette.floorBg, floorMap)
+      const shaderTop = floorMaterial(palette.floorBg, this.showGrid ? gridCss : palette.floorBg, floorMap, this.shapes.pixelSnap != null)
       this.floorGridToggle = {
         uniform: shaderTop.uniforms.uGrid as THREE.IUniform<THREE.Color>,
-        on: this.srgbUniform(gridCss),
-        off: this.srgbUniform(palette.floorBg),
+        on: srgbUniform(gridCss),
+        off: srgbUniform(palette.floorBg),
       }
-      const shaderWall = this.wallMaterial(
+      const shaderWall = wallMaterial(
         palette.floorWallFront,
         palette.floorWallSide,
         this.theme3d?.pixelSnap != null ? { h: floorPs * 2, depth: floorD } : undefined,
@@ -6295,7 +5596,7 @@ export class Scene3D {
         ? new THREE.MeshStandardMaterial({ color: trim[0], metalness: .3, roughness: .45 })
         : this.surface('floorRing', palette.floorBorder, { depthWrite: false })
       this.regFloorFade(borderMat, borderMat.opacity)
-      const border = bottom(this.ringPlate(slabW, slabH, radius, trim ? 5 : 1.5, borderMat))
+      const border = bottom(this.shapes.ringPlate(slabW, slabH, radius, trim ? 5 : 1.5, borderMat))
       border.renderOrder = -9 // over the slab, still under all board content
       border.position.set(fractureBand, 0.15, fractureBand)
       floor.add(border)
@@ -6303,7 +5604,7 @@ export class Scene3D {
         ? new THREE.MeshStandardMaterial({ color: trim[1], roughness: .34, metalness: tray === 'paper-grid' ? .05 : .54 })
         : this.surface('floorRing', palette.floorInsetRing, { depthWrite: false })
       this.regFloorFade(insetMat, insetMat.opacity)
-      const inset = bottom(this.ringPlate(slabW - 3, slabH - 3, Math.max(this.pxr(1), radius - 2), trim ? 2 : 7, insetMat))
+      const inset = bottom(this.shapes.ringPlate(slabW - 3, slabH - 3, Math.max(this.shapes.radius(1), radius - 2), trim ? 2 : 7, insetMat))
       inset.renderOrder = -9
       inset.position.set(fractureBand + 1.5, trim ? .48 : .12, fractureBand + 1.5)
       floor.add(inset)
@@ -6339,7 +5640,7 @@ export class Scene3D {
       // at 0.4 it measures Δ9 RGB (~4 %, invisible).
       // Cards keep their own 0.4 contact discipline; this is the slab only.
       const contactMul = this.renderProfile === 'lit' ? 0.7 : 1
-      const shadowMat = this.shadowMaterial(slabW, slabH, radius, palette.shadowColor, contactMul, soft)
+      const shadowMat = shadowMaterial(slabW, slabH, radius, palette.shadowColor, contactMul, soft)
       this.regFloorFade(shadowMat, 1, shadowMat.uniforms.uOpacity as THREE.IUniform<number>)
       const shadow = bottom(new THREE.Mesh(new THREE.PlaneGeometry(slabW + 2 * soft, slabH + 2 * soft), shadowMat))
       shadow.userData.shadowShape = 'roundedRect' // dev-probe marker
@@ -6912,7 +6213,7 @@ export class Scene3D {
   }
 
   /** The connection under the pointer: its label shows WHOLE while it rests
-   * there — the way an abbreviated or hidden label (TASK 2) is read. */
+   * there — the way an abbreviated or hidden label is read. */
   private setConnLabelHover(id: string | null): void {
     if (id === this.connLabelHoverId) return
     this.connLabelHoverId = id
@@ -7045,15 +6346,15 @@ export class Scene3D {
     const r = this.groupRect(g)
     const selected = this.selectedIds.has(g.id)
     const blueprint = this.style.groups === 'blueprint'
-    const wear = this.sky ? skyTheme(this.style.scenery) : null
-    const ground = wear !== null ? withAlpha(skyPaints.walk[wear], [0.5, 0.34, 0.42, 0.48, 0.4][wear]) : null
+    const district = this.sky ? skyPalette(this.style.scenery) : null
+    const ground = district ? withAlpha(district.finishes.walk, district.platformOpacity) : null
     const unit = new THREE.Group()
     unit.position.set(r.x, 0, r.y)
     unit.userData.topY = plat
     unit.userData.rect = { ...r } // built geometry — fast-path resize detection
     unit.userData.groupSelected = selected // dev-probe marker
 
-    const fill = this.plate(r.w, r.h, this.pxr(14), this.surface('platform', g.fillTransparent ? withAlpha(palette.platformFill, 0) : ground ?? palette.platformFill, { depthWrite: false }))
+    const fill = this.shapes.plate(r.w, r.h, this.shapes.radius(14), this.surface('platform', g.fillTransparent ? withAlpha(palette.platformFill, 0) : ground ?? palette.platformFill, { depthWrite: false }))
     fill.position.y = plat
     fill.userData.pick = { kind: 'group', id: g.id } satisfies PickTarget
     if (this.renderProfile === 'lit') fill.receiveShadow = true
@@ -7061,13 +6362,13 @@ export class Scene3D {
     this.pickables.push(fill)
 
     // selected group = the 2D selection stroke, drawn thicker (2D parity)
-    const border = this.ringPlate(
+    const border = this.shapes.ringPlate(
       r.w,
       r.h,
-      this.pxr(14),
+      this.shapes.radius(14),
       blueprint ? (selected ? 3 : 2.5) : selected ? 2.5 : 1.5,
       this.surface('platformRing', selected ? skin.selection.stroke : (g.borderColor ??
-        (wear !== null ? skyPaints.timber[wear] : palette.platformStroke)), { depthWrite: false }),
+        (district?.finishes.timber ?? palette.platformStroke)), { depthWrite: false }),
     )
     if (blueprint && !selected) blueprintBoundary(border.material as THREE.Material, r.w, r.h)
     border.position.y = plat + 0.1
@@ -7091,7 +6392,7 @@ export class Scene3D {
         zTop: r.h - bb.height,
         y: plat + 0.15,
         h: bb.height,
-        r: this.pxr(14),
+        r: this.shapes.radius(14),
         opacity: bb.opacity,
       })
     }
@@ -7115,7 +6416,7 @@ export class Scene3D {
       text: g.name.toUpperCase(),
       font: 'mono600',
       size: 10,
-      color: wear !== null ? (wear === 1 ? '#e9dcff' : skyInks.dark) : colorAlpha(skin.groups.label).color,
+      color: district?.groupInk ?? colorAlpha(skin.groups.label).color,
       letterSpacing: 0.16,
       anchorX: 'left',
       anchorY: 'bottom',
@@ -7264,7 +6565,7 @@ export class Scene3D {
       : { w, h, r: radius + 1, cz: h / 2 }
     const shadow = new THREE.Mesh(
       new THREE.PlaneGeometry(sh.w + 2 * shadowSoft, sh.h + 2 * shadowSoft),
-      this.shadowMaterial(sh.w, sh.h, sh.r, palette.shadowColor, (selected ? 0.7 : 0.55) * (this.renderProfile === 'lit' ? 0.4 : 1), shadowSoft),
+      shadowMaterial(sh.w, sh.h, sh.r, palette.shadowColor, (selected ? 0.7 : 0.55) * (this.renderProfile === 'lit' ? 0.4 : 1), shadowSoft),
     )
     shadow.userData.shadowShape = 'roundedRect' // dev-probe marker
     shadow.rotation.x = -Math.PI / 2
@@ -7315,7 +6616,7 @@ export class Scene3D {
     const sideMat = cardLighting
       ? sketch ? this.surface('cardCap', tones.side ?? cardBg)
         : this.frostedWall(walls.front)
-      : this.wallMaterial(
+      : wallMaterial(
           walls.front,
           walls.side,
           ps ? { h: Math.max(ps * 2, Math.round((depth * 0.25) / ps) * ps), depth } : undefined,
@@ -7323,7 +6624,7 @@ export class Scene3D {
     if (sketch) penFinish(sideMat, palette.dark, w, h, depth, true)
     if (detailed || curtain) finishStudioLip(sideMat, tones.lip ?? stone?.edge)
     const body = person
-      ? this.slab(w, h, radius, depth, capMat, sideMat, { key: 'person', build: () => this.personShape(w, h) })
+      ? this.slab(w, h, radius, depth, capMat, sideMat, { key: 'person', build: () => personShape(w, h) })
       : this.slab(w, h, radius, depth - facadeHeight, capMat, sideMat)
     body.position.y = baseY + facadeHeight
     if (cardLighting) {
@@ -7348,7 +6649,7 @@ export class Scene3D {
         envMapIntensity: 0.5,
       })
       const plinth = person
-        ? this.slab(w, h, radius, 2.6, plinthMat, plinthMat, { key: 'person+7', build: () => this.personShape(w, h, 7) })
+        ? this.slab(w, h, radius, 2.6, plinthMat, plinthMat, { key: 'person+7', build: () => personShape(w, h, 7) })
         : this.slab(w + 14, h + 14, radius + 5, 2.6, plinthMat, plinthMat)
       // the person outline is already in the card frame (offset around it)
       if (person) plinth.position.set(0, baseY, 0)
@@ -7368,15 +6669,15 @@ export class Scene3D {
     const fillMat = this.surface('cardFill', cardBg)
     let fillPlate: THREE.Mesh
     if (person) {
-      const geo = new THREE.ShapeGeometry(this.personShape(w, h, -borderW))
+      const geo = new THREE.ShapeGeometry(personShape(w, h, -borderW))
       geo.rotateX(-Math.PI / 2)
       fillPlate = new THREE.Mesh(geo, fillMat)
       fillPlate.position.set(0, topY + 0.15, 0)
     } else {
-      const insetRadius = Math.max(this.pxr(1), radius - borderW)
+      const insetRadius = Math.max(this.shapes.radius(1), radius - borderW)
       if (sketch) penFinish(fillMat, palette.dark, w - 2 * borderW, h - 2 * borderW, insetRadius)
       if (detailed) finishLabelPlate(fillMat, w - 2 * borderW, h - 2 * borderW, insetRadius, curtain)
-      fillPlate = this.plate(w - 2 * borderW, h - 2 * borderW, insetRadius, fillMat)
+      fillPlate = this.shapes.plate(w - 2 * borderW, h - 2 * borderW, insetRadius, fillMat)
       fillPlate.position.set(borderW, topY + 0.15, borderW)
     }
     fillPlate.userData.pick = { kind: 'object', id: o.id } satisfies PickTarget
@@ -7407,8 +6708,8 @@ export class Scene3D {
       const gw = spec.edgeGlow.width ?? 1.5
       const glowMat = this.surface('glow', spec.edgeGlow.color, { depthWrite: false })
       const glow = person
-        ? this.personRing(w, h, 1, 1 - gw, glowMat)
-        : this.ringPlate(w + 2, h + 2, radius + 1, gw, glowMat)
+        ? personRing(w, h, 1, 1 - gw, glowMat)
+        : this.shapes.ringPlate(w + 2, h + 2, radius + 1, gw, glowMat)
       if (person) glow.position.set(0, topY + 0.22, 0)
       else glow.position.set(-1, topY + 0.22, -1)
       glow.userData.edgeGlow = true // dev-probe marker
@@ -7417,11 +6718,11 @@ export class Scene3D {
 
     // selection ring (kit: 4px accent @15% around the card)
     if (selected) {
-      const ringCss = roof ? skyWires.signal[skyTheme(this.style.scenery)] : withAlpha(objSkin.strokeSelected, 0.15)
+      const ringCss = roof ? skyPalette(this.style.scenery).wires.signal : withAlpha(objSkin.strokeSelected, 0.15)
       const ringMat = this.surface('selectionRing', ringCss, { depthWrite: false })
       const ring = person
-        ? this.personRing(w, h, 4, 0, ringMat)
-        : this.ringPlate(w + 8, h + 8, this.pxr(radius + 4), 4, ringMat)
+        ? personRing(w, h, 4, 0, ringMat)
+        : this.shapes.ringPlate(w + 8, h + 8, this.shapes.radius(radius + 4), 4, ringMat)
       if (person) ring.position.set(0, topY + 0.1, 0)
       else ring.position.set(-4, topY + 0.1, -4)
       unit.add(ring)
@@ -7470,22 +6771,13 @@ export class Scene3D {
       compactTop,
       compactBottom: showBadge ? badgeBottom - PILL_H * compactScale - DESCRIPTION_TO_TYPE_BADGE_GAP : h - 10,
     }
+    const descriptionWidth = roof ? Math.max(0, ...fittedDescription.lines.map(line => inkWidth(line, fittedDescription.fontSize))) : 0
     const looks = roof && ROOF_STAGES.map((stage) => roofLook(
       stage,
       { top: person ? firstTop : 6, bottom: h - 7, width: textMaxW },
-      { icon: !person, title, description: descriptionH, badge: showBadge ? PILL_H : 0 },
+      { icon: !person, title, description: descriptionH, descriptionWidth, badge: showBadge ? PILL_H : 0, badgeWidth: pillW },
     ))
-    /** Gives a child its place at each stage. `corner`: its own size at scale
-     * 1, for a plate, which hangs from its corner instead of its middle. */
-    const spread = (child: THREE.Object3D, at: (look: RoofLook) => { z: number; sx: number; sy?: number } | null, corner?: { w: number; h: number }) => {
-      if (!looks) return
-      child.userData.roofSpots = looks.map((look) => {
-        const spot = at(look)
-        if (!spot) return null
-        const { z, sx, sy = sx } = spot
-        return { x: content.centerX - ((corner?.w ?? 0) * sx) / 2, z: z - ((corner?.h ?? 0) * sy) / 2, sx, sy }
-      })
-    }
+    const spread = roofPlacer(looks, content.centerX)
     const onIcon = ({ icon }: RoofLook) => icon && { z: icon.z, sx: icon.size / 20 }
     const typeColor = roof ? roof.mark : external ? objSkin.iconExternal : objSkin.icon
     const techTex = o.icon ? this.objectIcon(o) : null
@@ -7526,7 +6818,7 @@ export class Scene3D {
         unit.add(glyph)
       }
     } else {
-      const iconCircle = this.plate(20, 20, this.pxr(10), this.surface('chrome', typeColor, { depthWrite: false }))
+      const iconCircle = this.shapes.plate(20, 20, this.shapes.radius(10), this.surface('chrome', typeColor, { depthWrite: false }))
       iconCircle.userData.cardContentRole = 'icon'
       iconCircle.userData.cardContentAnchor = { x: content.centerX, z: content.iconCenterY }
       iconCircle.userData.lod = LOD_PRIMARY
@@ -7597,7 +6889,7 @@ export class Scene3D {
       subText.userData.cardContentTruncated = fittedDescription.truncated
       subText.userData.lod = LOD_SECONDARY
       subText.position.set(content.centerX, z, content.descriptionTopY)
-      spread(subText, ({ description }) => description && { z: description.z - descriptionH / 2, sx: 1 })
+      spread(subText, ({ description }) => description && { z: description.z - descriptionH * description.sx / 2, sx: description.sx })
       unit.add(subText)
     }
 
@@ -7606,13 +6898,13 @@ export class Scene3D {
     if (showBadge) {
       const badgeLayout = { width: pillW, cx: content.centerX, bottom: badgeBottom, compactScale }
       const chip = roof ? roof.chip : tones.badge ?? objSkin.badgeBg
-      const pill = this.plate(pillW, PILL_H, this.pxr(PILL_RADIUS), this.surface('chrome', chip, { depthWrite: false }))
+      const pill = this.shapes.plate(pillW, PILL_H, this.shapes.radius(PILL_RADIUS), this.surface('chrome', chip, { depthWrite: false }))
       pill.userData.cardContentRole = 'typeBadge'
       pill.userData.cardContentAnchor = { x: content.centerX, z: content.typeBadgeTopY }
       pill.userData.badgeLayout = badgeLayout
       pill.userData.lod = LOD_PRIMARY
       pill.position.set(pillX, z, content.typeBadgeTopY)
-      spread(pill, ({ badge }) => badge && { z: badge.z, sx: 1 }, { w: pillW, h: PILL_H })
+      spread(pill, ({ badge }) => badge, { w: pillW, h: PILL_H })
       unit.add(pill)
       const pillText = this.addText({
         text: typeLabel,
@@ -7633,7 +6925,7 @@ export class Scene3D {
       pillText.userData.badgeLayout = badgeLayout
       pillText.userData.lod = LOD_PRIMARY
       pillText.position.set(content.centerX, z + 0.1, content.typeBadgeTopY + PILL_H / 2 + 0.5)
-      spread(pillText, ({ badge }) => badge && { z: badge.z + 0.5, sx: 1 })
+      spread(pillText, ({ badge }) => badge && { z: badge.z + 0.5 * badge.sx, sx: badge.sx })
       unit.add(pillText)
       // lit connection labels keep off the chip and the title (a floated
       // 'notifies' plate printed over Rollup worker's 'App' chip — view3d
@@ -7692,15 +6984,16 @@ export class Scene3D {
 
   /** Paint and lettering of a roof of the sky world. */
   private skyRoof(o: C4Object): { css: string; ink: string; quiet: string; chip: string; mark: string } {
-    const theme = skyTheme(this.style.scenery)
+    const theme = skyThemeKey(this.style.scenery)
     const hub = o.id === this.skyHub, guest = !hub && o.scope === 'external'
-    const css = skyPaints[hub ? 'api' : guest ? 'guest' : 'roof'][theme]
+    const { finishes } = palettes[theme]
+    const css = finishes[hub ? 'api' : guest ? 'guest' : 'roof']
     // the greyed roof of a guest is mid-tone once the light is low
-    const pale = hub || theme === 4 || (guest && (theme === 1 || this.resolvedTheme === 'dark'))
+    const pale = hub || theme === 'atlas' || (guest && (theme === 'neon' || this.resolvedTheme === 'dark'))
     const ink = pale ? skyInks.light : skyInks.dark
     return {
       css, ink, quiet: pale ? skyInks.faint : skyInks.quiet, chip: mixColors(css, ink, pale ? 0.18 : 0.1),
-      mark: pale ? skyInks.light : skyPaints.timber[theme],
+      mark: pale ? skyInks.light : finishes.timber,
     }
   }
 
@@ -7718,7 +7011,7 @@ export class Scene3D {
     this.pickables.push(box)
   }
 
-  /** The database of the site: its name and technology lie on the lid. */
+  /** A database has a round lid, with the same detail levels as a building. */
   private buildSkyDrum(o: C4Object, baseY: number): THREE.Group {
     const skin = this.skin!
     const { width: w, height: h } = o.size
@@ -7737,22 +7030,29 @@ export class Scene3D {
     const title = inkWidth(caption, NAME_SIZE) <= DRUM_R * 1.35
       ? fitTitle(caption, DRUM_R * 1.35, NAME_SIZE * TITLE_STEP)
       : fitTitle(caption, DRUM_R * 1.12, NAME_SIZE * TITLE_STEP * 3)
-    const lid = lidLook(DRUM_R, title)
-    const onLid = (at: number, sx: number, sy: number): RoofSpots => {
-      const spot = { x: cx, z: cz + at, sx, sy }
-      return [spot, spot, spot]
+    const sub = fitObjectDescription({
+      text: objectShortDescription(o) ?? '', maxWidth: DRUM_R * 1.58, measureText: inkWidth, maxLines: 2,
+    })
+    const summary = {
+      width: Math.max(0, ...sub.lines.map(line => inkWidth(line, sub.fontSize))),
+      height: sub.lineHeight * sub.lines.length,
     }
+    const type = objectTypeBadgeLabel(o.type)
+    // Less padding on the small circular face keeps the type legible.
+    const chip = { width: inkWidth(type, PILL_SIZE) + 7, height: PILL_H - 3 }
+    const looks = ROOF_STAGES.map(stage => lidDetails(stage, DRUM_R, title, summary, chip))
+    const spread = roofPlacer(looks, cx, cz)
     if (texture) {
       const badge = new THREE.Mesh(
-        new THREE.PlaneGeometry(lid.icon.size, lid.icon.size),
+        new THREE.PlaneGeometry(20, 20),
         new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, toneMapped: false }),
       )
       if (o.icon) badge.userData.techIcon = o.icon
       badge.userData.drumBadge = true // dev-probe marker (nodeFaces)
       badge.userData.lod = LOD_PRIMARY
-      badge.userData.roofSpots = onLid(lid.icon.z, 1, 1)
+      spread(badge, ({ icon }) => icon && { z: icon.z, sx: icon.size / 20 })
       badge.rotation.x = -Math.PI / 2
-      badge.position.set(cx, top + 0.4, cz + lid.icon.z)
+      badge.position.set(cx, top + 0.4, cz)
       unit.add(badge)
     }
     const text = this.addText({
@@ -7761,9 +7061,34 @@ export class Scene3D {
     })
     text.userData.storeTag = 'text'
     text.userData.lod = LOD_PRIMARY
-    text.userData.roofSpots = onLid(lid.title.z, lid.title.sx, lid.title.sy)
-    text.position.set(cx, top + 0.4, cz + lid.title.z)
+    spread(text, look => look.title)
+    text.position.set(cx, top + 0.4, cz)
     unit.add(text)
+    if (sub.lines.length) {
+      const note = this.addText({
+        text: sub.lines.join('\n'), size: sub.fontSize, font: 'inter400', color: roof.quiet,
+        anchorX: 'center', anchorY: 'middle', align: 'center', lineHeight: 1.15,
+      })
+      note.userData.cardContentRole = 'description'
+      note.userData.lod = LOD_SECONDARY
+      note.position.set(cx, top + 0.4, cz)
+      spread(note, look => look.description)
+      unit.add(note)
+    }
+    const pill = this.shapes.plate(chip.width, chip.height, this.shapes.radius(PILL_RADIUS), this.surface('chrome', roof.chip, { depthWrite: false }))
+    pill.userData.cardContentRole = 'typeBadge'
+    pill.userData.lod = LOD_PRIMARY
+    pill.position.set(cx, top + 0.4, cz)
+    spread(pill, look => look.badge, { w: chip.width, h: chip.height })
+    unit.add(pill)
+    const label = this.addText({
+      text: type, size: PILL_SIZE, font: 'inter600', color: roof.ink, anchorX: 'center', anchorY: 'middle',
+    })
+    label.userData.cardContentRole = 'typeBadgeText'
+    label.userData.lod = LOD_PRIMARY
+    label.position.set(cx, top + 0.5, cz)
+    spread(label, look => look.badge)
+    unit.add(label)
     if (this.bottomTab) {
       const colors = resolveObjectBottomBarColors(o, this.data.tags, skin, this.bottomTab, this.activeTagGroupId)
       colors.forEach((color, i) => {
@@ -7780,7 +7105,7 @@ export class Scene3D {
     if (this.selectedIds.has(o.id)) {
       const ring = new THREE.Mesh(
         new THREE.RingGeometry(DRUM_R + 0.5, DRUM_R + 4.5, 48),
-        this.surface('selectionRing', skyWires.signal[skyTheme(this.style.scenery)], { depthWrite: false }),
+        this.surface('selectionRing', skyPalette(this.style.scenery).wires.signal, { depthWrite: false }),
       )
       ring.rotation.x = -Math.PI / 2
       ring.position.set(cx, top + 0.2, cz)
@@ -7808,7 +7133,7 @@ export class Scene3D {
         mat.transparent = true
         mat.opacity *= box.opacity
       }
-      const seg = this.plate(
+      const seg = this.shapes.plate(
         last ? box.w - segW * i : segW,
         box.h,
         { tl: 0, tr: 0, br: last ? box.r : 0, bl: first ? box.r : 0 },
@@ -7835,7 +7160,7 @@ export class Scene3D {
   ): void {
     if (!this.expandableIds.has(o.id)) return
     const BTN = 26
-    const plate = this.plate(BTN, BTN, this.pxr(8), this.surface('chrome', at.bg, { depthWrite: false }))
+    const plate = this.shapes.plate(BTN, BTN, this.shapes.radius(8), this.surface('chrome', at.bg, { depthWrite: false }))
     plate.position.set(at.x, y, at.z)
     plate.userData.pick = { kind: 'expand', id: o.id } satisfies PickTarget
     plate.userData.lod = LOD_PRIMARY
@@ -8162,12 +7487,12 @@ export class Scene3D {
     const tagRect = this.storeTagLocal.get(o.id) ?? storeTagRect(o, { x: 0, y: 0, w, h }, CAMERA_PRESETS[this.preset].rz, DRUM_R)
     if (tagRect) {
       const tagW = tagRect.w
-      const tag = this.plate(tagW, STORE_TAG_H, this.pxr(7), this.surface('tagPlate', palette.tagBg))
+      const tag = this.shapes.plate(tagW, STORE_TAG_H, this.shapes.radius(7), this.surface('tagPlate', palette.tagBg))
       tag.userData.lod = LOD_PRIMARY
       tag.userData.storeTag = 'plate'
       tag.position.set(tagRect.x, baseY + 0.4, tagRect.y)
       unit.add(tag)
-      const tagBorder = this.ringPlate(tagW, STORE_TAG_H, this.pxr(7), 1, this.surface('padRing', palette.padBorder, { depthWrite: false }))
+      const tagBorder = this.shapes.ringPlate(tagW, STORE_TAG_H, this.shapes.radius(7), 1, this.surface('padRing', palette.padBorder, { depthWrite: false }))
       tagBorder.userData.lod = LOD_PRIMARY
       tagBorder.userData.storeTag = 'border'
       tagBorder.position.set(tagRect.x, baseY + 0.5, tagRect.y)
@@ -8521,20 +7846,20 @@ export class Scene3D {
       let labelProfile: CableProfile | null = null
       if (this.cableMode) {
         const seed = fnv1a(conn.id)
-        const wear = this.sky ? skyTheme(this.style.scenery) : null
+        const district = this.sky ? skyPalette(this.style.scenery) : null
         const dash: [number, number] | null = conn.type === 'dashed' ? [10, 6] : conn.type === 'dotted' ? [3, 5] : null
         const signal = highlighted || isLower || perspectiveColor
           ? colorAlpha(strokeCss).color
-          : wear !== null ? skyWires.signal[wear]
+          : district ? district.wires.signal
           : wire.signal ?? colorAlpha(skin.connections.highlight).color
         const from = socket(conn.fromId, fromObject)
         const to = socket(conn.toId, toObject)
         const options: CableOptions = {
           pts, clock: this.sparkTime, phase: seed / 0x100000000, signal, dash, opacity: alpha,
           fromY: from.y, toY: to.y, fromTop: from.top, toTop: to.top,
-          supportY: wear !== null ? SKY_PIPE_Y - layerY : (this.data.groups.length ? presetPose.plat : 0) - layerY,
-          jacket: wear !== null ? skyWires.casing[wear] : wire.jacket ?? colorAlpha(strokeCss).color,
-          lit, sketch: wire.finish === 'drawn' && wear === null, sky: this.sky ? this.wireFor(this.sky) : undefined, highlighted, compact: !highlighted && this.data.connections.length > 96,
+          supportY: district ? SKY_PIPE_Y - layerY : (this.data.groups.length ? presetPose.plat : 0) - layerY,
+          jacket: district?.wires.casing ?? wire.jacket ?? colorAlpha(strokeCss).color,
+          lit, sketch: wire.finish === 'drawn' && district === null, sky: this.sky ? this.wireFor(this.sky) : undefined, highlighted, compact: !highlighted && this.data.connections.length > 96,
         }
         const old = oldCables.get(conn.id)
         const cable = old && sameCable(old.options, options) ? old : buildCable(options)
@@ -8733,7 +8058,7 @@ export class Scene3D {
           : skin.connections.labelBg
         const plateMat = this.surface('connLabel', labelBg)
         if (labelProfile) plateMat.transparent = true
-        const plate = this.plate(lw, plateH, this.pxr(5), plateMat)
+        const plate = this.shapes.plate(lw, plateH, this.shapes.radius(5), plateMat)
         if (captions === 'drawn') {
           // Let the ink pass see the solid paper instead of outlining a
           // hidden cable through the middle of its caption.
@@ -8829,7 +8154,7 @@ export class Scene3D {
             fullText: caption,
             shown: { state: 'full', text: caption },
             fullGeo: plate.geometry,
-            plateR: this.pxr(5),
+            plateR: this.shapes.radius(5),
             spots: [],
             lift: labelLift,
             sig,
@@ -9024,66 +8349,8 @@ export class Scene3D {
     this.requestRender()
   }
 
-  /**
-   * The lit ink line under client point (x, y), picked in SCREEN space: the
-   * nearest line whose projected centreline passes within INK_PICK_PX, or
-   * whose head (as the shader draws it) holds the point. The ink meshes'
-   * own positions are zero-width anchors (the shader pushes them out), so a
-   * raycast cannot see them; and a fixed-width world pick strip (the design
-   * spec's 10 world px) missed 4-css-px-off clicks on 9 of 10 lines at the
-   * default framing, where a css px is >1 world px and the line is seen
-   * slanted (sl-r1-lines report.json, pick: 5 of 60 hits). `distance`: from
-   * the camera to the line's point, for the caller to weigh against what the
-   * raycast met first (a card in front still wins).
-   */
-  private inkLineAt(clientX: number, clientY: number): { id: string; point: THREE.Vector3; distance: number } | null {
-    if (this.arrowDebug.length === 0 || !this.connLayer.visible) return null
-    const rect = this.canvas.getBoundingClientRect()
-    const cam = this.rig.camera
-    cam.updateMatrixWorld()
-    this.connLayer.updateWorldMatrix(true, false)
-    const layerM = this.connLayer.matrixWorld
-    const camPos = cam.getWorldPosition(new THREE.Vector3())
-    const v = new THREE.Vector3()
-    const toScreen = (p: { x: number; y: number; z: number }) => {
-      v.set(p.x, p.y, p.z).applyMatrix4(layerM).project(cam)
-      return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height, front: v.z > -1 && v.z < 1 }
-    }
-    let best: { id: string; d: number; local: { x: number; y: number; z: number } } | null = null
-    for (const a of this.arrowDebug) {
-      if (!a.ink && a.kind !== 'cable') continue
-      const line = this.connLines.get(a.connId) ?? []
-      let prev: ReturnType<typeof toScreen> | null = null
-      for (let i = 0; i < line.length; i++) {
-        const s = toScreen(line[i])
-        if (prev && prev.front && s.front) {
-          const dx = s.x - prev.x
-          const dy = s.y - prev.y
-          const l2 = dx * dx + dy * dy
-          const t = l2 > 0 ? Math.max(0, Math.min(1, ((clientX - prev.x) * dx + (clientY - prev.y) * dy) / l2)) : 0
-          const d = Math.hypot(prev.x + dx * t - clientX, prev.y + dy * t - clientY)
-          if (d <= INK_PICK_PX && (!best || d < best.d)) {
-            const p0 = line[i - 1]
-            const p1 = line[i]
-            best = { id: a.connId, d, local: { x: p0.x + (p1.x - p0.x) * t, y: p0.y + (p1.y - p0.y) * t, z: p0.z + (p1.z - p0.z) * t } }
-          }
-        }
-        prev = s
-      }
-      // the head, as drawn
-      const tri = this.inkHeadAt(a, cam, rect.height).tri
-      const [p, q, r] = tri.map(toScreen)
-      const side = (a1: { x: number; y: number }, b1: { x: number; y: number }) => (b1.x - a1.x) * (clientY - a1.y) - (b1.y - a1.y) * (clientX - a1.x)
-      const s1 = side(p, q)
-      const s2 = side(q, r)
-      const s3 = side(r, p)
-      if (p.front && ((s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0)) && (!best || best.d > 0)) {
-        best = { id: a.connId, d: 0, local: { x: (tri[0].x + tri[1].x + tri[2].x) / 3, y: a.head.y, z: (tri[0].z + tri[1].z + tri[2].z) / 3 } }
-      }
-    }
-    if (!best) return null
-    const point = new THREE.Vector3(best.local.x, best.local.y, best.local.z).applyMatrix4(layerM)
-    return { id: best.id, point, distance: point.distanceTo(camPos) }
+  private inkView(): InkView {
+    return { layer: this.connLayer, cam: this.rig.camera, canvas: this.canvas, arrows: this.arrowDebug, lines: this.connLines }
   }
 
   /** Lift what `root` holds at the default order 0 over the ink lines
@@ -9106,367 +8373,15 @@ export class Scene3D {
     this.inkUniforms.uInkWppTarget.value = (2 * pose.distance * Math.tan((pose.fov * Math.PI) / 360)) / Math.max(1, vp.height)
   }
 
-  /** How `cam` draws lit head `a` (the shader's math, inkLine's CPU
-   * mirror): world px per css px at its tip, its floor scale and grazing
-   * stretch, and its triangle (layer-local). Unlit heads: scale 1. */
-  private inkHeadAt(
-    a: (typeof this.arrowDebug)[number],
-    cam: THREE.PerspectiveCamera,
-    vpH: number,
-  ): { wpp: number; s: number; along: number; across: number; tri: { x: number; y: number; z: number }[] } {
-    this.connLayer.updateWorldMatrix(true, false)
-    const layerM = this.connLayer.matrixWorld
-    const view = cam.matrixWorldInverse
-    const tipV = new THREE.Vector3(a.head.x, a.head.y, a.head.z).applyMatrix4(layerM).applyMatrix4(view)
-    const wpp = (2 * Math.max(-tipV.z, 1e-3)) / (cam.projectionMatrix.elements[5] * Math.max(1, vpH))
-    const cap = a.ink?.screen === true
-    if (a.triangle) return { wpp, s: 1, along: 1, across: 1, tri: a.triangle }
-    const proj = (x: number, z: number) => {
-      const d = new THREE.Vector3(x, 0, z).transformDirection(layerM)
-      const m = view.elements
-      // the view matrix's linear part applied to d (unit), its xy part —
-      // with the perspective term for the highlight (screenDir, the shader)
-      const v = { x: m[0] * d.x + m[4] * d.y + m[8] * d.z, y: m[1] * d.x + m[5] * d.y + m[9] * d.z, z: m[2] * d.x + m[6] * d.y + m[10] * d.z }
-      return cap ? screenDir(v, tipV) : { x: v.x, y: v.y }
-    }
-    const ax = Math.cos(a.head.angle)
-    const az = Math.sin(a.head.angle)
-    const ink = a.ink !== null
-    const tV = proj(ax, az)
-    const nV = proj(-az, ax)
-    // the highlight's base, sheared square to its on-screen axis (headShear)
-    const shear = cap ? headShear(tV, nV) : 0
-    const nWv = { x: nV.x - shear * tV.x, y: nV.y - shear * tV.y }
-    const fit = ink ? headFit(wpp, Math.hypot(tV.x, tV.y), stripFacing(tV, nV), a.ink?.headCap === true, Math.hypot(nWv.x, nWv.y)) : { s: 1, along: 1, across: 1 }
-    const { s, along, across } = fit
-    const tri = ink
-      ? inkHeadTriangle(a.head, s, along, across, shear)
-      : [
-          { x: a.head.x, z: a.head.z },
-          { x: a.head.x - ax * a.length - az * a.halfW, z: a.head.z - az * a.length + ax * a.halfW },
-          { x: a.head.x - ax * a.length + az * a.halfW, z: a.head.z - az * a.length - ax * a.halfW },
-        ]
-    return { wpp, s, along, across, tri: tri.map((p) => ({ x: p.x, y: a.head.y, z: p.z })) }
-  }
-
-  /** Every lit head's triangle on screen as `cam` draws it — the label
-   * passes keep every plate clear of them. */
-  private inkHeadHulls(
-    cam: THREE.PerspectiveCamera,
-    vpH: number,
-    screen: (p: { x: number; y: number; z: number }) => { x: number; y: number },
-  ): { x: number; y: number }[][] {
-    cam.updateMatrixWorld()
-    const out: { x: number; y: number }[][] = []
-    for (const a of this.arrowDebug) {
-      if (!a.ink && a.kind !== 'cable') continue
-      out.push(convexHull(this.inkHeadAt(a, cam, vpH).tri.map(screen)))
-    }
-    return out
-  }
-
-  /** arrowheadInfo probe (quality pass "arrows"): every connection's flat
-   * arrowhead and its line, measured through the live camera — the head's
-   * projected size at the scale the shader gives it, the client-px points
-   * the harness reads the screenshot at (inside the head, round it, and
-   * along the line with a point 8 css px off either side), and what of it
-   * the camera sees (a ray to each point meets no node and no label plate
-   * first). */
   private arrowheadProbe(): Scene3dArrowhead[] {
     this.scene.updateMatrixWorld()
-    const cam = this.rig.camera
-    cam.updateMatrixWorld()
-    const rect = this.canvas.getBoundingClientRect()
-    const layerM = this.connLayer.matrixWorld
-    const toWorld = (p: { x: number; y: number; z: number }) => new THREE.Vector3(p.x, p.y, p.z).applyMatrix4(layerM)
-    const ndc = new THREE.Vector3()
-    const project = (w: THREE.Vector3) => {
-      ndc.copy(w).project(cam)
-      return {
-        x: rect.left + ((ndc.x + 1) / 2) * rect.width,
-        y: rect.top + ((1 - ndc.y) / 2) * rect.height,
-        front: ndc.z > -1 && ndc.z < 1,
-      }
-    }
-    const inCanvas = (p: { x: number; y: number; front: boolean }) =>
-      p.front && p.x >= rect.left && p.x <= rect.right && p.y >= rect.top && p.y <= rect.bottom
-    const r1 = (p: { x: number; y: number }) => ({ x: +p.x.toFixed(1), y: +p.y.toFixed(1) })
-    // occluders: the node solids and the label plates (the ink meshes are
-    // zero-width anchors to a raycaster; the pick strips are not drawn)
     const plates = this.connLabelScalers.filter((s) => s.plate.visible).map((s) => s.plate)
-    const targets: THREE.Object3D[] = [...this.nodeGroups.values(), ...plates]
-    const raycaster = new THREE.Raycaster()
-    const camPos = cam.getWorldPosition(new THREE.Vector3())
-    // a node's SOLID parts (depth-written: slab, plinth, drum, pad) and every
-    // label plate — not the soft contact-shadow decals a node lays on the
-    // board round it (transparent, no depth write)
-    const plateSet = new Set<THREE.Object3D>(plates)
-    const blocks = (o: THREE.Object3D): boolean => {
-      for (let n: THREE.Object3D | null = o; n; n = n.parent) if (!n.visible) return false
-      if (plateSet.has(o)) return true
-      const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined
-      return !!m && !Array.isArray(m) && m.depthWrite
-    }
-    const seen = (w: THREE.Vector3): boolean => {
-      const toP = w.clone().sub(camPos)
-      const d = toP.length()
-      raycaster.set(camPos, toP.normalize())
-      raycaster.far = d - 0.6
-      return !raycaster.intersectObjects(targets, true).some((hit) => blocks(hit.object))
-    }
-    /** Is the surface at client point `p` the board: outside every node
-     * solid's silhouette on screen (nodeSolids: card slab + plinth rim, drum,
-     * drum tag — the label passes' own solids) and with no label plate on
-     * the ray through it? (A raycast against the card units let points on
-     * the walnut plinth through: sl-r1-arrows az0, 'Query API -> Log
-     * store'.) */
-    const solidHulls = this.nodeSolids().map((n) => convexHull(n.pts.map((q) => project(new THREE.Vector3(q.x, q.y, q.z)))))
-    const inHull = (p: { x: number; y: number }, h: readonly { x: number; y: number }[]): boolean => {
-      if (h.length < 3) return false
-      let sign = 0
-      for (let i = 0; i < h.length; i++) {
-        const a0 = h[i]
-        const b0 = h[(i + 1) % h.length]
-        const cr = (b0.x - a0.x) * (p.y - a0.y) - (b0.y - a0.y) * (p.x - a0.x)
-        if (Math.abs(cr) < 1e-9) continue
-        if (sign === 0) sign = Math.sign(cr)
-        else if (Math.sign(cr) !== sign) return false
-      }
-      return true
-    }
-    const ndcRay = new THREE.Vector2()
-    const onBoard = (p: { x: number; y: number }): boolean => {
-      if (solidHulls.some((h) => inHull(p, h))) return false
-      ndcRay.set(((p.x - rect.left) / rect.width) * 2 - 1, -((p.y - rect.top) / rect.height) * 2 + 1)
-      raycaster.setFromCamera(ndcRay, cam)
-      raycaster.far = Infinity
-      return !raycaster.intersectObjects(plates, false).length
-    }
-    const vpH = rect.height
-    // every line's centreline on screen: a sample is graded against the
-    // board only away from ANOTHER line (a crossing, two runs side by side:
-    // there the "surface round it" is the other line's ink)
-    const screenLines = this.arrowDebug.map((a) => ({
-      id: a.connId,
-      pts: (this.connLines.get(a.connId) ?? []).map((p) => project(toWorld(p))),
-    }))
-    const otherInkNear = (p: { x: number; y: number }, self: string, px: number): boolean =>
-      screenLines.some(({ id, pts }) => {
-        if (id === self) return false
-        for (let i = 1; i < pts.length; i++) {
-          const a0 = pts[i - 1]
-          const b0 = pts[i]
-          const dx = b0.x - a0.x
-          const dy = b0.y - a0.y
-          const l2 = dx * dx + dy * dy
-          const t = l2 > 0 ? Math.max(0, Math.min(1, ((p.x - a0.x) * dx + (p.y - a0.y) * dy) / l2)) : 0
-          if (Math.hypot(a0.x + dx * t - p.x, a0.y + dy * t - p.y) <= px) return true
-        }
-        return false
-      })
-    const storeIds = new Set(this.data.objects.filter((o) => o.type === 'store').map((o) => o.id))
-    const out: Scene3dArrowhead[] = []
-    for (const a of this.arrowDebug) {
-      const at = this.inkHeadAt(a, cam, vpH)
-      const [tipL, wingA, wingB] = at.tri
-      const baseL = { x: (wingA.x + wingB.x) / 2, y: a.head.y, z: (wingA.z + wingB.z) / 2 }
-      const tipW = toWorld(tipL)
-      const baseW = toWorld(baseL)
-      const pt = project(tipW)
-      const pb = project(baseW)
-      const pa = project(toWorld(wingA))
-      const pc = project(toWorld(wingB))
-      const span = Math.max(Math.hypot(pt.x - pa.x, pt.y - pa.y), Math.hypot(pt.x - pc.x, pt.y - pc.y), Math.hypot(pa.x - pc.x, pa.y - pc.y))
-      // inside the head: barycentric points away from its edges, most of
-      // them in its back half (the point meets its target's wall)
-      const bary = [
-        [0.34, 0.33, 0.33],
-        [0.5, 0.25, 0.25],
-        [0.2, 0.4, 0.4],
-        [0.15, 0.6, 0.25],
-        [0.15, 0.25, 0.6],
-        [0.25, 0.5, 0.25],
-        [0.25, 0.25, 0.5],
-        [0.1, 0.45, 0.45],
-      ]
-      const facePts = bary.map(([u, v, w]) => ({
-        x: tipL.x * u + wingA.x * v + wingB.x * w,
-        y: a.head.y,
-        z: tipL.z * u + wingA.z * v + wingB.z * w,
-      }))
-      const faceSeen = facePts.map((p) => toWorld(p)).filter((w) => seen(w))
-      const face = faceSeen.map(project).filter(inCanvas).map(r1)
-      // round it: off each flank's middle and off the point, 8 css px past
-      // the casing (never off the base: its own line runs there)
-      const casingW = a.ink?.casing ? Math.max(a.ink.casing.width, a.ink.casing.minCss * at.wpp) : 0
-      const gap = casingW + 8 * at.wpp
-      const centroid = { x: (tipL.x + wingA.x + wingB.x) / 3, z: (tipL.z + wingA.z + wingB.z) / 3 }
-      const outward = (p: { x: number; z: number }, q: { x: number; z: number }, f: number) => {
-        const m = { x: p.x + (q.x - p.x) * f, z: p.z + (q.z - p.z) * f }
-        let nx = -(q.z - p.z)
-        let nz = q.x - p.x
-        const l = Math.hypot(nx, nz) || 1
-        nx /= l
-        nz /= l
-        if ((m.x - centroid.x) * nx + (m.z - centroid.z) * nz < 0) {
-          nx = -nx
-          nz = -nz
-        }
-        return { x: m.x + nx * gap, y: a.head.y, z: m.z + nz * gap }
-      }
-      const ringL = [0.45, 0.65, 0.85].flatMap((f) => [outward(tipL, wingA, f), outward(tipL, wingB, f)])
-      // (the support a viewer sees there: the board, not a node behind it)
-      const ring = ringL.map((p) => toWorld(p)).filter((w) => seen(w)).map(project).filter(inCanvas).filter(onBoard).map(r1)
-      const hullPts = [pt, pa, pc].filter((p) => p.front)
-      const hull = convexHull(hullPts)
-      let area = 0
-      for (let i = 0; i < hull.length; i++) {
-        const p = hull[i]
-        const q = hull[(i + 1) % hull.length]
-        area += p.x * q.y - q.x * p.y
-      }
-      // the line: up to 24 samples (its ends aside), each with a point 8 css
-      // px off either side, square to the line ON SCREEN
-      const line = this.connLines.get(a.connId) ?? []
-      const linePts: Scene3dArrowhead['line']['pts'] = []
-      let lineSamples = 0
-      if (line.length >= 4) {
-        const n = Math.min(24, line.length - 2)
-        for (let k = 0; k < n; k++) {
-          const i = 1 + Math.round((k * (line.length - 3)) / Math.max(1, n - 1))
-          const w = toWorld(line[i])
-          const c = project(w)
-          if (!inCanvas(c)) continue
-          lineSamples++
-          if (!seen(w)) continue
-          const p0 = project(toWorld(line[i - 1]))
-          const p1 = project(toWorld(line[i + 1]))
-          let tx = p1.x - p0.x
-          let ty = p1.y - p0.y
-          const tl = Math.hypot(tx, ty) || 1
-          tx /= tl
-          ty /= tl
-          // the core's projected width there (the shader's floor + grazing)
-          const view = cam.matrixWorldInverse
-          const tipV = w.clone().applyMatrix4(view)
-          const wpp = (2 * Math.max(-tipV.z, 1e-3)) / (cam.projectionMatrix.elements[5] * Math.max(1, vpH))
-          const q0 = toWorld(line[i - 1])
-          const q1 = toWorld(line[i + 1])
-          const dx = q1.x - q0.x
-          const dz = q1.z - q0.z
-          const dl = Math.hypot(dx, dz) || 1
-          // (the view matrix is rigid: transformDirection's renormalising
-          // changes nothing)
-          const nW = new THREE.Vector3(-dz / dl, 0, dx / dl).transformDirection(view)
-          const tW = new THREE.Vector3(dx / dl, 0, dz / dl).transformDirection(view)
-          // the highlight measures on screen (screenDir, the shader)
-          const f = a.ink?.screen ? stripFacing(screenDir(tW, tipV), screenDir(nW, tipV)) : stripFacing(tW, nW)
-          const widthPx = a.ink ? stripCoreWidthPx(a.ink.width, a.ink.minCss, wpp, f, a.ink.maxCss) : 0
-          // what an UNSELECTED ink core would draw right there (the
-          // hierarchy gate: selected >= 1.33x it at the same spot)
-          const fPlain = stripFacing(tW, nW)
-          const plainWidthPx = a.ink ? stripCoreWidthPx(INK_CORE_W, INK_CORE_MIN_CSS, wpp, fPlain, INK_CORE_MAX_CSS) : 0
-          const cs = a.ink?.casing
-          const rimPx = cs ? stripCasingWidthPx(cs.width, cs.minCss, cs.maxCss, wpp, f) : 0
-          const off = (d: number) => ({ x: c.x - ty * d, y: c.y + tx * d })
-          const l = off(8)
-          const rr = off(-8)
-          // the board at 4 and 8 css px either side (no node solid, no
-          // plate — the rim and the halo lie inside 4), no other line near,
-          // and clear of its own head (its sides there are the head's ink)
-          const board =
-            Math.hypot(c.x - pt.x, c.y - pt.y) > span + 8 &&
-            [l, rr, off(4), off(-4)].every(onBoard) &&
-            !otherInkNear(c, a.connId, 10) &&
-            !otherInkNear(l, a.connId, 4) &&
-            !otherInkNear(rr, a.connId, 4)
-          linePts.push({
-            c: r1(c),
-            l: r1(l),
-            r: r1(rr),
-            board,
-            widthPx: +widthPx.toFixed(2),
-            plainWidthPx: +plainWidthPx.toFixed(2),
-            rimPx: +rimPx.toFixed(2),
-            capK: +inkCapGrowth(wpp).toFixed(4),
-            f: +f.toFixed(3),
-          })
-        }
-      }
-      // plan distance from the tip to the target's 3D silhouette (< 0:
-      // inside it): a lit drum's pad circle (as buildStandee lays it: PAD_R
-      // round the rect's centre — read from the model here, never from the
-      // head placement it checks), else the rect (a card's slab)
-      const t = a.target
-      const dxIn = Math.max(t.x - a.head.x, 0, a.head.x - (t.x + t.w))
-      const dzIn = Math.max(t.y - a.head.z, 0, a.head.z - (t.y + t.h))
-      const drum = a.ink !== null && storeIds.has(a.toId)
-      const discD = drum ? Math.hypot(a.head.x - (t.x + t.w / 2), a.head.z - (t.y + t.h / 2)) - PAD_R : null
-      const outside = discD !== null ? Math.max(0, discD) : Math.hypot(dxIn, dzIn)
-      const inside = discD !== null ? -discD : Math.min(a.head.x - t.x, t.x + t.w - a.head.x, a.head.z - t.y, t.y + t.h - a.head.z)
-      // a dashed / dotted lit line: its centreline every 0.5 world px of arc
-      // (the shader's aArc: the same polyline), 20 px clear of either end,
-      // where the camera sees open board round it
-      let dashInfo: Scene3dArrowhead['dash'] = null
-      if (a.ink && a.dash && line.length >= 2) {
-        const period = a.dash[0] + a.dash[1]
-        const scale = Math.max(1, (INK_DASH_MIN_CSS * this.inkUniforms.uInkWppTarget.value) / period)
-        const pts: { arc: number; x: number; y: number }[] = []
-        let total = 0
-        for (let i = 1; i < line.length; i++) total += Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z)
-        let arc0 = 0
-        for (let i = 1; i < line.length; i++) {
-          const p0 = line[i - 1]
-          const p1 = line[i]
-          const len = Math.hypot(p1.x - p0.x, p1.z - p0.z)
-          for (let s = Math.ceil(arc0 / 0.5) * 0.5; s < arc0 + len; s += 0.5) {
-            if (s < 20 || s > total - 20) continue
-            const k = len > 0 ? (s - arc0) / len : 0
-            const w = toWorld({ x: p0.x + (p1.x - p0.x) * k, y: p0.y + (p1.y - p0.y) * k, z: p0.z + (p1.z - p0.z) * k })
-            const c = project(w)
-            if (!inCanvas(c) || !seen(w) || !onBoard(c) || otherInkNear(c, a.connId, 8)) continue
-            pts.push({ arc: +s.toFixed(2), x: +c.x.toFixed(2), y: +c.y.toFixed(2) })
-          }
-          arc0 += len
-        }
-        dashInfo = { on: a.dash[0], period, scale: +scale.toFixed(4), pts }
-      }
-      out.push({
-        connId: a.connId,
-        toId: a.toId,
-        kind: a.kind,
-        ink: a.ink !== null,
-        drawn: true,
-        tip: { x: tipW.x, y: tipW.y, z: tipW.z },
-        base: { x: baseW.x, y: baseW.y, z: baseW.z },
-        lengthPx: Math.hypot(pt.x - pb.x, pt.y - pb.y),
-        widthPx: Math.hypot(pa.x - pc.x, pa.y - pc.y),
-        thicknessPx: (() => {
-          const l = Math.hypot(pt.x - pb.x, pt.y - pb.y) || 1
-          return Math.abs((pa.x - pc.x) * (pt.y - pb.y) - (pa.y - pc.y) * (pt.x - pb.x)) / l
-        })(),
-        screenTri: { tip: r1(pt), base: r1(pb), a: r1(pa), b: r1(pc) },
-        sizePx: span,
-        scale: at.s,
-        capK: +inkCapGrowth(at.wpp).toFixed(4),
-        onScreen: inCanvas(pt) && inCanvas(pb),
-        visibleFraction: faceSeen.length / facePts.length,
-        tipClear: outside > 0 ? outside : -Math.max(0, inside),
-        dash: dashInfo,
-        highlighted: a.highlighted,
-        alpha: a.alpha,
-        css: a.ink ? a.ink.core : a.strokeCss,
-        strokeCss: a.strokeCss,
-        casing: a.ink?.casing ? { kind: a.ink.casing.kind, css: a.ink.casing.css, opacity: a.ink.casing.opacity } : null,
-        hull: { areaPx: +Math.abs(area / 2).toFixed(1), pts: hull.map(r1) },
-        face,
-        ring,
-        line: { samples: lineSamples, seen: linePts.length, pts: linePts },
-        selected: a.ink?.select != null,
-        selectHalo: a.ink?.select ? { ...a.ink.select } : null,
-      })
-    }
-    return out
+    return arrowheadProbe(this.inkView(), {
+      nodes: this.nodeGroups.values(), plates, padRadius: PAD_R,
+      solids: this.nodeSolids(),
+      storeIds: new Set(this.data.objects.filter((o) => o.type === 'store').map((o) => o.id)),
+      wppTarget: this.inkUniforms.uInkWppTarget.value,
+    })
   }
 
   /**
@@ -9667,633 +8582,86 @@ export class Scene3D {
     const timer = setTimeout(post, 100)
   }
 
-  /**
-   * The lit-label placement pass (it was the tail of buildConnections): grow
-   * room on the board, relocations along each wire, the pairwise settle, the
-   * SCREEN pass at the default framing, then the commit — scale, spots, and
-   * what each label shows. A generator: it yields between steps so
-   * runLabelJob can slice it; the result is the same whether it runs inline
-   * or sliced (nothing it reads changes between slices without a rebuild,
-   * and a rebuild cancels it).
-   */
+  /** Prepare the node obstacles, let the layout pass yield between frames,
+   * then apply the result to all plates together. A rebuild cancels the job. */
   private *connLabelLayout(
     rects: Map<string, Rect>,
     presetPose: (typeof CAMERA_PRESETS)[CameraPresetId],
     labelToward: { x: number; y: number },
   ): Generator<void, void, void> {
-    // how far each label may grow before it touches a card, a drum, a cable
-    // it does not already float over, or another (growing) label
-    {
-      const obstacles: { x: number; y: number; w: number; h: number; strict?: boolean }[] = []
-      // a TALL body also hides the board behind it, as seen from the preset
-      // camera: its footprint is stretched away from the camera by
-      // height x tan(polar) (loop3-r2-fix-e: 'reads' grew in behind the Log
-      // store drum and was cut by it on screen)
-      const behind = Math.tan((presetPose.rx * Math.PI) / 180)
-      /** The footprint swept away from the camera by height x tan(polar),
-       * as a chain of footprint copies — a diagonal band, not its bounding
-       * box (one box over-claimed: 'searches' froze beside the Log store
-       * drum in loop3-r2-fix-h with nothing on screen in its way). */
-      const tall = (b: { x: number; y: number; w: number; h: number }, height: number) => {
-        const dx = -labelToward.x * height * behind
-        const dz = -labelToward.y * height * behind
-        const steps = 6
-        return Array.from({ length: steps + 1 }, (_, i) => ({ ...b, x: b.x + (dx * i) / steps, y: b.y + (dz * i) / steps }))
-      }
-      for (const o of this.data.objects) {
-        const r = rects.get(o.id)!
-        if (o.type === 'store') {
-          const cx = r.x + r.w / 2
-          const cz = r.y + r.h / 2
-          const tag = this.storeTag(o, r)
-          // NOT the drum's pad ring: it is a 0.5-tall disk flat on the board
-          // — a plate floating over its rim hides nothing that reads, and as
-          // a hard limit it froze 'searches' and 'reads' at k = 1 beside the
-          // Log store (loop4-r1 legibility.labels: 5.8 / 6.0 px)
-          // strict: a label already tucked partly behind it must not grow
-          // further in (it would be cut by the drum on screen)
-          for (const s of tall({ x: cx - DRUM_R, y: cz - DRUM_R, w: 2 * DRUM_R, h: 2 * DRUM_R }, DRUM_H)) obstacles.push({ ...s, strict: true })
-          if (tag) obstacles.push(tag)
-        } else obstacles.push(...tall({ x: r.x - 7, y: r.y - 7, w: r.w + 14, h: r.h + 14 }, this.cardDepth(o)))
-      }
-      // the wires (the node zones above are board-plane stand-ins; the
-      // screen pass below tests the nodes themselves)
-      const wireObstacles: { x: number; y: number; w: number; h: number }[] = []
-      const wireOwner: string[] = []
-      for (const [connId, geom] of this.connGeoms) {
-        for (const p of samplePath(geom, 12)) {
-          wireObstacles.push({ x: p.x - 3, y: p.y - 3, w: 6, h: 6 })
-          wireOwner.push(connId)
-        }
-      }
-      const nodeObstacleCount = obstacles.length
-      obstacles.push(...wireObstacles)
-      // ONE index over the node zones and every wire sample for the whole
-      // pass; each label's view of it drops what it may overlap
-      // (labelLegibility.BoxGrid has the measurement)
-      const grid = new BoxGrid(obstacles)
-      const ownWire = (idx: number, own: string) => idx >= nodeObstacleCount && wireOwner[idx - nodeObstacleCount] === own
-      /** Every obstacle label i must respect at its own size: the node zones
-       * and every wire but its OWN — it sits on that one by construction
-       * (connLabelPlacement: on the wire, always), and growing along it is
-       * not a collision. */
-      const obstacleCache = new Map<number, ObstacleSource>()
-      const baseFor = (i: number): ObstacleSource => {
-        let b = obstacleCache.get(i)
-        if (!b) {
-          const own = this.connLabelScalers[i].connId
-          b = exceptSource(grid, (idx) => ownWire(idx, own))
-          obstacleCache.set(i, b)
-        }
-        return b
-      }
-      /** …and the wires alone (every one but label i's own). */
-      const otherWiresFor = (i: number): ObstacleSource => {
-        const own = this.connLabelScalers[i].connId
-        return exceptSource(grid, (idx) => idx < nodeObstacleCount || ownWire(idx, own))
-      }
-      const boxOf =(s: (typeof this.connLabelScalers)[number]) => ({ x: s.cx - s.w / 2, y: s.cz - s.h / 2, w: s.w, h: s.h })
-      let boxes = this.connLabelScalers.map(boxOf)
-      let anchors = this.connLabelScalers.map((s) => s.anchor)
-      const maxGrow = this.sky ? SKY_LABEL_MAX_GROW : CONN_LABEL_MAX_GROW
-      const free: number[] = []
-      for (let i = 0; i < boxes.length; i++) {
-        free.push(freeScale(boxes[i], baseFor(i), maxGrow, anchors[i]))
-        yield
-      }
-      // A label boxed in where the placement left it SLIDES along its own
-      // wire to the stretch with room for the scale the default framing asks
-      // of it (labelLegibility.roomiestSpot), most constrained first.
-      const framing = this.defaultFramingPose()
-      const kWant = legibleScale(this.connLabelCapPx(framing), maxGrow)
-      const moved = new Set<number>()
-      /** Move label i to the roomiest spot along its wire, every other label
-       * reserving `reserve[j]` of growth, when that buys real growth over
-       * the `have` it has now. True when it moved. */
-      type LabelSpot = {
-        box: Box
-        anchor: { x: number; y: number }
-        at: { x: number; y: number; lift: number; t: number; offset: number }
-      }
-      /** Every obstacle label i's growth must respect: the cards, drums and
-       * wires, and every OTHER label at the size it reserves (`reserve[j]`,
-       * capped at kWant — never steal its room). */
-      const labelsFor = (i: number, reserve: readonly number[]): Box[] => {
-        const others: Box[] = []
-        boxes.forEach((b, j) => {
-          if (j !== i) others.push(scaleAbout(b, Math.max(1, Math.min(reserve[j], kWant)), anchors[j]))
-        })
-        return others
-      }
-      const othersFor = (i: number, reserve: readonly number[], base: ObstacleSource = baseFor(i)) =>
-        unionSource(base, labelsFor(i, reserve))
-      /** Label i's candidate spots in preference order: where it sits, then
-       * the spots ON its wire nearest its preferred arc position
-       * (connLabelPlacement.onWireSpots — the only candidates any stage
-       * draws from). The old list reached clearance + 120 px off the wire
-       * ('consumes' / 'searches' found room to grow out there, loop4) and is
-       * what left 'notifies' / 'writes' floating ~150 css px from any wire
-       * (tp2-final-dpr1/workbench-wide.png; connLabelWireInfo: 41-183
-       * world px for all ten labels). A label boxed in on its wire is shrunk
-       * by the screen pass below instead. */
-      const spotsFor = (i: number): LabelSpot[] => {
-        const s = this.connLabelScalers[i]
-        const spots: LabelSpot[] = []
-        const pushSpot = (at: ReturnType<typeof s.placeAt>) => {
-          spots.push({
-            box: { x: at.x - s.w / 2, y: at.y - s.h / 2, w: s.w, h: s.h },
-            anchor: wireAnchor(at, s.w, s.h, s.sample(at.t).pt),
-            at,
-          })
-        }
-        pushSpot({ x: s.cx, y: s.cz, lift: s.lift, t: s.t, offset: s.offset })
-        for (const w of onWireSpots(s.sample, s.tPref, s.h, s.side)) pushSpot(s.placeAt(w.t, w.offset))
-        return spots
-      }
-      /** Put label i at `spot` (k = 1 until applyConnLabelScale), with
-       * `room` as its free scale there. State only: the commit below puts
-       * every plate where its state says. */
-      const moveTo = (i: number, spot: LabelSpot, room: number) => {
-        const s = this.connLabelScalers[i]
-        const { at, anchor } = spot
-        const dx = at.x - s.cx
-        const dz = at.y - s.cz
-        s.cx = at.x
-        s.cz = at.y
-        s.anchor = anchor
-        s.t = at.t
-        s.offset = at.offset
-        s.lift = at.lift
-        s.k = 1
-        this.connLabelOffsets.set(s.connId, { t: at.t, offset: at.offset })
-        const lb = this.connLabelBoxes[s.boxIndex]
-        if (lb) {
-          lb.x += dx
-          lb.y += dz
-        }
-        boxes = this.connLabelScalers.map(boxOf)
-        anchors = this.connLabelScalers.map((o) => o.anchor)
-        free[i] = room
-        moved.add(i)
-      }
-      const relocate = (i: number, reserve: readonly number[], have = reserve[i]): boolean => {
-        const spots = spotsFor(i)
-        const best = roomiestSpot(spots, othersFor(i, reserve), maxGrow, kWant)
-        // a move must buy real growth over what the label has now (its own
-        // free room on the first pass, what the settle left it on the second)
-        if (!best || best.index === 0 || best.k <= have + 0.05) return false
-        moveTo(i, spots[best.index], best.k)
-        return true
-      }
-      const byRoom = (ks: readonly number[]) =>
-        ks.map((k, i) => ({ k, i })).filter((e) => e.k < kWant - 1e-9).sort((a, b) => a.k - b.k)
-      for (const { i } of byRoom(free)) {
-        relocate(i, free)
-        yield
-      }
-      // the room with every label where it now sits, then the pairs settled
-      const settle = function* (): Generator<void, number[], void> {
-        for (let i = 0; i < boxes.length; i++) {
-          free[i] = freeScale(boxes[i], baseFor(i), maxGrow, anchors[i])
-          yield
-        }
-        return settleScales(boxes, free, anchors)
-      }
-      let settled = yield* settle()
-      // a second pass for the labels the pairwise settle shrank: they look
-      // again with every neighbour reserving what it actually got
-      // ('writes' was settled from x2 to x1.4 against 'notifies' stuck at x1.1)
-      // …repeated while anything moves (a move frees the room it left:
-      // 'notifies' had none until 'writes' left its spot), bounded
-      // A label still boxed in may claim room a neighbour only RESERVED for
-      // its growth (never its plate): the neighbour, shrunk by the settle,
-      // looks again on the next pass. Without it the result hung on the
-      // order connections arrive in — 'notifies' read 5.6 px on one run and
-      // 10.5 on another with the same board (loop4 final, DPR 1 vs 2).
-      const unreserved = this.connLabelScalers.map(() => 1)
-      for (let pass = 0; pass < 3; pass++) {
-        let again = false
-        for (const { i } of byRoom(settled)) {
-          again = relocate(i, settled) || relocate(i, unreserved, settled[i]) || again
-          yield
-        }
-        if (!again) break
-        settled = yield* settle()
-      }
-      // SCREEN TRUTH at the default framing (quality pass "labels",
-      // tp-final-dpr1/workbench-wide.png: 'evaluates' tucked under Alert
-      // manager, 'queries' jammed between Query API and Web console). Every
-      // rule above reasons on the board plane with an orthographic stand-in
-      // for the preset view, and growth ignores an obstacle a label already
-      // touches at k = 1; measured through the real fit camera, 'queries'
-      // overlapped both cards by 4-5 px and 'evaluates' Alert manager by
-      // 0.4 px. Each plate is projected at the scale it wears there, against
-      // each card's slab + plinth, each drum's body and the other plates;
-      // one that touches first tries a smaller scale where it sits, then the
-      // free stretch of its own wire nearest its preferred arc position that
-      // is clear on screen and still reads (LABEL_SCREEN_MIN_CAP_PX at its
-      // own depth); with none, it stays on its wire at that floor — the gates
-      // are scripts/view3d-quality/run.mjs "every connection label plate sits
-      // on its own wire" and "no connection label plate overlaps a card or a
-      // drum on screen where its wire had a free stretch".
-      const vp = this.rig.getViewport()
-      if (vp.width > 1 && vp.height > 1) {
-        const cam = new THREE.PerspectiveCamera(framing.fov, vp.width / vp.height, 10, 200_000)
-        applyPose(cam, framing)
-        cam.updateMatrixWorld()
-        this.connLayer.updateWorldMatrix(true, false)
-        const layerM = this.connLayer.matrixWorld
-        const v = new THREE.Vector3()
-        const screen = (x: number, y: number, z: number, local: boolean) => {
-          v.set(x, y, z)
-          if (local) v.applyMatrix4(layerM)
-          v.project(cam)
-          return { x: ((v.x + 1) / 2) * vp.width, y: ((1 - v.y) / 2) * vp.height }
-        }
-        // the drums' floor tags are obstacles too (TASK 2: 'consumes' lay
-        // over the Kafka / 'Event bus' tag in tp3-final-dpr1 and tp4-cards-3
-        // workbench-labels.png) — flat, so they hide nothing (no blocker)
-        const allSolids = this.nodeSolids()
-        const solidPts = allSolids.filter((n) => n.kind !== 'tag')
-        const tagPts = allSolids.filter((n) => n.kind === 'tag')
-        // ...and every head, fixed at its target wall (fifth arrow
-        // iteration: a head stood through 'reads' / 'queries' / 'consumes',
-        // connLabelPlacement.resolveScreenLabels has the measurement) — it
-        // hides nothing a plate needs (no blocker), it must not be covered
-        const headHulls = this.inkHeadHulls(cam, vp.height, (p) => screen(p.x, p.y, p.z, true))
-        const solids = [
-          ...[...solidPts, ...tagPts].map((n) => convexHull(n.pts.map((p) => screen(p.x, p.y, p.z, false)))),
-          ...headHulls,
-        ]
-        /** Does a node stand between the camera and this world point? (a
-         * plate drawn over a node's wall still reads; one behind it does
-         * not.) Cards: their slab + plinth box; drums: their cylinder. */
-        const ray = new THREE.Ray()
-        const hit = new THREE.Vector3()
-        // a card's solid is its slab box (points 0-7) and its plinth rim box
-        // (8-15) — not their hull, which would wrap the 7-px rim the whole
-        // slab height and call a plate in front of the wall hidden
-        // (index = its solid's, so only the solids a plate meets on screen
-        // are ray-tested — the fallback below runs this for every spot)
-        const blockers = [
-          ...solidPts.map((n) => {
-            const groups = n.kind === 'card' ? [n.pts.slice(0, 8), n.pts.slice(8)] : [n.pts]
-            return groups
-              .filter((g) => g.length > 0)
-              .map((g) => {
-                const b = new THREE.Box3().setFromPoints(g.map((p) => new THREE.Vector3(p.x, p.y, p.z)))
-                return { kind: n.kind, box: b, cx: (b.min.x + b.max.x) / 2, cz: (b.min.z + b.max.z) / 2, r: (b.max.x - b.min.x) / 2 }
-              })
-          }),
-          ...tagPts.map(() => []),
-          ...headHulls.map(() => []),
-        ]
-        const rayHit = new THREE.Vector3()
-        const occluded = (p: THREE.Vector3, near: readonly number[]): boolean => {
-          const o = cam.position
-          const len = p.distanceTo(o)
-          const dx = (p.x - o.x) / len
-          const dy = (p.y - o.y) / len
-          const dz = (p.z - o.z) / len
-          for (const b of near.flatMap((i) => blockers[i])) {
-            if (b.kind === 'card') {
-              ray.set(o, hit.set(dx, dy, dz))
-              const at = ray.intersectBox(b.box, rayHit)
-              if (at && at.distanceTo(o) < len - 0.5) return true
-              continue
-            }
-            // the drum's lid disk, then its wall
-            const sLid = (b.box.max.y - o.y) / dy
-            if (sLid > 0 && sLid < len - 0.5 && Math.hypot(o.x + dx * sLid - b.cx, o.z + dz * sLid - b.cz) <= b.r) return true
-            const ox = o.x - b.cx
-            const oz = o.z - b.cz
-            const qa = dx * dx + dz * dz
-            const qb = 2 * (ox * dx + oz * dz)
-            const qc = ox * ox + oz * oz - b.r * b.r
-            const disc = qb * qb - 4 * qa * qc
-            if (qa < 1e-12 || disc < 0) continue
-            for (const s of [(-qb - Math.sqrt(disc)) / (2 * qa), (-qb + Math.sqrt(disc)) / (2 * qa)]) {
-              const y = o.y + dy * s
-              if (s > 0 && s < len - 0.5 && y >= b.box.min.y && y <= b.box.max.y) return true
-            }
-          }
-          return false
-        }
-        /** How many of the plate's 3 x 3 sample points a node hides — only
-         * a node its screen quad `q` meets can. */
-        const sampleP = new THREE.Vector3()
-        const plateHidden = (box: Box, k: number, anchor: { x: number; y: number } | undefined, lift: number, q: { x: number; y: number }[]): number => {
-          const near: number[] = []
-          const qb = bbox(q)
-          solids.forEach((h, i) => {
-            if (!apart(qb, solidBoxes[i], 0) && convexOverlap(q, h, 0)) near.push(i)
-          })
-          if (near.length === 0) return 0
-          const g = scaleAbout(box, k, anchor)
-          const y = lift + 0.4
-          let n = 0
-          for (const fx of [0, 0.5, 1]) {
-            for (const fz of [0, 0.5, 1]) {
-              if (occluded(sampleP.set(g.x + g.w * fx, y, g.y + g.h * fz).applyMatrix4(layerM), near)) n++
-            }
-          }
-          return n
-        }
-        /** The scale at which a label at this spot reads LABEL_SCREEN_MIN_CAP_PX
-         * through the framing camera AT ITS OWN DEPTH. The view-centre
-         * estimate (capFit) undersold the far labels: 'consumes' / 'notifies'
-         * held to it measured 7.2 / 7.7 px at the top of the board
-         * (textLegibility, this pass's first on-wire probe, DPR 1). */
-        const CAP = CONN_LABEL_SIZE_LIT * INTER_CAP_EM
-        const floorAt = (spot: LabelSpot): number => {
-          const y = spot.at.lift + 0.55
-          const a = screen(spot.at.x, y, spot.at.y, true)
-          const b = screen(spot.at.x, y, spot.at.y - CAP, true)
-          const px = Math.hypot(b.x - a.x, b.y - a.y)
-          return Math.max(1, LABEL_SCREEN_MIN_CAP_PX / Math.max(1e-6, px))
-        }
-        const quad = (box: Box, k: number, anchor: { x: number; y: number } | undefined, lift: number) => {
-          const g = scaleAbout(box, k, anchor)
-          const y = lift + 0.4
-          return convexHull([
-            screen(g.x, y, g.y, true),
-            screen(g.x + g.w, y, g.y, true),
-            screen(g.x + g.w, y, g.y + g.h, true),
-            screen(g.x, y, g.y + g.h, true),
-          ])
-        }
-        // …and of every OTHER label plate as it stands on screen: the board
-        // settle keeps plates from overlapping, not from touching ('queries'
-        // and 'searches' printed edge to edge in tp2-labels probes)
-        let mates: { x: number; y: number }[][] = []
-        /** Screen bounding boxes: two hulls whose boxes are `margin` apart
-         * along x or y are at least that far apart, so the exact
-         * separating-axis test is skipped for them (the on-wire search runs
-         * it for ~75 spots x every node; the label pass measured 24-26 ms a
-         * build without this, tp3 probe, DPR 1). */
-        type Hull = { x: number; y: number }[]
-        const bbox = (h: Hull) => {
-          let x0 = Infinity
-          let y0 = Infinity
-          let x1 = -Infinity
-          let y1 = -Infinity
-          for (const p of h) {
-            x0 = Math.min(x0, p.x)
-            y0 = Math.min(y0, p.y)
-            x1 = Math.max(x1, p.x)
-            y1 = Math.max(y1, p.y)
-          }
-          return { x0, y0, x1, y1 }
-        }
-        const solidBoxes = solids.map(bbox)
-        let mateBoxes: ReturnType<typeof bbox>[] = []
-        const apart = (a: ReturnType<typeof bbox>, b: ReturnType<typeof bbox>, margin: number) =>
-          a.x0 - b.x1 >= margin || b.x0 - a.x1 >= margin || a.y0 - b.y1 >= margin || b.y0 - a.y1 >= margin
-        const clear = (q: Hull) => {
-          const qb = bbox(q)
-          return (
-            solids.every((h, j) => apart(qb, solidBoxes[j], LABEL_SCREEN_GAP_PX) || !convexOverlap(q, h, LABEL_SCREEN_GAP_PX)) &&
-            mates.every((m, j) => apart(qb, mateBoxes[j], LABEL_SCREEN_GAP_PX) || !convexOverlap(q, m, LABEL_SCREEN_GAP_PX))
-          )
-        }
-        // the scale a label wears at the default framing (applyConnLabelScale)
-        const wear = (room: number) => Math.max(1, Math.min(room, kWant))
-        /** The largest scale <= `room` (and kWant) at which a plate at this
-         * spot is clear of every node on screen, on the growth grid, never
-         * under the readable floor `kMin` (the floor wins over the board
-         * room: a label that does not read labels nothing); 0 when not even
-         * the floor is clear. */
-        const clearK = (box: Box, anchor: { x: number; y: number } | undefined, lift: number, room: number, kMin: number): number => {
-          // clear(k) only ever turns false as k grows (nested plates): a
-          // bisection over the grid top - n x 0.05
-          const top = Math.max(wear(room), kMin)
-          const at = (n: number) => top - n * 0.05
-          let lo = 0 // largest k first
-          let hi = Math.floor((top - kMin) / 0.05 + 1e-9)
-          if (!clear(quad(box, at(hi), anchor, lift))) return 0
-          while (lo < hi) {
-            const mid = (lo + hi) >> 1
-            if (clear(quad(box, at(mid), anchor, lift))) hi = mid
-            else lo = mid + 1
-          }
-          return at(lo)
-        }
-        /** How deep plate `q` reaches into `hulls` on screen (0 = clear by
-         * the gap). */
-        const depth = (q: Hull, hulls: readonly Hull[], boxes: readonly ReturnType<typeof bbox>[]) => {
-          const qb = bbox(q)
-          // The same maximum, without the exact test for every hull: two
-          // convex shapes that overlap penetrate (minus convexGap: the
-          // smallest push that separates them, in any direction) by at most
-          // the push that separates them along x or along y — and along x
-          // that push is their screen boxes' (the projection on x IS the
-          // box): min(q.x1 - b.x0, b.x1 - q.x0). Two that do not overlap
-          // are >= 0 apart on some edge axis. So a hull adds at most
-          // GAP + max(0, min(px, py)) (screenClearance.test.ts holds the
-          // bound on 12 720 pairs). Largest bound first; stop once no bound
-          // can raise the depth found. (This pass was 597 of 1008 ms of the
-          // label pass on 0ob3fum, nearly all in convexGap, connect-freeze
-          // profile 2026-10-11.)
-          const cand: { u: number; j: number }[] = []
-          for (let j = 0; j < hulls.length; j++) {
-            const b = boxes[j]
-            if (apart(qb, b, LABEL_SCREEN_GAP_PX)) continue
-            const px = Math.min(qb.x1 - b.x0, b.x1 - qb.x0)
-            const py = Math.min(qb.y1 - b.y0, b.y1 - qb.y0)
-            cand.push({ u: LABEL_SCREEN_GAP_PX + Math.max(0, Math.min(px, py)), j })
-          }
-          cand.sort((a, b) => b.u - a.u)
-          let d = 0
-          for (const { u, j } of cand) {
-            if (u + 1e-9 <= d) break
-            d = Math.max(d, LABEL_SCREEN_GAP_PX - convexGap(q, hulls[j]))
-          }
-          return d
-        }
-        for (let i = 0; i < this.connLabelScalers.length; i++) {
-          yield
-          const s = this.connLabelScalers[i]
-          mates = this.connLabelScalers.flatMap((o, j) =>
-            j === i ? [] : [quad(boxes[j], wear(settled[j]), anchors[j], o.lift)],
-          )
-          mateBoxes = mates.map(bbox)
-          const here: LabelSpot = { box: boxes[i], anchor: anchors[i], at: { x: s.cx, y: s.cz, lift: s.lift, t: s.t, offset: s.offset } }
-          if (wear(settled[i]) >= floorAt(here) - 1e-9 && clear(quad(boxes[i], wear(settled[i]), anchors[i], here.at.lift))) continue
-          // the board-plane node zones are what failed here: the nodes are
-          // tested on screen instead, the other wires and the other labels
-          // (at what they reserve) still bound the growth on the board
-          const otherWires = otherWiresFor(i)
-          const labelObstacles = labelsFor(i, settled)
-          const others = unionSource(otherWires, labelObstacles)
-          /** The largest scale `spot` is clear and readable at, else null. */
-          const tryAt = (spot: LabelSpot, current: boolean): { spot: LabelSpot; k: number } | null => {
-            // another label, or another wire (the plate would hide it)
-            if (!current && (overlapsAny(spot.box, labelObstacles) || overlapsAny(spot.box, otherWires))) return null
-            // the scaled plates are nested (the anchor is on the box): not
-            // clear at the readable floor = not clear at any larger scale
-            const kMin = floorAt(spot)
-            if (!clear(quad(spot.box, kMin, spot.anchor, spot.at.lift))) return null
-            const k = clearK(spot.box, spot.anchor, spot.at.lift, freeScale(spot.box, others, maxGrow, spot.anchor), kMin)
-            return k > 0 ? { spot, k } : null
-          }
-          // where it sits (smaller, if that clears it); else the free stretch
-          // of its OWN wire nearest its preferred arc position (spotsFor is
-          // in that order). The old fallback ranked spots by distance and
-          // added rings up to 200 px round the wire point — 'notifies' was
-          // left 183 world px off its wire (connLabelWireInfo, tp2 board).
-          const spots = spotsFor(i)
-          let pick = tryAt(spots[0], true)
-          if (!pick) {
-            for (const sp of spots.slice(1)) {
-              yield
-              if ((pick = tryAt(sp, false))) break
-            }
-          }
-          if (!pick) {
-            // no stretch of its wire is clear for the WHOLE label at the
-            // readable floor: the spot where the longest ABBREVIATION is
-            // (labelAbbreviations, nearest its preferred arc position on a
-            // tie). What it shows at each framing is decided when the camera
-            // settles (resolveConnLabelVisibility) — this only picks where.
-            const ladder = labelAbbreviations(s.fullText).slice(1).map(text => connLabelPlate(text))
-            let best: { spot: LabelSpot; k: number; n: number } | null = null
-            for (const sp of spots) {
-              yield
-              if (sp !== spots[0] && overlapsAny(sp.box, labelObstacles)) continue
-              const k = floorAt(sp)
-              for (let n = 0; n < ladder.length && (!best || n < best.n); n++) {
-                const { w, h } = ladder[n]
-                const sub = { x: sp.box.x + (sp.box.w - w) / 2, y: sp.box.y + (sp.box.h - h) / 2, w, h }
-                if (clear(quad(sub, k, sp.anchor, sp.at.lift))) {
-                  best = { spot: sp, k, n }
-                  break
-                }
-              }
-              if (best?.n === 0) break
-            }
-            if (best) pick = { spot: best.spot, k: best.k }
-          }
-          if (!pick) {
-            // no stretch of its wire is clear on screen even for its shortest
-            // abbreviation at the readable floor: it is HIDDEN at this
-            // framing (resolveConnLabelVisibility) and keeps the spot it
-            // comes back on when a closer framing gives it room — on the
-            // wire, at the floor, where it is seen whole (no node in front of
-            // it), touching no other plate, and reaching least into the
-            // nodes — the earliest (nearest its preferred arc position) on a
-            // tie.
-            // A wire whose whole run lies in the zone a tall drum hides has
-            // no such spot at cable height ('searches': 3 of 9 plate points
-            // behind the Log store drum at best, tp3 probe): the plate may
-            // then float higher over its own wire, as far as the on-wire
-            // tolerance allows (centre within half its height + the slack of
-            // the cable, in 3D), lowest first.
-            const lt = (a: [number, number, number], b: [number, number, number]) =>
-              a[0] < b[0] || (a[0] === b[0] && (a[1] < b[1] - 1e-6 || (Math.abs(a[1] - b[1]) <= 1e-6 && a[2] < b[2] - 1e-6)))
-            // the drawn centreline (connLines — what the harness measures)
-            const line = this.connLines.get(s.connId) ?? []
-            const toLine = (x: number, y: number, z: number) => {
-              let d = Infinity
-              for (let j = 1; j < line.length; j++) {
-                const a = line[j - 1]
-                const b = line[j]
-                const ab = [b.x - a.x, b.y - a.y, b.z - a.z]
-                const l2 = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2
-                const f = l2 > 0 ? Math.max(0, Math.min(1, ((x - a.x) * ab[0] + (y - a.y) * ab[1] + (z - a.z) * ab[2]) / l2)) : 0
-                d = Math.min(d, Math.hypot(x - a.x - ab[0] * f, y - a.y - ab[1] * f, z - a.z - ab[2] * f))
-              }
-              return d
-            }
-            let best: { spot: LabelSpot; k: number; score: [number, number, number] } | null = null
-            for (const sp0 of spots) {
-              yield
-              if (sp0 !== spots[0] && overlapsAny(sp0.box, labelObstacles)) continue
-              const k = floorAt(sp0)
-              const g = scaleAbout(sp0.box, k, sp0.anchor)
-              const within = (lift: number) =>
-                toLine(g.x + g.w / 2, lift + 0.4, g.y + g.h / 2) <= onWireMaxDistance(s.h, k) - 1.5
-              for (const d of [0, 4, 8, 12, 16]) {
-                const lift = sp0.at.lift + d
-                if (d > 0 && !within(lift)) break // farther still only rises higher
-                const q = quad(sp0.box, k, sp0.anchor, lift)
-                const dm = depth(q, mates, mateBoxes)
-                const ds = depth(q, solids, solidBoxes)
-                // a spot seen whole already won: only a better [mates, nodes]
-                // pair can beat it, and hiding can only make this one worse
-                if (best && best.score[0] === 0 && !lt([0, dm, ds], best.score)) continue
-                const score: [number, number, number] = [plateHidden(sp0.box, k, sp0.anchor, lift, q), dm, ds]
-                const sp = d === 0 ? sp0 : { ...sp0, at: { ...sp0.at, lift } }
-                if (!best || lt(score, best.score)) best = { spot: sp, k, score }
-                if (score[0] === 0) break // seen whole: no higher float
-              }
-            }
-            pick = { spot: best!.spot, k: best!.k }
-          }
-          if (pick.spot !== spots[0]) moveTo(i, pick.spot, pick.k)
-          // the room it may grow into is now what is clear on screen
-          settled[i] = pick.k
-          free[i] = pick.k
-        }
-      }
-      // where the settle pass may draw each label (TASK 2): here, then the
-      // spots on its own wire whose plate would not cover another wire
-      const spotLists: (typeof this.connLabelScalers)[number]['spots'][] = []
-      for (let i = 0; i < this.connLabelScalers.length; i++) {
-        const otherWires = otherWiresFor(i)
-        const s = this.connLabelScalers[i]
-        const candidates = spotsFor(i)
-        if (this.cables.has(s.connId)) {
-          // Try a small flag next to the signal when a plate on top would
-          // cover the arrow. Keep it tethered and near the wire.
-          const crowded = this.connLabelScalers.length <= 64
-          const trials = crowded ? [s.tPref, .4, .6, .25, .73, .16, .84] : [s.tPref, .4, .6, .25, .73]
-          for (const t of trials) {
-            const { pt, tan } = s.sample(t)
-            const origin = s.placeAt(t, 0)
-            const edge = Math.min(s.w * .5, 44)
-            for (const [dx, dy] of [[0, 18], [0, -18], [-edge, 16], [edge, -16], [-edge, -16], [edge, 16],
-              [-edge, 32], [edge, -32], [-edge, -32], [edge, 32], [-edge * .7, 17], [edge * .7, -17],
-              ...(crowded ? [[0, -32], [0, 32], [0, -40], [0, 40]] : [])]) {
-              const x = pt.x + dx, y = pt.y + dy
-              const at = { ...origin, x, y, offset: Math.max(-40, Math.min(40, dy * tan.x - dx * tan.y)) }
-              candidates.push({
-                at, box: { x: x - s.w / 2, y: y - s.h / 2, w: s.w, h: s.h },
-                anchor: { x, y },
-              })
-            }
-          }
-        }
-        spotLists.push(
-          candidates
-            .filter((sp, j) => j === 0 || !overlapsAny(sp.box, otherWires))
-            .map((sp) => ({ x: sp.at.x, z: sp.at.y, lift: sp.at.lift, t: sp.at.t, offset: sp.at.offset, anchor: sp.anchor })),
-        )
-        yield
-      }
-      // COMMIT, in one step: every plate shows its state from here on
-      this.labelHold = false
-      this.connLabelGrowth = {
-        kWant,
-        labels: this.connLabelScalers.map((s, i) => ({ connId: s.connId, kFree: settled[i], moved: moved.has(i) })),
-      }
-      this.connLabelScalers.forEach((s, i) => {
-        s.kFree = settled[i]
-        // the decor keeps off the label at its LARGEST size too
-        if (s.kFree > 1) this.connLabelBoxes.push(scaleAbout(boxes[i], s.kFree, s.anchor))
-        s.spots = spotLists[i]
-        // home, at k = 1 (a carried plate showed the previous pass's spot
-        // and scale): applyConnLabelScale grows it, the resolve below moves
-        // it to the spot it shows at
-        s.k = 1
-        s.plate.position.set(s.cx - s.w / 2, s.lift + 0.4, s.cz - s.h / 2)
-        s.plate.scale.set(1, 1, 1)
-        s.text.position.set(s.cx, s.lift + 0.55, s.cz)
-        s.text.scale.setScalar(1)
-      })
-      this.applyConnLabelScale()
-      // whole, abbreviated or hidden at the current framing (TASK 2)
-      this.resolveConnLabelVisibility()
+    const obstacles: { x: number; y: number; w: number; h: number; strict?: boolean }[] = []
+    // a TALL body also hides the board behind it, as seen from the preset
+    // camera: its footprint is stretched away from the camera by
+    // height x tan(polar) (loop3-r2-fix-e: 'reads' grew in behind the Log
+    // store drum and was cut by it on screen)
+    const behind = Math.tan((presetPose.rx * Math.PI) / 180)
+    /** The footprint swept away from the camera by height x tan(polar),
+     * as a chain of footprint copies — a diagonal band, not its bounding
+     * box (one box over-claimed: 'searches' froze beside the Log store
+     * drum in loop3-r2-fix-h with nothing on screen in its way). */
+    const tall = (b: { x: number; y: number; w: number; h: number }, height: number) => {
+      const dx = -labelToward.x * height * behind
+      const dz = -labelToward.y * height * behind
+      const steps = 6
+      return Array.from({ length: steps + 1 }, (_, i) => ({ ...b, x: b.x + (dx * i) / steps, y: b.y + (dz * i) / steps }))
     }
+    for (const o of this.data.objects) {
+      const r = rects.get(o.id)!
+      if (o.type === 'store') {
+        const cx = r.x + r.w / 2
+        const cz = r.y + r.h / 2
+        const tag = this.storeTag(o, r)
+        // NOT the drum's pad ring: it is a 0.5-tall disk flat on the board
+        // — a plate floating over its rim hides nothing that reads, and as
+        // a hard limit it froze 'searches' and 'reads' at k = 1 beside the
+        // Log store (loop4-r1 legibility.labels: 5.8 / 6.0 px)
+        // strict: a label already tucked partly behind it must not grow
+        // further in (it would be cut by the drum on screen)
+        for (const s of tall({ x: cx - DRUM_R, y: cz - DRUM_R, w: 2 * DRUM_R, h: 2 * DRUM_R }, DRUM_H)) obstacles.push({ ...s, strict: true })
+        if (tag) obstacles.push(tag)
+      } else obstacles.push(...tall({ x: r.x - 7, y: r.y - 7, w: r.w + 14, h: r.h + 14 }, this.cardDepth(o)))
+    }
+
+    const { kWant, settled, moved, boxes, spotLists } = yield* layoutConnectionLabels({
+      labels: this.connLabelScalers,
+      obstacles,
+      offsets: this.connLabelOffsets,
+      labelBoxes: this.connLabelBoxes,
+      routes: this.connGeoms,
+      ink: this.inkView(),
+      hasCable: (id) => this.cables.has(id),
+      sky: !!this.sky,
+      framing: () => {
+        const pose = this.defaultFramingPose()
+        return { pose, capPx: this.connLabelCapPx(pose) }
+      },
+      viewport: () => this.rig.getViewport(),
+      nodeSolids: () => this.nodeSolids(),
+    })
+
+    // COMMIT, in one step: every plate shows its state from here on
+    this.labelHold = false
+    this.connLabelGrowth = {
+      kWant,
+      labels: this.connLabelScalers.map((s, i) => ({ connId: s.connId, kFree: settled[i], moved: moved.has(i) })),
+    }
+    this.connLabelScalers.forEach((s, i) => {
+      s.kFree = settled[i]
+      // the decor keeps off the label at its LARGEST size too
+      if (s.kFree > 1) this.connLabelBoxes.push(scaleAbout(boxes[i], s.kFree, s.anchor))
+      s.spots = spotLists[i]
+      // home, at k = 1 (a carried plate showed the previous pass's spot
+      // and scale): applyConnLabelScale grows it, the resolve below moves
+      // it to the spot it shows at
+      s.k = 1
+      s.plate.position.set(s.cx - s.w / 2, s.lift + 0.4, s.cz - s.h / 2)
+      s.plate.scale.set(1, 1, 1)
+      s.text.position.set(s.cx, s.lift + 0.55, s.cz)
+      s.text.scale.setScalar(1)
+    })
+    this.applyConnLabelScale()
+    // whole, abbreviated or hidden at the current framing
+    this.resolveConnLabelVisibility()
   }
 
   /** Projected cap height (css px) of a k = 1 lit connection label at the
@@ -10363,7 +8731,7 @@ export class Scene3D {
   }
 
   /** What each lit connection label SHOWS at the current framing (quality
-   * pass "labels", TASK 2 — connLabelPlacement.resolveScreenLabels has the
+   * pass "labels", connLabelPlacement.resolveScreenLabels has the
    * measurement): whole when its plate, as drawn at the scale it wears, is
    * clear on screen of every card, drum, drum tag and every plate already
    * drawn; else its longest abbreviation that is; else hidden. The hovered
@@ -10454,7 +8822,7 @@ export class Scene3D {
     })
     // the heads stand first (fixed at their target edges): every label
     // keeps clear of them on screen
-    const heads = this.inkHeadHulls(cam, vp.height, (p) => screen(p.x, p.y, p.z, true))
+    const heads = inkHeadHulls(this.connLayer, this.arrowDebug, cam, vp.height, (p) => screen(p.x, p.y, p.z, true))
     // in the sky a name is whole or away: "lit e…" on a plate told nothing,
     // and the tooltip names the cable under the pointer
     let shows = resolveScreenLabels(labels, obstacles, this.sky ? 0 : LABEL_SCREEN_GAP_PX, this.sky ? Infinity : undefined, heads)
@@ -10477,7 +8845,7 @@ export class Scene3D {
       this.arrowDebug.forEach((arrow, i) => {
         if (!arrow.direction) return
         const mark = find(heads[i], this.connLines.get(arrow.connId) ?? [], head =>
-          this.inkHeadAt({ ...arrow, head }, cam, vp.height).tri.map(p => screen(p.x,p.y,p.z,true)))
+          inkHeadAt(this.connLayer, { ...arrow, head }, cam, vp.height).tri.map(p => screen(p.x,p.y,p.z,true)))
         for (const geo of arrow.direction) if (setInkDirection(geo, mark)) changed = true
       })
     }
@@ -10499,7 +8867,7 @@ export class Scene3D {
     return shown * 2 >= this.nodeGroups.size
   }
 
-  private connLabelSpots = (s: (typeof this.connLabelScalers)[number]) =>
+  private connLabelSpots = (s: RenderedLabel) =>
     s.spots.length > 0 ? s.spots : [{ x: s.cx, z: s.cz, lift: s.lift, t: s.t, offset: s.offset, anchor: s.anchor }]
 
   /** Draw each label as decided. True when one changed. */
@@ -10521,8 +8889,8 @@ export class Scene3D {
    * `cx`/`cz`, is left alone — the next framing may bring it back there).
    * True when it moved. */
   private placeConnLabel(
-    s: (typeof this.connLabelScalers)[number],
-    sp: (typeof this.connLabelScalers)[number]['spots'][number],
+    s: RenderedLabel,
+    sp: LabelPosition,
   ): boolean {
     const g = scaleAbout({ x: sp.x - s.w / 2, y: sp.z - s.h / 2, w: s.w, h: s.h }, s.k, sp.anchor)
     const y = sp.lift + 0.4
@@ -10560,7 +8928,7 @@ export class Scene3D {
 
   /** Put `show` on label `s`: hidden, or its text and a plate as wide as
    * that text, centred where the whole plate is (so it stays on its wire). */
-  private showConnLabel(s: (typeof this.connLabelScalers)[number], show: LabelShow): void {
+  private showConnLabel(s: RenderedLabel, show: LabelShow): void {
     s.shown = show
     if (show.text === null) {
       if (s.leader) s.leader.visible = false
@@ -10585,7 +8953,7 @@ export class Scene3D {
       return
     }
     const { w, h } = connLabelPlate(show.text)
-    const geo = new THREE.ShapeGeometry(this.boardShape(w, h, s.plateR))
+    const geo = new THREE.ShapeGeometry(this.shapes.outline(w, h, s.plateR))
     geo.rotateX(-Math.PI / 2)
     geo.translate((s.w - w) / 2, 0, (s.h - h) / 2)
     s.plate.geometry = geo
@@ -10593,535 +8961,19 @@ export class Scene3D {
     s.plate.userData.plateText = show.text
   }
 
-  /** A flat, per-frame-rewritable stroke on the board (see DynamicStroke) —
-   * soft-edged via a cross-axis falloff so a single wide ribbon reads like the
-   * 2D engine's shadow-blurred stroke. Raw-sRGB color, no colorspace chunk
-   * (the wall/floor-shader exactness trick). */
-  private makeStroke(samples: number, css: string, alpha: number, soft: number, y: number, additive: boolean): DynamicStroke {
-    const vertCount = (samples + 1) * 2
-    const positions = new Float32Array(vertCount * 3)
-    const vs = new Float32Array(vertCount)
-    for (let i = 0; i <= samples; i++) {
-      vs[i * 2] = 1
-      vs[i * 2 + 1] = -1
-    }
-    const geo = new THREE.BufferGeometry()
-    const posAttr = new THREE.BufferAttribute(positions, 3)
-    geo.setAttribute('position', posAttr)
-    geo.setAttribute('aV', new THREE.BufferAttribute(vs, 1))
-    const idx: number[] = []
-    for (let i = 0; i < samples; i++) {
-      const b = i * 2
-      idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2)
-    }
-    geo.setIndex(idx)
-    const uColor: THREE.IUniform<THREE.Color> = { value: this.srgbUniform(css) }
-    const uAlpha: THREE.IUniform<number> = { value: alpha }
-    const mat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-      uniforms: { uColor, uAlpha, uSoft: { value: soft } },
-      vertexShader: /* glsl */ `
-        attribute float aV;
-        varying float vV;
-        void main() {
-          vV = aV;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform vec3 uColor;
-        uniform float uAlpha;
-        uniform float uSoft;
-        varying float vV;
-        void main() {
-          float edge = uSoft > 0.0 ? pow(max(0.0, 1.0 - abs(vV)), uSoft) : 1.0;
-          gl_FragColor = vec4(uColor, uAlpha * edge);
-        }
-      `,
-    })
-    const mesh = new THREE.Mesh(geo, mat)
-    mesh.position.y = y
-    mesh.frustumCulled = false // centerline rewrites every frame
-    this.connLayer.add(mesh)
-
-    const cx = new Float32Array(samples + 1)
-    const cz = new Float32Array(samples + 1)
-    const chw = new Float32Array(samples + 1)
-    const out = { x: 0, z: 0, hw: 1 }
-    const update = (fn: (i: number, t: number, o: typeof out) => void) => {
-      for (let i = 0; i <= samples; i++) {
-        fn(i, i / samples, out)
-        cx[i] = out.x
-        cz[i] = out.z
-        chw[i] = out.hw
-      }
-      for (let i = 0; i <= samples; i++) {
-        const p = Math.max(0, i - 1)
-        const q = Math.min(samples, i + 1)
-        let tx = cx[q] - cx[p]
-        let tz = cz[q] - cz[p]
-        const len = Math.hypot(tx, tz) || 1
-        tx /= len
-        tz /= len
-        const nx = -tz * chw[i]
-        const nz = tx * chw[i]
-        const b = i * 6
-        positions[b] = cx[i] + nx
-        positions[b + 2] = cz[i] + nz
-        positions[b + 3] = cx[i] - nx
-        positions[b + 5] = cz[i] - nz
-      }
-      posAttr.needsUpdate = true
-    }
-    return { mesh, uColor, uAlpha, update }
-  }
-
-  /** A static overlay ribbon along the connection whose fragment shader owns
-   * the animation (gradient-flow / pulse / neon-dash / energy-beam). `frag`
-   * sees varyings vT (arc 0→1) and vV (cross −1→+1) + uBase/uTint + extras. */
-  private fxBand(
-    pts: { x: number; y: number }[],
-    width: number,
-    anim: ResolvedConnectionAnimation,
-    extras: Record<string, THREE.IUniform<number>>,
-    frag: string,
-  ): THREE.Mesh | null {
-    const geo = buildRibbon(pts, width, null, true)
-    if (!geo) return null
-    const mat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      uniforms: {
-        uBase: { value: this.srgbUniform(anim.color) },
-        uTint: { value: this.srgbUniform(anim.highlight) },
-        ...extras,
-      },
-      vertexShader: /* glsl */ `
-        attribute float aT;
-        attribute float aV;
-        varying float vT;
-        varying float vV;
-        void main() {
-          vT = aT;
-          vV = aV;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `uniform vec3 uBase;\nuniform vec3 uTint;\nvarying float vT;\nvarying float vV;\n${frag}`,
-    })
-    const mesh = new THREE.Mesh(geo, mat)
-    mesh.position.y = 0.6
-    this.connLayer.add(mesh)
-    return mesh
-  }
-
-  /** Lines printed on the board only: the cables have effects of their own
-   * (cableSignals.ts).
-   *
-   * The 2D focus animation (renderConnectionHighlightEffect), ported style by
-   * style — every style keeps its flat algorithm, theme colors and timing:
-   *
-   *   traveling-dot  glow/halo/core packet, 1500ms cycle
-   *   sparkle        six offset sine-fading dots + the subtle base glow line
-   *   gradient-flow  wrapping gradient band, 2000ms cycle
-   *   pulse          four expanding width-rings + bright center, 1400ms
-   *   neon-dash      10/6 dash train sliding at 0.06px/ms, neon glow layers
-   *   lightning      two jittered bolts growing source→target + strike flash
-   *   energy-beam    aura/mid/core beam breathing at 0.004rad/ms + packet
-   *   strands        3-strand helical rope (twist 1.04, taper 3.1), additive
-   *                  bloom on dark boards, depth-ordered weave, spine included
-   *   electric       3-octave summed-sine turbulent arc, glow→arc→white core,
-   *                  with the 2D flicker
-   */
+  /** Attach the effect to the current layer (also used for shader warm-up).
+   * The scene owns its clock and clears the units with their layer. */
   private buildFlowEffect(
     geom: PathGeometry,
     pts: { x: number; y: number }[],
     width: number,
     anim: ResolvedConnectionAnimation,
-    /** Lit ink lines: the line's core and its rim colour — a traveling dot
-     * whose colour is within 2:1 of the core (the coral 'Point mobile' dot on
-     * the coral highlight) is drawn cream, ringed in the rim ink. */
     guard: { coreCss: string; rimCss: string } | null = null,
   ): void {
-    const style = this.highlightStyle
-    const unit: FlowUnit = { kind: style, geom, tick: () => {} }
-    const span = Math.hypot(geom.toEdge.x - geom.fromEdge.x, geom.toEdge.y - geom.fromEdge.y)
-    const TAU = Math.PI * 2
-
-    // flat glow/core discs — board decals like everything else on this layer.
-    // Never tone-mapped: flow sparks are emissive accents whose colors must
-    // survive a lit theme's ACES pass (no-op under the unlit profile).
-    const disc = (r: number, css: string, opacity: number, blob: boolean, y: number) => {
-      const mat = new THREE.MeshBasicMaterial({
-        color: colorAlpha(css).color,
-        transparent: true,
-        opacity,
-        depthWrite: false,
-        toneMapped: false,
-        ...(blob ? { alphaMap: blobTexture() } : {}),
-      })
-      const mesh = new THREE.Mesh(blob ? new THREE.PlaneGeometry(r * 2, r * 2) : new THREE.CircleGeometry(r, 24), mat)
-      mesh.rotation.x = -Math.PI / 2
-      mesh.position.y = y
-      return { mesh, mat }
-    }
-
-    // 2D traveling-dot anatomy: base glow r8 @.25 → white r4 → base core r2.5.
-    // Lit ink line, dot colour within 2:1 of the line's core: the core disc
-    // goes cream and a ring of the rim ink circles the white disc, so the
-    // packet still reads on its own line.
-    const travelingDot = (cycle: number): ((now: number) => void) => {
-      const dot = new THREE.Group()
-      const clash = guard !== null && contrastRatio(colorAlpha(anim.color).color, colorAlpha(guard.coreCss).color) < 2
-      dot.add(
-        disc(9, anim.color, 0.35, true, 0).mesh,
-        disc(4, '#FFFFFF', 0.95, false, 0.1).mesh,
-        disc(2.5, clash ? '#FBF4E8' : anim.color, 1, false, 0.2).mesh,
-      )
-      if (clash && guard) {
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(4, 5, 24),
-          new THREE.MeshBasicMaterial({ color: colorAlpha(guard.rimCss).color, transparent: true, depthWrite: false, toneMapped: false }),
-        )
-        ring.rotation.x = -Math.PI / 2
-        ring.position.y = 0.15
-        dot.add(ring)
-      }
-      dot.position.y = 1.0
-      // a translucent spark that travels: the arrow probe does not count it
-      // as covering a line
-      dot.userData.flowSpark = true
-      this.connLayer.add(dot)
-      unit.dot = dot
-      return (now) => {
-        const t = (now % cycle) / cycle
-        unit.lastT = t
-        const p = pathPoint(geom, t)
-        dot.position.set(p.x, 1, p.y)
-      }
-    }
-
-    // The path is static for the unit's lifetime — pre-sample points + normals
-    // once so per-frame work is pure trig (strands/electric/lightning).
-    const sampled = (n: number) => {
-      const px = new Float32Array(n + 1)
-      const pz = new Float32Array(n + 1)
-      const nx = new Float32Array(n + 1)
-      const nz = new Float32Array(n + 1)
-      for (let i = 0; i <= n; i++) {
-        const t = i / n
-        const p = pathPoint(geom, t)
-        const tan = pathTangent(geom, t)
-        px[i] = p.x
-        pz[i] = p.y
-        nx[i] = -tan.y
-        nz[i] = tan.x
-      }
-      return { px, pz, nx, nz }
-    }
-
-    switch (style) {
-      case 'traveling-dot': {
-        unit.tick = travelingDot(1500)
-        break
-      }
-
-      case 'sparkle': {
-        // subtle glow line underneath (2D: base @0.2, width 4)
-        const under = this.makeStroke(48, anim.color, 0.2, 1.4, 0.6, false)
-        const base = sampled(48)
-        under.update((i, _t, o) => {
-          o.x = base.px[i]
-          o.z = base.pz[i]
-          o.hw = 2
-        })
-        const sparks: { obj: THREE.Object3D; core: THREE.MeshBasicMaterial; glow: THREE.MeshBasicMaterial }[] = []
-        for (let i = 0; i < 6; i++) {
-          const s = new THREE.Group()
-          const glow = disc(5, anim.highlight, 0.5, true, 0)
-          const core = disc(2, '#FFFFFF', 1, false, 0.1)
-          s.add(glow.mesh, core.mesh)
-          s.position.y = 1.0
-          this.connLayer.add(s)
-          sparks.push({ obj: s, core: core.mat, glow: glow.mat })
-        }
-        const cycle = 1800
-        unit.tick = (now) => {
-          unit.lastT = (now % cycle) / cycle
-          for (let i = 0; i < sparks.length; i++) {
-            const s = sparks[i]
-            const localT = ((now + (i / sparks.length) * cycle) % cycle) / cycle
-            const fade = Math.sin(localT * Math.PI)
-            const p = pathPoint(geom, localT)
-            s.obj.position.set(p.x, 1, p.y)
-            const scale = 0.5 + fade
-            s.obj.scale.set(scale, 1, scale)
-            s.core.opacity = fade
-            s.glow.opacity = fade * 0.5
-          }
-        }
-        break
-      }
-
-      case 'gradient-flow': {
-        const uHead: THREE.IUniform<number> = { value: 0 }
-        this.fxBand(pts, Math.max(width + 2.2, 5), anim, { uHead }, /* glsl */ `
-          uniform float uHead;
-          void main() {
-            float d = abs(vT - uHead);
-            d = min(d, 1.0 - d); // the 2D gradient wraps around its cycle
-            float band = smoothstep(0.28, 0.0, d);
-            vec3 col = mix(uBase, uTint, band);
-            gl_FragColor = vec4(col, band * 0.95);
-          }
-        `)
-        unit.tick = (now) => {
-          unit.lastT = uHead.value = (now % 2000) / 2000
-        }
-        break
-      }
-
-      case 'pulse': {
-        // 2D: four rings expanding as width 2→14 while fading, + bright center
-        const uHead: THREE.IUniform<number> = { value: 0 }
-        this.fxBand(pts, 28, anim, { uHead }, /* glsl */ `
-          uniform float uHead;
-          void main() {
-            float av = abs(vV) * 14.0;
-            float a = 0.0;
-            for (int i = 0; i < 4; i++) {
-              float rt = fract(uHead + float(i) * 0.25);
-              float w = (2.0 + rt * 12.0) * 0.5;
-              a += (1.0 - rt) * 0.35 * (1.0 - smoothstep(w - 0.8, w + 0.3, av));
-            }
-            float core = 1.0 - smoothstep(0.9, 1.5, av);
-            vec3 col = mix(uBase, uTint, core);
-            gl_FragColor = vec4(col, min(1.0, a + core * 0.8));
-          }
-        `)
-        unit.tick = (now) => {
-          unit.lastT = uHead.value = (now % 1400) / 1400
-        }
-        break
-      }
-
-      case 'neon-dash': {
-        // 2D: 10/6 dash pattern sliding at 0.06px/ms under neon glow layers
-        let arc = 0
-        for (let i = 1; i < pts.length; i++) arc += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
-        const uOffset: THREE.IUniform<number> = { value: 0 }
-        const uLen: THREE.IUniform<number> = { value: arc }
-        this.fxBand(pts, 12, anim, { uOffset, uLen }, /* glsl */ `
-          uniform float uOffset;
-          uniform float uLen;
-          void main() {
-            float d = mod(vT * uLen - uOffset, 16.0);
-            float on = 1.0 - smoothstep(9.6, 10.6, d);
-            float av = abs(vV) * 6.0;
-            float glow = 0.5 * pow(max(0.0, 1.0 - av / 6.0), 1.6);
-            float mid = 0.8 * (1.0 - smoothstep(1.4, 1.9, av));
-            float core = 1.0 - smoothstep(0.6, 0.95, av);
-            vec3 col = mix(uBase, uTint, clamp(mid + core, 0.0, 1.0));
-            gl_FragColor = vec4(col, on * min(1.0, glow + mid + core * 0.9));
-          }
-        `)
-        unit.tick = (now) => {
-          uOffset.value = (now * 0.06) % 16
-          unit.lastT = uOffset.value / 16
-        }
-        break
-      }
-
-      case 'energy-beam': {
-        // 2D: aura(14) / mid(8) / core(3) breathing beam + traveling packet
-        const uIntensity: THREE.IUniform<number> = { value: 1 }
-        this.fxBand(pts, 14, anim, { uIntensity }, /* glsl */ `
-          uniform float uIntensity;
-          void main() {
-            float av = abs(vV) * 7.0;
-            float aura = 0.2 * (1.0 - smoothstep(4.0, 7.0, av));
-            float mid = 0.4 * (1.0 - smoothstep(2.5, 4.0, av));
-            float core = 0.9 * (1.0 - smoothstep(1.1, 1.6, av));
-            vec3 col = mix(uBase, uTint, smoothstep(0.4, 0.9, core));
-            gl_FragColor = vec4(col, min(1.0, aura + mid + core) * uIntensity);
-          }
-        `)
-        const dotTick = travelingDot(1200)
-        unit.tick = (now) => {
-          dotTick(now)
-          uIntensity.value = 0.6 + 0.4 * Math.sin(now * 0.004)
-        }
-        break
-      }
-
-      case 'lightning': {
-        // 2D: bolt grows source→target over 1600ms; jitter is a fast sine on
-        // the CHORD normal enveloped inside the grown span; two bolts + flash
-        const N = 24
-        const base = sampled(N)
-        const chord = Math.atan2(geom.toEdge.y - geom.fromEdge.y, geom.toEdge.x - geom.fromEdge.x) + Math.PI / 2
-        const cnx = Math.cos(chord)
-        const cnz = Math.sin(chord)
-        const bolts = [
-          { st: this.makeStroke(N, anim.highlight, 0.6, 0.8, 0.64, false), hw: 1.25, seedOff: 0 },
-          { st: this.makeStroke(N, anim.highlight, 0.35, 1.4, 0.62, false), hw: 2, seedOff: Math.PI },
-        ]
-        const flashCore = disc(3, '#FFFFFF', 0.9, false, 0.2)
-        const flashGlow = disc(7, anim.highlight, 0.4, true, 0.1)
-        const flash = new THREE.Group()
-        flash.add(flashGlow.mesh, flashCore.mesh)
-        flash.position.y = 1.0
-        this.connLayer.add(flash)
-        const cycle = 1600
-        unit.tick = (now) => {
-          const maxT = (now % cycle) / cycle
-          unit.lastT = maxT
-          const timeSeed = now * 0.018
-          for (const b of bolts) {
-            b.st.update((i, t, o) => {
-              const grown = t <= maxT
-              const env = grown ? Math.sin((t / Math.max(0.001, maxT)) * Math.PI) : 0
-              const jitter = Math.sin(t * 40 + timeSeed + b.seedOff) * 5 * env
-              o.x = base.px[i] + cnx * jitter
-              o.z = base.pz[i] + cnz * jitter
-              o.hw = grown ? b.hw : 0
-            })
-          }
-          flash.visible = maxT > 0.01
-          const lead = pathPoint(geom, Math.min(1, maxT))
-          flash.position.set(lead.x, 1, lead.y)
-        }
-        break
-      }
-
-      case 'strands': {
-        // drawStrands ported to the board: 3 strands orbit the path laterally
-        // (the 2D swing IS perpendicular-to-path), depth = cos(orbit) drives
-        // weave order + brightness + core whitening; additive bloom on dark.
-        // Engine params: radius span·0.021∈[4,14], twist 1.04, thickness 1.35,
-        // taper 3.1, speed 0.002, spread 0.2, intensity 0.2 → alphaMul 0.5.
-        const S = 48
-        const base = sampled(S)
-        const R = Math.max(4, Math.min(14, span * 0.021))
-        const TWIST = 1.04
-        const SPEED = 0.002
-        const TH = 1.35
-        const TAPER = 3.1
-        const SPREAD = 0.2
-        const alphaMul = 0.5
-        const additive = this.palette!.dark
-        // spine — the connection line itself, energized (static)
-        const spineCss = anim.strands[0]
-        const spineGlow = this.makeStroke(S, spineCss, (additive ? 0.34 : 0.44) * alphaMul * 1.6, 1.6, 0.6, additive)
-        const spineCore = this.makeStroke(
-          S,
-          mixColors(spineCss, '#FFFFFF', additive ? 0.6 : 0.35),
-          0.9 * alphaMul,
-          0,
-          0.62,
-          additive,
-        )
-        const fillSpine = (hw: number) => (i: number, _t: number, o: { x: number; z: number; hw: number }) => {
-          o.x = base.px[i]
-          o.z = base.pz[i]
-          o.hw = hw
-        }
-        spineGlow.update(fillSpine(TH * 1.0))
-        spineCore.update(fillSpine(TH * 0.45))
-        const COUNT = 3
-        const sx = new Float32Array(S + 1)
-        const sz = new Float32Array(S + 1)
-        const strands = Array.from({ length: COUNT }, (_, s) => {
-          const color = anim.strands[s % anim.strands.length]
-          return {
-            color,
-            phase: (s / COUNT) * TAU,
-            fan: (s - (COUNT - 1) / 2) * SPREAD * R,
-            glow: this.makeStroke(S, color, 0.3, 2.2, 0.66, additive),
-            core: this.makeStroke(S, color, 0.9, 0, 0.68, additive),
-            coreLo: this.srgbUniform(color),
-            coreHi: this.srgbUniform(mixColors(color, '#FFFFFF', 0.5)),
-          }
-        })
-        unit.tick = (now) => {
-          const flow = (now * SPEED) % TAU
-          unit.lastT = flow / TAU
-          for (const st of strands) {
-            let depthSum = 0
-            for (let i = 0; i <= S; i++) {
-              const t = i / S
-              const env = Math.pow(Math.sin(t * Math.PI), TAPER)
-              const ang = st.phase + t * TWIST * TAU - flow
-              const lat = (Math.sin(ang) * R + st.fan) * env
-              sx[i] = base.px[i] + base.nx[i] * lat
-              sz[i] = base.pz[i] + base.nz[i] * lat
-              depthSum += Math.cos(ang)
-            }
-            const front = (depthSum / (S + 1) + 1) / 2
-            const dA = (0.5 + 0.5 * front) * alphaMul
-            st.glow.uAlpha.value = (additive ? 0.7 : 0.55) * dA
-            st.core.uAlpha.value = (additive ? 1.9 : 1.8) * dA
-            st.core.uColor.value.copy(st.coreLo).lerp(st.coreHi, additive ? front : 0)
-            // painter's order on orbit depth — the over/under weave
-            st.glow.mesh.renderOrder = 40 + Math.round(front * 10) * 2
-            st.core.mesh.renderOrder = 41 + Math.round(front * 10) * 2
-            const gw = TH * 1.7
-            const cw = TH * 0.55
-            st.glow.update((i, _t, o) => {
-              o.x = sx[i]
-              o.z = sz[i]
-              o.hw = gw
-            })
-            st.core.update((i, _t, o) => {
-              o.x = sx[i]
-              o.z = sz[i]
-              o.hw = cw
-            })
-          }
-        }
-        break
-      }
-
-      case 'electric': {
-        // 2D: three-octave summed-sine turbulence flowing over time, tapered
-        // at the ends, drawn glow → tighter counter-arc → white-hot core with
-        // the double-sine flicker.
-        const N = 64
-        const base = sampled(N)
-        const amp = Math.max(3, Math.min(8, span * 0.02))
-        const ec = anim.electric
-        const layers = [
-          { st: this.makeStroke(N, ec, 0.42, 1.8, 0.6, false), aScale: 1, seed: 0, spd: 7, hw: 2.25, a: 0.5 },
-          { st: this.makeStroke(N, ec, 0.6, 1.2, 0.62, false), aScale: 0.62, seed: 2.4, spd: -6, hw: 1.2, a: 0.6 },
-          { st: this.makeStroke(N, mixColors(ec, '#FFFFFF', 0.72), 0.95, 0, 0.64, false), aScale: 1, seed: 0, spd: 7, hw: 0.7, a: 0.95 },
-        ]
-        unit.tick = (now) => {
-          const tt = now * 0.001
-          const flick = 0.72 + 0.28 * Math.sin(now * 0.021) * Math.sin(now * 0.037)
-          unit.lastT = (now % 1000) / 1000
-          for (const L of layers) {
-            L.st.uAlpha.value = L.a * flick
-            L.st.update((i, t, o) => {
-              const env = Math.sin(t * Math.PI)
-              const noise =
-                Math.sin(t * 8 * Math.PI + L.seed + tt * L.spd) +
-                0.55 * Math.sin(t * 17 * Math.PI + L.seed * 1.7 - tt * L.spd * 1.4) +
-                0.3 * Math.sin(t * 33 * Math.PI + L.seed * 2.3 + tt * L.spd * 1.9)
-              const d = noise * amp * L.aScale * env
-              o.x = base.px[i] + base.nx[i] * d
-              o.z = base.pz[i] + base.nz[i] * d
-              o.hw = L.hw
-            })
-          }
-        }
-        break
-      }
-    }
-
+    const unit = buildFlowEffect(
+      { layer: this.connLayer, style: this.highlightStyle, dark: this.palette!.dark, blobTexture },
+      geom, pts, width, anim, guard,
+    )
     this.flowUnits.push(unit)
     this.requestRender()
   }
@@ -11445,7 +9297,7 @@ export class Scene3D {
       }
       let clear = Infinity
       for (const d of discs) clear = Math.min(clear, Math.hypot(c.x - d.x, c.y - d.y) - d.r)
-      const tri = this.inkHeadAt(arrow, cam, vp.height).tri.map((q) => screen(q.x, q.y, q.z))
+      const tri = inkHeadAt(this.connLayer, arrow, cam, vp.height).tri.map((q) => screen(q.x, q.y, q.z))
       clear = Math.min(clear, discTriangleGap(c, 0, tri))
       b.clearPx = clear
       b.fade = inkPacketFade(clear)
@@ -11481,7 +9333,7 @@ export class Scene3D {
     // the head: the target grip
     const arrow = this.arrowDebug.find((a) => a.connId === chrome.connId)
     if (!arrow || chrome.knobOccluded || !chrome.items.some((h) => h.role === 'knob')) return null
-    const tri = this.inkHeadAt(arrow, cam, rect.height).tri.map((q) => {
+    const tri = inkHeadAt(this.connLayer, arrow, cam, rect.height).tri.map((q) => {
       const w = new THREE.Vector3(q.x, q.y, q.z).applyMatrix4(layerM)
       const p = w.clone().project(cam)
       return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height, w }
@@ -11532,7 +9384,7 @@ export class Scene3D {
     // ray's distance to the line's own height, not to its centreline: a
     // click a few px nearer the camera than the line meets a platform under
     // it nearer than the centreline point)
-    const line = !kinds || kinds.has('connection') ? this.inkLineAt(clientX, clientY) : null
+    const line = !kinds || kinds.has('connection') ? inkLineAt(this.inkView(), clientX, clientY) : null
     const lineHit = line ? { target: { kind: 'connection', id: line.id } satisfies PickTarget, point: line.point } : null
     const lineDist = line ? (this.raycaster.ray.distanceToPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -line.point.y)) ?? line.distance) : 0
     const decorHit = () => {
@@ -12002,7 +9854,7 @@ export class Scene3D {
       // An orbit / pan moves the camera IMMEDIATELY (rig.orbitBy / panBy, no
       // tween), so the frameTick settle edge never fires for it: the camera
       // has settled when the pointer is released. Without this the LOD and
-      // the connection labels' whole / abbreviated / hidden reading (TASK 2)
+      // the connection labels' whole / abbreviated / hidden reading
       // stayed those of the framing the orbit started from: with it removed,
       // a real-pointer orbit to polar 14 still read 4 whole / 6 hidden
       // (reports/view3d-quality/tp4-labels-mutB) against 9 / 1 with it
@@ -12149,7 +10001,7 @@ export class Scene3D {
   }
 }
 
-// ── shared generated textures & ribbon builder ───────────────────────────────
+// ── shared generated textures ───────────────────────────────────────────────
 
 const sharedTextures = new Map<string, THREE.CanvasTexture>()
 
@@ -12196,81 +10048,4 @@ function blobTexture(): THREE.CanvasTexture {
 /** A comparable form of the label boxes the decor keeps off (0.01 px). */
 function labelBoxesSig(boxes: readonly { x: number; y: number; w: number; h: number }[]): string {
   return boxes.map((b) => `${b.x.toFixed(2)},${b.y.toFixed(2)},${b.w.toFixed(2)},${b.h.toFixed(2)}`).join(';')
-}
-
-/** Arc length of a sampled route (world px). */
-function pathLength(pts: readonly { x: number; y: number }[]): number {
-  let total = 0
-  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
-  return total
-}
-
-/** Flat ribbon (y=0 strip) through `pts` with the given width; optional
- * [dash, gap] pattern measured along arc length. `withT` adds per-vertex
- * `aT` (normalized arc 0=source→1=target) and `aV` (cross-axis −1→+1)
- * attributes for the focus-flow band shaders. */
-function buildRibbon(
-  pts: { x: number; y: number }[],
-  width: number,
-  dash: [number, number] | null,
-  withT = false,
-): THREE.BufferGeometry | null {
-  if (pts.length < 2) return null
-  const hw = width / 2
-  const positions: number[] = []
-  const ts: number[] = []
-  const av: number[] = []
-  const indices: number[] = []
-  let arc = 0
-  let vi = 0
-  let penDown = true
-  const dashLen = dash ? dash[0] : 0
-  const gapLen = dash ? dash[1] : 0
-  let total = 0
-  if (withT) for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
-
-  for (let i = 0; i < pts.length; i++) {
-    const prev = pts[Math.max(0, i - 1)]
-    const next = pts[Math.min(pts.length - 1, i + 1)]
-    if (i > 0) arc += Math.hypot(pts[i].x - prev.x, pts[i].y - prev.y)
-    if (dash) {
-      const phase = arc % (dashLen + gapLen)
-      const nowDown = phase <= dashLen
-      if (!nowDown) {
-        penDown = false
-        continue
-      }
-      if (!penDown) {
-        // restart strip
-        penDown = true
-        vi = positions.length / 3
-      }
-    }
-    let tx = next.x - prev.x
-    let ty = next.y - prev.y
-    const len = Math.hypot(tx, ty) || 1
-    tx /= len
-    ty /= len
-    const nx = -ty * hw
-    const ny = tx * hw
-    positions.push(pts[i].x + nx, 0, pts[i].y + ny, pts[i].x - nx, 0, pts[i].y - ny)
-    if (withT) {
-      const t = total > 0 ? arc / total : 0
-      ts.push(t, t)
-      av.push(1, -1) // matches the +n / −n vertex order above
-    }
-    const base = positions.length / 3 - 2
-    if (base >= vi + 2) {
-      indices.push(base - 2, base - 1, base, base - 1, base + 1, base)
-    }
-  }
-  if (positions.length < 12) return null
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3))
-  if (withT) {
-    geo.setAttribute('aT', new THREE.BufferAttribute(new Float32Array(ts), 1))
-    geo.setAttribute('aV', new THREE.BufferAttribute(new Float32Array(av), 1))
-  }
-  geo.setIndex(indices)
-  return geo
 }

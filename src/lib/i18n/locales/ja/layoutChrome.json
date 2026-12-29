@@ -1,0 +1,106 @@
+{
+  "layoutChrome": {
+    "loading": {
+      "model": "モデルの読み込み中…"
+    },
+    "appShell": {
+      "showShapesPanel": "形状パネルを表示",
+      "showPropertiesPanel": "プロパティパネルを表示"
+    },
+    "bottomBar": {
+      "tabs": {
+        "tags": "タグ",
+        "technology": "技術",
+        "status": "ステータス",
+        "teams": "チーム"
+      },
+      "colorBy": "{{label}} により色分け",
+      "hostnames": "ホスト名 {{count}} 件",
+      "region": "地域 {{count}} 件",
+      "accessibility": "アクセシビリティ情報 {{count}} 件",
+      "perspectives": "視点",
+      "showPerspectives": "視点を表示",
+      "collapseToButton": "ボタンに収縮",
+      "collapseLine": "1 行に収縮",
+      "expand": "視点の展開",
+      "systemPerspective": "この視点は組織が管理する値を使用します。",
+      "managed": {
+        "pin": "{{value}} を固定",
+        "unpin": "{{value}} の固定解除",
+        "focus": "{{value}} にフォーカス",
+        "unfocus": "{{value}} のフォーカスを解除",
+        "hide": "{{value}} を非表示",
+        "unhide": "{{value}} を表示"
+      },
+      "technology": {
+        "empty": "このダイアグラムには技術が使用されていません"
+      },
+      "status": {
+        "empty": "このダイアグラムにはステータスが使用されていません",
+        "values": {
+          "live": "稼働中",
+          "draft": "下書き",
+          "down": "停止中",
+          "unstable": "不安定"
+        }
+      },
+      "teams": {
+        "empty": "このダイアグラムにはオーナーが割り当てられていません"
+      },
+      "tags": {
+        "loading": "タググループの読み込み中…",
+        "loadFailed": "タグカタログが利用できません",
+        "createFailed": "タグカタログの変更を保存できませんでした",
+        "noGroups": "このダイアグラムにはタグがありません",
+        "chooseGroup": "タググループを選択",
+        "noValues": "このダイアグラムには値がありません",
+        "newGroup": "新しいグループの作成",
+        "newTag": "新しいタグを追加",
+        "managed": "管理者が管理しています",
+        "more": "その他",
+        "pin": "{{value}}を固定する",
+        "unpin": "{{value}}の固定解除",
+        "focus": "{{value}} にフォーカス",
+        "unfocus": "{{value}} のフォーカスを解除",
+        "hide": "{{value}}を非表示に",
+        "unhide": "{{value}}を表示",
+        "focusActive": "フォーカスを有効に",
+        "clearFocus": "タグのフォーカスをクリア",
+        "hiddenCount": "非表示のタグ：{{count}}",
+        "showAllHidden": "すべての非表示タグを表示",
+        "createGroup": "タググループを作成",
+        "createTag": "{{group}}でタグを作成",
+        "groupName": "グループ名",
+        "tagName": "タグ名",
+        "color": "色",
+        "reorderGroup": "{{value}}の並べ替え",
+        "reorderTag": "{{value}}の並べ替え",
+        "reorderHint": "ドラッグするか、左右の矢印キーを使用します",
+        "reorderFailed": "新しい順序を保存できませんでした"
+      },
+      "sync": {
+        "connecting": "接続中…",
+        "saving": "保存中…",
+        "offline": "オフライン",
+        "error": "同期エラー",
+        "synced": "同期済み",
+        "review": "要確認の変更",
+        "reviewTitle_one": "あなたの編集内容のうち、{{count}} 件が新しいデフォルト版には含まれていません。これらを確認するには、こちらをクリックしてください。",
+        "reviewTitle_other": "あなたの編集内容のうち、{{count}} 件が新しいデフォルト版には含まれていません。これらを確認するには、こちらをクリックしてください。",
+        "localFallback": "ローカルコンテンツ – サーバーが利用できません"
+      },
+      "viewOnly": "閲覧のみ",
+      "viewOnlyTooltip": "このランドスケープでのあなたの役割は閲覧のみです。編集は無効になっています"
+    },
+    "consoleShell": {
+      "backToApp": "アプリに戻る"
+    },
+    "leftSidebar": {
+      "collapsePanel": "パネルを折りたたむ",
+      "tabs": {
+        "shapes": "図形",
+        "flows": "フロー"
+      }
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "newVersion": {
+    "news": "Eine neue Version ist verfügbar. Laden Sie die Seite neu.",
+    "reload": "Neu laden",
+    "later": "Später",
+    "saving": "Ihre Änderungen werden gespeichert…",
+    "unreachable": "Der Server ist nicht erreichbar, sodass die Seite nicht erneut geöffnet werden konnte. Halten Sie diesen Tab offen und laden Sie die Seite neu, sobald die Verbindung wiederhergestellt ist.",
+    "retry": "Erneut versuchen",
+    "working": "Eine Aktion läuft noch ab (Import, Erstellung oder Umbenennung). Ein Neuladen könnte diese unterbrechen.",
+    "text": "Der Text „{{text}}“ wurde möglicherweise nicht gespeichert. Beim Neuladen könnte er verloren gehen.",
+    "backToText": "Zurück zum Text",
+    "unsaved_one": "Der Server hat {{count}} Änderung noch nicht bestätigt.",
+    "unsaved_other": "Der Server hat {{count}} Änderungen noch nicht bestätigt.",
+    "unsavedNamed_one": "Der Server hat {{count}} Änderung noch nicht bestätigt: {{names}}.",
+    "unsavedNamed_other": "Der Server hat {{count}} Änderungen noch nicht bestätigt, darunter: {{names}}.",
+    "unsavedUnknown": "Der Server hat Ihre letzten Änderungen noch nicht bestätigt.",
+    "refused": "Der Server hat eine Ihrer Aktionen abgelehnt. Sie wurde nicht gespeichert.",
+    "wait": "Warten",
+    "reloadAnyway": "Trotzdem neu laden"
+  }
+}

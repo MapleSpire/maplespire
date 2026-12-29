@@ -1,0 +1,125 @@
+{
+  "dataViewsB": {
+    "table": {
+      "headers": {
+        "objectName": "객체 이름",
+        "apps": "앱",
+        "stores": "스토어",
+        "components": "구성 요소",
+        "connections": "연결",
+        "inDiagrams": "다이어그램에서의 표시",
+        "domain": "도메인"
+      },
+      "inlineAdd": {
+        "app": "앱",
+        "store": "데이터 저장소",
+        "component": "컴포넌트"
+      },
+      "rowMenu": {
+        "duplicate": "복제",
+        "add": {
+          "app": "앱 추가",
+          "store": "저장소 추가",
+          "component": "컴포넌트 추가"
+        }
+      },
+      "dropHint": "호환 가능한 객체로 이동",
+      "rootDropHint": "여기에 드래그하여 루트로 이동",
+      "externalUsage_one": "{{count}}개의 다이어그램 중 {{external}}에 외부로 표시됨",
+      "externalUsage_other": "{{count}}개의 다이어그램 중 {{external}}개에 외부로 표시됨",
+      "externalUsageHint": "기본 범위: {{scope}}. 각 다이어그램은 자체 범위를 해결합니다: 오버라이드 범위, 다음으로 C4 경계 (다이어그램 초점 외부), 마지막으로 이 기본 범위."
+    },
+    "view": {
+      "searchPlaceholder": "객체 검색",
+      "addObject": "객체 추가",
+      "types": {
+        "actor": "액터",
+        "system": "시스템",
+        "app": "앱",
+        "store": "데이터 저장소",
+        "component": "컴포넌트",
+        "group": "그룹"
+      },
+      "filters": {
+        "type": "유형",
+        "scope": "기본 범위",
+        "scopeOnDiagrams": "다이어그램 범위",
+        "externalOnSomeDiagram": "일부 다이어그램에서 외부",
+        "status": "상태",
+        "tags": "태그",
+        "technology": "기술",
+        "teams": "팀",
+        "catalogOffline": "오프라인 카탈로그",
+        "noTechnologies": "선택 가능한 기술이 없습니다.",
+        "domain": "도메인",
+        "clearAll": "모든 필터 지우기"
+      },
+      "scope": {
+        "internal": "내부",
+        "external": "외부"
+      },
+      "status": {
+        "live": "운영 중",
+        "draft": "초안",
+        "down": "서비스 중단",
+        "unstable": "불안정"
+      },
+      "addMenu": {
+        "title": "모델에 추가"
+      },
+      "footer": {
+        "totalObjects": "전체 객체 수",
+        "groups": "그룹"
+      }
+    },
+    "diagrams": {
+      "searchPlaceholder": "다이어그램 검색",
+      "newDiagram": "새 다이어그램",
+      "loading": "불러오는 중…",
+      "loadMore": "더 보기",
+      "loadFailed": "다이어그램 로딩 실패",
+      "partialOffline": "부분 목록 – 오프라인. 이 장치에서 사용 가능한 다이어그램만 표시.",
+      "empty": "다이어그램이 없습니다",
+      "copySuffix": "{{name}} (복사본)",
+      "duplicateFailed": "\"{{name}}\" 복제 실패 – 해당 도형 배치는 현재 사용 불가능합니다. 한 번 열어보신 후 다시 시도해 주세요.",
+      "levels": {
+        "level1": "레벨 1",
+        "level2": "레벨 2",
+        "level3": "레벨 3"
+      },
+      "filters": {
+        "c4Level": "C4 레벨",
+        "domain": "도메인"
+      },
+      "createMenu": {
+        "blankTitle": "빈 다이어그램",
+        "blankSubtitle": "빈 캔버스에서 시작하기",
+        "importTitle": "다이어그램 가져오기…",
+        "importSubtitle": "Structurizr DSL 등을 통해 가져오기"
+      },
+      "rightPanel": {
+        "title": "다이어그램",
+        "c4TypeDiagram": "C4 · {{type}} 다이어그램",
+        "level": "레벨",
+        "objects": "객체",
+        "connections": "연결",
+        "domain": "도메인",
+        "openInEditor": "편집기에서 열기"
+      },
+      "footer": {
+        "diagrams": "다이어그램"
+      },
+      "card": {
+        "objectCount": "{{count}} 개체",
+        "objectCount_other": "{{count}} 개체",
+        "menu": {
+          "label": "{{name}} 작업",
+          "openDiagram": "다이어그램 열기",
+          "rename": "이름 변경",
+          "duplicate": "복제",
+          "duplicating": "복제 중…"
+        }
+      }
+    }
+  }
+}

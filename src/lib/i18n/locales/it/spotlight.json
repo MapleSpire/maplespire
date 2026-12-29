@@ -1,0 +1,200 @@
+{
+  "spotlight": {
+    "ariaLabel": "Cerca",
+    "placeholder": "Cerca diagrammi, oggetti, decisioni e azioni",
+    "placeholderScoped": "Cerca in {{scope}}",
+    "clear": "Cancella ricerca",
+    "filterResults": "Filtra i risultati",
+    "emptyHint": "Verifica l'ortografia o prova un termine più ampio. Digita ? per suggerimenti di ricerca.",
+    "partialNotice": "È stata cercata solo la parte caricata in questa scheda: la ricerca nello spazio di lavoro non è disponibile al momento.",
+    "empty": {
+      "title": "Nessun risultato per «{{query}}»",
+      "scoped": "Nessun elemento in {{scope}} corrisponde ai criteri. Rimuovi il filtro per cercare tutto."
+    },
+    "scopes": {
+      "diagrams": "Diagrammi",
+      "objects": "Oggetti",
+      "decisions": "Decisioni",
+      "actions": "Azioni"
+    },
+    "sections": {
+      "top": "Risultato principale",
+      "objects": "Oggetti del modello",
+      "diagrams": "Diagrammi",
+      "flows": "Flussi",
+      "decisions": "Registri delle decisioni",
+      "connections": "Connessioni",
+      "actions": "Azioni",
+      "recent": "Recenti",
+      "tips": "Consigli per la ricerca",
+      "suggestions": "Suggerimenti",
+      "fixes": "Cercavi qualcosa?"
+    },
+    "kinds": {
+      "system": "Sistema",
+      "app": "Applicazione",
+      "store": "Archivio dati",
+      "component": "Componente",
+      "actor": "Attore",
+      "group": "Gruppo",
+      "diagram": "Diagramma",
+      "flow": "Flusso",
+      "adr": "Registro della decisione",
+      "connection": "Connessione",
+      "page": "Azione",
+      "tip": "Suggerimento di ricerca",
+      "suggestion": "Valore di filtro"
+    },
+    "actions": {
+      "open": "Apri",
+      "run": "Esegui",
+      "use": "Usa",
+      "reveal": "Mostra nel modello",
+      "showConnections": "Mostra nelle connessioni",
+      "newTab": "Apri in una nuova scheda"
+    },
+    "fields": {
+      "technology": "Tecnologia",
+      "scope": "Ambito",
+      "status": "Stato",
+      "domain": "Dominio",
+      "tags": "Tag",
+      "appearsIn": "Presente in",
+      "connections": "Connessioni",
+      "from": "Da",
+      "to": "A",
+      "level": "Livello",
+      "contents": "Contenuto",
+      "diagram": "Diagramma",
+      "steps": "Passaggi",
+      "id": "ID",
+      "updated": "Aggiornato",
+      "example": "Esempio",
+      "query": "Query",
+      "alsoWritten": "Scritto anche come"
+    },
+    "values": {
+      "internal": "Interno",
+      "external": "Esterno",
+      "live": "In servizio",
+      "draft": "Bozza",
+      "down": "Fuori servizio",
+      "unstable": "Instabile",
+      "inProgress": "In corso",
+      "approved": "Approvato",
+      "rejected": "Rifiutato",
+      "context": "Contesto",
+      "container": "Container",
+      "component": "Componente"
+    },
+    "counts": {
+      "diagrams_one": "{{count}} diagramma",
+      "diagrams_other": "{{count}} diagrammi",
+      "steps_one": "{{count}} passaggio",
+      "steps_other": "{{count}} passaggi",
+      "contents": "{{objects}} oggetti · {{connections}} connessioni",
+      "in_one": "{{count}} in",
+      "in_other": "{{count}} in entrata",
+      "out_one": "{{count}} in uscita",
+      "out_other": "{{count}} in uscita"
+    },
+    "tipMeta": "Sintassi di ricerca",
+    "suggestionMeta": "Valore per {{key}}:",
+    "suggestionHint": "Premere ↵ per aggiungere questo filtro; continuare a digitare per restringere i risultati.",
+    "fix": {
+      "key": "{{key}}:",
+      "keyHint": "\"{{typed}}\": non è un filtro. Scegli {{key}}: invece.",
+      "value": "{{key}}:",
+      "valueHint": "\"{{value}}\": non è un {{key}}. Prova uno di questi: {{expected}}."
+    },
+    "tips": {
+      "kind": "Filtra per tipo di risultato (system, app, store, component, actor, group, diagram, flow, adr, connection, page). Usa kind:object per qualsiasi oggetto C4, abbrevia con kind:sys o combina i tipi con kind:app,store.",
+      "tag": "Oggetti e connessioni con un'etichetta. Usa tag: per scegliere tra le etichette di questo panorama.",
+      "tech": "Qualsiasi elemento costruito con una tecnologia, cercato per nome: tech:postgres trova PostgreSQL.",
+      "in": "Oggetti, gruppi, connessioni e flussi su un diagramma il cui nome corrisponde.",
+      "status": "Oggetti per stato (live, draft, down, unstable) o record di decisione per stato (in-progress, approved, rejected).",
+      "phrase": "Le virgolette mantengono le parole insieme e in ordine.",
+      "exclude": "Usa -legacy o NOT legacy per escludere i risultati che contengono legacy.",
+      "or": "Con OR in maiuscolo basta che corrisponda uno dei termini. Senza OR devono corrispondere tutti.",
+      "has": "Solo i risultati con una descrizione, un diagramma, una tecnologia o un'etichetta.",
+      "from": "Connessioni per endpoint. Usa from: e to: insieme per trovare un singolo link."
+    },
+    "commands": {
+      "goDiagrams": {
+        "title": "Tutti i diagrammi",
+        "keywords": "Elenco diagrammi, vista griglia",
+        "description": "Visualizza tutti i diagrammi di questo panorama."
+      },
+      "goObjects": {
+        "title": "Oggetti del modello",
+        "keywords": "Tabella oggetti, inventario modello",
+        "description": "Tabella di tutti gli oggetti del modello."
+      },
+      "goConnections": {
+        "title": "Connessioni del modello",
+        "keywords": "Tabella connessioni e relazioni tra oggetti",
+        "description": "Tabella di tutte le connessioni del modello."
+      },
+      "goDependencies": {
+        "title": "Dipendenze",
+        "keywords": "Le dipendenze influenzano il grafo in modo diretto e indiretto",
+        "description": "Su cosa dipende un oggetto e cosa dipende da esso."
+      },
+      "goViewer": {
+        "title": "Visualizzatore del modello",
+        "keywords": "Griglia di anteprima del modello 3D",
+        "description": "L'intero modello, livello per livello, senza possibilità di modifica."
+      },
+      "goDecisions": {
+        "title": "Registri delle decisioni",
+        "keywords": "Registri delle decisioni ADR",
+        "description": "I tuoi registri delle decisioni architettoniche."
+      },
+      "goDrafts": {
+        "title": "Bozze",
+        "keywords": "Versioni di bozza e fusioni",
+        "description": "Lavori in corso da revisionare e unire."
+      },
+      "newDiagram": {
+        "title": "Crea diagramma",
+        "keywords": "Aggiungi un diagramma vuoto",
+        "description": "Inizia un diagramma vuoto in questo panorama."
+      },
+      "view3d": {
+        "title": "Passa alla vista 3D",
+        "keywords": "Pannello tridimensionale",
+        "description": "Mostra questo diagramma come un pannello 3D."
+      },
+      "view2d": {
+        "title": "Passa alla vista 2D",
+        "keywords": "Tela 2D piatta",
+        "description": "Mostra questo diagramma sulla tela 2D piatta."
+      },
+      "history": {
+        "title": "Apri cronologia",
+        "keywords": "Annulla, ripristina versioni, viaggia nel tempo",
+        "description": "Rivedi le modifiche apportate a questo panorama."
+      },
+      "share": {
+        "title": "Condividi questa visualizzazione",
+        "keywords": "Condividi link, esporta, incorpora immagine",
+        "description": "Condividi o esporta la visualizzazione corrente."
+      },
+      "themeDark": {
+        "title": "Passa alla modalità scura",
+        "keywords": "tema aspetto scuro notte",
+        "description": "Modifica l'aspetto dell'intero spazio di lavoro."
+      },
+      "themeLight": {
+        "title": "Passa alla modalità chiara",
+        "keywords": "tema aspetto chiaro giorno",
+        "description": "Modifica l'aspetto dell'intero spazio di lavoro."
+      },
+      "settings": {
+        "title": "Apri impostazioni",
+        "keywords": "Opzioni e preferenze",
+        "description": "Impostazioni dello spazio di lavoro, dell'aspetto e della lingua"
+      }
+    }
+  }
+}

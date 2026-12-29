@@ -1248,6 +1248,24 @@ groups:
             step 3.
           runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md#runbook-readmodelcompactionreattachpending
 
+      # A pass whose writes are not confirmed as stored stops, having
+      # erased only what is stored in its new place, and the next one finishes:
+      # once is harmless. Twice in a row for the same workspace, its overlay is
+      # no longer compacted and grows.
+      - alert: ReadModelCompactionUnconfirmed
+        expr: max by (instance) (maplespire_read_model_compaction_unconfirmed_passes{job="maplespire-api"}) > 1
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.instance }}: {{ $value }} compaction passes in a row could not be confirmed as stored"
+          description: >-
+            Compaction stopped before it could confirm the new copy. Check
+            compaction.write_not_confirmed on {{ $labels.instance }} for the
+            affected documents and cause. Keep the overlay intact. Confirm that
+            a subsequent pass succeeds and the gauge returns to zero.
+          runbook: https://github.com/MapleSpire/maplespire-sponsor-kit/blob/main/docs/operations/read-model-projector-health.md
+
       # Each retry holds the compaction slot for a whole cold
       # build, and that slot is what the epoch sweep, the meta-only job and
       # the hop latches (forwardBusy) wait for. The rest is SHARED by every

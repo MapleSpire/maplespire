@@ -1,0 +1,124 @@
+{
+  "canvasViewChrome": {
+    "autoLayout": {
+      "searching": "Procurando um layout melhor (passo {{step}} de {{total}})",
+      "stop": "Parar",
+      "better": "Um layout melhor foi encontrado e aplicado.",
+      "same": "Nenhum layout melhor foi encontrado. Este permanecerá.",
+      "stopped": "A busca por um layout melhor foi interrompida: o diagrama estava sendo editado.",
+      "refused": "O layout não foi aplicado: o diagrama estava sendo editado.",
+      "failed": "A busca por um layout melhor falhou. Este permanecerá."
+    },
+    "incompleteDiagram": "Parte deste diagrama está faltando. Informe o administrador. Você pode continuar editando.",
+    "theme": {
+      "needsNewerApp": "O tema \"{{name}}\" precisa de uma versão mais recente do aplicativo. O tema padrão permanecerá.",
+      "needsNewerBrowser": "O tema \"{{name}}\" precisa de uma versão mais recente do navegador. O tema padrão permanecerá.",
+      "startFailed": "O tema \"{{name}}\" não pôde ser iniciado. Sua escolha foi salva.",
+      "stopped": "O tema \"{{name}}\" parou de funcionar. Sua escolha foi salva."
+    },
+    "bootFailed": {
+      "title": "O carregamento deste cenário não foi concluído",
+      "body": "O carregamento foi interrompido durante a sincronização do espaço de trabalho. Nenhum dado foi perdido. Tente novamente ou recarregue a página.",
+      "unreachableBody": "O servidor não pôde ser alcançado e este dispositivo não possui uma cópia local deste cenário para abrir. Nada foi perdido – tente novamente quando o servidor voltar.",
+      "action": "Tentar novamente"
+    },
+    "placesPending": {
+      "title": "A disposição ainda não chegou",
+      "body": "As formas não estão no lugar real e nada pode ser editado. O diagrama abrirá normalmente assim que a disposição chegar."
+    },
+    "diagramNotFound": {
+      "title": "Diagrama não encontrado",
+      "body": "Este diagrama não existe – pode ter sido excluído ou este link vem de uma versão anterior do espaço de trabalho.",
+      "action": "Ir para um diagrama"
+    },
+    "noDiagrams": {
+      "title": "Ainda não há diagramas",
+      "body": "Este cenário não possui diagramas. Crie um para começar a colocar formas.",
+      "action": "Criar um diagrama de contexto"
+    },
+    "comment": {
+      "placeHint": "Clique no canvas para posicionar um comentário"
+    },
+    "zoom": {
+      "zoomOut": "Diminuir zoom",
+      "zoomToFit": "Ajustar zoom à tela",
+      "zoomIn": "Aumentar zoom",
+      "hideScenery": "Ocultar cenário 3D",
+      "showScenery": "Mostrar cenário 3D",
+      "hideGrid": "Ocultar grade",
+      "showGrid": "Mostrar grade",
+      "fitToScreen": "Ajustar à tela"
+    },
+    "camera": {
+      "label": "Estilo 3D",
+      "connections": "Estilo de conexões neste dispositivo",
+      "cables": "Cabos 3D",
+      "lines": "Linhas 2D",
+      "motion": "Animar a cena 3D",
+      "pause": "Pausar animações da cena",
+      "play": "Retomar animações da cena",
+      "lights": "Iluminação do cenário",
+      "lightsOff": "Desligar iluminação do cenário",
+      "lightsOn": "Ligar iluminação do cenário",
+      "dragProp": "Arrastar para mover; clique duplo para reposicionar",
+      "reduced": "As animações da cena estão pausadas devido à configuração de movimento reduzido do seu dispositivo",
+      "preset": {
+        "tilt": "Inclinação",
+        "iso": "Isométrico"
+      },
+      "presetTitle": "Perspectiva {{name}}",
+      "reset": "Redefinir a visão (voltar ao ângulo pré-definido)",
+      "orbitHint": "Use Alt + arrastar para orbitar",
+      "align": "Alinhar com o 2D",
+      "alignTitle": "Alinhar o modelo 3D com as posições do 2D – exclui os ajustes exclusivos do modelo 3D deste diagrama",
+      "alignConfirm": "Redefinir as posições 3D deste diagrama?\n\nTodos os ajustes exclusivos do modo 3D (posições, roteamento de conexões) serão removidos e a visualização 3D voltará a refletir a disposição do 2D. A disposição do 2D não será afetada."
+    },
+    "toolMode": {
+      "connection": "Modo de conexão – Clique em dois objetos para conectá-los",
+      "pan": "Modo de pan"
+    },
+    "contextMenu": {
+      "connectionHeader": "Conexão",
+      "unlockFromAnchors": "Desbloquear dos pontos de ancoragem",
+      "lockToAnchors": "Bloquear nos pontos de ancoragem",
+      "copySize": "Copiar tamanho",
+      "copyStyle": "Copiar estilo",
+      "groups": "Grupos",
+      "removeFrom": "Remover de",
+      "addTo": "Adicionar a",
+      "noGroupsAvailable": "Nenhum grupo disponível",
+      "shapesSelected": "{{count}} forma selecionada",
+      "shapesSelected_other": "{{count}} formas selecionadas",
+      "removeFromDiagram": "Remover deste diagrama",
+      "deleteFromModel": "Excluir do modelo",
+      "removeGroupFromDiagram": "Remover o grupo deste diagrama",
+      "deleteGroupFromModel": "Excluir o grupo do modelo",
+      "removeShapesFromDiagram": "Remover {{count}} forma deste diagrama",
+      "removeShapesFromDiagram_other": "Remover {{count}} formas deste diagrama",
+      "deleteShapesFromModel": "Excluir {{count}} forma do modelo",
+      "deleteShapesFromModel_other": "Excluir {{count}} formas do modelo",
+      "cut": "Cortar",
+      "copy": "Copiar",
+      "paste": "Colar",
+      "pasteHere": "Colar aqui",
+      "pasteAsCopy": "Colar como cópia",
+      "duplicate": "Duplicar",
+      "selectAll": "Selecionar tudo",
+      "undo": "Desfazer",
+      "redo": "Refazer"
+    },
+    "clipboard": {
+      "copyName": "{{name}} (cópia)"
+    },
+    "inlineEdit": {
+      "object": {
+        "title": "Editar o nome da forma",
+        "description": "Editar a descrição da forma"
+      },
+      "group": {
+        "title": "Editar o nome do grupo",
+        "description": "Editar a descrição do grupo"
+      }
+    }
+  }
+}

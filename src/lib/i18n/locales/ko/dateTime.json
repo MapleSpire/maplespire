@@ -1,0 +1,10 @@
+{
+  "dateTime": {
+    "justNow": "방금",
+    "unitMinutes": "{{count}} 분",
+    "unitHours": "{{count}} 시간",
+    "unitDays": "{{count}} 일",
+    "relativeFuture": "{{value}} 후",
+    "relativePast": "{{value}} 전"
+  }
+}

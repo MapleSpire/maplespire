@@ -118,6 +118,8 @@ describe('validateAssetManifest', () => {
 
   it('rejects external URIs, oversized assets, oversized totals, bad ids and kinds', () => {
     expect(validateAssetManifest({ a: { kind: 'gltf', dataUri: 'https://cdn.example/x.glb' } }).ok).toBe(false)
+    expect(validateAssetManifest({ a: { kind: 'texture', dataUri: 'data:image/png;base64,' } }).ok).toBe(false)
+    expect(validateAssetManifest({ a: { kind: 'texture', dataUri: 'data:image/png' } }).ok).toBe(false)
     const big = `data:x;base64,${'A'.repeat(Math.ceil((ASSET_LIMITS.perAssetBytes + 4096) / 3) * 4)}`
     expect(validateAssetManifest({ a: { kind: 'texture', dataUri: big } }).ok).toBe(false)
     const mid = `data:x;base64,${'A'.repeat(Math.ceil((400 * 1024) / 3) * 4)}`
@@ -159,6 +161,16 @@ describe('loadThemeAsset (GLTF)', () => {
     expect(getLoadedAsset('t1', 'pin')?.object).toBe(root)
     const again = await loadThemeAsset('t1', 'pin', { kind: 'gltf', dataUri: meshGlb(10) })
     expect(again?.object).toBe(root)
+  })
+
+  it('does not let a late decode overwrite the same asset id in a new revision', async () => {
+    const old = loadThemeAsset('t1', 'pin', { kind: 'gltf', dataUri: meshGlb(10) })
+    disposeThemeAssets()
+    const next = loadThemeAsset('t1', 'pin', { kind: 'gltf', dataUri: meshGlb(2) })
+    expect(await old).toBeNull()
+    const loaded = await next
+    expect(loaded?.kind).toBe('gltf')
+    expect(getLoadedAsset('t1', 'pin')).toBe(loaded)
   })
 
   it('rejects a GLB over the triangle cap', async () => {

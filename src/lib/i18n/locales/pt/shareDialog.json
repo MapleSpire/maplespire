@@ -1,0 +1,55 @@
+{
+  "shareDialog": {
+    "header": {
+      "ariaLabel": "Compartilhar essa visão",
+      "title": "Compartilhar essa visão",
+      "manageSubtitle": "Ativar ou desativar links individuais",
+      "exportSubtitle": "Baixar seus dados do modelo como arquivo",
+      "shareSubtitle": "Links interativos de somente leitura",
+      "manageSharing": "Gerenciar compartilhamento",
+      "closeShare": "Fechar compartilhamento"
+    },
+    "tabs": {
+      "share": "Compartilhar",
+      "export": "Exportar"
+    },
+    "mainView": {
+      "enableShareLink": "Ativar link de compartilhamento ({{version}})",
+      "readOnly": "Somente leitura",
+      "limitToThisDiagram": "Limitar a este diagrama",
+      "limitToThisDiagramHelp": "Ligado: compartilhar apenas este diagrama. Desligado: compartilhar todo o cenário – os espectadores podem alternar entre os diagramas.",
+      "allow3d": "Permitir visualização em 3D",
+      "allow3dHelp": "Ligado: os espectadores podem alternar entre o canvas plano e a placa 3D (mesmos dados de leitura, perspectiva diferente). Desligado: o link permanece estritamente 2D.",
+      "updatingToCurrentVersion": "Atualizando para a versão atual…",
+      "alwaysReflectsCurrentVersion": "Sempre reflete a versão atual.",
+      "pinnedTo": "Fixado em \"{{label}}\" — este instantâneo não mudará.",
+      "largeShareWarning": "Esta partilha é grande ({{size}} MB) e pode carregar lentamente — considere limitá-la a este diagrama.",
+      "versionLinkOff": "O link desta versão está desativado. Ative-o para partilhar.",
+      "openDiagramToCreate": "Abra um diagrama para criar um link de partilha.",
+      "openDiagramToShare": "Abra um diagrama para partilhar.",
+      "viewOnlyNote": "Você tem acesso apenas de visualização a este espaço de trabalho, por isso não pode criar ou alterar links de partilha aqui.",
+      "somethingWentWrong": "Ocorreu um erro.",
+      "currentVersionLower": "Versão atual",
+      "thisVersion": "Esta versão"
+    },
+    "audience": {
+      "label": "Quem pode abrir este link?",
+      "public": "Qualquer pessoa",
+      "org": "Minha organização",
+      "domain": "Domínio de e-mail",
+      "authNote": "Links restritos exigem que o visitante esteja conectado (isso é aplicado quando a autenticação está ativada)."
+    },
+    "linkRow": {
+      "copied": "Copiado!",
+      "copyLink": "Copiar link"
+    },
+    "versionPicker": {
+      "versionLabel": "Versão",
+      "currentVersion": "Versão atual",
+      "pinnedVersion": "Versão fixada",
+      "alwaysLatest": "(sempre a mais recente)",
+      "versionNamePlaceholder": "Nome da versão",
+      "saveCurrentAsVersion": "Salvar a versão atual como uma nova versão"
+    }
+  }
+}

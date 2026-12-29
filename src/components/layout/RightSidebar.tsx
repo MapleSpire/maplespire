@@ -58,6 +58,7 @@ import type { TFunction } from 'i18next'
 import { cn } from '../../lib/utils'
 import { confirmAction } from '../../lib/confirm'
 import { exitPop } from '../../lib/motion'
+import { usesIconCatalog } from '../../lib/technologies/shapeIconArtwork'
 import { ShapeIconPickerModal } from '../icon-picker/ShapeIconPickerModal'
 import { TechnologyPickerModal } from '../technologies/TechnologyPickerModal'
 import { TechnologyShapeWarning } from '../technologies/TechnologyShapeWarning'
@@ -84,8 +85,12 @@ import {
   separateObjectShortDescription,
 } from '../../lib/objectDescription'
 import { useSkinStore } from '../../stores/skinStore'
-import { useThemeStore, type ResolvedTheme } from '../../stores/themeStore'
-import { getThemes, themeSkin } from '../../themes/registry'
+import type { ResolvedTheme } from '../../stores/themeStore'
+import { themeSkin } from '../../themes/registry'
+import { useThemes } from '../../themes/useThemes'
+import { useActiveTheme } from '../../themes/active'
+import { useThemeNoticeStore } from '../../stores/themeNoticeStore'
+import { themeIconFor } from '../../themes/iconCatalog'
 import type { SkinConfig } from '../../skins/types'
 import type { C4Object, Connection, DecisionRecord, TagSnapshot, TechnologyRole, TechnologyUsage, ConnectionHighlightStyle, ConnectionShape, Group, ShapeType, ObjectLinkValue, ObjectScope } from '../../types'
 import { fetchLinkMetadataTitle } from '../../lib/linkMetadata'
@@ -106,6 +111,7 @@ import { resolveConnectionRouting } from '../../lib/diagrams/lowerRouting'
 import {
   assignTechnologyUsage,
   assignTechnologyUsages,
+  isLegacySeedWithoutLogo,
   canAssignTechnologyToShape,
   moveTechnologyUsage,
   orderedTechnologyUsages,
@@ -121,6 +127,14 @@ const typeIcons: Record<string, React.ElementType> = {
   app: Box,
   store: Database,
   component: Puzzle,
+}
+
+function iconLabel(shape: C4Object | Group, t: TFunction) {
+  const assignment = shape.iconAssignment
+  const ref = assignment?.source === 'generic' && themeIconFor(assignment.iconLightPath)
+  if (!ref || !assignment) return shape.icon || t('layoutNav.rightSidebar.none')
+  const name = ref.theme?.light.name ?? assignment.displayName.split(' · ')[0]
+  return `${name} · ${t(`misc.iconPicker.themeGlyph.${ref.glyph}`)}`
 }
 
 function propertyTabs(t: TFunction) {
@@ -238,9 +252,7 @@ export function RightSidebar() {
   const workspaceReadOnly = useModelStore((s) => s.workspaceReadOnly)
   const editReady = useAutomergeStatus((s) => s.editReady)
   const isReadonly = (currentDiagram?.readonly ?? false) || workspaceReadOnly || !editReady
-  const appTheme = useThemeStore((s) => s.resolved)
-  const getResolvedSkin = useSkinStore((s) => s.getResolvedSkin)
-  const resolvedSkin = getResolvedSkin(currentDiagram?.skinId, appTheme)
+  const { mode: appTheme, skin: resolvedSkin } = useActiveTheme()
   const groupColorPresets = useMemo(() => buildGroupPresets(resolvedSkin, appTheme), [resolvedSkin, appTheme])
   const groupStylePresets = useMemo(() => buildGroupStylePresets(resolvedSkin, appTheme, t), [resolvedSkin, appTheme, t])
   const addObjectToGroup = useModelStore((s) => s.addObjectToGroup)
@@ -510,6 +522,7 @@ export function RightSidebar() {
             <div className="flex items-center gap-2">
               <button
                 ref={groupIconTriggerRef}
+                data-testid="group-icon-trigger"
                 onClick={() => setIconPickerOpen(true)}
                 className="shrink-0 hover:opacity-80 transition-opacity"
                 title={t('layoutNav.rightSidebar.changeIcon')}
@@ -519,6 +532,7 @@ export function RightSidebar() {
                     name={selectedGroup.icon}
                     iconLightPath={selectedGroup.iconAssignment?.iconLightPath}
                     iconDarkPath={selectedGroup.iconAssignment?.iconDarkPath}
+                    allowCatalogFallback={usesIconCatalog(selectedGroup)}
                   />
                 ) : (
                   <span
@@ -548,6 +562,8 @@ export function RightSidebar() {
             isOpen={iconPickerOpen}
             onClose={() => setIconPickerOpen(false)}
             currentIcon={selectedGroup.icon}
+            currentIconPath={selectedGroup.iconAssignment?.iconLightPath}
+            activeThemeId={resolvedSkin.id}
             shapeType="group"
             assignedTechnologyIds={Object.values(selectedGroup.technologyUsages ?? {})
               .map((usage) => usage.technologyId)}
@@ -592,6 +608,7 @@ export function RightSidebar() {
                       name={selectedGroup.icon}
                       iconLightPath={selectedGroup.iconAssignment?.iconLightPath}
                       iconDarkPath={selectedGroup.iconAssignment?.iconDarkPath}
+                      allowCatalogFallback={usesIconCatalog(selectedGroup)}
                       size="sm"
                     />
                   ) : (
@@ -605,7 +622,7 @@ export function RightSidebar() {
                       }}
                     />
                   )}
-                  <span className="text-fg-subtle">{selectedGroup.icon || t('layoutNav.rightSidebar.none')}</span>
+                  <span className="text-fg-subtle">{iconLabel(selectedGroup, t)}</span>
                 </button>
               </FieldRow>
               <FieldRow label={t('layoutNav.rightSidebar.field.color')}>
@@ -1175,7 +1192,16 @@ export function RightSidebar() {
                 className="shrink-0 hover:opacity-80 transition-opacity"
                 title={t('layoutNav.rightSidebar.changeIcon')}
               >
-                <ObjectTypeBadge type={selected.type} />
+                {selected.icon && selected.iconAssignment?.mode === 'explicit' ? (
+                  <TechIconBadge
+                    name={selected.icon}
+                    size="lg"
+                    iconLightPath={selected.iconAssignment.iconLightPath}
+                    iconDarkPath={selected.iconAssignment.iconDarkPath}
+                    allowCatalogFallback={usesIconCatalog(selected)}
+                    decorative
+                  />
+                ) : <ObjectTypeBadge type={selected.type} />}
               </button>
               <div className="min-w-0 flex-1">
                 <input
@@ -1220,6 +1246,8 @@ export function RightSidebar() {
             isOpen={iconPickerOpen}
             onClose={() => setIconPickerOpen(false)}
             currentIcon={selected.icon}
+            currentIconPath={selected.iconAssignment?.iconLightPath}
+            activeThemeId={resolvedSkin.id}
             shapeType={selected.type}
             assignedTechnologyIds={Object.values(selected.technologyUsages ?? {})
               .map((usage) => usage.technologyId)}
@@ -1272,6 +1300,7 @@ export function RightSidebar() {
                           name={selected.icon}
                           iconLightPath={selected.iconAssignment?.iconLightPath}
                           iconDarkPath={selected.iconAssignment?.iconDarkPath}
+                          allowCatalogFallback={usesIconCatalog(selected)}
                           size="sm"
                         />
                       ) : (
@@ -1279,7 +1308,7 @@ export function RightSidebar() {
                           -
                         </span>
                       )}
-                      <span className="text-fg-subtle">{selected.icon || t('layoutNav.rightSidebar.none')}</span>
+                      <span className="text-fg-subtle">{iconLabel(selected, t)}</span>
                     </button>
                   </FieldRow>
                   {selectedScope && currentDiagram && (
@@ -2236,6 +2265,7 @@ function TechnologyEditor({
                 name={usage.snapshot.name}
                 iconLightPath={usage.snapshot.iconLightPath}
                 iconDarkPath={usage.snapshot.iconDarkPath}
+                allowCatalogFallback={isLegacySeedWithoutLogo(usage)}
                 size="sm"
               />
               <span data-testid="tech-name" className="text-[12px] text-fg truncate">{usage.snapshot.name}</span>
@@ -2391,6 +2421,7 @@ function TechnologyEditor({
             name={usageMap[dragging.id]?.snapshot.name ?? ''}
             iconLightPath={usageMap[dragging.id]?.snapshot.iconLightPath}
             iconDarkPath={usageMap[dragging.id]?.snapshot.iconDarkPath}
+            allowCatalogFallback={!!usageMap[dragging.id] && isLegacySeedWithoutLogo(usageMap[dragging.id])}
             size="sm"
           />
           <span className="min-w-0 flex-1 truncate font-semibold">
@@ -2742,6 +2773,7 @@ function ConnectionsPanel({ selected, readonly }: { selected: C4Object; readonly
             name={obj.icon}
             iconLightPath={obj.iconAssignment?.iconLightPath}
             iconDarkPath={obj.iconAssignment?.iconDarkPath}
+            allowCatalogFallback={usesIconCatalog(obj)}
             size="sm"
           />
         ) : <Icon className="w-4 h-4 text-fg-secondary" />}
@@ -3251,6 +3283,8 @@ function DiagramSettingsPanel() {
     }
   }
 
+  const themes = useThemes()
+  const { fallback, skin, unavailable, loading, reason } = useActiveTheme()
   const defaultSkinId = useSkinStore((s) => s.defaultSkinId)
   const setDiagramSkin = (skinId: string | undefined) => {
     if (currentDiagram) {
@@ -3389,21 +3423,35 @@ function DiagramSettingsPanel() {
           </h3>
           <select
             data-testid="diagram-skin-select"
+            aria-busy={loading}
             value={currentDiagram?.skinId ?? ''}
             onChange={(e) => setDiagramSkin(e.target.value || undefined)}
             disabled={readonly || settingsLocked}
             className="w-full px-3 py-1.5 text-[12px] bg-surface-100 border border-line rounded-md focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent disabled:opacity-50"
           >
             <option value="">{t('layoutNav.rightSidebar.diagramSettings.defaultSkinOption', { name: themeSkin(defaultSkinId, 'light').name })}</option>
-            {getThemes()
+            {unavailable && currentDiagram?.skinId && (
+              <option value={currentDiagram.skinId} disabled>
+                {t('layoutNav.rightSidebar.diagramSettings.themeUnavailable', { id: currentDiagram.skinId, name: skin.name })}
+              </option>
+            )}
+            {/* A pinned theme must stay visible even if it becomes the global default. */}
+            {themes
               .map((theme) => theme.light)
-              .filter((skin) => skin.id !== defaultSkinId)
               .map((skin) => (
                 <option key={skin.id} value={skin.id}>
                   {skin.name}
                 </option>
               ))}
           </select>
+          {fallback && (
+            <div className="mt-2 flex items-center gap-2 text-[11px] text-fg-secondary" role="status">
+              <span title={reason}>{t('layoutNav.rightSidebar.diagramSettings.temporaryTheme', { name: skin.name })}</span>
+              <button className="text-accent hover:underline" onClick={() => useThemeNoticeStore.getState().setFailedSkin(null)}>
+                {t('layoutNav.rightSidebar.diagramSettings.retryTheme')}
+              </button>
+            </div>
+          )}
           {currentDiagram?.skinId && (
             <button
               onClick={() => setDiagramSkin(undefined)}
@@ -3709,6 +3757,7 @@ function MultiSelectPanel({
               name={obj.icon}
               iconLightPath={obj.iconAssignment?.iconLightPath}
               iconDarkPath={obj.iconAssignment?.iconDarkPath}
+              allowCatalogFallback={usesIconCatalog(obj)}
               size="sm"
             />
           ) : (

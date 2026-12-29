@@ -14,7 +14,7 @@
 
 import type { ThemePlugin } from '../sdk/contract'
 import type { SkinConfig } from '../../skins/types'
-import { defaultSkin } from '../../themes/default/light'
+import { defaultSkinDark } from '../../themes/default/dark'
 
 /**
  * Sample community theme exercising the sandbox end-to-end. Authored
@@ -36,7 +36,7 @@ export default defineTheme({
   connectionLine: {
     mode: 'replace',
     draw(d, a) {
-      const color = a.state.highlighted ? '#7dd3fc' : '#1d4ed8'
+      const color = a.state.highlighted ? '#7dd3fc' : '#4283ed'
       d.save()
       // Dashed curve
       d.strokeStyle = color
@@ -96,7 +96,8 @@ export default defineTheme({
       const g: { x: number; y: number; w: number; h: number } = a.geom
       const sel: boolean = a.state.selected
       d.save()
-      d.fillStyle = sel ? 'rgba(56,189,248,0.32)' : 'rgba(15,42,99,0.65)'
+      // The host already paints the title, icons and badges below this overlay.
+      d.fillStyle = sel ? 'rgba(56,189,248,0.20)' : 'rgba(15,72,159,0.16)'
       d.strokeStyle = sel ? '#7dd3fc' : '#38bdf8'
       d.lineWidth = 2
       d.beginPath()
@@ -112,11 +113,6 @@ export default defineTheme({
       d.moveTo(g.x, g.y + g.h - s); d.lineTo(g.x, g.y + g.h); d.lineTo(g.x + s, g.y + g.h)
       d.moveTo(g.x + g.w - s, g.y + g.h); d.lineTo(g.x + g.w, g.y + g.h); d.lineTo(g.x + g.w, g.y + g.h - s)
       d.stroke()
-      d.fillStyle = '#e0f2fe'
-      d.font = '600 12px monospace'
-      d.textAlign = 'center'
-      d.textBaseline = 'middle'
-      d.fillText(a.name, g.x + g.w / 2, g.y + g.h / 2)
       d.restore()
     }
   },
@@ -169,9 +165,17 @@ export const sampleCommunityTheme: ThemePlugin = {
 
 /** Base look rendered under the overlay (dark blueprint backdrop + grid). */
 export const sampleCommunityBaseConfig: SkinConfig = {
-  ...defaultSkin,
+  ...defaultSkinDark,
   id: 'community:demo:blueprint',
   name: 'Blueprint',
   canvas: { bg: '#0b1220', grid: '#1e293b' },
+  objects: {
+    ...defaultSkinDark.objects,
+    app: { ...defaultSkinDark.objects.app, icon: '#7dd3fc', description: '#c4deff' },
+    store: { ...defaultSkinDark.objects.store, icon: '#7dd3fc', description: '#c4deff' },
+  },
+  groups: { ...defaultSkinDark.groups, label: '#bbdeff', description: '#a8bedf', typeLabel: '#b6cdef' },
+  connections: { ...defaultSkinDark.connections, normal: '#4283ed', highlight: '#38bdf8', hover: '#7dd3fc' },
+  selection: { ...defaultSkinDark.selection, stroke: '#7dd3fc', glow: 'rgba(56,189,248,0.2)' },
   three: { environment: { floorTexture: 'paper' } },
 }

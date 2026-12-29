@@ -193,7 +193,7 @@ test('creating nginx leaves the shared asset volume to the cells', () => {
   // could not write there and never came back (measured).
   const directory = '/var/lib/maplespire/assets/technologies'
   const server = readFileSync(new URL('../server/Dockerfile', import.meta.url), 'utf8')
-  assert.ok(server.includes('FROM node:22-alpine AS runtime') && server.includes(`mkdir -p ${directory}`)) // its `node` is uid 1000
+  assert.ok(/^FROM node:22-alpine[\d.]*(@sha256:[0-9a-f]{64})? AS runtime$/m.test(server) && server.includes(`mkdir -p ${directory}`)) // its `node` is uid 1000
   assert.ok(EDGE_DOCKERFILE.includes(`chown 1000:1000 ${directory}`))
 })
 

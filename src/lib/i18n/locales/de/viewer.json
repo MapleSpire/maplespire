@@ -1,0 +1,55 @@
+{
+  "viewer": {
+    "loading": "Laden der gemeinsam genutzten Ansicht…",
+    "notFound": "Dieser Link zur gemeinsamen Nutzung ist nicht mehr verfügbar.",
+    "loadError": "Die gemeinsam genutzte Ansicht konnte nicht geladen werden.",
+    "readOnly": "Schreibgeschützt",
+    "detailsTab": "Details",
+    "flowsTab": "Abläufe",
+    "flowSidebarHint": "Wiedergabe im Lesemodus",
+    "showFlows": "Abläufe anzeigen",
+    "showDetails": "Eigenschaften anzeigen",
+    "switchDiagramAriaLabel": "Diagramm wechseln",
+    "sharedDiagramFallback": "Gemeinsam genutztes Diagramm",
+    "viewMode": "Bildschirmansicht",
+    "view2d": "Flaches Bildschirmbild",
+    "view3d": "Perspektivansicht (Klicken Sie erneut, um die Kamera zurückzusetzen)",
+    "restricted": {
+      "signInTitle": "Anmelden, um diese gemeinsam genutzte Ansicht anzusehen",
+      "signInBody": "Dieser Link ist gesperrt. Melden Sie sich mit einem Account an, der Zugang dazu hat, um ihn zu öffnen.",
+      "signInButton": "Anmelden",
+      "noAccessTitle": "Sie haben keinen Zugang zu dieser gemeinsam genutzten Ansicht",
+      "noAccessBody": "Dieser Link ist nur für eine bestimmte Organisation oder E-Mail-Domain gültig – deren Account nicht zu dieser Organisation gehört."
+    }
+  },
+  "viewerDetails": {
+    "description": "Beschreibung",
+    "technology": "Technologie",
+    "tags": "Tags",
+    "links": "Links",
+    "connectionFallback": "Verbindung",
+    "flow": "Ablauf",
+    "style": "Stil",
+    "unknown": "Unbekannt",
+    "groupFallback": "Gruppe",
+    "members": "Mitglieder",
+    "objectCount": "{{count}} Objekte",
+    "diagramOverview": "Diagrammeinstellungen",
+    "objects": "Objekte",
+    "connections": "Verbindungen",
+    "groups": "Gruppen",
+    "copyEmails_one": "E-Mail kopieren",
+    "copyEmails_other": "{{count}} E-Mail-Adressen kopieren",
+    "emptyState": "Klicken Sie auf eine Form, um deren Details anzuzeigen."
+  },
+  "viewerFlow": {
+    "selectFlow": "Wählen Sie einen Ablauf aus",
+    "playFlow": "Ablauf abspielen",
+    "back": "Zurück",
+    "next": "Weiter",
+    "stop": "Anhalten",
+    "noFlows": "Dieses Diagramm enthält keine Abläufe.",
+    "stepCounter": "{{current}} von {{total}}",
+    "untitledStep": "Ohne Titel"
+  }
+}

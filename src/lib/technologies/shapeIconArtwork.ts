@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import type { ShapeIconAssignment } from '../../types'
+import { isLegacySeedWithoutLogo, orderedTechnologyUsages, technologyIconAssignment, type TechnologyBearingState } from '../technologyUsage'
 
 export interface ShapeIconArtwork {
   iconLightPath?: string
@@ -45,9 +45,7 @@ function buildLookup(mod: typeof import('../techIcons')): CatalogLookup {
 }
 
 /** Load the bundled icon catalog once. It is deliberately a dynamic import:
- * the catalog is ~40k lines and only shapes carrying a bare `icon` name with
- * no `iconAssignment` (data written before assignments existed, or by a
- * writer that forgot them) need it. */
+ * only bare names and legacy public starter icons need this large chunk. */
 export function loadIconCatalog(): Promise<void> {
   if (lookup) return Promise.resolve()
   loading ??= import('../techIcons').then(
@@ -73,26 +71,47 @@ export function catalogIconArtwork(name: string): ShapeIconArtwork | undefined {
   return lookup?.(name)
 }
 
+/** The picker reuses an existing usage by id. A legacy public usage can
+ * therefore lose its logo when a formerly bare icon is explicitly pinned.
+ * Never infer the identity of a private technology from its display name. */
+export function usesIconCatalog(shape: TechnologyBearingState): boolean {
+  const a = shape.iconAssignment
+  if (!a) return !!shape.icon?.trim()
+  if (a.source !== 'technology' || a.iconLightPath || a.iconDarkPath || !a.technologyUsageId) return false
+  const usage = shape.technologyUsages?.[a.technologyUsageId]
+  return !!usage && usage.id === a.technologyUsageId && usage.catalogRevision === a.catalogRevision
+    && usage.snapshot.name === a.displayName && isLegacySeedWithoutLogo(usage)
+}
+
 /**
- * The artwork a shape renders: its `iconAssignment` when it has one (the shape
- * the editor writes), else the catalog entry named by `icon`. An assignment
- * always wins, even without paths — a governed technology with no logo keeps
- * its letter badge rather than borrowing an unrelated catalog picture.
+ * Keep the assigned artwork unless the linked public seed needs its bundled logo.
  *
  * While the catalog is still loading this returns undefined and calls
  * `onCatalogReady` once it is available, so a renderer can repaint.
  */
 export function shapeIconArtwork(
-  shape: { icon?: string; iconAssignment?: ShapeIconAssignment },
+  shape: TechnologyBearingState,
   onCatalogReady?: () => void,
 ): ShapeIconArtwork | undefined {
-  if (shape.iconAssignment) return shape.iconAssignment
-  const name = shape.icon?.trim()
+  if (!usesIconCatalog(shape)) return shape.iconAssignment
+  const name = (shape.iconAssignment?.displayName ?? shape.icon)?.trim()
   if (!name) return undefined
   if (lookup) return lookup(name)
   if (onCatalogReady) waiters.add(onCatalogReady)
   void loadIconCatalog().catch(() => {})
   return undefined
+}
+
+/** Resolve the first usage independently of the main shape icon. A private
+ * technology without a logo must not acquire a public logo by name. */
+export function firstTechnologyLogo(shape: TechnologyBearingState): TechnologyBearingState | undefined {
+  const usages = shape.technologyUsages
+  if (!usages) return undefined
+  const order = shape.technologyUsageOrder
+  const first = (order?.length ? usages[order[0]] : undefined) ?? orderedTechnologyUsages(usages, order)[0]
+  if (!first) return undefined
+  if (!first.snapshot.iconLightPath && !first.snapshot.iconDarkPath && !isLegacySeedWithoutLogo(first)) return undefined
+  return { technologyUsages: usages, iconAssignment: technologyIconAssignment(first, 'automatic') }
 }
 
 /** True while the catalog chunk is being fetched (exports wait on it). */

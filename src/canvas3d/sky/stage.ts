@@ -13,10 +13,12 @@
 // GNU Affero General Public License for more details.
 
 import * as THREE from 'three'
+import type { CameraViewportInsets } from '../camera'
 import type { PostStack, QualityTier } from '../lit/post'
 import * as glsl from './glsl'
 import { bearing, createLand, seaLevel } from './land'
 import { emptyMood, moodColors, type Mood } from './moods'
+import { drawGlider, drawSketchSky, sketchLayers } from './sketchSky'
 
 /**
  * The picture around the board: a sea of clouds, mountains, neighbouring
@@ -39,6 +41,8 @@ export interface SkyShot {
   page: THREE.Color
   /** The sea of clouds; false draws a plain backdrop in the same light. */
   landscape: boolean
+  /** Space covered by the editor panels, in CSS pixels. */
+  insets?: CameraViewportInsets
   /** Centre of the board and size (world px) of one unit of the landscape. */
   center: { x: number; z: number }
   scale: number
@@ -49,6 +53,8 @@ export interface SkyShot {
   wave: number
   flash: number
   passed: number
+  /** The director accepted a new theme or light, even with motion paused. */
+  started: boolean
   waving: boolean
   grow: number
   veil: number
@@ -108,8 +114,13 @@ export function underBoard(camera: THREE.PerspectiveCamera, sink: number, sea: n
   return out.set(camera.position.x + ray.x * reach, camera.position.z + ray.z * reach).clampLength(0, 2 * BOARD_UNITS)
 }
 
+type SkyRenderer = Pick<THREE.WebGLRenderer,
+  | 'autoClear' | 'getRenderTarget' | 'setRenderTarget' | 'clear' | 'render'
+  | 'getClearColor' | 'getClearAlpha' | 'setClearColor' | 'getDrawingBufferSize'
+>
+
 export function createSkyStage(
-  renderer: THREE.WebGLRenderer,
+  renderer: SkyRenderer,
   scene: THREE.Scene,
   source: THREE.PerspectiveCamera,
   tier: QualityTier,
@@ -166,6 +177,7 @@ export function createSkyStage(
   const air = { uSun: { value: new THREE.Vector3(0, 1, 0) }, uLevels: { value: new THREE.Vector4() } }
   const trailProgram = program('sky-trail', glsl.trailFragment, {
     tTrail: { value: null }, uPen: { value: new THREE.Vector4() }, uPress: { value: new THREE.Vector2(0, 0.97) },
+    uCloudPath: { value: new THREE.Vector4() }, uCloudBrush: { value: new THREE.Vector2() },
   })
   const outdoors = {
     ...light, ...lens, ...air, uTime: time,
@@ -194,6 +206,9 @@ export function createSkyStage(
   })
   const finalProgram = program('sky-final', glsl.finalFragment, {
     ...light, uTime: time,
+    tSketch: { value: sketchLayers.map(() => null) }, tGlider: { value: null },
+    uPanorama: { value: new THREE.Vector3() }, uLook: { value: new THREE.Vector2() }, tTrail: outdoors.tTrail,
+    uFrame: { value: new THREE.Vector2(0, 1) },
     tCity: { value: city.texture }, tWorld: { value: world.texture }, tBloom: { value: null }, tTile: { value: tile.texture },
     uSize: { value: new THREE.Vector2(1, 1) }, uAperture: { value: new THREE.Vector4() },
     uFinish: { value: new THREE.Vector4(0, 0.3, 0, 0.012) },
@@ -211,6 +226,66 @@ export function createSkyStage(
   let drift = 0
   let kept = 0
   let shot: SkyShot | null = null
+
+  let sketch: THREE.CanvasTexture[] = []
+  let glider: THREE.CanvasTexture | undefined
+
+  function releaseSketch() {
+    for (const texture of sketch) texture.dispose()
+    sketch = []
+    finalProgram.uniforms.tSketch.value = sketchLayers.map(() => null)
+    glider?.dispose()
+    glider = undefined
+    finalProgram.uniforms.tGlider.value = null
+  }
+
+  /** The illustrated sky replaces only the landscape, never the diagram. */
+  function illustration(at: SkyShot | null) {
+    const { uPanorama, uLook, uFrame, tSketch, tGlider } = finalProgram.uniforms
+    if (!at?.landscape || at.open <= 0.002 || !(at.mood.levels.sketch || at.next.levels.sketch)) {
+      uPanorama.value.x = 0
+      uLook.value.set(0, 0)
+      if (sketch.length) releaseSketch()
+      return false
+    }
+    uPanorama.value.set(1 - at.veil, camera.matrixWorld.elements[8], camera.matrixWorld.elements[9])
+    if (!glider) {
+      const sheet = document.createElement('canvas')
+      drawGlider(sheet)
+      glider = new THREE.CanvasTexture(sheet)
+      tGlider.value = glider
+    }
+
+    const left = THREE.MathUtils.clamp((at.insets?.left ?? 0) / size.width, 0, .42)
+    const right = THREE.MathUtils.clamp((at.insets?.right ?? 0) / size.width, 0, .42)
+    const span = 1 - left - right
+    const frame = uFrame.value
+    // Keep the sheets bounded on high-DPI displays and supersampled PNG exports.
+    const ratio = Math.min(1, Math.sqrt(4e6 / (city.width * city.height)))
+    const w = Math.max(1, Math.round(city.width * ratio)), h = Math.max(1, Math.round(city.height * ratio))
+    if (sketch[0]?.image.width !== w || sketch[0].image.height !== h || frame.x !== left || frame.y !== span) {
+      for (const texture of sketch) texture.dispose()
+      frame.set(left, span)
+      sketch = drawSketchSky(w, h, left, span).map(sheet => {
+        const texture = new THREE.CanvasTexture(sheet)
+        // Keep antialiased strokes free of dark edges over transparent paper.
+        texture.premultiplyAlpha = true
+        texture.generateMipmaps = false
+        texture.minFilter = THREE.LinearFilter
+        return texture
+      })
+      tSketch.value = sketch
+    }
+    const pointer = at.pointer
+    const x = pointer ? 2 * (pointer.x / size.width - left) / span - 1 : 0
+    const y = pointer ? 2 * pointer.y / size.height - 1 : 0
+    const look = uLook.value
+    if (!at.still) {
+      look.x = THREE.MathUtils.damp(look.x, THREE.MathUtils.clamp(x, -1, 1), 8, at.dt)
+      look.y = THREE.MathUtils.damp(look.y, THREE.MathUtils.clamp(y, -1, 1), 8, at.dt)
+    }
+    return at.veil === 0 && at.mood.levels.sketch === 1 && at.next.levels.sketch === 1
+  }
 
   function setSize(width: number, height: number) {
     Object.assign(size, { width, height })
@@ -284,6 +359,15 @@ export function createSkyStage(
     uniforms.uPen.value.set(pen.active ? pen.x : x, pen.active ? pen.y : y, x, y)
     Object.assign(pen, { x, y, active: hit })
     uniforms.uPress.value.set(hit ? pen.press * 0.4 : 0, Math.exp(-at.dt * 0.75))
+    // The painted clouds lie on the page. Trace the same gesture in screen
+    // heights in a spare channel alongside the 3D sea's world coordinates.
+    const path = uniforms.uCloudPath.value, brush = uniforms.uCloudBrush.value
+    const point = finalProgram.uniforms.uPanorama.value.x > 0 && at.pointer
+    if (point) {
+      const u = point.x / size.height, v = point.y / size.height
+      path.set(brush.y ? path.z : u, brush.y ? path.w : v, u, v)
+    }
+    brush.set(size.width / size.height, point ? 1 - Math.exp(-15 * at.dt) : 0)
     uniforms.tTrail.value = trails[0].texture
     pass(trailProgram, trails[1])
     trails = [trails[1], trails[0]]
@@ -291,8 +375,7 @@ export function createSkyStage(
   }
 
   function outside(at: SkyShot, blend: (name: keyof Mood['levels']) => number) {
-    drift += at.dt
-    dragWake(at)
+    if (!at.still) dragWake(at)
     scenery.update({
       time: at.time, camera, key: at.key, lights: [blend('key'), blend('fill')],
       retro: blend('retro') > 0.5 ? 1 : 0, grow: at.grow, still: at.still,
@@ -366,18 +449,24 @@ export function createSkyStage(
   }
 
   /** What surrounds the board, into `world`. */
-  function surround(at: SkyShot | null) {
+  function surround(at: SkyShot | null, illustrated = false) {
     // Below this opening the aperture shows nothing of the landscape.
     if (!at || at.open <= 0.002) return
     if (at.landscape) {
+      if (illustrated) {
+        if (!at.still) dragWake(at)
+        kept = 0
+        return
+      }
       const passed = THREE.MathUtils.smoothstep(at.wave, 4, 60)
       const blend = (name: keyof Mood['levels']) => THREE.MathUtils.lerp(at.mood.levels[name], at.next.levels[name], at.waving ? passed : 1)
+      if (!at.still) drift += at.dt
       const moved = !seen.equals(camera.matrixWorld)
       if (moved || kept <= 0 || at.waving || at.grow < 1 || at.veil > 0) {
         outside(at, blend)
         seen.copy(camera.matrixWorld)
         kept = level.every
-      } else drift += at.dt
+      }
       kept--
     } else {
       pass(plainProgram, world)
@@ -391,9 +480,10 @@ export function createSkyStage(
     renderer.setRenderTarget(city)
     renderer.clear()
     renderer.render(scene, source)
-    surround(at)
+    const illustrated = illustration(at)
+    surround(at, illustrated)
     const open = at ? at.open : 0
-    shine(open)
+    shine(illustrated ? 0 : open)
 
     const { uniforms } = finalProgram
     uniforms.tBloom.value = spreads[0].texture
@@ -407,6 +497,7 @@ export function createSkyStage(
   }
 
   function dispose() {
+    releaseSketch()
     scenery.dispose()
     triangle.dispose()
     for (const material of materials) material.dispose()
@@ -419,7 +510,12 @@ export function createSkyStage(
     passCount: 4 + 2 * level.halo,
     sceneTarget: city,
     setLighting() { /* the mood of the hour lights this world */ },
-    shoot(next) { shot = next },
+    shoot(next) {
+      // A paused change has no intermediate wave and may draw only once.
+      // Also flush the last in-flight frame if a wave is stopped mid-way.
+      if (next.started || (shot?.waving && !next.waving)) kept = 0
+      shot = next
+    },
     render: () => aside(render),
     paint() {
       aside(() => {

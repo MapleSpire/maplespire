@@ -31,11 +31,10 @@ export default defineConfig({
     // verification bodies that key off it actually run (see vitest.setup.ts).
     // Tests that need its absence delete it explicitly.
     setupFiles: ['./vitest.setup.ts'],
-    // Isolated schemas/databases still share PostgreSQL's checkpointer. On
-    // Docker Desktop, 31 and 16 workers exhausted cleanup bounds; the complete
-    // suite passes at 8. Bound test-process concurrency while preserving the
-    // timeouts and the run-mode default on hosts with at most nine CPUs.
-    maxWorkers: Math.min(8, Math.max(1, availableParallelism() - 1)),
+    // Isolated schemas/databases still share PostgreSQL's checkpointer: on Docker
+    // Desktop, 31 and 16 workers exhausted cleanup bounds. Limit concurrency
+    // even on larger machines and leave one core free on smaller ones.
+    maxWorkers: availableParallelism() >= 12 ? 12 : Math.min(8, Math.max(1, availableParallelism() - 1)),
     // The embedded/dev Postgres connect can take a moment on a cold pool.
     testTimeout: 20_000,
     hookTimeout: 30_000,

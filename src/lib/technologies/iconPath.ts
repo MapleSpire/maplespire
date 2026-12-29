@@ -12,6 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { resolveThemeIcon } from '../../themes/iconCatalog'
+
 /** Resolve the immutable catalog asset for the application theme. Both fields
  * are optional so older revisions and one-variant logos degrade gracefully. */
 export function resolveTechnologyIconPath(
@@ -19,7 +21,8 @@ export function resolveTechnologyIconPath(
   iconLightPath?: string | null,
   iconDarkPath?: string | null,
 ): string | undefined {
-  return resolvedTheme === 'dark'
+  const path = resolvedTheme === 'dark'
     ? iconDarkPath ?? iconLightPath ?? undefined
     : iconLightPath ?? iconDarkPath ?? undefined
+  return path && resolveThemeIcon(path, resolvedTheme)
 }

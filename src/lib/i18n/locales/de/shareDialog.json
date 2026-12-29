@@ -1,0 +1,55 @@
+{
+  "shareDialog": {
+    "header": {
+      "ariaLabel": "Diese Ansicht teilen",
+      "title": "Diese Ansicht teilen",
+      "manageSubtitle": "Einzelne Links ein- oder ausschalten",
+      "exportSubtitle": "Modelldaten als Datei herunterladen",
+      "shareSubtitle": "Interaktive, schreibgeschützte Links",
+      "manageSharing": "Teilen verwalten",
+      "closeShare": "Teilen schließen"
+    },
+    "tabs": {
+      "share": "Teilen",
+      "export": "Exportieren"
+    },
+    "mainView": {
+      "enableShareLink": "Freischalten des Teillinks ({{version}})",
+      "readOnly": "Schreibgeschützt",
+      "limitToThisDiagram": "Auf dieses Diagramm beschränken",
+      "limitToThisDiagramHelp": "Ein: Nur dieses Diagramm teilen. Aus: Die gesamte Systemlandschaft teilen – Zuschauer können zwischen den Diagrammen wechseln.",
+      "allow3d": "3D-Ansicht erlauben",
+      "allow3dHelp": "Ein: Zuschauer können zwischen der flachen Darstellung und dem 3D-Board wechseln (gleiche Daten, andere Perspektive). Aus: Der Link bleibt strikt 2D.",
+      "updatingToCurrentVersion": "Aktualisierung auf die aktuelle Version…",
+      "alwaysReflectsCurrentVersion": "Spiegelt stets die aktuelle Version wider.",
+      "pinnedTo": "Festgelegt auf „{{label}}“ – dieser Zustand ändert sich nicht.",
+      "largeShareWarning": "Dieser Link ist groß ({{size}} MB) und kann langsam laden – überlegen Sie, ihn auf dieses Diagramm zu beschränken.",
+      "versionLinkOff": "Der Link zu dieser Version ist deaktiviert. Aktivieren Sie ihn, um ihn zu teilen.",
+      "openDiagramToCreate": "Diagramm öffnen, um einen Link zu erstellen.",
+      "openDiagramToShare": "Diagramm öffnen, um es zu teilen.",
+      "viewOnlyNote": "Sie haben nur Lesezugriff auf diesen Arbeitsbereich und können hier keine Links erstellen oder ändern.",
+      "somethingWentWrong": "Etwas ist schiefgelaufen.",
+      "currentVersionLower": "Aktuelle Version",
+      "thisVersion": "Diese Version"
+    },
+    "audience": {
+      "label": "Wer kann diesen Link öffnen?",
+      "public": "Jeder",
+      "org": "Meine Organisation",
+      "domain": "E-Mail-Domain",
+      "authNote": "Beschränkte Links erfordern eine Anmeldung (gilt, wenn Authentifizierung aktiv ist)."
+    },
+    "linkRow": {
+      "copied": "Kopiert!",
+      "copyLink": "Link kopieren"
+    },
+    "versionPicker": {
+      "versionLabel": "Version",
+      "currentVersion": "Aktuelle Version",
+      "pinnedVersion": "Festgelegte Version",
+      "alwaysLatest": "(immer aktuell)",
+      "versionNamePlaceholder": "Versionsname",
+      "saveCurrentAsVersion": "Aktuellen Zustand als Version speichern"
+    }
+  }
+}

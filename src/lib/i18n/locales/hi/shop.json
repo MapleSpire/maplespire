@@ -1,0 +1,69 @@
+{
+  "shop": {
+    "communityCard": {
+      "renderingPreview": "प्रीव्यू रेंडर हो रहा है…",
+      "previewUnavailable": "प्रीव्यू उपलब्ध नहीं है",
+      "badge": "समुदाय",
+      "update": "अपडेट",
+      "reportTitle": "इस थीम की रिपोर्ट करें",
+      "byAuthor": "लेखक {{author}} द्वारा",
+      "theCommunity": "समुदाय द्वारा",
+      "removeTitle": "इस थीम को हटाएँ"
+    },
+    "communityGallery": {
+      "title": "गैलरी",
+      "publishSample": "नमूना प्रकाशित करें",
+      "createTheme": "थीम बनाएँ",
+      "publishedSample": "\"ब्लूप्रिंट\" को गैलरी में प्रकाशित किया गया है।",
+      "confirmReport": "\"{{name}}\" को मॉडरेशन के लिए रिपोर्ट करें?",
+      "reportedNotice": "\"{{name}}\" की रिपोर्ट की गई। इसे फ्लैग करने के लिए धन्यवाद।",
+      "installRefused": "\"{{name}}\" स्थापित नहीं हुआ: इसका थीम डेटा अमान्य है।",
+      "installNotKept": "\"{{name}}\" को तब तक इंस्टॉल रखा जाएगा जब तक आप पेज को रिफ्रेश न करें; यह ब्राउज़र इसे संग्रहीत नहीं कर पा रहा है।",
+      "loadingGallery": "गैलरी लोड हो रही है…",
+      "serverOffline": "गैलरी सर्वर ऑफलाइन है।",
+      "startItWith": "इसे इससे शुरू करें",
+      "noThemesYet": "अभी कोई थीम प्रकाशित नहीं हुई है — कृपया \"नमूना प्रकाशित करें\" को आजमाएं।",
+      "install": "इंस्टॉल करें",
+      "installWithPrice": "इंस्टॉल करें · {{price}}",
+      "needsNewerApp": "नए संस्करण की आवश्यकता है",
+      "updateToVersion": "वर्जन v{{version}} तक अपडेट करें",
+      "installed": "स्थापित हो गया",
+      "needCurrency": "आपके पास {{price}} V-Bux की आवश्यकता है"
+    },
+    "modal": {
+      "title": "थीम शॉप",
+      "subtitle": "नए स्किन हर 2 दिनों में उपलब्ध होते हैं",
+      "addCurrencyTitle": "1000 V-Bux जोड़ें",
+      "addCurrencyShort": "+1k",
+      "tabShop": "शॉप",
+      "tabCommunity": "समुदाय ({{count}})",
+      "tabCollection": "संग्रह ({{count}})",
+      "featured": "फीचर्ड",
+      "daily": "दैनिक",
+      "yourCommunityThemes": "आपकी समुदाय थीमें",
+      "noCommunityThemesYet": "अभी कोई स्थापित नहीं है — नीचे दी गई गैलरी को ब्राउज़ करें। समुदाय थीमें पूरी तरह से सैंडबॉक्स में चलती हैं।",
+      "equipped": "लागू है",
+      "equip": "लागू करें",
+      "yourSkins": "मेरी थीम",
+      "confirmRemove": "क्या आप इस ब्राउज़र से \"{{name}}\" को हटाना चाहते हैं? जो डायग्राम इसका उपयोग करते हैं, वे यहाँ डिफ़ॉल्ट थीम दिखाएँगे। जब तक यह गैलरी में है, आप इसे फिर से मुफ्त में इंस्टॉल कर सकते हैं।"
+    },
+    "skinCard": {
+      "equipped": "लागू है",
+      "equip": "लागू करें"
+    },
+    "themeEditor": {
+      "title": "थीम बनाएँ",
+      "subtitle": "यह सुरक्षित वातावरण में चलता है। कोड में बदलाव करें और देखें कि प्रीव्यू कैसे अपडेट होता है।",
+      "name": "नाम",
+      "author": "लेखक",
+      "priceVBux": "कीमत (V-Bux)",
+      "backdrop": "पृष्ठभूमि",
+      "livePreview": "लाइव प्रीव्यू",
+      "previewAlt": "प्रीव्यू",
+      "compiling": "कंपाइल हो रहा है…",
+      "publishesAs": "इस नाम से प्रकाशित होगा",
+      "see": "देखें",
+      "publishToGallery": "गैलरी में प्रकाशित करें"
+    }
+  }
+}

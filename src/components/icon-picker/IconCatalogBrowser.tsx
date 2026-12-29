@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Info, RotateCcw } from 'lucide-react'
+import { AlertTriangle, Info, Palette, RotateCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { IconDefinition, ShapeType } from '../../lib/techIcons'
 import { getIconPage, getIconPacks } from '../../lib/icons/api'
@@ -22,9 +22,14 @@ import { useDepsChanged } from '../../hooks/useDepsChanged'
 import { cn } from '../../lib/utils'
 import { useThemeStore } from '../../stores/themeStore'
 import { CatalogBrowser } from '../catalog/CatalogBrowser'
+import { ThemeIconCatalog } from './ThemeIconCatalog'
 
 interface IconCatalogBrowserProps {
   currentIcon?: string
+  currentIconPath?: string
+  /** Local artwork is for diagram shapes only, never for governed technology revisions. */
+  activeThemeId?: string
+  initialThemePack?: boolean
   shapeType?: ShapeType
   initialSearch?: string
   onSelect: (icon: IconDefinition) => void
@@ -42,6 +47,9 @@ function compatibilityWarning(icon: IconDefinition, shapeType: ShapeType): strin
 /** Shared server-paginated + virtualized browser used by shapes and technologies. */
 export function IconCatalogBrowser({
   currentIcon,
+  currentIconPath,
+  activeThemeId,
+  initialThemePack,
   shapeType,
   initialSearch = '',
   onSelect,
@@ -50,7 +58,8 @@ export function IconCatalogBrowser({
 }: IconCatalogBrowserProps) {
   const { t } = useTranslation()
   const [search, setSearch] = useState(initialSearch)
-  const [activePack, setActivePack] = useState('All')
+  // null is local. A remote pack named "Theme" remains accessible.
+  const [activePack, setActivePack] = useState<string | null>(initialThemePack && activeThemeId ? null : 'All')
   const [packs, setPacks] = useState<Array<{ name: string; iconCount: number }>>([])
   const [icons, setIcons] = useState<IconDefinition[]>([])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -60,8 +69,10 @@ export function IconCatalogBrowser({
   const [retryToken, setRetryToken] = useState(0)
   const requestGeneration = useRef(0)
   const debouncedSearch = useDebouncedValue(search)
+  const themePack = activePack === null
 
   useEffect(() => {
+    if (themePack) return
     const controller = new AbortController()
     getIconPacks(controller.signal)
       .then(setPacks)
@@ -69,19 +80,21 @@ export function IconCatalogBrowser({
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Icon packs unavailable')
       })
     return () => controller.abort()
-  }, [])
+  }, [themePack])
 
   // A new search/pack/retry shows the loader again — reset during render, on
   // the same deps that re-run the fetch effect below.
   const pageInputsChanged = useDepsChanged([activePack, debouncedSearch, retryToken])
   if (pageInputsChanged) {
     setLoading(true)
+    setLoadingMore(false)
     setError(null)
   }
 
   useEffect(() => {
-    const controller = new AbortController()
     const generation = ++requestGeneration.current
+    if (activePack === null) return
+    const controller = new AbortController()
     getIconPage({
       q: debouncedSearch || undefined,
       pack: activePack,
@@ -104,7 +117,7 @@ export function IconCatalogBrowser({
   }, [activePack, debouncedSearch, retryToken])
 
   const loadMore = useCallback(() => {
-    if (!nextCursor || loading || loadingMore) return
+    if (activePack === null || !nextCursor || loading || loadingMore) return
     const generation = requestGeneration.current
     setLoadingMore(true)
     getIconPage({
@@ -127,6 +140,44 @@ export function IconCatalogBrowser({
       if (generation === requestGeneration.current) setLoadingMore(false)
     })
   }, [activePack, debouncedSearch, loading, loadingMore, nextCursor])
+
+  const packButton = (value: string | null, label: string) => (
+    <button
+      key={value ?? 'theme-icons'}
+      type="button"
+      aria-pressed={activePack === value}
+      onClick={() => setActivePack(value)}
+      className={cn(
+        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-[12px] font-medium transition-colors',
+        activePack === value
+          ? 'bg-inverse text-on-inverse'
+          : 'bg-surface-200 text-fg-secondary hover:bg-surface-300',
+      )}
+    >
+      {value === null && <Palette className="size-3.5" aria-hidden="true" />}
+      {label}
+    </button>
+  )
+  const controls = (
+    <>
+      {packButton('All', t('misc.iconPicker.allPacks'))}
+      {activeThemeId && packButton(null, t('misc.iconPicker.theme'))}
+    </>
+  )
+
+  if (activePack === null && activeThemeId) {
+    return (
+      <ThemeIconCatalog
+        activeThemeId={activeThemeId}
+        currentIcon={currentIcon}
+        currentIconPath={currentIconPath}
+        query={search}
+        onQueryChange={setSearch}
+        controls={controls}
+        onSelect={onSelect}
+      />
+    )
+  }
 
   return (
     <CatalogBrowser
@@ -159,22 +210,8 @@ export function IconCatalogBrowser({
       )}
       controls={(
         <div className="flex gap-1 overflow-x-auto border-t border-line px-4 py-2" aria-label={t('misc.iconPicker.packs', { defaultValue: 'Icon packs' })}>
-          {[{ name: 'All', iconCount: 0 }, ...packs].map((pack) => (
-            <button
-              key={pack.name}
-              type="button"
-              aria-pressed={activePack === pack.name}
-              onClick={() => setActivePack(pack.name)}
-              className={cn(
-                'whitespace-nowrap rounded-full px-3 py-1 text-[12px] font-medium transition-colors',
-                activePack === pack.name
-                  ? 'bg-inverse text-on-inverse'
-                  : 'bg-surface-200 text-fg-secondary hover:bg-surface-300',
-              )}
-            >
-              {pack.name}
-            </button>
-          ))}
+          {controls}
+          {packs.map((pack) => packButton(pack.name, pack.name))}
         </div>
       )}
       renderRow={(icon) => {

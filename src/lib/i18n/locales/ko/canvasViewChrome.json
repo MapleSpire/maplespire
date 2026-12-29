@@ -1,0 +1,124 @@
+{
+  "canvasViewChrome": {
+    "autoLayout": {
+      "searching": "더 나은 레이아웃을 찾습니다 ({{total}} 중 {{step}} 단계)",
+      "stop": "중지",
+      "better": "더 나은 레이아웃이 발견되어 적용되었습니다.",
+      "same": "더 나은 레이아웃을 찾지 못했습니다. 현재 레이아웃을 유지합니다.",
+      "stopped": "더 나은 레이아웃을 찾는 작업이 중단되었습니다. 다이어그램이 편집 중입니다.",
+      "refused": "레이아웃이 적용되지 않았습니다. 다이어그램이 편집 중입니다.",
+      "failed": "더 나은 레이아웃을 찾는 작업이 실패했습니다. 현재 레이아웃을 유지합니다."
+    },
+    "incompleteDiagram": "이 다이어그램의 일부가 누락되었습니다. 관리자에게 알려주세요. 계속 편집할 수 있습니다.",
+    "theme": {
+      "needsNewerApp": "\"{{name}}\" 테마는 앱의 최신 버전이 필요합니다. 기본 테마를 유지합니다.",
+      "needsNewerBrowser": "\"{{name}}\" 테마는 브라우저의 최신 버전이 필요합니다. 기본 테마를 유지합니다.",
+      "startFailed": "\"{{name}}\" 테마를 시작할 수 없습니다. 선택 사항이 저장되었습니다.",
+      "stopped": "\"{{name}}\" 테마가 작동하지 않습니다. 선택 사항이 저장되었습니다."
+    },
+    "bootFailed": {
+      "title": "랜드스케이프를 끝까지 불러오지 못했습니다",
+      "body": "워크스페이스를 동기화하는 동안 로딩이 중단되었습니다. 데이터는 손실되지 않았습니다. 다시 시도하거나 페이지를 새로고침하세요.",
+      "unreachableBody": "서버에 연결할 수 없으며, 이 장치에는 대체로 오픈할 랜드스케이프의 로컬 복사본이 없습니다. 데이터 손실은 없습니다. 서버가 복구되면 다시 시도하세요.",
+      "action": "다시 시도"
+    },
+    "placesPending": {
+      "title": "레이아웃이 아직 도착하지 않았습니다",
+      "body": "도형이 실제 위치에 있지 않으며 편집할 수 없습니다. 레이아웃이 도착하면 다이어그램이 정상적으로 열립니다."
+    },
+    "diagramNotFound": {
+      "title": "도표가 존재하지 않습니다",
+      "body": "이 도표는 존재하지 않습니다. 삭제되었거나 워크스페이스의 이전 버전에서 가져온 링크일 수 있습니다.",
+      "action": "도표로 이동"
+    },
+    "noDiagrams": {
+      "title": "아직 도표가 없습니다",
+      "body": "이 랜드스케이프에는 다이어그램이 없습니다. 도형을 배치하려면 먼저 하나 생성하세요.",
+      "action": "컨텍스트 다이어그램 생성"
+    },
+    "comment": {
+      "placeHint": "캔버스 위를 클릭하여 주석을 추가하세요"
+    },
+    "zoom": {
+      "zoomOut": "축소",
+      "zoomToFit": "화면에 맞춤",
+      "zoomIn": "확대",
+      "hideScenery": "배경 숨기기",
+      "showScenery": "배경 표시",
+      "hideGrid": "격자 숨기기",
+      "showGrid": "격자 표시",
+      "fitToScreen": "화면에 맞춤"
+    },
+    "camera": {
+      "label": "3D 스타일",
+      "connections": "이 장치의 연결 스타일",
+      "cables": "3D 케이블",
+      "lines": "2D 선",
+      "motion": "3D 장면 애니메이션",
+      "pause": "애니메이션 일시 중지",
+      "play": "애니메이션 재개",
+      "lights": "배경 조명",
+      "lightsOff": "조명 끄기",
+      "lightsOn": "조명 켜기",
+      "dragProp": "드래그하여 이동 · 더블클릭하여 원위치",
+      "reduced": "장면 애니메이션은 기기의 축소된 움직임 설정으로 인해 일시 중지됩니다",
+      "preset": {
+        "tilt": "틸트",
+        "iso": "이소"
+      },
+      "presetTitle": "{{name}} 관점",
+      "reset": "화면을 원래 설정 각도로 재설정합니다",
+      "orbitHint": "Alt+드래그하여 궤도 이동",
+      "align": "2D 와 정렬",
+      "alignTitle": "3D 를 2D 배치 위치에 정렬합니다. 이 다이어그램의 별도 3D 조정은 생략됩니다",
+      "alignConfirm": "이 다이어그램의 3D 배치 설정을 초기화하시겠습니까?\n\n3D 전용 조정 (위치, 연결 경로 등) 이 모두 제거되며 3D 화면은 다시 2D 배열과 동일해집니다. 2D 레이아웃에는 영향을 주지 않습니다."
+    },
+    "toolMode": {
+      "connection": "연결 모드 — 두 객체를 클릭하여 연결하세요",
+      "pan": "팬 모드"
+    },
+    "contextMenu": {
+      "connectionHeader": "연결",
+      "unlockFromAnchors": "앵커 해제",
+      "lockToAnchors": "앵커 고정",
+      "copySize": "크기 복사",
+      "copyStyle": "스타일 복사",
+      "groups": "그룹",
+      "removeFrom": "제거",
+      "addTo": "추가",
+      "noGroupsAvailable": "사용 가능한 그룹이 없습니다",
+      "shapesSelected": "{{count}}개 선택",
+      "shapesSelected_other": "{{count}}개 선택",
+      "removeFromDiagram": "이 다이어그램에서 제거",
+      "deleteFromModel": "모델에서 삭제",
+      "removeGroupFromDiagram": "이 다이어그램에서 그룹 제거",
+      "deleteGroupFromModel": "모델에서 그룹 삭제",
+      "removeShapesFromDiagram": "이 다이어그램에서 {{count}}개의 도형을 제거합니다",
+      "removeShapesFromDiagram_other": "이 다이어그램에서 {{count}}개의 도형을 모두 제거합니다",
+      "deleteShapesFromModel": "모델에서 {{count}}개의 도형을 삭제합니다",
+      "deleteShapesFromModel_other": "모델에서 {{count}}개의 도형을 삭제합니다",
+      "cut": "잘라내기",
+      "copy": "복사",
+      "paste": "붙여넣기",
+      "pasteHere": "여기에 붙여넣기",
+      "pasteAsCopy": "복사본으로 붙여넣기",
+      "duplicate": "복제",
+      "selectAll": "모두 선택",
+      "undo": "실행 취소",
+      "redo": "다시 실행"
+    },
+    "clipboard": {
+      "copyName": "{{name}} (복사본)"
+    },
+    "inlineEdit": {
+      "object": {
+        "title": "도형 이름 수정",
+        "description": "도형 설명 수정"
+      },
+      "group": {
+        "title": "그룹 이름 수정",
+        "description": "그룹 설명 수정"
+      }
+    }
+  }
+}

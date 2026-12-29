@@ -1,0 +1,55 @@
+{
+  "shareDialog": {
+    "header": {
+      "ariaLabel": "Condividi questa visualizzazione",
+      "title": "Condividi questa visualizzazione",
+      "manageSubtitle": "Attiva o disattiva i link individuali",
+      "exportSubtitle": "Scarica i dati del modello come file",
+      "shareSubtitle": "Link interattivi in sola lettura",
+      "manageSharing": "Gestisci la condivisione",
+      "closeShare": "Chiudi la condivisione"
+    },
+    "tabs": {
+      "share": "Condividi",
+      "export": "Esporta"
+    },
+    "mainView": {
+      "enableShareLink": "Attiva il link di condivisione ({{version}})",
+      "readOnly": "Sola lettura",
+      "limitToThisDiagram": "Limitato a questo diagramma",
+      "limitToThisDiagramHelp": "Attivo: condividi solo questo diagramma. Disattivo: condividi l'intero panorama – gli utenti possono navigare tra i diagrammi.",
+      "allow3d": "Permetti la vista 3D",
+      "allow3dHelp": "Attivo: gli utenti possono passare dalla vista piatta a quella 3D (stessi dati, prospettiva diversa). Disattivo: il link rimane strettamente 2D.",
+      "updatingToCurrentVersion": "Aggiornamento alla versione corrente…",
+      "alwaysReflectsCurrentVersion": "Riflette sempre la versione corrente.",
+      "pinnedTo": "Fissato a “{{label}}” – questo istante non cambierà.",
+      "largeShareWarning": "Questa condivisione è grande ({{size}} MB) e potrebbe caricarsi lentamente – valuta di limitarla a questo diagramma.",
+      "versionLinkOff": "Il link di questa versione è disattivato. Attivalo per condividerlo.",
+      "openDiagramToCreate": "Apri un diagramma per creare un link di condivisione.",
+      "openDiagramToShare": "Apri un diagramma per condividerlo.",
+      "viewOnlyNote": "Hai accesso solo in lettura a questo spazio di lavoro, quindi non puoi creare o modificare link di condivisione qui.",
+      "somethingWentWrong": "Si è verificato un errore",
+      "currentVersionLower": "versione corrente",
+      "thisVersion": "questa versione"
+    },
+    "audience": {
+      "label": "Chi può aprire questo link",
+      "public": "Chiunque",
+      "org": "La mia organizzazione",
+      "domain": "Dominio email",
+      "authNote": "I link limitati richiedono che l'utente sia connesso (applicato quando l'autenticazione è attiva)."
+    },
+    "linkRow": {
+      "copied": "Copiato!",
+      "copyLink": "Copia il link"
+    },
+    "versionPicker": {
+      "versionLabel": "Versione",
+      "currentVersion": "Versione corrente",
+      "pinnedVersion": "Versione fissata",
+      "alwaysLatest": "(sempre l'ultima)",
+      "versionNamePlaceholder": "Nome della versione",
+      "saveCurrentAsVersion": "Salva lo stato corrente come versione"
+    }
+  }
+}

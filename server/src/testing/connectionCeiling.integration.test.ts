@@ -15,13 +15,14 @@
  * The watch that names a full PostgreSQL, and the rule that keeps it from
  * filling: a test that starts a real server gives its idle connections back early.
  */
+import { randomBytes } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { describe, expect, it } from 'vitest'
-import { describeConnectionPeak, watchConnections } from './connectionCeiling.js'
+import { describeConnectionPeak, watchConnections, type ConnectionWatch } from './connectionCeiling.js'
 import { SPAWNED_SERVER_POOLS } from './spawnedServerPools.js'
 
 const CONNECTION = process.env.TEST_DATABASE_URL
@@ -181,25 +182,69 @@ describe.skipIf(!CONNECTION)('watchConnections (live Postgres)', () => {
     }
   })
 
-  it('counts the connections of others, by database', async () => {
-    const watch = await watchConnections(CONNECTION!, 20)
-    const elsewhere = new URL(CONNECTION!)
-    elsewhere.pathname = '/postgres'
-    const held = [...Array.from({ length: 4 }, () => CONNECTION!), elsewhere.toString()]
-      .map((connectionString) => new pg.Client({ connectionString }))
-    try {
-      await Promise.all(held.map((client) => client.connect()))
-      await new Promise((resolve) => setTimeout(resolve, 300))
-    } finally {
-      await Promise.all(held.map((client) => client.end()))
-    }
-    const seen = await watch.stop()
-    expect(seen.samples).toBeGreaterThan(1)
-    expect(seen.usable).toBeGreaterThan(0)
+  it('counts the connections of others, by database, at the highest moment', async () => {
+    // The other test files share this PostgreSQL, and their connections come and
+    // go: the highest moment of the whole server can fall outside this test's.
+    // PostgreSQL shows an ordinary role only the sessions of its own role, so a
+    // watch under a role made here counts this test's connections and no others.
     const database = new URL(CONNECTION!).pathname.slice(1)
-    // Its own connection and the four.
-    expect(seen.byDatabase.find((row) => row.database === database)?.connections).toBeGreaterThanOrEqual(5)
-    expect(seen.byDatabase.find((row) => row.database === 'postgres')?.connections).toBeGreaterThanOrEqual(1)
-    expect(seen.peak).toBe(seen.byDatabase.reduce((sum, row) => sum + row.connections, 0))
+    const role = `connection_watch_${randomBytes(6).toString('hex')}`
+    const as = (name: string) => {
+      const url = new URL(CONNECTION!)
+      url.username = role
+      url.password = role
+      url.pathname = `/${name}`
+      return url.toString()
+    }
+    const admin = new pg.Client({ connectionString: CONNECTION! })
+    const held: pg.Client[] = []
+    const watches: ConnectionWatch[] = []
+    const sampleStart = async () => (await admin.query<{ at: string }>(
+      `SELECT query_start::text AS at FROM pg_stat_activity
+        WHERE usename = $1 AND application_name = 'vitest-connection-watch'`, [role],
+    )).rows[0]?.at
+    /** Returns once a sample that began after this call has been counted: the
+     * watch only begins the next one when it is done with it. */
+    const sampled = async () => {
+      for (let i = 0; i < 2; i += 1) {
+        const before = await sampleStart()
+        await expect.poll(sampleStart, { timeout: 10_000, interval: 10 }).not.toBe(before)
+      }
+    }
+    try {
+      await admin.connect()
+      await admin.query(`CREATE ROLE "${role}" LOGIN PASSWORD '${role}'`)
+      const own = await watchConnections(as(database), 20)
+      watches.push(own)
+      await sampled()
+      for (const name of [database, database, database, database, 'postgres']) {
+        const client = new pg.Client({ connectionString: as(name) })
+        held.push(client)
+        await client.connect()
+      }
+      await sampled()
+      // The CI role sees every role. All of these stay open for its whole watch,
+      // so they are in each of its samples, the highest included.
+      const every = await watchConnections(CONNECTION!, 20)
+      watches.push(every)
+      const all = await every.stop()
+      await Promise.all(held.map((client) => client.end()))
+      await sampled()
+      const seen = await own.stop()
+
+      // Its own connection and the four; and what was there before and after is not it.
+      expect(seen.byDatabase).toEqual([{ database, connections: 5 }, { database: 'postgres', connections: 1 }])
+      expect(seen.peak).toBe(6)
+      expect(seen.samples).toBeGreaterThan(1)
+      expect(seen.usable).toBeGreaterThan(0)
+      // Those five, its own connection and the one that made the role.
+      expect(all.byDatabase.find((row) => row.database === database)?.connections).toBeGreaterThanOrEqual(7)
+      expect(all.byDatabase.find((row) => row.database === 'postgres')?.connections).toBeGreaterThanOrEqual(1)
+      expect(all.peak).toBe(all.byDatabase.reduce((sum, row) => sum + row.connections, 0))
+    } finally {
+      await Promise.allSettled([...watches.map((watch) => watch.stop()), ...held.map((client) => client.end())])
+      await admin.query(`DROP ROLE IF EXISTS "${role}"`).catch(() => {})
+      await admin.end()
+    }
   })
 })

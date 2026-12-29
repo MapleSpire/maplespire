@@ -1,0 +1,55 @@
+{
+  "shareDialog": {
+    "header": {
+      "ariaLabel": "このビューを共有する",
+      "title": "このビューを共有する",
+      "manageSubtitle": "個々のリンクをオンまたはオフにできます",
+      "exportSubtitle": "モデルデータをファイルとしてダウンロードできます",
+      "shareSubtitle": "インタラクティブな読み取り専用リンク",
+      "manageSharing": "共有管理",
+      "closeShare": "共有を閉じる"
+    },
+    "tabs": {
+      "share": "共有",
+      "export": "エクスポート"
+    },
+    "mainView": {
+      "enableShareLink": "共有リンクを有効にする（{{version}}）",
+      "readOnly": "読み取り専用",
+      "limitToThisDiagram": "このダイアグラムに限定する",
+      "limitToThisDiagramHelp": "オン：このダイアグラムのみを共有する。オフ：全体のランドスケープを共有する——視聴者はダイアグラム間を切り替えることができます。",
+      "allow3d": "3D 表示を許可する",
+      "allow3dHelp": "オン：視聴者は、フラットキャンバスと 3D ボードの間を切り替えることができます（同じ読み取り専用データであり、視点が異なります）。オフ：リンクは厳密に 2D のままです。",
+      "updatingToCurrentVersion": "現在のバージョンに更新中…",
+      "alwaysReflectsCurrentVersion": "常に現在のバージョンを反映しています。",
+      "pinnedTo": "\"{{label}}\" に固定されます——このスナップショットは変更されません。",
+      "largeShareWarning": "このシェアは大きく（{{size}} MB）、読み込みに時間がかかる可能性があります。そのため、このダイアグラムにはこのシェアのみを表示することをお勧めします。",
+      "versionLinkOff": "このバージョンのリンクはオフになっています。共有するために、リンクを有効にしてください。",
+      "openDiagramToCreate": "共有リンクを作成するために、ダイアグラムを開いてください。",
+      "openDiagramToShare": "共有するために、ダイアグラムを開いてください。",
+      "viewOnlyNote": "このワークスペースには、閲覧のみのアクセス権があります。したがって、ここで共有リンクを作成したり変更したりすることはできません。",
+      "somethingWentWrong": "何か問題が発生しました",
+      "currentVersionLower": "現在のバージョン",
+      "thisVersion": "このバージョン"
+    },
+    "audience": {
+      "label": "誰がこのリンクを開くことができるか",
+      "public": "任意の人",
+      "org": "私の組織",
+      "domain": "メールドメイン",
+      "authNote": "制限されたリンクは、ユーザーがサインインしている必要があります（認証が有効な場合に適用されます）。"
+    },
+    "linkRow": {
+      "copied": "コピー済み！",
+      "copyLink": "リンクをコピー"
+    },
+    "versionPicker": {
+      "versionLabel": "バージョン",
+      "currentVersion": "現在のバージョン",
+      "pinnedVersion": "固定されたバージョン",
+      "alwaysLatest": "（常に最新）",
+      "versionNamePlaceholder": "バージョン名",
+      "saveCurrentAsVersion": "現在の状態をバージョンとして保存"
+    }
+  }
+}

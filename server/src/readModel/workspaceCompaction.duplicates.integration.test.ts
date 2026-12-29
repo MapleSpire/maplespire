@@ -16,6 +16,7 @@ import * as A from '@automerge/automerge'
 import { Repo, type DocHandle } from '@automerge/automerge-repo'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OVERLAY_COMPACTION_FOLD_MESSAGE } from './compaction.js'
+import { AutomergeResidencyLeases } from '../automergeResidency.js'
 import { PostgresStorageAdapter } from '../automergeStorage.js'
 import { setWorkspaceDocumentsRegistrationForTest } from '../rbac/docScope.js'
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
@@ -278,6 +279,37 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('the nightly fold of a workspace
       until = moves + 1
       expect((await t.compact({ connect })).result.skippedReason).toBeUndefined()
       expect(t.late.doc()!.objects.x).toEqual({ ...X, name: 'AI', description: 'user', status: `status ${moves}` })
+    } finally { t.stop() }
+  })
+
+  // The projector the pass has just stopped had a lookup of the same document
+  // under way: it unloads what it finds, unless somebody else was given it.
+  it('folds into a shard the stopped projector was still looking for', async () => {
+    const t = await world({ head: { name: 'AI' } })
+    const residency = new AutomergeResidencyLeases(t.repo)
+    const find = t.repo.find.bind(t.repo)
+    try {
+      let stopped = false
+      let unloads = 0
+      t.onRelease(() => { stopped = true })
+      vi.spyOn(t.repo, 'find').mockImplementation((async (...args: Parameters<Repo['find']>) => {
+        const first = stopped && args[0] === t.late.url && unloads++ === 0
+        // Not in memory: the stopped projector's lookup is what brings it back.
+        if (first) await t.repo.removeFromCache(t.late.documentId)
+        const theirs = first ? residency.lookingUp('stopped-projector', () => find(...args)) : null
+        const handle = await find(...args)
+        if (theirs) {
+          expect(await theirs, 'control: one read for both').toBe(handle)
+          residency.unloadFound(handle, 'stopped-projector')
+        }
+        return handle
+      }) as Repo['find'])
+      const { result } = await t.compact()
+      expect(result.skippedReason).toBeUndefined()
+      expect(unloads, 'control: the stopped projector and the pass had it at once').toBeGreaterThan(0)
+      await residency.drain()
+      const stored = await new Repo({ storage: new PostgresStorageAdapter({ db: db.pool }), network: [] }).find<Shard>(t.late.url)
+      expect(stored.doc().objects.x, 'the folded edit, cleared from the head, is in storage').toMatchObject({ name: 'AI' })
     } finally { t.stop() }
   })
 })

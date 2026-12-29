@@ -340,7 +340,7 @@ function Settings({ workspace, link, busy, act }: { workspace: WorkspaceRef; lin
       <div className="space-y-3">
         <div className="text-[12px]">
           <p className="text-fg">{t('gitSync.settings.clone')}</p>
-          <code className="block select-all break-all font-mono text-[11px] text-fg-secondary" data-testid="git-clone-url">{link.url}.git</code>
+          <code dir="ltr" className="block select-all break-all font-mono text-[11px] text-fg-secondary" data-testid="git-clone-url">{link.url}.git</code>
         </div>
         <form
           onSubmit={(event) => {
@@ -349,7 +349,7 @@ function Settings({ workspace, link, busy, act }: { workspace: WorkspaceRef; lin
           }}
         >
           <div className="flex items-center gap-2">
-            <Input className="min-w-0 flex-1" aria-label={t('gitSync.settings.address')} placeholder={`${t('gitSync.settings.address')} (${link.workspace}/${link.repository})`} value={address} onChange={(event) => setAddress(event.target.value)} data-testid="git-address" />
+            <Input dir="ltr" className="min-w-0 flex-1" aria-label={t('gitSync.settings.address')} placeholder={`${t('gitSync.settings.address')} (${link.workspace}/${link.repository})`} value={address} onChange={(event) => setAddress(event.target.value)} data-testid="git-address" />
             <Button type="submit" size="sm" variant="secondary" disabled={busy || !moved} data-testid="git-save-address">{t('gitSync.settings.saveAddress')}</Button>
           </div>
           <p className="mt-1 text-[11px] text-fg-subtle">{t('gitSync.settings.addressHint')}</p>
@@ -363,7 +363,7 @@ function Settings({ workspace, link, busy, act }: { workspace: WorkspaceRef; lin
             change({ token: token.trim() }, () => setToken(''))
           }}
         >
-          <Input type="password" className="min-w-0 flex-1" autoComplete="new-password" aria-label={t('gitSync.settings.token')} placeholder={`${t('gitSync.settings.token')} (${link.tokenHint})`} value={token} onChange={(event) => setToken(event.target.value)} />
+          <Input dir="ltr" type="password" className="min-w-0 flex-1" autoComplete="new-password" aria-label={t('gitSync.settings.token')} placeholder={`${t('gitSync.settings.token')} (${link.tokenHint})`} value={token} onChange={(event) => setToken(event.target.value)} />
           <Button type="submit" size="sm" variant="secondary" disabled={busy || token.trim() === ''}>{t('gitSync.settings.saveToken')}</Button>
         </form>
         <div className="flex items-center justify-between gap-3">

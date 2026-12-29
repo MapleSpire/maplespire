@@ -12,7 +12,9 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import type { AutomergeUrl, DocHandle, DocumentId } from '@automerge/automerge-repo'
+import {
+  type AutomergeUrl, type DocHandle, type DocumentId, interpretAsDocumentId, isValidAutomergeUrl, parseAutomergeUrl, type Repo,
+} from '@automerge/automerge-repo'
 import type { SealedRepo } from './rbac/sealedRepo.js'
 
 /**
@@ -94,6 +96,22 @@ import type { SealedRepo } from './rbac/sealedRepo.js'
  */
 export function syncedHandle(repo: SealedRepo, documentId: string): DocHandle<unknown> | undefined {
   return repo.synchronizer.docSynchronizers[documentId as DocumentId]?.query?.handle
+}
+
+/**
+ * Call `note` at every lookup of a document through this Repo, in the caller's
+ * own turn and once its query exists. `repo.find` is one: it calls
+ * `this.findWithProgress` before its first await (pinned in the seam test). Reads
+ * of what is already in memory (`syncedHandle`, `cachedHandles`) are not lookups.
+ */
+export function onLookup(repo: Repo, note: (documentId: DocumentId) => void): void {
+  const findWithProgress = repo.findWithProgress.bind(repo)
+  repo.findWithProgress = ((...args: Parameters<typeof findWithProgress>) => {
+    const progress = findWithProgress(...args)
+    const [id] = args
+    note(isValidAutomergeUrl(id) ? parseAutomergeUrl(id).documentId : interpretAsDocumentId(id))
+    return progress
+  }) as Repo['findWithProgress']
 }
 
 /**

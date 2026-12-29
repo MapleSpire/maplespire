@@ -15,7 +15,7 @@
 import type { SkinConfig } from '../../skins/types'
 import type { ConnectionAnimationColors } from '../../skins/connectionAnimation'
 
-/** Street Sketch — a monochrome skin, so lean into the graffiti idea with vivid
+/** Sketch — a monochrome skin, so lean into the graffiti idea with vivid
  *  spray-can colors. */
 export const GRAFFITI_ANIM: ConnectionAnimationColors = {
   color: '#FF2E97',
@@ -26,7 +26,7 @@ export const GRAFFITI_ANIM: ConnectionAnimationColors = {
 
 export const graffitiSkin: SkinConfig = {
   id: 'graffiti',
-  name: 'Street Sketch',
+  name: 'Sketch',
   description: 'A raw graffiti sketchbook style with thick uneven borders, pure black and white, and hand-drawn energy.',
   rarity: 'rare',
   appearance: 'light',

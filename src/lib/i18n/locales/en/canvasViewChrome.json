@@ -13,13 +13,18 @@
     "theme": {
       "needsNewerApp": "The theme “{{name}}” needs a newer version of the app. The default theme stays.",
       "needsNewerBrowser": "The theme “{{name}}” needs a newer browser. The default theme stays.",
-      "stopped": "The theme “{{name}}” stopped working. The default theme is back."
+      "startFailed": "The theme “{{name}}” could not start. Your choice is still saved.",
+      "stopped": "The theme “{{name}}” stopped working. Your choice is still saved."
     },
     "bootFailed": {
       "title": "This landscape didn’t finish loading",
       "body": "The workspace was still syncing when the load gave up. Nothing was lost — try again, or reload the page.",
       "unreachableBody": "The server could not be reached, and this device has no local copy of this landscape to open instead. Nothing was lost — try again once the server is back.",
       "action": "Try again"
+    },
+    "placesPending": {
+      "title": "The layout has not arrived yet",
+      "body": "The shapes are not in their real places, and nothing can be edited. The diagram will open normally as soon as its layout arrives."
     },
     "diagramNotFound": {
       "title": "Diagram not found",
@@ -38,6 +43,8 @@
       "zoomOut": "Zoom out",
       "zoomToFit": "Zoom to fit",
       "zoomIn": "Zoom in",
+      "hideScenery": "Hide scenery",
+      "showScenery": "Show scenery",
       "hideGrid": "Hide grid",
       "showGrid": "Show grid",
       "fitToScreen": "Fit to screen"

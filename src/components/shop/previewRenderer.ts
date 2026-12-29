@@ -12,6 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { canvasVariant } from '../../themes/registry'
+import { drawBackdrop, drawSymbol, isCardIllustration, type CardIllustration } from '../../themes/illustration'
 import type { SkinConfig } from '../../skins/types'
 import { buildImperfectPath, drawScratchOverlay } from '../../canvas/engine/grungeEffects'
 import { storeCapRy, buildCylinderPath, strokeStoreLid, drawPixelArtCylinder, lightenHex } from '../../canvas/engine/objectBox'
@@ -162,6 +164,49 @@ function drawPreviewPerson(
   ctx.stroke()
 }
 
+// Draw at card scale, then shrink. This keeps the stroke widths, tape,
+// bevels and glyphs in the same proportions as the full-size diagram.
+function illustratedCards(ctx: CanvasRenderingContext2D, art: CardIllustration, dark: boolean, time: number, width: number, height: number) {
+  const tone = dark ? art.dark : art.light
+  const scale = Math.min(width / 690, height / 220)
+  ctx.save()
+  ctx.translate(width / 2, height * 0.53)
+  ctx.scale(scale, scale)
+  ctx.lineJoin = ctx.lineCap = 'round'
+  ctx.fillStyle = tone.line
+  ctx.fillRect(-220, -3, 440, 6)
+  ctx.fillStyle = tone.signal
+  for (const x of [-220, 0]) {
+    ctx.beginPath()
+    ctx.arc(x + 220 * ((time / 1800) % 1), 0, 11, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  for (const [i, glyph] of (['web', 'api', 'sql'] as const).entries()) {
+    ctx.save()
+    ctx.translate((i - 1) * 233 - 78, -61)
+    art.plate(ctx, glyph, 156, 122, dark, false)
+    const header = art.header?.(156, 122)
+    const iconCenter = header ? header.pad + header.side / 2 : 0
+    drawSymbol(ctx, art, glyph, header ? iconCenter : 78, header ? iconCenter : 44, header ? header.side * 0.7 : 58, dark, art.face(glyph, dark).accent)
+    ctx.fillStyle = art.face(glyph, dark).text
+    ctx.font = (art.pixel ? '400 ' : '700 ') + '32px ' + art.title
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    if (header) {
+      ctx.textAlign = 'left'
+      ctx.font = '700 25px ' + art.title
+      ctx.fillText(['Web', 'API', 'DB'][i], header.pad, header.titleTop + 13)
+      ctx.fillStyle = art.face(glyph, dark).sub
+      ctx.fillRect(header.pad + header.side + 11, iconCenter - 2, 57, 5)
+      ctx.fillRect(header.pad, header.descriptionTop + 2, 88, 4)
+    } else {
+      ctx.fillText(['Web', 'API', 'DB'][i], 78, 94)
+    }
+    ctx.restore()
+  }
+  ctx.restore()
+}
+
 export function renderSkinPreview(
   ctx: CanvasRenderingContext2D,
   skin: SkinConfig,
@@ -171,9 +216,20 @@ export function renderSkinPreview(
 ): void {
   ctx.clearRect(0, 0, width, height)
 
-  // Background
+  const mode = skin.appearance ?? 'light'
+  const surface = canvasVariant(skin)
+  const art = surface?.art
+  if (surface) skin = surface[mode]
+
   ctx.fillStyle = skin.canvas.bg
   ctx.fillRect(0, 0, width, height)
+  if (art && typeof Path2D !== 'undefined' && typeof Path2D.prototype.roundRect === 'function') {
+    drawBackdrop(ctx, art, mode === 'dark', width, height, ctx.canvas.width / width)
+    if (isCardIllustration(art)) {
+      illustratedCards(ctx, art, mode === 'dark', time, width, height)
+      return
+    }
+  }
 
   // Grid
   ctx.fillStyle = skin.canvas.grid

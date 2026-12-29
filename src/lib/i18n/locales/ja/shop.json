@@ -1,0 +1,69 @@
+{
+  "shop": {
+    "communityCard": {
+      "renderingPreview": "プレビューのレンダリング中…",
+      "previewUnavailable": "プレビューの利用不可",
+      "badge": "コミュニティ",
+      "update": "アップデート",
+      "reportTitle": "このテーマを報告する",
+      "byAuthor": "{{author}}による",
+      "theCommunity": "コミュニティによる",
+      "removeTitle": "このテーマを削除する"
+    },
+    "communityGallery": {
+      "title": "ギャラリー",
+      "publishSample": "サンプルを公開する",
+      "createTheme": "テーマを作成する",
+      "publishedSample": "「Blueprint」をギャラリーに公開しました",
+      "confirmReport": "「{{name}}」をモデレーションのために報告しますか？",
+      "reportedNotice": "「{{name}}」が報告されました。ご報告ありがとうございます。",
+      "installRefused": "\"{{name}}\" のインストールが拒否されました：テーマデータが無効です。",
+      "installNotKept": "\"{{name}}\" は再読み込みまでインストールされますが、このブラウザでは保存できませんでした。",
+      "loadingGallery": "ギャラリーの読み込み中…",
+      "serverOffline": "ギャラリーサーバーがオフラインです。",
+      "startItWith": "開始します…",
+      "noThemesYet": "まだテーマは公開されていません。「サンプルを公開する」を試してください。",
+      "install": "インストール",
+      "installWithPrice": "インストール · {{price}}",
+      "needsNewerApp": "より新しいアプリが必要です",
+      "updateToVersion": "v{{version}} にアップデート",
+      "installed": "インストール完了",
+      "needCurrency": "{{price}} V-Bux が必要です"
+    },
+    "modal": {
+      "title": "テーマショップ",
+      "subtitle": "新しいスキンは 2 日ごとに追加されます",
+      "addCurrencyTitle": "1000 V-Bux を追加",
+      "addCurrencyShort": "+1k",
+      "tabShop": "ショップ",
+      "tabCommunity": "コミュニティ ({{count}})",
+      "tabCollection": "コレクション ({{count}})",
+      "featured": "特集",
+      "daily": "毎日",
+      "yourCommunityThemes": "コミュニティテーマ",
+      "noCommunityThemesYet": "まだインストールされていません。下のギャラリーから閲覧してください。コミュニティテーマは完全にサンドボックス内で動作します。",
+      "equipped": "適用中",
+      "equip": "適用",
+      "yourSkins": "マイテーマ",
+      "confirmRemove": "このブラウザから「{{name}}」を削除しますか？これを使用している図形はデフォルトのテーマで表示されます。ギャラリー内にある間は無料で再インストールできます。"
+    },
+    "skinCard": {
+      "equipped": "適用中",
+      "equip": "適用"
+    },
+    "themeEditor": {
+      "title": "テーマの作成",
+      "subtitle": "サンドボックス環境で実行。コードを編集し、プレビューを確認します。",
+      "name": "名前",
+      "author": "作成者",
+      "priceVBux": "価格（V-Bux）",
+      "backdrop": "背景画像",
+      "livePreview": "ライブプレビュー",
+      "previewAlt": "プレビュー",
+      "compiling": "コンパイル中…",
+      "publishesAs": "公開名",
+      "see": "参照",
+      "publishToGallery": "ギャラリーに公開"
+    }
+  }
+}

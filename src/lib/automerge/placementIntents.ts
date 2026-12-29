@@ -90,6 +90,24 @@ interface PendingRecordBase {
    * Absent on legacy v1 records (treated as oldest). */
   recordedAt?: number
   id: string
+  /** put back by a repoint (`requeueSent`), or recorded over one that was. */
+  carried?: true
+  /** the shape's place on the screen before the gesture, or before the
+   * first of those not written yet. Still the document's: nobody moved it since,
+   * whatever the clocks say. */
+  seen?: { position: Position; size: Size }
+  /** where the gestures before this one, that no server has confirmed,
+   * found the shape and left it. The document of a new version may have any of
+   * them, and none is someone else's. In the version they were sent to they
+   * say nothing: its document has a history. */
+  own?: Array<{ position: Position; size: Size }>
+  /** The workspace the last of them was sent to. */
+  ownIn?: string
+  /** there were more of them than `own` keeps. */
+  ownMore?: true
+  /** someone gave the shape a place since. Nothing writes this one: it is
+   * kept until the review that offers it is on this browser's disk. */
+  passed?: true
   /** Present only on a SENT record — the entity journal's stage, for the same
    * reason (`SentMark` in entityIntents.ts): the carrier was flushed locally,
    * no server has confirmed it, and a repoint must be able to put it back. */
@@ -127,6 +145,105 @@ export interface PlacementIntentSnapshot {
   groups: Array<PendingGroupPlacement & { space: PlacementLayoutSpace }>
   connections: Array<PendingConnectionPlacement & { space: PlacementLayoutSpace }>
   lowerRoutes: Array<PendingLowerRoutePlacement & { space: PlacementLayoutSpace }>
+}
+
+export interface PlacedShape {
+  kind: 'object' | 'group'
+  id: string
+  space: PlacementLayoutSpace
+  position: Position
+  size: Size
+  /** When, in ms; 0 when nothing says. */
+  at: number
+  revision: number
+  /** The places the user started from; empty when nothing says. */
+  knew: Array<{ position: Position; size: Size }>
+  /** There were others, not kept: one that is not in `knew` says nothing. */
+  more?: true
+}
+
+type Place = { position: Position; size: Size }
+/** where the user last saw the shapes of a diagram whose document is not
+ * here: on the screen when they left it, in a render of the server drawn since
+ * (it may be an older one), or where this tab put them while it was closed. Not
+ * read in the store: a closed diagram has no places there, or those of its
+ * first opening, and an object edited on another diagram has that one's place.
+ * The last diagrams only, and of one document: a diagram deleted, then created
+ * again elsewhere, keeps its id and has another. */
+const seenPlaces = new Map<string, Record<PlacementLayoutSpace, Map<string, Place>> & { document?: string }>()
+const SEEN_DIAGRAMS = 50
+export function noteSeenPlaces(
+  diagramId: string, space: PlacementLayoutSpace, places: Iterable<readonly [string, Partial<Place> | undefined]>, document?: string,
+): void {
+  if (document) keepSeenPlacesOf(diagramId, document)
+  const seen: NonNullable<ReturnType<typeof seenPlaces.get>> = seenPlaces.get(diagramId) ?? { '2d': new Map<string, Place>(), '3d': new Map<string, Place>() }
+  for (const [id, place] of places) if (place?.position && place.size) seen[space].set(id, { position: place.position, size: place.size })
+  if (document) seen.document = document
+  seenPlaces.delete(diagramId)
+  seenPlaces.set(diagramId, seen)
+  for (const oldest of seenPlaces.keys()) {
+    if (seenPlaces.size <= SEEN_DIAGRAMS) break
+    seenPlaces.delete(oldest)
+  }
+}
+export function seenPlace(diagramId: string, space: PlacementLayoutSpace, id: string): Place | undefined {
+  return seenPlaces.get(diagramId)?.[space].get(id)
+}
+/** The diagram's document is this one, or not known: what was seen in another is no version of it. */
+export function keepSeenPlacesOf(diagramId: string, document: string | undefined): void {
+  const of = seenPlaces.get(diagramId)?.document
+  if (of !== undefined && of !== document) seenPlaces.delete(diagramId)
+}
+/** Its document is here and says it; or, of all, the workspace is left: another
+ * version has the same ids. */
+export function forgetSeenPlaces(diagramId?: string): void {
+  if (diagramId === undefined) seenPlaces.clear()
+  else seenPlaces.delete(diagramId)
+}
+
+/** The place the store shows for a shape, before the gesture changes it. */
+export type SeenPlace = (id: string) => { position: Position; size: Size } | undefined
+
+function seenOf(place: { position: Position; size: Size } | undefined): { seen?: { position: Position; size: Size } } {
+  return place ? { seen: { position: { ...place.position }, size: { ...place.size } } } : {}
+}
+
+/** Enough for the moves of one shape between two answers of a server; an older
+ * one is offered for review rather than taken for mine. */
+const OWN_PLACES = 20
+
+/** `booted`: the workspace whose documents are asked; null when it is not known,
+ * and then it may be another one than they were sent to. */
+function knownTo({ seen, own, ownIn, ownMore, carried }: PendingRecordBase, booted: string | null): Pick<PlacedShape, 'knew' | 'more'> {
+  const elsewhere = carried || (ownIn !== undefined && ownIn !== booted)
+  return { knew: [...(seen ? [seen] : []), ...(elsewhere ? own ?? [] : [])], ...(elsewhere && ownMore ? { more: true } : {}) }
+}
+
+/** Each place once, where it came last: a move starts where the one before ended. */
+function keptOwn(places: NonNullable<PendingRecordBase['own']>, ownMore: true | undefined): Pick<PendingRecordBase, 'own' | 'ownMore'> {
+  const once = new Map<string, { position: Position; size: Size }>()
+  for (const place of places) {
+    const { position, size } = place
+    const key = [position.x, position.y, size.width, size.height].join(' ')
+    once.delete(key)
+    once.set(key, place)
+  }
+  const own = [...once.values()]
+  return own.length === 0 ? {} : { own: own.slice(-OWN_PLACES), ...(ownMore || own.length > OWN_PLACES ? { ownMore: true } : {}) }
+}
+
+/** A group's record, for its automatic size alone. */
+function withoutPlace(record: PendingGroupRecord): PendingGroupRecord {
+  const { seen: _seen, own: _own, ownIn: _ownIn, ownMore: _ownMore, ...rest } = record
+  return { ...rest, position: undefined, size: undefined }
+}
+
+function ownOf(before: SerializedPlacementIntent | undefined): Pick<PendingRecordBase, 'own' | 'ownIn' | 'ownMore'> {
+  if (before?.kind !== 'object' && before?.kind !== 'group') return {}
+  const left = before.position && before.size ? [{ position: { ...before.position }, size: { ...before.size } }] : []
+  const kept = keptOwn([...(before.own ?? []), ...(before.seen ? [before.seen] : []), ...left], before.ownMore)
+  const ownIn = before.sent?.workspace ?? before.ownIn
+  return kept.own ? { ...kept, ...(ownIn ? { ownIn } : {}) } : {}
 }
 
 /** Records whose only carrier is the DiagramDoc (no model document involved):
@@ -262,6 +379,9 @@ export class PendingPlacementIntents {
   /** SENT records (see `PendingRecordBase.sent`): not replayed, not counted,
    * not projected — kept only so that a repoint can put them back. */
   private readonly sentByWorkspace = new Map<string, Map<string, SerializedPlacementIntent>>()
+  /** see `PendingRecordBase.passed`. Not replayed, not projected, but
+   * counted: until its review is recorded, leaving would lose it. */
+  private readonly passedByWorkspace = new Map<string, Map<string, SerializedPlacementIntent>>()
   /** Mark order on a per-page counter; hydrated SENT records read 0. Same
    * release-round rule as the entity journal's `sentAt`. */
   private sentSequence = 0
@@ -280,9 +400,19 @@ export class PendingPlacementIntents {
     diagramId: string,
     space: PlacementLayoutSpace,
     batch: PlacementIntentBatch,
+    seen?: SeenPlace,
   ): { revision: number; newKeys: boolean } {
     const revision = ++this.revision
     const now = Date.now()
+    /** Not written yet, the earlier gesture's: the document has nothing since. */
+    const seenBefore = (key: string, id: string) => {
+      const held = records!.get(key)
+      // A group may be there for its automatic size alone: it has no place yet.
+      const placed = held?.kind !== 'group' || held.position !== undefined || held.size !== undefined
+      if (held && placed && !held.carried) return { ...seenOf(held.seen), ...(held.own ? { own: held.own, ownIn: held.ownIn, ownMore: held.ownMore } : {}) }
+      const before = held ?? this.sentByWorkspace.get(workspaceKey)?.get(key)
+      return { ...seenOf(seen?.(id)), ...ownOf(before), ...(held?.carried ? { carried: true as const } : {}) }
+    }
     let records = this.byWorkspace.get(workspaceKey)
     if (!records) {
       records = new Map()
@@ -308,7 +438,8 @@ export class PendingPlacementIntents {
       }
       const key = recordKey(record)
       if (!records.has(key)) newKeys = true
-      records.set(key, record)
+      records.set(key, { ...record, ...seenBefore(key, object.id) })
+      this.dropPassed(workspaceKey, key)
     }
     for (const group of batch.groups ?? []) {
       const record: PendingGroupRecord = {
@@ -325,7 +456,8 @@ export class PendingPlacementIntents {
       }
       const key = recordKey(record)
       if (!records.has(key)) newKeys = true
-      records.set(key, record)
+      records.set(key, { ...record, ...seenBefore(key, group.id) })
+      if (group.position || group.size) this.dropPassed(workspaceKey, key)
     }
     for (const connection of batch.connections ?? []) {
       const record: PendingConnectionRecord = {
@@ -418,6 +550,26 @@ export class PendingPlacementIntents {
     return forgotten
   }
 
+  /** an undo left the shape without a place of its own on this diagram:
+   * the move it undoes is owed no more. Left there it would be written once the
+   * document comes, put back in the next version, or offered for review.
+   * `autoSizeToo`: the undo gave a group its automatic size back as well. */
+  forgetPlace(workspaceKey: string, diagramId: string, space: PlacementLayoutSpace, id: string, autoSizeToo = false): boolean {
+    const records = this.byWorkspace.get(workspaceKey)
+    let forgotten = false
+    for (const kind of ['object', 'group'] as const) {
+      const key = recordKey({ diagramId, space, kind, id })
+      const record = records?.get(key)
+      if (record?.kind === 'group' && record.autoSize !== undefined && !autoSizeToo) records!.set(key, withoutPlace(record))
+      else records?.delete(key)
+      if (record || this.sentByWorkspace.get(workspaceKey)?.has(key) || this.passedByWorkspace.get(workspaceKey)?.has(key)) forgotten = true
+      this.forgetSent(workspaceKey, key)
+      this.dropPassed(workspaceKey, key)
+    }
+    if (records?.size === 0) this.byWorkspace.delete(workspaceKey)
+    return forgotten
+  }
+
   hasPending(workspaceKey: string, diagramId?: string): boolean {
     const records = this.byWorkspace.get(workspaceKey)
     if (!records) return false
@@ -429,7 +581,7 @@ export class PendingPlacementIntents {
   /** For the sync badge, so a hydrated off-active placement is counted and the
    * badge never reads "synced" over a non-empty journal. */
   pendingCount(workspaceKey: string): number {
-    return this.byWorkspace.get(workspaceKey)?.size ?? 0
+    return (this.byWorkspace.get(workspaceKey)?.size ?? 0) + (this.passedByWorkspace.get(workspaceKey)?.size ?? 0)
   }
 
   /** The diagrams holding pending intents — the off-active drain's worklist. */
@@ -443,6 +595,7 @@ export class PendingPlacementIntents {
 
   clearWorkspace(workspaceKey: string): void {
     this.byWorkspace.delete(workspaceKey)
+    this.passedByWorkspace.delete(workspaceKey)
   }
 
   snapshot(workspaceKey: string, diagramId: string): PlacementIntentSnapshot | undefined {
@@ -479,6 +632,9 @@ export class PendingPlacementIntents {
    * flush is NOT such a reason: that is {@link markSentWhere}. */
   acknowledge(workspaceKey: string, diagramId: string, throughRevision: number): void {
     this.acknowledgeWhere(workspaceKey, diagramId, throughRevision, () => true)
+    for (const [key, record] of [...(this.passedByWorkspace.get(workspaceKey) ?? [])]) {
+      if (record.diagramId === diagramId && record.revision <= throughRevision) this.dropPassed(workspaceKey, key)
+    }
   }
 
   /** Selective acknowledgement (phase B): the off-active drain writes ONLY
@@ -607,10 +763,98 @@ export class PendingPlacementIntents {
         this.byWorkspace.set(workspaceKey, records)
       }
       if (records.has(key)) continue // a newer pending record already wins
-      records.set(key, { ...rest, revision: ++this.revision } as SerializedPlacementIntent)
+      records.set(key, { ...rest, carried: true, revision: ++this.revision } as SerializedPlacementIntent)
       diagramIds.add(record.diagramId)
     }
     return [...diagramIds]
+  }
+
+  /** the places still to be written that this browser gave a diagram's
+   * shapes. */
+  placesFor(workspaceKey: string, diagramId: string, booted: string | null = null): PlacedShape[] {
+    return this.recordsFor(workspaceKey, diagramId).flatMap((record) => (
+      (record.kind === 'object' || record.kind === 'group')
+        && record.position && record.size
+        ? [{ kind: record.kind, id: record.id, space: record.space, position: record.position, size: record.size, at: record.recordedAt ?? 0, revision: record.revision, ...knownTo(record, booted) }]
+        : []))
+  }
+
+  /** the shapes placed since `revision`, written or not (`2d:<id>`). */
+  placedSince(workspaceKey: string, diagramId: string, revision: number): Set<string> {
+    return new Set([this.byWorkspace, this.sentByWorkspace].flatMap((all) => [...(all.get(workspaceKey)?.values() ?? [])])
+      .filter((record) => record.diagramId === diagramId && record.revision > revision && record.kind !== 'lowerRoute')
+      .map(({ space, id }) => `${space}:${id}`))
+  }
+
+  /** the document has these now, though their gesture goes on (a drag in
+   * 3D is written as it goes): the next version's may be copied from there. */
+  noteWritten(workspaceKey: string, diagramId: string, throughRevision: number, workspace: string | null): void {
+    const records = this.byWorkspace.get(workspaceKey)
+    for (const [key, record] of records ?? []) {
+      if (record.diagramId !== diagramId || record.revision > throughRevision) continue
+      if ((record.kind !== 'object' && record.kind !== 'group') || !record.position || !record.size) continue
+      const kept = keptOwn([...(record.own ?? []), { position: { ...record.position }, size: { ...record.size } }], record.ownMore)
+      records!.set(key, { ...record, ...kept, ...(workspace ? { ownIn: workspace } : {}) })
+    }
+  }
+
+  /** Someone gave these a place since: nothing is left to write of them, and
+   * they wait for the review that offers them ({@link passedPlaces}). */
+  passPlaces(workspaceKey: string, diagramId: string, places: readonly PlacedShape[]): void {
+    const named = new Set(places.map(({ id, space, revision }) => `${space} ${id} ${revision}`))
+    const theirs = (record: SerializedPlacementIntent) => (record.kind === 'object' || record.kind === 'group')
+      && named.has(`${record.space} ${record.id} ${record.revision}`)
+    for (const record of this.recordsFor(workspaceKey, diagramId)) {
+      if (!theirs(record)) continue
+      const { sent: _sent, ...rest } = record
+      this.passedRecords(workspaceKey).set(recordKey(record), {
+        ...rest, passed: true, ...(record.kind === 'group' ? { autoSize: undefined } : {}),
+      } as SerializedPlacementIntent)
+    }
+    this.acknowledgeWhere(workspaceKey, diagramId, this.revision, (record) => theirs(record) && isDiagramDocPlacementRecord(record))
+    // Whether a group sizes itself is the model's, and still to be written.
+    const records = this.byWorkspace.get(workspaceKey)
+    for (const [key, record] of records ?? []) {
+      if (record.diagramId === diagramId && record.kind === 'group' && theirs(record)) {
+        records!.set(key, withoutPlace(record))
+      }
+    }
+  }
+
+  /** Per diagram, the places a review must offer before they are forgotten. */
+  passedPlaces(workspaceKey: string): Map<string, PlacedShape[]> {
+    const places = new Map<string, PlacedShape[]>()
+    for (const record of this.passedByWorkspace.get(workspaceKey)?.values() ?? []) {
+      if ((record.kind !== 'object' && record.kind !== 'group') || !record.position || !record.size) continue
+      const { kind, id, space, position, size, revision, diagramId } = record
+      places.set(diagramId, [...(places.get(diagramId) ?? []), { kind, id, space, position, size, at: record.recordedAt ?? 0, revision, knew: [] }])
+    }
+    return places
+  }
+
+  /** Places another journal had, passed too: they wait here for the review. One
+   * this journal still has to write, or holds a later place of, is left out. */
+  addPassed(workspaceKey: string, diagramId: string, places: ReadonlyArray<Omit<PlacedShape, 'revision' | 'knew'>>): boolean {
+    let added = false
+    for (const { at, position, size, ...shape } of places) {
+      const record = {
+        ...shape, workspaceKey, diagramId, recordedAt: at, revision: ++this.revision, position: clonePosition(position), size: { ...size }, passed: true,
+      } as SerializedPlacementIntent
+      const key = recordKey(record)
+      const held = this.byWorkspace.get(workspaceKey)?.get(key) ?? this.passedByWorkspace.get(workspaceKey)?.get(key)
+      if (held && ((held.recordedAt ?? 0) >= at || ('position' in held && held.position?.x === position.x && held.position.y === position.y))) continue
+      this.passedRecords(workspaceKey).set(key, record)
+      added = true
+    }
+    return added
+  }
+
+  /** The review has these on disk. One moved again since is not named here. */
+  forgetPassed(workspaceKey: string, diagramId: string, places: readonly PlacedShape[]): void {
+    const named = new Set(places.map(({ id, space, revision }) => `${space} ${id} ${revision}`))
+    for (const [key, record] of [...(this.passedByWorkspace.get(workspaceKey) ?? [])]) {
+      if (record.diagramId === diagramId && named.has(`${record.space} ${record.id} ${record.revision}`)) this.dropPassed(workspaceKey, key)
+    }
   }
 
   overlayProjection(
@@ -686,6 +930,7 @@ export class PendingPlacementIntents {
     return [
       ...(this.byWorkspace.get(workspaceKey)?.values() ?? []),
       ...(this.sentByWorkspace.get(workspaceKey)?.values() ?? []),
+      ...(this.passedByWorkspace.get(workspaceKey)?.values() ?? []),
     ].map(cloneRecord)
   }
 
@@ -705,6 +950,17 @@ export class PendingPlacementIntents {
       // would win regardless of age. A key lives in ONE stage.
       // Legacy v1 records carry no recordedAt and rank oldest.
       const existing = records.get(key) ?? this.sentByWorkspace.get(workspaceKey)?.get(key)
+      // beside the others of its key, unless the shape was moved again.
+      if (source.passed) {
+        const held = this.passedByWorkspace.get(workspaceKey)?.get(key)
+        const at = source.recordedAt ?? 0
+        if ((existing && (existing.recordedAt ?? 0) > at) || (held && (held.recordedAt ?? 0) >= at)) continue
+        const { sent: _sent, ...rest } = source
+        this.passedRecords(workspaceKey).set(key, cloneRecord(rest as SerializedPlacementIntent))
+        this.revision = Math.max(this.revision, source.revision)
+        continue
+      }
+      if ((this.passedByWorkspace.get(workspaceKey)?.get(key)?.recordedAt ?? Infinity) < (source.recordedAt ?? 0)) this.dropPassed(workspaceKey, key)
       if (existing) {
         const sourceAt = source.recordedAt ?? 0
         const existingAt = existing.recordedAt ?? 0
@@ -742,6 +998,9 @@ export class PendingPlacementIntents {
     for (const [key, record] of [...(this.sentByWorkspace.get(workspaceKey) ?? [])]) {
       if (pinnedElsewhere(record, workspace)) { this.forgetSent(workspaceKey, key); dropped++ }
     }
+    for (const [key, record] of [...(this.passedByWorkspace.get(workspaceKey) ?? [])]) {
+      if (pinnedElsewhere(record, workspace)) { this.dropPassed(workspaceKey, key); dropped++ }
+    }
     return dropped
   }
 
@@ -761,6 +1020,20 @@ export class PendingPlacementIntents {
       this.sentByWorkspace.set(workspaceKey, records)
     }
     return records
+  }
+
+  private passedRecords(workspaceKey: string): Map<string, SerializedPlacementIntent> {
+    let records = this.passedByWorkspace.get(workspaceKey)
+    if (!records) {
+      records = new Map()
+      this.passedByWorkspace.set(workspaceKey, records)
+    }
+    return records
+  }
+
+  private dropPassed(workspaceKey: string, key: string): void {
+    const records = this.passedByWorkspace.get(workspaceKey)
+    if (records?.delete(key) && records.size === 0) this.passedByWorkspace.delete(workspaceKey)
   }
 
   private forgetSent(workspaceKey: string, key: string): void {

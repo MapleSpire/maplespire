@@ -45,6 +45,13 @@
         "body": "Gardé dans le modèle. Le diagramme « {{diagram}} », où vous l’aviez placé, n’existe pas dans cette version. Vous pouvez le placer sur un autre diagramme.",
         "bodyUnnamed": "Gardé dans le modèle. Le diagramme où vous l’aviez placé n’existe pas dans cette version. Vous pouvez le placer sur un autre diagramme."
       },
+      "places": {
+        "title_one": "{{count}} forme placée autrement",
+        "title_other": "{{count}} formes placées autrement",
+        "body_one": "Vous avez déplacé cette forme sur le diagramme « {{diagram}} », et quelqu’un d’autre l’a placée ailleurs. Sa place est gardée. Réappliquer remet la forme où vous l’aviez mise. Écarter la laisse où elle est.",
+        "body_other": "Vous avez déplacé ces {{count}} formes sur le diagramme « {{diagram}} », et quelqu’un d’autre les a placées ailleurs. Ses places sont gardées. Réappliquer les remet toutes où vous les aviez mises. Écarter les laisse où elles sont.",
+        "done": "Plus rien à remettre : les formes y sont déjà ou ne sont plus sur le diagramme, ou le diagramme a été supprimé."
+      },
       "member": {
         "putOn": "Remettre sur le diagramme",
         "takeOff": "Retirer du diagramme",
@@ -87,7 +94,7 @@
       "elsewhere": "Sur le diagramme « {{diagram}} » : ouvrez-le pour la réappliquer",
       "elsewhereUnnamed": "Sur un autre diagramme : ouvrez-le pour la réappliquer",
       "dismissAll": "Abandonner mes modifications",
-      "discardConfirm_one": "Abandonner votre modification remplacée ? La version plus récente est conservée.",
+      "discardConfirm_one": "Abandonner {{count}} modification remplacée ? La version plus récente est conservée.",
       "discardConfirm_other": "Abandonner vos {{count}} modifications remplacées ? La version plus récente est conservée.",
       "discardConfirmYes": "Confirmer l'abandon",
       "discardConfirmNo": "Les garder",

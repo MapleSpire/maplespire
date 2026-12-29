@@ -87,6 +87,7 @@ import {
 import { classifyWarmupFailure, createWarmupOutcomeLog } from './readModel/warmupOutcome.js'
 import type { WorkspaceKey } from './readModel/projector.js'
 import {
+  compactionConfirmationMetricSamples,
   runModelEpochMetaJob,
   compactionHttpBody,
   runWorkspaceCompaction,
@@ -247,6 +248,7 @@ import {
   promoteSummaryWorkspace,
   demoteSummaryWorkspace,
   repairSummaryFlag,
+  rowsAdvice,
 } from './maintenance/promoteSummaryWorkspace.js'
 import {
   authorizeSummaryMigration,
@@ -540,6 +542,8 @@ app.use(
     exposedHeaders: [
       'Server-Timing',
       'X-Read-Model-Generation',
+      'X-Read-Model-Workspace-Generation',
+      'X-Read-Model-Render-Generation',
       'X-Read-Model-Render-Cache',
       'X-Read-Model-Render-Bytes',
     ],
@@ -841,6 +845,7 @@ app.get('/metrics', route(async (req, res) => {
   metrics.push(...incompleteDocumentMetricSamples())
   // a compaction re-attach that failed, retried until it attaches.
   metrics.push(...compactionReattachMetricSamples(compactionReattach))
+  metrics.push(...compactionConfirmationMetricSamples())
   // a deferred or INVALID 0006 trigram index.
   metrics.push(...redundantIndexRetryMetricSamples(redundantIndexRetry))
   // the large-workspace read-model work M3: documents the projector had to load from storage, by path.
@@ -2075,6 +2080,7 @@ if (READ_MODEL_ENABLED) {
         requestedKey.versionId,
         diagramId,
         diagram,
+        automergeResidency,
       )
       if (!diagram) { res.status(404).json({ error: 'not found in draft base' }); return }
     }
@@ -2708,7 +2714,9 @@ app.post('/api/platform/workspace/promote-summary', route(async (req, res) => {
   // blocker is a 500 for the same reason (see `summaryMigrationHttpStatus`).
   res.status(summaryMigrationHttpStatus({
     apply, blockers: report.blockers.length, applied: report.applied !== null,
-  })).json(report)
+  })).json(report.applied
+    ? { ...report, rowsAdvice: rowsAdvice(report.applied.baselineSeed, report.applied.baselineRows) }
+    : report)
 }))
 
 app.post('/api/platform/workspace/demote-summary', route(async (req, res) => {
@@ -2815,7 +2823,9 @@ app.post('/api/platform/workspace/repair-summary-flag', route(async (req, res) =
   }
   res.status(summaryMigrationHttpStatus({
     apply: mode.apply, blockers: report.blockers.length, applied: report.applied !== null,
-  })).json(report)
+  })).json(report.settled
+    ? { ...report, rowsAdvice: rowsAdvice(report.settled.baselineSeed, report.settled.baselineRows) }
+    : report)
 }))
 
 // --- Public read-only share links ---
@@ -4867,6 +4877,7 @@ async function main() {
               // Two clients for the write half: the `overlay-rotation:` keys
               //, session-scoped, and the settle committed on them.
               connect: () => pool.connect(),
+              residency: automergeResidency!,
               // Resident means ATTACHED (`fleetServing.ts`, C6-2b).
               fleet: compactionFleet(readModelFleet!),
               ownership: { owns: (key) => syncCellOwnership!.owns(key) },

@@ -28,6 +28,12 @@ import type { C4Object } from '../../types'
 import { CanvasEngine } from './CanvasEngine'
 import { loadIconCatalog, resetIconCatalogForTests } from '../../lib/technologies/shapeIconArtwork'
 import { getIconByName } from '../../lib/techIcons'
+import { seededTechnologyUsages, selectGenericShapeIcon, selectTechnologyAsIcon } from '../../lib/technologyUsage'
+import { getThemeIconPacks } from '../../themes/iconCatalog'
+import { getTheme } from '../../themes/registry'
+import { resolveTechnologyIconPath } from '../../lib/technologies/iconPath'
+import { artworkOf } from '../../lib/export/structurizrArtwork'
+import { exportIconHrefs, renderExportSvg } from '../../lib/export/svg'
 
 // From the catalog itself: the artwork files differ between distributions.
 const REACT_LIGHT = getIconByName('React')!.iconLight!
@@ -56,6 +62,7 @@ function context(): CanvasRenderingContext2D {
   const functions = new Map<PropertyKey, ReturnType<typeof vi.fn>>()
   return new Proxy({} as CanvasRenderingContext2D, {
     get(_target, key) {
+      if (key === 'canvas') return { width: 160, height: 160 }
       if (key === 'measureText') return (text: string) => ({ width: text.length * 6 })
       if (key === 'createLinearGradient') return () => ({ addColorStop: vi.fn() })
       if (key === 'getTransform') return () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 })
@@ -113,7 +120,10 @@ beforeEach(() => {
   vi.stubGlobal('Image', FakeImage)
   vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
   vi.stubGlobal('cancelAnimationFrame', vi.fn())
-  vi.stubGlobal('Path2D', class Path2D {})
+  vi.stubGlobal('Path2D', class Path2D {
+    roundRect = noop
+    ellipse = noop
+  })
   contextSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context())
   Object.defineProperty(document, 'fonts', { value: new EventTarget(), configurable: true })
 })
@@ -136,7 +146,161 @@ function engineWith(objects: C4Object[], theme: 'light' | 'dark' = 'light') {
   return { engine, render }
 }
 
+describe('pinned local theme icons', () => {
+  const pack = getThemeIconPacks().find(({ id }) => id === 'studio')!
+  const mobile = pack.icons.find(({ glyph }) => glyph === 'mobile')!
+  const usages = seededTechnologyUsages('api', ['Node.js'])
+  const picked = selectGenericShapeIcon({ technologyUsages: usages }, {
+    name: mobile.name, iconLightPath: mobile.iconLight,
+  })
+
+  it('draws the selected painter instead of inferring a symbol from the name or changing the usage', () => {
+    const { engine, render } = engineWith([object('api', picked)])
+    const draw = vi.spyOn(getTheme(pack.id)!.canvas2d!.art!, 'icon')
+    try {
+      expect(picked.technologyUsages).toEqual(usages)
+      expect(picked.iconAssignment).toEqual({
+        source: 'generic', mode: 'explicit', iconLightPath: mobile.iconLight, displayName: mobile.name,
+      })
+      render()
+      expect(draw.mock.calls.map((args) => args[1])).toEqual(['mobile'])
+      expect(FakeImage.created).toHaveLength(0)
+    } finally {
+      draw.mockRestore()
+      engine.destroy()
+    }
+  })
+
+  it.each(['automatic', 'pinned'])('places only the first logo beside the type with %s artwork', async (mode) => {
+    await loadIconCatalog()
+    vi.stubGlobal('Path2D', class Path2D { roundRect() { noop() } })
+    const obj = object('api', mode === 'pinned' ? picked : { technologyUsages: usages })
+    const { engine, render } = engineWith([obj])
+    engine.setShowScenery(false)
+    engine.setSkin(getTheme('studio')!.light)
+    try {
+      render()
+      // Studio uses light lettering on its orange API even in a light app.
+      const node = getIconByName('Node.js')!
+      const image = FakeImage.created.find((img) => img.src === (node.iconDark ?? node.iconLight))
+      expect(image).toBeDefined()
+      image!.load()
+      drawImage.mockClear()
+      fillText.mockClear()
+      render()
+      expect(drawImage).toHaveBeenCalledTimes(1)
+      const [logo, x, y, width, height] = drawImage.mock.calls[0]
+      expect([logo, width, height]).toEqual([image, 14, 14])
+      const type = fillText.mock.calls.find(([label]) => label === 'App')
+      expect(type).toBeDefined()
+      expect(x + width).toBeLessThan(type![1])
+      expect(y + height / 2).toBeCloseTo(type![2])
+      expect(fillText.mock.calls.map(([label]) => label).join(' ')).not.toMatch(/Node| · /)
+    } finally {
+      engine.destroy()
+    }
+  })
+
+  it('fits the pinned storage illustration between the cylinder lid and the title', () => {
+    vi.stubGlobal('Path2D', class Path2D { roundRect() { noop() } })
+    const pack = getThemeIconPacks().find(({ id }) => id === 'c4')!
+    const db = pack.icons.find(({ glyph }) => glyph === 'sql')!
+    const theme = getTheme(pack.id)!
+    const obj = object('orders', {
+      type: 'store', name: 'Orders DB', size: { width: 188, height: 146 },
+      ...selectGenericShapeIcon({}, { name: db.name, iconLightPath: db.iconLight }),
+    })
+    const { engine, render } = engineWith([obj])
+    engine.setShowScenery(false)
+    engine.setSkin(theme.light)
+    const draw = vi.spyOn(theme.canvas2d!.art!, 'icon')
+    try {
+      render()
+      const [, glyph, x, y, size] = draw.mock.calls[0]
+      expect(glyph).toBe('sql')
+      expect(size).toBeGreaterThan(36)
+      expect(x).toBe(94)
+      expect(y - size / 2).toBeGreaterThanOrEqual(15)
+      expect(y + size / 2).toBeLessThan(engine.getObjectTextBounds(obj.id)!.title.y)
+    } finally {
+      draw.mockRestore()
+      engine.destroy()
+    }
+  })
+
+  it('embeds a pinned theme picture and the first usage logo in the SVG without its name', async () => {
+    const web = pack.icons.find(({ glyph }) => glyph === 'web')!
+    const shape = object('service', selectGenericShapeIcon({ technologyUsages: usages }, {
+      name: web.name, iconLightPath: web.iconLight,
+    }))
+    const url = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,Ag==')
+    const fetchLogo = vi.fn(async () => new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } }))
+    try {
+      const icons = await exportIconHrefs([shape], 'light', fetchLogo)
+      expect(fetchLogo).toHaveBeenCalledTimes(1)
+      expect(fetchLogo).toHaveBeenCalledWith(getIconByName('Node.js')!.iconLight)
+      const svg = renderExportSvg({
+        diagramName: 'Details', objects: [shape], groups: [], connections: [], connectionGeoms: [],
+        skin: getTheme('default')!.light,
+      }, { icons, measure: (text) => text.length * 6 })
+      expect(svg.match(/<use href="#ms-icon-/g)).toHaveLength(2)
+      expect(svg).toContain('scale(0.7)')
+      expect(svg).toContain('>App</text>')
+      expect(svg).not.toContain('Node.js')
+    } finally {
+      url.mockRestore()
+    }
+  })
+
+  it('resolves the local reference for images and exports without putting image bytes in the assignment', () => {
+    const url = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL')
+      .mockReturnValueOnce('data:image/png;base64,AA==')
+      .mockReturnValueOnce('data:image/png;base64,AQ==')
+    try {
+      expect(resolveTechnologyIconPath('light', mobile.iconLight)).toBe('data:image/png;base64,AA==')
+      expect(artworkOf(object('api', picked), 'light')?.path).toBe('data:image/png;base64,AA==')
+      expect(resolveTechnologyIconPath('dark', mobile.iconLight)).toBe('data:image/png;base64,AQ==')
+      expect(resolveTechnologyIconPath('light', mobile.iconLight + '-unknown')).toBeUndefined()
+      expect(url).toHaveBeenCalledTimes(2)
+    } finally {
+      url.mockRestore()
+    }
+  })
+})
+
 describe('2D technology icon: catalog artwork for a bare icon name', () => {
+  it.each(['studio', 'maplespire'] as const)('keeps a legacy icon and a missing icon fallback on %s cards', async (id) => {
+    await loadIconCatalog()
+    vi.stubGlobal('Path2D', class {
+      roundRect() { noop() }
+      ellipse = noop
+      moveTo = noop
+      lineTo = noop
+      quadraticCurveTo = noop
+      bezierCurveTo = noop
+      closePath = noop
+    })
+    const { engine, render } = engineWith([
+      object('web', { icon: 'React' }),
+      object('cache', { icon: 'ZZ', position: { x: 250, y: 0 } }),
+    ])
+    engine.setShowScenery(false)
+    engine.setSkin(getTheme(id)!.light)
+    try {
+      render()
+      const image = FakeImage.created.find((img) => img.src === REACT_LIGHT)
+      expect(image).toBeDefined()
+      image!.load()
+      drawImage.mockClear()
+      fillText.mockClear()
+      render()
+      expect(drawImage.mock.calls.some(([img]) => img === image)).toBe(true)
+      expect(fillText).toHaveBeenCalledWith('ZZ', expect.any(Number), expect.any(Number))
+    } finally {
+      engine.destroy()
+    }
+  })
+
   it('draws the catalog logo for an `icon` with no assignment, once the catalog has loaded', async () => {
     expect(REACT_LIGHT).toMatch(/^\/icons\//)
     expect(REACT_DARK).toMatch(/^\/icons\//)
@@ -200,6 +364,31 @@ describe('2D technology icon: catalog artwork for a bare icon name', () => {
     expect(FakeImage.created).toHaveLength(0)
     expect(drawImage).not.toHaveBeenCalled()
     expect(fillText).toHaveBeenCalledWith('N', expect.any(Number), expect.any(Number))
+    engine.destroy()
+  })
+
+  it.each(['light', 'dark'] as const)('keeps the %s Node.js logo when the picker reuses an imported usage', async (theme) => {
+    const usages = seededTechnologyUsages('api', ['Node.js'])
+    const imported = Object.values(usages)[0]
+    const node = getIconByName('Node.js')!
+    const picked = selectTechnologyAsIcon({ technologyUsages: usages }, {
+      ...imported, id: 'picked', catalogRevision: 3,
+      snapshot: { ...imported.snapshot, iconLightPath: node.iconLight, iconDarkPath: node.iconDark },
+    })
+    expect(picked.iconAssignment?.technologyUsageId).toBe(imported.id)
+    const { engine, render } = engineWith([object('api', picked)], theme)
+    render()
+    await loadIconCatalog()
+    render()
+    const path = theme === 'dark' ? node.iconDark : node.iconLight
+    const image = FakeImage.created.find((img) => img.src === path)
+    expect(image).toBeDefined()
+    image!.load()
+    fillText.mockClear()
+    drawImage.mockClear()
+    render()
+    expect(drawImage).toHaveBeenCalledWith(image, expect.any(Number), expect.any(Number), 20, 20)
+    expect(fillText).not.toHaveBeenCalledWith('N', expect.any(Number), expect.any(Number))
     engine.destroy()
   })
 

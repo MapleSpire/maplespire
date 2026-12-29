@@ -1,0 +1,47 @@
+{
+  "dataViewsA": {
+    "connectionsTable": {
+      "columnName": "Nome",
+      "columnSender": "mittente",
+      "columnReceiver": "destinatario",
+      "columnDiagrams": "Nei diagrammi",
+      "columnFlows": "Nei flussi",
+      "unnamedConnection": "Connessione senza nome"
+    },
+    "connectionsView": {
+      "domain": "Dominio",
+      "noDomains": "Nessun dominio in questo modello.",
+      "searchPlaceholder": "Cerca connessioni",
+      "totalConnections": "Totale connessioni"
+    },
+    "dependenciesView": {
+      "domain": "Dominio",
+      "noDomains": "Nessun dominio in questo modello.",
+      "searchPlaceholder": "Cerca dipendenze",
+      "incoming": "Ingresso",
+      "outgoing": "Uscita",
+      "incomingCount": "Ingresso · {{count}}",
+      "outgoingCount": "Uscita · {{count}}",
+      "emptyTitle": "Scegli un oggetto di riferimento",
+      "emptyBody": "Scegli un oggetto o un gruppo per esplorarne le dipendenze",
+      "goToDiagram": "oppure vai a un diagramma",
+      "selectConnection": "Seleziona connessione",
+      "noPeers": "Nessuna dipendenza",
+      "showAll": "Mostra tutti gli {{count}}",
+      "directCount_one": "{{count}} connessione diretta",
+      "directCount_other": "{{count}} connessioni dirette",
+      "lowerCount_one": "{{count}} connessione di livello inferiore",
+      "lowerCount_other": "{{count}} connessioni di livello inferiore",
+      "unknown": "Sconosciuto",
+      "group": "Gruppo",
+      "more": "+{{count}} altre connessioni",
+      "refineWithSearch": "perfeziona con la ricerca"
+    },
+    "focusPicker": {
+      "selectObject": "Seleziona oggetto…",
+      "objectOfFocus": "Oggetto di riferimento",
+      "searchPlaceholder": "Cerca oggetti",
+      "noMatches": "Nessun risultato"
+    }
+  }
+}

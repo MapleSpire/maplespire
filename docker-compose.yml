@@ -63,6 +63,8 @@ services:
     build:
       context: ./server
       dockerfile: Dockerfile
+      # With none, the last stage is built: the backup drill, which never serves.
+      target: runtime
     container_name: maplespire-backend
     environment:
       DATABASE_URL: postgres://maplespire:maplespire@postgres:5432/maplespire

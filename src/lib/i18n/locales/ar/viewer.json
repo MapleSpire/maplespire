@@ -1,0 +1,59 @@
+{
+  "viewer": {
+    "loading": "تحميل العرض المشترك…",
+    "notFound": "لم يعد هذا رابط المشاركة متاحًا.",
+    "loadError": "تعذر تحميل هذا العرض المشترك.",
+    "readOnly": "للقراءة فقط",
+    "detailsTab": "التفاصيل",
+    "flowsTab": "التدفقات",
+    "flowSidebarHint": "تشغيل في وضع القراءة فقط",
+    "showFlows": "إظهار لوحة التدفقات",
+    "showDetails": "إظهار لوحة الخصائص",
+    "switchDiagramAriaLabel": "تبديل المخطط",
+    "sharedDiagramFallback": "المخطط المشترك",
+    "viewMode": "عرض اللوحة",
+    "view2d": "لوحة مسطحة",
+    "view3d": "عرض ثلاثي الأبعاد (اضغط مرة أخرى لإعادة ضبط الكاميرا)",
+    "restricted": {
+      "signInTitle": "تسجيل الدخول لعرض هذا العرض المشترك",
+      "signInBody": "هذا الرابط مقيد. سجل الدخول بحساب يتيح لك فتحه.",
+      "signInButton": "تسجيل الدخول",
+      "noAccessTitle": "لا تملك صلاحية الوصول إلى هذا العرض المشترك",
+      "noAccessBody": "هذا الرابط مقيد لمنظمة معينة أو نطاق بريد إلكتروني لا ينتمي لحسابك."
+    }
+  },
+  "viewerDetails": {
+    "description": "الوصف",
+    "technology": "التقنية",
+    "tags": "الوسوم",
+    "links": "الروابط",
+    "connectionFallback": "اتصال",
+    "flow": "تدفق",
+    "style": "النمط",
+    "unknown": "غير معروف",
+    "groupFallback": "مجموعة",
+    "members": "الأعضاء",
+    "objectCount": "{{count}} عناصر",
+    "diagramOverview": "إعدادات المخطط",
+    "objects": "العناصر",
+    "connections": "الاتصالات",
+    "groups": "المجموعات",
+    "copyEmails_one": "نسخ البريد الإلكتروني",
+    "copyEmails_other": "نسخ {{count}} عنوان بريد إلكتروني",
+    "copyEmails_zero": "نسخ {{count}} عنوان بريد إلكتروني",
+    "copyEmails_two": "نسخ عنوانَي بريد إلكتروني",
+    "copyEmails_few": "نسخ {{count}} عناوين بريد إلكتروني",
+    "copyEmails_many": "نسخ {{count}} عنوان بريد إلكتروني",
+    "emptyState": "اضغط على شكل لعرض تفاصيله"
+  },
+  "viewerFlow": {
+    "selectFlow": "اختر تدفقًا",
+    "playFlow": "تشغيل التدفق",
+    "back": "رجوع",
+    "next": "التالي",
+    "stop": "إيقاف",
+    "noFlows": "لا يحتوي هذا المخطط على أي تدفقات",
+    "stepCounter": "{{current}} / {{total}}",
+    "untitledStep": "بلا عنوان"
+  }
+}

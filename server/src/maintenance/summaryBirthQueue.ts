@@ -402,7 +402,9 @@ export const SUMMARY_BIRTH_NEVER_GIVEN_UP: ReadonlySet<PromotionBlockerCode> = n
  *    know a document of it. In-request, a refusal could only be reported; a
  *    queued birth can wait;
  *  - `claim-coverage-missing`: the row commits with the version, BEFORE the
- *    creation's claims and coverage marker are written.
+ *    creation's claims and coverage marker are written;
+ *  - `witness-moved`: something changed under the promotion, a document admitted
+ *    before its mark included. Its message says to run it again.
  */
 export const SUMMARY_BIRTH_WAITED: ReadonlySet<PromotionBlockerCode> = new Set([
   ...SUMMARY_BIRTH_TRANSIENT_BLOCKERS,
@@ -410,6 +412,7 @@ export const SUMMARY_BIRTH_WAITED: ReadonlySet<PromotionBlockerCode> = new Set([
   'peers-connected',
   'quiesce-unproven',
   'claim-coverage-missing',
+  'witness-moved',
 ])
 
 export type BirthRefusalClass = 'never-give-up' | 'wait' | 'refuse'

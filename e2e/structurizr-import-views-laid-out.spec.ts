@@ -176,12 +176,21 @@ async function activeGeometry(page: Page): Promise<ViewGeometry> {
   })
 }
 
-test('every imported view reopens laid out after a reload, not only the entry view', async ({ page }) => {
+test('the DSL entry view opens laid out immediately and other views keep their layouts after reload', async ({ page }) => {
   test.setTimeout(360_000)
   apiUrl = trackApiOrigin(page)
   await login(page)
   await createLandscape(page, `Import layout ${Date.now()}`)
   await importPret(page)
+
+  // A reload rebuilds the registry index and can hide a broken first open.
+  // The fresh landscape has no populated view before this import.
+  await expect(page.getByTestId('canvas-2d')).toBeVisible({ timeout: 30_000 })
+  const entry = await activeGeometry(page)
+  expect(entry.members, 'landed on a populated DSL view').toBeGreaterThan(1)
+  expect(entry.placed, 'entry placements on first display').toBe(entry.members)
+  expect(entry.distinctPositions, 'entry shapes on distinct spots').toBe(entry.members)
+  expect(entry.sizedGroups).toBe(entry.groups)
 
   // Reloading is only a fair question once the import is durable. With the
   // defect the orphan second documents were refused by the server for good and

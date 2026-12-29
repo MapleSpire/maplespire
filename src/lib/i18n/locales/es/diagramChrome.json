@@ -1,0 +1,131 @@
+{
+  "diagramChrome": {
+    "addShape": {
+      "searchPlaceholder": "Buscar objetos",
+      "searchHint": "Escriba al menos 2 caracteres para buscar. Sus ramas abiertas y posición se restaurarán al limpiar la búsqueda.",
+      "expandHere": "Dibuje sus formas dentro de esta",
+      "noMatches": "No hay objetos que coincidan con su búsqueda",
+      "loading": "Cargando objetos del modelo…",
+      "loadError": "No se pudieron cargar los objetos del modelo.",
+      "retry": "Reintentar",
+      "partialOffline": "Los resultados sin conexión están limitados al conjunto de trabajo actual de este dispositivo.",
+      "completeOffline": "Sin conexión: copia completa de esta versión en la generación {{generation}}, tomada en la fecha {{date}}. Los cambios realizados posteriormente por otros no se muestran.",
+      "completeOfflineOutdated": "Esta copia ya no coincide con los datos del servidor. Se mantiene disponible hasta que sea reemplazada.",
+      "completeOfflineUndated": "Sin conexión: copia completa de esta versión de la generación {{generation}}. Los cambios realizados posteriormente por otros no se muestran.",
+      "expand": "Expandir {{name}}",
+      "collapse": "Colapsar {{name}}",
+      "inDiagram": "en el diagrama",
+      "copySuffix": "{{name}} (copia)",
+      "filter": {
+        "open": "Filtrar objetos del modelo",
+        "type": "Tipo",
+        "scope": "Alcance predeterminado",
+        "technology": "Tecnología",
+        "technologyLoading": "Cargando tecnologías…",
+        "technologyEmpty": "No hay tecnologías seleccionables",
+        "technologyUnavailable": "El catálogo de tecnologías no está disponible",
+        "technologyNoOrg": "Seleccione una organización para filtrar por tecnología",
+        "clear": "Limpiar filtros"
+      },
+      "type": {
+        "group": "Grupo",
+        "system": "Sistema",
+        "actor": "Actor",
+        "app": "Aplicación",
+        "store": "Almacén de datos",
+        "component": "Componente"
+      },
+      "scope": {
+        "internal": "Interno",
+        "external": "Externo",
+        "any": "Cualquiera"
+      },
+      "tooltip": {
+        "alreadyInDiagram": "{{name}} (ya presente en el diagrama)",
+        "dragToAdd": "Arrastrar para agregar {{name}}"
+      },
+      "menu": {
+        "manage": "Gestionar objeto del modelo",
+        "viewDependencies": "Ver dependencias",
+        "duplicate": "Duplicar objeto",
+        "getInsights": "Obtener información detallada"
+      }
+    },
+    "createPalette": {
+      "title": "Crear",
+      "shape": {
+        "system": "Sistema",
+        "actor": "Actor",
+        "group": "Grupo",
+        "app": "Aplicación",
+        "store": "Almacén de datos"
+      },
+      "defaultName": {
+        "group": "Nuevo grupo",
+        "other": "Nuevo {{type}}"
+      }
+    },
+    "transition": {
+      "diagramOfType": "Diagrama de {{type}}"
+    },
+    "toolPill": {
+      "tool": {
+        "select": "Seleccionar (V)",
+        "connection": "Conexión (C)",
+        "pan": "Mover (Espacio)"
+      },
+      "undo": "Deshacer ({{shortcut}})",
+      "redo": "Rehacer ({{shortcut}})",
+      "undoRefused": "No se pudo deshacer el cambio: algún elemento ha cambiado desde entonces o está en otro diagrama también.",
+      "redoRefused": "No se pudo rehacer el cambio: algún elemento ha cambiado desde entonces o está en otro diagrama también.",
+      "search": "Buscar (Ctrl+K)",
+      "draftLabel": "Borrador: {{label}}",
+      "exitDraft": "Salir del borrador (volver al modelo activo)",
+      "reviewChanges": "Revisar cambios del borrador",
+      "changes": "Cambios",
+      "drafts": "Borradores",
+      "themeShop": "Tienda de temas",
+      "settings": "Configuración",
+      "help": "Ayuda",
+      "openShapesPanel": "Abrir panel de formas",
+      "add": "Añadir",
+      "addMenu": {
+        "open": "Crear borrador o diagrama",
+        "title": "Crear",
+        "description": "Inicie un borrador o agregue un diagrama a este panorama.",
+        "draftTitle": "Nuevo borrador",
+        "draftSubtitle": "Explore cambios sin modificar el modelo activo",
+        "draftFormHint": "Ramifique de forma segura desde el modelo activo.",
+        "draftName": "Nombre del borrador",
+        "draftNamePlaceholder": "Por ejemplo: Rediseño de pagos",
+        "createDraft": "Crear borrador",
+        "creatingDraft": "Creando…",
+        "diagramSection": "Nuevo diagrama",
+        "blankTitle": "Diagrama en blanco",
+        "blankSubtitle": "Comience con un lienzo vacío",
+        "blankDefaultName": "Nuevo diagrama de contexto",
+        "importTitle": "Importar diagrama…",
+        "importSubtitle": "Desde Structurizr DSL, JSON y más",
+        "back": "Volver a las opciones de creación",
+        "cancel": "Cancelar"
+      },
+      "viewMode": "Vista de lienzo",
+      "view2d": "Lienzo plano",
+      "view3d": "Vista en perspectiva (haga clic nuevamente para reiniciar la cámara)"
+    },
+    "expandMenu": {
+      "title": "Diagramas relacionados",
+      "noneFound": "No se encontraron diagramas relacionados.",
+      "noMatches": "Ningún diagrama coincide con su búsqueda",
+      "searchPlaceholder": "Buscar diagramas…",
+      "createDiagram": "Crear diagrama",
+      "create": "Crear",
+      "defaultDiagramName": "Diagrama {{name}}",
+      "section": {
+        "detail": "Diagramas detallados",
+        "reference": "Diagramas de referencia",
+        "parent": "Diagrama padre"
+      }
+    }
+  }
+}

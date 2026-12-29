@@ -1,0 +1,409 @@
+{
+  "platform": {
+    "impersonationBanner": {
+      "viewingAs": "以 {{email}} 身份查看——只读",
+      "thisUser": "此用户",
+      "exiting": "正在退出……",
+      "exit": "退出",
+      "exitFailed": "退出模拟模式失败"
+    },
+    "shell": {
+      "title": "平台",
+      "subtitle": "所有组织",
+      "badge": "平台",
+      "footer": "平台管理控制台 · 操作员，跨组织访问",
+      "loadFailed": "无法加载平台控制台",
+      "loadingConsole": "正在加载平台控制台……",
+      "nav": {
+        "overview": "概览",
+        "organizations": "组织",
+        "users": "用户",
+        "technologies": "技术",
+        "settings": "设置",
+        "access": "访问权限",
+        "audit": "审计",
+        "accessDebug": "访问诊断",
+        "referenceIntegrity": "引用完整性",
+        "workspaceRegimes": "工作区模式"
+      },
+      "forbidden": {
+        "title": "需要平台管理员权限",
+        "description": "您已登录，但不是平台管理员。此控制台适用于所有组织——请向现有的平台管理员请求授权以获得访问权限。",
+        "backToApp": "返回应用"
+      },
+      "errorScreen": {
+        "title": "无法加载平台控制台",
+        "retry": "重试"
+      }
+    },
+    "overview": {
+      "title": "概览",
+      "subtitle": "跨组织计数器及实时活动。",
+      "loadFailed": "无法加载概览",
+      "loadImpersonationsFailed": "无法加载模拟会话",
+      "stats": {
+        "organizations": "组织",
+        "users": "用户",
+        "landscapes": "架构全景",
+        "versions": "版本",
+        "liveConnections": "实时连接"
+      },
+      "activeImpersonations": {
+        "title": "活动模拟会话",
+        "subtitle": "所有组织中正在进行的“以其他身份查看”会话。",
+        "viewingAs": "以其他身份查看",
+        "started": "开始时间：{{time}}",
+        "forceStop": "强制停止",
+        "forceStopHint": "强制停止将结束会话记录；目标的模拟 Cookie 将自动失效（最长 60 分钟）。",
+        "empty": {
+          "title": "无活动模拟会话",
+          "description": "通过“用户 → 模拟”启动的会话将显示在此处。"
+        }
+      }
+    },
+    "technologies": {
+      "title": "技术",
+      "subtitle": "管理公共目录，并在发布前审核组织或平台的提交内容。",
+      "governanceBadge": "公共目录治理",
+      "pending": "待审核",
+      "loadFailed": "加载技术审核失败",
+      "loadingMore": "正在加载…",
+      "loadMore": "加载更多",
+      "selectedCount": "已选 {{count}} 项",
+      "selectLoadedReviews": "选择已加载的合格审核项",
+      "selectReview": "选择 {{name}}",
+      "publishSelected": "发布所选项",
+      "clearSelection": "清空",
+      "bulkPublishFailed": "有 {{count}} 项审核无法发布，仍保持选中状态。",
+      "review": "审核",
+      "emptyTitle": "暂无待审核的技术",
+      "emptyDescription": "组织提交的内容将在私有审批通过后在此显示。",
+      "uncategorized": "未分类",
+      "reviewTitle": "审核 {{name}}",
+      "noDescription": "未提供描述。",
+      "category": "类别",
+      "role": "默认角色",
+      "shapes": "推荐形状",
+      "publisher": "发布者",
+      "lightPreview": "浅色预览",
+      "darkPreview": "深色预览",
+      "publishTitle": "作为新技术发布",
+      "publishDescription": "创建新的已批准公共标识，并将提交的私有标识重定向至此。",
+      "publish": "批准并发布",
+      "mergeTitle": "与现有项合并",
+      "mergePlaceholder": "公共技术标识",
+      "merge": "提交合并",
+      "compareFields": "对比字段",
+      "mergeSameTechnology": "技术无法与自身合并。",
+      "mergeComparator": "逐字段合并",
+      "mergeComparatorDescription": "将 {{proposal}} 提案与标准 {{public}} 记录进行对比。此决策将创建一个新的经审计的公共审核项。",
+      "mergeAndCreateRevision": "合并并创建审核项",
+      "field": "字段",
+      "publicValue": "公共值",
+      "proposalValue": "提案值",
+      "decision": "决策",
+      "mergeChoices": {
+        "keep_public": "保留公共项",
+        "take_proposal": "采纳提案",
+        "edit": "编辑"
+      },
+      "mergeFields": {
+        "name": "名称",
+        "description": "描述",
+        "websiteUrl": "网站",
+        "documentationUrl": "文档",
+        "aliases": "别名",
+        "category": "类别",
+        "iconLightPath": "浅色图标",
+        "iconDarkPath": "深色图标",
+        "recommendedShapeTypes": "推荐形状",
+        "defaultRole": "默认角色"
+      },
+      "feedbackTitle": "返回组织页面",
+      "reasonPlaceholder": "说明所需的更改或拒绝原因…",
+      "requestChanges": "请求修改",
+      "reject": "拒绝",
+      "actionFailed": "应用审核决定失败",
+      "catalogTab": "公共目录",
+      "reviewsTab": "审核队列",
+      "catalogSearch": "在公共目录中搜索…",
+      "reviewStatus": "审核状态",
+      "allStatuses": "所有状态",
+      "addPublic": "添加公共技术",
+      "catalogEmpty": "未找到公共技术",
+      "catalogEmptyDescription": "尝试其他搜索或创建公开草稿。",
+      "submitReview": "提交审核",
+      "awaitingReviewer": "等待其他管理员处理",
+      "newRevision": "新版本",
+      "createRevision": "创建修订版",
+      "createDraft": "创建公开草稿",
+      "searchBeforeCreate": "搜索公共目录",
+      "catalogIconHint": "从共享图标目录中选择亮色和暗色图标。",
+      "iconOrgRequiredTitle": "上传需要组织上下文",
+      "iconOrgRequiredDescription": "上传受管理的亮色和暗色图标资源前，请先为本次平台管理员会话选择组织上下文。",
+      "aiDescription": "使用名称及所有非空字段作为上下文。空字段将自动填充；对现有值的建议修改仍需审核。",
+      "aiResearching": "研究中…",
+      "aiOrgRequired": "AI 辅助功能需要平台管理员会话绑定到特定组织。",
+      "aiNotConfiguredDescription": "研究公共技术元数据前，请先为当前组织配置 AI 辅助功能。",
+      "applyAiImprovements": "应用 {{count}} 项建议改进",
+      "aiImprovementHint": "现有值不会被自动覆盖。应用建议更改前请确认此操作。",
+      "matchesFound": "公共目录中可能匹配的条目",
+      "noMatchesFound": "公共目录中没有可能匹配的条目",
+      "otherReviewerRequired": "必须由其他平台管理员做出此项审核决定",
+      "platformPublishDescription": "批准此公开版本并使其可供组织使用。",
+      "columns": {
+        "technology": "技术",
+        "organization": "组织",
+        "guidance": "治理指南",
+        "action": "操作"
+      }
+    },
+    "orgs": {
+      "title": "组织",
+      "subtitle": "平台上的所有组织",
+      "createOrg": "创建组织",
+      "searchPlaceholder": "按名称或标识符搜索…",
+      "loadFailed": "加载组织失败",
+      "loadMoreFailed": "加载更多组织失败",
+      "loadingMore": "正在加载…",
+      "loadMore": "加载更多",
+      "statusActive": "活跃",
+      "statusSuspended": "已暂停",
+      "suspend": "暂停",
+      "unsuspend": "取消暂停",
+      "empty": {
+        "title": "未找到组织",
+        "tryDifferentSearch": "尝试其他搜索条件",
+        "createFirst": "创建首个组织以开始使用"
+      },
+      "columns": {
+        "organization": "组织",
+        "status": "状态",
+        "members": "成员",
+        "created": "创建时间"
+      },
+      "create": {
+        "title": "创建组织",
+        "name": "名称",
+        "slug": "标识符",
+        "slugHint": "仅可使用小写字母、数字和连字符——该标识符将作为 URL 的一部分，后续无法更改。",
+        "slugInvalid": "仅允许使用小写字母、数字和单个连字符。",
+        "slugTaken": "该标识符已被占用，请尝试其他标识符。",
+        "createFailed": "创建组织失败",
+        "creating": "正在创建…",
+        "submit": "创建组织"
+      },
+      "suspendModal": {
+        "suspendTitle": "暂停组织",
+        "unsuspendTitle": "恢复组织",
+        "suspendDescription": "暂停<strong>{{name}}</strong>将立即终止该组织中的所有活跃会话，并阻止所有登录操作，直至恢复。成员将看到“组织已暂停”提示。",
+        "unsuspendDescription": "这将恢复<strong>{{name}}</strong>的访问权限——成员将能够再次登录。",
+        "suspendFailed": "暂停组织失败",
+        "unsuspendFailed": "取消暂停组织失败"
+      }
+    },
+    "users": {
+      "title": "用户",
+      "subtitle": "平台所有组织中的每个用户账户。",
+      "searchPlaceholder": "按姓名或邮箱搜索…",
+      "loadFailed": "加载用户失败",
+      "loadMoreFailed": "加载更多用户失败",
+      "loadingMore": "正在加载…",
+      "loadMore": "加载更多",
+      "startImpersonationFailed": "启动模拟操作失败",
+      "platformAdminBadge": "平台管理员",
+      "statusActive": "活跃",
+      "statusDeactivated": "已停用",
+      "viewAsThisUser": "以该用户身份查看",
+      "starting": "正在启动…",
+      "impersonate": "模拟操作",
+      "deactivate": "停用",
+      "reactivate": "重新激活",
+      "revokePlatformAdmin": "撤销平台管理员权限",
+      "grantPlatformAdmin": "授予平台管理员权限",
+      "empty": {
+        "title": "未找到用户",
+        "tryDifferentSearch": "尝试其他搜索条件",
+        "willAppear": "用户登录后将显示在此处。"
+      },
+      "columns": {
+        "user": "用户",
+        "status": "状态",
+        "organizations": "组织"
+      },
+      "deactivateModal": {
+        "deactivateTitle": "停用用户",
+        "reactivateTitle": "重新激活用户",
+        "deactivateDescription": "停用 <strong>{{email}}</strong> 将使其在所有地方注销，并阻止其登录任何所属组织。",
+        "reactivateDescription": "此操作将恢复 <strong>{{email}}</strong> 的登录访问权限。",
+        "deactivateFailed": "停用用户失败",
+        "reactivateFailed": "重新激活用户失败"
+      },
+      "adminModal": {
+        "grantTitle": "授予平台管理员权限",
+        "revokeTitle": "撤销平台管理员权限",
+        "grantDescription": "<strong>{{email}}</strong> 将获得完整操作权限，包括访问所有组织、所有用户、执行角色扮演以及管理平台级设置。",
+        "revokeDescription": "<strong>{{email}}</strong> 将失去操作权限，但其正常的组织成员身份保持不变。",
+        "grant": "授予",
+        "revoke": "撤销",
+        "grantFailed": "授予平台管理员权限失败",
+        "revokeFailed": "撤销平台管理员权限失败",
+        "lastPlatformAdmin": "这是最后一个平台管理员，请在撤销其权限前授予其他人管理员权限。"
+      }
+    },
+    "access": {
+      "title": "访问权限",
+      "subtitle": "组织管理员权限矩阵，按组织筛选——选择一个组织以查看和编辑其访问权限。",
+      "loadFailed": "组织加载失败",
+      "organization": "组织",
+      "selectOrganization": "选择一个组织……",
+      "suspended": "已暂停",
+      "empty": {
+        "title": "没有组织",
+        "description": "请先在“组织”下创建一个组织。"
+      }
+    },
+    "settings": {
+      "title": "设置",
+      "subtitle": "为每位平台管理员配置全局治理行为。",
+      "loadFailed": "无法加载平台设置",
+      "saveFailed": "无法保存平台设置",
+      "saving": "正在保存…",
+      "activeAdmins": "{{count}} 位活跃平台管理员",
+      "governance": {
+        "title": "治理",
+        "description": "用于平台级审核和审批流程的控制功能。"
+      },
+      "independentReview": {
+        "title": "需要独立技术审核",
+        "description": "启用后，创建或提交公共技术修订的管理员无法对该修订进行批准、拒绝或请求修改。",
+        "soleAdminTitle": "独立审核已绕过",
+        "soleAdminDescription": "目前仅有一位活跃平台管理员，该管理员可自行决定公共技术审核，直到添加另一位活跃管理员为止。",
+        "effectiveTitle": "独立审核已生效",
+        "effectiveDescription": "必须由另一位平台管理员决定由其他管理员创建或提交的公共技术修订。",
+        "disabledTitle": "平台政策允许自我审核",
+        "disabledDescription": "任何平台管理员均可决定公共技术审核，包括其自行创建或提交的内容。"
+      }
+    },
+    "audit": {
+      "title": "审计",
+      "subtitle": "所有组织内的变更及平台级事件",
+      "filterByOrgId": "按组织 ID 筛选…",
+      "filterByAction": "按操作筛选…",
+      "loadFailed": "加载审计日志失败",
+      "loadMoreFailed": "加载更多条目失败",
+      "loadingMore": "正在加载…",
+      "loadMore": "加载更多",
+      "by": "{{who}} 执行",
+      "empty": {
+        "title": "未找到审计条目",
+        "description": "请清除筛选条件，或稍后在有活动后重试。"
+      },
+      "columns": {
+        "when": "时间",
+        "action": "操作",
+        "target": "目标",
+        "actor": "参与者",
+        "org": "组织"
+      }
+    },
+    "debug": {
+      "title": "访问诊断",
+      "subtitle": "检查用户在特定范围内的操作权限及原因——RLS 决策追踪，跨组织。",
+      "user": "用户",
+      "searchPlaceholder": "按姓名或邮箱搜索…",
+      "scopeId": "范围 ID",
+      "scopeIdPlaceholder": "范围 ID（架构全景/版本/领域）…",
+      "running": "运行中…",
+      "run": "运行",
+      "runFailed": "运行访问调试失败",
+      "result": "结果",
+      "edit": "编辑",
+      "view": "查看",
+      "noAccess": "无访问权限",
+      "for": "用于{{email}}",
+      "via": "通过{{via}}",
+      "grantedAtScope": "在范围 {{scopeId}} 授予",
+      "rawResponse": "原始响应"
+    },
+    "referenceIntegrity": {
+      "title": "引用完整性",
+      "description": "指向已不存在目标的跨实体引用。扫描为只读；修复需用户确认，默认为预演模式，且始终限定于单个工作区。",
+      "landscapeId": "架构全景 ID",
+      "versionId": "版本 ID",
+      "allWorkspaces": "所有工作区",
+      "scan": "扫描",
+      "scanFailed": "扫描失败",
+      "repairFailed": "修复失败",
+      "walkDocuments": "同时检查 Automerge 文档",
+      "walkDocumentsHint": "每张架构图生成一个文档——速度较慢，但这是查看组父级、布局键及流程步骤引用的唯一方式。",
+      "walkDocumentsNeedsWorkspace": "需要架构全景和版本：此操作按工作区执行。",
+      "columns": {
+        "severity": "严重性",
+        "reference": "引用",
+        "source": "源代码",
+        "target": "目标"
+      },
+      "severity": {
+        "dangling": "目标不存在",
+        "orphaned": "孤立项",
+        "unreadable": "无法读取",
+        "expected": "设计预期"
+      },
+      "empty": {
+        "title": "未发现悬空引用",
+        "description": "本次扫描可检查的所有引用均已解析。关于未检查的内容，请参阅下方的覆盖说明。"
+      },
+      "coverage": {
+        "title": "本次扫描未检查的内容",
+        "unchecked": "故意未检查：{{kinds}}。皮肤是服务器无法解析的客户端插件，且注释位于其架构图文档内部，因此无法悬空。",
+        "documentsNotWalked": "未遍历 Automerge 文档，因此未检查组父级、布局键及流程步骤引用。",
+        "diagramsSkipped": "因遍历达到上限，未打开{{count}}份架构图文档。",
+        "truncated": "结果因上限被截断，故这些计数为下限值。"
+      },
+      "repair": {
+        "title": "修复",
+        "dryRun": "模拟运行",
+        "apply": "执行{{count}}次修复",
+        "description": "模拟运行仅报告变更内容而不写入数据。应用操作仅针对服务器判定安全的发现项提供。",
+        "needsWorkspace": "修复时须指定架构全景和版本，每次只能修复一个工作区。",
+        "wouldRepair": "将修复{{count}}个问题。",
+        "applied": "已修复{{count}}个问题。",
+        "declinedNoReason": "服务器已拒绝请求"
+      }
+    },
+    "workspaceRegimes": {
+      "title": "工作区模式",
+      "description": "这里列出了各工作区的运行模式（标准模式或企业版摘要模式）及读取模型中的工作区大小。如果工作区超过标准模式实测超出目标值时的规模，系统会建议切换到企业版摘要模式，并列出相应的实测数据。",
+      "thresholdsTitle": "建议阈值及其测量依据",
+      "neverApplied": "系统不会自动执行建议。切换工作区模式会改变客户端启动时接收的数据，因此须由运维人员决定是否切换。所示命令只会生成报告。如需切换模式，请加上 --apply 参数。",
+      "loadFailed": "无法加载工作区模式",
+      "empty": "无工作区",
+      "recommendedCount_one": "{{count}} 个工作区超过阈值",
+      "recommendedCount_other": "{{count}} 个工作区超过阈值",
+      "truncated": "列表已截断，仅显示最大的工作区。",
+      "columns": {
+        "workspace": "工作区",
+        "regime": "模式",
+        "diagrams": "架构图",
+        "objects": "对象",
+        "recommendation": "推荐"
+      },
+      "regime": {
+        "ordinary": "标准",
+        "summary": "企业版（摘要模式）"
+      },
+      "metric": {
+        "diagrams": "架构图",
+        "objects": "对象"
+      },
+      "kind": {
+        "already-summary": "已使用企业版模式",
+        "unmeasured": "尚未测量（缺少读取模型统计数据）",
+        "none": "无——低于所有阈值",
+        "recommend-promotion": "建议切换到企业模式"
+      },
+      "reason": "{{value}} {{metric}} ≥ {{threshold}}"
+    }
+  }
+}

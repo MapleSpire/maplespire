@@ -91,6 +91,25 @@ describe('the record', () => {
     expect((await loadRepointOverrides(store)).map((row) => row.id)).toEqual([rows[0].id])
   })
 
+  it('the places of one diagram are one row, the later place of a shape wins, and deciding an older one drops none', async () => {
+    const store = createMemoryKvStore()
+    const at = (id: string, x: number) => ({ kind: 'object' as const, at: x, id, space: '2d' as const, position: { x, y: 0 }, size: { width: 1, height: 1 } })
+    const row = (revision: number, places: ReturnType<typeof at>[], diagramId = 'd1') => rowsFromFindings(
+      [{ kind: 'diagram', id: diagramId, revision, fields: [], places: { diagramId, diagramName: 'D', places } }], V2)
+    const placesOfRows = async () => (await loadRepointOverrides(store)).map((r) => (r.lateValue as { places: unknown }).places)
+    const [first] = await recordRepointOverrides(store, row(1, [at('a', 1), at('b', 1)]))
+    await recordRepointOverrides(store, row(2, [at('b', 2), at('c', 2)]))
+    expect(await placesOfRows()).toEqual([[at('a', 1), at('b', 2), at('c', 2)]])
+    await recordRepointOverrides(store, row(2, [at('b', 2), at('c', 2)]))
+    expect(await placesOfRows(), 'recorded twice').toEqual([[at('a', 1), at('b', 2), at('c', 2)]])
+    await recordRepointOverrides(store, row(1, [at('c', 1)]))
+    expect(await placesOfRows(), 'an earlier gesture recorded later: the later place stays').toEqual([[at('a', 1), at('b', 2), at('c', 2)]])
+    await decideRepointOverrides(store, [first!.id])
+    expect(await placesOfRows(), 'the row decided on another screen was the older one').toHaveLength(1)
+    await recordRepointOverrides(store, row(3, [at('a', 3)], 'd2'))
+    expect(await placesOfRows(), 'another diagram: a row of its own').toHaveLength(2)
+  })
+
   it('two values of the same field are both kept, whatever their revisions (no row replaces another)', async () => {
     const store = createMemoryKvStore()
     const older = rowsFromFindings([finding(3, [{ field: 'name', mine: 'first', theirs: 'x' }])], V2)

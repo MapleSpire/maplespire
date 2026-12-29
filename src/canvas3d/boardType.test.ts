@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { describe, expect, it } from 'vitest'
-import { boardCaption, connLabelPlate, fitTitle, titleTransform } from './boardType'
+import { boardCaption, fitTitle, titleTransform } from './boardType'
 
 const measure = (value: string, em: number) => Array.from(value).length * em * .5
 it('keeps explicit breaks in cable captions without changing title layout', () => {
@@ -34,17 +34,6 @@ it('wraps long cable captions without losing a word or splitting a grapheme', ()
   expect(label).toContain('\n')
   expect(label.replaceAll('\n', '')).toBe(id)
   expect(label).not.toContain('\n\u0301')
-})
-
-it.each([13, 10.5])('fits the widest line and every row of a %s px caption', size => {
-  const wide = 'Publishes the screening schedule'
-  const first = connLabelPlate(wide, size)
-  const second = connLabelPlate(wide + '\n(weekly)', size)
-  expect(second.w).toBe(first.w)
-  expect(first.h).toBe(size === 13 ? 21 : 17)
-  expect(second.h).toBe(size === 13 ? 37 : 30)
-  expect(connLabelPlate('a\n\n' + wide, size).h).toBe(size === 13 ? 52 : 42)
-  expect(connLabelPlate('a\n' + wide, size)).toEqual(second)
 })
 
 describe('3D name layout', () => {

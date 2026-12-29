@@ -1,0 +1,170 @@
+{
+  "shareExport": {
+    "manage": {
+      "back": "返回",
+      "empty": "暂无分享链接",
+      "pinned": "已固定",
+      "pinnedWithLabel": "已固定 · {{label}}",
+      "latest": "最新版本",
+      "viewCount": "{{count}} 次浏览",
+      "enableLink": "启用链接",
+      "revokeLink": "撤销链接",
+      "editSettings": "编辑链接设置",
+      "noPermission": "您无权修改此链接。",
+      "somethingWentWrong": "发生错误"
+    },
+    "embedGrid": {
+      "title": "嵌入到",
+      "embedInTarget": "嵌入到{{name}}",
+      "previewAriaLabel": "只读嵌入式架构图预览"
+    },
+    "embedInstructions": {
+      "liveReadOnly": "实时且只读",
+      "embedLink": "嵌入链接",
+      "copy": "复制",
+      "copied": "已复制！",
+      "copyIframeSnippet": "复制 iframe 代码片段",
+      "iframeSnippetCopied": "iframe 代码片段已复制！"
+    },
+    "embedTargets": {
+      "confluence": {
+        "tagline": "Atlassian 页面",
+        "step1": "编辑 Confluence 页面",
+        "step2": "输入 /iframe（或添加 Iframe 宏）",
+        "step3": "粘贴嵌入链接并更新"
+      },
+      "notion": {
+        "tagline": "文档与维基",
+        "step1": "打开您的 Notion 页面",
+        "step2": "粘贴链接，然后选择“创建嵌入”",
+        "step3": "拖动以调整架构图块大小"
+      },
+      "miro": {
+        "tagline": "白板",
+        "step1": "在画布上打开“应用”面板",
+        "step2": "添加 Iframe/Embed 应用",
+        "step3": "粘贴嵌入链接以插入"
+      },
+      "sharepoint": {
+        "tagline": "Microsoft 365",
+        "step1": "编辑 SharePoint 页面",
+        "step2": "添加“嵌入”Web 部件",
+        "step3": "粘贴 iframe 代码片段并发布"
+      },
+      "iframe": {
+        "tagline": "任何支持 iframe 的地方",
+        "step1": "复制下方的 iframe 代码片段",
+        "step2": "粘贴到支持 HTML 或 iframe 的页面",
+        "step3": "根据需要调整宽高"
+      }
+    },
+    "exportView": {
+      "types": {
+        "json": {
+          "blurb": "您的完整模型——包含对象、连接、流程、标签和领域，以及所有详细元数据"
+        },
+        "pdf": {
+          "blurb": "用于与利益相关者分享的格式化摘要文档"
+        },
+        "markdown": {
+          "blurb": "Markdown 格式摘要——可直接放入维基或代码库"
+        },
+        "html": {
+          "blurb": "独立的 HTML 摘要页面"
+        },
+        "llms": {
+          "blurb": "专为大型语言模型设计的纯文本结构化摘要"
+        },
+        "csv": {
+          "blurb": "您的模型对象或连接的电子表格"
+        },
+        "structurizr": {
+          "blurb": "Structurizr DSL 工作区——包含模型与结构视图，可在此处或 Structurizr 中重新导入"
+        },
+        "structurizrJson": {
+          "blurb": "Structurizr workspace.json——包含相同模型及布局信息（与 DSL 不同），确保架构图按绘制方式排列"
+        },
+        "mermaid": {
+          "blurb": "Mermaid C4 架构图——可粘贴至文档、维基或 mermaid.live"
+        },
+        "svg": {
+          "blurb": "当前架构图的可缩放矢量图像"
+        },
+        "png": {
+          "blurb": "当前架构图的高分辨率位图"
+        }
+      },
+      "groups": {
+        "fullModel": "完整模型",
+        "summary": "摘要",
+        "data": "数据",
+        "code": "代码",
+        "image": "图像"
+      },
+      "labels": {
+        "scope": "范围",
+        "landscape": "架构全景",
+        "diagram": "架构图",
+        "domain": "领域",
+        "modelObject": "模型对象",
+        "orientation": "方向设置",
+        "portrait": "纵向",
+        "landscapeOrientation": "横向",
+        "diagramImage": "架构图图像",
+        "none": "无",
+        "include": "包含",
+        "contents": "内容",
+        "modelObjects": "模型对象",
+        "connections": "连接",
+        "theme": "主题",
+        "legend": "图例",
+        "separateFile": "独立文件",
+        "inImage": "嵌入图像",
+        "resolution": "分辨率",
+        "resolutionStandard": "1× · 标准",
+        "resolutionRetina": "2× · 视网膜",
+        "resolutionPrint": "3× · 打印",
+        "view": "视图",
+        "view2d": "2D 板图",
+        "view3d": "3D 视图"
+      },
+      "unknown": "未知",
+      "currentDiagram": "当前",
+      "scopeLabel": {
+        "landscape": "整个架构全景",
+        "domain": "“{{name}}”领域",
+        "object": "“{{name}}”对象",
+        "diagram": "“{{name}}”架构图"
+      },
+      "included": {
+        "imageBlocked": "请先打开架构图——图像导出仅捕获当前编辑的架构图。",
+        "thisDiagram": "此架构图",
+        "wholeLandscape": "整个架构全景",
+        "namedDiagram": "“{{name}}”架构图",
+        "json": "{{scope}}：领域、流程、模型连接、模型对象、组及标签——包含所有元数据字段。",
+        "structurizr": "{{scope}} 作为 Structurizr DSL 工作区：模型元素、关系及结构视图。",
+        "structurizrJson": "{{scope}} 作为 Structurizr workspace.json：模型元素、关系、视图——以及每个形状在各视图中的位置（DSL 无法表达）。",
+        "mermaidDiagram": "“{{name}}”架构图以 Mermaid C4 格式呈现，保持其原有层级。",
+        "mermaidLandscape": "整个架构全景以单一 Mermaid C4 上下文图形式呈现，包含系统边界。",
+        "summary": "{{scope}} 中的模型对象、连接、流程及标签。{{diagramNote}}",
+        "summaryDiagramNote": " “{{name}}”架构图已绘制至文档中。",
+        "csvConnections": "每行代表一个连接：发送方与接收方、方向、状态、技术类型及描述。",
+        "csvObjects": "每行代表一个对象：名称、类型、状态、标签、技术及链接。不包含连接和流程。",
+        "svg": "“{{name}}”架构图以可缩放矢量格式呈现，采用{{theme}}主题。",
+        "png": "“{{name}}”架构图采用{{theme}}主题，分辨率为{{scale}}×。",
+        "png3d": "“{{name}}”的实时 3D 板图，保持原样，分辨率为{{scale}}×。",
+        "legendSeparate": "其形状和连接的图例将作为第二个文件下载。",
+        "legendEmbedded": "其形状和连接的图例将嵌入图像中。"
+      },
+      "downloaded": "已下载",
+      "modelIncomplete": "目前无法读取整个架构全景——架构图中使用的{{objects}}个对象和{{connections}}条连接缺失。在加载完成前，架构全景格式不可用；请重新连接或刷新页面，或仅导出当前架构图。",
+      "notes": "导出内容无法准确描述",
+      "preparing": "准备中…",
+      "downloadType": "下载{{label}}",
+      "errors": {
+        "readModel": "无法读取模型。请重试。",
+        "exportFailed": "导出失败"
+      }
+    }
+  }
+}

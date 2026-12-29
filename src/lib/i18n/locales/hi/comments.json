@@ -1,0 +1,60 @@
+{
+  "comments": {
+    "type": {
+      "question": "प्रश्न",
+      "inaccuracy": "असंगति",
+      "idea": "विचार"
+    },
+    "toolbar": {
+      "aiAssist": "AI सहायता",
+      "movePan": "स्थानांतरित करें / पैन करें",
+      "autoLayout": "स्वचालित लेआउट",
+      "clickToAddComment": "कैनवास पर क्लिक करें टिप्पणी जोड़ने के लिए",
+      "addComment": "टिप्पणी जोड़ें",
+      "diagramHistory": "डायग्राम का इतिहास",
+      "addShapes": "आकृतियाँ जोड़ें"
+    },
+    "composer": {
+      "askQuestion": "प्रश्न पूछें",
+      "markAsInaccurate": "असंगत चिह्नित करें",
+      "addIdea": "विचार जोड़ें",
+      "placeholder": "अपनी टिप्पणी लिखें…"
+    },
+    "author": {
+      "you": "आप",
+      "unknown": "अज्ञात लेखक"
+    },
+    "detail": {
+      "pin": "पिन करें",
+      "unpin": "पिन हटाएँ",
+      "resolve": "समाधान करें",
+      "unresolve": "समाधान रद्द करें",
+      "edit": "बदलाव करें",
+      "delete": "मिटाएँ",
+      "replyPlaceholder": "जवाब दें…"
+    },
+    "dropdown": {
+      "title": "टिप्पणियाँ",
+      "tabYours": "आपकी टिप्पणियाँ",
+      "tabMentions": "उल्लेख",
+      "tabAll": "सभी",
+      "empty": "अभी कोई टिप्पणी नहीं है",
+      "resolvedComments": "समाधानित टिप्पणियाँ ({{count}})",
+      "viewAll": "सभी टिप्पणियाँ देखें",
+      "noText": "कोई टेक्स्ट नहीं"
+    },
+    "panel": {
+      "filterAll": "सभी",
+      "filterUnresolved": "असुलझी हुई",
+      "filterResolved": "समाधानित",
+      "emptyAll": "अभी कोई टिप्पणी नहीं है",
+      "emptyUnresolved": "कोई असुलझी हुई टिप्पणी नहीं है",
+      "emptyResolved": "कोई समाधानित टिप्पणी नहीं है",
+      "pinned": "पिन किया गया",
+      "justNow": "अभी",
+      "minutesAgo": "{{count}} मिनट पहले",
+      "hoursAgo": "{{count}} घंटे पहले",
+      "daysAgo": "{{count}} दिन पहले"
+    }
+  }
+}

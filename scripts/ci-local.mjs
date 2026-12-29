@@ -218,12 +218,10 @@ function startServices() {
       '--health-cmd', `pg_isready -U maplespire -d ${DB_NAME}`,
       '--health-interval', '3s', '--health-timeout', '5s', '--health-retries', '10',
       'postgres:16-alpine',
-      // Eight workers share this one cluster, and the suites that start real
-      // servers open several pools each. On 2026-12-26 a full run met the
-      // default ceiling of 100: 25 connections refused with "too many clients
-      // already" in 55 s, five server files red, none of them at fault. Only a
-      // restart can change this setting, so a container that already exists
-      // keeps its old ceiling until `--down`.
+      // All the server suite's workers (server/vitest.config.ts: 12 from 12
+      // cores up) share this one cluster, and the suites that start real servers
+      // open several pools each. Leave room for concurrent connections.
+      // An existing container retains its old ceiling until `--down`.
       '-c', 'max_connections=300',
     ], { capture: true })
   }

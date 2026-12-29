@@ -1,0 +1,55 @@
+{
+  "common": {
+    "cancel": "취소",
+    "confirm": "확인",
+    "back": "뒤로",
+    "save": "저장",
+    "close": "닫기",
+    "delete": "삭제",
+    "loading": "불러오는 중…",
+    "technologyFilter": {
+      "searchLabel": "기술 카탈로그 검색",
+      "searchPlaceholder": "기술 검색",
+      "selected": "선택됨",
+      "catalogOffline": "오프라인 카탈로그 캐시",
+      "noOrganization": "기술로 필터링할 조직을 선택하세요",
+      "loading": "기술 로딩 중…",
+      "unavailable": "기술 카탈로그를 사용할 수 없습니다",
+      "noResults": "선택할 수 있는 기술이 없습니다",
+      "shortQuery": "최소 3 자 이상 입력하거나 엔터를 눌러 검색하세요",
+      "resultsLimited": "처음 {{count}} 개만 표시됩니다. 더 많은 결과를 찾기 위해 검색을 세분화하세요",
+      "moreSelected": "{{count}}개 더 선택됨"
+    }
+  },
+  "language": {
+    "label": "언어",
+    "switchTo": "언어 변경"
+  },
+  "appearance": {
+    "label": "모양",
+    "light": "라이트",
+    "dark": "다크",
+    "system": "시스템"
+  },
+  "account": {
+    "menu": "계정 메뉴",
+    "signIn": "로그인",
+    "signInSubtitle": "조직에 접근하기",
+    "signInTooltip": "로그인",
+    "signOut": "로그아웃",
+    "signOutFailed": "로그아웃에 실패했습니다. 연결 상태를 확인한 후 다시 시도하세요",
+    "settings": "계정 설정",
+    "organization": "조직",
+    "organizations": "조직",
+    "searchOrganizations": "조직 검색",
+    "noOrganizationMatch": "해당 조직이 없습니다",
+    "suspended": "정지됨",
+    "newOrg": "새 조직",
+    "orgAdmin": "조직 관리",
+    "platformAdmin": "플랫폼 관리",
+    "platformAdminBadge": "플랫폼 관리자",
+    "terms": "이용약관",
+    "privacy": "개인정보 처리방침",
+    "switching": "전환 중…"
+  }
+}

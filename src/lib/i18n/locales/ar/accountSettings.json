@@ -1,0 +1,35 @@
+{
+  "accountSettings": {
+    "email": "البريد الإلكتروني",
+    "firstName": "الاسم الأول",
+    "lastName": "اسم العائلة",
+    "profileSaved": "تم حفظ الملف الشخصي",
+    "saving": "جارٍ الحفظ…",
+    "apiTokens": {
+      "title": "رموز الوصول إلى واجهة API",
+      "description": "رموز وصول من نوع Bearer لوكلاء الذكاء الاصطناعي. اربط Claude Code وغيره من الأدوات بخادم MCP على العنوان التالي",
+      "copyNowWarning": "انسخ الرمز الآن. لن يظهر مرة أخرى.",
+      "copyToken": "نسخ الرمز",
+      "copied": "تم النسخ.",
+      "namePlaceholder": "اسم الرمز (مثال: claude-code-laptop).",
+      "creating": "جارٍ الإنشاء…",
+      "create": "إنشاء",
+      "createdOn": "{{prefix}} · تاريخ الإنشاء {{date}}",
+      "lastUsedOn": " · آخر استخدام {{date}}",
+      "neverUsed": " · لم يُستخدم بعد",
+      "revokeToken": "إبطال الرمز",
+      "noTokensYet": "لا توجد رموز وصول بعد."
+    },
+    "newOrg": {
+      "description": "ستحصل المؤسسة الجديدة على مشهد خاص بها ومخطط فارغ، وستصبح أنت مسؤولها.",
+      "name": "الاسم",
+      "creating": "جارٍ الإنشاء…",
+      "create": "إنشاء مؤسسة"
+    },
+    "errors": {
+      "loadTokens": "تعذر تحميل الرموز",
+      "createToken": "تعذر إنشاء الرمز",
+      "revokeToken": "تعذر إبطال الرمز"
+    }
+  }
+}

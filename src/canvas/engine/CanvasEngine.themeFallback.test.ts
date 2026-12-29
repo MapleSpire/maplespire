@@ -22,9 +22,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SkinConfig } from '../../skins/types'
 import { c4Skin } from '../../themes/c4/light'
-import { defaultSkinDark } from '../../themes/default/dark'
 import { defaultSkin } from '../../themes/default/light'
-import { addTheme, deleteTheme } from '../../themes/registry'
+import { addTheme, DEFAULT_THEME, deleteTheme } from '../../themes/registry'
 import { CanvasEngine } from './CanvasEngine'
 
 const noop = () => undefined
@@ -79,16 +78,16 @@ afterEach(() => {
 
 describe('the default theme after a community theme failed', () => {
   it('is the one of the application mode', () => {
-    expect(skinOf(engineWhoseThemeFailed('dark'))).toBe(defaultSkinDark)
-    expect(skinOf(engineWhoseThemeFailed('light'))).toBe(defaultSkin)
+    expect(skinOf(engineWhoseThemeFailed('dark'))).toBe(DEFAULT_THEME.dark)
+    expect(skinOf(engineWhoseThemeFailed('light'))).toBe(DEFAULT_THEME.light)
   })
 
   it('follows a later change of mode', () => {
     const engine = engineWhoseThemeFailed('light')
     engine.setResolvedTheme('dark')
-    expect(skinOf(engine)).toBe(defaultSkinDark)
+    expect(skinOf(engine)).toBe(DEFAULT_THEME.dark)
     engine.setResolvedTheme('light')
-    expect(skinOf(engine)).toBe(defaultSkin)
+    expect(skinOf(engine)).toBe(DEFAULT_THEME.light)
   })
 
   it('is explained once, even when the theme failed before anyone listened', () => {
@@ -100,7 +99,7 @@ describe('the default theme after a community theme failed', () => {
     engine.setThemeNoticeHandler(said)
     expect(said).toHaveBeenCalledTimes(1)
     engine.setResolvedTheme('dark')
-    expect(skinOf(engine)).toBe(defaultSkinDark)
+    expect(skinOf(engine)).toBe(DEFAULT_THEME.dark)
   })
 
   it('leaves alone a theme chosen since', () => {

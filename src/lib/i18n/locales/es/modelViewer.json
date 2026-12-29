@@ -1,0 +1,105 @@
+{
+  "modelViewer": {
+    "breadcrumb": {
+      "root": "Panorama",
+      "level": {
+        "context": "Contexto",
+        "container": "Contenedor",
+        "component": "Componente"
+      },
+      "objects": "Objetos",
+      "connections": "Conexiones"
+    },
+    "searchPlaceholder": "Buscar objetos",
+    "filterDomain": "Dominio",
+    "boundary": {
+      "back": "Volver",
+      "backTo": "Volver a {{level}}"
+    },
+    "tile": {
+      "openLower": "Abrir nivel inferior",
+      "external": "ext"
+    },
+    "zoom": {
+      "in": "Acercar",
+      "out": "Alejar",
+      "fit": "Ajustar a la vista"
+    },
+    "view": {
+      "button": "Vista",
+      "connections": "Conexiones",
+      "routing": "Enrutamiento",
+      "routingCurved": "Curvo",
+      "routingOrthogonal": "En ángulo recto",
+      "routingStraight": "Directo",
+      "layout": "Diseño",
+      "density": "Densidad",
+      "densityComfortable": "Espacioso",
+      "densityCompact": "Compacto",
+      "descriptions": "Descripciones",
+      "on": "Activado",
+      "off": "Desactivado",
+      "emptyObjects": "Objetos vacíos",
+      "show": "Mostrar",
+      "hide": "Ocultar",
+      "motion": "Movimiento",
+      "zoomSpeed": "Velocidad de zoom"
+    },
+    "mode": {
+      "flat": "2D",
+      "board": "3D"
+    },
+    "panel": {
+      "objectTitle": "Objeto",
+      "connectionTitle": "Conexión",
+      "viewOnly": "Solo lectura",
+      "tabDetails": "Detalles",
+      "tabConnections": "Conexiones · {{count}}",
+      "type": "Tipo",
+      "scope": "Alcance predeterminado",
+      "status": "Estado",
+      "belongsTo": "Pertenencia",
+      "domain": "Dominio",
+      "noDomain": "Sin dominio",
+      "connectionsRow": "Conexiones",
+      "connectionsCount": "{{count}} conexiones",
+      "inDiagramsRow": "En diagramas",
+      "diagramsCount": "{{count}} diagramas",
+      "technology": "Tecnología",
+      "tags": "Etiquetas",
+      "links": "Enlaces",
+      "openLower": "Abrir nivel inferior",
+      "editInModelObjects": "Abrir en Objetos del modelo para editar",
+      "editInConnections": "Abrir en Conexiones del modelo para editar",
+      "outgoing": "Objetos salientes · {{count}}",
+      "incoming": "Objetos entrantes · {{count}}",
+      "noConnections": "Sin conexiones",
+      "flow": "Flujo",
+      "direct": "Conexión directa",
+      "directMany": "Conexiones directas · {{count}}",
+      "directFallback": "Relación directa a este nivel.",
+      "lower": "Conexiones inferiores",
+      "lowerCount": "Conexiones inferiores · {{count}}",
+      "noLower": "Sin conexiones inferiores — este es el nivel más profundo.",
+      "lowerTruncated": "Subárboles grandes — este resumen puede estar incompleto.",
+      "inDiagrams": "En los diagramas · {{count}}",
+      "notInDiagrams": "Aún no se muestra en ningún diagrama."
+    },
+    "footer": {
+      "objects": "Objetos",
+      "connections": "Conexiones",
+      "level": "Nivel"
+    },
+    "window": {
+      "loadMore": "Cargar ventana siguiente",
+      "loadingMore": "Cargando…",
+      "objectsLimited": "Se están mostrando {{visible}} de {{total}} objetos. Busque o filtre para refinar.",
+      "connectionsLimited": "Las conexiones visibles están limitadas para garantizar el rendimiento del renderizador. Refine el nivel para ver más.",
+      "offlinePartial": "Solo conjunto de trabajo sin conexión. Haga que esta versión esté disponible sin conexión para obtener resultados completos."
+    },
+    "empty": {
+      "title": "Aún no hay nada que explorar",
+      "body": "Este panorama no tiene objetos. Agréguelos al modelo de objetos o dibújelos en un diagrama."
+    }
+  }
+}

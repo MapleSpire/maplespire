@@ -27,6 +27,7 @@
 
 import type { C4Object } from '../../types'
 import { ICON_TAG_PREFIX } from '../structurizr/mapper'
+import { resolveTechnologyIconPath } from '../technologies/iconPath'
 import { orderedTechnologyUsages } from '../technologyUsage'
 
 export interface ShapeArtwork {
@@ -53,10 +54,8 @@ export function artworkOf(o: C4Object, scheme: ArtworkScheme = 'light'): ShapeAr
   const fromTechnology = orderedTechnologyUsages(o.technologyUsages, o.technologyUsageOrder)[0]?.snapshot
   const label = explicit?.displayName || fromTechnology?.name || o.icon
   const preferred = (source?: { iconLightPath?: string; iconDarkPath?: string }) =>
-    scheme === 'dark'
-      ? source?.iconDarkPath || source?.iconLightPath
-      : source?.iconLightPath || source?.iconDarkPath
-  const path = preferred(explicit) || preferred(fromTechnology)
+    resolveTechnologyIconPath(scheme, source?.iconLightPath || undefined, source?.iconDarkPath || undefined)
+  const path = explicit?.iconLightPath || explicit?.iconDarkPath ? preferred(explicit) : preferred(fromTechnology)
   if (!label || !path) return null
   const slug = label
     .toLowerCase()

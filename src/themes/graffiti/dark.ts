@@ -16,13 +16,13 @@ import type { SkinConfig } from '../../skins/types'
 import { GRAFFITI_ANIM } from './light'
 
 /**
- * Dark variant of "Street Sketch" — a night blackbook. Inverts the black-ink-on-
+ * Dark variant of "Sketch" — a night blackbook. Inverts the black-ink-on-
  * white-paper look to cream/white chalk on a dark concrete wall, keeping the
  * thick, hand-drawn, monochrome energy of the original.
  */
 export const graffitiSkinDark: SkinConfig = {
   id: 'graffiti',
-  name: 'Street Sketch',
+  name: 'Sketch',
   description: 'A raw graffiti sketchbook style with thick uneven borders, pure black and white, and hand-drawn energy.',
   rarity: 'rare',
   appearance: 'dark',

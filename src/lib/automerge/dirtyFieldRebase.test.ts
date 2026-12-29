@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { describe, expect, it } from 'vitest'
-import { advanceEditBase, planFieldScopedWrite, rebaseDirtyOverRemote, SupersededValues } from './dirtyFieldRebase'
+import { advanceEditBase, mergeCollection, planFieldScopedWrite, rebaseDirtyOverRemote, SupersededValues } from './dirtyFieldRebase'
 
 type E = { id: string; name: string; description: string; position?: { x: number; y: number }; icon?: string }
 
@@ -238,5 +238,24 @@ describe('advanceEditBase', () => {
     const added: E = { ...base, description: 'x' }
     expect(advanceEditBase(local, b, { ...base, icon: 'cloud' }).icon).toBe('db')
     expect('icon' in advanceEditBase({ ...base, icon: 'new' }, base, { ...added, icon: 'r' })).toBe(false)
+  })
+})
+
+describe('mergeCollection', () => {
+  it.each([
+    ['both add', ['a', 'mine'], ['a'], ['a', 'hers'], ['a', 'hers', 'mine']],
+    ['both add the same', ['a', 'x'], ['a'], ['a', 'x'], ['a', 'x']],
+    ['each removes one', ['b', 'c'], ['a', 'b', 'c'], ['a', 'b'], ['b']],
+    ['reordered here, added there', ['b', 'a'], ['a', 'b'], ['a', 'b', 'c'], ['b', 'a', 'c']],
+    ['objects', [{ id: 1 }, { id: 2 }], [{ id: 1 }], [{ id: 1 }, { id: 3 }], [{ id: 1 }, { id: 3 }, { id: 2 }]],
+    ['records', { a: 1, mine: 1 }, { a: 1, gone: 1 }, { a: 2, gone: 1, hers: 1 }, { a: 2, hers: 1, mine: 1 }],
+    ['not collections', 'mine', 'was', 'hers', 'mine'],
+    ['the first of each', ['mine'], undefined, ['hers'], ['hers', 'mine']],
+    ['the first of each, records', { mine: 1 }, undefined, { hers: 1 }, { hers: 1, mine: 1 }],
+    ['cleared here, added there', undefined, ['a'], ['a', 'hers'], ['hers']],
+    ['cleared here', undefined, { a: 1 }, { a: 1 }, undefined],
+    ['a text without base', 'mine', undefined, 'hers', 'mine'],
+  ])('%s', (_, local, base, remote, expected) => {
+    expect(mergeCollection(local, base, remote)).toEqual(expected)
   })
 })

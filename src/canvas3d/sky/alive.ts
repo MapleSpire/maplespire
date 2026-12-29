@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import * as THREE from 'three'
-import { finishes, finishNames, lamps, type SkyTheme } from './paints'
+import { finish, finishNames, lamps, palettes, type Finish, type SkyTheme } from './paints'
 
 /**
  * The one material of the district. Every window, roof and tree remembers
@@ -76,7 +76,7 @@ void movePiece(inout vec3 p, inout vec3 n) {
   vec2 away = (pivot.xz + node.xz - uCursor.xy) / uBoard.w;
   if (uCursor.z > 0.0 && tall > 0.02) near = exp(-dot(away, away) * 0.62) * uCursor.z;
   // The glass core neither grows nor rises: it would close over its windows.
-  float still = max(roof, float(int(aMeta.x + 0.5) == ${finishNames.indexOf('glass')}));
+  float still = max(roof, float(int(aMeta.x + 0.5) == ${finish.glass}));
   float size = max(e, 0.0) * (1.0 + near * 0.1 * (1.0 - still));
   if (aMeta.z > 0.5) {
     float inside = 1.0 - smoothstep(uPulse.x - 1.5, uPulse.x, reach);
@@ -151,7 +151,7 @@ export function createAlive() {
         vSeed = aPiece.w;
         vStrength = aMeta.y > 0.5 ? nodeData(1).x : 1.0;
         vHover = aMeta.y > 0.5 ? nodeData(0).w : 0.0;
-        vGround = float(pieceFinish == ${finishNames.indexOf('ground')});
+        vGround = float(pieceFinish == ${finish.ground});
         vec3 piecePlace = (modelMatrix * vec4(transformed, 1.0)).xyz;
         vPlace = vec3((piecePlace.xz - uBoard.xy) / uBoard.z, piecePlace.y / (piecePlace.y < 0.0 ? uBoard.z : uBoard.w)).xzy;`)
   }
@@ -203,12 +203,13 @@ export function createAlive() {
    * change of theme can rebuild the board twice; the second time the board
    * keeps what it wore before the first. */
   let worn: SkyTheme | null = null
-  function wear(theme: SkyTheme, own: Partial<Record<keyof typeof finishes, string>> = {}) {
+  function wear(theme: SkyTheme, own: Partial<Record<Finish, string>> = {}) {
     const { uTo, uGridTo } = shared
     if (theme !== worn) settle()
-    finishNames.forEach((name, i) => uTo.value[i].set(own[name] ?? finishes[name][theme]))
-    uGridTo.value.set(own.grid ?? finishes.grid[theme])
-    shared.uQuiet.value.set(own.ground ?? finishes.ground[theme])
+    const { finishes } = palettes[theme]
+    finishNames.forEach((name, i) => uTo.value[i].set(own[name] ?? finishes[name]))
+    uGridTo.value.set(own.grid ?? finishes.grid)
+    shared.uQuiet.value.set(own.ground ?? finishes.ground)
     if (worn === null) settle()
     const before = worn
     worn = theme

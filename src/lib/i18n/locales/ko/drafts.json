@@ -1,0 +1,107 @@
+{
+  "drafts": {
+    "status": {
+      "active": "진행 중",
+      "merged": "병합됨",
+      "discarded": "삭제됨",
+      "archived": "보관됨",
+      "preparing": "준비 중…",
+      "copyFailed": "복사 실패"
+    },
+    "collection": {
+      "object": "객체",
+      "connection": "연결",
+      "group": "그룹",
+      "domain": "도메인",
+      "tag": "태그",
+      "decisionRecord": "결정 사항",
+      "diagram": "다이어그램",
+      "layout": "레이아웃",
+      "route": "경로",
+      "flow": "흐름"
+    },
+    "conflict": {
+      "updateUpdate": "양측 수정됨",
+      "updateDelete": "여기 수정됨, 라이브 모델에서 삭제됨",
+      "deleteUpdate": "여기 삭제됨, 라이브 모델에서 수정됨",
+      "unresolved": "비교 불가 (상류 읽기 오류)"
+    },
+    "tabs": {
+      "all": "전체 {{count}}",
+      "created": "생성됨",
+      "updated": "수정됨",
+      "deleted": "삭제됨"
+    },
+    "pill": {
+      "added": "추가됨",
+      "edited": "수정됨",
+      "removed": "제거됨"
+    },
+    "changes": {
+      "title": "변경 사항",
+      "recompute": "변경 사항 재계산",
+      "model": "모델",
+      "diagrams": "다이어그램",
+      "conflicts": "충돌",
+      "empty": "아직 변경 사항이 없습니다. 초안을 수정하여 확인하세요.",
+      "loading": "변경 사항 로딩 중…",
+      "reviewConflicts": "충돌 검토",
+      "reviewAndMerge": "검토 및 병합",
+      "showOnCanvas": "캔버스에 표시",
+      "conflictBadge": "충돌"
+    },
+    "table": {
+      "current": "현재",
+      "draftName": "초안 이름",
+      "draftNamePlaceholder": "예: 결제 시스템 재설계",
+      "creating": "만드는 중…",
+      "createDraft": "초안 만들기",
+      "draft": "초안",
+      "branchedFrom": "{{parent}}에서 분기됨",
+      "status": "상태",
+      "created": "생성됨",
+      "changes": "변경 사항",
+      "conflicts": "충돌",
+      "openDraft": "초안 열기",
+      "archiveDraft": "초안 보관",
+      "archive": "보관",
+      "restoreDraft": "초안 복원",
+      "restore": "복원",
+      "changesCount": "변경 사항 · {{count}}",
+      "searchPlaceholder": "초안 검색",
+      "newDraft": "새 초안",
+      "footerLabel": "초안",
+      "colDraft": "초안",
+      "colStatus": "상태",
+      "colCreated": "생성일",
+      "loading": "초안 로딩 중…",
+      "empty": "아직 초안이 없습니다. 미래의 변경 사항을 격리하여 확인하기 위해 하나 만드세요.",
+      "deepDraft": "전체 복사본 (깊은 초안)",
+      "deepDraftHint": "라이브 버전의 이후 수정과 무관합니다. 백그라운드에서 준비 중이며, 준비가 되면 자동으로 열립니다.",
+      "preparingNotice": "\"{{label}}\"이 준비 중입니다. 준비가 되면 이 목록에서 열립니다. 계속 작업할 수 있습니다."
+    },
+    "merge": {
+      "title": "변경 사항 병합",
+      "currentModel": "현재 모델",
+      "live": "현재 버전",
+      "updatedModel": "업데이트된 모델",
+      "blocked": "차단됨",
+      "conflictsResolveEach": "충돌 발생: 각각 해결하여 병합하세요",
+      "keepMine": "내 값 유지",
+      "keepLive": "현재 값 유지",
+      "mineValue": "내 값: {{value}}",
+      "liveValue": "현재 값: {{value}}",
+      "cannotResolveHere": "\"{{reason}}\" — 여기서는 해결할 수 없습니다",
+      "noChangesToMerge": "병합할 변경 사항이 없습니다",
+      "someConflictsCannotAutoResolve": "일부 충돌은 자동으로 해결되지 않습니다. 초안에서 수정한 후 병합하세요",
+      "chooseForEachConflict": "각 충돌에 대해 ‘내 값 유지’ 또는 ‘현재 값 유지’를 선택하세요. 남은 충돌은 {{count}}건입니다.",
+      "mergeExplainer": "병합은 이러한 변경 사항을 라이브 모델에 적용하고 새 버전을 기록합니다",
+      "merging": "병합 중…",
+      "mergeChanges": "{{count}}개 변경 사항 병합",
+      "mergeChanges_other": "{{count}}개 변경 사항 모두 병합",
+      "mustBeFixedInDraft": "일부 충돌은 초안에서 해결해야 합니다",
+      "resolveAllToMerge": "모든 충돌을 해결하여 병합하세요",
+      "mergeConflictsCount": "병합할 충돌 ({{count}}개)"
+    }
+  }
+}

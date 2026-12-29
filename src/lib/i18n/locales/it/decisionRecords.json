@@ -1,0 +1,80 @@
+{
+  "decisionRecords": {
+    "status": {
+      "inProgress": "In corso",
+      "approved": "Approvato",
+      "rejected": "Rifiutato"
+    },
+    "list": {
+      "windowLimit": "Sono stati caricati 2.000 record. Perfeziona la ricerca per continuare.",
+      "empty": "Nessun record di decisione trovato",
+      "ariaLabel": "Registri delle decisioni"
+    },
+    "detail": {
+      "selectPrompt": "Seleziona un record di decisione per visualizzarne i dettagli",
+      "titlePlaceholder": "Titolo del record di decisione",
+      "summaryPlaceholder": "Breve riassunto della decisione…",
+      "noSummary": "Nessun riassunto fornito.",
+      "status": "Stato",
+      "related": "Relati",
+      "edit": "Modifica",
+      "noContent": "Nessun contenuto fornito.",
+      "delete": "Elimina",
+      "deleteConfirmTitle": "Eliminare questo record decisionale?",
+      "deleteConfirmBody": "«{{title}}» verrà rimosso da questo panorama. I record approvati non possono essere eliminati: impostate lo stato su «rejetato» per ritirarli invece."
+    },
+    "relatedLinks": {
+      "type": {
+        "url": "Collegamento",
+        "adr": "Registro della decisione",
+        "diagram": "Diagramma",
+        "draft": "Bozza"
+      },
+      "removeLink": "Rimuovi collegamento",
+      "addItem": "Aggiungi elemento correlato",
+      "typeLabel": "Tipo",
+      "urlLabel": "URL",
+      "selectLabel": "Seleziona",
+      "choose": "Scegliere…",
+      "labelLabel": "Etichetta",
+      "displayNamePlaceholder": "Nome visualizzato",
+      "add": "Aggiungi",
+      "deletedTarget": "Collegamento eliminato – questo collegamento non è più valido",
+      "unsupportedType": "Questo tipo di collegamento non è supportato da questa versione",
+      "invalidUrl": "Indirizzo web non valido",
+      "untitled": "Collegamento senza titolo"
+    },
+    "editor": {
+      "preview": "Anteprima",
+      "markdown": "Markdown",
+      "done": "Fine",
+      "markdownPlaceholder": "## Contesto\n\nDescrivi il problema o il contesto che ha portato a questa decisione…\n\n## Decisione\n\nEsponi la decisione in modo chiaro…",
+      "tool": {
+        "heading": "Titolo",
+        "bold": "Grassetto",
+        "italic": "Corsivo",
+        "bulletedList": "Elenco puntato",
+        "quote": "Citazione",
+        "link": "Collegamento",
+        "linkPlaceholder": "link",
+        "code": "Codice",
+        "codePlaceholder": "codice"
+      }
+    },
+    "timeline": {
+      "noHistory": "Nessuna cronologia"
+    },
+    "view": {
+      "newRecordTitle": "Nuovo record decisionale",
+      "defaultAuthor": "Tu",
+      "panelTitle": "Registro della decisione",
+      "author": "Autore",
+      "updated": "Aggiornato",
+      "timeline": "Cronologia",
+      "searchPlaceholder": "Cerca record",
+      "newRecord": "Nuovo record",
+      "aiAssist": "AI Assist",
+      "records": "Record"
+    }
+  }
+}

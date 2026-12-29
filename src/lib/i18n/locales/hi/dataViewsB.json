@@ -1,0 +1,125 @@
+{
+  "dataViewsB": {
+    "table": {
+      "headers": {
+        "objectName": "ऑब्जेक्ट का नाम",
+        "apps": "ऐप्स",
+        "stores": "स्टोर्स",
+        "components": "कॉम्पोनेंट्स",
+        "connections": "कनेक्शन",
+        "inDiagrams": "डायग्रामों में",
+        "domain": "डोमेन"
+      },
+      "inlineAdd": {
+        "app": "ऐप",
+        "store": "डेटा स्टोर",
+        "component": "कंपोनेंट"
+      },
+      "rowMenu": {
+        "duplicate": "डुप्लीकेट बनाएँ",
+        "add": {
+          "app": "एक ऐप जोड़ें",
+          "store": "एक स्टोर जोड़ें",
+          "component": "एक कॉम्पोनेंट जोड़ें"
+        }
+      },
+      "dropHint": "एक संगत ऑब्जेक्ट पर छोड़ें",
+      "rootDropHint": "यहाँ छोड़ें ताकि रूट पर जाएँ",
+      "externalUsage_one": "{{count}} डायग्राम के {{external}} में बाहरी",
+      "externalUsage_other": "{{count}} डायग्रामों के {{external}} में बाहरी",
+      "externalUsageHint": "डिफ़ॉल्ट स्कोप: {{scope}}। प्रत्येक डायग्राम अपना स्कोप स्वयं निर्धारित करता है: पहले उसका ओवरराइड, फिर C4 की सीमा (डायग्राम के फोकस के बाहर का हिस्सा बाहरी माना जाता है), और अंत में यह डिफ़ॉल्ट।"
+    },
+    "view": {
+      "searchPlaceholder": "ऑब्जेक्ट खोजें",
+      "addObject": "ऑब्जेक्ट जोड़ें",
+      "types": {
+        "actor": "एक्टर",
+        "system": "सिस्टम",
+        "app": "ऐप",
+        "store": "डेटा स्टोर",
+        "component": "कंपोनेंट",
+        "group": "समूह"
+      },
+      "filters": {
+        "type": "प्रकार",
+        "scope": "डिफॉल्ट स्कोप",
+        "scopeOnDiagrams": "डायग्रामों पर स्कोप",
+        "externalOnSomeDiagram": "कुछ डायग्रामों पर बाहरी स्कोप",
+        "status": "स्थिति",
+        "tags": "टैग",
+        "technology": "तकनीक",
+        "teams": "टीमें",
+        "catalogOffline": "ऑफ़लाइन कैटलॉग",
+        "noTechnologies": "कोई उपलब्ध तकनीक नहीं है।",
+        "domain": "डोमेन",
+        "clearAll": "सभी फ़िल्टर हटाएँ"
+      },
+      "scope": {
+        "internal": "आंतरिक",
+        "external": "बाहरी"
+      },
+      "status": {
+        "live": "चालू",
+        "draft": "ड्राफ़्ट",
+        "down": "बंद",
+        "unstable": "अस्थिर"
+      },
+      "addMenu": {
+        "title": "मॉडल में जोड़ें"
+      },
+      "footer": {
+        "totalObjects": "कुल ऑब्जेक्ट",
+        "groups": "समूह"
+      }
+    },
+    "diagrams": {
+      "searchPlaceholder": "डायग्राम खोजें",
+      "newDiagram": "नया डायग्राम",
+      "loading": "लोड हो रहा है…",
+      "loadMore": "और लोड करें",
+      "loadFailed": "डायग्राम लोड नहीं हो रहे हैं",
+      "partialOffline": "आंशिक सूची – ऑफ़लाइन। केवल इस डिवाइस पर उपलब्ध डायग्राम दिखाए जा रहे हैं।",
+      "empty": "कोई डायग्राम नहीं मिला",
+      "copySuffix": "{{name}} (कॉपी)",
+      "duplicateFailed": "\"{{name}}\" की प्रतिकृति नहीं बनाई जा सकी – इसकी आकृतियों की व्यवस्था यहाँ उपलब्ध नहीं है। इसे एक बार खोलें और फिर पुनः प्रयास करें।",
+      "levels": {
+        "level1": "स्तर 1",
+        "level2": "स्तर 2",
+        "level3": "स्तर 3"
+      },
+      "filters": {
+        "c4Level": "C4 स्तर",
+        "domain": "डोमेन"
+      },
+      "createMenu": {
+        "blankTitle": "खाली डायग्राम",
+        "blankSubtitle": "खाली कैनवास से शुरू करें",
+        "importTitle": "डायग्राम इम्पोर्ट करें…",
+        "importSubtitle": "Structurizr DSL और अन्य स्रोतों से"
+      },
+      "rightPanel": {
+        "title": "डायग्राम",
+        "c4TypeDiagram": "C4 · {{type}} डायग्राम",
+        "level": "स्तर",
+        "objects": "ऑब्जेक्ट",
+        "connections": "कनेक्शन",
+        "domain": "डोमेन",
+        "openInEditor": "एडिटर में खोलें"
+      },
+      "footer": {
+        "diagrams": "डायग्राम"
+      },
+      "card": {
+        "objectCount": "{{count}} ऑब्जेक्ट",
+        "objectCount_other": "{{count}} ऑब्जेक्ट्स",
+        "menu": {
+          "label": "{{name}} के लिए कार्य",
+          "openDiagram": "डायग्राम खोलें",
+          "rename": "नाम बदलें",
+          "duplicate": "डुप्लीकेट बनाएँ",
+          "duplicating": "डुप्लिकेट हो रहा है…"
+        }
+      }
+    }
+  }
+}

@@ -86,7 +86,7 @@ export function SubMenu({ label, value, icon, open, onOpenChange, disabled, chil
   useLayoutEffect(() => {
     if (!placed || !panel.current) return
     const target = panel.current.querySelector<HTMLElement>('input, [aria-checked="true"]') ?? options(panel.current)[0]
-    target?.focus({ preventScroll: true })
+    target?.focus()
   }, [placed])
 
   const close = () => {
@@ -134,7 +134,7 @@ export function SubMenu({ label, value, icon, open, onOpenChange, disabled, chil
       >
         <span className="flex shrink-0 [&>svg]:h-3.5 [&>svg]:w-3.5">{icon}</span>
         <span className="shrink-0">{label}</span>
-        <span className="ml-auto min-w-0 truncate pl-2 text-[12px] text-fg-subtle">{value}</span>
+        <span className="ms-auto min-w-0 truncate ps-2 text-[12px] text-fg-subtle">{value}</span>
         <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-fg-subtle transition-transform duration-150', open && 'translate-x-0.5')} />
       </button>
       {open && createPortal(
@@ -173,7 +173,7 @@ export function MenuOption({ selected, leading, children, className, ...rest }: 
       role="menuitemradio"
       aria-checked={selected}
       className={cn(
-        'flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2.5 text-left text-[12.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+        'flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2.5 text-start text-[12.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-50',
         selected ? 'bg-accent-subtle font-medium text-accent' : 'text-fg-secondary hover:bg-surface-hover hover:text-fg',
         className,
       )}

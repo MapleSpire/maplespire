@@ -63,6 +63,160 @@ describe('AutomergeResidencyLeases', () => {
     expect(repo.handles[handle.documentId]).toBeUndefined()
   })
 
+  // What the unload of a stopped projector must never do: take away a
+  // document that somebody else has been given.
+  it.each([
+    { who: 'a new projector about to lease it', projector: true },
+    { who: 'a writer that leases nothing', projector: false },
+  ])('unloadFound: $who, whose lookup begins at ANY moment of it, keeps the document', async ({ projector }) => {
+    const storage = new MemoryStorage()
+    const seed = new Repo({ network: [], storage })
+    const { url, documentId } = seed.create({ objects: { a: { id: 'a' } } })
+    await seed.flush()
+    const taken: string[] = []
+    let before = 0
+    for (const wait of ['microtasks into its save', 'turns']) {
+      for (let n = 0; n <= 24; n += 1) {
+        const repo = new Repo({ network: [], storage })
+        const residency = new AutomergeResidencyLeases(repo)
+        const old = await residency.lookingUp('old-projector', () => repo.find(url))
+        const flush = repo.flush.bind(repo)
+        const saving = new Promise<void>((resolve) => {
+          vi.spyOn(repo, 'flush').mockImplementation((ids) => { resolve(); return flush(ids) })
+        })
+        residency.unloadFound(old, 'old-projector')
+        if (wait !== 'turns') await saving
+        for (let i = 0; i < n; i += 1) await (wait === 'turns' ? new Promise<void>((resolve) => { setImmediate(resolve) }) : null)
+        const found = await (projector ? residency.lookingUp('new-projector', () => repo.find(url)) : repo.find(url))
+        // What a projector's lookup still awaits before its lease.
+        for (let i = 0; i < 5; i += 1) await null
+        if (projector) {
+          residency.keepFound(found, 'new-projector')
+          residency.acquire(found, 'new-projector', 'landscape-a/v1')
+        }
+        await residency.drain()
+        if (found === old) before += 1
+        if (repo.handles[documentId] !== found) taken.push(`${n} ${wait}`)
+      }
+    }
+    expect(before, 'control: some lookups came before the unload').toBeGreaterThan(0)
+    expect(before, 'control: some came after it').toBeLessThan(50)
+    expect(taken).toEqual([])
+  })
+
+  it('unloadFound: a second lookup by the stopped projector, begun at ANY moment of the unload, leaves nothing in memory', async () => {
+    const storage = new MemoryStorage()
+    const seed = new Repo({ network: [], storage })
+    const { url, documentId } = seed.create({ objects: { a: { id: 'a' } } })
+    await seed.flush()
+    const left: number[] = []
+    let shared = 0
+    for (let n = 0; n <= 24; n += 1) {
+      const repo = new Repo({ network: [], storage })
+      const residency = new AutomergeResidencyLeases(repo)
+      const lookUp = () => residency.lookingUp('stopped', () => repo.find(url))
+      const first = await lookUp()
+      residency.unloadFound(first, 'stopped')
+      for (let i = 0; i < n; i += 1) await null
+      const second = await lookUp()
+      if (second === first) shared += 1
+      residency.unloadFound(second, 'stopped')
+      await residency.drain()
+      if (documentId in repo.handles) left.push(n)
+    }
+    expect(shared, 'control: some began while it was still there').toBeGreaterThan(0)
+    expect(left).toEqual([])
+  })
+
+  it('unloadFound: leaves alone a document its projector never asked for (a lookup cancelled before it began)', async () => {
+    const repo = new Repo({ network: [], storage: new MemoryStorage() })
+    const residency = new AutomergeResidencyLeases(repo)
+    const created = repo.create({ objects: {} })
+    residency.unloadFound(created, 'stopped')
+    await residency.drain()
+    expect(repo.handles[created.documentId]).toBe(created)
+    // Its own unnamed creation, on the contrary, goes.
+    residency.unloadCreated(created)
+    await residency.drain()
+    expect(created.documentId in repo.handles).toBe(false)
+  })
+
+  it('unloadFound: a read that ends after its document left the cache does nothing to the one that came back', async () => {
+    const storage = new MemoryStorage()
+    const seed = new Repo({ network: [], storage })
+    const { url, documentId } = seed.create({ objects: { a: { id: 'a' } } })
+    await seed.flush()
+    const repo = new Repo({ network: [], storage })
+    const residency = new AutomergeResidencyLeases(repo)
+    let open!: () => void
+    const opened = new Promise<void>((resolve) => { open = resolve })
+    const loadRange = storage.loadRange.bind(storage)
+    const slow = vi.spyOn(storage, 'loadRange').mockImplementation(async (key) => { await opened; return loadRange(key) })
+    void residency.lookingUp('stopped', () => repo.find(url)).catch(() => {})
+    const dropped = repo.handles[documentId]!
+    residency.unloadFound(dropped, 'stopped')
+    // A failover drops it, somebody looks it up again and a pass holds it.
+    await repo.removeFromCache(documentId)
+    slow.mockRestore()
+    const back = await repo.find(url)
+    residency.acquireTransient(back, 'a-pass', 'landscape-a/v1')
+    open()
+    for (let i = 0; i < 20 && !dropped.heads().length; i += 1) await new Promise<void>((resolve) => { setTimeout(resolve, 5) })
+    expect(dropped.heads().length, 'control: the late read ended').toBeGreaterThan(0)
+    await residency.drain()
+    residency.relinquish(documentId, 'a-pass')
+    await residency.drain()
+    expect(repo.handles[documentId], 'the pass asked for no unload').toBe(back)
+  })
+
+  it('unloadFound: leaves a document that was here before any lookup to whoever created it', async () => {
+    const repo = new Repo({ network: [], storage: new MemoryStorage() })
+    const residency = new AutomergeResidencyLeases(repo)
+    // `repo.create` is no lookup: nothing notes its caller.
+    const created = repo.create({ objects: {} })
+    const found = await residency.lookingUp('stopped', () => repo.find(created.url))
+    residency.unloadFound(found, 'stopped')
+    await residency.drain()
+    expect(repo.handles[created.documentId]).toBe(created)
+  })
+
+  it('unloadFound: of the lookups that shared one read, the last STOPPED projector unloads, unless somebody else asked', async () => {
+    const storage = new MemoryStorage()
+    const seed = new Repo({ network: [], storage })
+    const { url, documentId } = seed.create({ objects: { a: { id: 'a' } } })
+    await seed.flush()
+    const open = async (...who: Array<string | null>) => {
+      const repo = new Repo({ network: [], storage })
+      const residency = new AutomergeResidencyLeases(repo)
+      const [handle] = await Promise.all(who.map((owner) => owner ? residency.lookingUp(owner, () => repo.find(url)) : repo.find(url)))
+      const stopped = async (owner: string) => {
+        residency.unloadFound(handle!, owner)
+        await residency.drain()
+        return documentId in repo.handles
+      }
+      return { residency, handle: handle!, stopped }
+    }
+    const alone = await open('a')
+    expect(await alone.stopped('a'), 'alone: gone').toBe(false)
+
+    const two = await open('a', 'b')
+    expect(await two.stopped('a'), 'the other one is still at it').toBe(true)
+    expect(await two.stopped('b'), 'the last one: gone').toBe(false)
+
+    const reversed = await open('a', 'b')
+    expect(await reversed.stopped('b'), 'the first one is still at it').toBe(true)
+    expect(await reversed.stopped('a'), 'the last one: gone').toBe(false)
+
+    const running = await open('a', 'b')
+    running.residency.keepFound(running.handle, 'b')
+    expect(await running.stopped('a'), 'a projector that runs was given it').toBe(true)
+
+    const writer = await open('a', null)
+    expect(await writer.stopped('a'), 'a writer was given it').toBe(true)
+    // Not for ever: nothing leases it, so the idle sweep may take it.
+    expect(await writer.residency.evict(documentId)).toBe(true)
+  })
+
   it('releases ONE document of an owner and keeps its other leases and other owners', async () => {
     const repo = new Repo({ network: [] })
     const folded = repo.create({ objects: { a: { id: 'a' } } })

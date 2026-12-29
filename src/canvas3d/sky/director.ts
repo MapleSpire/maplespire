@@ -15,6 +15,7 @@
 import * as THREE from 'three';
 import { bearing } from './land';
 import { blendMoods, emptyMood, type Hour } from './moods';
+import type { SkyTheme } from './paints';
 
 const { clamp, smoothstep } = THREE.MathUtils;
 
@@ -39,28 +40,28 @@ const afterDark: Partial<Record<Hour, Hour>> = { golden: 'night', day: 'dusk', d
 type Parts = { hour: Hour; weight: number }[];
 // The site follows the hours of the page. A diagram stays at the opening one.
 const hours: Parts = [{ hour: 'golden', weight: 1 }];
-function translate(theme: number, hours: Parts, dark: boolean): Parts {
-  if (theme === 1) return [{ hour: 'neon', weight: 1 }];
+const nightHour = { sketch: 'graphite', atlas: 'blueprint', retro: 'arcade' } as const satisfies Partial<Record<SkyTheme, Hour>>;
+function translate(theme: SkyTheme, hours: Parts, dark: boolean): Parts {
+  if (theme === 'neon') return [{ hour: 'neon', weight: 1 }];
   const page = hours.map(({ hour, weight }) => ({ hour: dark ? afterDark[hour] ?? hour : hour, weight }));
-  if (theme === 0) return page;
+  if (theme === 'daylight') return page;
   const total = page.reduce((sum, { weight }) => sum + weight, 0) || 1;
   const night = page.reduce((sum, { hour, weight }) => sum + weight * (hour === 'night' ? 1 : hour === 'dusk' ? 0.7 : 0), 0) / total;
-  const pair: [Hour, Hour] = theme === 3 ? ['sketch', 'graphite'] : theme === 4 ? ['atlas', 'blueprint'] : ['retro', 'arcade'];
-  return [{ hour: pair[0], weight: 1 - night }, { hour: pair[1], weight: night }];
+  return [{ hour: theme, weight: 1 - night }, { hour: nightHour[theme], weight: night }];
 }
 
 const introLength = 3.3, waveLength = 2.3;
 // The front crosses the city at walking pace, then races to the horizon.
 const waveRadius = (t: number) => 15 * t ** 0.9 + 560 * smoothstep(t, 0.3, 1) ** 2.4;
 
-export function createDirector(initial: number, initialDark: boolean, intro: boolean) {
+export function createDirector(initial: SkyTheme, initialDark: boolean, intro: boolean) {
   const mood = emptyMood(), next = emptyMood();
   const key = new THREE.Vector3();
   // Turning the page to dark sends the same wave as a new theme.
   let now = { theme: initial, dark: initialDark }, before = now, phase = 1;
   let build = intro ? 0 : 1;
 
-  function advance(theme: number, dark: boolean, dt: number, instant: boolean, hurry: boolean) {
+  function advance(theme: SkyTheme, dark: boolean, dt: number, instant: boolean, hurry: boolean) {
     const wanted = theme !== now.theme || dark !== now.dark;
     build = instant ? 1 : Math.min(1, build + dt / introLength * (hurry ? 3.4 : 1));
     let started = false;

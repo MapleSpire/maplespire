@@ -1,0 +1,60 @@
+{
+  "comments": {
+    "type": {
+      "question": "質問",
+      "inaccuracy": "不正確",
+      "idea": "アイデア"
+    },
+    "toolbar": {
+      "aiAssist": "AI 補助",
+      "movePan": "移動/パン",
+      "autoLayout": "自動レイアウト",
+      "clickToAddComment": "キャンバスをクリックしてコメントを追加",
+      "addComment": "コメントを追加",
+      "diagramHistory": "ダイアグラムの履歴",
+      "addShapes": "図形を追加"
+    },
+    "composer": {
+      "askQuestion": "質問を投稿",
+      "markAsInaccurate": "不正確とマーク",
+      "addIdea": "アイデアを追加",
+      "placeholder": "コメントを入力…"
+    },
+    "author": {
+      "you": "自分",
+      "unknown": "著者不明"
+    },
+    "detail": {
+      "pin": "ピン",
+      "unpin": "固定解除",
+      "resolve": "解決",
+      "unresolve": "解決解除",
+      "edit": "編集",
+      "delete": "削除",
+      "replyPlaceholder": "返信…"
+    },
+    "dropdown": {
+      "title": "コメント",
+      "tabYours": "ご自身のコメント",
+      "tabMentions": "言及",
+      "tabAll": "すべて",
+      "empty": "まだコメントがありません",
+      "resolvedComments": "解決済みのコメント ({{count}})",
+      "viewAll": "すべてのコメントを表示",
+      "noText": "テキストなし"
+    },
+    "panel": {
+      "filterAll": "すべて",
+      "filterUnresolved": "未解決",
+      "filterResolved": "解決済み",
+      "emptyAll": "コメントがありません",
+      "emptyUnresolved": "未解決のコメントがありません",
+      "emptyResolved": "解決済みのコメントがありません",
+      "pinned": "ピン留め",
+      "justNow": "たった今",
+      "minutesAgo": "{{count}}分前",
+      "hoursAgo": "{{count}}時間前",
+      "daysAgo": "{{count}}日前"
+    }
+  }
+}

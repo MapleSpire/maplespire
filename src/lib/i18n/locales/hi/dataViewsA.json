@@ -1,0 +1,47 @@
+{
+  "dataViewsA": {
+    "connectionsTable": {
+      "columnName": "नाम",
+      "columnSender": "भेजने वाला",
+      "columnReceiver": "प्राप्तकर्ता",
+      "columnDiagrams": "डायग्रामों में",
+      "columnFlows": "फ़्लो में",
+      "unnamedConnection": "अनाम कनेक्शन"
+    },
+    "connectionsView": {
+      "domain": "डोमेन",
+      "noDomains": "इस मॉडल में कोई डोमेन नहीं है।",
+      "searchPlaceholder": "कनेक्शन खोजें…",
+      "totalConnections": "कुल कनेक्शन"
+    },
+    "dependenciesView": {
+      "domain": "डोमेन",
+      "noDomains": "इस मॉडल में कोई डोमेन नहीं है।",
+      "searchPlaceholder": "निर्भरताएँ खोजें",
+      "incoming": "आने वाले",
+      "outgoing": "जाने वाले",
+      "incomingCount": "आने वाले · {{count}}",
+      "outgoingCount": "जाने वाले · {{count}}",
+      "emptyTitle": "कोई ऑब्जेक्ट चुनें",
+      "emptyBody": "कोई भी ऑब्जेक्ट या समूह चुनें और उसकी निर्भरताएँ देखें",
+      "goToDiagram": "या किसी डायग्राम पर जाएँ",
+      "selectConnection": "कनेक्शन चुनें",
+      "noPeers": "कोई निर्भरता नहीं",
+      "showAll": "सभी {{count}} दिखाएँ",
+      "directCount_one": "{{count}} प्रत्यक्ष कनेक्शन",
+      "directCount_other": "{{count}} प्रत्यक्ष कनेक्शन",
+      "lowerCount_one": "{{count}} निम्न-स्तरीय कनेक्शन",
+      "lowerCount_other": "{{count}} निम्न-स्तरीय कनेक्शन",
+      "unknown": "अज्ञात",
+      "group": "समूह",
+      "more": "+{{count}} और",
+      "refineWithSearch": "खोज से परिष्कृत करें"
+    },
+    "focusPicker": {
+      "selectObject": "ऑब्जेक्ट चुनें…",
+      "objectOfFocus": "फोकस ऑब्जेक्ट",
+      "searchPlaceholder": "ऑब्जेक्ट खोजें",
+      "noMatches": "कोई मिलान नहीं"
+    }
+  }
+}

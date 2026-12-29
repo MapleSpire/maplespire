@@ -71,6 +71,32 @@
       "daysAgo": "{{count}}d ago"
     },
     "iconPicker": {
+      "theme": "Theme",
+      "allThemes": "All themes",
+      "builtIn": "Built-in",
+      "currentTheme": "Diagram theme",
+      "searchTheme": "Search themes or icons",
+      "allPacks": "All",
+      "themeGlyph": {
+        "web": "Web",
+        "mobile": "Mobile",
+        "api": "API",
+        "sql": "Database",
+        "worker": "Worker",
+        "actor": "Actor",
+        "system": "System",
+        "component": "Component"
+      },
+      "themeKeywords": {
+        "web": "browser site application",
+        "mobile": "phone smartphone",
+        "api": "server code gateway",
+        "sql": "data storage",
+        "worker": "job task queue messages",
+        "actor": "person user",
+        "system": "software box",
+        "component": "module"
+      },
       "iconChoices": "Icon choices",
       "search": "Search",
       "noIconsFound": "No icons found",

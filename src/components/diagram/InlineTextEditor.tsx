@@ -117,9 +117,10 @@ export function InlineTextEditor({
       const rect = bounds && (band === 'title' ? bounds.title : bounds.description)
       if (node && rect && engine) {
         const screen = projectInlineEditRect(rect, engine.getViewport())
-        const key = `${screen.left}|${screen.top}|${screen.width}|${screen.fontSize}`
+        const key = `${screen.left}|${screen.top}|${screen.width}|${screen.fontSize}|${rect.align}`
         if (key !== last) {
           last = key
+          node.style.textAlign = rect.align ?? 'center'
           node.style.left = `${screen.left}px`
           node.style.top = `${screen.top}px`
           node.style.width = `${screen.width}px`

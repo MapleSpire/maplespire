@@ -30,15 +30,40 @@ export interface ThemeRecord {
   sdkVersion: string
   code: string
   baseConfig: unknown
+  assets?: Record<string, { kind: 'gltf' | 'texture'; dataUri: string }>
+  hasAssets?: boolean
   price: number
   installs: number
   createdAt: string
   updatedAt: string
 }
 
-const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
 const MAX_CODE = 200_000
 const MAX_CONFIG = 200_000
+// Persist manifest and look atomically in the existing JSONB column. Old rows
+// contain the look alone. Keep the heavy bytes off the 200-item gallery list.
+const ASSET_KEY = '__maplespireThemeAssets'
+
+function assetProblem(value: unknown): string | null {
+  if (value === undefined) return null
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return 'invalid asset manifest'
+  if (JSON.stringify(value).length > 1_500_000) return 'asset manifest too large'
+  let total = 0
+  for (const [key, item] of Object.entries(value)) {
+    if (!/^[\w.-]{1,64}$/.test(key) || !item || typeof item !== 'object') return 'invalid asset'
+    const { kind, dataUri } = item
+    if (kind !== 'gltf' && kind !== 'texture') return 'invalid asset kind'
+    if (typeof dataUri !== 'string' || !dataUri.startsWith('data:')) return 'embedded asset required'
+    const comma = dataUri.indexOf(',')
+    if (comma < 5 || comma === dataUri.length - 1) return 'invalid asset data'
+    const length = dataUri.length - comma - 1
+    const bytes = dataUri.slice(0, comma).includes(';base64') ? Math.floor(length * 3 / 4) : length
+    if (bytes > 512 * 1024) return 'asset too large'
+    total += bytes
+  }
+  return total > 1024 * 1024 ? 'asset manifest too large' : null
+}
 
 /** Returns an error string, or null if the payload is acceptable to publish. */
 export function validateThemePayload(body: unknown): string | null {
@@ -51,6 +76,9 @@ export function validateThemePayload(body: unknown): string | null {
   if (typeof b.sdkVersion !== 'string' || !SEMVER.test(b.sdkVersion)) return 'sdkVersion must be semver'
   if (typeof b.code !== 'string' || b.code.length === 0 || b.code.length > MAX_CODE) return `code required (<= ${MAX_CODE} chars)`
   if (!b.baseConfig || typeof b.baseConfig !== 'object') return 'baseConfig required'
+  if (Array.isArray(b.baseConfig) || Object.hasOwn(b.baseConfig, ASSET_KEY)) return 'invalid baseConfig'
+  const problem = assetProblem(b.assets)
+  if (problem) return problem
   if (JSON.stringify(b.baseConfig).length > MAX_CONFIG) return 'baseConfig too large'
   if (b.price !== undefined && (typeof b.price !== 'number' || !Number.isInteger(b.price) || b.price < 0 || b.price > 100000)) {
     return 'price must be an integer between 0 and 100000'
@@ -59,6 +87,7 @@ export function validateThemePayload(body: unknown): string | null {
 }
 
 function mapRow(r: Record<string, unknown>): ThemeRecord {
+  const { [ASSET_KEY]: assets, ...baseConfig } = r.base_config as Record<string, unknown>
   return {
     id: r.id as string,
     name: r.name as string,
@@ -66,7 +95,9 @@ function mapRow(r: Record<string, unknown>): ThemeRecord {
     version: r.version as string,
     sdkVersion: r.sdk_version as string,
     code: r.code as string,
-    baseConfig: r.base_config,
+    baseConfig,
+    ...(assets ? { assets: assets as ThemeRecord['assets'] } : {}),
+    ...(r.has_assets ? { hasAssets: true } : {}),
     price: Number(r.price ?? 0),
     installs: Number(r.installs ?? 0),
     createdAt: String(r.created_at),
@@ -79,7 +110,9 @@ const REPORT_HIDE_THRESHOLD = 5
 
 export async function listThemes(): Promise<ThemeRecord[]> {
   const { rows } = await pool.query(
-    `SELECT id, name, author, version, sdk_version, code, base_config, price, installs, created_at, updated_at
+    `SELECT id, name, author, version, sdk_version, code,
+            base_config - '${ASSET_KEY}' AS base_config, base_config ? '${ASSET_KEY}' AS has_assets,
+            price, installs, created_at, updated_at
      FROM theme_plugins WHERE hidden = false ORDER BY updated_at DESC LIMIT 200`,
   )
   return rows.map(mapRow)
@@ -95,6 +128,8 @@ export async function getTheme(id: string): Promise<ThemeRecord | null> {
 }
 
 export async function publishTheme(body: Record<string, unknown>): Promise<ThemeRecord> {
+  const config = body.assets === undefined ? body.baseConfig
+    : { ...(body.baseConfig as Record<string, unknown>), [ASSET_KEY]: body.assets }
   const { rows } = await pool.query(
     `INSERT INTO theme_plugins (id, name, author, version, sdk_version, code, base_config, price)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -103,7 +138,7 @@ export async function publishTheme(body: Record<string, unknown>): Promise<Theme
        sdk_version = EXCLUDED.sdk_version, code = EXCLUDED.code,
        base_config = EXCLUDED.base_config, price = EXCLUDED.price, updated_at = NOW()
      RETURNING id, name, author, version, sdk_version, code, base_config, price, installs, created_at, updated_at`,
-    [body.id, body.name, body.author, body.version, body.sdkVersion, body.code, JSON.stringify(body.baseConfig), Number(body.price ?? 0)],
+    [body.id, body.name, body.author, body.version, body.sdkVersion, body.code, JSON.stringify(config), Number(body.price ?? 0)],
   )
   return mapRow(rows[0])
 }

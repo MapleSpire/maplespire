@@ -55,6 +55,7 @@ import { canonicalWorkspaceKey } from '../src/rbac/workspaceGate.js'
 import {
   promoteSummaryWorkspace,
   type SummaryPromotionReport,
+  rowsAdvice,
 } from '../src/maintenance/promoteSummaryWorkspace.js'
 import { auditScriptOutcome } from '../src/maintenance/summaryScriptAudit.js'
 
@@ -109,6 +110,10 @@ function print(report: SummaryPromotionReport): void {
     console.log(`  allow-list        ${report.applied.allowListSize} document(s), source '${report.applied.staticSource}'`)
     console.log(`  fence wait        ${report.applied.fenceWaitMs} ms between the COMMIT and the root flip`)
     console.log(`  diagramCount      ${report.applied.diagramCount}`)
+    const { baselineSeed, baselineRows, baselineDiagrams } = report.applied
+    console.log(`  written meanwhile baseline ${baselineSeed.outcome}; rows ${baselineRows?.outcome ?? 'not compared'}; `
+      + `diagrams: ${baselineDiagrams.created} created, ${baselineDiagrams.deleted} deleted`)
+    for (const line of rowsAdvice(baselineSeed, baselineRows)) console.log(`  ${line}`)
   }
 }
 

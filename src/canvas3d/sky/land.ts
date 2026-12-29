@@ -17,6 +17,7 @@ import { SimplexNoise } from 'three/addons/math/SimplexNoise.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { airGlsl, moodUniforms } from './glsl';
+import { palettes, type Finish } from './paints';
 
 // The opening looks at the city along this diagonal. Everything that
 // belongs to the scenery is placed relative to it.
@@ -291,22 +292,28 @@ function plantForest(relief: (x: number, z: number) => number, count: number, ma
 
 // Neighbouring systems of the landscape: the icons that surrounded the
 // title now float in the same air as the city.
-type Paint = [studio: string, neon: string, retro: string, light?: number];
+// The scenery shader blends three named channels. Paper and blueprint
+// are applied separately by the atmosphere pass.
+type Paint = { aStudio: string; aNeon: string; aRetro: string; light?: number };
+const districtPaint = (name: Finish): Paint => ({
+  aStudio: palettes.daylight.finishes[name], aNeon: palettes.neon.finishes[name], aRetro: palettes.retro.finishes[name],
+});
+const solid = (color: string, light = 0): Paint => ({ aStudio: color, aNeon: color, aRetro: color, light });
 const paints = {
-  paper: ['#fff7e3', '#fff7e3', '#fff7e3', .18],
-  crease: ['#c67e43', '#c67e43', '#c67e43'],
-  blue: ['#0752ad', '#0752ad', '#0752ad', .16],
-  wood: ['#ad7356', '#17192d', '#924f39'],
-  rim: ['#e4b692', '#35365a', '#3abd8d'],
-  ground: ['#e7d7bf', '#24223e', '#d2dcc6'],
-  face: ['#df8250', '#724dda', '#e65852'],
-  side: ['#a15232', '#311e7f', '#703546'],
-  icon: ['#fff5de', '#9ff9ff', '#fff6cf', 1],
-  lit: ['#ffca91', '#ec8df1', '#ffc64d', 0.7],
-  sage: ['#78968a', '#4a35a8', '#3a8f7a'],
-  pine: ['#3e725a', '#485aaa', '#0f865b'],
-  maple: ['#cf5930', '#dc368d', '#ec5656'],
-  gold: ['#efa637', '#b94dda', '#ffb72f'],
+  paper: solid('#fff7e3', .18),
+  crease: solid('#c67e43'),
+  blue: solid('#0752ad', .16),
+  wood: districtPaint('base'),
+  rim: districtPaint('rim'),
+  ground: districtPaint('ground'),
+  face: { aStudio: '#df8250', aNeon: '#724dda', aRetro: '#e65852' },
+  side: { aStudio: '#a15232', aNeon: '#311e7f', aRetro: '#703546' },
+  icon: { aStudio: '#fff5de', aNeon: '#9ff9ff', aRetro: '#fff6cf', light: 1 },
+  lit: { aStudio: '#ffca91', aNeon: '#ec8df1', aRetro: '#ffc64d', light: 0.7 },
+  sage: { aStudio: '#78968a', aNeon: '#4a35a8', aRetro: '#3a8f7a' },
+  pine: districtPaint('pine'),
+  maple: districtPaint('maple'),
+  gold: districtPaint('gold'),
 } satisfies Record<string, Paint>;
 
 const toyVertex = /* glsl */`
@@ -345,9 +352,9 @@ void main() {
 function paint(geometry: THREE.BufferGeometry, name: keyof typeof paints) {
   const shape = geometry.index ? geometry.toNonIndexed() : geometry;
   shape.deleteAttribute('uv');
-  const [studio, neon, retro, light = 0] = paints[name] as Paint;
+  const { light = 0, ...colors }: Paint = paints[name];
   const count = shape.attributes.position.count;
-  for (const [key, value] of [['aStudio', studio], ['aNeon', neon], ['aRetro', retro]] as const) {
+  for (const [key, value] of Object.entries(colors)) {
     const c = new THREE.Color(value);
     const data = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) data.set([c.r, c.g, c.b], i * 3);

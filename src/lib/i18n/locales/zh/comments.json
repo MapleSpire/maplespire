@@ -1,0 +1,60 @@
+{
+  "comments": {
+    "type": {
+      "question": "问题",
+      "inaccuracy": "不准确",
+      "idea": "想法"
+    },
+    "toolbar": {
+      "aiAssist": "AI 辅助",
+      "movePan": "移动/平移",
+      "autoLayout": "自动布局",
+      "clickToAddComment": "点击画布添加评论",
+      "addComment": "添加评论",
+      "diagramHistory": "架构图历史记录",
+      "addShapes": "添加形状"
+    },
+    "composer": {
+      "askQuestion": "提问",
+      "markAsInaccurate": "标记为不准确",
+      "addIdea": "添加想法",
+      "placeholder": "输入评论…"
+    },
+    "author": {
+      "you": "你",
+      "unknown": "未知作者"
+    },
+    "detail": {
+      "pin": "固定",
+      "unpin": "取消固定",
+      "resolve": "解决当前问题",
+      "unresolve": "取消解决",
+      "edit": "编辑",
+      "delete": "删除",
+      "replyPlaceholder": "回复…"
+    },
+    "dropdown": {
+      "title": "评论",
+      "tabYours": "我的评论",
+      "tabMentions": "提及",
+      "tabAll": "全部",
+      "empty": "暂无评论",
+      "resolvedComments": "已解决的评论（{{count}}）",
+      "viewAll": "查看所有评论",
+      "noText": "无文本"
+    },
+    "panel": {
+      "filterAll": "全部",
+      "filterUnresolved": "未解决",
+      "filterResolved": "已解决",
+      "emptyAll": "暂无评论",
+      "emptyUnresolved": "无未解决的评论",
+      "emptyResolved": "无已解决的评论",
+      "pinned": "固定",
+      "justNow": "刚刚",
+      "minutesAgo": "{{count}}分钟前",
+      "hoursAgo": "{{count}}小时前",
+      "daysAgo": "{{count}}天前"
+    }
+  }
+}

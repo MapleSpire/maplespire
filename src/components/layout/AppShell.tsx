@@ -19,6 +19,7 @@ import { RightSidebar } from './RightSidebar'
 import { SlidingPanel } from './SlidingPanel'
 import { PanelScrim } from './PillZone'
 import { BottomBar } from './BottomBar'
+import { ThemeColors } from './ThemeColors'
 import { SpotlightSearch } from '../spotlight/SpotlightSearch'
 import { SettingsModal } from '../modals/SettingsModal'
 import { ShareModal } from '../modals/ShareModal'
@@ -63,6 +64,7 @@ export function AppShell({ children }: AppShellProps) {
 
   return (
     <div className="flex flex-col h-full w-full bg-app">
+      <ThemeColors />
       <AutomergeBridge />
       {isEditor && <DiagramPresenceBridge />}
       <ShareAutoPublisher />

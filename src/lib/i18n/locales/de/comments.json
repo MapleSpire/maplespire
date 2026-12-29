@@ -1,0 +1,60 @@
+{
+  "comments": {
+    "type": {
+      "question": "Frage",
+      "inaccuracy": "Ungenauigkeit",
+      "idea": "Idee"
+    },
+    "toolbar": {
+      "aiAssist": "KI-Assistent",
+      "movePan": "Verschieben / Zoomen",
+      "autoLayout": "Automatische Anordnung",
+      "clickToAddComment": "Auf das Kanvas klicken, um einen Kommentar hinzuzufügen",
+      "addComment": "Kommentar hinzufügen",
+      "diagramHistory": "Diagrammverlauf",
+      "addShapes": "Formen hinzufügen"
+    },
+    "composer": {
+      "askQuestion": "Frage stellen",
+      "markAsInaccurate": "Als ungenau markieren",
+      "addIdea": "Idee hinzufügen",
+      "placeholder": "Kommentar eingeben…"
+    },
+    "author": {
+      "you": "Sie",
+      "unknown": "Unbekannter Autor"
+    },
+    "detail": {
+      "pin": "Anheften",
+      "unpin": "Lösen",
+      "resolve": "Abschließen",
+      "unresolve": "Abschließen aufheben",
+      "edit": "Bearbeiten",
+      "delete": "Löschen",
+      "replyPlaceholder": "Antwort…"
+    },
+    "dropdown": {
+      "title": "Kommentare",
+      "tabYours": "Ihre Kommentare",
+      "tabMentions": "Erwähnungen",
+      "tabAll": "Alle",
+      "empty": "Noch keine Kommentare",
+      "resolvedComments": "Gelöste Kommentare ({{count}})",
+      "viewAll": "Alle Kommentare anzeigen",
+      "noText": "Kein Text"
+    },
+    "panel": {
+      "filterAll": "Alle",
+      "filterUnresolved": "Ungelöste Kommentare",
+      "filterResolved": "Gelöste Kommentare",
+      "emptyAll": "Noch keine Kommentare",
+      "emptyUnresolved": "Keine ungelösten Kommentare",
+      "emptyResolved": "Keine gelösten Kommentare",
+      "pinned": "Gepinnte Kommentare",
+      "justNow": "gerade eben",
+      "minutesAgo": "vor {{count}} Min.",
+      "hoursAgo": "vor {{count}} Std.",
+      "daysAgo": "vor {{count}} Tagen"
+    }
+  }
+}

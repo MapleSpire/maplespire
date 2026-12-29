@@ -14,7 +14,7 @@
 
 /**
  * Finish a HYBRID workspace — static rows committed, ordinary root — by writing
- * the ROOT half and nothing else.
+ * the ROOT half, after what an interrupted promotion had left to do.
  *
  *   npm run repair-summary-flag -- --landscape X --version Y
  *   npm run repair-summary-flag -- --landscape X --version Y --apply
@@ -61,6 +61,7 @@ import { auditScriptOutcome } from '../src/maintenance/summaryScriptAudit.js'
 import {
   repairSummaryFlag,
   type SummaryFlagRepairReport,
+  rowsAdvice,
 } from '../src/maintenance/promoteSummaryWorkspace.js'
 
 function flag(args: string[], ...names: string[]): string | undefined {
@@ -101,6 +102,12 @@ function print(report: SummaryFlagRepairReport): void {
   }
   if (report.applied) {
     console.log('APPLIED: the root now carries the summary contract; nothing was minted.')
+    if (report.settled) {
+      const { baselineSeed, baselineRows, baselineDiagrams } = report.settled
+      console.log(`  baseline ${baselineSeed.outcome}; rows ${baselineRows?.outcome ?? 'not compared'}; `
+        + `diagrams: ${baselineDiagrams.created} created, ${baselineDiagrams.deleted} deleted meanwhile`)
+      for (const line of rowsAdvice(baselineSeed, baselineRows)) console.log(`  ${line}`)
+    }
     console.log('  verify with: npm run fsck -- --landscape-id <id> --version-id <id>')
   }
 }

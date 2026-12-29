@@ -1,0 +1,48 @@
+{
+  "view3d": {
+    "showcase": {
+      "toggle": "자동 궤도 (상호작용 시 일시 중지)"
+    },
+    "webglFallback": {
+      "title": "3D 보기 사용 불가",
+      "body": "브라우저가 WebGL 을 시작할 수 없어 관점 보기가 작동하지 않습니다. 평면 캔버스는 정상적으로 작동합니다.",
+      "backTo2d": "평면 캔버스로 복귀"
+    },
+    "decor": {
+      "button": "장식 추가",
+      "title": "장면 장식",
+      "pack": {
+        "auto": "자동",
+        "none": "없음",
+        "maquette-people": "사람 모형 표시",
+        "datacenter": "데이터 센터",
+        "greenery": "식물",
+        "canadiana": "캐나다풍 요소"
+      },
+      "density": {
+        "sparse": "드문 경우",
+        "normal": "일반",
+        "rich": "풍부한 기능"
+      },
+      "shuffle": "레이아웃 셔플",
+      "densityLabel": "밀도",
+      "boardLabel": "트레이",
+      "board": {
+        "default": "자동",
+        "paper-grid": "그리드 종이",
+        "wood": "목재",
+        "museum": "박물관 화이트",
+        "clay": "점토"
+      },
+      "bgLabel": "배경",
+      "bg": {
+        "default": "자동",
+        "sky": "스카이",
+        "workbench": "워크벤치",
+        "city": "도시",
+        "studio": "스튜디오",
+        "void": "빈 공간"
+      }
+    }
+  }
+}

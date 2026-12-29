@@ -12,14 +12,9 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-
-import type { Theme } from '../types'
+import { illustratedTheme } from '../illustration'
 import { studioSkin } from './light'
 import { studioSkinDark } from './dark'
-import { studioTheme } from './plugin'
+import { artwork } from './plugin'
 
-export const studioDefinition: Theme = {
-  plugin: studioTheme,
-  light: studioSkin,
-  dark: studioSkinDark,
-}
+export const studioDefinition = illustratedTheme(studioSkin, studioSkinDark, artwork)

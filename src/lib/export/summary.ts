@@ -15,6 +15,7 @@
 import type { C4Object, C4Type, Connection, Flow } from '../../types'
 import type { ExportBundle, SummaryScope, SummarySlice } from './types'
 import i18n from '../i18n'
+import { documentLanguage, normalizeLanguage } from '../i18n/languages'
 import { orderedTechnologyUsages } from '../technologyUsage'
 import { referencedTagSnapshots } from '../tags/assignments'
 import { parentLookup, withEffectiveScope } from '../diagrams/objectScope'
@@ -286,7 +287,8 @@ const escHtml = (s: string) =>
 export function renderSummaryHtml(m: SummaryModel): string {
   const parts: string[] = []
   parts.push('<!doctype html>')
-  parts.push(`<html lang="${i18n.language}"><head><meta charset="utf-8">`)
+  const language = normalizeLanguage(i18n.language)
+  parts.push(`<html lang="${documentLanguage(language)}" dir="${i18n.dir(language)}"><head><meta charset="utf-8">`)
   parts.push(`<title>${escHtml(m.title)}</title>`)
   parts.push('<meta name="viewport" content="width=device-width, initial-scale=1">')
   parts.push(

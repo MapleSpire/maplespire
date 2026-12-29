@@ -963,6 +963,25 @@ tests:
           - labels: 'ALERTS{alertname="ReadModelCompactionReattachNoRoot", alertstate="firing", instance="api-a:3001", severity="ticket"}'
             value: 1
 
+  # one unconfirmed pass is silent, two in a row ticket after 15 minutes.
+  - interval: 1m
+    name: two unconfirmed compaction passes in a row ticket, a single one does not
+    input_series:
+      - series: 'maplespire_read_model_compaction_unconfirmed_passes{job="maplespire-api", instance="api-a:3001"}'
+        values: '1 1 2+0x20'
+      - series: 'maplespire_read_model_compaction_unconfirmed_passes{job="maplespire-api", instance="api-b:3001"}'
+        values: '1+0x22'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: ReadModelCompactionUnconfirmed
+        exp_alerts: []
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="ReadModelCompactionUnconfirmed", alertstate="firing"}'
+        eval_time: 17m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ReadModelCompactionUnconfirmed", alertstate="firing", instance="api-a:3001", severity="ticket"}'
+            value: 1
+
   # The threshold and the window, by behaviour. At 71 min
   # one cell's counter jumps by 700 s of hold (an hour's increase ~712 s,
   # over 600), the other's by 550 s (~559 s, under): the first tickets at

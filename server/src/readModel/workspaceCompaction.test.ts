@@ -15,6 +15,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import { Repo, type DocHandle } from '@automerge/automerge-repo'
 import * as A from '@automerge/automerge'
+import { AutomergeResidencyLeases } from '../automergeResidency.js'
+import { compactionConfirmationMetricSamples } from './workspaceCompaction.js'
 import { runWorkspaceCompaction, type WorkspaceCompactionDeps } from './workspaceCompaction.js'
 import { modelEpochConfig } from './modelEpochConfig.js'
 import type { Queryable } from './types.js'
@@ -266,8 +268,7 @@ interface Fixture {
  * BEFORE either guard consultation, so `stillSafeToWrite` would only be proven
  * on the objects pass.
  */
-async function fixture(): Promise<Fixture> {
-  const repo = new Repo({})
+async function fixture(repo = new Repo({})): Promise<Fixture> {
   let changes = 0
   const seen = new Set<DocHandle<unknown>>()
   const patch = <T,>(handle: DocHandle<T>): DocHandle<T> => {
@@ -329,6 +330,7 @@ function spied(f: Fixture, db: Queryable, over: Partial<WorkspaceCompactionDeps>
     rootUrl: f.rootUrl,
     db,
     connect: fakeConnect().connect,
+    residency: null,
     fleet: {
       isResident: (key) => { note(key); return true },
       // `true` is STATED: `false` means "attached nothing"
@@ -347,6 +349,24 @@ function spied(f: Fixture, db: Queryable, over: Partial<WorkspaceCompactionDeps>
     deps, releases: () => releases, ensures: () => ensures, ensureOptions: () => ensureOptions,
     warnings: () => warnings, keysSeen: () => keysSeen,
   }
+}
+
+/** The same model, stored: a document can leave the memory and be read again. */
+async function storedFixture(): Promise<Fixture> {
+  const rows = new Map<string, { key: string[]; data: Uint8Array }>()
+  const under = (prefix: string[]) => [...rows.values()].filter(({ key }) => prefix.every((part, i) => key[i] === part))
+  const f = await fixture(new Repo({
+    network: [], saveDebounceRate: 60_000,
+    storage: {
+      load: async (key) => rows.get(key.join('/'))?.data,
+      save: async (key, data) => { rows.set(key.join('/'), { key, data }) },
+      remove: async (key) => { rows.delete(key.join('/')) },
+      loadRange: async (prefix) => under(prefix),
+      removeRange: async (prefix) => { for (const { key } of under(prefix)) rows.delete(key.join('/')) },
+    },
+  }))
+  await f.repo.flush()
+  return f
 }
 
 /** Every fake was handed the workspace under test and no other. */
@@ -368,6 +388,78 @@ describe('runWorkspaceCompaction', () => {
       'no document was claimed — the rotated head was minted unclaimed').toBeGreaterThan(0)
     expect([...new Set(claimedWorkspaces)],
       'a document was claimed for the wrong workspace').toEqual([`${KEY.landscapeId}/${KEY.versionId}`])
+  })
+
+  it('every document the pass writes is leased until its re-attach is over', async () => {
+    const f = await fixture()
+    const residency = new AutomergeResidencyLeases(f.repo)
+    const written = [f.base, f.overlay, f.connBase, f.connOverlay].map((handle) => handle.documentId)
+    const leased: Record<string, number> = {}
+    const note = (moment: string) => { leased[moment] = written.filter((id) => residency.isLeased(id)).length }
+    const s = spied(f, fakeDb({}), { residency, ownership: { owns: () => { note('last check'); return true } } })
+    const { ensure } = s.deps.fleet
+    ;(s.deps.fleet as { ensure: typeof ensure }).ensure = async (...args) => { note('re-attach'); return ensure(...args) }
+    const outcome = await runWorkspaceCompaction(KEY, s.deps)
+    expect(outcome.result).toMatchObject({ objectsFolded: 1, connectionsFolded: 1 })
+    note('after')
+    expect(leased).toEqual({ 'last check': 4, 're-attach': 4, after: 0 })
+  })
+
+  it('a read that ends after a failed pass leaves nothing leased', async () => {
+    const f = await fixture()
+    const residency = new AutomergeResidencyLeases(f.repo)
+    const slow = f.repo.create({ objects: {} })
+    const broken = f.repo.create({ objects: {} })
+    const root = await f.repo.find<{ modelMetaUrl: string }>(f.rootUrl as never)
+    const meta = await f.repo.find<{ objectShardUrls: string[] }>(root.doc().modelMetaUrl as never)
+    meta.change((m) => { m.objectShardUrls.splice(0, 0, slow.url, broken.url) })
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let ended = false
+    const find = f.repo.find.bind(f.repo) as (...args: unknown[]) => Promise<unknown>
+    ;(f.repo as unknown as { find: unknown }).find = async (...args: unknown[]) => {
+      // The repair of the duplicates reads them first, before any lease.
+      if (!residency.isLeased(root.documentId)) return find(...args)
+      if (args[0] === broken.url) throw new Error('read failed')
+      if (args[0] !== slow.url) return find(...args)
+      await gate
+      ended = true
+      return find(...args)
+    }
+    await expect(runWorkspaceCompaction(KEY, spied(f, fakeDb({}), { residency }).deps)).rejects.toThrow('read failed')
+    release()
+    await new Promise((resolve) => { setTimeout(resolve, 20) })
+    expect(ended).toBe(true)
+    expect([slow, f.base, f.overlay].filter(({ documentId }) => residency.isLeased(documentId))).toEqual([])
+  })
+
+  it('a pass that storage does not confirm says so, is counted in a row, and a good pass clears the count', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const gauge = () => compactionConfirmationMetricSamples()[0]!.values[0]!.value
+    try {
+      expect(gauge()).toBe(0)
+      for (const passes of [1, 2]) {
+        const f = await storedFixture()
+        let checks = 0
+        // The base shard leaves the memory at the last check before the writes.
+        const owns = () => { checks += 1; if (checks === 1) void f.repo.removeFromCache(f.base.documentId); return true }
+        const s = spied(f, fakeDb({}), { ownership: { owns } })
+        const { result } = await runWorkspaceCompaction(KEY, s.deps)
+        expect(checks).toBeGreaterThan(0)
+        expect(result).toMatchObject({ skippedReason: 'write_not_confirmed', objectsFolded: 0, connectionsFolded: 0 })
+        expect(f.overlay.doc()!.objects.o0.name, 'the old copy is kept').toBe('A-edited')
+        expect(s.warnings().filter((m) => m.includes(`${passes} pass(es) in a row for ${KEY.landscapeId}/${KEY.versionId}`))).toHaveLength(1)
+        expect(errors.mock.calls.some(([line]) => String(line).includes(f.base.documentId))).toBe(true)
+        expect(gauge()).toBe(passes)
+      }
+      expect(compactionConfirmationMetricSamples(Date.now() + 51 * 3_600_000)[0]!.values[0]!.value, 'two days without a pass here').toBe(0)
+      const lost = await storedFixture()
+      await runWorkspaceCompaction(KEY, spied(lost, fakeDb({}), { ownership: { owns: () => { void lost.repo.removeFromCache(lost.base.documentId); return true } } }).deps)
+      expect(gauge()).toBe(1)
+      const good = await fixture()
+      await runWorkspaceCompaction(KEY, spied(good, fakeDb({})).deps)
+      expect(gauge()).toBe(0)
+    } finally { errors.mockRestore() }
   })
 
   it('the large-workspace read-model work: the pass reads and records its overlay rematerialization scans for THIS workspace', async () => {

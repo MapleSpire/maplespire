@@ -84,8 +84,7 @@
       "loading": "Chargement…",
       "loadMore": "Charger plus",
       "removeMemberTitle": "Retirer le membre",
-      "removeMemberDescriptionPrefix": "Ceci retire",
-      "removeMemberDescriptionSuffix": "de l'organisation. Cette personne perdra l'accès à tout ce qui est rattaché à cette organisation.",
+      "removeMemberDescription": "Le compte <member>{{email}}</member> sera retiré de l’organisation et perdra l’accès à toutes ses ressources.",
       "remove": "Retirer",
       "lastAdminRemoveError": "C'est le dernier administrateur restant de l'organisation — promouvez quelqu'un d'autre avant de le retirer.",
       "failedToRemove": "Échec du retrait du membre",
@@ -636,8 +635,7 @@
     "shared": {
       "retry": "Réessayer",
       "working": "Traitement en cours…",
-      "typeToConfirmPrefix": "Saisissez",
-      "typeToConfirmSuffix": "pour confirmer."
+      "typeToConfirm": "Saisissez <value>{{expected}}</value> pour confirmer."
     }
   }
 }

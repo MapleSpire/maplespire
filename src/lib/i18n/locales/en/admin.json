@@ -84,8 +84,7 @@
       "loading": "Loading…",
       "loadMore": "Load more",
       "removeMemberTitle": "Remove member",
-      "removeMemberDescriptionPrefix": "This removes",
-      "removeMemberDescriptionSuffix": "from the organization. They will lose access to everything scoped to this org.",
+      "removeMemberDescription": "This removes <member>{{email}}</member> from the organization. This member will lose access to all its resources.",
       "remove": "Remove",
       "lastAdminRemoveError": "This is the only admin left in the org — promote someone else before removing them.",
       "failedToRemove": "Failed to remove member",
@@ -636,8 +635,7 @@
     "shared": {
       "retry": "Retry",
       "working": "Working…",
-      "typeToConfirmPrefix": "Type",
-      "typeToConfirmSuffix": "to confirm."
+      "typeToConfirm": "Type <value>{{expected}}</value> to confirm."
     }
   }
 }

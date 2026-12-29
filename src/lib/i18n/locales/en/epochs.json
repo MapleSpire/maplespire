@@ -45,6 +45,13 @@
         "body": "Kept in the model. The diagram “{{diagram}}”, where you placed it, does not exist in this version. You can place it on another diagram.",
         "bodyUnnamed": "Kept in the model. The diagram where you placed it does not exist in this version. You can place it on another diagram."
       },
+      "places": {
+        "title_one": "{{count}} shape placed differently",
+        "title_other": "{{count}} shapes placed differently",
+        "body_one": "You moved this shape on the diagram “{{diagram}}”, and someone else placed it elsewhere. Their place is kept. Re-applying puts it back where you had it. Discarding leaves it where it is.",
+        "body_other": "You moved these {{count}} shapes on the diagram “{{diagram}}”, and someone else placed them elsewhere. Their places are kept. Re-applying puts them all back where you had them. Discarding leaves them where they are.",
+        "done": "Nothing left to put back: the shapes are there already or no longer on the diagram, or the diagram was deleted."
+      },
       "member": {
         "putOn": "Put back on the diagram",
         "takeOff": "Take off the diagram",

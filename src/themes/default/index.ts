@@ -17,8 +17,13 @@ import type { Theme } from '../types'
 import { defaultSkin } from './light'
 import { defaultSkinDark } from './dark'
 
+import { cleanTheme } from './plugin'
+import { stoneLight } from '../stoneLight'
+import { stoneDark } from '../stoneDark'
+
 export const defaultDefinition: Theme = {
-  plugin: { meta: { id: defaultSkin.id, name: defaultSkin.name, version: '1.0.0', trust: 'official' } },
+  plugin: cleanTheme,
+  canvas2d: { light: stoneLight, dark: stoneDark },
   light: defaultSkin,
   dark: defaultSkinDark,
 }

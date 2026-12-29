@@ -1,0 +1,107 @@
+{
+  "drafts": {
+    "status": {
+      "active": "In corso",
+      "merged": "Unita",
+      "discarded": "Eliminata",
+      "archived": "Archiviato",
+      "preparing": "In preparazione…",
+      "copyFailed": "Copia non riuscita"
+    },
+    "collection": {
+      "object": "Oggetto",
+      "connection": "Connessione",
+      "group": "Gruppo",
+      "domain": "Dominio",
+      "tag": "Tag",
+      "decisionRecord": "Decisione",
+      "diagram": "Diagramma",
+      "layout": "Layout",
+      "route": "Percorso",
+      "flow": "Flusso"
+    },
+    "conflict": {
+      "updateUpdate": "Modificato su entrambi i lati",
+      "updateDelete": "Modificato qui, eliminato nel modello attivo",
+      "deleteUpdate": "Eliminato qui, modificato nel modello attivo",
+      "unresolved": "Impossibile confrontare (fonte non leggibile)"
+    },
+    "tabs": {
+      "all": "Tutti gli elementi {{count}}",
+      "created": "Creati",
+      "updated": "Aggiornati",
+      "deleted": "Eliminati"
+    },
+    "pill": {
+      "added": "aggiunto",
+      "edited": "modificato",
+      "removed": "rimosso"
+    },
+    "changes": {
+      "title": "Modifiche",
+      "recompute": "Ricalcola le modifiche",
+      "model": "modello",
+      "diagrams": "diagrammi",
+      "conflicts": "conflitti",
+      "empty": "Nessuna modifica ancora – modifica la bozza per vederle qui.",
+      "loading": "Caricamento modifiche…",
+      "reviewConflicts": "Rivedi i conflitti",
+      "reviewAndMerge": "Rivedi e unisci",
+      "showOnCanvas": "Visualizza sul canvas",
+      "conflictBadge": "Conflitto"
+    },
+    "table": {
+      "current": "Attuale",
+      "draftName": "Nome della bozza",
+      "draftNamePlaceholder": "Ad esempio: redesign dei pagamenti",
+      "creating": "Creazione…",
+      "createDraft": "Crea bozza",
+      "draft": "Bozza",
+      "branchedFrom": "Derivato da {{parent}}",
+      "status": "Stato",
+      "created": "Creato",
+      "changes": "Modifiche",
+      "conflicts": "Conflitti",
+      "openDraft": "Apri bozza",
+      "archiveDraft": "Archivia bozza",
+      "archive": "Archivia",
+      "restoreDraft": "Ripristina bozza",
+      "restore": "Ripristina",
+      "changesCount": "Modifiche · {{count}}",
+      "searchPlaceholder": "Cerca bozze",
+      "newDraft": "Nuova bozza",
+      "footerLabel": "Bozze",
+      "colDraft": "Bozza",
+      "colStatus": "Stato",
+      "colCreated": "Creato",
+      "loading": "Caricamento bozze…",
+      "empty": "Nessuna bozza ancora – creane una per esplorare le modifiche future in isolamento.",
+      "deepDraft": "Copia completa (bozza profonda)",
+      "deepDraftHint": "Indipendente dalle modifiche successive alla versione live. Preparata in background: si apre non appena è pronta.",
+      "preparingNotice": "\"{{label}}\" è in preparazione. Si aprirà da questa lista non appena sarà pronta – puoi continuare a lavorare."
+    },
+    "merge": {
+      "title": "Unisci modifiche",
+      "currentModel": "Modello attuale",
+      "live": "attuale",
+      "updatedModel": "Modello aggiornato",
+      "blocked": "Bloccato",
+      "conflictsResolveEach": "Conflitti – risolvi ciascuno per unire",
+      "keepMine": "Mantieni il mio valore",
+      "keepLive": "Mantieni il valore attuale",
+      "mineValue": "Il mio valore: {{value}}",
+      "liveValue": "Valore attuale: {{value}}",
+      "cannotResolveHere": "{{reason}} – non può essere risolto qui",
+      "noChangesToMerge": "Nessuna modifica da unire.",
+      "someConflictsCannotAutoResolve": "Alcuni conflitti non possono essere risolti automaticamente: correggili nella bozza, poi unisci.",
+      "chooseForEachConflict": "Per ogni conflitto scegli «Mantieni il mio valore» o «Mantieni il valore attuale». Conflitti da risolvere: {{count}}.",
+      "mergeExplainer": "L'unione applica queste modifiche al modello live e registra una nuova versione.",
+      "merging": "Unione…",
+      "mergeChanges": "Unisci {{count}} modifica",
+      "mergeChanges_other": "Unisci {{count}} modifiche",
+      "mustBeFixedInDraft": "Alcuni conflitti devono essere risolti nella bozza",
+      "resolveAllToMerge": "Risolvi tutti i conflitti per unire",
+      "mergeConflictsCount": "Unisci conflitti ({{count}})"
+    }
+  }
+}

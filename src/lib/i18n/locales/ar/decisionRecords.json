@@ -1,0 +1,80 @@
+{
+  "decisionRecords": {
+    "status": {
+      "inProgress": "قيد التنفيذ",
+      "approved": "موافق",
+      "rejected": "مرفوض"
+    },
+    "list": {
+      "windowLimit": "تم تحميل 2,000 سجل. قم بتضييق نطاق البحث للمتابعة.",
+      "empty": "لا توجد سجلات قرارات.",
+      "ariaLabel": "سجلات القرارات"
+    },
+    "detail": {
+      "selectPrompt": "اختر سجل قرار لعرض التفاصيل",
+      "titlePlaceholder": "عنوان سجل القرار",
+      "summaryPlaceholder": "ملخص مختصر للقرار…",
+      "noSummary": "لا يوجد ملخص.",
+      "status": "الحالة",
+      "related": "مرتبطة",
+      "edit": "تعديل",
+      "noContent": "لا يوجد محتوى.",
+      "delete": "حذف",
+      "deleteConfirmTitle": "حذف هذا سجل القرار؟",
+      "deleteConfirmBody": "سيتم إزالة «{{title}}» من هذا المشهد. لا يمكن حذف السجلات الموافق عليها؛ قم بتغيير حالتها إلى «مرفوض» للإزالة بدلاً من ذلك."
+    },
+    "relatedLinks": {
+      "type": {
+        "url": "رابط",
+        "adr": "سجل قرار",
+        "diagram": "مخطط",
+        "draft": "مسودة"
+      },
+      "removeLink": "إزالة الرابط",
+      "addItem": "إضافة عنصر مرتبط",
+      "typeLabel": "النوع",
+      "urlLabel": "URL",
+      "selectLabel": "اختيار",
+      "choose": "تحديد…",
+      "labelLabel": "وسم",
+      "displayNamePlaceholder": "اسم العرض",
+      "add": "إضافة",
+      "deletedTarget": "تم حذف الهدف – لا يؤدي هذا الرابط إلى أي مكان",
+      "unsupportedType": "هذا نوع الرابط غير مدعوم في هذا الإصدار",
+      "invalidUrl": "عنوان ويب غير صالح",
+      "untitled": "رابط بدون عنوان"
+    },
+    "editor": {
+      "preview": "معاينة",
+      "markdown": "Markdown",
+      "done": "تم",
+      "markdownPlaceholder": "## السياق\n\nصِف المشكلة أو الظروف التي أدّت إلى اتخاذ هذا القرار…\n\n## القرار\n\nاكتب نصّ القرار بوضوح…",
+      "tool": {
+        "heading": "عنوان",
+        "bold": "غامق",
+        "italic": "مائل",
+        "bulletedList": "قائمة نقطية",
+        "quote": "اقتباس",
+        "link": "رابط",
+        "linkPlaceholder": "رابط",
+        "code": "كود",
+        "codePlaceholder": "كود"
+      }
+    },
+    "timeline": {
+      "noHistory": "بدون سجلات"
+    },
+    "view": {
+      "newRecordTitle": "سجل قرار جديد",
+      "defaultAuthor": "أنت",
+      "panelTitle": "سجل قرار",
+      "author": "المؤلف",
+      "updated": "تم التحديث",
+      "timeline": "الجدول الزمني",
+      "searchPlaceholder": "بحث في السجلات",
+      "newRecord": "سجل جديد",
+      "aiAssist": "مساعد الذكاء الاصطناعي",
+      "records": "السجلات"
+    }
+  }
+}

@@ -1,6 +1,21 @@
 {
   "modalsCore": {
     "import": {
+      "sources": {
+        "structurizr": {
+          "description": "Paste a Structurizr DSL workspace (C4 model and views).",
+          "hint": "The model and structural views (system landscape, context, container and component) are supported. Dynamic views become flows. Deployment and styling blocks are ignored. See docs.structurizr.com/dsl."
+        },
+        "structurizr-json": {
+          "description": "Paste or upload a Structurizr JSON workspace export with its model, views and layout.",
+          "hint": "Positions, groups and deployment boundaries are preserved. Dynamic views become flows. Views without positions are laid out automatically. In Structurizr, choose Workspace → JSON or use workspace.json from the CLI."
+        },
+        "json": {
+          "label": "JSON model",
+          "description": "Paste or upload a MapleSpire JSON export from Share → Export → JSON.",
+          "hint": "Choose this landscape, a new landscape or a draft for review. Objects with an existing ID are reused without changing their properties."
+        }
+      },
       "title": "Import diagrams",
       "close": "Close",
       "sourceLabel": "Import source",
@@ -27,11 +42,8 @@
           "desc": "Imports into a draft — merge or discard after review"
         }
       },
-      "mergePreviewWillCreate": "Will create",
-      "mergePreviewObjects": "objects",
-      "mergePreviewReuseNote": "(reusing {{count}} that already exist — their properties stay untouched)",
-      "mergePreviewConnections": "connections and",
-      "mergePreviewNewDiagram": "new diagram{{plural}}.",
+      "mergePreviewSummary": "To create → Objects: <total>{{objects}}</total> · Connections: <total>{{connections}}</total> · Diagrams: <total>{{diagrams}}</total>",
+      "mergePreviewReuseNote": "Existing objects to reuse: {{count}}. Their properties will stay the same.",
       "newLandscapeNameLabel": "Landscape name",
       "newLandscapeNamePlaceholder": "Imported landscape",
       "draftLandscapeLabel": "Landscape",
@@ -45,12 +57,9 @@
       "createLandscapeAndImport": "Create landscape & import",
       "createDraftAndImport": "Create draft & import",
       "importIntoLandscape": "Import into this landscape",
-      "generateDiagrams": "Generate {{count}} diagram{{plural}}",
-      "parsedPrefix": "Parsed",
-      "parsedObjects": "objects,",
-      "parsedConnections": "connections,",
-      "parsedGroups": "groups →",
-      "parsedDiagramsSuffix": "diagrams (L1 {{level1}} · L2 {{level2}} · L3 {{level3}}).",
+      "generateDiagrams_one": "Generate {{count}} diagram",
+      "generateDiagrams_other": "Generate {{count}} diagrams",
+      "parsedSummary": "Objects: <total>{{objects}}</total> · Connections: <total>{{connections}}</total> · Groups: <total>{{groups}}</total> · Diagrams: <total>{{diagrams}}</total> <levels>(L1 {{level1}} · L2 {{level2}} · L3 {{level3}})</levels>",
       "importedLandscapeName": "Import \"{{name}}\"",
       "errors": {
         "workspaceLoadFailed": "The workspace failed to load: {{message}}",

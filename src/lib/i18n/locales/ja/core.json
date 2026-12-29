@@ -1,0 +1,55 @@
+{
+  "common": {
+    "cancel": "キャンセル",
+    "confirm": "確認",
+    "back": "戻る",
+    "save": "保存",
+    "close": "閉じる",
+    "delete": "削除",
+    "loading": "読み込み中…",
+    "technologyFilter": {
+      "searchLabel": "技術カタログを検索",
+      "searchPlaceholder": "技術を検索",
+      "selected": "選択済み",
+      "catalogOffline": "オフラインカタログキャッシュ",
+      "noOrganization": "技術をフィルタリングするには、組織を選択してください",
+      "loading": "技術の読み込み中…",
+      "unavailable": "技術カタログが利用できません",
+      "noResults": "選択可能な技術が見つかりません",
+      "shortQuery": "少なくとも 3 文字を入力するか、Enter キーを押して短い名前を検索してください",
+      "resultsLimited": "最初の {{count}} 件の結果が表示されます。さらに詳細な検索を行うには、フィルターを使ってください",
+      "moreSelected": "さらに {{count}} 件が選択されました"
+    }
+  },
+  "language": {
+    "label": "言語",
+    "switchTo": "言語を変更"
+  },
+  "appearance": {
+    "label": "外観",
+    "light": "ライト",
+    "dark": "ダーク",
+    "system": "システム"
+  },
+  "account": {
+    "menu": "アカウントメニュー",
+    "signIn": "ログイン",
+    "signInSubtitle": "組織にアクセス",
+    "signInTooltip": "ログイン",
+    "signOut": "ログアウト",
+    "signOutFailed": "ログアウトに失敗しました。接続状況を確認の上、再度お試しください",
+    "settings": "アカウント設定",
+    "organization": "組織",
+    "organizations": "組織",
+    "searchOrganizations": "組織を検索",
+    "noOrganizationMatch": "該当する組織が見つかりません",
+    "suspended": "停止中",
+    "newOrg": "新しい組織",
+    "orgAdmin": "組織管理",
+    "platformAdmin": "プラットフォーム管理者",
+    "platformAdminBadge": "プラットフォーム管理者",
+    "terms": "利用規約",
+    "privacy": "プライバシーに関する声明",
+    "switching": "切り替え中…"
+  }
+}

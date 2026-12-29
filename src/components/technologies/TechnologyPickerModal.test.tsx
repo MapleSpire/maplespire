@@ -104,6 +104,21 @@ describe('TechnologyPickerModal usage metadata', () => {
 
   afterEach(cleanup)
 
+  it('opens local theme icons from the category or shortcut without a technology selection', () => {
+    const browse = vi.fn()
+    const onSelect = vi.fn()
+    const common = { isOpen: true, assignedTechnologyIds: [], onClose: vi.fn(), onSelect }
+    const { rerender } = render(<TechnologyPickerModal {...common} />)
+    expect(screen.queryByRole('option', { name: 'misc.iconPicker.theme' })).toBeNull()
+    expect(screen.queryByTestId('browse-theme-icons')).toBeNull()
+    rerender(<TechnologyPickerModal {...common} onBrowseThemeIcons={browse} />)
+    const option = screen.getByRole('option', { name: 'misc.iconPicker.theme' }) as HTMLOptionElement
+    fireEvent.change(screen.getByTestId('technology-category-filter'), { target: { value: option.value } })
+    fireEvent.click(screen.getByTestId('browse-theme-icons'))
+    expect(browse).toHaveBeenCalledTimes(2)
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
   it('shows shape guidance and snapshots it with the catalog default role', async () => {
     const onSelect = vi.fn()
     render(

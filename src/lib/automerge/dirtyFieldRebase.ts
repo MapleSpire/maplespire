@@ -81,6 +81,44 @@ export function advanceEditBase<T extends object>(local: T, base: T, remote: T):
   ) as unknown as T
 }
 
+const elementKey = (element: unknown): string => (typeof element === 'string' ? element : JSON.stringify(element))
+
+/**
+ * a list of elements that stand on their own (ids, links, events), or a
+ * record keyed by id, changed on both sides: what `local` added, removed or
+ * changed since `base`, applied to `remote`. An absent one is an empty
+ * one. `local` as it is when the three are not all lists, or all records. A local reordering is kept only when
+ * `local` neither added nor removed anything.
+ */
+export function mergeCollection(local: unknown, base: unknown, remote: unknown): unknown {
+  if ([local, base, remote].includes(undefined)) {
+    const kind = local ?? remote ?? base
+    if (typeof kind !== 'object' || kind === null) return local
+    const filled = (value: unknown) => value ?? (Array.isArray(kind) ? [] : {})
+    const joined = mergeCollection(filled(local), filled(base), filled(remote))
+    return local === undefined && Object.keys(joined as object).length === 0 ? undefined : joined
+  }
+  if (Array.isArray(local) && Array.isArray(base) && Array.isArray(remote)) {
+    const [had, mine, theirs] = [base, local, remote].map((list: unknown[]) => new Set(list.map(elementKey)))
+    const added = local.filter((element) => !had.has(elementKey(element)))
+    const removed = base.some((element) => !mine.has(elementKey(element)))
+    if (added.length === 0 && !removed) {
+      return [
+        ...local.filter((element) => theirs.has(elementKey(element))),
+        ...remote.filter((element) => !mine.has(elementKey(element))),
+      ]
+    }
+    return [
+      ...remote.filter((element) => !had.has(elementKey(element)) || mine.has(elementKey(element))),
+      ...added.filter((element) => !theirs.has(elementKey(element))),
+    ]
+  }
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value)
+  if (!isRecord(local) || !isRecord(base) || !isRecord(remote)) return local
+  return mergeChangedFields(local, base, remote)
+}
+
 /** How many replaced values are remembered per field: one per write, which
  * slow typing makes one per keystroke. A design value, not measured; past it
  * the oldest is forgotten and a copy that old is taken as before this memory existed. */

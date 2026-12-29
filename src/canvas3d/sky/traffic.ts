@@ -119,10 +119,11 @@ void main() {
 }
 `;
 
-const paints = [
-  ['#c8532d', '#dc368d', '#ec5656'], ['#fff9ed', '#ede9ff', '#fff6cc'], ['#446778', '#4a35d8', '#1b57a6'],
-  ['#e2a13f', '#38dfff', '#ffb72f'], ['#6f8f6c', '#8a45ff', '#1fb377'], ['#d9c3a8', '#6a5cff', '#fedc70'],
-];
+const paints = {
+  aStudio: ['#c8532d', '#fff9ed', '#446778', '#e2a13f', '#6f8f6c', '#d9c3a8'],
+  aNeon: ['#dc368d', '#ede9ff', '#4a35d8', '#38dfff', '#8a45ff', '#6a5cff'],
+  aRetro: ['#ec5656', '#fff6cc', '#1b57a6', '#ffb72f', '#1fb377', '#fedc70'],
+};
 
 /** Cars on a ring street. `half` is the centre line of the street, in units of
  * the street itself; the caller scales and places `root`. */
@@ -136,14 +137,14 @@ export function createTraffic(shared: Record<string, THREE.IUniform>, half: { x:
     uKey: { value: new THREE.Vector3(0, 1, 0) }, uLights: { value: new THREE.Vector4(2.5, 1.4, 0, 0) },
   };
   const shape = carShape();
-  ['aStudio', 'aNeon', 'aRetro'].forEach((name, skin) => {
+  for (const [name, colors] of Object.entries(paints)) {
     const data = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
-      const { r, g, b } = new THREE.Color(paints[(i * 5) % paints.length][skin]);
+      const { r, g, b } = new THREE.Color(colors[(i * 5) % colors.length]);
       data.set([r, g, b], i * 3);
     }
     shape.setAttribute(name, new THREE.InstancedBufferAttribute(data, 3));
-  });
+  }
   const cars = new THREE.InstancedMesh(shape, new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms }), count);
   const beams = new THREE.InstancedMesh(
     new THREE.PlaneGeometry(1.25, 0.62).rotateX(-Math.PI / 2).translate(0.86, 0.034, 0),

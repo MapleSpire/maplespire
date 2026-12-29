@@ -53,6 +53,8 @@ export interface OwedField {
   from: OwedScalar
   /** When the user gave `value` (this client's clock, ms). */
   at: number
+  /** when the debt was taken over, if later: its age counts from there. */
+  owedAt?: number
 }
 
 /** The persisted form (`undefined` has no JSON form: `cleared` / `fromCleared`). */
@@ -62,6 +64,7 @@ export interface StoredOwedField {
   from?: OwedScalar
   fromCleared?: true
   at: number
+  owedAt?: number
 }
 export type StoredOwedEdits = Record<string, Record<string, StoredOwedField>>
 /** A field this tab stopped owing, at the edit time it held then. */
@@ -81,6 +84,7 @@ function toStored(field: OwedField): StoredOwedField {
     ...(field.value === undefined ? { cleared: true as const } : { value: field.value }),
     ...(field.from === undefined ? { fromCleared: true as const } : { from: field.from }),
     at: field.at,
+    ...(field.owedAt === undefined ? {} : { owedAt: field.owedAt }),
   }
 }
 
@@ -91,7 +95,7 @@ function fromStored(field: unknown): OwedField | null {
   const value = stored.cleared ? undefined : stored.value
   const from = stored.fromCleared ? undefined : stored.from
   if (!isScalar(value) || !isScalar(from)) return null
-  return { value, from, at: stored.at }
+  return { value, from, at: stored.at, ...(typeof stored.owedAt === 'number' && Number.isFinite(stored.owedAt) ? { owedAt: stored.owedAt } : {}) }
 }
 
 /**
@@ -204,6 +208,16 @@ export class OwedDiagramDocEdits {
     }
   }
 
+  /** one field another carrier took and the server never confirmed,
+   * unless a later edit of it is owed already. */
+  owe(id: string, key: string, value: OwedScalar, from: OwedScalar, at: number, now = Date.now()): void {
+    const fields = this.owed.get(id) ?? new Map<string, OwedField>()
+    const held = fields.get(key)
+    if (held && held.at >= at) return
+    this.owed.set(id, fields.set(key, { value, from: held ? held.from : from, at, owedAt: now }))
+    this.upserted.add(id)
+  }
+
   /** Whether `doc` lacks any owed value of `id`. */
   differs(id: string, doc: Readonly<Record<string, unknown>>): boolean {
     const fields = this.owed.get(id)
@@ -268,7 +282,7 @@ export class OwedDiagramDocEdits {
   dropOlderThan(id: string, before: number): boolean {
     let dropped = false
     for (const [key, field] of [...(this.owed.get(id) ?? [])]) {
-      if (field.at >= before) continue
+      if (Math.max(field.at, field.owedAt ?? 0) >= before) continue
       this.dropField(id, key)
       dropped = true
     }

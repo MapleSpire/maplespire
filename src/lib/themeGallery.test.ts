@@ -98,6 +98,60 @@ describe('installing a gallery theme', () => {
     expect(second.getCommunityTheme(ID)?.meta.version).toBe('1.1.0')
   })
 
+  it('refuses a newer SDK before replacing a compatible installation or charging', async () => {
+    const first = await loadPage()
+    await first.restoreCommunityThemes()
+    const future = galleryTheme({ sdkVersion: '2.0.0', version: '2.0.0', price: 400 })
+    expect(first.gallery.galleryOffer(future)).toBe('incompatible')
+    await expect(first.gallery.installGalleryTheme(future)).rejects.toThrow(/sdk/i)
+    expect(first.useSkinStore.getState().currency).toBe(5000)
+    await first.gallery.installGalleryTheme(galleryTheme())
+    first.useSkinStore.getState().setDefaultSkin(ID)
+    const old = first.getCommunityTheme(ID)
+    expect(first.gallery.galleryOffer(future)).toBe('incompatible')
+    expect(first.gallery.galleryOffer(galleryTheme({ version: '1.1.0' }))).toBe('update')
+    await expect(first.installCommunityTheme(first.gallery.galleryThemeToPlugin(future), future.baseConfig)).rejects.toThrow(/sdk/i)
+    await expect(first.gallery.installGalleryTheme(future)).rejects.toThrow(/sdk/i)
+    expect(first.getCommunityTheme(ID)).toBe(old)
+    expect(http.apiFetch).toHaveBeenCalledTimes(1)
+    await settle()
+    const second = await loadPage()
+    await second.restoreCommunityThemes()
+    expect(second.getCommunityTheme(ID)?.meta.version).toBe('1.0.0')
+    expect(second.useSkinStore.getState().getResolvedSkin().id).toBe(ID)
+  })
+
+  it('transports the declared version, SDK and embedded assets through installation and offline restore', async () => {
+    const first = await loadPage()
+    await first.restoreCommunityThemes()
+    const { sampleCommunityTheme } = await import('../plugins/sandbox/sampleCommunityTheme')
+    const assets = sampleCommunityTheme.meta.assets!
+    const theme = galleryTheme({ assets, version: '1.1.0', sdkVersion: '1.2.3' })
+    http.apiFetch.mockResolvedValueOnce(Response.json({ theme }))
+    await first.gallery.publishGalleryTheme(theme)
+    expect(http.apiFetch).toHaveBeenCalledWith(expect.stringMatching(/\/api\/themes$/), expect.objectContaining({
+      body: JSON.stringify(theme),
+    }))
+    http.apiFetch.mockResolvedValueOnce(Response.json({ theme }))
+    await first.gallery.installGalleryTheme({ ...theme, assets: undefined, hasAssets: true })
+    expect(Object.keys(first.getCommunityTheme(ID)!.meta.assets!)).toEqual(['pin', 'beacon', 'paper'])
+    await settle()
+    const second = await loadPage()
+    await second.restoreCommunityThemes()
+    expect(second.getCommunityTheme(ID)?.meta).toMatchObject({ version: '1.1.0', sdkVersion: '1.2.3', assets })
+    await expect(second.gallery.installGalleryTheme({ ...theme, assets: { wrong: { kind: 'texture', dataUri: 'https://invalid.example/image.png' } } })).rejects.toThrow(/embedded/)
+  })
+
+  it('keeps the balance and previous revision when the manifest changes mid-install', async () => {
+    const page = await loadPage()
+    await page.restoreCommunityThemes()
+    const row = galleryTheme({ price: 100, hasAssets: true })
+    http.apiFetch.mockResolvedValueOnce(Response.json({ theme: { ...row, version: '1.1.0', assets: {} } }))
+    await expect(page.gallery.installGalleryTheme(row)).rejects.toThrow(/changed/)
+    expect(page.getCommunityTheme(ID)).toBeUndefined()
+    expect(page.useSkinStore.getState().currency).toBe(5000)
+  })
+
   it('one unreadable theme does not take the others down', async () => {
     const other = 'community:me:other'
     const first = await loadPage()
@@ -189,8 +243,8 @@ describe('removing a community theme', () => {
     store.subscribe((s) => seen.push(s.getResolvedSkin(ID, 'light').id))
     await page.removeCommunityTheme(ID)
     expect(page.getCommunityTheme(ID)).toBeUndefined()
-    expect(store.getState().defaultSkinId).toBe('default')
-    expect(seen).toEqual(['default']) // an open diagram that uses it hears once, and falls back
+    expect(store.getState().defaultSkinId).toBe('studio')
+    expect(seen).toEqual(['studio']) // an open diagram that uses it hears once, and falls back
     const { keys } = await import('idb-keyval')
     expect(await keys()).not.toContain(`maplespire-community-theme:${ID}`)
     await settle()

@@ -45,8 +45,7 @@ import { useAuthStore } from '../../stores/authStore'
 import { getDiagramIndex, useModelStore } from '../../stores/modelStore'
 import { useUIStore, type BottomTab, type ManagedPerspective } from '../../stores/uiStore'
 import { leftPanelBeside, rightPanelBeside } from '../../lib/sidePanels'
-import { useSkinStore } from '../../stores/skinStore'
-import { useThemeStore } from '../../stores/themeStore'
+import { useActiveTheme } from '../../themes/active'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { myOrgs } from '../../lib/auth/api'
 import {
@@ -440,8 +439,7 @@ export function TagPerspectiveBar() {
     () => referencedTagSnapshots([...diagramObjects, ...diagramConnections, ...diagramGroups], tagSnapshots),
     [diagramConnections, diagramGroups, diagramObjects, tagSnapshots],
   )
-  const appTheme = useThemeStore((state) => state.resolved)
-  const skin = useSkinStore((state) => state.getResolvedSkin(currentDiagram?.skinId, appTheme))
+  const { skin } = useActiveTheme()
   const workspace = useWorkspaceStore((state) => state.ref)
   const leftSidebarOpen = useUIStore(leftPanelBeside)
   const rightSidebarOpen = useUIStore(rightPanelBeside)
@@ -575,8 +573,9 @@ export function TagPerspectiveBar() {
     leftSidebarOpen,
     rightSidebarOpen,
     canvasViewMode,
-    // Only an expanded bar reaches the 3D toolbar above the zoom controls.
-    canvasViewMode === '3d' && hasExpandedContent ? 560 : undefined,
+    // Leave space for the camera controls even when translated tabs are long.
+    // Only an expanded bar reaches the 3D toolbar above them.
+    canvasViewMode === '3d' && hasExpandedContent ? 560 : 260,
   )
   // With both panels open the camera controls wrap to a second 32px row plus a 2px gap.
   const cameraClearance = canvasViewMode === '3d' && leftSidebarOpen && rightSidebarOpen && 'max-lg:-translate-y-[34px]'
@@ -607,6 +606,8 @@ export function TagPerspectiveBar() {
   const barWidth = hasExpandedContent
     ? Math.min(720, barLayout.availableWidth)
     : 'fit-content'
+  // Keep full labels between the icon-only layout and the wide toolbar.
+  const showTabIcons = barLayout.compact || barLayout.availableWidth >= 580
 
   useEffect(() => {
     const update = () => setViewportWidth(window.innerWidth)
@@ -939,6 +940,7 @@ export function TagPerspectiveBar() {
               key={id}
               type="button"
               data-testid={`bottom-tab-${id}`}
+              title={t(`layoutChrome.bottomBar.tabs.${id}`)}
               aria-pressed={bottomTab === id}
               onClick={() => {
                 if (mode === 'line') {
@@ -954,12 +956,12 @@ export function TagPerspectiveBar() {
                 setBottomTab(nextTab)
               }}
               className={cn(
-                'flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg',
+                'flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-semibold text-fg-secondary transition-colors hover:bg-surface-hover hover:text-fg',
                 bottomTab === id && 'bg-surface-200 text-fg',
               )}
             >
-              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className={barLayout.compact && bottomTab !== id ? 'sr-only' : undefined}>
+              {showTabIcons && <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+              <span className={barLayout.compact && bottomTab !== id ? 'sr-only' : 'truncate'}>
                 {t(`layoutChrome.bottomBar.tabs.${id}`)}
               </span>
             </button>

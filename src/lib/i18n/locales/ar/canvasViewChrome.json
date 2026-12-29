@@ -1,0 +1,136 @@
+{
+  "canvasViewChrome": {
+    "autoLayout": {
+      "searching": "جارٍ البحث عن تخطيط أفضل (الخطوة {{step}} من {{total}})",
+      "stop": "إيقاف",
+      "better": "تم العثور على تخطيط أفضل وتطبيقه.",
+      "same": "لم يتم العثور على تخطيط أفضل؛ سيظل هذا التخطيط كما هو.",
+      "stopped": "توقف البحث عن تخطيط أفضل؛ كان المخطط قيد التعديل.",
+      "refused": "لم يتم تطبيق التخطيط؛ كان المخطط قيد التعديل.",
+      "failed": "فشل البحث عن تخطيط أفضل؛ سيظل هذا التخطيط كما هو."
+    },
+    "incompleteDiagram": "جزء من هذا المخطط مفقود. أخبر مسؤولك. يمكنك الاستمرار في تعديله.",
+    "theme": {
+      "needsNewerApp": "يتطلب السمة «{{name}}» إصدارًا أحدث من التطبيق. سيظل السمة الافتراضية كما هي.",
+      "needsNewerBrowser": "يتطلب السمة «{{name}}» متصفحًا أحدث. سيظل السمة الافتراضية كما هي.",
+      "startFailed": "تعذر تشغيل السمة «{{name}}». تم حفظ اختيارك.",
+      "stopped": "توقفت السمة «{{name}}» عن العمل. تم حفظ اختيارك."
+    },
+    "bootFailed": {
+      "title": "لم يكتمل تحميل المشهد",
+      "body": "توقف التحميل قبل اكتمال مزامنة مساحة العمل. لم تُفقد أي بيانات. حاول مرة أخرى أو أعد تحميل الصفحة.",
+      "unreachableBody": "تعذر الوصول إلى الخادم، ولا توجد نسخة محلية من هذا المشهد في هذا الجهاز لفتحه بدلاً من ذلك. لم يتم فقدان أي شيء – جرّب مرة أخرى بعد عودة الخادم.",
+      "action": "إعادة المحاولة"
+    },
+    "placesPending": {
+      "title": "لم يصل التخطيط بعد",
+      "body": "الأشكال ليست في أماكنها الحقيقية ولا يمكن تعديل أي شيء. سيُفتح المخطط بشكل طبيعي فور وصول تخطيطه."
+    },
+    "diagramNotFound": {
+      "title": "لم يتم العثور على المخطط",
+      "body": "لا يوجد هذا المخطط – ربما تم حذفه، أو أن هذا الرابط من إصدار قديم من مساحة العمل.",
+      "action": "انتقل إلى مخطط"
+    },
+    "noDiagrams": {
+      "title": "لا توجد مخططات بعد",
+      "body": "لا تحتوي هذه المساحة العمل على أي مخططات. أنشئ واحدة لبدء وضع الأشكال.",
+      "action": "أنشئ مخطط سياق"
+    },
+    "comment": {
+      "placeHint": "انقر على اللوحة لوضع تعليق"
+    },
+    "zoom": {
+      "zoomOut": "تصغير",
+      "zoomToFit": "تكبير لتناسب",
+      "zoomIn": "تكبير",
+      "hideScenery": "إخفاء المشهد المحيط",
+      "showScenery": "إظهار المشهد المحيط",
+      "hideGrid": "إخفاء الشبكة",
+      "showGrid": "إظهار الشبكة",
+      "fitToScreen": "تناسب الشاشة"
+    },
+    "camera": {
+      "label": "أسلوب 3D",
+      "connections": "نمط الاتصال على هذا الجهاز",
+      "cables": "كابلات 3D",
+      "lines": "خطوط 2D",
+      "motion": "قم بتحريك مشهد 3D",
+      "pause": "أوقف تحريك المشهد",
+      "play": "استأنف تحريك المشهد",
+      "lights": "إضاءة المشهد",
+      "lightsOff": "إطفاء إضاءة المشهد",
+      "lightsOn": "تشغيل إضاءة المشهد",
+      "dragProp": "اسحب لتحريك · انقر مرتين لإعادة الوضع",
+      "reduced": "تم إيقاف تحريك المشهد بسبب إعداد الحركة المحدودة في جهازك",
+      "preset": {
+        "tilt": "إمالة",
+        "iso": "إيزو"
+      },
+      "presetTitle": "وجهة نظر {{name}}",
+      "reset": "إعادة تعيين العرض (العودة إلى الزاوية المحددة مسبقًا)",
+      "orbitHint": "استخدم Alt + السحب للدوران",
+      "align": "التوافق مع 2D",
+      "alignTitle": "يجب تطبيق إعدادات 3D على نفس إعدادات 2D. يجب التخلي عن التعديلات المختلفة لـ 3D في هذا المخطط",
+      "alignConfirm": "هل يمكن إعادة تعيين مواقع الرموز 3D في هذا المخطط؟\n\nجميع التعديلات المتعلقة بجهاز 3D فقط (مثل مواقع الأجهزة وطرق توصيلها) ستُلغى، وبالتالي سيتم عكس ترتيب أجهزة 2D مرة أخرى. لا يتأثر ترتيب أجهزة 2D بذلك."
+    },
+    "toolMode": {
+      "connection": "وضع الاتصال – انقر على كائنين لربطهما",
+      "pan": "وضع التحريك"
+    },
+    "contextMenu": {
+      "connectionHeader": "اتصال",
+      "unlockFromAnchors": "فك القفل من النقاط المرجعية",
+      "lockToAnchors": "تثبيت في النقاط المرجعية",
+      "copySize": "نسخ الحجم",
+      "copyStyle": "نسخ الأسلوب",
+      "groups": "المجموعات",
+      "removeFrom": "إزالة من",
+      "addTo": "إضافة إلى",
+      "noGroupsAvailable": "لا توجد مجموعات",
+      "shapesSelected": "تم تحديد {{count}} شكل",
+      "shapesSelected_other": "تم تحديد {{count}} شكل",
+      "shapesSelected_zero": "تم تحديد {{count}} شكل",
+      "shapesSelected_two": "تم تحديد شكلين",
+      "shapesSelected_few": "تم تحديد {{count}} أشكال",
+      "shapesSelected_many": "تم تحديد {{count}} شكلاً",
+      "removeFromDiagram": "إزالة هذا الشكل من المخطط",
+      "deleteFromModel": "إزالة من النموذج",
+      "removeGroupFromDiagram": "إزالة المجموعة من المخطط",
+      "deleteGroupFromModel": "إزالة المجموعة من النموذج",
+      "removeShapesFromDiagram": "إزالة {{count}} شكل من هذا المخطط",
+      "removeShapesFromDiagram_other": "إزالة {{count}} شكل من هذا المخطط",
+      "removeShapesFromDiagram_zero": "إزالة {{count}} شكل من هذا المخطط",
+      "removeShapesFromDiagram_two": "إزالة شكلين من هذا المخطط",
+      "removeShapesFromDiagram_few": "إزالة {{count}} أشكال من هذا المخطط",
+      "removeShapesFromDiagram_many": "إزالة {{count}} شكلاً من هذا المخطط",
+      "deleteShapesFromModel": "حذف {{count}} شكل من النموذج",
+      "deleteShapesFromModel_other": "حذف {{count}} شكل من النموذج",
+      "deleteShapesFromModel_zero": "حذف {{count}} شكل من النموذج",
+      "deleteShapesFromModel_two": "حذف شكلين من النموذج",
+      "deleteShapesFromModel_few": "حذف {{count}} أشكال من النموذج",
+      "deleteShapesFromModel_many": "حذف {{count}} شكلًا من النموذج",
+      "cut": "قص",
+      "copy": "نسخ",
+      "paste": "لصق",
+      "pasteHere": "لصق هنا",
+      "pasteAsCopy": "لصق كنسخة",
+      "duplicate": "إنشاء نسخة",
+      "selectAll": "تحديد الكل",
+      "undo": "تراجع",
+      "redo": "إعادة"
+    },
+    "clipboard": {
+      "copyName": "{{name}} (نسخة)"
+    },
+    "inlineEdit": {
+      "object": {
+        "title": "تعديل اسم الشكل",
+        "description": "تعديل وصف الشكل"
+      },
+      "group": {
+        "title": "تعديل اسم المجموعة",
+        "description": "تعديل وصف المجموعة"
+      }
+    }
+  }
+}

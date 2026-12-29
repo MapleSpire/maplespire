@@ -1,0 +1,69 @@
+{
+  "shop": {
+    "communityCard": {
+      "renderingPreview": "Vorschau wird erstellt…",
+      "previewUnavailable": "Vorschau nicht verfügbar",
+      "badge": "Gemeinschaft",
+      "update": "Aktualisieren",
+      "reportTitle": "Dieses Thema melden",
+      "byAuthor": "von {{author}}",
+      "theCommunity": "Die Gemeinschaft",
+      "removeTitle": "Dieses Thema entfernen"
+    },
+    "communityGallery": {
+      "title": "Galerie",
+      "publishSample": "Beispiel veröffentlichen",
+      "createTheme": "Thema erstellen",
+      "publishedSample": "„Blueprint“ wurde in die Galerie veröffentlicht.",
+      "confirmReport": "„{{name}}“ zur Moderation melden?",
+      "reportedNotice": "„{{name}}“ wurde gemeldet. Vielen Dank für die Meldung.",
+      "installRefused": "„{{name}}“ konnte nicht installiert werden: Die Themendaten sind ungültig.",
+      "installNotKept": "„{{name}}“ ist installiert, bis Sie den Browser neu laden: Der Browser konnte die Daten nicht speichern.",
+      "loadingGallery": "Galerie wird geladen…",
+      "serverOffline": "Der Galerie-Server ist offline.",
+      "startItWith": "Starten mit…",
+      "noThemesYet": "Noch keine Themen veröffentlicht – versuchen Sie „Beispiel veröffentlichen“.",
+      "install": "Installieren",
+      "installWithPrice": "Installieren · {{price}}",
+      "needsNewerApp": "Eine neuere Version der App wird benötigt",
+      "updateToVersion": "Auf Version v{{version}} aktualisieren",
+      "installed": "Installiert",
+      "needCurrency": "Es fehlen {{price}} V-Bux"
+    },
+    "modal": {
+      "title": "Design-Shop",
+      "subtitle": "Neue Designs erscheinen alle zwei Tage",
+      "addCurrencyTitle": "1000 V-Bux hinzufügen",
+      "addCurrencyShort": "+1k",
+      "tabShop": "Shop",
+      "tabCommunity": "Gemeinschaft ({{count}})",
+      "tabCollection": "Sammlung ({{count}})",
+      "featured": "Empfohlene Produkte",
+      "daily": "Täglich",
+      "yourCommunityThemes": "Ihre Gemeinschaftsthemen",
+      "noCommunityThemesYet": "Noch keine Themen installiert – stöbern Sie in der Galerie unten. Gemeinschaftsthemen laufen vollständig in einer sicheren Umgebung.",
+      "equipped": "Aktiv",
+      "equip": "Anwenden",
+      "yourSkins": "Meine Designs",
+      "confirmRemove": "„{{name}}“ aus diesem Browser entfernen? Diagramme, die dieses Design verwenden, zeigen hier das Standard-Design an. Sie können es kostenlos erneut installieren, solange es in der Galerie verfügbar ist."
+    },
+    "skinCard": {
+      "equipped": "Aktiv",
+      "equip": "Anwenden"
+    },
+    "themeEditor": {
+      "title": "Design erstellen",
+      "subtitle": "Laufzeit im Sandkasten. Bearbeiten Sie den Code und beobachten Sie die Live-Vorschau.",
+      "name": "Name",
+      "author": "Autor",
+      "priceVBux": "Preis (V-Bux)",
+      "backdrop": "Hintergrund",
+      "livePreview": "Live-Vorschau",
+      "previewAlt": "Vorschau",
+      "compiling": "Kompilieren…",
+      "publishesAs": "Veröffentlicht als",
+      "see": "Ansehen",
+      "publishToGallery": "In die Galerie veröffentlichen"
+    }
+  }
+}

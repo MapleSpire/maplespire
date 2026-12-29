@@ -1,0 +1,170 @@
+{
+  "shareExport": {
+    "manage": {
+      "back": "戻る",
+      "empty": "共有リンクはまだありません。",
+      "pinned": "固定済み",
+      "pinnedWithLabel": "固定済み · {{label}}",
+      "latest": "最新のバージョン",
+      "viewCount": "{{count}} 回表示",
+      "enableLink": "リンクを有効化",
+      "revokeLink": "リンクを無効化",
+      "editSettings": "リンク設定を編集",
+      "noPermission": "このリンクを変更する権限がありません。",
+      "somethingWentWrong": "エラーが発生しました"
+    },
+    "embedGrid": {
+      "title": "埋め込む",
+      "embedInTarget": "{{name}} に埋め込む",
+      "previewAriaLabel": "読み取り専用の埋め込みダイアグラムのプレビュー"
+    },
+    "embedInstructions": {
+      "liveReadOnly": "ライブで、読み取り専用",
+      "embedLink": "埋め込みリンク",
+      "copy": "コピー",
+      "copied": "コピー済み！",
+      "copyIframeSnippet": "iframe コードをコピー",
+      "iframeSnippetCopied": "iframe コードがコピーされました"
+    },
+    "embedTargets": {
+      "confluence": {
+        "tagline": "Atlassian ページ",
+        "step1": "Confluence ページを編集します。",
+        "step2": "/iframe と入力するか、Iframe マクロを追加します。",
+        "step3": "埋め込みリンクを貼り付け、更新します。"
+      },
+      "notion": {
+        "tagline": "ドキュメントとウィキ",
+        "step1": "Notion ページを開きます。",
+        "step2": "リンクを貼り付け、「Create Embed」を選択します。",
+        "step3": "図形ブロックのサイズを変更するためにドラッグします。"
+      },
+      "miro": {
+        "tagline": "ホワイトボード",
+        "step1": "ボード上のアプリパネルを開きます。",
+        "step2": "Iframe / Embed アプリを追加します。",
+        "step3": "埋め込みリンクを貼り付けて配置します。"
+      },
+      "sharepoint": {
+        "tagline": "Microsoft 365",
+        "step1": "SharePoint ページを編集します。",
+        "step2": "Embed Web コンポーネントを追加します。",
+        "step3": "iframe コードを貼り付けて公開します。"
+      },
+      "iframe": {
+        "tagline": "iframe が動作する場所ならどこでも",
+        "step1": "以下の iframe コードをコピーしてください。",
+        "step2": "HTML や iframe が利用可能なページに貼り付けます。",
+        "step3": "幅と高さを必要に応じて調整してください。"
+      }
+    },
+    "exportView": {
+      "types": {
+        "json": {
+          "blurb": "あなたのモデル全体——オブジェクト、接続、フロー、タグ、ドメイン、およびすべての詳細なメタデータ。"
+        },
+        "pdf": {
+          "blurb": "ステークホルダーと共有するための形式化された要約ドキュメント。"
+        },
+        "markdown": {
+          "blurb": "Markdown形式の要約——ウィキやリポジトリに直接配置可能。"
+        },
+        "html": {
+          "blurb": "独立した HTML 形式の要約ページ。"
+        },
+        "llms": {
+          "blurb": "大規模言語モデル向けに構造化されたプレーンテキストの要約。"
+        },
+        "csv": {
+          "blurb": "モデルオブジェクトまたは接続のリスト。"
+        },
+        "structurizr": {
+          "blurb": "Structurizr DSL ワークスペース——モデルと構造的ビューを含む、ここで再インポート可能。"
+        },
+        "structurizrJson": {
+          "blurb": "Structurizr の workspace.json——同じモデルを使用し、DSL と異なりレイアウトも含まれるため、ダイアグラムは描いた通りに配置されます。"
+        },
+        "mermaid": {
+          "blurb": "Mermaid C4 ダイアグラム——ドキュメント、ウィキ、または mermaid.live に貼り付けます。"
+        },
+        "svg": {
+          "blurb": "現在のダイアグラムをスケーラブルなベクター画像として保存。"
+        },
+        "png": {
+          "blurb": "現在のダイアグラムを高解像度のラスター画像として保存。"
+        }
+      },
+      "groups": {
+        "fullModel": "完全なモデル",
+        "summary": "概要",
+        "data": "データ",
+        "code": "コード",
+        "image": "画像"
+      },
+      "labels": {
+        "scope": "スコープ",
+        "landscape": "ランドスケープ",
+        "diagram": "ダイアグラム",
+        "domain": "ドメイン",
+        "modelObject": "モデルオブジェクト",
+        "orientation": "向き設定",
+        "portrait": "縦向き",
+        "landscapeOrientation": "横向き",
+        "diagramImage": "ダイアグラム画像",
+        "none": "なし",
+        "include": "含める",
+        "contents": "コンテンツ",
+        "modelObjects": "モデルオブジェクト",
+        "connections": "接続",
+        "theme": "テーマ",
+        "legend": "凡例",
+        "separateFile": "別ファイルとして保存",
+        "inImage": "画像内に埋め込む",
+        "resolution": "解像度",
+        "resolutionStandard": "1×・標準",
+        "resolutionRetina": "2×・レティナ",
+        "resolutionPrint": "3×・印刷用",
+        "view": "ビュー",
+        "view2d": "2D ボード",
+        "view3d": "3D ビュー"
+      },
+      "unknown": "不明",
+      "currentDiagram": "現在のダイアグラム",
+      "scopeLabel": {
+        "landscape": "ランドスケープ全体",
+        "domain": "\"{{name}}\" ドメイン",
+        "object": "\"{{name}}\" オブジェクト",
+        "diagram": "\"{{name}}\" ダイアグラム"
+      },
+      "included": {
+        "imageBlocked": "まずダイアグラムを開いてください。画像エクスポートは現在作業中のダイアグラムをキャプチャします。",
+        "thisDiagram": "このダイアグラム",
+        "wholeLandscape": "全体のランドスケープ",
+        "namedDiagram": "「{{name}}」ダイアグラム",
+        "json": "{{scope}}：ドメイン、フロー、モデル間の接続、モデルオブジェクト、グループ、タグ、およびメタデータの各フィールド",
+        "structurizr": "{{scope}}を Structurizr DSL ワークスペースとして出力：モデル要素、関係性、構造的なビュー",
+        "structurizrJson": "{{scope}}を Structurizr workspace.json として出力：モデル要素、関係性、ビュー、および各ビュー上の各形状の位置（DSL では表現できない情報を含む）",
+        "mermaidDiagram": "「{{name}}」ダイアグラムを Mermaid C4 ダイアグラムとして、そのレベルで出力",
+        "mermaidLandscape": "システムの境界を含む Mermaid C4 コンテキストダイアグラムとして、全体のランドスケープを 1 つにまとめる",
+        "summary": "{{scope}}.{{diagramNote}}内のモデルオブジェクト、接続、フロー、タグ",
+        "summaryDiagramNote": " 「{{name}}」ダイアグラムをドキュメントに描画",
+        "csvConnections": "1 つの接続につき 1 行：送信者・受信者、方向、ステータス、技術、説明",
+        "csvObjects": "1 つのオブジェクトにつき 1 行：名前、タイプ、ステータス、タグ、技術、リンク。接続とフローは含まれません",
+        "svg": "「{{name}}」ダイアグラムをスケーラブルベクトルとして出力。テーマは{{theme}}",
+        "png": "「{{name}}」ダイアグラムを{{theme}}テーマで出力。解像度は{{scale}}倍",
+        "png3d": "「{{name}}」のライブ 3D ボードを枠付きのまま、{{scale}}倍の解像度で出力",
+        "legendSeparate": "形状と接続の凡例を別のファイルとしてダウンロード",
+        "legendEmbedded": "形状と接続の凡例を画像内に描画"
+      },
+      "downloaded": "ダウンロード済み",
+      "modelIncomplete": "現在、全体のランドスケープを読み取ることができません。ダイアグラムに使用されている{{objects}}オブジェクトと{{connections}}接続が欠落しています。ランドスケープ全体形式は読み込み完了まで利用できません。再接続または再読み込みを行ってください。または、現在のダイアグラムだけをエクスポートしてください。",
+      "notes": "エクスポートで正確に表現できなかった内容",
+      "preparing": "準備中…",
+      "downloadType": "{{label}}をダウンロード",
+      "errors": {
+        "readModel": "モデルの読み込みに失敗しました。もう一度お試しください。",
+        "exportFailed": "エクスポートに失敗しました"
+      }
+    }
+  }
+}

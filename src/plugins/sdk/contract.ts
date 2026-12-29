@@ -229,8 +229,10 @@ export interface ThemeHost {
   acquireOverlayCanvas(): HTMLCanvasElement
   /** Remove the overlay canvas (on deactivate / failure). */
   releaseOverlayCanvas(): void
+  /** Optional local progress indicator, released on ready, error or deactivation. */
+  beginThemeLoading?(): (() => void) | undefined
   /** Revert to the default theme (on community theme failure). */
-  revertToDefault(): void
+  revertToDefault(reason?: string): void
   /** Surface a user-facing notice (e.g. unsupported browser / theme failure). */
   notify(message: string): void
 }
@@ -245,6 +247,9 @@ export type Seam =
   | 'object'
   | 'selection'
   | 'screenOverlay'
+
+/** Only these declarative fields from the sandbox may accompany a publication. */
+export type PublishedMetadata = Pick<ThemePlugin['meta'], 'version' | 'sdkVersion' | 'assets'>
 
 export interface ThemePlugin {
   /** Untrusted render source (community themes only). Executed in the worker

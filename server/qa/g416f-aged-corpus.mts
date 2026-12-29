@@ -779,6 +779,7 @@ async function runCompaction(cell: Cell): Promise<Record<string, unknown>> {
     rootUrl,
     db: cell.pool,
     connect: () => cell.pool.connect(),
+    residency: cell.residency,
     fleet: {
       isResident: (key) => fleet.isResident(key),
       // The options pass through: the pass re-attaches `{ adopt: false }`.

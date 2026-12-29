@@ -1,0 +1,69 @@
+{
+  "shop": {
+    "communityCard": {
+      "renderingPreview": "正在渲染预览…",
+      "previewUnavailable": "预览不可用",
+      "badge": "社区",
+      "update": "更新",
+      "reportTitle": "举报此主题",
+      "byAuthor": "由{{author}}创作",
+      "theCommunity": "社区分享",
+      "removeTitle": "移除此主题"
+    },
+    "communityGallery": {
+      "title": "图库",
+      "publishSample": "发布示例",
+      "createTheme": "创建主题",
+      "publishedSample": "已将“蓝图”发布到图库。",
+      "confirmReport": "要审核“{{name}}\"吗？",
+      "reportedNotice": "已举报“{{name}}\"。感谢您的反馈。",
+      "installRefused": "\"{{name}}\"安装失败：其主题数据无效。",
+      "installNotKept": "\"{{name}}\"已安装，但需刷新页面才能生效：此浏览器无法保存。",
+      "loadingGallery": "正在加载图库…",
+      "serverOffline": "图库服务器离线。",
+      "startItWith": "使用…启动",
+      "noThemesYet": "尚未发布任何主题——请尝试“发布示例”。",
+      "install": "安装",
+      "installWithPrice": "安装 · {{price}}",
+      "needsNewerApp": "需要更新应用程序",
+      "updateToVersion": "更新至 v{{version}}",
+      "installed": "已安装",
+      "needCurrency": "需要{{price}}个 V-Bux"
+    },
+    "modal": {
+      "title": "主题商店",
+      "subtitle": "每 2 天更新一次新皮肤",
+      "addCurrencyTitle": "增加 1000 个 V-Bux",
+      "addCurrencyShort": "+1k",
+      "tabShop": "商店",
+      "tabCommunity": "社区（{{count}}）",
+      "tabCollection": "收藏夹（{{count}}）",
+      "featured": "推荐",
+      "daily": "每日更新",
+      "yourCommunityThemes": "您的社区主题",
+      "noCommunityThemesYet": "尚未安装——请浏览下方图库。社区主题在完全隔离的环境中运行。",
+      "equipped": "使用中",
+      "equip": "应用",
+      "yourSkins": "我的主题",
+      "confirmRemove": "是否要从此浏览器中移除“{{name}}”？使用该主题的架构图将显示默认主题。若该主题仍在图库中，您可免费重新安装。"
+    },
+    "skinCard": {
+      "equipped": "使用中",
+      "equip": "应用"
+    },
+    "themeEditor": {
+      "title": "创建主题",
+      "subtitle": "运行于沙盒环境。编辑代码并查看实时预览。",
+      "name": "名称",
+      "author": "作者",
+      "priceVBux": "价格（V-Bux）",
+      "backdrop": "背景",
+      "livePreview": "实时预览",
+      "previewAlt": "预览",
+      "compiling": "编译中…",
+      "publishesAs": "发布为",
+      "see": "查看",
+      "publishToGallery": "发布到图库"
+    }
+  }
+}

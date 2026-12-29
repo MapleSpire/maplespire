@@ -1,0 +1,105 @@
+{
+  "modelViewer": {
+    "breadcrumb": {
+      "root": "Systemlandschaft",
+      "level": {
+        "context": "Kontext",
+        "container": "Container",
+        "component": "Komponente"
+      },
+      "objects": "Objekte",
+      "connections": "Verbindungen"
+    },
+    "searchPlaceholder": "Objekte suchen",
+    "filterDomain": "Domäne",
+    "boundary": {
+      "back": "Zurück",
+      "backTo": "Zurück zu {{level}}"
+    },
+    "tile": {
+      "openLower": "Niedrigeres Level öffnen",
+      "external": "ext"
+    },
+    "zoom": {
+      "in": "Vergrößern",
+      "out": "Verkleinern",
+      "fit": "Ansicht anpassen"
+    },
+    "view": {
+      "button": "Ansicht",
+      "connections": "Verbindungen",
+      "routing": "Routing",
+      "routingCurved": "Kurvig",
+      "routingOrthogonal": "Rechtwinklig",
+      "routingStraight": "Gerade",
+      "layout": "Layout",
+      "density": "Dichte",
+      "densityComfortable": "Bequem",
+      "densityCompact": "Kompakt",
+      "descriptions": "Beschreibungen",
+      "on": "An",
+      "off": "Aus",
+      "emptyObjects": "Leere Objekte",
+      "show": "Zeigen",
+      "hide": "Ausblenden",
+      "motion": "Bewegung",
+      "zoomSpeed": "Zoombeschwindigkeit"
+    },
+    "mode": {
+      "flat": "2D",
+      "board": "3D"
+    },
+    "panel": {
+      "objectTitle": "Objekt",
+      "connectionTitle": "Verbindung",
+      "viewOnly": "Nur ansehen",
+      "tabDetails": "Details",
+      "tabConnections": "Verbindungen · {{count}}",
+      "type": "Typ",
+      "scope": "Standardbereich",
+      "status": "Status",
+      "belongsTo": "Gehört zu",
+      "domain": "Domäne",
+      "noDomain": "Keine Domäne",
+      "connectionsRow": "Verbindungen",
+      "connectionsCount": "{{count}} Verbindungen",
+      "inDiagramsRow": "In Diagrammen",
+      "diagramsCount": "{{count}} Diagramme",
+      "technology": "Technologie",
+      "tags": "Tags",
+      "links": "Links",
+      "openLower": "Niedrigeres Level öffnen",
+      "editInModelObjects": "Im Modell bearbeiten",
+      "editInConnections": "Verbindungen im Modell bearbeiten",
+      "outgoing": "Ausgehende · {{count}}",
+      "incoming": "Eingehende · {{count}}",
+      "noConnections": "Keine Verbindungen",
+      "flow": "Ablauf",
+      "direct": "Direkte Verbindung",
+      "directMany": "Direkte Verbindungen · {{count}}",
+      "directFallback": "Direkte Beziehung auf diesem Level.",
+      "lower": "Verbindungen auf tieferen Ebenen",
+      "lowerCount": "Verbindungen auf tieferen Ebenen · {{count}}",
+      "noLower": "Keine Verbindungen auf tieferen Ebenen – dies ist die tiefste Ebene.",
+      "lowerTruncated": "Große Unterbäume – diese Zusammenführung könnte unvollständig sein.",
+      "inDiagrams": "In Diagrammen · {{count}}",
+      "notInDiagrams": "Noch nicht in einem Diagramm dargestellt."
+    },
+    "footer": {
+      "objects": "Objekte",
+      "connections": "Verbindungen",
+      "level": "Level"
+    },
+    "window": {
+      "loadMore": "Nächstes Fenster laden",
+      "loadingMore": "Wird geladen…",
+      "objectsLimited": "Anzeige von {{visible}} von {{total}} Objekten. Suchen oder filtern, um zu verfeinern.",
+      "connectionsLimited": "Sichtbare Verbindungen sind zur Leistungsoptimierung des Renderers begrenzt. Verfeinern Sie das Level, um mehr zu sehen.",
+      "offlinePartial": "Nur Offline-Arbeitsmenge. Stellen Sie diese Version offline bereit, um vollständige Ergebnisse zu erhalten."
+    },
+    "empty": {
+      "title": "Noch nichts zu erkunden",
+      "body": "Dieser Arbeitsbereich enthält keine Objekte. Fügen Sie diese den Modell-Objekten hinzu oder zeichnen Sie sie auf einem Diagramm."
+    }
+  }
+}

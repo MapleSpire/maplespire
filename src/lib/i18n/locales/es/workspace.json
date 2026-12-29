@@ -1,0 +1,18 @@
+{
+  "workspace": {
+    "checking": "Verificando acceso…",
+    "forbiddenTitle": "No tiene acceso a este panorama",
+    "forbiddenBody": "Este enlace compartido apunta a un panorama o una versión que su cuenta no puede abrir. Solicite acceso a un administrador de esa organización o cambie a uno de sus propios panoramas.",
+    "forbiddenGoToApp": "Ir a mi espacio de trabajo",
+    "contractChanged": {
+      "message": "Este panorama se ha movido a un registro alojado en el servidor. Recargue para continuar editándolo.",
+      "reload": "Volver a cargar"
+    },
+    "repointed": {
+      "messageBootFallback": "Un administrador cambió la versión predeterminada de este panorama y aún no se ha cargado. Se mantuvo la versión guardada en este dispositivo.",
+      "messageServerUnreachable": "Un administrador cambió la versión predeterminada de este panorama. El servidor no está disponible: todavía se muestra la versión anterior, sin conexión. Sus cambios se conservan en este dispositivo y se enviarán a la versión predeterminada una vez que el servidor esté disponible.",
+      "follow": "Ir a la nueva versión predeterminada",
+      "dismiss": "Cerrar"
+    }
+  }
+}

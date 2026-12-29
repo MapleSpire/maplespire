@@ -1,0 +1,60 @@
+{
+  "comments": {
+    "type": {
+      "question": "سؤال",
+      "inaccuracy": "عدم دقة",
+      "idea": "فكرة"
+    },
+    "toolbar": {
+      "aiAssist": "مساعدة الذكاء الاصطناعي",
+      "movePan": "تحريك / تخطيط",
+      "autoLayout": "تخطيط تلقائي",
+      "clickToAddComment": "النقر على المخطط لإضافة تعليق",
+      "addComment": "إضافة تعليق",
+      "diagramHistory": "سجل المخطط",
+      "addShapes": "إضافة أشكال"
+    },
+    "composer": {
+      "askQuestion": "طرح سؤال",
+      "markAsInaccurate": "تحديد النص كغير دقيق",
+      "addIdea": "إضافة فكرة",
+      "placeholder": "اكتب تعليقك…"
+    },
+    "author": {
+      "you": "أنت",
+      "unknown": "مؤلف غير معروف"
+    },
+    "detail": {
+      "pin": "تثبيت النص",
+      "unpin": "إزالة التثبيت",
+      "resolve": "حل المشكلة",
+      "unresolve": "إلغاء الحل",
+      "edit": "تعديل",
+      "delete": "حذف",
+      "replyPlaceholder": "الرد…"
+    },
+    "dropdown": {
+      "title": "التعليقات",
+      "tabYours": "تعليقاتك",
+      "tabMentions": "الإشارات",
+      "tabAll": "الكل",
+      "empty": "لا توجد تعليقات بعد",
+      "resolvedComments": "التعليقات المحلولة ({{count}})",
+      "viewAll": "عرض جميع التعليقات",
+      "noText": "لا يوجد نص"
+    },
+    "panel": {
+      "filterAll": "الكل",
+      "filterUnresolved": "غير المحلولة",
+      "filterResolved": "المحلولة",
+      "emptyAll": "لا توجد تعليقات بعد",
+      "emptyUnresolved": "لا توجد تعليقات غير محلولة",
+      "emptyResolved": "لا توجد تعليقات محلولة",
+      "pinned": "مثبتة",
+      "justNow": "الآن",
+      "minutesAgo": "قبل {{count}} دقيقة",
+      "hoursAgo": "قبل {{count}} ساعة",
+      "daysAgo": "قبل {{count}} يوم"
+    }
+  }
+}

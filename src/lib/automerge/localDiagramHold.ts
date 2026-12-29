@@ -86,6 +86,11 @@ export class LocalDiagramHold {
     }
   }
 
+  /** The diagram was in no registry (created here): nothing is left to delete. */
+  forgetDeleted(id: string): void {
+    this.deleted.delete(id)
+  }
+
   /** Drop held deletions the projection still carries, then re-add held
    *  creations it dropped, taking the resident value. */
   apply(projected: Diagram[], resident: readonly Diagram[]): Diagram[] {

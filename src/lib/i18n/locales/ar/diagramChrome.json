@@ -1,0 +1,131 @@
+{
+  "diagramChrome": {
+    "addShape": {
+      "searchPlaceholder": "البحث عن عناصر",
+      "searchHint": "اكتب حرفين على الأقل للبحث. سيتم استعادة الفروع المفتوحة والموقع عند مسح البحث.",
+      "expandHere": "رسم أشكالها داخل هذا العنصر",
+      "noMatches": "لا توجد عناصر تطابق بحثك",
+      "loading": "جاري تحميل عناصر النموذج…",
+      "loadError": "تعذر تحميل عناصر النموذج.",
+      "retry": "إعادة المحاولة",
+      "partialOffline": "نتائج الوضع غير المتصل محدودة بمجموعة العمل الحالية لهذا الجهاز.",
+      "completeOffline": "غير متصل – نسخة كاملة من هذا الإصدار في المرحلة {{generation}}، تم أخذها في تاريخ {{date}}. لا تظهر التغييرات التي أجراها الآخرون منذ ذلك الحين.",
+      "completeOfflineOutdated": "هذه النسخة لم تعد مطابقة لبيانات الخادم. ستظل متاحة حتى يتم استبدالها.",
+      "completeOfflineUndated": "غير متصل – نسخة كاملة من هذا الإصدار في المرحلة {{generation}}. لا تظهر التغييرات التي أجراها الآخرون منذ ذلك الحين.",
+      "expand": "توسيع {{name}}",
+      "collapse": "طي {{name}}",
+      "inDiagram": "في المخطط",
+      "copySuffix": "{{name}} (نسخة)",
+      "filter": {
+        "open": "تصفية عناصر النموذج",
+        "type": "النوع",
+        "scope": "النطاق الافتراضي",
+        "technology": "التقنية",
+        "technologyLoading": "جاري تحميل التقنيات…",
+        "technologyEmpty": "لا توجد تقنيات قابلة للاختيار",
+        "technologyUnavailable": "كتالوج التقنيات غير متاح",
+        "technologyNoOrg": "اختر مؤسسة لتصفية التقنيات",
+        "clear": "إلغاء الفلاتر"
+      },
+      "type": {
+        "group": "مجموعة",
+        "system": "النظام",
+        "actor": "طرف فاعل",
+        "app": "تطبيق",
+        "store": "مخزن بيانات",
+        "component": "مكوّن"
+      },
+      "scope": {
+        "internal": "داخلي",
+        "external": "خارجي",
+        "any": "أي"
+      },
+      "tooltip": {
+        "alreadyInDiagram": "{{name}} (موجود بالفعل في المخطط)",
+        "dragToAdd": "اسحب لإضافة {{name}}"
+      },
+      "menu": {
+        "manage": "إدارة عنصر النموذج",
+        "viewDependencies": "عرض التبعيات",
+        "duplicate": "تكرار العنصر",
+        "getInsights": "الحصول على رؤى"
+      }
+    },
+    "createPalette": {
+      "title": "إنشاء",
+      "shape": {
+        "system": "النظام",
+        "actor": "طرف فاعل",
+        "group": "مجموعة",
+        "app": "تطبيق",
+        "store": "مخزن بيانات"
+      },
+      "defaultName": {
+        "group": "مجموعة جديدة",
+        "other": "كائن جديد من نوع {{type}}"
+      }
+    },
+    "transition": {
+      "diagramOfType": "مخطط {{type}}"
+    },
+    "toolPill": {
+      "tool": {
+        "select": "اختيار (V)",
+        "connection": "اتصال (C)",
+        "pan": "تحريك (المسافة)"
+      },
+      "undo": "إلغاء ({{shortcut}})",
+      "redo": "إعادة ({{shortcut}})",
+      "undoRefused": "تعذر إلغاء التغيير: تغير عنصر منذ ذلك الحين، أو موجود في مخطط آخر.",
+      "redoRefused": "تعذر إعادة التغيير: تغير عنصر منذ ذلك الحين، أو موجود في مخطط آخر.",
+      "search": "البحث (Ctrl+K)",
+      "draftLabel": "مسودة: {{label}}",
+      "exitDraft": "خروج من المسودة (العودة إلى النموذج النشط)",
+      "reviewChanges": "مراجعة تغييرات المسودة",
+      "changes": "التغييرات",
+      "drafts": "المسودات",
+      "themeShop": "متجر السمات",
+      "settings": "الإعدادات",
+      "help": "المساعدة",
+      "openShapesPanel": "فتح لوحة الأشكال",
+      "add": "إضافة",
+      "addMenu": {
+        "open": "إنشاء مسودة أو مخطط",
+        "title": "إنشاء",
+        "description": "ابدأ مسودة أو أضف مخططًا إلى هذا المشهد",
+        "draftTitle": "مسودة جديدة",
+        "draftSubtitle": "استكشف التغييرات دون تعديل النموذج النشط",
+        "draftFormHint": "انفصل بأمان عن النموذج النشط",
+        "draftName": "اسم المسودة",
+        "draftNamePlaceholder": "مثال: إعادة تصميم المدفوعات",
+        "createDraft": "إنشاء مسودة",
+        "creatingDraft": "جارٍ الإنشاء…",
+        "diagramSection": "مخطط جديد",
+        "blankTitle": "مخطط فارغ",
+        "blankSubtitle": "ابدأ من لوحة فارغة",
+        "blankDefaultName": "مخطط سياق جديد",
+        "importTitle": "استيراد مخطط…",
+        "importSubtitle": "من Structurizr DSL، JSON وغيرها",
+        "back": "العودة لخيارات الإنشاء",
+        "cancel": "إلغاء"
+      },
+      "viewMode": "عرض اللوحة",
+      "view2d": "لوحة مسطحة",
+      "view3d": "عرض منظور (اضغط مجددًا لإعادة ضبط الكاميرا)"
+    },
+    "expandMenu": {
+      "title": "المخططات ذات الصلة",
+      "noneFound": "لم يتم العثور على مخططات ذات صلة",
+      "noMatches": "لا توجد مخططات تطابق بحثك",
+      "searchPlaceholder": "ابحث عن مخططات…",
+      "createDiagram": "إنشاء مخطط",
+      "create": "إنشاء",
+      "defaultDiagramName": "مخطط {{name}}",
+      "section": {
+        "detail": "مخططات التفاصيل",
+        "reference": "مخططات الإحالة",
+        "parent": "المخطط الأصلي"
+      }
+    }
+  }
+}
