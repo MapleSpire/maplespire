@@ -40,6 +40,8 @@ export interface EdgeGeom {
   points: Point[]
   /** Connection label, if any (for label-overlap detection). */
   label?: string
+  /** Explicit dimensions for a protocol badge. Plain labels retain their usual estimate. */
+  labelSize?: Pick<Rect, 'width' | 'height'>
   /** De-collided label box CENTRE (faithful: pathPoint(t)+normal·offset). When set,
    * the metric scores — and the SVG preview draws — the label here instead of at the
    * raw polyline midpoint. Produced by `placeLabels` so metric == PNG == canvas. */
@@ -265,9 +267,10 @@ export function rectCenter(r: Rect): Point {
 /** The on-canvas bounding box of an edge label centred at `c`. Single source of truth
  * for label sizing — shared by the metric (`labelOverlaps`/`headerBandHits`), the
  * de-collision solver (`placeLabels`), and the SVG preview, so all three agree. */
-export function labelRect(id: string, c: Point, label: string): Rect {
-  const w = Math.min(label.length * 5.5, 160) + 8
-  return { id, x: c.x - w / 2, y: c.y - 8, width: w, height: 16 }
+export function labelRect(id: string, c: Point, label: string, size?: EdgeGeom['labelSize']): Rect {
+  const width = size?.width ?? Math.min(label.length * 5.5, 160) + 8
+  const height = size?.height ?? 16
+  return { id, x: c.x - width / 2, y: c.y - height / 2, width, height }
 }
 
 /** Px width of the widest centered header line a parent-wrapper boundary draws — title
@@ -659,7 +662,7 @@ export function computeMetrics(rects: Rect[], edges: EdgeGeom[], gap = 0, bounda
   for (const e of edges) {
     if (!e.label || e.points.length === 0) continue
     const c = e.labelAt ?? e.points[Math.floor(e.points.length / 2)]
-    labelRects.push(labelRect(e.id, c, e.label))
+    labelRects.push(labelRect(e.id, c, e.label, e.labelSize))
   }
   let labelOverlaps = 0
   for (let i = 0; i < labelRects.length; i++) {

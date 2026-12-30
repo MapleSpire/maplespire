@@ -33,6 +33,9 @@ export type CsvContents = 'objects' | 'connections'
 
 export type ImageTheme = 'light' | 'dark'
 
+/** Static 2D images can use the compact layout without an interactive hover card. */
+export type DiagramDisplayMode = 'detailed' | 'compact'
+
 /**
  * Which source produced a landscape bundle's entities. `'window'` is the
  * degraded one: no whole-landscape source answered, so the bundle holds the

@@ -301,6 +301,41 @@ describe('2D technology icon: catalog artwork for a bare icon name', () => {
     }
   })
 
+  it('waits for the frame that requests the logo and the frame that paints it before exporting', async () => {
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback))
+    const { engine } = engineWith([object('web', { icon: 'React' })])
+    engine.setConnectionAnimationsEnabled(false)
+    const next = () => frames.shift()!(0)
+    try {
+      next()
+      expect(fillText).toHaveBeenCalledWith('R', expect.any(Number), expect.any(Number))
+      const ready = vi.fn()
+      const pending = engine.whenIconsSettled().then(ready)
+      await loadIconCatalog()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      // The export check was queued before the catalog's repaint.
+      next()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(ready).not.toHaveBeenCalled()
+      expect(FakeImage.created).toHaveLength(0)
+      next()
+      const image = FakeImage.created.find(img => img.src === REACT_LIGHT)!
+      image.load()
+      next()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(ready).not.toHaveBeenCalled()
+      next()
+      expect(drawImage).toHaveBeenCalledWith(image, expect.any(Number), expect.any(Number), 20, 20)
+      next()
+      await pending
+      expect(ready).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+      engine.destroy()
+    }
+  })
+
   it('draws the catalog logo for an `icon` with no assignment, once the catalog has loaded', async () => {
     expect(REACT_LIGHT).toMatch(/^\/icons\//)
     expect(REACT_DARK).toMatch(/^\/icons\//)

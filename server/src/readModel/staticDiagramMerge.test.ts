@@ -13,9 +13,19 @@
 // GNU Affero General Public License for more details.
 
 import { describe, expect, it } from 'vitest'
+import { toFirstPaintDiagramMeta } from './diagramMetaViews.js'
 import { mergeDiagramDocOverRow, mergeRegistryMetaOverRow } from './staticDeltaProjector.js'
 
 describe('mergeDiagramDocOverRow (static DiagramDoc projection)', () => {
+  it('takes hover details from the active diagram, including restores from before the setting existed', () => {
+    const show = mergeDiagramDocOverRow(undefined, { id: 'd', detailsOnHover: true }, 'd')
+    expect(toFirstPaintDiagramMeta(show)).toHaveProperty('detailsOnHover', true)
+    const hide = mergeDiagramDocOverRow(show, { id: 'd', detailsOnHover: false }, 'd')
+    expect(toFirstPaintDiagramMeta(hide)).toHaveProperty('detailsOnHover', false)
+    const restored = mergeDiagramDocOverRow(show, { id: 'd' }, 'd')
+    expect(toFirstPaintDiagramMeta(restored)).not.toHaveProperty('detailsOnHover')
+  })
+
   const row = { id: 'd1', name: 'Old', docUrl: 'automerge:abc', objectScopes: { bank: 'external' } }
 
   it('lets the doc win and keeps registry-only fields the doc does not carry', () => {

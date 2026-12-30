@@ -27,7 +27,7 @@ export function feedViewerEngine(engine: CanvasEngine, sd: ShareDiagram, snap: S
   )
   const flows = snap.flowsByDiagram[sd.id] ?? []
 
-  engine.setData(filteredObjects, filteredConnections, filteredGroups, flows, snap.model.tags)
+  engine.setData(filteredObjects, filteredConnections, filteredGroups, flows, snap.model.tags, undefined, sd.detailsOnHover === true)
   engine.setReadonly(true)
   // Shared views are always presentation surfaces. Keep this explicit instead
   // of relying only on the renderer's readonly guard so a future engine change

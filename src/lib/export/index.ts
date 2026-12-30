@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import type { Connection } from '../../types'
-import type { ExportBundle, CsvContents, ExportScope, ImageTheme, SummaryScope } from './types'
+import type { ExportBundle, CsvContents, DiagramDisplayMode, ExportScope, ImageTheme, SummaryScope } from './types'
 import { buildModelJson } from './modelJson'
 import { buildObjectsCsv, buildConnectionsCsv } from './csv'
 import { buildSummaryModel, renderSummaryHtml, renderSummaryLlmsTxt, renderSummaryMarkdown, sliceForSummary } from './summary'
@@ -32,6 +32,7 @@ export type {
   ExportModelProvenance,
   ExportModelSource,
   CsvContents,
+  DiagramDisplayMode,
   ExportScope,
   ImageTheme,
   SummaryScope,
@@ -39,17 +40,23 @@ export type {
 export type { PdfOrientation } from './pdf'
 export type { LegendMode } from './legend'
 export { gatherExportBundle } from './gather'
+export { diagramDisplayMode } from './image'
 export { slug } from './download'
 
 export type ExportRequest =
   | { type: 'json'; scope: ExportScope }
   | { type: 'csv'; contents: CsvContents }
-  | { type: 'pdf'; scope: SummaryScope; pickId?: string; orientation: PdfOrientation; includeDiagram?: boolean }
+  | { type: 'pdf'; scope: SummaryScope; pickId?: string; orientation: PdfOrientation; includeDiagram?: boolean; displayMode?: DiagramDisplayMode }
   | { type: 'markdown' | 'html' | 'llms'; scope: SummaryScope; pickId?: string }
   | { type: 'structurizr' | 'structurizr-json' | 'mermaid'; scope: ExportScope }
   // `source: '3d'` captures the live WebGL board at its current framing (PNG only);
   // '2d' (default) rasterises the flat diagram through the offscreen engine.
-  | { type: 'svg' | 'png'; theme: ImageTheme; scale?: number; legend?: LegendMode; source?: '2d' | '3d' }
+  | { type: 'svg' | 'png'; theme: ImageTheme; scale?: number; legend?: LegendMode; source?: '2d' | '3d'; displayMode?: DiagramDisplayMode }
+
+/** The picker and PDF renderer must derive the mode from the same diagram. */
+export function pdfDiagramId(bundle: ExportBundle, scope: SummaryScope, pickId?: string) {
+  return (scope === 'diagram' && pickId) || bundle.activeDiagramId || bundle.diagrams[0]?.id
+}
 
 /** The name the download will save as — shown in the dialog footer before
  * downloading, and used verbatim by performExport. */
@@ -215,9 +222,8 @@ export async function performExport(req: ExportRequest, bundle: ExportBundle): P
         // THAT diagram; otherwise the active one.
         let image = null
         if (req.includeDiagram) {
-          const diagramId =
-            (req.scope === 'diagram' && req.pickId) || bundle.activeDiagramId || bundle.diagrams[0]?.id
-          if (diagramId) image = await renderDiagramPdfImage(bundle, diagramId)
+          const diagramId = pdfDiagramId(bundle, req.scope, req.pickId)
+          if (diagramId) image = await renderDiagramPdfImage(bundle, diagramId, req.displayMode)
         }
         downloadBlob(new Blob([buildSummaryPdf(model, req.orientation, image).buffer as ArrayBuffer], { type: 'application/pdf' }), filename)
       } else if (req.type === 'markdown') {
@@ -232,6 +238,7 @@ export async function performExport(req: ExportRequest, bundle: ExportBundle): P
     case 'svg': {
       if (!bundle.activeDiagramId) throw new Error(i18n.t('exportEngine.errors.openADiagramForImage'))
       const svg = await renderDiagramSvgText(bundle, bundle.activeDiagramId, req.theme, {
+        displayMode: req.displayMode,
         embedLegend: req.legend === 'embedded',
       })
       downloadText(svg, filename, 'image/svg+xml')
@@ -254,6 +261,7 @@ export async function performExport(req: ExportRequest, bundle: ExportBundle): P
       }
       if (!bundle.activeDiagramId) throw new Error(i18n.t('exportEngine.errors.openADiagramForImage'))
       const blob = await renderDiagramPngBlob(bundle, bundle.activeDiagramId, req.theme, req.scale ?? 2, {
+        displayMode: req.displayMode,
         embedLegend: req.legend === 'embedded',
       })
       downloadBlob(blob, filename)

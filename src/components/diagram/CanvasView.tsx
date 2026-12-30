@@ -57,6 +57,7 @@ import { collectRelatedDiagramObjectIds } from '../../canvas/relatedDiagramAffor
 import { resolveParentNavigation } from '../../lib/diagrams/parentNavigation'
 import { resolveConnectionRouting } from '../../lib/diagrams/lowerRouting'
 import { filterAndMergeDiagramData } from '../../lib/viewLayouts'
+import { DiagramHoverCard, type DetailReceiver } from './DiagramHoverCard'
 import { editorCanvasInsets, fitActiveCanvas, zoomActiveCanvas } from './canvasViewportControls'
 import { usesMultiSelectMenu } from './contextMenuTarget'
 import { useCanvasCommands } from './useCanvasCommands'
@@ -122,6 +123,7 @@ export function CanvasView() {
   const { t } = useTranslation()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const engineRef = useRef<CanvasEngine | null>(null)
+  const detailReceiver = useRef<DetailReceiver>(null)
   // The engine's callbacks are captured once at construction; route the back
   // glyph through a ref so it always calls the current closure.
   const navigateToParentRef = useRef<(() => void) | null>(null)
@@ -557,6 +559,7 @@ export function CanvasView() {
       store.flows,
       store.tags,
       relatedDiagramObjectIds,
+      diagram?.detailsOnHover === true,
     )
 
     // Zoom-to-fit AFTER the new diagram's data (with layouts) is in the engine — once per diagram,
@@ -655,6 +658,7 @@ export function CanvasView() {
     if (!canvas) return
 
     const engine = new CanvasEngine(canvas, {
+      onDetail: detail => detailReceiver.current?.(detail),
       onObjectSelect: (id, multi) => {
         if (id === null) {
           clearSelection()
@@ -1561,6 +1565,9 @@ export function CanvasView() {
       onPointerMove={handlePresencePointerMove}
       onPointerLeave={() => publishDiagramCursor(null)}
     >
+      {canvasViewMode === '2d' && currentDiagram?.detailsOnHover === true && (
+        <DiagramHoverCard key={currentDiagram.id} receiver={detailReceiver} left={viewportInsets.left} right={viewportInsets.right} />
+      )}
       <canvas
         ref={canvasRef}
         data-testid="canvas-2d"

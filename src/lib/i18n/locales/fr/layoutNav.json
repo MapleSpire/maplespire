@@ -414,6 +414,8 @@
         "diagramName": "Nom du diagramme",
         "objects": "Objets",
         "groups": "Groupes",
+        "detailsOnHover": "Détails au survol en 2D",
+        "detailsOnHoverHint": "Gardez les types et les protocoles visibles. Survolez une forme ou une ligne pour voir la technologie et le libellé au-dessus du menu du bas.",
         "connectionAnimations": "Animations des connexions",
         "animateHighlighted": "Animer les connexions et les signaux des câbles 3D",
         "readOnlyMode": "Mode lecture seule",

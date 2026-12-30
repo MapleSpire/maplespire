@@ -826,6 +826,11 @@ const LABEL_TS = [0.5, 0.42, 0.58, 0.36, 0.64, 0.3, 0.7, 0.25, 0.75]
 const LABEL_OFFSETS = [0, 12, -12, 22, -22, 32, -32]
 const LABEL_OFFSETS_BESIDE = [22, -22, 32, -32, 0]
 
+export interface LayoutLabel {
+  label: string
+  labelSize?: Size
+}
+
 /**
  * Deterministic edge-label de-collision. For each labelled edge it picks the
  * (labelPosition, labelOffset) whose faithful label box (centre = pathPoint(t) +
@@ -838,7 +843,7 @@ const LABEL_OFFSETS_BESIDE = [22, -22, 32, -32, 0]
  */
 export function placeLabels(
   /** `outward`: away from the other connections of the same two shapes. */
-  items: Array<{ id: string; segments: CubicSeg[]; label: string; outward?: Pt }>,
+  items: Array<LayoutLabel & { id: string; segments: CubicSeg[]; outward?: Pt }>,
   nodeRects: Rect[],
   avoid: Rect[] = [],
 ): Map<string, LabelPlacement> {
@@ -854,7 +859,7 @@ export function placeLabels(
     let bestPl: LabelPlacement | null = null
     let bestPenalty = Infinity
     let bestDev = Infinity
-    const size = labelRect(it.id, { x: 0, y: 0 }, it.label)
+    const size = labelRect(it.id, { x: 0, y: 0 }, it.label, it.labelSize)
     const onLine = fitsOnLine(pathLength(it.segments), size, pathTangentAt(it.segments, 0.5))
     for (let ti = 0; ti < LABEL_TS.length; ti++) {
       const t = LABEL_TS[ti]
@@ -870,7 +875,7 @@ export function placeLabels(
         // Where the canvas will draw it: on the line or clear of it, never across.
         const off = settleLabelOffset(side * offsets[oi], size, tan)
         const c = { x: pt.x + nx * off, y: pt.y + ny * off }
-        const box = labelRect(it.id, c, it.label)
+        const box = labelRect(it.id, c, it.label, size)
         let penalty = 0
         for (const p of placed) if (rectsOverlap(box, p)) penalty += 100
         for (const r of nodeRects) if (rectsOverlap(box, r)) penalty += 40
@@ -889,7 +894,7 @@ export function placeLabels(
     }
     if (bestPl) {
       out.set(it.id, bestPl)
-      placed.push(labelRect(it.id, bestPl.at, it.label))
+      placed.push(labelRect(it.id, bestPl.at, it.label, size))
     }
   }
   return out
@@ -908,7 +913,7 @@ const LABEL_ROOM_MAX = 260
  * Gives how much wider the whole became.
  */
 export function makeRoomForLabels(
-  boxes: Map<string, Box>, edges: ReadonlyArray<{ id: string; fromId: string; toId: string }>, labelById: ReadonlyMap<string, string>,
+  boxes: Map<string, Box>, edges: ReadonlyArray<{ id: string; fromId: string; toId: string }>, labelById: ReadonlyMap<string, LayoutLabel>,
 ): number {
   let added = 0
   const sideBySide = edges.flatMap(({ id, fromId, toId }) => {
@@ -917,8 +922,9 @@ export function makeRoomForLabels(
     const [left, right] = from.x <= to.x ? [from, to] : [to, from]
     // Far enough apart in height, the label sits between the rows.
     const apart = Math.abs(left.y + left.height / 2 - right.y - right.height / 2)
-    if (left.x + left.width > right.x || apart > Math.max(left.height, right.height) + LABEL_HEIGHT) return []
-    return [{ id, left, right, needed: Math.min(LABEL_ROOM_MAX, labelWidth(label) + 2 * LABEL_CLEARANCE) }]
+    if (left.x + left.width > right.x || apart > Math.max(left.height, right.height) + (label.labelSize?.height ?? LABEL_HEIGHT)) return []
+    const width = label.labelSize?.width ?? labelWidth(label.label)
+    return [{ id, left, right, needed: Math.min(LABEL_ROOM_MAX, width + 2 * LABEL_CLEARANCE) }]
   }).sort((a, b) => a.left.x - b.left.x || a.right.x - b.right.x || (a.id < b.id ? -1 : 1))
   for (const { left, right, needed } of sideBySide) {
     const missing = Math.ceil(needed - (right.x - left.x - left.width))
@@ -964,7 +970,7 @@ function laneSegments(from: Box, to: Box, edge: LaidEdge, lane: Lane): CubicSeg[
 export function measureLaidOut(
   objectBoxes: Map<string, Box>,
   edges: LaidEdge[],
-  labelById: Map<string, string>,
+  labelById: ReadonlyMap<string, LayoutLabel>,
   boundaries: BoundaryBox[] = [],
 ): { rects: Rect[]; edgeGeoms: EdgeGeom[]; metrics: LayoutMetrics; labelPlacements: Map<string, LabelPlacement> } {
   const rects: Rect[] = []
@@ -991,13 +997,13 @@ export function measureLaidOut(
       lockedToAnchors: e.lockedToAnchors,
     })
     const label = e.real ? labelById.get(e.id) : undefined
-    edgeGeoms.push({ id: e.id, fromId: e.fromId, toId: e.toId, points: geom.polyline, label })
+    edgeGeoms.push({ id: e.id, fromId: e.fromId, toId: e.toId, points: geom.polyline, ...label })
     const lane = lanes.get(e.id)
     if (label && lane) {
       const segments = laneSegments(fromBox, toBox, e, lane)
       const [own, alone] = [segments[0], geom.segments[0]]
-      labelItems.push({ id: e.id, segments, label, outward: { x: own.x0 - alone.x0, y: own.y0 - alone.y0 } })
-    } else if (label) labelItems.push({ id: e.id, segments: geom.segments, label })
+      labelItems.push({ id: e.id, segments, ...label, outward: { x: own.x0 - alone.x0, y: own.y0 - alone.y0 } })
+    } else if (label) labelItems.push({ id: e.id, segments: geom.segments, ...label })
   }
 
   const labelPlacements = placeLabels(labelItems, rects, groupTextBands(boundaries))

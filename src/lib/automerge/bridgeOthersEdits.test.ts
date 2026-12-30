@@ -140,9 +140,18 @@ describe('watchOthersEdits', () => {
     ['a line of the model rerouted', (doc) => { doc['route:c1'] = { waypoints: [] } }],
     ['the same on the 3D board', (doc) => { doc['route3d:c1'] = { waypoints3d: [] } }],
     ['another type of diagram', (doc) => { doc.type = 'container' }],
+    ['protocols instead of full labels', (doc) => { doc.detailsOnHover = true }],
   ])('counts what a layout reads: %s', (_name, change) => {
     const edited = bridge.watchOthersEdits()
     colleague(ws.d1, change)
+    expect(edited()).toBe(true)
+  })
+
+  it('ignores 2D label changes on the 3D board and still catches geometry edits', () => {
+    const edited = bridge.watchOthersEdits('3d')
+    colleague(ws.d1, (doc) => { doc.detailsOnHover = true })
+    expect(edited()).toBe(false)
+    colleague(ws.d1, (doc) => { doc.defaultConnectionShape = 'straight' })
     expect(edited()).toBe(true)
   })
 

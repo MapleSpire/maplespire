@@ -24,7 +24,7 @@ import {
   personTextBox,
 } from '../../canvas/personShape'
 import { ARROW_SIZE, arrowheadPoints, dashPattern, pathBounds, plainConnectionColors } from '../../canvas/connectionStroke'
-import { LABEL_FONT_SIZE, LABEL_LINE_HEIGHT, LABEL_PADDING_Y, labelBox, labelSize } from '../../canvas/connectionLabelLayout'
+import { LABEL_FONT_SIZE, LABEL_LINE_HEIGHT, labelBox, labelSize, protocolSize } from '../../canvas/connectionLabelLayout'
 import { legibleInk } from '../../canvas/legibleInk'
 import {
   DESCRIPTION_TO_TYPE_BADGE_GAP,
@@ -34,7 +34,8 @@ import {
 } from '../../canvas/objectContentLayout'
 import { legendSize, legendSvgFragment, type LegendModel } from './legend'
 import { objectTypeBadgeLabel } from '../objectTypeBadge'
-import { objectShortDescription } from '../objectDescription'
+import { shapeSummary } from '../../themes/cardContent'
+import { canvasVariant } from '../../themes/registry'
 import { resolveTechnologyIconPath } from '../technologies/iconPath'
 import { loadIconCatalog, shapeIconArtwork, usesIconCatalog } from '../technologies/shapeIconArtwork'
 import { themeIconSlots } from '../../themes/iconCatalog'
@@ -220,6 +221,7 @@ export function renderExportSvg(
   scene: SvgScene,
   opts?: {
     measure?: MeasureFn
+    compact?: boolean
     legend?: LegendModel | null
     /** Which appearance of dual-variant artwork to embed. */
     theme?: 'light' | 'dark'
@@ -229,6 +231,7 @@ export function renderExportSvg(
   },
 ): string {
   const { skin } = scene
+  const compactArt = opts?.compact ? canvasVariant(skin)?.art : undefined
   const fontFamily = skin.renderStyle.fontFamily ?? 'Inter, system-ui, sans-serif'
   const measure = opts?.measure ?? canvasMeasure(fontFamily) ?? heuristicMeasure
   const font = (size: number, weight: number, color: string, anchor: 'middle' | 'start' = 'middle') =>
@@ -239,8 +242,9 @@ export function renderExportSvg(
   const labels = scene.connectionGeoms.flatMap((cg) => {
     const label = cg.segments.length > 0 && connById.get(cg.id)?.label
     if (!label || !cg.labelAt) return []
-    const size = labelSize(label, (line) => measure(line, LABEL_FONT_SIZE, 400))
-    return [{ lines: label.split('\n'), at: cg.labelAt, box: labelBox(cg.labelAt, size) }]
+    const badge = compactArt && !label.includes('\n')
+    const size = badge ? protocolSize(label, !!compactArt.pixel) : labelSize(label, line => measure(line, LABEL_FONT_SIZE, 400))
+    return [{ lines: size.lines, at: cg.labelAt, box: labelBox(cg.labelAt, size), badge }]
   })
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
   const include = (x: number, y: number, w: number, h: number) => {
@@ -353,13 +357,13 @@ export function renderExportSvg(
     parts.push(`<circle cx="${tx(cg.fromEdge.x)}" cy="${ty(cg.fromEdge.y)}" r="3.5" fill="${color}"/>`)
   }
   // Labels after every line, as on the canvas: a line written later would cross one out.
-  for (const { lines, at, box } of labels) {
+  for (const { lines, at, box, badge } of labels) {
     parts.push(
       `<rect x="${tx(box.x)}" y="${ty(box.y)}" width="${n(box.width)}" height="${n(box.height)}" rx="4" fill="${skin.connections.labelBg}" stroke="${skin.connections.labelStroke}"/>`,
     )
     lines.forEach((line, i) => {
       parts.push(
-        `<text x="${tx(at.x)}" y="${ty(box.y + LABEL_PADDING_Y + LABEL_LINE_HEIGHT / 2 + i * LABEL_LINE_HEIGHT + 3.5)}" ${font(LABEL_FONT_SIZE, 400, skin.connections.labelText)}>${esc(line)}</text>`,
+        `<text x="${tx(at.x)}" y="${ty(at.y + (i - (lines.length - 1) / 2) * LABEL_LINE_HEIGHT + (badge ? 4.5 : 3.5))}" ${font(badge ? 13.5 : LABEL_FONT_SIZE, badge ? 600 : 400, skin.connections.labelText)}>${esc(line)}</text>`,
       )
     })
   }
@@ -444,7 +448,7 @@ export function renderExportSvg(
     let titleSize = titleBase
     while (titleSize > titleMin && measure(o.name, titleSize, 600) > textMaxWidth) titleSize -= 0.5
     const title = truncate(o.name, textMaxWidth, titleSize, 600, measure)
-    const description = objectShortDescription(o)
+    const description = shapeSummary(o, compactArt)
     const badgeY = y + h - TYPE_BADGE_HEIGHT - TYPE_BADGE_BOTTOM_INSET
     const layoutFor = (titleRoom: number) => {
       // A person's text block is centred in its body, under the head.

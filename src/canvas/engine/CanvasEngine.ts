@@ -17,13 +17,16 @@ import type { TechnologyBearingState } from '../../lib/technologyUsage'
 import { resolveTechnologyIconPath } from '../../lib/technologies/iconPath'
 import { cancelIconCatalogWait, isIconCatalogLoading, shapeIconArtwork } from '../../lib/technologies/shapeIconArtwork'
 import { containIconRect } from '../../lib/technologies/iconFit'
-import { objectShortDescription } from '../../lib/objectDescription'
+import { connectionProtocol, lineDetail, objectDetail, type DiagramDetail } from '../../lib/diagrams/diagramDetails'
 import { objectTypeBadgeLabel } from '../../lib/objectTypeBadge'
 import { safeExternalHref } from '../../lib/objectLinks'
 import { useUIStore } from '../../stores/uiStore'
 import i18n from '../../lib/i18n'
 import type { SkinConfig } from '../../skins/types'
-import { drawBackdrop, drawSymbol, glyphFor, type Illustration } from '../../themes/illustration'
+import { cardContent, shapeSummary, usesCardContent } from '../../themes/cardContent'
+import { drawProtocol, drawRoute } from '../../themes/diagramConnections'
+import { groupTitle } from '../../themes/groupTitle'
+import { drawBackdrop, drawSymbol, glyphFor, illustrationRatio, maxArtworkPixels, type Illustration } from '../../themes/illustration'
 import { drawThemeIcon, themeIconSlots } from '../../themes/iconCatalog'
 import { buildRoundRectPath, strokeSelectionGlow, storeCapRy, buildCylinderPath, strokeStoreLid, lightenHex, clipGroupAccentToBox, clipObjectAccentToBox } from './objectBox'
 import {
@@ -65,7 +68,10 @@ import {
   TYPE_BADGE_HEIGHT,
   descriptionTopOffset,
   objectContentLayout,
+  type ObjectTextBounds,
+  type ObjectTextRect,
 } from '../objectContentLayout'
+export type { ObjectTextBounds, ObjectTextRect } from '../objectContentLayout'
 import {
   calculateSmartGuides,
   unionGuideRects,
@@ -87,6 +93,7 @@ import {
   labelBox,
   labelCentre,
   labelSize,
+  protocolSize,
   settleLabelOffset,
   storedLabelSpot,
   type LabelSize,
@@ -166,45 +173,8 @@ export interface InlineEditTarget {
   band: ObjectTextBand
 }
 
-export interface ObjectTextRect {
-  align?: 'left'
-  x: number
-  y: number
-  width: number
-  height: number
-  /** Font size actually DRAWN, after fitting and the theme's minimum. */
-  fontSize: number
-  lineHeight: number
-}
-
-/**
- * Where a shape's title and description were last painted, in WORLD units.
- *
- * Recorded by `renderObject` rather than recomputed on demand, and that is the
- * whole point. The fitted layout depends on a chain nothing outside the render
- * can cheaply reproduce — a vertical centring offset derived from a base-size
- * text wrap, a font-size fit loop that steps down in half-points, a per-theme
- * minimum, a store-specific line cap, and an ellipsis pass — and there are
- * ALREADY three divergent copies of that arithmetic in the tree (`renderObject`,
- * `fitObjectDescription` for the 3D board, and `lib/export/svg.ts`, which has
- * drifted far enough to hardcode the centring offset to zero).
- *
- * A fourth copy for hit-testing would be a fourth thing to drift. Recording what
- * was drawn makes the editor's box and the painted text agree by construction:
- * there is no second implementation that could disagree.
- *
- * Consequence to keep in mind: an entry exists only for a shape drawn in the
- * last frame with its text run. That is exactly the set a user can double-click,
- * except under the low-zoom LOD, which paints no text at all — there the first
- * click selects the shape, which restores the full renderer before the second.
- */
-export interface ObjectTextBounds {
-  title: ObjectTextRect
-  /** Null when the shape has no description text painted. */
-  description: ObjectTextRect | null
-}
-
 interface EngineCallbacks {
+  onDetail?: (value: DiagramDetail | null) => void
   onObjectSelect: (id: string | null, multi: boolean) => void
   onObjectMove?: (id: string, x: number, y: number) => void
   onObjectResize?: (id: string, x: number, y: number, width: number, height: number) => void
@@ -386,6 +356,8 @@ export class CanvasEngine {
   private canvas: HTMLCanvasElement
   private ctx: CanvasRenderingContext2D
   private dpr: number
+  private exportRatio?: number
+  private displaySize?: { width: number; height: number }
   private viewport: Viewport = { x: 0, y: 0, scale: 1 }
   /** The last fit or focus asked for while the canvas had no size; resize()
    *  replays it (see holdFitUntilSized). */
@@ -509,6 +481,9 @@ export class CanvasEngine {
   private connectionPreview = { x: 0, y: 0 }
 
   private hoveredConnectionId: string | null = null
+  private detailsOnHover = false
+  private detailTarget: C4Object | Connection | null = null
+  private readonly protocols = new Map<string, string>()
   private bottomTab: 'tags' | 'technology' | 'status' | 'teams' | null = null
   private currentFlowId: string | null = null
   private currentFlowStepIndex: number = 0
@@ -787,7 +762,11 @@ export class CanvasEngine {
     this.labelsStale = true
     this.shapeConnectionSidesCache.clear()
     this.connectionSpatialIndex = null
+    const wasIllustrated = !!this.artwork
     this.themeBridge.activate(this.activateLook(skin))
+    if (wasIllustrated !== !!this.artwork && this.displaySize) {
+      this.resize(this.displaySize.width, this.displaySize.height)
+    }
     this.scheduleRender()
     // The font changes the measured header floor of a parent wrapper.
     this.callbacks.onWrapperMetricsChanged?.()
@@ -1153,6 +1132,7 @@ export class CanvasEngine {
     flows: Flow[] = [],
     tags: Tag[] = [],
     relatedDiagramObjectIds: ReadonlySet<string> = new Set(),
+    detailsOnHover = false,
   ) {
     const finishSetData = startClientTimelineMeasure('canvas.setData')
     const preserved = this.preserveActivePlacementPreview(objects, groups)
@@ -1165,6 +1145,19 @@ export class CanvasEngine {
     this.flows = flows.map(withOrderedSteps)
     this.tags = tags
     this.relatedDiagramObjectIds = new Set(relatedDiagramObjectIds)
+    if (this.detailsOnHover !== detailsOnHover) this.labelSizes.clear()
+    this.detailsOnHover = detailsOnHover
+    this.protocols.clear()
+    if (detailsOnHover) {
+      for (const line of connections) {
+        const protocol = connectionProtocol(line)
+        if (protocol) this.protocols.set(line.id, protocol)
+      }
+    }
+    if (this.detailTarget) {
+      this.detailTarget = null
+      this.callbacks.onDetail?.(null)
+    }
     this.objectMap = new Map(objects.map((o) => [o.id, o]))
     this.groupMap = new Map(groups.map((g) => [g.id, g]))
     // Painted-text rects belong to the frame that drew them. Anything not in the
@@ -1944,8 +1937,11 @@ export class CanvasEngine {
   }
 
   resize(width: number, height: number) {
-    this.canvas.width = width * this.dpr
-    this.canvas.height = height * this.dpr
+    this.displaySize = { width, height }
+    const device = window.devicePixelRatio || 1
+    this.dpr = this.exportRatio ?? (this.artwork ? illustrationRatio(width, height, device) : device)
+    this.canvas.width = Math.round(width * this.dpr)
+    this.canvas.height = Math.round(height * this.dpr)
     this.canvas.style.width = `${width}px`
     this.canvas.style.height = `${height}px`
     this.ctx.scale(this.dpr, this.dpr)
@@ -1960,8 +1956,9 @@ export class CanvasEngine {
   }
 
   /** Override the raster density (offscreen export supersampling — 1×/2×/3×).
-   * Call before resize(); on-screen canvases keep the device pixel ratio. */
+   * Call before resize() to bypass the screen's adaptive supersampling. */
   setPixelRatio(ratio: number) {
+    this.exportRatio = ratio
     this.dpr = ratio
   }
 
@@ -1983,7 +1980,7 @@ export class CanvasEngine {
       const geom = this.getConnectionGeometry(conn)
       if (!geom) continue
       let labelAt: { x: number; y: number } | null = null
-      if (conn.label) labelAt = this.connectionLabelPlacement(conn, geom).centre
+      if (this.lineText(conn)) labelAt = this.connectionLabelPlacement(conn, geom).centre
       out.push({
         id: conn.id,
         segments: geom.segments,
@@ -2014,6 +2011,7 @@ export class CanvasEngine {
     if (this.wheelTimeoutId) clearTimeout(this.wheelTimeoutId)
     this.canvas.removeEventListener('mousedown', this.onMouseDown)
     this.canvas.removeEventListener('mousemove', this.onMouseMove)
+    this.canvas.removeEventListener('mouseleave', this.onMouseLeave)
     this.canvas.removeEventListener('mouseup', this.onMouseUp)
     this.canvas.removeEventListener('wheel', this.onWheel)
     this.canvas.removeEventListener('dblclick', this.onDoubleClick)
@@ -2025,6 +2023,7 @@ export class CanvasEngine {
   private setupEvents() {
     this.canvas.addEventListener('mousedown', this.onMouseDown)
     this.canvas.addEventListener('mousemove', this.onMouseMove)
+    this.canvas.addEventListener('mouseleave', this.onMouseLeave)
     this.canvas.addEventListener('mouseup', this.onMouseUp)
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false })
     this.canvas.addEventListener('dblclick', this.onDoubleClick)
@@ -2387,6 +2386,26 @@ export class CanvasEngine {
         }
       }
     }
+  }
+
+  private onMouseLeave = () => {
+    this.hoveredId = this.hoveredConnectionId = this.hoveredLabelConnId = this.hoveredGroupId = null
+    this.hoveredLinkId = this.hoveredExpandId = this.hoveredGroupExpandId = this.hoveredGroupNavigateId = null
+    this.hoveredAnchorIndex = null
+    this.publishDetail()
+    this.scheduleRender()
+  }
+
+  private publishDetail() {
+    if (!this.detailsOnHover || !this.callbacks.onDetail) return
+    const object = this.hoveredId && !this.hiddenObjectIds.has(this.hoveredId) ? this.objectMap.get(this.hoveredId) : undefined
+    const line = this.hoveredConnectionId && this.drawnConnectionIds.has(this.hoveredConnectionId)
+      ? this.connectionMap.get(this.hoveredConnectionId) : undefined
+    const target = object ?? line ?? null
+    if (target === this.detailTarget) return
+    this.detailTarget = target
+    const name = (id: string) => this.objectMap.get(id)?.name ?? this.groupMap.get(id)?.name ?? ''
+    this.callbacks.onDetail(object ? objectDetail(object) : line ? lineDetail(line, name(line.fromId), name(line.toId)) : null)
   }
 
   private onMouseMove = (e: MouseEvent) => {
@@ -2852,8 +2871,16 @@ export class CanvasEngine {
           this.scheduleRender()
         }
       } else {
-        // Check group hover
-        const group = this.hitTestGroup(pos.x, pos.y)
+        // A line inside a boundary is above its fill. Keep the boundary's
+        // actual controls ahead of the line, just like the object above.
+        const boundary = this.hitTestGroup(pos.x, pos.y)
+        const checkLine = this.detailsOnHover && boundary &&
+          !this.hitTestShapeAnchor(boundary.id, pos.x, pos.y) &&
+          !(boundary.parentObjectId && (this.isClickOnGroupExpandIndicator(boundary, pos.x, pos.y) ||
+            (this.canNavigateUp && this.isClickOnGroupNavigateUp(boundary, pos.x, pos.y))))
+        const insideLabel = checkLine ? this.hitTestConnectionLabel(pos.x, pos.y) : null
+        const insideLine = checkLine && !insideLabel ? this.hitTestConnection(pos.x, pos.y) : null
+        const group = insideLabel || insideLine ? null : boundary
         if (group) {
           const isParentWrapper = !!group.parentObjectId
           const isGroupExpandHovered = isParentWrapper && this.isClickOnGroupExpandIndicator(group, pos.x, pos.y)
@@ -2882,7 +2909,7 @@ export class CanvasEngine {
           }
         } else {
           // Check if hovering over a connection label
-          const labelConn = this.hitTestConnectionLabel(pos.x, pos.y)
+          const labelConn = checkLine ? insideLabel : this.hitTestConnectionLabel(pos.x, pos.y)
           if (labelConn) {
             if (this.hoveredLabelConnId !== labelConn.id || this.hoveredId || this.hoveredGroupId || this.hoveredConnectionId !== labelConn.id || this.hoveredAnchorIndex !== null) {
               this.hoveredLabelConnId = labelConn.id
@@ -2900,7 +2927,7 @@ export class CanvasEngine {
             }
           } else {
             // Check if hovering over a connection
-            const conn = this.hitTestConnection(pos.x, pos.y)
+            const conn = checkLine ? insideLine : this.hitTestConnection(pos.x, pos.y)
             if (conn) {
               if (this.hoveredConnectionId !== conn.id || this.hoveredId || this.hoveredGroupId || this.hoveredLabelConnId || this.hoveredAnchorIndex !== null) {
                 this.hoveredConnectionId = conn.id
@@ -3131,7 +3158,7 @@ export class CanvasEngine {
       // Stored as it was shown, so the 3D board reads the same place.
       const conn = this.connectionMap.get(this.draggingLabelConnId)
       const geom = conn ? this.getConnectionGeometry(conn) : null
-      const shown = conn?.label && geom
+      const shown = conn && this.lineText(conn) && geom
         ? this.connectionLabelPlacement(conn, geom)
         : { t: this.dragLabelCurrentT, offset: this.dragLabelCurrentOffset }
       this.callbacks.onConnectionLabelMove?.(
@@ -3560,6 +3587,7 @@ export class CanvasEngine {
       fastMode: this.isInteracting,
       anim: this.frameAnim,
       style: this.skin.renderStyle,
+      illustration: this.artwork ? this.skin.appearance : undefined,
       worldToScreen: (p) => ({ x: p.x * vp.scale + vp.x, y: p.y * vp.scale + vp.y }),
       screenToWorld: (p) => ({ x: (p.x - vp.x) / vp.scale, y: (p.y - vp.y) / vp.scale }),
       rng: createRng,
@@ -3595,7 +3623,7 @@ export class CanvasEngine {
       // Keep the skyline inside the visible stage without ever moving the diagram.
       const { left = 0, right = 0 } = this.sceneryInsets
       const gutter = Math.min(0.85, width * 0.48 / Math.max(1, left + right))
-      drawBackdrop(ctx, this.artwork, this.skin.appearance === 'dark', width, height, this.dpr, left * gutter, right * gutter)
+      drawBackdrop(ctx, this.artwork, this.skin.appearance === 'dark', width, height, this.dpr, left * gutter, right * gutter, this.showGrid)
     }
     this.themeBridge.runSeamPost('background', ctx as unknown as Draw, bgArgs)
 
@@ -3604,11 +3632,25 @@ export class CanvasEngine {
       this.themeBridge.postFrame(this.buildFrameSnapshot(width, height))
     }
 
+    // On illustrated canvases composite the transparent artwork onto the
+    // paper once. Reuse the animation surface, never allocate a third layer.
+    if (this.artwork && this.showScenery && !layered && !this.isInteracting && !this.frameQuality.isDegraded()
+        && this.canvas.width * this.canvas.height <= maxArtworkPixels && typeof document !== 'undefined') {
+      this.animOverLayer = this.ensureAnimLayer(this.animOverLayer)
+      const foreground = this.animOverLayer.getContext('2d')
+      if (foreground) {
+        ctx = foreground
+        ctx.setTransform(mainCtx.getTransform())
+        ctx.clearRect(0, 0, width, height)
+      }
+    }
+
     ctx.save()
     ctx.translate(this.viewport.x, this.viewport.y)
     ctx.scale(this.viewport.scale, this.viewport.scale)
 
     this.syncDrawnConnections()
+    this.publishDetail()
     const visibleGroups = this.getVisibleGroups(100)
     const visibleConnections = this.getVisibleConnections(100)
     const visibleObjects = this.getVisibleObjects(100).filter((object) => !this.isObjectHidden(object))
@@ -3620,7 +3662,7 @@ export class CanvasEngine {
     }
 
     // Grid in world space (anchored to the world, moves with objects)
-    if (this.gridVisible() && !this.themeBridge.ownsOverlay('grid')) {
+    if (this.gridVisible() && !(this.artwork && this.showScenery) && !this.themeBridge.ownsOverlay('grid')) {
       this.renderGridWorld(ctx, width, height)
     }
 
@@ -3674,6 +3716,7 @@ export class CanvasEngine {
     for (const conn of visibleConnections) {
       const geom = this.getConnectionGeometry(conn)
       if (!geom || this.isConnectionSimplified(geom)) continue
+      if (this.artwork) continue
       if (!this.readonly && !this.isConnectionSelected(conn.id)) {
         this.renderConnectionSourceAnchors(ctx, conn)
       }
@@ -3699,6 +3742,18 @@ export class CanvasEngine {
     // Objects (skip hidden unless hovering a hidden tag)
     for (const obj of visibleObjects) {
       this.renderObject(ctx, obj)
+    }
+
+    if (this.artwork && !this.isInteracting && !this.frameQuality.isDegraded()) {
+      for (const conn of visibleConnections) {
+        const geom = this.getConnectionGeometry(conn)
+        if (!geom || this.isConnectionSimplified(geom) || this.isConnectionSelected(conn.id)) continue
+        ctx.save()
+        ctx.globalAlpha = geom.alpha * (this.hoverFocus() && !geom.isHovered ? 0.36 : 1)
+        drawRoute(ctx, this.artwork.kind, this.skin.appearance === 'dark', geom.segments, conn.type,
+          this.connectionColor(conn, geom).color, geom.isHighlighted || geom.isHovered || geom.flowState === 'active', true, false)
+        ctx.restore()
+      }
     }
 
     this.renderSmartGuides(ctx)
@@ -3801,6 +3856,14 @@ export class CanvasEngine {
     }
 
     ctx.restore()
+
+    if (ctx !== mainCtx) {
+      mainCtx.save()
+      mainCtx.setTransform(1, 0, 0, 1, 0, 0)
+      mainCtx.drawImage(ctx.canvas, 0, 0)
+      mainCtx.restore()
+      ctx = mainCtx
+    }
 
     // Comment bubbles (rendered in screen space, on top of everything)
     this.renderCommentBubbles(ctx)
@@ -3980,8 +4043,7 @@ export class CanvasEngine {
     const startX = Math.floor(worldMinX / spacing) * spacing
     const startY = Math.floor(worldMinY / spacing) * spacing
 
-    // Smaller dots over the scenic background keep high-contrast details legible.
-    const radius = Math.min(2.5, Math.max(0.5, (this.artwork && this.showScenery ? 0.85 : 1.5) / scale))
+    const radius = Math.min(2.5, Math.max(0.5, 1.5 / scale))
 
     ctx.fillStyle = this.skin.canvas.grid
     for (let x = startX; x <= worldMaxX; x += spacing) {
@@ -4386,6 +4448,11 @@ export class CanvasEngine {
       ...this.groupColors(group),
     }
 
+    if (this.artwork?.connectionInk && !groupArgs.customColors && !isSelected) {
+      const first = this.objectMap.get(group.objectIds[0])
+      if (first) groupArgs.stroke = this.artwork.connectionInk(glyphFor(first), this.skin.appearance === 'dark')
+    }
+
     if (this.usesLowZoomLod() && !isSelected && this.hoveredGroupId !== group.id) {
       this.drawGroupBox(ctx, groupArgs, false)
       if (!isParentWrapper) this.renderGroupBottomBar(ctx, group, groupArgs.geom)
@@ -4404,6 +4471,15 @@ export class CanvasEngine {
     this.drawGroupBox(ctx, groupArgs, isSelected)
     if (!fastMode && isSelected && !this.themeBridge.pixelSnap) {
       this.strokeGroupSelectionGlow(ctx)
+    }
+
+    if (this.artwork && !isParentWrapper && !group.icon && w >= 100 && h >= 46) {
+      const title = groupTitle(ctx, this.artwork, this.skin.appearance === 'dark', group.name,
+        groupArgs.geom, this.isEditingRun('group', group.id, 'title'))
+      this.groupTextBounds.set(group.id, { title, description: null })
+      this.renderGroupBottomBar(ctx, group, groupArgs.geom)
+      ctx.restore()
+      return
     }
 
     if (isParentWrapper) {
@@ -5118,7 +5194,7 @@ export class CanvasEngine {
   }
 
   private renderObject(ctx: CanvasRenderingContext2D, obj: C4Object) {
-    const description = objectShortDescription(obj)
+    const description = shapeSummary(obj, this.detailsOnHover ? this.artwork : undefined)
     const fastMode = this.isInteracting
     const isSelected = this.isObjectSelected(obj.id)
     const isHovered = this.hoveredId === obj.id
@@ -5161,6 +5237,9 @@ export class CanvasEngine {
     if (isFocusMode && !isInFocus) {
       alpha *= 0.15
     }
+    const focus = this.hoverFocus()
+    if (focus && !isHovered && !this.adjacencyMap.get(obj.id)?.some(c =>
+      this.drawnConnectionIds.has(c.id) && (c.fromId === focus || c.toId === focus))) alpha *= 0.58
     if (isTagFocusMode) {
       if (tagFocusState === 'none') {
         alpha *= 0.15
@@ -5255,6 +5334,19 @@ export class CanvasEngine {
 
     if (header) contentLayout.descriptionTopY = y + header.descriptionTop
 
+    const iconName = obj.iconAssignment?.displayName || obj.icon
+    const largeIcon = this.artwork && !person
+    // A legacy name is the only record of the chosen icon. Only an
+    // automatic technology assignment can yield that slot to the theme.
+    const automatic = largeIcon && (!iconName || (w >= 120 &&
+      obj.iconAssignment?.mode === 'automatic' && obj.iconAssignment.source === 'technology'))
+    // The type badge follows the usage order even after a different theme
+    // glyph was pinned. A manually selected logo stays in the main slot.
+    const { pinned, technology } = themeIconSlots(obj, w, automatic)
+    const explicitIcon = !!iconName && !automatic
+    const card = largeIcon && this.artwork && usesCardContent(this.artwork, obj, this.detailsOnHover, !!technology, explicitIcon)
+      ? this.artwork : undefined
+
     // Object box seam — the active theme's `object` replace hook owns the box
     // (pixel-art / cyberpunk grunge / graffiti double / etc.); the default path
     // draws a plain rounded rect. Shared content (icon/text/badges) follows below
@@ -5266,7 +5358,8 @@ export class CanvasEngine {
       type: obj.type,
       name: obj.name,
       geom: { x, y, w, h, cornerRadius: cornerR, cx: x + w / 2, cy: y + h / 2 },
-      textBox: {
+      plateIcon: !explicitIcon ? card?.plateIcon?.(w, h) : undefined,
+      textBox: card ? undefined : {
         x: header ? x + header.pad : contentLayout.centerX - textLayout.textWidth / 2,
         y: contentLayout.titleTopY,
         w: textLayout.textWidth,
@@ -5331,199 +5424,209 @@ export class CanvasEngine {
     const ink = face?.text ?? (isExternal ? objSkin.textExternal : objSkin.text)
     // Grow artwork only into free space above the measured title. The title,
     // description and edit bands still use the same fitted layout.
-    const iconName = obj.iconAssignment?.displayName || obj.icon
     const drum = isStore && !this.artwork?.plate
     const iconRoom = contentLayout.titleTopY - y - (drum ? 2 * storeCap + 3 : 6)
-    const largeIcon = this.artwork && !person
     const iconSize = header ? header.side * 0.64 : largeIcon ? Math.max(18, Math.min(w * 0.34, 60, iconRoom - 4)) : 20
     const iconX = header ? x + header.pad + header.side / 2 : contentLayout.centerX
     const iconY = header ? y + header.pad + header.side / 2
       : largeIcon ? contentLayout.titleTopY - 4 - iconSize / 2 : contentLayout.iconCenterY
-    // A legacy name is the only record of the chosen icon. Only an
-    // automatic technology assignment can yield that slot to the theme.
-    const automatic = largeIcon && (!iconName || (w >= 120 &&
-      obj.iconAssignment?.mode === 'automatic' && obj.iconAssignment.source === 'technology'))
-    // The type badge follows the usage order even after a different theme
-    // glyph was pinned. A manually selected logo stays in the main slot.
-    const { pinned, technology } = themeIconSlots(obj, w, automatic)
     // Pick light or dark strokes for the actual card. Saturated cards can
     // use light text in a light app, or dark text in a dark app.
     const darkSurface = !isDarkColor(ink)
-    if (iconName && !automatic) {
-      // A person carries its icon in its head. Theme artwork can use the
-      // full illustration slot, including when pinned from another theme.
-      const cx = person ? person.headCx : iconX
-      const cy = person ? person.headCy + 1 : iconY
-      if (pinned) {
-        drawThemeIcon(ctx, pinned, cx, cy, iconSize, darkSurface, ink)
-      } else {
-        this.renderTechnologyIcon(ctx, obj, cx, cy, Math.min(42, iconSize))
-      }
-    } else if (this.artwork && glyph && largeIcon) {
-      drawSymbol(ctx, this.artwork, glyph, iconX, iconY, iconSize, darkSurface, face?.accent ?? ink)
-    } else {
-      const iconColor = isExternal ? objSkin.iconExternal : objSkin.icon
-
-      if (person) {
-        // No inner glyph — the figure is the icon.
-      } else if (obj.type === 'store') {
-        // No inner glyph — the database cylinder silhouette is the icon.
-      } else if (obj.type === 'actor') {
-        // Person silhouette
-        ctx.fillStyle = iconColor
-        ctx.beginPath()
-        ctx.arc(contentLayout.centerX, iconY - 4, 5, 0, Math.PI * 2)
-        ctx.fill()
-        ctx.beginPath()
-        ctx.arc(contentLayout.centerX, iconY + 6, 8, Math.PI, 0)
-        ctx.fill()
-      } else {
-        // Standard circle with icon
-        ctx.fillStyle = iconColor
-        ctx.beginPath()
-        ctx.arc(contentLayout.centerX, iconY, 10, 0, Math.PI * 2)
-        ctx.fill()
-        // Black on the black disc of a yellow card is no letter at all.
-        ctx.fillStyle = legibleInk([this.skin.connections.labelBg, bgColor], iconColor, bgColor, 3)
-        ctx.font = this.getCanvasFont('bold', 10)
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'middle'
-        const iconLetters: Record<string, string> = {
-          system: 'S',
-          app: 'A',
-          component: 'C',
-        }
-        ctx.fillText(iconLetters[obj.type] || '?', contentLayout.centerX, iconY)
-      }
-    }
-
-    // Title
-    const textBox = this.objectTextBox(obj, x, w, h)
-    const textMaxWidth = textBox.width
-    const textX = header ? textBox.x : contentLayout.centerX
-    ctx.fillStyle = ink
-    ctx.textAlign = header ? 'left' : 'center'
-    ctx.textBaseline = 'top'
-    const titleSize = textLayout.titleSize
-    ctx.font = this.getCanvasFont('600', titleSize, 'Inter', 'title')
-    const titleText = textLayout.titleText
-
-    if (this.skin.renderStyle.titleShadow?.enabled) {
-      const ts = this.skin.renderStyle.titleShadow
-      for (const shadow of ts.shadows) {
-        ctx.save()
-        ctx.fillStyle = shadow.color
-        ctx.globalAlpha = shadow.alpha ?? 1
-        ctx.fillText(titleText, contentLayout.centerX + shadow.offsetX, contentLayout.titleTopY + shadow.offsetY)
-        ctx.restore()
-      }
-      ctx.fillStyle = isExternal ? objSkin.textExternal : objSkin.text
-    }
-    // The DRAWN height, not `titleSize`: `getCanvasFont` raises the size to the
-    // theme's `fontMinSize` floor (eightbit sets 8), so the two differ.
-    const titleDrawnPx = Math.max(this.themeBridge.fontMinSize ?? titleSize, titleSize)
-    const editingTitle = this.isEditingRun('object', obj.id, 'title')
-    if (!editingTitle) ctx.fillText(titleText, textX, contentLayout.titleTopY)
-    // Record what was painted, for the inline editor to sit exactly on top of.
-    const paintedText: ObjectTextBounds = {
-      title: {
-        x: textBox.x,
-        y: contentLayout.titleTopY,
-        width: textMaxWidth,
-        height: titleDrawnPx,
-        fontSize: titleDrawnPx,
-        lineHeight: titleDrawnPx,
-      },
-      description: null,
-    }
-    this.objectTextBounds.set(obj.id, paintedText)
-
-    // Description
-    if (description) {
-      ctx.fillStyle = face?.sub ?? (isExternal ? objSkin.descriptionExternal : objSkin.description)
-      ctx.textAlign = header ? 'left' : 'center'
-      ctx.textBaseline = 'top'
-
-      const descSize = textLayout.descSize
-      const lines = textLayout.descLines
-      ctx.font = this.getCanvasFont('400', descSize)
-      const lineHeight = descSize * OBJECT_DESC_LINE_HEIGHT_FACTOR
-      const descDrawnPx = Math.max(this.themeBridge.fontMinSize ?? descSize, descSize)
-      const editingDescription = this.isEditingRun('object', obj.id, 'description')
-      if (!editingDescription) {
-        for (let i = 0; i < lines.length; i++) {
-          ctx.fillText(lines[i], textX, contentLayout.descriptionTopY + i * lineHeight)
-        }
-      }
-      paintedText.description = {
-        x: textBox.x,
-        y: contentLayout.descriptionTopY,
-        width: textMaxWidth,
-        height: Math.max(lines.length, 1) * lineHeight,
-        fontSize: descDrawnPx,
-        lineHeight,
-      }
-    } else {
-      // No description is painted, but the slot where one WOULD go is still a
-      // valid target: adding a description is the commonest reason to
-      // double-click there, and without this the band resolves to the title and
-      // a description can only ever be added from the sidebar.
-      const emptySize = Math.max(this.themeBridge.fontMinSize ?? 11, 11)
-      paintedText.description = {
-        x: textBox.x,
-        y: contentLayout.descriptionTopY,
-        width: textMaxWidth,
-        height: emptySize * 1.15,
-        fontSize: emptySize,
-        lineHeight: emptySize * 1.15,
-      }
-    }
-
-    if (header) {
-      paintedText.title.align = 'left'
-      if (paintedText.description) paintedText.description.align = 'left'
-    }
-    const iconSlot = technology ? 18 : 0
     const link = this.linkIndicatorLayout(obj, frame)
     const actionRoom = header && link ? x + w - header.pad - link.left + 3
       : header && obj.type !== 'actor' ? 16 : 0
-    const badgeRoom = Math.max(8, textMaxWidth - (header ? header.side + 10 : 12) - iconSlot - actionRoom)
-    const typeLabel = header && badgeRoom >= 70
-      ? i18n.t(`layoutNav.rightSidebar.technologyShapeType.${obj.type}`)
-      : objectTypeBadgeLabel(obj.type)
-    const badgeContent = header ? typeLabel.toUpperCase() : this.artwork && !face ? '[' + typeLabel + ']' : typeLabel
-    const badgeWeight = header ? '600' : '500'
-    const badgeSize = this.artwork && h >= 116
-      ? this.getFittedFontSize(ctx, badgeContent, badgeRoom, 11, 9, badgeWeight)
-      : 9
-    ctx.font = this.getCanvasFont(badgeWeight, badgeSize)
-    const badgeText = this.artwork ? this.truncateText(ctx, badgeContent, badgeRoom) : badgeContent
-    const textWidth = ctx.measureText(badgeText).width
-    const badgeW = Math.min(textMaxWidth, textWidth + 12 + iconSlot)
-    const compactPixel = this.artwork?.pixel && h < 116
-    const badgeH = compactPixel ? 13 : TYPE_BADGE_HEIGHT
-    const badgeX = header ? iconX + header.side / 2 + 4 : x + (w - badgeW) / 2
-    const badgeY = header ? iconY - badgeH / 2
-      : contentLayout.typeBadgeTopY - (compactPixel ? 2 : face && h >= 116 ? 5 : 0)
-    if (!header) {
-      ctx.fillStyle = face ? ink + '12' : objSkin.badgeBg
-      ctx.beginPath()
-      ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 4)
-      ctx.fill()
-    }
+    if (card && glyph) {
+      const shortType = objectTypeBadgeLabel(obj.type)
+      const painted = cardContent(ctx, {
+        object: obj, art: card, glyph, dark, compact: this.detailsOnHover, brief: description,
+        type: this.detailsOnHover ? shortType : i18n.t(`layoutNav.rightSidebar.technologyShapeType.${obj.type}`),
+        shortType, actionRoom,
+        container: i18n.t('modelViewer.breadcrumb.level.container'),
+        editingTitle: this.isEditingRun('object', obj.id, 'title'),
+        editingDescription: this.isEditingRun('object', obj.id, 'description'),
+        explicitIcon,
+        icon: (cx, cy, size, color, onDark) => {
+          if (!explicitIcon) drawSymbol(ctx, card, glyph, cx, cy, size, onDark, color)
+          else if (pinned) drawThemeIcon(ctx, pinned, cx, cy, size, darkSurface, ink)
+          else this.renderTechnologyIcon(ctx, obj, cx, cy, Math.min(42, size))
+        },
+      })
+      this.objectTextBounds.set(obj.id, painted)
+    } else {
+      if (iconName && !automatic) {
+        // A person carries its icon in its head. Theme artwork can use the
+        // full illustration slot, including when pinned from another theme.
+        const cx = person ? person.headCx : iconX
+        const cy = person ? person.headCy + 1 : iconY
+        if (pinned) {
+          drawThemeIcon(ctx, pinned, cx, cy, iconSize, darkSurface, ink)
+        } else {
+          this.renderTechnologyIcon(ctx, obj, cx, cy, Math.min(42, iconSize))
+        }
+      } else if (this.artwork && glyph && largeIcon) {
+        drawSymbol(ctx, this.artwork, glyph, iconX, iconY, iconSize, darkSurface, face?.accent ?? ink)
+      } else {
+        const iconColor = isExternal ? objSkin.iconExternal : objSkin.icon
 
-    // One badge colour serves both scopes: on an external shape's own fill the
-    // shape's title ink may be the one that reads.
-    ctx.fillStyle = face?.sub ?? legibleInk([objSkin.badgeText, isExternal ? objSkin.textExternal : objSkin.text], objSkin.badgeBg, bgColor, 4.5)
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText(badgeText, header ? badgeX + 6 + iconSlot + textWidth / 2 : contentLayout.centerX + iconSlot / 2, badgeY + badgeH / 2)
-    if (technology) {
-      ctx.save()
-      const marker = badgeX + 12
-      this.renderTechnologyIcon(ctx, technology, marker, badgeY + badgeH / 2 + 1,
-        compactPixel ? 12 : 14, darkSurface ? 'dark' : 'light')
-      ctx.restore()
+        if (person) {
+          // No inner glyph — the figure is the icon.
+        } else if (obj.type === 'store') {
+          // No inner glyph — the database cylinder silhouette is the icon.
+        } else if (obj.type === 'actor') {
+          // Person silhouette
+          ctx.fillStyle = iconColor
+          ctx.beginPath()
+          ctx.arc(contentLayout.centerX, iconY - 4, 5, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.beginPath()
+          ctx.arc(contentLayout.centerX, iconY + 6, 8, Math.PI, 0)
+          ctx.fill()
+        } else {
+          // Standard circle with icon
+          ctx.fillStyle = iconColor
+          ctx.beginPath()
+          ctx.arc(contentLayout.centerX, iconY, 10, 0, Math.PI * 2)
+          ctx.fill()
+          // Black on the black disc of a yellow card is no letter at all.
+          ctx.fillStyle = legibleInk([this.skin.connections.labelBg, bgColor], iconColor, bgColor, 3)
+          ctx.font = this.getCanvasFont('bold', 10)
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'middle'
+          const iconLetters: Record<string, string> = {
+            system: 'S',
+            app: 'A',
+            component: 'C',
+          }
+          ctx.fillText(iconLetters[obj.type] || '?', contentLayout.centerX, iconY)
+        }
+      }
+
+      // Title
+      const textBox = this.objectTextBox(obj, x, w, h)
+      const textMaxWidth = textBox.width
+      const textX = header ? textBox.x : contentLayout.centerX
+      ctx.fillStyle = ink
+      ctx.textAlign = header ? 'left' : 'center'
+      ctx.textBaseline = 'top'
+      const titleSize = textLayout.titleSize
+      ctx.font = this.getCanvasFont('600', titleSize, 'Inter', 'title')
+      const titleText = textLayout.titleText
+
+      if (this.skin.renderStyle.titleShadow?.enabled) {
+        const ts = this.skin.renderStyle.titleShadow
+        for (const shadow of ts.shadows) {
+          ctx.save()
+          ctx.fillStyle = shadow.color
+          ctx.globalAlpha = shadow.alpha ?? 1
+          ctx.fillText(titleText, contentLayout.centerX + shadow.offsetX, contentLayout.titleTopY + shadow.offsetY)
+          ctx.restore()
+        }
+        ctx.fillStyle = isExternal ? objSkin.textExternal : objSkin.text
+      }
+      // The DRAWN height, not `titleSize`: `getCanvasFont` raises the size to the
+      // theme's `fontMinSize` floor (eightbit sets 8), so the two differ.
+      const titleDrawnPx = Math.max(this.themeBridge.fontMinSize ?? titleSize, titleSize)
+      const editingTitle = this.isEditingRun('object', obj.id, 'title')
+      if (!editingTitle) ctx.fillText(titleText, textX, contentLayout.titleTopY)
+      // Record what was painted, for the inline editor to sit exactly on top of.
+      const paintedText: ObjectTextBounds = {
+        title: {
+          x: textBox.x,
+          y: contentLayout.titleTopY,
+          width: textMaxWidth,
+          height: titleDrawnPx,
+          fontSize: titleDrawnPx,
+          lineHeight: titleDrawnPx,
+        },
+        description: null,
+      }
+      this.objectTextBounds.set(obj.id, paintedText)
+
+      // Description
+      if (description) {
+        ctx.fillStyle = face?.sub ?? (isExternal ? objSkin.descriptionExternal : objSkin.description)
+        ctx.textAlign = header ? 'left' : 'center'
+        ctx.textBaseline = 'top'
+
+        const descSize = textLayout.descSize
+        const lines = textLayout.descLines
+        ctx.font = this.getCanvasFont('400', descSize)
+        const lineHeight = descSize * OBJECT_DESC_LINE_HEIGHT_FACTOR
+        const descDrawnPx = Math.max(this.themeBridge.fontMinSize ?? descSize, descSize)
+        const editingDescription = this.isEditingRun('object', obj.id, 'description')
+        if (!editingDescription) {
+          for (let i = 0; i < lines.length; i++) {
+            ctx.fillText(lines[i], textX, contentLayout.descriptionTopY + i * lineHeight)
+          }
+        }
+        paintedText.description = {
+          x: textBox.x,
+          y: contentLayout.descriptionTopY,
+          width: textMaxWidth,
+          height: Math.max(lines.length, 1) * lineHeight,
+          fontSize: descDrawnPx,
+          lineHeight,
+        }
+      } else {
+        // No description is painted, but the slot where one WOULD go is still a
+        // valid target: adding a description is the commonest reason to
+        // double-click there, and without this the band resolves to the title and
+        // a description can only ever be added from the sidebar.
+        const emptySize = Math.max(this.themeBridge.fontMinSize ?? 11, 11)
+        paintedText.description = {
+          x: textBox.x,
+          y: contentLayout.descriptionTopY,
+          width: textMaxWidth,
+          height: emptySize * 1.15,
+          fontSize: emptySize,
+          lineHeight: emptySize * 1.15,
+        }
+      }
+
+      if (header) {
+        paintedText.title.align = 'left'
+        if (paintedText.description) paintedText.description.align = 'left'
+      }
+      const iconSlot = technology ? 18 : 0
+      const badgeRoom = Math.max(8, textMaxWidth - (header ? header.side + 10 : 12) - iconSlot - actionRoom)
+      const typeLabel = header && badgeRoom >= 70
+        ? i18n.t(`layoutNav.rightSidebar.technologyShapeType.${obj.type}`)
+        : objectTypeBadgeLabel(obj.type)
+      const badgeContent = header ? typeLabel.toUpperCase() : this.artwork && !face ? '[' + typeLabel + ']' : typeLabel
+      const badgeWeight = header ? '600' : '500'
+      const badgeSize = this.artwork && h >= 116
+        ? this.getFittedFontSize(ctx, badgeContent, badgeRoom, 11, 9, badgeWeight)
+        : 9
+      ctx.font = this.getCanvasFont(badgeWeight, badgeSize)
+      const badgeText = this.artwork ? this.truncateText(ctx, badgeContent, badgeRoom) : badgeContent
+      const textWidth = ctx.measureText(badgeText).width
+      const badgeW = Math.min(textMaxWidth, textWidth + 12 + iconSlot)
+      const compactPixel = this.artwork?.pixel && h < 116
+      const badgeH = compactPixel ? 13 : TYPE_BADGE_HEIGHT
+      const badgeX = header ? iconX + header.side / 2 + 4 : x + (w - badgeW) / 2
+      const badgeY = header ? iconY - badgeH / 2
+        : contentLayout.typeBadgeTopY - (compactPixel ? 2 : face && h >= 116 ? 5 : 0)
+      if (!header) {
+        ctx.fillStyle = face ? ink + '12' : objSkin.badgeBg
+        ctx.beginPath()
+        ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 4)
+        ctx.fill()
+      }
+
+      // One badge colour serves both scopes: on an external shape's own fill the
+      // shape's title ink may be the one that reads.
+      ctx.fillStyle = face?.sub ?? legibleInk([objSkin.badgeText, isExternal ? objSkin.textExternal : objSkin.text], objSkin.badgeBg, bgColor, 4.5)
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(badgeText, header ? badgeX + 6 + iconSlot + textWidth / 2 : contentLayout.centerX + iconSlot / 2, badgeY + badgeH / 2)
+      if (technology) {
+        ctx.save()
+        const marker = badgeX + 12
+        this.renderTechnologyIcon(ctx, technology, marker, badgeY + badgeH / 2 + 1,
+          compactPixel ? 12 : 14, darkSurface ? 'dark' : 'light')
+        ctx.restore()
+      }
     }
 
     if (link) {
@@ -5645,7 +5748,9 @@ export class CanvasEngine {
     const deadline = Date.now() + timeoutMs
     for (;;) {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-      if (!isIconCatalogLoading() && this.iconImageLoading.size === 0) return
+      // The catalog schedules a repaint. Only that frame requests the logo
+      // images, so an empty queue before the repaint is still provisional.
+      if (!this.needsRender && !isIconCatalogLoading() && this.iconImageLoading.size === 0) return
       if (Date.now() >= deadline) return
       await new Promise<void>((resolve) => setTimeout(resolve, 25))
     }
@@ -6246,7 +6351,7 @@ export class CanvasEngine {
       }
     }
     const connectionDist = Math.hypot(toEdge.x - fromEdge.x, toEdge.y - fromEdge.y)
-    const controlDist = Math.min(Math.max(connectionDist * 0.4, 30), 150)
+    const defaultDist = Math.min(Math.max(connectionDist * 0.4, 30), 150)
     const normals = {
       top: { x: 0, y: -1 },
       bottom: { x: 0, y: 1 },
@@ -6255,6 +6360,9 @@ export class CanvasEngine {
     } as const
     const fromNormal = normals[fromEdge.face]
     const toNormal = normals[toEdge.face]
+    const span = (toEdge.x - fromEdge.x) * fromNormal.x + (toEdge.y - fromEdge.y) * fromNormal.y
+    const facing = fromNormal.x === -toNormal.x && fromNormal.y === -toNormal.y
+    const controlDist = this.artwork && facing && span > 0 ? span / 2 : defaultDist
     return {
       cp1x: fromEdge.x + fromNormal.x * controlDist,
       cp1y: fromEdge.y + fromNormal.y * controlDist,
@@ -6332,6 +6440,10 @@ export class CanvasEngine {
 
   // ── Connection labels ──────────────────────────────────────────────────────
 
+  private lineText(connection: Connection) {
+    return this.detailsOnHover ? this.protocols.get(connection.id) : connection.label
+  }
+
   private connectionLabelFont() {
     return this.artwork ? this.getCanvasFont('600', 12) : this.getCanvasFont('400', LABEL_FONT_SIZE)
   }
@@ -6341,7 +6453,9 @@ export class CanvasEngine {
     if (known) return known
     this.ctx.save()
     this.ctx.font = this.connectionLabelFont()
-    const size = labelSize(label, (line) => this.ctx.measureText(line).width)
+    const size = this.artwork && this.detailsOnHover && !label.includes('\n')
+      ? protocolSize(label, !!this.artwork.pixel)
+      : labelSize(label, (line) => this.ctx.measureText(line).width)
     this.ctx.restore()
     this.labelSizes.set(label, size)
     return size
@@ -6349,6 +6463,7 @@ export class CanvasEngine {
 
   private labelledLine(conn: Connection, geom: ConnectionGeometry): LabelledLine {
     const { fromEdge, toEdge } = geom
+    const label = this.lineText(conn)
     return {
       id: conn.id,
       late: conn.hidden !== undefined,
@@ -6357,7 +6472,7 @@ export class CanvasEngine {
         arrowheadBox(toEdge.x, toEdge.y, Math.atan2(toEdge.y - geom.cp2y, toEdge.x - geom.cp2x)),
         { x: fromEdge.x - 4, y: fromEdge.y - 4, width: 8, height: 8 },
       ],
-      size: conn.label ? this.measuredLabel(conn.label) : undefined,
+      size: label ? this.measuredLabel(label) : undefined,
       stored: storedLabelSpot(conn),
       avoid: (conn.waypoints ?? []).map((p) => ({ x: p.x - 6, y: p.y - 6, width: 12, height: 12 })),
       pointAt: (t) => this.getPathPoint(geom, t),
@@ -6452,7 +6567,7 @@ export class CanvasEngine {
 
   /** The label as it is drawn now, on the current line. */
   private connectionLabelPlacement(conn: Connection, geom: ConnectionGeometry) {
-    const size = this.measuredLabel(conn.label!)
+    const size = this.measuredLabel(this.lineText(conn)!)
     const dragging = this.isDraggingLabel && !this.pendingLabelDrag && this.draggingLabelConnId === conn.id
     const spot = dragging
       ? this.ensureLabelLayout().landing(conn.id, { t: this.dragLabelCurrentT, offset: this.dragLabelCurrentOffset })
@@ -6476,10 +6591,18 @@ export class CanvasEngine {
     if (!geom || this.isConnectionSimplified(geom)) return
     const pixel = this.themeBridge.pixelSnap != null
 
-    if (conn.label) {
+    if (this.lineText(conn)) {
       const { size, centre, box } = this.connectionLabelPlacement(conn, geom)
       ctx.save()
       ctx.globalAlpha = geom.alpha
+      if (this.artwork && this.detailsOnHover && size.lines.length === 1) {
+        if (this.hoverFocus() && !geom.isHovered) ctx.globalAlpha *= 0.77
+        ctx.translate(centre.x, centre.y)
+        drawProtocol(ctx, this.artwork.kind, this.skin.appearance === 'dark', this.connectionColor(conn, geom).color,
+          size.lines[0], size.width, geom.toEdge.y < geom.fromEdge.y)
+        ctx.restore()
+        return
+      }
       ctx.fillStyle = this.skin.connections.labelBg
       const tone = this.artwork?.connectionInk ? this.connectionColor(conn, geom).color : undefined
       ctx.strokeStyle = tone ?? this.skin.connections.labelStroke
@@ -6525,7 +6648,8 @@ export class CanvasEngine {
 
   /** The first free place on the line, else against it, else beside it past the label. */
   private flowStepNumberCentre(conn: Connection, geom: ConnectionGeometry): { x: number; y: number } {
-    const label = conn.label ? this.measuredLabel(conn.label) : { width: 0, height: 0 }
+    const text = this.lineText(conn)
+    const label = text ? this.measuredLabel(text) : { width: 0, height: 0 }
     type Tangent = { x: number; y: number }
     const at = (offset: (tangent: Tangent) => number) => [0.3, 0.2, 0.7, 0.8, 0.5].map((t) => {
       const tangent = this.getPathTangent(geom, t)
@@ -6610,9 +6734,11 @@ export class CanvasEngine {
     geom: ConnectionGeometry,
     flowState: ConnectionGeometry['flowState'],
   ): ConnectionGeometry {
-    const isHovered = this.hoveredConnectionId === conn.id
     const isHighlighted = this.isConnectionHighlighted(conn)
     const isFocusMode = this.isInFocusMode()
+    // Hover lights both ends without selecting them or starting traffic.
+    const focus = this.hoverFocus()
+    const isHovered = this.hoveredConnectionId === conn.id || (!!focus && (conn.fromId === focus || conn.toId === focus))
     const isFocused = isFocusMode && isHighlighted
     let alpha = flowState === 'dim' ? 0.3 : 1
     if (isFocusMode && !isFocused) alpha *= 0.15
@@ -6730,10 +6856,13 @@ export class CanvasEngine {
 
     const fromAngle = Math.atan2(first.y0 - first.cp1y, first.x0 - first.cp1x)
     const toAngle = Math.atan2(last.y1 - last.cp2y, last.x1 - last.cp2x)
-    const fromLineX = fromEdge.x - 4 * Math.cos(fromAngle)
-    const fromLineY = fromEdge.y - 4 * Math.sin(fromAngle)
-    const toLineX = toEdge.x - ARROW_TRIM * Math.cos(toAngle)
-    const toLineY = toEdge.y - ARROW_TRIM * Math.sin(toAngle)
+    // In illustrated themes the ports are painted on the curve itself.
+    const fromTrim = this.artwork ? 0 : 4
+    const toTrim = this.artwork ? 0 : ARROW_TRIM
+    const fromLineX = fromEdge.x - fromTrim * Math.cos(fromAngle)
+    const fromLineY = fromEdge.y - fromTrim * Math.sin(fromAngle)
+    const toLineX = toEdge.x - toTrim * Math.cos(toAngle)
+    const toLineY = toEdge.y - toTrim * Math.sin(toAngle)
 
     // Trim the drawn path ends so the source dot / arrowhead have room.
     first.x0 = fromLineX
@@ -6784,7 +6913,7 @@ export class CanvasEngine {
   private connectionColor(conn: Connection, geom: ConnectionGeometry): { color: string; plain: boolean } {
     const { connections } = this.skin
     if (geom.isHighlighted) return { color: connections.highlight, plain: false }
-    if (geom.isHovered) return { color: connections.hover, plain: false }
+    if (geom.isHovered && !this.artwork?.connectionInk) return { color: connections.hover, plain: false }
     if (geom.flowState === 'active') return { color: this.getCurrentFlowStepColor() || this.skin.flowBadgeFallback, plain: false }
     const perspective = this.connectionPerspectiveColor(conn)
     if (perspective) return { color: perspective, plain: false }
@@ -6860,6 +6989,18 @@ export class CanvasEngine {
       return
     }
 
+    if (this.artwork) {
+      if (this.hoverFocus() && !geom.isHovered) ctx.globalAlpha *= 0.46
+      drawRoute(ctx, this.artwork.kind, this.skin.appearance === 'dark', geom.segments, conn.type, color,
+        isHighlighted || geom.isHovered || geom.flowState === 'active', false, this.isInteracting || this.frameQuality.isDegraded())
+      if (isHighlighted && !this.frameQuality.isDegraded()) {
+        if (this.deferredEffects) this.deferredEffects.push({ geom, alpha })
+        else this.renderConnectionHighlightEffect(ctx, geom)
+      }
+      ctx.restore()
+      return
+    }
+
     const pixel = this.themeBridge.pixelSnap
     if (pixel != null) {
       // Blocks instead of a stroke: the dash is part of where they fall.
@@ -6867,10 +7008,6 @@ export class CanvasEngine {
       ctx.fillStyle = color
       geom.pixelRuns ??= pixelRuns(geom.segments, pixel, conn.type)
       for (const run of geom.pixelRuns) ctx.fillRect(run.x, run.y, run.width, run.height)
-      if (this.artwork && isHighlighted && !this.frameQuality.isDegraded()) {
-        if (this.deferredEffects) this.deferredEffects.push({ geom, alpha })
-        else this.renderConnectionHighlightEffect(ctx, geom)
-      }
       ctx.restore()
       return
     }
@@ -6885,10 +7022,6 @@ export class CanvasEngine {
     const hasChromatic = !fastMode && this.skin.renderStyle.chromaticAberration?.enabled
 
     if (!hasDoubleStroke && !hasChromatic) {
-      if (this.artwork?.connectionInk && this.skin.appearance === 'dark' && !fastMode) {
-        ctx.shadowColor = color
-        ctx.shadowBlur = 7 * this.dpr
-      }
       this.traceConnectionPath(ctx, geom)
       ctx.stroke()
     }
@@ -7825,6 +7958,11 @@ export class CanvasEngine {
     return false
   }
 
+  private hoverFocus() {
+    return this.detailsOnHover && this.artwork && !this.isInFocusMode() && !this.currentFlowId
+      && this.hoveredId && !this.hiddenObjectIds.has(this.hoveredId) ? this.hoveredId : null
+  }
+
   private isInFocusMode(): boolean {
     return this.hasSelection()
   }
@@ -8122,7 +8260,7 @@ export class CanvasEngine {
 
   getConnectionLabelBounds(connId: string): { x: number; y: number; width: number; height: number } | null {
     const conn = this.connectionMap.get(connId)
-    if (!conn || !conn.label) return null
+    if (!conn || !this.lineText(conn)) return null
 
     const geom = this.getConnectionGeometry(conn)
     return geom ? this.connectionLabelPlacement(conn, geom).box : null
@@ -8236,7 +8374,7 @@ export class CanvasEngine {
       const geometry = this.getConnectionGeometry(connection)
       if (!geometry) continue
       if (this.boundsIntersect(geometry.bounds, viewport)
-        || (reach.x > 0 && connection.label && this.boundsIntersect(this.connectionLabelPlacement(connection, geometry).box, viewport))) {
+        || (reach.x > 0 && this.lineText(connection) && this.boundsIntersect(this.connectionLabelPlacement(connection, geometry).box, viewport))) {
         visible.push(connection)
       }
     }
@@ -8309,7 +8447,7 @@ export class CanvasEngine {
       height: reach.y * 2,
     }).reverse()) {
       const conn = this.connections[index]
-      if (!conn?.label || !this.drawnConnectionIds.has(conn.id)) continue
+      if (!conn || !this.lineText(conn) || !this.drawnConnectionIds.has(conn.id)) continue
       const geom = this.getConnectionGeometry(conn)
       // Zoomed out, labels are not painted; the line under one is what is clicked.
       if (!geom || this.isConnectionSimplified(geom)) continue

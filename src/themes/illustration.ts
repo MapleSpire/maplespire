@@ -16,12 +16,12 @@ import type { C4Type } from '../types'
 import type { SkinConfig } from '../skins/types'
 import type { ThemePlugin, ObjectArgs, GroupArgs } from '../plugins/sdk/contract'
 import type { Theme } from './types'
-import { box, paint, type Ctx } from './ink'
+import { box, paint, shadow, type Ctx } from './ink'
 
 export type Glyph = 'web' | 'mobile' | 'api' | 'sql' | 'worker' | 'actor' | 'system' | 'component'
 export type Picture = Exclude<Glyph, 'actor' | 'system' | 'component'>
 export type Face = { text: string; sub: string; accent: string }
-export type Plate = (c: Ctx, glyph: Glyph, w: number, h: number, dark: boolean, fast: boolean) => void
+export type Plate = (c: Ctx, glyph: Glyph, w: number, h: number, dark: boolean, fast: boolean, name?: string, wrapped?: boolean) => void
 export type GlyphPainter = (
   c: Ctx,
   glyph: Picture,
@@ -53,19 +53,21 @@ export interface CardHeader {
 }
 
 export interface Illustration {
+  kind: 'studio' | 'c4' | 'graffiti' | 'cyberpunk' | 'eightbit' | 'maplespire'
   header?: (width: number, height: number) => CardHeader | undefined
   /** Centre of the diagram action, inset from a decorated card's top-right corner. */
   expandInset?: { right: number; top: number }
   light: Palette
   dark: Palette
-  scene: (c: Ctx, w: number, h: number, dark: boolean, miniature: boolean) => void
+  scene: (c: Ctx, w: number, h: number, dark: boolean, miniature: boolean, grid?: boolean) => void
   title: string
   titleSize: number
   groupSize: number
   radius: number
   face?: (glyph: Glyph, dark: boolean) => Face
   plate?: Plate
-  texture?: (c: Ctx, width: number, height: number, color: string) => void
+  plateIcon?: (w: number, h: number) => NonNullable<ObjectArgs['plateIcon']>
+  texture?: (c: Ctx, w: number, h: number, color: string) => void
   icon: GlyphPainter
   /** Fit flourishes extending beyond the glyph into a square thumbnail. */
   iconScale?: Partial<Record<Glyph, number>>
@@ -104,16 +106,18 @@ const paths: Record<Glyph, string> = {
   worker: 'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
 }
 
-export function symbol(c: Ctx, glyph: Glyph, x: number, y: number, size: number, color: string, neon = false) {
+export function symbol(c: Ctx, glyph: Glyph, x: number, y: number, size: number, color: string, neon = false, weight = 1.95) {
   c.save()
   c.translate(x - size / 2, y - size / 2)
   c.scale(size / 24, size / 24)
+  if (neon) shadow(c, color + 'af', 4)
+  paint(c, paths[glyph], null, color, weight)
   if (neon) {
-    c.shadowColor = color
-    c.shadowBlur = 5
+    shadow(c)
+    paint(c, paths[glyph], null, '#ffffffca', 0.5)
+    if (glyph === 'web') paint(c, 'M7 17h4M16 17h1', null, color, 1.1)
+    if (glyph === 'mobile') paint(c, 'M9 8h6v5H9Z', null, color, 1.1)
   }
-  paint(c, paths[glyph], null, color, 1.95)
-  if (neon) paint(c, paths[glyph], null, '#ffffffbd', 0.56)
   c.restore()
 }
 
@@ -190,24 +194,31 @@ function drawPlate(c: Ctx, args: ObjectArgs, art: CardIllustration, dark: boolea
   c.lineJoin = c.lineCap = 'round'
   c.setLineDash([])
   c.shadowColor = 'transparent'
-  if (selected || hovered || connectedToHover) {
-    const rim = selected ? 6 : hovered ? 4 : 3
-    if (art.texture && selected) {
+  if (hovered && !selected) {
+    const ink = art.connectionInk?.(glyph, dark) ?? (dark ? art.dark : art.light).accent
+    const radius = { studio: 28, maplespire: 19, cyberpunk: 4, c4: 10, graffiti: 14, eightbit: 2 }[art.kind]
+    box(c, -9, -9, w + 18, h + 21, radius, ink + '33', ink, 2)
+  } else if (selected || connectedToHover) {
+    const rim = selected ? 6 : 3
+    if (art.connectionInk && selected) {
       c.shadowColor = color
       c.shadowBlur = 9 * (args.ctx.anim.glowPulse ?? 1)
     }
     box(c, -rim, -rim, w + rim * 2, h + rim * 2 + 3, art.radius + rim, color + '30', color, selected ? 2.5 : 1.6)
     c.shadowColor = 'transparent'
   }
-  art.plate(c, glyph, w, h, dark, args.ctx.fastMode)
+  art.plate(c, glyph, w, h, dark, args.ctx.fastMode, args.name, !!args.textBox)
+  // A relief icon and its plate share a single shadow/compositing pass.
+  if (args.plateIcon) {
+    const { x, y, size } = args.plateIcon
+    drawSymbol(c, art, glyph, x, y, size, dark, color)
+  }
   if (external || args.type === 'component') {
     c.setLineDash([5, 4])
     box(c, 4, 4, w - 8, h - 8, Math.max(0, art.radius - 4), null, color, 1.5)
   }
   c.restore()
   if (art.texture && args.textBox && !args.ctx.fastMode) {
-    // Keep the title and description out of the scan lines. Clip in world
-    // coordinates so a dragged or resized card keeps its own clear area.
     const t = args.textBox
     c.save()
     c.beginPath()
@@ -264,11 +275,34 @@ export function illustratedTheme(light: SkinConfig, dark: SkinConfig, art: Illus
   return { light, dark, plugin, canvas2d }
 }
 
-// Use one bounded bitmap per canvas. Panning, hover, selection and changing
-// zoom reuse the illustration while the native world grid keeps moving.
+// The background is screen-space, including the drafting paper. Cache it
+// independently of the model, viewport, hover and selection.
+export const maxArtworkPixels = 6_450_000
+
+export function illustrationRatio(w: number, h: number, device: number) {
+  const limit = Math.sqrt(maxArtworkPixels / Math.max(1, w * h))
+  return Math.max(device, Math.min(2, Math.floor(limit * 64) / 64))
+}
+
+function paperDots(c: Ctx, kind: Illustration['kind'], w: number, h: number, dark: boolean) {
+  if (kind === 'c4' || kind === 'eightbit') return
+  c.fillStyle = kind === 'maplespire' ? (dark ? '#3b362f' : '#c6c1b8')
+    : dark ? '#e6eaff33' : kind === 'graffiti' ? '#9353263b' : '#5a6b8038'
+  const step = kind === 'studio' ? 20 : 24
+  const radius = kind === 'cyberpunk' ? 0.7 : 0.88
+  c.beginPath()
+  for (let x = (w / 2) % step; x < w; x += step) {
+    for (let y = (h / 2) % step; y < h; y += step) {
+      c.moveTo(x + radius, y)
+      c.arc(x, y, radius, 0, Math.PI * 2)
+    }
+  }
+  c.fill()
+}
+
 const cache = new WeakMap<
   HTMLCanvasElement,
-  { canvas: HTMLCanvasElement; scene: Illustration['scene']; dark: boolean; w: number; h: number; ratio: number }
+  { canvas: HTMLCanvasElement; scene: Illustration['scene']; grid: boolean; dark: boolean; w: number; h: number; ratio: number }
 >()
 export function drawBackdrop(
   c: Ctx,
@@ -279,16 +313,18 @@ export function drawBackdrop(
   dpr: number,
   left = 0,
   right = 0,
+  grid = true,
 ) {
   const w = width - left - right
   if (w < 1 || h < 1 || typeof document === 'undefined') return
-  const ratio = Math.min(dpr, Math.sqrt(5_000_000 / (w * h)))
+  const ratio = Math.min(dpr, Math.sqrt(maxArtworkPixels / (w * h)))
   let image = cache.get(c.canvas)
   if (
     !image ||
     image.w !== w ||
     image.h !== h ||
     image.dark !== dark ||
+    image.grid !== grid ||
     image.scene !== art.scene ||
     image.ratio !== ratio
   ) {
@@ -301,8 +337,9 @@ export function drawBackdrop(
     layer.lineJoin = layer.lineCap = 'round'
     layer.fillStyle = (dark ? art.dark : art.light).bg
     layer.fillRect(0, 0, w, h)
-    art.scene(layer, w, h, dark, h <= 240)
-    image = { canvas, scene: art.scene, dark, w, h, ratio }
+    art.scene(layer, w, h, dark, h <= 240, grid)
+    if (grid && h > 240) paperDots(layer, art.kind, w, h, dark)
+    image = { canvas, scene: art.scene, grid, dark, w, h, ratio }
     cache.set(c.canvas, image)
   }
   c.drawImage(image.canvas, left, 0, w, h)

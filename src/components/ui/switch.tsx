@@ -15,6 +15,8 @@
 import { cn } from '../../lib/utils'
 
 export interface SwitchProps {
+  id?: string
+  'aria-describedby'?: string
   checked: boolean
   onCheckedChange: (value: boolean) => void
   disabled?: boolean

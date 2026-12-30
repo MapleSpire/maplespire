@@ -19,7 +19,9 @@ import type { C4Object, Connection, Diagram, Group } from '../../types'
 import type { Box } from './geometry'
 import { connectionGeometry, pathPointAt, pathTangentAt } from './geometry'
 import { makeRoomForLabels, placeLabels } from './graph'
-import { bestLayout, layoutDiagram } from './index'
+import { bestLayout, layoutDiagram, measureDiagram, optimizeDiagram } from './index'
+import { layoutLabels } from './solution'
+import { labelRect } from './metrics'
 import { runChain } from './search/chain'
 
 const LONG = 'Transforms the access token'
@@ -71,6 +73,31 @@ describe('placeLabels', () => {
 })
 
 describe('a label between two shapes', () => {
+  it('keeps the full label for the 3D board when the 2D view only draws protocols', async () => {
+    const link = { ...arrow('uses', 'a', 'b', LONG), properties: { protocol: 'HTTPS' } }
+    const { diagram, ctx } = view(systems('a', 'b'), [link])
+    const compact = { ...diagram, detailsOnHover: true }
+    const board = await optimizeDiagram(compact, ctx, 'lr', { space: '3d' })
+    expect(board.solution.edgeGeoms[0].label).toBe(LONG)
+    expect(compact.detailsOnHover).toBe(true)
+  })
+
+  it('reserves only visible protocols in both layouts and the preview, without editing the connection', async () => {
+    const link = { ...arrow('uses', 'a', 'b', LONG), properties: { protocol: 'HTTPS' } }
+    const { diagram, ctx } = view(systems('a', 'b'), [link])
+    const compact = { ...diagram, detailsOnHover: true }
+    const custom = layoutDiagram(compact, ctx, 'lr')
+    const placed = await bestLayout(compact, ctx, 'lr')
+    for (const result of [custom, placed]) {
+      expect(result.edgeGeoms[0].label).toBe('HTTPS')
+      expect(measureDiagram({ ...compact, layouts: result.layouts }, ctx).edges[0].label).toBe('HTTPS')
+    }
+    expect(layoutDiagram(diagram, ctx, 'lr').edgeGeoms[0].label).toBe(LONG)
+    expect(link.label).toBe(LONG)
+    const noProtocol = { ...ctx, connections: [arrow('uses', 'a', 'b', LONG)] }
+    expect(layoutDiagram(compact, noProtocol, 'lr').edgeGeoms[0].label).toBeUndefined()
+  })
+
   it.each(['lr', 'tb', undefined] as const)('is not under them in the layout of a context view (%s)', async (hint) => {
     const uses = arrow('uses', 'a', 'b', LONG)
     const { diagram, ctx } = view(systems('a', 'b'), [uses])
@@ -128,9 +155,20 @@ describe('a label between two shapes', () => {
   })
 
   const at = (x: number, y = 0): Box => ({ x, y, width: 160, height: 100 })
+  it('keeps both ends of an HTTPS badge clear of columns with a 56 px gap', () => {
+    const link = { ...arrow('uses', 'a', 'b', LONG), properties: { protocol: 'HTTPS' } }
+    const { diagram, ctx } = view(systems('a', 'b'), [link])
+    const compact = { ...diagram, detailsOnHover: true }
+    const boxes = new Map([['a', at(0)], ['b', at(216)]])
+    makeRoomForLabels(boxes, [link], layoutLabels(compact, [link]))
+    expect(boxes.get('b')!.x - 160).toBe(77)
+    const edge = layoutDiagram(compact, ctx, 'lr').edgeGeoms[0]
+    expect(labelRect(edge.id, edge.labelAt!, edge.label!, edge.labelSize)).toMatchObject({ width: 65, height: 25 })
+  })
+
   const room = (boxes: Record<string, Box>, ...labels: Array<[from: string, to: string, label: string]>) => {
     const map = new Map(Object.entries(boxes).map(([id, box]) => [id, { ...box }]))
-    makeRoomForLabels(map, labels.map(([fromId, toId], n) => ({ id: `e${n}`, fromId, toId })), new Map(labels.map(([, , label], n) => [`e${n}`, label])))
+    makeRoomForLabels(map, labels.map(([fromId, toId], n) => ({ id: `e${n}`, fromId, toId })), new Map(labels.map(([, , label], n) => [`e${n}`, { label }])))
     return Object.fromEntries([...map].map(([id, { x }]) => [id, x]))
   }
 

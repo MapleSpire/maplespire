@@ -126,6 +126,7 @@ describe('classifyDiagramViewEdit', () => {
   it.each([
     ['connectionHighlightStyle', { connectionHighlightStyle: 'pulse' }],
     ['connectionAnimationsEnabled', { connectionAnimationsEnabled: false }],
+    ['detailsOnHover', { detailsOnHover: true }],
     ['defaultConnectionShape', { defaultConnectionShape: 'straight' }],
   ] as const)('recognises a %s change as view-only', (_label, over) => {
     expect(classifyDiagramViewEdit(edit(base, 0, over as Partial<Diagram>), base)).toBe('d1')
@@ -142,6 +143,7 @@ describe('classifyDiagramViewEdit', () => {
       'connectionAnimationsEnabled',
       'connectionHighlightStyle',
       'defaultConnectionShape',
+      'detailsOnHover',
       'sceneDecor',
       'skinId',
     ])
@@ -176,6 +178,8 @@ describe('applyDiagramViewFields', () => {
     ['change one decor key', { sceneDecor: { packId: 'canadiana', background: 'city' } }, { sceneDecor: { packId: 'canadiana', background: 'workbench' } }],
     ['drop a decor key (undefined member)', { sceneDecor: { packId: 'canadiana', seed: 7 } }, { sceneDecor: { packId: 'canadiana', seed: undefined } }],
     ['clear the decor', { sceneDecor: { background: 'city' } }, { sceneDecor: undefined }],
+    ['show labels again', { detailsOnHover: true }, { detailsOnHover: false }],
+    ['restore default detail visibility', { detailsOnHover: true }, { detailsOnHover: undefined }],
     ['switch skin and animation', { skinId: 'a' }, { skinId: 'studio', connectionAnimationsEnabled: false }],
   ] as const)('%s: same document as the full reconcile', (_label, before, after) => {
     const start = diagram('d1', before as Partial<Diagram>)

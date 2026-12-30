@@ -414,6 +414,8 @@
         "diagramName": "Diagrammname",
         "objects": "Objekte",
         "groups": "Gruppen",
+        "detailsOnHover": "2D-Details beim Überfahren",
+        "detailsOnHoverHint": "Formen zeigen ihren Typ, Verbindungen nur das Protokoll. Zeige auf eine Form oder Linie, um Technologien und Details über der unteren Leiste zu sehen.",
         "connectionAnimations": "Verbindungsanimationen",
         "animateHighlighted": "Verbindungen und Signale in 3D-Kabeln animieren",
         "readOnlyMode": "Schreibschutz",

@@ -453,6 +453,8 @@ export function mergeDiagramDocOverRow(
   const merged: DiagramInput & { lowerRouting?: unknown } = { ...gatherRoutes(row ?? {}), ...own, id: diagramId }
   if (!('objectScopes' in own)) delete merged.objectScopes
   if (!('lowerRouting' in own)) delete merged.lowerRouting
+  // Restoring a diagram saved before this setting also restores its default.
+  if (!('detailsOnHover' in own)) delete merged.detailsOnHover
   return merged
 }
 

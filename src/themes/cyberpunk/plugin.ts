@@ -14,7 +14,11 @@
 
 import { symbol, type Glyph, type CardIllustration } from '../illustration'
 import { city } from './scene'
-import { box, paint, line, glow, grad, shadow } from '../ink'
+import { box, paint, line, glow, grad, shadow, type Ctx } from '../ink'
+
+function scanLines(c: Ctx, w: number, h: number, color: string) {
+  for (let j = 0; j < h; j += 4) line(c, [0, j, w, j], color + '0c', 0.8)
+}
 
 const neonDark = { web: '#4cf6ff', mobile: '#4cf6ff', api: '#ff6cc5', sql: '#aa93ff', worker: '#ffc357' }
 const neonDay = { web: '#13649e', mobile: '#13649e', api: '#b21069', sql: '#5841b2', worker: '#9b4309' }
@@ -25,6 +29,7 @@ function neonInk(id: Glyph, dark: boolean) {
 const clipped = (w: number, h: number, r: number) =>
   'M0 ' + r + 'L' + r + ' 0H' + (w - r - 24) + 'l7 6H' + w + 'V' + (h - r) + 'l-' + r + ' ' + r + 'H24l-7 -6H0Z'
 export const artwork: CardIllustration = {
+  kind: 'cyberpunk',
   light: {
     bg: '#e6e7ff',
     grid: '#cccfee',
@@ -52,9 +57,7 @@ export const artwork: CardIllustration = {
   expandInset: { right: 15, top: 26 }, // below the three status lights
   scene: city,
   connectionInk: neonInk,
-  texture(c, w, h, color) {
-    for (let j = 0; j < h; j += 4) line(c, [0, j, w, j], color + '0c', 0.8)
-  },
+  texture: scanLines,
   face(id, dark) {
     const accent = neonInk(id, dark)
     return { text: dark ? '#f4fbff' : '#181737', sub: accent, accent }
@@ -62,7 +65,7 @@ export const artwork: CardIllustration = {
   icon(c, id, x, y, s, dark, ink) {
     symbol(c, id, x, y, s, ink, dark)
   },
-  plate(c, id, w, h, dark, fast) {
+  plate(c, id, w, h, dark, fast, _name, wrapped) {
     const cx = w / 2,
       hot = id === 'api'
     const color = neonInk(id, dark)
@@ -77,7 +80,8 @@ export const artwork: CardIllustration = {
     c.save()
     c.clip(shape)
     glow(c, cx, h * 0.18, h * 0.55, color + (dark ? '33' : '17'))
-    for (let j = 0; j < 4; j++) line(c, [14 + j * 4, 17, 18 + j * 4, 10], color + 'bc', 1.75)
+    if (!fast && !wrapped) scanLines(c, w, h, color)
+    for (let j = 0; j < 13; j++) line(c, [w - 19 - j * 4, h - 7, w - 13 - j * 4, h - 14], color + 'c4', 2)
     c.restore()
     c.save()
     c.translate(5, 5)
@@ -89,24 +93,22 @@ export const artwork: CardIllustration = {
   },
   group(c, a, dark, p) {
     const { w, h } = a.geom
-    const stroke = a.state.selected ? p.accent : a.customColors ? a.stroke : p.group
+    const edge = a.state.selected ? p.accent : a.stroke
     const fill =
       a.fillAlpha === 0
         ? null
         : a.customColors
           ? a.fill
-          : a.isParentWrapper
-            ? p.paper
-            : dark
-              ? '#161934b0'
-              : '#e9eeffbf'
-    const width = (a.strokeWidth || 1.25) + (a.state.selected ? 1 : 0)
+          : dark
+            ? '#161934a3'
+            : '#e9eeffb0'
+    const width = (a.strokeWidth || 1) + (a.state.selected ? 1 : 0)
     c.globalAlpha = a.fillAlpha
-    const edge = a.customColors || a.state.selected ? stroke : p.line
     paint(c, clipped(w, h, 19), fill)
-    c.globalAlpha = a.customColors || a.state.selected ? 1 : 0.75
-    paint(c, clipped(w, h, 19), null, edge, width)
-    paint(c, 'M0 62V19L19 0H67M' + (w - 65) + ' ' + h + 'h46l19 -19v-55', null, edge, width + 1.2)
+    c.globalAlpha = 1
+    paint(c, clipped(w, h, 19), null, a.customColors || a.state.selected ? edge : edge + '91', width)
+    paint(c, 'M0 62V19L19 0H67M' + (w - 65) + ' ' + h + 'h46l19 -19v-55', null, edge, width + 1.3)
+    for (let i = 0; i < 4; i++) line(c, [w - 54 + i * 7, 10, w - 50 + i * 7, 10], edge, 1.6)
     for (let i = 0; i < 3; i++) line(c, [30 + i * 6, h - 5, 34 + i * 6, h - 10], edge, 1.9)
   },
 }

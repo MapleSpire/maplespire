@@ -1091,6 +1091,26 @@ function createTechnologyUsage(input) {
 		}
 	};
 }
+function orderedTechnologyUsageIds(usages, order) {
+	const source = usages ?? {};
+	const seen = new Set();
+	const ids = [];
+	for (const id of order ?? []) {
+		if (!source[id] || seen.has(id)) continue;
+		seen.add(id);
+		ids.push(id);
+	}
+	for (const id of Object.keys(source)) {
+		if (seen.has(id)) continue;
+		seen.add(id);
+		ids.push(id);
+	}
+	return ids;
+}
+function orderedTechnologyUsages(usages, order) {
+	const source = usages ?? {};
+	return orderedTechnologyUsageIds(source, order).map((id) => source[id]);
+}
 function seededTechnologyUsages(ownerId, names, role) {
 	return Object.fromEntries(names.map((entry, index) => {
 		const spec = typeof entry === "string" ? { name: entry } : entry;
@@ -1113,6 +1133,9 @@ function seededTechnologies(ownerId, names) {
 		technologyUsages,
 		...order.length > 1 ? { technologyUsageOrder: order } : {}
 	};
+}
+function technologyUsagesOf(object) {
+	return orderedTechnologyUsages(object.technologyUsages, object.technologyUsageOrder);
 }
 // src/lib/objectLinks.ts
 function objectLink(url, label = "") {
@@ -2757,14 +2780,15 @@ function fitZoom(width, height) {
 	const { FIT_ROOM, FIT_MARGIN } = METRIC_CONST;
 	return Math.min(1, FIT_ROOM.width / (width + FIT_MARGIN * 2), FIT_ROOM.height / (height + FIT_MARGIN * 2));
 }
-function labelRect(id, c, label) {
-	const w = Math.min(label.length * 5.5, 160) + 8;
+function labelRect(id, c, label, size) {
+	const width = size?.width ?? Math.min(label.length * 5.5, 160) + 8;
+	const height = size?.height ?? 16;
 	return {
 		id,
-		x: c.x - w / 2,
-		y: c.y - 8,
-		width: w,
-		height: 16
+		x: c.x - width / 2,
+		y: c.y - height / 2,
+		width,
+		height
 	};
 }
 function headerTextWidth(name, type, description) {
@@ -3071,7 +3095,7 @@ function computeMetrics(rects, edges, gap = 0, boundaries = []) {
 	for (const e of edges) {
 		if (!e.label || e.points.length === 0) continue;
 		const c = e.labelAt ?? e.points[Math.floor(e.points.length / 2)];
-		labelRects.push(labelRect(e.id, c, e.label));
+		labelRects.push(labelRect(e.id, c, e.label, e.labelSize));
 	}
 	let labelOverlaps = 0;
 	for (let i = 0; i < labelRects.length; i++) {
@@ -4899,6 +4923,13 @@ const BESIDE = SLIDES.flatMap((t) => [{
 }]);
 [...ON_LINE, ...BESIDE];
 [...BESIDE, ...ON_LINE];
+function protocolSize(label, pixel = false) {
+	return {
+		lines: [label],
+		width: Array.from(label).length * 9 + (pixel ? 18 : 20),
+		height: 25
+	};
+}
 function halfAcross(size, tangent) {
 	return (Math.abs(tangent.y) * size.width + Math.abs(tangent.x) * size.height) / 2;
 }
@@ -5695,7 +5726,7 @@ function placeLabels(items, nodeRects, avoid = []) {
 		const size = labelRect(it.id, {
 			x: 0,
 			y: 0
-		}, it.label);
+		}, it.label, it.labelSize);
 		const onLine = fitsOnLine(pathLength(it.segments), size, pathTangentAt(it.segments, .5));
 		for (let ti = 0; ti < LABEL_TS.length; ti++) {
 			const t = LABEL_TS[ti];
@@ -5716,7 +5747,7 @@ function placeLabels(items, nodeRects, avoid = []) {
 					x: pt.x + nx * off,
 					y: pt.y + ny * off
 				};
-				const box = labelRect(it.id, c, it.label);
+				const box = labelRect(it.id, c, it.label, size);
 				let penalty = 0;
 				for (const p of placed) if (rectsOverlap(box, p)) penalty += 100;
 				for (const r of nodeRects) if (rectsOverlap(box, r)) penalty += 40;
@@ -5738,7 +5769,7 @@ function placeLabels(items, nodeRects, avoid = []) {
 		}
 		if (bestPl) {
 			out.set(it.id, bestPl);
-			placed.push(labelRect(it.id, bestPl.at, it.label));
+			placed.push(labelRect(it.id, bestPl.at, it.label, size));
 		}
 	}
 	return out;
@@ -5751,12 +5782,13 @@ function makeRoomForLabels(boxes, edges, labelById) {
 		if (!label || !from || !to) return [];
 		const [left, right] = from.x <= to.x ? [from, to] : [to, from];
 		const apart = Math.abs(left.y + left.height / 2 - right.y - right.height / 2);
-		if (left.x + left.width > right.x || apart > Math.max(left.height, right.height) + LABEL_HEIGHT) return [];
+		if (left.x + left.width > right.x || apart > Math.max(left.height, right.height) + (label.labelSize?.height ?? LABEL_HEIGHT)) return [];
+		const width = label.labelSize?.width ?? labelWidth(label.label);
 		return [{
 			id,
 			left,
 			right,
-			needed: Math.min(LABEL_ROOM_MAX, labelWidth(label) + 2 * LABEL_CLEARANCE)
+			needed: Math.min(LABEL_ROOM_MAX, width + 2 * LABEL_CLEARANCE)
 		}];
 	}).sort((a, b) => a.left.x - b.left.x || a.right.x - b.right.x || (a.id < b.id ? -1 : 1));
 	for (const { left, right, needed } of sideBySide) {
@@ -5828,7 +5860,7 @@ function measureLaidOut(objectBoxes, edges, labelById, boundaries = []) {
 			fromId: e.fromId,
 			toId: e.toId,
 			points: geom.polyline,
-			label
+			...label
 		});
 		const lane = lanes.get(e.id);
 		if (label && lane) {
@@ -5837,7 +5869,7 @@ function measureLaidOut(objectBoxes, edges, labelById, boundaries = []) {
 			labelItems.push({
 				id: e.id,
 				segments,
-				label,
+				...label,
 				outward: {
 					x: own.x0 - alone.x0,
 					y: own.y0 - alone.y0
@@ -5846,7 +5878,7 @@ function measureLaidOut(objectBoxes, edges, labelById, boundaries = []) {
 		} else if (label) labelItems.push({
 			id: e.id,
 			segments: geom.segments,
-			label
+			...label
 		});
 	}
 	const labelPlacements = placeLabels(labelItems, rects, groupTextBands(boundaries));
@@ -6479,25 +6511,66 @@ function layEdges(edges, boxes, titles, preference) {
 		connPatches
 	};
 }
+// src/lib/diagrams/diagramDetails.ts
+const protocolName = /^(?:https?|wss?|websocket|grpc|graphql|rest|soap|sql|amqps?|mqtt|smtp|sftp|ftp|tcp|udp|tls|dns|ssh|jdbc|odbc|sse|kafka|redis|nats|jms|rpc|smb|imap|ldap|oauth2?)(?:[ /-]v?\d+(?:\.\d+)*)?$/i;
+function lineUsages(connection) {
+	if (!connection.technologyUsages) return [];
+	return technologyUsagesOf({
+		technologyUsages: connection.technologyUsages,
+		technologyUsageOrder: Array.isArray(connection.technologyUsageOrder) ? connection.technologyUsageOrder : void 0
+	}).filter((usage) => typeof usage?.snapshot?.name === "string");
+}
+function connectionProtocol(connection, usages = lineUsages(connection)) {
+	const protocol = usages.find((u) => (u.role ?? u.snapshot.defaultRole) === "protocol");
+	const property = connection.properties?.protocol ?? connection.properties?.protocole;
+	const value = protocol?.snapshot.name.trim() || (typeof property === "string" ? property.trim() : "");
+	if (value) return value;
+	const inferred = usages.find((u) => {
+		const role = u.role ?? u.snapshot.defaultRole;
+		return (!role || role === "other") && protocolName.test(u.snapshot.name.trim());
+	});
+	if (inferred) return inferred.snapshot.name.trim();
+	const label = typeof connection.label === "string" ? connection.label.trim() : void 0;
+	return label && protocolName.test(label) ? label : void 0;
+}
 // src/lib/layout/solution.ts
-function completeBoxes({ groups, connections }, nesting, isolated, edges, objectBoxes) {
+function completeBoxes(diagram, { groups, connections }, nesting, isolated, edges, objectBoxes) {
 	for (const b of objectBoxes.values()) {
 		b.x = Math.round(b.x);
 		b.y = Math.round(b.y);
 	}
-	const labelRoom = makeRoomForLabels(objectBoxes, edges, labelsOf(connections));
+	const labelById = layoutLabels(diagram, connections);
+	const labelRoom = makeRoomForLabels(objectBoxes, edges, labelById);
 	const groupBoxes = deriveGroupBoxes(nesting, groups, objectBoxes);
 	if (isolated.length > 0) packIsolatedBelow(isolated, contentBounds(objectBoxes, groupBoxes), objectBoxes);
 	return {
 		groupBoxes,
-		labelRoom
+		labelRoom,
+		labelById
 	};
 }
-const labelsOf = (connections) => new Map(connections.flatMap(({ id, label }) => label ? [[id, label]] : []));
-function routeAndScore(diagram, ctx, edges, objectBoxes, { groupBoxes, labelRoom }, source) {
+function layoutLabels(diagram, connections) {
+	const labels = new Map();
+	const compact = diagram.detailsOnHover === true;
+	for (const connection of connections) {
+		const label = compact ? connectionProtocol(connection) : connection.label;
+		if (!label) continue;
+		if (compact && !label.includes("\n")) {
+			const { width, height } = protocolSize(label);
+			labels.set(connection.id, {
+				label,
+				labelSize: {
+					width,
+					height
+				}
+			});
+		} else labels.set(connection.id, { label });
+	}
+	return labels;
+}
+function routeAndScore(diagram, ctx, edges, objectBoxes, { groupBoxes, labelRoom, labelById }, source) {
 	const boundaries = boundaryGroupsOf(diagram, ctx.groups, new Set(objectBoxes.keys()));
 	const groupById = new Map(ctx.groups.map((g) => [g.id, g]));
-	const labelById = labelsOf(ctx.connections);
 	const boundaryDescs = boundaries.map((b) => {
 		const box = groupBoxes.get(b.id);
 		const group = groupById.get(b.id);
@@ -6762,7 +6835,7 @@ async function layoutDiagramElk(diagram, ctx, strategy, placements) {
 		collect(res, 0, 0);
 		snapAlignBoxes(objectBoxes, (id) => nesting.compoundOf.get(id) ?? "__root");
 	}
-	const placed = completeBoxes(ctx, nesting, isolated, edges, objectBoxes);
+	const placed = completeBoxes(diagram, ctx, nesting, isolated, edges, objectBoxes);
 	if (objectBoxes.size === 0) return null;
 	const placementKey = placements ? [...objectBoxes, ...placed.groupBoxes].map(([id, b]) => `${id}:${b.x},${b.y},${b.width},${b.height}`).sort().join("|") : "";
 	const routed = placements?.get(placementKey);
@@ -6801,8 +6874,7 @@ function layoutDiagram(diagram, ctx, direction = "tb") {
 	});
 	const zoneOf = new Map(nodes.map((n) => [n.id, n.groupId ?? "__root"]));
 	snapAlignBoxes(objectBoxes, (id) => zoneOf.get(id) ?? "__root");
-	const labelById = new Map();
-	for (const c of ctx.connections) if (c.label) labelById.set(c.id, c.label);
+	const labelById = layoutLabels(diagram, ctx.connections);
 	const labelRoom = makeRoomForLabels(objectBoxes, edges, labelById);
 	if (isolated.length > 0) {
 		const pre = groupAndObjectLayouts(diagram, ctx, objectBoxes);
@@ -7286,6 +7358,7 @@ structOf({
 	domainId: EXACT,
 	connectionHighlightStyle: EXACT,
 	connectionAnimationsEnabled: EXACT,
+	detailsOnHover: EXACT,
 	defaultConnectionShape: EXACT,
 	readonly: EXACT,
 	skinId: EXACT,

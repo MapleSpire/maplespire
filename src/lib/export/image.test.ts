@@ -20,8 +20,9 @@ import { Blob as NodeBlob } from 'node:buffer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CanvasEngine } from '../../canvas/engine/CanvasEngine'
 import type { C4Object, Connection, Diagram } from '../../types'
-import { renderDiagramPdfImage, renderDiagramPngBlob } from './image'
-import type { ExportBundle } from './types'
+import { renderDiagramPdfImage, renderDiagramPngBlob, renderDiagramSvgText } from './image'
+import type { DiagramDisplayMode, ExportBundle } from './types'
+import { objectTypeBadgeLabel } from '../objectTypeBadge'
 
 const LABEL = 'a label much longer than usual'
 
@@ -75,7 +76,76 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('2D display modes for a single download', () => {
+  it.each([
+    ['PNG', (b: ExportBundle, mode?: DiagramDisplayMode) => renderDiagramPngBlob(b, 'd', 'light', 1, { displayMode: mode })],
+    ['PDF', (b: ExportBundle, mode?: DiagramDisplayMode) => renderDiagramPdfImage(b, 'd', mode)],
+  ])('measures the selected label, then uses the diagram setting again (%s)', async (_format, render) => {
+    const input = bundle({ properties: { protocol: 'SQL' } })
+    input.diagrams[0].detailsOnHover = true
+    Object.freeze(input.diagrams[0])
+    await render(input)
+    const protocolWidth = label!.width
+    await render(input, 'detailed')
+    expect(label!.width).toBeGreaterThan(protocolWidth)
+    await render(input)
+    expect(label!.width).toBe(protocolWidth)
+    const noProtocol = bundle()
+    await render(noProtocol, 'compact')
+    expect(label).toBeNull()
+    await render(noProtocol)
+    expect(label!.width).toBeGreaterThan(protocolWidth)
+  })
+
+  it('uses the same compact text for SVG and keeps the original shape and connection fields', async () => {
+    const input = bundle({ properties: { protocol: 'SQL' } })
+    input.diagrams[0].skinId = 'studio'
+    input.objects[0].shortDescription = 'Places orders'
+    const compact = await renderDiagramSvgText(input, 'd', 'light', { displayMode: 'compact' })
+    expect(compact).toContain('>SQL</text>')
+    expect(compact).toContain('width="47" height="25"')
+    expect(compact).toContain('>' + objectTypeBadgeLabel('app') + '</text>')
+    expect(compact).not.toContain('Places orders')
+    expect(compact).not.toContain(LABEL)
+    const detailed = await renderDiagramSvgText(input, 'd', 'light')
+    expect(detailed).toContain(LABEL)
+    expect(detailed).toContain('Places orders')
+    expect(detailed).not.toContain('>SQL</text>')
+    input.diagrams[0].detailsOnHover = true
+    expect(await renderDiagramSvgText(input, 'd', 'light', { displayMode: 'detailed' })).toBe(detailed)
+    expect(await renderDiagramSvgText(input, 'd', 'light')).toBe(compact)
+    expect(input.connections[0].label).toBe(LABEL)
+  })
+})
+
 describe('the frame of a raster export', () => {
+  it.each(['png', 'pdf'])('waits for a font first requested during the first frame (%s)', async format => {
+    const original = Object.getOwnPropertyDescriptor(document, 'fonts')
+    let painted = false
+    let ready = false
+    const frames = globalThis.requestAnimationFrame
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames(time => {
+      painted = true
+      run(time)
+    }))
+    Object.defineProperty(document, 'fonts', { configurable: true, value: {
+      get ready() {
+        return painted ? Promise.resolve().then(() => { ready = true }) : Promise.resolve()
+      },
+    } })
+    try {
+      vi.mocked(HTMLCanvasElement.prototype.toBlob).mockImplementation(done => {
+        done(ready ? new NodeBlob(['x']) as unknown as Blob : null)
+      })
+      if (format === 'png') await renderDiagramPngBlob(bundle(), 'd', 'light', 1)
+      else await renderDiagramPdfImage(bundle(), 'd')
+      expect(ready).toBe(true)
+    } finally {
+      if (original) Object.defineProperty(document, 'fonts', original)
+      else Reflect.deleteProperty(document, 'fonts')
+    }
+  })
+
   it.each([
     ['PNG', (b: ExportBundle) => renderDiagramPngBlob(b, 'd', 'light', 1)],
     ['PDF', (b: ExportBundle) => renderDiagramPdfImage(b, 'd')],

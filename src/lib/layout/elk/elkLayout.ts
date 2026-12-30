@@ -181,7 +181,7 @@ export async function layoutDiagramElk(
     snapAlignBoxes(objectBoxes, (id) => nesting.compoundOf.get(id) ?? '__root')
   }
 
-  const placed = completeBoxes(ctx, nesting, isolated, edges, objectBoxes)
+  const placed = completeBoxes(diagram, ctx, nesting, isolated, edges, objectBoxes)
   if (objectBoxes.size === 0) return null
 
   const placementKey = placements

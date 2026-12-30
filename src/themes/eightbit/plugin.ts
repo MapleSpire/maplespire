@@ -170,6 +170,7 @@ function sprite(c: Ctx, id: Picture, x: number, y: number, s: number, colors: st
 }
 
 export const artwork: CardIllustration = {
+  kind: 'eightbit',
   light: {
     bg: '#a6e4ff',
     grid: '#94d0e7',
@@ -177,7 +178,7 @@ export const artwork: CardIllustration = {
     label: '#28224e',
     paper: '#fffddd',
     group: '#242243',
-    accent: '#9d3008',
+    accent: '#2a224d',
     signal: '#ffda42',
   },
   dark: {
@@ -187,7 +188,7 @@ export const artwork: CardIllustration = {
     label: '#fff794',
     paper: '#242049',
     group: '#e9ebff',
-    accent: '#ffb15c',
+    accent: '#fff384',
     signal: '#ffda42',
   },
   title: '"Jersey 10", monospace',
@@ -230,8 +231,9 @@ export const artwork: CardIllustration = {
     c.lineCap = 'butt'
     line(c, [10, 4, w - 10, 4], light, 3)
     line(c, [10, h - 4, w - 10, h - 4], pen + '55', 3)
-    // Keep the lower corners clear for wide localized type and technology badges.
-    for (const x of [17, w - 22]) box(c, x, 17, 5, 5, 0, hot ? '#ffeca2' : main)
+    for (const x of [17, w - 22]) {
+      for (const y of [17, h - 21]) box(c, x, y, 5, 5, 0, hot ? '#ffeca2' : main)
+    }
     c.restore()
   },
   group(c, a, dark, p) {
@@ -242,17 +244,20 @@ export const artwork: CardIllustration = {
         ? null
         : a.customColors
           ? a.fill
-          : a.isParentWrapper
-            ? p.paper
-            : dark
-              ? '#26265be0'
-              : '#eefaffc7'
+          : dark
+            ? '#26265be0'
+            : '#eefaffaa'
     const width = (a.strokeWidth || 3.4) + (a.state.selected ? 1 : 0)
     c.globalAlpha = a.fillAlpha
     const edge = a.customColors || a.state.selected ? stroke : '#242243'
-    pixelBox(c, w, h, 5, fill, null)
-    c.globalAlpha = 1
-    pixelBox(c, w, h, 5, null, edge, width)
-    for (const x of [13, w - 20]) box(c, x, h - 18, 7, 7, 0, dark ? '#9191db' : '#4e78ad')
+    if (a.fillAlpha === 1) pixelBox(c, w, h, 5, fill, edge, width)
+    else {
+      pixelBox(c, w, h, 5, fill, null)
+      c.globalAlpha = 1
+      pixelBox(c, w, h, 5, null, edge, width)
+    }
+    for (const x of [13, w - 20]) {
+      for (const y of [14, h - 18]) box(c, x, y, 7, 7, 0, dark ? '#9191db' : '#4e78ad')
+    }
   },
 }

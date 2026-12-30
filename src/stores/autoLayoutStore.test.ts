@@ -118,7 +118,7 @@ beforeEach(() => {
   mock.sent = []
   mock.worth = true
   mock.pool = { run: async () => null }
-  mock.optimize.mockReset().mockImplementation(async () => ({ ...solution(QUICK, 5), solution: solution(QUICK, 5) }))
+  mock.optimize.mockReset().mockImplementation(async (input: Diagram) => ({ ...solution(QUICK, 5), input, solution: solution(QUICK, 5) }))
   mock.search.mockReset().mockResolvedValue(solution(BETTER, 7))
   useUIStore.setState({ canvasViewMode: '2d', cameraPreset: 'iso', currentView: 'diagram', fitRequestId: 0, fitKeepsMovedView: false })
   useModelStore.setState({
@@ -241,6 +241,16 @@ describe('Auto-layout: the quick layout, then the better one', () => {
     expect(model().diagrams[0].layouts3d?.A?.position.x).toBe(BETTER)
   })
 
+  it('uses the quick layout’s full labels for the 3D search without editing the 2D setting', async () => {
+    useUIStore.setState({ canvasViewMode: '3d' })
+    model().updateDiagram('d1', { detailsOnHover: true })
+    const input = { ...model().diagrams[0], detailsOnHover: false }
+    mock.optimize.mockResolvedValueOnce({ ...solution(QUICK, 5), input, solution: solution(QUICK, 5) })
+    await start()
+    expect(mock.search.mock.calls[0][0]).toBe(input)
+    expect(model().diagrams[0].detailsOnHover).toBe(true)
+  })
+
   it('makes room on the 3D board for what the camera flattens, in the better layout too', async () => {
     useUIStore.setState({ canvasViewMode: '3d' })
     const tall = solution(BETTER, 7)
@@ -310,6 +320,8 @@ describe('Auto-layout: what stops the search', () => {
     ['someone else rerouted a line of the model on this diagram', () => diagramWith({ lowerRouting: { c1: { waypoints: [{ x: 1, y: 1 }] } } }), QUICK],
     ['someone else took a shape off the diagram', () => diagramWith({ objectIds: ['A'] }), QUICK],
     ['the user chose another line shape for the diagram, which no undo step records', () => model().updateDiagram('d1', { defaultConnectionShape: 'straight' }), QUICK],
+    ['the user switched to protocols while searching', () => model().updateDiagram('d1', { detailsOnHover: true }), QUICK],
+    ['a colleague changed the visible labels', () => diagramWith({ detailsOnHover: true }), QUICK],
     ['someone else linked two shapes', () => projected({ connections: [...model().connections, { id: 'c2', fromId: 'B', toId: 'A', type: 'solid' } as Connection] }), QUICK],
   ])('%s', async (_name, meanwhile, left) => {
     expect(await searchedWhile(meanwhile)).toBe(false)
@@ -375,7 +387,7 @@ describe('Auto-layout: what stops the search', () => {
 
   it('not by the empty map our own write adds to an older document', async () => {
     const straight = { ...solution(QUICK, 5), connPatches: {} }
-    mock.optimize.mockResolvedValue({ ...straight, solution: straight })
+    mock.optimize.mockResolvedValue({ ...straight, input: model().diagrams[0], solution: straight })
     expect(await searchedWhile(() => {
       expect(model().diagrams[0].lowerRouting ?? {}).toEqual({})
       diagramWith({ lowerRouting: model().diagrams[0].lowerRouting ? undefined : {} })
@@ -508,7 +520,7 @@ describe('Auto-layout: a result that comes in the middle of a gesture', () => {
 describe('Auto-layout: before the quick layout is written', () => {
   async function computedWhile(meanwhile: () => void) {
     let finish!: () => void
-    mock.optimize.mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ ...solution(QUICK, 5), solution: solution(QUICK, 5) }) }))
+    mock.optimize.mockImplementation((input: Diagram) => new Promise((resolve) => { finish = () => resolve({ ...solution(QUICK, 5), input, solution: solution(QUICK, 5) }) }))
     mock.worth = false
     const run = start()
     await vi.waitFor(() => expect(mock.optimize).toHaveBeenCalled())
@@ -526,6 +538,13 @@ describe('Auto-layout: before the quick layout is written', () => {
   it('is not written on a diagram that gained a shape', async () => {
     await computedWhile(() => projected({ diagrams: model().diagrams.map((d) => (d.id === 'd1' ? { ...d, objectIds: ['A', 'B', 'far'] } : d)) }))
     expect(drawnAt()).toBe(START)
+  })
+
+  it('refuses a compact result if full labels are visible again', async () => {
+    model().updateDiagram('d1', { detailsOnHover: true })
+    await computedWhile(() => model().updateDiagram('d1', { detailsOnHover: false }))
+    expect(drawnAt()).toBe(START)
+    expect(phase()).toEqual({ kind: 'ended', outcome: 'refused' })
   })
 
   it('goes ahead over shapes a colleague moved: it places every shape anyway', async () => {
@@ -599,6 +618,16 @@ describe('Auto-layout: how a run ended', () => {
 })
 
 describe('Auto-layout: clicking again', () => {
+  it('recomputes only when the visible label mode changes', async () => {
+    await start()
+    model().updateDiagram('d1', { detailsOnHover: false })
+    await start()
+    expect(mock.optimize).toHaveBeenCalledOnce()
+    model().updateDiagram('d1', { detailsOnHover: true })
+    await start()
+    expect(mock.optimize).toHaveBeenCalledTimes(2)
+  })
+
   it('after a complete run, only fits the view: the better layout is not taken back', async () => {
     await start()
     await start()
@@ -620,7 +649,7 @@ describe('Auto-layout: clicking again', () => {
 
   it('a run still placing writes nothing once another one took over', async () => {
     const ends: Array<() => void> = []
-    mock.optimize.mockImplementation(() => new Promise((resolve) => { ends.push(() => resolve({ ...solution(QUICK, 5), solution: solution(QUICK, 5) })) }))
+    mock.optimize.mockImplementation((input: Diagram) => new Promise((resolve) => { ends.push(() => resolve({ ...solution(QUICK, 5), input, solution: solution(QUICK, 5) })) }))
     mock.worth = false
     const runs: Array<Promise<void>> = []
     for (const [i, currentDiagramId] of ['d1', 'd2', 'd1'].entries()) {
