@@ -12,10 +12,15 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { workspaceLoadsStarted } from '../../lib/automerge/switchWorkspace'
+import { currentWorkspaceRef, subscribeWorkspaceRef, workspaceRefKey } from '../../lib/automerge/workspace'
 import { getModelQuery } from '../../lib/modelQuery'
 import { localTreePlacement } from '../../lib/modelQuery/objectExplorerFallback'
 import { useModelStore } from '../../stores/modelStore'
+import { useAuthStore } from '../../stores/authStore'
+import { openingPhase, useAutomergeStatus } from '../../stores/automergeStatusStore'
+import { useWorkspaceStore } from '../../stores/workspaceStore'
 import type { C4Type } from '../../types'
 import type { ModelObjectFilter, ObjectExplorerPage, ObjectExplorerRow } from '../../lib/modelQuery/types'
 
@@ -81,6 +86,29 @@ export interface ObjectExplorerFilters extends ModelObjectFilter {
 const EMPTY_SEARCH: SearchPageState = {
   items: [], nextCursor: null, loading: false, loaded: false, error: null, projectionGeneration: 0,
 }
+const WAITING_FOR_WORKSPACE = { ...EMPTY_SEARCH, loading: true }
+const EMPTY_TREE: Record<string, TreePageState> = {}
+
+function explorerWorkspace(): string | null {
+  // The sidebar mounts even before AuthBoot knows the session. Only a
+  // single-tenant boot can use the initial ref without resolving it first.
+  const { config, loading, user } = useAuthStore.getState()
+  if (loading || !config || (config.stage === 'on' && !user)) return null
+  if (config.stage !== 'off' && !useWorkspaceStore.getState().bootResolved) return null
+  // A reload can repoint 'current' without changing either id. During the
+  // outgoing drain the active ref still names the workspace we are leaving.
+  const load = workspaceLoadsStarted()
+  if (load > 0 && openingPhase(useAutomergeStatus.getState()) === 'opening') return null
+  return `${load}:${workspaceRefKey(currentWorkspaceRef())}`
+}
+
+function subscribeExplorerWorkspace(notify: () => void) {
+  const subscriptions = [
+    useAuthStore.subscribe(notify), useWorkspaceStore.subscribe(notify),
+    useAutomergeStatus.subscribe(notify), subscribeWorkspaceRef(notify),
+  ]
+  return () => subscriptions.forEach(unsubscribe => unsubscribe())
+}
 
 function keyForParent(parentId: string | null): string {
   return parentId ?? ROOT_KEY
@@ -127,22 +155,29 @@ export function useObjectExplorer({
   controlledExpandedIds?: readonly string[]
   onToggleExpanded?: (id: string) => void
 }) {
+  const workspace = useSyncExternalStore(subscribeExplorerWorkspace, explorerWorkspace, explorerWorkspace)
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
   const effectiveExpandedIds = useMemo(
     () => controlledExpandedIds ? new Set(controlledExpandedIds) : expandedIds,
     [controlledExpandedIds, expandedIds],
   )
-  const [treePages, setTreePages] = useState<Record<string, TreePageState>>({})
+  // Hide both windows on the first render in a new workspace, before the
+  // effects reset them or expand a branch with an id from the previous one.
+  const [pagesWorkspace, setPagesWorkspace] = useState(workspace)
+  const [storedTree, setTreePages] = useState(EMPTY_TREE)
+  const [storedSearch, setSearchPage] = useState(EMPTY_SEARCH)
+  const current = workspace !== null && pagesWorkspace === workspace
+  const treePages = current ? storedTree : EMPTY_TREE
+  const searchPage = current ? storedSearch : WAITING_FOR_WORKSPACE
   const treePagesRef = useRef(treePages)
   const treeControllers = useRef(new Map<string, AbortController>())
   const pendingTreeRefreshes = useRef(new Set<string>())
-  const [searchPage, setSearchPage] = useState<SearchPageState>(EMPTY_SEARCH)
   const searchPageRef = useRef(searchPage)
   const searchController = useRef<AbortController | null>(null)
   const searchSequence = useRef(0)
   const pendingSearchRefresh = useRef(false)
-  const lastRefreshKey = useRef(refreshKey)
+  const previousRefresh = useRef({ workspace, refreshKey })
 
   useEffect(() => { treePagesRef.current = treePages }, [treePages])
   useEffect(() => { searchPageRef.current = searchPage }, [searchPage])
@@ -174,6 +209,7 @@ export function useObjectExplorer({
   }, [])
 
   const loadTreePage = useCallback(async (parentId: string | null, mode: PageLoadMode = 'replace') => {
+    if (workspace === null || workspace !== explorerWorkspace()) return
     const key = keyForParent(parentId)
     const previous = treePagesRef.current[key]
     const append = mode === 'append'
@@ -213,6 +249,7 @@ export function useObjectExplorer({
           cursor,
           limit: PAGE_SIZE,
         }, controller.signal)
+        if (controller.signal.aborted || workspace !== explorerWorkspace()) return
         if (page && next.projectionGeneration !== page.projectionGeneration) {
           throw new Error('Data changed while the object tree window was being refreshed')
         }
@@ -223,7 +260,6 @@ export function useObjectExplorer({
         if (pageIndex === pageLimit - 1) complete = false
       }
       if (!page) return
-      if (controller.signal.aborted) return
       commitTreePages((pages) => ({
         ...pages,
         [key]: {
@@ -242,7 +278,7 @@ export function useObjectExplorer({
         },
       }))
     } catch (error) {
-      if (controller.signal.aborted || aborted(error)) return
+      if (controller.signal.aborted || workspace !== explorerWorkspace() || aborted(error)) return
       commitTreePages((pages) => ({
         ...pages,
         [key]: {
@@ -261,19 +297,21 @@ export function useObjectExplorer({
         }
       }
     }
-  }, [commitTreePages, diagramId])
+  }, [commitTreePages, diagramId, workspace])
 
-  // A query-contract change (currently the diagram scope) starts a new tree.
+  // A workspace switch can leave the diagram id unchanged.
   useEffect(() => {
     for (const controller of treeControllers.current.values()) controller.abort()
     treeControllers.current.clear()
     pendingTreeRefreshes.current.clear()
     treePagesRef.current = {}
     setTreePages({})
+    setPagesWorkspace(workspace)
     void loadTreePage(null, 'replace')
-  }, [loadTreePage])
+  }, [loadTreePage, workspace])
 
   const loadSearch = useCallback(async (mode: PageLoadMode = 'replace') => {
+    if (workspace === null || workspace !== explorerWorkspace()) return
     const previous = searchPageRef.current
     const append = mode === 'append'
     const refresh = mode === 'refresh'
@@ -311,6 +349,7 @@ export function useObjectExplorer({
           cursor,
           limit: PAGE_SIZE,
         }, controller.signal)
+        if (controller.signal.aborted || sequence !== searchSequence.current || workspace !== explorerWorkspace()) return
         if (page && nextPage.projectionGeneration !== page.projectionGeneration) {
           throw new Error('Data changed while the object search window was being refreshed')
         }
@@ -321,7 +360,6 @@ export function useObjectExplorer({
         if (pageIndex === pageLimit - 1) complete = false
       }
       if (!page) return
-      if (controller.signal.aborted || sequence !== searchSequence.current) return
       const next: SearchPageState = {
         items: refresh
           ? mergeRefreshedWindow(items, previous.items, complete)
@@ -339,7 +377,7 @@ export function useObjectExplorer({
       searchPageRef.current = next
       setSearchPage(next)
     } catch (error) {
-      if (controller.signal.aborted || sequence !== searchSequence.current || aborted(error)) return
+      if (controller.signal.aborted || sequence !== searchSequence.current || workspace !== explorerWorkspace() || aborted(error)) return
       const failed: SearchPageState = { ...previous, loading: false, error: errorMessage(error) }
       searchPageRef.current = failed
       setSearchPage(failed)
@@ -351,7 +389,7 @@ export function useObjectExplorer({
         }
       }
     }
-  }, [debouncedQuery, diagramId, filters])
+  }, [debouncedQuery, diagramId, filters, workspace])
 
   useEffect(() => {
     searchController.current?.abort()
@@ -364,7 +402,7 @@ export function useObjectExplorer({
     return () => searchController.current?.abort()
     // Sets are represented in queryContractKey so their identity is irrelevant.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryContractKey, searchMode])
+  }, [queryContractKey, searchMode, workspace])
 
   // A model/index revision is not a new user query. Revalidate the currently
   // loaded search or disclosure windows in the background so virtual scroll and
@@ -386,8 +424,10 @@ export function useObjectExplorer({
   })
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
-    if (Object.is(lastRefreshKey.current, refreshKey)) return
-    lastRefreshKey.current = refreshKey
+    const previous = previousRefresh.current
+    previousRefresh.current = { workspace, refreshKey }
+    // The first page in a new workspace already includes its initial revision.
+    if (workspace === null || workspace !== previous.workspace || Object.is(previous.refreshKey, refreshKey)) return
     if (refreshTimer.current !== null) return
     refreshTimer.current = setTimeout(() => {
       refreshTimer.current = null
@@ -400,7 +440,7 @@ export function useObjectExplorer({
         if (page.loaded) void latest.loadTreePage(parentForKey(key), 'refresh')
       }
     }, 0)
-  }, [refreshKey])
+  }, [workspace, refreshKey])
 
   useEffect(() => () => {
     if (refreshTimer.current !== null) clearTimeout(refreshTimer.current)
@@ -409,7 +449,7 @@ export function useObjectExplorer({
     pendingSearchRefresh.current = false
     pendingTreeRefreshes.current.clear()
     for (const controller of treeControllers.current.values()) controller.abort()
-  }, [])
+  }, [workspace])
 
   const toggleExpanded = useCallback((row: ExplorerVisualRow) => {
     if (!row.hasChildren) return
@@ -540,7 +580,7 @@ export function useObjectExplorer({
     rows,
     searchMode,
     searchTooShort,
-    treeRoot: treePages[ROOT_KEY],
+    treeRoot: current ? treePages[ROOT_KEY] : WAITING_FOR_WORKSPACE,
     searchPage,
     toggleExpanded,
     loadMoreTree,

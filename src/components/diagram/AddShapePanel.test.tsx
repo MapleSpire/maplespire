@@ -84,7 +84,7 @@ describe('AddShapePanel shared model filters', () => {
     mocks.resolveSelectableTechnologies.mockReset().mockResolvedValue({
       source: 'network', technologies: [],
     })
-    useAuthStore.setState({ orgId: 'org-1' })
+    useAuthStore.setState({ orgId: 'org-1', config: { stage: 'off', devLogin: false }, loading: false })
     useModelStore.setState({ objects: [], groups: [], diagrams: [], currentDiagramId: null })
   })
 

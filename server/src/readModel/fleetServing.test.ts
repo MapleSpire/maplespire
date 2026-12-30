@@ -12,12 +12,16 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+import ts from 'typescript'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Repo } from '@automerge/automerge-repo'
 import { ProjectorCompactionInProgressError, ProjectorFleet, ProjectorOwnershipError, startReadModelProjector } from './projectorService.js'
 import { ColdBuildAdmission, ColdBuildAdmissionStoppedError } from './coldBuildAdmission.js'
 import { ReadModelAdoptAttachError } from './adoptVerify.js'
-import { compactionFleet, divergenceEligible, ensureServedForReadiness, readRouteServes } from './fleetServing.js'
+import { compactionFleet, divergenceEligible, ensureServedForReadiness, readRouteServes, warmReadRoute } from './fleetServing.js'
+import { createWarmupOutcomeLog } from './warmupOutcome.js'
 import type { WorkspaceKey } from './projector.js'
 
 /**
@@ -119,6 +123,130 @@ const fleets: ProjectorFleet[] = []
 afterEach(() => {
   for (const fleet of fleets.splice(0)) fleet.stopAll()
   vi.restoreAllMocks()
+})
+
+describe('opening a cold read model', () => {
+  const render = '/api/model/diagram-render'
+  const tree = '/api/model/tree/children'
+  const search = '/api/model/objects/search'
+  const outcomes = () => createWarmupOutcomeLog({ log: () => {} })
+  afterEach(() => { vi.useRealTimers() })
+
+  // Importing index.ts starts real services. Exercise its actual gate with a
+  // scripted fleet and session, including the second pass after the wait.
+  const source = ts.createSourceFile('index.ts', readFileSync(new URL('../index.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest)
+  const gate = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'ensureWorkspace')
+  if (!gate) throw new Error('ensureWorkspace was not found')
+  const program = ts.transpileModule(gate.getText(source), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText + '\nensureWorkspace'
+
+  it.each(['revoked', 'owner-lost', 'repointed', 'disconnected', 'evicted'] as const)(
+    'does not serve a stale key when the workspace changes during warm-up (%s)', async change => {
+      let ready = false
+      const touch = vi.fn()
+      const next = { ...K, versionId: 'new' }
+      const res = { destroyed: false, status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() }
+      const req = { method: 'GET', path: render }
+      const ensure = vi.fn(async () => {
+        ready = true
+        if (change === 'disconnected') res.destroyed = true
+        return true
+      })
+      const open = runInNewContext(program, {
+        pool: {}, workspaceFromReq: () => ({ ...K, versionId: 'current' }),
+        canonicalWorkspaceKey: async () => ready && change === 'repointed' ? next : K,
+        checkWorkspaceAccess: async () => !ready || change !== 'revoked',
+        syncCellOwnership: { enabled: true, owns: () => !ready || change !== 'owner-lost' },
+        classifyWorkspaceRefusal: async () => ({ kind: 'temporary', status: 503 }),
+        staticReadModelQueryWorkspaceIfPresent: async () => null,
+        readModelFleet: { ensure, isServing: () => ready && change !== 'evicted', touch },
+        readRouteServes, warmReadRoute, readModelWarmup: outcomes(),
+      }) as (request: typeof req, response: typeof res) => Promise<WorkspaceKey | undefined>
+      const result = await open(req, res)
+      if (change === 'repointed') {
+        expect(result).toEqual(next)
+        expect(touch).toHaveBeenCalledExactlyOnceWith(next)
+      } else {
+        expect(result).toBeUndefined()
+        expect(touch).not.toHaveBeenCalled()
+        if (change === 'disconnected') expect(res.status).not.toHaveBeenCalled()
+        else expect(res.status).toHaveBeenCalledExactlyOnceWith(change === 'revoked' ? 403 : 503)
+      }
+      expect(ensure).toHaveBeenCalledTimes(change === 'evicted' ? 2 : 1)
+    })
+
+  it('joins one cold start for the diagram, tree and search', async () => {
+    const h = scripted({ claims: () => false })
+    fleets.push(h.fleet)
+    const log = outcomes()
+    const reads = [render, tree, search].map(path => warmReadRoute(h.fleet, K, log, path))
+    const start = await h.startOf(K)
+    expect(h.starts).toHaveLength(1)
+    expect(readRouteServes(h.fleet, K)).toBe(false)
+    start.finish()
+    expect(await Promise.all(reads)).toEqual([true, true, true])
+    expect(readRouteServes(h.fleet, K)).toBe(true)
+  })
+
+  it('can recheck at the serving claim while the attach is still pending', async () => {
+    const h = scripted()
+    fleets.push(h.fleet)
+    expect(await warmReadRoute(h.fleet, K, outcomes(), render)).toBe(true)
+    expect(h.fleet.isResident(K)).toBe(false)
+    expect(readRouteServes(h.fleet, K)).toBe(true)
+    ;(await h.startOf(K)).finish()
+    await h.fleet.ensure(K, { until: 'attached' })
+  })
+
+  it('serves a short build that takes a few hundred milliseconds without a retry', async () => {
+    vi.useFakeTimers()
+    const ensure = () => new Promise<boolean>(resolve => setTimeout(() => resolve(true), 450))
+    const read = warmReadRoute({ ensure }, K, outcomes(), tree)
+    await vi.advanceTimersByTimeAsync(450)
+    expect(await read).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('bounds the HTTP wait and still records a later refusal from the shared start', async () => {
+    vi.useFakeTimers()
+    let reject!: (error: Error) => void
+    const start = new Promise<boolean>((_, fail) => { reject = fail })
+    const log = outcomes()
+    const read = warmReadRoute({ ensure: () => start }, K, log, tree)
+    await vi.advanceTimersByTimeAsync(999)
+    expect(await Promise.race([read, 'pending'])).toBe('pending')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await Promise.race([read, 'pending'])).toBe(false)
+    expect(log.verdictFor(K)).toMatchObject({ reason: 'cold_build_in_flight', retryable: true })
+    const loss = new ProjectorOwnershipError()
+    reject(loss)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(log.verdictFor(K)).toMatchObject({ reason: loss.code, retryable: true })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('preserves the missing-root and failure verdicts and releases the timer on early settlement', async () => {
+    vi.useFakeTimers()
+    const log = outcomes()
+    expect(await warmReadRoute({ ensure: async () => false }, K, log, tree)).toBe(false)
+    expect(log.verdictFor(K)).toMatchObject({ reason: 'workspace_root_unresolved', retryable: false })
+    const loss = new ProjectorOwnershipError()
+    expect(await warmReadRoute({ ensure: async () => { throw loss } }, K, log, render)).toBe(false)
+    expect(log.verdictFor(K)).toMatchObject({ reason: loss.code, retryable: true })
+    expect(await warmReadRoute({ ensure: async () => true }, K, log, tree)).toBe(true)
+    expect(log.size()).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each([undefined, '/api/model/durability-witness', '/api/model/cache/events'])(
+    'starts in the background without any wait on a recheck or an unrelated route (%s)', async path => {
+      vi.useFakeTimers()
+      const ensure = vi.fn(async () => true)
+      expect(await warmReadRoute({ ensure }, K, outcomes(), path)).toBe(false)
+      expect(ensure).toHaveBeenCalledExactlyOnceWith(K, { until: 'serving' })
+      expect(vi.getTimerCount()).toBe(0)
+    })
 })
 
 describe('ensure() resolves at SERVING; isServing vs isResident (A17, fleet)', () => {
