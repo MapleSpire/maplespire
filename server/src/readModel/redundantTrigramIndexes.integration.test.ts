@@ -318,16 +318,17 @@ suite('ro_objects without the per-column description/technology trigram indexes'
 
     const withHolder = async (work: (holder: pg.PoolClient, dropper: pg.PoolClient, dropperPid: number) => Promise<void>) => {
       const holder = await db.pool.connect()
-      const dropper = await db.pool.connect()
+      let dropper: pg.PoolClient | undefined
       try {
         await holder.query('BEGIN')
         await holder.query(`SELECT 1 FROM ro_objects LIMIT 1`)
+        dropper = await db.pool.connect()
         const { rows } = await dropper.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
         await work(holder, dropper, rows[0]!.pid)
       } finally {
         await holder.query('ROLLBACK').catch(() => {})
         holder.release()
-        dropper.release()
+        dropper?.release()
       }
     }
 
@@ -368,19 +369,20 @@ suite('ro_objects without the per-column description/technology trigram indexes'
       for (const ddl of PREVIOUS_INDEX_DDL) await db.pool.query(ddl)
       const lines: string[] = []
       await withHolder(async (_holder, dropper) => {
-        await dropper.query(`SET lock_timeout = '7s'`)
-        const started = Date.now()
-        const { deferred } = await dropRedundantObjectTrigramIndexes(dropper, { attempts: 2, retryMs: 50, log: (line) => lines.push(line) })
-        // Two indexes × two attempts × at most 500 ms each, plus one pause:
-        // far below the 7 s the session would otherwise have waited per lock.
-        expect(Date.now() - started).toBeLessThan(4_000)
-        expect(deferred).toEqual([...REDUNDANT_OBJECT_TRIGRAM_INDEXES])
-        expect((await dropper.query<{ v: string }>(`SELECT current_setting('lock_timeout') AS v`)).rows[0]!.v).toBe('7s')
-        await dropper.query('RESET lock_timeout')
+        try {
+          await dropper.query(`SET lock_timeout = '7s'; SET deadlock_timeout = '2s'`)
+          const spy = checkingLockTimeout(dropper, 500)
+          const { deferred } = await dropRedundantObjectTrigramIndexes(spy.client, { attempts: 2, retryMs: 50, log: (line) => lines.push(line) })
+          expect(spy.dropStatements()).toHaveLength(4)
+          expect(deferred).toEqual([...REDUNDANT_OBJECT_TRIGRAM_INDEXES])
+          expect((await dropper.query<{ v: string }>(`SELECT current_setting('lock_timeout') AS v`)).rows[0]!.v).toBe('7s')
+        } finally {
+          await dropper.query('RESET lock_timeout; RESET deadlock_timeout')
+        }
       })
-      expect(lines.map((line) => JSON.parse(line).event)).toEqual([
-        'read_model.redundant_trigram_drop_deferred', 'read_model.redundant_trigram_drop_deferred',
-      ])
+      expect(lines.map((line) => JSON.parse(line))).toEqual(REDUNDANT_OBJECT_TRIGRAM_INDEXES.map((index) =>
+        expect.objectContaining({ event: 'read_model.redundant_trigram_drop_deferred', index, sqlstate: '55P03', attempts: 2 }),
+      ))
       // Left in place AND INVALID (the first step of the concurrent drop
       // committed: still maintained, used by no plan, absent from a pg_dump),
       // cleared by the next run.
@@ -418,24 +420,35 @@ suite('ro_objects without the per-column description/technology trigram indexes'
 
     /**
      * The drop's own connection, wrapped: records every statement and, when
-     * `inject` returns a SQLSTATE for a DROP (its 1-based ordinal), fails that
+     * `beforeDrop` returns a SQLSTATE for a DROP (its 1-based ordinal), fails that
      * statement with it WITHOUT sending it. Everything else reaches the server.
      */
-    const instrumented = (client: pg.PoolClient, inject: (dropNumber: number) => string | undefined = () => undefined) => {
+    const instrumented = (client: pg.PoolClient, beforeDrop?: (dropNumber: number) => string | undefined | Promise<void>) => {
       const calls: Array<{ text: string; values: unknown }> = []
       let drops = 0
       const wrapper = {
-        query: (text: string, values?: unknown) => {
+        query: async (text: string, values?: unknown) => {
+          const code = text.startsWith('DROP INDEX') ? await beforeDrop?.(++drops) : undefined
           calls.push({ text, values })
-          if (text.startsWith('DROP INDEX')) {
-            const code = inject(++drops)
-            if (code) return Promise.reject(Object.assign(new Error(`injected ${code}`), { code }))
-          }
+          if (code) throw Object.assign(new Error(`injected ${code}`), { code })
           return client.query(text, values as unknown[])
         },
       }
       return { client: wrapper as unknown as pg.PoolClient, calls, dropStatements: () => calls.filter((call) => call.text.startsWith('DROP INDEX')) }
     }
+
+    // Check the setting on the session about to issue each real DROP.
+    // Elapsed time across retries also includes client and server scheduling.
+    const checkingLockTimeout = (client: pg.PoolClient, expectedMs: number) =>
+      instrumented(client, async (attempt) => {
+        const { rows } = await client.query<{ ms: number }>(
+          `SELECT setting::int AS ms FROM pg_settings WHERE name = 'lock_timeout'`,
+        ).catch((cause: unknown) => {
+          // A probe failure must not look like a deferrable DROP error.
+          throw new Error(`Cannot read lock_timeout before DROP ${attempt}`, { cause })
+        })
+        expect(rows[0]?.ms, `lock_timeout before DROP ${attempt}`).toBe(expectedMs)
+      })
 
     const withDropClient = async (work: (client: pg.PoolClient) => Promise<void>) => {
       const client = await db.pool.connect()
@@ -451,19 +464,20 @@ suite('ro_objects without the per-column description/technology trigram indexes'
       const lines: string[] = []
       await withHolder(async (_holder, dropper) => {
         try {
-          await dropper.query(`SET deadlock_timeout = '200ms'`)
-          const started = Date.now()
-          const { deferred } = await dropRedundantObjectTrigramIndexes(dropper, { attempts: 1, log: (line) => lines.push(line) })
+          await dropper.query(`SET lock_timeout = '7s'; SET deadlock_timeout = '200ms'`)
+          const spy = checkingLockTimeout(dropper, 100)
+          const { deferred } = await dropRedundantObjectTrigramIndexes(spy.client, { attempts: 1, log: (line) => lines.push(line) })
+          expect(spy.dropStatements()).toHaveLength(2)
           expect(deferred).toEqual([...REDUNDANT_OBJECT_TRIGRAM_INDEXES])
-          // Two waits of at most ~100 ms each; a 500 ms bound would take 1 s+.
-          expect(Date.now() - started).toBeLessThan(800)
+          expect((await dropper.query<{ v: string }>(`SELECT current_setting('lock_timeout') AS v`)).rows[0]!.v).toBe('7s')
         } finally {
-          await dropper.query('RESET deadlock_timeout')
+          await dropper.query('RESET lock_timeout; RESET deadlock_timeout')
         }
       })
-      const logged = lines.map((line) => JSON.parse(line) as { lockWaitMs: number })
+      const logged = lines.map((line) => JSON.parse(line) as { lockWaitMs: number; sqlstate: string })
       expect(logged).toHaveLength(2)
       for (const entry of logged) {
+        expect(entry.sqlstate).toBe('55P03')
         expect(entry.lockWaitMs).toBeLessThan(200)
         expect(entry.lockWaitMs).toBe(100)
       }
