@@ -18,6 +18,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { C4Object, Connection, Flow, Group } from '../../types'
+import { seededTechnologies } from '../../lib/technologyUsage'
+import { objectTypeBadgeLabel } from '../../lib/objectTypeBadge'
 import { measureLaidOut } from '../../lib/layout/graph'
 import { c4Skin } from '../../themes/c4/light'
 import { cyberpunkSkin } from '../../themes/cyberpunk/dark'
@@ -94,6 +96,7 @@ afterEach(() => {
 })
 
 function engineWith(objects: C4Object[], connections: Connection[]) {
+  const detail = vi.fn()
   const moved = vi.fn()
   const bent = vi.fn()
   const selected = vi.fn()
@@ -102,7 +105,7 @@ function engineWith(objects: C4Object[], connections: Connection[]) {
   const canvas = document.createElement('canvas')
   const nothing = () => undefined
   const engine = new CanvasEngine(canvas, {
-    onObjectSelect: nothing, onPlacementsCommit: nothing, onObjectDoubleClick: nothing, onGroupDoubleClick: nothing,
+    onDetail: detail, onObjectSelect: nothing, onPlacementsCommit: nothing, onObjectDoubleClick: nothing, onGroupDoubleClick: nothing,
     onConnectionSelect: selected, onConnectionDoubleClick: edited, onConnectionLabelMove: moved,
     onConnectionWaypointsChange: bent, onConnectionStart: nothing, onConnectionEnd: nothing, onConnectionAnchorMove: nothing,
     onZoom: nothing, onCommentClick: nothing, onCommentMove: nothing, onContextMenu: menu, onGroupSelect: nothing,
@@ -123,12 +126,107 @@ function engineWith(objects: C4Object[], connections: Connection[]) {
     inside.render()
     return ops
   }
-  return { engine, inside, moved, bent, selected, edited, menu, mouse, paint }
+  return { engine, inside, moved, bent, selected, edited, menu, mouse, paint, detail, canvas }
 }
 
 const overlap = (a: DOMRectInit, b: DOMRectInit) =>
   a.x! < b.x! + b.width! && b.x! < a.x! + a.width! && a.y! < b.y! + b.height! && b.y! < a.y! + a.height!
 const middle = (r: { x: number; y: number; width: number; height: number }) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 })
+
+describe('compact diagram labels', () => {
+  const objects = [shape('shop', 100, 100), shape('api', 700, 100, { description: 'Validates a purchase' })]
+  const link = wire('post', 'shop', 'api', 'Submits the order', { properties: { protocol: 'HTTPS' } })
+  const group: Group = { id: 'g', name: 'Orders', objectIds: ['shop', 'api'], color: '', tagAssignments: {}, tagOrder: [] }
+
+  it('does not show the last object after leaving the canvas to turn on hover details', () => {
+    enableIllustrations()
+    const { engine, inside, mouse, paint, detail, canvas } = engineWith(objects, [link])
+    paint()
+    inside.onMouseMove(mouse('mousemove', 765, 145))
+    paint()
+    canvas.dispatchEvent(new MouseEvent('mouseleave'))
+    engine.setData(objects, [link], [], [], [], new Set(), true)
+    paint()
+    expect(detail).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'api' }))
+    inside.onMouseMove(mouse('mousemove', 765, 145))
+    paint()
+    expect(detail).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'api' }))
+    engine.destroy()
+  })
+
+  it('paints and hits the protocol inside a group, and restores the original label on toggle', () => {
+    const { engine, inside, mouse, paint, detail, canvas } = engineWith(objects, [link])
+    const words = () => paint().filter(op => op.op === 'fillText').map(op => op.args[0])
+    expect(words()).toContain(link.label)
+    engine.setData(objects, [link], [group], [], [], new Set(), true)
+    enableIllustrations()
+    const compact = words()
+    expect(compact).toContain('HTTPS')
+    expect(compact).not.toContain(link.label)
+    const at = engine.getExportConnectionGeometries()[0].labelAt!
+    expect(inside.hitTestConnectionLabel(at.x, at.y)?.id).toBe(link.id)
+    expect(inside.hitTestConnectionLabel(at.x + 42, at.y)).toBeNull()
+    inside.onMouseMove(mouse('mousemove', at.x, at.y))
+    paint()
+    expect(detail).toHaveBeenLastCalledWith(expect.objectContaining({
+      title: 'shop → api', label: link.label, technology: 'HTTPS',
+    }))
+    inside.onMouseMove(mouse('mousemove', 765, 145))
+    paint()
+    expect(detail).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'api', description: 'Validates a purchase' }))
+    canvas.dispatchEvent(new MouseEvent('mouseleave'))
+    expect(detail).toHaveBeenLastCalledWith(null)
+    engine.setData(objects, [link], [group])
+    expect(words()).toContain('Submits the order')
+    engine.destroy()
+  })
+
+  it.each(builtinThemes.filter(t => t.canvas2d?.art).map(t => [t.light.id, t.light] as const))(
+    'keeps the real type on compact shapes and the technology in the hover card in %s', (id, skin) => {
+      enableIllustrations()
+      const node = shape('api', 100, 100, { ...seededTechnologies('api', ['Node.js']),
+        shortDescription: 'Handles orders', size: { width: 200, height: 150 } })
+      const store = shape('db', 450, 100, { type: 'store', ...seededTechnologies('db', ['PostgreSQL']) })
+      const { engine, paint, inside, mouse, detail } = engineWith([node, store], [])
+      engine.setShowScenery(false)
+      engine.setSkin(skin)
+      const words = () => paint().filter(o => o.op === 'fillText').map(o => String(o.args[0]))
+      const original = words()
+      engine.setData([node, store], [], [], [], [], new Set(), true)
+      const text = words()
+      expect(text.join(' ')).not.toMatch(/Node\.js|PostgreSQL/)
+      for (const type of ['app', 'store'] as const) {
+        const label = objectTypeBadgeLabel(type)
+        expect(text).toContain(id === 'c4' ? '[' + label + ']' : id === 'maplespire' ? label.toLocaleUpperCase() : label)
+      }
+      expect(text.includes('Handles orders')).toBe(id === 'c4' || id === 'maplespire')
+      expect(!!engine.getObjectTextBounds(node.id)?.description).toBe(text.includes('Handles orders'))
+      inside.onMouseMove(mouse('mousemove', 180, 170))
+      paint()
+      expect(detail).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'app', technology: 'Node.js' }))
+      inside.onMouseMove(mouse('mousemove', 900, 600))
+      engine.setData([node, store], [], [])
+      expect(words()).toEqual(original)
+      engine.destroy()
+    },
+  )
+
+  it('keeps a line without a protocol pickable and removes its old label box', () => {
+    const textOnly = wire('post', 'shop', 'api', 'Submits the order')
+    const { engine, inside, paint, mouse, detail } = engineWith(objects, [textOnly])
+    const at = engine.getExportConnectionGeometries()[0].labelAt!
+    engine.setData(objects, [textOnly], [], [], [], new Set(), true)
+    paint()
+    expect(engine.getExportConnectionGeometries()[0].labelAt).toBeFalsy()
+    expect(inside.hitTestConnectionLabel(at.x, at.y)).toBeNull()
+    inside.onMouseMove(mouse('mousemove', at.x, at.y))
+    paint()
+    expect(detail).toHaveBeenLastCalledWith(expect.objectContaining({ label: textOnly.label }))
+    engine.setData(objects, [textOnly], [])
+    expect(detail).toHaveBeenLastCalledWith(null)
+    engine.destroy()
+  })
+})
 
 describe('connections between the same two shapes', () => {
   const shapes = [shape('a', 100, 100), shape('b', 500, 100)]
@@ -195,7 +293,7 @@ describe('connections between the same two shapes', () => {
       const { labelPlacements } = measureLaidOut(
         new Map(objects.map((o) => [o.id, { ...o.position, ...o.size }])),
         list.map(({ id, fromId, toId }) => ({ id, fromId: fromId!, toId: toId!, real: true })),
-        new Map(list.map((c) => [c.id, c.label!])),
+        new Map(list.map((c) => [c.id, { label: c.label! }])),
       )
       const { engine } = engineWith(objects, list.map((c) => {
         const { t, offset } = labelPlacements.get(c.id)!
@@ -426,17 +524,56 @@ describe('the number of a flow step', () => {
 
 function enableIllustrations() {
   vi.stubGlobal('Path2D', class {
+    readonly d: string
+    constructor(d = '') { this.d = d }
+    curve = false
+    rect() {}
     roundRect() {}
     ellipse() {}
     moveTo() {}
     lineTo() {}
-    bezierCurveTo() {}
+    bezierCurveTo() { this.curve = true }
     quadraticCurveTo() {}
     closePath() {}
   })
 }
 
 describe('the diagram action in a shape corner', () => {
+  it.each([false, true])('reserves the link target beside the MapleSpire type (compact %s)', (compact) => {
+    enableIllustrations()
+    const obj = shape('Search', 100, 100, {
+      type: 'component', size: { width: 130, height: 110 },
+      links: [{ url: 'https://example.org', label: 'Docs' }],
+    })
+    const { engine, paint } = engineWith([obj], [])
+    engine.setShowScenery(false)
+    engine.setSkin(builtinThemes.find(t => t.light.id === 'maplespire')!.light)
+    engine.setData([obj], [], [], [], [], new Set([obj.id]), compact)
+    const ops = paint()
+    // The type is drawn in card coordinates. The count is in world coordinates,
+    // 16 units after the start of the link icon.
+    const type = ops.find(op => op.op === 'fillText' && op.args.length === 4 && op.args[0] !== obj.name)!
+    const count = ops.find(op => op.op === 'fillText' && op.args[0] === '1')!
+    expect(type.args[3]).toBeGreaterThan(0)
+    expect(obj.position.x + Number(type.args[1]) + Number(type.args[3])).toBeLessThan(Number(count.args[1]) - 16)
+    engine.destroy()
+  })
+
+  it('gives the Neon City corner to the link instead of painting over the decorative number', () => {
+    enableIllustrations()
+    const obj = shape('Web', 100, 100, { size: { width: 160, height: 120 } })
+    const { engine, paint } = engineWith([obj], [])
+    engine.setShowScenery(false)
+    engine.setSkin(cyberpunkSkin)
+    const words = () => paint().filter(op => op.op === 'fillText').map(op => op.args[0])
+    expect(words()).toContain('01')
+    engine.setData([{ ...obj, links: [{ url: 'https://example.org', label: 'Docs' }] }], [])
+    const linked = words()
+    expect(linked).toContain('1')
+    expect(linked).not.toContain('01')
+    engine.destroy()
+  })
+
   it('identifies the link count in an expanded shape with the same chain icon', () => {
     enableIllustrations()
     const host = shape('host', 600, 200, { links: [{ url: 'https://example.org', label: 'Docs' }] })
@@ -596,10 +733,11 @@ describe('the colours of a connection', () => {
     engine.setSkin(cyberpunkSkin)
     const painted = paint()
     const label = painted.find((o) => o.op === 'fillText' && o.args[0] === 'AMQP')!
-    const curve = painted.findIndex((o) => o.op === 'bezierCurveTo')
-    expect(curve).toBeGreaterThan(-1)
-    expect(painted.slice(curve).find((o) => o.op === 'stroke')?.stroke).toBe(label.fill)
-    expect(painted.some((o, i) => o.op === 'fill' && o.fill === label.fill && painted[i - 1]?.op === 'closePath')).toBe(true)
+    // The decorated cable and arrow are cached Path2D objects.
+    const curve = painted.find(o => o.op === 'stroke' && (o.args[0] as { curve?: boolean })?.curve)
+    expect(curve?.stroke).toBe(label.fill)
+    const arrow = painted.find(o => o.op === 'fill' && (o.args[0] as { d?: string })?.d?.startsWith('M-1 0L-14'))
+    expect(arrow?.fill).toBe(label.fill)
     engine.destroy()
   })
 

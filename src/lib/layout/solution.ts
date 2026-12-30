@@ -17,6 +17,8 @@
 // score the result and rank it, so both are judged on the same terms.
 
 import type { Connection, Diagram } from '../../types'
+import { connectionProtocol } from '../diagrams/diagramDetails'
+import { protocolSize } from '../../canvas/connectionLabelLayout'
 import type { Box } from './geometry'
 import {
   boundaryGroupsOf,
@@ -30,6 +32,7 @@ import {
   type EffectiveEdge,
   type GroupNesting,
   type LayoutContext,
+  type LayoutLabel,
   type LayoutSolution,
 } from './graph'
 import type { LayoutNodeInput } from './engine'
@@ -39,6 +42,7 @@ import { layEdges, shapePreferenceOf } from './router'
 /** What `completeBoxes` adds to the shapes: the group boxes, and how much wider the
  * page became for the labels. */
 export interface CompletedBoxes {
+  labelById: Map<string, LayoutLabel>
   groupBoxes: Map<string, Box>
   labelRoom: number
 }
@@ -46,6 +50,7 @@ export interface CompletedBoxes {
 /** Round the shapes placed so far, make room for the labels, derive the group boxes,
  * and add the unconnected shapes below (`objectBoxes` is completed in place). */
 export function completeBoxes(
+  diagram: Diagram,
   { groups, connections }: LayoutContext,
   nesting: GroupNesting,
   isolated: LayoutNodeInput[],
@@ -64,7 +69,8 @@ export function completeBoxes(
   }
   // Here and not in one engine: the background search spaces its columns without
   // looking at the labels, and would put them back under the shapes.
-  const labelRoom = makeRoomForLabels(objectBoxes, edges, labelsOf(connections))
+  const labelById = layoutLabels(diagram, connections)
+  const labelRoom = makeRoomForLabels(objectBoxes, edges, labelById)
   // Every group with a member on the diagram gets a box — a one-member model group
   // too. The legacy two-member rule left it out of the result, so the canvas kept
   // drawing its PRE-layout box (imported groups are autoSize:false) around a member
@@ -77,11 +83,24 @@ export function completeBoxes(
   if (isolated.length > 0) {
     packIsolatedBelow(isolated, contentBounds(objectBoxes, groupBoxes), objectBoxes)
   }
-  return { groupBoxes, labelRoom }
+  return { groupBoxes, labelRoom, labelById }
 }
 
-const labelsOf = (connections: readonly Connection[]): Map<string, string> =>
-  new Map(connections.flatMap(({ id, label }) => (label ? [[id, label]] : [])))
+/** Layout jobs and the preview reserve space for the text the diagram draws.
+ * Never shorten a shared relationship in the model to lay out a single view. */
+export function layoutLabels(diagram: Diagram, connections: readonly Connection[]) {
+  const labels = new Map<string, LayoutLabel>()
+  const compact = diagram.detailsOnHover === true
+  for (const connection of connections) {
+    const label = compact ? connectionProtocol(connection) : connection.label
+    if (!label) continue
+    if (compact && !label.includes('\n')) {
+      const { width, height } = protocolSize(label)
+      labels.set(connection.id, { label, labelSize: { width, height } })
+    } else labels.set(connection.id, { label })
+  }
+  return labels
+}
 
 /** Route every connection of the diagram around these boxes, and score the drawing. */
 export function routeAndScore(
@@ -89,12 +108,11 @@ export function routeAndScore(
   ctx: LayoutContext,
   edges: readonly EffectiveEdge[],
   objectBoxes: Map<string, Box>,
-  { groupBoxes, labelRoom }: CompletedBoxes,
+  { groupBoxes, labelRoom, labelById }: CompletedBoxes,
   source: string,
 ): LayoutSolution {
   const boundaries = boundaryGroupsOf(diagram, ctx.groups, new Set(objectBoxes.keys()))
   const groupById = new Map(ctx.groups.map((g) => [g.id, g]))
-  const labelById = labelsOf(ctx.connections)
 
   // Boundary descriptors (with their reserved top header bands) — computed BEFORE
   // routing so the soft zones can steer detours clear of the group's centered header,

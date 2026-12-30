@@ -89,6 +89,7 @@ function drawn(diagramId: string, trim: Trim): DiffableState | null {
       // Absent from older documents until our own write adds it, empty.
       lowerRouting: diagram.lowerRouting ?? {},
       defaultConnectionShape: diagram.defaultConnectionShape,
+      detailsOnHover: useUIStore.getState().canvasViewMode === '2d' && diagram.detailsOnHover === true,
     }],
   }
 }
@@ -117,7 +118,7 @@ function watch(diagramId: string, trim: Trim, { othersMayMove = false } = {}): (
   const scope = undoHistory.scope
   const from = board()
   const before = drawn(diagramId, trim)
-  const othersEdited = watchOthersEdits()
+  const othersEdited = watchOthersEdits(from === '2d' ? '2d' : '3d')
   return () => {
     const after = drawn(diagramId, trim)
     if (!before || !after || undoHistory.scope !== scope || board() !== from) return 'elsewhere'
@@ -197,7 +198,7 @@ export const useAutoLayoutStore = create<AutoLayoutState>((set, get) => {
 
     // Without undo there is no telling the user's edits, nor taking the result back.
     if (!undoHistory.recordable) return null
-    if (!worthSearching(diagram, quick.solution)) {
+    if (!worthSearching(quick.input, quick.solution)) {
       asLeft = () => since() === 'same'
       return null
     }
@@ -209,7 +210,7 @@ export const useAutoLayoutStore = create<AutoLayoutState>((set, get) => {
     let found: LayoutSolution | null = null
     let failed = false
     try {
-      found = await searchLayout(diagram, ctx, quick.solution, {
+      found = await searchLayout(quick.input, ctx, quick.solution, {
         run: (job) => pool.run(job),
         keepGoing,
         onRound: (done) => { if (done < SEARCH_ROUNDS.length) show(done + 1) },

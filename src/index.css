@@ -1,6 +1,20 @@
 @import "tailwindcss";
 @import "./fonts.css";
 
+/* Continuous weights for the illustrated canvas, isolated from UI typography. */
+@font-face {
+  font-family: 'Diagram Inter';
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Diagram Mono';
+  src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 800;
+  font-display: swap;
+}
+
 @font-face {
   font-family: 'Caveat';
   src: url('/fonts/Caveat-latin-700.woff2') format('woff2');

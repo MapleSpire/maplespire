@@ -414,6 +414,8 @@
         "diagramName": "Nome do diagrama",
         "objects": "Objetos",
         "groups": "Grupos",
+        "detailsOnHover": "Detalhes ao passar o mouse em 2D",
+        "detailsOnHoverHint": "As formas mostram o tipo e as conexões mostram apenas o protocolo. Passe o mouse sobre uma forma ou linha para ver as tecnologias e os detalhes acima da barra inferior.",
         "connectionAnimations": "Animações das conexões",
         "animateHighlighted": "Animar conexões e sinais dos cabos 3D",
         "readOnlyMode": "Modo somente leitura",

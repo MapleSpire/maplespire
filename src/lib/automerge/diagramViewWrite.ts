@@ -46,6 +46,7 @@ export const DIAGRAM_VIEW_FIELDS = [
   'skinId',
   'connectionHighlightStyle',
   'connectionAnimationsEnabled',
+  'detailsOnHover',
   'defaultConnectionShape',
   // NOT `objectScopes`: the per-diagram internal/external overrides are
   // denormalised into the registry meta (`buildMeta`) so model-wide pages can

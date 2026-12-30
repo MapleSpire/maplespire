@@ -357,6 +357,7 @@ export const DIAGRAM_DOC_SCHEMA = structOf<DiagramDoc>({
   domainId: EXACT,
   connectionHighlightStyle: EXACT,
   connectionAnimationsEnabled: EXACT,
+  detailsOnHover: EXACT,
   defaultConnectionShape: EXACT,
   readonly: EXACT,
   skinId: EXACT,

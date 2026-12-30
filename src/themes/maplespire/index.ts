@@ -19,14 +19,15 @@ import { stoneLight } from '../stoneLight'
 
 function header(w: number, h: number): CardHeader | undefined {
   if (w < 130 || h < 96) return undefined
-  const pad = Math.round(Math.min(h * 0.112, w * 0.095, 22))
-  const side = Math.round(Math.min(h * 0.273, w * 0.23, 52))
+  const pad = Math.round(Math.min(h * (h < 116 ? 0.112 : 0.118), w * 0.095, 22))
+  const side = Math.round(Math.min(h * (h < 116 ? 0.273 : 0.282), w * 0.23, 52))
   const titleTop = pad + side + Math.round(Math.min(h * 0.08, 16))
-  const separator = Math.min(Math.round(h * 0.705), titleTop + 38)
+  const separator = h * 0.723
   return { pad, side, titleTop, separator, descriptionTop: separator + Math.min(11, Math.round(h * 0.058)) }
 }
 
 const artwork: CardIllustration = {
+  kind: 'maplespire',
   light: {
     bg: '#e7e6e2',
     grid: '#c6c1b8',
@@ -34,7 +35,7 @@ const artwork: CardIllustration = {
     label: '#3a362f',
     paper: '#ffffff',
     group: '#3a362f',
-    accent: '#b85e26',
+    accent: '#c06a2c',
     signal: '#d97a3d',
   },
   dark: {
@@ -57,7 +58,7 @@ const artwork: CardIllustration = {
     const scale = (mini ? h * 0.72 : Math.min(w * 0.136, h * 0.255)) / 136
     for (const right of mini ? [false] : [false, true]) {
       c.save()
-      c.translate(w * (mini ? 0.5 : right ? 0.953 : 0.047), h * (mini ? 0.5 : right ? 0.68 : 0.32))
+      c.translate(w * (mini ? 0.5 : right ? 0.982 : 0.018), h * (mini ? 0.5 : right ? 0.68 : 0.32))
       c.scale(scale, scale)
       c.translate(-128, -130)
       c.globalAlpha = mini ? 1 : dark ? 0.095 : 0.074
@@ -67,11 +68,11 @@ const artwork: CardIllustration = {
     }
   },
   icon(c, id, x, y, s, _dark, ink) {
-    symbol(c, id, x, y, s, ink)
+    symbol(c, id, x, y, s, ink, false, 1.8)
   },
   face(id, dark) {
     const hot = id === 'api'
-    const sub = hot ? '#e0dbd2' : dark ? '#c2bcb2' : '#56524c'
+    const sub = hot ? '#e0dbd2' : dark ? '#b4afa7' : '#56524c'
     return {
       text: hot ? '#ffffff' : dark ? '#f2f0ec' : '#1e1d1b',
       sub,
@@ -88,12 +89,12 @@ const artwork: CardIllustration = {
     if (!layout) return
     const { pad, side, separator } = layout
     const tile = hot ? '#503322' : id === 'sql' ? (dark ? '#322e2a' : '#f1efeb') : dark ? '#34251a' : '#fbf1e8'
-    box(c, pad, pad, side, side, 9, tile)
+    box(c, pad, pad, side, side, 10, tile)
     line(c, [pad, separator, w - pad, separator], hot ? '#50473d' : dark ? '#3b362f' : '#eceae6', 1)
   },
   group(c, a, dark, p) {
     const { w, h } = a.geom
-    const fill = a.customColors ? a.fill : dark ? '#2a2724aa' : '#f7f5f2bb'
+    const fill = a.customColors ? a.fill : dark ? '#2a2724aa' : '#f7f5f2aa'
     const stroke = a.state.selected ? p.accent : a.customColors ? a.stroke : dark ? '#484239' : '#cec9bf'
     c.globalAlpha = a.fillAlpha
     box(c, 0, 0, w, h, 17, fill)

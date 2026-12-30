@@ -13,6 +13,8 @@
 // GNU Affero General Public License for more details.
 
 import { defineTheme } from '../../plugins/sdk/contract'
+import { glyphFor } from '../illustration'
+import { box, grad, oval, paint, shadow, type Ctx } from '../ink'
 import { c4Skin } from './light'
 import { buildRoundRectPath, buildCylinderPath, strokeStoreLid, storeCapRy } from '../../canvas/engine/objectBox'
 import {
@@ -70,6 +72,31 @@ const RING = 3 // selected ring width (px), sitting just outside the border
 const RING_ALPHA = 0.3
 const DASH = [7, 5] // C4 boundary dash
 
+/** A plate and its lid share the same outline, including when the API is highlighted. */
+function blueprintCard(c: Ctx, w: number, h: number, store: boolean, api: boolean, dark: boolean, fast: boolean) {
+  const face = grad(c, 0, h, api ? '#145a9f' : '#2580d2', api ? '#084688' : '#126cbb')
+  const edge = dark ? '#88d7ff' : '#074380'
+  if (!fast) shadow(c, dark ? '#00112d77' : '#06437a30', 8, 5)
+  if (store) {
+    const cx = w / 2
+    const lid = Math.min(14, h / 7)
+    const body = new Path2D()
+    body.moveTo(0, lid)
+    body.ellipse(cx, lid, cx, lid, 0, Math.PI, 2 * Math.PI)
+    body.lineTo(w, h - lid)
+    body.ellipse(cx, h - lid, cx, lid, 0, 0, Math.PI)
+    body.closePath()
+    paint(c, body, face, edge, 1.5)
+    shadow(c)
+    oval(c, cx, lid, cx, lid, '#62abe9', edge, 1.45)
+    oval(c, cx, lid, cx - 4, lid - 4, null, '#ffffff44', 1)
+  } else {
+    box(c, 0, 0, w, h, 8, face, edge, 1.45)
+    shadow(c)
+    box(c, 2, 2, w - 4, h - 4, 6, null, '#ffffff39', 1.1)
+  }
+}
+
 export const c4Theme = defineTheme({
   meta: { id: c4Skin.id, name: c4Skin.name, version: '1.0.0', trust: 'official' },
 
@@ -80,6 +107,21 @@ export const c4Theme = defineTheme({
       const { geom, fill, type, state } = args
       const { x, y, w, h, cornerRadius: r } = geom
       const isStore = type === 'store'
+      if (args.ctx.illustration && !args.textBox && !state.external && (type === 'app' || isStore)) {
+        const dark = args.ctx.illustration === 'dark'
+        cd.save()
+        cd.translate(x, y)
+        cd.lineJoin = cd.lineCap = 'round'
+        shadow(cd)
+        if (state.hovered || state.selected || state.connectedToHover) {
+          const ink = dark ? '#6ee7ff' : '#095292'
+          const d = state.hovered ? 9 : state.selected ? 6 : 3
+          box(cd, -d, -d, w + 2 * d, h + 2 * d + 3, 10, ink + '33', ink, 2)
+        }
+        blueprintCard(cd, w, h, isStore, glyphFor(args) === 'api', dark, args.ctx.fastMode)
+        cd.restore()
+        return
+      }
       const person: PersonGeometry | null =
         type === 'actor' && args.ctx.style.actorShape === 'person' ? personGeometry(x, y, w, h) : null
       const cap = isStore ? storeCapRy(w, h) : 0
@@ -179,6 +221,25 @@ export const c4Theme = defineTheme({
       const { x, y, w, h } = args.geom
       const r = Math.min(args.geom.cornerRadius, 8)
       const selected = args.state.selected
+      if (args.ctx.illustration && !args.customColors) {
+        const dark = args.ctx.illustration === 'dark'
+        const ink = args.stroke
+        cd.save()
+        cd.translate(x, y)
+        cd.lineJoin = cd.lineCap = 'round'
+        cd.globalAlpha = args.fillAlpha
+        box(cd, 0, 0, w, h, 5, dark ? '#29395763' : '#fbfdff88')
+        cd.globalAlpha = 1
+        cd.setLineDash([9, 5])
+        box(cd, 0, 0, w, h, 5, null, selected ? ink : ink + 'bb', (args.strokeWidth || 1.5) + (selected ? 1 : 0))
+        cd.setLineDash([])
+        for (const dx of [0, w]) {
+          for (const dy of [0, h]) box(cd, dx - 2.7, dy - 2.7, 5.4, 5.4, 0, dark ? '#102d58' : '#f4fbff', ink, 1.2)
+        }
+        cd.restore()
+        buildRoundRectPath(cd, x, y, w, h, 5)
+        return
+      }
       if (args.isParentWrapper) {
         buildRoundRectPath(cd, x, y, w, h, r)
         cd.fillStyle = args.fill

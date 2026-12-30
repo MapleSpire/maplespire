@@ -43,7 +43,7 @@ import {
   type LayoutSolution,
 } from './graph'
 import { type EdgeGeom, type LayoutMetrics, type Rect } from './metrics'
-import { better, hardViolations, passesGates } from './solution'
+import { better, hardViolations, layoutLabels, passesGates } from './solution'
 import { strategiesFor } from './elk/elkConfig'
 import { layoutDiagramElk } from './elk/elkLayout'
 import { layoutWorkerPool } from './layoutRunner'
@@ -86,8 +86,7 @@ export function layoutDiagram(diagram: Diagram, ctx: LayoutContext, direction: D
   // band extends past its members, so bounds come from the full pre-layouts).
   const zoneOf = new Map(nodes.map((n) => [n.id, n.groupId ?? '__root']))
   snapAlignBoxes(objectBoxes, (id) => zoneOf.get(id) ?? '__root')
-  const labelById = new Map<string, string>()
-  for (const c of ctx.connections) if (c.label) labelById.set(c.id, c.label)
+  const labelById = layoutLabels(diagram, ctx.connections)
   const labelRoom = makeRoomForLabels(objectBoxes, edges, labelById)
   if (isolated.length > 0) {
     const pre = groupAndObjectLayouts(diagram, ctx, objectBoxes)
@@ -324,9 +323,11 @@ export async function optimizeDiagram(
   ctx: LayoutContext,
   hint?: Direction,
   opts?: CanvasSpace,
-): Promise<Pick<LayoutSolution, 'layouts' | 'connPatches'> & { solution: LayoutSolution }> {
-  const solution = await bestLayout(diagram, ctx, hint)
-  return { ...inSpace(solution, diagram, opts), solution }
+): Promise<Pick<LayoutSolution, 'layouts' | 'connPatches'> & { input: Diagram; solution: LayoutSolution }> {
+  // The board draws full labels. Give the search the same input as the quick pass.
+  const input = opts?.space === '3d' && diagram.detailsOnHover ? { ...diagram, detailsOnHover: false } : diagram
+  const solution = await bestLayout(input, ctx, hint)
+  return { ...inSpace(solution, input, opts), input, solution }
 }
 
 /** What to write for a solution: `space: '3d'` applies the board profile (vertical
@@ -364,10 +365,9 @@ export function measureDiagram(
   }
   const rects: Rect[] = [...objectBoxes].map(([id, b]) => ({ id, ...b }))
 
-  const labelById = new Map<string, string>()
+  const labelById = layoutLabels(diagram, ctx.connections)
   const keyById = new Map<string, string>()
   for (const c of ctx.connections) {
-    if (c.label) labelById.set(c.id, c.label)
     keyById.set(c.id, connectionRouteKey(c))
   }
 

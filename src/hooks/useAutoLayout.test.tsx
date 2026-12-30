@@ -60,7 +60,7 @@ describe('useAutoLayout', () => {
     act(() => { run = result.current.autoLayout() })
     await waitFor(() => expect(optimizeDiagram).toHaveBeenCalledOnce())
     act(() => useModelStore.setState({ currentDiagramId: 'B' }))
-    resolveLayout({ layouts: {}, connPatches: {}, solution: {} as LayoutSolution })
+    resolveLayout({ layouts: {}, connPatches: {}, input: diagram('A'), solution: {} as LayoutSolution })
     await act(async () => { await run })
 
     expect(applyDiagramLayout).not.toHaveBeenCalled()

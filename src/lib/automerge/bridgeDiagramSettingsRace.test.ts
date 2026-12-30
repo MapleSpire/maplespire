@@ -234,6 +234,7 @@ const EDITS: Array<{ field: string; run: () => void; want: unknown }> = [
   { field: 'sceneDecor cleared', run: () => store().setDiagramSceneDecor('dg-1', null), want: undefined },
   { field: 'connectionHighlightStyle', run: () => edit({ connectionHighlightStyle: 'dash' }), want: 'dash' },
   { field: 'connectionAnimationsEnabled', run: () => edit({ connectionAnimationsEnabled: false }), want: false },
+  { field: 'detailsOnHover', run: () => edit({ detailsOnHover: true }), want: true },
   { field: 'defaultConnectionShape', run: () => edit({ defaultConnectionShape: 'straight' }), want: 'straight' },
   { field: 'readonly', run: () => edit({ readonly: true }), want: true },
   { field: 'name', run: () => edit({ name: 'New name' }), want: 'New name' },

@@ -62,6 +62,7 @@ export function toShareDiagram(dg: Diagram): ShareDiagram {
   if (dg.skinId !== undefined) sd.skinId = dg.skinId
   if (dg.connectionHighlightStyle !== undefined) sd.connectionHighlightStyle = dg.connectionHighlightStyle
   if (dg.connectionAnimationsEnabled !== undefined) sd.connectionAnimationsEnabled = dg.connectionAnimationsEnabled
+  if (dg.detailsOnHover !== undefined) sd.detailsOnHover = dg.detailsOnHover
   if (dg.defaultConnectionShape !== undefined) sd.defaultConnectionShape = dg.defaultConnectionShape
   // The 3D board layer rides so the viewer's 3D toggle shows the author's
   // perfected arrangement (the lines' `*3d` routing rides in `lowerRouting`).

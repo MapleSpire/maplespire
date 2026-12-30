@@ -125,7 +125,7 @@ export function offsetSegments(segments: readonly StrokeSegment[], distance: num
   })
 }
 
-function pointAt(s: StrokeSegment, t: number): { x: number; y: number } {
+export function pointAt(s: StrokeSegment, t: number): { x: number; y: number } {
   const u = 1 - t
   const a = u * u * u
   const b = 3 * u * u * t

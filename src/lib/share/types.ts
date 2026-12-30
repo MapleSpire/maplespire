@@ -36,6 +36,7 @@ export interface ShareDiagram {
   skinId?: string
   connectionHighlightStyle?: Diagram['connectionHighlightStyle']
   connectionAnimationsEnabled?: boolean
+  detailsOnHover?: boolean
   defaultConnectionShape?: Diagram['defaultConnectionShape']
   objectIds: string[]
   connectionIds: string[]

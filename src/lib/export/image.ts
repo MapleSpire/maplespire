@@ -15,9 +15,10 @@
 import { pathBounds } from '../../canvas/connectionStroke'
 import { CanvasEngine } from '../../canvas/engine/CanvasEngine'
 import { useSkinStore } from '../../stores/skinStore'
+import { connectionProtocol } from '../diagrams/diagramDetails'
 import type { C4Object, Connection, Diagram, Flow, Group, Tag } from '../../types'
 import type { SkinConfig } from '../../skins/types'
-import type { ExportBundle, ImageTheme } from './types'
+import type { DiagramDisplayMode, ExportBundle, ImageTheme } from './types'
 import { exportIconHrefs, renderExportSvg, type SvgScene } from './svg'
 import { buildLegendModel, drawLegendCanvas, legendSize, renderLegendSvg, type LegendModel } from './legend'
 import type { PdfImage } from './pdf'
@@ -60,6 +61,7 @@ const NOOP_CALLBACKS = {
 
 interface DiagramScene {
   diagram: Diagram
+  compact: boolean
   objects: C4Object[]
   connections: Connection[]
   groups: Group[]
@@ -67,9 +69,18 @@ interface DiagramScene {
   tags: Tag[]
 }
 
+interface DiagramImageOptions {
+  embedLegend?: boolean
+  displayMode?: DiagramDisplayMode
+}
+
+export function diagramDisplayMode(diagram: Diagram): DiagramDisplayMode {
+  return diagram.detailsOnHover === true ? 'compact' : 'detailed'
+}
+
 /** Apply a diagram's composition + per-diagram layouts onto the bundle's
  * entities — the same projection CanvasView/ViewerCanvas feed the engine. */
-export function sceneFromBundle(bundle: ExportBundle, diagramId: string): DiagramScene | null {
+export function sceneFromBundle(bundle: ExportBundle, diagramId: string, displayMode?: DiagramDisplayMode): DiagramScene | null {
   const diagram = bundle.diagrams.find((d) => d.id === diagramId)
   if (!diagram) return null
   const objectIds = new Set(diagram.objectIds)
@@ -91,6 +102,7 @@ export function sceneFromBundle(bundle: ExportBundle, diagramId: string): Diagra
     })
   return {
     diagram,
+    compact: (displayMode ?? diagramDisplayMode(diagram)) === 'compact',
     objects,
     connections: bundle.connections
       .filter((c) => connectionIds.has(c.id))
@@ -142,7 +154,7 @@ async function withExportEngine<T>(
     engine.setReadonly(true)
     engine.setShowGrid(false)
     engine.setConnectionAnimationsEnabled(false)
-    engine.setData(scene.objects, scene.connections, scene.groups, scene.flows, scene.tags)
+    engine.setData(scene.objects, scene.connections, scene.groups, scene.flows, scene.tags, undefined, scene.compact)
     return await run(engine, canvas)
   } finally {
     engine.destroy()
@@ -151,14 +163,32 @@ async function withExportEngine<T>(
 
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 
+/** The first paint can start loading a face used only by this diagram.
+ * Let the engine remeasure it and request the final icons before capture. */
+async function prepareRaster(engine: CanvasEngine, scene: DiagramScene, scale: number, maxEdge: number) {
+  const pad = 48
+  const bounds = contentBounds(engine, scene)
+  const cssW = Math.max(1, Math.round(bounds.width + pad * 2))
+  const cssH = Math.max(1, Math.round(bounds.height + pad * 2))
+  const ratio = Math.min(scale, maxEdge / cssW, maxEdge / cssH)
+  engine.setPixelRatio(ratio)
+  engine.resize(cssW, cssH)
+  engine.focusOnBounds(bounds, pad)
+  await nextFrame()
+  await document.fonts?.ready
+  await engine.whenIconsSettled()
+  await nextFrame()
+  return { cssW, cssH, ratio }
+}
+
 /** The current diagram as a themed, product-styled standalone SVG. */
 export async function renderDiagramSvgText(
   bundle: ExportBundle,
   diagramId: string,
   theme: ImageTheme,
-  opts?: { embedLegend?: boolean },
+  opts?: DiagramImageOptions,
 ): Promise<string> {
-  const scene = sceneFromBundle(bundle, diagramId)
+  const scene = sceneFromBundle(bundle, diagramId, opts?.displayMode)
   if (!scene) throw new Error(i18n.t('exportEngine.errors.noDiagramToExport'))
   const skin = resolveExportSkin(scene, theme)
   const icons = await exportIconHrefs(scene.objects, theme)
@@ -166,7 +196,9 @@ export async function renderDiagramSvgText(
     const svgScene: SvgScene = {
       diagramName: scene.diagram.name,
       objects: scene.objects,
-      connections: scene.connections,
+      connections: scene.compact
+        ? scene.connections.map(c => ({ ...c, label: connectionProtocol(c) }))
+        : scene.connections,
       groups: scene.groups
         .map((g) => ({ group: g, bounds: engine.getGroupBounds(g)! }))
         .filter((g) => g.bounds),
@@ -174,6 +206,7 @@ export async function renderDiagramSvgText(
       skin,
     }
     return renderExportSvg(svgScene, {
+      compact: scene.compact,
       legend: opts?.embedLegend ? buildLegendModel(scene) : null,
       theme,
       icons,
@@ -235,25 +268,16 @@ const MAX_RASTER_EDGE = 8192
  * RGB when CompressionStream exists (all modern browsers), JPEG fallback
  * otherwise. Returns null when the diagram doesn't exist.
  */
-export async function renderDiagramPdfImage(bundle: ExportBundle, diagramId: string): Promise<PdfImage | null> {
-  const scene = sceneFromBundle(bundle, diagramId)
+export async function renderDiagramPdfImage(
+  bundle: ExportBundle, diagramId: string, displayMode?: DiagramDisplayMode,
+): Promise<PdfImage | null> {
+  const scene = sceneFromBundle(bundle, diagramId, displayMode)
   if (!scene) return null
   const skin = resolveExportSkin(scene, 'light')
   return withExportEngine(scene, skin, 'light', async (engine, canvas) => {
-    const pad = 48
-    const bounds = contentBounds(engine, scene)
-    const cssW = Math.max(1, Math.round(bounds.width + pad * 2))
-    const cssH = Math.max(1, Math.round(bounds.height + pad * 2))
     // 4096 edge cap: at raw-RGB embedding sizes, anything bigger bloats the PDF
     // for no visible gain once scaled to the page column.
-    const ratio = Math.min(2, 4096 / cssW, 4096 / cssH)
-    engine.setPixelRatio(ratio)
-    engine.resize(cssW, cssH)
-    engine.focusOnBounds(bounds, pad)
-    if (typeof document !== 'undefined' && document.fonts?.ready) await document.fonts.ready
-    await nextFrame()
-    await engine.whenIconsSettled()
-    await nextFrame()
+    await prepareRaster(engine, scene, 2, 4096)
 
     if (typeof CompressionStream !== 'undefined') {
       const ctx = canvas.getContext('2d')!
@@ -295,29 +319,14 @@ export async function renderDiagramPngBlob(
   diagramId: string,
   theme: ImageTheme,
   scale: number,
-  opts?: { embedLegend?: boolean },
+  opts?: DiagramImageOptions,
 ): Promise<Blob> {
-  const scene = sceneFromBundle(bundle, diagramId)
+  const scene = sceneFromBundle(bundle, diagramId, opts?.displayMode)
   if (!scene) throw new Error(i18n.t('exportEngine.errors.noDiagramToExport'))
   const skin = resolveExportSkin(scene, theme)
   const legend: LegendModel | null = opts?.embedLegend ? buildLegendModel(scene) : null
   return withExportEngine(scene, skin, theme, async (engine, canvas) => {
-    const pad = 48
-    const bounds = contentBounds(engine, scene)
-    const cssW = Math.max(1, Math.round(bounds.width + pad * 2))
-    const cssH = Math.max(1, Math.round(bounds.height + pad * 2))
-    const ratio = Math.min(scale, MAX_RASTER_EDGE / cssW, MAX_RASTER_EDGE / cssH)
-    engine.setPixelRatio(ratio)
-    engine.resize(cssW, cssH)
-    // Canvas sized to bounds + 2·pad with the same focus padding → viewport scale
-    // is exactly 1, so the raster density is purely the pixel ratio.
-    engine.focusOnBounds(bounds, pad)
-    if (typeof document !== 'undefined' && document.fonts?.ready) {
-      await document.fonts.ready
-    }
-    await nextFrame()
-    await engine.whenIconsSettled()
-    await nextFrame()
+    const { cssW, cssH, ratio } = await prepareRaster(engine, scene, scale, MAX_RASTER_EDGE)
 
     let out: HTMLCanvasElement = canvas
     if (legend && legend.entries.length) {

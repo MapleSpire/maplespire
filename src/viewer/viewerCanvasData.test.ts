@@ -73,6 +73,10 @@ describe('feedViewerEngine', () => {
       [],
       [],
       [],
+      undefined,
+      false,
     )
+    feedViewerEngine(renderer, { ...diagram, detailsOnHover: true }, snapshot)
+    expect(renderer.setData).toHaveBeenLastCalledWith(expect.any(Array), [], [], [], [], undefined, true)
   })
 })

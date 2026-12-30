@@ -3383,6 +3383,26 @@ function DiagramSettingsPanel() {
           </div>
         </div>
 
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <label htmlFor="diagram-details-on-hover" className="text-[13px] font-medium text-fg">
+              {t('layoutNav.rightSidebar.diagramSettings.detailsOnHover')}
+            </label>
+            <p id="diagram-details-hint" className="text-[11px] text-fg-subtle">
+              {t('layoutNav.rightSidebar.diagramSettings.detailsOnHoverHint')}
+            </p>
+          </div>
+          <Switch
+            id="diagram-details-on-hover"
+            data-testid="diagram-details-on-hover"
+            aria-describedby="diagram-details-hint"
+            className="shrink-0"
+            checked={currentDiagram?.detailsOnHover === true}
+            disabled={!currentDiagram || workspaceReadOnly || readonly || settingsLocked}
+            onCheckedChange={(detailsOnHover) => currentDiagram && updateDiagram(currentDiagram.id, { detailsOnHover })}
+          />
+        </div>
+
         {/* Read-only Mode Toggle */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">

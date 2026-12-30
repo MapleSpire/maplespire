@@ -95,7 +95,7 @@ const TECHNOLOGY_SHAPE_TYPES = new Set<TechnologyShapeType>([
  * fails it would be written to the model and crash every renderer reading it. */
 export function validatedTechnologyUsages(
   value: unknown,
-  entityKind: 'Object' | 'Group',
+  entityKind: 'Object' | 'Group' | 'Connection',
   entityId: string,
 ): Record<string, TechnologyUsage> | undefined {
   if (value === undefined) return undefined
@@ -119,6 +119,19 @@ export function validatedTechnologyUsages(
     }
   }
   return usages as Record<string, TechnologyUsage>
+}
+
+function validateDiagramText(raw: Record<string, unknown>, kind: 'Object' | 'Connection' | 'Group') {
+  const order = raw.technologyUsageOrder
+  if (order !== undefined && (!Array.isArray(order) || order.some(id => typeof id !== 'string'))) {
+    throw new Error(`${kind} "${raw.id}" has invalid technologyUsageOrder — expected a list of ids.`)
+  }
+  const fields = kind === 'Connection' ? ['label', 'description'] : ['shortDescription', 'description']
+  for (const key of fields) {
+    if (raw[key] !== undefined && typeof raw[key] !== 'string') {
+      throw new Error(`${kind} "${raw.id}" has invalid ${key} — expected text.`)
+    }
+  }
 }
 
 function validatedTagAssignments(
@@ -236,6 +249,7 @@ export function parseMapleSpireJson(text: string): MapleSpireExport {
     .map((o): C4Object => {
       const type: C4Type = C4_TYPES.includes(o.type as C4Type) ? (o.type as C4Type) : 'app'
       const technologyUsages = validatedTechnologyUsages(o.technologyUsages, 'Object', o.id as string)
+      validateDiagramText(o, 'Object')
       const tagFields = validatedTagAssignments(o, 'Object', o.id as string)
       return {
         ...(o as unknown as Partial<C4Object>),
@@ -254,7 +268,11 @@ export function parseMapleSpireJson(text: string): MapleSpireExport {
 
   const connections = asArray<Partial<Connection>>(doc.connections)
     .filter((c) => c && typeof c.id === 'string' && typeof c.fromId === 'string' && typeof c.toId === 'string')
-    .map((c): Connection => ({ ...c, id: c.id!, fromId: c.fromId!, toId: c.toId!, type: c.type ?? 'solid' }))
+    .map((c): Connection => {
+      validatedTechnologyUsages(c.technologyUsages, 'Connection', c.id!)
+      validateDiagramText(c, 'Connection')
+      return { ...c, id: c.id!, fromId: c.fromId!, toId: c.toId!, type: c.type ?? 'solid' }
+    })
 
   const diagrams = asArray<Partial<Diagram>>(doc.diagrams)
     .filter((d) => d && typeof d.id === 'string' && typeof d.name === 'string')
@@ -270,6 +288,7 @@ export function parseMapleSpireJson(text: string): MapleSpireExport {
         connectionIds: asArray<string>(d.connectionIds),
         groupIds: asArray<string>(d.groupIds),
       }
+      if (typeof dg.detailsOnHover !== 'boolean') delete dg.detailsOnHover
       // Imported decor is untrusted — sanitize or strip entirely (never keep
       // a key holding undefined: Automerge rejects undefined values).
       const sceneDecor = sanitizeSceneDecor(d.sceneDecor)
@@ -297,6 +316,7 @@ export function parseMapleSpireJson(text: string): MapleSpireExport {
     .filter((group) => group && typeof group.id === 'string')
     .map((group): Group => {
       const technologyUsages = validatedTechnologyUsages(group.technologyUsages, 'Group', group.id as string)
+      validateDiagramText(group, 'Group')
       const tagFields = validatedTagAssignments(group, 'Group', group.id as string)
       return {
         ...(group as unknown as Partial<Group>),

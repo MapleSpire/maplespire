@@ -112,6 +112,8 @@ export interface RenderContext {
   /** Animation values sampled once this frame from the active theme's animate(). */
   readonly anim: AnimBag
   readonly style: ResolvedRenderStyle
+  /** Set only for a registered illustration on a path-capable 2D canvas. */
+  readonly illustration?: 'light' | 'dark'
   worldToScreen(p: XY): XY
   screenToWorld(p: XY): XY
   /** Engine-canonical seeded PRNG (cyrb128+sfc32). Same algorithm everywhere. */
@@ -130,6 +132,8 @@ export interface ObjectArgs {
   geom: ObjectGeom
   /** Where the title and the description will be drawn: keep strong decoration out of it. */
   textBox?: { x: number; y: number; w: number; h: number }
+  /** Optional built-in icon to paint with the plate, in card-local coordinates. */
+  plateIcon?: { x: number; y: number; size: number }
   state: ObjectState
   fill: string
   stroke: string

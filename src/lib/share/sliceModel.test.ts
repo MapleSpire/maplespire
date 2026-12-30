@@ -52,6 +52,7 @@ describe('toShareDiagram', () => {
       groupIds: ['g1'],
       layouts: { o1: { position: { x: 1, y: 2 }, size: { width: 3, height: 4 } } },
       skinId: 'sk',
+      detailsOnHover: true,
       parentObjectId: 'p1',
       // must NOT appear in a public snapshot:
       description: 'internal notes',
@@ -61,6 +62,8 @@ describe('toShareDiagram', () => {
     const sd = toShareDiagram(diagram)
     expect(sd).toMatchObject({ id: 'd1', name: 'D1', type: 'context', skinId: 'sk', parentObjectId: 'p1' })
     expect(sd.layouts).toEqual(diagram.layouts)
+    expect(sd.detailsOnHover).toBe(true)
+    expect(toShareDiagram({ ...diagram, detailsOnHover: false }).detailsOnHover).toBe(false)
     expect(sd).not.toHaveProperty('description')
     expect(sd).not.toHaveProperty('domainId')
     expect(sd).not.toHaveProperty('readonly')
@@ -69,6 +72,7 @@ describe('toShareDiagram', () => {
   it('omits absent optional fields (no undefined values emitted)', () => {
     const sd = toShareDiagram(dg('d', [], [], []) as Diagram)
     expect(sd).not.toHaveProperty('skinId')
+    expect(sd).not.toHaveProperty('detailsOnHover')
     expect(sd).not.toHaveProperty('parentObjectId')
     expect(Object.values(sd)).not.toContain(undefined)
   })

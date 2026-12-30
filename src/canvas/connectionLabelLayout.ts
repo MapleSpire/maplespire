@@ -66,6 +66,11 @@ export interface LabelSize {
   height: number
 }
 
+/** Layout workers reserve the wider of the two paddings, independently of the active skin. */
+export function protocolSize(label: string, pixel = false): LabelSize {
+  return { lines: [label], width: Array.from(label).length * 9 + (pixel ? 18 : 20), height: 25 }
+}
+
 /** `t` along the path, `offset` along its normal (the tangent turned 90°). */
 export interface LabelSpot { t: number; offset: number }
 

@@ -97,6 +97,7 @@ function enamel(c: Ctx, id: Picture, x: number, y: number, s: number) {
 }
 
 export const artwork: CardIllustration = {
+  kind: 'studio',
   light: {
     bg: '#f4f3ef',
     grid: '#d6d3d0',
@@ -104,7 +105,7 @@ export const artwork: CardIllustration = {
     label: '#464b5f',
     paper: '#ffffff',
     group: '#414453',
-    accent: '#b74212',
+    accent: '#d8541f',
     signal: '#fb722e',
   },
   dark: {
@@ -124,6 +125,7 @@ export const artwork: CardIllustration = {
   scene: studio,
   labelRadius: 13,
   icon: enamel,
+  plateIcon: (w, h) => ({ x: w / 2, y: h * 0.31, size: Math.min(w * 0.46, h * 0.405, 92) }),
   face(id, dark) {
     const hot = id === 'api'
     return {
@@ -134,9 +136,9 @@ export const artwork: CardIllustration = {
   },
   plate(c, id, w, h, dark, fast) {
     const hot = id === 'api',
-      r = Math.min(20, w * 0.103, h * 0.153)
+      r = Math.min(21, w * 0.11, h * 0.16)
     const fill = hot
-      ? grad(c, 0, h, '#ff9555', '#c94917', '#ad360e')
+      ? grad(c, 0, h, '#ff9455', '#f7723a', '#e45725')
       : dark
         ? grad(c, 0, h, '#393c47', '#292a33')
         : grad(c, 0, h, '#ffffff', '#fcfbf8')
@@ -155,16 +157,14 @@ export const artwork: CardIllustration = {
         ? null
         : a.customColors
           ? a.fill
-          : a.isParentWrapper
-            ? p.paper
-            : dark
-              ? '#29395778'
-              : '#fbfdff99'
+          : dark
+            ? '#29395763'
+            : '#fbfdff88'
     const width = (a.strokeWidth || 1.5) + (a.state.selected ? 1 : 0)
     c.globalAlpha = a.fillAlpha
-    box(c, 0, 0, w, h, 21, fill)
-    c.globalAlpha = a.customColors || a.state.selected ? 1 : 0.58
+    box(c, 0, 0, w, h, 23, fill)
+    c.globalAlpha = 1
     c.setLineDash([5, 5])
-    box(c, 0, 0, w, h, 21, null, stroke, width)
+    box(c, 0, 0, w, h, 23, null, a.customColors || a.state.selected ? stroke : stroke + '7e', width)
   },
 }

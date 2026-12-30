@@ -67,7 +67,7 @@ export function runChain(
   let best: LayoutSolution | null = null
   for (const [gapX, gapY] of SPREADS) {
     const objectBoxes = spread(gapX, gapY)
-    const placed = completeBoxes(ctx, nesting, isolated, edges, objectBoxes)
+    const placed = completeBoxes(diagram, ctx, nesting, isolated, edges, objectBoxes)
     const drawn = routeAndScore(diagram, ctx, edges, objectBoxes, placed, `search-${options.seed}-${gapX}x${gapY}`)
     if (withinBounds(diagram, ctx, drawn, bounds)) best = best ? better(best, drawn) : drawn
   }

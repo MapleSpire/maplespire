@@ -16,6 +16,7 @@ import { symbol, type Illustration } from '../illustration'
 import { blueprint } from './scene'
 
 export const artwork: Illustration = {
+  kind: 'c4',
   light: {
     bg: '#eff8ff',
     grid: '#c2dcf3',
@@ -42,6 +43,6 @@ export const artwork: Illustration = {
   radius: 8,
   scene: blueprint,
   icon(c, id, x, y, s, _dark, ink) {
-    symbol(c, id, x, y, s, ink)
+    symbol(c, id, x, y, s, ink, false, 1.74)
   },
 }

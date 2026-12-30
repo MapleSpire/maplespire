@@ -18,7 +18,7 @@ type Json = Record<string, unknown>
 
 const FIRST_PAINT_FIELDS = [
   'id', 'name', 'type', 'docUrl', 'objectIds', 'connectionIds', 'groupIds',
-  'parentObjectId', 'domainId', 'connectionHighlightStyle', 'connectionAnimationsEnabled',
+  'parentObjectId', 'domainId', 'connectionHighlightStyle', 'connectionAnimationsEnabled', 'detailsOnHover',
   'defaultConnectionShape', 'readonly', 'skinId', 'layouts', 'layouts3d', 'lowerRouting', 'sceneDecor',
 ] as const
 

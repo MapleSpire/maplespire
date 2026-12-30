@@ -26,6 +26,7 @@ import type { SkinConfig } from '../skins/types'
 import type { SelectedItem } from '../types'
 import type { Scene3D } from '../canvas3d'
 import type { CanvasViewMode, CanvasCameraPreset } from '../stores/uiStore'
+import { DiagramHoverCard, type DetailReceiver } from '../components/diagram/DiagramHoverCard'
 import { feedViewerEngine } from './viewerCanvasData'
 
 const noop = () => {}
@@ -218,6 +219,7 @@ export function ViewerCanvas({
   const [selected, setSelected] = useState<SelectedItem[]>([])
   const onSelectRef = useRef(onSelect)
   const onZoomChangeRef = useRef(onZoomChange)
+  const detailReceiver = useRef<DetailReceiver>(null)
   // Read through a ref: a panel toggle changes the insets only for the NEXT
   // fit, and must not re-run the feed effect (which would re-fit the view).
   const fitInsetsRef = useRef(fitInsets)
@@ -246,6 +248,7 @@ export function ViewerCanvas({
     const engine = new CanvasEngine(
       canvas,
       {
+        onDetail: detail => detailReceiver.current?.(detail),
         onObjectSelect: (id) => select(id ? { id, type: 'object' } : null),
         onGroupSelect: (id) => select(id ? { id, type: 'group' } : null),
         onConnectionSelect: (id) => select(id ? { id, type: 'connection' } : null),
@@ -320,6 +323,7 @@ export function ViewerCanvas({
 
   return (
     <div data-testid="viewer-canvas-2d" className="relative h-full w-full overflow-hidden bg-app">
+      {view === '2d' && sd?.detailsOnHover === true && <DiagramHoverCard key={sd.id} receiver={detailReceiver} />}
       <canvas ref={canvasRef} dir="ltr" className={view === '3d' ? 'invisible block h-full w-full' : 'block h-full w-full'} />
       {view === '3d' && sd && resolvedSkin && (
         <Viewer3DOverlay

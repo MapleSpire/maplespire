@@ -90,6 +90,7 @@ function hand(c: Ctx, id: Picture, x: number, y: number, s: number, dark: boolea
 }
 
 export const artwork: CardIllustration = {
+  kind: 'graffiti',
   light: {
     bg: '#fff5df',
     grid: '#ecd7b3',
@@ -123,7 +124,7 @@ export const artwork: CardIllustration = {
     const text = dark && !hot ? '#fce8bf' : '#382620'
     return { text, sub: hot ? text : dark ? '#ffca91' : '#634531', accent: dark ? '#ffc473' : '#b83f14' }
   },
-  plate(c, id, w, h, dark, fast) {
+  plate(c, id, w, h, dark, fast, name) {
     const hot = id === 'api',
       cx = w / 2
     const pen = dark && !hot ? '#fce8bf' : '#382620'
@@ -133,7 +134,7 @@ export const artwork: CardIllustration = {
     if (!fast) shadow(c, '#3b241f44', 10, 8, 3)
     paint(c, inkBox(5, 6, w, h, 9), back, '#312323', 2.2)
     shadow(c)
-    const rng = random(id.length)
+    const rng = random((name ?? id).length)
     for (let j = 10; j < w - 1; j += 4 + rng() * 2) line(c, [j, h + 6, j + 9, h - 4], dark ? '#df945399' : '#462521', 1)
     for (let j = 10; j < h - 2; j += 5) line(c, [w - 2, j + 7, w + 5, j], dark ? '#df945399' : '#462521', 1)
     paint(c, shape, paper, pen, 2.45)
@@ -141,7 +142,7 @@ export const artwork: CardIllustration = {
     c.save()
     c.clip(shape)
     if (!fast)
-      for (let j = 0; j < 72; j++) {
+      for (let j = 0; j < 600; j++) {
         const x = rng() * w,
           y = rng() * h
         line(c, [x, y, x - 1.8 * rng(), y + 1.1], pen + '12', 0.65)
@@ -154,7 +155,7 @@ export const artwork: CardIllustration = {
         c.translate(cx, 0)
         c.scale(side, 1)
         for (let j = 0; j < 3; j++)
-          line(c, [cx - 12 + j * 6, -7 - j * 3, cx - 6 + j * 6, -13 - j], dark ? '#ffb24e' : pen, 2.4)
+          line(c, [cx - 12 + j * 6, -7 - j * 3, cx + 1 + j * 10, -23 - j], dark ? '#ffb24e' : pen, 2.4)
         c.restore()
       }
     } else {
@@ -181,17 +182,15 @@ export const artwork: CardIllustration = {
         ? null
         : a.customColors
           ? a.fill
-          : a.isParentWrapper
-            ? p.paper
-            : dark
-              ? '#443c40cf'
-              : '#fff4cbbc'
+          : dark
+            ? '#443c40bc'
+            : '#fff4cba3'
     const width = (a.strokeWidth || 1.72) + (a.state.selected ? 1 : 0)
     c.globalAlpha = a.fillAlpha
     const path = inkBox(0, 0, w, h, 14, 2.2)
     paint(c, path, fill)
-    c.globalAlpha = a.customColors || a.state.selected ? 1 : 0.8
+    c.globalAlpha = 1
     c.setLineDash([10, 6, 5, 6])
-    paint(c, path, null, stroke, width)
+    paint(c, path, null, a.customColors || a.state.selected ? stroke : stroke + 'c5', width)
   },
 }

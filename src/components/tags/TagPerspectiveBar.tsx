@@ -893,6 +893,7 @@ export function TagPerspectiveBar() {
     return (
       <button
         type="button"
+        id="diagram-perspectives"
         data-testid="perspective-fab"
         aria-label={t('layoutChrome.bottomBar.showPerspectives')}
         title={t('layoutChrome.bottomBar.showPerspectives')}
@@ -911,6 +912,7 @@ export function TagPerspectiveBar() {
   return (
     <>
       <section
+        id="diagram-perspectives"
         data-testid="tag-perspective-bar"
         aria-label={t('layoutChrome.bottomBar.perspectives')}
         style={{

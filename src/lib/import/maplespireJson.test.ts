@@ -98,6 +98,35 @@ describe('parseMapleSpireJson', () => {
     expect(sparse.objects[0].tagOrder).toEqual([])
   })
 
+  it.each([
+    { technologyUsages: { invalid: { id: 'invalid' } } },
+    { technologyUsageOrder: { first: 'invalid' } },
+    { label: 1 },
+    { description: { text: 'invalid' } },
+  ])('validates connection details before import (%j)', (fields) => {
+    const doc = fixtureExport()
+    Object.assign(doc.connections[0], fields)
+    expect(() => parseMapleSpireJson(JSON.stringify(doc))).toThrow(/Connection "c1"/)
+  })
+
+  it('imports only explicit booleans for details on hover', () => {
+    for (const value of [true, false, 'false', 1, null]) {
+      const doc = fixtureExport()
+      Object.assign(doc.diagrams[0], { detailsOnHover: value })
+      const [parsed] = parseMapleSpireJson(JSON.stringify(doc)).diagrams
+      if (typeof value === 'boolean') expect(parsed.detailsOnHover).toBe(value)
+      else expect(parsed).not.toHaveProperty('detailsOnHover')
+    }
+  })
+
+  it.each([{ technologyUsageOrder: [1] }, { shortDescription: 42 }, { description: [] }])(
+    'checks the shape text used by the hover card (%j)', fields => {
+      const doc = fixtureExport()
+      Object.assign(doc.objects[0], fields)
+      expect(() => parseMapleSpireJson(JSON.stringify(doc))).toThrow(/Object "sys"/)
+    },
+  )
+
   it('sanitizes imported scene decoration and strips invalid blocks entirely', () => {
     const doc = fixtureExport()
     doc.diagrams[0].sceneDecor = {

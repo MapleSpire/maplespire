@@ -12,6 +12,44 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+export interface ObjectTextRect {
+  align?: 'left'
+  x: number
+  y: number
+  width: number
+  height: number
+  /** Font size actually DRAWN, after fitting and the theme's minimum. */
+  fontSize: number
+  lineHeight: number
+}
+
+/**
+ * Where a shape's title and description were last painted, in WORLD units.
+ *
+ * Recorded by `renderObject` rather than recomputed on demand, and that is the
+ * whole point. The fitted layout depends on a chain nothing outside the render
+ * can cheaply reproduce — a vertical centring offset derived from a base-size
+ * text wrap, a font-size fit loop that steps down in half-points, a per-theme
+ * minimum, a store-specific line cap, and an ellipsis pass — and there are
+ * ALREADY three divergent copies of that arithmetic in the tree (`renderObject`,
+ * `fitObjectDescription` for the 3D board, and `lib/export/svg.ts`, which has
+ * drifted far enough to hardcode the centring offset to zero).
+ *
+ * A fourth copy for hit-testing would be a fourth thing to drift. Recording what
+ * was drawn makes the editor's box and the painted text agree by construction:
+ * there is no second implementation that could disagree.
+ *
+ * Consequence to keep in mind: an entry exists only for a shape drawn in the
+ * last frame with its text run. That is exactly the set a user can double-click,
+ * except under the low-zoom LOD, which paints no text at all — there the first
+ * click selects the shape, which restores the full renderer before the second.
+ */
+export interface ObjectTextBounds {
+  title: ObjectTextRect
+  /** Null when the shape has no description text painted. */
+  description: ObjectTextRect | null
+}
+
 export interface ObjectContentLayoutInput {
   x: number
   y: number

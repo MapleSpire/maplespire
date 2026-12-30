@@ -14,7 +14,7 @@
 
 import { type Ctx, box, line, grad, oval, tau, random } from '../ink'
 
-export function blueprint(c: Ctx, w: number, h: number, dark: boolean, mini: boolean) {
+export function blueprint(c: Ctx, w: number, h: number, dark: boolean, mini: boolean, grid = true) {
   const col = dark ? '#7acbff' : '#3e8bcd'
   const step = mini ? 14 : 28
   box(
@@ -26,8 +26,10 @@ export function blueprint(c: Ctx, w: number, h: number, dark: boolean, mini: boo
     0,
     grad(c, 0, h, ...(dark ? ['#051a3d', '#0a356c', '#092550'] : ['#d3eaff', '#f9fcff', '#d6ebff'])),
   )
-  for (let x = 0; x < w; x += step) line(c, [x, 0, x, h], col + (x % (step * 5) === 0 ? '3b' : '19'), 1)
-  for (let y = 0; y < h; y += step) line(c, [0, y, w, y], col + (y % (step * 5) === 0 ? '3b' : '19'), 1)
+  if (grid) {
+    for (let x = 0; x < w; x += step) line(c, [x, 0, x, h], col + (x % (step * 5) === 0 ? '3b' : '19'), 1)
+    for (let y = 0; y < h; y += step) line(c, [0, y, w, y], col + (y % (step * 5) === 0 ? '3b' : '19'), 1)
+  }
   const rng = random(41)
   c.save()
   c.translate(0, h)

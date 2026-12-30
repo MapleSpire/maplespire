@@ -18,16 +18,20 @@ import type { LucideIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { SegmentedTabs } from '../../ui/SegmentedTabs'
+import { DiagramExportPreview } from './DiagramExportPreview'
 import { cn } from '../../../lib/utils'
 import { useUIStore } from '../../../stores/uiStore'
 import { useThemeStore } from '../../../stores/themeStore'
 import {
+  diagramDisplayMode,
   gatherExportBundle,
+  pdfDiagramId,
   performExport,
   exportFileName,
   type ExportBundle,
   type ExportRequest,
   type CsvContents,
+  type DiagramDisplayMode,
   type ExportScope,
   type ImageTheme,
   type SummaryScope,
@@ -136,6 +140,7 @@ export function ExportView() {
   const [imgTheme, setImgTheme] = useState<ImageTheme>(appTheme)
   const [pngScale, setPngScale] = useState('2')
   const [legendMode, setLegendMode] = useState<LegendMode>('none')
+  const [displayOverrides, setDisplayOverrides] = useState(() => new Map<string, DiagramDisplayMode>())
   // PNG source: the live 3D board or the flat 2D diagram. Defaults to 3D when the
   // Share button was pressed while the 3D view is open (capture what you see).
   const [imgSource, setImgSource] = useState<'2d' | '3d'>(() =>
@@ -212,13 +217,20 @@ export function ExportView() {
     ? summaryPickId
     : pickOptions[0]?.id ?? ''
 
-  const request: ExportRequest = useMemo(() => {
+  // Follow the chosen diagram until the user picks an export-only override.
+  const imageDiagramId = fileType === 'pdf' && pdfDiagram && bundle
+    ? pdfDiagramId(bundle, summaryScope, effectivePickId)
+    : isImage && !png3d ? bundle?.activeDiagramId : undefined
+  const imageDiagram = imageDiagramId ? bundle?.diagrams.find(d => d.id === imageDiagramId) : undefined
+  const displayMode = imageDiagram ? displayOverrides.get(imageDiagram.id) ?? diagramDisplayMode(imageDiagram) : undefined
+
+  function buildRequest(): ExportRequest {
     if (fileType === 'json') return { type: 'json', scope: jsonScope }
     if (fileType === 'csv') return { type: 'csv', contents: csvContents }
     if (fileType === 'structurizr' || fileType === 'structurizr-json' || fileType === 'mermaid')
       return { type: fileType, scope: codeScope }
     if (fileType === 'pdf')
-      return { type: 'pdf', scope: summaryScope, pickId: effectivePickId || undefined, orientation, includeDiagram: pdfDiagram }
+      return { type: 'pdf', scope: summaryScope, pickId: effectivePickId || undefined, orientation, includeDiagram: pdfDiagram, displayMode }
     if (fileType === 'markdown' || fileType === 'html' || fileType === 'llms')
       return { type: fileType, scope: summaryScope, pickId: effectivePickId || undefined }
     return {
@@ -226,10 +238,12 @@ export function ExportView() {
       theme: imgTheme,
       scale: Number(pngScale),
       legend: legendMode,
+      displayMode,
       source: fileType === 'png' && in3dMode ? imgSource : undefined,
     }
-  }, [fileType, jsonScope, codeScope, csvContents, summaryScope, effectivePickId, orientation, pdfDiagram, imgTheme, pngScale, legendMode, in3dMode, imgSource])
+  }
 
+  const request = buildRequest()
   const baseFilename = bundle ? exportFileName(request, bundle) : '…'
   const filename = isImage && legendMode === 'separate' && bundle ? `${baseFilename} + legend` : baseFilename
 
@@ -272,9 +286,9 @@ export function ExportView() {
             ? t('shareExport.exportView.included.summary', {
                 scope: summaryScopeLabel,
                 diagramNote:
-                  fileType === 'pdf' && pdfDiagram
+                  fileType === 'pdf' && pdfDiagram && imageDiagram
                     ? t('shareExport.exportView.included.summaryDiagramNote', {
-                        name: summaryScope === 'diagram' ? scopeName(effectivePickId) : activeDiagramName,
+                        name: imageDiagram.name,
                       })
                     : '',
               })
@@ -285,8 +299,8 @@ export function ExportView() {
               : png3d
                 ? t('shareExport.exportView.included.png3d', { name: activeDiagramName, scale: pngScale })
                 : (fileType === 'svg'
-                    ? t('shareExport.exportView.included.svg', { name: activeDiagramName, theme: imgTheme })
-                    : t('shareExport.exportView.included.png', { name: activeDiagramName, theme: imgTheme, scale: pngScale })) +
+                    ? t('shareExport.exportView.included.svg', { name: activeDiagramName, theme: t(`appearance.${imgTheme}`) })
+                    : t('shareExport.exportView.included.png', { name: activeDiagramName, theme: t(`appearance.${imgTheme}`), scale: pngScale })) +
                   (legendMode === 'separate'
                     ? ` ${t('shareExport.exportView.included.legendSeparate')}`
                     : legendMode === 'embedded'
@@ -312,6 +326,28 @@ export function ExportView() {
     }
   }
 
+  const displayOptions = imageDiagram && displayMode && (
+    <div>
+      <div className={OVERLINE}>{t('shareExport.exportView.labels.displayMode')}</div>
+      <SegmentedTabs<DiagramDisplayMode>
+        size="sm"
+        semantics="choice"
+        aria-label={t('shareExport.exportView.labels.displayMode')}
+        tabs={[
+          { id: 'detailed', label: t('shareExport.exportView.labels.detailed'), testid: 'export-display-detailed' },
+          { id: 'compact', label: t('shareExport.exportView.labels.compact'), testid: 'export-display-compact' },
+        ]}
+        value={displayMode}
+        onChange={mode => setDisplayOverrides(previous => new Map(previous).set(imageDiagram.id, mode))}
+      />
+      <p className="mt-1 text-[11.5px] leading-relaxed text-fg-secondary">
+        {displayMode === 'compact'
+          ? t('shareExport.exportView.labels.compactHint')
+          : t('shareExport.exportView.labels.detailedHint')}
+      </p>
+    </div>
+  )
+
   const railItem = (ft: FileType) => {
     const active = ft.id === fileType
     const IconCmp = ft.icon
@@ -325,7 +361,7 @@ export function ExportView() {
           setError(null)
         }}
         className={cn(
-          'flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left text-[12.5px] transition-colors',
+          'flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-1.5 text-left text-[12.5px] transition-colors',
           active
             ? 'border-accent/35 bg-accent-subtle font-semibold text-accent'
             : 'border-transparent font-medium text-fg-secondary hover:bg-surface-hover hover:text-fg',
@@ -453,6 +489,7 @@ export function ExportView() {
                       onChange={(id) => setPdfDiagram(id === 'on')}
                     />
                   </div>
+                  {displayOptions}
                 </>
               )}
             </>
@@ -506,72 +543,55 @@ export function ExportView() {
                   />
                 </div>
               )}
+              {!png3d && displayOptions}
+              <div className={cn('grid gap-3', fileType === 'png' && !png3d && 'sm:grid-cols-2')}>
+                {!png3d && (
+                  <div>
+                    <div className={OVERLINE}>{t('shareExport.exportView.labels.theme')}</div>
+                    <SegmentedTabs
+                      size="sm"
+                      tabs={[
+                        { id: 'light', label: t('appearance.light'), testid: 'export-theme-light' },
+                        { id: 'dark', label: t('appearance.dark'), testid: 'export-theme-dark' },
+                      ]}
+                      value={imgTheme}
+                      onChange={setImgTheme}
+                    />
+                  </div>
+                )}
+                {fileType === 'png' && (
+                  <div className="min-w-0">
+                    <div className={OVERLINE}>{t('shareExport.exportView.labels.resolution')}</div>
+                    <select
+                      data-testid="export-png-scale"
+                      value={pngScale}
+                      onChange={(e) => setPngScale(e.target.value)}
+                      className={SELECT}
+                    >
+                      <option value="1">{t('shareExport.exportView.labels.resolutionStandard')}</option>
+                      <option value="2">{t('shareExport.exportView.labels.resolutionRetina')}</option>
+                      <option value="3">{t('shareExport.exportView.labels.resolutionPrint')}</option>
+                    </select>
+                  </div>
+                )}
+              </div>
               {!png3d && (
-              <>
-              <div>
-                <div className={OVERLINE}>{t('shareExport.exportView.labels.theme')}</div>
-                <SegmentedTabs
-                  size="sm"
-                  tabs={[
-                    { id: 'light', label: t('appearance.light'), testid: 'export-theme-light' },
-                    { id: 'dark', label: t('appearance.dark'), testid: 'export-theme-dark' },
-                  ]}
-                  value={imgTheme}
-                  onChange={setImgTheme}
-                />
-              </div>
-              <div>
-                <div className={OVERLINE}>{t('shareExport.exportView.labels.legend')}</div>
-                <SegmentedTabs
-                  size="sm"
-                  tabs={[
-                    { id: 'none', label: t('shareExport.exportView.labels.none'), testid: 'export-legend-none' },
-                    { id: 'separate', label: t('shareExport.exportView.labels.separateFile'), testid: 'export-legend-separate' },
-                    { id: 'embedded', label: t('shareExport.exportView.labels.inImage'), testid: 'export-legend-embedded' },
-                  ]}
-                  value={legendMode}
-                  onChange={setLegendMode}
-                />
-              </div>
-              {/* Theme preview — a schematic two-node thumbnail in the chosen appearance. */}
-              <div
-                className="relative h-[104px] overflow-hidden rounded-[9px] border"
-                style={{
-                  borderColor: imgTheme === 'dark' ? '#3A352F' : 'var(--color-line)',
-                  background: `${imgTheme === 'dark' ? '#26231F' : '#E7E6E2'} radial-gradient(${imgTheme === 'dark' ? '#3A352F' : '#D3CFC7'} 1px, transparent 1px)`,
-                  backgroundSize: '14px 14px',
-                }}
-              >
-                {[24, undefined].map((left, i) => (
-                  <div
-                    key={i}
-                    className="absolute top-[35px] h-[34px] w-[72px] rounded-[7px]"
-                    style={{
-                      left: left !== undefined ? left : undefined,
-                      right: left === undefined ? 24 : undefined,
-                      background: imgTheme === 'dark' ? '#332F29' : '#FFFFFF',
-                      boxShadow: imgTheme === 'dark' ? '0 1px 3px rgba(0,0,0,.4)' : '0 1px 3px rgba(0,0,0,.2)',
-                    }}
-                  />
-                ))}
-                <div className="absolute left-[96px] right-[96px] top-[52px] h-[2px] bg-accent" />
-              </div>
-              </>
-              )}
-              {fileType === 'png' && (
                 <div>
-                  <div className={OVERLINE}>{t('shareExport.exportView.labels.resolution')}</div>
-                  <select
-                    data-testid="export-png-scale"
-                    value={pngScale}
-                    onChange={(e) => setPngScale(e.target.value)}
-                    className={SELECT}
-                  >
-                    <option value="1">{t('shareExport.exportView.labels.resolutionStandard')}</option>
-                    <option value="2">{t('shareExport.exportView.labels.resolutionRetina')}</option>
-                    <option value="3">{t('shareExport.exportView.labels.resolutionPrint')}</option>
-                  </select>
+                  <div className={OVERLINE}>{t('shareExport.exportView.labels.legend')}</div>
+                  <SegmentedTabs
+                    size="sm"
+                    tabs={[
+                      { id: 'none', label: t('shareExport.exportView.labels.none'), testid: 'export-legend-none' },
+                      { id: 'separate', label: t('shareExport.exportView.labels.separateFile'), testid: 'export-legend-separate' },
+                      { id: 'embedded', label: t('shareExport.exportView.labels.inImage'), testid: 'export-legend-embedded' },
+                    ]}
+                    value={legendMode}
+                    onChange={setLegendMode}
+                  />
                 </div>
+              )}
+              {bundle && imageDiagram && displayMode && (
+                <DiagramExportPreview bundle={bundle} diagram={imageDiagram} theme={imgTheme} mode={displayMode} />
               )}
             </>
           )}
@@ -627,7 +647,7 @@ export function ExportView() {
         {error && <p className="mt-3 text-[12px] text-error-text">{error}</p>}
 
         {/* Footer: filename + download */}
-        <div className="mt-4 flex items-center gap-3 border-t border-line pt-3.5">
+        <div className="sticky -bottom-4 z-10 -mb-4 mt-4 flex items-center gap-3 border-t border-line bg-surface-100 py-3.5">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden font-mono text-[11.5px] text-fg-subtle">
             <Download className="h-[13px] w-[13px] shrink-0" />
             <span className="truncate" data-testid="export-filename">
