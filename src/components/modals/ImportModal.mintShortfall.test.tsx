@@ -39,7 +39,8 @@ const mocks = vi.hoisted(() => ({
   loadWorkspaces: vi.fn(async () => undefined),
 }))
 
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...await importOriginal<typeof import('react-i18next')>(),
   useTranslation: () => ({
     t: (key: string, values?: Record<string, unknown>) =>
       (values ? `${key}:${JSON.stringify(values)}` : key),

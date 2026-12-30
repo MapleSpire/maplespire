@@ -1,0 +1,47 @@
+{
+  "dataViewsA": {
+    "connectionsTable": {
+      "columnName": "名前",
+      "columnSender": "送信元",
+      "columnReceiver": "受信者",
+      "columnDiagrams": "ダイアグラム内",
+      "columnFlows": "フロー内",
+      "unnamedConnection": "名前のない接続"
+    },
+    "connectionsView": {
+      "domain": "ドメイン",
+      "noDomains": "このモデルにはドメインがありません。",
+      "searchPlaceholder": "接続を検索",
+      "totalConnections": "接続数"
+    },
+    "dependenciesView": {
+      "domain": "ドメイン",
+      "noDomains": "このモデルにはドメインがありません。",
+      "searchPlaceholder": "依存関係を検索",
+      "incoming": "入ってくる接続",
+      "outgoing": "出て行く接続",
+      "incomingCount": "入ってくる接続・{{count}}",
+      "outgoingCount": "出て行く接続・{{count}}",
+      "emptyTitle": "対象となるオブジェクトを選択",
+      "emptyBody": "任意のオブジェクトやグループを選択して依存関係を調べる",
+      "goToDiagram": "またはダイアグラムに移動",
+      "selectConnection": "接続を選択",
+      "noPeers": "依存関係なし",
+      "showAll": "すべての{{count}}を表示",
+      "directCount_one": "{{count}} 件の直接接続",
+      "directCount_other": "{{count}} 件の直接接続",
+      "lowerCount_one": "{{count}} 件の下位レベル接続",
+      "lowerCount_other": "{{count}} 件の下位レベル接続",
+      "unknown": "不明",
+      "group": "グループ",
+      "more": "+{{count}} 件追加",
+      "refineWithSearch": "検索で絞り込み"
+    },
+    "focusPicker": {
+      "selectObject": "オブジェクトを選択…",
+      "objectOfFocus": "現在焦点を当てているオブジェクト",
+      "searchPlaceholder": "オブジェクトを検索",
+      "noMatches": "該当するオブジェクトはありません"
+    }
+  }
+}

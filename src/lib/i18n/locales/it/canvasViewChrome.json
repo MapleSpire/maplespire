@@ -1,0 +1,124 @@
+{
+  "canvasViewChrome": {
+    "autoLayout": {
+      "searching": "Cerchiamo un layout migliore (passo {{step}} su {{total}})",
+      "stop": "Interrompi",
+      "better": "È stato trovato e applicato un layout migliore.",
+      "same": "Non è stato trovato un layout migliore. Questo rimane così com'è.",
+      "stopped": "La ricerca di un layout migliore è stata interrotta: il diagramma era già in fase di modifica.",
+      "refused": "Il layout non è stato applicato: il diagramma era ancora in fase di modifica.",
+      "failed": "La ricerca di un layout migliore è fallita. Questo layout rimane così com'è."
+    },
+    "incompleteDiagram": "Parte di questo diagramma è mancante. Informa il tuo amministratore. Puoi continuare a modificarlo.",
+    "theme": {
+      "needsNewerApp": "Il tema \"{{name}}\" richiede una versione più recente dell'app. Il tema predefinito rimane attivo.",
+      "needsNewerBrowser": "Il tema \"{{name}}\" richiede un browser più recente. Il tema predefinito rimane attivo.",
+      "startFailed": "Il tema \"{{name}}\" non è riuscito ad avviarsi. La tua scelta è comunque salvata.",
+      "stopped": "Il tema \"{{name}}\" non funziona più. La tua scelta è comunque salvata."
+    },
+    "bootFailed": {
+      "title": "Caricamento del panorama incompleto",
+      "body": "Il caricamento si è interrotto mentre lo spazio di lavoro era ancora in fase di sincronizzazione. Nessun dato è andato perso. Riprova o ricarica la pagina.",
+      "unreachableBody": "Non è stato possibile raggiungere il server; inoltre, questo dispositivo non dispone di una copia locale di questo panorama per poterlo aprire al posto del server stesso. Niente è andato perso… Riprova quando il server sarà di nuovo disponibile.",
+      "action": "Riprova"
+    },
+    "placesPending": {
+      "title": "La disposizione non è ancora arrivata",
+      "body": "Le forme non sono nella loro posizione reale e nulla è modificabile. Il diagramma si aprirà normalmente appena arriverà la sua disposizione."
+    },
+    "diagramNotFound": {
+      "title": "Diagramma non trovato",
+      "body": "Questo diagramma non esiste – potrebbe essere stato eliminato, oppure il link è relativo a una versione più vecchia dello spazio di lavoro.",
+      "action": "Vai a un diagramma"
+    },
+    "noDiagrams": {
+      "title": "Non ci sono ancora diagrammi",
+      "body": "Questo panorama non contiene alcun diagramma. Creane uno per iniziare a posizionare le forme.",
+      "action": "Crea un diagramma di contesto"
+    },
+    "comment": {
+      "placeHint": "Fai clic sul canvas per inserire un commento"
+    },
+    "zoom": {
+      "zoomOut": "Riduci zoom",
+      "zoomToFit": "Adatta allo schermo",
+      "zoomIn": "Aumenta zoom",
+      "hideScenery": "Nascondi ambiente",
+      "showScenery": "Mostra ambiente",
+      "hideGrid": "Nascondi griglia",
+      "showGrid": "Mostra griglia",
+      "fitToScreen": "Adatta allo schermo"
+    },
+    "camera": {
+      "label": "Stile 3D",
+      "connections": "Stile connessioni su questo dispositivo",
+      "cables": "Cavi 3D",
+      "lines": "Linee 2D",
+      "motion": "Anima la scena 3D",
+      "pause": "Pausa le animazioni della scena",
+      "play": "Riprendi le animazioni della scena",
+      "lights": "Luci dello sfondo",
+      "lightsOff": "Spegni le luci dello sfondo",
+      "lightsOn": "Accendi le luci dello sfondo",
+      "dragProp": "Trascina per spostare; doppio clic per ripristinare la posizione originale",
+      "reduced": "Le animazioni della scena sono in pausa a causa dell'impostazione di movimento ridotto del dispositivo",
+      "preset": {
+        "tilt": "Inclinazione",
+        "iso": "Iso"
+      },
+      "presetTitle": "Prospettiva {{name}}",
+      "reset": "Riavvia la visualizzazione (torna all'angolo predefinito)",
+      "orbitHint": "Trascina con Alt per effettuare un'orbita",
+      "align": "Allineamento con il piano 2D",
+      "alignTitle": "Allinea la visualizzazione 3D alle posizioni del piano 2D – elimina le regolazioni 3D specifiche di questo diagramma",
+      "alignConfirm": "Ripristina i posizionamenti 3D di questo diagramma?\n\nTutte le regolazioni relative solo alla visualizzazione 3D (posizioni, percorso di connessione) verranno eliminate; la visualizzazione 3D riprenderà a riflettere l'arrangiamento 2D. La disposizione 2D non subirà alcun cambiamento."
+    },
+    "toolMode": {
+      "connection": "Modo connessione – fai clic su due oggetti per collegarli",
+      "pan": "Modo di panoramica"
+    },
+    "contextMenu": {
+      "connectionHeader": "Connessione",
+      "unlockFromAnchors": "Sblocca dai punti di ancoraggio",
+      "lockToAnchors": "Blocca sui punti di ancoraggio",
+      "copySize": "Copia dimensioni",
+      "copyStyle": "Copia stile",
+      "groups": "Gruppi",
+      "removeFrom": "Rimuovi da",
+      "addTo": "Aggiungi a",
+      "noGroupsAvailable": "Nessun gruppo disponibile",
+      "shapesSelected": "{{count}} forma selezionata",
+      "shapesSelected_other": "{{count}} forme selezionate",
+      "removeFromDiagram": "Rimuovi da questo diagramma",
+      "deleteFromModel": "Elimina dal modello",
+      "removeGroupFromDiagram": "Rimuovi il gruppo da questo diagramma",
+      "deleteGroupFromModel": "Eliminare il gruppo dal modello",
+      "removeShapesFromDiagram": "Rimuovere {{count}} forma da questo diagramma",
+      "removeShapesFromDiagram_other": "Rimuovi {{count}} forme da questo diagramma",
+      "deleteShapesFromModel": "Eliminare {{count}} forma dal modello",
+      "deleteShapesFromModel_other": "Elimina {{count}} forme dal modello",
+      "cut": "Taglia",
+      "copy": "Copia",
+      "paste": "Incolla",
+      "pasteHere": "Incolla qui",
+      "pasteAsCopy": "Incolla come copia",
+      "duplicate": "Duplica",
+      "selectAll": "Seleziona tutto",
+      "undo": "Annulla operazione",
+      "redo": "Ripeti"
+    },
+    "clipboard": {
+      "copyName": "{{name}} (copia)"
+    },
+    "inlineEdit": {
+      "object": {
+        "title": "Modificare il nome della forma",
+        "description": "Modificare la descrizione della forma"
+      },
+      "group": {
+        "title": "Modificare il nome del gruppo",
+        "description": "Modificare la descrizione del gruppo"
+      }
+    }
+  }
+}

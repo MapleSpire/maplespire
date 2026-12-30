@@ -2657,7 +2657,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
         onStep: async (step) => {
           if (step !== 'static-committed') return
           inWindow = await repairSummaryFlag({
-            db: db.pool, repo, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
+            db: db.pool, repo, sleep: async () => undefined, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
           })
         },
       },
@@ -3286,7 +3286,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     })
 
     const report = await repairSummaryFlag({
-      db: movingPool, repo, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
+      db: movingPool, repo, sleep: async () => undefined, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
     })
     expect(moved).toBe(true)
     expect(report.blockers.map((blocker) => blocker.code)).toEqual(['witness-moved'])
@@ -3327,7 +3327,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
       .toContain('already-summary')
 
     const report = await repairSummaryFlag({
-      db: db.pool, repo, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
+      db: db.pool, repo, sleep: async () => undefined, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
     })
     expect(report.blockers).toEqual([])
     expect(report.applied).toEqual({ writeHeadUrl, adoptedFromAllowList: false, diagramCount: 1 })
@@ -3353,7 +3353,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
 
     // Idempotent by REFUSAL, not by re-writing: a second run has nothing to close.
     const again = await repairSummaryFlag({
-      db: db.pool, repo, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
+      db: db.pool, repo, sleep: async () => undefined, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
     })
     expect(again.blockers.map((blocker) => blocker.code)).toContain('not-hybrid')
     expect(again.applied).toBeNull()
@@ -3380,7 +3380,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     expect((await readRoot(rootUrl)).registryWriteUrl, 'the root must name no write head yet').toBeUndefined()
 
     const report = await repairSummaryFlag({
-      db: db.pool, repo, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
+      db: db.pool, repo, sleep: async () => undefined, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
     })
     expect(report.blockers).toEqual([])
     expect(report.applied).toEqual({
@@ -3722,7 +3722,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     )
 
     const report = await repairSummaryFlag({
-      db: db.pool, repo, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
+      db: db.pool, repo, sleep: async () => undefined, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
     })
     expect(report.blockers.map((blocker) => blocker.code)).toContain('allow-list-incomplete')
     expect(report.applied).toBeNull()
@@ -3731,7 +3731,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     // Anti-void: remove the disagreement and the same call goes through.
     await db.pool.query(`DELETE FROM automerge_document_workspace WHERE document_id = $1`, ['ghostdocumentid00000002'])
     const repaired = await repairSummaryFlag({
-      db: db.pool, repo, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
+      db: db.pool, repo, sleep: async () => undefined, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
     })
     expect(repaired.blockers).toEqual([])
     expect(repaired.applied).not.toBeNull()
@@ -3754,7 +3754,7 @@ describe.skipIf(!TEST_DATABASE_URL)('summary promotion (live Postgres + real Aut
     )
 
     const report = await repairSummaryFlag({
-      db: db.pool, repo, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
+      db: db.pool, repo, sleep: async () => undefined, workspace: { landscapeId: L, versionId: 'V1' }, apply: true,
     })
     expect(report.blockers.map((blocker) => blocker.code)).toContain('write-head-missing')
     expect(report.plan).toBeNull()

@@ -1,0 +1,55 @@
+{
+  "viewer": {
+    "loading": "共有ビューの読み込み中…",
+    "notFound": "この共有リンクは利用できません。",
+    "loadError": "この共有ビューの読み込みに失敗しました。",
+    "readOnly": "読み取り専用",
+    "detailsTab": "詳細",
+    "flowsTab": "フロー",
+    "flowSidebarHint": "読み取り専用で再生",
+    "showFlows": "フローパネルを表示",
+    "showDetails": "プロパティパネルを表示",
+    "switchDiagramAriaLabel": "ダイアグラムを切り替える",
+    "sharedDiagramFallback": "共有ダイアグラム",
+    "viewMode": "キャンバスビュー",
+    "view2d": "フラットキャンバス",
+    "view3d": "パースペクティブビュー（再クリックでカメラをリセット）",
+    "restricted": {
+      "signInTitle": "この共有ビューを表示するにはサインインしてください",
+      "signInBody": "このリンクは制限されています。アクセス権限のあるアカウントでサインインしてください。",
+      "signInButton": "ログイン",
+      "noAccessTitle": "この共有ビューへのアクセス権がありません",
+      "noAccessBody": "このリンクは、アカウントが所属していない特定の組織またはメールドメインにのみ制限されています。"
+    }
+  },
+  "viewerDetails": {
+    "description": "説明",
+    "technology": "技術",
+    "tags": "タグ",
+    "links": "リンク",
+    "connectionFallback": "接続",
+    "flow": "フロー",
+    "style": "スタイル",
+    "unknown": "不明",
+    "groupFallback": "グループ",
+    "members": "メンバー",
+    "objectCount": "{{count}} 個のオブジェクト",
+    "diagramOverview": "ダイアグラムの設定",
+    "objects": "オブジェクト",
+    "connections": "接続",
+    "groups": "グループ",
+    "copyEmails_one": "メールアドレスをコピー",
+    "copyEmails_other": "{{count}} 通のメールアドレスをコピー",
+    "emptyState": "形状をクリックして詳細を表示"
+  },
+  "viewerFlow": {
+    "selectFlow": "フローを選択",
+    "playFlow": "フローを実行",
+    "back": "戻る",
+    "next": "次へ",
+    "stop": "停止",
+    "noFlows": "このダイアグラムにはフローがありません",
+    "stepCounter": "{{current}} / {{total}}",
+    "untitledStep": "無題"
+  }
+}

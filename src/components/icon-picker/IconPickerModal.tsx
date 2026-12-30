@@ -23,6 +23,9 @@ interface IconPickerModalProps {
   isOpen: boolean
   onClose: () => void
   currentIcon?: string
+  currentIconPath?: string
+  activeThemeId?: string
+  initialThemePack?: boolean
   shapeType?: ShapeType
   onSelect: (name: string, icon: IconDefinition) => void
   onRemove?: () => void
@@ -44,6 +47,9 @@ export function IconPickerModal({
   isOpen,
   onClose,
   currentIcon,
+  currentIconPath,
+  activeThemeId,
+  initialThemePack,
   shapeType,
   onSelect,
   onRemove,
@@ -63,7 +69,9 @@ export function IconPickerModal({
       onClose={close}
       triggerRef={triggerRef}
       testId={testId}
-      className="h-[80vh] max-h-[640px] w-[min(520px,calc(100vw-32px))]"
+      className={activeThemeId
+        ? 'h-[min(80vh,720px)] w-[min(680px,calc(100vw-32px))]'
+        : 'h-[80vh] max-h-[640px] w-[min(520px,calc(100vw-32px))]'}
       headerLeading={(
         <button
           type="button"
@@ -77,6 +85,9 @@ export function IconPickerModal({
     >
         <IconCatalogBrowser
           currentIcon={currentIcon}
+          currentIconPath={currentIconPath}
+          activeThemeId={activeThemeId}
+          initialThemePack={initialThemePack}
           shapeType={shapeType}
           initialSearch={initialSearch}
           isIconDisabled={requireArtwork ? (icon) => !icon.iconLight && !icon.iconDark : undefined}

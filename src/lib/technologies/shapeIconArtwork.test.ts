@@ -15,16 +15,35 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   catalogIconArtwork,
+  firstTechnologyLogo,
   isIconCatalogLoading,
   loadIconCatalog,
   resetIconCatalogForTests,
   shapeIconArtwork,
 } from './shapeIconArtwork'
 import { getIconByName } from '../techIcons'
+import { seededTechnologyUsages, technologyIconAssignment } from '../technologyUsage'
 
 beforeEach(() => resetIconCatalogForTests())
 
 describe('shapeIconArtwork', () => {
+  it('follows the first technology even when a theme icon is pinned, and never skips to a second logo', async () => {
+    const usages = seededTechnologyUsages('service', ['Node.js', 'React'])
+    const [node, react] = Object.values(usages)
+    const shape = {
+      technologyUsages: usages, technologyUsageOrder: [react.id, node.id],
+      iconAssignment: { source: 'generic' as const, mode: 'explicit' as const, displayName: 'Chosen' },
+    }
+    await loadIconCatalog()
+    const path = () => shapeIconArtwork(firstTechnologyLogo(shape)!)?.iconLightPath
+    expect(path()).toBe(getIconByName('React')!.iconLight)
+    shape.technologyUsageOrder.reverse()
+    expect(path()).toBe(getIconByName('Node.js')!.iconLight)
+    node.technologyId = 'private-node'
+    expect(firstTechnologyLogo(shape)).toBeUndefined()
+    expect(firstTechnologyLogo({})).toBeUndefined()
+  })
+
   it('returns the assignment as-is, without loading the catalog', () => {
     const iconAssignment = {
       source: 'generic' as const, mode: 'explicit' as const, displayName: 'X', iconLightPath: '/icons/light/x.png',
@@ -48,6 +67,31 @@ describe('shapeIconArtwork', () => {
       iconLightPath: react.iconLight,
       ...(react.iconDark ? { iconDarkPath: react.iconDark } : {}),
     })
+  })
+
+  it('uses only the linked public seed with the same revision and name, without modifying it', async () => {
+    const technologyUsages = seededTechnologyUsages('api', ['Node.js', 'React'])
+    const [node, react] = Object.values(technologyUsages)
+    const iconAssignment = technologyIconAssignment(node, 'explicit')
+    const shape = { icon: 'Node.js', iconAssignment, technologyUsages }
+    const before = structuredClone(shape)
+    const ready = vi.fn()
+    expect(shapeIconArtwork(shape, ready)).toBeUndefined()
+    await loadIconCatalog()
+    expect(ready).toHaveBeenCalledTimes(1)
+    expect(shapeIconArtwork(shape)).toEqual(catalogIconArtwork('NodeJS'))
+    expect(shape).toEqual(before)
+    for (const usage of [
+      { ...node, technologyId: 'private-node' },
+      { ...node, catalogRevision: 3 },
+      { ...node, snapshot: react.snapshot },
+    ]) {
+      expect(shapeIconArtwork({ ...shape, technologyUsages: { [node.id]: usage } })).toBe(iconAssignment)
+    }
+    const custom = { ...iconAssignment, iconDarkPath: '/assets/technologies/custom.png' }
+    expect(shapeIconArtwork({ ...shape, iconAssignment: custom })).toBe(custom)
+    const other = { ...iconAssignment, technologyUsageId: react.id }
+    expect(shapeIconArtwork({ ...shape, iconAssignment: other })).toBe(other)
   })
 
   it('has no artwork for an unknown name or an empty icon', async () => {

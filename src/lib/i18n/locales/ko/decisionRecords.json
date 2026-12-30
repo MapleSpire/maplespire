@@ -1,0 +1,80 @@
+{
+  "decisionRecords": {
+    "status": {
+      "inProgress": "진행 중",
+      "approved": "승인됨",
+      "rejected": "거절됨"
+    },
+    "list": {
+      "windowLimit": "2,000개 기록 로드됨. 검색을 세분화하여 계속 진행하세요.",
+      "empty": "결정 기록이 없습니다",
+      "ariaLabel": "의사결정 기록"
+    },
+    "detail": {
+      "selectPrompt": "세부 정보를 보려면 결정 기록을 선택하세요",
+      "titlePlaceholder": "결정 기록 제목",
+      "summaryPlaceholder": "결정 내용 요약…",
+      "noSummary": "요약 정보 없음",
+      "status": "상태",
+      "related": "관련 항목",
+      "edit": "편집",
+      "noContent": "내용 없음",
+      "delete": "삭제",
+      "deleteConfirmTitle": "이 결정 기록을 삭제하시겠습니까?",
+      "deleteConfirmBody": "\"{{title}}\"은/는 이 랜드스케이프에서 제거됩니다. 승인된 기록은 삭제할 수 없으며, 대신 상태를 거부하여 철회해야 합니다."
+    },
+    "relatedLinks": {
+      "type": {
+        "url": "링크",
+        "adr": "의사결정 기록",
+        "diagram": "다이어그램",
+        "draft": "초안"
+      },
+      "removeLink": "링크 제거",
+      "addItem": "관련 항목 추가",
+      "typeLabel": "유형",
+      "urlLabel": "URL",
+      "selectLabel": "선택",
+      "choose": "선택...",
+      "labelLabel": "라벨",
+      "displayNamePlaceholder": "표시 이름",
+      "add": "추가",
+      "deletedTarget": "대상이 삭제되었습니다. 이 링크는 더 이상 유효하지 않습니다.",
+      "unsupportedType": "이 버전에서는 해당 링크 유형을 지원하지 않습니다.",
+      "invalidUrl": "유효하지 않은 웹 주소입니다.",
+      "untitled": "제목 없는 링크"
+    },
+    "editor": {
+      "preview": "미리 보기",
+      "markdown": "Markdown",
+      "done": "완료",
+      "markdownPlaceholder": "## 배경\n\n이 결정을 내리게 된 배경이나 문제를 설명하세요…\n\n## 결정\n\n결정한 내용을 명확하게 적으세요…",
+      "tool": {
+        "heading": "제목",
+        "bold": "굵게",
+        "italic": "기울임꼴",
+        "bulletedList": "글머리 기호 목록",
+        "quote": "인용",
+        "link": "링크",
+        "linkPlaceholder": "링크",
+        "code": "코드",
+        "codePlaceholder": "코드"
+      }
+    },
+    "timeline": {
+      "noHistory": "기록 없음"
+    },
+    "view": {
+      "newRecordTitle": "새로운 결정 기록",
+      "defaultAuthor": "나",
+      "panelTitle": "의사결정 기록",
+      "author": "작성자",
+      "updated": "업데이트됨",
+      "timeline": "시간선",
+      "searchPlaceholder": "기록 검색",
+      "newRecord": "새로운 기록",
+      "aiAssist": "AI 어시스턴트",
+      "records": "기록"
+    }
+  }
+}

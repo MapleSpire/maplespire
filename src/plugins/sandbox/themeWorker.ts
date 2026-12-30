@@ -297,6 +297,7 @@ self.onmessage = (e: MessageEvent<HostToWorker>) => {
     try {
       canvas = msg.canvas
       ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('no 2d context')
       plugin = loadTheme(msg.code)
       ctxPost({ type: 'ready', seams: replacedSeams(plugin) })
       rafId = self.requestAnimationFrame(renderFrame)
@@ -322,7 +323,9 @@ self.onmessage = (e: MessageEvent<HostToWorker>) => {
       if (!octx) throw new Error('no 2d context')
       drawScene(octx, p, msg.snapshot, msg.dpr, msg.width, msg.height, msg.snapshot.timeMs, true)
       const bitmap = oc.transferToImageBitmap()
-      ;(self as DedicatedWorkerGlobalScope).postMessage({ type: 'thumbnail', bitmap }, [bitmap])
+      const { version, sdkVersion, assets } = p.meta
+      const response: WorkerToHost = { type: 'thumbnail', bitmap, meta: { version, sdkVersion, assets } }
+      ;(self as DedicatedWorkerGlobalScope).postMessage(response, [bitmap])
     } catch (err) {
       ctxPost({ type: 'error', message: (err as Error)?.message ?? String(err) })
     }

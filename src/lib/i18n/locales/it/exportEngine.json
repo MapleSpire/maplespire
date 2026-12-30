@@ -1,0 +1,58 @@
+{
+  "exportEngine": {
+    "docTitle": "{{landscape}} – riassunto del modello",
+    "scope": {
+      "landscape": "L'intero panorama",
+      "domain": "Il dominio «{{name}}»",
+      "object": "L'oggetto «{{name}}»",
+      "diagram": "Il diagramma «{{name}}»",
+      "unknown": "Sconosciuto"
+    },
+    "meta": {
+      "markdown": "Copia {{scope}} – {{objects}} oggetti · {{connections}} connessioni · {{flows}} flussi. Generato il {{date}} da MapleSpire.",
+      "htmlOrPdf": "Copia {{scope}} – {{objects}} oggetti · {{connections}} connessioni · {{flows}} flussi · generato il {{date}} da MapleSpire"
+    },
+    "llmsBlurb": "Un modello architetturale C4 di {{landscape}}, che copre l'ambito {{scope}}: oggetti del modello, connessioni, flussi e tag.",
+    "sections": {
+      "domains": "Domini",
+      "modelObjects": "Oggetti del modello",
+      "connections": "Connessioni",
+      "flows": "Flussi",
+      "tags": "Tag"
+    },
+    "flowStep": {
+      "message": "{{from}} → {{to}}: {{title}}",
+      "process": "Su {{obj}}: {{title}}"
+    },
+    "describe": {
+      "external": "Esterno",
+      "domain": "Dominio: {{name}}",
+      "inside": "All'interno: {{name}}",
+      "tags": "tag: {{names}}"
+    },
+    "objectCount": "{{count}} oggetti",
+    "legend": {
+      "title": "Legenda",
+      "external": "Esterno",
+      "boundary": "Confine",
+      "group": "Gruppo",
+      "connection": "Connessione",
+      "dashedConnection": "Connessione tratteggiata",
+      "dottedConnection": "Connessione a punti",
+      "crossLevelConnection": "Connessione tra livelli diversi"
+    },
+    "errors": {
+      "noDiagramToExport": "Nessun diagramma da esportare",
+      "openADiagramForImage": "Apri un diagramma per esportare un'immagine",
+      "no3dView": "Apri la visualizzazione 3D prima di esportarla",
+      "couldNotRasteriseLegend": "Non è stato possibile rasterizzare la legenda",
+      "couldNotRasteriseDiagram": "Non è stato possibile rasterizzare il diagramma",
+      "modelIncomplete": "L'intero modello non è stato letto; quindi, questa esportazione mancherà degli oggetti {{objects}} e delle connessioni {{connections}} utilizzati nei diagrammi. Prova a riconnettere o ricaricare il programma, oppure esporta soltanto il diagramma attuale."
+    },
+    "warnings": {
+      "frameConnections_one": "{{count}} connessioni terminano su un quadro, che questo formato non può scrivere; sono state omesse: {{names}}.",
+      "frameConnections_other": "Questo formato non supporta le connessioni che terminano su una cornice. Sono state omesse {{count}} connessioni: {{names}}.",
+      "missingReferences": "Gli oggetti {{objects}} e le connessioni {{connections}} citati nei diagrammi esportati non sono presenti nel modello; pertanto sono stati omessi."
+    }
+  }
+}

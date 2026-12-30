@@ -1,0 +1,106 @@
+{
+  "layoutChrome": {
+    "loading": {
+      "model": "모델 로딩 중…"
+    },
+    "appShell": {
+      "showShapesPanel": "도형 패널 표시",
+      "showPropertiesPanel": "속성 패널 표시"
+    },
+    "bottomBar": {
+      "tabs": {
+        "tags": "태그",
+        "technology": "기술",
+        "status": "상태",
+        "teams": "팀"
+      },
+      "colorBy": "{{label}} 기준 색상 지정",
+      "hostnames": "호스트 이름 {{count}}개",
+      "region": "지역 {{count}}",
+      "accessibility": "접근성 {{count}}",
+      "perspectives": "관점",
+      "showPerspectives": "다양한 시각화 모드 표시",
+      "collapseToButton": "버튼으로 축소",
+      "collapseLine": "한 줄로 축소",
+      "expand": "관점 확장",
+      "systemPerspective": "이 관점은 조직이 관리하는 값을 사용합니다.",
+      "managed": {
+        "pin": "{{value}} 고정",
+        "unpin": "{{value}} 고정 해제",
+        "focus": "{{value}}에 초점 맞추기",
+        "unfocus": "{{value}} 초점 해제",
+        "hide": "{{value}} 숨기기",
+        "unhide": "{{value}} 표시"
+      },
+      "technology": {
+        "empty": "이 다이어그램에는 기술이 사용되지 않았습니다."
+      },
+      "status": {
+        "empty": "이 다이어그램에는 상태가 사용되지 않았습니다.",
+        "values": {
+          "live": "운영 중",
+          "draft": "초안",
+          "down": "서비스 중단",
+          "unstable": "불안정"
+        }
+      },
+      "teams": {
+        "empty": "이 다이어그램에는 소유자가 할당되지 않았습니다."
+      },
+      "tags": {
+        "loading": "태그 그룹 로딩 중입니다…",
+        "loadFailed": "태그 카탈로그가 사용할 수 없습니다.",
+        "createFailed": "태그 카탈로그 변경 내용을 저장할 수 없습니다.",
+        "noGroups": "이 다이어그램에는 태그가 없습니다.",
+        "chooseGroup": "태그 그룹 선택",
+        "noValues": "이 다이어그램에는 값이 없습니다.",
+        "newGroup": "새 태그 그룹 생성",
+        "newTag": "새 태그 생성",
+        "managed": "관리자 관리",
+        "more": "더 보기",
+        "pin": "{{value}} 고정",
+        "unpin": "{{value}} 고정 해제",
+        "focus": "{{value}}에 초점 맞추기",
+        "unfocus": "{{value}} 초점 해제",
+        "hide": "{{value}} 숨기기",
+        "unhide": "{{value}} 표시",
+        "focusActive": "집중 상태",
+        "clearFocus": "태그 집중 상태 초기화",
+        "hiddenCount": "숨겨진 태그: {{count}}개",
+        "showAllHidden": "모든 숨겨진 태그 표시",
+        "createGroup": "태그 그룹 만들기",
+        "createTag": "{{group}}에서 태그 생성",
+        "groupName": "그룹 이름",
+        "tagName": "태그 이름",
+        "color": "색상",
+        "reorderGroup": "{{value}} 순서 변경",
+        "reorderTag": "{{value}} 순서 변경",
+        "reorderHint": "드래그하거나 왼쪽/오른쪽 화살표 키 사용",
+        "reorderFailed": "새 순서를 저장할 수 없습니다."
+      },
+      "sync": {
+        "connecting": "연결 중…",
+        "saving": "저장 중…",
+        "offline": "오프라인",
+        "error": "동기화 오류",
+        "synced": "동기화됨",
+        "review": "검토할 변경 사항",
+        "reviewTitle_one": "{{count}}개의 편집이 새 기본 버전에서 제외되었습니다. 확인하려면 클릭하세요.",
+        "reviewTitle_other": "{{count}}개의 편집이 새 기본 버전에서 제외되었습니다. 확인하려면 클릭하세요.",
+        "localFallback": "로컬 콘텐츠 – 서버 연결 불가"
+      },
+      "viewOnly": "보기 전용",
+      "viewOnlyTooltip": "이 랜드스케이프의 역할은 읽기 전용입니다. 편집은 비활성화되었습니다."
+    },
+    "consoleShell": {
+      "backToApp": "앱으로 돌아가기"
+    },
+    "leftSidebar": {
+      "collapsePanel": "패널 접기",
+      "tabs": {
+        "shapes": "도형",
+        "flows": "흐름"
+      }
+    }
+  }
+}

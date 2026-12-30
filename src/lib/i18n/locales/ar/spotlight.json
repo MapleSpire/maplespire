@@ -1,0 +1,216 @@
+{
+  "spotlight": {
+    "ariaLabel": "البحث",
+    "placeholder": "ابحث عن المخططات والعناصر والقرارات والإجراءات",
+    "placeholderScoped": "ابحث في {{scope}}",
+    "clear": "مسح البحث",
+    "filterResults": "تصفية النتائج",
+    "emptyHint": "تحقق من إملاء الكلمات أو استخدم مصطلحًا أوسع. اكتب ؟ للحصول على نصائح بحث.",
+    "partialNotice": "تم البحث فقط في ما تم تحميله في هذا التبويب: البحث في مساحة العمل غير متاح حاليًا.",
+    "empty": {
+      "title": "لا توجد نتائج لـ «{{query}}»",
+      "scoped": "لا يوجد تطابق في {{scope}}. احذف الفلتر للبحث عن الكل."
+    },
+    "scopes": {
+      "diagrams": "المخططات",
+      "objects": "العناصر",
+      "decisions": "القرارات",
+      "actions": "الإجراءات"
+    },
+    "sections": {
+      "top": "الأكثر صلة",
+      "objects": "عناصر النموذج",
+      "diagrams": "المخططات",
+      "flows": "التدفقات",
+      "decisions": "سجلات القرارات",
+      "connections": "الاتصالات",
+      "actions": "الإجراءات",
+      "recent": "الحديثة",
+      "tips": "نصائح البحث",
+      "suggestions": "الاقتراحات",
+      "fixes": "هل تقصد"
+    },
+    "kinds": {
+      "system": "النظام",
+      "app": "تطبيق",
+      "store": "مخزن بيانات",
+      "component": "مكوّن",
+      "actor": "طرف فاعل",
+      "group": "مجموعة",
+      "diagram": "مخطط",
+      "flow": "تدفق",
+      "adr": "سجل قرار",
+      "connection": "اتصال",
+      "page": "الإجراء",
+      "tip": "نصائح البحث",
+      "suggestion": "قيمة التصفية"
+    },
+    "actions": {
+      "open": "فتح",
+      "run": "تشغيل",
+      "use": "استخدام",
+      "reveal": "إظهار في النموذج",
+      "showConnections": "عرض في الاتصالات",
+      "newTab": "فتح في تبويب جديد"
+    },
+    "fields": {
+      "technology": "التقنية",
+      "scope": "النطاق",
+      "status": "الحالة",
+      "domain": "المجال",
+      "tags": "الوسوم",
+      "appearsIn": "يظهر في",
+      "connections": "الاتصالات",
+      "from": "من",
+      "to": "إلى",
+      "level": "المستوى",
+      "contents": "المحتويات",
+      "diagram": "مخطط",
+      "steps": "الخطوات",
+      "id": "المعرف",
+      "updated": "تم التحديث",
+      "example": "مثال",
+      "query": "الاستعلام",
+      "alsoWritten": "مكتوب أيضًا"
+    },
+    "values": {
+      "internal": "داخلي",
+      "external": "خارجي",
+      "live": "قيد التشغيل",
+      "draft": "مسودة",
+      "down": "متوقف",
+      "unstable": "غير مستقر",
+      "inProgress": "قيد التنفيذ",
+      "approved": "مُوافق عليه",
+      "rejected": "مرفوض",
+      "context": "السياق",
+      "container": "حاوية",
+      "component": "مكوّن"
+    },
+    "counts": {
+      "diagrams_one": "{{count}} مخطط",
+      "diagrams_other": "{{count}} مخطط",
+      "diagrams_zero": "{{count}} مخطط",
+      "diagrams_two": "مخططان",
+      "diagrams_few": "{{count}} مخططات",
+      "diagrams_many": "{{count}} مخططًا",
+      "steps_one": "{{count}} خطوة",
+      "steps_other": "{{count}} خطوة",
+      "steps_zero": "{{count}} خطوة",
+      "steps_two": "خطوتان",
+      "steps_few": "{{count}} خطوات",
+      "steps_many": "{{count}} خطوة",
+      "contents": "{{objects}} كائنات · {{connections}} اتصالات",
+      "in_one": "وارد {{count}}",
+      "in_other": "وارد {{count}}",
+      "in_zero": "وارد {{count}}",
+      "in_two": "وارد {{count}}",
+      "in_few": "وارد {{count}}",
+      "in_many": "وارد {{count}}",
+      "out_one": "صادر {{count}}",
+      "out_other": "صادر {{count}}",
+      "out_zero": "صادر {{count}}",
+      "out_two": "صادر {{count}}",
+      "out_few": "صادر {{count}}",
+      "out_many": "صادر {{count}}"
+    },
+    "tipMeta": "صيغة البحث",
+    "suggestionMeta": "قيمة {{key}}:",
+    "suggestionHint": "اضغط ↵ لإضافة هذا الفلتر، ثم استمر في الكتابة لتضييق النتائج.",
+    "fix": {
+      "key": "{{key}}:",
+      "keyHint": "\"{{typed}}\": ليس فلترًا. استخدم {{key}}: بدلاً منه.",
+      "value": "{{key}}:",
+      "valueHint": "\"{{value}}\": ليس {{key}}. جرب أحد الخيارات التالية: {{expected}}."
+    },
+    "tips": {
+      "kind": "نوع النتيجة الوحيد: system, app, store, component, actor, group, diagram, flow, adr, connection, page. kind:object يعني أي عنصر C4؛ يمكن اختصار النوع (kind:sys) أو دمج الأنواع (kind:app,store).",
+      "tag": "العناصر والاتصالات التي تحمل تسمية. اكتب tag: لاختيار من تسميات هذا المشهد.",
+      "tech": "أي شيء مبني بتقنية معينة، مطابقتُه بالاسم: tech:postgres يجد PostgreSQL.",
+      "in": "العناصر والمجموعات والاتصالات والتدفقات الموجودة في مخطط يحمل اسمًا مطابقًا.",
+      "status": "العناصر حسب الحالة (live, draft, down, unstable)، أو سجلات القرارات حسب الحالة (in-progress, approved, rejected).",
+      "phrase": "الأسهم تحافظ على تماسك الكلمات وترتيبها.",
+      "exclude": "العلامة السالبة في البداية تستبعد المطابقات: -legacy يخفي كل ما يذكر legacy. NOT legacy يفعل نفس الشيء.",
+      "or": "استخدم OR بأحرف كبيرة للبحث عن أي من الكلمتين. من دونه يجب أن تتطابق جميع الكلمات.",
+      "has": "النتائج فقط التي تحتوي على وصف، أو مخطط، أو تقنية، أو تسمية.",
+      "from": "الاتصالات حسب الطرف النهائي. استخدم from: وto: معًا لإيجاد رابط واحد."
+    },
+    "commands": {
+      "goDiagrams": {
+        "title": "جميع المخططات",
+        "keywords": "قائمة المخططات، تصفح الشبكة",
+        "description": "تصفح كل مخطط في هذا المشهد."
+      },
+      "goObjects": {
+        "title": "عناصر النموذج",
+        "keywords": "جدول عناصر النموذج والمخزون",
+        "description": "جدول كل عنصر في النموذج."
+      },
+      "goConnections": {
+        "title": "اتصالات النموذج",
+        "keywords": "جدول الروابط والعلاقات بين العناصر المختلفة",
+        "description": "جدول كل اتصال في النموذج."
+      },
+      "goDependencies": {
+        "title": "التبعيات",
+        "keywords": "رسم بياني لتأثير الارتباطات (التي تؤثر فيها وتؤثر فيها)",
+        "description": "ما يعتمد عليه الكائن وما يعتمد عليه هو"
+      },
+      "goViewer": {
+        "title": "عارض النموذج",
+        "keywords": "شبكة عرض المشاهد، لوحة ثلاثية الأبعاد",
+        "description": "النموذج بأكمله، مستوى بعد آخر، دون تعديل"
+      },
+      "goDecisions": {
+        "title": "سجلات القرارات",
+        "keywords": "سجلات قرارات العناوين",
+        "description": "سجلات قرارات البنية الخاصة بك"
+      },
+      "goDrafts": {
+        "title": "المسودات",
+        "keywords": "نسخ مشاريع متعددة قابلة للدمج",
+        "description": "تعديلات قيد العمل يمكنك مراجعتها ودمجها."
+      },
+      "newDiagram": {
+        "title": "إنشاء مخطط",
+        "keywords": "إضافة مخطط فارغ",
+        "description": "بدء مخطط فارغ في هذا المشهد"
+      },
+      "view3d": {
+        "title": "انتقل إلى واجهة 3D",
+        "keywords": "لوحة ثلاثية الأبعاد",
+        "description": "يرجى عرض هذا الرسم كلوحة من نوع 3D."
+      },
+      "view2d": {
+        "title": "انتقل إلى واجهة 2D",
+        "keywords": "لوحة ثنائية الأبعاد مسطحة",
+        "description": "عرض هذا المخطط على اللوحة المسطحة"
+      },
+      "history": {
+        "title": "فتح السجل",
+        "keywords": "تراجع، استعادة الإصدارات، السفر عبر الزمن",
+        "description": "التراجع عبر التغييرات في هذا المشهد"
+      },
+      "share": {
+        "title": "مشاركة هذا العرض",
+        "keywords": "مشاركة الرابط، التصدير، التضمين",
+        "description": "مشاركة أو تصدير العرض الحالي"
+      },
+      "themeDark": {
+        "title": "التحول إلى الوضع الداكن",
+        "keywords": "سمة مظهر داكن ليلي",
+        "description": "تغيير مظهر مساحة العمل بالكامل"
+      },
+      "themeLight": {
+        "title": "التحول إلى الوضع الفاتح",
+        "keywords": "سمة مظهر فاتح نهاري",
+        "description": "تغيير مظهر مساحة العمل بالكامل"
+      },
+      "settings": {
+        "title": "فتح الإعدادات",
+        "keywords": "خيارات وتفضيلات الإعدادات",
+        "description": "تفضيلات مساحة العمل والمظهر واللغة"
+      }
+    }
+  }
+}

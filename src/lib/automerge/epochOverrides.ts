@@ -15,7 +15,7 @@
 import { apiFetch } from '../api/http'
 import { API_BASE } from '../api/base'
 import { withWorkspaceParams } from '../modelQuery/workspaceParams'
-import type { MemberRowValue, MissingDiagram } from './entityIntents'
+import type { MemberRowValue, MissingDiagram, PlacesRowValue } from './entityIntents'
 
 /**
  * RE-APPLYING OVERRIDDEN OFFLINE EDITS —
@@ -150,6 +150,36 @@ export function memberOf(row: OverrideRow): MemberRowValue | null {
 }
 
 /**
+ * places the user gave shapes of one diagram before its document
+ * was there, that someone placed otherwise since. `lateValue` is a
+ * {@link PlacesRowValue}. Re-applied: every shape the diagram still lists goes
+ * back to the user's place, as a move of now. Discarded: they stay.
+ */
+export const PLACES_REASON = 'diagram-places'
+export const PLACES_PATH = 'shape-places'
+
+export function placesOf(row: OverrideRow): PlacesRowValue | null {
+  if (row.reason !== PLACES_REASON) return null
+  const value = row.lateValue as PlacesRowValue | null
+  return value && typeof value.diagramId === 'string' && Array.isArray(value.places) ? value : null
+}
+
+/** What a diagram shows now: its shapes, with their places. */
+export interface DiagramPlaces {
+  objectIds: readonly string[]
+  groupIds: readonly string[]
+  layouts?: Record<string, unknown>
+  layouts3d?: Record<string, unknown>
+}
+
+/** Those the diagram still lists, and does not have there already. */
+export function placesDue(value: PlacesRowValue, now: DiagramPlaces | undefined): PlacesRowValue['places'] {
+  if (!now) return value.places
+  return value.places.filter(({ id, space, position, size }) => (now.objectIds.includes(id) || now.groupIds.includes(id))
+    && !sameValue((space === '3d' ? now.layouts3d : now.layouts)?.[id], { position, size }))
+}
+
+/**
  * A value the server kept from the older of two copies of an element
  * (`server/src/maintenance/duplicateShardRepair.ts`), offered to every writer:
  * not an edit of this user, nor one made offline. Its id starts with its
@@ -229,6 +259,8 @@ export interface ReplicaView {
   activeDiagramId?: string | null
   /** What a diagram lists now, when this tab can tell. */
   members?(diagramId: string): Record<MemberRowValue['list'], readonly string[]> | undefined
+  /** where a diagram's shapes are now, when this tab can tell. */
+  places?(diagramId: string): DiagramPlaces | undefined
 }
 
 export type RowStatus =
@@ -271,6 +303,11 @@ export function rowStatuses(rows: readonly OverrideRow[], replica: ReplicaView):
       const listed = replica.members?.(member.diagramId)?.[member.list]
       out.set(row.id, MEMBER_SAID_ONLY.has(member.why) ? { kind: 'unsupported' }
         : listed && listed.includes(row.entityId) === member.present ? { kind: 'changed-since', now: null } : { kind: 'ready' })
+      continue
+    }
+    const places = placesOf(row)
+    if (places) {
+      out.set(row.id, placesDue(places, replica.places?.(places.diagramId)).length === 0 ? { kind: 'changed-since', now: null } : { kind: 'ready' })
       continue
     }
     const t = overrideTarget(row)
@@ -354,7 +391,9 @@ export function groupByEntity(rows: readonly OverrideRow[]): EntityGroup[] {
   const groups = new Map<string, EntityGroup>()
   for (const row of rows) {
     const member = memberOf(row)
-    const t = member && row.entityId ? { collection: MEMBER_COLLECTIONS[member.list], entityId: row.entityId } : overrideTarget(row)
+    const places = placesOf(row)
+    const t = member && row.entityId ? { collection: MEMBER_COLLECTIONS[member.list], entityId: row.entityId }
+      : places ? { collection: 'diagrams' as const, entityId: places.diagramId } : overrideTarget(row)
     const key = t ? `${t.collection}:${t.entityId}` : `${String(row.path[0])}:${row.entityId ?? row.id}`
     let group = groups.get(key)
     if (!group) {
@@ -383,6 +422,8 @@ export interface ReapplyPlan {
   /** Members put on, or taken off, a diagram, each with the connections
    * that leave with it. */
   members: Array<{ rowId: string; id: string; value: MemberRowValue; connectionIds: string[] }>
+  /** per diagram, the shapes that go back to the user's place. */
+  places: Array<PlacesRowValue & { rowId: string }>
 }
 
 /**
@@ -394,7 +435,7 @@ export function planReapply(
   rows: readonly OverrideRow[], checked: ReadonlySet<string>, replica: ReplicaView, batchId: string,
 ): ReapplyPlan {
   const statuses = rowStatuses(rows, replica)
-  const plan: ReapplyPlan = { batchId, reapplied: [], dismissed: [], pulled: [], updates: [], recreate: [], deletes: [], members: [] }
+  const plan: ReapplyPlan = { batchId, reapplied: [], dismissed: [], pulled: [], updates: [], recreate: [], deletes: [], members: [], places: [] }
   const patches = new Map<string, { collection: OverrideCollection; id: string; entity: Record<string, unknown>; fields: Set<string> }>()
   for (const row of rows) {
     if (!checked.has(row.id)) {
@@ -415,6 +456,12 @@ export function planReapply(
     const member = memberOf(row)
     if (member) {
       plan.members.push({ rowId: row.id, id: row.entityId!, value: member, connectionIds: member.connections.map(({ id }) => id) })
+      plan.reapplied.push(row.id)
+      continue
+    }
+    const places = placesOf(row)
+    if (places) {
+      plan.places.push({ rowId: row.id, ...places, places: placesDue(places, replica.places?.(places.diagramId)) })
       plan.reapplied.push(row.id)
       continue
     }

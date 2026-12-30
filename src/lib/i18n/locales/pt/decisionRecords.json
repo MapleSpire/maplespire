@@ -1,0 +1,80 @@
+{
+  "decisionRecords": {
+    "status": {
+      "inProgress": "Em andamento",
+      "approved": "Aprovado",
+      "rejected": "Rejeitado"
+    },
+    "list": {
+      "windowLimit": "2.000 registros carregados. Refine a busca para continuar.",
+      "empty": "Nenhum registro de decisão encontrado",
+      "ariaLabel": "Registros de decisão"
+    },
+    "detail": {
+      "selectPrompt": "Selecione um registro de decisão para visualizar os detalhes",
+      "titlePlaceholder": "Título do registro de decisão",
+      "summaryPlaceholder": "Resumo breve da decisão…",
+      "noSummary": "Nenhum resumo fornecido.",
+      "status": "Status",
+      "related": "Relacionado",
+      "edit": "Editar",
+      "noContent": "Nenhum conteúdo fornecido.",
+      "delete": "Excluir",
+      "deleteConfirmTitle": "Excluir este registro de decisão?",
+      "deleteConfirmBody": "\"{{title}}\" será removido desse cenário. Registros aprovados não podem ser excluídos – defina o status como \"rejeitado\" para retirá-lo."
+    },
+    "relatedLinks": {
+      "type": {
+        "url": "Link",
+        "adr": "Registro de decisão",
+        "diagram": "Diagrama",
+        "draft": "Rascunho"
+      },
+      "removeLink": "Remover link",
+      "addItem": "Adicionar item relacionado",
+      "typeLabel": "Tipo",
+      "urlLabel": "URL",
+      "selectLabel": "Selecionar",
+      "choose": "Escolher...",
+      "labelLabel": "Etiqueta",
+      "displayNamePlaceholder": "Nome de exibição",
+      "add": "Adicionar",
+      "deletedTarget": "Destino excluído — este link não leva a lugar nenhum",
+      "unsupportedType": "Este tipo de link não é suportado por esta versão",
+      "invalidUrl": "Não é um endereço web válido",
+      "untitled": "Link sem título"
+    },
+    "editor": {
+      "preview": "Prévia",
+      "markdown": "Markdown",
+      "done": "Concluído",
+      "markdownPlaceholder": "## Contexto\n\nDescreva o problema ou o contexto que levou a essa decisão…\n\n## Decisão\n\nExplique a decisão com clareza…",
+      "tool": {
+        "heading": "Título",
+        "bold": "Negrito",
+        "italic": "Itálico",
+        "bulletedList": "Lista com marcadores",
+        "quote": "Citação",
+        "link": "Link",
+        "linkPlaceholder": "link",
+        "code": "Código",
+        "codePlaceholder": "código"
+      }
+    },
+    "timeline": {
+      "noHistory": "Sem histórico"
+    },
+    "view": {
+      "newRecordTitle": "Novo registro de decisão",
+      "defaultAuthor": "Você",
+      "panelTitle": "Registro de decisão",
+      "author": "Autor",
+      "updated": "Atualizado",
+      "timeline": "Cronologia",
+      "searchPlaceholder": "Pesquisar registros",
+      "newRecord": "Novo registro",
+      "aiAssist": "AI Assist",
+      "records": "Registros"
+    }
+  }
+}

@@ -1,0 +1,180 @@
+{
+  "modalsCore": {
+    "import": {
+      "sources": {
+        "structurizr": {
+          "description": "Cole um espaço de trabalho do Structurizr DSL com o modelo C4 e suas visualizações.",
+          "hint": "São aceitos o modelo e as visualizações estruturais de cenário de sistemas, contexto, contêineres e componentes. As visualizações dinâmicas são importadas como fluxos. Os blocos de implantação e estilo são ignorados. Consulte docs.structurizr.com/dsl."
+        },
+        "structurizr-json": {
+          "description": "Cole ou envie um arquivo JSON exportado do Structurizr com o modelo, as visualizações e o layout.",
+          "hint": "As posições, os grupos e os limites de implantação são mantidos. As visualizações dinâmicas são importadas como fluxos. As que não têm coordenadas recebem um layout automático. No Structurizr, selecione Workspace → JSON ou use o arquivo workspace.json da CLI."
+        },
+        "json": {
+          "label": "Modelo JSON",
+          "description": "Cole ou envie o arquivo JSON exportado do MapleSpire em Compartilhar → Exportar → JSON.",
+          "hint": "Escolha este cenário, um novo cenário ou um rascunho para revisão. Objetos com um ID já existente são reutilizados sem alterar suas propriedades."
+        }
+      },
+      "title": "Importar diagramas",
+      "close": "Fechar",
+      "sourceLabel": "Origem da importação",
+      "soonBadge": "Em breve",
+      "pasteLabel": "Cole o conteúdo de {{label}}",
+      "uploadFile": "Carregar arquivo",
+      "loadSample": "Carregar exemplo",
+      "hintDiagramsNoneCreated": "Nenhum diagrama pôde ser gerado a partir desta entrada. Nada será criado — verifique se o espaço de trabalho define sistemas de software e visões estruturais.",
+      "diagramsToCreate": "Diagramas que serão criados",
+      "notes": "Notas",
+      "targetLabel": "Importar para",
+      "target": {
+        "current": {
+          "label": "Cenário atual",
+          "descReadOnly": "Somente leitura — não é possível editar este cenário",
+          "desc": "Adiciona novos diagramas e entidades aqui"
+        },
+        "new": {
+          "label": "Novo cenário",
+          "desc": "Cria um cenário e importa para ele"
+        },
+        "draft": {
+          "label": "Rascunho para revisão",
+          "desc": "Importe em um rascunho. Depois de revisá-lo, mescle ou descarte as alterações."
+        }
+      },
+      "mergePreviewSummary": "A criar → Objetos: <total>{{objects}}</total> · Conexões: <total>{{connections}}</total> · Diagramas: <total>{{diagrams}}</total>",
+      "mergePreviewReuseNote": "Objetos existentes que serão reutilizados: {{count}}. As propriedades deles serão mantidas.",
+      "newLandscapeNameLabel": "Nome do cenário",
+      "newLandscapeNamePlaceholder": "Cenário importado",
+      "draftLandscapeLabel": "Cenário",
+      "draftNameLabel": "Nome do rascunho",
+      "draftNamePlaceholder": "Revisão da importação",
+      "draftHint": "O conteúdo será importado para um rascunho do cenário escolhido. Revise as alterações na página Rascunhos e decida se quer mesclá-las ou descartá-las.",
+      "cancel": "Cancelar",
+      "parsing": "Analisando…",
+      "parseAndPreview": "Analisar e visualizar",
+      "importing": "Importando…",
+      "createLandscapeAndImport": "Criar cenário e importar",
+      "createDraftAndImport": "Criar rascunho e importar",
+      "importIntoLandscape": "Importar para este cenário",
+      "generateDiagrams_one": "Gerar {{count}} diagrama",
+      "generateDiagrams_other": "Gerar {{count}} diagramas",
+      "parsedSummary": "Objetos: <total>{{objects}}</total> · Conexões: <total>{{connections}}</total> · Grupos: <total>{{groups}}</total> · Diagramas: <total>{{diagrams}}</total> <levels>(L1 {{level1}} · L2 {{level2}} · L3 {{level3}})</levels>",
+      "importedLandscapeName": "Importe \"{{name}}\"",
+      "errors": {
+        "workspaceLoadFailed": "O espaço de trabalho não pôde ser carregado: {{message}}",
+        "workspaceLoadFailedGeneric": "O espaço de trabalho não pôde ser carregado.",
+        "workspaceLoadTimeout": "O carregamento do espaço de trabalho expirou — tente novamente.",
+        "draftCreateFailed": "Não foi possível criar o rascunho"
+      },
+      "typeBadge": {
+        "context": "L1 · Contexto",
+        "container": "L2 · Conteúdo",
+        "component": "L3 · Componente"
+      },
+      "mintShortfall": "{{count}} dos itens importados não conseguiu reservar um ID de sincronização, então foram criados com um ID temporário. Eles estão aqui — mantenha esta aba aberta por alguns segundos e recarregue a página se algum deles estiver faltando.",
+      "server": {
+        "bannerTitle": "Importação",
+        "phase": {
+          "queued": "Aguardando início…",
+          "parsing": "Lendo o DSL…",
+          "layout": "Organizando os diagramas",
+          "writing": "Escrevendo o modelo",
+          "projecting": "Indexando para as vistas",
+          "done": "Concluído"
+        },
+        "count": "{{done}} / {{total}}",
+        "applied": "Importado — {{count}} diagramas",
+        "appliedIndexing": "Importado — indexação finalizando",
+        "failed": "A importação falhou",
+        "layoutFallbacks": "{{count}} diagrama(s) utilizou o layout de reserva.",
+        "closeHint": "A importação roda no servidor: você pode fechar esta janela, pois o progresso permanece no banner.",
+        "alreadyRunning": "Uma importação já está em andamento neste espaço de trabalho. Aguarde que ela termine antes de importar outro — o progresso está abaixo. Nada novo foi iniciado.",
+        "waitOver": "A importação que você estava aguardando terminou. Seu conteúdo colado ainda está aqui: você pode importá-lo agora.",
+        "versionNotActive": "Esta versão não pode receber importação no momento: sua cópia ainda está sendo preparada ou a cópia falhou. Nada foi iniciado.",
+        "queueOff": "O servidor não está executando importações no momento.",
+        "importLocally": "Importe nesta aba",
+        "startFailed": "A importação não pôde ser iniciada: {{message}}",
+        "offline": "O servidor não está disponível, então a importação não foi enviada. Tente novamente quando estiver online.",
+        "unresolved": "A versão deste espaço de trabalho ainda não é conhecida. Aguarde que o carregamento termine e tente novamente."
+      }
+    },
+    "settings": {
+      "title": "Configurações",
+      "closeAria": "Fechar configurações",
+      "appearance": {
+        "title": "Aparência",
+        "statusSystem": "Sistema · {{resolved}}",
+        "dark": "Escuro",
+        "light": "Claro",
+        "darkNow": "Usar escuro agora",
+        "lightNow": "Usar claro agora",
+        "systemHint": "Corresponder ao seu SO · {{resolvedHint}}",
+        "footnote": "Os diagramas temáticos alternam automaticamente para sua variante clara ou escura correspondente para manter a legibilidade sobre o cenário.",
+        "options": {
+          "light": {
+            "label": "Claro",
+            "description": "Brilhante e nítido"
+          },
+          "dark": {
+            "label": "Escuro",
+            "description": "Confortável aos olhos"
+          },
+          "system": {
+            "label": "Sistema",
+            "description": "Corresponder ao seu SO"
+          }
+        }
+      },
+      "diagrams": {
+        "title": "Diagramas",
+        "body": "As configurações de animação de conexão agora são definidas por diagrama. Abra o painel Configurações do Diagrama na barra lateral direita para personalizar as animações do diagrama atual."
+      },
+      "offline": {
+        "title": "Disponibilidade offline",
+        "versionTitle": "Esta versão do cenário",
+        "description": "Mantenha o modelo completo indexado neste navegador. Os downloads são paginados, canceláveis e nunca incluem outra organização ou versão.",
+        "states": {
+          "complete": "Disponível offline",
+          "partial": "Apenas itens recentes",
+          "onlineOnly": "Apenas online",
+          "downloading": "Baixando",
+          "paused": "Download pausado",
+          "interrupted": "Retomar disponível",
+          "quotaBlocked": "Pausado – armazenamento cheio",
+          "failed": "Download precisa de atenção"
+        },
+        "cachedSize": "{{size}} em cache · {{objects}} objetos · {{connections}} conexões",
+        "makeAvailable": "Tornar disponível offline",
+        "refresh": "Atualizar cópia offline",
+        "pause": "Pausar",
+        "resume": "Retomar download",
+        "abandon": "Abandonar download",
+        "remove": "Remover cópia offline",
+        "persistenceWarning": "O navegador não concedeu armazenamento persistente. Esta cópia funciona offline, mas pode ser removida em caso de pressão no armazenamento.",
+        "statusFailed": "Não foi possível ler o status offline deste navegador.",
+        "downloadFailed": "A cópia offline não pôde ser concluída.",
+        "discardFailed": "O download offline incompleto não pôde ser abandonado.",
+        "removeFailed": "A cópia offline não pôde ser removida.",
+        "cancelled": "O download foi pausado na última página durável.",
+        "busyElsewhere": "Outra aba já está baixando esta versão.",
+        "outdatedCopy": "Esta cópia não corresponde mais aos dados do servidor. Permanece disponível até ser substituída.",
+        "quotaPaused": "A última cópia completa permanece disponível. Libere o armazenamento do navegador e, em seguida, retome a partir da última página persistente.",
+        "insufficientStorage": "Este navegador não pode armazenar a versão completa com segurança. Necessário: {{required}}; orçamento de cache seguro: {{available}}.",
+        "phases": {
+          "preparing": "Verificando cota e preparando",
+          "objects": "Armazenando objetos e índice de pesquisa",
+          "connections": "Armazenando conexões",
+          "diagrams": "Armazenando composições de diagramas",
+          "verifying": "Verificando consistência da projeção",
+          "complete": "Cópia offline pronta"
+        }
+      },
+      "ai": {
+        "title": "AI Assist",
+        "loadFailed": "Não foi possível conectar ao servidor para carregar as configurações da IA.",
+        "loading": "Carregando…"
+      }
+    }
+  }
+}

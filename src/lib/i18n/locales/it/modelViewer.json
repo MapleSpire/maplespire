@@ -1,0 +1,105 @@
+{
+  "modelViewer": {
+    "breadcrumb": {
+      "root": "Panorama",
+      "level": {
+        "context": "Contesto",
+        "container": "Container",
+        "component": "Componente"
+      },
+      "objects": "oggetti",
+      "connections": "connessioni"
+    },
+    "searchPlaceholder": "Cerca oggetti",
+    "filterDomain": "Dominio",
+    "boundary": {
+      "back": "Indietro",
+      "backTo": "Torna a {{level}}"
+    },
+    "tile": {
+      "openLower": "Apri livello inferiore",
+      "external": "ext"
+    },
+    "zoom": {
+      "in": "Aumenta zoom",
+      "out": "Riduci zoom",
+      "fit": "Adatta alla visualizzazione"
+    },
+    "view": {
+      "button": "Visualizza",
+      "connections": "Connessioni",
+      "routing": "Routing",
+      "routingCurved": "Curvo",
+      "routingOrthogonal": "Ortogonale",
+      "routingStraight": "Diretto",
+      "layout": "Layout",
+      "density": "Densità",
+      "densityComfortable": "Comfortevole",
+      "densityCompact": "Compatto",
+      "descriptions": "Descrizioni",
+      "on": "Attivo",
+      "off": "Inattivo",
+      "emptyObjects": "Oggetti vuoti",
+      "show": "Mostra",
+      "hide": "Nascondi",
+      "motion": "Animazione",
+      "zoomSpeed": "Velocità zoom"
+    },
+    "mode": {
+      "flat": "2D",
+      "board": "3D"
+    },
+    "panel": {
+      "objectTitle": "Oggetto",
+      "connectionTitle": "Connessione",
+      "viewOnly": "Sola lettura",
+      "tabDetails": "Dettagli",
+      "tabConnections": "Connessioni · {{count}}",
+      "type": "Tipo",
+      "scope": "Scopo predefinito",
+      "status": "Stato",
+      "belongsTo": "Appartenente a",
+      "domain": "Dominio",
+      "noDomain": "Nessun dominio",
+      "connectionsRow": "Connessioni",
+      "connectionsCount": "{{count}} connessioni",
+      "inDiagramsRow": "Nelle diagrammi",
+      "diagramsCount": "{{count}} diagrammi",
+      "technology": "Tecnologia",
+      "tags": "Tag",
+      "links": "Link",
+      "openLower": "Apri livello inferiore",
+      "editInModelObjects": "Apri negli oggetti del modello per modificarli",
+      "editInConnections": "Apri nelle connessioni del modello per modificarle",
+      "outgoing": "Oggetti esterni · {{count}}",
+      "incoming": "Ingresso · {{count}}",
+      "noConnections": "Nessuna connessione",
+      "flow": "Flusso",
+      "direct": "Connessione diretta",
+      "directMany": "Connessioni dirette · {{count}}",
+      "directFallback": "Relazione diretta a questo livello.",
+      "lower": "Connessioni inferiori",
+      "lowerCount": "Connessioni inferiori · {{count}}",
+      "noLower": "Nessuna connessione inferiore – questo è il livello più profondo.",
+      "lowerTruncated": "Subtree di grandi dimensioni – questa rappresentazione può essere incompleta.",
+      "inDiagrams": "Nei diagrammi: {{count}}",
+      "notInDiagrams": "Non mostrato in alcun diagramma per ora."
+    },
+    "footer": {
+      "objects": "Oggetti",
+      "connections": "Connessioni",
+      "level": "Livello"
+    },
+    "window": {
+      "loadMore": "Carica finestra successiva",
+      "loadingMore": "Caricamento…",
+      "objectsLimited": "Mostra {{visible}} di {{total}} oggetti. Usa ricerca o filtri per restringere i risultati.",
+      "connectionsLimited": "I collegamenti visibili sono limitati per le prestazioni del render. Modifica il livello per vederne di più.",
+      "offlinePartial": "Solo set di lavoro offline. Rendi questa versione disponibile offline per risultati completi."
+    },
+    "empty": {
+      "title": "Niente da esplorare ancora",
+      "body": "Questo panorama non contiene oggetti. Aggiungili agli Oggetti del modello o disegnalili su un diagramma."
+    }
+  }
+}

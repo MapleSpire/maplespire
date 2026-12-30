@@ -4,26 +4,28 @@ This guide shows how to build a **community theme** for the diagram canvas. A
 theme is a small TypeScript module that draws the canvas your way — boxes,
 connections, groups, backgrounds — using the **Theme SDK**.
 
-You can write and publish one entirely in the app: **Item Shop → Community →
-Create theme**. The editor compiles your code, runs it in a live preview, and
-publishes it to the gallery.
+Start in **Item Shop → Community → Create theme**. The editor compiles your code
+and renders a live preview. Publishing to the shared gallery requires the
+permissions checked by [the gallery routes](../server/src/themeRoutes.ts).
 
 ---
 
-## How themes run (and why it's safe)
+## How themes run
 
-- **Official themes** (Clean, Neon City, 8‑Bit, Street Sketch) run on the main
-  thread for speed.
-- **Community themes run sandboxed.** Your code executes in a hardened Web
-  Worker that draws to an overlay canvas. It has **no access** to the network
-  (`fetch`/`WebSocket`/…), storage (`localStorage`/`indexedDB`), the DOM, or
-  other tabs — those are removed before your code runs. If a theme hangs once
-  it is running, a watchdog disables it and the canvas reverts to the default theme. A hook that
-  throws is skipped for that item; a `save()` it left open still affects what follows.
-  The only thing you can do is draw.
-
-That means: be self‑contained, keep each frame cheap, and don't expect to load
-anything external.
+- Built-in 2D themes draw on the main thread. Community code runs in a
+  separate worker. Bundle everything the theme needs. The worker disables
+  network and storage APIs and draws on an offscreen canvas.
+- The editor allows [five seconds for initialization](../src/plugins/sandbox/snapshot.ts).
+  A failed start releases the 2D overlay and worker. The diagram and interface
+  temporarily use Studio in the current light or dark mode. The saved choice
+  stays on the diagram. Choose **Retry** in diagram settings to try again,
+  or install a corrected revision.
+- Once a worker is ready, a watchdog detects a stalled worker. An isolated
+  drawing error skips the hook for that item. Pair each `save()` with a
+  `restore()` even on an error.
+- In 3D the worker returns drawing specifications. The editor and model viewer
+  share [the scene lifecycle](../src/themes/useSceneTheme.ts). When a 3D hook
+  is unavailable, the board uses the geometry derived from the base look.
 
 ---
 
@@ -49,8 +51,10 @@ export default defineTheme({
 })
 ```
 
-`defineTheme` validates the shape and returns the theme. The editor wraps the
-`import` / `export default` for you, so just author a normal module.
+`defineTheme` checks that the plugin is an object with a string `meta.id`.
+The worker compiles the module. Installation checks the metadata and base
+look against the [SDK v1 drawing fields](../src/plugins/sdk/skinSchema.ts)
+and [validation rules](../src/plugins/schema.ts).
 
 ---
 
@@ -232,14 +236,44 @@ export default defineTheme({
 
 ---
 
-## Publishing & versioning
+## Publishing and updating
 
-- Publish from **Item Shop → Community → Create theme → Publish**. Your theme is
-  stored in the gallery and becomes installable by others.
-- Bump `meta.version` (semver) to publish an update; installers see “update
-  available”.
-- `meta.sdkVersion` is the SDK you built against — keep it current so the app
-  knows your theme is compatible.
+1. Keep the same author and name in the editor to update the same gallery id.
+   The form shows the resulting id. Set `meta.version` to a higher version,
+   for example `1.1.0` after `1.0.0`. Numeric versions can include a prerelease
+   suffix such as `1.1.0-beta.2`.
+2. Set `meta.sdkVersion` to the SDK you target. The gallery uses the host SDK
+   version when the field is omitted. Both update controls reject a newer SDK
+   major. Installation checks compatibility before spending credits or
+   replacing the installed copy.
+3. Wait for the preview to finish. Its worker returns the declared version,
+   SDK target and asset manifest together with the preview image. Editing the
+   source invalidates that preview for publication.
+4. Select **Publish**. The server stores the supplied fields and source code.
+   It does not run the plugin. The gallery list signals whether a separate
+   manifest exists. Installation fetches that manifest for the same revision
+   before registering the theme. The local copy includes the assets for offline use.
+
+### Embedded 3D assets
+
+Use `meta.assets` to map an id to an object with `kind` (`gltf` or `texture`)
+and `dataUri` (embedded bytes). Ids may contain 1–64 ASCII letters, digits,
+underscores, dots or hyphens. The [asset gate](../src/canvas3d/assetLimits.ts)
+allows up to 512 KiB per asset and 1 MiB total, estimated from the payload.
+The [server](../server/src/themes.ts) also limits the serialized manifest
+to 1,500,000 characters. The [Blueprint example](../src/plugins/sandbox/sampleCommunityTheme.ts)
+uses `pin`, `beacon` and `paper`.
+
+### Interface colours and icons
+
+The workspace follows the active diagram across pages. Its palette uses the
+base look, including `connections.highlight` for the accent. Hex, RGB
+(including percentages) and HSL are converted to numeric channels by the
+[shared colour parser](../src/lib/colorMath.ts). A fully transparent or
+contextual value such as `currentColor` uses a fallback in the interface.
+The icon picker uses a portable outline for community themes. A saved icon
+identifies the originating theme and glyph and retains the outline colour
+when a collaborator lacks that plugin.
 
 ---
 
@@ -256,23 +290,20 @@ export default defineTheme({
 
 ## Built-in themes
 
-A built-in theme is one folder, `src/themes/<id>/`, and one line in
-`src/themes/registry.ts`:
+Register a built-in theme in [the registry](../src/themes/registry.ts).
+Keep its renderers in `src/themes/<id>/`.
 
-| File | Holds |
+| File | Responsibility |
 |---|---|
-| `index.ts` | The `Theme`: `plugin`, `light` and `dark`. |
-| `light.ts`, `dark.ts` | The two looks (`SkinConfig`): 2D colors and the 3D board (`three`). `three.board` picks the cards, town, cables and plants the 3D engine draws (`src/canvas3d/boardStyle.ts`); the engine never asks for a theme by name. Built-in themes only: a community theme loses it when it is installed. With `home: 'sky'` the district draws the ground, the sky and the buildings: floor colors, backgrounds, `object3d` and `floor3d` would have no effect. |
-| `plugin.ts` | The hooks, 2D (`object`, `group`, …) and 3D (`object3d`, `floor3d`). Leave it out when the looks are enough. |
+| `index.ts` | Combines the plugin with its light and dark looks. Optional `canvas2d` holds dedicated drawing palettes and artwork. |
+| `light.ts`, `dark.ts` | Provide the base `SkinConfig`. The optional `three.board` style is reserved for built-ins and stripped at community installation. |
+| `plugin.ts` | Defines custom 2D or 3D hooks. Generated card hooks require a complete `CardIllustration` with `plate`, `face` and `group`. A theme with its own object hooks can supply a simpler illustration. |
 
-To retire a theme, delete its folder and its line; `npm run build` and
-`npm test` then list the few tests that used it as an example. Diagrams that use it show the
-default theme. A theme never imports another one; what several share is in
-`src/themes/shared.ts`. `src/themes/registry.test.ts` checks all of this.
-
-The rest of the app never names a theme, except the default one: to draw
-something only one theme has, add a field to `SkinConfig` or `three.board` and
-read that. `src/themes/isolation.test.ts` refuses a name anywhere else in `src/`.
-
-Community themes are installed, removed and restored only by
-`src/themes/community.ts`.
+The canvas, shop preview and interface use `canvasVariant` to recognize an
+official look. A copy with a reused id keeps its own palette. Use
+[`useThemes`](../src/themes/useThemes.ts) for lists that must react to
+registration and [`useActiveTheme`](../src/themes/active.ts) for the current
+workspace. [Community installation](../src/themes/community.ts) owns local
+registration, replacement, removal and restoration. [The gallery client](../src/lib/themeGallery.ts)
+owns the update decision and price. The [isolation tests](../src/themes/isolation.test.ts)
+guard the boundaries between themes and renderers.

@@ -71,6 +71,32 @@
       "daysAgo": "il y a {{count}} j"
     },
     "iconPicker": {
+      "theme": "Thème",
+      "allThemes": "Tous les thèmes",
+      "builtIn": "Intégré",
+      "currentTheme": "Thème du diagramme",
+      "searchTheme": "Rechercher un thème ou une icône",
+      "allPacks": "Tout",
+      "themeGlyph": {
+        "web": "Web",
+        "mobile": "Mobile",
+        "api": "API",
+        "sql": "Base SQL",
+        "worker": "Worker",
+        "actor": "Acteur",
+        "system": "Système",
+        "component": "Composant"
+      },
+      "themeKeywords": {
+        "web": "navigateur site application",
+        "mobile": "téléphone smartphone",
+        "api": "serveur code passerelle",
+        "sql": "base de données stockage",
+        "worker": "traitement tâche file messages",
+        "actor": "personne utilisateur",
+        "system": "logiciel boîte",
+        "component": "module"
+      },
       "iconChoices": "Choix d'icônes",
       "search": "Rechercher",
       "noIconsFound": "Aucune icône trouvée",

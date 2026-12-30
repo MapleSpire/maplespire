@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { type DocHandle, type DocumentId, Repo } from '@automerge/automerge-repo'
-import { cachedHandles, syncedHandle } from './automergeRepoCompat.js'
+import { cachedHandles, onLookup, syncedHandle } from './automergeRepoCompat.js'
 import { currentProcessBootId } from './processIdentity.js'
 
 export type AutomergeDocumentType =
@@ -184,13 +184,24 @@ export class AutomergeResidencyLeases {
   private orphanedListenerEvictions = 0
   private readonly orphanedListenersByType: Record<string, number> = {}
   private lastOrphanReportAt = 0
+  /** the queries somebody other than a stopped projector may be using;
+   * and, for those a projector's lookup asked for first, the projectors whose
+   * lookup is not over (none left: an empty set). By query, not by id: a
+   * document that left the cache and came back is another query. Never for
+   * `evict` or a release: nobody says when they are done with a document they
+   * asked for, so it would keep every one of them. */
+  private readonly askedByOthers = new WeakSet<object>()
+  private readonly lookups = new WeakMap<object, Set<string>>()
+  private lookupOwner: string | null = null
   private readonly beforeEvictListeners =
     new Set<(documentId: string, handle?: DocHandle<unknown>) => void>()
 
   constructor(
     private readonly repo: Repo,
     private readonly storageProbe?: AutomergeResidencyStorageProbe,
-  ) {}
+  ) {
+    onLookup(repo, (documentId) => this.noteLookup(documentId))
+  }
 
   protect(handle: DocHandle<unknown>): void {
     this.protectedIds.add(handle.documentId)
@@ -302,6 +313,93 @@ export class AutomergeResidencyLeases {
     this.leases.delete(documentId)
     if (lease.evictionIntent) this.track(this.evict(documentId))
     return true
+  }
+
+  /**
+   * run a projector's lookup, `call`, under its name. Only its
+   * synchronous part is covered, which is where `repo.find` reaches the query.
+   * Ends with {@link keepFound} or {@link unloadFound}; one that found nothing
+   * keeps its name on the query until its projector stops.
+   */
+  lookingUp<T>(owner: string, call: () => T): T {
+    const outer = this.lookupOwner
+    this.lookupOwner = owner
+    try {
+      return call()
+    } finally {
+      this.lookupOwner = outer
+    }
+  }
+
+  /** The projector that looked it up runs on and may use it: no other one that
+   * stops unloads it. */
+  keepFound(handle: DocHandle<unknown>, owner: string): void {
+    const query = this.repo.synchronizer.docSynchronizers[handle.documentId]?.query
+    if (query?.handle !== handle) return
+    this.lookups.get(query)?.delete(owner)
+    this.askedByOthers.add(query)
+  }
+
+  private noteLookup(documentId: DocumentId): void {
+    const query = this.repo.synchronizer.docSynchronizers[documentId]?.query
+    if (!query) return
+    const owners = this.lookups.get(query)
+    // Content that no projector's lookup asked for first: created here, or sent by a client.
+    if (this.lookupOwner === null || !owners && query.peek().state === 'ready') this.askedByOthers.add(query)
+    else if (owners) owners.add(this.lookupOwner)
+    else this.lookups.set(query, new Set([this.lookupOwner]))
+  }
+
+  /**
+   * unload what the lookup of a STOPPED projector brought into memory.
+   * Only what nobody else asked this Repo for since it is in memory: a writer
+   * or a new projector that shared the read keeps the document it was given,
+   * and leaves it to the idle sweep, as any document it finds (for ever when
+   * `AM_IDLE_MS=0`). Of several stopped projectors, the last one unloads. A
+   * document whose lookup by `owner` was not noted stays too. Through {@link evict}: one a
+   * client is connected to stays. A leased one goes with its last owner (the
+   * eviction intent), as at any release. Otherwise saved FIRST: nobody was
+   * watching it, so a change may be waiting for its save. It stays when that
+   * save fails, or when it changed again meanwhile. Asked once: what stays is
+   * the idle sweep's.
+   *
+   * A cancelled lookup leaves its storage read running (`repo.find` creates the
+   * query; its signal only ends the wait): waited for. Never unloaded without
+   * content: it holds none in memory, and unloading it would cut off the client
+   * about to send it (`readModel/documentReleaseGuard.ts`).
+   */
+  unloadFound(handle: DocHandle<unknown>, owner: string): void {
+    const query = this.repo.synchronizer.docSynchronizers[handle.documentId]?.query
+    if (query?.handle === handle && this.lookups.get(query)?.delete(owner)) this.unloadUnused(handle)
+  }
+
+  /** the same for a document a stopped projector CREATED and will not
+   * name: no lookup brought it here. */
+  unloadCreated(handle: DocHandle<unknown>): void {
+    if (syncedHandle(this.repo, handle.documentId) === handle) this.unloadUnused(handle)
+  }
+
+  private unloadUnused(handle: DocHandle<unknown>): void {
+    const id = handle.documentId
+    const { query } = this.repo.synchronizer.docSynchronizers[id]!
+    const inUse = () => {
+      // It left the cache while its read went on: the lease below is another's.
+      if (this.askedByOthers.has(query) || syncedHandle(this.repo, id) !== handle) return true
+      const lease = this.leases.get(id)
+      if (lease) lease.evictionIntent = true
+      return Boolean(lease) || Boolean(this.lookups.get(query)?.size)
+    }
+    const unload = async () => {
+      if (inUse()) return
+      const saving = handle.heads()
+      await this.repo.flush([id])
+      // Synchronous from here to the unload `evict` starts.
+      if (inUse() || handle.heads().join() !== saving.join()) return
+      await this.evict(id, handle)
+    }
+    if (query.peek().state === 'ready') this.track(unload())
+    // Not tracked while it waits: `drain()` is for evictions under way.
+    else query.whenReady().then(() => this.track(unload()), () => undefined)
   }
 
   /** The bookkeeping of an owner that left by releasing: evict when it was the

@@ -84,17 +84,17 @@ export function GitLinkForm({ workspace, busy, act, links, onLinked, onCancel }:
     >
       <p className="text-[13px] text-fg-secondary">{t(last ? 'gitSync.form.introMore' : 'gitSync.form.intro')}</p>
       <Field label={t('gitSync.form.repository')} hint={repository !== '' && !target ? t('gitSync.form.badRepository') : t('gitSync.form.repositoryHint')} wrong={repository !== '' && !target}>
-        {(id) => <Input id={id} data-testid="git-repository" className="w-full" value={repository} onChange={(event) => setRepository(event.target.value)} autoComplete="off" spellCheck={false} />}
+        {(id) => <Input dir="ltr" id={id} data-testid="git-repository" className="w-full" value={repository} onChange={(event) => setRepository(event.target.value)} autoComplete="off" spellCheck={false} />}
       </Field>
       <Field label={t('gitSync.form.token')} hint={t(known ? 'gitSync.form.tokenKnown' : 'gitSync.form.tokenHint')}>
-        {(id) => <Input id={id} data-testid="git-token" type="password" className="w-full" value={token} onChange={(event) => setToken(event.target.value)} autoComplete="new-password" />}
+        {(id) => <Input dir="ltr" id={id} data-testid="git-token" type="password" className="w-full" value={token} onChange={(event) => setToken(event.target.value)} autoComplete="new-password" />}
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label={t('gitSync.form.branch')}>
-          {(id) => <Input id={id} data-testid="git-branch" className="w-full" value={branch} onChange={(event) => setBranch(event.target.value)} autoComplete="off" spellCheck={false} />}
+          {(id) => <Input dir="ltr" id={id} data-testid="git-branch" className="w-full" value={branch} onChange={(event) => setBranch(event.target.value)} autoComplete="off" spellCheck={false} />}
         </Field>
         <Field label={t('gitSync.form.root')} hint={t('gitSync.form.rootHint')}>
-          {(id) => <Input id={id} data-testid="git-root" className="w-full" placeholder="workspace.dsl" value={root} onChange={(event) => setRoot(event.target.value)} autoComplete="off" spellCheck={false} />}
+          {(id) => <Input dir="ltr" id={id} data-testid="git-root" className="w-full" placeholder="workspace.dsl" value={root} onChange={(event) => setRoot(event.target.value)} autoComplete="off" spellCheck={false} />}
         </Field>
       </div>
       {files.length > 0 && (

@@ -15,7 +15,8 @@
 import { describe, it, expect } from 'vitest'
 import * as Automerge from '@automerge/automerge'
 import type { DocHandle } from '@automerge/automerge-repo'
-import { restoreDocToHeads, restoreTo } from './history'
+import { placeStamp } from './diagramMemberHistory'
+import { listHistory, restoreDocToHeads, restoreTo } from './history'
 import type { DiagramDoc } from './types'
 
 /**
@@ -39,6 +40,18 @@ function fakeHandle<T extends object>(initial: T) {
     },
   } as unknown as DocHandle<T>
 }
+
+describe('listHistory', () => {
+  it('the date of a late move is not shown as a name; an older version reads words first', () => {
+    const message = placeStamp([{ id: 'a', layer: 'layouts', at: 1 }])
+    let doc = Automerge.from({ objectIds: ['a'] } as Record<string, unknown>)
+    doc = Automerge.change(doc, { message }, (d) => { d.name = 'x' })
+    doc = Automerge.change(doc, { message: 'Restored' }, (d) => { d.name = 'y' })
+    const handle = { doc: () => doc } as unknown as DocHandle<DiagramDoc>
+    expect(listHistory(handle).slice(0, 2).map((entry) => entry.message)).toEqual(['Restored', undefined])
+    expect(message).toMatch(/^Shapes moved earlier, saved now /)
+  })
+})
 
 describe('restoreDocToHeads', () => {
   it('rolls a doc back to captured heads (content matches the past)', () => {

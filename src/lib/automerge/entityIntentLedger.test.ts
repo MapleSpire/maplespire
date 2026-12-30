@@ -357,6 +357,130 @@ describe('the ledgers of a session', () => {
     expect(toFrame('unknown')).toMatchObject({ writes: [], decisions: [], overridden: [], deferred: 1 })
   })
 
+  it.each(['being written', 'not judged yet', 'restored'] as const)('X is %s, the server still shows it: what its connection becomes', (state) => {
+    const set = session()
+    set.remove('object', 'x', { id: 'x' })
+    set.remove('connection', 'z', link, ['x'])
+    const plan = planLedgerReplay({
+      set, live: new Set(), carriers: () => at('h9').carriers,
+      documents: ({ kind }) => ({
+        current: kind === 'object' ? { id: 'x' } : link, holds: () => false, absenceProved: false, upToDate: state !== 'not judged yet' || kind !== 'object',
+        deleting: state === 'being written', restored: state === 'restored' && kind === 'object',
+      }),
+      deletes: {
+        currentObjects: new Map([['x', { id: 'x' } as never]]), currentConnections: new Map([['z', link as never]]), currentGroupIds: new Set(),
+        objectBatchIds: new Set(), connectionBatchIds: new Set(), deletedObjectIds: new Set(), deletedConnectionIds: new Set(), witnessesReliable: true,
+      },
+    })
+    for (const { ledger, decision } of plan.decisions) ledger.commit(decision)
+    expect(plan.deleteConnectionIds).toEqual([])
+    // Owed until ModelMeta holds it: the page can be closed before.
+    expect(set.ledger('connection', 'z')?.deletion() !== undefined).toBe(state !== 'restored')
+  })
+
+  // X stays. Its connection was deleted with it, and Paul typed in it as well.
+  it.each(['typed after, in another page', 'typed before', 'undone in another page'] as const)('X stays, its connection was %s: nothing of it is lost', (how) => {
+    const set = session()
+    const mine = { ...link, label: 'Paul' }
+    const type = (on: LedgerSet) => on.type('connection', 'z', mine, link, { baseline: link })
+    if (how === 'typed before') type(set)
+    set.remove('object', 'x', { id: 'x' })
+    set.remove('connection', 'z', how === 'typed before' ? mine : link, ['x'])
+    const z = set.ledger('connection', 'z')!
+    if (how !== 'typed before') {
+      let count = 100
+      const other = new LedgerSet('tab-2', 'default/current', { nextRevision: () => ++count, nextSequence: () => ++count, atLeast: () => {} })
+      other.here = V1
+      if (how === 'undone in another page') { other.remove('connection', 'z', link); other.undo('connection', 'z', link) } else type(other)
+      const when = z.deletion()!.at + 10
+      for (const record of other.ledger('connection', 'z')!.records()) {
+        const later = structuredClone(record)
+        later.at = when
+        if (later.op === 'upsert') {
+          for (const text of Object.values(later.texts)) text.at = when
+          z.texts.push(later)
+        } else z.acts.push(later)
+      }
+    }
+    const shown = how === 'undone in another page' ? undefined : link
+    const plan = planLedgerReplay({
+      set, live: new Set(), carriers: () => at('h9').carriers,
+      documents: ({ kind }) => ({
+        current: kind === 'object' ? { id: 'x' } : shown, holds: () => false, absenceProved: kind !== 'object' && !shown, upToDate: true, restored: kind === 'object',
+      }),
+      deletes: {
+        currentObjects: new Map(['x', 'y'].map((id) => [id, { id } as never])), currentConnections: new Map(shown ? [['z', link as never]] : []), currentGroupIds: new Set(),
+        objectBatchIds: new Set(), connectionBatchIds: new Set(), deletedObjectIds: new Set(), deletedConnectionIds: new Set(), witnessesReliable: true,
+      },
+    })
+    for (const { ledger, decision } of plan.decisions) ledger.commit(decision)
+    expect(plan.deleteConnectionIds).toEqual([])
+    expect(z.deletion()).toBeUndefined()
+    if (how === 'typed before') { expect(z.typedFields(), 'owed again').toEqual(['label']); expect(plan.deferred).toBeGreaterThan(0) } else {
+      expect(plan.writes.map(({ id, value }) => [id, value.label])).toEqual([['z', how === 'undone in another page' ? undefined : 'Paul']])
+    }
+  })
+
+  // Two closed pages: one deleted X and its connection, the other typed in it.
+  it.each([
+    ['X stays, the connection is absent, the text was not seen', 'stays', 'before'],
+    ['X goes, the text came after and the server has it', 'goes', 'after'],
+    ['X goes, the connection is absent, the text was not seen', 'goes-absent', 'before'],
+  ] as const)('X and a text of another closed page: %s', (_name, state, when) => {
+    const set = session()
+    const mine = { ...link, label: 'Paul' }
+    set.remove('object', 'x', { id: 'x' })
+    set.remove('connection', 'z', link, ['x'])
+    const z = set.ledger('connection', 'z')!
+    let count = 100
+    const other = new LedgerSet('tab-2', 'default/current', { nextRevision: () => ++count, nextSequence: () => ++count, atLeast: () => {} })
+    other.here = V1
+    other.type('connection', 'z', mine, link, { baseline: link })
+    for (const record of other.ledger('connection', 'z')!.records()) {
+      if (record.op !== 'upsert') continue
+      const later = structuredClone(record)
+      const typedAt = z.deletion()!.at + (when === 'after' ? 10 : -10)
+      later.at = typedAt
+      for (const text of Object.values(later.texts)) text.at = typedAt
+      z.texts.push(later)
+    }
+    const shown = state === 'goes' ? mine : undefined
+    const plan = planLedgerReplay({
+      set, live: new Set(), carriers: () => at('h9').carriers,
+      documents: ({ kind }) => ({
+        current: kind === 'object' ? { id: 'x' } : shown, holds: () => false, absenceProved: kind !== 'object' && !shown, upToDate: true,
+        restored: kind === 'object' && state === 'stays',
+      }),
+      deletes: {
+        currentObjects: new Map(['x', 'y'].map((id) => [id, { id } as never])), currentConnections: new Map(shown ? [['z', mine as never]] : []), currentGroupIds: new Set(),
+        objectBatchIds: new Set(), connectionBatchIds: new Set(), deletedObjectIds: new Set(), deletedConnectionIds: new Set(), witnessesReliable: true,
+      },
+    })
+    if (state === 'stays') {
+      expect(plan.writes.map(({ id, value }) => [id, value.label])).toEqual([['z', 'Paul']])
+      return
+    }
+    expect(plan.deleteObjectIds).toEqual(['x'])
+    expect(plan.writes, 'nothing hangs from an object that goes').toEqual([])
+    expect(plan.overridden.filter(({ deleted }) => deleted).map(({ id, deleted }) => [id, deleted!.label])).toEqual([['z', 'Paul']])
+  })
+
+  it.each([['there', true, []], ['gone', true, ['z']], ['not known', false, []]] as const)('X and Y went with one gesture, their deletes are finished, X is back and Y is %s: their connection', (state, proved, deleted) => {
+    const set = session()
+    set.remove('connection', 'z', link, ['x', 'y'])
+    const plan = planLedgerReplay({
+      set, live: new Set(), carriers: () => at('h9').carriers,
+      documents: () => ({ current: link, holds: () => false, absenceProved: false, upToDate: true }),
+      deletes: {
+        currentObjects: new Map(['x', ...(state === 'there' ? ['y'] : [])].map((id) => [id, { id } as never])), currentConnections: new Map([['z', link as never]]), currentGroupIds: new Set(),
+        objectBatchIds: new Set(), connectionBatchIds: new Set(), deletedObjectIds: new Set(), deletedConnectionIds: new Set(), witnessesReliable: proved,
+      },
+    })
+    for (const { ledger, decision } of plan.decisions) ledger.commit(decision)
+    expect(plan.deleteConnectionIds).toEqual(deleted)
+    expect(set.ledger('connection', 'z')?.deletion() !== undefined).toBe(state !== 'there')
+  })
+
   it('empty tags the store fills in take back no delete', () => {
     const set = session()
     set.remove('connection', 'z', link)

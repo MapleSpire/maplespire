@@ -1,0 +1,125 @@
+{
+  "dataViewsB": {
+    "table": {
+      "headers": {
+        "objectName": "Nome oggetto",
+        "apps": "App",
+        "stores": "Store",
+        "components": "Componenti",
+        "connections": "Connessioni",
+        "inDiagrams": "Nelle forme",
+        "domain": "Dominio"
+      },
+      "inlineAdd": {
+        "app": "Applicazione",
+        "store": "Archivio dati",
+        "component": "Componente"
+      },
+      "rowMenu": {
+        "duplicate": "Duplica",
+        "add": {
+          "app": "Aggiungi un'app",
+          "store": "Aggiungi un archivio",
+          "component": "Aggiungi un componente"
+        }
+      },
+      "dropHint": "Trascina su un oggetto compatibile",
+      "rootDropHint": "Trascina qui per spostare alla radice",
+      "externalUsage_one": "Esterno in {{external}} di {{count}} diagramma",
+      "externalUsage_other": "Esterno in {{external}} di {{count}} diagrammi",
+      "externalUsageHint": "Scopo predefinito: {{scope}}. Ogni diagramma risolve il proprio ambito: prima l'override, poi il confine C4 (fuori dal focus del diagramma = esterno), infine questo scopo predefinito."
+    },
+    "view": {
+      "searchPlaceholder": "Cerca oggetti",
+      "addObject": "Aggiungi oggetto",
+      "types": {
+        "actor": "Attore",
+        "system": "Sistema",
+        "app": "Applicazione",
+        "store": "Archivio dati",
+        "component": "Componente",
+        "group": "Gruppo"
+      },
+      "filters": {
+        "type": "Tipo",
+        "scope": "Scopo predefinito",
+        "scopeOnDiagrams": "Ambito nei diagrammi",
+        "externalOnSomeDiagram": "Esterno in alcuni diagrammi",
+        "status": "Stato",
+        "tags": "Tag",
+        "technology": "Tecnologia",
+        "teams": "Team",
+        "catalogOffline": "Catalogo offline",
+        "noTechnologies": "Nessuna tecnologia selezionabile è disponibile.",
+        "domain": "Dominio",
+        "clearAll": "Cancella tutti i filtri"
+      },
+      "scope": {
+        "internal": "Interno",
+        "external": "Esterno"
+      },
+      "status": {
+        "live": "In servizio",
+        "draft": "Bozza",
+        "down": "Fuori servizio",
+        "unstable": "Instabile"
+      },
+      "addMenu": {
+        "title": "Aggiungi al modello"
+      },
+      "footer": {
+        "totalObjects": "Oggetti totali",
+        "groups": "Gruppi"
+      }
+    },
+    "diagrams": {
+      "searchPlaceholder": "Cerca diagrammi",
+      "newDiagram": "Nuovo diagramma",
+      "loading": "Caricamento…",
+      "loadMore": "Carica altro",
+      "loadFailed": "Non è possibile caricare i diagrammi",
+      "partialOffline": "Elenco parziale – offline. Mostra i diagrammi disponibili su questo dispositivo.",
+      "empty": "Nessun diagramma trovato",
+      "copySuffix": "{{name}} (copia)",
+      "duplicateFailed": "Impossibile duplicare «{{name}}»: la posizione delle forme non è disponibile qui. Apri il diagramma una volta, poi riprova.",
+      "levels": {
+        "level1": "Livello 1",
+        "level2": "Livello 2",
+        "level3": "Livello 3"
+      },
+      "filters": {
+        "c4Level": "Livello C4",
+        "domain": "Dominio"
+      },
+      "createMenu": {
+        "blankTitle": "Diagramma vuoto",
+        "blankSubtitle": "Inizia da un foglio bianco",
+        "importTitle": "Importa diagrammi…",
+        "importSubtitle": "Da Structurizr DSL e altro ancora"
+      },
+      "rightPanel": {
+        "title": "Diagramma",
+        "c4TypeDiagram": "C4 · Diagramma {{type}}",
+        "level": "Livello",
+        "objects": "Oggetti",
+        "connections": "Connessioni",
+        "domain": "Dominio",
+        "openInEditor": "Apri nell'editor"
+      },
+      "footer": {
+        "diagrams": "Diagrammi"
+      },
+      "card": {
+        "objectCount": "{{count}} oggetto",
+        "objectCount_other": "{{count}} oggetti",
+        "menu": {
+          "label": "Azioni per {{name}}",
+          "openDiagram": "Apri diagramma",
+          "rename": "Rinomina",
+          "duplicate": "Duplica",
+          "duplicating": "Duplicazione…"
+        }
+      }
+    }
+  }
+}

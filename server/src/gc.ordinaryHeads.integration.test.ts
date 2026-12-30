@@ -681,7 +681,11 @@ suite('G4-16c — a retired ordinary head through a real destructive GC pass (Po
     for (const id of retired) {
       expect(await until(() => readOrdinaryHeadRetirement(db.pool, WS, 'connection', id), (row) => row?.status === 'folded', 30_000))
         .toMatchObject({ status: 'folded' })
-      expect(ws.meta.doc()!.connectionShardUrls).not.toContain(`automerge:${id}`)
+      // The database commit precedes publication of the new list in ModelMeta.
+      // Wait for the old URL to leave that list before stopping the projector.
+      const url = `automerge:${id}`
+      const listed = () => ws.meta.doc()!.connectionShardUrls
+      expect(await until(listed, (urls) => !urls.includes(url), 30_000)).not.toContain(url)
     }
     stop()
     await settle()

@@ -1,0 +1,105 @@
+{
+  "modelViewer": {
+    "breadcrumb": {
+      "root": "المشهد",
+      "level": {
+        "context": "السياق",
+        "container": "حاوية",
+        "component": "مكوّن"
+      },
+      "objects": "العناصر",
+      "connections": "الاتصالات"
+    },
+    "searchPlaceholder": "البحث عن عناصر",
+    "filterDomain": "المجال",
+    "boundary": {
+      "back": "رجوع",
+      "backTo": "العودة إلى {{level}}"
+    },
+    "tile": {
+      "openLower": "افتح المستوى الأدنى",
+      "external": "خارجي"
+    },
+    "zoom": {
+      "in": "تكبير",
+      "out": "تصغير",
+      "fit": "تكييف العرض"
+    },
+    "view": {
+      "button": "عرض",
+      "connections": "الاتصالات",
+      "routing": "التوجيه",
+      "routingCurved": "منحني",
+      "routingOrthogonal": "بزاوية قائمة",
+      "routingStraight": "مباشر",
+      "layout": "تخطيط",
+      "density": "كثافة",
+      "densityComfortable": "مريحة",
+      "densityCompact": "مضغوطة",
+      "descriptions": "الوصف",
+      "on": "مفعل",
+      "off": "معطل",
+      "emptyObjects": "عناصر فارغة",
+      "show": "عرض",
+      "hide": "إخفاء",
+      "motion": "حركة",
+      "zoomSpeed": "سرعة التكبير"
+    },
+    "mode": {
+      "flat": "2D",
+      "board": "3D"
+    },
+    "panel": {
+      "objectTitle": "عنصر",
+      "connectionTitle": "اتصال",
+      "viewOnly": "للعرض فقط",
+      "tabDetails": "التفاصيل",
+      "tabConnections": "الاتصالات · {{count}}",
+      "type": "النوع",
+      "scope": "النطاق الافتراضي",
+      "status": "الحالة",
+      "belongsTo": "ينتمي إلى",
+      "domain": "المجال",
+      "noDomain": "لا يوجد مجال",
+      "connectionsRow": "الاتصالات",
+      "connectionsCount": "{{count}} اتصال",
+      "inDiagramsRow": "في المخططات",
+      "diagramsCount": "{{count}} مخطط",
+      "technology": "التقنية",
+      "tags": "الوسوم",
+      "links": "الروابط",
+      "openLower": "فتح المستوى الأدنى",
+      "editInModelObjects": "فتح في عناصر النموذج للتعديل",
+      "editInConnections": "فتح في اتصالات النموذج للتعديل",
+      "outgoing": "خارجية · {{count}}",
+      "incoming": "داخلية · {{count}}",
+      "noConnections": "لا توجد اتصالات",
+      "flow": "تدفق",
+      "direct": "اتصال مباشر",
+      "directMany": "اتصالات مباشرة · {{count}}",
+      "directFallback": "علاقة مباشرة على هذا المستوى",
+      "lower": "اتصالات أدنى",
+      "lowerCount": "اتصالات أدنى · {{count}}",
+      "noLower": "لا توجد اتصالات أدنى – هذا هو المستوى الأعمق",
+      "lowerTruncated": "شجر فرعي كبير – قد يكون هذا التلخيص غير مكتمل",
+      "inDiagrams": "في المخططات · {{count}}",
+      "notInDiagrams": "غير معروض في أي مخطط حتى الآن"
+    },
+    "footer": {
+      "objects": "العناصر",
+      "connections": "الاتصالات",
+      "level": "المستوى"
+    },
+    "window": {
+      "loadMore": "تحميل النافذة التالية",
+      "loadingMore": "جارٍ التحميل…",
+      "objectsLimited": "يُعرض {{visible}} من أصل {{total}} عنصر. ابحث أو تصفح لتضييق النتائج.",
+      "connectionsLimited": "الروابط المرئية محدودة لأداء المُخرج. قم بتعديل المستوى لعرض المزيد.",
+      "offlinePartial": "مجموعة العمل دون اتصال فقط. اجعل هذه النسخة متاحة دون اتصال للحصول على نتائج كاملة."
+    },
+    "empty": {
+      "title": "لا يوجد شيء لاستكشافه بعد",
+      "body": "لا يحتوي هذا المشهد على عناصر. أضفها إلى عناصر النموذج أو ارسمها في مخطط."
+    }
+  }
+}

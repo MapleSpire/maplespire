@@ -1,0 +1,107 @@
+{
+  "drafts": {
+    "status": {
+      "active": "En progreso",
+      "merged": "Fusionados",
+      "discarded": "Eliminados",
+      "archived": "Archivado",
+      "preparing": "Preparando…",
+      "copyFailed": "Error al copiar"
+    },
+    "collection": {
+      "object": "Objeto",
+      "connection": "Conexión",
+      "group": "Grupo",
+      "domain": "Dominio",
+      "tag": "Etiqueta",
+      "decisionRecord": "Registro de decisión",
+      "diagram": "Diagrama",
+      "layout": "Diseño",
+      "route": "Ruta",
+      "flow": "Flujo"
+    },
+    "conflict": {
+      "updateUpdate": "Modificado en ambos lados",
+      "updateDelete": "Modificado aquí, eliminado en el modelo en vivo",
+      "deleteUpdate": "Eliminado aquí, modificado en el modelo en vivo",
+      "unresolved": "No se pudo comparar (fuente inaccesible)"
+    },
+    "tabs": {
+      "all": "Todos los {{count}}",
+      "created": "Creados",
+      "updated": "Actualizados",
+      "deleted": "Eliminados"
+    },
+    "pill": {
+      "added": "Agregado",
+      "edited": "Modificado",
+      "removed": "Eliminado"
+    },
+    "changes": {
+      "title": "Cambios",
+      "recompute": "Recalcular cambios",
+      "model": "Modelo",
+      "diagrams": "Diagramas",
+      "conflicts": "Conflictos",
+      "empty": "Aún no hay cambios; edite el borrador para verlos aquí.",
+      "loading": "Cargando cambios…",
+      "reviewConflicts": "Revisar conflictos",
+      "reviewAndMerge": "Revisar y fusionar",
+      "showOnCanvas": "Mostrar en el lienzo",
+      "conflictBadge": "Conflicto"
+    },
+    "table": {
+      "current": "Actual",
+      "draftName": "Nombre del borrador",
+      "draftNamePlaceholder": "Por ejemplo: Rediseño de pagos",
+      "creating": "Creando…",
+      "createDraft": "Crear borrador",
+      "draft": "Borrador",
+      "branchedFrom": "Derivado de {{parent}}",
+      "status": "Estado",
+      "created": "Creado",
+      "changes": "Cambios",
+      "conflicts": "Conflictos",
+      "openDraft": "Abrir borrador",
+      "archiveDraft": "Archivar borrador",
+      "archive": "Archivar",
+      "restoreDraft": "Restaurar borrador",
+      "restore": "Restaurar",
+      "changesCount": "Cambios · {{count}}",
+      "searchPlaceholder": "Buscar borradores",
+      "newDraft": "Nuevo borrador",
+      "footerLabel": "Borradores",
+      "colDraft": "Borrador",
+      "colStatus": "Estado",
+      "colCreated": "Creado",
+      "loading": "Cargando borradores…",
+      "empty": "Aún no hay borradores; cree uno para explorar cambios futuros de forma aislada.",
+      "deepDraft": "Copia completa (borrador profundo)",
+      "deepDraftHint": "Independiente de ediciones posteriores a la versión en vivo. Se prepara en segundo plano y se abrirá una vez listo.",
+      "preparingNotice": "\"{{label}}\" está siendo preparado. Se abrirá desde esta lista una vez listo; puede seguir trabajando."
+    },
+    "merge": {
+      "title": "Fusionar cambios",
+      "currentModel": "Modelo actual",
+      "live": "actual",
+      "updatedModel": "Modelo actualizado",
+      "blocked": "Bloqueado",
+      "conflictsResolveEach": "Conflictos – resolver cada uno para fusionarlos",
+      "keepMine": "Conservar mi valor",
+      "keepLive": "Conservar el valor actual",
+      "mineValue": "Mi valor: {{value}}",
+      "liveValue": "Valor actual: {{value}}",
+      "cannotResolveHere": "{{reason}} – no se puede resolver aquí",
+      "noChangesToMerge": "No hay cambios para fusionar.",
+      "someConflictsCannotAutoResolve": "Algunos conflictos no pueden resolverse automáticamente; corríjalos en el borrador y luego fusionarlos.",
+      "chooseForEachConflict": "Elija «Conservar mi valor» o «Conservar el valor actual» para cada conflicto. Conflictos pendientes: {{count}}.",
+      "mergeExplainer": "La fusión aplica estos cambios al modelo en vivo y registra una nueva versión.",
+      "merging": "Fusionando…",
+      "mergeChanges": "Fusionar {{count}} cambio",
+      "mergeChanges_other": "Fusionar {{count}} cambios",
+      "mustBeFixedInDraft": "Algunos conflictos deben corregirse en el borrador",
+      "resolveAllToMerge": "Resolver todos los conflictos para fusionar",
+      "mergeConflictsCount": "Conflictos de fusión ({{count}})"
+    }
+  }
+}

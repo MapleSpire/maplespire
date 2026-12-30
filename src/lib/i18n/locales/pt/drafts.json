@@ -1,0 +1,107 @@
+{
+  "drafts": {
+    "status": {
+      "active": "Em andamento",
+      "merged": "Mesclado",
+      "discarded": "Excluído",
+      "archived": "Arquivado",
+      "preparing": "Preparando…",
+      "copyFailed": "Falha na cópia"
+    },
+    "collection": {
+      "object": "Objeto",
+      "connection": "Conexão",
+      "group": "Grupo",
+      "domain": "Domínio",
+      "tag": "Tag",
+      "decisionRecord": "Decisão",
+      "diagram": "Diagrama",
+      "layout": "Layout",
+      "route": "Rota",
+      "flow": "Fluxo"
+    },
+    "conflict": {
+      "updateUpdate": "Alterado em ambos os lados",
+      "updateDelete": "Alterado aqui, excluído no modelo principal",
+      "deleteUpdate": "Excluído aqui, alterado no modelo principal",
+      "unresolved": "Não pôde ser comparado (fonte inacessível para leitura)"
+    },
+    "tabs": {
+      "all": "Todos os {{count}}",
+      "created": "Criado",
+      "updated": "Atualizado",
+      "deleted": "Excluído"
+    },
+    "pill": {
+      "added": "adicionado",
+      "edited": "alterado",
+      "removed": "removido"
+    },
+    "changes": {
+      "title": "Alterações",
+      "recompute": "Recalcular alterações",
+      "model": "modelo",
+      "diagrams": "diagramas",
+      "conflicts": "conflitos",
+      "empty": "Nenhuma alteração ainda — edite o rascunho para vê-las aqui.",
+      "loading": "Carregando alterações…",
+      "reviewConflicts": "Revisar conflitos",
+      "reviewAndMerge": "Revisar e mesclar",
+      "showOnCanvas": "Exibir no canvas",
+      "conflictBadge": "Conflito"
+    },
+    "table": {
+      "current": "Atual",
+      "draftName": "Nome do rascunho",
+      "draftNamePlaceholder": "Ex: Redesign de pagamentos",
+      "creating": "Criando…",
+      "createDraft": "Criar rascunho",
+      "draft": "Rascunho",
+      "branchedFrom": "Separado de {{parent}}",
+      "status": "Status",
+      "created": "Criado",
+      "changes": "Alterações",
+      "conflicts": "Conflitos",
+      "openDraft": "Abrir rascunho",
+      "archiveDraft": "Arquivar rascunho",
+      "archive": "Arquivar",
+      "restoreDraft": "Restaurar rascunho",
+      "restore": "Restaurar",
+      "changesCount": "Alterações · {{count}}",
+      "searchPlaceholder": "Pesquisar rascunhos",
+      "newDraft": "Novo rascunho",
+      "footerLabel": "Rascunhos",
+      "colDraft": "Rascunho",
+      "colStatus": "Status",
+      "colCreated": "Criado",
+      "loading": "Carregando rascunhos…",
+      "empty": "Ainda não há rascunhos – crie um para explorar futuras mudanças de forma isolada.",
+      "deepDraft": "Cópia completa (rascunho profundo)",
+      "deepDraftHint": "Independente de edições posteriores na versão ao vivo. Preparado em segundo plano: abrirá assim que estiver pronto.",
+      "preparingNotice": "\"{{label}}\" está sendo preparado. Será aberto a partir dessa lista assim que estiver pronto – você pode continuar trabalhando."
+    },
+    "merge": {
+      "title": "Mesclar alterações",
+      "currentModel": "Modelo atual",
+      "live": "atual",
+      "updatedModel": "Modelo atualizado",
+      "blocked": "Bloqueado",
+      "conflictsResolveEach": "Conflitos – resolva cada um para mesclar",
+      "keepMine": "Manter meu valor",
+      "keepLive": "Manter o valor atual",
+      "mineValue": "Meu valor: {{value}}",
+      "liveValue": "Valor atual: {{value}}",
+      "cannotResolveHere": "\"{{reason}}\" – não pode ser resolvido aqui",
+      "noChangesToMerge": "Nenhuma alteração a ser mesclada.",
+      "someConflictsCannotAutoResolve": "Alguns conflitos não podem ser resolvidos automaticamente – corrija-os no rascunho e depois mescle.",
+      "chooseForEachConflict": "Para cada conflito, escolha “Manter meu valor” ou “Manter o valor atual”. Conflitos pendentes: {{count}}.",
+      "mergeExplainer": "Mesclar aplica essas alterações ao modelo ao vivo e registra uma nova versão.",
+      "merging": "Mesclando…",
+      "mergeChanges": "Mesclar {{count}} alteração",
+      "mergeChanges_other": "Mesclar {{count}} alterações",
+      "mustBeFixedInDraft": "Alguns conflitos devem ser corrigidos no rascunho",
+      "resolveAllToMerge": "Resolva todos os conflitos para mesclar",
+      "mergeConflictsCount": "Mesclar conflitos ({{count}})"
+    }
+  }
+}

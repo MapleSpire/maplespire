@@ -20,6 +20,7 @@ import { Float64, getHeads, type Heads, isCounter, isImmutableString, view } fro
 import type { WorkspaceKey } from './projector.js'
 import type { Queryable } from './types.js'
 import { findReadyDocument } from '../automergeRepoCompat.js'
+import { changeNoted, UnconfirmedWriteError, withWriteLedger } from '../durableWrites.js'
 import { appendMetaUrl, modelShardReadOrder, readMetaUrl, readMetaUrls, writeMetaUrl, writeMetaUrls } from '../modelMetaUrls.js'
 import { createClaimedDocument } from '../rbac/docScope.js'
 import { OVERLAY_WRITE_HEAD_VERSION } from '../modelMeta.js'
@@ -290,7 +291,7 @@ export interface CompactionResult {
   /** `projection_not_acknowledged` is deliberately ABSENT: `compactOverlay`
    *  never sets it; it lives on `WorkspaceCompactionSkip`, where the caller
    *  that decides it does. */
-  skippedReason?: 'stored_document_incomplete' | 'static_baseline' | 'ownership_lost_mid_fold' | 'rematerialize_cursor_unsaved' | CompactionSegmentRefusal
+  skippedReason?: 'stored_document_incomplete' | 'static_baseline' | 'ownership_lost_mid_fold' | 'rematerialize_cursor_unsaved' | 'write_not_confirmed' | CompactionSegmentRefusal
 }
 
 /** Why `lateWritesPending` refuses a pass: a retired head holds a late write not
@@ -319,6 +320,9 @@ export type CompactionMode = 'preview' | 'apply'
 export interface CompactionOptions {
   /** REQUIRED. See `CompactionMode` — there is deliberately no default. */
   mode: CompactionMode
+  /** called as each document is read: the caller's residency lease
+   * (`WorkspaceCompactionDeps.residency`). */
+  onDocumentRead?: (handle: DocHandle<unknown>) => void
   /**
    * where each overlay segment's last rematerialization scan stopped
    * (its heads then), and how to record a new one — after the writes it led
@@ -484,6 +488,7 @@ export async function compactOverlay(repo: Repo, rootUrl: string, opts: Compacti
   if (opts.staticBaseline) return { ...empty, skippedReason: 'static_baseline' }
   const resolve = async <T>(url: string): Promise<DocHandle<T>> => {
     const h = await findReadyDocument<T>(repo, url)
+    opts.onDocumentRead?.(h as DocHandle<unknown>)
     return h
   }
 
@@ -516,10 +521,10 @@ export async function compactOverlay(repo: Repo, rootUrl: string, opts: Compacti
   const rematerializeDeadlineAt = Date.now() + Math.min(opts.resolveDeadlineMs ?? COMPACTION_RESOLVE_DEADLINE_MS, COMPACTION_RESOLVE_DEADLINE_MS / 4)
   const notRun: RematerializeOutcome = { written: 0 }
   const remObjects = opts.mode === 'apply' && !refused.objects
-    ? await rematerializeClearedEdits(repo, resolve, metaHandle, 'objects', 'objectShardUrls', 'editsObjectShardUrl', 'editsObjectShardUrls', 'deletedObjectIds', opts, rematerializeDeadlineAt)
+    ? await withWriteLedger(repo, (confirm) => rematerializeClearedEdits(confirm, resolve, metaHandle, 'objects', 'objectShardUrls', 'editsObjectShardUrl', 'editsObjectShardUrls', 'deletedObjectIds', opts, rematerializeDeadlineAt), null)
     : notRun
   const remConnections = opts.mode === 'apply' && !refused.connections && !remObjects.ownershipLost
-    ? await rematerializeClearedEdits(repo, resolve, metaHandle, 'connections', 'connectionShardUrls', 'editsConnectionShardUrl', 'editsConnectionShardUrls', 'deletedConnectionIds', opts, rematerializeDeadlineAt)
+    ? await withWriteLedger(repo, (confirm) => rematerializeClearedEdits(confirm, resolve, metaHandle, 'connections', 'connectionShardUrls', 'editsConnectionShardUrl', 'editsConnectionShardUrls', 'deletedConnectionIds', opts, rematerializeDeadlineAt), null)
     : notRun
   const rematerializeFailed = [remObjects.failed, remConnections.failed].filter((f): f is string => !!f)
   const rematerializedCounts = {
@@ -571,7 +576,7 @@ export async function compactOverlay(repo: Repo, rootUrl: string, opts: Compacti
     ? (connRefused ? none : await objPrepared.apply())
     : objPrepared
   const conn: FoldOutcome = 'apply' in connPrepared
-    ? (obj.aborted ? { folded: 0, kept: 0, deleted: 0, aborted: true } : await connPrepared.apply())
+    ? (obj.aborted ? { folded: 0, kept: 0, deleted: 0, aborted: true } : await connPrepared.apply(obj.metaHandle))
     : connPrepared
   if (obj.aborted || conn.aborted) {
     return {
@@ -637,7 +642,7 @@ export async function compactOverlay(repo: Repo, rootUrl: string, opts: Compacti
  * Returns how many entities it wrote.
  */
 async function rematerializeClearedEdits(
-  repo: Repo,
+  confirm: () => Promise<void>,
   resolve: <T>(url: string) => Promise<DocHandle<T>>,
   metaHandle: DocHandle<MetaLike>,
   collKey: 'objects' | 'connections',
@@ -775,7 +780,6 @@ async function rematerializeClearedEdits(
         for (const hash of edit.changes) entry.lateSeen[hash] = firstSeen(hash)
       }
     }
-    const touched: DocHandle<ShardDoc>[] = []
     if (found.length > 0) {
       const tombstones = new Set((meta?.[tombstoneField] ?? []).filter((id): id is string => typeof id === 'string'))
       const bySegmentUrl = new Map([...byId.values()].map((handle) => [handle.url as string, handle]))
@@ -831,19 +835,21 @@ async function rematerializeClearedEdits(
           continue
         }
         handled()
-        if (!next) continue
-        // Never into an overlay segment that is no longer the write head: a
-        // retired head written past its recorded heads makes the pass refuse.
-        // Into the current head instead, the whole entity — what a browser's
-        // edit writes; it outranks the older copy, and this pass folds it.
+        // Already there, maybe only in memory: a pass whose save was refused
+        // leaves it so. The scan must not move past it before it is stored.
+        if (!next) { changeNoted(home, () => {}); continue }
+        // Never into an overlay segment that is no longer the write head
+        // (reviewer m1): a retired head written past its recorded heads makes
+        // the pass refuse. Into the current head instead, the whole entity —
+        // what a browser's edit writes; it outranks the older copy, and this
+        // pass folds it.
         const target = home !== head && overlaySet.has(home.url) && head ? head : home
-        target.change((s) => {
+        changeNoted(target, (s) => {
           if (!s[collKey]) s[collKey] = {}
           const coll = s[collKey]
           if (target === home && coll[edit.id] === undefined) return
           foldValueInPlace(coll, edit.id, next)
         }, { message: OVERLAY_REMATERIALIZE_MESSAGE })
-        if (!touched.includes(target)) touched.push(target)
         written += 1
         console.warn(JSON.stringify({
           event: 'compaction.overlay_clear_rematerialized',
@@ -853,8 +859,9 @@ async function rematerializeClearedEdits(
     }
     // What was written is durable BEFORE the scan moves past it: a crash
     // between the two would otherwise leave her values in memory only, the
-    // cursor already beyond them.
-    if (touched.length) await repo.flush(touched.map((handle) => handle.documentId))
+    // cursor already beyond them. Confirmed, not only flushed: not
+    // stored throws, and the next pass reads the same changes again.
+    await confirm()
     // Re-asked right before the save: a pass that lost
     // the workspace meanwhile records nothing.
     if (scanned.length > 0 && opts.stillSafeToWrite && !(await opts.stillSafeToWrite())) return { ...outcome({ written }), ownershipLost: true }
@@ -867,10 +874,11 @@ async function rematerializeClearedEdits(
   } catch (error) {
     // Reported on the pass's result too, never silent; the
     // fold goes on, and the next pass reads the same changes again (the scan
-    // is not recorded). Writes already made stand: the fold flushes them.
+    // is not recorded). Writes already made stay in memory, for that pass.
     // Except a FIRST sighting not recorded: its starting point would be
     // a later pass's heads, after this pass's clear — the fold is refused.
-    const message = error instanceof Error ? error.message : String(error)
+    const cause = error instanceof UnconfirmedWriteError && error.cause ? ` (${String(error.cause)})` : ''
+    const message = `${error instanceof Error ? error.message : String(error)}${cause}`
     console.warn(JSON.stringify({ event: 'compaction.overlay_clear_rematerialize_failed', collection: collKey, error: message }))
     return outcome({ written, failed: `${collKey}: ${message}` })
   }
@@ -959,7 +967,9 @@ async function resolveCompactionShards(
  * either. */
 type FoldOutcome = {
   folded: number; kept: number; deleted: number; aborted?: true
-  abortReason?: 'ownership_lost_mid_fold' | CompactionSegmentRefusal
+  abortReason?: 'ownership_lost_mid_fold' | 'write_not_confirmed' | CompactionSegmentRefusal
+  /** ModelMeta as the fold left it: read again if it had left the cache. */
+  metaHandle?: DocHandle<MetaLike>
 }
 async function prepareFold(
   repo: Repo,
@@ -978,7 +988,7 @@ async function prepareFold(
   settleRewrittenSegments?: CompactionOptions['settleRewrittenSegments'],
   resolveDeadlineAt: number = Date.now() + COMPACTION_RESOLVE_DEADLINE_MS,
   repairedAt?: CompactionOptions['repairedAt'],
-): Promise<FoldOutcome | { apply: () => Promise<FoldOutcome>; baseHandles: DocHandle<ShardDoc>[] }> {
+): Promise<FoldOutcome | { apply: (current?: DocHandle<MetaLike>) => Promise<FoldOutcome>; baseHandles: DocHandle<ShardDoc>[] }> {
   const none = { folded: 0, kept: 0, deleted: 0 }
   const meta = metaHandle.doc()
 
@@ -1082,8 +1092,8 @@ async function prepareFold(
   const currentIndex = overlayUrl ? overlayUrls.indexOf(overlayUrl) : -1
   return {
     baseHandles,
-    apply: () => applyFold({
-      repo, metaHandle, collKey, urlsField, overlayField, overlayUrlsField, tombstoneField, shardSize, claim,
+    apply: (current = metaHandle) => applyFold({
+      repo, resolve, metaHandle: current, collKey, urlsField, overlayField, overlayUrlsField, tombstoneField, shardSize, claim,
       stillSafeToWrite, tombstones, tombSet, overlayHandles, segmentSnapshots, snapshot, ids, overlaySet,
       baseHandles, idToShard, existingByShard, created, currentIndex, settleRewrittenSegments, repairedAt,
     }),
@@ -1093,8 +1103,24 @@ async function prepareFold(
 /** The WRITE half of {@link prepareFold}: everything from the first ownership
  * consultation on. Reached only once `compactOverlay` has prepared both
  * collections. */
-async function applyFold(prepared: {
+async function applyFold(prepared: FoldPlan): Promise<FoldOutcome> {
+  const done = { folded: 0, deleted: 0 }
+  try {
+    return await withWriteLedger(prepared.repo, (confirm) => applyFoldNoted(prepared, confirm, done), null)
+  } catch (error) {
+    if (!(error instanceof UnconfirmedWriteError)) throw error
+    // Storage said no: the job fails with that error, and is retried as before.
+    if (error.reason === 'refused') throw error.cause ?? error
+    console.error(JSON.stringify({
+      event: 'compaction.write_not_confirmed', collection: prepared.collKey, reason: error.reason, documents: error.documentIds,
+    }))
+    return { ...done, kept: 0, aborted: true, abortReason: 'write_not_confirmed' }
+  }
+}
+
+interface FoldPlan {
   repo: Repo
+  resolve: <T>(url: string) => Promise<DocHandle<T>>
   metaHandle: DocHandle<MetaLike>
   collKey: 'objects' | 'connections'
   urlsField: 'objectShardUrls' | 'connectionShardUrls'
@@ -1119,9 +1145,23 @@ async function applyFold(prepared: {
   currentIndex: number
   settleRewrittenSegments?: CompactionOptions['settleRewrittenSegments']
   repairedAt?: CompactionOptions['repairedAt']
-}): Promise<FoldOutcome> {
+}
+
+/**
+ * NOTHING IS ERASED before what replaces it is stored. `repo.flush`
+ * alone skips, without a word, a document that left the cache since this pass
+ * read it (the idle sweep, or the end of a merge or an import, unloads it): its
+ * copy here keeps the change and nothing saves it. The clear that followed was
+ * saved, and the entity was in no document any more; an unsaved deletion with
+ * its mark removed came back. So every change is noted, and `confirm` checks
+ * the heads against what storage took, or against the document read back from
+ * it (`confirmWrites`). Not stored: the pass stops there with
+ * `write_not_confirmed`, the old copy in place, and the next pass redoes it.
+ * `done`: what is stored so far, for the counts of a pass that stops.
+ */
+async function applyFoldNoted(prepared: FoldPlan, confirm: () => Promise<void>, done: { folded: number; deleted: number }): Promise<FoldOutcome> {
   const {
-    repo, metaHandle, collKey, urlsField, overlayField, overlayUrlsField, tombstoneField, shardSize, claim,
+    repo, resolve, metaHandle, collKey, urlsField, overlayField, overlayUrlsField, tombstoneField, shardSize, claim,
     stillSafeToWrite, tombstones, tombSet, overlayHandles, segmentSnapshots, snapshot, ids, overlaySet,
     baseHandles, idToShard, existingByShard, created, currentIndex, settleRewrittenSegments, repairedAt,
   } = prepared
@@ -1154,7 +1194,7 @@ async function applyFold(prepared: {
         if (!then || !isDeepStrictEqual(then[id], now[id]) || !isDeepStrictEqual(shownAtRepair(id), snapshot[id])) keptIds.add(id)
       }
     }
-    baseHandles[idx].change((s) => {
+    changeNoted(baseHandles[idx], (s) => {
       // Assign, then RE-READ: `s[k] ?? (s[k] = {})` yields the plain `{}`, not
       // the document's map, and the fold would land on a detached object right
       // before the overlay copy is cleared below.
@@ -1173,7 +1213,7 @@ async function applyFold(prepared: {
       const room = shardSize - counts[i]
       if (room <= 0) continue
       const take = created.slice(ci, ci + room)
-      baseHandles[i].change((s) => {
+      changeNoted(baseHandles[i], (s) => {
         if (!s[collKey]) s[collKey] = {}
         const coll = s[collKey]
         // A created id is absent from every base shard (`idToShard`), so the
@@ -1204,7 +1244,7 @@ async function applyFold(prepared: {
             await repo.flush([handle.documentId])
             return handle
           })()
-      metaHandle.change((m) => {
+      changeNoted(metaHandle, (m) => {
         const urls = [...(readMetaUrls(m, urlsField) ?? [])]
         const oIdx = urls.findIndex((url) => overlaySet.has(url))
         if (oIdx >= 0) urls.splice(oIdx, 0, newHandle.url)
@@ -1217,9 +1257,8 @@ async function applyFold(prepared: {
     }
   }
 
-  // Apply delete tombstones: remove each tombstoned id from its base shard + the overlay,
-  // then remove ONLY the applied ids from the tombstone list (splice by value so a
-  // concurrently-appended tombstone isn't clobbered).
+  // Apply delete tombstones: remove each tombstoned id from its base shard + the overlay.
+  // The mark itself goes further down, once those removals are stored.
   let deleted = 0
   if (tombstones.length) {
     const delByShard = new Map<number, string[]>()
@@ -1231,22 +1270,17 @@ async function applyFold(prepared: {
       else delByShard.set(idx, [id])
     }
     for (const [idx, delIds] of delByShard) {
-      baseHandles[idx].change((s) => {
+      changeNoted(baseHandles[idx], (s) => {
         const coll = s[collKey]
         if (coll) for (const id of delIds) delete coll[id]
       })
     }
     for (const overlayHandle of overlayHandles) {
-      overlayHandle.change((s) => {
+      changeNoted(overlayHandle, (s) => {
         const coll = s[collKey]
         if (coll) for (const id of tombstones) delete coll[id]
       })
     }
-    metaHandle.change((m) => {
-      const arr = m[tombstoneField]
-      if (!arr) return
-      for (let i = arr.length - 1; i >= 0; i--) if (tombSet.has(arr[i])) arr.splice(i, 1)
-    })
     deleted = tombstones.length
   }
 
@@ -1254,13 +1288,14 @@ async function applyFold(prepared: {
   // copies are cleared — the POINTER half of this rule is enforced at shard
   // creation above; this is the VALUE half. A crash that persists the cleared
   // overlay but not the folded base shards would lose the entity from both
-  // homes. (The delete path needs no such fence: an unsaved base deletion
-  // comes back with an unsaved meta tombstone splice, so the next run
-  // re-applies it.)
-  await repo.flush([
-    ...baseHandles.map((handle) => handle.documentId),
-    metaHandle.documentId,
-  ])
+  // homes. The deletions need the same fence before their mark goes: the base
+  // shard and ModelMeta leave the cache separately. All of them are noted, even
+  // unchanged: ModelMeta names the shards, and a shard an earlier pass could
+  // not save still holds, in storage, the id that is gone from it here.
+  for (const handle of [...baseHandles, metaHandle]) changeNoted(handle as DocHandle<unknown>, () => {})
+  await confirm()
+  done.folded = ids.length - keptIds.size
+  done.deleted = deleted
 
   // Conditional clear of folded entries: delete an overlay entry ONLY if it's unchanged
   // since the snapshot (compared deep). A concurrent edit makes the current value differ →
@@ -1275,8 +1310,8 @@ async function applyFold(prepared: {
   if (stillSafeToWrite && !(await stillSafeToWrite())) {
     // The counts are what ACTUALLY happened, not zeroes. By this line the fold
     // has been applied to the base shards, created ids have been placed, the
-    // tombstones have been applied to base + overlay + meta, and ALL of it has
-    // been flushed. Reporting `folded: 0` alongside a non-zero `deleted` would
+    // tombstones have been applied to base + overlay (their marks stay), and ALL
+    // of it is stored. Reporting `folded: 0` alongside a non-zero `deleted` would
     // be one object making two contradictory claims about a single pass — and it
     // reaches an operator through `POST /api/model/compact`. `kept: 0` is
     // accurate: nothing was cleared.
@@ -1287,8 +1322,17 @@ async function applyFold(prepared: {
     return { folded: ids.length - keptIds.size, kept: 0, deleted, aborted: true }
   }
 
+  // The deletions are stored: ONLY the applied ids leave the list (by value, so
+  // a mark added meanwhile stays).
+  if (tombstones.length) {
+    changeNoted(metaHandle, (m) => {
+      const arr = m[tombstoneField]
+      if (!arr) return
+      for (let i = arr.length - 1; i >= 0; i--) if (tombSet.has(arr[i])) arr.splice(i, 1)
+    })
+  }
   if (ids.length) {
-    overlayHandles.forEach((overlayHandle, segmentIndex) => overlayHandle.change((s) => {
+    overlayHandles.forEach((overlayHandle, segmentIndex) => changeNoted(overlayHandle, (s) => {
       // Nothing to clear in a segment without the map (and creating one here
       // would have handed back a detached object anyway).
       const coll = s[collKey] as Record<string, unknown> | undefined
@@ -1307,11 +1351,17 @@ async function applyFold(prepared: {
   // after the tombstone deletes, so a tombstone-only pass is covered too): the
   // revision `settleRewrittenSegments` records is the one this pass wrote, and
   // a write arriving after it is after its H_r, for the forwarder.
+  // Noted here too, cleared or not: the heads confirmed below are these ones,
+  // with whatever a browser wrote since the deletions.
+  for (const handle of overlayHandles) changeNoted(handle, () => {})
   const rewritten = overlayHandles.map((handle, index) => ({
     documentId: String(handle.documentId),
     heads: (() => { try { return getHeads(handle.doc() as never) } catch { return [] as string[] } })(),
     current: index === currentIndex,
   }))
+  // A clear that is not stored leaves the entries where they are, and a row
+  // naming its heads would refuse every forward of the segment (below).
+  await confirm()
   // Never leave the singular pointer on a cleared document with a large CRDT
   // history. New clients resolve only this fresh bounded head; historical URLs
   // remain referenced so stale/offline clients can finish syncing safely.
@@ -1331,10 +1381,9 @@ async function applyFold(prepared: {
   // lacks refuses every forward of it for ever (`unknown-heads`). A throw ends
   // the pass here, with the pointer unmoved.
   if (settleRewrittenSegments) {
-    await repo.flush(overlayHandles.map((handle) => handle.documentId))
     await settleRewrittenSegments(collKey === 'objects' ? 'object' : 'connection', rewritten)
   }
-  metaHandle.change((m) => {
+  const repoint = (m: MetaLike): void => {
     appendCompactionSegmentInPlace(m, overlayUrlsField, nextHead.url)
     writeMetaUrl(m, overlayField, nextHead.url)
     appendMetaUrl(m, urlsField, nextHead.url)
@@ -1348,10 +1397,28 @@ async function applyFold(prepared: {
     // and since `maybeRotateOverlayHead`'s gate is `>= 2`, a compaction head is
     // scheduled for rotation immediately and REPLACED rather than promoted.
     m.editsOverlayWriteHeadVersion = OVERLAY_WRITE_HEAD_VERSION
-  })
+  }
+  // Everything else is done and recorded: a ModelMeta that left the cache is
+  // read again and pointed again, rather than left on a head already retired.
+  let meta = metaHandle
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await withWriteLedger(repo, async (confirmPointer) => {
+        changeNoted(meta, repoint)
+        await confirmPointer()
+      }, null)
+      break
+    } catch (error) {
+      if (!(error instanceof UnconfirmedWriteError) || error.reason !== 'lost' || attempt === REPOINT_ATTEMPTS) throw error
+      meta = await resolve<MetaLike>(metaHandle.url)
+    }
+  }
 
-  return { folded: ids.length - keptIds.size, kept: keptIds.size, deleted }
+  return { folded: ids.length - keptIds.size, kept: keptIds.size, deleted, metaHandle: meta }
 }
+
+/** Times ModelMeta is pointed at the fresh head before the pass gives up. */
+const REPOINT_ATTEMPTS = 3
 
 export interface ProjectionAcknowledgement {
   /** `projector_attached` and `projected >= observed`. */

@@ -12,6 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import type { PublishedMetadata } from '../sdk/contract'
+import { isSdkCompatible, isVersion } from '../sdk/version'
 import type { C4Type } from '../../types'
 import { defaultSkin } from '../../themes/default/light'
 import type { FrameSnapshot, SnapshotConnection, WorkerToHost } from './snapshot'
@@ -81,7 +83,7 @@ function buildSampleSnapshot(width: number, height: number, dpr: number, bg: str
   }
 }
 
-export type ThumbnailResult = { bitmap: ImageBitmap } | { error: string }
+export type ThumbnailResult = { bitmap: ImageBitmap; meta: PublishedMetadata } | { error: string }
 
 /** Detailed variant — resolves a bitmap or the compile/run error message. */
 export function renderThemeThumbnailDetailed(
@@ -105,23 +107,32 @@ export function renderThemeThumbnailDetailed(
     const dpr = window.devicePixelRatio || 1
     const finish = (result: ThumbnailResult) => {
       clearTimeout(timer)
+      worker.onmessage = null
+      worker.onerror = null
       worker.terminate()
       resolve(result)
     }
     const timer = setTimeout(() => finish({ error: 'Timed out (the theme took too long).' }), 3000)
     worker.onmessage = (e: MessageEvent<WorkerToHost>) => {
-      if (e.data.type === 'thumbnail') finish({ bitmap: e.data.bitmap })
-      else if (e.data.type === 'error') finish({ error: e.data.message })
+      if (e.data.type === 'thumbnail') {
+        const { bitmap, meta } = e.data
+        if (!isVersion(meta?.version) || (meta.sdkVersion !== undefined && !isSdkCompatible(meta.sdkVersion))) {
+          bitmap.close()
+          finish({ error: 'Check meta.version and meta.sdkVersion. The preview requires a valid version and a compatible SDK.' })
+          return
+        }
+        finish({ bitmap, meta })
+      } else if (e.data.type === 'error') finish({ error: e.data.message })
     }
     worker.onerror = (e) => finish({ error: e.message || 'Worker error' })
-    worker.postMessage({
-      type: 'thumbnail',
-      code,
-      width,
-      height,
-      dpr,
-      snapshot: buildSampleSnapshot(width, height, dpr, bg),
-    })
+    try {
+      worker.postMessage({
+        type: 'thumbnail', code, width, height, dpr,
+        snapshot: buildSampleSnapshot(width, height, dpr, bg),
+      })
+    } catch (error) {
+      finish({ error: String(error) })
+    }
   })
 }
 

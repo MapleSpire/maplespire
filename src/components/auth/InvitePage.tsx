@@ -15,7 +15,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { Loader2 } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 import { useAuthStore } from '../../stores/authStore'
 import * as api from '../../lib/auth/api'
 import { Button } from '../ui/button'
@@ -156,12 +156,19 @@ export function InvitePage() {
               {t('auth.invite.joinTitle', { org: invite.orgName })}
             </p>
             <p className="mb-6 text-[13px] text-fg-secondary">
-              {t('auth.invite.invitedAs', { inviter: invite.inviterEmail })}{' '}
-              <span className="font-medium text-fg">{invite.role}</span>.
+              <Trans
+                i18nKey="auth.invite.invitedAs"
+                values={{
+                  inviter: invite.inviterEmail,
+                  role: invite.role === 'member' ? t('admin.members.roleMember')
+                    : invite.role === 'admin' ? t('admin.members.roleAdmin') : invite.role,
+                }}
+                components={{ sender: <bdi dir="ltr" />, role: <bdi className="font-medium text-fg" /> }}
+              />
             </p>
 
             {acceptError && (
-              <div className="mb-4 rounded-lg border border-line bg-error-bg px-3 py-2 text-left text-[12.5px] text-error-text">
+              <div className="mb-4 rounded-lg border border-line bg-error-bg px-3 py-2 text-start text-[12.5px] text-error-text">
                 {acceptError}
               </div>
             )}
@@ -169,16 +176,19 @@ export function InvitePage() {
             {mismatchEmail && (
               <div
                 data-testid="invite-email-mismatch"
-                className="mb-4 rounded-lg border border-line bg-error-bg px-3 py-2 text-left text-[12.5px] text-error-text"
+                className="mb-4 rounded-lg border border-line bg-error-bg px-3 py-2 text-start text-[12.5px] text-error-text"
               >
-                {t('auth.invite.mismatchSentTo')} <span className="font-medium">{mismatchEmail}</span>
-                {user ? (
-                  <>
-                    {' '}
-                    {t('auth.invite.mismatchSignedInAs')} <span className="font-medium">{user.email}</span>.
-                  </>
-                ) : (
-                  '.'
+                <Trans
+                  i18nKey="auth.invite.mismatchSentTo"
+                  values={{ email: mismatchEmail }}
+                  components={{ address: <bdi dir="ltr" className="font-medium" /> }}
+                />{' '}
+                {user && (
+                  <Trans
+                    i18nKey="auth.invite.mismatchSignedInAs"
+                    values={{ email: user.email }}
+                    components={{ address: <bdi dir="ltr" className="font-medium" /> }}
+                  />
                 )}
                 <button
                   type="button"

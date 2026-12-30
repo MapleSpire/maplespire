@@ -13,16 +13,33 @@
 // GNU Affero General Public License for more details.
 
 import { create } from 'zustand'
+import type { SkinConfig } from '../skins/types'
 
-/** What the canvas engine has to say about a theme it could not keep. The
- * engine says it; the tool bar shows it (`ThemeNotice`). */
+/** Transient state belongs to a specific loaded revision in this browser. */
+export type ThemeActivation =
+  | { status: 'loading'; skin: SkinConfig }
+  | { status: 'failed'; skin: SkinConfig; reason?: string }
+  | null
+
 export const useThemeNoticeStore = create<{
   /** A new object each time: the same words said twice stay as long as new ones. */
   notice: { text: string } | null
+  activation: ThemeActivation
+  setFailedSkin: (skin: SkinConfig | null, reason?: string) => void
+  beginLoading: (skin: SkinConfig) => () => void
   say: (text: string) => void
   clear: () => void
 }>()((set) => ({
   notice: null,
+  activation: null,
+  setFailedSkin: (skin, reason) => set({ activation: skin ? { status: 'failed', skin, reason } : null }),
+  beginLoading: (skin) => {
+    // Two canvases can mount successively with the same revision. Only the
+    // current worker may dismiss its loading state.
+    const activation: ThemeActivation = { skin, status: 'loading' }
+    set({ activation })
+    return () => set((s) => s.activation === activation ? { activation: null } : s)
+  },
   say: (text) => set({ notice: { text } }),
   clear: () => set({ notice: null }),
 }))

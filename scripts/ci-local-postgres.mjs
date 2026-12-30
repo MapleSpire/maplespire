@@ -17,7 +17,7 @@
  *
  * Every `DROP DATABASE` forces an immediate checkpoint and waits for it, and
  * the DB-gated suites (`createTemporaryRestoreDatabase` and friends) create and
- * drop databases in their `beforeAll`/`afterAll`, eight workers at a time, on
+ * drop databases in their `beforeAll`/`afterAll`, several workers at a time, on
  * ONE cluster. Measured 2026-10-18 on this machine's Docker Desktop storage,
  * five create + five drop per process (the restore-command suite's teardown):
  *

@@ -1,0 +1,35 @@
+{
+  "accountSettings": {
+    "email": "이메일",
+    "firstName": "이름",
+    "lastName": "성",
+    "profileSaved": "프로필을 저장했습니다",
+    "saving": "저장 중…",
+    "apiTokens": {
+      "title": "API 토큰",
+      "description": "AI 에이전트용 Bearer 토큰입니다. Claude Code 등을 다음 MCP 서버에 연결하세요",
+      "copyNowWarning": "지금 토큰을 복사하세요. 다시 표시되지 않습니다.",
+      "copyToken": "토큰 복사",
+      "copied": "복사했습니다.",
+      "namePlaceholder": "토큰 이름 (예: claude-code-laptop)",
+      "creating": "만드는 중…",
+      "create": "만들기",
+      "createdOn": "{{prefix}} · 만든 날짜 {{date}}",
+      "lastUsedOn": " · 마지막 사용일 {{date}}",
+      "neverUsed": " · 사용한 적 없음",
+      "revokeToken": "토큰 폐기",
+      "noTokensYet": "아직 토큰이 없습니다."
+    },
+    "newOrg": {
+      "description": "새 조직에는 자체 랜드스케이프와 빈 다이어그램이 제공됩니다. 조직을 만든 사용자가 관리자가 됩니다.",
+      "name": "이름",
+      "creating": "만드는 중…",
+      "create": "조직 만들기"
+    },
+    "errors": {
+      "loadTokens": "토큰을 불러오지 못했습니다",
+      "createToken": "토큰을 만들지 못했습니다",
+      "revokeToken": "토큰을 폐기하지 못했습니다"
+    }
+  }
+}

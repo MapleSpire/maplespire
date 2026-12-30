@@ -19,9 +19,9 @@ import { Mesher } from './mesher'
 import { finish, type Finish } from './paints'
 
 it('fits the notebook and dashed boundary to a rectangular board in both directions', () => {
-  for (const theme of [3, 4] as const) {
+  for (const theme of ['sketch', 'atlas'] as const) {
     const mesher = new Mesher()
-    dressBoard(mesher, 80, -40, 160, 96, 12, theme, theme === 3 ? 4 : 3)
+    dressBoard(mesher, 80, -40, 160, 96, 12, theme, theme === 'sketch' ? 'atlas' : 'sketch')
     const geometry = mesher.geometry()
     const { position, aMeta } = geometry.attributes
     const swaps = new Set<number>()

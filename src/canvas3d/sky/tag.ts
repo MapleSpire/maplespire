@@ -13,7 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import * as THREE from 'three'
-import type { SkyTheme } from './paints'
+import { skyTheme, type SkyTheme } from './paints'
 
 export interface TagText {
   /** Theme of the lettering, by its place on the site. */
@@ -51,7 +51,7 @@ export class SkyTag {
   }
 
   show(text: TagText, anchor: () => { x: number; y: number; z: number } | null): void {
-    this.root.dataset.lettering = String(text.theme)
+    this.root.dataset.lettering = String(skyTheme(text.theme))
     this.name.textContent = text.name
     this.type.textContent = text.type
     const more = text.links.length - MOST_LINKS

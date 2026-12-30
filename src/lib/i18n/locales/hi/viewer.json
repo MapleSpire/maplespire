@@ -1,0 +1,55 @@
+{
+  "viewer": {
+    "loading": "साझा दृश्य लोड हो रहा है…",
+    "notFound": "यह साझा लिंक अब उपलब्ध नहीं है।",
+    "loadError": "इस साझा दृश्य को लोड नहीं किया जा सका।",
+    "readOnly": "सिर्फ़ पढ़ने के लिए",
+    "detailsTab": "विवरण",
+    "flowsTab": "फ़्लो",
+    "flowSidebarHint": "सिर्फ़ देखने के लिए चलाएँ",
+    "showFlows": "फ़्लो पैनल दिखाएँ",
+    "showDetails": "गुणधर्म पैनल दिखाएँ",
+    "switchDiagramAriaLabel": "डायग्राम बदलें",
+    "sharedDiagramFallback": "साझा डायग्राम",
+    "viewMode": "कैनवास व्यू",
+    "view2d": "सपाट कैनवास",
+    "view3d": "पर्सपेक्टिव व्यू (कैमरा को रीसेट करने के लिए फिर से क्लिक करें)",
+    "restricted": {
+      "signInTitle": "इस साझा दृश्य को देखने के लिए साइन इन करें",
+      "signInBody": "यह लिंक प्रतिबंधित है। इसे खोलने के लिए उस खाते से साइन इन करें जिसके पास इस तक पहुंच है।",
+      "signInButton": "साइन इन करें",
+      "noAccessTitle": "आपको इस साझा दृश्य तक पहुंच नहीं है",
+      "noAccessBody": "यह लिंक केवल एक विशिष्ट संगठन या ईमेल डोमेन तक सीमित है जिसमें आपका खाता शामिल नहीं है।"
+    }
+  },
+  "viewerDetails": {
+    "description": "विवरण",
+    "technology": "तकनीक",
+    "tags": "टैग",
+    "links": "लिंक",
+    "connectionFallback": "कनेक्शन",
+    "flow": "फ़्लो",
+    "style": "शैली",
+    "unknown": "अज्ञात",
+    "groupFallback": "समूह",
+    "members": "सदस्य",
+    "objectCount": "{{count}} ऑब्जेक्ट्स",
+    "diagramOverview": "डायग्राम की सेटिंग",
+    "objects": "ऑब्जेक्ट",
+    "connections": "कनेक्शन",
+    "groups": "समूह",
+    "copyEmails_one": "ईमेल कॉपी करें",
+    "copyEmails_other": "{{count}} ईमेल कॉपी करें",
+    "emptyState": "विवरण देखने के लिए किसी आकृति पर क्लिक करें।"
+  },
+  "viewerFlow": {
+    "selectFlow": "एक फ़्लो चुनें",
+    "playFlow": "फ़्लो चलाएँ",
+    "back": "वापस",
+    "next": "आगे बढ़ें",
+    "stop": "रोकें",
+    "noFlows": "इस डायग्राम में कोई फ़्लो नहीं है।",
+    "stepCounter": "{{current}} / {{total}}",
+    "untitledStep": "बिना शीर्षक"
+  }
+}

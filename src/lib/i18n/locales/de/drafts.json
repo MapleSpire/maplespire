@@ -1,0 +1,107 @@
+{
+  "drafts": {
+    "status": {
+      "active": "In Bearbeitung",
+      "merged": "Zusammengeführt",
+      "discarded": "Deaktiviert",
+      "archived": "Archiviert",
+      "preparing": "Bereitstellung…",
+      "copyFailed": "Kopieren fehlgeschlagen"
+    },
+    "collection": {
+      "object": "Objekt",
+      "connection": "Verbindung",
+      "group": "Gruppe",
+      "domain": "Domäne",
+      "tag": "Tag",
+      "decisionRecord": "Entscheidung",
+      "diagram": "Diagramm",
+      "layout": "Layout",
+      "route": "Linienverbindung",
+      "flow": "Ablauf"
+    },
+    "conflict": {
+      "updateUpdate": "Änderungen an beiden Seiten",
+      "updateDelete": "Hier geändert, im Live-Modell gelöscht",
+      "deleteUpdate": "Hier gelöscht, im Live-Modell geändert",
+      "unresolved": "Vergleich nicht möglich (Quelle nicht lesbar)"
+    },
+    "tabs": {
+      "all": "Alle {{count}}",
+      "created": "Erstellt",
+      "updated": "Aktualisiert",
+      "deleted": "Gelöscht"
+    },
+    "pill": {
+      "added": "Hinzugefügt",
+      "edited": "Bearbeitet",
+      "removed": "Entfernt"
+    },
+    "changes": {
+      "title": "Änderungen",
+      "recompute": "Änderungen neu berechnen",
+      "model": "Modell",
+      "diagrams": "Diagramme",
+      "conflicts": "Konflikte",
+      "empty": "Noch keine Änderungen – Bearbeiten Sie den Entwurf, um diese hier zu sehen.",
+      "loading": "Lade Änderungen…",
+      "reviewConflicts": "Konflikte überprüfen",
+      "reviewAndMerge": "Überprüfen und zusammenführen",
+      "showOnCanvas": "Im Canvas anzeigen",
+      "conflictBadge": "Konflikt"
+    },
+    "table": {
+      "current": "Aktuell",
+      "draftName": "Name des Entwurfs",
+      "draftNamePlaceholder": "z. B. Neugestaltung der Zahlungen",
+      "creating": "Wird erstellt…",
+      "createDraft": "Entwurf erstellen",
+      "draft": "Entwurf",
+      "branchedFrom": "Abgeleitet von {{parent}}",
+      "status": "Status",
+      "created": "Erstellt",
+      "changes": "Änderungen",
+      "conflicts": "Konflikte",
+      "openDraft": "Entwurf öffnen",
+      "archiveDraft": "Entwurf archivieren",
+      "archive": "Archivieren",
+      "restoreDraft": "Entwurf wiederherstellen",
+      "restore": "Wiederherstellen",
+      "changesCount": "Änderungen · {{count}}",
+      "searchPlaceholder": "Entwürfe suchen",
+      "newDraft": "Neuer Entwurf",
+      "footerLabel": "Entwürfe",
+      "colDraft": "Entwurf",
+      "colStatus": "Status",
+      "colCreated": "Erstellt",
+      "loading": "Entwürfe werden geladen…",
+      "empty": "Noch keine Entwürfe – erstellen Sie einen, um zukünftige Änderungen isoliert zu testen.",
+      "deepDraft": "Vollständige Kopie (tiefer Entwurf)",
+      "deepDraftHint": "Unabhängig von späteren Änderungen an der Live-Version. Im Hintergrund vorbereitet: Öffnet sich, sobald alles bereit ist.",
+      "preparingNotice": "„{{label}}“ wird vorbereitet. Sobald fertig, öffnet sich dieser Entwurf aus dieser Liste – Sie können weiterarbeiten."
+    },
+    "merge": {
+      "title": "Änderungen zusammenführen",
+      "currentModel": "Aktuelles Modell",
+      "live": "aktuell",
+      "updatedModel": "Aktualisiertes Modell",
+      "blocked": "Blockiert",
+      "conflictsResolveEach": "Konflikte lösen und zusammenführen",
+      "keepMine": "Meinen Wert behalten",
+      "keepLive": "Aktuellen Wert behalten",
+      "mineValue": "Mein Wert: {{value}}",
+      "liveValue": "Aktueller Wert: {{value}}",
+      "cannotResolveHere": "{{reason}} – kann hier nicht gelöst werden",
+      "noChangesToMerge": "Keine Änderungen zum Zusammenführen.",
+      "someConflictsCannotAutoResolve": "Einige Konflikte können nicht automatisch gelöst werden – beheben Sie diese im Entwurf und führen Sie dann das Zusammenführen durch.",
+      "chooseForEachConflict": "Wählen Sie für jeden Konflikt „Meinen Wert behalten“ oder „Aktuellen Wert behalten“. Verbleibende Konflikte: {{count}}.",
+      "mergeExplainer": "Das Zusammenführen wendet diese Änderungen auf das Live-Modell an und erstellt eine neue Version.",
+      "merging": "Zusammenführen…",
+      "mergeChanges": "{{count}} Änderung zusammenführen",
+      "mergeChanges_other": "{{count}} Änderungen zusammenführen",
+      "mustBeFixedInDraft": "Einige Konflikte müssen im Entwurf behoben werden",
+      "resolveAllToMerge": "Alle Konflikte lösen, um das Zusammenführen durchzuführen",
+      "mergeConflictsCount": "Zu lösende Konflikte ({{count}})"
+    }
+  }
+}

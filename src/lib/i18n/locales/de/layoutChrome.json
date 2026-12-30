@@ -1,0 +1,106 @@
+{
+  "layoutChrome": {
+    "loading": {
+      "model": "Modell wird geladen…"
+    },
+    "appShell": {
+      "showShapesPanel": "Panel mit den Formen anzeigen",
+      "showPropertiesPanel": "Eigenschaften-Panel anzeigen"
+    },
+    "bottomBar": {
+      "tabs": {
+        "tags": "Tags",
+        "technology": "Technologie",
+        "status": "Status",
+        "teams": "Teams"
+      },
+      "colorBy": "Nach {{label}} färben",
+      "hostnames": "Hostnamen: {{count}}",
+      "region": "Region: {{count}}",
+      "accessibility": "Barrierefreiheit: {{count}}",
+      "perspectives": "Perspektiven",
+      "showPerspectives": "Perspektiven anzeigen",
+      "collapseToButton": "In Buttons zusammenklappen",
+      "collapseLine": "Zu einer Zeile zusammenfassen",
+      "expand": "Perspektiven ausblenden",
+      "systemPerspective": "Diese Perspektive verwendet von der Organisation verwaltete Werte.",
+      "managed": {
+        "pin": "{{value}} festpinnen",
+        "unpin": "{{value}} festpinnen lösen",
+        "focus": "Auf {{value}} fokussieren",
+        "unfocus": "Fokus auf {{value}} aufheben",
+        "hide": "{{value}} verbergen",
+        "unhide": "{{value}} anzeigen"
+      },
+      "technology": {
+        "empty": "In diesem Diagramm werden keine Technologien verwendet."
+      },
+      "status": {
+        "empty": "In diesem Diagramm werden keine Status verwendet.",
+        "values": {
+          "live": "In Betrieb",
+          "draft": "Entwurf",
+          "down": "Außer Betrieb",
+          "unstable": "Instabil"
+        }
+      },
+      "teams": {
+        "empty": "In diesem Diagramm sind keine Teams zugewiesen."
+      },
+      "tags": {
+        "loading": "Tags-Gruppen werden geladen…",
+        "loadFailed": "Der Tagkatalog ist nicht verfügbar.",
+        "createFailed": "Die Änderungen am Tagkatalog konnten nicht gespeichert werden.",
+        "noGroups": "Keine Tags in diesem Diagramm",
+        "chooseGroup": "Eine Taggruppe auswählen",
+        "noValues": "Keine Werte in diesem Diagramm",
+        "newGroup": "Neue Gruppe hinzufügen",
+        "newTag": "Neues Tag",
+        "managed": "Von der Administration verwaltet",
+        "more": "Weitere Optionen",
+        "pin": "{{value}} festpinnen",
+        "unpin": "{{value}} festpinnen lösen",
+        "focus": "Auf {{value}} fokussieren",
+        "unfocus": "Fokus auf {{value}} aufheben",
+        "hide": "{{value}} verbergen",
+        "unhide": "{{value}} anzeigen",
+        "focusActive": "Aktiver Fokus",
+        "clearFocus": "Fokus auf Tag entfernen",
+        "hiddenCount": "{{count}} verbergen",
+        "showAllHidden": "Alle versteckten Tags anzeigen",
+        "createGroup": "Tag-Gruppe erstellen",
+        "createTag": "Tag in {{group}} erstellen",
+        "groupName": "Gruppenname",
+        "tagName": "Name des Tags",
+        "color": "Farbe",
+        "reorderGroup": "{{value}} neu anordnen",
+        "reorderTag": "{{value}} neu anordnen",
+        "reorderHint": "Ziehen oder linke/rechte Pfeiltaste verwenden",
+        "reorderFailed": "Neue Reihenfolge kann nicht gespeichert werden"
+      },
+      "sync": {
+        "connecting": "Verbindung wird hergestellt…",
+        "saving": "Wird gespeichert…",
+        "offline": "Offline",
+        "error": "Synchronisierungsfehler",
+        "synced": "Synchronisiert",
+        "review": "Änderungen zur Prüfung",
+        "reviewTitle_one": "{{count}} Ihrer Änderungen wurde nicht in die neue Standardversion übernommen. Klicken Sie hier, um sie zu prüfen.",
+        "reviewTitle_other": "{{count}} Ihrer Änderungen wurden nicht in die neue Standardversion übernommen. Klicken Sie hier, um sie zu prüfen.",
+        "localFallback": "Lokaler Inhalt – Server nicht verfügbar"
+      },
+      "viewOnly": "Nur ansehen",
+      "viewOnlyTooltip": "Ihre Rolle in dieser Systemlandschaft ist nur Lesemodus – Bearbeitung ist deaktiviert"
+    },
+    "consoleShell": {
+      "backToApp": "Zurück zur Anwendung"
+    },
+    "leftSidebar": {
+      "collapsePanel": "Bereich einklappen",
+      "tabs": {
+        "shapes": "Formen",
+        "flows": "Abläufe"
+      }
+    }
+  }
+}

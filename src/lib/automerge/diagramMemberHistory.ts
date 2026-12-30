@@ -12,8 +12,9 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { decodeChange, getAllChanges, hasHeads, topoHistoryTraversal, view, type Doc } from '@automerge/automerge'
-import { MEMBER_LISTS, type DiagramMemberIntent, type MemberList } from './diagramMemberIntents'
+import { decodeChange, getAllChanges, getObjectId, hasHeads, topoHistoryTraversal, view, type Doc } from '@automerge/automerge'
+import { deepEqualPlain } from './entityIntents'
+import { MEMBER_LISTS, type DiagramMemberIntent, type MemberLayout, type MemberList } from './diagramMemberIntents'
 
 /**
  * What a DiagramDoc's history says about its members. A new version's
@@ -119,4 +120,142 @@ function listedIn(changes: readonly Decoded[], except: ReadonlySet<string>): Rec
   const listed: Record<MemberList, Set<string>> = { objectIds: new Set(), connectionIds: new Set(), groupIds: new Set() }
   for (const { list, text } of texts.values()) listed[list].add(text)
   return listed
+}
+
+export type PlaceLayer = 'layouts' | 'layouts3d'
+
+type PlaceStamp = Partial<Record<PlaceLayer, Record<string, number>>>
+
+/** the message of a change that writes places late: when the user gave
+ * each. The change's own time stays the time of the write, which every other
+ * reader of the history relies on. It starts with words: a tab of the version
+ * before this one shows the message in the diagram's history (`listHistory`
+ * hides it since). */
+const PLACE_STAMP = 'Shapes moved earlier, saved now · '
+export function placeStamp(places: ReadonlyArray<{ id: string; layer: PlaceLayer; at: number }>): string {
+  const stamp: PlaceStamp = {}
+  for (const { id, layer, at } of places) {
+    if (!stamp[layer]) stamp[layer] = {}
+    const layers = stamp[layer]
+    layers[id] = at
+  }
+  return PLACE_STAMP + JSON.stringify({ placesAt: stamp })
+}
+
+export function readPlaceStamp(message: string | null | undefined): PlaceStamp | undefined {
+  if (!message?.startsWith(PLACE_STAMP)) return undefined
+  try {
+    return (JSON.parse(message.slice(PLACE_STAMP.length)) as { placesAt?: PlaceStamp }).placesAt ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+export interface GivenPlace {
+  place: MemberLayout
+  /** In ms, the end of the second it was written in, or when its writer says
+   * it was given. Undefined: nothing says when. */
+  at?: number
+  /** The actor that gave it. */
+  by?: string
+  /** The place it had just before, for whoever gave this one: where they
+   * started from. Null: it had none. Undefined: the document starts with this
+   * place, nothing says. */
+  before: () => MemberLayout | null | undefined
+  /** Every place it had before this one, the last first. */
+  earlier: () => MemberLayout[]
+}
+
+/** One operation on a map: what it put under `key`, and what it replaced. */
+interface MapOp {
+  op: number
+  actor: string
+  /** Of its change, in the history. */
+  position: number
+  key: string
+  /** The map it made; otherwise the value it set. */
+  made?: string
+  value?: unknown
+  pred: readonly string[]
+}
+
+/** Automerge's order: the operation's counter, then its actor. */
+const isLater = (a: MapOp, b: MapOp) => a.op > b.op || (a.op === b.op && a.actor > b.actor)
+
+const latest = (ops: ReadonlyArray<MapOp | undefined>) =>
+  ops.reduce<MapOp | undefined>((a, b) => (b && (!a || isLater(b, a)) ? b : a), undefined)
+
+/**
+ * The place a document gives a member, and the change that gave it: the last
+ * that made it or moved it, in the document's own order and not by the clocks.
+ * One that wrote the same place again gave nothing. The history is read once,
+ * at the first question; a place is then found from the operations, not by
+ * reading the document again at each change.
+ */
+export function placesGiven(doc: unknown): (layer: PlaceLayer, id: string) => GivenPlace | undefined {
+  let changes: Array<{ time?: number; actor: string; first: boolean; stamp?: PlaceStamp }> | undefined
+  const byId = new Map<string, MapOp>()
+  /** Per map, the last operation under each key. */
+  const maps = new Map<string, Map<string, MapOp>>()
+  const read = () => getAllChanges(doc as Doc<unknown>).map((raw, position) => {
+    const change = decodeChange(raw) as unknown as Decoded & { time?: number; message?: string | null }
+    change.ops.forEach((source, index) => {
+      if (typeof source.key !== 'string' || (source.action !== 'makeMap' && source.action !== 'set')) return
+      const op = change.startOp + index
+      const opId = `${op}@${change.actor}`
+      const one: MapOp = {
+        op, actor: change.actor, position, key: source.key, pred: (source as { pred?: string[] }).pred ?? [],
+        ...(source.action === 'makeMap' ? { made: opId } : { value: source.value }),
+      }
+      byId.set(opId, one)
+      if (!maps.has(source.obj)) maps.set(source.obj, new Map())
+      const keys = maps.get(source.obj)!
+      if (latest([keys.get(source.key), one]) === one) keys.set(source.key, one)
+    })
+    return { time: change.time, actor: change.actor, first: change.deps.length === 0, stamp: readPlaceStamp(change.message) }
+  })
+  /** `one`, or what it replaced as long as a change of `undone` had put it. */
+  const without = (one: MapOp | undefined, undone: ReadonlySet<number>): MapOp | undefined => {
+    let kept = one
+    while (kept && undone.has(kept.position)) kept = latest(kept.pred.map((id) => byId.get(id)))
+    return kept
+  }
+  const inside = (one: MapOp, undone: ReadonlySet<number>) =>
+    [...(maps.get(one.made ?? '')?.values() ?? [])].flatMap((child) => without(child, undone) ?? [])
+  const valueOf = (one: MapOp, undone: ReadonlySet<number>): unknown => (one.made === undefined ? one.value
+    : Object.fromEntries(inside(one, undone).map((child) => [child.key, valueOf(child, undone)])))
+  const lastIn = (one: MapOp, undone: ReadonlySet<number>): MapOp =>
+    latest([one, ...inside(one, undone).map((child) => lastIn(child, undone))])!
+
+  return (layer, id) => {
+    const place = (doc as Partial<Record<PlaceLayer, Record<string, MemberLayout>>> | undefined)?.[layer]?.[id]
+    if (!place) return undefined
+    changes ??= read()
+    const made = byId.get(String(getObjectId(place)))
+    if (!made) return { place, before: () => undefined, earlier: () => [] }
+    const undone = new Set<number>()
+    for (;;) {
+      const now = without(made, undone)!
+      const { position } = lastIn(now, undone)
+      const giver = changes[position]!
+      undone.add(position)
+      const earlier = without(made, undone)
+      const before = giver.first ? undefined : earlier ? valueOf(earlier, undone) as MemberLayout : null
+      if (before && deepEqualPlain(before, place)) continue
+      const written = giver.time ? giver.time * 1000 + 999 : undefined
+      return {
+        place, by: giver.actor, before: () => before,
+        earlier: () => {
+          const gone = new Set(undone)
+          const places: MemberLayout[] = []
+          for (let one = without(made, gone); one; one = without(made, gone)) {
+            places.push(valueOf(one, gone) as MemberLayout)
+            gone.add(lastIn(one, gone).position)
+          }
+          return places
+        },
+        at: written === undefined ? undefined : Math.min(written, giver.stamp?.[layer]?.[id] ?? written),
+      }
+    }
+  }
 }

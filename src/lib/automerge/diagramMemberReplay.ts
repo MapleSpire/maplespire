@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import type { CopyReference, DiagramMembers } from './diagramMemberHistory'
+import type { CopyReference, DiagramMembers, PlaceLayer } from './diagramMemberHistory'
 import type { DiagramMemberIntent, MemberLayout, MemberList } from './diagramMemberIntents'
 import { deepEqualPlain } from './entityIntents'
 
@@ -55,6 +55,8 @@ export interface MemberReplayInput {
   /** Pending records of the diagram. */
   records: readonly DiagramMemberIntent[]
   now: DiagramMembers
+  /** The clock, in ms. */
+  today: number
   /** The document's history already holds this gesture. */
   holds(record: DiagramMemberIntent): boolean
   /** Null: unreadable. Asked only when the answer decides something. */
@@ -65,6 +67,9 @@ export interface MemberReplayInput {
   /** This user's own deletion of a connection from the model: written in this
    * version, or still due (it may yet be held back for review). */
   deletion?(connectionId: string): 'done' | 'due' | null
+  /** When the document's place of a member was given, in ms; undefined: it has
+   * none, or nothing says when. */
+  placeGiven(layer: PlaceLayer, id: string): PlaceInDocument | undefined
   /** Ids of every connection of the model that ends on `id`; null: no answer. */
   incident(id: string): ReadonlySet<string> | null
 }
@@ -72,10 +77,12 @@ export interface MemberReplayInput {
 export interface MemberReplayPlan {
   /** Per list, the presence to write. */
   write: Record<MemberList, Map<string, { present: boolean }>>
-  /** The places this user gave members they put on: they go over the ones the
-   * document has. A member it still lists, taken off and put back where it
-   * was, has none: a colleague may have moved it. */
-  places: Array<{ id: string; layer: 'layouts' | 'layouts3d'; place: MemberLayout }>
+  /** The places this user gave members they put on, and when: they go over the
+   * ones the document has. A member it lists already gets one only if the user
+   * moved it, and nobody did since. */
+  places: Array<{ id: string; layer: PlaceLayer; place: MemberLayout; at: number }>
+  /** Those somebody placed otherwise since: not written, offered back. */
+  passed: Array<{ kind: 'object' | 'group'; id: string; layer: PlaceLayer; place: MemberLayout; at: number }>
   /** The document says what these want once `write` is applied. */
   expressed: DiagramMemberIntent[]
   rows: MemberRow[]
@@ -85,10 +92,49 @@ export interface MemberReplayPlan {
   waiting: DiagramMemberIntent[]
 }
 
+/** The places a user started from: null, the shape had none; empty, nothing says. */
+export type KnownPlaces = readonly MemberLayout[] | null
+
+/** What a document says of a member's place (`GivenPlace`), and whether this
+ * browser gave it. */
+export interface PlaceInDocument {
+  place: MemberLayout
+  at?: number
+  before: () => MemberLayout | null | undefined
+  own?: boolean
+}
+
+/**
+ * Decide whether the document's place stays, and mine
+ * is offered back.
+ * 1. It still has a place I knew: mine is written.
+ * 2. Whoever gave the present one did not start from a place I knew: I started
+ *    from an older version, theirs stays. No clock.
+ * 3. From the same place: the hour of the two gestures; the same second, no
+ *    date, or one of mine in the future: theirs stays.
+ * Where I started from is not known (`knew` empty): not an older version for
+ * all that. Mine if the document started with its place, nobody else having
+ * given it one there; the hour otherwise.
+ * Another tab of this browser has the same clock: the later gesture, always.
+ */
+export function placedSince(given: PlaceInDocument | undefined, knew: KnownPlaces, at: number, today: number): boolean {
+  if (!given) return false
+  const known = (place: MemberLayout) => (knew ?? []).some((one) => deepEqualPlain(one, place))
+  if (known(given.place)) return false
+  if (given.own) return given.at === undefined || at < given.at - 999
+  const before = given.before()
+  if (before === undefined) {
+    if (!knew?.length) return false
+    return true
+  }
+  if (knew?.length !== 0 && (before === null ? knew !== null : !known(before))) return true
+  return given.at === undefined || given.at >= at || at > today
+}
+
 export function planMemberReplay(input: MemberReplayInput): MemberReplayPlan {
   const plan: MemberReplayPlan = {
     write: { objectIds: new Map(), connectionIds: new Map(), groupIds: new Map() },
-    places: [], expressed: [], rows: [], settled: [], waiting: [],
+    places: [], passed: [], expressed: [], rows: [], settled: [], waiting: [],
   }
   const listed = {
     objectIds: new Set(input.now.objectIds), connectionIds: new Set(input.now.connectionIds), groupIds: new Set(input.now.groupIds),
@@ -116,15 +162,26 @@ export function planMemberReplay(input: MemberReplayInput): MemberReplayPlan {
     if (record.contested) row(record, 'contested')
   }
   const placeOf = (record: DiagramMemberIntent) => {
-    const { list, id, leftAt } = record
+    const { list, id, leftAt, placedAt, recordedAt } = record
     const there = listed[list].has(id)
-    if (!record.present || record.carried || (there && !leftAt)) return
-    for (const [layer, place, left] of [
-      ['layouts', record.layout, leftAt?.layout],
+    if (!record.present || record.carried || list === 'connectionIds') return
+    for (const [layer, place, left, seen, movedAt] of [
+      ['layouts', record.layout, leftAt?.layout, leftAt?.ownPlace ? undefined : leftAt?.layout, placedAt?.layout],
       // The first move in 3D copies every 2D place: a copy is no move.
-      ['layouts3d', record.layout3d, leftAt?.layout3d ?? record.layout],
+      ['layouts3d', record.layout3d, leftAt?.layout3d ?? (leftAt && record.layout), leftAt?.layout3d, placedAt?.layout3d],
     ] as const) {
-      if (place && (!there || (left && !deepEqualPlain(place, left)))) plan.places.push({ id, layer, place })
+      if (!place) continue
+      const at = movedAt ?? recordedAt
+      if (!there) plan.places.push({ id, layer, place, at })
+      // Put on by someone else too, and never moved by me: theirs.
+      else if (left ? deepEqualPlain(place, left) : movedAt === undefined) continue
+      else {
+        const given = input.placeGiven(layer, id)
+        if (given && deepEqualPlain(given.place, place)) continue
+        const knew = seen ? [seen] : leftAt ? [] : null
+        if (placedSince(given, knew, at, input.today)) plan.passed.push({ kind: list === 'groupIds' ? 'group' : 'object', id, layer, place, at })
+        else plan.places.push({ id, layer, place, at })
+      }
     }
   }
   const express = (record: DiagramMemberIntent) => {
@@ -204,11 +261,14 @@ export function planMemberReplay(input: MemberReplayInput): MemberReplayPlan {
 
   for (const record of connections) {
     if (record.present) {
-      if (direct(record)) continue
+      if (input.holds(record)) {
+        done(record)
+        continue
+      }
       const known = input.ends(record.id) ?? (record.fromId && record.toId ? { fromId: record.fromId, toId: record.toId } : undefined)
       if (!known || waitingIds.has(known.fromId) || waitingIds.has(known.toId)) wait(record)
       else if (![known.fromId, known.toId].every((id) => listed.objectIds.has(id) || listed.groupIds.has(id))) row(record, 'end-off')
-      else settleAdd(record)
+      else if (!direct(record)) settleAdd(record)
       continue
     }
     // Taken off WITH an end that stays: it stays too, unless its other end

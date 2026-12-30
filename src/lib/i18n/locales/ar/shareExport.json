@@ -1,0 +1,170 @@
+{
+  "shareExport": {
+    "manage": {
+      "back": "رجوع",
+      "empty": "لا توجد روابط مشاركة بعد",
+      "pinned": "مثبت",
+      "pinnedWithLabel": "مثبت · {{label}}",
+      "latest": "الأحدث",
+      "viewCount": "{{count}} مشاهدات",
+      "enableLink": "تفعيل الرابط",
+      "revokeLink": "إلغاء الرابط",
+      "editSettings": "تعديل إعدادات الرابط",
+      "noPermission": "ليس لديك صلاحية تعديل هذا الرابط",
+      "somethingWentWrong": "حدث خطأ ما"
+    },
+    "embedGrid": {
+      "title": "دمج في",
+      "embedInTarget": "دمج في {{name}}",
+      "previewAriaLabel": "عرض مخطط القراءة فقط المدمج"
+    },
+    "embedInstructions": {
+      "liveReadOnly": "حي للقراءة فقط",
+      "embedLink": "رابط الإدراج",
+      "copy": "نسخ",
+      "copied": "تم النسخ!",
+      "copyIframeSnippet": "نسخ مقتطف الإيفريم",
+      "iframeSnippetCopied": "تم نسخ مقتطف الإيفريم!"
+    },
+    "embedTargets": {
+      "confluence": {
+        "tagline": "صفحات Atlassian",
+        "step1": "عدّل صفحة Confluence.",
+        "step2": "اكتب /iframe (أو أضف ماكرو Iframe).",
+        "step3": "الصق رابط الإدراج وتحديثه."
+      },
+      "notion": {
+        "tagline": "الوثائق والموسوعات",
+        "step1": "افتح صفحة Notion الخاصة بك.",
+        "step2": "الصق الرابط، ثم اختر «إنشاء إدراج».",
+        "step3": "اسحب لضبط حجم كتلة المخطط."
+      },
+      "miro": {
+        "tagline": "السبورات البيضاء",
+        "step1": "افتح لوحة التطبيقات على السبورة.",
+        "step2": "أضف تطبيق Iframe / إدراج.",
+        "step3": "الصق رابط الإدراج لوضعه في السبورة."
+      },
+      "sharepoint": {
+        "tagline": "مايكروسوفت 365",
+        "step1": "عدّل صفحة SharePoint.",
+        "step2": "أضف جزء الويب «إدراج».",
+        "step3": "الصق مقتطف Iframe ثم انشر الصفحة."
+      },
+      "iframe": {
+        "tagline": "يعمل في أي مكان تدعمه iframes.",
+        "step1": "انسخ مقتطف Iframe أدناه.",
+        "step2": "الصقه في أي صفحة تدعم HTML/iframes.",
+        "step3": "عدّل العرض والارتفاع حسب الحاجة."
+      }
+    },
+    "exportView": {
+      "types": {
+        "json": {
+          "blurb": "نموذجك بالكامل: العناصر، الاتصالات، التدفقات، الوسوم والمجالات مع كافة البيانات الوصفية الدقيقة."
+        },
+        "pdf": {
+          "blurb": "وثيقة ملخص منسقة للمشاركة مع أصحاب المصلحة."
+        },
+        "markdown": {
+          "blurb": "ملخص بصيغة Markdown – انشره مباشرة في الموسوعة أو المستودع."
+        },
+        "html": {
+          "blurb": "صفحة ملخص HTML ذاتية."
+        },
+        "llms": {
+          "blurb": "ملخص نصي بسيط مصمم للنماذج اللغوية الكبيرة."
+        },
+        "csv": {
+          "blurb": "جدول بيانات يحتوي على عناصر النموذج أو الاتصالات."
+        },
+        "structurizr": {
+          "blurb": "مساحة عمل Structurizr DSL – النموذج مع المشاهد الهيكلية، قابلة لإعادة الاستيراد هنا أو في Structurizr."
+        },
+        "structurizrJson": {
+          "blurb": "ملف workspace.json لـ Structurizr – نفس النموذج، بعكس DSL يحمل التخطيط، لذا تصل رسوماتك مرتبة كما رسمتها."
+        },
+        "mermaid": {
+          "blurb": "مخطط C4 Mermaid – الصقه في الوثائق، الموسوعات أو mermaid.live."
+        },
+        "svg": {
+          "blurb": "المخطط الحالي كصورة متجهة قابلة للتوسع."
+        },
+        "png": {
+          "blurb": "المخطط الحالي كصورة رستر عالية الدقة."
+        }
+      },
+      "groups": {
+        "fullModel": "النموذج الكامل",
+        "summary": "ملخص",
+        "data": "بيانات",
+        "code": "كود",
+        "image": "صورة"
+      },
+      "labels": {
+        "scope": "النطاق",
+        "landscape": "المشهد",
+        "diagram": "مخطط",
+        "domain": "المجال",
+        "modelObject": "عنصر النموذج",
+        "orientation": "الاتجاه",
+        "portrait": "عمودي",
+        "landscapeOrientation": "أفقي",
+        "diagramImage": "صورة المخطط",
+        "none": "لا شيء",
+        "include": "إدراج",
+        "contents": "المحتويات",
+        "modelObjects": "عناصر النموذج",
+        "connections": "الاتصالات",
+        "theme": "السمة",
+        "legend": "مفتاح الرموز",
+        "separateFile": "ملف منفصل",
+        "inImage": "في الصورة",
+        "resolution": "الدقة",
+        "resolutionStandard": "1× · قياسي",
+        "resolutionRetina": "2× · ريتينا",
+        "resolutionPrint": "3× · طباعة",
+        "view": "عرض",
+        "view2d": "لوحة 2D",
+        "view3d": "نظرة 3D"
+      },
+      "unknown": "غير معروف",
+      "currentDiagram": "الحالي",
+      "scopeLabel": {
+        "landscape": "المشهد بأكمله",
+        "domain": "مجال «{{name}}»",
+        "object": "عنصر «{{name}}»",
+        "diagram": "مخطط «{{name}}»"
+      },
+      "included": {
+        "imageBlocked": "افتح مخططاً أولاً – تصدير الصور يلتقط المخطط الذي تعمل عليه.",
+        "thisDiagram": "هذا المخطط",
+        "wholeLandscape": "المشهد بأكمله",
+        "namedDiagram": "مخطط «{{name}}»",
+        "json": "{{scope}}: المجالات، التدفقات، اتصالات النموذج، عناصر النموذج، المجموعات والوسوم – مع كل حقول البيانات الوصفية.",
+        "structurizr": "{{scope}} كمساحة عمل DSL لـ Structurizr: عناصر النموذج، العلاقات والمخططات البنيوية.",
+        "structurizrJson": "{{scope}} كمساحة عمل Structurizr workspace.json: عناصر النموذج، العلاقات، المخططات – وموقع كل شكل على كل مخطط، وهو ما لا تستطيع DSL التعبير عنه.",
+        "mermaidDiagram": "مخطط «{{name}}» كرسم Mermaid C4، على مستواه الخاص.",
+        "mermaidLandscape": "المشهد بأكمله كرسْم سياق واحد لـ Mermaid C4 مع حدود الأنظمة.",
+        "summary": "عناصر النموذج، الاتصالات، التدفقات والوسوم في {{scope}}.{{diagramNote}}",
+        "summaryDiagramNote": " يُدمج مخطط «{{name}}» في الوثيقة.",
+        "csvConnections": "سطر واحد لكل اتصال: المرسل والمستقبل، الاتجاه، الحالة، التقنية والوصف.",
+        "csvObjects": "سطر واحد لكل عنصر: الاسم، النوع، الحالة، الوسوم، التقنية والروابط. لا تُشمل الاتصالات والتدفقات.",
+        "svg": "مخطط «{{name}}» كمتجهات قابلة للتوسع، في سمة «{{theme}}».",
+        "png": "مخطط «{{name}}» في سمة «{{theme}}»، بدقة {{scale}}×.",
+        "png3d": "لوحة 3D المباشرة لـ “{{name}}”، بالشكل الذي تم تصميمه له، بوضوح {{scale}}×.",
+        "legendSeparate": "تُحمّل أسطورة أشكالها واتصالاتها كملف ثانٍ.",
+        "legendEmbedded": "تُدمج أسطورة أشكالها واتصالاتها في الصورة."
+      },
+      "downloaded": "تم التحميل",
+      "modelIncomplete": "تعذّر قراءة المشهد بالكامل؛ ينقصه {{objects}} عنصرًا و{{connections}} اتصالًا تُستخدم في مخططاته. صيغ تصدير المشهد غير متاحة حتى اكتمال التحميل. أعد الاتصال أو أعد تحميل الصفحة، أو صدّر المخطط الحالي فقط.",
+      "notes": "لم يتمكن التصدير من تحديد التفاصيل بدقة.",
+      "preparing": "في طور الإعداد…",
+      "downloadType": "قم بتنزيل {{label}}",
+      "errors": {
+        "readModel": "تعذّر قراءة النموذج. حاول مرة أخرى.",
+        "exportFailed": "فشل التصدير"
+      }
+    }
+  }
+}

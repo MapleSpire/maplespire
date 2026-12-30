@@ -1,0 +1,55 @@
+{
+  "viewer": {
+    "loading": "Carregando visualização compartilhada…",
+    "notFound": "Este link de compartilhamento não está mais disponível.",
+    "loadError": "Não foi possível carregar esta visualização compartilhada.",
+    "readOnly": "Somente leitura",
+    "detailsTab": "Detalhes",
+    "flowsTab": "Fluxos",
+    "flowSidebarHint": "Reprodução em modo somente leitura",
+    "showFlows": "Mostrar painel de fluxos",
+    "showDetails": "Mostrar painel de propriedades",
+    "switchDiagramAriaLabel": "Alternar diagrama",
+    "sharedDiagramFallback": "Diagrama compartilhado",
+    "viewMode": "Visão do canvas",
+    "view2d": "Canvas plano",
+    "view3d": "Visão em perspectiva (clique novamente para redefinir a câmera)",
+    "restricted": {
+      "signInTitle": "Faça login para visualizar esta visualização compartilhada",
+      "signInBody": "Este link está restrito. Faça login com uma conta que tenha acesso para abri-lo.",
+      "signInButton": "Entrar",
+      "noAccessTitle": "Você não tem acesso a esta visualização compartilhada",
+      "noAccessBody": "Este link está restrito a uma organização específica ou domínio de e-mail do qual sua conta não faz parte."
+    }
+  },
+  "viewerDetails": {
+    "description": "Descrição",
+    "technology": "Tecnologia",
+    "tags": "Tags",
+    "links": "Links",
+    "connectionFallback": "Conexão",
+    "flow": "Fluxo",
+    "style": "Estilo",
+    "unknown": "Desconhecido",
+    "groupFallback": "Grupo",
+    "members": "Membros",
+    "objectCount": "{{count}} objetos",
+    "diagramOverview": "Configurações do diagrama",
+    "objects": "Objetos",
+    "connections": "Conexões",
+    "groups": "Grupos",
+    "copyEmails_one": "Copiar e-mail",
+    "copyEmails_other": "Copiar {{count}} endereços de e-mail",
+    "emptyState": "Clique em uma forma para ver seus detalhes."
+  },
+  "viewerFlow": {
+    "selectFlow": "Escolha um fluxo",
+    "playFlow": "Reproduzir o fluxo",
+    "back": "Voltar",
+    "next": "Próximo",
+    "stop": "Parar",
+    "noFlows": "Este diagrama não possui fluxos.",
+    "stepCounter": "{{current}} de {{total}}",
+    "untitledStep": "Sem título"
+  }
+}

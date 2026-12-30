@@ -1,0 +1,48 @@
+{
+  "view3d": {
+    "showcase": {
+      "toggle": "Órbita automática (pausa enquanto você interage)"
+    },
+    "webglFallback": {
+      "title": "Visualização 3D indisponível",
+      "body": "Seu navegador não conseguiu iniciar o WebGL, que é responsável pela visualização em perspectiva. A tela plana continua funcionando normalmente.",
+      "backTo2d": "Voltar para a tela plana"
+    },
+    "decor": {
+      "button": "Decoração",
+      "title": "Decoração da cena",
+      "pack": {
+        "auto": "Automático",
+        "none": "Nenhum",
+        "maquette-people": "Modelagem de pessoas",
+        "datacenter": "Centro de dados",
+        "greenery": "Verde",
+        "canadiana": "Canadiana"
+      },
+      "density": {
+        "sparse": "Escasso",
+        "normal": "Normal",
+        "rich": "Rico"
+      },
+      "shuffle": "Layout aleatório",
+      "densityLabel": "Densidade",
+      "boardLabel": "Bandeja",
+      "board": {
+        "default": "Automático",
+        "paper-grid": "Papel em grade",
+        "wood": "Madeira",
+        "museum": "Branco museu",
+        "clay": "Argila"
+      },
+      "bgLabel": "Fundo",
+      "bg": {
+        "default": "Automático",
+        "sky": "Céu",
+        "workbench": "Bancada de trabalho",
+        "city": "Cidade",
+        "studio": "Estúdio",
+        "void": "Vazio"
+      }
+    }
+  }
+}

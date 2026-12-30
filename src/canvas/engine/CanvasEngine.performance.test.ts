@@ -136,6 +136,25 @@ describe('CanvasEngine dense-scene rendering', () => {
     expect(worldCenterX * leftPanelOnly.scale + leftPanelOnly.x).toBeCloseTo(970, 5)
   })
 
+  it('frames the drawn parent boundary including its header when fitting an imported view', () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1600
+    canvas.height = 900
+    const engine = new CanvasEngine(canvas, callbacks())
+    const boundary: Group = {
+      id: 'storefront', name: 'Storefront platform', color: '#eee',
+      parentObjectId: 'system', objectIds: ['web', 'api'], tagAssignments: {}, tagOrder: [],
+    }
+    engine.setData([object('web', 0), object('api', 0, 550)], [], [boundary])
+    engine.zoomToFit({ left: 340, right: 340 })
+    const box = engine.getGroupBoundsById(boundary.id)!
+    expect(box.y).toBeLessThan(0)
+    const top = engine.worldToScreen(box.x, box.y).y
+    const bottom = engine.worldToScreen(box.x, box.y + box.height).y
+    expect(top).toBeCloseTo(canvas.height - bottom, 5)
+    expect(top).toBeGreaterThan(0)
+  })
+
   // The share viewer keeps both 312 px panels open on a phone. Fitting into
   // the sliver they leave (or none: 375 - 680 < 0) used to be clamped to 1 px,
   // shrinking the diagram to a dot that stayed a dot once the panels closed.

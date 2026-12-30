@@ -214,13 +214,32 @@ describe('communityThemeFor3d', () => {
     expect(worker.posted.filter((m) => m.type === 'spec3d')).toHaveLength(0)
   })
 
+  it('releases a worker that never initializes even when there are no board requests', async () => {
+    vi.useFakeTimers()
+    const client = communityThemeFor3d(makeSkin('community:test:specs'), vi.fn())!
+    const worker = MockWorker.instances[0]
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(worker.terminated).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(worker.terminated).toBe(true)
+    expect(client.source.objectSpec(OBJ_ARGS)).toBeNull()
+    client.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('degrades to the derived look on worker error and on a hung spec request', async () => {
     vi.useFakeTimers()
     const onUpdate = vi.fn()
     const client = communityThemeFor3d(makeSkin('community:test:specs'), onUpdate)!
     const worker = MockWorker.instances[0]
     client.source.objectSpec(OBJ_ARGS)
-    await vi.runAllTimersAsync() // flush the microtask batch + the 2s reply timeout
+    await vi.advanceTimersByTimeAsync(3_500) // initialization is still within its 5s deadline
+    expect(worker.posted.some((m) => m.type === 'spec3d')).toBe(true)
+    expect(worker.terminated).toBe(false)
+    worker.reply({ type: 'ready3d', hasObject3d: true, hasFloor3d: false })
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(worker.terminated).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
     expect(worker.terminated).toBe(true) // hung request → torn down
     expect(client.source.objectSpec(OBJ_ARGS)).toBeNull() // derived look, no throw
     expect(onUpdate).not.toHaveBeenCalled()

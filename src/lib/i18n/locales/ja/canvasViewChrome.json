@@ -1,0 +1,124 @@
+{
+  "canvasViewChrome": {
+    "autoLayout": {
+      "searching": "より良いレイアウトを検索中（{{total}} 回の {{step}} 回目）",
+      "stop": "停止",
+      "better": "より良いレイアウトが見つかり、適用されました。",
+      "same": "より良いレイアウトは見つかりませんでした。現在のレイアウトを維持します。",
+      "stopped": "より良いレイアウトの検索が停止しました。ダイアグラムが編集中のためです。",
+      "refused": "レイアウトは適用されませんでした。ダイアグラムが編集中のためです。",
+      "failed": "より良いレイアウトの検索に失敗しました。現在のレイアウトを維持します。"
+    },
+    "incompleteDiagram": "このダイアグラムの一部が欠落しています。管理者に報告してください。引き続き編集できます。",
+    "theme": {
+      "needsNewerApp": "テーマ「{{name}}」には、アプリの新しいバージョンが必要です。デフォルトのテーマが維持されます。",
+      "needsNewerBrowser": "テーマ「{{name}}」には、より新しいブラウザが必要です。デフォルトのテーマが維持されます。",
+      "startFailed": "テーマ「{{name}}」の起動に失敗しました。選択内容は保存されています。",
+      "stopped": "テーマ「{{name}}」の動作が停止しました。選択内容は保存されています。"
+    },
+    "bootFailed": {
+      "title": "ランドスケープの読み込みが完了しませんでした",
+      "body": "読み込みが中断された時点で、ワークスペースはまだ同期中でした。データは失われていません。もう一度試すか、ページを再読み込みしてください。",
+      "unreachableBody": "サーバーに接続できませんでした。また、このデバイスにはこのランドスケープのローカルコピーがありません。データは失われていません。サーバーが復旧したら、もう一度お試しください。",
+      "action": "再試行"
+    },
+    "placesPending": {
+      "title": "レイアウトがまだ届いていません",
+      "body": "図形は本来の位置になく、編集できません。レイアウトが届くと、図は通常どおり開きます。"
+    },
+    "diagramNotFound": {
+      "title": "ダイアグラムが見つかりません",
+      "body": "このダイアグラムは存在しません。削除されたか、ワークスペースの古いバージョンからのリンクかもしれません。",
+      "action": "別のダイアグラムに移動する"
+    },
+    "noDiagrams": {
+      "title": "まだダイアグラムはありません",
+      "body": "このランドスケープにはダイアグラムがありません。ダイアグラムを作成して、図形を配置してください。",
+      "action": "コンテキストダイアグラムを作成する"
+    },
+    "comment": {
+      "placeHint": "キャンバスをクリックしてコメントを追加"
+    },
+    "zoom": {
+      "zoomOut": "縮小",
+      "zoomToFit": "画面に合わせる",
+      "zoomIn": "拡大",
+      "hideScenery": "背景を非表示",
+      "showScenery": "背景を表示",
+      "hideGrid": "グリッドを非表示",
+      "showGrid": "グリッドを表示",
+      "fitToScreen": "画面に合わせる"
+    },
+    "camera": {
+      "label": "3D スタイル",
+      "connections": "このデバイスでの接続スタイル",
+      "cables": "3D ケーブル",
+      "lines": "2D ライン",
+      "motion": "3D シーンのアニメーション化",
+      "pause": "シーンのアニメーションを一時停止",
+      "play": "シーンのアニメーションを再開",
+      "lights": "風景ライト",
+      "lightsOff": "風景ライトをオフ",
+      "lightsOn": "風景ライトをオン",
+      "dragProp": "ドラッグして移動・ダブルクリックで元位置に戻す",
+      "reduced": "端末の「減速モーション設定」によりシーンのアニメーションが一時停止されます",
+      "preset": {
+        "tilt": "傾斜",
+        "iso": "アイソ"
+      },
+      "presetTitle": "{{name}} 視点",
+      "reset": "ビューをリセット（プリセット角度に戻す）",
+      "orbitHint": "Alt キーを押しながらドラッグすると軌道を描けます",
+      "align": "2D の位置に合わせる",
+      "alignTitle": "3D の位置を 2D の配置に合わせる——このダイアグラムでは 3D の調整は別途行います",
+      "alignConfirm": "このダイアグラムの 3D 配置をリセットしますか？\n\nすべての 3D 専用調整（位置や接続ルートの設定）は削除され、3D ビューは再び 2D の配置を反映します。2D レイアウトには影響しません。"
+    },
+    "toolMode": {
+      "connection": "接続モード——2 つのオブジェクトをクリックして接続",
+      "pan": "パンモード"
+    },
+    "contextMenu": {
+      "connectionHeader": "接続",
+      "unlockFromAnchors": "アンカーからロック解除",
+      "lockToAnchors": "アンカーにロック",
+      "copySize": "サイズをコピー",
+      "copyStyle": "スタイルをコピー",
+      "groups": "グループ",
+      "removeFrom": "削除",
+      "addTo": "追加",
+      "noGroupsAvailable": "グループなし",
+      "shapesSelected": "{{count}} 個の形状が選択されました",
+      "shapesSelected_other": "{{count}} 個の形状が選択されました",
+      "removeFromDiagram": "このダイアグラムから削除",
+      "deleteFromModel": "モデルから削除",
+      "removeGroupFromDiagram": "このダイアグラムからグループを削除",
+      "deleteGroupFromModel": "モデルからグループを削除",
+      "removeShapesFromDiagram": "このダイアグラムから{{count}} 個の形状を削除",
+      "removeShapesFromDiagram_other": "このダイアグラムから{{count}} 個の形状を削除",
+      "deleteShapesFromModel": "モデルから{{count}} 個の図形を削除する",
+      "deleteShapesFromModel_other": "モデルから{{count}} 個の図形を削除する",
+      "cut": "切り取り",
+      "copy": "コピー",
+      "paste": "貼り付け",
+      "pasteHere": "ここに貼り付け",
+      "pasteAsCopy": "コピーとして貼り付け",
+      "duplicate": "複製",
+      "selectAll": "すべて選択",
+      "undo": "元に戻す",
+      "redo": "やり直す"
+    },
+    "clipboard": {
+      "copyName": "{{name}} (コピー)"
+    },
+    "inlineEdit": {
+      "object": {
+        "title": "図形名を編集",
+        "description": "図形説明を編集"
+      },
+      "group": {
+        "title": "グループ名を編集",
+        "description": "グループ説明を編集"
+      }
+    }
+  }
+}

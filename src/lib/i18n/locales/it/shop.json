@@ -1,0 +1,69 @@
+{
+  "shop": {
+    "communityCard": {
+      "renderingPreview": "Generazione anteprima…",
+      "previewUnavailable": "Anteprima non disponibile",
+      "badge": "Comunità",
+      "update": "Aggiorna",
+      "reportTitle": "Segnala questo tema",
+      "byAuthor": "di {{author}}",
+      "theCommunity": "la comunità",
+      "removeTitle": "Elimina questo tema"
+    },
+    "communityGallery": {
+      "title": "Galleria",
+      "publishSample": "Pubblica l'esempio",
+      "createTheme": "Crea tema",
+      "publishedSample": "Pubblicato \"Blueprint\" nella galleria.",
+      "confirmReport": "Segnala \"{{name}}\" per la moderazione?",
+      "reportedNotice": "\"{{name}}\" è stato segnalato. Grazie per averlo fatto notare.",
+      "installRefused": "\"{{name}}\" non è stato installato: i dati del tema non sono validi.",
+      "installNotKept": "\"{{name}}\" è installato ma non visibile fino al ricaricamento del browser: il browser non è riuscito a memorizzarlo.",
+      "loadingGallery": "Caricamento galleria…",
+      "serverOffline": "Il server della galleria è offline.",
+      "startItWith": "Inizia con",
+      "noThemesYet": "Nessun tema pubblicato ancora – prova a \"Pubblica l'esempio\".",
+      "install": "Installa",
+      "installWithPrice": "Installa · {{price}}",
+      "needsNewerApp": "È necessaria un'app più recente",
+      "updateToVersion": "Aggiorna a v{{version}}",
+      "installed": "Installato",
+      "needCurrency": "Manca {{price}} V-Bux"
+    },
+    "modal": {
+      "title": "Negozio temi",
+      "subtitle": "Nuovi temi ogni 2 giorni",
+      "addCurrencyTitle": "Aggiungi 1000 V-Bux",
+      "addCurrencyShort": "+1k",
+      "tabShop": "Negozio",
+      "tabCommunity": "Comunità ({{count}})",
+      "tabCollection": "Collezione ({{count}})",
+      "featured": "In evidenza",
+      "daily": "Ogni giorno",
+      "yourCommunityThemes": "I tuoi temi della comunità",
+      "noCommunityThemesYet": "Nessun tema installato al momento – esplora la galleria sottostante. I temi della comunità funzionano in modalità sandbox completa.",
+      "equipped": "In uso",
+      "equip": "Applica",
+      "yourSkins": "I miei temi",
+      "confirmRemove": "Eliminare «{{name}}» da questo browser? I diagrammi che lo utilizzano mostreranno il tema predefinito. È possibile reinstallarlo gratuitamente finché è presente nella galleria."
+    },
+    "skinCard": {
+      "equipped": "In uso",
+      "equip": "Applica"
+    },
+    "themeEditor": {
+      "title": "Crea un tema",
+      "subtitle": "Esegue in modalità sandbox. Modifica il codice e osserva l'anteprima aggiornarsi.",
+      "name": "Nome",
+      "author": "Autore",
+      "priceVBux": "Prezzo (V-Bux)",
+      "backdrop": "Sfondo",
+      "livePreview": "Anteprima live",
+      "previewAlt": "anteprima",
+      "compiling": "Compilazione…",
+      "publishesAs": "Pubblicazione",
+      "see": "Vedi",
+      "publishToGallery": "Pubblica nella galleria"
+    }
+  }
+}

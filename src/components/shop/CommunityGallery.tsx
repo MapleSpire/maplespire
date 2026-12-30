@@ -19,16 +19,13 @@ import { useTranslation } from 'react-i18next'
 import { confirmAction } from '../../lib/confirm'
 import {
   publishGalleryTheme,
-  galleryThemeProblem,
-  installGalleryTheme,
+  galleryOffer,
+  galleryPrice,
   galleryThemeToPlugin,
   reportGalleryTheme,
-  compareSemver,
-  isSdkCompatible,
   type GalleryTheme,
 } from '../../lib/themeGallery'
-import { getTheme } from '../../themes/registry'
-import { sampleCommunityTheme, sampleCommunityBaseConfig } from '../../plugins/sandbox/sampleCommunityTheme'
+import { useGalleryInstall } from './useThemeGallery'
 import { useSkinStore } from '../../stores/skinStore'
 import { CommunityCard } from './CommunityCard'
 import { ThemeEditor } from './ThemeEditor'
@@ -44,23 +41,25 @@ interface CommunityGalleryProps {
 export function CommunityGallery({ themes, status, reload }: CommunityGalleryProps) {
   const { t, i18n } = useTranslation()
   const currency = useSkinStore((s) => s.currency)
-  const spendCurrency = useSkinStore((s) => s.spendCurrency)
   const installedSkinIds = useSkinStore((s) => s.installedSkinIds)
   const ownedSkinIds = useSkinStore((s) => s.ownedSkinIds)
   const [publishing, setPublishing] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const install = useGalleryInstall(setNotice)
   const [editorOpen, setEditorOpen] = useState(false)
-  const [, bump] = useState(0)
 
   const handlePublishSample = async () => {
     setPublishing(true)
     setNotice(null)
     try {
+      const { sampleCommunityTheme, sampleCommunityBaseConfig } = await import('../../plugins/sandbox/sampleCommunityTheme')
       await publishGalleryTheme({
         id: sampleCommunityTheme.meta.id,
         name: sampleCommunityTheme.meta.name,
         author: 'demo',
         version: sampleCommunityTheme.meta.version,
+        sdkVersion: sampleCommunityTheme.meta.sdkVersion,
+        assets: sampleCommunityTheme.meta.assets,
         code: sampleCommunityTheme.code ?? '',
         baseConfig: sampleCommunityBaseConfig,
         price: 0,
@@ -136,39 +135,21 @@ export function CommunityGallery({ themes, status, reload }: CommunityGalleryPro
       {status === 'ready' && themes.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
           {themes.map((theme) => {
-            const installed = getTheme(theme.id)?.plugin
-            // Paid for once, even when it was removed or this browser lost its code.
-            const owned = installedSkinIds.includes(theme.id) || ownedSkinIds.includes(theme.id)
-            const price = owned ? 0 : theme.price
-            const compatible = isSdkCompatible(theme.sdkVersion)
+            const offer = galleryOffer(theme)
+            const price = galleryPrice(theme, installedSkinIds, ownedSkinIds)
             const affordable = price <= 0 || currency >= price
             let label = price > 0 ? t('shop.communityGallery.installWithPrice', { price: theme.price.toLocaleString(i18n.language) }) : t('shop.communityGallery.install')
             let disabled = false
-            if (!compatible) {
+            if (offer === 'incompatible') {
               label = t('shop.communityGallery.needsNewerApp')
               disabled = true
-            } else if (installed) {
-              const hasUpdate = compareSemver(theme.version, installed.meta.version) > 0
+            } else if (offer === 'installed' || offer === 'update') {
+              const hasUpdate = offer === 'update'
               label = hasUpdate ? t('shop.communityGallery.updateToVersion', { version: theme.version }) : t('shop.communityGallery.installed')
               disabled = !hasUpdate
             } else if (!affordable) {
               label = t('shop.communityGallery.needCurrency', { price: theme.price.toLocaleString(i18n.language) })
               disabled = true
-            }
-            const onPrimary = async () => {
-              setNotice(null)
-              // Before charging: an invalid theme must not cost anything.
-              const problem = galleryThemeProblem(theme)
-              if (problem) {
-                console.warn(`[theme] "${theme.id}" refused: ${problem}`)
-                setNotice(t('shop.communityGallery.installRefused', { name: theme.name }))
-                return
-              }
-              // Charge V-Bux only on first install of a priced theme (updates are free).
-              if (price > 0 && !spendCurrency(price)) return
-              const { kept } = await installGalleryTheme(theme)
-              if (!kept) setNotice(t('shop.communityGallery.installNotKept', { name: theme.name }))
-              bump((n) => n + 1)
             }
             return (
               <CommunityCard
@@ -178,7 +159,7 @@ export function CommunityGallery({ themes, status, reload }: CommunityGalleryPro
                 author={theme.author}
                 primaryLabel={label}
                 primaryDisabled={disabled}
-                onPrimary={() => void onPrimary()}
+                onPrimary={() => void install(theme, offer)}
                 onReport={() => handleReport(theme)}
               />
             )

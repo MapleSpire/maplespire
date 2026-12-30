@@ -49,6 +49,7 @@ vi.mock('../../lib/automerge/switchWorkspace', () => ({
 // is not the subject. Stubbed to the surface CanvasView actually calls.
 // Rendered unconditionally by CanvasView, so its render count is CanvasView's.
 const overlayRenders = { count: 0 }
+vi.mock('./Canvas3DView', () => ({ Canvas3DView: () => <div data-testid="board-3d" /> }))
 vi.mock('../presence/RemoteCursorOverlay', () => ({
   RemoteCursorOverlay: () => {
     overlayRenders.count += 1
@@ -193,6 +194,23 @@ describe('CanvasView boot failure', () => {
     render(<CanvasView />)
 
     expect(screen.queryByTestId('canvas-boot-error')).toBeNull()
+  })
+})
+
+describe('CanvasView while the places of the shapes are missing', () => {
+  it('says so, over the 2D canvas even in 3D, until the places are here', () => {
+    useUIStore.setState({ canvasViewMode: '3d' })
+    useAutomergeStatus.setState({ status: 'ready', visualReady: true, placesPending: true })
+    render(<CanvasView />)
+    expect(screen.getByTestId('places-pending').textContent).toContain('canvasViewChrome.placesPending.title')
+    expect(screen.getByTestId('canvas-2d').className).not.toContain('invisible')
+    // The board would frame its camera on the pile, and keep it there.
+    expect(screen.queryByTestId('board-3d')).toBeNull()
+
+    act(() => useAutomergeStatus.getState().markEditReady())
+    expect(screen.queryByTestId('places-pending')).toBeNull()
+    expect(screen.getByTestId('board-3d')).not.toBeNull()
+    act(() => useUIStore.setState({ canvasViewMode: '2d' }))
   })
 })
 

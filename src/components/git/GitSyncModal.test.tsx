@@ -55,6 +55,9 @@ describe('GitSyncModal', () => {
     api.createGitLinks.mockRejectedValue(new GitLinkRequestError('no-such-file', '', ['shop.dsl']))
     open(state({ links: [] }))
     const submit = await screen.findByTestId('git-link-submit') as HTMLButtonElement
+    for (const id of ['git-repository', 'git-token', 'git-branch', 'git-root']) {
+      expect(screen.getByTestId(id).dir).toBe('ltr')
+    }
     const type = (id: string, value: string) => fireEvent.change(screen.getByTestId(id), { target: { value } })
     type('git-root', 'other.dsl')
     type('git-token', ' some-token ')

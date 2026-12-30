@@ -288,14 +288,11 @@ test.describe('3D lit profile (Slate)', () => {
     expect(restored.shadowMapEnabled).toBe(true)
 
     // Switching the diagram back to the unlit baseline clears every lit
-    // resource — the state-leak contract between profiles. The explicit
-    // 'default' option only exists when the GLOBAL default is another skin;
-    // in a fresh e2e profile the global default IS 'default', so clearing the
-    // override ('' = "use my default") is the way back to the unlit baseline.
+    // resource. Choose Clean explicitly as the global default can be lit.
     await page.keyboard.press('Escape')
     const select = page.locator('[data-testid="diagram-skin-select"]')
     await select.waitFor({ state: 'visible', timeout: 10000 })
-    await select.selectOption('')
+    await select.selectOption('default')
     await page.waitForFunction(() => window.__canvasEngine!.skin?.id === 'default', undefined, { timeout: 10000 })
     await page.waitForTimeout(400)
     const back = await page.evaluate(() => window.__scene3d!.sceneStats())

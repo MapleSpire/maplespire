@@ -1,0 +1,131 @@
+{
+  "diagramChrome": {
+    "addShape": {
+      "searchPlaceholder": "객체 검색",
+      "searchHint": "검색하려면 최소 2 자를 입력하세요. 검색을 취소하면 열린 분기와 위치가 복원됩니다.",
+      "expandHere": "이 안에 도형을 그립니다.",
+      "noMatches": "검색 결과와 일치하는 객체가 없습니다.",
+      "loading": "모델 객체 로드 중입니다…",
+      "loadError": "모델 객체를 로드할 수 없습니다.",
+      "retry": "다시 시도",
+      "partialOffline": "오프라인 상태에서는 현재 작업 세트를 기준으로만 결과를 제한합니다.",
+      "completeOffline": "오프라인 – {{generation}} 세대 시점의 이 버전 전체 사본 ({{date}}). 이후 다른 사용자가 수행한 변경 사항은 표시되지 않습니다.",
+      "completeOfflineOutdated": "이 사본은 서버 데이터와 일치하지 않습니다. 교체될 때까지 사용 가능합니다.",
+      "completeOfflineUndated": "오프라인 – {{generation}} 세대 시점의 이 버전 전체 사본. 이후 다른 사용자가 수행한 변경 사항은 표시되지 않습니다.",
+      "expand": "{{name}} 확장",
+      "collapse": "{{name}} 축소",
+      "inDiagram": "이미 추가됨",
+      "copySuffix": "{{name}} (복사본)",
+      "filter": {
+        "open": "모델 객체 필터링",
+        "type": "유형",
+        "scope": "기본 범위",
+        "technology": "기술",
+        "technologyLoading": "기술 로딩 중…",
+        "technologyEmpty": "선택 가능한 기술이 없습니다.",
+        "technologyUnavailable": "기술 카탈로그가 사용 불가능합니다.",
+        "technologyNoOrg": "기술로 필터링할 조직을 선택하세요.",
+        "clear": "필터 초기화"
+      },
+      "type": {
+        "group": "그룹",
+        "system": "시스템",
+        "actor": "액터",
+        "app": "앱",
+        "store": "데이터 저장소",
+        "component": "컴포넌트"
+      },
+      "scope": {
+        "internal": "내부",
+        "external": "외부",
+        "any": "모두"
+      },
+      "tooltip": {
+        "alreadyInDiagram": "{{name}} (이미 다이어그램에 포함됨)",
+        "dragToAdd": "{{name}} 추가하려면 드래그하세요."
+      },
+      "menu": {
+        "manage": "모델 객체 관리",
+        "viewDependencies": "의존 관계 보기",
+        "duplicate": "객체 복제",
+        "getInsights": "인사이트 조회"
+      }
+    },
+    "createPalette": {
+      "title": "만들기",
+      "shape": {
+        "system": "시스템",
+        "actor": "액터",
+        "group": "그룹",
+        "app": "앱",
+        "store": "데이터 저장소"
+      },
+      "defaultName": {
+        "group": "새 그룹",
+        "other": "새 {{type}}"
+      }
+    },
+    "transition": {
+      "diagramOfType": "{{type}} 다이어그램"
+    },
+    "toolPill": {
+      "tool": {
+        "select": "선택 (V)",
+        "connection": "연결 (C)",
+        "pan": "이동 (스페이스)"
+      },
+      "undo": "실행 취소 ({{shortcut}})",
+      "redo": "다시 실행 ({{shortcut}})",
+      "undoRefused": "변경 사항을 취소할 수 없습니다. 해당 항목이 변경되었거나 다른 다이어그램에 존재하기 때문입니다.",
+      "redoRefused": "변경 사항을 다시 실행할 수 없습니다. 해당 항목이 변경되었거나 다른 다이어그램에 존재하기 때문입니다.",
+      "search": "검색 (Ctrl+K)",
+      "draftLabel": "초안: {{label}}",
+      "exitDraft": "초안 종료 (실제 모델로 복귀)",
+      "reviewChanges": "초안 변경 사항 검토",
+      "changes": "변경 사항",
+      "drafts": "초안",
+      "themeShop": "테마 상점",
+      "settings": "설정",
+      "help": "도움말",
+      "openShapesPanel": "도형 패널 열기",
+      "add": "추가",
+      "addMenu": {
+        "open": "초안 또는 다이어그램 생성",
+        "title": "만들기",
+        "description": "초안을 시작하거나 이 랜드스케이프에 다이어그램을 추가합니다.",
+        "draftTitle": "새 초안",
+        "draftSubtitle": "실제 모델을 수정하지 않고 변경 사항을 탐색합니다.",
+        "draftFormHint": "실제 모델에서 안전하게 분기합니다.",
+        "draftName": "초안 이름",
+        "draftNamePlaceholder": "예: 결제 시스템 재설계",
+        "createDraft": "초안 만들기",
+        "creatingDraft": "만드는 중…",
+        "diagramSection": "새 다이어그램",
+        "blankTitle": "빈 다이어그램",
+        "blankSubtitle": "빈 캔버스에서 시작합니다.",
+        "blankDefaultName": "새 컨텍스트 다이어그램",
+        "importTitle": "도형 데이터 가져오기…",
+        "importSubtitle": "Structurizr DSL, JSON 등 사용",
+        "back": "생성 옵션으로 복귀",
+        "cancel": "취소"
+      },
+      "viewMode": "캔버스 보기",
+      "view2d": "평면 캔버스",
+      "view3d": "관점 보기 (카메라 초기화를 위해 다시 클릭)"
+    },
+    "expandMenu": {
+      "title": "관련 다이어그램",
+      "noneFound": "관련 다이어그램이 없습니다.",
+      "noMatches": "검색 조건과 일치하는 다이어그램이 없습니다.",
+      "searchPlaceholder": "다이어그램 검색…",
+      "createDiagram": "다이어그램 만들기",
+      "create": "만들기",
+      "defaultDiagramName": "{{name}} 다이어그램",
+      "section": {
+        "detail": "상세 다이어그램",
+        "reference": "참조 다이어그램",
+        "parent": "부모 다이어그램"
+      }
+    }
+  }
+}

@@ -971,6 +971,10 @@ suite('ordinary chain fold, the writer (G4-16b phase 4 step 3) — real storage,
         return n > 0
       },
       releaseOwner: () => { held.clear() },
+      lookingUp: <T>(_owner: string, call: () => T) => call(),
+      keepFound: () => {},
+      unloadFound: () => {},
+      unloadCreated: () => {},
       onBeforeEvict: () => () => {},
     }
     const ws = await workspace(storageRepo())

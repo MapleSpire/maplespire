@@ -1,0 +1,80 @@
+{
+  "decisionRecords": {
+    "status": {
+      "inProgress": "En progreso",
+      "approved": "Aprobado",
+      "rejected": "Rechazado"
+    },
+    "list": {
+      "windowLimit": "Se han cargado 2,000 registros. Refine la búsqueda para continuar.",
+      "empty": "No se encontraron registros de decisiones",
+      "ariaLabel": "Registros de decisiones"
+    },
+    "detail": {
+      "selectPrompt": "Seleccione un registro de decisión para ver los detalles",
+      "titlePlaceholder": "Título del registro de decisión",
+      "summaryPlaceholder": "Resumen breve de la decisión…",
+      "noSummary": "No se proporcionó resumen.",
+      "status": "Estado",
+      "related": "Relacionado",
+      "edit": "Editar",
+      "noContent": "No se proporcionó contenido.",
+      "delete": "Eliminar",
+      "deleteConfirmTitle": "¿Desea eliminar este registro de decisión?",
+      "deleteConfirmBody": "\"{{title}}\" se eliminará de este panorama. Los registros aprobados no pueden eliminarse; establezca el estado como \"rechazado\" para retirar uno en su lugar."
+    },
+    "relatedLinks": {
+      "type": {
+        "url": "Enlazar",
+        "adr": "Registro de decisión",
+        "diagram": "Diagrama",
+        "draft": "Borrador"
+      },
+      "removeLink": "Quitar enlace",
+      "addItem": "Agregar elemento relacionado",
+      "typeLabel": "Tipo",
+      "urlLabel": "URL",
+      "selectLabel": "Seleccionar",
+      "choose": "Elegir…",
+      "labelLabel": "Etiqueta",
+      "displayNamePlaceholder": "Nombre de visualización",
+      "add": "Añadir",
+      "deletedTarget": "Enlace eliminado: esta conexión no conduce a ningún lugar",
+      "unsupportedType": "Este tipo de conexión no es compatible con esta versión",
+      "invalidUrl": "No es una dirección web válida",
+      "untitled": "Enlace sin título"
+    },
+    "editor": {
+      "preview": "Vista previa",
+      "markdown": "Markdown",
+      "done": "Listo",
+      "markdownPlaceholder": "## Contexto\n\nDescriba el problema o el contexto que motivó esta decisión…\n\n## Decisión\n\nExponga la decisión con claridad…",
+      "tool": {
+        "heading": "Encabezado",
+        "bold": "Negrita",
+        "italic": "Cursiva",
+        "bulletedList": "Lista de puntos",
+        "quote": "Cita",
+        "link": "Conexión",
+        "linkPlaceholder": "conexión",
+        "code": "Código",
+        "codePlaceholder": "código"
+      }
+    },
+    "timeline": {
+      "noHistory": "Sin historial"
+    },
+    "view": {
+      "newRecordTitle": "Nuevo registro de decisión",
+      "defaultAuthor": "Usted",
+      "panelTitle": "Registro de decisión",
+      "author": "Autor",
+      "updated": "Actualizado",
+      "timeline": "Línea de tiempo",
+      "searchPlaceholder": "Buscar registros",
+      "newRecord": "Nuevo registro",
+      "aiAssist": "Asistencia AI",
+      "records": "Registros"
+    }
+  }
+}

@@ -109,14 +109,21 @@ describe('static cold build — never on the takeover or recovery path', () => {
     // the wiring only (below).
     // `readModel/rebuildPreview.ts` borrows the shadow tables; it
     // serves the operator's unblock command only (below).
+    // `readModel/staticBaselineRows.ts` borrows the ordering helpers;
+    // the promotion doors and the refill command only (below).
     expect(importers).toEqual([
-      'index.ts', 'readModel/rebuildPreview.ts', 'readModel/staticBaselineCompactionApply.ts', 'readModel/staticBaselineSeed.ts', 'readModel/versionCopy.ts',
+      'index.ts', 'readModel/rebuildPreview.ts', 'readModel/staticBaselineCompactionApply.ts', 'readModel/staticBaselineRows.ts', 'readModel/staticBaselineSeed.ts', 'readModel/versionCopy.ts',
     ])
   })
 
   it('the rebuild preview is imported by the unblock command, by nothing else', () => {
     expect(sources(SRC).filter((path) => readFileSync(path, 'utf8').includes("/rebuildPreview.js'")).map((path) => relative(SRC, path).replaceAll('\\', '/')))
       .toEqual(['maintenance/unblockIncompleteDocument.ts'])
+  })
+
+  it('the row repair is imported by the promotion doors and the refill command, by nothing else', () => {
+    expect(sources(SRC).filter((path) => readFileSync(path, 'utf8').includes("/staticBaselineRows.js'")).map((path) => relative(SRC, path).replaceAll('\\', '/')).sort())
+      .toEqual(['maintenance/promoteSummaryWorkspace.ts', 'maintenance/staticBaselineRefill.ts'])
   })
 
   it('the static-plane ageing work: the static baseline seed is imported by the doors that mark a workspace and by the wiring, by nothing else', () => {
@@ -128,7 +135,8 @@ describe('static cold build — never on the takeover or recovery path', () => {
       'index.ts', 'maintenance/promoteSummaryWorkspace.ts', 'maintenance/staticBaselineRefill.ts',
       'performanceSeed/finalizeStatic.ts', 'performanceSeed/provision.ts', 'readModel/staticBaselineCompaction.ts',
       // Step 4: the seed's LOCK KEY only (`seedLockKey`), which the pass takes.
-      'readModel/staticBaselineCompactionApply.ts', 'readModel/versionCopy.ts',
+      // whether the seed is current (`currentStaticBaselineSeedSql`).
+      'readModel/staticBaselineCompactionApply.ts', 'readModel/staticBaselineRows.ts', 'readModel/versionCopy.ts',
     ])
   })
 

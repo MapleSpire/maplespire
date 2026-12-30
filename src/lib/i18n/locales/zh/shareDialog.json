@@ -1,0 +1,55 @@
+{
+  "shareDialog": {
+    "header": {
+      "ariaLabel": "分享此视图",
+      "title": "分享此视图",
+      "manageSubtitle": "单独开启或关闭每个链接",
+      "exportSubtitle": "将模型数据下载为文件",
+      "shareSubtitle": "交互式只读链接",
+      "manageSharing": "管理共享",
+      "closeShare": "关闭共享"
+    },
+    "tabs": {
+      "share": "分享",
+      "export": "导出"
+    },
+    "mainView": {
+      "enableShareLink": "启用分享链接（{{version}}）",
+      "readOnly": "只读",
+      "limitToThisDiagram": "仅限此架构图",
+      "limitToThisDiagramHelp": "开启：仅分享此架构图。关闭：分享整个架构全景——观众可在架构图间切换。",
+      "allow3d": "允许 3D 视图",
+      "allow3dHelp": "开启：观众可在平面画布与 3D 板之间切换（数据相同，视角不同）。关闭：链接保持为纯 2D 形式。",
+      "updatingToCurrentVersion": "正在更新至当前版本……",
+      "alwaysReflectsCurrentVersion": "始终反映当前版本",
+      "pinnedTo": "固定为“{{label}}”——此快照不会变更",
+      "largeShareWarning": "此共享文件较大（{{size}} MB），加载可能较慢——建议限制为此架构图",
+      "versionLinkOff": "此版本的分享链接已关闭。请开启以进行分享",
+      "openDiagramToCreate": "打开架构图以创建分享链接",
+      "openDiagramToShare": "打开架构图以进行分享",
+      "viewOnlyNote": "您对此工作区仅有查看权限，无法在此创建或修改分享链接",
+      "somethingWentWrong": "发生错误",
+      "currentVersionLower": "当前版本",
+      "thisVersion": "此版本"
+    },
+    "audience": {
+      "label": "谁能打开此链接",
+      "public": "任何人",
+      "org": "我的组织",
+      "domain": "邮箱域名",
+      "authNote": "受限链接要求访问者已登录（启用身份验证时生效）"
+    },
+    "linkRow": {
+      "copied": "已复制！",
+      "copyLink": "复制链接"
+    },
+    "versionPicker": {
+      "versionLabel": "版本号",
+      "currentVersion": "当前版本",
+      "pinnedVersion": "固定版本",
+      "alwaysLatest": "（始终为最新版本）",
+      "versionNamePlaceholder": "版本名称",
+      "saveCurrentAsVersion": "将当前状态保存为版本"
+    }
+  }
+}

@@ -435,7 +435,7 @@ export function ExportView() {
                       size="sm"
                       tabs={[
                         { id: 'portrait', label: t('shareExport.exportView.labels.portrait') },
-                        { id: 'landscape', label: t('shareExport.exportView.labels.landscape') },
+                        { id: 'landscape', label: t('shareExport.exportView.labels.landscapeOrientation') },
                       ]}
                       value={orientation}
                       onChange={setOrientation}

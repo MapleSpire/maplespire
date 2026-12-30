@@ -16,6 +16,7 @@ import { getHistory, getHeads, view } from '@automerge/automerge'
 import type { DocHandle } from '@automerge/automerge-repo'
 import { EXACT, reconcile } from './reconcile'
 import { changeWithDurabilityTracking } from './durableSync'
+import { readPlaceStamp } from './diagramMemberHistory'
 import type { DiagramDoc, Checkpoint } from './types'
 
 /**
@@ -51,7 +52,8 @@ export function listHistory(handle: DocHandle<DiagramDoc>): HistoryEntry[] {
       // Automerge records change time as a Unix timestamp in SECONDS; convert to
       // milliseconds so the UI's relative-time math (vs Date.now()) is correct.
       time: state.change.time * 1000,
-      message: state.change.message ?? undefined,
+      // A date for the next writer of a place, not a name for a reader.
+      message: readPlaceStamp(state.change.message) ? undefined : state.change.message ?? undefined,
       actor: state.change.actor,
       heads: getHeads(state.snapshot),
     }))

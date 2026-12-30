@@ -1,0 +1,133 @@
+{
+  "dataViewsB": {
+    "table": {
+      "headers": {
+        "objectName": "اسم العنصر",
+        "apps": "التطبيقات",
+        "stores": "المتاجر",
+        "components": "المكونات",
+        "connections": "الاتصالات",
+        "inDiagrams": "في المخططات",
+        "domain": "المجال"
+      },
+      "inlineAdd": {
+        "app": "تطبيق",
+        "store": "مخزن بيانات",
+        "component": "مكوّن"
+      },
+      "rowMenu": {
+        "duplicate": "إنشاء نسخة",
+        "add": {
+          "app": "إضافة تطبيق",
+          "store": "إضافة متجر",
+          "component": "إضافة مكون"
+        }
+      },
+      "dropHint": "السحب إلى كائن متوافق",
+      "rootDropHint": "السحب هنا للانتقال إلى الجذر",
+      "externalUsage_one": "خارجي في {{external}} من أصل {{count}} مخطط",
+      "externalUsage_other": "خارجي في {{external}} من أصل {{count}} مخطط",
+      "externalUsage_zero": "خارجي في {{external}} من أصل {{count}} مخطط",
+      "externalUsage_two": "خارجي في {{external}} من أصل مخططين",
+      "externalUsage_few": "خارجي في {{external}} من أصل {{count}} مخططات",
+      "externalUsage_many": "خارجي في {{external}} من أصل {{count}} مخططًا",
+      "externalUsageHint": "النطاق الافتراضي: {{scope}}. كل مخطط يحدد نطاقه الخاص: أولاً التعديل، ثم حدود C4 (ما خارج نطاق التركيز يعتبر خارجيًا)، ثم هذا النطاق الافتراضي."
+    },
+    "view": {
+      "searchPlaceholder": "البحث عن عناصر",
+      "addObject": "إضافة عنصر",
+      "types": {
+        "actor": "طرف فاعل",
+        "system": "النظام",
+        "app": "تطبيق",
+        "store": "مخزن بيانات",
+        "component": "مكوّن",
+        "group": "مجموعة"
+      },
+      "filters": {
+        "type": "النوع",
+        "scope": "النطاق الافتراضي",
+        "scopeOnDiagrams": "النطاق في المخططات",
+        "externalOnSomeDiagram": "خارجي في بعض المخططات",
+        "status": "الحالة",
+        "tags": "الوسوم",
+        "technology": "التقنية",
+        "teams": "الفرق",
+        "catalogOffline": "كتالوج دون اتصال",
+        "noTechnologies": "لا توجد تقنيات قابلة للاختيار.",
+        "domain": "المجال",
+        "clearAll": "مسح كل عوامل التصفية"
+      },
+      "scope": {
+        "internal": "داخلي",
+        "external": "خارجي"
+      },
+      "status": {
+        "live": "قيد التشغيل",
+        "draft": "مسودة",
+        "down": "متوقف",
+        "unstable": "غير مستقر"
+      },
+      "addMenu": {
+        "title": "إضافة إلى النموذج"
+      },
+      "footer": {
+        "totalObjects": "إجمالي العناصر",
+        "groups": "المجموعات"
+      }
+    },
+    "diagrams": {
+      "searchPlaceholder": "البحث عن مخططات",
+      "newDiagram": "مخطط جديد",
+      "loading": "جارٍ التحميل…",
+      "loadMore": "تحميل المزيد",
+      "loadFailed": "فشل تحميل المخططات",
+      "partialOffline": "قائمة جزئية – دون اتصال. تُعرض المخططات المتاحة على هذا الجهاز.",
+      "empty": "لم يتم العثور على مخططات",
+      "copySuffix": "{{name}} (نسخة)",
+      "duplicateFailed": "فشل نسخ «{{name}}»؛ وضعية أشكاله غير متاحة هنا. افتحه مرة واحدة، ثم أعد المحاولة.",
+      "levels": {
+        "level1": "المستوى 1",
+        "level2": "المستوى 2",
+        "level3": "المستوى 3"
+      },
+      "filters": {
+        "c4Level": "مستوى C4",
+        "domain": "المجال"
+      },
+      "createMenu": {
+        "blankTitle": "مخطط فارغ",
+        "blankSubtitle": "ابدأ من قماش فارغ",
+        "importTitle": "استيراد مخططات…",
+        "importSubtitle": "من Structurizr DSL وغيرها"
+      },
+      "rightPanel": {
+        "title": "مخطط",
+        "c4TypeDiagram": "C4 · مخطط {{type}}",
+        "level": "المستوى",
+        "objects": "العناصر",
+        "connections": "الاتصالات",
+        "domain": "المجال",
+        "openInEditor": "فتح في المحرر"
+      },
+      "footer": {
+        "diagrams": "المخططات"
+      },
+      "card": {
+        "objectCount": "{{count}} عنصر",
+        "objectCount_other": "{{count}} عنصر",
+        "objectCount_zero": "{{count}} عنصر",
+        "objectCount_two": "عنصران",
+        "objectCount_few": "{{count}} عناصر",
+        "objectCount_many": "{{count}} عنصرًا",
+        "menu": {
+          "label": "إجراءات لـ {{name}}",
+          "openDiagram": "فتح المخطط",
+          "rename": "إعادة التسمية",
+          "duplicate": "إنشاء نسخة",
+          "duplicating": "جارٍ التكرار…"
+        }
+      }
+    }
+  }
+}

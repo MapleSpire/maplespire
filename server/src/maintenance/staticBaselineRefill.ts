@@ -15,6 +15,7 @@
 import type { StorageAdapterInterface } from '@automerge/automerge-repo'
 import type { Pool } from 'pg'
 import type { WorkspaceKey } from '../readModel/projector.js'
+import { repairRowsFromStaticBaseline, type StaticBaselineRowsReport } from '../readModel/staticBaselineRows.js'
 import {
   seedStaticBaseline,
   witnessStaticBaseline,
@@ -29,8 +30,10 @@ import {
  *
  * Witness only by default, like the other operator commands; `apply` fills an
  * unseeded workspace first; `reseed` (with `apply`) also rebuilds a table that
- * is sealed but `differs`. `ok` is the witness's word AFTER the run, never the
- * seed's: a seed that says `seeded` is not the proof that the table is right.
+ * is sealed but `differs`. `apply` then brings the rows to that table:
+ * the answer to a promotion that could not do it. `ok` is the witness's word
+ * AFTER the run, never the seed's (a seed that says `seeded` is not the proof
+ * that the table is right), and the rows must have been compared.
  */
 export async function refillStaticBaseline(options: {
   db: Pool
@@ -39,11 +42,15 @@ export async function refillStaticBaseline(options: {
   apply?: boolean
   reseed?: boolean
   resolveTimeoutMs?: number
-}): Promise<{ ok: boolean; seed: StaticBaselineSeedReport | null; check: StaticBaselineCheckReport }> {
+}): Promise<{ ok: boolean; seed: StaticBaselineSeedReport | null; rows: StaticBaselineRowsReport | null; check: StaticBaselineCheckReport }> {
   const { db, storage, workspace, resolveTimeoutMs } = options
   const seed = options.apply
     ? await seedStaticBaseline({ db, storage, workspace, resolveTimeoutMs, reseed: options.reseed })
     : null
+  const rows = seed?.outcome === 'seeded' || seed?.outcome === 'already-seeded'
+    ? await repairRowsFromStaticBaseline({ db, storage, workspace, resolveTimeoutMs })
+    : null
   const check = await witnessStaticBaseline({ db, storage, workspace, resolveTimeoutMs })
-  return { ok: check.outcome === 'complete', seed, check }
+  const rowsRight = !rows || ((rows.outcome === 'repaired' || rows.outcome === 'unchanged') && rows.left === 0)
+  return { ok: check.outcome === 'complete' && rowsRight, seed, rows, check }
 }

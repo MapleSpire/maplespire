@@ -20,6 +20,7 @@ import { useTranslation } from 'react-i18next'
 import type { SkinConfig } from '../../skins/types'
 import { defaultSkin } from '../../themes/default/light'
 import { renderThemeThumbnailDetailed } from '../../plugins/sandbox/thumbnail'
+import type { PublishedMetadata } from '../../plugins/sdk/contract'
 import { publishGalleryTheme } from '../../lib/themeGallery'
 
 const STARTER = `import { defineTheme } from '@theme/sdk'
@@ -69,7 +70,7 @@ export function ThemeEditor({ onClose, onPublished }: ThemeEditorProps) {
   const [bg, setBg] = useState('#0b1220')
   const [price, setPrice] = useState(0)
   const [code, setCode] = useState(STARTER)
-  const [preview, setPreview] = useState<string | null>(null)
+  const [preview, setPreview] = useState<{ image: string; code: string; meta: PublishedMetadata } | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [rendering, setRendering] = useState(false)
   const [publishing, setPublishing] = useState(false)
@@ -86,16 +87,22 @@ export function ThemeEditor({ onClose, onPublished }: ThemeEditorProps) {
     let cancelled = false
     const handle = setTimeout(() => {
       renderThemeThumbnailDetailed(code, 320, 188, bg).then((res) => {
-        if (cancelled) return
+        if (cancelled) {
+          if ('bitmap' in res) res.bitmap.close()
+          return
+        }
         setRendering(false)
         if ('bitmap' in res) {
           const canvas = document.createElement('canvas')
           canvas.width = res.bitmap.width
           canvas.height = res.bitmap.height
-          canvas.getContext('2d')?.drawImage(res.bitmap, 0, 0)
-          res.bitmap.close()
-          setPreview(canvas.toDataURL())
-          setPreviewError(null)
+          try {
+            canvas.getContext('2d')?.drawImage(res.bitmap, 0, 0)
+            setPreview({ image: canvas.toDataURL(), code, meta: res.meta })
+            setPreviewError(null)
+          } finally {
+            res.bitmap.close()
+          }
         } else {
           setPreviewError(res.error)
         }
@@ -110,10 +117,12 @@ export function ThemeEditor({ onClose, onPublished }: ThemeEditorProps) {
   )
 
   const handlePublish = async () => {
+    if (rendering || previewError || !preview || preview.code !== code) return
     setPublishing(true)
     setPublishMsg(null)
     try {
-      await publishGalleryTheme({ id, name, author, version: '1.0.0', code, baseConfig, price: Math.max(0, Math.round(price)) })
+      const { version, sdkVersion, assets } = preview.meta
+      await publishGalleryTheme({ id, name, author, version, sdkVersion, assets, code, baseConfig, price: Math.max(0, Math.round(price)) })
       onPublished()
       onClose()
     } catch (e) {
@@ -185,7 +194,7 @@ export function ThemeEditor({ onClose, onPublished }: ThemeEditorProps) {
           <div className="flex flex-col p-4 gap-3 min-h-0">
             <span className="text-[10px] text-fg-subtle uppercase">{t('shop.themeEditor.livePreview')}</span>
             <div className="relative rounded-xl overflow-hidden bg-[#0A0A0A]" style={{ aspectRatio: '1.7' }}>
-              {preview && <img src={preview} alt={t('shop.themeEditor.previewAlt')} className="w-full h-full object-cover" />}
+              {preview && <img src={preview.image} alt={t('shop.themeEditor.previewAlt')} className="w-full h-full object-cover" />}
               {rendering && (
                 <div className="absolute inset-0 flex items-center justify-center text-fg-secondary text-[11px] gap-2">
                   <Loader2 className="w-4 h-4 animate-spin" /> {t('shop.themeEditor.compiling')}
@@ -201,7 +210,7 @@ export function ThemeEditor({ onClose, onPublished }: ThemeEditorProps) {
             )}
 
             <p className="text-[10px] text-fg-muted">
-              {t('shop.themeEditor.publishesAs')} <code className="text-fg-subtle">{id}</code>.{' '}
+              {t('shop.themeEditor.publishesAs')} <code className="text-fg-subtle">{id}{preview && !previewError && !rendering && ` · v${preview.meta.version}`}</code>.{' '}
               {t('shop.themeEditor.see')} <code className="text-fg-subtle">docs/creating-theme-plugins.md</code>.
             </p>
             {publishMsg && <p className="text-[11px] text-error-text">{publishMsg}</p>}
@@ -209,7 +218,7 @@ export function ThemeEditor({ onClose, onPublished }: ThemeEditorProps) {
             <div className="mt-auto flex items-center gap-2">
               <button
                 onClick={handlePublish}
-                disabled={publishing || !!previewError || rendering}
+                disabled={publishing || !!previewError || rendering || !preview || preview.code !== code}
                 className="flex items-center justify-center gap-2 flex-1 py-2.5 rounded-lg text-[13px] font-semibold bg-accent text-accent-text hover:bg-accent-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <UploadCloud className="w-4 h-4" />}

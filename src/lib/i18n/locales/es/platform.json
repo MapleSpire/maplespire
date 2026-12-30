@@ -1,0 +1,409 @@
+{
+  "platform": {
+    "impersonationBanner": {
+      "viewingAs": "Visualización como {{email}} — solo lectura",
+      "thisUser": "este usuario",
+      "exiting": "Saliendo…",
+      "exit": "Salir",
+      "exitFailed": "No se pudo salir del modo de visualización"
+    },
+    "shell": {
+      "title": "Plataforma",
+      "subtitle": "Todas las organizaciones",
+      "badge": "Plataforma",
+      "footer": "Consola de administración de plataforma · Operador, acceso entre organizaciones",
+      "loadFailed": "No se pudo cargar la consola de la plataforma",
+      "loadingConsole": "Cargando consola de la plataforma…",
+      "nav": {
+        "overview": "Resumen",
+        "organizations": "Organizaciones",
+        "users": "Usuarios",
+        "technologies": "Tecnologías",
+        "settings": "Configuración",
+        "access": "Acceso",
+        "audit": "Auditoría",
+        "accessDebug": "Diagnóstico de acceso",
+        "referenceIntegrity": "Integridad de las referencias",
+        "workspaceRegimes": "Modos de los espacios de trabajo"
+      },
+      "forbidden": {
+        "title": "Se necesita acceso de administrador de plataforma",
+        "description": "Ha iniciado sesión, pero no es administrador de plataforma. Esta consola funciona en todas las organizaciones. Pida a un administrador de plataforma existente que le otorgue acceso.",
+        "backToApp": "Volver a la aplicación"
+      },
+      "errorScreen": {
+        "title": "No se pudo cargar la consola de la plataforma",
+        "retry": "Reintentar"
+      }
+    },
+    "overview": {
+      "title": "Resumen",
+      "subtitle": "Contadores entre organizaciones y actividad en tiempo real.",
+      "loadFailed": "No se pudo cargar el resumen",
+      "loadImpersonationsFailed": "No se pudieron cargar las sesiones de visualización",
+      "stats": {
+        "organizations": "Organizaciones",
+        "users": "Usuarios",
+        "landscapes": "Panoramas",
+        "versions": "Versiones",
+        "liveConnections": "Conexiones en tiempo real"
+      },
+      "activeImpersonations": {
+        "title": "Sesiones de visualización activas",
+        "subtitle": "Cada sesión de \"ver como\" en curso, en todas las organizaciones.",
+        "viewingAs": "ver como",
+        "started": "iniciada hace {{time}}",
+        "forceStop": "Forzar cierre",
+        "forceStopHint": "La opción \"Forzar cierre\" finaliza el registro de la sesión; la cookie de identidad del objetivo expira automáticamente (máximo 60 minutos).",
+        "empty": {
+          "title": "No hay sesiones de \"ver como\" activas",
+          "description": "Las sesiones iniciadas a través de Usuarios → Ver como aparecerán aquí."
+        }
+      }
+    },
+    "technologies": {
+      "title": "Tecnologías",
+      "subtitle": "Administrar el catálogo público y revisar las solicitudes de organizaciones o plataformas antes de su publicación.",
+      "governanceBadge": "Gobernanza del catálogo público",
+      "pending": "Revisión pendiente",
+      "loadFailed": "Error al cargar las revisiones de tecnologías",
+      "loadingMore": "Cargando…",
+      "loadMore": "Cargar más",
+      "selectedCount": "Selección: {{count}}",
+      "selectLoadedReviews": "Seleccionar las revisiones elegibles cargadas",
+      "selectReview": "Seleccionar {{name}}",
+      "publishSelected": "Publicar las revisiones seleccionadas",
+      "clearSelection": "Limpiar",
+      "bulkPublishFailed": "{{count}} revisiones no pudieron publicarse. Se mantienen seleccionadas.",
+      "review": "Revisar",
+      "emptyTitle": "No hay tecnologías pendientes de revisión",
+      "emptyDescription": "Las solicitudes de las organizaciones aparecerán aquí tras su aprobación privada.",
+      "uncategorized": "Sin categoría",
+      "reviewTitle": "Revisar {{name}}",
+      "noDescription": "No se ha proporcionado ninguna descripción.",
+      "category": "Categoría",
+      "role": "Rol predeterminado",
+      "shapes": "Formas recomendadas",
+      "publisher": "Editor",
+      "lightPreview": "Arte en tono claro",
+      "darkPreview": "Arte en tono oscuro",
+      "publishTitle": "Publicar como nueva tecnología",
+      "publishDescription": "Crea una nueva identidad pública aprobada y redirige la identidad privada enviada hacia ella.",
+      "publish": "Aprobar y publicar",
+      "mergeTitle": "Fusionar con la tecnología existente",
+      "mergePlaceholder": "ID de la tecnología pública",
+      "merge": "Fusionar la solicitud",
+      "compareFields": "Comparar campos",
+      "mergeSameTechnology": "Una tecnología no puede fusionarse consigo misma.",
+      "mergeComparator": "Fusión campo por campo",
+      "mergeComparatorDescription": "Compare la propuesta {{proposal}} con el registro canónico {{public}}. Esta decisión crea una nueva versión pública verificada.",
+      "mergeAndCreateRevision": "Fusionar y crear una revisión",
+      "field": "Campo",
+      "publicValue": "Valor público",
+      "proposalValue": "Valor propuesto",
+      "decision": "Decisión",
+      "mergeChoices": {
+        "keep_public": "Mantener el valor público",
+        "take_proposal": "Tomar la propuesta",
+        "edit": "Editar"
+      },
+      "mergeFields": {
+        "name": "Nombre",
+        "description": "Descripción",
+        "websiteUrl": "Sitio web",
+        "documentationUrl": "Documentación",
+        "aliases": "Alias",
+        "category": "Categoría",
+        "iconLightPath": "Icono claro",
+        "iconDarkPath": "Icono oscuro",
+        "recommendedShapeTypes": "Formas recomendadas",
+        "defaultRole": "Rol predeterminado"
+      },
+      "feedbackTitle": "Volver a la organización",
+      "reasonPlaceholder": "Explique los cambios necesarios o el rechazo…",
+      "requestChanges": "Solicitar cambios",
+      "reject": "Rechazar",
+      "actionFailed": "No se pudo aplicar la decisión de revisión",
+      "catalogTab": "Catálogo público",
+      "reviewsTab": "Cola de revisión",
+      "catalogSearch": "Buscar en el catálogo público…",
+      "reviewStatus": "Estado de revisión",
+      "allStatuses": "Todos los estados",
+      "addPublic": "Agregar tecnología pública",
+      "catalogEmpty": "No se encontraron tecnologías públicas",
+      "catalogEmptyDescription": "Intente otra búsqueda o cree un borrador público.",
+      "submitReview": "Presentar para revisión",
+      "awaitingReviewer": "Esperando a otro administrador",
+      "newRevision": "Nueva versión",
+      "createRevision": "Crear revisión",
+      "createDraft": "Crear borrador público",
+      "searchBeforeCreate": "Buscar en el catálogo público",
+      "catalogIconHint": "Seleccione el artefacto gráfico inmutable en tonos claro y oscuro del catálogo de iconos compartido.",
+      "iconOrgRequiredTitle": "Se requiere un contexto organizativo para realizar las cargas",
+      "iconOrgRequiredDescription": "Seleccione un contexto organizativo para esta sesión de administración de la plataforma antes de cargar los activos de iconos claros y oscuros que se rigen por estas reglas.",
+      "aiDescription": "Utiliza el nombre y todos los campos no vacíos como contexto. Los campos vacíos se completan automáticamente; los cambios sugeridos en los valores existentes permanecen disponibles para revisión.",
+      "aiResearching": "Investigando…",
+      "aiOrgRequired": "La asistencia de IA requiere que la sesión del administrador de la plataforma esté vinculada a una organización específica.",
+      "aiNotConfiguredDescription": "Configura AI Assist para tu organización actual antes de investigar los metadatos de tecnología pública.",
+      "applyAiImprovements": "Aplicar {{count}} mejoras sugeridas",
+      "aiImprovementHint": "Los valores existentes nunca se sobrescriben automáticamente. Revise esta acción antes de aplicar los cambios sugeridos.",
+      "matchesFound": "Posibles coincidencias en el catálogo público",
+      "noMatchesFound": "No se encontraron coincidencias probables en el catálogo público",
+      "otherReviewerRequired": "Es necesario que un administrador de plataforma diferente tome la decisión de esta revisión.",
+      "platformPublishDescription": "Aprobar esta revisión pública y hacerla disponible para las organizaciones.",
+      "columns": {
+        "technology": "Tecnología",
+        "organization": "Organización",
+        "guidance": "Orientación sobre la gobernanza",
+        "action": "Acción"
+      }
+    },
+    "orgs": {
+      "title": "Organizaciones",
+      "subtitle": "Toda organización en la plataforma.",
+      "createOrg": "Crear organización",
+      "searchPlaceholder": "Buscar por nombre o slug…",
+      "loadFailed": "Error al cargar las organizaciones",
+      "loadMoreFailed": "Error al cargar más organizaciones",
+      "loadingMore": "Cargando…",
+      "loadMore": "Cargar más",
+      "statusActive": "Activo",
+      "statusSuspended": "Suspendido",
+      "suspend": "Suspender",
+      "unsuspend": "Reactivar",
+      "empty": {
+        "title": "No se encontraron organizaciones",
+        "tryDifferentSearch": "Intenta realizar una búsqueda diferente.",
+        "createFirst": "Cree la primera organización para comenzar."
+      },
+      "columns": {
+        "organization": "Organización",
+        "status": "Estado",
+        "members": "Miembros",
+        "created": "Creado"
+      },
+      "create": {
+        "title": "Crear organización",
+        "name": "Nombre",
+        "slug": "Slug",
+        "slugHint": "Solo se permiten letras minúsculas, números y guiones. Esto forma parte de las URL y no puede cambiarse posteriormente.",
+        "slugInvalid": "Solo se permiten letras minúsculas, números y un solo guion.",
+        "slugTaken": "Ese slug ya está ocupado; intente usar otro.",
+        "createFailed": "No se pudo crear la organización",
+        "creating": "Creando…",
+        "submit": "Crear organización"
+      },
+      "suspendModal": {
+        "suspendTitle": "Suspender organización",
+        "unsuspendTitle": "Reactivar organización",
+        "suspendDescription": "La suspensión de <strong>{{name}}</strong> interrumpe todas las sesiones en vivo de esta organización de inmediato y bloquea todos los accesos hasta que se reanude la actividad. Los miembros verán un mensaje indicando que la organización está suspendida.",
+        "unsuspendDescription": "Esto restaura el acceso para <strong>{{name}}</strong> — los miembros podrán iniciar sesión nuevamente.",
+        "suspendFailed": "No se logró suspender la organización",
+        "unsuspendFailed": "No se pudo reactivar la organización"
+      }
+    },
+    "users": {
+      "title": "Usuarios",
+      "subtitle": "Cada cuenta de usuario en la plataforma, en todas las organizaciones.",
+      "searchPlaceholder": "Buscar por nombre o correo…",
+      "loadFailed": "No se pudo cargar a los usuarios",
+      "loadMoreFailed": "No se pudo cargar más usuarios",
+      "loadingMore": "Cargando…",
+      "loadMore": "Cargar más",
+      "startImpersonationFailed": "No se pudo iniciar la suplantación de identidad",
+      "platformAdminBadge": "Administrador de la plataforma",
+      "statusActive": "Activo",
+      "statusDeactivated": "Desactivado",
+      "viewAsThisUser": "Ver como este usuario",
+      "starting": "Iniciando…",
+      "impersonate": "Suplantar",
+      "deactivate": "Desactivar",
+      "reactivate": "Reactivar",
+      "revokePlatformAdmin": "Revocar el acceso de administrador de la plataforma",
+      "grantPlatformAdmin": "Otorgar el acceso de administrador de la plataforma",
+      "empty": {
+        "title": "No se encontraron usuarios",
+        "tryDifferentSearch": "Pruebe una búsqueda diferente.",
+        "willAppear": "Los usuarios aparecerán aquí una vez que inicien sesión."
+      },
+      "columns": {
+        "user": "Usuario",
+        "status": "Estado",
+        "organizations": "Organizaciones"
+      },
+      "deactivateModal": {
+        "deactivateTitle": "Desactivar usuario",
+        "reactivateTitle": "Reactivar usuario",
+        "deactivateDescription": "Desactivar <strong>{{email}}</strong> cierra la sesión en todos los dispositivos y bloquea futuras conexiones en todas las organizaciones a las que pertenezca.",
+        "reactivateDescription": "Esto restaura el acceso de inicio de sesión para <strong>{{email}}</strong>.",
+        "deactivateFailed": "No se pudo desactivar el usuario.",
+        "reactivateFailed": "No se pudo reactivar el usuario."
+      },
+      "adminModal": {
+        "grantTitle": "Otorgar el acceso de administrador de la plataforma",
+        "revokeTitle": "Revocar el acceso de administrador de la plataforma",
+        "grantDescription": "<strong>{{email}}</strong> obtendrá acceso completo de operador: todas las organizaciones, todos los usuarios, la función de suplantar y la configuración a nivel de plataforma.",
+        "revokeDescription": "<strong>{{email}}</strong> perderá el acceso de operador. Se mantendrán sus membresías organizativas normales.",
+        "grant": "Conceder",
+        "revoke": "Revocar",
+        "grantFailed": "No se pudo otorgar el acceso de administrador de la plataforma.",
+        "revokeFailed": "No se pudo revocar el acceso de administrador de la plataforma.",
+        "lastPlatformAdmin": "Este es el último administrador de la plataforma. Otorgue el acceso a otra persona antes de revocarlo."
+      }
+    },
+    "access": {
+      "title": "Acceso",
+      "subtitle": "Matriz de permisos de administrador de organización, filtrada por organización: seleccione una organización para ver y editar sus permisos.",
+      "loadFailed": "Error al cargar las organizaciones",
+      "organization": "Organización",
+      "selectOrganization": "Seleccione una organización…",
+      "suspended": "Suspendido",
+      "empty": {
+        "title": "Ninguna organización",
+        "description": "Cree una organización primero."
+      }
+    },
+    "settings": {
+      "title": "Configuración",
+      "subtitle": "Configure el comportamiento de gobernanza global para todos los administradores de la plataforma.",
+      "loadFailed": "No se pudo cargar la configuración de la plataforma.",
+      "saveFailed": "No se pudo guardar la configuración de la plataforma.",
+      "saving": "Guardando…",
+      "activeAdmins": "{{count}} administrador(es) de la plataforma activo(s).",
+      "governance": {
+        "title": "Gobernanza",
+        "description": "Controles para los flujos de revisión y aprobación a nivel de plataforma."
+      },
+      "independentReview": {
+        "title": "Revisión tecnológica independiente obligatoria",
+        "description": "Cuando está activado, el administrador que crea o envía una revisión tecnológica pública no puede aprobar, rechazar ni solicitar cambios en esa misma revisión.",
+        "soleAdminTitle": "Se omite la revisión independiente",
+        "soleAdminDescription": "Solo hay un administrador de plataforma activo. Ese administrador puede decidir sus propias revisiones tecnológicas públicas hasta que se agregue otro administrador activo.",
+        "effectiveTitle": "La revisión independiente está activa",
+        "effectiveDescription": "Un administrador de plataforma diferente debe decidir sobre las revisiones tecnológicas públicas creadas o enviadas por otro administrador.",
+        "disabledTitle": "La autoevaluación está permitida según la política de la plataforma",
+        "disabledDescription": "Cualquier administrador de plataforma puede decidir una revisión tecnológica pública, incluyendo aquellas que haya creado o enviado él mismo."
+      }
+    },
+    "audit": {
+      "title": "Auditoría",
+      "subtitle": "Todas las mutaciones en cada organización, más los eventos a nivel de plataforma.",
+      "filterByOrgId": "Filtrar por ID de organización…",
+      "filterByAction": "Filtrar por acción…",
+      "loadFailed": "No se pudo cargar el registro de auditoría",
+      "loadMoreFailed": "No se pudieron cargar más entradas",
+      "loadingMore": "Cargando…",
+      "loadMore": "Cargar más",
+      "by": "por {{who}}",
+      "empty": {
+        "title": "No se encontraron entradas de auditoría",
+        "description": "Intente limpiar los filtros o vuelva a intentarlo después de realizar alguna actividad."
+      },
+      "columns": {
+        "when": "Cuándo",
+        "action": "Acción",
+        "target": "Destino",
+        "actor": "Actor",
+        "org": "Organización"
+      }
+    },
+    "debug": {
+      "title": "Diagnóstico de acceso",
+      "subtitle": "Verifique exactamente qué puede hacer un usuario en un alcance y por qué: el rastro de decisión del RLS, entre organizaciones.",
+      "user": "Usuario",
+      "searchPlaceholder": "Buscar por nombre o correo…",
+      "scopeId": "ID del alcance",
+      "scopeIdPlaceholder": "ID del ámbito (panorama / versión / dominio)…",
+      "running": "Funcionando…",
+      "run": "Ejecutar",
+      "runFailed": "No se pudo ejecutar el depuración de acceso",
+      "result": "Resultado",
+      "edit": "Editar",
+      "view": "Vista",
+      "noAccess": "No hay acceso",
+      "for": "Para {{email}}",
+      "via": "a través de {{via}}",
+      "grantedAtScope": "Concedido en el ámbito {{scopeId}}",
+      "rawResponse": "Respuesta sin formato"
+    },
+    "referenceIntegrity": {
+      "title": "Integridad de las referencias",
+      "description": "Referencias entre entidades cuyo destino ya no existe. El escaneo es de solo lectura; la reparación es opcional, por defecto se ejecuta una prueba preliminar y siempre se limita a un único espacio de trabajo.",
+      "landscapeId": "ID del panorama",
+      "versionId": "ID de la versión",
+      "allWorkspaces": "Todos los espacios de trabajo",
+      "scan": "Analizar",
+      "scanFailed": "El escaneo falló.",
+      "repairFailed": "La reparación falló.",
+      "walkDocuments": "Comprobar también los documentos de Automerge.",
+      "walkDocumentsHint": "Abre un documento por diagrama; es más lento y es la única forma de ver a los padres de grupo, las claves de diseño y las referencias de pasos de flujo.",
+      "walkDocumentsNeedsWorkspace": "Requiere un panorama y una versión: el recorrido es por espacio de trabajo.",
+      "columns": {
+        "severity": "Gravedad",
+        "reference": "Referencia",
+        "source": "Fuente",
+        "target": "Destino"
+      },
+      "severity": {
+        "dangling": "Destino inexistente",
+        "orphaned": "Sin elemento principal",
+        "unreadable": "Ilegible",
+        "expected": "Por diseño"
+      },
+      "empty": {
+        "title": "No se encontraron referencias desconectadas",
+        "description": "Todas las referencias verificables se resuelven. Consulte la nota de cobertura a continuación para saber qué no se revisó."
+      },
+      "coverage": {
+        "title": "Lo que este escaneo no comprobó",
+        "unchecked": "Nunca se ha comprobado, deliberadamente: {{kinds}}. Los temas son plugins del cliente que el servidor no puede resolver, y un comentario reside dentro de su documento de diagrama, por lo que no puede quedar desconectado.",
+        "documentsNotWalked": "Los documentos de Automerge no se recorrieron, por lo que no se comprobaron los padres de grupo, las claves de diseño y las referencias de pasos de flujo.",
+        "diagramsSkipped": "No se abrieron {{count}} documento(s) de diagrama porque el recorrido alcanzó su límite.",
+        "truncated": "El resultado se truncó debido a un límite, por lo que estos conteos son límites inferiores."
+      },
+      "repair": {
+        "title": "Reparar",
+        "dryRun": "Simular",
+        "apply": "Aplicar {{count}} reparación(es)",
+        "description": "Una prueba preliminar indica qué cambiaría sin escribir nada. Aplicar solo se ofrece para los hallazgos que el servidor considera seguros.",
+        "needsWorkspace": "Para aplicar correcciones, seleccione un panorama y una versión. Solo se corrige un espacio de trabajo a la vez.",
+        "wouldRepair": "Se repararían {{count}} hallazgo(s).",
+        "applied": "Se repararon {{count}} hallazgo(s).",
+        "declinedNoReason": "el servidor rechazó la solicitud"
+      }
+    },
+    "workspaceRegimes": {
+      "title": "Modos de los espacios de trabajo",
+      "description": "Aquí se muestran el modo de cada espacio de trabajo (estándar o empresarial con resumen) y su tamaño según el modelo de lectura. Si supera el umbral a partir del cual el modo estándar excedió el objetivo en las pruebas, se recomienda pasar al modo empresarial y se muestra la medición que lo justifica.",
+      "thresholdsTitle": "Umbrales de recomendación y mediciones de referencia",
+      "neverApplied": "Las recomendaciones nunca se aplican automáticamente. Cambiar el modo de un espacio de trabajo modifica los datos que reciben los clientes al iniciarse. La decisión corresponde al operador. El comando que se muestra genera un informe. Para cambiar de modo, añada --apply.",
+      "loadFailed": "No se pudieron cargar los modos de los espacios de trabajo",
+      "empty": "Sin espacio de trabajo",
+      "recommendedCount_one": "{{count}} espacio de trabajo supera un umbral",
+      "recommendedCount_other": "{{count}} espacios de trabajo superan un umbral",
+      "truncated": "La lista está truncada a los espacios de trabajo más grandes.",
+      "columns": {
+        "workspace": "Espacio de trabajo",
+        "regime": "Modo",
+        "diagrams": "Diagramas",
+        "objects": "Objetos",
+        "recommendation": "Recomendación"
+      },
+      "regime": {
+        "ordinary": "Estándar",
+        "summary": "Empresarial (resumen)"
+      },
+      "metric": {
+        "diagrams": "Diagramas",
+        "objects": "Objetos"
+      },
+      "kind": {
+        "already-summary": "Ya está en modo empresarial",
+        "unmeasured": "Sin mediciones aún (faltan estadísticas del modelo de lectura)",
+        "none": "Ninguno – por debajo de todos los umbrales",
+        "recommend-promotion": "Se recomienda cambiar al modo empresarial"
+      },
+      "reason": "{{value}} {{metric}} ≥ {{threshold}}"
+    }
+  }
+}

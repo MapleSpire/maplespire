@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { createHash } from 'node:crypto'
 import type { Server } from 'node:http'
 import type { IncomingMessage } from 'node:http'
 import { randomBytes } from 'node:crypto'
@@ -28,7 +29,7 @@ import { defaultWorkspaceContent } from './demoSeed.js'
 import { createWorkspaceDocuments, type WorkspaceContent, type WorkspaceDiagram } from './workspaceDocuments.js'
 import type { BootstrapScope } from './bootstrapScope.js'
 import { createSelectiveSync, stageAwareAccessCheck } from './selectiveSync.js'
-import { createSyncWriteGate, throttledOnce, type GateMessage, type SyncWriteGate, type WriteCheck } from './syncWriteGate.js'
+import { createSyncWriteGate, messageCarriesChanges, throttledOnce, type GateMessage, type SyncWriteGate, type WriteCheck } from './syncWriteGate.js'
 import type { WorkspaceKey } from './readModel/projector.js'
 import { buildFencedChangeForwarder, resendRequest, type FencedMessage } from './readModel/fencedForward.js'
 import { authStage } from './auth/middleware.js'
@@ -43,6 +44,7 @@ import { installProvisionalPlacementSource } from './rbac/provisionalPlacementSo
 import { isCaughtUp, serviceLatency } from './automergeServiceLatency.js'
 import { startWorkspaceCacheInvalidation } from './rbac/workspaceCacheInvalidation.js'
 import { dropWorkspaceCoverageLocally } from './rbac/claimCoverage.js'
+import { MAX_DOCUMENT_ID_CHARS } from './rbac/documentIdMint.js'
 import { createDocumentAccessCheck } from './rbac/documentAccess.js'
 import { appendAudit } from './auth/audit.js'
 import {
@@ -147,6 +149,9 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
    * socket, so the ledger has to hear about the disconnect or it keeps asking
    * for re-evaluations on behalf of a connection that no longer exists. */
   denyLedger: Pick<DenyLedger, 'forgetPeer'> | null = null
+  /** The server's copy of a document, when it is in memory (`answerableHere`).
+   * Must be synchronous and load nothing. */
+  residentDoc: ((documentId: string) => Automerge.Doc<unknown> | undefined) | null = null
   /** Told the document of every inbound sync/request message, before any
    * gate (the doc index re-watches an evicted control document on its return,
    * `WorkspaceDocIndex.noteDocumentMessage`). Must be synchronous and cheap. */
@@ -197,23 +202,25 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
   }
 
   /**
-   * Would this message of the Repo only keep a peer with FENCED writes busy?
+   * Would this message of the Repo only keep a peer with DROPPED writes busy?
    *
-   * The Repo never sees a write the baseline fence dropped, but it does hear the
-   * peer's heads. So it asks for them in answer to every message, and the peer
-   * answers every ask: after a reconnect the two exchanged empty messages
-   * without end.
+   * The Repo never sees a write that a gate dropped (the baseline fence, the
+   * rights, the ownership of the cell), but it does hear the peer's heads. So it
+   * asks for them in answer to every message, and the peer answers every ask:
+   * this can keep both peers exchanging empty messages indefinitely.
    * Once a write of the peer was dropped, two kinds of messages about that
    * document are not sent any more:
-   *  - the very bytes of the previous one, with no change sent in between;
+   *  - the very bytes of the previous one, with no change sent in between, unless
+   *    the peer spoke by itself since (`notePeerMessage`);
    *  - after a resend request, one with the heads of the request (see
    *    `requestResend`).
    * One that carries changes, or other heads, always goes. All of it is
-   * forgotten when the peer starts its sync over (`noteStartedOver`).
+   * forgotten when the peer starts its sync over (`notePeerMessage`), and once
+   * the gates would accept its writes (`askIfAccepted`).
    */
   private repeatsItself(message: Parameters<NodeWSServerAdapter['send']>[0]): boolean {
     const socket = (this.sockets as Record<string, WebSocket | undefined>)[message.targetId]
-    const documents = socket && this.fencedWriters.get(socket)
+    const documents = socket && this.droppedWriters.get(socket)
     if (!documents || message.type !== 'sync' || !('documentId' in message) || !message.data) return false
     const told = documents.get(String(message.documentId))
     if (!told) return false
@@ -225,11 +232,17 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
     if (told.requestedAt === headsKey(heads)) return true
     if (told.last && Buffer.compare(told.last, message.data) === 0) return true
     told.last = message.data
+    told.replyDue = true
     return false
   }
 
   send(message: Parameters<NodeWSServerAdapter['send']>[0]): void {
-    if (this.repeatsItself(message)) return
+    if (this.repeatsItself(message)) {
+      this.askIfAccepted(message).catch((error) => {
+        console.warn('[automerge] a waiting write could not be asked for; the next message tries again', error)
+      })
+      return
+    }
     const socket = this.sockets[message.targetId] as WebSocket | undefined
     if (!socket) {
       this.transportTelemetry?.recordDisconnectedDrop()
@@ -266,8 +279,107 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
       telemetryMessage.data?.byteLength ?? 0,
       bufferedBytes,
     )
-    super.send(message)
+    const { type, documentId, data } = message as TransportMessage & { documentId?: unknown }
+    const first = type === 'sync' ? headsAndNeed(data) : null
+    const heard = first?.needs ? hashesOf(this.headsHeard.get(socket)?.get(String(documentId))) : []
+    super.send(first?.needs ? { ...message, data: answerableByPeer(data as Uint8Array, heard) } as typeof message : message)
     this.transportTelemetry?.observeBuffered(socket.bufferedAmount || 0)
+    if (first) this.noteHeads(this.headsSent, socket, String(documentId), first.heads)
+  }
+
+  /** Of the heads a tab names, those the server holds. Its own refused edit is
+   * among them for as long as it waits: the others still move on. A lookup by
+   * hash costs up to 0.4 ms (architecture review), so the current heads first. */
+  private noteHeadsHeard(message: GateMessage): void {
+    const heads = headsAndNeed(message.data)?.heads
+    const socket = this.lastSocket
+    if (!socket || !heads?.length || heads.length > HEADS_MAX_BYTES) return
+    const documentId = String(message.documentId)
+    const last = this.headsHeard.get(socket)?.get(documentId)
+    if (last && Buffer.compare(last, heads) === 0) return
+    const doc = this.residentDoc?.(documentId)
+    if (!doc) return
+    const current = new Set(Automerge.getHeads(doc))
+    const held = hashesOf(heads).filter((hash) => current.has(hash) || Automerge.hasHeads(doc, [hash]))
+    if (held.length > 0) this.noteHeads(this.headsHeard, socket, documentId, Buffer.from(held.join(''), 'hex'))
+  }
+
+  private noteHeads(record: WeakMap<WebSocket, Map<string, Uint8Array>>, socket: WebSocket, documentId: string, heads: Uint8Array): void {
+    if (documentId.length > MAX_DOCUMENT_ID_CHARS) return
+    const documents = record.get(socket) ?? new Map<string, Uint8Array>()
+    record.set(socket, documents)
+    const last = documents.get(documentId)
+    if (last && Buffer.compare(last, heads) === 0) return
+    keepBounded(documents, documentId, heads.slice())
+  }
+
+  /** How many times in a row the peer of this socket sent these very bytes. */
+  private timesAsked(documentId: string, data: Uint8Array): number {
+    if (!this.lastSocket || documentId.length > MAX_DOCUMENT_ID_CHARS || data.length > QUESTION_MAX_BYTES) return 1
+    const documents = this.questions.get(this.lastSocket) ?? new Map<string, { digest: string; times: number }>()
+    const digest = createHash('sha256').update(data).digest('base64')
+    this.questions.set(this.lastSocket, documents)
+    const last = documents.get(documentId)
+    if (last?.digest === digest) return last.times += 1
+    keepBounded(documents, documentId, { digest, times: 1 })
+    return 1
+  }
+
+  private readonly questions = new WeakMap<WebSocket, Map<string, { digest: string; times: number }>>()
+
+  /** The heads each peer was told last, by document (`answerableHere`). */
+  private readonly headsSent = new WeakMap<WebSocket, Map<string, Uint8Array>>()
+  /** The last heads each peer named that the server held (`answerableByPeer`). */
+  private readonly headsHeard = new WeakMap<WebSocket, Map<string, Uint8Array>>()
+
+  /** What a peer sent, with a question the server can answer.
+   *
+   * The server is silent too when it lacks one of the changes asked for (see
+   * `answerableByPeer`): the tab then got no more news. Asked instead: those of
+   * them the server has, and all that comes after what the tab is known to have,
+   * which is the heads it names that the server knows, and the last ones the
+   * server told it, unless it asks for something the server holds. A `lastSync`
+   * the server does not know would make the tab send its whole copy. With
+   * nothing known, the whole document goes: at each such message while the copy
+   * is not in memory, else once (what was sent in a session is not sent again).
+   *
+   * The same question again and again, with no change: the peer may have lost
+   * what the server counts as sent to it, and then the exchange has no end. The
+   * third one in a row carries the protocol's reset, for the server this time: it forgets what it
+   * sent, and sends it again. Once; if the peer still repeats itself, its
+   * messages go as they came.
+   *
+   * Bytes that are no sync message are left as they came: the gates and the
+   * Repo judge them, and the changes are untouched. */
+  private answerableHere(message: GateMessage): GateMessage {
+    try {
+      const documentId = String(message.documentId)
+      if (!headsAndNeed(message.data)?.needs) {
+        if (this.lastSocket) this.questions.get(this.lastSocket)?.delete(documentId)
+        return message
+      }
+      const times = this.timesAsked(documentId, message.data!)
+      if (times > QUESTION_RESET_AT) return message
+      const sync = Automerge.decodeSyncMessage(message.data!)
+      if (times === QUESTION_RESET_AT && sync.changes.length === 0) {
+        Object.assign(sync, { supportedCapabilities: ['supports-sync-reset', 'sync-reset'] })
+        message = { ...message, data: Automerge.encodeSyncMessage(sync) }
+      }
+      if (sync.have.length > 0) return message
+      const doc = sync.need.length + sync.heads.length > LOOKUPS_MAX ? undefined : this.residentDoc?.(documentId)
+      const held = (hash: string) => doc !== undefined && Automerge.hasHeads(doc, [hash])
+      const need = sync.need.filter(held)
+      if (doc && need.length === sync.need.length) return message
+      const told = this.lastSocket && this.headsSent.get(this.lastSocket)?.get(documentId)
+      const known = new Set(sync.heads.filter(held))
+      if (doc && need.length === 0) for (const hash of hashesOf(told)) known.add(hash)
+      return {
+        ...message,
+        data: Automerge.encodeSyncMessage({ ...sync, need, have: [{ lastSync: [...known].sort(), bloom: EMPTY_FILTER }] }),
+      }
+    } catch {
+      return message
+    }
   }
 
   /** make one peer start a NEW sync session.
@@ -282,30 +394,162 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
     return true
   }
 
-  /** The documents a write of this session was fenced on, with what the peer
-   * was told last (see `repeatsItself`). Held by the socket: ends with it. */
-  private readonly fencedWriters = new WeakMap<WebSocket, Map<string, { last?: Uint8Array; requestedAt?: string }>>()
-
-  /** The baseline fence dropped a write of this peer on this document. */
-  noteFencedWrite(peerId: string, documentId: string): void {
-    const socket = (this.sockets as Record<string, WebSocket | undefined>)[peerId]
-    if (!socket) return
-    const documents = this.fencedWriters.get(socket) ?? new Map()
-    if (!documents.has(documentId)) documents.set(documentId, {})
-    this.fencedWriters.set(socket, documents)
+  /** A message kept back because the writes of the peer were dropped. Are they
+   * still? If every gate accepts them now, the peer is asked for everything
+   * after the heads of that message, once, and the record ends.
+   *
+   * The message itself would not do: the tab counts the dropped changes as
+   * sent, answers with nothing, and the exchange without end is back. The
+   * protocol's own reset makes it forget what it sent, and nothing else; the
+   * `have`, whose filter is empty, asks for all that comes after our heads.
+   * (Empty heads would reset it too, but the tab then sends its whole copy.) */
+  private async askIfAccepted(message: Parameters<NodeWSServerAdapter['send']>[0]): Promise<void> {
+    const socket = (this.sockets as Record<string, WebSocket | undefined>)[message.targetId]
+    if (!socket || !('documentId' in message)) return
+    const documentId = String(message.documentId)
+    const told = this.droppedWriters.get(socket)?.get(documentId)
+    const data = told && await this.keptUntilAccepted(told, socket, message)
+    // Started over meanwhile: another record, or none.
+    const documents = this.droppedWriters.get(socket)
+    if (!data || documents?.get(documentId) !== told) return
+    documents.delete(documentId)
+    this.sendReset(message, data)
   }
 
-  /** A client whose document stays unacknowledged replaces its sync state
+  /** The last of the messages given for `state` once every gate would accept a
+   * write of the peer; null while one refuses, or when the socket was replaced.
+   *
+   * One question at a time. A message given during it is not covered by a "no"
+   * that was read before: it is asked about in turn. */
+  private async keptUntilAccepted(
+    state: Asking, socket: WebSocket, message: Parameters<NodeWSServerAdapter['send']>[0],
+  ): Promise<Uint8Array | null> {
+    if (!('documentId' in message) || !message.data) return null
+    const [peerId, documentId] = [String(message.targetId), String(message.documentId)]
+    const connected = () => (this.sockets as Record<string, WebSocket | undefined>)[peerId] === socket
+    state.kept = message.data
+    if (state.checking) return null
+    state.checking = true
+    const refused = async () => {
+      for (const gate of [this.ownershipGate, this.baselineWriteFence, this.writeGate]) {
+        if (gate && !(await gate.allows(peerId, documentId))) return true
+      }
+      return false
+    }
+    try {
+      while (connected()) {
+        const asked: Uint8Array | undefined = state.kept
+        if (!(await refused())) return connected() ? state.kept ?? null : null
+        // Accepted for a moment only: nothing more of that upload will come.
+        if (state.accepted && connected()) {
+          state.accepted = false
+          this.stopWaitingFor(peerId, documentId)
+        }
+        if (state.kept === asked) return null
+      }
+      return null
+    } finally {
+      state.checking = false
+      state.kept = undefined
+    }
+  }
+
+  private sendReset(message: Parameters<NodeWSServerAdapter['send']>[0], data: Uint8Array): void {
+    const { heads } = Automerge.decodeSyncMessage(data)
+    this.send({ ...message, data: Automerge.encodeSyncMessage(syncReset(heads)) } as typeof message)
+  }
+
+  /** The documents a write of this session was dropped on, with what the peer
+   * was told last (see `repeatsItself`). Held by the socket: ends with it. */
+  private readonly droppedWriters = new WeakMap<WebSocket, Map<string, Asking & { last?: Uint8Array; replyDue?: boolean; requestedAt?: string }>>()
+
+  /** A gate dropped a write of this peer on this document. */
+  noteDroppedWrite(peerId: string, documentId: string, data?: Uint8Array): void {
+    const socket = (this.sockets as Record<string, WebSocket | undefined>)[peerId]
+    if (!socket) return
+    const told = this.droppedWriters.get(socket)?.get(documentId)
+    if (told) told.accepted = false
+    else this.recordDropped(socket, documentId, {})
+    this.stopWaitingFor(peerId, documentId, data)
+  }
+
+  /** nobody waits for what a gate dropped.
+   *
+   * The Repo answers a peer that holds nothing of a document only once it has
+   * the heads that every other peer named first. Those of a dropped write never
+   * come: a tab that connected with one kept every new page from opening the
+   * document while the tab stayed connected. Notify the Repo,
+   * in the peer's name and in its own protocol, first that the peer does not
+   * have the document, then that it has what `data`, its last message, says both
+   * sides share. The Repo waits for the heads named first only: nothing is
+   * missing. Then comes that message again without its changes, for the Repo to
+   * answer what the peer really said.
+   *
+   * With nothing shared yet, the first of the three goes alone: the peer hears
+   * the news, but later while another peer's edit is on its way.
+   *
+   * Told again after each message of the peer (`droppedWriters`), as the Repo may
+   * have forgotten it since, until the gates let one of its changes through. If
+   * nothing was shared before, new pages then wait for the whole upload. If
+   * something was, they do not: the Repo never waits again for a peer it has
+   * once caught up with, refused or not.
+   *
+   * Only once the server has content to give. Before that, new pages would be
+   * told that there is no such document instead of waiting for it, and one that
+   * is not in memory would be loaded.
+   *
+   * It never throws: what the gates do next (forwarding a fenced change, say)
+   * does not depend on it. */
+  private stopWaitingFor(peerId: string, documentId: string, data?: Uint8Array): void {
+    try {
+      const doc = this.residentDoc?.(documentId)
+      if (!doc || Automerge.getHeads(doc).length === 0) return
+      const from = { senderId: peerId, targetId: this.peerId, documentId }
+      this.forwardEmit('message', [{ ...from, type: 'doc-unavailable' }])
+      if (!data) return
+      const { heads, need, have } = Automerge.decodeSyncMessage(data)
+      const shared = have.flatMap(({ lastSync }) => lastSync)
+      if (shared.length === 0 || !Automerge.hasHeads(doc, shared)) return
+      for (const named of [shared, heads]) {
+        this.forwardEmit('message', [{ ...from, type: 'sync', data: Automerge.encodeSyncMessage({ heads: named, need, have, changes: [] }) }])
+      }
+    } catch (error) {
+      console.warn('[automerge] a refused peer may keep new pages waiting', { peerId, documentId }, error)
+    }
+  }
+
+  /** The peer chooses the ids: a long one is no document (`keepBounded`). */
+  private recordDropped(socket: WebSocket, documentId: string, told: { requestedAt?: string }): void {
+    if (documentId.length > MAX_DOCUMENT_ID_CHARS) return
+    const documents = this.droppedWriters.get(socket) ?? new Map()
+    keepBounded(documents, documentId, told)
+    this.droppedWriters.set(socket, documents)
+  }
+
+  /** A message of the peer: its reply to the last one said, or its own word?
+   *
+   * In the exchange without end every message of the peer is a reply. One that
+   * comes when no reply is due is not: a document opened again with the sync
+   * state it kept, say. The peer waits for an answer, so the last message may
+   * be said again, once. With several messages in flight a reply may pass for
+   * its own word; each such answer takes a reply too, so the exchange ends.
+   *
+   * A client whose document stays unacknowledged replaces its sync state
    * without reconnecting (`resetDocumentSyncState`, client side). It then
    * sends no change before it has heard the server's heads again: nothing said
    * to it so far counts any more. Such a message has no `lastSync`. */
-  private noteStartedOver(message: GateMessage): void {
-    const documents = this.lastSocket && this.fencedWriters.get(this.lastSocket)
+  private notePeerMessage(message: GateMessage): void {
+    const documents = this.lastSocket && this.droppedWriters.get(this.lastSocket)
     const documentId = String(message.documentId)
-    if (!documents?.has(documentId) || !message.data) return
+    const told = documents?.get(documentId)
+    if (!documents || !told || !message.data) return
+    if (told.replyDue) told.replyDue = false
+    else told.last = undefined
     try {
-      const { have } = Automerge.decodeSyncMessage(message.data)
-      if (have.every((one) => one.lastSync.length === 0)) documents.set(documentId, {})
+      const { have, need } = Automerge.decodeSyncMessage(message.data)
+      // A tab that lacks a change writes no `have`, whatever it kept.
+      if (have.length === 0 && need.length > 0) return
+      if (have.every((one) => one.lastSync.length === 0)) documents.set(documentId, { accepted: told.accepted })
     } catch { /* not a sync message: the gates and the Repo judge it */ }
   }
 
@@ -326,14 +570,12 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
     const data = resendRequest(doc)
     if (!data) return false
     // Not this message itself, when the peer is asked a second time.
-    this.fencedWriters.get(socket)?.delete(documentId)
+    this.droppedWriters.get(socket)?.delete(documentId)
     this.send({
       type: 'sync', senderId: this.peerId, targetId: peerId as PeerId, documentId: documentId as DocumentId, data,
     })
     if (socket.readyState !== WebSocket.OPEN) return false
-    const documents = this.fencedWriters.get(socket) ?? new Map()
-    documents.set(documentId, { requestedAt: headsKey(Automerge.getHeads(doc)) })
-    this.fencedWriters.set(socket, documents)
+    this.recordDropped(socket, documentId, { requestedAt: headsKey(Automerge.getHeads(doc)) })
     return true
   }
 
@@ -375,8 +617,13 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
     }
     if (event === 'message') this.transportTelemetry?.recordInboundMessage(args[0] as TransportMessage)
     if (event === 'message') {
-      const message = args[0] as GateMessage | undefined
-      if (message?.type === 'sync' && message.documentId != null) this.noteStartedOver(message)
+      let message = args[0] as GateMessage | undefined
+      if (message?.type === 'sync' && message.documentId != null) {
+        this.notePeerMessage(message)
+        this.noteHeadsHeard(message)
+        message = this.answerableHere(message)
+        args = [message, ...args.slice(1)]
+      }
     }
     if (event === 'message' && this.documentMessage) {
       const message = args[0] as GateMessage | undefined
@@ -405,7 +652,16 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
         const socketKey: object = this.lastSocket ?? message
         const deliver = () => {
           this.noteAcceptedDocumentMessage(message)
+          const [peerId, documentId] = [String(message.senderId), String(message.documentId)]
+          const socket = (this.sockets as Record<string, WebSocket | undefined>)[peerId]
+          const told = socket && this.droppedWriters.get(socket)?.get(documentId)
+          if (told && !told.accepted && messageCarriesChanges(message)) {
+            told.accepted = true
+            // For the heads of this one to count, when nothing was shared before.
+            this.stopWaitingFor(peerId, documentId)
+          }
           this.forwardEmit(event, args)
+          if (told && !told.accepted) this.stopWaitingFor(peerId, documentId, message.data)
         }
         const throughRbac = () => {
           if (this.writeGate) {
@@ -459,6 +715,71 @@ export class AuthenticatedWSServerAdapter extends NodeWSServerAdapter {
   }
 }
 
+/** A question to the gates about one document of one peer. */
+interface Asking { checking?: boolean; kept?: Uint8Array; accepted?: boolean }
+
+const EMPTY_FILTER = new Uint8Array() as Automerge.DecodedSyncMessage['have'][number]['bloom']
+/** Hashes of one message that are looked up one by one, up to 0.5 ms each
+ * (architecture review). With more, nothing counts as known. */
+const LOOKUPS_MAX = 100
+/** Two in a row happen with several messages in flight. */
+const QUESTION_RESET_AT = 3
+/** A longer question is not hashed, so never counted as repeated. */
+const QUESTION_MAX_BYTES = 4_096
+
+/** A question of the server (a `need`, no `have`) as one every peer can answer.
+ *
+ * Automerge 3.2.6 says nothing at all to a peer that asks for a change it
+ * lacks: not even its own new edits. One change that never comes (dropped by a
+ * gate, its author gone) thus kept the accepted edits of everybody else on that
+ * document from the server. Asked instead: all that comes after what both have,
+ * the changes needed included. That is the last heads the peer named that the
+ * server held (`heard`), not our heads: on a slow line it may not have them
+ * yet, and it would start over and send its whole copy (measured by the
+ * correctness review: 22 to 35 copies of 1.2 MB in 3 s, against 0 or 1). */
+function answerableByPeer(data: Uint8Array, heard: string[]): Uint8Array {
+  const message = Automerge.decodeSyncMessage(data)
+  if (message.have.length > 0) return data
+  return Automerge.encodeSyncMessage({ ...message, need: [], have: [{ lastSync: heard.length > 0 ? heard : message.heads, bloom: EMPTY_FILTER }] })
+}
+
+/** Heads as they are on the wire, 32 bytes each. */
+const hashesOf = (heads: Uint8Array | null | undefined): string[] => (heads ? Buffer.from(heads).toString('hex').match(/.{64}/g) ?? [] : [])
+const HEADS_MAX_BYTES = 32 * LOOKUPS_MAX
+
+/** The heads of a sync message, and does it ask for changes? Read from its
+ * first bytes, on every message in and out: the type, the heads (a count, 32
+ * bytes each), then the count of the changes asked for. The bytes are the
+ * peer's: anything but a byte array with a plausible count is null. */
+export function headsAndNeed(data: unknown): { heads: Uint8Array; needs: boolean } | null {
+  if (!(data instanceof Uint8Array)) return null
+  let count = 0
+  for (let at = 1; at <= 4 && at < data.length; at += 1) {
+    const byte = data[at]!
+    count += (byte & 0x7f) * 2 ** (7 * (at - 1))
+    if (byte >= 0x80) continue
+    const end = at + 1 + count * 32
+    return end < data.length ? { heads: data.subarray(at + 1, end), needs: data[end] !== 0 } : null
+  }
+  return null
+}
+
+/** `supportedCapabilities` is missing from the types of Automerge 3.2.6. */
+const syncReset = (heads: Automerge.Heads) => ({
+  heads, need: [], have: [{ lastSync: heads, bloom: new Uint8Array() }], changes: [],
+  supportedCapabilities: ['supports-sync-reset', 'sync-reset'],
+})
+
+/** Documents with a dropped write that one socket may have on record. */
+export const DROPPED_WRITE_DOCUMENTS_MAX = 10_000
+
+/** Past the bound the oldest makes room. The id is copied: the one decoded from
+ * a frame may be a slice that keeps the whole frame in memory. */
+function keepBounded<T>(documents: Map<string, T>, documentId: string, value: T): void {
+  if (documents.size >= DROPPED_WRITE_DOCUMENTS_MAX && !documents.has(documentId)) documents.delete(documents.keys().next().value!)
+  documents.set(Buffer.from(documentId).toString(), value)
+}
+
 const headsKey = (heads: readonly string[]): string => [...heads].sort().join()
 
 /** Ceiling on loading a baseline that is not resident, to look for a gap. */
@@ -472,9 +793,15 @@ export function fencedWriteSink(
 ): (message: GateMessage) => void {
   return (message) => {
     const [peerId, documentId] = [String(message.senderId), String(message.documentId)]
-    adapter.noteFencedWrite(peerId, documentId)
+    adapter.noteDroppedWrite(peerId, documentId, message.data)
     forwarder()?.({ peerId, documentId, data: message.data })
   }
+}
+
+/** For `residentDoc`. Shared with the integration tests. */
+export const residentDocOf = (repo: Repo) => (documentId: string): Automerge.Doc<unknown> | undefined => {
+  const handle = syncedHandle(repo, documentId)
+  return handle?.isReady() ? handle.doc() as Automerge.Doc<unknown> : undefined
 }
 
 /** What the fenced-change forwarder needs from the wire and the Repo. Shared
@@ -1174,6 +1501,7 @@ export async function startAutomergeSync(
     saveDebounceRate: automergeSaveDebounceRate(),
     shareConfig: selective.shareConfig,
   })
+  adapter.residentDoc = residentDocOf(repo)
 
   // The doc index needs the real repo to walk doc graphs (`repo.find`), which
   // only exists once `repo` is constructed above — hence `accessCheckRef`'s
@@ -1402,6 +1730,7 @@ export async function startAutomergeSync(
     adapter.writeGate = createSyncWriteGate({
       stage: () => authStage(),
       canWrite: rawWriteCheck,
+      onDropped: ({ senderId, documentId, data }) => adapter.noteDroppedWrite(senderId, String(documentId), data),
       onDenied: ({ peerId, documentId, enforced }) => {
         const now = Date.now()
         const key = `${peerId}/${documentId}`
@@ -1533,6 +1862,7 @@ export async function startAutomergeSync(
         owns: (workspace) => options.ownership!.owns(workspace),
         residency: options.readModelResidency,
       }),
+      onDropped: ({ senderId, documentId, data }) => adapter.noteDroppedWrite(senderId, String(documentId), data),
       onDenied: ({ peerId, documentId }) => {
         const now = Date.now()
         const key = `${peerId}/${documentId}`

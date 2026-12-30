@@ -136,6 +136,8 @@ export interface ActRecord extends RecordBase {
   seen?: Record<string, unknown>
   /** Delete: the pages whose records its page held. */
   saw?: string[]
+  /** Delete of a connection: its ends deleted by the same gesture. */
+  goesWith?: string[]
   /** Exists: the versions where the user's own delete had been written. */
   undid?: string[]
   /** Exists: the user made the entity; no version is expected to have it. */

@@ -1,0 +1,35 @@
+{
+  "accountSettings": {
+    "email": "メールアドレス",
+    "firstName": "名",
+    "lastName": "姓",
+    "profileSaved": "プロフィールを保存しました",
+    "saving": "保存中…",
+    "apiTokens": {
+      "title": "API トークン",
+      "description": "AI エージェント用の Bearer トークンです。Claude Code などの接続先となる MCP サーバー",
+      "copyNowWarning": "今すぐトークンをコピーしてください。再表示はできません。",
+      "copyToken": "トークンをコピー",
+      "copied": "コピーしました。",
+      "namePlaceholder": "トークンの名前（例：claude-code laptop）",
+      "creating": "作成中…",
+      "create": "作成",
+      "createdOn": "{{prefix}} · 作成日 {{date}}",
+      "lastUsedOn": " · 最終使用日 {{date}}",
+      "neverUsed": " · 未使用",
+      "revokeToken": "トークンを失効させる",
+      "noTokensYet": "トークンはまだありません。"
+    },
+    "newOrg": {
+      "description": "新しい組織には専用のランドスケープと空のダイアグラムが用意され、作成者が管理者になります。",
+      "name": "名前",
+      "creating": "作成中…",
+      "create": "組織を作成"
+    },
+    "errors": {
+      "loadTokens": "トークンを読み込めませんでした",
+      "createToken": "トークンを作成できませんでした",
+      "revokeToken": "トークンを失効させられませんでした"
+    }
+  }
+}

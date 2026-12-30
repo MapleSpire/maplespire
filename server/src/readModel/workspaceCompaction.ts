@@ -13,9 +13,12 @@
 // GNU Affero General Public License for more details.
 
 import { incompleteDocumentsOf, noteRefusedMaintenance } from './incompleteDocumentGuards.js'
+import { randomUUID } from 'node:crypto'
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
 import type { DocHandle, Repo } from '@automerge/automerge-repo'
 import type { Doc, Heads } from '@automerge/automerge'
+import type { AutomergeResidencyLeases } from '../automergeResidency.js'
+import type { MetricSample } from '../runtime/metrics.js'
 import type { SnapshotCompactionOutcome } from '../automergeStorage.js'
 import type { BaseShardStorageCompactionMode } from './baseShardStorageCompactionConfig.js'
 import type { PoolClient } from 'pg'
@@ -138,6 +141,12 @@ export interface WorkspaceCompactionDeps {
    * `overlay-rotation:` key (guard (d)) and the settle transaction committed
    * on it. Two are held at once for the pass's write half. */
   readonly connect: () => Promise<ReleasableQueryable>
+  /** the pass leases every document it reads until its re-attach has
+   * settled, so the idle sweep and the end of a merge or an import leave them
+   * in memory. The leases only spare a pass that would stop
+   * (`write_not_confirmed`); what protects the data is the confirmation
+   * (`compaction.ts`, `applyFoldNoted`). `null`: a test without leases. */
+  readonly residency: AutomergeResidencyLeases | null
   readonly fleet: {
     isResident(key: WorkspaceKey): boolean
     /**
@@ -231,6 +240,30 @@ export function compactionHttpBody(outcome: Pick<WorkspaceCompactionOutcome, 're
   return { ...outcome.result, reattach: outcome.reattach }
 }
 
+/** Passes in a row that ended `write_not_confirmed`, by workspace: the overlay
+ * of a workspace that never gets past it grows without bound. In memory: a
+ * restart counts again from zero. */
+const unconfirmedPasses = new Map<string, { passes: number; lastAt: number }>()
+/** Two nights: a workspace another cell compacts now is no longer counted here. */
+const UNCONFIRMED_PASS_KEPT_MS = 50 * 60 * 60_000
+
+function noteUnconfirmedPass(workspaceId: string, now = Date.now()): number {
+  const passes = (unconfirmedPasses.get(workspaceId)?.passes ?? 0) + 1
+  unconfirmedPasses.set(workspaceId, { passes, lastAt: now })
+  return passes
+}
+
+/** No workspace label: the log lines name it. */
+export function compactionConfirmationMetricSamples(now = Date.now()): MetricSample[] {
+  for (const [id, { lastAt }] of unconfirmedPasses) if (now - lastAt > UNCONFIRMED_PASS_KEPT_MS) unconfirmedPasses.delete(id)
+  return [{
+    name: 'maplespire_read_model_compaction_unconfirmed_passes',
+    help: 'The most compaction passes in a row, for one workspace of this cell, that stopped because a document left the memory before what they wrote was stored. Nothing is lost, but the workspace is not compacted. Zero is the healthy value.',
+    type: 'gauge',
+    values: [{ value: Math.max(0, ...[...unconfirmedPasses.values()].map(({ passes }) => passes)) }],
+  }]
+}
+
 export type WorkspaceCompactionSkip =
   /** The root or the ModelMeta is incomplete. Nothing was written. */
   | 'stored_document_incomplete'
@@ -238,6 +271,10 @@ export type WorkspaceCompactionSkip =
   | 'projection_not_acknowledged'
   | 'foreign_projector_instance'
   | 'ownership_lost_mid_fold'
+  /** a document left the memory with what the pass wrote in it. It
+   * stopped there: whatever it erased is stored in its new place, and the next
+   * window finishes. A save that storage REFUSES is thrown instead. */
+  | 'write_not_confirmed'
   /** A retired ordinary write head holds a late write the forwarder has not
    * carried yet (`compaction.ts`, `lateWritesPending`). Nothing was written,
    * in EITHER collection: both are asked before either writes. The re-attach
@@ -574,6 +611,10 @@ export async function runWorkspaceCompaction(
   let epoch: WorkspaceCompactionOutcome['epoch']
   let forwarded: ForwarderReport | undefined
   let detached = false
+  const workspaceId = `${key.landscapeId}/${key.versionId}`
+  const leaseOwner = `compaction:${randomUUID()}`
+  const held = new Set<DocHandle<unknown>['documentId']>()
+  let over = false
   try {
     // GUARD (d), taken BEFORE the detach. Every `await` from the first
     // acquisition to its hand-back, and what each `finally` does if it throws
@@ -662,6 +703,12 @@ export async function runWorkspaceCompaction(
       const incomplete = new Set([...await incompleteDocumentsOf(deps.db, key), ...unrepaired.map((url) => url.slice('automerge:'.length))])
       const folded = await compactOverlay(deps.repo, deps.rootUrl, {
         incomplete, repairedAt,
+        onDocumentRead: (handle) => {
+          // A read a failed pass left behind can end after it.
+          if (over) return
+          deps.residency?.acquireTransient(handle, leaseOwner, `${key.landscapeId}/${key.versionId}`)
+          held.add(handle.documentId)
+        },
         workspace: key, mode: 'apply', stillSafeToWrite: stillOwnedAndOrdinary,
         // where each segment's rematerialization scan stopped.
         clearScans: overlayClearScanStore(deps.db, key),
@@ -717,6 +764,8 @@ export async function runWorkspaceCompaction(
     try {
       reattach = await reattachAfterFold(key, deps, warn, detached)
     } finally {
+      over = true
+      for (const documentId of held) deps.residency?.relinquish(documentId, leaseOwner)
       // the window `release(key, 'compaction')` opened closes on
       // EVERY way out of the detached span — re-attached, the re-attach
       // refused or thrown, shutting down, ownership lost, the fold thrown —
@@ -748,6 +797,14 @@ export async function runWorkspaceCompaction(
     warn('[compaction] aborted mid-fold: ownership or ordinariness was lost after the shards were resolved')
     return { result, reattach }
   }
+
+  // The documents and the cause were logged where the pass stopped.
+  if (result.skippedReason === 'write_not_confirmed') {
+    const passes = noteUnconfirmedPass(workspaceId)
+    warn(`[compaction] stopped: what this pass wrote could not be confirmed as stored; nothing was erased that is not stored elsewhere (${passes} pass(es) in a row for ${workspaceId} in this process)`)
+    return { result, reattach }
+  }
+  unconfirmedPasses.delete(workspaceId)
 
   const deleted = result.objectsDeleted + result.connectionsDeleted
   const keptN = result.objectsKept + result.connectionsKept

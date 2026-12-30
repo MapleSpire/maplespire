@@ -306,7 +306,9 @@ export function AccountBadge({ variant = 'icon' }: { variant?: 'icon' | 'row' })
         onOpenChange={(next) => setSubmenu(next ? 'language' : null)}
         data-testid="account-language"
       >
-        <LanguageOptions testidPrefix="account-language-" onDone={() => setSubmenu(null)} />
+        <div className="min-h-0 overflow-y-auto">
+          <LanguageOptions testidPrefix="account-language-" onDone={() => setSubmenu(null)} />
+        </div>
       </SubMenu>
       {orgId && (orgs === null || orgs.length > 0) && (
         <SubMenu
@@ -455,7 +457,7 @@ export function AccountBadge({ variant = 'icon' }: { variant?: 'icon' | 'row' })
         <PopSurface
           role="menu"
           aria-label={t('account.menu')}
-          className="absolute right-0 top-[calc(100%+6px)] z-40 w-72 rounded-lg border border-line bg-surface-100 p-1.5 shadow-xl"
+          className="absolute end-0 top-[calc(100%+6px)] z-40 w-72 rounded-lg border border-line bg-surface-100 p-1.5 shadow-xl"
         >
           {menu}
         </PopSurface>

@@ -26,9 +26,10 @@
  */
 
 import * as THREE from 'three'
-import type { C4Type, ShapeIconAssignment } from '../types'
+import type { C4Type } from '../types'
+import type { TechnologyBearingState } from '../lib/technologyUsage'
 import { resolveTechnologyIconPath } from '../lib/technologies/iconPath'
-import { catalogIconArtwork, loadIconCatalog, shapeIconArtwork } from '../lib/technologies/shapeIconArtwork'
+import { catalogIconArtwork, loadIconCatalog, shapeIconArtwork, usesIconCatalog } from '../lib/technologies/shapeIconArtwork'
 import { containIconRect } from '../lib/technologies/iconFit'
 
 type IconElement =
@@ -164,11 +165,10 @@ const techTextureCache = new Map<string, THREE.CanvasTexture>()
  * abbr, the offline/broken-image look), then repaints itself with the actual
  * logo (rounded-clipped, like the 2D 4px-radius clip) when the image loads.
  * `onReady` fires after the swap so the scene can request a render.
- * Artwork follows the 2D rule (shapeIconArtwork): the iconAssignment, else
- * the catalog entry named by a bare `icon`.
+ * Artwork follows the same assignment and public starter rules as 2D.
  */
 export function techIconTexture(
-  shape: { icon?: string; iconAssignment?: ShapeIconAssignment },
+  shape: TechnologyBearingState,
   onReady?: () => void,
   resolvedTheme: 'light' | 'dark' = 'light',
   tile = false,
@@ -183,7 +183,9 @@ export function techIconTexture(
     abbr: iconName.length <= 2 ? iconName.toUpperCase() : iconName.slice(0, 1).toUpperCase(),
   }
   if (!iconName) return null
-  const cacheKey = `${tile ? 'tile:' : ''}${resolvedTheme}:${iconName}:${iconLightPath ?? ''}:${iconDarkPath ?? ''}`
+  // A pending public logo must not share its texture with a private namesake.
+  const fromCatalog = usesIconCatalog(shape)
+  const cacheKey = `${tile ? 'tile:' : ''}${resolvedTheme}:${fromCatalog ? 'catalog' : 'assigned'}:${iconName}:${iconLightPath ?? ''}:${iconDarkPath ?? ''}`
   const cached = techTextureCache.get(cacheKey)
   if (cached) return cached
 
@@ -239,8 +241,8 @@ export function techIconTexture(
   const url = resolveTechnologyIconPath(resolvedTheme, artwork?.iconLightPath, artwork?.iconDarkPath)
   if (url) {
     paint(url)
-  } else if (!shape.iconAssignment) {
-    // A bare catalog name whose catalog chunk has not loaded yet: repaint this
+  } else if (fromCatalog) {
+    // The catalog chunk may still be loading. Repaint this
     // same texture once it has (a name truly absent keeps its letter badge).
     void loadIconCatalog().then(() => {
       const resolved = catalogIconArtwork(iconName)

@@ -12,46 +12,19 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-/**
- * The paints of maplespire.ca's district. Each row describes one material in
- * Studio, Neon City, 8-Bit Retro, Street Sketch and C4 Model. Pure data, no three.
- */
-
 import type { BoardStyle3D } from '../boardStyle'
 
-export const finishes = {
-  base: ['#ad7356', '#17192d', '#924f39', '#b36d41', '#2466a6'],
-  seam: ['#704738', '#ec56de', '#492f40', '#473536', '#62e0ff'],
-  rim: ['#e4b692', '#35365a', '#3abd8d', '#f1c585', '#ffffff'],
-  ground: ['#e7d7bf', '#24223e', '#d2dcc6', '#fff2d7', '#e2f4ff'],
-  grid: ['#d3c1ad', '#413956', '#b0c7ab', '#d5bea3', '#97c9ed'],
-  street: ['#8c8278', '#16142b', '#444061', '#807163', '#516f90'],
-  stripe: ['#fff5d8', '#fc9b3f', '#fdda6f', '#fff1c9', '#ffffff'],
-  walk: ['#f5e9d7', '#464363', '#e3d3a2', '#fff9e9', '#f9fdff'],
-  garden: ['#9aaa78', '#1a365a', '#56b85e', '#c4c781', '#92ddc6'],
-  frame: ['#eed4b5', '#524379', '#713956', '#f6dfb6', '#f4fbff'],
-  timber: ['#a35938', '#872995', '#864839', '#a55229', '#2064a4'],
-  glass: ['#3e5861', '#171335', '#25385d', '#483a33', '#103a68'],
-  panes: ['#789092', '#43dbff', '#76cef1', '#668284', '#51c3ff'],
-  sunlit: ['#ffc286', '#ff499b', '#ffdf75', '#ffbc52', '#ffd065'],
-  white: ['#fff9ed', '#ede9ff', '#fff6cc', '#fff8e1', '#ffffff'],
-  lamp: ['#fff9ed', '#ede9ff', '#fff6cc', '#fff3c9', '#d0faff'],
-  roof: ['#fffbef', '#b7ecff', '#fedc70', '#fff3d0', '#1973ca'],
-  api: ['#d56b42', '#aa3be5', '#d64353', '#e55720', '#063d87'],
-  edge: ['#a34d31', '#fa60d3', '#661d46', '#9d431e', '#ffb734'],
-  data: ['#446778', '#462f83', '#1b57a6', '#517987', '#155da9'],
-  metal: ['#43505a', '#2d2553', '#442d57', '#483935', '#34577a'],
-  pulse: ['#ff9242', '#62faff', '#ffb42f', '#ff9c27', '#34ebff'],
-  leaf: ['#7c9959', '#399b9e', '#1fb377', '#d68a29', '#49c5ac'],
-  pine: ['#3e725a', '#485aaa', '#0f865b', '#4a7553', '#198da0'],
-  maple: ['#cf5930', '#dc368d', '#ec5656', '#e9551d', '#0b998e'],
-  gold: ['#efa637', '#b94dda', '#ffb72f', '#fdbb39', '#94d659'],
-  // what stands outside the modelled system: same light, less colour
-  guest: ['#d6cfc3', '#8b93c4', '#cdc79f', '#d8ccae', '#546c85'],
-} as const
+export type SkyTheme = 'daylight' | NonNullable<BoardStyle3D['scenery']>
 
-export type Finish = keyof typeof finishes
-export const finishNames = Object.keys(finishes) as Finish[]
+/** Mesh attributes and shader uniforms share these slots. Neither depends on
+ * the order of keys in a palette. */
+export const finishNames = [
+  'base', 'seam', 'rim', 'ground', 'grid', 'street', 'stripe', 'walk',
+  'garden', 'frame', 'timber', 'glass', 'panes', 'sunlit', 'white', 'lamp',
+  'roof', 'api', 'edge', 'data', 'metal', 'pulse', 'leaf', 'pine',
+  'maple', 'gold', 'guest',
+] as const
+export type Finish = (typeof finishNames)[number]
 export const finish = Object.fromEntries(finishNames.map((name, i) => [name, i])) as Record<Finish, number>
 
 /** Brightness at night, and share of the windows that are lit. */
@@ -59,22 +32,101 @@ export const lamps: Partial<Record<Finish, readonly [glow: number, share: number
   panes: [1.35, 0.66], sunlit: [2.1, 0.94], lamp: [4.2, 1], pulse: [1.5, 1], seam: [0.42, 1], glass: [0.07, 1],
 }
 
-/** Connections: casing, sockets, travelling light and the packet itself. */
-export const wires = {
-  casing: ['#a65130', '#422c85', '#9d2646', '#9b411f', '#08438a'],
-  metal: ['#563f3b', '#ac5af2', '#542847', '#483935', '#34577a'],
-  signal: ['#ff862f', '#23f5ff', '#ff9a28', '#ff8529', '#0476ea'],
-  energy: ['#ffedb9', '#f8ffff', '#fff5b5', '#ffefad', '#78ffff'],
-} as const
-
 /** Lettering painted on the roofs. The dark ink is deeper than the site's
  * (#222933): a diagram has more names, and smaller ones. */
 export const inks = { dark: '#0d0f18', quiet: '#4a4f59', light: '#fffaf4', faint: '#ffe2d2' } as const
 
-/** Indices line up with the district, cable and atmospheric palettes. */
-export type SkyTheme = 0 | 1 | 2 | 3 | 4
+interface SkyPalette {
+  /** Stable code used by the scene probe and the tag's data-lettering attribute. */
+  id: number
+  finishes: Record<Finish, string>
+  wires: { casing: string; metal: string; signal: string; energy: string }
+  platformOpacity: number
+  groupInk: string
+}
 
-const indices: Record<NonNullable<BoardStyle3D['scenery']>, SkyTheme> = { neon: 1, retro: 2, sketch: 3, atlas: 4 }
-export function skyTheme(scenery: BoardStyle3D['scenery']): SkyTheme {
-  return scenery === undefined ? 0 : indices[scenery] ?? 0
+export const palettes = {
+  daylight: {
+    id: 0,
+    finishes: {
+      base: '#ad7356', seam: '#704738', rim: '#e4b692', ground: '#e7d7bf',
+      grid: '#d3c1ad', street: '#8c8278', stripe: '#fff5d8', walk: '#f5e9d7',
+      garden: '#9aaa78', frame: '#eed4b5', timber: '#a35938', glass: '#3e5861',
+      panes: '#789092', sunlit: '#ffc286', white: '#fff9ed', lamp: '#fff9ed',
+      roof: '#fffbef', api: '#d56b42', edge: '#a34d31', data: '#446778',
+      metal: '#43505a', pulse: '#ff9242', leaf: '#7c9959', pine: '#3e725a',
+      maple: '#cf5930', gold: '#efa637', guest: '#d6cfc3',
+    },
+    wires: { casing: '#a65130', metal: '#563f3b', signal: '#ff862f', energy: '#ffedb9' },
+    platformOpacity: 0.5, groupInk: inks.dark,
+  },
+  neon: {
+    id: 1,
+    finishes: {
+      base: '#17192d', seam: '#ec56de', rim: '#35365a', ground: '#24223e',
+      grid: '#413956', street: '#16142b', stripe: '#fc9b3f', walk: '#464363',
+      garden: '#1a365a', frame: '#524379', timber: '#872995', glass: '#171335',
+      panes: '#43dbff', sunlit: '#ff499b', white: '#ede9ff', lamp: '#ede9ff',
+      roof: '#b7ecff', api: '#aa3be5', edge: '#fa60d3', data: '#462f83',
+      metal: '#2d2553', pulse: '#62faff', leaf: '#399b9e', pine: '#485aaa',
+      maple: '#dc368d', gold: '#b94dda', guest: '#8b93c4',
+    },
+    wires: { casing: '#422c85', metal: '#ac5af2', signal: '#23f5ff', energy: '#f8ffff' },
+    platformOpacity: 0.34, groupInk: '#e9dcff',
+  },
+  retro: {
+    id: 2,
+    finishes: {
+      base: '#924f39', seam: '#492f40', rim: '#3abd8d', ground: '#d2dcc6',
+      grid: '#b0c7ab', street: '#444061', stripe: '#fdda6f', walk: '#e3d3a2',
+      garden: '#56b85e', frame: '#713956', timber: '#864839', glass: '#25385d',
+      panes: '#76cef1', sunlit: '#ffdf75', white: '#fff6cc', lamp: '#fff6cc',
+      roof: '#fedc70', api: '#d64353', edge: '#661d46', data: '#1b57a6',
+      metal: '#442d57', pulse: '#ffb42f', leaf: '#1fb377', pine: '#0f865b',
+      maple: '#ec5656', gold: '#ffb72f', guest: '#cdc79f',
+    },
+    wires: { casing: '#9d2646', metal: '#542847', signal: '#ff9a28', energy: '#fff5b5' },
+    platformOpacity: 0.42, groupInk: inks.dark,
+  },
+  sketch: {
+    id: 3,
+    finishes: {
+      base: '#b36d41', seam: '#473536', rim: '#f1c585', ground: '#fff2d7',
+      grid: '#d5bea3', street: '#807163', stripe: '#fff1c9', walk: '#fff9e9',
+      garden: '#c4c781', frame: '#f6dfb6', timber: '#a55229', glass: '#483a33',
+      panes: '#668284', sunlit: '#ffbc52', white: '#fff8e1', lamp: '#fff3c9',
+      roof: '#fff3d0', api: '#e55720', edge: '#9d431e', data: '#517987',
+      metal: '#483935', pulse: '#ff9c27', leaf: '#d68a29', pine: '#4a7553',
+      maple: '#e9551d', gold: '#fdbb39', guest: '#d8ccae',
+    },
+    wires: { casing: '#9b411f', metal: '#483935', signal: '#ff8529', energy: '#ffefad' },
+    platformOpacity: 0.48, groupInk: inks.dark,
+  },
+  atlas: {
+    id: 4,
+    finishes: {
+      base: '#2466a6', seam: '#62e0ff', rim: '#ffffff', ground: '#e2f4ff',
+      grid: '#97c9ed', street: '#516f90', stripe: '#ffffff', walk: '#f9fdff',
+      garden: '#92ddc6', frame: '#f4fbff', timber: '#2064a4', glass: '#103a68',
+      panes: '#51c3ff', sunlit: '#ffd065', white: '#ffffff', lamp: '#d0faff',
+      roof: '#1973ca', api: '#063d87', edge: '#ffb734', data: '#155da9',
+      metal: '#34577a', pulse: '#34ebff', leaf: '#49c5ac', pine: '#198da0',
+      maple: '#0b998e', gold: '#94d659', guest: '#546c85',
+    },
+    wires: { casing: '#08438a', metal: '#34577a', signal: '#0476ea', energy: '#78ffff' },
+    platformOpacity: 0.4, groupInk: inks.dark,
+  },
+} as const satisfies Record<SkyTheme, SkyPalette>
+
+export function skyThemeKey(scenery: SkyTheme | undefined): SkyTheme {
+  return scenery && Object.hasOwn(palettes, scenery) ? scenery : 'daylight'
+}
+
+export function skyPalette(scenery: SkyTheme | undefined) {
+  return palettes[skyThemeKey(scenery)]
+}
+
+/** Numeric protocol for existing probes and tag styles. Never a palette offset. */
+export function skyTheme(scenery: SkyTheme | undefined) {
+  return skyPalette(scenery).id
 }

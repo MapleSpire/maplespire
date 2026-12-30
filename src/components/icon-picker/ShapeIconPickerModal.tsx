@@ -24,6 +24,8 @@ interface ShapeIconPickerModalProps {
   isOpen: boolean
   onClose: () => void
   currentIcon?: string
+  currentIconPath?: string
+  activeThemeId: string
   shapeType: ShapeType
   assignedTechnologyIds: string[]
   onSelectTechnology: (usage: TechnologyUsage) => void
@@ -41,6 +43,8 @@ export function ShapeIconPickerModal({
   isOpen,
   onClose,
   currentIcon,
+  currentIconPath,
+  activeThemeId,
   shapeType,
   assignedTechnologyIds,
   onSelectTechnology,
@@ -49,7 +53,7 @@ export function ShapeIconPickerModal({
   triggerRef,
 }: ShapeIconPickerModalProps) {
   const { t } = useTranslation()
-  const [source, setSource] = useState<'technology' | 'generic'>('technology')
+  const [source, setSource] = useState<'technology' | 'generic' | 'theme'>('technology')
 
   // Closing returns the picker to the technology catalog — adjusted during render.
   const openChanged = useDepsChanged([isOpen])
@@ -65,14 +69,18 @@ export function ShapeIconPickerModal({
         shapeType={shapeType}
         onClose={onClose}
         onBrowseGenericIcons={() => setSource('generic')}
+        onBrowseThemeIcons={() => setSource('theme')}
         onRemoveIcon={currentIcon && onRemove ? onRemove : undefined}
         onSelect={(usage) => onSelectTechnology(usage)}
         triggerRef={triggerRef}
       />
       <IconPickerModal
-        isOpen={isOpen && source === 'generic'}
-        title={t('layoutNav.rightSidebar.genericIconCatalog', { defaultValue: 'Generic icon catalog' })}
+        isOpen={isOpen && source !== 'technology'}
+        activeThemeId={activeThemeId}
+        initialThemePack={source === 'theme'}
+        title={t('misc.iconPicker.iconChoices')}
         currentIcon={currentIcon}
+        currentIconPath={currentIconPath}
         shapeType={shapeType}
         triggerRef={triggerRef}
         onClose={() => setSource('technology')}

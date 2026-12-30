@@ -30,6 +30,7 @@ import { appendAudit } from './audit.js'
 import { resolveLoginOrg } from './provisioning.js'
 import { isSessionEpochCurrent, mintRefusalBody, signCurrentSession } from './sessionEpoch.js'
 import { authStage } from './middleware.js'
+import { normalizeProfileLocale } from './profileLocale.js'
 
 // RFC 5322 is a whole universe; this is the same pragmatic "looks like an
 // email" shape check used for invite addresses — good enough to reject
@@ -242,25 +243,13 @@ export function registerAuthRoutes(app: Express): void {
         if (trimmed.length > 100) throw new Error(`"${field}" must be 100 characters or fewer`)
         return trimmed === '' ? null : trimmed
       }
-      // Language preference: only our two supported codes, or '' / null to clear
-      // (fall back to browser detection). Kept strict so a bad value can't wedge
-      // the UI into an unknown locale.
-      const normalizeLocale = (v: unknown): string | null | undefined => {
-        if (v === undefined) return undefined
-        if (v === null) return null
-        if (typeof v !== 'string') throw new Error('"locale" must be a string')
-        const val = v.trim().toLowerCase()
-        if (val === '') return null
-        if (val !== 'en' && val !== 'fr') throw new Error('"locale" must be one of: en, fr')
-        return val
-      }
       let givenName: string | null | undefined
       let familyName: string | null | undefined
       let locale: string | null | undefined
       try {
         givenName = normalize(req.body?.givenName, 'givenName')
         familyName = normalize(req.body?.familyName, 'familyName')
-        locale = normalizeLocale(req.body?.locale)
+        locale = normalizeProfileLocale(req.body?.locale)
       } catch (err) {
         res.status(400).json({ error: (err as Error).message })
         return

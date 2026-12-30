@@ -1,0 +1,200 @@
+{
+  "spotlight": {
+    "ariaLabel": "Suchen",
+    "placeholder": "Diagramme, Objekte, Entscheidungen und Aktionen durchsuchen",
+    "placeholderScoped": "In {{scope}} suchen",
+    "clear": "Suche löschen",
+    "filterResults": "Ergebnisse filtern",
+    "emptyHint": "Prüfen Sie die Rechtschreibung oder verwenden Sie einen breiteren Begriff. Geben Sie ? für Suchtipps ein.",
+    "partialNotice": "Es wurden nur die Inhalte gesucht, die in dieser Registerkarte geladen sind. Die Suche im gesamten Arbeitsbereich ist derzeit nicht verfügbar.",
+    "empty": {
+      "title": "Keine Ergebnisse für „{{query}}“",
+      "scoped": "Nichts in {{scope}} passt. Entfernen Sie den Filter, um alles zu durchsuchen."
+    },
+    "scopes": {
+      "diagrams": "Diagramme",
+      "objects": "Objekte",
+      "decisions": "Entscheidungen",
+      "actions": "Aktionen"
+    },
+    "sections": {
+      "top": "Top-Ergebnis",
+      "objects": "Modellobjekte",
+      "diagrams": "Diagramme",
+      "flows": "Abläufe",
+      "decisions": "Entscheidungsprotokolle",
+      "connections": "Verbindungen",
+      "actions": "Aktionen",
+      "recent": "Aktuelle Einträge",
+      "tips": "Suchtipps",
+      "suggestions": "Vorschläge",
+      "fixes": "Meinten Sie vielleicht…"
+    },
+    "kinds": {
+      "system": "System",
+      "app": "Anwendung",
+      "store": "Datenspeicher",
+      "component": "Komponente",
+      "actor": "Akteur",
+      "group": "Gruppe",
+      "diagram": "Diagramm",
+      "flow": "Ablauf",
+      "adr": "Entscheidungsprotokoll",
+      "connection": "Verbindung",
+      "page": "Aktion",
+      "tip": "Suchtipp",
+      "suggestion": "Filterwert"
+    },
+    "actions": {
+      "open": "Öffnen",
+      "run": "Ausführen",
+      "use": "Verwenden",
+      "reveal": "Im Modell anzeigen",
+      "showConnections": "In Verbindungen anzeigen",
+      "newTab": "In neuem Tab öffnen"
+    },
+    "fields": {
+      "technology": "Technologie",
+      "scope": "Geltungsbereich",
+      "status": "Status",
+      "domain": "Domäne",
+      "tags": "Tags",
+      "appearsIn": "Erscheint in",
+      "connections": "Verbindungen",
+      "from": "Von",
+      "to": "Nach",
+      "level": "Ebene",
+      "contents": "Inhalt",
+      "diagram": "Diagramm",
+      "steps": "Schritte",
+      "id": "ID",
+      "updated": "Aktualisiert",
+      "example": "Beispiel",
+      "query": "Abfrage",
+      "alsoWritten": "Auch geschrieben als"
+    },
+    "values": {
+      "internal": "Intern",
+      "external": "Extern",
+      "live": "In Betrieb",
+      "draft": "Entwurf",
+      "down": "Außer Betrieb",
+      "unstable": "Instabil",
+      "inProgress": "In Bearbeitung",
+      "approved": "Genehmigt",
+      "rejected": "Abgelehnt",
+      "context": "Kontext",
+      "container": "Container",
+      "component": "Komponente"
+    },
+    "counts": {
+      "diagrams_one": "{{count}} Diagramm",
+      "diagrams_other": "{{count}} Diagramme",
+      "steps_one": "{{count}} Schritt",
+      "steps_other": "{{count}} Schritte",
+      "contents": "{{objects}} Objekte · {{connections}} Verbindungen",
+      "in_one": "{{count}} eingehend",
+      "in_other": "{{count}} eingehend",
+      "out_one": "{{count}} ausgehend",
+      "out_other": "{{count}} ausgehend"
+    },
+    "tipMeta": "Suchsyntax",
+    "suggestionMeta": "Wert für {{key}}:",
+    "suggestionHint": "Drücken Sie ↵, um diesen Filter hinzuzufügen, und geben Sie weiter, um die Ergebnisse einzuschränken.",
+    "fix": {
+      "key": "{{key}}:",
+      "keyHint": "„{{typed}}:“ ist kein Filter. Wählen Sie dies, um stattdessen {{key}}: zu verwenden.",
+      "value": "{{key}}:",
+      "valueHint": "„{{value}}“ ist kein {{key}}. Versuchen Sie eine der folgenden Optionen: {{expected}}."
+    },
+    "tips": {
+      "kind": "Nur ein Ergebnistyp: system, app, store, component, actor, group, diagram, flow, adr, connection oder page. kind:object findet alle C4-Objekte; Typen lassen sich abkürzen (kind:sys) oder kombinieren (kind:app,store).",
+      "tag": "Objekte und Verbindungen mit einem Tag. Geben Sie tag: ein, um aus den Tags in dieser Systemlandschaft auszuwählen.",
+      "tech": "Alle Elemente, die eine Technologie verwenden, basierend auf deren Namen: tech:postgres findet PostgreSQL.",
+      "in": "Objekte, Gruppen, Verbindungen und Abläufe auf einem Diagramm, dessen Name übereinstimmt.",
+      "status": "Objekte nach Status (live, draft, down, unstable) oder Entscheidungsaufzeichnungen nach Status (in-progress, approved, rejected).",
+      "phrase": "Anführungszeichen halten Wörter zusammen und in der richtigen Reihenfolge.",
+      "exclude": "Ein führendes Minus entfernt Übereinstimmungen: -legacy blendet alles aus, das legacy erwähnt. NOT legacy bewirkt dasselbe.",
+      "or": "OR (in Großbuchstaben) trifft auf eine der Seiten zu. Ohne OR müssen alle Wörter übereinstimmen.",
+      "has": "Nur Ergebnisse mit Beschreibung, Diagramm, Technologie oder Tag.",
+      "from": "Verbindungen nach Endpunkten. Verwenden Sie from: und to: zusammen, um eine spezifische Verbindung zu finden."
+    },
+    "commands": {
+      "goDiagrams": {
+        "title": "Alle Diagramme",
+        "keywords": "Diagramme Liste durchsuchen Raster",
+        "description": "Durchsuchen Sie alle Diagramme in dieser Systemlandschaft."
+      },
+      "goObjects": {
+        "title": "Modellobjekte",
+        "keywords": "Objekt-Tabelle Modell Inventar",
+        "description": "Die Tabelle aller Objekte im Modell."
+      },
+      "goConnections": {
+        "title": "Modellverbindungen",
+        "keywords": "Verbindungen, Links und Beziehungen zwischen den Objekten",
+        "description": "Die Tabelle aller Verbindungen im Modell."
+      },
+      "goDependencies": {
+        "title": "Abhängigkeiten",
+        "keywords": "Abhängigkeiten, Auswirkungen, Graph, Vor- und Nachgelagertes",
+        "description": "Worauf ein Objekt angewiesen ist und was auf es angewiesen ist."
+      },
+      "goViewer": {
+        "title": "Modellansicht",
+        "keywords": "Übersicht des Betrachters, 3D-Board",
+        "description": "Das gesamte Modell, Ebene für Ebene, ohne Bearbeitung."
+      },
+      "goDecisions": {
+        "title": "Entscheidungsprotokolle",
+        "keywords": "ADR-Entscheidungen und Protokolle",
+        "description": "Ihre Architektur-Entscheidungen"
+      },
+      "goDrafts": {
+        "title": "Entwürfe",
+        "keywords": "Entwürfe, Zweige und Versionen – alles wird zusammengeführt",
+        "description": "Arbeiten, die Sie überprüfen und zusammenführen können"
+      },
+      "newDiagram": {
+        "title": "Diagramm erstellen",
+        "keywords": "Neues Diagramm erstellen – leeres Diagramm",
+        "description": "Ein leeres Diagramm in dieser Systemlandschaft erstellen"
+      },
+      "view3d": {
+        "title": "Zur 3D-Ansicht wechseln",
+        "keywords": "3D-Diagramm",
+        "description": "Dieses Diagramm als 3D-Board anzeigen"
+      },
+      "view2d": {
+        "title": "Zur 2D-Ansicht wechseln",
+        "keywords": "2D-Flachbildschirm",
+        "description": "Dieses Diagramm auf dem 2D-Flachbildschirm anzeigen"
+      },
+      "history": {
+        "title": "Historie öffnen",
+        "keywords": "Rückgängig machen, Versionen wiederherstellen, Zeitreise",
+        "description": "Die Änderungen an dieser Systemlandschaft durchgehen"
+      },
+      "share": {
+        "title": "Diese Ansicht teilen",
+        "keywords": "Link teilen, Exportieren, Einbetten",
+        "description": "Die aktuelle Ansicht teilen oder exportieren"
+      },
+      "themeDark": {
+        "title": "Zum dunklen Modus wechseln",
+        "keywords": "Design Darstellung dunkel Nacht Dunkelmodus",
+        "description": "Das Erscheinungsbild des gesamten Arbeitsbereichs ändern"
+      },
+      "themeLight": {
+        "title": "Zum hellen Modus wechseln",
+        "keywords": "Design Darstellung hell Tag heller Modus",
+        "description": "Das Erscheinungsbild des gesamten Arbeitsbereichs ändern"
+      },
+      "settings": {
+        "title": "Einstellungen öffnen",
+        "keywords": "Einstellungen und Vorlieben",
+        "description": "Einstellungen für Arbeitsbereich, Design und Sprache"
+      }
+    }
+  }
+}

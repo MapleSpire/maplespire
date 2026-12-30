@@ -16,7 +16,7 @@ import { useRef, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState, 
 import { useTranslation } from 'react-i18next'
 import { useDepsChanged } from '../../hooks/useDepsChanged'
 import { useShallow } from 'zustand/shallow'
-import { ZoomIn, ZoomOut, Maximize, Grid2x2, RotateCw, TriangleAlert } from 'lucide-react'
+import { ZoomIn, ZoomOut, Maximize, Grid2x2, Mountain, RotateCw, TriangleAlert } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { CanvasEngine } from '../../canvas/engine/CanvasEngine'
 import { useModelStore, getDiagramIndex } from '../../stores/modelStore'
@@ -28,7 +28,8 @@ import { useUIStore } from '../../stores/uiStore'
 import { leftPanelBeside, rightPanelBeside } from '../../lib/sidePanels'
 import { useAuthStore } from '../../stores/authStore'
 import { commentAuthorshipFor } from '../../lib/comments/authorship'
-import { useSkinStore } from '../../stores/skinStore'
+import { canvasVariant } from '../../themes/registry'
+import { useActiveTheme } from '../../themes/active'
 import { useThemeStore } from '../../stores/themeStore'
 import { useThemeNoticeStore } from '../../stores/themeNoticeStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
@@ -256,6 +257,7 @@ export function CanvasView() {
 
   const allGroups = useModelStore((s) => s.groups)
 
+  const [showScenery, setShowScenery] = useState(true)
   const showGrid = useUIStore((s) => s.showGrid)
   const setZoom = useUIStore((s) => s.setZoom)
   const fitRequestId = useUIStore((s) => s.fitRequestId)
@@ -265,12 +267,15 @@ export function CanvasView() {
   // 2D↔3D morph state: the 3D overlay stays mounted through its exit
   // choreography, and the 2D canvas hides only while fully covered by it.
   // Render-phase adjustments (the React derived-state pattern), not effects.
+  const placesPending = useAutomergeStatus((s) => s.placesPending)
   const [mounted3d, setMounted3d] = useState(canvasViewMode === '3d')
   const [covered3d, setCovered3d] = useState(false)
   if (canvasViewMode === '3d' && !mounted3d) setMounted3d(true)
   // A loading flip unmounts the overlay without its exit choreography — never
-  // leave the 2D canvas hidden with nothing covering it.
-  if (isLoading && covered3d) setCovered3d(false)
+  // leave the 2D canvas hidden with nothing covering it. Shapes without their
+  // places show in 2D: the board frames its camera on what it mounts with.
+  const board3d = mounted3d && !isLoading && !placesPending
+  if (!board3d && covered3d) setCovered3d(false)
   const toolMode = useUIStore((s) => s.toolMode)
   const leftSidebarOpen = useUIStore(leftPanelBeside)
   const rightSidebarOpen = useUIStore(rightPanelBeside)
@@ -324,8 +329,7 @@ export function CanvasView() {
   const flowEditMode = useUIStore((s) => s.flowEditMode)
   // Subscribe to the app theme so the canvas re-resolves its skin variant (and
   // re-renders) the moment the user flips light/dark.
-  const appTheme = useThemeStore((s) => s.resolved)
-  const resolvedSkin = useSkinStore((s) => s.getResolvedSkin(currentDiagram?.skinId, appTheme))
+  const { mode: appTheme, skin: resolvedSkin } = useActiveTheme()
   const nextFlowStep = useUIStore((s) => s.nextFlowStep)
   const prevFlowStep = useUIStore((s) => s.prevFlowStep)
   const setFlowStepIndex = useUIStore((s) => s.setFlowStepIndex)
@@ -889,6 +893,8 @@ export function CanvasView() {
         setExpandMenu({ object: obj, x: menuX, y: menuY })
       },
       onGroupNavigateUp: () => navigateToParentRef.current?.(),
+      onThemeLoading: (skin) => useThemeNoticeStore.getState().beginLoading(skin),
+      onThemeFallback: (skin, reason) => useThemeNoticeStore.getState().setFailedSkin(skin, reason),
       // The room made for an inline expansion was sized with the engine's
       // measurement at the time; re-plan when that measurement changes.
       onWrapperMetricsChanged: () => {
@@ -926,7 +932,9 @@ export function CanvasView() {
       // a different style — e.g. a reloaded 'strands' diagram showed traveling-dot
       // until the user toggled it.
       engine.setConnectionHighlightStyle(diagram.connectionHighlightStyle ?? 'traveling-dot')
-      engine.setConnectionAnimationsEnabled(diagram.connectionAnimationsEnabled ?? true)
+      engine.setConnectionAnimationsEnabled(
+        useUIStore.getState().canvasViewMode !== '3d' && (diagram.connectionAnimationsEnabled ?? true),
+      )
     }
     // Seed data (+ fit-if-first-time-on-this-diagram) through the SAME path the
     // data-sync effect below uses — see syncEngineFromStore's comment for why
@@ -1148,6 +1156,10 @@ export function CanvasView() {
     engineRef.current?.setShowGrid(showGrid)
   }, [showGrid])
 
+  useEffect(() => {
+    engineRef.current?.setShowScenery(showScenery, editorCanvasInsets(leftSidebarOpen, rightSidebarOpen))
+  }, [isLoading, showScenery, currentDiagramId, leftSidebarOpen, rightSidebarOpen])
+
   // Sync zoom from store to engine. A store subscription, not a `zoom` selector:
   // the engine reports its zoom on every wheel tick, and re-rendering this whole
   // view for each one doubled the non-paint main-thread cost of a wheel zoom in
@@ -1219,10 +1231,11 @@ export function CanvasView() {
     engineRef.current?.setConnectionHighlightStyle(connectionHighlightStyle)
   }, [connectionHighlightStyle, currentDiagramId])
 
-  // Sync connection animations enabled
+  // The 2D engine stays mounted during the transition. Suspend its animation
+  // under the WebGL board without changing the diagram's shared preference.
   useEffect(() => {
-    engineRef.current?.setConnectionAnimationsEnabled(connectionAnimationsEnabled)
-  }, [connectionAnimationsEnabled, currentDiagramId])
+    engineRef.current?.setConnectionAnimationsEnabled(canvasViewMode !== '3d' && connectionAnimationsEnabled)
+  }, [canvasViewMode, connectionAnimationsEnabled, currentDiagramId, isLoading])
 
   // Sync readonly mode from the current diagram setting + workspace access
   useEffect(() => {
@@ -1551,6 +1564,7 @@ export function CanvasView() {
       <canvas
         ref={canvasRef}
         data-testid="canvas-2d"
+        dir="ltr"
         className={cn('block w-full h-full', covered3d && 'invisible')}
         style={{ touchAction: 'none', cursor: commentMode ? 'crosshair' : undefined }}
         onClick={(e) => {
@@ -1564,7 +1578,7 @@ export function CanvasView() {
       {/* The WebGL 3D board — overlays the (kept-alive) 2D canvas, which stays
           visible beneath the enter/exit crossfade morph and hides only while
           fully covered. The overlay outlives the mode flip to play its exit. */}
-      {mounted3d && !isLoading && (
+      {board3d && (
         <Canvas3DView
           readonly={isReadonly}
           active={canvasViewMode === '3d'}
@@ -1581,6 +1595,17 @@ export function CanvasView() {
 
       <RemoteCursorOverlay project={projectPresenceCursor} />
       <AutoLayoutNotice diagramId={currentDiagramId} />
+
+      {placesPending && !diagramNotFound && (
+        <div
+          role="status"
+          data-testid="places-pending"
+          className="pointer-events-none absolute left-1/2 top-20 z-30 w-[420px] max-w-[calc(100%-32px)] -translate-x-1/2 rounded-[10px] border border-line bg-surface-100 px-4 py-3 text-center shadow-lg"
+        >
+          <div className="text-[13px] font-semibold text-fg">{t('canvasViewChrome.placesPending.title')}</div>
+          <div className="mt-1 text-[13px] leading-5 text-fg-secondary">{t('canvasViewChrome.placesPending.body')}</div>
+        </div>
+      )}
 
       {/* Non-existent diagram (deleted, or a link from an older/reseeded workspace) — show a clear
           message instead of a silent blank canvas. */}
@@ -1830,6 +1855,7 @@ export function CanvasView() {
 
       {inlineEdit && !isReadonly && (
         <textarea
+          dir="auto"
           autoFocus
           value={connections.find((c) => c.id === inlineEdit.connectionId)?.label || ''}
           onChange={(e) => updateConnection(inlineEdit.connectionId, { label: e.target.value })}
@@ -1890,8 +1916,21 @@ export function CanvasView() {
           <ZoomIn className="h-4 w-4" />
         </button>
         <div className="mx-0.5 h-5 w-px bg-line" />
-        {/* Toggle the background dot grid — visual only (snapping uses gridSize and
-            stays active). Dimmed when the grid is hidden. */}
+        {canvasViewMode !== '3d' && canvasVariant(resolvedSkin)?.art && (
+          <button
+            data-testid="toggle-scenery"
+            onClick={() => setShowScenery((current) => !current)}
+            title={t(showScenery ? 'canvasViewChrome.zoom.hideScenery' : 'canvasViewChrome.zoom.showScenery')}
+            aria-pressed={showScenery}
+            className={cn(
+              'flex h-9 w-9 items-center justify-center rounded-lg hover:bg-surface-50',
+              showScenery ? 'text-fg-secondary' : 'text-fg-subtle'
+            )}
+          >
+            <Mountain className="h-4 w-4" />
+          </button>
+        )}
+        {/* Grid and scenery are independent. Neither changes snapping. */}
         <button
           data-testid="toggle-grid"
           onClick={toggleGrid}

@@ -1,0 +1,58 @@
+{
+  "exportEngine": {
+    "docTitle": "{{landscape}} — resumen del modelo",
+    "scope": {
+      "landscape": "Todo el panorama",
+      "domain": "El dominio «{{name}}»",
+      "object": "El objeto «{{name}}»",
+      "diagram": "El diagrama «{{name}}»",
+      "unknown": "Desconocido"
+    },
+    "meta": {
+      "markdown": "Abarca {{scope}}: {{objects}} objetos, {{connections}} conexiones y {{flows}} flujos. Generado el {{date}} por MapleSpire.",
+      "htmlOrPdf": "Abarca {{scope}}: {{objects}} objetos, {{connections}} conexiones, {{flows}} flujos. Generado el {{date}} por MapleSpire."
+    },
+    "llmsBlurb": "Un modelo de arquitectura C4 de {{landscape}}, que abarca {{scope}}: objetos del modelo, conexiones, flujos y etiquetas.",
+    "sections": {
+      "domains": "Dominios",
+      "modelObjects": "Objetos del modelo",
+      "connections": "Conexiones",
+      "flows": "Flujos",
+      "tags": "Etiquetas"
+    },
+    "flowStep": {
+      "message": "{{from}} → {{to}}: {{title}}",
+      "process": "En {{obj}}: {{title}}"
+    },
+    "describe": {
+      "external": "Externo",
+      "domain": "Dominio: {{name}}",
+      "inside": "Dentro de: {{name}}",
+      "tags": "Etiquetas: {{names}}"
+    },
+    "objectCount": "{{count}} objetos",
+    "legend": {
+      "title": "Leyenda",
+      "external": "Externo",
+      "boundary": "Límite",
+      "group": "Grupo",
+      "connection": "Conexión",
+      "dashedConnection": "Conexión discontinua",
+      "dottedConnection": "Conexión punteada",
+      "crossLevelConnection": "Conexión entre niveles"
+    },
+    "errors": {
+      "noDiagramToExport": "No hay diagrama para exportar",
+      "openADiagramForImage": "Abra un diagrama para exportar una imagen",
+      "no3dView": "Abra la vista 3D antes de exportarla",
+      "couldNotRasteriseLegend": "No se pudo rasterizar la leyenda",
+      "couldNotRasteriseDiagram": "No se pudo rasterizar el diagrama",
+      "modelIncomplete": "No se pudo leer todo el panorama, por lo que esta exportación omitirá los objetos {{objects}} y las conexiones {{connections}} que utilizan sus diagramas. Reconecte o recargue la página e intente nuevamente, o exporte solo el diagrama actual."
+    },
+    "warnings": {
+      "frameConnections_one": "{{count}} extremos de conexión terminan en un marco, lo cual este formato no puede representar, por lo que se omitieron: {{names}}.",
+      "frameConnections_other": "Se omitieron {{count}} conexiones que terminan en un marco porque este formato no las admite: {{names}}.",
+      "missingReferences": "Los objetos {{objects}} y las conexiones {{connections}} referenciados por los diagramas exportados no están en el modelo y se omitieron."
+    }
+  }
+}

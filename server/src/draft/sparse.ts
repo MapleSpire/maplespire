@@ -12,12 +12,15 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { randomUUID } from 'node:crypto'
 import { getHeads, view } from '@automerge/automerge'
 import {
   isValidAutomergeUrl,
   type DocHandle,
   type Repo,
 } from '@automerge/automerge-repo'
+import type { AutomergeResidencyLeases } from '../automergeResidency.js'
+import { changeNoted, withWriteLedger } from '../durableWrites.js'
 import type { SealedRepo } from '../rbac/sealedRepo.js'
 import { gatherRoutes, spreadRoutes } from '../routeFields.js'
 import { claimWorkspaceDocuments } from '../rbac/documentClaims.js'
@@ -329,6 +332,7 @@ export async function ensureSparseDraftDiagram(
   draftId: string,
   diagramId: string,
   parentProjection: Json,
+  residency: AutomergeResidencyLeases | null,
 ): Promise<Json | undefined> {
   const client = await pool.connect()
   // Hoisted so the transaction's catch can retire it: a COMMIT that fails
@@ -428,11 +432,25 @@ export async function ensureSparseDraftDiagram(
     const registryUrl = root?.registryWriteUrl ?? root?.shardUrls?.[0]
     if (!registryUrl) throw new Error('sparse draft registry unavailable')
     const registry = await find<RegistryLike>(repo, registryUrl)
-    registry.change((doc) => {
-      if (!doc.diagrams) doc.diagrams = {}
-      doc.diagrams[diagramId] = diagramMetaFromDoc(diagramId, clone.url, clone.doc()!)
-    })
-    await repo.flush([registry.documentId])
+    // Confirmed, not only flushed: the manifest below must not commit
+    // an entry that went with a registry unloaded since its lookup. No bound,
+    // like the flush it replaces: giving up would not stop the save.
+    // Leased until then: dropped by a stopping projector while the entry waits
+    // behind another save, the registry would fail this opening, save the entry
+    // later, and the next opening's entry could lose to it.
+    const leaseOwner = `sparse-diagram:${randomUUID()}`
+    residency?.acquireTransient(registry, leaseOwner, `${landscapeId}/${draftId}`)
+    try {
+      await withWriteLedger(repo, async (confirm) => {
+        changeNoted(registry, (doc) => {
+          if (!doc.diagrams) doc.diagrams = {}
+          doc.diagrams[diagramId] = diagramMetaFromDoc(diagramId, clone.url, clone.doc()!)
+        })
+        await confirm()
+      }, null)
+    } finally {
+      residency?.relinquish(registry.documentId, leaseOwner)
+    }
 
     const next: SparseDraftManifest = plain(manifest)
     next.diagramBases[diagramId] = {

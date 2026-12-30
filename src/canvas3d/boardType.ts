@@ -67,17 +67,6 @@ export const TITLE_SIZE = 13
 
 const singleLine = (text: string) => text.trim().replace(/\s+/gu, ' ')
 
-export const CONN_LABEL_SIZE_LIT = 13
-export const CONN_LABEL_LINE_HEIGHT = 1.2
-
-/** Match the line spacing of the text mesh and leave 0.2 em above and below. */
-export function connLabelPlate(text: string, size = CONN_LABEL_SIZE_LIT) {
-  const lines = text.split('\n')
-  let widest = 0
-  for (const line of lines) widest = Math.max(widest, inkWidth(line, size))
-  return { w: widest + 14, h: Math.ceil(size * (lines.length * CONN_LABEL_LINE_HEIGHT + 0.4)) }
-}
-
 /** Respect the author's rows and keep long captions within 22 em per row.
  * Unlike a card title, a full connection label can grow vertically. */
 export function boardCaption(text: string, size = 13) {

@@ -22,6 +22,8 @@ import {
   type Repo,
 } from '@automerge/automerge-repo'
 import type { WorkspaceKey } from './readModel/projector.js'
+import { fencedAmong, fencedVerdict } from './readModel/fencedDurability.js'
+import { notStored } from './readModel/fencedForward.js'
 import { requestLateRetiringRevival } from './readModel/modelEpochRetire.js'
 import { storeHeads } from './durableWrites.js'
 
@@ -129,6 +131,15 @@ export interface DurableHeadResult {
    * writing it over another value of the new version — reads this, never the
    * bare `false`. It says nothing of what may still arrive later. */
   missing?: true
+  /** the server took everything this fenced document was sent but these
+   * deletions (`readModel/fencedDurability.ts`). */
+  deletionsLeftAside?: string[]
+  /** … or but the values these diagrams have in it. */
+  diagramsLeftAside?: string[]
+  /** these heads are stored apart from the fenced document. Asked about
+   * the change that made a deletion: nobody but its author has it. Said
+   * whatever else is missing, a conflict or an unfinished forward included. */
+  storedApart?: true
 }
 
 export function parseDurableHeadRequests(value: unknown): DurableHeadRequest[] | null {
@@ -190,6 +201,7 @@ export async function acknowledgeDurableHeads(
   const reaped = await reapedOverlayDocuments(db, workspace, requestedIds)
   const satisfied = new Map<string, DocHandle<unknown>>()
   const missing = new Set<string>()
+  const lacking = new Map<string, DocHandle<unknown>>()
 
   await Promise.all(requested.map(async ({ documentId, heads }) => {
     if (!permitted.has(documentId) || reaped.has(documentId)) return
@@ -200,7 +212,10 @@ export async function acknowledgeDurableHeads(
       const handle = await findLocalDocument(repo, url, read)
       const doc = handle?.doc()
       if (handle && doc && holdsHeads(doc as Doc<unknown>, heads)) satisfied.set(documentId, handle)
-      else if (handle && doc && read.storage) missing.add(documentId)
+      else if (handle && doc) {
+        lacking.set(documentId, handle)
+        if (read.storage) missing.add(documentId)
+      }
     } catch {
       // A document can be registered before its newest changes reach this Repo.
       // The client retries; never acknowledge an incomplete document.
@@ -224,6 +239,41 @@ export async function acknowledgeDurableHeads(
   const statesStartedAt = Date.now()
 
   const epochs = await epochDocumentStates(db, workspace, requestedIds)
+  // a fenced document never takes the write; ask where it went. Never an
+  // epoch source: what forwards those is another path, with its own answer.
+  const leftAside = new Map<string, Pick<DurableHeadResult, 'deletionsLeftAside' | 'diagramsLeftAside' | 'storedApart'>>()
+  const unjudged = (documentId: string, error: unknown) => {
+    // Not known to be safe: « no », and the tab asks again.
+    console.warn('durable-heads: a fenced document could not be judged', documentId, error)
+  }
+  const fenced = await fencedAmong(db, workspace, [...lacking.keys()].filter((id) => !epochs.has(id)))
+    .catch((error) => {
+      for (const id of lacking.keys()) if (!epochs.has(id)) missing.delete(id)
+      unjudged('(all)', error)
+      return new Set<string>()
+    })
+  await Promise.all(requested.map(async ({ documentId, heads }) => {
+    const handle = lacking.get(documentId)
+    if (!handle || !fenced.has(documentId)) return
+    try {
+      const verdict = await fencedVerdict(repo, db, workspace, handle, heads)
+      if (verdict.safe) {
+        stored.add(documentId)
+        missing.delete(documentId)
+        return
+      }
+      const { safe: _safe, ...rest } = verdict
+      leftAside.set(documentId, rest)
+      const absent = await notStored(db, workspace, documentId, heads)
+      if (absent.length === 0) leftAside.set(documentId, { ...rest, storedApart: true })
+      // « Missing » lets a repoint write over the other version: never said of
+      // a write this version received.
+      if (absent.length < heads.length) missing.delete(documentId)
+    } catch (error) {
+      missing.delete(documentId)
+      unjudged(documentId, error)
+    }
+  }))
   const revive: string[] = []
   const results = requested.map(({ documentId, heads }): DurableHeadResult => {
     const handle = satisfied.get(documentId)
@@ -232,7 +282,9 @@ export async function acknowledgeDurableHeads(
     const epoch = epochs.get(documentId)
     // Not an epoch source: the answer is unchanged, and an absent `forwarded`
     // means "nothing to forward" to the client.
-    if (!epoch) return { documentId, durable, ...(missing.has(documentId) ? { missing: true as const } : {}) }
+    if (!epoch) {
+      return { documentId, durable, ...(missing.has(documentId) ? { missing: true as const } : {}), ...leftAside.get(documentId) }
+    }
     if (epoch.state === 'retired') return { documentId, durable: false, forwarded: false, epochRetired: true }
     const forwarded = durable && headsForwarded(handle!.doc() as Doc<unknown>, heads, epoch)
     // A LIVE source whose durable heads the cursor does not cover yet: the

@@ -1,0 +1,200 @@
+{
+  "spotlight": {
+    "ariaLabel": "검색",
+    "placeholder": "다이어그램, 객체, 결정, 액션 등을 검색",
+    "placeholderScoped": "{{scope}} 검색",
+    "clear": "검색어 지우기",
+    "filterResults": "결과 필터링",
+    "emptyHint": "철자를 확인하거나 더 넓은 단어를 시도해 보세요. 검색 팁은 ?를 입력하세요.",
+    "partialNotice": "현재 탭에 로드된 항목만 검색되었습니다. 워크스페이스 전체 검색은 사용할 수 없습니다.",
+    "empty": {
+      "title": "\"{{query}}\" 검색 결과 없음",
+      "scoped": "{{scope}}에 일치하는 항목이 없습니다. 필터를 제거하여 전체를 검색하세요."
+    },
+    "scopes": {
+      "diagrams": "다이어그램",
+      "objects": "객체",
+      "decisions": "결정",
+      "actions": "액션"
+    },
+    "sections": {
+      "top": "최상위 결과",
+      "objects": "모델 객체",
+      "diagrams": "다이어그램",
+      "flows": "흐름",
+      "decisions": "의사결정 기록",
+      "connections": "연결",
+      "actions": "액션",
+      "recent": "최근",
+      "tips": "검색 팁",
+      "suggestions": "제안 사항",
+      "fixes": "의도하신 것은?"
+    },
+    "kinds": {
+      "system": "시스템",
+      "app": "앱",
+      "store": "데이터 저장소",
+      "component": "컴포넌트",
+      "actor": "액터",
+      "group": "그룹",
+      "diagram": "다이어그램",
+      "flow": "흐름",
+      "adr": "의사결정 기록",
+      "connection": "연결",
+      "page": "작업",
+      "tip": "검색 팁",
+      "suggestion": "필터 값"
+    },
+    "actions": {
+      "open": "열기",
+      "run": "실행",
+      "use": "사용",
+      "reveal": "모델에서 표시",
+      "showConnections": "연결에서 표시",
+      "newTab": "새 탭에서 열기"
+    },
+    "fields": {
+      "technology": "기술",
+      "scope": "범위",
+      "status": "상태",
+      "domain": "도메인",
+      "tags": "태그",
+      "appearsIn": "나타나는 곳",
+      "connections": "연결",
+      "from": "출발지",
+      "to": "목적지",
+      "level": "레벨",
+      "contents": "내용",
+      "diagram": "다이어그램",
+      "steps": "단계",
+      "id": "ID",
+      "updated": "업데이트됨",
+      "example": "예시",
+      "query": "쿼리",
+      "alsoWritten": "다른 표현 방식"
+    },
+    "values": {
+      "internal": "내부",
+      "external": "외부",
+      "live": "운영 중",
+      "draft": "초안",
+      "down": "서비스 중단",
+      "unstable": "불안정",
+      "inProgress": "진행 중",
+      "approved": "승인됨",
+      "rejected": "거절됨",
+      "context": "컨텍스트",
+      "container": "컨테이너",
+      "component": "컴포넌트"
+    },
+    "counts": {
+      "diagrams_one": "{{count}}개의 다이어그램",
+      "diagrams_other": "{{count}}개의 다이어그램",
+      "steps_one": "{{count}} 단계",
+      "steps_other": "{{count}} 단계",
+      "contents": "{{objects}} 개체 · {{connections}} 연결",
+      "in_one": "수신 {{count}}개",
+      "in_other": "수신 {{count}}개",
+      "out_one": "발신 {{count}}개",
+      "out_other": "발신 {{count}}개"
+    },
+    "tipMeta": "검색 구문",
+    "suggestionMeta": "{{key}} 의 값:",
+    "suggestionHint": "이 필터를 추가하려면 ↵ 키를 누른 후, 결과를 좁히기 위해 계속 입력하세요.",
+    "fix": {
+      "key": "{{key}}:",
+      "keyHint": "\"{{typed}}:\" 은 필터가 아닙니다. 대신 {{key}} 를 사용하려면 이 항목을 선택하세요.",
+      "value": "{{key}}:",
+      "valueHint": "\"{{value}}\" 는 {{key}} 가 아닙니다. 다음 중 하나를 시도해 보세요: {{expected}}."
+    },
+    "tips": {
+      "kind": "결과 유형을 지정합니다(system, app, store, component, actor, group, diagram, flow, adr, connection, page). kind:object 는 모든 C4 객체를 찾습니다. 유형을 줄여 쓰거나(kind:sys) 조합할 수 있습니다(kind:app,store).",
+      "tag": "태그가 부여된 객체와 연결입니다. tag: 를 입력하면 이 랜드스케이프의 태그에서 선택할 수 있습니다.",
+      "tech": "기술 이름으로 매칭된 모든 객체입니다. tech:postgres 는 PostgreSQL 을 찾습니다.",
+      "in": "이름이 일치하는 다이어그램에 배치된 객체, 그룹, 연결 및 흐름입니다.",
+      "status": "상태별 객체 (live, draft, down, unstable) 또는 결정 기록 (in-progress, approved, rejected) 입니다.",
+      "phrase": "따옴표는 단어들을 묶고 순서를 유지합니다.",
+      "exclude": "-legacy 또는 NOT legacy로 legacy가 포함된 결과를 제외합니다.",
+      "or": "대문자 OR 는 양쪽 중 하나를 매칭합니다. OR 없이 모든 단어가 일치해야 합니다.",
+      "has": "설명, 다이어그램, 기술 또는 태그가 있는 결과만 포함합니다.",
+      "from": "엔드포인트별 연결입니다. from: 과 to: 를 함께 사용하여 특정 연결을 찾습니다."
+    },
+    "commands": {
+      "goDiagrams": {
+        "title": "모든 다이어그램",
+        "keywords": "다이어그램 목록을 그리드 형태로 조회합니다.",
+        "description": "이 랜드스케이프의 모든 다이어그램을 조회합니다."
+      },
+      "goObjects": {
+        "title": "모델 객체",
+        "keywords": "객체 테이블 모델 재고",
+        "description": "모델 내 모든 객체의 목록입니다."
+      },
+      "goConnections": {
+        "title": "모델 연결",
+        "keywords": "연결 링크 관계 테이블",
+        "description": "모델 내 모든 연결의 목록입니다."
+      },
+      "goDependencies": {
+        "title": "종속성",
+        "keywords": "의존성 영향 그래프 상류 하류",
+        "description": "객체가 의존하는 것과 의존하는 객체입니다."
+      },
+      "goViewer": {
+        "title": "모델 뷰어",
+        "keywords": "뷰어 개요 그리드 3D 보드",
+        "description": "수정 없이 레벨별로 전체 모델을 보여줍니다."
+      },
+      "goDecisions": {
+        "title": "의사결정 기록",
+        "keywords": "ADR 결정 기록",
+        "description": "아키텍처 결정 기록입니다."
+      },
+      "goDrafts": {
+        "title": "초안",
+        "keywords": "초안 브랜치 버전 병합",
+        "description": "검토하고 병합할 수 있는 진행 중인 작업입니다."
+      },
+      "newDiagram": {
+        "title": "다이어그램 만들기",
+        "keywords": "새 빈 다이어그램 추가",
+        "description": "이 랜드스케이프에서 빈 다이어그램을 생성합니다."
+      },
+      "view3d": {
+        "title": "3D 보기로 전환",
+        "keywords": "3 차원 보드",
+        "description": "이 다이어그램을 3D 보드로 표시합니다."
+      },
+      "view2d": {
+        "title": "2D 보기로 전환",
+        "keywords": "평면 캔버스 모드",
+        "description": "이 다이어그램을 평면 캔버스에 표시합니다."
+      },
+      "history": {
+        "title": "이력 열기",
+        "keywords": "이력 되돌리기 버전 타임트래블",
+        "description": "이 랜드스케이프의 변경 이력을 되돌아봅니다."
+      },
+      "share": {
+        "title": "현재 보기 공유",
+        "keywords": "링크 공유 내보내기 임베드",
+        "description": "현재 보기를 공유하거나 내보냅니다."
+      },
+      "themeDark": {
+        "title": "어두운 모드로 전환",
+        "keywords": "테마 모양 어둡게 다크 모드 야간",
+        "description": "전체 워크스페이스의 외관을 변경합니다."
+      },
+      "themeLight": {
+        "title": "라이트 모드로 전환",
+        "keywords": "테마 모양 밝게 라이트 모드 주간",
+        "description": "전체 워크스페이스의 외관을 변경합니다."
+      },
+      "settings": {
+        "title": "설정 열기",
+        "keywords": "설정 옵션 선택",
+        "description": "워크스페이스, 외관 및 언어 설정"
+      }
+    }
+  }
+}

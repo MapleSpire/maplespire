@@ -12,86 +12,247 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { defineTheme } from '../../plugins/sdk/contract'
-import { eightBitSkin } from './light'
-import { drawPixelArtRect, drawPixelArtCylinder } from '../../canvas/engine/objectBox'
+import { type Picture, type CardIllustration } from '../illustration'
+import { retro } from './scene'
+import { type Ctx, box, line } from '../ink'
 
-/**
- * Official 8-bit theme. Object box = pixel-art rect. The pixel grid snap and the
- * font floor are cross-cutting (they affect shared content layout, not just the
- * box), so they're declared via `meta.pixelSnap` / `meta.fontMinSize` and applied
- * by the engine.
- */
-const ps = eightBitSkin.renderStyle.pixelSize || 2
-
-export const eightbitTheme = defineTheme({
-  meta: {
-    id: eightBitSkin.id,
-    name: eightBitSkin.name,
-    version: '1.0.0',
-    trust: 'official',
-    pixelSnap: ps,
-    fontMinSize: 8,
-  },
-
-  object: {
-    mode: 'replace',
-    draw(d, args) {
-      const cd = d as unknown as CanvasRenderingContext2D
-      const { geom, fill, stroke, type, state } = args
-      const { x, y, w, h } = geom
-      const objSkin = eightBitSkin.objects[type]
-      const shadowColor = state.external ? objSkin.shadowColorExternal : objSkin.shadowColor
-      if (type === 'store') {
-        drawPixelArtCylinder(cd, x, y, w, h, fill, stroke as string, shadowColor, ps)
-      } else {
-        drawPixelArtRect(cd, x, y, w, h, fill, stroke as string, shadowColor, ps)
+const pixelColors = { web: '#4e95ff', mobile: '#ab7aff', api: '#fd663e', sql: '#31c6a2', worker: '#ffbc3f' }
+const secondary = { web: '#a3d4ff', mobile: '#e7beff', api: '#ffb55f', sql: '#89f3c9', worker: '#ffe58a' }
+function pixelBox(c: Ctx, w: number, h: number, p: number, fill: string | null, stroke: string | null, lw = 3) {
+  c.save()
+  c.lineJoin = 'miter'
+  c.lineCap = 'butt'
+  line(
+    c,
+    [
+      0,
+      2 * p,
+      p,
+      2 * p,
+      p,
+      p,
+      2 * p,
+      p,
+      2 * p,
+      0,
+      w - 2 * p,
+      0,
+      w - 2 * p,
+      p,
+      w - p,
+      p,
+      w - p,
+      2 * p,
+      w,
+      2 * p,
+      w,
+      h - 2 * p,
+      w - p,
+      h - 2 * p,
+      w - p,
+      h - p,
+      w - 2 * p,
+      h - p,
+      w - 2 * p,
+      h,
+      2 * p,
+      h,
+      2 * p,
+      h - p,
+      p,
+      h - p,
+      p,
+      h - 2 * p,
+      0,
+      h - 2 * p,
+      0,
+      2 * p,
+    ],
+    stroke,
+    lw,
+    fill,
+  )
+  c.restore()
+}
+const sprites = {
+  web: [
+    '1111111111111111',
+    '1222222222222221',
+    '1343444444444441',
+    '1111111111111111',
+    '1555555555555521',
+    '1555555555555521',
+    '1555335555444521',
+    '1553333554444521',
+    '1533333344444521',
+    '1533333444444521',
+    '1555555555555521',
+    '1222222222222221',
+    '1111111111111111',
+  ],
+  mobile: [
+    ' 11111111 ',
+    '1555115551',
+    '1511111151',
+    '1513223151',
+    '1513223151',
+    '1513333151',
+    '1513333151',
+    '1513413151',
+    '1513413151',
+    '1513333151',
+    '1513333151',
+    '1511111151',
+    '1555555551',
+    '1222112221',
+    ' 11111111 ',
+  ],
+  api: [
+    '         11       ',
+    '         11       ',
+    '   11   112  11   ',
+    '  112   11   211  ',
+    ' 112    11    211 ',
+    '112    112     211',
+    '211    11      112',
+    ' 211   11     112 ',
+    '  211 112    112  ',
+    '   22 11     22   ',
+    '      11          ',
+    '     112          ',
+  ],
+  sql: [
+    '   11111111   ',
+    ' 115555555511 ',
+    '15555555555551',
+    '13355555555331',
+    '12211111111221',
+    '12223333334421',
+    '12222222222221',
+    '11122222222111',
+    '12211111111221',
+    '12223333334421',
+    '12222222222221',
+    ' 112222222211 ',
+    '   11111111   ',
+  ],
+  worker: [
+    '      1111      ',
+    '    11555511    ',
+    '  115555555511  ',
+    '1155555555555511',
+    '1222555555553331',
+    ' 11222555533311 ',
+    '12 1122223311 31',
+    '1222211111133331',
+    ' 11222222333311 ',
+    '12 1122223311 31',
+    '1222211111133331',
+    ' 11222222333311 ',
+    '   1122223311   ',
+    '     111111     ',
+  ],
+}
+function sprite(c: Ctx, id: Picture, x: number, y: number, s: number, colors: string[]) {
+  const lines = sprites[id],
+    u = s / 16
+  c.save()
+  c.translate(x - (u * lines[0].length) / 2, y - (u * lines.length) / 2)
+  for (let j = 0; j < lines.length; j++)
+    for (let i = 0; i < lines[j].length; i++) {
+      const v = Number(lines[j][i])
+      if (v) {
+        c.fillStyle = colors[v - 1]
+        c.fillRect(i * u, j * u, u + 0.24, u + 0.24)
       }
-      d.lineWidth = 1
-      d.shadowColor = 'transparent'
-    },
+    }
+  c.restore()
+}
+
+export const artwork: CardIllustration = {
+  light: {
+    bg: '#a6e4ff',
+    grid: '#94d0e7',
+    line: '#28224e',
+    label: '#28224e',
+    paper: '#fffddd',
+    group: '#242243',
+    accent: '#9d3008',
+    signal: '#ffda42',
   },
-
-  // Group box (8-bit): pixel border with stepped bevel corners. Parent-wrapper
-  // groups fill at full alpha; standard groups use the configured fill/stroke
-  // alphas. No double-stroke and no selection glow (the engine skips glow for
-  // pixel-snap themes). `fill`/`stroke` are engine-resolved.
-  group: {
-    mode: 'replace',
-    draw(d, args) {
-      const cd = d as unknown as CanvasRenderingContext2D
-      const { x, y, w, h } = args.geom
-      const { fill, stroke, fillAlpha, strokeAlpha, strokeWidth, isParentWrapper } = args
-      // Pixel border thickness in whole pixel-blocks; honors a user width.
-      const borderW = ps * (strokeWidth ? Math.max(1, Math.round(strokeWidth)) : 2)
-      const cornerGap = borderW
-
-      if (isParentWrapper) {
-        cd.fillStyle = fill
-        cd.fillRect(x, y, w, h)
-        cd.fillStyle = stroke
-      } else {
-        // Background fill (skipped when the group is transparent), then the
-        // pixel border. Alphas are engine-resolved so per-group opacity wins.
-        if (fillAlpha > 0) {
-          cd.globalAlpha = fillAlpha
-          cd.fillStyle = fill
-          cd.fillRect(x, y, w, h)
-        }
-        cd.globalAlpha = strokeAlpha
-        cd.fillStyle = stroke
-      }
-
-      // Border segments
-      cd.fillRect(x + cornerGap, y, w - cornerGap * 2, borderW)
-      cd.fillRect(x + cornerGap, y + h - borderW, w - cornerGap * 2, borderW)
-      cd.fillRect(x, y + cornerGap, borderW, h - cornerGap * 2)
-      cd.fillRect(x + w - borderW, y + cornerGap, borderW, h - cornerGap * 2)
-      // Stepped corner fills
-      cd.fillRect(x + cornerGap - ps, y + cornerGap - ps, ps, ps)
-      cd.fillRect(x + w - cornerGap, y + cornerGap - ps, ps, ps)
-      cd.fillRect(x + cornerGap - ps, y + h - cornerGap, ps, ps)
-      cd.fillRect(x + w - cornerGap, y + h - cornerGap, ps, ps)
-    },
+  dark: {
+    bg: '#171947',
+    grid: '#33326b',
+    line: '#fff794',
+    label: '#fff794',
+    paper: '#242049',
+    group: '#e9ebff',
+    accent: '#ffb15c',
+    signal: '#ffda42',
   },
-})
+  title: '"Jersey 10", monospace',
+  titleSize: 30,
+  groupSize: 19,
+  radius: 3,
+  expandInset: { right: 32, top: 19 }, // beside the square corner stud
+  scene: retro,
+  pixel: true,
+  face(id, dark) {
+    const hot = id === 'api'
+    return {
+      text: hot || !dark ? '#201939' : '#fff9e6',
+      sub: hot ? '#201939' : dark ? '#dddcff' : '#413762',
+      accent: dark ? '#fff384' : '#502076',
+    }
+  },
+  icon(c, id, x, y, s, dark) {
+    // The code glyph consists of strokes alone. Keep it visible off its orange card.
+    const pen = id === 'api' && dark ? '#fff384' : '#201939'
+    sprite(c, id, x, y, s, [pen, pixelColors[id], '#3b53a2', '#ffd364', secondary[id]])
+  },
+  plate(c, id, w, h, dark) {
+    const key = id === 'actor' || id === 'system' || id === 'component' ? 'web' : id
+    const hot = key === 'api',
+      pen = '#201939',
+      main = pixelColors[key],
+      light = secondary[key]
+    const fill = hot ? main : dark ? '#39316a' : '#fff9e6'
+    c.save()
+    c.translate(4, 6)
+    pixelBox(c, w, h, 5, pen, pen, 4)
+    c.restore()
+    pixelBox(c, w, h, 5, main, pen, 4)
+    c.save()
+    c.translate(6, 6)
+    pixelBox(c, w - 12, h - 12, 3, fill, pen, 2)
+    c.restore()
+    c.save()
+    c.lineCap = 'butt'
+    line(c, [10, 4, w - 10, 4], light, 3)
+    line(c, [10, h - 4, w - 10, h - 4], pen + '55', 3)
+    // Keep the lower corners clear for wide localized type and technology badges.
+    for (const x of [17, w - 22]) box(c, x, 17, 5, 5, 0, hot ? '#ffeca2' : main)
+    c.restore()
+  },
+  group(c, a, dark, p) {
+    const { w, h } = a.geom
+    const stroke = a.state.selected ? p.accent : a.customColors ? a.stroke : p.group
+    const fill =
+      a.fillAlpha === 0
+        ? null
+        : a.customColors
+          ? a.fill
+          : a.isParentWrapper
+            ? p.paper
+            : dark
+              ? '#26265be0'
+              : '#eefaffc7'
+    const width = (a.strokeWidth || 3.4) + (a.state.selected ? 1 : 0)
+    c.globalAlpha = a.fillAlpha
+    const edge = a.customColors || a.state.selected ? stroke : '#242243'
+    pixelBox(c, w, h, 5, fill, null)
+    c.globalAlpha = 1
+    pixelBox(c, w, h, 5, null, edge, width)
+    for (const x of [13, w - 20]) box(c, x, h - 18, 7, 7, 0, dark ? '#9191db' : '#4e78ad')
+  },
+}

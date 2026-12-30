@@ -73,10 +73,10 @@
         "groupName": "Nom du groupe",
         "tagName": "Nom du Tag",
         "color": "Couleur",
-        "reorderGroup": "RÃ©ordonner {{value}}",
-        "reorderTag": "RÃ©ordonner {{value}}",
-        "reorderHint": "Glisser, ou utiliser les flÃ¨ches Gauche et Droite",
-        "reorderFailed": "Impossible dâ€™enregistrer le nouvel ordre"
+        "reorderGroup": "Réordonner {{value}}",
+        "reorderTag": "Réordonner {{value}}",
+        "reorderHint": "Faites glisser l’élément ou utilisez les flèches gauche et droite",
+        "reorderFailed": "Impossible d’enregistrer le nouvel ordre"
       },
       "sync": {
         "connecting": "Connexion…",

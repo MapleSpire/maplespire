@@ -1,0 +1,48 @@
+{
+  "view3d": {
+    "showcase": {
+      "toggle": "Automatische Umlaufbahn (pausiert bei Interaktion)"
+    },
+    "webglFallback": {
+      "title": "3D-Ansicht nicht verfügbar",
+      "body": "Ihr Browser konnte WebGL nicht starten, das für die perspektivische Ansicht erforderlich ist. Der 2D-Flachbildschirm funktioniert weiterhin normal.",
+      "backTo2d": "Zurück zum 2D-Flachbildschirm"
+    },
+    "decor": {
+      "button": "Dekorieren",
+      "title": "Szenendekoration",
+      "pack": {
+        "auto": "Automatisch",
+        "none": "Keine",
+        "maquette-people": "Menschenmodelle",
+        "datacenter": "Datenzentrum",
+        "greenery": "Grünflächen",
+        "canadiana": "Kanadische Kultur"
+      },
+      "density": {
+        "sparse": "Spärlich",
+        "normal": "Normal",
+        "rich": "Reichhaltig"
+      },
+      "shuffle": "Anordnung der Elemente mischen",
+      "densityLabel": "Dichte",
+      "boardLabel": "Schale",
+      "board": {
+        "default": "Automatisch",
+        "paper-grid": "Gitterpapier",
+        "wood": "Holz",
+        "museum": "Museum-weiß",
+        "clay": "Ton"
+      },
+      "bgLabel": "Hintergrund",
+      "bg": {
+        "default": "Automatisch",
+        "sky": "Himmel",
+        "workbench": "Arbeitsplatz",
+        "city": "Stadt",
+        "studio": "Studio",
+        "void": "Leere"
+      }
+    }
+  }
+}

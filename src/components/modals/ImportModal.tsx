@@ -16,7 +16,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { trackRunningWork } from '../../lib/version/runningWork'
 import { useDepsChanged } from '../../hooks/useDepsChanged'
 import { X, FileInput, AlertTriangle, CheckCircle2, Layers, Sparkles, Upload } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useModelStore } from '../../stores/modelStore'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
@@ -42,6 +42,10 @@ import { ServerImportProgress } from './ServerImportProgress'
 
 /** Where a JSON-export import lands. */
 type ImportTarget = 'current' | 'new' | 'draft'
+
+function sourceLabel(t: TFunction, source: ImportSource) {
+  return source.id === 'json' ? t('modalsCore.import.sources.json.label') : source.label
+}
 
 // Soft-tinted DS badges (semantic tag tones, theme-aware) rather than hardcoded
 // cold hex + white text — the levels read by their L1/L2/L3 label, calmly.
@@ -224,7 +228,10 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
       return
     }
     unsubscribe = useModelStore.subscribe((state) => {
-      if (state.diagrams.some((d) => d.id === serverEntryId)) land()
+      // A remote projection notifies subscribers synchronously. Navigation
+      // inside it bypasses the bridge's diagram-open handler. Let it finish
+      // first; land rechecks membership and ignores a closed modal.
+      if (state.diagrams.some((d) => d.id === serverEntryId)) queueMicrotask(land)
     })
     pending.timer = setTimeout(land, 15_000)
     return () => {
@@ -570,7 +577,7 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
                       setError(null)
                     }}
                     className={cn(
-                      'relative text-left px-3 py-2.5 rounded-lg border transition-colors',
+                      'relative text-start px-3 py-2.5 rounded-lg border transition-colors',
                       disabled
                         ? 'border-line bg-surface-50 opacity-60 cursor-not-allowed'
                         : selected
@@ -578,9 +585,9 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
                           : 'border-line hover:border-line-strong bg-surface-100',
                     )}
                   >
-                    <div className="text-[13px] font-medium text-fg">{s.label}</div>
+                    <div className="text-[13px] font-medium text-fg"><bdi>{sourceLabel(t, s)}</bdi></div>
                     {disabled && (
-                      <span className="absolute top-1.5 right-1.5 text-[10px] font-semibold text-fg-subtle uppercase">
+                      <span className="block text-[10px] font-semibold text-fg-subtle uppercase">
                         {t('modalsCore.import.soonBadge')}
                       </span>
                     )}
@@ -589,7 +596,9 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
               })}
             </div>
             {source?.description && (
-              <p className="mt-2 text-[12px] text-fg-muted">{source.description}</p>
+              <p className="mt-2 text-[12px] text-fg-muted">
+                {t(`modalsCore.import.sources.${source.id}.description`, { defaultValue: source.description })}
+              </p>
             )}
           </div>
 
@@ -598,7 +607,7 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
             <div>
               <div className="flex items-center justify-between mb-2">
                 <div className="text-[11px] font-semibold text-fg-subtle uppercase tracking-wide">
-                  {t('modalsCore.import.pasteLabel', { label: source.label })}
+                  {t('modalsCore.import.pasteLabel', { label: sourceLabel(t, source) })}
                 </div>
                 <div className="flex items-center gap-3">
                   <input
@@ -634,6 +643,7 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
               </div>
               <textarea
                 data-testid="import-textarea"
+                dir="ltr"
                 value={text}
                 onChange={(e) => {
                   setText(e.target.value)
@@ -644,7 +654,11 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
                 placeholder={source.placeholder}
                 className="w-full h-56 px-3 py-2.5 text-[12px] font-mono leading-relaxed text-fg bg-surface-50 border border-line rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent placeholder:text-fg-subtle"
               />
-              {source.hint && <p className="mt-1.5 text-[11px] text-fg-subtle">{source.hint}</p>}
+              {source.hint && (
+                <p className="mt-1.5 text-[11px] text-fg-subtle">
+                  {t(`modalsCore.import.sources.${source.id}.hint`, { defaultValue: source.hint })}
+                </p>
+              )}
             </div>
           )}
 
@@ -679,16 +693,19 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
               <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-success-bg border border-success">
                 <CheckCircle2 className="w-4 h-4 text-success-text shrink-0" />
                 <div className="text-[12px] text-success-text">
-                  {t('modalsCore.import.parsedPrefix')}{' '}
-                  <strong>{result.stats.objects}</strong> {t('modalsCore.import.parsedObjects')}{' '}
-                  <strong>{result.stats.connections}</strong> {t('modalsCore.import.parsedConnections')}{' '}
-                  <strong>{result.stats.groups}</strong> {t('modalsCore.import.parsedGroups')}{' '}
-                  <strong>{result.stats.diagrams}</strong>{' '}
-                  {t('modalsCore.import.parsedDiagramsSuffix', {
-                    level1: result.stats.byLevel.context,
-                    level2: result.stats.byLevel.container,
-                    level3: result.stats.byLevel.component,
-                  })}
+                  <Trans
+                    i18nKey="modalsCore.import.parsedSummary"
+                    values={{
+                      objects: result.stats.objects,
+                      connections: result.stats.connections,
+                      groups: result.stats.groups,
+                      diagrams: result.stats.diagrams,
+                      level1: result.stats.byLevel.context,
+                      level2: result.stats.byLevel.container,
+                      level3: result.stats.byLevel.component,
+                    }}
+                    components={{ total: <strong />, levels: <bdi dir="ltr" /> }}
+                  />
                 </div>
               </div>
 
@@ -796,19 +813,21 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
 
                   {target === 'current' && mergePreview && (
                     <p data-testid="import-merge-preview" className="mt-2 text-[12px] text-fg-secondary">
-                      {t('modalsCore.import.mergePreviewWillCreate')}{' '}
-                      <strong>{mergePreview.newObjects}</strong> {t('modalsCore.import.mergePreviewObjects')}
+                      <Trans
+                        i18nKey="modalsCore.import.mergePreviewSummary"
+                        values={{
+                          objects: mergePreview.newObjects,
+                          connections: mergePreview.newConnections,
+                          diagrams: mergePreview.diagrams,
+                        }}
+                        components={{ total: <strong /> }}
+                      />
                       {mergePreview.existingObjects > 0 && (
                         <>
                           {' '}
                           {t('modalsCore.import.mergePreviewReuseNote', { count: mergePreview.existingObjects })}
                         </>
                       )}
-                      , <strong>{mergePreview.newConnections}</strong> {t('modalsCore.import.mergePreviewConnections')}{' '}
-                      <strong>{mergePreview.diagrams}</strong>{' '}
-                      {t('modalsCore.import.mergePreviewNewDiagram', {
-                        plural: mergePreview.diagrams === 1 ? '' : 's',
-                      })}
                     </p>
                   )}
 
@@ -919,10 +938,7 @@ export function ImportModal({ open, onClose }: ImportModalProps) {
                     : target === 'draft'
                       ? t('modalsCore.import.createDraftAndImport')
                       : t('modalsCore.import.importIntoLandscape')
-                  : t('modalsCore.import.generateDiagrams', {
-                      count: result.stats.diagrams,
-                      plural: result.stats.diagrams === 1 ? '' : 's',
-                    })}
+                  : t('modalsCore.import.generateDiagrams', { count: result.stats.diagrams })}
             </button>
           )}
         </div>

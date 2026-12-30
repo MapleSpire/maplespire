@@ -332,9 +332,36 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
     const ws = await workspace(storageRepo())
     const log = logLines()
     const latest = new Map<string, string>([['b', 'B']])
-    const projector = projectorFleet(ws, 2)
-    await projector.start()
+    // ModelMeta can already be acknowledged while the projector is still
+    // checking the product it sampled. Hold just that first lookup across
+    // the real detach. The old projector must not observe the ensuing clear.
+    let unblock!: () => void
+    const held = new Promise<void>((resolve) => { unblock = resolve })
+    let paused: string | undefined
+    const pool = new Proxy(db.pool, {
+      get(target, property) {
+        if (property === 'query') {
+          return async (sql: string, values: unknown[]) => {
+            const result = await target.query(sql, values)
+            if (!paused && typeof sql === 'string' && /SELECT source_document_ids\s+FROM read_model_ordinary_chain_folds/.test(sql)) {
+              paused = String(values[3])
+              await held
+            }
+            return result
+          }
+        }
+        const value = Reflect.get(target, property, target)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    const projector = projectorFleet(ws, 2, { pool })
+    const release = projector.fleet.release
+    projector.fleet.release = (...args) => {
+      release(...args)
+      unblock()
+    }
     try {
+      await projector.start()
       await fillAndRotate(ws, 'h0', latest)
       await fillAndRotate(ws, 'h1', latest)
       // Witness: a fold ran and its product holds entities.
@@ -347,11 +374,13 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
       await acknowledged()
 
       // Compaction #1: the product is listed, so it is folded and cleared.
+      expect(await until(() => paused, Boolean)).toBe(product)
       const replaced = docId(currentHead(ws))
       const first = await compactOnceAcknowledged(deps(ws, projector.fleet))
       expect(first.result.skippedReason).toBeUndefined()
       expect(first.result.objectsFolded).toBeGreaterThan(0)
       expect(first.reattach).toBe('reattached')
+      expect(log.events('read_model.ordinary_fold_product_changed')).toEqual([])
       // The head the compaction replaced has a row (it is retired, like any):
       // read now, asserted after compaction #2 (whose refusal is the defect).
       const replacedRow = await readOrdinaryHeadRetirement(db.pool, WS, 'object', replaced)
@@ -415,6 +444,7 @@ suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real stor
       expect(await roSnapshot()).toEqual(live)
       expect(await degradedSince()).toBeNull()
     } finally {
+      unblock()
       projector.stop()
       log.restore()
     }

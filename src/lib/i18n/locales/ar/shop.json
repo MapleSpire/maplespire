@@ -1,0 +1,69 @@
+{
+  "shop": {
+    "communityCard": {
+      "renderingPreview": "جاري عرض معاينة…",
+      "previewUnavailable": "معاينة غير متاحة",
+      "badge": "المجتمع",
+      "update": "تحديث",
+      "reportTitle": "الإبلاغ عن هذا السمة",
+      "byAuthor": "بواسطة {{author}}",
+      "theCommunity": "المجتمع",
+      "removeTitle": "إزالة هذا السمة"
+    },
+    "communityGallery": {
+      "title": "المعرض",
+      "publishSample": "نشر عينة",
+      "createTheme": "إنشاء سمة",
+      "publishedSample": "تم نشر \"Blueprint\" في المعرض.",
+      "confirmReport": "الإبلاغ عن \"{{name}}\" للمراجعة؟",
+      "reportedNotice": "تم الإبلاغ عن \"{{name}}\". شكرًا لإشارتك.",
+      "installRefused": "لم يتم تثبيت \"{{name}}\": بيانات ستمته غير صالحة.",
+      "installNotKept": "\"{{name}}\" مثبت حتى إعادة تحميل الصفحة؛ لم يستطع المتصفح تخزينه.",
+      "loadingGallery": "جاري تحميل المعرض…",
+      "serverOffline": "خادم المعرض غير متصل.",
+      "startItWith": "ابدأ به الآن",
+      "noThemesYet": "لم يتم نشر أي سمات بعد – جرب \"نشر عينة\".",
+      "install": "تثبيت",
+      "installWithPrice": "تثبيت · {{price}}",
+      "needsNewerApp": "يتطلب تطبيقًا أحدث",
+      "updateToVersion": "التحديث إلى الإصدار v{{version}}",
+      "installed": "تم التثبيت",
+      "needCurrency": "يحتاج إلى {{price}} V-Bux"
+    },
+    "modal": {
+      "title": "متجر السمات",
+      "subtitle": "تظهر سمات جديدة كل يومين",
+      "addCurrencyTitle": "إضافة 1000 V-Bux",
+      "addCurrencyShort": "+1k",
+      "tabShop": "المتجر",
+      "tabCommunity": "المجتمع ({{count}})",
+      "tabCollection": "المجموعة ({{count}})",
+      "featured": "المفضلة",
+      "daily": "يومي",
+      "yourCommunityThemes": "سمات مجتمعك",
+      "noCommunityThemesYet": "لا توجد سمات مثبتة بعد – تصفح المعرض أدناه. تعمل سمات المجتمع في بيئة معزولة بالكامل.",
+      "equipped": "قيد الاستخدام",
+      "equip": "تطبيق",
+      "yourSkins": "سماتي",
+      "confirmRemove": "إزالة \"{{name}}\" من هذا المتصفح؟ ستظهر السمات الافتراضية في المخططات التي تستخدمه. يمكنك إعادة تثبيته مجانًا طالما أنه في المعرض."
+    },
+    "skinCard": {
+      "equipped": "قيد الاستخدام",
+      "equip": "تطبيق"
+    },
+    "themeEditor": {
+      "title": "إنشاء سمة",
+      "subtitle": "يعمل في بيئة معزولة. عدّل الكود وراقب تحديث المعاينة.",
+      "name": "الاسم",
+      "author": "المؤلف",
+      "priceVBux": "السعر (V-Bux)",
+      "backdrop": "الخلفية",
+      "livePreview": "معاينة مباشرة",
+      "previewAlt": "معاينة",
+      "compiling": "جارٍ التجميع…",
+      "publishesAs": "النشر باسم",
+      "see": "عرض",
+      "publishToGallery": "النشر في المعرض"
+    }
+  }
+}

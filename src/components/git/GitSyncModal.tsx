@@ -125,7 +125,7 @@ function GitSync({ workspace }: { workspace: WorkspaceRef }) {
                 >
                   <span className="min-w-0">
                     <span className="block truncate font-mono text-[12px] text-fg">{one.root}</span>
-                    <span className="block truncate text-[11px] text-fg-subtle">{one.workspace}/{one.repository} · {one.branch}</span>
+                    <span dir="ltr" className="block truncate text-[11px] text-fg-subtle">{one.workspace}/{one.repository} · {one.branch}</span>
                   </span>
                   <StatusBadge link={one} />
                 </button>

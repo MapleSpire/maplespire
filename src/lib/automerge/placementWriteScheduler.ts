@@ -56,7 +56,10 @@ export class PlacementWriteScheduler {
 
   request(kind: WriteKind = 'normal'): void {
     const now = Date.now()
-    if (this.pendingSince === null) this.pendingSince = now
+    // The clock may have been set back since either: a write does not wait for
+    // it to catch up.
+    this.pendingSince = Math.min(this.pendingSince ?? now, now)
+    if (this.lastFlushAt !== null) this.lastFlushAt = Math.min(this.lastFlushAt, now)
 
     let dueAt: number
     if (kind === 'normal') {

@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { useEffect, useRef, useState, type MutableRefObject } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type MutableRefObject } from 'react'
 import { CanvasEngine, type CanvasViewportInsets } from '../canvas/engine/CanvasEngine'
 import { useSkinStore } from '../stores/skinStore'
 import { useThemeStore } from '../stores/themeStore'
@@ -125,21 +125,12 @@ function Viewer3DOverlay({
   }, [onRendererReady, sharedSceneRef])
 
   const appTheme = useThemeStore((s) => s.resolved)
-
-  useEffect(() => {
-    if (ready) sceneRef.current?.setResolvedTheme(appTheme)
-  }, [appTheme, ready])
+  const readMode = useEffectEvent(() => appTheme)
 
   // Data + skin + camera follow props (3D-resolved placement: 3D ?? 2D).
   useEffect(() => {
     const scene = sceneRef.current
     if (!ready || !scene) return
-    scene.setSkin(skin)
-    scene.setTheme3d(themeFor3d(skin))
-    scene.setConnectionHighlightStyle(sd.connectionHighlightStyle ?? 'traveling-dot')
-    scene.setConnectionAnimationsEnabled(sd.connectionAnimationsEnabled ?? true)
-    // the shared link shows the dressed board (no controls in the viewer)
-    scene.setSceneDecor(resolveSceneDecor(sd))
     const { filteredObjects, filteredConnections, filteredGroups } = filterAndMergeDiagramData(
       sd,
       snapshot.model.objects,
@@ -147,9 +138,19 @@ function Viewer3DOverlay({
       snapshot.model.groups,
       '3d'
     )
-    scene.setData(filteredObjects, filteredConnections, filteredGroups)
+    scene.batch(() => {
+      scene.setSkin(skin, themeFor3d(skin), readMode())
+      scene.setConnectionHighlightStyle(sd.connectionHighlightStyle ?? 'traveling-dot')
+      scene.setConnectionAnimationsEnabled(sd.connectionAnimationsEnabled ?? true)
+      scene.setSceneDecor(resolveSceneDecor(sd))
+      scene.setData(filteredObjects, filteredConnections, filteredGroups)
+    })
     scene.frame(true)
   }, [ready, sd, snapshot, skin])
+  // A mode change with the same skin should leave the camera alone.
+  useEffect(() => {
+    if (ready) sceneRef.current?.setResolvedTheme(appTheme)
+  }, [appTheme, ready])
   useEffect(() => {
     if (ready && sceneRef.current && sceneRef.current.getPreset() !== cameraPreset) {
       sceneRef.current.setCameraPreset(cameraPreset)
@@ -171,7 +172,7 @@ function Viewer3DOverlay({
 
   return (
     <div ref={wrapRef} data-testid="viewer-canvas-3d" className="absolute inset-0 z-[5]">
-      <canvas ref={canvasRef} className="block h-full w-full" style={{ touchAction: 'none' }} />
+      <canvas ref={canvasRef} dir="ltr" className="block h-full w-full" style={{ touchAction: 'none' }} />
     </div>
   )
 }
@@ -319,7 +320,7 @@ export function ViewerCanvas({
 
   return (
     <div data-testid="viewer-canvas-2d" className="relative h-full w-full overflow-hidden bg-app">
-      <canvas ref={canvasRef} className={view === '3d' ? 'invisible block h-full w-full' : 'block h-full w-full'} />
+      <canvas ref={canvasRef} dir="ltr" className={view === '3d' ? 'invisible block h-full w-full' : 'block h-full w-full'} />
       {view === '3d' && sd && resolvedSkin && (
         <Viewer3DOverlay
           sd={sd}

@@ -21,18 +21,17 @@ import { confirmAction } from '../../lib/confirm'
 import { useModelStore, getDiagramIndex } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 import { leftPanelBeside, rightPanelBeside } from '../../lib/sidePanels'
-import { useSkinStore } from '../../stores/skinStore'
-import { useThemeStore } from '../../stores/themeStore'
 import { filterAndMergeDiagramData } from '../../lib/viewLayouts'
 import { parentLookup } from '../../lib/diagrams/objectScope'
 import { hasRoutes3d } from '../../lib/diagrams/lowerRouting'
-import { resolveTheme3d, themeFor3d } from '../../plugins/theme3d'
+import { initializeSceneTheme, useSceneTheme } from '../../themes/useSceneTheme'
 import { resolveSceneDecor } from '../../canvas3d/decor/decorSpec'
 import { DecorPopover } from './DecorPopover'
 import { CameraControls } from './CameraControls'
 import { bindScenePreferences } from './scenePreferences'
 import { WebglFallback } from './WebglFallback'
 import { measureCanvasSafeInsets } from './canvasSafeArea'
+import { editorCanvasInsets } from './canvasViewportControls'
 import './skyView.css'
 import type { Scene3D } from '../../canvas3d'
 import { undoHistory } from '../../lib/history/undoHistory'
@@ -157,9 +156,6 @@ export function Canvas3DView({
   const rightSidebarOpen = useUIStore(rightPanelBeside)
   const setCanvasViewMode = useUIStore((s) => s.setCanvasViewMode)
 
-  const appTheme = useThemeStore((s) => s.resolved)
-  const resolvedSkin = useSkinStore((s) => s.getResolvedSkin(currentDiagram?.skinId, appTheme))
-
   const isReadonly = readonlyProp || (currentDiagram?.readonly ?? false)
 
   // Push the 3D-resolved composition (3D ?? 2D per shape/connection) into the scene.
@@ -264,15 +260,9 @@ export function Canvas3DView({
     function configure(target: Scene3D): void {
       target.batch(() => {
         unbindPreferences = bindScenePreferences(target)
-        target.setResolvedTheme(useThemeStore.getState().resolved)
         target.setReadonly(isReadonly)
         target.setSize(wrap!.clientWidth, wrap!.clientHeight)
-        const skin = useSkinStore.getState().getResolvedSkin(
-          useModelStore.getState().getCurrentDiagram()?.skinId,
-          useThemeStore.getState().resolved,
-        )
-        target.setSkin(skin)
-        target.setTheme3d(themeFor3d(skin))
+        initializeSceneTheme(target)
         const diag = useModelStore.getState().getCurrentDiagram()
         target.setConnectionHighlightStyle(diag?.connectionHighlightStyle ?? 'traveling-dot')
         target.setConnectionAnimationsEnabled(diag?.connectionAnimationsEnabled ?? true)
@@ -281,6 +271,7 @@ export function Canvas3DView({
         target.setActiveTagGroup(useUIStore.getState().activeTagGroupId)
         {
           const ui = useUIStore.getState()
+          target.setLandscapeInsets(editorCanvasInsets(leftPanelBeside(ui), rightPanelBeside(ui)))
           target.setTagInteractions(ui.hoveredTagId, ui.pinnedTagIds, ui.focusedTagId, ui.hiddenTagIds)
           for (const kind of ['technology', 'status', 'teams'] as const) {
             const interaction = ui.managedPerspectiveInteractions[kind]
@@ -401,21 +392,10 @@ export function Canvas3DView({
   useEffect(() => {
     if (ready) syncData()
   }, [ready, syncData, objects, connections, groups, currentDiagram?.layouts, currentDiagram?.layouts3d, currentDiagram?.lowerRouting])
+  useSceneTheme(sceneRef, ready)
   useEffect(() => {
-    if (ready && resolvedSkin) {
-      sceneRef.current?.setSkin(resolvedSkin)
-      // Community skins run their 3D hooks in the sandbox worker: specs land
-      // async, onUpdate re-pushes the same source so the rebuild hits the cache.
-      const resolved = resolveTheme3d(resolvedSkin, () => {
-        sceneRef.current?.setTheme3d(resolved.source)
-      })
-      sceneRef.current?.setTheme3d(resolved.source)
-      return () => resolved.dispose()
-    }
-  }, [ready, resolvedSkin])
-  useEffect(() => {
-    if (ready) sceneRef.current?.setResolvedTheme(appTheme)
-  }, [appTheme, ready])
+    if (ready) sceneRef.current?.setLandscapeInsets(editorCanvasInsets(leftSidebarOpen, rightSidebarOpen))
+  }, [ready, leftSidebarOpen, rightSidebarOpen])
   useEffect(() => {
     if (ready) sceneRef.current?.setSelection(selectedItems.map((s) => s.id))
   }, [ready, selectedItems])
@@ -513,6 +493,7 @@ export function Canvas3DView({
     >
       <canvas
         ref={canvasRef}
+        dir="ltr"
         className={cn(
           'block h-full w-full transition-opacity duration-150 motion-reduce:transition-none',
           faded ? 'opacity-0' : 'opacity-100'

@@ -1,0 +1,47 @@
+{
+  "dataViewsA": {
+    "connectionsTable": {
+      "columnName": "Name",
+      "columnSender": "Absender",
+      "columnReceiver": "Empfänger",
+      "columnDiagrams": "In Diagrammen",
+      "columnFlows": "In Flüssen",
+      "unnamedConnection": "Unbenannte Verbindung"
+    },
+    "connectionsView": {
+      "domain": "Domäne",
+      "noDomains": "Keine Domains in diesem Modell.",
+      "searchPlaceholder": "Suchverbindungen",
+      "totalConnections": "Gesamtzahl der Verbindungen"
+    },
+    "dependenciesView": {
+      "domain": "Domäne",
+      "noDomains": "Keine Domains in diesem Modell.",
+      "searchPlaceholder": "Suchkriterien für Abhängigkeiten",
+      "incoming": "Eingangssignale",
+      "outgoing": "Ausgangssignale",
+      "incomingCount": "Eingegangen · {{count}}",
+      "outgoingCount": "Ausgehende · {{count}}",
+      "emptyTitle": "Wählen Sie ein Objekt aus, auf das Sie sich konzentrieren möchten",
+      "emptyBody": "Klicken Sie auf ein beliebiges Objekt oder eine Gruppe, um deren Abhängigkeiten zu analysieren",
+      "goToDiagram": "Oder gehen Sie zu einem Diagramm",
+      "selectConnection": "Wählen Sie eine Verbindung aus",
+      "noPeers": "Keine Abhängigkeiten",
+      "showAll": "Zeigen aller {{count}}",
+      "directCount_one": "{{count}} direkte Verbindungen",
+      "directCount_other": "{{count}} direkte Verbindungen",
+      "lowerCount_one": "{{count}} niedrigere Ebene-Verbindungen",
+      "lowerCount_other": "{{count}} Verbindungen auf untergeordneter Ebene",
+      "unknown": "Unbekannt",
+      "group": "Gruppe",
+      "more": "+{{count}} mehr",
+      "refineWithSearch": "Sortieren mit Suchfunktion"
+    },
+    "focusPicker": {
+      "selectObject": "Auswahl des Objekts…",
+      "objectOfFocus": "Fokussiertes Objekt",
+      "searchPlaceholder": "Objekte suchen",
+      "noMatches": "Keine Übereinstimmungen gefunden"
+    }
+  }
+}

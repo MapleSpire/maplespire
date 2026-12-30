@@ -305,8 +305,11 @@ function RemoveMemberModal({
       title={t('admin.members.removeMemberTitle')}
       description={
         <>
-          {t('admin.members.removeMemberDescriptionPrefix')} <span className="font-medium text-fg">{member.email}</span>{' '}
-          {t('admin.members.removeMemberDescriptionSuffix')}
+          <Trans
+            i18nKey="admin.members.removeMemberDescription"
+            values={{ email: member.email }}
+            components={{ member: <bdi className="font-medium text-fg" /> }}
+          />
         </>
       }
       expected={member.email}

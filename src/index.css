@@ -2,6 +2,20 @@
 @import "./fonts.css";
 
 @font-face {
+  font-family: 'Caveat';
+  src: url('/fonts/Caveat-latin-700.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Jersey 10';
+  src: url('@fontsource/jersey-10/files/jersey-10-latin-400-normal.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
   font-family: 'Refinery';
   src: url('/fonts/Refinery-25SemiBold.woff2') format('woff2');
   font-weight: 600;
@@ -762,7 +776,10 @@ select:not([multiple]):not([size]):not(.appearance-none) {
   background-repeat: no-repeat;
   background-position: right 8px center;
   background-size: 14px 14px;
-  padding-right: 28px;
+  padding-inline-end: 28px;
+}
+select:dir(rtl):not([multiple]):not([size]):not(.appearance-none) {
+  background-position: left 8px center;
 }
 
 /*

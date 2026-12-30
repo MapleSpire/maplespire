@@ -871,6 +871,8 @@ test('every alert rule BEHAVES — the rules run against fixture series', async 
     'ReadModelCompactionReattachPending', 'ReadModelCompactionReattachOutage',
     'ReadModelCompactionReattachNoRoot', 'ReadModelCompactionReattachSlotStarving',
     'ReadModelCompactionReattachStuck',
+    // compaction passes that storage does not confirm.
+    'ReadModelCompactionUnconfirmed',
     // An epoch hop that loops without the S7 proof.
     'EpochHopStalled',
     // The roll row itself, stuck before S7.

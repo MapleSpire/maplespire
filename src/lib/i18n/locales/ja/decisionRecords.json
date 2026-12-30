@@ -1,0 +1,80 @@
+{
+  "decisionRecords": {
+    "status": {
+      "inProgress": "進行中",
+      "approved": "承認済み",
+      "rejected": "拒否済み"
+    },
+    "list": {
+      "windowLimit": "2,000 件のレコードを読み込みました。検索条件を絞り込んで続行してください。",
+      "empty": "決定記録が見つかりません",
+      "ariaLabel": "意思決定記録"
+    },
+    "detail": {
+      "selectPrompt": "詳細を表示するには、決定記録を選択してください",
+      "titlePlaceholder": "決定記録のタイトル",
+      "summaryPlaceholder": "決定内容の簡単な要約…",
+      "noSummary": "要約は提供されていません",
+      "status": "ステータス",
+      "related": "関連項目",
+      "edit": "編集",
+      "noContent": "内容は提供されていません",
+      "delete": "削除",
+      "deleteConfirmTitle": "この決定記録を削除しますか？",
+      "deleteConfirmBody": "\"{{title}}\"はこのランドスケープから削除されます。承認された記録は削除できませんので、取り消すには状態を「拒否」に設定してください。"
+    },
+    "relatedLinks": {
+      "type": {
+        "url": "リンクする",
+        "adr": "意思決定記録",
+        "diagram": "ダイアグラム",
+        "draft": "下書き"
+      },
+      "removeLink": "リンクを削除する",
+      "addItem": "関連項目を追加する",
+      "typeLabel": "種類",
+      "urlLabel": "URL",
+      "selectLabel": "選択する",
+      "choose": "選ぶ…",
+      "labelLabel": "ラベル",
+      "displayNamePlaceholder": "表示名",
+      "add": "追加",
+      "deletedTarget": "対象が削除されました – このリンクは無効になりました",
+      "unsupportedType": "このリンクタイプは、このバージョンではサポートされていません",
+      "invalidUrl": "有効なウェブアドレスではありません",
+      "untitled": "タイトルのないリンク"
+    },
+    "editor": {
+      "preview": "プレビュー",
+      "markdown": "Markdown",
+      "done": "完了",
+      "markdownPlaceholder": "## 背景\n\nこの決定に至った背景や課題を説明してください…\n\n## 決定\n\n決定した内容を明確に記述してください…",
+      "tool": {
+        "heading": "見出し",
+        "bold": "太字",
+        "italic": "斜体",
+        "bulletedList": "項目リスト",
+        "quote": "引用文",
+        "link": "リンクする",
+        "linkPlaceholder": "リンク",
+        "code": "コード",
+        "codePlaceholder": "コーディング"
+      }
+    },
+    "timeline": {
+      "noHistory": "履歴なし"
+    },
+    "view": {
+      "newRecordTitle": "新しい決定記録",
+      "defaultAuthor": "自分",
+      "panelTitle": "意思決定記録",
+      "author": "作成者",
+      "updated": "更新済み",
+      "timeline": "タイムライン",
+      "searchPlaceholder": "検索記録",
+      "newRecord": "新規記録",
+      "aiAssist": "AIアシスタンス",
+      "records": "記録一覧"
+    }
+  }
+}

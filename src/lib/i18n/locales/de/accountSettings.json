@@ -1,0 +1,35 @@
+{
+  "accountSettings": {
+    "email": "E-Mail",
+    "firstName": "Vorname",
+    "lastName": "Nachname",
+    "profileSaved": "Profil gespeichert",
+    "saving": "Wird gespeichert…",
+    "apiTokens": {
+      "title": "API-Tokens",
+      "description": "Bearer-Tokens für KI-Agenten. Verbinden Sie Claude Code und weitere Tools mit dem MCP-Server unter",
+      "copyNowWarning": "Kopieren Sie das Token jetzt. Es wird nicht erneut angezeigt.",
+      "copyToken": "Token kopieren",
+      "copied": "Kopiert.",
+      "namePlaceholder": "Token-Name (z. B. claude-code-laptop)",
+      "creating": "Wird erstellt…",
+      "create": "Erstellen",
+      "createdOn": "{{prefix}} · Erstellt am {{date}}",
+      "lastUsedOn": " · Zuletzt verwendet am {{date}}",
+      "neverUsed": " · Noch nie verwendet",
+      "revokeToken": "Token widerrufen",
+      "noTokensYet": "Noch keine Tokens vorhanden."
+    },
+    "newOrg": {
+      "description": "Die neue Organisation erhält eine eigene Systemlandschaft mit einem leeren Diagramm. Sie übernehmen die Administration.",
+      "name": "Name",
+      "creating": "Wird erstellt…",
+      "create": "Organisation erstellen"
+    },
+    "errors": {
+      "loadTokens": "Tokens konnten nicht geladen werden",
+      "createToken": "Token konnte nicht erstellt werden",
+      "revokeToken": "Token konnte nicht widerrufen werden"
+    }
+  }
+}

@@ -12,7 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Users, ArrowUp, Flag, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -37,39 +37,49 @@ interface CommunityCardProps {
   onRemove?: () => void
 }
 
-// Cache rendered thumbnails by theme id so re-opening the shop doesn't re-spawn
-// a worker each time.
+// Installed and gallery cards may display two revisions of the same id.
 const thumbCache = new Map<string, string>()
+const MAX_THUMBNAILS = 48
 
 export function CommunityCard({ plugin, baseBg, author, primaryLabel, primaryDisabled = false, onPrimary, updateAvailable = false, onUpdate, onReport, onRemove }: CommunityCardProps) {
   const { t } = useTranslation()
-  const [dataUrl, setDataUrl] = useState<string | null>(thumbCache.get(plugin.meta.id) ?? null)
-  const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>(
-    thumbCache.has(plugin.meta.id) ? 'ready' : 'loading',
-  )
-  const offscreenRef = useRef<HTMLCanvasElement | null>(null)
+  const { id, version } = plugin.meta
+  const code = plugin.code ?? ''
+  const key = useMemo(() => JSON.stringify([id, version, baseBg, code]), [id, version, baseBg, code])
+  const [result, setResult] = useState<{ key: string; url: string | null } | null>(null)
+  const dataUrl = result?.key === key ? result.url : thumbCache.get(key)
+  const status = dataUrl === undefined ? 'loading' : dataUrl === null ? 'failed' : 'ready'
 
   useEffect(() => {
-    if (thumbCache.has(plugin.meta.id)) return
+    if (status !== 'loading') return
     let cancelled = false
-    const W = 260
-    const H = Math.round(W / 1.7)
-    renderThemeThumbnail(plugin.code ?? '', W, H, baseBg).then((bitmap) => {
-      if (cancelled) return
-      if (!bitmap) { setStatus('failed'); return }
-      const canvas = offscreenRef.current ?? document.createElement('canvas')
-      offscreenRef.current = canvas
-      canvas.width = bitmap.width
-      canvas.height = bitmap.height
-      canvas.getContext('2d')?.drawImage(bitmap, 0, 0)
-      bitmap.close()
-      const url = canvas.toDataURL()
-      thumbCache.set(plugin.meta.id, url)
-      setDataUrl(url)
-      setStatus('ready')
+    const width = 260
+    renderThemeThumbnail(code, width, Math.round(width / 1.7), baseBg).then((bitmap) => {
+      if (!bitmap) {
+        if (!cancelled) setResult({ key, url: null })
+        return
+      }
+      try {
+        if (cancelled) return
+        const canvas = document.createElement('canvas')
+        canvas.width = bitmap.width
+        canvas.height = bitmap.height
+        canvas.getContext('2d')?.drawImage(bitmap, 0, 0)
+        const url = canvas.toDataURL()
+        thumbCache.set(key, url)
+        if (thumbCache.size > MAX_THUMBNAILS) {
+          const oldest = thumbCache.keys().next().value
+          if (oldest !== undefined) thumbCache.delete(oldest)
+        }
+        setResult({ key, url })
+      } finally {
+        bitmap.close()
+      }
+    }).catch(() => {
+      if (!cancelled) setResult({ key, url: null })
     })
     return () => { cancelled = true }
-  }, [plugin, baseBg])
+  }, [key, code, baseBg, status])
 
   return (
     <motion.div
@@ -100,6 +110,7 @@ export function CommunityCard({ plugin, baseBg, author, primaryLabel, primaryDis
         <div className="absolute top-2 right-2 flex items-center gap-1.5">
           {updateAvailable && onUpdate && (
             <button
+              data-testid={`community-update-${plugin.meta.id}`}
               onClick={onUpdate}
               className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide flex items-center gap-1 bg-warning/25 text-warning-text border border-warning/50 hover:bg-warning/40 transition-colors"
             >

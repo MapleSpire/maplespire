@@ -74,7 +74,7 @@ import {
 } from './workspaceBinding'
 import { installRepointAnnouncementHandler, type RepointAnnouncement } from './repointAnnouncement'
 import { pinAliasRoute } from './networkRoute'
-import { applyCollectionReconcile, planCollectionReconcile, reconcile, reconcileIsNoop, reconcileKey } from './reconcile'
+import { applyCollectionReconcile, planCollectionReconcile, reconcile, reconcileIsNoop, reconcileKey, schemaOfKey } from './reconcile'
 import { clearedOverlayEditsToRestore, mergeStoredRescues, rescuePatch, storeForm, type StoredOverlayRescue } from './overlayClearRescue'
 import { ResidentPendingWrites } from './residentPendingWrites'
 import { createResidentDebtDriver, type ResidentDebtAttempt, type ResidentDebtDriver, type ResidentDebtDriverState } from './residentDebtDriver'
@@ -104,7 +104,7 @@ import { isServerReadModelEnabled } from '../modelQuery/tierFlag'
 import { setWorkspaceSummaryActive } from '../modelQuery/summaryTier'
 import { fetchDurabilityWitness, serverConnection, serverModelQuery, serverObject } from '../modelQuery/server'
 import type { DocumentView, EntityLedger } from './entityIntentLedger'
-import type { Output } from './entityIntentRecords'
+import type { ActRecord, Output } from './entityIntentRecords'
 import { planLedgerReplay, type EntityDocuments } from './entityLedgerReplay'
 import { changedFields, type LedgerSet } from './entityLedgerSet'
 import { isIndexReady } from '../modelQuery/offlineIndex'
@@ -149,6 +149,9 @@ import {
   DURABLE_HEAD_LEDGER_KEY,
   OVERLAY_RESCUES_KEY,
   OWED_DIAGRAM_DOC_EDITS_KEY,
+  FENCED_REGISTRY_DECISIONS_KEY,
+  mergeRegistryDecisions,
+  type RegistryDecisions,
   moveDurabilityJournals,
 } from './durabilityJournalMove'
 import { withWorkspaceParams } from '../modelQuery/workspaceParams'
@@ -205,6 +208,7 @@ import {
   setEpochCapabilityListener,
   setDefaultVersionListener,
   withChangeMessage,
+  type DurableHeadAcknowledgement,
 } from './durableSync'
 import { installEpochOverrides, publishRepointRows, refreshOverrides } from './epochOverridesController'
 import { isReapplyMessage } from './epochOverrides'
@@ -222,8 +226,14 @@ import {
   pendingPlacementIntents,
   persistPlacementIntents,
   persistPlacementIntentsNow,
+  forgetSeenPlaces,
+  keepSeenPlacesOf,
+  noteSeenPlaces,
+  seenPlace,
+  type PlacedShape,
   type PlacementIntentSnapshot,
 } from './placementIntents'
+import { copiedLocalActors, noteLocalActor } from './memberJournalCopy'
 import {
   diagramMemberIntents,
   hydrateDiagramMemberIntents,
@@ -234,13 +244,15 @@ import {
   noteLastGestures,
   persistDiagramMemberIntents,
   persistDiagramMemberIntentsNow,
+  withCopiedGestures,
   type DiagramMemberIntent,
+  type LeftPlace,
   type MemberGesture,
   type MemberLayout,
   type MemberList,
 } from './diagramMemberIntents'
-import { copyReference, firstChangeOf, holdsGesture, membersOf, needsSourceDocument, type DiagramMembers } from './diagramMemberHistory'
-import { planMemberReplay, type MemberReplayPlan } from './diagramMemberReplay'
+import { copyReference, firstChangeOf, holdsGesture, membersOf, needsSourceDocument, placeStamp, placesGiven, type DiagramMembers, type PlaceLayer } from './diagramMemberHistory'
+import { placedSince, planMemberReplay, type MemberReplayPlan, type PlaceInDocument } from './diagramMemberReplay'
 import { isLowerConnectionId, lowerRoutingFields } from '../diagrams/lowerRouting'
 import { forgetRenderedLowers, noteRenderedLowers } from '../diagrams/renderedLowers'
 import { DiagramCollectionCapture, planDiagramCollectionAck } from './diagramCollectionCapture'
@@ -294,8 +306,9 @@ import {
   carryBaselineOf,
   replayBaselineOf,
 } from './entityIntents'
+import { deleteChanges, deleteVerdict, type DeleteChange, type DeleteVerdict } from './fencedDeleteChange'
 import { incidentOfObjects, joinIncident, joinResidentIncident, provenIncident, provenIncidentMap, readSeenConnections } from './heldDeleteIncident'
-import { advanceEditBase, planFieldScopedWrite, rebaseDirtyOverRemote, SupersededValues } from './dirtyFieldRebase'
+import { advanceEditBase, mergeCollection, planFieldScopedWrite, rebaseDirtyOverRemote, SupersededValues } from './dirtyFieldRebase'
 import { recordRepointOverrides, rowsFromFindings } from './repointOverrides'
 import { syncedHandle } from './repoCompat'
 import { SmallCollectionCapture, planSmallCollectionAck } from './smallCollectionCapture'
@@ -361,7 +374,7 @@ import type {
   DecisionRecord,
 } from '../../types'
 import { appendMetaUrl, modelShardReadOrder, readMetaUrl, readMetaUrls, withMetaUrlView, writeMetaUrls } from './modelMetaUrls'
-import { mergeStoredOwedEdits, OwedDiagramDocEdits, type StoredOwedEdits } from './owedDiagramDocEdits'
+import { mergeStoredOwedEdits, OwedDiagramDocEdits, type OwedScalar, type StoredOwedEdits } from './owedDiagramDocEdits'
 /**
  * The bridge between the Zustand model store (which the canvas/UI read & write)
  * and the Automerge documents (the system of record + real-time sync).
@@ -402,6 +415,9 @@ let rootHandle: DocHandle<RootDoc> | null = null
 let modelHandle: DocHandle<ModelDoc> | null = null
 let activeDiagramId: string | null = null
 let activeDiagramHandle: DocHandle<DiagramDoc> | null = null
+// A diagram id can recur on a second visit or in another version.
+// Invalidate pending reads on every detach, including stopBridge().
+let diagramOpenSequence = 0
 const activeDiagramHandleListeners = new Set<(handle: DocHandle<DiagramDoc> | null) => void>()
 let storeUnsub: (() => void) | null = null
 let rootChangeHandler: (() => void) | null = null
@@ -1073,7 +1089,15 @@ async function carryRepointedWork(booted: string, hydrated: Promise<void>, epoch
     // this; the drains take the late ones (both self-guard on the session).
     if (placementDiagrams.length > 0) {
       void drainOffActivePlacementIntents()
-      if (activeDiagramId && placementDiagrams.includes(activeDiagramId)) scheduleWrite('placement')
+      if (activeDiagramId && placementDiagrams.includes(activeDiagramId)) {
+        // they are back after the document came, and were not compared.
+        if (activeDiagramHandle) leavePlacesGivenSince(activeDiagramId, activeDiagramHandle)
+        // And drawn: the projection of the opening did not have them.
+        const { diagrams, groups, connections } = useModelStore.getState()
+        const drawn = pendingPlacementIntents.overlayProjection(workspaceKey, activeDiagramId, { diagrams, groups, connections })
+        withRemote(() => useModelStore.setState(drawn))
+        scheduleWrite('placement')
+      }
     }
   } catch (error) {
     console.warn('[repoint] carrying the unconfirmed work failed', error)
@@ -1101,6 +1125,9 @@ const REHOME_MAX_LOADED = 32
 const REHOME_MAX_DOCUMENTS = 8
 const REHOME_MAX_ENTRIES = 400
 
+/** who last set a field of a registry entry, and when (ms). */
+interface RegistryFieldAuthor { own: boolean; at: number; counter: number; actor: string }
+
 /**
  * The registry keys THIS browser still owes the server in a registry
  * document, read from its CHANGES, never from its merged state: a stale local
@@ -1124,7 +1151,7 @@ export function ownRegistryKeys(
   doc: unknown,
   writers: ReadonlySet<string>,
   since: readonly string[] | null | undefined,
-): { created: Set<string>; edited: Set<string>; deleted: Set<string> } | null {
+): { created: Set<string>; edited: Set<string>; deleted: Set<string>; fields: Map<string, Map<string, RegistryFieldAuthor>> } | null {
   // An UNKNOWN base (an entry an older build persisted, before `since`
   // existed — milestone C): every change of the entry's writers
   // is attributed to the pending work, the milestone B rule. Returning null
@@ -1149,9 +1176,13 @@ export function ownRegistryKeys(
   // Any object created inside an entry (the entry map, its lists and maps)
   // → that entry's key, so a nested edit at any depth is attributed.
   const entryKey = new Map<string, string>()
+  // The last writer of each field of an entry, by Automerge's own order.
+  const entryMaps = new Map<string, string>()
+  const fieldOf = new Map<string, { id: string; field: string }>()
+  const fields = new Map<string, Map<string, RegistryFieldAuthor>>()
   for (const raw of getAllChanges(doc as never)) {
     const change = decodeChange(raw) as unknown as {
-      actor: string; startOp: number; hash: string
+      actor: string; startOp: number; hash: string; time?: number
       ops: Array<{ action: string; obj: string; key?: string | null }>
     }
     const own = writers.has(change.actor) && (owed === null || owed.has(change.hash))
@@ -1159,7 +1190,7 @@ export function ownRegistryKeys(
       const opId = `${change.startOp + index}@${change.actor}`
       if (op.obj === '_root' && op.key === 'diagrams' && op.action === 'makeMap') diagramsMaps.add(opId)
       if (diagramsMaps.has(op.obj) && typeof op.key === 'string') {
-        if (op.action.startsWith('make')) entryKey.set(opId, op.key)
+        if (op.action.startsWith('make')) { entryKey.set(opId, op.key); entryMaps.set(opId, op.key) }
         if (!own) return
         // The LAST owed action on the key decides (changes come in causal
         // order): a deletion then a re-creation (an undo) is a creation.
@@ -1175,11 +1206,24 @@ export function ownRegistryKeys(
       const key = entryKey.get(op.obj)
       if (!key) return
       if (op.action.startsWith('make')) entryKey.set(opId, key)
+      const entry = entryMaps.get(op.obj)
+      const place = entry !== undefined && typeof op.key === 'string' ? { id: entry, field: op.key } : fieldOf.get(op.obj)
+      if (place) {
+        if (op.action.startsWith('make')) fieldOf.set(opId, place)
+        const byField = fields.get(place.id) ?? new Map<string, RegistryFieldAuthor>()
+        fields.set(place.id, byField)
+        const last = byField.get(place.field)
+        const [counter, at] = [change.startOp + index, (change.time ?? 0) * 1000]
+        // An edit INSIDE a text counts for whoever made it, whoever set the text.
+        if (entry === undefined ? own : !last || counter > last.counter || (counter === last.counter && change.actor > last.actor)) {
+          byField.set(place.field, { own, at, counter, actor: change.actor })
+        }
+      }
       if (own) edited.add(key)
     })
   }
   for (const key of edited) if (created.has(key) || deleted.has(key)) edited.delete(key)
-  return { created, edited, deleted }
+  return { created, edited, deleted, fields }
 }
 
 /**
@@ -1243,6 +1287,7 @@ async function rehomeFencedRegistryEntries(epoch: number): Promise<void> {
       if (!own) continue
       let complete = own.deleted.size === 0
       const adopted: DiagramMeta[] = []
+      const served = new Set<string>()
       /** Ids that must be IN an inbox, flushed, before the ledger lets go (M4). */
       const mustLand: string[] = []
       for (const id of [...own.created, ...own.edited].sort()) {
@@ -1254,10 +1299,10 @@ async function rehomeFencedRegistryEntries(epoch: number): Promise<void> {
         if (summaryLocalDiagramIds.has(id)) { mustLand.push(id); continue }
         if (asked >= REHOME_MAX_ENTRIES) { complete = false; break }
         asked += 1
-        let served: DiagramBootstrap | undefined
+        let answer: DiagramBootstrap | undefined
         let failed = false
         try {
-          served = await fetchDiagramMeta(id)
+          answer = await fetchDiagramMeta(id)
         } catch {
           failed = true
         }
@@ -1267,13 +1312,15 @@ async function rehomeFencedRegistryEntries(epoch: number): Promise<void> {
         if (own.created.has(id)) {
           // A creation the server serves reached it (an earlier re-homing
           // folded it): re-expressed. One it does not serve is adopted.
-          if (!served) {
+          if (!answer) {
             adopted.push({ ...(meta as DiagramMeta), id })
             mustLand.push(id)
           }
-        } else if (served) {
-          // An own edit of a diagram the server serves: not re-expressed here
-          // (an honest "saving").
+        } else if (answer) {
+          // An own edit of a diagram the server serves: its name goes to its
+          // DiagramDoc below, and this document waits for the server's word.
+          served.add(id)
+          docUrlById.set(id, answer.meta.docUrl)
           complete = false
         }
         // An own edit of an entry the server does not serve: another writer
@@ -1281,6 +1328,23 @@ async function rehomeFencedRegistryEntries(epoch: number): Promise<void> {
         // edit against a deletion of the key) — nothing to re-home.
       }
       if (epoch !== durableAckEpoch || !started || !registrySummaryOnly) return
+      // a rename made before the promotion, by a tab closed since.
+      const unconfirmed = unconfirmedRegistryEdits(handle)
+      let decided: RegistryDecisions | null | undefined
+      if (unconfirmed?.edits.length) decided = await durabilityKvStore().get<RegistryDecisions>(FENCED_REGISTRY_DECISIONS_KEY).catch((error: unknown) => {
+        console.warn('[bridge] the names given since the promotion could not be read; the older ones wait', error)
+        return null
+      })
+      if (epoch !== durableAckEpoch || !started) return
+      for (const { id, field, value, from, at } of decided === null ? [] : unconfirmed?.edits ?? []) {
+        if (!served.has(id)) continue
+        registryNamesCarried.add(id)
+        if ((decided?.[id]?.[field] ?? 0) < at) owedDiagramDocEdits.owe(id, field, value, from, at)
+      }
+      if (owedDiagramDocEdits.size > 0) {
+        schedulePersistOwedDiagramDocEdits()
+        armOwedDrainRetry()
+      }
       if (adopted.length) {
         withRemote(() => {
           const state = useModelStore.getState()
@@ -1632,6 +1696,18 @@ async function releaseConfirmedSentIntents(): Promise<void> {
   }
 }
 
+/** every deletion the server left aside was undone here: the entity is
+ * on screen, and nothing still asks to delete it. Never for a diagram: no
+ * journal records its deletion in a classic tab, so none proves nothing. */
+function deletionsTakenBack(ids: readonly string[] | undefined): boolean {
+  if (!ids?.length) return false
+  const { objects, connections } = useModelStore.getState()
+  const shown = new Set([...objects, ...connections].map(({ id }) => id))
+  const ledgers = entityLedgers()
+  return entityIntentsHydrated && ids.every((id) => shown.has(id)
+    && !(['object', 'connection'] as const).some((kind) => ledgers.ledger(kind, id)?.deletion() !== undefined))
+}
+
 async function runDurableAcknowledgement(): Promise<void> {
   if (durableAckInFlight) {
     durableAckFollowUp = true
@@ -1657,7 +1733,9 @@ async function runDurableAcknowledgement(): Promise<void> {
     await repo.flush(sent.map(({ documentId }) => documentId))
     const acknowledged = await acknowledgeDurableDocumentHeads(sent)
     if (epoch !== durableAckEpoch) return
-    durableHeads.acknowledge(sent, acknowledged)
+    noteDeletesAnswered(acknowledged)
+    durableHeads.acknowledge(sent, acknowledged.map((answer) => (
+      !answer.durable && leftAsideSettled(answer) ? { ...answer, durable: true } : answer)))
     // The epoch an abandoned hop left the tab on is retired now — hop at once
     // (the retired path exports).
     if (epochHopAbandonedUrl !== null && heldEpochRetiredIn(acknowledged)) resumeAbandonedEpochHop()
@@ -1807,14 +1885,24 @@ let owedPersistence: Promise<void> = Promise.resolve()
  * of the entry it retired (a stored one with a newer edit time, another
  * tab's, stays). Never this memory written over the key (`silent-failures.md`:
  * a mirror written from memory before memory has read it deletes it). */
+/** `rememberRegistryDecisions`, persisted with the owed edits. */
+let registryDecisionsToPersist: RegistryDecisions = {}
+
 function persistOwedDiagramDocEdits(): void {
   if (owedPersistTimer) {
     clearTimeout(owedPersistTimer)
     owedPersistTimer = null
   }
   const { upserts, removals } = owedDiagramDocEdits.takePersistence()
-  if (Object.keys(upserts).length === 0 && removals.length === 0) return
+  const decisions = registryDecisionsToPersist
+  registryDecisionsToPersist = {}
   const store = durableLedgerStore ?? durabilityKvStore()
+  if (Object.keys(decisions).length > 0) {
+    owedPersistence = owedPersistence.catch(() => undefined)
+      .then(() => store.update<RegistryDecisions>(FENCED_REGISTRY_DECISIONS_KEY, (stored) => mergeRegistryDecisions(stored, decisions)))
+      .catch((error) => { console.warn('[bridge] the names given since the promotion could not be persisted', error) })
+  }
+  if (Object.keys(upserts).length === 0 && removals.length === 0) return
   owedPersistence = owedPersistence.catch(() => undefined).then(async () => {
     await store.update<StoredOwedEdits>(OWED_DIAGRAM_DOC_EDITS_KEY, (stored) => mergeStoredOwedEdits(stored, upserts, removals))
   }).catch((error) => { console.warn('[bridge] owed diagram edits could not be persisted', error) })
@@ -1955,7 +2043,8 @@ function stopOwedDiagramDocEdits(): void {
 function drainOwedDiagramDocEdits(): void {
   // Only under a summary registry (a debt read back on a workspace demoted
   // since writes nothing), and never while the hop holds the writes.
-  if (!registrySummaryOnly || writesPausedByHop) return
+  // or once the registry of a classic tab is fenced.
+  if ((!registrySummaryOnly && !workspaceContractStale) || writesPausedByHop) return
   const expiredBefore = Date.now() - OWED_DIAGRAM_DOC_EDIT_MAX_AGE_MS
   for (const id of owedDiagramDocEdits.ids()) {
     if (id === activeDiagramId && activeDiagramHandle) {
@@ -1973,7 +2062,10 @@ function drainOwedDiagramDocEdits(): void {
     }
     // A debt this browser could not place for a week (its diagram never
     // located again) is given up, as the overlay rescues are.
-    if (owedDiagramDocEdits.dropOlderThan(id, expiredBefore)) schedulePersistOwedDiagramDocEdits()
+    if (owedDiagramDocEdits.dropOlderThan(id, expiredBefore)) {
+      registryNamesCarried.delete(id)
+      schedulePersistOwedDiagramDocEdits()
+    }
     if (!owedDiagramDocEdits.has(id)) continue
     const url = docUrlById.get(id)
     if (!url || resolvingOwedDiagramDocs.has(id) || !isValidAutomergeUrl(url)) continue
@@ -2433,6 +2525,24 @@ const shardIndexByConnectionId = new Map<string, number>()
 const residentPendingWrites = new ResidentPendingWrites()
 
 /** The entity as the document it is routed to holds it (any shard otherwise). */
+/** the same, as the server last confirmed these documents: null, it is
+ * in none of them; undefined, it cannot be told. */
+function confirmedInShards(collection: 'objects' | 'connections', id: string): Record<string, unknown> | null | undefined {
+  const handles = (collection === 'objects' ? objectShardHandles : connectionShardHandles) as DocHandle<unknown>[]
+  let known = handles.length > 0
+  for (const handle of handles) {
+    const doc = handle.doc()
+    if (!doc) { known = false; continue }
+    const since = durableHeads.sinceOf(handle.documentId)
+    const pending = since !== undefined
+    if (pending && (!since || !hasHeads(doc as never, [...since]))) { known = false; continue }
+    const confirmed = pending ? viewAt(doc as never, [...since!] as never) : doc
+    const found = (confirmed as Record<string, Record<string, Record<string, unknown>> | undefined>)[collection]?.[id]
+    if (found) return found
+  }
+  return known ? null : undefined
+}
+
 function heldInShards(collection: 'objects' | 'connections', id: string): Record<string, unknown> | undefined {
   const handles = (collection === 'objects' ? objectShardHandles : connectionShardHandles) as DocHandle<unknown>[]
   const route = (collection === 'objects' ? shardIndexByObjectId : shardIndexByConnectionId).get(id)
@@ -2836,6 +2946,10 @@ let entityIntentResidentFollowUp = false
  * and the next session's replay settles it only on the server's absence
  * proof (`maybeReplayEntityIntentsResident`, `settledAbsent`). */
 const residentCapturedDeletes = new Set<string>()
+/** the deletes this CLASSIC session wrote in ModelMeta after the
+ * promotion (`settleStaleContractDeletes`), and the ones it took out again on
+ * an undo (`liftStaleContractDeletes`). */
+const staleContractDeletes = { written: { object: new Set<string>(), connection: new Set<string>() }, lifted: { object: new Set<string>(), connection: new Set<string>() } }
 /** The resident replay's retry while a delete waits for the server
  * (its list of connections unproved, or a target the local copy lacks): a
  * reconnect alone could be hours away. Backoff, reset by a pass that leaves
@@ -2868,8 +2982,13 @@ function pendingDurabilityCount(): number {
     // `LocalDiagramHold` is the only record of it, until a complete registry no
     // longer lists the id (`retirePendingLocalDiagrams`). Boot-from-server
     // counts the same delete through its entity-intent journal.
-    durableHeadCount: durableHeads.size + pendingOverlayRescues.size + residentPendingWrites.size
-      + (bfsActive ? 0 : localDiagramHold.heldDeletions) + unwrittenDiagramSettingsCount(),
+    // under a fenced contract no document will take those writes: the
+    // journal owes them, and they only keep the change on screen.
+    durableHeadCount: durableHeads.size + pendingOverlayRescues.size
+      + (workspaceContractStale ? owedDiagramDocEdits.size : residentPendingWrites.size)
+      + (bfsActive ? 0 : localDiagramHold.heldDeletions) + unwrittenDiagramSettingsCount()
+      // nor over a group, domain, tag or decision whose write failed.
+      + residentSmallEditCount(),
     durableLedgerHydrated: durableLedgerHydrated(),
     writeSchedulerPending: writeScheduler.pending,
     entityIntentCount: pendingEntityIntents.pendingCount(workspaceRefKey(currentRef)),
@@ -3600,12 +3719,17 @@ function attachShardListener(handle: DocHandle<RegistryShard>): void {
   const handler = (): void => {
     scheduleDiagramAbsenceSweep()
     reprojectFromChange()
+    // The entry the open diagram waits for. The refresh asked just above does
+    // not run while something is being saved, and the next is a minute away.
+    reopenUnnamed()
     // a shard moving is the likeliest moment a held
     // whole-model delete can be expressed — at once, not at the next retry.
     if (!bfsActive && !workspaceContractStale && localDiagramHold.heldDeletions > 0) scheduleWrite('normal')
   }
   shardChangeHandlers.set(handle.url, handler)
   handle.on('change', handler)
+  // A shard new to this page may hold it already.
+  reopenUnnamed()
 }
 
 /** Detach and remove all shard listeners. */
@@ -4606,6 +4730,7 @@ function recordLocalActor(handle: DocHandle<unknown>): void {
   const actor = getActorId(doc as never)
   if (localActorIds.has(actor)) return
   localActorIds.add(actor)
+  noteLocalActor(workspaceRefKey(currentRef), actor)
   // Persisted ALWAYS (a design commitment): an edit made offline
   // before a workspace's FIRST roll is overridden by that roll, and its
   // review rows are keyed by this actor — kept in memory only, the next
@@ -4750,6 +4875,66 @@ function installEpochOverridePorts(): () => void {
     async diagramMembers(diagramId) {
       const doc = (diagramId === activeDiagramId ? activeDiagramHandle : await diagramDocOf(diagramId))?.doc()
       return doc ? membersOf(doc) : null
+    },
+    async diagramPlaces(diagramId) {
+      if (diagramId !== activeDiagramId && await diagramWhereabouts(diagramId) === 'missing') return { objectIds: [], groupIds: [] }
+      const doc = (diagramId === activeDiagramId ? activeDiagramHandle : await diagramDocOf(diagramId))?.doc()
+      return doc ? { ...membersOf(doc), layouts: doc.layouts, layouts3d: doc.layouts3d } : null
+    },
+    async applyPlaces(rows) {
+      const workspaceKey = workspaceRefKey(currentRef)
+      const epoch = durableAckEpoch
+      const kept: string[] = []
+      // Two rows may name one shape of a diagram: its later place is the one.
+      const latest = new Map<string, { rowId: string; at: number }>()
+      for (const { rowId, diagramId, places } of rows) {
+        for (const { space, id, at } of places) {
+          const key = `${diagramId}:${space}:${id}`
+          if (at >= (latest.get(key)?.at ?? at)) latest.set(key, { rowId, at })
+        }
+      }
+      const click = pendingPlacementIntents.revisionNow
+      const read = new Map<string, DocHandle<DiagramDoc>>()
+      const put = ({ rowId, diagramId, places }: (typeof rows)[number], doc: DiagramDoc | undefined) => {
+        // Not readable now: nothing says what is re-applied over, and the row
+        // would only come back. It stays.
+        if (!doc) return
+        kept.push(rowId)
+        // Moved while its document was awaited, after this click: that stays.
+        const newer = pendingPlacementIntents.placedSince(workspaceKey, diagramId, click)
+        for (const space of ['2d', '3d'] as const) {
+          const moved = places.filter(({ space: on, id }) => on === space
+            && latest.get(`${diagramId}:${space}:${id}`)?.rowId === rowId && !newer.has(`${space}:${id}`))
+          if (moved.length === 0) continue
+          const of = (kind: 'object' | 'group') => moved.filter((place) => place.kind === kind).map(({ id, position, size }) => ({ id, position, size }))
+          // Journaled whatever the store lists: it has a window of the diagrams,
+          // and a closed one's lists may be behind its document's.
+          pendingPlacementIntents.record(workspaceKey, diagramId, space, { objects: of('object'), groups: of('group') },
+            (id) => doc[space === '3d' ? 'layouts3d' : 'layouts']?.[id])
+          useModelStore.getState().applyDiagramLayout(diagramId,
+            Object.fromEntries(moved.map(({ id, position, size }) => [id, { position: { ...position }, size: { ...size } }])), [], space)
+        }
+      }
+      // The open diagram at once, the others as their documents come.
+      const open = rows.filter(({ diagramId }) => diagramId === activeDiagramId && activeDiagramHandle)
+      for (const row of open) put(row, activeDiagramHandle?.doc())
+      await Promise.all(rows.filter((row) => !open.includes(row)).map(async (row) => {
+        const handle = await diagramDocOf(row.diagramId).catch(() => undefined)
+        if (handle) read.set(row.diagramId, handle)
+        if (epoch === durableAckEpoch) put(row, handle?.doc())
+      }))
+      if (epoch !== durableAckEpoch) return []
+      if (kept.length === 0) return []
+      try {
+        await persistPlacementIntents(durabilityKvStore(), workspaceKey)
+        return kept
+      } catch (error) {
+        console.warn('re-applied places could not be journaled', error)
+        return []
+      } finally {
+        // `read` is this session's: another one has its own documents.
+        if (epoch === durableAckEpoch) void drainOffActivePlacementIntents(read)
+      }
     },
     async applyMembers(members) {
       const workspaceKey = workspaceRefKey(currentRef)
@@ -6936,20 +7121,7 @@ function writeModelShards(
   for (const [id, idx] of connPlan.route) shardIndexByConnectionId.set(id, idx)
 
   // Small collections → meta doc (guarded: reconcile only when one changed) ─────
-  const smallUnchanged =
-    lastModelSlices !== null &&
-    small.groups === lastModelSlices.groups &&
-    small.domains === lastModelSlices.domains &&
-    small.tags === lastModelSlices.tags &&
-    small.decisionRecords === lastModelSlices.decisionRecords
-  if (!smallUnchanged) {
-    changeAndTrack(modelMetaHandle, (m) => {
-      reconcileMapField(m, 'groups', byIdMap(small.groups))
-      reconcileMapField(m, 'domains', byIdMap(small.domains))
-      reconcileMapField(m, 'tagSnapshots', Object.fromEntries(small.tags.map((tag) => [tag.tagId, tag])))
-      reconcileDecisionRecordCollection(m, small.decisionRecords)
-    })
-  }
+  writeResidentSmallCollections(small)
   lastModelSlices = {
     objects: objects as unknown[],
     connections: connections as unknown[],
@@ -6957,6 +7129,148 @@ function writeModelShards(
     domains: small.domains,
     tags: small.tags,
     decisionRecords: small.decisionRecords,
+  }
+}
+
+/** The groups, domains, tags and decisions of a resident tab, into ModelMeta.
+ * also once the workspace was promoted under it, ModelMeta not being
+ * fenced: skipped with the rest of the model, an edit was written nowhere. */
+function writeResidentSmallCollections(
+  small: { groups: Group[]; domains: Domain[]; tags: Tag[]; decisionRecords: DecisionRecord[] },
+): void {
+  if (!modelMetaHandle) return
+  const last = lastModelSlices
+  if (last !== null && small.groups === last.groups && small.domains === last.domains
+    && small.tags === last.tags && small.decisionRecords === last.decisionRecords && residentSmallEdits.size === 0) return
+  const byEdit = workspaceContractStale || modelMetaHandle.doc()?.staticBaseline === true
+  // Taken before the change: it projects the document at once, which then
+  // holds these edits joined to the colleague's.
+  const edits = new Map(residentSmallEdits)
+  residentSmallEdits.clear()
+  try {
+    changeAndTrack(modelMetaHandle, (m) => {
+      reconcileMapField(m, 'groups', byIdMap(small.groups))
+      reconcileMapField(m, 'domains', byIdMap(small.domains))
+      reconcileMapField(m, 'tagSnapshots', Object.fromEntries(small.tags.map((tag) => [tag.tagId, tag])))
+      if (byEdit) applyResidentDecisionEdits(m, edits.get('decisionRecords'))
+      else reconcileDecisionRecordCollection(m, small.decisionRecords)
+    })
+  } catch (error) {
+    // Still owed: the badge counts them and the debt driver writes again.
+    for (const [key, rows] of edits) if (!residentSmallEdits.has(key)) residentSmallEdits.set(key, rows)
+    throw error
+  }
+}
+
+type SmallKey = (typeof MODEL_META_INLINE_COLLECTIONS)[number]
+type SmallRow = Record<string, unknown>
+interface SmallEdit { before: SmallRow | undefined; now: SmallRow | null }
+/** the groups, domains, tags and decisions the user changed in a resident
+ * tab and no pass wrote yet: as they were before the first change, as they are
+ * now (null: deleted). */
+const residentSmallEdits = new Map<SmallKey, Map<string, SmallEdit>>()
+const smallRowId = (key: SmallKey, row: SmallRow) => String(row[ENTITY_FAMILIES[key].idField])
+const residentSmallEditCount = (): number => [...residentSmallEdits.values()].reduce((sum, edits) => sum + edits.size, 0)
+
+function noteResidentSmallEdits(state: ModelStoreSnapshot, previous: ModelStoreSnapshot): void {
+  for (const key of MODEL_META_INLINE_COLLECTIONS) {
+    const slice = ENTITY_FAMILIES[key].storeSlice as keyof ModelStoreSnapshot
+    if (state[slice] === previous[slice]) continue
+    const byId = (rows: unknown) => new Map((rows as SmallRow[]).map((row) => [smallRowId(key, row), row]))
+    const [was, is] = [byId(previous[slice]), byId(state[slice])]
+    const edits = residentSmallEdits.get(key) ?? new Map<string, SmallEdit>()
+    const note = (id: string, now: SmallRow | null) => {
+      const held = edits.get(id)
+      edits.set(id, { before: held ? held.before : was.get(id), now })
+    }
+    for (const [id, row] of is) if (was.get(id) !== row) note(id, row)
+    for (const id of was.keys()) if (!is.has(id)) note(id, null)
+    if (edits.size > 0) residentSmallEdits.set(key, edits)
+  }
+}
+
+/** The fields of those rows that two people fill together: both sides kept. */
+const MERGED_SMALL_FIELDS = ['objectIds', 'technologyUsages', 'technologyUsageOrder', 'tagAssignments', 'tagOrder', 'related', 'history'] as const
+
+/** a colleague's change projects the whole collection. What the user
+ * changed here and no pass wrote yet stays on screen, so the pass writes it;
+ * what the colleague deleted stays deleted. The base follows, or her
+ * fields would count as his at his next keystroke. */
+function overlayResidentSmallEdits(key: SmallKey, rows: SmallRow[]): SmallRow[] {
+  const edits = residentSmallEdits.get(key)
+  if (!edits) return rows
+  const meta = modelMetaHandle?.doc()
+  // A paged decision list: absent from ModelMeta is not deleted.
+  const deleted = key === 'decisionRecords' && meta && usesDecisionRecordDelta(meta) ? new Set(meta.deletedDecisionRecordIds ?? []) : undefined
+  const out = new Map(rows.map((row) => [smallRowId(key, row), row]))
+  for (const [id, { before, now }] of edits) {
+    const incoming = out.get(id)
+    if (now === null) out.delete(id)
+    else if (!incoming) { if (!before || (deleted && !deleted.has(id))) out.set(id, now) }
+    else if (!before) out.set(id, now)
+    else {
+      const merged = { ...rebaseDirtyOverRemote(now, before, incoming) }
+      const base = { ...advanceEditBase(now, before, incoming) }
+      for (const field of MERGED_SMALL_FIELDS) {
+        if (deepEqualPlain(now[field], before[field]) || deepEqualPlain(incoming[field], before[field])) continue
+        // The store begins a missing history with the status the row had: hers
+        // already says it.
+        const begun = field === 'history' && !(before.history as unknown[] | undefined)?.length
+          && (incoming.history as unknown[] | undefined)?.length && Array.isArray(now.history)
+        const joined = begun ? [...incoming.history as unknown[], ...(now.history as unknown[]).slice(1)]
+          : mergeCollection(now[field], before[field], incoming[field])
+        if (joined === now[field]) continue
+        merged[field] = joined
+        base[field] = incoming[field]
+      }
+      edits.set(id, { before: base, now: merged })
+      out.set(id, merged)
+    }
+  }
+  return [...out.values()]
+}
+
+/** once the workspace is promoted, the list this tab holds can be a page
+ * of the server's, whose rows carry no text: written whole, it would empty the
+ * decisions for everyone. Only the fields the user changed are written. */
+function applyResidentDecisionEdits(meta: ModelMeta, edits: ReadonlyMap<string, SmallEdit> | undefined): void {
+  for (const [id, edit] of edits ?? []) {
+    const [before, now] = [edit.before, edit.now] as unknown as [DecisionRecord | undefined, DecisionRecord | null]
+    const listed = meta.deletedDecisionRecordIds?.indexOf(id) ?? -1
+    const held = meta.decisionRecords?.[id] as unknown as Record<string, unknown> | undefined
+    if (now === null) {
+      if (held) delete meta.decisionRecords![id]
+      if (listed < 0) {
+        if (!meta.deletedDecisionRecordIds) meta.deletedDecisionRecordIds = []
+        meta.deletedDecisionRecordIds.push(id)
+      }
+      continue
+    }
+    // Changed here, deleted by a colleague meanwhile: the deletion wins.
+    if (before && listed >= 0) continue
+    if (listed >= 0) meta.deletedDecisionRecordIds!.splice(listed, 1)
+    const clean = stripUndefined(now) as unknown as Record<string, unknown>
+    if (!held) {
+      if (!meta.decisionRecords) meta.decisionRecords = {}
+      meta.decisionRecords[id] = clean as unknown as DecisionRecord
+      continue
+    }
+    const was = (before ?? {}) as unknown as Record<string, unknown>
+    const changed: Record<string, unknown> = {}
+    for (const key of new Set([...Object.keys(was), ...Object.keys(now)])) {
+      if (!deepEqualPlain(was[key], (now as unknown as Record<string, unknown>)[key])) changed[key] = clean[key]
+    }
+    // The row had no history: the store began one with the status it had.
+    if (before && !before.history?.length && now.history && Array.isArray(held.history) && held.history.length) {
+      delete changed.history
+      for (const event of now.history.slice(1)) (held.history as unknown[]).push(stripUndefined({ ...event }))
+    }
+    for (const [key, value] of Object.entries(changed)) {
+      if (value === undefined) { if (key in held) delete held[key] }
+      else if (held[key] && typeof value === 'object' && value !== null && Array.isArray(held[key]) === Array.isArray(value)) {
+        reconcile(held[key], value, schemaOfKey(DECISION_RECORD_SCHEMA, key))
+      } else held[key] = value
+    }
   }
 }
 
@@ -7663,7 +7977,8 @@ function scheduleDiagramStubReplay(): void {
  * entry per id.
  */
 async function replayDiagramStubIntents(): Promise<void> {
-  if (diagramStubReplaying) return
+  // a fenced registry takes nothing; the reloaded page replays them.
+  if (diagramStubReplaying || workspaceContractStale) return
   diagramStubReplaying = true
   const epoch = durableAckEpoch
   try {
@@ -8044,6 +8359,7 @@ async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }):
           const { fromId, toId } = intent.snapshot as Connection
           for (const end of [fromId, toId]) if (end) askObjectIds.add(end)
         }
+        for (const end of ledger.deletion()?.goesWith ?? []) askObjectIds.add(end)
         for (const out of ledger.outputs()) if (out.batch && out.state !== 'confirmed' && !inSegments.has(out.batch)) askBatches.add(out.batch)
       }
     }
@@ -8119,6 +8435,10 @@ async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }):
     const segments = [...editsObjectSegmentHandles, ...editsConnectionSegmentHandles]
       .filter((handle) => !reapedOverlayDocumentIds.has(handle.documentId)).map((handle) => handle.documentId)
     const carrierIds = [...new Set([...segments, ...(modelMetaHandle ? [modelMetaHandle.documentId] : [])])]
+    const verdictOf = registrySummaryOnly
+      ? await classicDeleteVerdicts(pendingLedgers.filter((ledger) => ledger.deletion() && set.fold(ledger)?.intent.carried !== true), new Set(carrierIds))
+      : () => undefined
+    if (epoch !== durableAckEpoch) return
     if (carrierIds.length) await repo.flush(carrierIds)
     if (epoch !== durableAckEpoch) return
     entityLedgers()
@@ -8133,7 +8453,8 @@ async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }):
       const read = (fromServer[kind].get(id) ?? substrates[kind].get(id)) as unknown as Record<string, unknown> | undefined
       const copy = read && ledger.caughtUp(read)
       const server = fromServer[kind].has(id) ? copy : undefined
-      const upToDate = witnessesReliable && answered[kind].has(id)
+      const verdict = verdictOf(ledger)
+      const upToDate = witnessesReliable && answered[kind].has(id) && verdict !== 'unknown'
       const current = tombstoned ? undefined
         : overlay && server && upToDate ? ledger.newest(overlay, server)
           : overlay ?? copy
@@ -8145,7 +8466,12 @@ async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }):
       ledger.absent = tombstoned || (upToDate && server === undefined && overlay === undefined)
       return {
         ...(tombstoned ? undoView(overlay as unknown as C4Object | undefined) : {}),
-        current: current && stripUndefined(current), upToDate, holds, tombstoned, absenceProved: ledger.absent, elsewhere: !overlay,
+        current: current && stripUndefined(current), upToDate, tombstoned, absenceProved: ledger.absent, elsewhere: !overlay,
+        // a base document of a promoted workspace delivers no delete, even
+        // loaded here (the durability ledger reopens it), unless it had arrived before.
+        restored: verdict === 'received' && upToDate && current !== undefined,
+        holds: verdict === 'received' ? () => true
+          : registrySummaryOnly && ledger.deletion() ? (out: Output) => !out.carriers.some(isBaseDocument) && holds(out) : holds,
         ...(landedBatchIds.size > 0 ? { serverHolds: (out: Output) => out.batch !== undefined && landedBatchIds.has(out.batch) } : {}),
         ...(edit ? { edit: stripUndefined(edit), editBase: editBase && stripUndefined(editBase) } : {}),
         deleting: (isObject ? tombstoneObjects : tombstoneConnections).has(id),
@@ -8196,6 +8522,8 @@ async function maybeReplayEntityIntents(options?: { withoutHandles?: boolean }):
     persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
     const replayCount = plan.writes.length + plan.deleteObjectIds.length + plan.deleteConnectionIds.length
     markClientTimeline('entity-intents.replay', { replayed: replayCount, planned: plan.decisions.length, deferred: plan.deferred })
+    if (plan.deferred > 0) scheduleResidentReplayRetry()
+    else resetResidentReplayRetry()
     if (replayCount === 0) {
       scheduleDurableAcknowledgement(0)
       return
@@ -8311,15 +8639,17 @@ function residentCarrierDocumentIds(): DocumentId[] | null {
 }
 
 /** Try the resident replay again later while something waits for the
- * server (backoff from 10 s to 5 min). One timer at a time. */
+ * server (backoff from 10 s to 5 min). One timer at a time. the one of
+ * boot-from-server too: a delete carried over a reload the server did not
+ * answer waited for another reload. */
 function scheduleResidentReplayRetry(): void {
-  if (residentReplayRetryTimer !== null || !started || bfsActive) return
+  if (residentReplayRetryTimer !== null || !started) return
   residentReplayRetryMs = residentReplayRetryMs === 0
     ? RESIDENT_REPLAY_RETRY_FIRST_MS
     : Math.min(RESIDENT_REPLAY_RETRY_MAX_MS, residentReplayRetryMs * 2)
   residentReplayRetryTimer = setTimeout(() => {
     residentReplayRetryTimer = null
-    void maybeReplayEntityIntentsResident()
+    void (bfsActive ? maybeReplayEntityIntents() : maybeReplayEntityIntentsResident())
   }, residentReplayRetryMs)
 }
 
@@ -8383,6 +8713,18 @@ async function maybeReplayEntityIntentsResident(): Promise<void> {
     scheduleDiagramCollectionReplay()
     scheduleDiagramStubReplay()
     scheduleDiagramAbsenceSweep()
+    if (workspaceContractStale) {
+      try {
+        await settleStaleContractDeletes(epoch)
+        if (epoch !== durableAckEpoch) return
+        // Last: the pass above may have put the retry off.
+        await settleStaleContractUndos(epoch)
+      } catch (error) {
+        console.warn('[entity-intents] a delete could not be written; tried again later', error)
+        if (epoch === durableAckEpoch) scheduleResidentReplayRetry()
+      }
+      return
+    }
     if (entityIntentsResidentReplayed) return
     const workspaceKey = workspaceRefKey(currentRef)
     // POSITIVE admission — same rationale as the BFS dispatch: a negative
@@ -9597,6 +9939,10 @@ function detectEdits(previous: ModelStoreSnapshot): void {
   })
 }
 
+/** the ends of a connection that the same gesture deletes. */
+const endsDeletedToo = (state: ModelStoreSnapshot, connection: { fromId: string; toId: string } | undefined): string[] => (connection
+  ? [...new Set([connection.fromId, connection.toId])].filter((id) => state.pendingDeletedObjectIds.includes(id)) : [])
+
 /** Capture only explicit user deletion actions. Selective-sync projections are partial
  * by design, so comparing consecutive resident windows can never safely distinguish a
  * real delete from a temporarily omitted object/connection. */
@@ -9627,7 +9973,7 @@ function captureExplicitDeletes(state: ModelStoreSnapshot, previous: ModelStoreS
     lastWrittenConn.delete(id)
     hydratedConnForEdit.delete(id)
     deleteConnectionFromOverlaySegments(id)
-    pendingEntityIntents.recordDelete(workspaceKey, 'connection', id, { seen })
+    pendingEntityIntents.recordDelete(workspaceKey, 'connection', id, { seen, goesWith: endsDeletedToo(state, seen) })
   }
   // The diagram tombstone is recorded from the EXPLICIT intent, never from
   // a window diff — and the intent is journaled here, before any write path
@@ -9690,15 +10036,423 @@ function captureResidentDeletes(state: ModelStoreSnapshot, previous: ModelStoreS
   const objectBefore = lookupById(previous.objects)
   const connectionBefore = lookupById(previous.connections)
   for (const id of state.pendingDeletedObjectIds) {
-    pendingEntityIntents.recordDelete(workspaceKey, 'object', id, { seen: objectBefore(id) })
+    const seen = objectBefore(id)
+    pendingEntityIntents.recordDelete(workspaceKey, 'object', id, { seen })
     residentCapturedDeletes.add(`object:${id}`)
   }
   for (const id of state.pendingDeletedConnectionIds) {
-    pendingEntityIntents.recordDelete(workspaceKey, 'connection', id, { seen: connectionBefore(id) })
+    const seen = connectionBefore(id)
+    pendingEntityIntents.recordDelete(workspaceKey, 'connection', id, { seen, goesWith: endsDeletedToo(state, seen) })
     residentCapturedDeletes.add(`connection:${id}`)
   }
   // Immediate, as in `captureExplicitDeletes`: a hard kill fires no pagehide.
   persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
+  if (workspaceContractStale) void maybeReplayEntityIntentsResident()
+}
+
+/**
+ * the workspace was promoted to the summary contract under this classic
+ * tab. The base documents its deletes went to are fenced: the server forwards
+ * its edits, never its deletes (`server/src/readModel/fencedForward.ts`), so a
+ * delete stayed in the journal until a reload. ModelMeta is not fenced: the
+ * deletes the USER made (the journal's, never an entity merely missing here)
+ * are written there, as the reloaded page would, by the same rule
+ * (`planLedgerReplay`): an entity that is not on the server as its author last
+ * saw it stays, and they are asked. The server is asked each time, the base
+ * copies here being frozen; unanswered, the delete stays journaled.
+ *
+ * Carried deletes (from another version) wait for the reload.
+ */
+async function settleStaleContractDeletes(epoch: number): Promise<void> {
+  if (!sharded) return
+  const meta = modelMetaHandle
+  const workspaceKey = workspaceRefKey(currentRef)
+  const set = entityLedgers()
+  const shown = (): ((ledger: EntityLedger) => boolean) => {
+    const state = useModelStore.getState()
+    const ids = { object: new Set(state.objects.map(({ id }) => id)), connection: new Set(state.connections.map(({ id }) => id)) }
+    return (ledger) => ids[ledger.kind].has(ledger.id)
+  }
+  const deletesNow = (): ((ledger: EntityLedger) => boolean) => {
+    const isShown = shown()
+    return (ledger) => ledger.deletion() !== undefined && !isShown(ledger) && set.fold(ledger)?.intent.carried !== true
+  }
+  const asked = set.all().filter(deletesNow())
+  if (asked.length === 0) return
+  if (!meta?.doc()) {
+    // Not loaded yet, and nothing here tells when it is.
+    scheduleResidentReplayRetry()
+    return
+  }
+  const idsOf = (kind: 'object' | 'connection') => asked.filter((ledger) => ledger.kind === kind).map(({ id }) => id)
+  await readOtherLedgers(durabilityKvStore(), workspaceKey).catch((error: unknown) => {
+    console.warn('[entity-intents] the other tabs\' journals could not be read; their dates are not compared', error)
+  })
+  const live = await liveEntityIntentTabs()
+  if (epoch !== durableAckEpoch || !started || modelMetaHandle !== meta) return
+  const verdictOf = await classicDeleteVerdicts(asked.filter((ledger) => ledger.deletion()), new Set([meta.documentId]))
+  if (epoch !== durableAckEpoch || !started || modelMetaHandle !== meta) return
+  const server = await residentServerWitness({
+    objects: [...new Set([...idsOf('object'), ...asked.flatMap((ledger) => ledger.deletion()?.goesWith ?? [])])], connections: idsOf('connection'), incidentOf: [],
+  })
+  if (epoch !== durableAckEpoch || !started || modelMetaHandle !== meta) return
+  // From here to the write nothing awaits but the recording of a question.
+  const doc = meta.doc()!
+  const deletedHere = { object: new Set(doc.deletedObjectIds ?? []), connection: new Set(doc.deletedConnectionIds ?? []) }
+  const served = { object: server.objects, connection: server.connections } as const
+  const holds = ledgerHoldsNow()
+  const carriers = carriersOf([meta.documentId])
+  const askedFor = new Set(asked)
+  const plan = planLedgerReplay({
+    set,
+    live,
+    only: deletesNow(),
+    carriers: () => carriers,
+    documents: (ledger) => {
+      const { kind, id } = ledger
+      const tombstoned = deletedHere[kind].has(id)
+      const verdict = verdictOf(ledger)
+      const upToDate = server.proved && askedFor.has(ledger) && verdict !== 'unknown'
+      const copy = served[kind].get(id) as unknown as Record<string, unknown> | undefined
+      const seen = ledger.deletion()?.seen
+      const collection = kind === 'object' ? 'objects' : 'connections'
+      // Absent there, but not deleted: taken out by an undo the server has not
+      // seen, or created by this tab in a document whose forward comes later.
+      const later = !copy && upToDate && (staleContractDeletes.lifted[kind].has(id) || heldInShards(collection, id) !== undefined)
+      // What this tab changed just before it deleted it never left: nobody else touched it.
+      const untouched = copy && deepEqualPlain(stripUndefined(copy), stripUndefined(confirmedInShards(collection, id) ?? undefined))
+      const current = tombstoned ? undefined : later || untouched ? seen ?? copy : copy
+      return {
+        current: current && stripUndefined(current), upToDate, tombstoned, absenceProved: tombstoned || (upToDate && !current), elsewhere: true,
+        restored: verdict === 'received' && upToDate && current !== undefined,
+        // A fenced document proves nothing: the server refuses what it holds.
+        holds: (out) => verdict === 'received' || out.carriers.length > 0 && out.carriers.every(({ documentId }) => documentId === meta.documentId) && holds(out),
+      }
+    },
+    deletes: {
+      currentObjects: server.objects, currentConnections: server.connections,
+      currentGroupIds: groupIdsAfterReplay(doc.groups, pendingEntityIntents.pending(workspaceKey)),
+      objectBatchIds: new Set(), connectionBatchIds: new Set(),
+      deletedObjectIds: deletedHere.object, deletedConnectionIds: deletedHere.connection,
+      witnessesReliable: server.proved,
+    },
+  })
+  if (!(await overridesRecorded(plan.overridden))) {
+    if (epoch === durableAckEpoch) entityIntentResidentFollowUp = true
+    return
+  }
+  const revision = pendingEntityIntents.revisionNow
+  for (const { ledger, decision } of plan.decisions) ledger.commit(decision)
+  const writes = [['object', 'deletedObjectIds', plan.deleteObjectIds], ['connection', 'deletedConnectionIds', plan.deleteConnectionIds]] as const
+  if (writes.some(([, , ids]) => ids.length > 0)) {
+    changeAndTrack(meta, (m) => {
+      for (const [, field, ids] of writes) {
+        if (ids.length === 0) continue
+        if (!m[field]) m[field] = []
+        for (const id of ids) m[field]!.push(id)
+      }
+    })
+    markClientTimeline('entity-intents.stale-contract-deletes', { objects: plan.deleteObjectIds.length, connections: plan.deleteConnectionIds.length })
+  }
+  for (const [kind, , ids] of writes) for (const id of ids) {
+    const copy = confirmedInShards(kind === 'object' ? 'objects' : 'connections', id) ?? served[kind].get(id) as unknown as Record<string, unknown> | undefined
+    if (copy) staleContractWritten[kind].set(id, copy)
+    staleContractDeletes.written[kind].add(id)
+    staleContractDeletes.lifted[kind].delete(id)
+  }
+  const noted = noteLivesWritten(meta)
+  for (const kind of ['object', 'connection'] as const) acknowledgeEntityIntentBatch(kind, noted[kind], revision, meta.documentId)
+  persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
+  if (plan.deferred > 0) scheduleResidentReplayRetry()
+  else resetResidentReplayRetry()
+}
+
+/** an entity whose delete this tab wrote in ModelMeta is back on screen
+ * by a LOCAL change (an undo): out of the list, every copy, so that it is back
+ * for everyone. The base documents were never without it, unless a compaction
+ * applied the delete and emptied the list meanwhile: journaled then, and
+ * written by the reloaded page. */
+function liftStaleContractDeletes(state: ModelStoreSnapshot, previous: ModelStoreSnapshot): void {
+  const { written, lifted } = staleContractDeletes
+  if (written.object.size === 0 && written.connection.size === 0) return
+  const meta = modelMetaHandle
+  const doc = meta?.doc()
+  if (!meta || !doc) return
+  const workspaceKey = workspaceRefKey(currentRef)
+  // Absent just before: a colleague's late edit projected it back, and nobody undid that.
+  const objectBefore = lookupById(previous.objects)
+  const connectionBefore = lookupById(previous.connections)
+  const back = {
+    object: state.objects.filter(({ id }) => written.object.has(id) && !objectBefore(id)),
+    connection: state.connections.filter(({ id }) => written.connection.has(id) && !connectionBefore(id)),
+  }
+  if (back.object.length === 0 && back.connection.length === 0) return
+  const lists = { object: new Set(doc.deletedObjectIds ?? []), connection: new Set(doc.deletedConnectionIds ?? []) }
+  const lift = { object: new Set<string>(), connection: new Set<string>() }
+  for (const kind of ['object', 'connection'] as const) for (const value of back[kind]) {
+    const { id } = value
+    written[kind].delete(id)
+    pendingEntityIntents.acknowledge(workspaceKey, kind, [id], Number.MAX_SAFE_INTEGER)
+    if (lists[kind].has(id)) {
+      lift[kind].add(id)
+      lifted[kind].add(id)
+    } else if (kind === 'object') pendingEntityIntents.recordUpsert(workspaceKey, 'object', id, value as C4Object)
+    else pendingEntityIntents.recordUpsert(workspaceKey, 'connection', id, value as Connection)
+  }
+  if (lift.object.size > 0 || lift.connection.size > 0) changeAndTrack(meta, (m) => {
+    for (const [ids, list] of [[lift.object, m.deletedObjectIds], [lift.connection, m.deletedConnectionIds]] as const) {
+      if (list) for (let i = list.length - 1; i >= 0; i--) if (ids.has(list[i])) list.splice(i, 1)
+    }
+  })
+  persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
+}
+
+/** what the server held of an entity before this tab's first change to
+ * it under the fenced contract; null: an entity this tab created. */
+const staleContractBase = { object: new Map<string, Record<string, unknown> | null>(), connection: new Map<string, Record<string, unknown> | null>() }
+/** the entities whose delete this session wrote in ModelMeta, as the server had them. */
+const staleContractWritten = { object: new Map<string, Record<string, unknown>>(), connection: new Map<string, Record<string, unknown>>() }
+
+/** deletes undone in the tab left behind, whose fate the server has not
+ * told: `through`, the last revision of the undo. */
+const staleContractUndone = new Map<string, { kind: 'object' | 'connection'; id: string; act: ActRecord; through: number }>()
+let staleContractUndoneIsNew = false
+
+/** An undo is owed only if somebody received the delete. Left aside, the
+ * delete reached nobody: what the undo put back never went. */
+async function settleStaleContractUndos(epoch: number): Promise<void> {
+  if (staleContractUndone.size === 0) return
+  const workspaceKey = workspaceRefKey(currentRef)
+  const asked = [...staleContractUndone].map(([key, undone]) => ({ key, undone, kind: undone.kind, id: undone.id, deletion: () => undone.act, over: true as const }))
+  const verdictOf = await classicDeleteVerdicts(asked, new Set(modelMetaHandle ? [modelMetaHandle.documentId] : []))
+  if (epoch !== durableAckEpoch || !started) return
+  let released = false
+  for (const item of asked) {
+    // Deleted and undone again meanwhile: another one.
+    if (staleContractUndone.get(item.key) !== item.undone) continue
+    const verdict = verdictOf(item)
+    if (verdict === 'unknown') { scheduleResidentReplayRetry(); continue }
+    staleContractUndone.delete(item.key)
+    if (verdict !== 'aside' || pendingEntityIntents.pendingOp(workspaceKey, item.kind, item.id) === 'delete') continue
+    pendingEntityIntents.acknowledge(workspaceKey, item.kind, [item.id], item.undone.through)
+    released = true
+  }
+  if (released) persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
+}
+
+/** one object or connection as this tab now holds it, journaled for the
+ * reloaded page, unless it is what the server holds. */
+function journalStaleEntity(kind: 'object' | 'connection', value: { id: string }, before: { id: string } | undefined): boolean {
+  const { id } = value
+  const workspaceKey = workspaceRefKey(currentRef)
+  const bases = staleContractBase[kind]
+  let base = bases.get(id)
+  if (base === undefined) {
+    // Back after its delete: the documents here lost it, and what this tab had
+    // made of it before may have reached nobody.
+    const collection = kind === 'object' ? 'objects' : 'connections'
+    const confirmed = before ? undefined : confirmedInShards(collection, id)
+    base = (before ? undefined : staleContractWritten[kind].get(id))
+      ?? (confirmed === undefined ? heldInShards(collection, id) ?? (before as unknown as Record<string, unknown> | undefined) ?? null : confirmed)
+    bases.set(id, base)
+  }
+  // Their delete is in the documents here, and the server may hold it: being
+  // what was confirmed before it does not make this one saved.
+  const undone = !before && base !== null && !staleContractWritten[kind].has(id) && residentDocsLack(kind, id)
+  if (undone) {
+    pendingEntityIntents.recordUndo(workspaceKey, kind, id, value)
+    const waiting = staleContractUndone.get(`${kind}:${id}`)
+    if (waiting) waiting.through = pendingEntityIntents.revisionNow
+  }
+  const now = stripUndefined(value as unknown as Record<string, unknown>)
+  if (base && deepEqualPlain(now, stripUndefined(base)) && (undone || !pendingEntityIntents.has(workspaceKey, kind, id))) return undone
+  pendingEntityIntents.recordTyped(workspaceKey, kind, id, value, before ?? base ?? undefined, base ?? undefined)
+  return true
+}
+
+/**
+ * a classic tab whose workspace was promoted under it. The documents an
+ * object, a connection or the diagram list go to are fenced, and this tab no
+ * longer writes them: such a change was in the tab's memory only, and the
+ * reload the banner asks for lost it. It is journaled, and the reloaded page
+ * writes it by its own replay; the badge says "Saving" until then. The name of
+ * a diagram has another carrier, its DiagramDoc, written at once.
+ *
+ * Called after `forgetUndoneResidentDeletes` (an undone delete is no longer
+ * journaled) and before the explicit deletes are cleared.
+ */
+function journalStaleContractChange(state: ModelStoreSnapshot, previous: ModelStoreSnapshot): void {
+  if (!sharded) return
+  const workspaceKey = workspaceRefKey(currentRef)
+  const pendingBefore = pendingEntityIntents.pendingCount(workspaceKey)
+  let recorded = false
+  if (state.objects !== previous.objects) {
+    const before = lookupById(previous.objects)
+    for (const object of state.objects) if (before(object.id) !== object) recorded = journalStaleEntity('object', object, before(object.id)) || recorded
+  }
+  if (state.connections !== previous.connections) {
+    const before = lookupById(previous.connections)
+    for (const connection of state.connections) {
+      if (connection.kind !== 'lower' && before(connection.id) !== connection) recorded = journalStaleEntity('connection', connection, before(connection.id)) || recorded
+    }
+  }
+  if (state.diagrams !== previous.diagrams) {
+    const before = lookupById(previous.diagrams)
+    for (const diagram of state.diagrams) {
+      const prior = before(diagram.id)
+      if (prior === diagram) continue
+      if (shardByDiagramId.has(diagram.id)) {
+        // Its deletion undone: the registry never lost it.
+        if (!prior && pendingEntityIntents.pendingOp(workspaceKey, 'diagram', diagram.id) === 'delete') {
+          pendingEntityIntents.acknowledge(workspaceKey, 'diagram', [diagram.id], Number.MAX_SAFE_INTEGER)
+          recorded = true
+        }
+      } else {
+        pendingEntityIntents.recordUpsert(workspaceKey, 'diagram', diagram.id, diagram)
+        recorded = true
+      }
+    }
+    const listed = (diagrams: readonly Diagram[]) => diagrams.filter(({ id }) => shardByDiagramId.has(id))
+    const [was, now] = [listed(previous.diagrams), listed(state.diagrams)]
+    owedDiagramDocEdits.note(was, now)
+    if (owedDiagramDocEdits.size > 0) schedulePersistOwedDiagramDocEdits()
+    rememberRegistryDecisions(was, now)
+  }
+  for (const id of state.pendingDeletedDiagramIds) {
+    journalStaleDiagramDelete(id)
+    recorded = true
+  }
+  // A diagram created since has no document: nothing else holds its comments and flows.
+  if (activeDiagramId && !activeDiagramHandle) {
+    recorded = diagramCapture.diff({ comment: state.comments, flow: state.flows }, pendingEntityIntents, workspaceKey).recorded || recorded
+  }
+  // Asked at once for a new one only: the retry asks again for the others.
+  if (staleContractUndoneIsNew) {
+    staleContractUndoneIsNew = false
+    void maybeReplayEntityIntentsResident()
+  }
+  // A new entry at once (a hard kill fires no pagehide), as in `detectEdits`.
+  if (pendingEntityIntents.pendingCount(workspaceKey) !== pendingBefore) persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
+  else if (recorded) schedulePersistEntityIntents(durabilityKvStore(), workspaceKey)
+}
+
+/** the fenced registry keeps a name given before; one given since, even
+ * the first one again, leaves no trace there nor, unchanged, in the DiagramDoc. */
+function rememberRegistryDecisions(previous: readonly Diagram[], next: readonly Diagram[]): void {
+  if (previous === next) return
+  const before = lookupById(previous)
+  for (const diagram of next) {
+    const prior = before(diagram.id)
+    if (!prior || prior === diagram) continue
+    for (const field of META_SCALAR_FIELDS) {
+      if (prior[field] === diagram[field]) continue
+      registryDecisionsToPersist = mergeRegistryDecisions(registryDecisionsToPersist, { [diagram.id]: { [field]: Date.now() } })
+    }
+  }
+  if (Object.keys(registryDecisionsToPersist).length > 0) schedulePersistOwedDiagramDocEdits()
+}
+
+function journalStaleDiagramDelete(id: string): void {
+  const workspaceKey = workspaceRefKey(currentRef)
+  if (pendingEntityIntents.pendingCreation(workspaceKey, 'diagram', id)) {
+    pendingEntityIntents.acknowledge(workspaceKey, 'diagram', [id], Number.MAX_SAFE_INTEGER)
+    localDiagramHold.forgetDeleted(id)
+  } else pendingEntityIntents.recordDelete(workspaceKey, 'diagram', id)
+}
+
+/** the tab learns of the promotion: what it had not written yet, and
+ * what it wrote in the registry and the server never confirmed. */
+function journalUnwrittenAtPromotion(): void {
+  if (!sharded || bfsActive) return
+  for (const [kind, collection] of [['object', 'objects'], ['connection', 'connections']] as const) {
+    for (const { value, baseline } of residentPendingWrites.upserts(collection)) journalStaleEntity(kind, value, baseline)
+  }
+  const workspaceKey = workspaceRefKey(currentRef)
+  const listed = mergeShards(shardHandles.map((handle) => handle.doc() ?? { diagrams: {} }))
+  const metas = new Map(listed.map((meta) => [meta.id, meta]))
+  const { diagrams } = useModelStore.getState()
+  for (const diagram of diagrams) {
+    const meta = metas.get(diagram.id)
+    if (!meta) {
+      if (localDiagramHold.has(diagram.id)) pendingEntityIntents.recordUpsert(workspaceKey, 'diagram', diagram.id, diagram)
+      continue
+    }
+    for (const field of META_SCALAR_FIELDS) {
+      if (localDiagramEdits.fieldOwed(diagram.id, field) && diagram[field] !== meta[field]) oweStaleName(diagram.id, field, diagram[field], meta[field], Date.now())
+    }
+  }
+  const inStore = new Set(diagrams.map(({ id }) => id))
+  for (const id of localDiagramEdits.pendingRemovals()) if (!inStore.has(id)) journalStaleDiagramDelete(id)
+  const complete = shardHandles.every((handle) => handle.doc() !== undefined)
+  for (const handle of shardHandles) {
+    const own = unconfirmedRegistryEdits(handle)
+    if (!own) continue
+    for (const edit of own.edits) if (inStore.has(edit.id)) oweStaleName(edit.id, edit.field, edit.value, edit.from, edit.at)
+    if (complete) for (const id of own.deleted) if (!metas.has(id) && !inStore.has(id)) journalStaleDiagramDelete(id)
+  }
+  if (owedDiagramDocEdits.size > 0) schedulePersistOwedDiagramDocEdits()
+  persistEntityIntentsNow(durabilityKvStore(), workspaceKey)
+  scheduleWrite('normal')
+}
+
+function oweStaleName(id: string, field: string, value: OwedScalar, from: OwedScalar, at: number): void {
+  owedDiagramDocEdits.owe(id, field, value, from, at)
+  registryNamesCarried.add(id)
+}
+
+/** the diagrams whose name this session took from a registry document
+ * the server never confirmed, to write it in the DiagramDoc. */
+const registryNamesCarried = new Set<string>()
+
+/** what the fenced registry says of these diagrams is not what everyone
+ * reads, and nothing is left to save here: this session wrote it in the
+ * DiagramDoc, confirmed since, or gave way to a later change of that document
+ * (`planLateWrite`); or this browser never changed them. */
+function registryNamesSettled(documentId: string, ids: readonly string[]): boolean {
+  const saved = (id: string) => {
+    const url = docUrlById.get(id)
+    return registryNamesCarried.has(id) && !owedDiagramDocEdits.has(id)
+      && (tombstoneDiagrams.has(id) || (isValidAutomergeUrl(url) && durableHeads.sinceOf(parseAutomergeUrl(url).documentId) === undefined))
+  }
+  const rest = ids.filter((id) => !saved(id))
+  if (rest.length === 0) return true
+  const doc = shardHandles.find((handle) => handle.documentId === documentId)?.doc()
+  const writers = durableHeads.writersOf(documentId as DocumentId)
+  const own = doc && writers ? ownRegistryKeys(doc, writers, durableHeads.sinceOf(documentId as DocumentId)) : null
+  return own !== null && own !== undefined && rest.every((id) => !own.created.has(id) && !META_SCALAR_FIELDS.some((field) => own.fields.get(id)?.get(field)?.own))
+}
+
+/** what the server left aside of a fenced document needs no saving any more. */
+function leftAsideSettled({ documentId, deletionsLeftAside, diagramsLeftAside }: DurableHeadAcknowledgement): boolean {
+  return Boolean(deletionsLeftAside?.length || diagramsLeftAside?.length)
+    && (!deletionsLeftAside?.length || deletionsTakenBack(deletionsLeftAside))
+    && (!diagramsLeftAside?.length || registryNamesSettled(documentId, diagramsLeftAside))
+}
+
+interface UnconfirmedRegistryEdit { id: string; field: string; value: OwedScalar; from: OwedScalar; at: number }
+
+/** the diagram names, types and parents this browser changed in a
+ * registry document, and the diagrams it took out, that the server never
+ * confirmed (`ownRegistryKeys`). The server forwards the diagrams such a
+ * fenced document creates, never these. Null: nothing can be told. */
+function unconfirmedRegistryEdits(handle: DocHandle<RegistryShard>): {
+  edits: UnconfirmedRegistryEdit[]; deleted: Set<string>
+} | null {
+  const doc = handle.doc()
+  const writers = durableHeads.writersOf(handle.documentId)
+  const since = durableHeads.sinceOf(handle.documentId)
+  if (!doc?.diagrams || !writers || writers.size === 0 || !since) return null
+  const own = ownRegistryKeys(doc, writers, since)
+  if (!own || own.edited.size + own.deleted.size === 0) return null
+  const before = (viewAt(doc as never, [...since] as never) as unknown as RegistryShard).diagrams
+  const edits: UnconfirmedRegistryEdit[] = []
+  for (const id of own.edited) for (const field of META_SCALAR_FIELDS) {
+    const [value, from] = [doc.diagrams[id]?.[field], before?.[id]?.[field]]
+    const author = own.fields.get(id)?.get(field)
+    // A colleague's later value in the same document is theirs, not owed here.
+    if (doc.diagrams[id] && value !== from && author?.own) edits.push({ id, field, value, from, at: author.at })
+  }
+  return { edits, deleted: own.deleted }
 }
 
 /** `kind:id` → its kind and id (ids never start the key). */
@@ -9720,8 +10474,9 @@ function residentDeleteKeyParts(key: string): { kind: 'object' | 'connection'; i
  * `applyingRemote`).
  */
 function forgetUndoneResidentDeletes(state: ModelStoreSnapshot, previous: ModelStoreSnapshot): void {
-  if (residentCapturedDeletes.size === 0) return
   if (state.objects === previous.objects && state.connections === previous.connections) return
+  liftStaleContractDeletes(state, previous)
+  if (residentCapturedDeletes.size === 0) return
   const workspaceKey = workspaceRefKey(currentRef)
   const carried = new Set(pendingEntityIntents.pending(workspaceKey)
     .filter((intent) => intent.carried).map((intent) => `${intent.kind}:${intent.id}`))
@@ -9738,6 +10493,11 @@ function forgetUndoneResidentDeletes(state: ModelStoreSnapshot, previous: ModelS
       ? (objectIds ??= new Set(state.objects.map((object) => object.id)))
       : (connectionIds ??= new Set(state.connections.map((connection) => connection.id)))
     if (!ids.has(id)) continue
+    const act = workspaceContractStale ? entityLedgers().ledger(kind, id)?.deletion() : undefined
+    if (act) {
+      staleContractUndone.set(key, { kind, id, act, through: pendingEntityIntents.revisionNow })
+      staleContractUndoneIsNew = true
+    }
     pendingEntityIntents.acknowledge(workspaceKey, kind, [id], Number.MAX_SAFE_INTEGER)
     residentCapturedDeletes.delete(key)
     forgot = true
@@ -9800,6 +10560,8 @@ function acknowledgeResidentDeletes(): void {
   void forgetIntentsOnceDurable(
     () => repo.flush(carriers),
     () => {
+      // fenced meanwhile, these documents carry no delete (`settleStaleContractDeletes`).
+      if (workspaceContractStale) return
       for (const kind of ['object', 'connection'] as const) {
         if (expressed[kind].length) markIntentsSent(workspaceKey, kind, expressed[kind], throughRevision, workspace, carriers, epoch)
       }
@@ -10089,9 +10851,9 @@ interface ResidentWitness {
   /** Every chunk answered in time WITH the absence proof. False: no list, and
    * no absence, may be read from it. */
   proved: boolean
-  /** Asked ids the server holds (presence: usable even unproved). */
-  objects: Set<string>
-  connections: Set<string>
+  /** Asked ids the server holds, as it serves them (presence: usable even unproved). */
+  objects: Map<string, C4Object>
+  connections: Map<string, Connection>
   /** Per asked object, the connections the server holds to it; only when
    * `proved` (all or nothing, like the boot-from-server replay's
    * `provenIncidentMap`). */
@@ -10111,7 +10873,7 @@ async function residentServerWitness(ask: {
   connections: readonly string[]
   incidentOf: readonly string[]
 }): Promise<ResidentWitness> {
-  const witness: ResidentWitness = { proved: true, objects: new Set(), connections: new Set(), incident: new Map() }
+  const witness: ResidentWitness = { proved: true, objects: new Map(), connections: new Map(), incident: new Map() }
   const longest = Math.max(ask.objects.length, ask.connections.length, ask.incidentOf.length)
   if (longest === 0) return witness
   const journal = { ref: currentRef, bootedRootUrl: sessionRootUrl() }
@@ -10132,8 +10894,8 @@ async function residentServerWitness(ask: {
       markClientTimeline('entity-intents.resident-replay.witness-unanswered', { asked: longest })
       return { proved: false, objects: witness.objects, connections: witness.connections, incident: new Map() }
     }
-    for (const id of answer.objects.keys()) witness.objects.add(id)
-    for (const id of answer.connections.keys()) witness.connections.add(id)
+    for (const [id, object] of answer.objects) witness.objects.set(id, object)
+    for (const [id, connection] of answer.connections) witness.connections.set(id, connection)
     if (!answer.absenceProvable) {
       markClientTimeline('entity-intents.resident-replay.witness-unproved', { asked: longest })
       witness.proved = false
@@ -10333,7 +11095,8 @@ function buildDiagramsArray(): Diagram[] {
   // back over a rename the debounced flush had not written: measured).
   const resident = useModelStore.getState().diagrams
   const held = withLocalDiagramSettings(localDiagramHold.apply(projected, resident), resident)
-  return registrySummaryOnly ? owedDiagramDocEdits.overlay(held) : held
+  if (registrySummaryOnly) return owedDiagramDocEdits.overlay(held)
+  return held
 }
 
 /** The settings recorded for `id` and not written yet; undefined: none. */
@@ -10718,16 +11481,26 @@ function applyUndoHold<T extends object>(
   }
 }
 
+/** DSL objects have placeholder coordinates in the model: only the diagram's
+ * document places them. True while the store shows such a pile. */
+function placesMissing(render: DiagramRenderResult | undefined): boolean {
+  return !registrySummaryOnly && !activeDiagramHandle
+    && !!render && render.objects.length > 1
+    && render.objects.every((object) => object.position?.x === 0 && object.position.y === 0)
+    && !useModelStore.getState().getCurrentDiagram()?.layouts
+}
+
 async function projectActiveFromServer(
   diagramId: string | null,
   preparedRender?: Promise<DiagramRenderResult | undefined>,
 ): Promise<void> {
   if (!started) return
   const requestSequence = ++serverProjectionRequestSequence
+  const opening = diagramOpenSequence
   const render = diagramId
     ? await (preparedRender ?? loadDiagramRenderForProjection(diagramId))
     : undefined
-  if (!started) return
+  if (!started || opening !== diagramOpenSequence) return
   const renderObjects = render?.objects ?? []
   const renderConnections = render?.connections ?? []
   const renderGroups = render?.groups ?? []
@@ -10951,7 +11724,18 @@ async function projectActiveFromServer(
   lastAppliedServerProjectionRequest = requestSequence
   // Before the store: a subscriber may re-derive from inside the update.
   noteRenderedLowers(diagramId, renderedLowers)
+  // An ordinary workspace's render has the object's own place, not the diagram's.
+  // Only what the screen takes from it: not an object this tab edited or deleted,
+  // nor a group ModelMeta has, nor one the diagram has a place for.
+  if (registrySummaryOnly && diagramId && !activeDiagramHandle) {
+    const rendered = new Set<unknown>([...renderObjects, ...renderGroups])
+    const placed = diagrams.find(({ id }) => id === diagramId)?.layouts
+    noteSeenPlaces(diagramId, '2d', [...allObj, ...patch.groups]
+      .filter((shape) => rendered.has(shape) && !placed?.[shape.id]).map((shape) => [shape.id, shape]))
+  }
   withRemote(() => useModelStore.setState(patch))
+  // Each picture, not only the first: a refresh can bring the pile, or the places.
+  useAutomergeStatus.getState().notePlacesPending(placesMissing(render))
   // Seed AFTER the setState and past the stale guards above: a projection
   // that was dropped must not move the baselines either.
   if (bfsActive) {
@@ -10973,6 +11757,17 @@ async function projectActiveFromServer(
     connections: allConn.length,
   })
   refreshUndoHold()
+}
+
+/** With no diagram open, the list alone follows the registry: the rest of the
+ * store may hold an entity just created on a model page, which a projection of
+ * no diagram would drop. A summary workspace reads its list from the server. */
+function projectDiagramList(): void {
+  if (registrySummaryOnly) return
+  const owing = new Set(diagramMemberIntents.pendingDiagramIds(workspaceRefKey(currentRef)))
+  const diagrams = buildDiagramsArray().map((d) => (owing.has(d.id) ? withPendingMembers(d) : d))
+  withRemote(() => useModelStore.setState({ diagrams }))
+  stubCapture.seed(stubBaselines(diagrams))
 }
 
 /** Project the active diagram — from the server render under boot-from-server, else
@@ -11122,6 +11917,8 @@ function projectAll(): void {
         if (coll === undefined) continue
         if (coll !== lastModelColl[key]) {
           patch[ENTITY_FAMILIES[key].storeSlice] = Object.values(coll)
+          // The groups below, once `groupEdits` has seen what the document holds.
+          if (key !== 'groups') patch[ENTITY_FAMILIES[key].storeSlice] = overlayResidentSmallEdits(key, Object.values(coll) as SmallRow[])
           lastModelColl[key] = coll
         }
       }
@@ -11145,7 +11942,7 @@ function projectAll(): void {
   // an untouched slice leaves the resident (already-edited) array alone.
   if (patch.groups) {
     groupEdits.rebaseline(patch.groups as Group[])
-    patch.groups = groupEdits.apply(patch.groups as Group[])
+    patch.groups = overlayResidentSmallEdits('groups', groupEdits.apply(patch.groups as Group[]) as unknown as SmallRow[])
   }
 
   // Diagrams depend on shard docs + the active diagram doc + active id.
@@ -11262,12 +12059,67 @@ function projectAll(): void {
 
 // ── active diagram handling (lazy load) ───────────────────────────────────────
 
+/** The open diagram is displayed without its document: no registry entry named
+ * it yet (opened by a link before this browser's copy of the registry caught
+ * up), or it was refused. */
+let openedWithoutDocument: string | null = null
+/** The document being fetched for it. */
+let namedDocumentInFlight: string | null = null
+/** That fetch's own lease, given back once it settles: the open takes another. */
+const NAMED_DOCUMENT_ROLE = 'named-document'
+
+/**
+ * Open it again once an entry names its document AND the document is here. Each
+ * live refresh and registry change asks, and none waits: a document that never
+ * answers must not hold the refresh of the diagram opened next. A failed fetch
+ * is asked again by the next one.
+ */
+function reopenOnceNamed(id: string): void {
+  if (openedWithoutDocument !== id || activeDiagramId !== id || activeDiagramHandle) return
+  const url = knownDocUrl(id)
+  if (!url || namedDocumentInFlight === url) return
+  namedDocumentInFlight = url
+  // Opened again meanwhile, left, or another version's diagram of the same id.
+  const opening = diagramOpenSequence
+  const wanted = () => opening === diagramOpenSequence && openedWithoutDocument === id
+  let reopened = false
+  void findDiagramHandle(url, NAMED_DOCUMENT_ROLE)
+    // The picture on screen stays until the new one is here; with none to show,
+    // the next refresh asks again.
+    .then(() => (wanted() ? loadDiagramRenderForProjection(id) : undefined))
+    .then((render) => {
+      if (!render || !wanted()) return undefined
+      reopened = true
+      return switchActiveDiagram(id, { render: Promise.resolve(render), keepPicture: true })
+    })
+    .catch((e) => console.error('open diagram failed', e))
+    .finally(() => {
+      if (isValidAutomergeUrl(url)) releaseDocumentRequest(url, NAMED_DOCUMENT_ROLE)
+      if (namedDocumentInFlight === url) namedDocumentInFlight = null
+      // Asked by a visit since left, it held back the request of this one.
+      if (!reopened && opening !== diagramOpenSequence) reopenOnceNamed(id)
+    })
+}
+
+function reopenUnnamed(): void {
+  if (bfsActive && openedWithoutDocument) reopenOnceNamed(openedWithoutDocument)
+}
+
 function detachActive(): void {
+  diagramOpenSequence += 1
+  openedWithoutDocument = null
   if (activeDiagramHandle && activeChangeHandler) {
     activeDiagramHandle.off('change', activeChangeHandler)
   }
   if (activeDiagramHandle) {
     activeDocumentShare.unpin(activeDiagramHandle.documentId, 'active-diagram')
+    // What was drawn, and not the document: it may hold a colleague's change
+    // the screen has not shown yet.
+    const drawn = useModelStore.getState().diagrams.find(({ id }) => id === activeDiagramId)
+    if (drawn) {
+      noteSeenPlaces(drawn.id, '2d', Object.entries(drawn.layouts ?? {}), activeDiagramHandle.url)
+      noteSeenPlaces(drawn.id, '3d', Object.entries(drawn.layouts3d ?? {}), activeDiagramHandle.url)
+    }
   }
   activeChangeHandler = null
   activeDiagramHandle = null
@@ -11284,6 +12136,7 @@ function attachActive(id: string, handle: DocHandle<DiagramDoc>): void {
   // Not retired here: the window meta the projection reads may still predate
   // the edit until the next write pass (the end of which retires it).
   if (registrySummaryOnly) settleOwedDiagramDocEdits(id, handle)
+  leavePlacesGivenSince(id, handle)
   // only this document is written from now on. What was
   // noted for the outgoing diagram was written by the flush its switch forced;
   // an edit of a diagram that was not open (a list view's layout, a delete
@@ -11295,6 +12148,7 @@ function attachActive(id: string, handle: DocHandle<DiagramDoc>): void {
   localDocEdits.retainOnly(id)
   activeDiagramId = id
   activeDiagramHandle = handle
+  forgetSeenPlaces(id)
   notifyActiveDiagramHandle()
   activeDocumentShare.pin(handle.documentId, 'active-diagram')
   // Under boot-from-server, a diagram-doc change re-projects from the server render;
@@ -11330,7 +12184,13 @@ function attachActive(id: string, handle: DocHandle<DiagramDoc>): void {
 interface PreparedDiagramOpen {
   render?: Promise<DiagramRenderResult | undefined>
   bootstrap?: Promise<DiagramBootstrap | undefined>
+  /** The diagram is already displayed: no loader over it. */
+  keepPicture?: boolean
 }
+
+/** How long an open waits for the places of its shapes before it shows them
+ * without: a document that does not answer is asked for minutes. */
+const PLACES_WAIT_MS = 5_000
 
 /** 1 while the open diagram owes a setting and its document is not there yet:
  * no write is scheduled for it, the attach asks for one. Not the fields an
@@ -11358,10 +12218,12 @@ async function switchActiveDiagram(
   }
   detachActive()
   activeDiagramId = id
-  useAutomergeStatus.getState().beginDiagramOpen()
+  const opening = diagramOpenSequence
+  const isCurrent = () => opening === diagramOpenSequence && activeDiagramId === id
+  useAutomergeStatus.getState().beginDiagramOpen(prepared.keepPicture)
   if (!id) {
     await projectActive(null)
-    useAutomergeStatus.getState().markEditReady()
+    if (isCurrent()) useAutomergeStatus.getState().markEditReady()
     return
   }
   markClientTimeline('diagram.open', { registrySummaryOnly, serverBoot: bfsActive })
@@ -11373,7 +12235,10 @@ async function switchActiveDiagram(
     let failureStage = 'document'
     const renderPromise = prepared.render ?? loadDiagramRenderForProjection(id)
     const loadDocument = async (): Promise<DocHandle<DiagramDoc> | undefined> => {
-      let url = docUrlById.get(id)
+      // An ordinary registry can gain a diagram through a server import
+      // while this tab is open. Its render has the objects, but only the
+      // published DiagramDoc carries their placements.
+      let url = knownDocUrl(id)
       if (!url && registrySummaryOnly) {
         failureStage = 'meta'
         const finishMeta = startClientTimelineMeasure('diagram.meta')
@@ -11394,7 +12259,7 @@ async function switchActiveDiagram(
             bootstrap = fromCopy
           }
           finishMeta({ found: Boolean(bootstrap) })
-          if (activeDiagramId !== id) return undefined
+          if (!isCurrent()) return undefined
           if (bootstrap) {
             const existing = serverRegistryDiagrams.findIndex((diagram) => diagram.id === id)
             if (existing >= 0) serverRegistryDiagrams[existing] = bootstrap.meta
@@ -11408,7 +12273,9 @@ async function switchActiveDiagram(
           throw error
         }
       }
-      if (!url || activeDiagramId !== id) return undefined
+      if (!isCurrent()) return undefined
+      keepSeenPlacesOf(id, url)
+      if (!url) return undefined
       failureStage = 'document'
       const finishDocument = startClientTimelineMeasure('diagram.doc')
       try {
@@ -11421,12 +12288,19 @@ async function switchActiveDiagram(
       }
     }
 
+    let waitingForLayout = false
+    let placesTimer: ReturnType<typeof setTimeout> | undefined
+    const reveal = () => {
+      waitingForLayout = false
+      useAutomergeStatus.getState().markVisualReady()
+      markClientTimeline('diagram.visual.ready')
+    }
     try {
       const result = await runDiagramFirstPaintPipeline({
         loadVisual: () => renderPromise,
         loadDocument,
         paintVisual: async (render) => {
-          if (activeDiagramId !== id) return
+          if (!isCurrent()) return
           const finishProjection = startClientTimelineMeasure('diagram.project', { temporary: true })
           try {
             await projectActiveFromServer(id, Promise.resolve(render))
@@ -11435,16 +12309,25 @@ async function switchActiveDiagram(
             finishProjection({ failed: true })
             throw error
           }
-          if (activeDiagramId !== id) return
-          useAutomergeStatus.getState().markVisualReady()
-          markClientTimeline('diagram.visual.ready')
+          if (!isCurrent()) return
+          // A registry stub and a render full of origins cannot draw this view
+          // yet. Keep the loader until the parallel document read supplies its
+          // layouts, for a few seconds: then the canvas says they are missing.
+          waitingForLayout = !!docUrlById.get(id) && placesMissing(render)
+          if (!waitingForLayout) reveal()
+          else {
+            placesTimer = setTimeout(() => {
+              if (waitingForLayout && isCurrent()) reveal()
+            }, PLACES_WAIT_MS)
+          }
         },
         // Even a warm DiagramDoc must not unlock in the same microtask as the
         // server projection. Give React + CanvasEngine one real paint while the
         // edit gate is still closed.
-        afterVisualPaint: waitForVisualCommit,
+        afterVisualPaint: () => waitingForLayout ? undefined : waitForVisualCommit(),
         activateEditing: async (handle, render) => {
-          if (!handle || activeDiagramId !== id) return
+          if (!handle || !isCurrent()) return
+          clearTimeout(placesTimer)
           attachActive(id, handle)
           const finishProjection = startClientTimelineMeasure('diagram.project', { temporary: false })
           try {
@@ -11456,20 +12339,43 @@ async function switchActiveDiagram(
             finishProjection({ failed: true })
             throw error
           }
-          if (activeDiagramId !== id) return
+          if (!isCurrent()) return
+          if (waitingForLayout) {
+            reveal()
+            await waitForVisualCommit()
+            if (!isCurrent() || activeDiagramHandle !== handle) return
+          }
           useAutomergeStatus.getState().markEditReady()
           markClientTimeline('diagram.edit.ready')
+          // The document was long to come: a refresh has shown a newer picture
+          // than the one of this open, just put back, or is bringing one that
+          // this projection outruns.
+          if (liveSyncRefreshInFlight
+            || (render && (render.workspaceGeneration ?? render.projectionGeneration) < lastServerProjectionGeneration)) {
+            scheduleLiveSyncRefresh()
+          }
         },
       })
-      if (activeDiagramId !== id) {
+      if (!isCurrent()) {
         finishOpen({ stale: true })
         return
       }
       finishOpen({ document: Boolean(result.document) })
       markClientTimeline('diagram.open.complete')
+      if (!result.document) {
+        openedWithoutDocument = id
+        // Its entry may have arrived while the picture was loading.
+        if (knownDocUrl(id)) scheduleLiveSyncRefresh()
+      }
     } catch (error) {
+      if (isCurrent() && !activeDiagramHandle) openedWithoutDocument = id
       finishOpen({ failed: true, stage: failureStage })
       throw error
+    } finally {
+      // A missing or refused document must still leave the read-only
+      // projection accessible, unless the user has already left this view.
+      clearTimeout(placesTimer)
+      if (waitingForLayout && isCurrent()) reveal()
     }
     return
   }
@@ -11482,7 +12388,7 @@ async function switchActiveDiagram(
     try {
       await projectActive(id)
       finishProjection({ document: false })
-      useAutomergeStatus.getState().markEditReady()
+      if (isCurrent()) useAutomergeStatus.getState().markEditReady()
       finishOpen({ document: false })
     } catch (error) {
       finishProjection({ document: false, failed: true })
@@ -11502,7 +12408,7 @@ async function switchActiveDiagram(
     finishOpen({ failed: true, stage: 'document' })
     throw error
   }
-  if (activeDiagramId !== id) {
+  if (!isCurrent()) {
     finishOpen({ stale: true, stage: 'document' })
     return
   }
@@ -11511,6 +12417,10 @@ async function switchActiveDiagram(
   try {
     await projectActive(id)
     finishProjection()
+    if (!isCurrent()) {
+      finishOpen({ stale: true, stage: 'project' })
+      return
+    }
     useAutomergeStatus.getState().markEditReady()
     markClientTimeline('diagram.visual.ready')
     markClientTimeline('diagram.edit.ready')
@@ -12040,19 +12950,43 @@ function publishedDocUrl(diagramId: string): string | undefined {
   return serverRegistryDiagrams.find((meta) => meta.id === diagramId)?.docUrl || undefined
 }
 
+/**
+ * A diagram's document: the index, else the loaded registry, then remembered.
+ * Under boot-from-server the index is built once, at boot, so a diagram written
+ * elsewhere since (a server import, a colleague) has a registry entry and no
+ * index entry (`bridgeBfsDocUrl.test.ts`).
+ */
+function indexedDocUrl(diagramId: string): string | undefined {
+  const indexed = docUrlById.get(diagramId)
+  if (indexed) return indexed
+  const published = publishedDocUrl(diagramId)
+  if (published) docUrlById.set(diagramId, published)
+  return published
+}
+
+/** The document to open or read: the indexed one while a loaded shard names it
+ * (or while it is this session's own, not yet confirmed: its gate waits for it),
+ * else the one the registry names now. A diagram deleted then created again
+ * elsewhere keeps its id and changes document; what is written in the old one
+ * is lost. (`indexedDocUrl` alone would keep the old one: a write pass asks it
+ * for every diagram, and only needs to know that a document exists.) A summary
+ * registry keeps the index alone: its window can name a diagram deleted since. */
+function knownDocUrl(diagramId: string): string | undefined {
+  const indexed = docUrlById.get(diagramId)
+  if (registrySummaryOnly) return indexed
+  if (indexed && (pendingDurableDiagramDocs.has(diagramId)
+    || shardHandles.some((shard) => shard.doc()?.diagrams?.[diagramId]?.docUrl === indexed))) return indexed
+  const published = publishedDocUrl(diagramId)
+  if (published) docUrlById.set(diagramId, published)
+  return published ?? indexed
+}
+
 /** Create a DiagramDoc for a diagram that doesn't have one yet, record its url. */
 function ensureDiagramDoc(diagram: Diagram): string {
-  const existing = docUrlById.get(diagram.id)
-  if (existing) return existing
-  // The index can lag the loaded registry — under boot-from-server it is rebuilt
-  // only at boot, so a diagram a colleague added since has a meta and no entry.
   // A meta that names a document IS this diagram's document: minting another
   // would hand this client an empty copy of it.
-  const published = publishedDocUrl(diagram.id)
-  if (published) {
-    docUrlById.set(diagram.id, published)
-    return published
-  }
+  const existing = indexedDocUrl(diagram.id)
+  if (existing) return existing
   const isActive = diagram.id === activeDiagramId
   // Flows are taken for ANY new diagram, not just the active one: store.flows is
   // normally windowed to the active diagram (so this matches the old behavior),
@@ -12193,11 +13127,25 @@ function carriedRoutesOwed(diagramId: string, snapshot: PlacementIntentSnapshot)
   return routes ? { kind: 'node', children: new Map([['lowerRouting', routes]]) } : undefined
 }
 
+/**
+ * The loaded registry shard that lists a diagram: the indexed one, else the one
+ * that does now, then remembered. The index lags as `docUrlById` does
+ * (`indexedDocUrl`): read alone, a shape put on a diagram written elsewhere
+ * since the boot stayed in its journal, and the badge on "Saving", for good.
+ * The indexed shard when none lists it: the entry was removed from there.
+ */
+function registryShardOf(id: string): DocHandle<RegistryShard> | undefined {
+  const url = shardByDiagramId.get(id)
+  const indexed = url ? shardHandles.find((handle) => handle.url === url) : undefined
+  if (registrySummaryOnly || indexed?.doc()?.diagrams?.[id]) return indexed
+  const owner = shardHandles.find((handle) => handle.doc()?.diagrams?.[id])
+  if (owner) shardByDiagramId.set(id, owner.url)
+  return owner ?? indexed
+}
+
 /** The diagram's meta as the loaded registry shards hold it now. */
 function registryMetaOf(id: string): DiagramMeta | undefined {
-  const url = shardByDiagramId.get(id)
-  const owner = url ? shardHandles.find((handle) => handle.url === url) : undefined
-  return owner?.doc()?.diagrams[id]
+  return registryShardOf(id)?.doc()?.diagrams[id]
 }
 
 /**
@@ -12232,7 +13180,7 @@ function writeActiveDiagramDocDelta(
     ? subtractOwed(written, carriedRoutesOwed(diagramId, placementSnapshot))
     : written
   const meta = registrySummaryOnly ? undefined : registryMetaOf(diagramId)
-  changeAndTrack(handle, (doc) => {
+  withPlaceDates(diagramId, () => changeAndTrack(handle, (doc) => {
     const draft = doc as unknown as Record<string, unknown>
     const local = diagramToDiagramDoc(
       { ...active, connectionIds: withoutLower(active.connectionIds) },
@@ -12267,7 +13215,7 @@ function writeActiveDiagramDocDelta(
       objectScopesForReconcile(draft.objectScopes, active.objectScopes, scopeEdits.take(diagramId)),
       DIAGRAM_DOC_SCHEMA.fields.objectScopes,
     )
-  })
+  }))
   localDocEdits.settle(diagramId, written)
   const members = diagramMemberIntents.pending(workspaceRefKey(currentRef), diagramId).filter((record) => owesMember(written, record))
   if (!diagramMembersExpressed(handle, diagramId, members)) scheduleDiagramMemberReplay(DIAGRAM_MEMBER_RETRY_FIRST_MS)
@@ -12318,6 +13266,8 @@ function flushWrite(): void {
   // diagram left before it) reached the registry meta and never the document
   // the server projects the row from.
   drainOwedDiagramDocEdits()
+  leaveConnectionsWithTheirEnds()
+  comparePlacesAgain()
   // Boot-from-server window: the model object/connection shards are NOT loaded and the
   // store is WINDOWED to the active diagram, so the MODEL write (step 1) MUST be skipped —
   // reconciling the windowed store into a base shard would DELETE every off-window
@@ -12347,7 +13297,10 @@ function flushWrite(): void {
   // whose url the server-owned registry already carries — nothing fenced, and
   // it is the only carrier that keeps the user's in-flight edits recoverable
   // across the reload the banner is asking for. Freezing it would throw away
-  // work the freeze is supposed to protect.
+  // work the freeze is supposed to protect. nor the groups, domains,
+  // tags and decisions (ModelMeta, not fenced), nor a diagram's name, written
+  // in its DiagramDoc; what the freeze stops is journaled for the reload
+  // (`journalStaleContractChange`).
   const contractFrozen = workspaceContractStale
   // Not initialized yet — nothing to write to. A SHARDED workspace legitimately has
   // no monolith handle (forks have none at all); its writes go through the model
@@ -12404,13 +13357,14 @@ function flushWrite(): void {
     const viewWritten = viewDiagram
       ? onlyFields(localDocEdits.owedFor(activeDiagramId), VIEW_FIELD_NAMES)
       : undefined
-    changeAndTrack(activeDiagramHandle, (doc) => {
+    const activeHandle = activeDiagramHandle
+    withPlaceDates(activeDiagramId, () => changeAndTrack(activeHandle, (doc) => {
       if (placementSnapshot) applyPlacementSnapshotToDiagramDoc(doc, placementSnapshot)
       if (viewDiagram && !bfsActive) applyDiagramViewFields(doc, viewDiagram)
       if (viewWritten && bfsActive) {
         applyOwed(doc as unknown as Record<string, unknown>, viewWritten, viewDiagram as unknown as Record<string, unknown>, DIAGRAM_DOC_SCHEMA)
       }
-    })
+    }))
     localDocEdits.settle(activeDiagramId, viewWritten)
     if (placementSnapshot) localDocEdits.settle(activeDiagramId, placementOwed(activeDiagramId, placementSnapshot))
     // a view field this change wrote is no longer owed. No
@@ -12485,7 +13439,12 @@ function flushWrite(): void {
   // entirely under `contractFrozen` too: BOTH halves of this step write documents
   // the promotion just fenced.
   if (contractFrozen) {
-    // Deliberately nothing. See the epoch-guard comment at the top of flushWrite.
+    // Not the shards: see the epoch-guard comment at the top of flushWrite.
+    if (!diagramOnly && sharded && modelMetaHandle) {
+      const { groups, domains, tags, decisionRecords } = state
+      writeResidentSmallCollections({ groups, domains, tags, decisionRecords })
+      lastModelSlices = { ...(lastModelSlices ?? { objects: [], connections: [] }), groups, domains, tags, decisionRecords }
+    }
   } else if (!diagramOnly) {
     if (sharded && modelMetaHandle) {
       writeModelShards(state.objects, persistedConnections, {
@@ -13112,6 +14071,10 @@ async function sweepAbsentDiagramIntents(): Promise<void> {
       pendingDurableDiagramDocs.has(diagramId)
       || pendingEntityIntents.pendingCreation(workspaceKey, 'diagram', diagramId)
       || localDiagramHold.has(diagramId)
+      // a delete made since the promotion is for the reloaded page to
+      // write, whatever the fenced registry says. (A diagram created since is
+      // absent there too: `pendingCreation` above.)
+      || (workspaceContractStale && pendingEntityIntents.pendingOp(workspaceKey, 'diagram', diagramId) === 'delete')
     const plan = planDiagramAbsenceSweep({ intents, placementDiagramIds, observation, isCreationInFlight })
     if (plan.retire.length === 0 && plan.unaddressed.length === 0) return
     markClientTimeline('entity-intents.absence-sweep', {
@@ -13304,6 +14267,7 @@ function acknowledgePlacementSnapshot(
   // the model documents the connection/autoSize records — the overlay write
   // heads under boot-from-server, ModelMeta otherwise.
   const sentWorkspace = documentsWorkspaceKey()
+  pendingPlacementIntents.noteWritten(workspaceKey, diagramId, snapshot.throughRevision, sentWorkspace)
   const epoch = durableAckEpoch
   const carrierIds = needsFullFlush
     ? [documentId, ...[editsConnectionShardHandle, editsObjectShardHandle, modelMetaHandle]
@@ -13355,7 +14319,7 @@ async function resolveDiagramDocBounded(url: string): Promise<DocHandle<DiagramD
  * geometry is drained — connection/autoSize records need the model write
  * path, which only the active-diagram flush runs.
  */
-async function drainOffActivePlacementIntents(): Promise<void> {
+async function drainOffActivePlacementIntents(reapplied: ReadonlyMap<string, DocHandle<DiagramDoc>> = new Map()): Promise<void> {
   const epoch = durableAckEpoch
   const workspaceKey = workspaceRefKey(currentRef)
   const store = durabilityKvStore()
@@ -13367,10 +14331,12 @@ async function drainOffActivePlacementIntents(): Promise<void> {
       || snapshot.lowerRoutes.length > 0
       || snapshot.groups.some((g) => g.position !== undefined || g.size !== undefined))
     if (!snapshot || !drainable) continue
-    const url = docUrlById.get(diagramId)
-    if (!url) continue
+    // This also runs at every sync message: an unknown address is not asked
+    // for. A re-applied place then comes with the document it was read from.
+    const read = knownDocUrl(diagramId) ? undefined : reapplied.get(diagramId)
+    if (!read && !knownDocUrl(diagramId)) continue
     try {
-      const handle = await resolveDiagramDocBounded(url)
+      const handle = read ?? await diagramDocOf(diagramId)
       if (epoch !== durableAckEpoch || !started) return
       if (!handle) continue
       // Re-validate AFTER the await: the
@@ -13380,15 +14346,19 @@ async function drainOffActivePlacementIntents(): Promise<void> {
       // revert their newest geometry with the journal already empty. Only a
       // freshly-read snapshot may be written.
       if (diagramId === activeDiagramId) continue
+      leavePlacesGivenSince(diagramId, handle)
       const fresh = pendingPlacementIntents.snapshot(workspaceKey, diagramId)
       const freshDrainable = fresh !== undefined && (fresh.objects.length > 0
         || fresh.lowerRoutes.length > 0
         || fresh.groups.some((g) => g.position !== undefined || g.size !== undefined))
       if (!fresh || !freshDrainable) continue
-      changeAndTrack(handle, (doc) => {
+      withPlaceDates(diagramId, () => changeAndTrack(handle, (doc) => {
         applyPlacementSnapshotToDiagramDoc(doc, fresh)
-      })
+      }))
+      // Only these: a colleague's others were not seen.
+      for (const shape of [...fresh.objects, ...fresh.groups]) noteSeenPlaces(diagramId, shape.space, [[shape.id, shape]], handle.url)
       const sentWorkspace = documentsWorkspaceKey()
+      pendingPlacementIntents.noteWritten(workspaceKey, diagramId, fresh.throughRevision, sentWorkspace)
       await repo.flush([handle.documentId])
       if (epoch !== durableAckEpoch) return
       // Only what THIS doc write expressed: object records, pure-geometry
@@ -13477,10 +14447,12 @@ function memberPlace(diagram: Diagram, id: string): Pick<MemberGesture, 'layout'
 }
 
 /** A diagram whose document has not come may list its members without their
- * places. Put on again, one then gets the entity's own (`addObjectToDiagram`). */
-function placeLeft(diagram: Diagram, id: string, { position, size }: Partial<MemberLayout>): Pick<MemberGesture, 'layout' | 'layout3d'> {
+ * places. Put on again, one then gets the entity's own (`addObjectToDiagram`):
+ * the diagram's too, once the server's render has drawn it there. */
+function placeLeft(diagram: Diagram, id: string, { position, size }: Partial<MemberLayout>): LeftPlace {
   const { layout, layout3d } = memberPlace(diagram, id)
-  return { layout: layout ?? (position && size ? { position, size } : undefined), layout3d }
+  if (layout || !position || !size) return { layout, layout3d }
+  return { layout: { position, size }, layout3d, ...(deepEqualPlain(seenPlace(diagram.id, '2d', id), { position, size }) ? {} : { ownPlace: true }) }
 }
 
 function memberGestures(before: Diagram, after: Diagram, previous: ModelStoreSnapshot, next: ModelStoreSnapshot): MemberGesture[] {
@@ -13530,7 +14502,7 @@ function memberGestures(before: Diagram, after: Diagram, previous: ModelStoreSna
 function memberSource(diagramId: string): Pick<MemberGesture, 'sourceDocId' | 'sourceFirstChange'> {
   const doc = diagramId === activeDiagramId ? activeDiagramHandle?.doc() : undefined
   if (doc) return { sourceDocId: activeDiagramHandle!.documentId, sourceFirstChange: firstChangeOf(doc) }
-  const url = docUrlById.get(diagramId)
+  const url = knownDocUrl(diagramId)
   return isValidAutomergeUrl(url) ? { sourceDocId: parseAutomergeUrl(url).documentId } : {}
 }
 
@@ -13626,8 +14598,7 @@ function mirrorMembersInRegistry(
   diagramId: string, drawn: DiagramMembers, records: readonly DiagramMemberIntent[],
 ): DocumentId[] | null {
   if (registrySummaryOnly || workspaceContractStale) return []
-  const url = shardByDiagramId.get(diagramId)
-  const handle = shardHandles.find((shard) => shard.url === url)
+  const handle = registryShardOf(diagramId)
   const entry = handle?.doc()?.diagrams[diagramId]
   if (!handle || !entry) return null
   const marks = MEMBER_LISTS.map((list) => ({
@@ -13662,7 +14633,6 @@ function resetDiagramMemberRetry(): void {
   diagramMemberReplayTimer = null
   diagramMemberRetryMs = 0
   diagramMembersWaitedFor.clear()
-  resetLastGesturesFailures()
 }
 
 /** Entities the last pass could not tell present or deleted. */
@@ -13703,20 +14673,15 @@ async function replayDiagramMembers(): Promise<void> {
   const epoch = durableAckEpoch
   const live = () => started && epoch === durableAckEpoch
   let waiting = false
-  lastGesturesFailedInPass = false
-  lastGesturesHeldInPass = false
+  lastGesturesUnreadInPass = false
   try {
     // The carry rides on the first; the second is this journal's own.
     await entityIntentHydration
     await diagramMemberHydration
     if (!live()) return
     diagramMembersWaitedFor.clear()
-    const compared = await arbitrateDiagramMembers(live)
+    await arbitrateDiagramMembers(live)
     if (!live()) return
-    if (!compared) {
-      waiting = true
-      return
-    }
     for (const diagramId of diagramMemberIntents.pendingDiagramIds(workspaceRefKey(currentRef))) {
       try {
         if (!await replayMembersOf(diagramId, live)) waiting = true
@@ -13725,16 +14690,11 @@ async function replayDiagramMembers(): Promise<void> {
         console.warn(`[diagram-members] replaying ${diagramId} failed; it stays pending`, error)
       }
       if (!live()) return
-      // One try per pass, whatever the number of diagrams: a failed reading
-      // that made gestures wait. Only then: gestures that are on no disk wait for no other.
-      if (lastGesturesHeldInPass) return
     }
   } finally {
     if (epoch === durableAckEpoch) {
       diagramMemberReplaying = false
       if (!waiting) diagramMemberRetryMs = 0
-      // Something else may still wait, a document for one: the tries are not its.
-      if (!waiting || !lastGesturesFailedInPass) resetLastGesturesFailures()
       if (diagramMemberReplayFollowUp) {
         diagramMemberReplayFollowUp = false
         scheduleDiagramMemberReplay()
@@ -13770,9 +14730,8 @@ async function replayMembersOf(diagramId: string, live: () => boolean): Promise<
   const evidence = await memberEvidence(handle, due())
   if (!live()) return true
   // Again: another tab's gesture may have come during those waits.
-  const compared = await arbitrateDiagramMembers(live, true)
+  await arbitrateDiagramMembers(live, true)
   if (!live()) return true
-  if (!compared) return false
   // From here to the write, nothing is awaited but the rows' record.
   if (writesPausedByHop || (diagramId === activeDiagramId) !== opened || (opened && activeDiagramHandle !== handle)) return false
   const records = due()
@@ -13790,18 +14749,28 @@ async function replayMembersOf(diagramId: string, live: () => boolean): Promise<
   const plan = planMemberReplay({
     records,
     now: membersOf(doc),
+    today: Date.now(),
+    placeGiven: placesInDocument(doc),
     holds: (record) => holdsGesture(doc, record),
     copy,
     ...evidence,
   })
   for (const record of plan.waiting) diagramMembersWaitedFor.add(record.id)
+  if (plan.passed.length > 0) {
+    const added = pendingPlacementIntents.addPassed(workspaceKey, diagramId, plan.passed.map(({ kind, id, layer, place, at }) => (
+      { kind, id, at, space: layer === 'layouts3d' ? '3d' : '2d', ...place })))
+    // Asked for before the gesture leaves its own journal, and not only by the
+    // offer, which may be waiting for another one.
+    if (added) persistPlacementIntentsNow(durabilityKvStore(), workspaceKey)
+    void offerPassedPlaces()
+  }
   // Recorded first, in a pass of its own: the next one finds them recorded.
   if (!await overridesRecorded(memberFindings(plan, evidence.connection))) {
     diagramMemberReplayFollowUp = true
     return true
   }
   if (!live()) return true
-  writeMemberPlan(handle, plan)
+  writeMemberPlan(diagramId, handle, plan)
   const said = diagramMembersExpressed(handle, diagramId, plan.expressed)
   const settled = [...plan.settled, ...plan.rows.flatMap((row) => row.covered)]
   // The document has these gestures now, so no later pass of this
@@ -13814,6 +14783,9 @@ async function replayMembersOf(diagramId: string, live: () => boolean): Promise<
     const now = membersOf(handle.doc()!)
     redrawClosedMembers([...plan.expressed, ...settled], (record) => now[record.list].includes(record.id))
   }
+  // Not those written before: the user may have moved them since.
+  showPlaces(diagramId, handle.doc()!, plan.expressed
+    .filter((record) => record.present && record.list !== 'connectionIds' && !holdsGesture(doc, record)).map(({ id }) => id))
   scheduleDurableAcknowledgement(0)
   return said && plan.waiting.length === 0
 }
@@ -13827,76 +14799,98 @@ function forgetMemberEdits(
   localDiagramEdits.leaveMembers(diagramId, gestures)
 }
 
-/** Failed readings of the tabs' gestures, in this episode, before this tab's
- * are written without them. Triggers may follow each other closely: failures
- * nearer than the first retry count once. An episode ends with a pass whose
- * readings all answered or that leaves nothing waiting, or when no pass has
- * failed for longer than any retry waits. */
-const LAST_GESTURES_TRIES = 3
-let lastGesturesFailures = 0
-let lastGesturesFailedAt = -Infinity
-let lastGesturesFailedInPass = false
-/** One of those made this tab's gestures wait: they are on the disk. */
-let lastGesturesHeldInPass = false
-
-function resetLastGesturesFailures(): void {
-  lastGesturesFailures = 0
-  lastGesturesFailedAt = -Infinity
+/** a connection put on the open diagram while one of its ends still waits
+ * for the replay is the replay's too: it writes both in one change. The write
+ * pass alone would list it in the document, and in the registry, without it.
+ * Boot-from-server only: the old mode journals no gesture, but reads those an
+ * earlier session left, and there the mark is what keeps the member. */
+function leaveConnectionsWithTheirEnds(): void {
+  if (!bfsActive) return
+  const doc = activeDiagramDoc()
+  if (!activeDiagramId || !doc) return
+  const owed = localDocEdits.owedFor(activeDiagramId)
+  const pending = diagramMemberIntents.pending(workspaceRefKey(currentRef), activeDiagramId).filter(({ present }) => present)
+  const waiting = new Set(pending
+    .filter((record) => record.list !== 'connectionIds' && !owesMember(owed, record) && !holdsGesture(doc, record))
+    .map(({ id }) => id))
+  if (waiting.size === 0) return
+  const drawn = pending.filter((record) => record.list === 'connectionIds' && owesMember(owed, record)
+    && [record.fromId, record.toId].some((end) => end !== undefined && waiting.has(end)))
+  if (drawn.length === 0) return
+  // The replay is due already: its end waits for it.
+  forgetMemberEdits(activeDiagramId, drawn)
 }
 
-/** What the browser's tabs last did, or null when it cannot be read now and
- * this tab's own gestures are safe on the disk: they wait, for a bounded number
- * of tries. After those, or with a database that takes nothing either (or not
- * in time), they are compared with nothing: were the failure for good, they
- * would never leave. */
-async function lastGesturesOrNull(workspaceKey: string, live: () => boolean, beforeWrite: boolean): Promise<LastMemberGestures | null> {
-  try {
-    return await withinDeadline(lastGestures(workspaceKey), DIAGRAM_MEMBER_ASK_MS)
-  } catch (error) {
-    console.warn('[diagram-members] the other tabs\' gestures cannot be read', error)
+/** Past this the browser's database is taken for silent, and the tabs' copies
+ * in localStorage answer alone: the last gestures of each, not all of them. */
+const LAST_GESTURES_ASK_MS = 500
+/** Asked once per pass when it fails: a pass reads twice, and per diagram. */
+let lastGesturesUnreadInPass = false
+
+/** Written well after they were given, places say when (`placeStamp`): the
+ * change's own time would make them the latest. */
+const LATE_PLACE_MS = 1_000
+function withPlaceDates(diagramId: string, write: () => void): void {
+  const late = pendingPlacementIntents.placesFor(workspaceRefKey(currentRef), diagramId)
+    .filter(({ at }) => at > 0 && at < Date.now() - LATE_PLACE_MS)
+    .map(({ id, space, at }) => ({ id, at, layer: layerOf(space) }))
+  if (late.length > 0) withChangeMessage(placeStamp(late), write)
+  else write()
+}
+
+/** `placesGiven`, and which of them this browser gave. */
+function placesInDocument(doc: DiagramDoc): (layer: PlaceLayer, id: string) => PlaceInDocument | undefined {
+  const given = placesGiven(doc)
+  // A tab opened after this one: its actors are not in the list read at the start.
+  const others = copiedLocalActors(workspaceRefKey(currentRef))
+  return (layer, id) => {
+    const place = given(layer, id)
+    // The first move in 3D copies every 2D place: a copy is no move, whether the
+    // 2D one has it still or was moved since.
+    if (layer === 'layouts3d' && place?.before() === null
+      && [doc.layouts?.[id], ...(given('layouts', id)?.earlier() ?? [])].some((flat) => flat && deepEqualPlain(place.place, flat))) return undefined
+    return place && { ...place, own: place.by !== undefined && (localActorIds.has(place.by) || others.has(place.by)) }
   }
-  // A stopped session's reading is no failure of the next one.
-  if (!live()) return null
-  lastGesturesFailedInPass = true
-  const now = performance.now()
-  // Not within a pass: one over many unreachable diagrams is long by itself.
-  if (!beforeWrite && now - lastGesturesFailedAt > 2 * DIAGRAM_MEMBER_RETRY_MAX_MS) lastGesturesFailures = 0
-  if (now - lastGesturesFailedAt >= DIAGRAM_MEMBER_RETRY_FIRST_MS * 0.9) {
-    lastGesturesFailures += 1
-    lastGesturesFailedAt = now
-  }
-  let reason = 'tries'
-  if (lastGesturesFailures < LAST_GESTURES_TRIES) {
+}
+
+const layerOf = (space: '2d' | '3d'): PlaceLayer => (space === '3d' ? 'layouts3d' : 'layouts')
+
+/** What the browser's tabs last did; null when nothing can say it. */
+async function lastGesturesOrNull(workspaceKey: string): Promise<LastMemberGestures | null> {
+  let stored: LastMemberGestures | null = null
+  const epoch = durableAckEpoch
+  if (!lastGesturesUnreadInPass) {
     try {
-      await withinDeadline(persistDiagramMemberIntents(durabilityKvStore(), workspaceKey), DIAGRAM_MEMBER_ASK_MS)
-      // A stopped session's holds nothing in the next one's pass.
-      if (live()) lastGesturesHeldInPass = true
-      return null
-    } catch {
-      reason = 'not-on-disk'
+      stored = await withinDeadline(lastGestures(workspaceKey), LAST_GESTURES_ASK_MS)
+    } catch (error) {
+      if (epoch === durableAckEpoch) lastGesturesUnreadInPass = true
+      console.warn('[diagram-members] the other tabs\' gestures cannot be read in the database', error)
     }
   }
-  if (beforeWrite && live()) {
-    markClientTimeline('diagram-members.uncompared', { reason, failures: lastGesturesFailures })
-    console.error(`[diagram-members] not compared with the other tabs' gestures (${reason}, ${lastGesturesFailures} failed readings)`)
-  }
-  return {}
+  // After the wait: a gesture made meanwhile is there.
+  return withCopiedGestures(workspaceKey, stored)
 }
 
 /** Another open tab may have made a later gesture on the same member, and be
  * done with it: this tab's older one must not win for being replayed last. The
- * open diagram's own edits of this session are its write pass's. False: the
- * tabs' gestures cannot be compared now, so nothing may be written yet. */
-async function arbitrateDiagramMembers(live: () => boolean, beforeWrite = false): Promise<boolean> {
+ * open diagram's own edits of this session are its write pass's. */
+async function arbitrateDiagramMembers(live: () => boolean, beforeWrite = false): Promise<void> {
   const workspaceKey = workspaceRefKey(currentRef)
-  if (diagramMemberIntents.pendingCount(workspaceKey) === 0) return true
-  const last = await lastGesturesOrNull(workspaceKey, live, beforeWrite)
-  if (!live()) return true
-  if (!last) return false
+  if (diagramMemberIntents.pendingCount(workspaceKey) === 0) return
+  const last = await lastGesturesOrNull(workspaceKey)
+  if (!live()) return
+  if (!last) {
+    // Neither can be read: were it for good, they would never leave.
+    if (beforeWrite) {
+      markClientTimeline('diagram-members.uncompared')
+      console.error("[diagram-members] not compared with the other tabs' gestures")
+    }
+    return
+  }
   const owed = activeDiagramId ? localDocEdits.owedFor(activeDiagramId) : undefined
   const changed = diagramMemberIntents.arbitrate(workspaceKey, last,
     (record) => record.diagramId !== activeDiagramId || !owesMember(owed, record))
-  if (changed.length === 0) return true
+  if (changed.length === 0) return
   for (const record of changed) forgetMemberEdits(record.diagramId, [record])
   persistDiagramMembers()
   scheduleDurableAcknowledgement(0)
@@ -13907,10 +14901,9 @@ async function arbitrateDiagramMembers(live: () => boolean, beforeWrite = false)
   })
   const [diagramId, handle] = [activeDiagramId, activeDiagramHandle]
   const shown = changed.filter((record) => record.diagramId === diagramId)
-  if (!diagramId || !handle?.doc() || shown.length === 0) return true
+  if (!diagramId || !handle?.doc() || shown.length === 0) return
   const evidence = await memberEvidence(handle, [])
   if (live() && activeDiagramHandle === handle) showMembers(diagramId, handle, shown, evidence)
-  return true
 }
 
 /** Where a diagram's document is: its url; `missing` when the version is
@@ -13925,7 +14918,7 @@ async function diagramWhereabouts(diagramId: string): Promise<string> {
     const observed = observeRegistryForAbsence([...shardHandles])
     if (observed && !observed.presentIds.has(diagramId)) return 'missing'
   }
-  const known = docUrlById.get(diagramId)
+  const known = knownDocUrl(diagramId)
   if (known) return known
   if (inFlight || !registrySummaryOnly) return 'unknown'
   // The server owns the registry: only its answer proves anything. A 404 is
@@ -14104,9 +15097,10 @@ function memberFindings(plan: MemberReplayPlan, connection: MemberEvidence['conn
   }))
 }
 
-function writeMemberPlan(handle: DocHandle<DiagramDoc>, plan: MemberReplayPlan): void {
+function writeMemberPlan(diagramId: string, handle: DocHandle<DiagramDoc>, plan: MemberReplayPlan): void {
   if (plan.places.length === 0 && MEMBER_LISTS.every((list) => plan.write[list].size === 0)) return
-  changeAndTrack(handle, (doc) => {
+  const given: Array<[PlaceLayer, string, MemberLayout]> = []
+  const write = () => changeAndTrack(handle, (doc) => {
     for (const list of MEMBER_LISTS) {
       if (plan.write[list].size === 0) continue
       if (!doc[list]) doc[list] = []
@@ -14117,18 +15111,159 @@ function writeMemberPlan(handle: DocHandle<DiagramDoc>, plan: MemberReplayPlan):
       if (layer === 'layouts3d' && !doc.layouts3d) continue
       if (!doc[layer]) doc[layer] = {}
       doc[layer]![id] = structuredClone(place)
+      given.push([layer, id, place])
     }
     // One carried from another version: unless it has a place there.
     for (const { list, id, layout, layout3d } of plan.expressed) {
       if (!plan.write[list].get(id)?.present) continue
       if (layout) {
         if (!doc.layouts) doc.layouts = {}
-        if (!doc.layouts[id]) doc.layouts[id] = structuredClone(layout)
+        if (!doc.layouts[id]) {
+          doc.layouts[id] = structuredClone(layout)
+          given.push(['layouts', id, layout])
+        }
       }
       // The 3D layer exists once someone placed something in 3D.
-      if (layout3d && doc.layouts3d && !doc.layouts3d[id]) doc.layouts3d[id] = structuredClone(layout3d)
+      if (layout3d && doc.layouts3d && !doc.layouts3d[id]) {
+        doc.layouts3d[id] = structuredClone(layout3d)
+        given.push(['layouts3d', id, layout3d])
+      }
     }
   })
+  if (plan.places.length > 0) withChangeMessage(placeStamp(plan.places), write)
+  else write()
+  // Closed, it says nothing on the screen: only the places written here are known.
+  if (diagramId !== activeDiagramId) {
+    for (const [layer, id, place] of given) noteSeenPlaces(diagramId, layer === 'layouts3d' ? '3d' : '2d', [[id, place]], handle.url)
+  }
+}
+
+/**
+ * the places this browser gave before `handle` was there, and that
+ * someone else gave since, are theirs: nothing here writes mine over them, and
+ * the review offers mine back ({@link offerPassedPlaces}). Asked when a
+ * document comes, and before mine are written if it changed since, never on a
+ * drag: it reads the history. Boot-from-server only: in the old mode the session's own mark
+ * must stay.
+ */
+function leavePlacesGivenSince(diagramId: string, handle: DocHandle<DiagramDoc>, through = pendingPlacementIntents.revisionNow): void {
+  if (!bfsActive) return
+  if (diagramId === activeDiagramId) placesCompared = { diagramId, through, doc: handle.doc() }
+  const workspaceKey = workspaceRefKey(currentRef)
+  const doc = handle.doc()
+  const mine = pendingPlacementIntents.placesFor(workspaceKey, diagramId, documentsWorkspaceKey())
+  if (!doc || mine.length === 0) return
+  const given = placesInDocument(doc)
+  // Put on here, and not written yet: it had the place it was taken off from, or
+  // none, whatever place it was drawn at then.
+  const putOn = new Map(diagramMemberIntents.pending(workspaceKey, diagramId)
+    .flatMap((record) => (record.present && !record.carried && record.list !== 'connectionIds' ? [[record.id, record.leftAt] as const] : [])))
+  const passed = mine.filter(({ id, space, position, size, at, revision, knew: kept, more }) => {
+    if (revision > through) return false
+    const theirs = given(layerOf(space), id)
+    if (!theirs || deepEqualPlain(theirs.place, { position, size })) return false
+    // One of mine that was not kept may be there: where I started from is not known.
+    const lost = more && ![theirs.place, theirs.before()].some((place) => kept.some((one) => deepEqualPlain(one, place)))
+    const knew = lost ? [] : kept
+    const off = putOn.get(id)
+    const left = off?.[space === '3d' ? 'layout3d' : 'layout']
+    const start = !putOn.has(id) || (off && !left) ? knew
+      : !off ? null
+        // Drawn since where the entity has it: not the diagram's place either.
+        : off.ownPlace && space === '2d' ? [] : [...knew, left!]
+    return placedSince(theirs, start, at, Date.now())
+  })
+  if (passed.length === 0) return
+  localDocEdits.settle(diagramId, placementOwed(diagramId, { throughRevision: 0, objects: passed, groups: [], connections: [], lowerRoutes: [] }))
+  pendingPlacementIntents.passPlaces(workspaceKey, diagramId, passed)
+  void offerPassedPlaces()
+  showPlaces(diagramId, doc, passed.map(({ id }) => id))
+  scheduleDurableAcknowledgement(0)
+}
+
+/** The open diagram's document, as the places journaled up to `through` were
+ * last compared with it: a copy of this browser's disk comes first, a
+ * colleague's changes after. A revision and not an hour: a shape moved in the
+ * same millisecond, or once the clock was set back, is a later gesture. */
+let placesCompared: { diagramId: string; through: number; doc: unknown } | null = null
+
+function comparePlacesAgain(): void {
+  const last = placesCompared
+  if (!last || last.diagramId !== activeDiagramId || !activeDiagramHandle) return
+  if (!pendingPlacementIntents.placesFor(workspaceRefKey(currentRef), last.diagramId).some(({ revision }) => revision <= last.through)) placesCompared = null
+  else if (activeDiagramHandle.doc() !== last.doc) leavePlacesGivenSince(last.diagramId, activeDiagramHandle, last.through)
+}
+
+/** one row of the review per diagram for the places someone else
+ * gave since, of the shapes `places` names. */
+function placesFinding(
+  diagramId: string, places: readonly PlacedShape[],
+): CarriedOverrideFinding {
+  return {
+    kind: 'diagram', id: diagramId, revision: Math.max(...places.map(({ at }) => at)), fields: [],
+    places: {
+      diagramId,
+      diagramName: useModelStore.getState().diagrams.find(({ id }) => id === diagramId)?.name ?? '',
+      places: places.map(({ kind, id, space, at, position, size }) => ({ kind, id, space, at, position: { ...position }, size: { ...size } })),
+    },
+  }
+}
+
+let offeringPlaces = false
+
+/** The places that were passed leave the journal once the review that offers
+ * them is on this browser's disk, not before: a tab closed in between finds
+ * them there at its next start. Runs until none is left, or the session ends. */
+async function offerPassedPlaces(): Promise<void> {
+  if (offeringPlaces) return
+  offeringPlaces = true
+  const epoch = durableAckEpoch
+  const workspaceKey = workspaceRefKey(currentRef)
+  const store = durabilityKvStore()
+  try {
+    while (epoch === durableAckEpoch) {
+      const [due] = pendingPlacementIntents.passedPlaces(workspaceKey)
+      if (!due) return
+      // With their mark first: read again without it, they would be judged anew.
+      await persistPlacementIntents(store, workspaceKey).catch(() => undefined)
+      if (epoch !== durableAckEpoch) return
+      // False too when it has just been recorded: asked again, it says so.
+      if (!await overridesRecorded([placesFinding(...due)]) || epoch !== durableAckEpoch) continue
+      pendingPlacementIntents.forgetPassed(workspaceKey, ...due)
+      await persistPlacementIntents(store, workspaceKey).catch((error) => {
+        // Offered again at the next start, in the row that waits for it.
+        console.warn('a place offered for review could not leave the journal', error)
+      })
+      scheduleDurableAcknowledgement(0)
+    }
+  } finally {
+    offeringPlaces = false
+    // Another session started meanwhile, and was told one was running.
+    if (epoch !== durableAckEpoch && started) void offerPassedPlaces()
+  }
+}
+
+/** the place the document has now, mine or a colleague's: the store may
+ * still draw the other one, and no projection need follow a flush's echo. */
+function showPlaces(diagramId: string, doc: DiagramDoc, ids: readonly string[]): void {
+  const shown = useModelStore.getState().diagrams.find(({ id }) => id === diagramId)
+  if (!shown) return
+  // Moved by the user, and still to be written by the places' own journal.
+  const own = pendingPlacementIntents.snapshot(workspaceRefKey(currentRef), diagramId)
+  const moving = new Set([...own?.objects ?? [], ...(own?.groups ?? []).filter(({ position }) => position)]
+    .map(({ id, space }) => `${layerOf(space)} ${id}`))
+  const drawn: Partial<Pick<Diagram, 'layouts' | 'layouts3d'>> = {}
+  for (const id of ids) {
+    for (const layer of ['layouts', 'layouts3d'] as const) {
+      const place = doc[layer]?.[id]
+      if (!place || !shown[layer] || moving.has(`${layer} ${id}`) || deepEqualPlain(place, shown[layer][id])) continue
+      drawn[layer] = { ...(drawn[layer] ?? shown[layer]), [id]: { position: { ...place.position }, size: { ...place.size } } }
+    }
+  }
+  if (Object.keys(drawn).length === 0) return
+  withRemote(() => useModelStore.setState({
+    diagrams: useModelStore.getState().diagrams.map((diagram) => (diagram.id === diagramId ? { ...diagram, ...drawn } : diagram)),
+  }))
 }
 
 /** The store's copy of a closed diagram had these gestures while they were owed
@@ -14235,6 +15370,147 @@ function overlayWriteBatchIds(): Set<string> {
     for (const id of (handle.doc() as { writeBatchIds?: string[] } | undefined)?.writeBatchIds ?? []) ids.add(id)
   }
   return ids
+}
+
+/** the documents an unknown verdict waits for, and the entities with
+ * the date of their delete. An answer about one of them runs the replay again
+ * (`noteDeletesAnswered`), ONCE if it was answered: still unknown after it, another document has
+ * to answer, or the retry asks again. */
+const deletesAwaited = new Map<string, Map<string, number>>()
+const deletesTold = new Set<string>()
+const toldKey = (documentId: string, id: string, at: number) => `${documentId}/${id}/${at}`
+const DELETE_VERDICT_DEADLINE_MS = 3_000
+/** A request names a document once, and one document can hold many deletes. */
+const DELETE_VERDICT_REQUESTS = 6
+
+/** `over`: undone since, nothing of it is noted in the journal. */
+type DeleteAsked = Pick<EntityLedger, 'kind' | 'id' | 'deletion'> & { over?: true }
+
+/** whether everyone received these deletes, made in the classic base
+ * documents (`fencedDeleteChange.ts`), as a question on each ledger. Undefined:
+ * made nowhere yet, or in an overlay document; the replay's own rules decide. */
+async function classicDeleteVerdicts<L extends DeleteAsked>(ledgers: readonly L[], overlayCarriers: ReadonlySet<string>): Promise<(ledger: L) => DeleteVerdict | undefined> {
+  const epoch = durableAckEpoch
+  const here = documentsWorkspaceKey()
+  const handles = new Map<string, DocHandle<unknown>>()
+  for (const documentId of [
+    ...[...objectShardHandles, ...connectionShardHandles].map((handle) => handle.documentId),
+    ...durableHeads.snapshot().filter(({ workspace }) => !workspace || !here || workspace === here).map((entry) => entry.documentId),
+    ...ledgers.flatMap((ledger) => ledger.deletion()?.outs ?? []).flatMap((out) => out.carriers.map((carrier) => carrier.documentId as DocumentId)),
+  ]) {
+    const handle = syncedHandle(repo, documentId)
+    if (handle && isBaseDocument({ documentId, heads: [] })) handles.set(documentId, handle)
+  }
+  // Not made by an earlier delete: the document is written after the gesture.
+  // The raw clock, which the change carries too: `at` never goes back.
+  const madeAt = (ledger: L) => Math.floor(Math.min(ledger.deletion()!.at, ledger.deletion()!.recordedAt) / 1000)
+  const earliest = Math.min(...ledgers.map(madeAt))
+  const memo = new Map<string, Map<string, DeleteChange[]>>()
+  const changesIn = (handle: DocHandle<unknown>, collection: string, since?: readonly string[]) => {
+    const key = `${handle.documentId}/${collection}/${since ? 'since' : 'all'}`
+    const known = memo.get(key) ?? deleteChanges(handle.doc() as never, collection, { since, from: earliest })
+    memo.set(key, known)
+    return known
+  }
+  // A document not loaded here may be a base one: the server is asked.
+  const maybeBase = (carrier: SentCarrier) => isBaseDocument(carrier)
+    || (!overlayCarriers.has(carrier.documentId) && !syncedHandle(repo, carrier.documentId as DocumentId)?.doc())
+  const questions: Array<{ ledger: L; at: number; every: boolean; ask: Array<{ documentId: DocumentId; heads: string[] }> }> = []
+  for (const ledger of ledgers) {
+    const { at, outs: all } = ledger.deletion()!
+    const collection = ledger.kind === 'object' ? 'objects' : 'connections'
+    const outs = all.filter((out) => out.workspace === here && !out.reaped)
+    if (outs.some((out) => out.state === 'confirmed')) continue
+    const classic = outs.filter((out) => out.carriers.some(maybeBase))
+    // Written in ModelMeta or an overlay document since: that write counts.
+    if (outs.length > classic.length) continue
+    const bases = [...handles.values()].filter((handle) => (handle.doc() as Record<string, unknown>)[collection] !== undefined)
+    const from = madeAt(ledger)
+    const found = bases.flatMap((handle) => {
+      const since = durableHeads.sinceOf(handle.documentId)
+      const recent = since && hasHeads(handle.doc() as never, [...since]) ? changesIn(handle, collection, since).get(ledger.id) : undefined
+      const gone = ((handle.doc() as Record<string, Record<string, unknown>>)[collection])[ledger.id] === undefined
+      const hashes = recent ?? (classic.length > 0 || gone ? changesIn(handle, collection).get(ledger.id) : undefined) ?? []
+      return hashes.filter(({ time }) => time >= from).map(({ hash }) => ({ documentId: handle.documentId, heads: [hash] }))
+    })
+    if (found.length > 0) questions.push({ ledger, at, every: false, ask: found })
+    else if (classic.length > 0) {
+      // The document is not here to be read: the heads noted after the delete.
+      const carriers = new Map(classic.flatMap((out) => out.carriers).filter((carrier) => maybeBase(carrier) && carrier.heads.length > 0)
+        .map((carrier) => [carrier.documentId, { documentId: carrier.documentId as DocumentId, heads: [...carrier.heads] }]))
+      questions.push({ ledger, at, every: true, ask: [...carriers.values()] })
+    }
+  }
+  // One request names a document once: another change of it goes in the next.
+  const keyOf = ({ documentId, heads }: { documentId: string; heads: string[] }) => `${documentId}/${heads.join()}`
+  let left = [...new Map(questions.flatMap(({ ask }) => ask).map((item) => [keyOf(item), item])).values()]
+  const answers = new Map<string, DurableHeadAcknowledgement>()
+  try {
+    while (left.length > 0 && epoch === durableAckEpoch) {
+      const rounds: Array<typeof left> = []
+      while (left.length > 0 && rounds.length < DELETE_VERDICT_REQUESTS) {
+        const round = [...new Map(left.map((item) => [item.documentId, item])).values()].slice(0, DURABLE_ACK_BATCH_SIZE)
+        rounds.push(round)
+        left = left.filter((item) => !round.includes(item))
+      }
+      // The replay lock is held: an answer that never comes counts as none.
+      const said = await Promise.allSettled(rounds.map(async (round) => {
+        for (const answer of await acknowledgeDurableDocumentHeads(round, { signal: AbortSignal.timeout(DELETE_VERDICT_DEADLINE_MS) })) {
+          const item = round.find(({ documentId }) => documentId === answer.documentId)
+          if (item) answers.set(keyOf(item), answer)
+        }
+      }))
+      // One that fails takes no other with it; all of them, and nobody answers.
+      const failed = said.filter((one) => one.status === 'rejected')
+      if (failed.length === said.length) throw failed[0]!.reason
+    }
+  } catch (error) {
+    console.warn('[entity-intents] the server could not say whether it received a delete; it waits', error)
+  }
+  const verdicts = new Map<L, { at: number; verdict: DeleteVerdict }>()
+  // Another session since: nothing of this one may be noted in it.
+  if (epoch !== durableAckEpoch) return () => 'unknown'
+  for (const { ledger, at, every, ask } of questions) {
+    const verdict = deleteVerdict(ledger.id, ask.map((item) => answers.get(keyOf(item))), every)
+    if (!verdict) continue
+    verdicts.set(ledger, { at, verdict })
+    const deletion = ledger.deletion()
+    if (deletion?.at !== at) continue
+    if (verdict === 'unknown' && !every) for (const item of ask) {
+      const { documentId } = item
+      // Told once is enough if the question was answered; it may have failed.
+      if (!answers.has(keyOf(item)) || !deletesTold.has(toldKey(documentId, ledger.id, at))) deletesAwaited.set(documentId, (deletesAwaited.get(documentId) ?? new Map<string, number>()).set(ledger.id, at))
+    }
+    // Never marked (the page closed first): noted now, so that the server's
+    // confirmation of that very change releases it.
+    if (verdict === 'received' && deletion.outs.length === 0 && !ledger.over) {
+      pendingEntityIntents.markSent(workspaceRefKey(currentRef), ledger.kind, [ledger.id], pendingEntityIntents.revisionNow,
+        { workspace: here, carriers: ask.filter((item) => answers.get(keyOf(item))?.durable) })
+    }
+  }
+  return (ledger) => {
+    const known = verdicts.get(ledger)
+    // Undone and deleted again while the server was asked: another delete.
+    return known && known.at !== ledger.deletion()?.at ? 'unknown' : known?.verdict
+  }
+}
+
+/** a delete that waited for the server's word can be judged again. */
+function noteDeletesAnswered(answers: readonly DurableHeadAcknowledgement[]): void {
+  let told = false
+  for (const { documentId, durable, storedApart, deletionsLeftAside } of answers) {
+    const waiting = deletesAwaited.get(documentId)
+    if (!waiting) continue
+    for (const [id, at] of waiting) {
+      if (!durable && !storedApart && !deletionsLeftAside?.includes(id)) continue
+      waiting.delete(id)
+      deletesTold.add(toldKey(documentId, id, at))
+      told = true
+    }
+  }
+  if (!told) return
+  resetResidentReplayRetry()
+  void (bfsActive ? maybeReplayEntityIntents() : maybeReplayEntityIntentsResident())
 }
 
 /** Whether this tab's documents contain an output, read now. */
@@ -14352,14 +15628,20 @@ function markReplayedSent(
  * then forces them too (correctness review m4; rare, recorded in the default-version placement work
  * measure). */
 function registryCarriersOf(ids: readonly string[]): Map<readonly DocumentId[], string[]> {
-  const shardIdByUrl = new Map(shardHandles.map((shardHandle) => [shardHandle.url as string, shardHandle.documentId]))
   const all = shardHandles.map((shardHandle) => shardHandle.documentId)
   const byShard = new Map<DocumentId | null, string[]>()
   for (const id of ids) {
-    const shard = shardIdByUrl.get(shardByDiagramId.get(id) ?? '') ?? null
+    const shard = registryShardOf(id)?.documentId ?? null
     byShard.set(shard, [...(byShard.get(shard) ?? []), id])
   }
   return new Map([...byShard].map(([shard, grouped]) => [shard ? [shard] : all, grouped]))
+}
+
+/** a loaded base shard, which has none of a write head's marks. */
+function isBaseDocument({ documentId }: SentCarrier): boolean {
+  const doc = syncedHandle(repo, documentId as DocumentId)?.doc() as Partial<ObjectShard & ConnectionShard> | undefined
+  return doc !== undefined && Boolean(doc.objects ?? doc.connections)
+    && doc.writeHeadVersion === undefined && doc.writeBatchIds === undefined
 }
 
 /** Each carrier's heads, read now (after its flush). */
@@ -14422,6 +15704,9 @@ function flushPendingWritesForLifecycle(): void {
   // holds, which is retained and forwarded — then the latch's pause resumes
   // (`lifecycleFlushPlan`).
   const residentDebt = residentPendingWrites.size > 0
+  const smallDebt = residentSmallEditCount() > 0
+  // debounced, and nothing below waits for them.
+  persistOwedDiagramDocEdits()
   const plan = lifecycleFlushPlan({
     pausedByHop: writesPausedByHop,
     deferredByHop: writeDeferredByHop,
@@ -14430,39 +15715,45 @@ function flushPendingWritesForLifecycle(): void {
       || pendingEntityIntents.hasPending(workspaceKey)
       // A page hidden with a local write no document holds yet writes it now,
       // before the reload.
-      || residentDebt,
+      || residentDebt || smallDebt,
   })
   if (!plan.flush) return
-  // A debt no write is scheduled for — an edit made while the boot ran, before
-  // `onStoreChange` was subscribed, and a stop (a workspace switch, a remount)
-  // before the boot ended — is written now. Only while the store projects every
-  // loaded shard as it is: the write reconciles each shard to the store's slice
-  // of it, so a store not projected yet would delete what it does not show.
-  if (residentDebt && !writeScheduler.pending && residentStoreProjectsShards()) {
+  // A debt no write is scheduled for
+  // — an edit made while the boot ran, before `onStoreChange` was subscribed,
+  // and a stop (a workspace switch, a remount) before the boot ended — is
+  // written now. Only while the store projects every loaded shard as it is:
+  // the write reconciles each shard to the store's slice of it, so a store
+  // not projected yet would delete what it does not show.
+  // a stale contract writes no shard, only ModelMeta.
+  if ((residentDebt || smallDebt) && !writeScheduler.pending && ((smallDebt && workspaceContractStale) || residentStoreProjectsShards())) {
     pendingNormalWrite = true
     writeScheduler.request('normal')
   }
-  if (plan.liftPause) {
-    writesPausedByHop = false
-    writeDeferredByHop = false
-    try {
-      if (plan.requestDeferred) writeScheduler.request('normal')
+  try {
+    if (plan.liftPause) {
+      writesPausedByHop = false
+      writeDeferredByHop = false
+      try {
+        if (plan.requestDeferred) writeScheduler.request('normal')
+        writeScheduler.flushNow()
+      } finally {
+        writesPausedByHop = true
+      }
+    } else {
       writeScheduler.flushNow()
-    } finally {
-      writesPausedByHop = true
     }
-  } else {
-    writeScheduler.flushNow()
+  } finally {
+    // a write that throws again takes none of these with it.
+    void flushPlacementIntentPersistence(durabilityKvStore(), workspaceKey).catch((error) => {
+      console.warn('pending placement lifecycle persistence failed', error)
+    })
+    if (diagramMemberIntents.pendingCount(workspaceKey) > 0) persistDiagramMemberIntentsNow(durabilityKvStore(), workspaceKey)
+    void flushEntityIntentPersistence(durabilityKvStore(), workspaceKey).catch((error) => {
+      console.warn('pending entity intent lifecycle persistence failed', error)
+    })
+    // Local durability only; network convergence remains asynchronous/offline-safe.
+    void repo.flush().catch((error) => console.warn('[repo] lifecycle flush partial', error))
   }
-  void flushPlacementIntentPersistence(durabilityKvStore(), workspaceKey).catch((error) => {
-    console.warn('pending placement lifecycle persistence failed', error)
-  })
-  if (diagramMemberIntents.pendingCount(workspaceKey) > 0) persistDiagramMemberIntentsNow(durabilityKvStore(), workspaceKey)
-  void flushEntityIntentPersistence(durabilityKvStore(), workspaceKey).catch((error) => {
-    console.warn('pending entity intent lifecycle persistence failed', error)
-  })
-  // Local durability only; network convergence remains asynchronous/offline-safe.
-  void repo.flush().catch((error) => console.warn('[repo] lifecycle flush partial', error))
 }
 
 type ModelStoreSnapshot = ReturnType<typeof useModelStore.getState>
@@ -14500,6 +15791,7 @@ function onStoreChange(state: ModelStoreSnapshot, previous: ModelStoreSnapshot):
   // in its DiagramDocs (measured), and its
   // write path stays as it was.
   if (registrySummaryOnly) {
+    if (registryNamesCarried.size > 0) rememberRegistryDecisions(previous.diagrams, state.diagrams.filter(({ id }) => registryNamesCarried.has(id)))
     owedDiagramDocEdits.note(previous.diagrams, state.diagrams)
     if (owedDiagramDocEdits.size > 0) schedulePersistOwedDiagramDocEdits()
   }
@@ -14524,7 +15816,7 @@ function onStoreChange(state: ModelStoreSnapshot, previous: ModelStoreSnapshot):
     faultPointForTest('onStoreChangeAfterNote')
     scheduleStoreChangeWrites(state, previous, diagramSwitched, durableSlicesChanged)
   } finally {
-    if (residentPendingWrites.size > 0) residentDebtDriver?.arm()
+    if (residentPendingWrites.size > 0 || residentSmallEdits.size > 0) residentDebtDriver?.arm()
   }
 }
 
@@ -14582,7 +15874,8 @@ function scheduleStoreChangeWrites(
   if (bfsActive) {
     if (explicitDeletesChanged) captureExplicitDeletes(state, previous)
     if (durableSlicesChanged) detectEdits(previous)
-  } else if (explicitDeletesChanged || (durableSlicesChanged && residentCapturedDeletes.size > 0)) {
+  } else if (explicitDeletesChanged || (durableSlicesChanged
+    && (residentCapturedDeletes.size > 0 || staleContractDeletes.written.object.size > 0 || staleContractDeletes.written.connection.size > 0))) {
     // An object or connection the user deleted is journaled here too.
     // The model write carries it into THIS version's documents, but a delete
     // made offline never leaves them if the default version changes before
@@ -14594,6 +15887,8 @@ function scheduleStoreChangeWrites(
     if (durableSlicesChanged) forgetUndoneResidentDeletes(state, previous)
     if (explicitDeletesChanged) captureResidentDeletes(state, previous)
   }
+  if (!bfsActive && sharded && modelMetaHandle) noteResidentSmallEdits(state, previous)
+  if (!bfsActive && workspaceContractStale) journalStaleContractChange(state, previous)
   if (!bfsActive && explicitDeletesChanged) {
     // In whole-model mode the ordinary model write persists the removal; the
     // store's transient delete lists are cleared (the object and connection
@@ -14658,21 +15953,28 @@ function scheduleLiveSyncRefresh(generation?: number): void {
     if (!id) {
       liveSyncRefreshRequested = false
       pendingLiveGeneration = -1
+      projectDiagramList()
       return
     }
     const requestedGeneration = pendingLiveGeneration
     pendingLiveGeneration = -1
     liveSyncRefreshRequested = false
     liveSyncRefreshInFlight = true
+    const epoch = durableAckEpoch
     try {
+      reopenOnceNamed(id)
       await projectActiveFromServer(id)
     } finally {
-      liveSyncRefreshInFlight = false
-      if (requestedGeneration > lastServerProjectionGeneration) {
-        pendingLiveGeneration = Math.max(pendingLiveGeneration, requestedGeneration)
-        liveSyncRefreshRequested = true
+      // These belong to the session that asked: the next workspace counts its
+      // own generations, and would draw again and again to reach this one.
+      if (epoch === durableAckEpoch) {
+        liveSyncRefreshInFlight = false
+        if (requestedGeneration > lastServerProjectionGeneration) {
+          pendingLiveGeneration = Math.max(pendingLiveGeneration, requestedGeneration)
+          liveSyncRefreshRequested = true
+        }
+        if (liveSyncRefreshRequested) scheduleLiveSyncRefresh()
       }
-      if (liveSyncRefreshRequested) scheduleLiveSyncRefresh()
     }
   }
   liveSyncRefreshTimer = setTimeout(() => { void run() }, 0)
@@ -15388,7 +16690,7 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
   // session token would refuse it anyway.
   residentDebtDriver?.stop()
   residentDebtDriver = createResidentDebtDriver({
-    owed: () => residentPendingWrites.size > 0,
+    owed: () => residentSmallEditCount() > 0 || (residentPendingWrites.size > 0 && !workspaceContractStale),
     attempt: attemptResidentDebtWrite,
     onLifecycle: flushPendingWritesForLifecycle,
     // Taken now (this session's `durableAckEpoch`), compared at every attempt.
@@ -15467,7 +16769,8 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
   placementIntentsHydrated = false
   const placementHydrationEpoch = durableAckEpoch
   const placementHydration = journalStore
-    .then((store) => hydratePlacementIntents(store, workspaceRefKey(ref)))
+    // With this browser's actors: its own earlier write is no colleague's.
+    .then((store) => Promise.all([hydratePlacementIntents(store, workspaceRefKey(ref)), hydrateLocalActors()]))
     .then(() => {
       if (placementHydrationEpoch !== durableAckEpoch) return
       placementIntentsHydrated = true
@@ -15479,6 +16782,10 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
       console.warn('pending placement hydration failed', error)
     })
   placementIntentHydration = placementHydration
+  void placementHydration.then(() => {
+    // Those a closed tab had no time to offer.
+    if (placementHydrationEpoch === durableAckEpoch) void offerPassedPlaces()
+  })
   diagramMembersHydrated = false
   diagramMemberHydration = journalStore
     .then((store) => hydrateDiagramMemberIntents(store, workspaceRefKey(ref)))
@@ -15980,6 +17287,9 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
             + 'reload to boot on the new contract — this tab no longer reconciles the registry',
           )
           useAutomergeStatus.getState().markWorkspaceContractStale()
+          // what the fenced documents can no longer carry.
+          journalUnwrittenAtPromotion()
+          void maybeReplayEntityIntentsResident()
         }
         return
       }
@@ -16038,6 +17348,9 @@ export async function startBridge(ref: WorkspaceRef = DEFAULT_WORKSPACE_REF): Pr
     }
 
     storeUnsub = useModelStore.subscribe(onStoreChange)
+    // promoted while this boot was running, before the listener above:
+    // nothing else would say it, and the tab went on as a classic one.
+    if (!summaryRootAtBoot && rootHandle.doc()?.registrySummaryOnly === true) rootChangeHandler()
     // The edits made during the boot, as one store change: noted, scheduled,
     // written like any other.
     if (bootEdited) onStoreChange(useModelStore.getState(), bootEdited)
@@ -16439,6 +17752,9 @@ export function stopBridge(): void {
   entityIntentsResidentReplayed = false
   entityIntentResidentFollowUp = false
   residentCapturedDeletes.clear()
+  deletesAwaited.clear()
+  deletesTold.clear()
+  for (const kinds of Object.values(staleContractDeletes)) for (const ids of Object.values(kinds)) ids.clear()
   residentReplayApplying = false
   resetResidentReplayRetry()
   smallCollectionReplaying = false
@@ -16480,6 +17796,13 @@ export function stopBridge(): void {
   // an armed latch, so a real promotion there would freeze with no warn and no
   // banner (the dedup `if (!workspaceContractStale)` would already be false).
   workspaceContractStale = false
+  staleContractBase.object.clear()
+  staleContractUndone.clear()
+  staleContractUndoneIsNew = false
+  staleContractBase.connection.clear()
+  staleContractWritten.object.clear()
+  staleContractWritten.connection.clear()
+  registryNamesCarried.clear()
   useAutomergeStatus.getState().clearWorkspaceContractStale()
   serverRegistryDiagrams = []
   serverDiagramBootstraps.clear()
@@ -16494,6 +17817,7 @@ export function stopBridge(): void {
   resetProjectionCache()
   resetModelIndexSync()
   detachActive()
+  forgetSeenPlaces()
   void switching
   rootHandle = null
   modelHandle = null
@@ -16557,6 +17881,7 @@ export function stopBridge(): void {
   unTombDiagrams.clear()
   retiredSessionDiagramIds.clear()
   decisionRecordPageBaseline.clear()
+  residentSmallEdits.clear()
   lastSmall = null
   smallCapture.reset()
   syncedSmall.domain.clear()

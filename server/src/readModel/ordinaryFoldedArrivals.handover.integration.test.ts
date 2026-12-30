@@ -1059,7 +1059,9 @@ suite('G4-16d late write across an ownership handover — two cells, one storage
     // trigger from here (no rotation, no edit).
     await gate2.release()
     expect(await until(() => rowPresent('fk-s1'), (v) => !v, 30_000)).toBe(false)
-    expect(log.events('read_model.ordinary_chain_fold_rows_swept').length).toBeGreaterThanOrEqual(1)
+    // The rows go with the COMMIT; the line follows it.
+    const swept = () => log.events('read_model.ordinary_chain_fold_rows_swept').length
+    expect(await until(swept, (n) => n >= 1)).toBeGreaterThanOrEqual(1)
     expect(held()).toHaveLength(1)
     // fk-p's own product has no row: it stays.
     expect(await rowPresent('fk-p')).toBe(true)

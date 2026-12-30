@@ -13,9 +13,9 @@
 // GNU Affero General Public License for more details.
 
 import { describe, it, expect } from 'vitest'
-import { Repo, type DocumentId, type StorageAdapterInterface } from '@automerge/automerge-repo'
+import { parseAutomergeUrl, Repo, type DocumentId, type StorageAdapterInterface } from '@automerge/automerge-repo'
 import * as compat from './automergeRepoCompat.js'
-import { syncedHandle, cachedHandles, drainEntries } from './automergeRepoCompat.js'
+import { syncedHandle, cachedHandles, drainEntries, onLookup } from './automergeRepoCompat.js'
 
 /** Wait for a STATE, never a fixed duration: a fixed `setTimeout` is a bet on
  *  machine speed — flaky under load, wasted time otherwise. */
@@ -93,6 +93,18 @@ describe('T11.3bis — la couture repo.handles', () => {
     expect(Object.keys(repo.handles), 'repo.delete retire du cache').not.toContain(
       doomed.documentId,
     )
+  })
+
+  it('onLookup voit repo.find dans le même tour, sa requête déjà créée', () => {
+    const repo = new Repo({ network: [] })
+    const url = new Repo({ network: [] }).create({ a: 1 }).url
+    const { documentId } = parseAutomergeUrl(url)
+    const seen: Array<{ id: string; query: boolean }> = []
+    onLookup(repo, (id) => { seen.push({ id, query: Boolean(repo.synchronizer.docSynchronizers[id]?.query) }) })
+    void repo.find(url).catch(() => {})
+    expect(seen, 'sans attendre').toEqual([{ id: documentId, query: true }])
+    repo.findWithProgress(documentId)
+    expect(seen).toHaveLength(2)
   })
 
   it('un identifiant inconnu rend undefined SANS créer de requête', () => {

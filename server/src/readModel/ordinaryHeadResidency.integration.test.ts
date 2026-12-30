@@ -606,6 +606,84 @@ suite('ordinary head residency (G4-16b-defer2h memory) — real leases, real Rep
     }
   }, 180_000)
 
+  it('fold OFF: a stop() while the arrival poll reads a parked head from storage leaves it neither leased nor in memory', async () => {
+    process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
+    process.env.AM_ORDINARY_RETIRED_HEAD_PARK_MS = '300'
+    const ws = await workspace(storageRepo())
+    const residency = new AutomergeResidencyLeases(ws.repo)
+    const log = logLines()
+    const stop = await start(ws, residency, false)
+    const find = ws.repo.find.bind(ws.repo)
+    let stoppedDuringLoad = false
+    const findSpy = vi.spyOn(ws.repo, 'find')
+    try {
+      const retiredId = await fillAndRotate(ws, 'h0')
+      await until(() => log.events('read_model.ordinary_retired_head_parked').map((line) => docId(String(line.url))),
+        (ids) => ids.includes(retiredId), 30_000)
+      expect(await until(async () => { await residency.drain(); return !resident(ws.repo, retiredId) }, (v) => v, 15_000)).toBe(true)
+      findSpy.mockImplementation((async (...args: Parameters<Repo['find']>) => {
+        const handle = await find(...args)
+        if (docId(String(args[0])) === retiredId && !stoppedDuringLoad) { stoppedDuringLoad = true; stop() }
+        return handle
+      }) as Repo['find'])
+      // Written by ANOTHER process: only the projector loads the head here.
+      const other = storageRepo()
+      const late = await other.find<ObjHead>(`automerge:${retiredId}` as AutomergeUrl)
+      late.change((d) => { d.objects.late = { id: 'late', name: 'late', type: 'system' } })
+      await other.flush([late.documentId])
+      expect(await until(() => stoppedDuringLoad, (v) => v, 15_000)).toBe(true)
+      await settle(600)
+      await residency.drain()
+      expect.soft(residency.isLeased(retiredId)).toBe(false)
+      expect.soft(resident(ws.repo, retiredId), 'still in memory, used by nobody').toBe(false)
+    } finally {
+      findSpy.mockRestore()
+      stop()
+      log.restore()
+      delete process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS
+      delete process.env.AM_ORDINARY_RETIRED_HEAD_PARK_MS
+    }
+  }, 180_000)
+
+  it.each(['a rotation child', 'a fold product'] as const)('a stop() as %s is being created leaves it neither leased nor in memory', async (what) => {
+    process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
+    const ws = await workspace(storageRepo())
+    const residency = new AutomergeResidencyLeases(ws.repo)
+    const log = logLines()
+    const stop = await start(ws, residency, true)
+    const create = ws.repo.create.bind(ws.repo) as (...args: unknown[]) => DocHandle<unknown>
+    let created: string | null = null
+    let armed = false
+    const createSpy = vi.spyOn(ws.repo, 'create').mockImplementation(((...args: unknown[]) => {
+      const handle = create(...args)
+      const init = args[0] as Record<string, unknown> | undefined
+      if (armed && !created && init && 'writeBatchIds' in init && (ORDINARY_FOLD_SOURCES_FIELD in init) === (what === 'a fold product')) {
+        created = String(handle.documentId)
+        // Before the projector has the document in hand: it takes no lease on it.
+        stop()
+      }
+      return handle
+    }) as unknown as typeof ws.repo.create)
+    try {
+      if (what === 'a fold product') {
+        await fillAndRotate(ws, 'h0')
+        armed = true
+      } else armed = true
+      void fillAndRotate(ws, 'h1').catch(() => undefined)
+      expect(await until(() => created, (id) => id !== null, 60_000)).not.toBeNull()
+      await settle(1_500)
+      await residency.drain()
+      expect.soft(residency.isLeased(created!)).toBe(false)
+      expect.soft(resident(ws.repo, created!), 'still in memory, used by nobody').toBe(false)
+      expect.soft([...ws.meta.doc()!.objectShardUrls, ws.meta.doc()!.editsObjectShardUrl].map(docId), 'control: nothing names it').not.toContain(created)
+    } finally {
+      stop()
+      createSpy.mockRestore()
+      log.restore()
+      delete process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS
+    }
+  }, 180_000)
+
   it('the large-workspace read-model work, fold OFF: the stats counters follow real rotations — count, chain, parked heads, rows, current head — and the chain alert fires once on the crossing', async () => {
     process.env.AM_ORDINARY_FOLD_ARRIVAL_POLL_MS = '200'
     process.env.AM_ORDINARY_RETIRED_HEAD_PARK_MS = '300'

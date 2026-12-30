@@ -92,6 +92,12 @@ export interface DurableHeadAcknowledgement {
   /** The server read the document and the heads were not in it at that time
    * (`server/src/durableHeads.ts`). A bare `false` proves nothing. */
   missing?: boolean
+  /** the server took everything but these deletions. */
+  deletionsLeftAside?: string[]
+  /** … or but the names these diagrams have in it. */
+  diagramsLeftAside?: string[]
+  /** these heads are at the server, apart from the document it serves. */
+  storedApart?: boolean
 }
 
 function sameHeads(left: readonly string[], right: readonly string[]): boolean {

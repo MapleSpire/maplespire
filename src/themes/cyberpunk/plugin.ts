@@ -12,259 +12,101 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { defineTheme } from '../../plugins/sdk/contract'
-import { cyberpunkSkin } from './dark'
-import {
-  startCyberpunkAnimations,
-  stopCyberpunkAnimations,
-  getCyberpunkAnimState,
-} from './animations'
-import { buildImperfectPath, drawScratchOverlay, drawCornerBrackets } from '../../canvas/engine/grungeEffects'
-import { buildRoundRectPath, storeCapRy, buildCylinderPath, strokeStoreLid } from '../../canvas/engine/objectBox'
+import { symbol, type Glyph, type CardIllustration } from '../illustration'
+import { city } from './scene'
+import { box, paint, line, glow, grad, shadow } from '../ink'
 
-/**
- * Official cyberpunk theme:
- *  - animation lifecycle (GSAP) in onActivate / onDeactivate, with
- *    isAnimating()/animate() exposing the live GSAP state to the engine's
- *    renderLoop;
- *  - `object`, `group` and `selection` hooks for the grunge card look;
- *  - the screen-space scan-line overlay as a `background` post-hook (drawn after
- *    the bg fill, before the world).
- */
-const rs = cyberpunkSkin.renderStyle
-
-export const cyberpunkTheme = defineTheme({
-  meta: {
-    id: cyberpunkSkin.id,
-    name: cyberpunkSkin.name,
-    version: '1.0.0',
-    trust: 'official',
+const neonDark = { web: '#4cf6ff', mobile: '#4cf6ff', api: '#ff6cc5', sql: '#aa93ff', worker: '#ffc357' }
+const neonDay = { web: '#13649e', mobile: '#13649e', api: '#b21069', sql: '#5841b2', worker: '#9b4309' }
+function neonInk(id: Glyph, dark: boolean) {
+  const colors = dark ? neonDark : neonDay
+  return colors[id === 'system' || id === 'component' || id === 'actor' ? 'web' : id]
+}
+const clipped = (w: number, h: number, r: number) =>
+  'M0 ' + r + 'L' + r + ' 0H' + (w - r - 24) + 'l7 6H' + w + 'V' + (h - r) + 'l-' + r + ' ' + r + 'H24l-7 -6H0Z'
+export const artwork: CardIllustration = {
+  light: {
+    bg: '#e6e7ff',
+    grid: '#cccfee',
+    line: '#23578f',
+    label: '#183c70',
+    paper: '#f4efff',
+    group: '#172852',
+    accent: '#b21069',
+    signal: '#f01684',
   },
-
-  onActivate() {
-    startCyberpunkAnimations(
-      rs.neonGlow?.pulseSpeed ?? 800,
-      rs.neonGlow?.intensity ?? 1.5,
-      rs.glitch?.interval ?? 3.5,
-      rs.glitch?.duration ?? 0.12,
-      rs.glitch?.intensity ?? 2.5,
-    )
+  dark: {
+    bg: '#0a0b23',
+    grid: '#22284b',
+    line: '#4cf6ff',
+    label: '#8af7ff',
+    paper: '#13112e',
+    group: '#d2eaff',
+    accent: '#ff6cc5',
+    signal: '#55f9ff',
   },
-
-  onDeactivate() {
-    stopCyberpunkAnimations()
+  title: 'Refinery, Inter',
+  titleSize: 27,
+  groupSize: 16,
+  radius: 4,
+  expandInset: { right: 15, top: 26 }, // below the three status lights
+  scene: city,
+  connectionInk: neonInk,
+  texture(c, w, h, color) {
+    for (let j = 0; j < h; j += 4) line(c, [0, j, w, j], color + '0c', 0.8)
   },
-
-  isAnimating() {
-    // Same gate the engine's renderLoop used: keep the rAF alive while the glow
-    // pulse is off-neutral or a glitch offset is active.
-    if (!rs.neonGlow?.enabled) return false
-    const anim = getCyberpunkAnimState()
-    return Math.abs(anim.glowPulse - 1) > 0.05 || anim.glitchX !== 0 || anim.glitchY !== 0
+  face(id, dark) {
+    const accent = neonInk(id, dark)
+    return { text: dark ? '#f4fbff' : '#181737', sub: accent, accent }
   },
-
-  animate() {
-    const a = getCyberpunkAnimState()
-    return { glowPulse: a.glowPulse, glitchX: a.glitchX, glitchY: a.glitchY, chromaticBoost: a.chromaticBoost }
+  icon(c, id, x, y, s, dark, ink) {
+    symbol(c, id, x, y, s, ink, dark)
   },
-
-  // Object box (cyberpunk): cyan pre-stroke → imperfect path → scratch fill →
-  // yellow offset double-stroke. The engine has already applied alpha, glitch
-  // translate, shadow/glow, and resolved fill/stroke colors before this runs;
-  // shared content (icon/text) is drawn by the engine afterwards. In fast mode
-  // all grunge is disabled and it falls back to a plain rounded box.
-  object: {
-    mode: 'replace',
-    draw(d, args) {
-      const cd = d as unknown as CanvasRenderingContext2D
-      const { geom, fill, type, id } = args
-      const { x, y, w, h, cornerRadius: cornerR } = geom
-      // Read the RESOLVED render style (light/dark variant), not the static dark
-      // import — that is what lets the light variant turn the grunge/double-stroke
-      // off and render clean cards.
-      const style = args.ctx.style
-      const fastMode = args.ctx.fastMode
-      const imperfect = style.imperfectShapes
-      const scratch = style.scratchPaint
-      const ds = style.doubleStroke!
-      const offset = ds.offset ?? 2
-      // Stores are a database cylinder — keep the drum curves clean (no grunge).
-      const isStore = type === 'store'
-      const cap = storeCapRy(w, h)
-      const useImperfect = !fastMode && imperfect?.enabled && !isStore
-      const useScratch = !fastMode && scratch?.enabled
-      const hasDoubleStroke = !fastMode && !!ds?.enabled
-      const bodyOutline = () =>
-        isStore ? buildCylinderPath(cd, x, y, w, h, cap) : buildRoundRectPath(cd, x, y, w, h, cornerR)
-
-      // Perforated/broken edge: the engine sets a [4,4] dash for `component`
-      // shapes only, so the component keeps its dashed border while every other
-      // shape (app/system/store) draws a clean solid border. The dash is still
-      // applied locally to the scratch overlay below, so all non-actor boxes
-      // keep the nicer "scratched" interior. (Engine resets the dash after this
-      // hook.)
-
-      // Cyan stroke drawn BEFORE fill (peeks below the shape)
-      if (hasDoubleStroke) {
-        d.save()
-        d.strokeStyle = ds.innerColor!
-        d.lineWidth = ds.innerWidth
-        d.lineJoin = 'round'
-        d.lineCap = 'round'
-        d.translate(0, offset * 0.5)
-        bodyOutline()
-        d.stroke()
-        d.restore()
-      }
-
-      // Path: imperfect grunge or regular
-      if (useImperfect) {
-        buildImperfectPath(cd, {
-          x, y, w, h,
-          cornerRadius: cornerR,
-          roughness: imperfect!.roughness,
-          segmentCount: imperfect!.segmentCount,
-          seed: id,
-        })
-      } else {
-        bodyOutline()
-      }
-
-      // Fill: scratched paint or solid
-      if (useScratch) {
-        d.fillStyle = scratch!.revealColor
-        d.fill()
-        d.fillStyle = fill
-        d.fill()
-        d.save()
-        d.clip()
-        if (type !== 'actor') {
-          // Keep the broken/scratched stroke look for the interior marks even
-          // though the border itself is now solid on non-component shapes.
-          d.setLineDash([4, 4])
-          // A scratch through a word reads as a struck-out word.
-          const text = args.textBox
-          if (text) {
-            cd.beginPath()
-            cd.rect(x, y, w, h)
-            cd.rect(text.x - 4, text.y - 2, text.w + 8, text.h + 4)
-            cd.clip('evenodd')
-          }
-          drawScratchOverlay(
-            cd, x, y, w, h, id,
-            scratch!.scratchCount,
-            scratch!.scratchOpacity,
-            scratch!.scratchWidth,
-            scratch!.revealColor,
-          )
-        }
-        d.restore()
-      } else {
-        d.fillStyle = fill
-        d.fill()
-      }
-
-      // Plain stroke only when not double-stroking
-      if (!hasDoubleStroke) {
-        d.stroke()
-      }
-
-      // Yellow stroke drawn AFTER fill (offset up, visible above)
-      if (hasDoubleStroke) {
-        d.save()
-        d.strokeStyle = ds.outerColor || (args.stroke as string)
-        d.lineWidth = ds.outerWidth
-        d.lineJoin = 'round'
-        d.lineCap = 'round'
-        d.translate(0, -offset * 0.5)
-        bodyOutline()
-        d.stroke()
-        d.restore()
-      }
-
-      // Database lid seam (store only).
-      if (isStore) {
-        d.shadowColor = 'transparent'
-        d.strokeStyle = cyberpunkSkin.objects.store.cylinderLine
-        d.lineWidth = 1.5
-        strokeStoreLid(cd, x, y, w, cap)
-      }
-    },
+  plate(c, id, w, h, dark, fast) {
+    const cx = w / 2,
+      hot = id === 'api'
+    const color = neonInk(id, dark)
+    const violet = id === 'sql'
+    const plate = dark
+      ? grad(c, 0, h, hot ? '#552048' : violet ? '#272051' : '#122c46', '#0d1028')
+      : grad(c, 0, h, '#ffffff', '#f1edff')
+    const shape = new Path2D(clipped(w, h, 16))
+    if (!fast) shadow(c, color + (dark ? '88' : '4d'), 15, 1)
+    paint(c, shape, plate, color, 2.25)
+    shadow(c)
+    c.save()
+    c.clip(shape)
+    glow(c, cx, h * 0.18, h * 0.55, color + (dark ? '33' : '17'))
+    for (let j = 0; j < 4; j++) line(c, [14 + j * 4, 17, 18 + j * 4, 10], color + 'bc', 1.75)
+    c.restore()
+    c.save()
+    c.translate(5, 5)
+    c.scale((w - 10) / w, (h - 10) / h)
+    paint(c, shape, null, color + '6b', 0.83)
+    c.restore()
+    paint(c, 'M0 38V16L16 0H58M' + (w - 44) + ' ' + h + 'h28l16 -16v-25', null, color, 3.6)
+    for (let i = 0; i < 3; i++) box(c, w - 37 + i * 8, 14, 5, 3, 0, color + (i === 2 ? '44' : 'dd'))
   },
-
-  // Group box (cyberpunk): translucent yellow fill. No plain stroke / no double
-  // stroke (the engine's `mode !== cyberpunk` guards skipped those). The engine's
-  // selection glow strokes the path this hook leaves; corner brackets are drawn
-  // by the `selection` post-hook below.
-  group: {
-    mode: 'replace',
-    draw(d, args) {
-      const cd = d as unknown as CanvasRenderingContext2D
-      const { x, y, w, h, cornerRadius: r } = args.geom
-      const { fill, stroke, fillAlpha, strokeAlpha, isParentWrapper, customColors } = args
-
-      // When the user sets a custom background/border, honor it like a normal
-      // group box (the corner brackets from the `selection` hook still draw on
-      // top). Otherwise keep the signature neon-HUD fill.
-      if (!isParentWrapper && customColors) {
-        buildRoundRectPath(cd, x, y, w, h, r)
-        if (fillAlpha > 0) {
-          d.globalAlpha = fillAlpha
-          d.fillStyle = fill
-          d.fill()
-        }
-        d.globalAlpha = strokeAlpha
-        d.strokeStyle = stroke
-        const lw = args.strokeWidth || 1
-        d.lineWidth = args.state.selected ? lw + 1 : lw
-        d.stroke()
-        return
-      }
-
-      if (!isParentWrapper) {
-        d.globalAlpha = fillAlpha
-      }
-      buildRoundRectPath(cd, x, y, w, h, r)
-      d.fillStyle = args.ctx.style.groupHudFill ?? 'rgba(255, 240, 0, 0.08)'
-      d.fill()
-    },
+  group(c, a, dark, p) {
+    const { w, h } = a.geom
+    const stroke = a.state.selected ? p.accent : a.customColors ? a.stroke : p.group
+    const fill =
+      a.fillAlpha === 0
+        ? null
+        : a.customColors
+          ? a.fill
+          : a.isParentWrapper
+            ? p.paper
+            : dark
+              ? '#161934b0'
+              : '#e9eeffbf'
+    const width = (a.strokeWidth || 1.25) + (a.state.selected ? 1 : 0)
+    c.globalAlpha = a.fillAlpha
+    const edge = a.customColors || a.state.selected ? stroke : p.line
+    paint(c, clipped(w, h, 19), fill)
+    c.globalAlpha = a.customColors || a.state.selected ? 1 : 0.75
+    paint(c, clipped(w, h, 19), null, edge, width)
+    paint(c, 'M0 62V19L19 0H67M' + (w - 65) + ' ' + h + 'h46l19 -19v-55', null, edge, width + 1.2)
+    for (let i = 0; i < 3; i++) line(c, [30 + i * 6, h - 5, 34 + i * 6, h - 10], edge, 1.9)
   },
-
-  // Cyberpunk corner brackets — drawn on every group after its content (HUD).
-  selection: {
-    mode: 'post',
-    draw(d, args) {
-      if (args.ctx.fastMode) return
-      const cd = d as unknown as CanvasRenderingContext2D
-      const g = args.target.geom
-      const bracketColor = args.ctx.style.groupHudStroke ?? '#fff000'
-      drawCornerBrackets(cd, g.x, g.y, g.w, g.h, bracketColor, 14, 2, 3)
-    },
-  },
-
-  background: {
-    mode: 'post',
-    draw(d, { ctx }) {
-      // Matches the old `!this.isInteracting && scanLines?.enabled` call-site gate.
-      if (ctx.fastMode) return
-      const scan = ctx.style.scanLines
-      if (!scan?.enabled) return
-
-      const spacing = scan.density * ctx.viewport.scale
-      const offsetY = ctx.viewport.y % spacing
-      const flicker = scan.speed > 0 ? Math.sin(ctx.timeMs / scan.speed) * 0.5 + 0.5 : 1
-
-      d.save()
-      d.globalAlpha = scan.opacity * flicker
-      d.fillStyle = ctx.style.scanLineColor ?? cyberpunkSkin.objects.actor.stroke
-
-      for (let y = offsetY; y < ctx.canvas.height; y += spacing) {
-        // Slight random horizontal offset for glitch feel
-        const glitchOffset = scan.speed > 0 && Math.random() > 0.97 ? (Math.random() - 0.5) * 8 : 0
-        d.fillRect(glitchOffset, y, ctx.canvas.width, 1)
-      }
-
-      d.restore()
-    },
-  },
-})
+}

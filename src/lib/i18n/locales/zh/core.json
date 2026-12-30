@@ -1,0 +1,55 @@
+{
+  "common": {
+    "cancel": "取消",
+    "confirm": "确认",
+    "back": "返回",
+    "save": "保存",
+    "close": "关闭",
+    "delete": "删除",
+    "loading": "正在加载…",
+    "technologyFilter": {
+      "searchLabel": "搜索技术目录",
+      "searchPlaceholder": "搜索技术",
+      "selected": "已选技术",
+      "catalogOffline": "离线目录缓存",
+      "noOrganization": "选择组织以按技术筛选",
+      "loading": "正在加载技术…",
+      "unavailable": "技术目录不可用",
+      "noResults": "未找到可选技术",
+      "shortQuery": "输入至少 3 个字符，或按 Enter 搜索短名称",
+      "resultsLimited": "仅显示前 {{count}} 个结果。请细化搜索以查看更多。",
+      "moreSelected": "还有 {{count}} 项已选中"
+    }
+  },
+  "language": {
+    "label": "语言",
+    "switchTo": "切换语言"
+  },
+  "appearance": {
+    "label": "外观",
+    "light": "浅色",
+    "dark": "深色",
+    "system": "系统"
+  },
+  "account": {
+    "menu": "账户菜单",
+    "signIn": "登录",
+    "signInSubtitle": "访问您的组织",
+    "signInTooltip": "登录",
+    "signOut": "退出登录",
+    "signOutFailed": "登出失败。请检查网络连接并重试。",
+    "settings": "账户设置",
+    "organization": "组织",
+    "organizations": "组织",
+    "searchOrganizations": "搜索组织",
+    "noOrganizationMatch": "无匹配组织",
+    "suspended": "已暂停",
+    "newOrg": "新建组织",
+    "orgAdmin": "组织管理员",
+    "platformAdmin": "平台管理员",
+    "platformAdminBadge": "平台管理员",
+    "terms": "使用条款",
+    "privacy": "隐私声明",
+    "switching": "切换中…"
+  }
+}

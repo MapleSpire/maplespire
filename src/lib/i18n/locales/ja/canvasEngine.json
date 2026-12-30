@@ -1,0 +1,17 @@
+{
+  "canvasEngine": {
+    "copySize": "サイズをコピー",
+    "copyStyle": "スタイルをコピー",
+    "copyToShapes": "{{label}} → {{n}} 個の図形へコピー",
+    "back": "戻る",
+    "view": "表示",
+    "shapeTypeBadge": {
+      "actor": "人物",
+      "system": "システム",
+      "app": "アプリ",
+      "store": "データストア",
+      "component": "コンポーネント"
+    },
+    "copyChainHint": "Shift キーを押したままにすると、コピーを続けます"
+  }
+}

@@ -14,7 +14,7 @@
 
 import { useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useAuthStore } from '../../stores/authStore'
 import * as api from '../../lib/auth/api'
@@ -22,6 +22,7 @@ import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { takePostLoginPath, peekPostLoginPath } from '../../lib/auth/postLoginPath'
 import { BrandMark } from '../brand/BrandMark'
+import { LanguageMenu } from '../i18n/LanguageMenu'
 import { LEGAL_VERSION, legalDocumentUrls } from '../../lib/legal'
 
 const ERROR_KEYS: Record<string, string> = {
@@ -147,7 +148,7 @@ export function LoginPage({ surface = 'public' }: LoginPageProps) {
 
   const handleProviderClick = (providerId: string) => {
     if (!legalAccepted) {
-      setFormError(t('auth.login.legalRequired'))
+      setFormError('auth.login.legalRequired')
       return
     }
     window.location.assign(api.loginUrl(providerId, LEGAL_VERSION, inviteIntent))
@@ -165,7 +166,7 @@ export function LoginPage({ surface = 'public' }: LoginPageProps) {
       // double-consumed it (the second read got null → '/app') and clobbered
       // an invite destination.
     } catch {
-      setFormError(t('auth.login.devLoginError'))
+      setFormError('auth.login.devLoginError')
     } finally {
       setSubmitting(false)
     }
@@ -185,9 +186,9 @@ export function LoginPage({ surface = 'public' }: LoginPageProps) {
       }
     } catch (err) {
       if (err instanceof api.AuthApiError && err.code === 'email_not_verified') {
-        setFormError(t('auth.login.emailNotVerified'))
+        setFormError('auth.login.emailNotVerified')
       } else {
-        setFormError(t(authMode === 'register' ? 'auth.login.registrationError' : 'auth.login.passwordLoginError'))
+        setFormError(authMode === 'register' ? 'auth.login.registrationError' : 'auth.login.passwordLoginError')
       }
     } finally {
       setSubmitting(false)
@@ -202,16 +203,17 @@ export function LoginPage({ surface = 'public' }: LoginPageProps) {
       await api.resendVerification(email.trim())
       setConfirmationSent(true)
     } catch {
-      setFormError(t('auth.login.registrationError'))
+      setFormError('auth.login.registrationError')
     } finally {
       setSubmitting(false)
     }
   }
 
   return (
-    <div className="flex min-h-screen w-full items-start justify-center overflow-y-auto bg-app px-4 py-6">
+    <div className="relative flex h-full w-full items-start justify-center overflow-y-auto bg-app px-4 pt-14 pb-6">
+      <LanguageMenu className="absolute end-4 top-3" />
       <div data-testid="login-card" className="my-auto w-full max-w-[380px] rounded-xl border border-line bg-surface-100 p-6 shadow-xl sm:p-8">
-        <div data-testid="login-brand-lockup" className="mb-7 flex items-center justify-center">
+        <div data-testid="login-brand-lockup" dir="ltr" className="mb-7 flex items-center justify-center">
           <BrandMark size={40} className="h-10 w-auto" />
           <span className="text-[20px] font-semibold tracking-[-0.025em] text-fg">MapleSpire</span>
         </div>
@@ -244,7 +246,7 @@ export function LoginPage({ surface = 'public' }: LoginPageProps) {
         )}
         {formError && (
           <div className="mb-4 rounded-lg border border-line bg-error-bg px-3 py-2 text-[12.5px] text-error-text">
-            {formError}
+            {t(formError)}
           </div>
         )}
 
@@ -256,19 +258,19 @@ export function LoginPage({ surface = 'public' }: LoginPageProps) {
               checked={legalAccepted}
               onChange={(event) => {
                 setLegalAccepted(event.target.checked)
-                if (event.target.checked && formError === t('auth.login.legalRequired')) setFormError(null)
+                if (event.target.checked && formError === 'auth.login.legalRequired') setFormError(null)
               }}
               className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
             />
             <span>
-              {t('auth.login.legalPrefix')}{' '}
-              <a className="font-medium text-fg underline decoration-line underline-offset-2" href={legalUrls.terms} target="_blank" rel="noreferrer">
-                {t('auth.login.terms')}
-              </a>{' '}
-              {t('auth.login.legalJoin')}{' '}
-              <a className="font-medium text-fg underline decoration-line underline-offset-2" href={legalUrls.privacy} target="_blank" rel="noreferrer">
-                {t('auth.login.privacy')}
-              </a>.
+              <Trans
+                i18nKey="auth.login.legalAgreement"
+                values={{ terms: t('auth.login.terms'), privacy: t('auth.login.privacy') }}
+                components={{
+                  termsLink: <a className="font-medium text-fg underline decoration-line underline-offset-2" href={legalUrls.terms} target="_blank" rel="noreferrer" />,
+                  privacyLink: <a className="font-medium text-fg underline decoration-line underline-offset-2" href={legalUrls.privacy} target="_blank" rel="noreferrer" />,
+                }}
+              />
             </span>
           </label>
         </div>
@@ -308,6 +310,7 @@ export function LoginPage({ surface = 'public' }: LoginPageProps) {
               id="password-login-email"
               data-testid="password-login-email"
               type="email"
+              dir="ltr"
               autoComplete="email"
               required
               placeholder="you@example.com"
@@ -339,7 +342,7 @@ export function LoginPage({ surface = 'public' }: LoginPageProps) {
             >
               {t(authMode === 'login' ? 'auth.login.switchToRegister' : 'auth.login.switchToLogin')}
             </button>
-            {formError === t('auth.login.emailNotVerified') && (
+            {formError === 'auth.login.emailNotVerified' && (
               <button type="button" className="text-[12.5px] text-fg-secondary underline" onClick={handleResend}>
                 {t('auth.login.resendConfirmation')}
               </button>
@@ -358,6 +361,7 @@ export function LoginPage({ surface = 'public' }: LoginPageProps) {
               id="dev-login-email"
               data-testid="dev-login-email"
               type="email"
+              dir="ltr"
               required
               placeholder="you@example.com"
               value={email}

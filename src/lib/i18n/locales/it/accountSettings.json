@@ -1,0 +1,35 @@
+{
+  "accountSettings": {
+    "email": "Email",
+    "firstName": "Nome",
+    "lastName": "Cognome",
+    "profileSaved": "Profilo salvato",
+    "saving": "Salvataggio…",
+    "apiTokens": {
+      "title": "Token API",
+      "description": "Token Bearer per agenti IA. Collega Claude Code e altri strumenti al server MCP all’indirizzo",
+      "copyNowWarning": "Copia subito il token. Non verrà più mostrato.",
+      "copyToken": "Copia token",
+      "copied": "Copiato.",
+      "namePlaceholder": "Nome del token (es. claude-code-laptop).",
+      "creating": "Creazione…",
+      "create": "Crea",
+      "createdOn": "{{prefix}} · Creato il {{date}}",
+      "lastUsedOn": " · Ultimo utilizzo il {{date}}",
+      "neverUsed": " · Mai usato",
+      "revokeToken": "Revoca token",
+      "noTokensYet": "Nessun token creato."
+    },
+    "newOrg": {
+      "description": "La nuova organizzazione avrà un proprio panorama con un diagramma vuoto. Ne diventerai l’amministratore.",
+      "name": "Nome",
+      "creating": "Creazione…",
+      "create": "Crea organizzazione"
+    },
+    "errors": {
+      "loadTokens": "Impossibile caricare i token",
+      "createToken": "Impossibile creare il token",
+      "revokeToken": "Impossibile revocare il token"
+    }
+  }
+}

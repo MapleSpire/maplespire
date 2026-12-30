@@ -37,7 +37,8 @@ import {
   WifiOff,
 } from 'lucide-react'
 import { isWorkspaceOpen } from '../../stores/automergeStatusStore'
-import { useModelStore } from '../../stores/modelStore'
+import { getDiagramIndex, useModelStore } from '../../stores/modelStore'
+import { usesIconCatalog } from '../../lib/technologies/shapeIconArtwork'
 import { useUIStore } from '../../stores/uiStore'
 import { useAuthStore } from '../../stores/authStore'
 import { cn } from '../../lib/utils'
@@ -207,7 +208,7 @@ export function AddShapePanel({ onDragStart }: AddShapePanelProps) {
       {/* Search (the org-band above now titles the panel — no "Model objects" header) */}
       <div className="px-4 pb-2.5">
         <div className="relative flex items-center">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-fg-subtle" />
+          <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-fg-subtle" />
           <input
             type="text"
             data-testid="add-shape-search"
@@ -223,14 +224,14 @@ export function AddShapePanel({ onDragStart }: AddShapePanelProps) {
               aria-label={t('diagramChrome.addShape.filter.open')}
               onClick={() => setFilterOpen(!filterOpen)}
               className={cn(
-                'absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded hover:bg-surface-200 transition-colors',
+                'absolute end-1.5 top-1/2 -translate-y-1/2 p-1 rounded hover:bg-surface-200 transition-colors',
                 hasActiveFilters ? 'text-accent' : 'text-fg-subtle'
               )}
             >
               <Filter className="w-3.5 h-3.5" />
             </button>
             {filterOpen && (
-              <div ref={exitPop} className="ms-pop absolute right-0 top-full mt-1 w-64 max-h-[min(32rem,calc(100vh-6rem))] overflow-y-auto bg-surface-100 border border-line rounded-lg shadow-lg z-30 py-2">
+              <div ref={exitPop} className="ms-pop absolute end-0 top-full mt-1 w-64 max-h-[min(32rem,calc(100vh-6rem))] overflow-y-auto bg-surface-100 border border-line rounded-lg shadow-lg z-30 py-2">
                 <div className="px-3 py-1 text-[11px] font-semibold text-fg-subtle uppercase tracking-wide">
                   {t('diagramChrome.addShape.filter.type')}
                 </div>
@@ -442,6 +443,11 @@ function TreeNodeRow({
   const { t } = useTranslation()
   const Icon = typeIcons[node.type] || Box
   const isGroup = node.kind === 'group'
+  // Explorer rows omit usages. Verify a pinned starter logo only when the
+  // corresponding usage is already present, without fetching off-window data.
+  const usageSource = node.iconAssignment?.technologyUsageId
+    ? (isGroup ? getDiagramIndex().groupById : getDiagramIndex().objectById).get(node.id)
+    : undefined
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null)
@@ -591,6 +597,9 @@ function TreeNodeRow({
           name={node.icon}
           iconLightPath={node.iconAssignment?.iconLightPath}
           iconDarkPath={node.iconAssignment?.iconDarkPath}
+          allowCatalogFallback={usesIconCatalog({
+            icon: node.icon, iconAssignment: node.iconAssignment, technologyUsages: usageSource?.technologyUsages,
+          })}
           size="sm"
         />
       ) : (

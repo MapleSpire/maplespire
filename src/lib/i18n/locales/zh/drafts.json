@@ -1,0 +1,107 @@
+{
+  "drafts": {
+    "status": {
+      "active": "进行中",
+      "merged": "已合并",
+      "discarded": "已删除",
+      "archived": "已归档",
+      "preparing": "准备中…",
+      "copyFailed": "复制失败"
+    },
+    "collection": {
+      "object": "对象",
+      "connection": "连接",
+      "group": "组",
+      "domain": "领域",
+      "tag": "标签",
+      "decisionRecord": "决策记录",
+      "diagram": "架构图",
+      "layout": "布局",
+      "route": "线路",
+      "flow": "流程"
+    },
+    "conflict": {
+      "updateUpdate": "两侧均已修改",
+      "updateDelete": "此处已修改，实时模型中已删除",
+      "deleteUpdate": "此处已删除，实时模型中已修改",
+      "unresolved": "无法比较（上游数据不可读）"
+    },
+    "tabs": {
+      "all": "全部{{count}}",
+      "created": "已创建",
+      "updated": "已更新",
+      "deleted": "已删除"
+    },
+    "pill": {
+      "added": "已添加",
+      "edited": "已编辑",
+      "removed": "已移除"
+    },
+    "changes": {
+      "title": "更改",
+      "recompute": "重新计算更改",
+      "model": "模型",
+      "diagrams": "架构图",
+      "conflicts": "冲突",
+      "empty": "暂无更改——编辑草稿以查看此处。",
+      "loading": "正在加载更改…",
+      "reviewConflicts": "审查冲突",
+      "reviewAndMerge": "审查并合并",
+      "showOnCanvas": "在画布上显示",
+      "conflictBadge": "冲突"
+    },
+    "table": {
+      "current": "当前版本",
+      "draftName": "草稿名称",
+      "draftNamePlaceholder": "例如：支付系统重构",
+      "creating": "正在创建…",
+      "createDraft": "创建草稿",
+      "draft": "草稿",
+      "branchedFrom": "从 {{parent}} 分支",
+      "status": "状态",
+      "created": "创建时间",
+      "changes": "更改",
+      "conflicts": "冲突",
+      "openDraft": "打开草稿",
+      "archiveDraft": "归档草稿",
+      "archive": "归档",
+      "restoreDraft": "恢复草稿",
+      "restore": "恢复",
+      "changesCount": "修改 · {{count}}",
+      "searchPlaceholder": "搜索草稿",
+      "newDraft": "新建草稿",
+      "footerLabel": "草稿",
+      "colDraft": "草稿",
+      "colStatus": "状态",
+      "colCreated": "创建时间",
+      "loading": "正在加载草稿…",
+      "empty": "暂无草稿——创建一个草稿以隔离探索未来的变更。",
+      "deepDraft": "完整副本（深度草稿）",
+      "deepDraftHint": "与后续对实时版本的编辑无关。后台准备中：就绪后自动打开。",
+      "preparingNotice": "\"{{label}}\" 正在准备中。就绪后将从此列表打开——您可以继续工作。"
+    },
+    "merge": {
+      "title": "合并更改",
+      "currentModel": "当前模型",
+      "live": "当前版本",
+      "updatedModel": "更新后的模型",
+      "blocked": "被阻塞",
+      "conflictsResolveEach": "冲突——逐一解决以合并",
+      "keepMine": "保留我的值",
+      "keepLive": "保留当前值",
+      "mineValue": "我的值：{{value}}",
+      "liveValue": "当前值：{{value}}",
+      "cannotResolveHere": "{{reason}}——无法在此解析",
+      "noChangesToMerge": "无需进行任何更改以合并。",
+      "someConflictsCannotAutoResolve": "部分冲突无法自动解决——请先修复草稿中的问题，再合并",
+      "chooseForEachConflict": "请为每个冲突选择“保留我的值”或“保留当前值”。还有 {{count}} 个冲突待解决。",
+      "mergeExplainer": "合并会将这些更改应用到实时模型并记录新版本",
+      "merging": "合并中…",
+      "mergeChanges": "合并{{count}}个更改",
+      "mergeChanges_other": "合并{{count}}个更改",
+      "mustBeFixedInDraft": "草稿中必须修复部分冲突",
+      "resolveAllToMerge": "解决所有冲突以合并",
+      "mergeConflictsCount": "合并冲突（{{count}}个）"
+    }
+  }
+}

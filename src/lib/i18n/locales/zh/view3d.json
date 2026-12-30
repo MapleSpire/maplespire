@@ -1,0 +1,48 @@
+{
+  "view3d": {
+    "showcase": {
+      "toggle": "自动旋转（交互时暂停）"
+    },
+    "webglFallback": {
+      "title": "3D 视图不可用",
+      "body": "您的浏览器无法启动 WebGL（透视视图依赖其支持）。平面画布仍可正常工作。",
+      "backTo2d": "返回平面画布"
+    },
+    "decor": {
+      "button": "装饰",
+      "title": "场景装饰",
+      "pack": {
+        "auto": "自动",
+        "none": "无",
+        "maquette-people": "人物模型",
+        "datacenter": "数据中心",
+        "greenery": "绿色植物",
+        "canadiana": "加拿大风格元素"
+      },
+      "density": {
+        "sparse": "稀疏",
+        "normal": "普通",
+        "rich": "丰富"
+      },
+      "shuffle": "随机布局",
+      "densityLabel": "密度",
+      "boardLabel": "托盘",
+      "board": {
+        "default": "自动",
+        "paper-grid": "网格纸",
+        "wood": "木质",
+        "museum": "博物馆白",
+        "clay": "黏土"
+      },
+      "bgLabel": "背景",
+      "bg": {
+        "default": "自动",
+        "sky": "天空",
+        "workbench": "工作台",
+        "city": "城市",
+        "studio": "工作室",
+        "void": "虚空"
+      }
+    }
+  }
+}

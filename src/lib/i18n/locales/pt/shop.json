@@ -1,0 +1,69 @@
+{
+  "shop": {
+    "communityCard": {
+      "renderingPreview": "Renderizando pré-visualização…",
+      "previewUnavailable": "Pré-visualização indisponível",
+      "badge": "Comunidade",
+      "update": "Atualizar",
+      "reportTitle": "Relatar este tema",
+      "byAuthor": "por {{author}}",
+      "theCommunity": "a comunidade",
+      "removeTitle": "Remover este tema"
+    },
+    "communityGallery": {
+      "title": "Galeria",
+      "publishSample": "Publicar amostra",
+      "createTheme": "Criar tema",
+      "publishedSample": "Publicou \"Blueprint\" na galeria.",
+      "confirmReport": "Relatar \"{{name}}\" para moderação?",
+      "reportedNotice": "Relatado \"{{name}}\". Obrigado por sinalizar.",
+      "installRefused": "\"{{name}}\" não foi instalado: os dados do tema são inválidos.",
+      "installNotKept": "\"{{name}}\" está instalado até o recarregamento: este navegador não conseguiu armazená-lo.",
+      "loadingGallery": "Carregando galeria…",
+      "serverOffline": "O servidor da galeria está offline.",
+      "startItWith": "Iniciar com",
+      "noThemesYet": "Nenhum tema publicado ainda – tente \"Publicar amostra\".",
+      "install": "Instalar",
+      "installWithPrice": "Instalar · {{price}}",
+      "needsNewerApp": "Precisa de uma versão mais recente do aplicativo",
+      "updateToVersion": "Atualizar para a versão v{{version}}",
+      "installed": "Instalado",
+      "needCurrency": "Faltam {{price}} V-Bux"
+    },
+    "modal": {
+      "title": "Loja de temas",
+      "subtitle": "Novos temas são lançados a cada 2 dias",
+      "addCurrencyTitle": "Adicionar 1000 V-Bux",
+      "addCurrencyShort": "+1k",
+      "tabShop": "Loja",
+      "tabCommunity": "Comunidade ({{count}})",
+      "tabCollection": "Coleção ({{count}})",
+      "featured": "Destacados",
+      "daily": "Diário",
+      "yourCommunityThemes": "Seus temas da comunidade",
+      "noCommunityThemesYet": "Nenhum instalado ainda – navegue pela galeria abaixo. Os temas da comunidade são executados em ambiente totalmente isolado.",
+      "equipped": "Em uso",
+      "equip": "Aplicar",
+      "yourSkins": "Meus temas",
+      "confirmRemove": "Remover \"{{name}}\" deste navegador? Os diagramas que o utilizarão exibirão o tema padrão aqui. Você pode reinstalá-lo gratuitamente enquanto ele estiver na galeria."
+    },
+    "skinCard": {
+      "equipped": "Em uso",
+      "equip": "Aplicar"
+    },
+    "themeEditor": {
+      "title": "Crie um tema",
+      "subtitle": "Executa em sandbox. Edite o código e veja a pré-visualização atualizar.",
+      "name": "Nome",
+      "author": "Autor",
+      "priceVBux": "Preço (V-Bux)",
+      "backdrop": "Fundo",
+      "livePreview": "Pré-visualização ao vivo",
+      "previewAlt": "Pré-visualização",
+      "compiling": "Compilando…",
+      "publishesAs": "Publica como",
+      "see": "Ver",
+      "publishToGallery": "Publicar na galeria"
+    }
+  }
+}

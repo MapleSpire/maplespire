@@ -31,8 +31,10 @@ class FakeWorker {
   terminate() { this.terminated = true }
 }
 
-function start() {
+function start(ready = true) {
+  const finish = vi.fn()
   const host = {
+    beginThemeLoading: vi.fn(() => finish),
     requestRender: vi.fn(), releaseOverlayCanvas: vi.fn(), revertToDefault: vi.fn(), notify: vi.fn(),
     acquireOverlayCanvas: () => ({ transferControlToOffscreen: () => ({}) }),
   }
@@ -41,8 +43,8 @@ function start() {
     host as unknown as ThemeHost,
   )
   runtime.activate()
-  FakeWorker.last.onmessage!({ data: { type: 'ready', seams: [] } })
-  return { host, runtime }
+  if (ready) FakeWorker.last.onmessage!({ data: { type: 'ready', seams: [] } })
+  return { host, runtime, finish }
 }
 
 beforeEach(() => {
@@ -56,6 +58,47 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('community theme watchdog', () => {
+  it('cleans up a compile error before ready exactly once, including late messages', async () => {
+    const { host, runtime, finish } = start(false)
+    expect(finish).not.toHaveBeenCalled()
+    const receive = FakeWorker.last.onmessage!
+    receive({ data: { type: 'error', message: 'Unexpected token' } })
+    expect(FakeWorker.last.terminated).toBe(true)
+    runtime.deactivate()
+    receive({ data: { type: 'ready', seams: [] } })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(host.releaseOverlayCanvas).toHaveBeenCalledTimes(1)
+    expect(finish).toHaveBeenCalledTimes(1)
+    expect(host.revertToDefault).toHaveBeenCalledWith(host.notify.mock.calls[0][0])
+    expect(host.revertToDefault).toHaveBeenCalledTimes(1)
+    expect(host.notify).toHaveBeenCalledTimes(1)
+    expect(host.requestRender).not.toHaveBeenCalled()
+  })
+
+  it('bounds initialization even when the worker never answers', async () => {
+    const { host } = start(false)
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(host.revertToDefault).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(host.revertToDefault).toHaveBeenCalledTimes(1)
+    expect(FakeWorker.last.terminated).toBe(true)
+  })
+
+  it('does not revert a new theme after an interrupted start or an isolated drawing error', async () => {
+    const old = start(false)
+    old.runtime.deactivate()
+    const next = start()
+    expect(old.finish).toHaveBeenCalledTimes(1)
+    expect(next.finish).toHaveBeenCalledTimes(1)
+    FakeWorker.last.onmessage!({ data: { type: 'error', message: 'hook threw' } })
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(old.host.revertToDefault).not.toHaveBeenCalled()
+    expect(next.host.revertToDefault).not.toHaveBeenCalled()
+    expect(FakeWorker.last.terminated).toBe(false)
+    next.runtime.deactivate()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('keeps a healthy theme that draws no frame (hidden tab)', async () => {
     const { host, runtime } = start()
     await vi.advanceTimersByTimeAsync(10_000)

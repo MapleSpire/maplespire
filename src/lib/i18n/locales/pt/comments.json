@@ -1,0 +1,60 @@
+{
+  "comments": {
+    "type": {
+      "question": "Pergunta",
+      "inaccuracy": "Inacurácia",
+      "idea": "Ideia"
+    },
+    "toolbar": {
+      "aiAssist": "Assistente de IA",
+      "movePan": "Mover / arrastar",
+      "autoLayout": "Layout automático",
+      "clickToAddComment": "Clique no canvas para adicionar um comentário",
+      "addComment": "Adicionar comentário",
+      "diagramHistory": "Histórico do diagrama",
+      "addShapes": "Adicionar formas"
+    },
+    "composer": {
+      "askQuestion": "Fazer uma pergunta",
+      "markAsInaccurate": "Marcar como impreciso",
+      "addIdea": "Adicionar uma ideia",
+      "placeholder": "Digite seu comentário…"
+    },
+    "author": {
+      "you": "Você",
+      "unknown": "Autor desconhecido"
+    },
+    "detail": {
+      "pin": "Fixar",
+      "unpin": "Desfixar",
+      "resolve": "Resolver",
+      "unresolve": "Desmarcar como resolvido",
+      "edit": "Editar",
+      "delete": "Excluir",
+      "replyPlaceholder": "Responder…"
+    },
+    "dropdown": {
+      "title": "Comentários",
+      "tabYours": "Seus comentários",
+      "tabMentions": "Mencionados",
+      "tabAll": "Todos",
+      "empty": "Ainda não há comentários",
+      "resolvedComments": "Comentários resolvidos ({{count}})",
+      "viewAll": "Ver todos os comentários",
+      "noText": "Sem texto"
+    },
+    "panel": {
+      "filterAll": "Todos",
+      "filterUnresolved": "Não resolvidos",
+      "filterResolved": "Resolvidos",
+      "emptyAll": "Ainda não há comentários",
+      "emptyUnresolved": "Sem comentários não resolvidos",
+      "emptyResolved": "Sem comentários resolvidos",
+      "pinned": "Fixados",
+      "justNow": "agora mesmo",
+      "minutesAgo": "há {{count}} min",
+      "hoursAgo": "há {{count}} h",
+      "daysAgo": "há {{count}} dias"
+    }
+  }
+}

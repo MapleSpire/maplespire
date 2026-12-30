@@ -438,6 +438,7 @@ async function main(): Promise<void> {
             rootUrl,
             db: db!.pool,
             connect: () => db!.pool.connect(),
+            residency,
             fleet: {
               isResident: (key) => fleet!.isResident(key),
               // The options pass through: the pass re-attaches `{ adopt: false }`,

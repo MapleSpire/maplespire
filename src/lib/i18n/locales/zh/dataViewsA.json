@@ -1,0 +1,47 @@
+{
+  "dataViewsA": {
+    "connectionsTable": {
+      "columnName": "名称",
+      "columnSender": "发送方",
+      "columnReceiver": "接收方",
+      "columnDiagrams": "架构图",
+      "columnFlows": "流程",
+      "unnamedConnection": "未命名连接"
+    },
+    "connectionsView": {
+      "domain": "领域",
+      "noDomains": "该模型中无领域",
+      "searchPlaceholder": "搜索连接",
+      "totalConnections": "总连接数"
+    },
+    "dependenciesView": {
+      "domain": "领域",
+      "noDomains": "该模型中暂无领域。",
+      "searchPlaceholder": "搜索依赖关系",
+      "incoming": "传入连接",
+      "outgoing": "传出连接",
+      "incomingCount": "传入连接 · {{count}}",
+      "outgoingCount": "传出连接 · {{count}}",
+      "emptyTitle": "选择目标对象",
+      "emptyBody": "选择任意对象或组以探索其依赖关系",
+      "goToDiagram": "或进入架构图",
+      "selectConnection": "选择连接",
+      "noPeers": "无依赖关系",
+      "showAll": "显示所有{{count}}项",
+      "directCount_one": "{{count}}个直接连接",
+      "directCount_other": "{{count}}个直接连接",
+      "lowerCount_one": "{{count}}个下级连接",
+      "lowerCount_other": "{{count}}个下级连接",
+      "unknown": "未知",
+      "group": "组",
+      "more": "+{{count}} 个更多",
+      "refineWithSearch": "通过搜索细化"
+    },
+    "focusPicker": {
+      "selectObject": "选择对象…",
+      "objectOfFocus": "当前聚焦对象",
+      "searchPlaceholder": "搜索对象",
+      "noMatches": "无匹配结果"
+    }
+  }
+}

@@ -1,14 +1,26 @@
 # Theme tokens & migration map
 
-The app supports **light** and **dark** themes. Colors are driven by CSS custom
-properties defined in `src/index.css`: the `@theme` block holds the light values,
-and `:root[data-theme='dark']` overrides them. The active theme is set on
-`<html data-theme="…">` by `src/stores/themeStore.ts`.
+The app supports **light** and **dark** appearances. The `@theme` block in
+`src/index.css` defines the light defaults and `:root[data-theme='dark']`
+overrides them. The user's appearance setting in `src/stores/themeStore.ts`
+controls `<html data-theme="…">`, including when following the operating system.
 
-**Rule:** chrome (sidebars, top bar, modals, tables, panels, menus) must use the
-semantic **token utilities** below — never hard-coded slate/blue hexes — so it
-reskins automatically. Light token values equal the old literals, so migrating is
-visually identical in light mode.
+Inside the workspace, `src/components/layout/ThemeColors.tsx` applies the
+selected plugin palette to the root so menus and dialogs share it too.
+All workspace views follow the active diagram's theme, including the
+diagram list, Drafts and the model viewer. The global selection applies
+when there is no active diagram, it inherits the default, or its theme is
+unavailable. Leaving the workspace restores the original properties.
+
+`src/themes/interfaceColors.ts` derives surfaces, text, borders and accents
+from the diagram palette. Community themes can supply their own
+`canvas.bg`, `canvas.grid`, `groups.label` and `connections.highlight` in
+hex or numeric RGB. The app normalizes the channels and adjusts contrast.
+Success, warning and error states keep the app's semantic colors.
+
+Use the **semantic token utilities** below for sidebars, toolbars, modals,
+tables, panels and menus. The old literals identify the role each token
+replaces. The actual colors depend on appearance and the selected plugin.
 
 ## Mapping: old literal → token utility
 

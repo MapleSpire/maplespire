@@ -1,0 +1,35 @@
+{
+  "accountSettings": {
+    "email": "ईमेल",
+    "firstName": "नाम",
+    "lastName": "उपनाम",
+    "profileSaved": "प्रोफ़ाइल सहेज ली गई",
+    "saving": "सहेजा जा रहा है…",
+    "apiTokens": {
+      "title": "API टोकन",
+      "description": "AI एजेंटों के लिए Bearer टोकन। Claude Code और दूसरे टूल को इस MCP सर्वर से जोड़ें",
+      "copyNowWarning": "टोकन अभी कॉपी कर लें। यह दोबारा नहीं दिखेगा।",
+      "copyToken": "टोकन कॉपी करें",
+      "copied": "कॉपी हो गया।",
+      "namePlaceholder": "टोकन का नाम (उदाहरण: claude-code-laptop)",
+      "creating": "बनाया जा रहा है…",
+      "create": "बनाएँ",
+      "createdOn": "{{prefix}} · बनाने की तारीख {{date}}",
+      "lastUsedOn": " · पिछली बार इस्तेमाल {{date}}",
+      "neverUsed": " · कभी इस्तेमाल नहीं हुआ",
+      "revokeToken": "टोकन रद्द करें",
+      "noTokensYet": "अभी कोई टोकन नहीं है।"
+    },
+    "newOrg": {
+      "description": "नए संगठन का अपना लैंडस्केप और एक खाली डायग्राम होगा। आप इसके एडमिन होंगे।",
+      "name": "नाम",
+      "creating": "बनाया जा रहा है…",
+      "create": "संगठन बनाएँ"
+    },
+    "errors": {
+      "loadTokens": "टोकन लोड नहीं हो सके",
+      "createToken": "टोकन नहीं बन सका",
+      "revokeToken": "टोकन रद्द नहीं हो सका"
+    }
+  }
+}

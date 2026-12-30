@@ -1,0 +1,17 @@
+{
+  "canvasEngine": {
+    "copySize": "نسخ الحجم",
+    "copyStyle": "نسخ الأسلوب",
+    "copyToShapes": "{{label}} → {{n}} أشكال",
+    "back": "رجوع",
+    "view": "عرض",
+    "shapeTypeBadge": {
+      "actor": "شخص",
+      "system": "النظام",
+      "app": "تطبيق",
+      "store": "مخزن بيانات",
+      "component": "مكوّن"
+    },
+    "copyChainHint": "اضغط Shift باستمرار للنسخ المتتابع"
+  }
+}

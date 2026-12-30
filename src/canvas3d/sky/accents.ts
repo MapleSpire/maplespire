@@ -13,17 +13,21 @@
 // GNU Affero General Public License for more details.
 
 import * as THREE from 'three';
-import type { Finish } from './paints';
+import type { Finish, SkyTheme } from './paints';
 
 type Add = (geometry: THREE.BufferGeometry, paint: Finish, x: number, y: number, z: number) => void;
 
+export function hasLandmark(theme: SkyTheme): theme is 'sketch' | 'atlas' {
+  return theme === 'sketch' || theme === 'atlas';
+}
+
 // All dimensions here are in street units. Leave the entire carriageway
 // clear of fittings, even on narrow or asymmetric boards.
-export function trim(theme: number, X: number, Z: number, add: Add) {
-  if (theme !== 3 && theme !== 4) return;
+export function trim(theme: SkyTheme, X: number, Z: number, add: Add) {
+  if (!hasLandmark(theme)) return;
   const box = (paint: Finish, x: number, y: number, z: number, w: number, h: number, d: number) =>
     add(new THREE.BoxGeometry(w, h, d), paint, x, y, z);
-  if (theme === 3) {
+  if (theme === 'sketch') {
     // Black wire binding, eyelets punched into the paper and exposed pages.
     const n = Math.min(32, Math.floor((2 * X - 1) / .58));
     for (let i = 0; i < n; i++) {
@@ -79,10 +83,10 @@ export function trim(theme: number, X: number, Z: number, add: Add) {
 }
 
 // In a free plot, a flag on a cedar tank or a glazed observation deck.
-export function landmark(theme: number, x: number, z: number, add: Add) {
+export function landmark(theme: 'sketch' | 'atlas', x: number, z: number, add: Add) {
   const drum = (paint: Finish, y: number, h: number, r: number, tip = r) =>
     add(new THREE.CylinderGeometry(tip, r, h, 16), paint, x, y + h / 2, z);
-  if (theme === 3) {
+  if (theme === 'sketch') {
     for (const a of [-1, 1]) for (const b of [-1, 1]) {
       add(new THREE.BoxGeometry(.087, 1.4, .087), 'metal', x + a * .26, .8, z + b * .26);
       const brace = new THREE.BoxGeometry(.046, 1.06, .046).rotateZ(a * .49);

@@ -19,6 +19,10 @@ import { createMemoryKvStore } from '../modelQuery/kvStore'
 import { entityIntentTabId } from './entityIntents'
 import type { DiagramDoc } from './types'
 import {
+  forgetSeenPlaces,
+  keepSeenPlacesOf,
+  noteSeenPlaces,
+  seenPlace,
   applyPlacementSnapshotToDiagramDoc,
   hydratePlacementIntents,
   isDiagramDocPlacementRecord,
@@ -57,6 +61,184 @@ describe('PendingPlacementIntents', () => {
   afterEach(() => {
     pendingPlacementIntents.clearWorkspace(workspace)
     vi.useRealTimers()
+  })
+
+  it('a passed place is written nowhere, survives a restart, and leaves once offered; a new move of the shape stays', () => {
+    const o1 = (x: number) => ({ id: 'o1', position: { x, y: 10 }, size: { width: 160, height: 90 } })
+    intents.record(workspace, 'd1', '2d', { objects: [o1(500)] })
+    intents.passPlaces(workspace, 'd1', intents.placesFor(workspace, 'd1'))
+    expect(intents.pendingDiagramIds(workspace)).toEqual([])
+    expect(intents.pendingCount(workspace), 'still owed to the review').toBe(1)
+    const restarted = new PendingPlacementIntents()
+    restarted.hydrate(workspace, JSON.parse(JSON.stringify(intents.serialize(workspace))) as SerializedPlacementIntent[])
+    expect(restarted.pendingDiagramIds(workspace)).toEqual([])
+    const [[diagramId, places]] = [...restarted.passedPlaces(workspace)]
+    expect([diagramId, places.map(({ id, position }) => [id, position.x])]).toEqual(['d1', [['o1', 500]]])
+    restarted.forgetPassed(workspace, diagramId, places)
+    expect([...restarted.passedPlaces(workspace)]).toEqual([])
+    intents.record(workspace, 'd1', '2d', { objects: [o1(700)] })
+    expect([...intents.passedPlaces(workspace)], 'moved again: the earlier place has nothing to offer').toEqual([])
+    expect(intents.placesFor(workspace, 'd1').map(({ position }) => position.x)).toEqual([700])
+  })
+
+  describe('the places the user knew', () => {
+    const at = (x: number) => ({ position: { x, y: 10 }, size: { width: 1, height: 1 } })
+    const move = (from: number, to: number) => intents.record(workspace, 'd1', '2d', { objects: [{ id: 'o1', ...at(to) }] }, () => at(from))
+    const send = () => intents.markSentWhere(workspace, 'd1', intents.revisionNow, () => true, { workspace: 'old', carriers: [] } as never)
+    const knew = () => intents.placesFor(workspace, 'd1', 'old').map((place) => place.knew.map(({ position }) => position.x))
+
+    it('in one version: the one drawn before the first move not written yet', () => {
+      move(1, 2)
+      move(2, 3)
+      expect(knew()).toEqual([[1]])
+      send()
+      move(3, 4)
+      expect(knew(), 'the document has a history: mine are found in it').toEqual([[3]])
+    })
+
+    it('carried to a new version: any of those no server had confirmed', () => {
+      move(1, 2)
+      send()
+      move(2, 3)
+      send()
+      intents.requeueSent(workspace, 'new')
+      expect(knew()).toEqual([[2, 1, 2]])
+      move(3, 4)
+      expect(knew(), 'moved again before it is written').toEqual([[3, 1, 2, 3]])
+    })
+
+    it('a later move not written yet when the version changes: judged with the places sent to the old one', () => {
+      move(1, 2)
+      send()
+      move(2, 3)
+      const knewIn = (booted: string) => intents.placesFor(workspace, 'd1', booted).map((place) => place.knew.map(({ position }) => position.x))
+      expect(knewIn('old'), 'the same version').toEqual([[2]])
+      expect(knewIn('new'), 'before anything is put back').toEqual([[2, 1, 2]])
+      expect(intents.placesFor(workspace, 'd1', null)[0]!.knew.map(({ position }) => position.x), 'the version is not known').toEqual([2, 1, 2])
+      expect(intents.placesFor(workspace, 'd1')[0]!.position.x, 'and still mine').toBe(3)
+    })
+
+    it('a step of a long drag, written already: the document of a new version may have it', () => {
+      move(1, 2)
+      intents.noteWritten(workspace, 'd1', intents.revisionNow, 'old')
+      move(2, 3)
+      intents.noteWritten(workspace, 'd1', intents.revisionNow, 'old')
+      move(3, 4)
+      expect(knew()).toEqual([[1]])
+      expect(intents.placesFor(workspace, 'd1', 'new')[0]!.knew.map(({ position }) => position.x)).toEqual([1, 2, 3])
+    })
+
+    it('a move undone is owed no more, sent or passed; a group keeps its automatic size', () => {
+      move(1, 2); send()
+      expect(intents.forgetPlace(workspace, 'd1', '2d', 'o1')).toBe(true)
+      expect(intents.requeueSent(workspace, 'new')).toEqual([])
+      move(1, 2)
+      intents.passPlaces(workspace, 'd1', intents.placesFor(workspace, 'd1'))
+      expect(intents.forgetPlace(workspace, 'd1', '2d', 'o1')).toBe(true)
+      expect(intents.passedPlaces(workspace).size).toBe(0)
+      intents.record(workspace, 'd1', '2d', { groups: [{ id: 'g', ...at(2), autoSize: false }] }, () => at(1))
+      expect(intents.forgetPlace(workspace, 'd1', '2d', 'g')).toBe(true)
+      expect(intents.snapshot(workspace, 'd1')!.groups).toEqual([expect.objectContaining({ id: 'g', autoSize: false, position: undefined })])
+      expect(intents.forgetPlace(workspace, 'd1', '2d', 'none')).toBe(false)
+      expect(intents.forgetPlace(workspace, 'd1', '2d', 'g', true), 'undone with the size').toBe(true)
+      expect(intents.snapshot(workspace, 'd1')?.groups ?? []).toEqual([])
+    })
+
+    it('a group whose place was passed starts afresh', () => {
+      intents.record(workspace, 'd1', '2d', { groups: [{ id: 'g', ...at(2), autoSize: false }] }, () => at(1))
+      intents.passPlaces(workspace, 'd1', intents.placesFor(workspace, 'd1'))
+      intents.record(workspace, 'd1', '2d', { groups: [{ id: 'g', ...at(5) }] }, () => at(9))
+      expect(knew()).toEqual([[9]])
+      const again = JSON.parse(JSON.stringify(intents.serialize(workspace).find((record) => record.kind === 'group' && !record.passed)))
+      expect([again.position, again.seen, again.own], 'nor is what I knew before kept for the next version').toEqual([at(5).position, at(9), undefined])
+    })
+
+    it('a group whose place was passed still owes its automatic size', () => {
+      intents.record(workspace, 'd1', '2d', { groups: [{ id: 'g', ...at(2), autoSize: false }] }, () => at(1))
+      intents.passPlaces(workspace, 'd1', intents.placesFor(workspace, 'd1'))
+      expect(intents.placesFor(workspace, 'd1'), 'void-run guard: passed').toEqual([])
+      expect(intents.snapshot(workspace, 'd1')?.groups).toEqual([expect.objectContaining({ id: 'g', autoSize: false, position: undefined })])
+    })
+
+    it('keeps a bounded number of them, the last', () => {
+      for (let x = 1; x <= 60; x += 1) { move(x, x + 1); send() }
+      intents.requeueSent(workspace, 'new')
+      const [places] = knew()
+      expect(places!.length).toBeLessThanOrEqual(21)
+      expect(places, 'the last ones').toEqual(expect.arrayContaining(Array.from({ length: 18 }, (_, index) => 60 - index)))
+      expect(intents.placesFor(workspace, 'd1')[0]!.more, 'and says there were others').toBe(true)
+    })
+
+    it('each once: twenty moves are all kept', () => {
+      for (let x = 1; x <= 20; x += 1) { move(x, x + 1); send() }
+      intents.requeueSent(workspace, 'new')
+      expect(knew()[0]).toEqual(expect.arrayContaining(Array.from({ length: 20 }, (_, index) => index + 1)))
+      expect(intents.placesFor(workspace, 'd1')[0]!.more).toBeUndefined()
+    })
+  })
+
+  it('a place seen is the one of its diagram and its space; the latest; forgotten one diagram, or all', () => {
+    forgetSeenPlaces()
+    const at = (x: number) => ({ position: { x, y: 2 }, size: { width: 3, height: 4 } })
+    noteSeenPlaces('d1', '2d', [['o1', at(1)], ['o2', {}], ['o3', undefined], ['o4', at(4)]])
+    noteSeenPlaces('d1', '3d', [['o1', at(9)]])
+    const seen = (id: string) => ['o1', 'o2', 'o3', 'o4'].map((shape) => [seenPlace(id, '2d', shape)?.position.x, seenPlace(id, '3d', shape)?.position.x])
+    const none = [undefined, undefined]
+    expect(seen('d1')).toEqual([[1, 9], none, none, [4, undefined]])
+    expect(seen('d2')).toEqual([none, none, none, none])
+    noteSeenPlaces('d1', '2d', [['o1', at(5)]])
+    noteSeenPlaces('d2', '2d', [['o1', at(7)]])
+    expect(seen('d1'), 'the others stay').toEqual([[5, 9], none, none, [4, undefined]])
+    forgetSeenPlaces('d1')
+    expect([seen('d1')[0], seen('d2')[0]]).toEqual([none, [7, undefined]])
+    forgetSeenPlaces()
+    expect(seen('d2')[0]).toEqual(none)
+  })
+
+  it('places are of one document: another one, or none known, forgets them; a render names none', () => {
+    forgetSeenPlaces()
+    const at = (x: number) => ({ position: { x, y: 2 }, size: { width: 3, height: 4 } })
+    const x = (shape: string) => seenPlace('d1', '2d', shape)?.position.x
+    noteSeenPlaces('d1', '2d', [['o1', at(1)]], 'automerge:one')
+    noteSeenPlaces('d1', '2d', [['o2', at(2)]])
+    keepSeenPlacesOf('d1', 'automerge:one')
+    expect([x('o1'), x('o2')]).toEqual([1, 2])
+    noteSeenPlaces('d1', '2d', [['o2', at(3)]], 'automerge:two')
+    expect([x('o1'), x('o2')], 'written in another document').toEqual([undefined, 3])
+    keepSeenPlacesOf('d1', undefined)
+    expect(x('o2')).toBeUndefined()
+    noteSeenPlaces('d1', '2d', [['o1', at(4)]])
+    keepSeenPlacesOf('d1', 'automerge:one')
+    expect(x('o1'), 'drawn by the server only').toBe(4)
+    forgetSeenPlaces()
+  })
+
+  it('the places of the last fifty diagrams are kept, the one noted again among them', () => {
+    forgetSeenPlaces()
+    const place = { position: { x: 1, y: 2 }, size: { width: 3, height: 4 } }
+    const note = (n: number) => noteSeenPlaces(`d${n}`, '2d', [['o1', place]])
+    for (let n = 0; n < 50; n += 1) note(n)
+    note(0)
+    for (let n = 50; n < 300; n += 1) {
+      note(n)
+      if (n === 50) expect([0, 1, 2].map((id) => seenPlace(`d${id}`, '2d', 'o1') !== undefined)).toEqual([true, false, true])
+    }
+    const kept = Array.from({ length: 300 }, (_, n) => n).filter((n) => seenPlace(`d${n}`, '2d', 'o1'))
+    expect(kept).toEqual(Array.from({ length: 50 }, (_, n) => n + 250))
+    forgetSeenPlaces()
+  })
+
+  it('a place passed by another journal waits here too, unless this one holds that place or a later one', () => {
+    const at = (when: number, x: number) => [{ kind: 'object' as const, id: 'o1', space: '2d' as const, at: when, position: { x, y: 10 }, size: { width: 1, height: 1 } }]
+    const offered = () => [...intents.passedPlaces(workspace).values()].flat().map(({ position }) => position.x)
+    expect(intents.addPassed(workspace, 'd1', at(100, 1)), 'to be saved').toBe(true)
+    expect(intents.addPassed(workspace, 'd1', at(50, 2)), 'nothing new').toBe(false)
+    expect(offered(), 'the later one stays').toEqual([1])
+    intents.addPassed(workspace, 'd1', at(200, 3))
+    expect(offered()).toEqual([3])
+    intents.record(workspace, 'd1', '2d', { objects: [{ id: 'o1', position: { x: 4, y: 10 }, size: { width: 1, height: 1 } }] })
+    intents.addPassed(workspace, 'd1', at(Date.now() + 60_000, 4))
+    expect(offered(), 'still to be written: not offered as well').toEqual([])
   })
 
   it('revisionNow is the ack ceiling for retirements planned now — a later record survives an earlier ceiling', () => {

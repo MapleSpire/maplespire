@@ -57,8 +57,11 @@ describe('the static diagram catch-up — the DiagramDoc catch-up is never on th
     // the compaction apply pass reads the retired segments
     // through it, a queued job too (`staticBaselineCompactionQueue.ts`).
     // The preview of the operator's unblock command, too.
+    // the promotion doors, once every fence is armed, and the row repair
+    // they and the refill command run (`staticColdBuild.test.ts` pins it).
     expect(importersOf('storedDocuments')).toEqual([
-      'readModel/rebuildPreview.ts', 'readModel/staticBaselineCompaction.ts', 'readModel/staticBaselineCompactionApply.ts', 'readModel/staticBaselineSeed.ts',
+      'maintenance/promoteSummaryWorkspace.ts',
+      'readModel/rebuildPreview.ts', 'readModel/staticBaselineCompaction.ts', 'readModel/staticBaselineCompactionApply.ts', 'readModel/staticBaselineRows.ts', 'readModel/staticBaselineSeed.ts',
       'readModel/staticColdBuild.ts', 'readModel/staticDiagramCatchUp.ts', 'readModel/staticPlaneReaper.ts',
     ])
   })

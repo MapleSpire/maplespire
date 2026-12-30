@@ -129,6 +129,9 @@ export interface SyncWriteGate {
    * Non-doc messages deliver synchronously (no queue hop).
    */
   process(message: GateMessage, socketKey: object, deliver: () => void): void
+  /** Would a write of this peer on this document pass now? A check that fails
+   * answers no, as it does for a message. */
+  allows(peerId: string, documentId: string): Promise<boolean>
 }
 
 export function createSyncWriteGate(opts: SyncWriteGateOptions): SyncWriteGate {
@@ -180,6 +183,14 @@ export function createSyncWriteGate(opts: SyncWriteGateOptions): SyncWriteGate {
   }
 
   return {
+    async allows(peerId, documentId) {
+      if (opts.stage() !== 'on') return true
+      try {
+        return await opts.canWrite(peerId, documentId)
+      } catch {
+        return false
+      }
+    },
     process(message, socketKey, deliver) {
       if ((message.type !== 'sync' && message.type !== 'request') || message.documentId == null) {
         deliver()

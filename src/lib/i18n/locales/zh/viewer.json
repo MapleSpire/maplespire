@@ -1,0 +1,55 @@
+{
+  "viewer": {
+    "loading": "正在加载共享视图…",
+    "notFound": "此共享链接已失效。",
+    "loadError": "无法加载该共享视图。",
+    "readOnly": "只读",
+    "detailsTab": "详情",
+    "flowsTab": "流程",
+    "flowSidebarHint": "只读播放",
+    "showFlows": "显示流程面板",
+    "showDetails": "显示属性面板",
+    "switchDiagramAriaLabel": "切换架构图",
+    "sharedDiagramFallback": "共享架构图",
+    "viewMode": "画布视图",
+    "view2d": "平面画布",
+    "view3d": "透视视图（再次点击可重置相机）",
+    "restricted": {
+      "signInTitle": "登录以查看此共享视图",
+      "signInBody": "此链接受限制。请使用拥有访问权限的账户登录。",
+      "signInButton": "登录",
+      "noAccessTitle": "您无权访问此共享视图",
+      "noAccessBody": "此链接仅限特定组织或您的账户所属的电子邮件域名访问。"
+    }
+  },
+  "viewerDetails": {
+    "description": "描述",
+    "technology": "技术",
+    "tags": "标签",
+    "links": "链接",
+    "connectionFallback": "连接",
+    "flow": "流程",
+    "style": "样式",
+    "unknown": "未知",
+    "groupFallback": "组",
+    "members": "成员",
+    "objectCount": "{{count}} 个对象",
+    "diagramOverview": "架构图设置",
+    "objects": "对象",
+    "connections": "连接",
+    "groups": "组",
+    "copyEmails_one": "复制电子邮件",
+    "copyEmails_other": "复制{{count}} 封电子邮件",
+    "emptyState": "点击形状以查看详情。"
+  },
+  "viewerFlow": {
+    "selectFlow": "选择流程",
+    "playFlow": "播放流程",
+    "back": "返回",
+    "next": "下一步",
+    "stop": "停止",
+    "noFlows": "该架构图不包含流程。",
+    "stepCounter": "{{current}} / {{total}}",
+    "untitledStep": "未命名"
+  }
+}

@@ -188,4 +188,14 @@ describe('OwedDiagramDocEdits', () => {
     owed.retire('a', { name: 'New Context diagram' })
     expect(owed.fields('a')).toEqual({ name: 'Typed' })
   })
+
+  it('a debt taken over late ages from there, keeps the time of the edit, and survives storage', () => {
+    const day = 24 * 3_600_000
+    const owed = new OwedDiagramDocEdits()
+    owed.owe('d1', 'name', 'mine', 'old', 1 * day, 20 * day)
+    expect(owed.dropOlderThan('d1', 13 * day)).toBe(false)
+    expect(owed.planLateWrite('d1', { name: 'theirs' }, (_key, at) => at === 1 * day)).toEqual({ write: [], yield: ['name'] })
+    expect(mergeStoredOwedEdits({ d1: { name: { value: 'mine', from: 'old', at: 1, owedAt: 5 } } }, {}, [])).toEqual({ d1: { name: { value: 'mine', from: 'old', at: 1, owedAt: 5 } } })
+    expect(owed.dropOlderThan('d1', 21 * day)).toBe(true)
+  })
 })

@@ -706,7 +706,7 @@ export async function recordFencedChanges(
 
 /** Which of these changes are not stored for the document. */
 export async function notStored(
-  db: Queryable, key: WorkspaceKey, documentId: string, hashes: readonly string[],
+  db: { query<T extends Record<string, unknown>>(text: string, params: unknown[]): Promise<{ rows: T[] }> }, key: WorkspaceKey, documentId: string, hashes: readonly string[],
 ): Promise<string[]> {
   const { rows } = await db.query<{ change_hash: string }>(
     `SELECT change_hash FROM read_model_fenced_changes

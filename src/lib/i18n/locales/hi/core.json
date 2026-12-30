@@ -1,0 +1,55 @@
+{
+  "common": {
+    "cancel": "रद्द करें",
+    "confirm": "पुष्टि करें",
+    "back": "वापस",
+    "save": "सहेजें",
+    "close": "बंद करें",
+    "delete": "मिटाएँ",
+    "loading": "लोड हो रहा है…",
+    "technologyFilter": {
+      "searchLabel": "तकनीकी कैटलॉग खोजें",
+      "searchPlaceholder": "तकनीकें खोजें",
+      "selected": "चयनित",
+      "catalogOffline": "ऑफ़लाइन कैटलॉग कैश",
+      "noOrganization": "तकनीक से फ़िल्टर करने के लिए कोई संगठन चुनें।",
+      "loading": "तकनीकें लोड हो रही हैं…",
+      "unavailable": "तकनीकी कैटलॉग उपलब्ध नहीं है।",
+      "noResults": "कोई चुनने योग्य तकनीक नहीं मिली।",
+      "shortQuery": "कम से कम 3 अक्षर टाइप करें या शॉर्ट नाम खोजने के लिए Enter दबाएं।",
+      "resultsLimited": "पहले {{count}} परिणाम दिखाए गए हैं। अधिक परिणाम खोजने के लिए अपनी खोज को परिष्कृत करें।",
+      "moreSelected": "अन्य {{count}} चयनित"
+    }
+  },
+  "language": {
+    "label": "भाषा",
+    "switchTo": "भाषा बदलें"
+  },
+  "appearance": {
+    "label": "दिखावट",
+    "light": "लाइट",
+    "dark": "डार्क",
+    "system": "सिस्टम"
+  },
+  "account": {
+    "menu": "खाता मेन्यू",
+    "signIn": "साइन इन करें",
+    "signInSubtitle": "अपने संगठनों तक पहुंचें",
+    "signInTooltip": "साइन इन करें",
+    "signOut": "साइन आउट करें",
+    "signOutFailed": "साइन-आउट असफल रहा। कृपया अपना कनेक्शन जांचें और फिर से प्रयास करें।",
+    "settings": "खाता सेटिंग",
+    "organization": "संगठन",
+    "organizations": "संगठन",
+    "searchOrganizations": "संगठनों की खोज",
+    "noOrganizationMatch": "कोई संगठन मेल नहीं खाता।",
+    "suspended": "निलंबित",
+    "newOrg": "नया संगठन",
+    "orgAdmin": "संगठन व्यवस्थापक",
+    "platformAdmin": "प्लैटफ़ॉर्म व्यवस्थापक",
+    "platformAdminBadge": "प्लैटफ़ॉर्म व्यवस्थापक",
+    "terms": "इस्तेमाल की शर्तें",
+    "privacy": "निजता संबंधी बयान",
+    "switching": "स्विचिंग…"
+  }
+}

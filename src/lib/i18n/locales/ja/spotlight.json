@@ -1,0 +1,200 @@
+{
+  "spotlight": {
+    "ariaLabel": "検索",
+    "placeholder": "図形、オブジェクト、決定事項、アクションを検索",
+    "placeholderScoped": "{{scope}}を検索",
+    "clear": "検索をクリア",
+    "filterResults": "結果をフィルタリング",
+    "emptyHint": "スペルを確認するか、より広い用語を試してください。検索ヒントについては「?」を入力してください。",
+    "partialNotice": "このタブに読み込まれている情報のみが検索されました。現在、ワークスペース全体の検索は利用できません。",
+    "empty": {
+      "title": "\"{{query}}\" に対する結果はありません。",
+      "scoped": "{{scope}} に一致するものはありません。すべてを検索するにはフィルターを解除してください。"
+    },
+    "scopes": {
+      "diagrams": "ダイアグラム",
+      "objects": "オブジェクト",
+      "decisions": "決定事項",
+      "actions": "アクション"
+    },
+    "sections": {
+      "top": "トップヒット",
+      "objects": "モデルオブジェクト",
+      "diagrams": "ダイアグラム",
+      "flows": "フロー",
+      "decisions": "意思決定記録",
+      "connections": "接続",
+      "actions": "アクション",
+      "recent": "最近のもの",
+      "tips": "検索ヒント",
+      "suggestions": "提案",
+      "fixes": "他のもので検索"
+    },
+    "kinds": {
+      "system": "システム",
+      "app": "アプリ",
+      "store": "データストア",
+      "component": "コンポーネント",
+      "actor": "アクター",
+      "group": "グループ",
+      "diagram": "ダイアグラム",
+      "flow": "フロー",
+      "adr": "意思決定記録",
+      "connection": "接続",
+      "page": "操作",
+      "tip": "検索ヒント",
+      "suggestion": "フィルタ値"
+    },
+    "actions": {
+      "open": "開く",
+      "run": "実行",
+      "use": "使用する",
+      "reveal": "モデル内で表示",
+      "showConnections": "接続画面で表示",
+      "newTab": "新しいタブで開く"
+    },
+    "fields": {
+      "technology": "技術",
+      "scope": "スコープ",
+      "status": "ステータス",
+      "domain": "ドメイン",
+      "tags": "タグ",
+      "appearsIn": "表示される",
+      "connections": "接続",
+      "from": "送信元",
+      "to": "宛先",
+      "level": "レベル",
+      "contents": "コンテンツ",
+      "diagram": "ダイアグラム",
+      "steps": "手順",
+      "id": "ID",
+      "updated": "更新日",
+      "example": "例",
+      "query": "クエリ",
+      "alsoWritten": "別表記"
+    },
+    "values": {
+      "internal": "内部",
+      "external": "外部",
+      "live": "稼働中",
+      "draft": "下書き",
+      "down": "停止中",
+      "unstable": "不安定",
+      "inProgress": "進行中",
+      "approved": "承認済み",
+      "rejected": "却下済み",
+      "context": "コンテキスト",
+      "container": "コンテナ",
+      "component": "コンポーネント"
+    },
+    "counts": {
+      "diagrams_one": "{{count}} 個のダイアグラム",
+      "diagrams_other": "{{count}} 個のダイアグラム",
+      "steps_one": "{{count}} ステップ",
+      "steps_other": "{{count}} ステップ",
+      "contents": "{{objects}} 個のオブジェクト · {{connections}} 個の接続",
+      "in_one": "入力 {{count}} 件",
+      "in_other": "入力 {{count}} 件",
+      "out_one": "出力 {{count}} 件",
+      "out_other": "出力 {{count}} 件"
+    },
+    "tipMeta": "検索構文",
+    "suggestionMeta": "{{key}} の値：",
+    "suggestionHint": "このフィルターを追加するには ↵ を押してください。続けて入力すると結果が絞り込まれます。",
+    "fix": {
+      "key": "{{key}}：",
+      "keyHint": "\"{{typed}}：\"はフィルターではありません。代わりに {{key}} を使用するにはこの行を選択してください。",
+      "value": "{{key}}：",
+      "valueHint": "\"{{value}}\" は {{key}} ではありません。以下のいずれかを入力してください：{{expected}}。"
+    },
+    "tips": {
+      "kind": "結果の種類を指定します（system, app, store, component, actor, group, diagram, flow, adr, connection, page）。kind:object はすべての C4 オブジェクトに一致します。種類は短縮（kind:sys）や組み合わせ（kind:app,store）が可能です。",
+      "tag": "タグが付けられているオブジェクトや接続です。tag: を入力して、このランドスケープ内のタグから選択できます。",
+      "tech": "テクノロジー名で一致する構築物です。tech:postgres と入力すると PostgreSQL が検索されます。",
+      "in": "名前が一致するダイアグラムに配置されたオブジェクト、グループ、接続、フローです。",
+      "status": "状態別のオブジェクト（live, draft, down, unstable）または決定記録の状態別分類（in-progress, approved, rejected）。",
+      "phrase": "引用符で単語をまとめて順序を保ちます。",
+      "exclude": "-legacy または NOT legacy で、legacy を含む結果を除外できます。",
+      "or": "大文字の OR で区切ると、いずれかの語に一致する結果を表示します。省略するとすべての語が必要です。",
+      "has": "説明、ダイアグラム、技術、またはタグが含まれる結果のみを表示します。",
+      "from": "エンドポイントごとの接続関係です。from: と to: を組み合わせて特定のリンクを検索します。"
+    },
+    "commands": {
+      "goDiagrams": {
+        "title": "すべてのダイアグラム",
+        "keywords": "ダイアグラムのリストやグリッドの表示",
+        "description": "このランドスケープ内のすべてのダイアグラムを閲覧する"
+      },
+      "goObjects": {
+        "title": "モデルオブジェクト",
+        "keywords": "オブジェクトテーブルモデル",
+        "description": "モデル内の全オブジェクト一覧"
+      },
+      "goConnections": {
+        "title": "モデルの接続",
+        "keywords": "接続、リンク、関係テーブル",
+        "description": "モデル内の全接続一覧"
+      },
+      "goDependencies": {
+        "title": "依存関係",
+        "keywords": "依存関係グラフ影響",
+        "description": "オブジェクトが依存するもの、そしてそのオブジェクトが依存するもの。"
+      },
+      "goViewer": {
+        "title": "モデルビューア",
+        "keywords": "ビューア概要グリッド 3D ボード",
+        "description": "編集なしのモデル全体表示"
+      },
+      "goDecisions": {
+        "title": "意思決定記録",
+        "keywords": "ADR 記録",
+        "description": "アーキテクチャ決定記録"
+      },
+      "goDrafts": {
+        "title": "下書き",
+        "keywords": "下書き ブランチ バージョン マージ",
+        "description": "確認・マージ可能な進行中作業"
+      },
+      "newDiagram": {
+        "title": "ダイアグラムを作成",
+        "keywords": "新しい空白図を追加",
+        "description": "このランドスケープで空白図を開始"
+      },
+      "view3d": {
+        "title": "3D ビューに切り替える",
+        "keywords": "3D 三次元ボード",
+        "description": "ダイアグラムを 3D ボードとして表示"
+      },
+      "view2d": {
+        "title": "2D ビューに切り替える",
+        "keywords": "2D フラットキャンバス",
+        "description": "ダイアグラムを 2D フラットキャンバスに表示"
+      },
+      "history": {
+        "title": "履歴を開く",
+        "keywords": "履歴 アンカー バージョン タイムトラベル",
+        "description": "ランドスケープの変更を遡る"
+      },
+      "share": {
+        "title": "ビューを共有",
+        "keywords": "リンク共有 エクスポート 埋め込み",
+        "description": "現在のビューを共有またはエクスポート"
+      },
+      "themeDark": {
+        "title": "ダークモードに切り替える",
+        "keywords": "テーマ 外観 ダーク 夜間",
+        "description": "ワークスペース全体の外観を変更"
+      },
+      "themeLight": {
+        "title": "ライトモードに切り替える",
+        "keywords": "テーマ 外観 ライト 昼間",
+        "description": "ワークスペース全体の外観を変更"
+      },
+      "settings": {
+        "title": "設定を開く",
+        "keywords": "設定オプション",
+        "description": "ワークスペース 外観 言語設定"
+      }
+    }
+  }
+}

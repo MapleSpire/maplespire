@@ -1,0 +1,17 @@
+{
+  "canvasEngine": {
+    "copySize": "复制尺寸",
+    "copyStyle": "复制样式",
+    "copyToShapes": "{{label}} → {{n}} 个形状",
+    "back": "返回",
+    "view": "查看",
+    "shapeTypeBadge": {
+      "actor": "人员",
+      "system": "系统",
+      "app": "应用",
+      "store": "数据存储",
+      "component": "组件"
+    },
+    "copyChainHint": "按住 Shift 键以连续复制"
+  }
+}

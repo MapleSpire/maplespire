@@ -1,0 +1,55 @@
+{
+  "shareDialog": {
+    "header": {
+      "ariaLabel": "이 보기를 공유하기",
+      "title": "이 보기를 공유하기",
+      "manageSubtitle": "개별 링크를 켜거나 끌 수 있습니다.",
+      "exportSubtitle": "모델 데이터를 파일로 다운로드할 수 있습니다.",
+      "shareSubtitle": "대화형 읽기 전용 링크입니다.",
+      "manageSharing": "공유 관리",
+      "closeShare": "공유 닫기"
+    },
+    "tabs": {
+      "share": "공유",
+      "export": "내보내기"
+    },
+    "mainView": {
+      "enableShareLink": "공유 링크 활성화 ({{version}})",
+      "readOnly": "읽기 전용",
+      "limitToThisDiagram": "이 다이어그램으로 제한",
+      "limitToThisDiagramHelp": "켜기: 이 다이어그램만 공유합니다. 끄기: 전체 랜드스케이프를 공유하여 사용자가 다이어그램을 전환할 수 있습니다.",
+      "allow3d": "3D 보기 허용",
+      "allow3dHelp": "켜기: 시청자가 평면 캔버스와 3D 보드 사이를 전환할 수 있습니다 (동일한 읽기 전용 데이터, 다른 관점). 끄기: 링크는 엄격히 2D로 유지됩니다.",
+      "updatingToCurrentVersion": "현재 버전으로 업데이트 중입니다…",
+      "alwaysReflectsCurrentVersion": "항상 현재 버전을 반영합니다.",
+      "pinnedTo": "\"{{label}}\"로 고정됨 – 이 스냅샷은 변경되지 않습니다.",
+      "largeShareWarning": "이 공유 데이터의 크기가 {{size}} MB로 매우 커서 로딩 속도가 느릴 수 있습니다. 이 다이어그램으로 제한하는 것을 고려하세요.",
+      "versionLinkOff": "이 버전의 링크는 비활성화되어 있습니다. 공유하려면 링크를 활성화하세요.",
+      "openDiagramToCreate": "공유 링크를 생성하려면 다이어그램을 엽니다.",
+      "openDiagramToShare": "공유할 다이어그램을 엽니다.",
+      "viewOnlyNote": "이 워크스페이스은 읽기 전용 접근 권한만 허용되므로 여기에서 공유 링크를 생성하거나 변경할 수 없습니다.",
+      "somethingWentWrong": "오류가 발생했습니다.",
+      "currentVersionLower": "현재 버전",
+      "thisVersion": "이 버전"
+    },
+    "audience": {
+      "label": "이 링크를 열 수 있는 대상",
+      "public": "누구나",
+      "org": "내 조직",
+      "domain": "이메일 도메인",
+      "authNote": "제한된 링크는 방문자가 로그인해야만 사용할 수 있습니다. (인증이 활성화된 경우 강제 적용)"
+    },
+    "linkRow": {
+      "copied": "복사됨!",
+      "copyLink": "링크 복사"
+    },
+    "versionPicker": {
+      "versionLabel": "버전",
+      "currentVersion": "현재 버전",
+      "pinnedVersion": "고정된 버전",
+      "alwaysLatest": "(항상 최신)",
+      "versionNamePlaceholder": "버전 이름",
+      "saveCurrentAsVersion": "현재 상태를 버전으로 저장"
+    }
+  }
+}

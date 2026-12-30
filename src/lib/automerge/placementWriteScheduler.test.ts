@@ -61,6 +61,32 @@ describe('PlacementWriteScheduler', () => {
     expect(flush).toHaveBeenCalledTimes(1)
   })
 
+  it('the clock set back an hour, after a write or while one is due: neither waits for it to catch up', () => {
+    vi.useFakeTimers()
+    const flush = vi.fn()
+    const scheduler = new PlacementWriteScheduler(flush, { trailingMs: 200, minIntervalMs: 500, maxWaitMs: 1_000 })
+    const setBack = () => vi.setSystemTime(Date.now() - 3_600_000)
+
+    scheduler.request('placement')
+    vi.advanceTimersByTime(200)
+    expect(flush, 'void-run guard: written once').toHaveBeenCalledTimes(1)
+    setBack()
+    scheduler.request('placement')
+    vi.advanceTimersByTime(499)
+    expect(flush, 'the interval still holds').toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1)
+    expect(flush).toHaveBeenCalledTimes(2)
+
+    vi.advanceTimersByTime(1_000)
+    scheduler.request('placement')
+    setBack()
+    for (let elapsed = 0; elapsed < 1_000; elapsed += 100) {
+      scheduler.request('placement')
+      vi.advanceTimersByTime(100)
+    }
+    expect(flush, 'a drag that goes on is written at the longest wait').toHaveBeenCalledTimes(3)
+  })
+
   it('never exceeds the placement publication interval after a flush', () => {
     vi.useFakeTimers()
     const flush = vi.fn()

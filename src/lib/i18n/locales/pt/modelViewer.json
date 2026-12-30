@@ -1,0 +1,105 @@
+{
+  "modelViewer": {
+    "breadcrumb": {
+      "root": "Cenário",
+      "level": {
+        "context": "Contexto",
+        "container": "Contêiner",
+        "component": "Componente"
+      },
+      "objects": "Objetos",
+      "connections": "Conexões"
+    },
+    "searchPlaceholder": "Pesquisar objetos",
+    "filterDomain": "Domínio",
+    "boundary": {
+      "back": "Voltar",
+      "backTo": "Voltar para {{level}}"
+    },
+    "tile": {
+      "openLower": "Abrir nível inferior",
+      "external": "ext"
+    },
+    "zoom": {
+      "in": "Aumentar zoom",
+      "out": "Diminuir zoom",
+      "fit": "Ajustar à tela"
+    },
+    "view": {
+      "button": "Visualização",
+      "connections": "Conexões",
+      "routing": "Roteamento",
+      "routingCurved": "Curvo",
+      "routingOrthogonal": "Em ângulo reto",
+      "routingStraight": "Direto",
+      "layout": "Layout",
+      "density": "Densidade",
+      "densityComfortable": "Espaçoso",
+      "densityCompact": "Compacto",
+      "descriptions": "Descrições",
+      "on": "Ativado",
+      "off": "Desativado",
+      "emptyObjects": "Objetos vazios",
+      "show": "Exibir",
+      "hide": "Ocultar",
+      "motion": "Movimento",
+      "zoomSpeed": "Velocidade de zoom"
+    },
+    "mode": {
+      "flat": "2D",
+      "board": "3D"
+    },
+    "panel": {
+      "objectTitle": "Objeto",
+      "connectionTitle": "Conexão",
+      "viewOnly": "Somente leitura",
+      "tabDetails": "Detalhes",
+      "tabConnections": "Conexões · {{count}}",
+      "type": "Tipo",
+      "scope": "Escopo padrão",
+      "status": "Status",
+      "belongsTo": "Pertence a",
+      "domain": "Domínio",
+      "noDomain": "Sem domínio",
+      "connectionsRow": "Conexões",
+      "connectionsCount": "{{count}} conexões",
+      "inDiagramsRow": "Em diagramas",
+      "diagramsCount": "{{count}} diagramas",
+      "technology": "Tecnologia",
+      "tags": "Tags",
+      "links": "Links",
+      "openLower": "Abrir nível inferior",
+      "editInModelObjects": "Abrir em Objetos do modelo para editar",
+      "editInConnections": "Abrir em Conexões do modelo para editar",
+      "outgoing": "Saídas · {{count}}",
+      "incoming": "Entradas · {{count}}",
+      "noConnections": "Sem conexões",
+      "flow": "Fluxo",
+      "direct": "Conexão direta",
+      "directMany": "Conexões diretas · {{count}}",
+      "directFallback": "Relação direta neste nível.",
+      "lower": "Conexões inferiores",
+      "lowerCount": "Conexões inferiores · {{count}}",
+      "noLower": "Sem conexões inferiores – este é o nível mais profundo.",
+      "lowerTruncated": "Subárvores grandes – esse rollup pode estar incompleto.",
+      "inDiagrams": "Em diagramas · {{count}}",
+      "notInDiagrams": "Ainda não está exibido em nenhum diagrama."
+    },
+    "footer": {
+      "objects": "Objetos",
+      "connections": "Conexões",
+      "level": "Nível"
+    },
+    "window": {
+      "loadMore": "Carregar próxima janela",
+      "loadingMore": "Carregando…",
+      "objectsLimited": "Exibindo {{visible}} de {{total}} objetos. Pesquise ou filtre para refinar.",
+      "connectionsLimited": "As conexões visíveis têm limite para garantir o desempenho do renderizador. Ajuste o nível para ver mais.",
+      "offlinePartial": "Apenas conjunto de trabalho offline. Disponibilize esta versão offline para obter resultados completos."
+    },
+    "empty": {
+      "title": "Ainda não há nada para explorar.",
+      "body": "Este cenário não possui objetos. Adicione-os em Objetos do modelo ou desenhe-os em um diagrama."
+    }
+  }
+}

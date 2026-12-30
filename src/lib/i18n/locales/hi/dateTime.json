@@ -1,0 +1,10 @@
+{
+  "dateTime": {
+    "justNow": "अभी",
+    "unitMinutes": "{{count}} मिनट",
+    "unitHours": "{{count}} घंटे",
+    "unitDays": "{{count}} दिन",
+    "relativeFuture": "{{value}} में",
+    "relativePast": "{{value}} पहले"
+  }
+}

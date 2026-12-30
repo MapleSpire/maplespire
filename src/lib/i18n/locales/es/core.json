@@ -1,0 +1,55 @@
+{
+  "common": {
+    "cancel": "Cancelar",
+    "confirm": "Confirmar",
+    "back": "Volver",
+    "save": "Guardar",
+    "close": "Cerrar",
+    "delete": "Eliminar",
+    "loading": "Cargando…",
+    "technologyFilter": {
+      "searchLabel": "Buscar en el catálogo de tecnologías",
+      "searchPlaceholder": "Buscar tecnologías",
+      "selected": "Seleccionado",
+      "catalogOffline": "Catálogo en caché sin conexión",
+      "noOrganization": "Seleccione una organización para filtrar por tecnología.",
+      "loading": "Cargando tecnologías…",
+      "unavailable": "El catálogo de tecnologías no está disponible.",
+      "noResults": "No se encontró ninguna tecnología seleccionable.",
+      "shortQuery": "Escriba al menos 3 caracteres o presione Enter para buscar un nombre corto.",
+      "resultsLimited": "Se muestran los primeros {{count}} resultados. Refine su búsqueda para encontrar más.",
+      "moreSelected": "{{count}} más seleccionados"
+    }
+  },
+  "language": {
+    "label": "Idioma",
+    "switchTo": "Cambiar idioma"
+  },
+  "appearance": {
+    "label": "Apariencia",
+    "light": "Claro",
+    "dark": "Oscuro",
+    "system": "Sistema"
+  },
+  "account": {
+    "menu": "Menú de cuenta",
+    "signIn": "Iniciar sesión",
+    "signInSubtitle": "Acceda a sus organizaciones",
+    "signInTooltip": "Iniciar sesión",
+    "signOut": "Cerrar sesión",
+    "signOutFailed": "El cierre de sesión falló. Verifique su conexión e inténtelo nuevamente.",
+    "settings": "Configuración de la cuenta",
+    "organization": "Organización",
+    "organizations": "Organizaciones",
+    "searchOrganizations": "Buscar organizaciones",
+    "noOrganizationMatch": "No hay organizaciones que coincidan.",
+    "suspended": "Suspendido",
+    "newOrg": "Nueva organización",
+    "orgAdmin": "Administración de la organización",
+    "platformAdmin": "Administración de la plataforma",
+    "platformAdminBadge": "Administración de la plataforma",
+    "terms": "Términos de uso",
+    "privacy": "Declaración de privacidad",
+    "switching": "Cambiando…"
+  }
+}

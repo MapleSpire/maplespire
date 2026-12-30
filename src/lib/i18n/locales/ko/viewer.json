@@ -1,0 +1,55 @@
+{
+  "viewer": {
+    "loading": "공유 뷰 로드 중…",
+    "notFound": "이 공유 링크는 더 이상 사용할 수 없습니다.",
+    "loadError": "공유 뷰 로딩 실패",
+    "readOnly": "읽기 전용",
+    "detailsTab": "세부 정보",
+    "flowsTab": "흐름",
+    "flowSidebarHint": "읽기 전용 재생",
+    "showFlows": "흐름 패널 표시",
+    "showDetails": "속성 패널 표시",
+    "switchDiagramAriaLabel": "다이어그램 전환",
+    "sharedDiagramFallback": "공유 다이어그램",
+    "viewMode": "캔버스 보기",
+    "view2d": "평면 캔버스",
+    "view3d": "관점 보기 (카메라를 재설정하려면 다시 클릭하세요)",
+    "restricted": {
+      "signInTitle": "이 공유된 뷰를 보기 위해 로그인하세요",
+      "signInBody": "이 링크는 접근이 제한되어 있습니다. 이 링크를 열 수 있는 계정으로 로그인하세요.",
+      "signInButton": "로그인",
+      "noAccessTitle": "이 공유된 뷰에 접근할 수 없습니다",
+      "noAccessBody": "이 링크는 귀하의 계정이 속하지 않는 특정 조직이나 이메일 도메인에만 접근할 수 있습니다."
+    }
+  },
+  "viewerDetails": {
+    "description": "설명",
+    "technology": "기술",
+    "tags": "태그",
+    "links": "링크",
+    "connectionFallback": "연결",
+    "flow": "흐름",
+    "style": "스타일",
+    "unknown": "알 수 없음",
+    "groupFallback": "그룹",
+    "members": "구성원",
+    "objectCount": "{{count}} 개체",
+    "diagramOverview": "다이어그램 설정",
+    "objects": "객체",
+    "connections": "연결",
+    "groups": "그룹",
+    "copyEmails_one": "이메일 복사",
+    "copyEmails_other": "{{count}}개의 이메일 복사",
+    "emptyState": "도형을 클릭하여 세부 정보를 확인할 수 있습니다."
+  },
+  "viewerFlow": {
+    "selectFlow": "흐름을 선택하세요",
+    "playFlow": "흐름을 재생하세요",
+    "back": "뒤로",
+    "next": "다음",
+    "stop": "중지",
+    "noFlows": "이 다이어그램에는 흐름이 없습니다.",
+    "stepCounter": "{{current}} / {{total}}",
+    "untitledStep": "제목 없음"
+  }
+}

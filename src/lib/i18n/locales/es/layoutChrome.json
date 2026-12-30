@@ -1,0 +1,106 @@
+{
+  "layoutChrome": {
+    "loading": {
+      "model": "Cargando modelo…"
+    },
+    "appShell": {
+      "showShapesPanel": "Mostrar panel de formas",
+      "showPropertiesPanel": "Mostrar panel de propiedades"
+    },
+    "bottomBar": {
+      "tabs": {
+        "tags": "Etiquetas",
+        "technology": "Tecnología",
+        "status": "Estado",
+        "teams": "Equipos"
+      },
+      "colorBy": "Color por {{label}}",
+      "hostnames": "Nombres de host: {{count}}",
+      "region": "Región {{count}}",
+      "accessibility": "Accesibilidad: {{count}}",
+      "perspectives": "Perspectivas",
+      "showPerspectives": "Mostrar perspectivas",
+      "collapseToButton": "Colapsar a botón",
+      "collapseLine": "Colapsar a una sola línea",
+      "expand": "Expandir perspectivas",
+      "systemPerspective": "Esta perspectiva utiliza valores gestionados por la organización.",
+      "managed": {
+        "pin": "Pegar {{value}}",
+        "unpin": "Despegar {{value}}",
+        "focus": "Centrar la vista en {{value}}",
+        "unfocus": "Dejar de centrar la vista en {{value}}",
+        "hide": "Ocultar {{value}}",
+        "unhide": "Mostrar {{value}}"
+      },
+      "technology": {
+        "empty": "No se utilizan tecnologías en este diagrama."
+      },
+      "status": {
+        "empty": "No se utilizan estados en este diagrama.",
+        "values": {
+          "live": "En servicio",
+          "draft": "Borrador",
+          "down": "Fuera de servicio",
+          "unstable": "Inestable"
+        }
+      },
+      "teams": {
+        "empty": "En este diagrama, no se asignan propietarios."
+      },
+      "tags": {
+        "loading": "Cargando grupos de etiquetas…",
+        "loadFailed": "El catálogo de etiquetas no está disponible.",
+        "createFailed": "No se pudo guardar el cambio del catálogo de etiquetas.",
+        "noGroups": "No hay etiquetas en este diagrama.",
+        "chooseGroup": "Elija un grupo de etiquetas",
+        "noValues": "No hay valores en este diagrama.",
+        "newGroup": "Nuevo grupo",
+        "newTag": "Nueva etiqueta",
+        "managed": "Gestionado por el administrador",
+        "more": "Más",
+        "pin": "Pegar {{value}}",
+        "unpin": "Despegar {{value}}",
+        "focus": "Centrar la vista en {{value}}",
+        "unfocus": "Dejar de centrar la vista en {{value}}",
+        "hide": "Ocultar {{value}}",
+        "unhide": "Mostrar {{value}}",
+        "focusActive": "Enfoque activo",
+        "clearFocus": "Eliminar el enfoque de la etiqueta",
+        "hiddenCount": "Etiquetas ocultas: {{count}}",
+        "showAllHidden": "Mostrar todas las etiquetas ocultas",
+        "createGroup": "Crear grupo de etiquetas",
+        "createTag": "Crear una etiqueta en {{group}}",
+        "groupName": "Nombre del grupo",
+        "tagName": "Nombre de la etiqueta",
+        "color": "Color",
+        "reorderGroup": "Reordenar {{value}}",
+        "reorderTag": "Reordenar {{value}}",
+        "reorderHint": "Arrastrar o utilizar las teclas de flecha izquierda y derecha",
+        "reorderFailed": "No se pudo guardar el nuevo orden"
+      },
+      "sync": {
+        "connecting": "Conectando…",
+        "saving": "Guardando…",
+        "offline": "Sin conexión",
+        "error": "Error de sincronización",
+        "synced": "Sincronizado",
+        "review": "Cambios por revisar",
+        "reviewTitle_one": "{{count}} de sus cambios quedó fuera de la nueva versión predeterminada. Haga clic para revisarlo.",
+        "reviewTitle_other": "{{count}} de sus cambios quedaron fuera de la nueva versión predeterminada. Haga clic para revisarlos.",
+        "localFallback": "Contenido local: servidor no disponible"
+      },
+      "viewOnly": "Solo lectura",
+      "viewOnlyTooltip": "Su rol en este panorama es de solo lectura; la edición está deshabilitada"
+    },
+    "consoleShell": {
+      "backToApp": "Volver a la aplicación"
+    },
+    "leftSidebar": {
+      "collapsePanel": "Contraer panel",
+      "tabs": {
+        "shapes": "Formas",
+        "flows": "Flujos"
+      }
+    }
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "decisionRecords": {
+    "status": {
+      "inProgress": "In Bearbeitung",
+      "approved": "Genehmigt",
+      "rejected": "Abgelehnt"
+    },
+    "list": {
+      "windowLimit": "2.000 Datensätze geladen. Verfeinern Sie die Suche, um fortzufahren.",
+      "empty": "Keine Entscheidungsvorgänge gefunden",
+      "ariaLabel": "Entscheidungsprotokolle"
+    },
+    "detail": {
+      "selectPrompt": "Wählen Sie ein Entscheidungsprotokoll aus, um Details anzuzeigen",
+      "titlePlaceholder": "Titel des Entscheidungsprotokolls",
+      "summaryPlaceholder": "Kurze Zusammenfassung der Entscheidung…",
+      "noSummary": "Keine Zusammenfassung vorhanden.",
+      "status": "Status",
+      "related": "Verwandte",
+      "edit": "Bearbeiten",
+      "noContent": "Kein Inhalt vorhanden.",
+      "delete": "Löschen",
+      "deleteConfirmTitle": "Diesen Entscheidungsvorgang löschen?",
+      "deleteConfirmBody": "„{{title}}“ wird aus dieser Systemlandschaft entfernt. Genehmigte Datensätze können nicht gelöscht werden – setzen Sie den Status auf „Abgelehnt“, um einen Datensatz zu entfernen."
+    },
+    "relatedLinks": {
+      "type": {
+        "url": "Verknüpfung",
+        "adr": "Entscheidungsprotokoll",
+        "diagram": "Diagramm",
+        "draft": "Entwurf"
+      },
+      "removeLink": "Verknüpfung entfernen",
+      "addItem": "Verwandtes Element hinzufügen",
+      "typeLabel": "Typ",
+      "urlLabel": "URL",
+      "selectLabel": "Auswählen",
+      "choose": "Wählen…",
+      "labelLabel": "Beschriftung",
+      "displayNamePlaceholder": "Name des Elements",
+      "add": "Hinzufügen",
+      "deletedTarget": "Ziel gelöscht – dieser Link führt nirgendwohin",
+      "unsupportedType": "Dieser Linktyp wird von dieser Version nicht unterstützt",
+      "invalidUrl": "Keine gültige Webadresse",
+      "untitled": "Titelloser Link"
+    },
+    "editor": {
+      "preview": "Vorschau",
+      "markdown": "Markdown",
+      "done": "Fertig",
+      "markdownPlaceholder": "## Kontext\n\nBeschreiben Sie das Problem oder die Umstände, die zu dieser Entscheidung geführt haben…\n\n## Entscheidung\n\nFormulieren Sie die Entscheidung klar und deutlich…",
+      "tool": {
+        "heading": "Überschrift",
+        "bold": "Fett",
+        "italic": "Kursiv",
+        "bulletedList": "Liste mit Punkten",
+        "quote": "Zitat",
+        "link": "Verknüpfung",
+        "linkPlaceholder": "Link",
+        "code": "Code",
+        "codePlaceholder": "Programmcode"
+      }
+    },
+    "timeline": {
+      "noHistory": "Keine Historie"
+    },
+    "view": {
+      "newRecordTitle": "Neues Entscheidungsprotokoll",
+      "defaultAuthor": "Sie",
+      "panelTitle": "Entscheidungsprotokoll",
+      "author": "Autor",
+      "updated": "Aktualisiert",
+      "timeline": "Zeitachse",
+      "searchPlaceholder": "Protokolle suchen",
+      "newRecord": "Protokoll erstellen",
+      "aiAssist": "KI-Assistent",
+      "records": "Protokolle"
+    }
+  }
+}

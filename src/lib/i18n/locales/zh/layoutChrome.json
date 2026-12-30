@@ -1,0 +1,106 @@
+{
+  "layoutChrome": {
+    "loading": {
+      "model": "正在加载模型……"
+    },
+    "appShell": {
+      "showShapesPanel": "显示形状面板",
+      "showPropertiesPanel": "显示属性面板"
+    },
+    "bottomBar": {
+      "tabs": {
+        "tags": "标签",
+        "technology": "技术",
+        "status": "状态",
+        "teams": "团队"
+      },
+      "colorBy": "按{{label}}着色",
+      "hostnames": "主机名：{{count}} 个",
+      "region": "地区：{{count}} 个",
+      "accessibility": "可访问性：{{count}} 项",
+      "perspectives": "视角",
+      "showPerspectives": "显示视角",
+      "collapseToButton": "折叠为按钮",
+      "collapseLine": "合并为一行",
+      "expand": "展开视角",
+      "systemPerspective": "此视角使用组织管理的值",
+      "managed": {
+        "pin": "固定{{value}}",
+        "unpin": "取消固定{{value}}",
+        "focus": "聚焦于 {{value}}",
+        "unfocus": "取消聚焦于 {{value}}",
+        "hide": "隐藏{{value}}",
+        "unhide": "显示{{value}}"
+      },
+      "technology": {
+        "empty": "此架构图中未使用任何技术"
+      },
+      "status": {
+        "empty": "此架构图中未使用任何状态",
+        "values": {
+          "live": "运行中",
+          "draft": "草稿",
+          "down": "不可用",
+          "unstable": "不稳定"
+        }
+      },
+      "teams": {
+        "empty": "此架构图中未分配任何负责人"
+      },
+      "tags": {
+        "loading": "正在加载标签组……",
+        "loadFailed": "标签目录不可用",
+        "createFailed": "无法保存标签目录的更改",
+        "noGroups": "此架构图中无标签",
+        "chooseGroup": "选择标签组",
+        "noValues": "此架构图中无数据",
+        "newGroup": "新建组",
+        "newTag": "新建标签",
+        "managed": "由管理员管理",
+        "more": "更多",
+        "pin": "固定{{value}}",
+        "unpin": "取消固定{{value}}",
+        "focus": "聚焦于 {{value}}",
+        "unfocus": "取消聚焦于 {{value}}",
+        "hide": "隐藏{{value}}",
+        "unhide": "显示{{value}}",
+        "focusActive": "焦点已激活",
+        "clearFocus": "清除标签焦点",
+        "hiddenCount": "已隐藏{{count}}个标签",
+        "showAllHidden": "显示所有隐藏标签",
+        "createGroup": "创建标签组",
+        "createTag": "在{{group}}中创建标签",
+        "groupName": "组名",
+        "tagName": "标签名",
+        "color": "颜色",
+        "reorderGroup": "重新排列{{value}}",
+        "reorderTag": "重新排列{{value}}",
+        "reorderHint": "拖拽或使用左右方向键",
+        "reorderFailed": "无法保存新顺序"
+      },
+      "sync": {
+        "connecting": "正在连接…",
+        "saving": "正在保存…",
+        "offline": "离线",
+        "error": "同步出错",
+        "synced": "已同步",
+        "review": "待检查的更改",
+        "reviewTitle_one": "您的{{count}}次编辑未纳入新的默认版本。点击查看详情。",
+        "reviewTitle_other": "您的{{count}}次编辑未纳入新的默认版本。点击查看详情。",
+        "localFallback": "本地内容——服务器不可用"
+      },
+      "viewOnly": "仅可查看",
+      "viewOnlyTooltip": "您在此架构全景中的权限为只读，无法编辑"
+    },
+    "consoleShell": {
+      "backToApp": "返回应用"
+    },
+    "leftSidebar": {
+      "collapsePanel": "收起面板",
+      "tabs": {
+        "shapes": "形状",
+        "flows": "流程"
+      }
+    }
+  }
+}

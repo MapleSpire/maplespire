@@ -1,0 +1,17 @@
+{
+  "canvasEngine": {
+    "copySize": "आकार कॉपी करें",
+    "copyStyle": "शैली कॉपी करें",
+    "copyToShapes": "{{label}} → {{n}} आकृतियाँ",
+    "back": "वापस",
+    "view": "देखें",
+    "shapeTypeBadge": {
+      "actor": "व्यक्ति",
+      "system": "सिस्टम",
+      "app": "ऐप",
+      "store": "डेटा स्टोर",
+      "component": "कंपोनेंट"
+    },
+    "copyChainHint": "शिफ्ट बटन दबाकर रखें ताकि कॉपी जारी रहे"
+  }
+}

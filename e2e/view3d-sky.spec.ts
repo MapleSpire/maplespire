@@ -17,7 +17,7 @@ import { enterAppWorkspace } from './support/devLogin'
 
 /**
  * The world of maplespire.ca around the diagram (Studio, Neon City, 8-Bit
- * Retro): theme wave, what the pointer does to a building, orbit.
+ * Retro, Sketch and C4 Model): theme wave, cloud and building hover, orbit.
  *
  *   E2E_3D_URL=http://localhost:5191 npx playwright test e2e/view3d-sky.spec.ts --project=view3d
  */
@@ -104,7 +104,7 @@ test('another theme arrives by a wave that keeps drawing', async ({ page }) => {
   expect(await page.evaluate(() => window.__scene3d!.skyInfo()!.theme)).toBe(1)
 })
 
-test('Street Sketch and C4 Model keep the same live diagram across both waves', async ({ page }, info) => {
+test('Sketch and C4 Model keep the same live diagram across both waves', async ({ page }, info) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => {
@@ -132,6 +132,69 @@ test('Street Sketch and C4 Model keep the same live diagram across both waves', 
     await expect(page.locator('.sky-tag')).toHaveAttribute('data-shown', 'false')
   }
   expect(errors).toEqual([])
+})
+
+test('Sketch keeps the sun between the panels and lowers the inked cloud beneath the pointer', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.emulateMedia({ colorScheme: 'light' })
+  await openSky(page, 'sketch', true)
+  await page.mouse.move(20, 20)
+  await pickTheme(page, 'graffiti')
+  await expect(page.getByTestId('diagram-skin-select').locator('option:checked')).toHaveText('Sketch')
+  await page.waitForFunction(() => window.__scene3d!.skyInfo()?.waving)
+  await landed(page)
+  // Pull back to expose the foreground bank across the middle of the screen.
+  await page.evaluate(() => {
+    const scene = window.__scene3d!, pose = scene.getPose()
+    scene.setPose({ ...pose, distance: pose.distance * 3 })
+  })
+  await landed(page)
+  const landscape = async () => {
+    const png = await page.screenshot({ scale: 'css' })
+    return page.evaluate(async data => {
+      const image = new Image()
+      image.src = 'data:image/png;base64,' + data
+      await image.decode()
+      const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height })
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+      ctx.drawImage(image, 0, 0)
+      const sky = ctx.getImageData(390, 100, 210, 175).data
+      let orange = 0
+      for (let i = 0; i < sky.length; i += 4) {
+        if (sky[i] > 235 && sky[i + 1] < 195 && sky[i + 2] < 115) orange++
+      }
+      // On the near bank the peach shadow gives way to cream with a sharp
+      // pencil line. Average across the stroke to ignore grain and leaves.
+      const bank = ctx.getImageData(625, 450, 30, 135).data
+      const rows = Array.from({ length: 135 }, (_, y) => {
+        let blue = 0
+        for (let x = 0; x < 30; x++) blue += bank[(y * 30 + x) * 4 + 2]
+        return blue / 30
+      })
+      const edge = rows.slice(6).map((v, i) => v - rows[i])
+      const jump = Math.max(...edge)
+      return { orange, jump, height: 450 + edge.indexOf(jump) }
+    }, png.toString('base64'))
+  }
+  const resting = await landscape()
+  expect(resting.orange).toBeGreaterThan(3000)
+  expect(resting.jump).toBeGreaterThan(20)
+  await page.mouse.move(640, resting.height)
+  await expect.poll(async () => (await landscape()).height - resting.height).toBeGreaterThan(18)
+  await page.mouse.move(20, 20)
+  await expect.poll(async () => Math.abs((await landscape()).height - resting.height)).toBeLessThan(10)
+  // Resizing a manually rotated view must leave the sun in the visible sky.
+  // Use a real drag: a programmatic setPose still follows the active preset.
+  await page.mouse.move(650, 157)
+  await page.mouse.down()
+  await page.mouse.move(781, 157, { steps: 10 })
+  await page.mouse.up()
+  await landed(page)
+  const azimuth = () => page.evaluate(() => window.__scene3d!.getPose().azimuth)
+  expect(await azimuth()).toBeCloseTo(0)
+  await page.setViewportSize({ width: 1380, height: 720 })
+  await expect.poll(async () => (await landscape()).orange).toBeGreaterThan(3000)
+  expect(await azimuth()).toBeCloseTo(0)
 })
 
 test('a building opens under the pointer and shows its note, then closes', async ({ page }) => {
@@ -210,6 +273,27 @@ test('a selection keeps one 3D signal per cable, in the style of the diagram', a
     await page.evaluate(() => window.__modelStore!.getState().clearSelection())
     await expect.poll(async () => (await flow()).units).toBe(0)
   }
+})
+
+test('roof labels settle even when the first frame arrives after the whole camera tween', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('maplespire:3d-motion', 'paused'))
+  await openSky(page, 'late-frame', true)
+  const faces = () => page.evaluate(() => window.__scene3d!.nodeFaces())
+  const initial = await faces()
+  const pose = await page.evaluate(() => window.__scene3d!.getPose())
+  await page.evaluate(distance => window.__scene3d!.setPose({ distance }), pose.distance / 4)
+  expect(await faces()).not.toEqual(initial)
+
+  // As after a cold shader compile, no intermediate animation frame is available.
+  const start = Date.now()
+  await page.clock.install({ time: start })
+  await page.clock.pauseAt(start + 1000)
+  await page.getByTestId('camera-reset').dispatchEvent('click')
+  await page.clock.fastForward(2000)
+  await page.clock.resume()
+  await landed(page)
+  expect(await page.evaluate(() => window.__scene3d!.getPose().distance)).toBeCloseTo(pose.distance)
+  expect(await faces()).toEqual(initial)
 })
 
 test('the mark and the name of a roof show from afar, whatever the zoom', async ({ page }) => {
@@ -375,7 +459,7 @@ test('nothing is drawn while the scene is paused and the pointer rests', async (
 
 test('themes, worlds and 2D/3D trips give back what they allocate', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('maplespire:3d-motion', 'paused'))
-  await openSky(page, 'leak')
+  await openSky(page, 'leak', true)
   const held = () => page.evaluate(() => {
     const { geometries, textures } = window.__scene3d!.sceneStats()
     return { geometries, textures }
@@ -390,9 +474,13 @@ test('themes, worlds and 2D/3D trips give back what they allocate', async ({ pag
   }, name, { timeout: 30_000 })
   /** Every theme once, the city and back: the caches are full after one. */
   const tour = async () => {
-    for (const theme of ['cyberpunk', 'eightbit', 'graffiti', 'c4', 'studio']) {
-      await pickTheme(page, theme)
+    for (const [skin, theme] of [['cyberpunk', 1], ['eightbit', 2], ['graffiti', 3], ['c4', 4], ['studio', 0]] as const) {
+      await pickTheme(page, skin)
+      await page.waitForFunction(index => window.__scene3d?.skyInfo()?.theme === index, theme)
       await landed(page)
+      // A paused scene can still show the previous frame. Draw this theme
+      // before switching again so its GPU resources enter the comparison.
+      await held()
     }
     await decor('city')
     await world('city')

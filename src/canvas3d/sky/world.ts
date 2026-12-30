@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import * as THREE from 'three'
+import type { CameraViewportInsets } from '../camera'
 import type { LightRig } from '../lit/lighting'
 import type { QualityTier } from '../lit/post'
 import type { SkyInfo } from '../scene3dProbe'
@@ -23,7 +24,7 @@ import { DRUM_STOREYS, STOREY_GAP, UNIT, type Board, type SkyNode } from './layo
 import { createLeaves } from './leaves'
 import { Mesher } from './mesher'
 import type { Mood } from './moods'
-import type { finishes, SkyTheme } from './paints'
+import { skyTheme, type Finish, type SkyTheme } from './paints'
 import { planParks, type Plot } from './parks'
 import { createSkyStage, type SkyStage } from './stage'
 import { createTraffic } from './traffic'
@@ -50,7 +51,7 @@ export interface SkyScene {
   parks: number
   /** Nothing stands on the board but the diagram: no lamps, no cars. */
   bare: boolean
-  paints?: Partial<Record<keyof typeof finishes, string>>
+  paints?: Partial<Record<Finish, string>>
 }
 
 export interface SkyMoment {
@@ -65,6 +66,7 @@ export interface SkyMoment {
   page: THREE.Color
   /** The board floats above the clouds; false when it stands on a table, in a city… */
   landscape: boolean
+  insets?: CameraViewportInsets
   /** Pointer over the canvas, CSS pixels. */
   pointer: { x: number; y: number } | null
   /** Where the pointer meets the ground, world px. */
@@ -352,7 +354,7 @@ export class SkyWorld {
   info(): SkyInfo {
     const d = this.direction, cursor = this.alive.shared.uCursor.value
     return {
-      theme: this.theme, dark: this.dark, build: d?.build ?? null, rise: d?.rise ?? null, veil: d?.veil ?? null,
+      theme: skyTheme(this.theme), dark: this.dark, build: d?.build ?? null, rise: d?.rise ?? null, veil: d?.veil ?? null,
       wave: d?.wave ?? null, flash: d?.flash ?? null, waving: d?.waving ?? null,
       trees: this.trees, cars: this.traffic !== null && !this.scene?.bare,
       open: [...this.hovers].map(([node, value]) => ({ id: this.nodes[node - 1].id, value })),
@@ -457,8 +459,8 @@ export class SkyWorld {
     const { cx, cz, scale, X, Z } = this.board
     this.stage.shoot({
       time, dt, open: at.open, page: at.page, landscape: at.landscape, center: { x: cx, z: cz }, scale, half: { x: X / scale, z: Z / scale },
-      mood: d.mood, next: d.next, wave: d.wave, flash: d.flash, passed: d.passed, waving: d.waving,
-      grow: d.rise, veil: d.veil, sun: d.sun, key: d.key, pointer, still,
+      mood: d.mood, next: d.next, wave: d.wave, flash: d.flash, passed: d.passed, started: d.started, waving: d.waving,
+      grow: d.rise, veil: d.veil, sun: d.sun, key: d.key, pointer, still, insets: at.insets,
     })
     return { moving: !still && (d.waving || standing < 1.3 || this.hovers.size > 0 && casting || !settled), casting }
   }

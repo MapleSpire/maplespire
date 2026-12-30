@@ -1,0 +1,180 @@
+{
+  "modalsCore": {
+    "import": {
+      "sources": {
+        "structurizr": {
+          "description": "Incolla uno spazio di lavoro Structurizr DSL con il modello C4 e le viste.",
+          "hint": "Sono supportati il modello e le viste strutturali del panorama dei sistemi, del contesto, dei contenitori e dei componenti. Le viste dinamiche vengono importate come flussi. I blocchi di distribuzione e di stile vengono ignorati. Vedi docs.structurizr.com/dsl."
+        },
+        "structurizr-json": {
+          "description": "Incolla o carica un file JSON esportato da Structurizr con il modello, le viste e la disposizione degli elementi.",
+          "hint": "Le posizioni, i gruppi e i confini di distribuzione vengono mantenuti. Le viste dinamiche diventano flussi. Le viste senza coordinate vengono disposte automaticamente. In Structurizr scegli Workspace → JSON oppure usa il file workspace.json della CLI."
+        },
+        "json": {
+          "label": "Modello JSON",
+          "description": "Incolla o carica un file JSON esportato da MapleSpire con Condividi → Esporta → JSON.",
+          "hint": "Scegli questo panorama, un nuovo panorama o una bozza da rivedere. Gli oggetti con un ID già presente vengono riutilizzati senza modificarne le proprietà."
+        }
+      },
+      "title": "Importa diagrammi",
+      "close": "Chiudi",
+      "sourceLabel": "Origine dell’importazione",
+      "soonBadge": "In arrivo",
+      "pasteLabel": "Incolla il contenuto di {{label}}",
+      "uploadFile": "Carica file",
+      "loadSample": "Carica esempio",
+      "hintDiagramsNoneCreated": "Impossibile generare diagrammi a partire da questi dati. Non verrà creato nulla. Verifica che nello spazio di lavoro siano definiti sistemi software e viste strutturali.",
+      "diagramsToCreate": "Diagrammi da creare",
+      "notes": "Note",
+      "targetLabel": "Destinazione",
+      "target": {
+        "current": {
+          "label": "Panorama attuale",
+          "descReadOnly": "Sola lettura – non è possibile modificare questo panorama",
+          "desc": "Aggiunge nuovi diagrammi ed entità a questo panorama"
+        },
+        "new": {
+          "label": "Nuovo panorama",
+          "desc": "Crea un panorama in cui importare i dati"
+        },
+        "draft": {
+          "label": "Bozza da rivedere",
+          "desc": "Importa in una bozza. Dopo la revisione puoi unire o scartare le modifiche."
+        }
+      },
+      "mergePreviewSummary": "Da creare → Oggetti: <total>{{objects}}</total> · Connessioni: <total>{{connections}}</total> · Diagrammi: <total>{{diagrams}}</total>",
+      "mergePreviewReuseNote": "Oggetti esistenti da riutilizzare: {{count}}. Le loro proprietà resteranno invariate.",
+      "newLandscapeNameLabel": "Nome del panorama",
+      "newLandscapeNamePlaceholder": "Panorama importato",
+      "draftLandscapeLabel": "Panorama",
+      "draftNameLabel": "Nome della bozza",
+      "draftNamePlaceholder": "Revisione dell’importazione",
+      "draftHint": "I dati verranno importati in una bozza del panorama scelto. Rivedi le modifiche nella pagina Bozze, poi scegli se unirle o scartarle.",
+      "cancel": "Annulla",
+      "parsing": "Analisi del testo…",
+      "parseAndPreview": "Analizza e mostra anteprima",
+      "importing": "Importazione…",
+      "createLandscapeAndImport": "Crea panorama e importa",
+      "createDraftAndImport": "Crea bozza e importa",
+      "importIntoLandscape": "Importa in questo panorama",
+      "generateDiagrams_one": "Genera {{count}} diagramma",
+      "generateDiagrams_other": "Genera {{count}} diagrammi",
+      "parsedSummary": "Oggetti: <total>{{objects}}</total> · Connessioni: <total>{{connections}}</total> · Gruppi: <total>{{groups}}</total> · Diagrammi: <total>{{diagrams}}</total> <levels>(L1 {{level1}} · L2 {{level2}} · L3 {{level3}})</levels>",
+      "importedLandscapeName": "Import “{{name}}”",
+      "errors": {
+        "workspaceLoadFailed": "Il workspace non è stato caricato: {{message}}",
+        "workspaceLoadFailedGeneric": "Il workspace non è stato caricato.",
+        "workspaceLoadTimeout": "È trascorso troppo tempo nell’attesa che il workspace venga caricato – prova di nuovo.",
+        "draftCreateFailed": "Non è stato possibile creare il progetto preliminare"
+      },
+      "typeBadge": {
+        "context": "L1 · Contesto",
+        "container": "L2 · Contenitore",
+        "component": "L3 · Componente"
+      },
+      "mintShortfall": "{{count}} degli elementi importati non sono riusciti a ottenere un identificatore di sincronizzazione; per questo motivo, sono stati creati con un identificatore temporaneo. Questi elementi si trovano qui. Mantenete questa scheda aperta per qualche secondo, e ricaricate la pagina se dovesse mancare alcuno di essi.",
+      "server": {
+        "bannerTitle": "Importazione",
+        "phase": {
+          "queued": "Attesa per l’avvio…",
+          "parsing": "Lettura dei diagrammi DSL…",
+          "layout": "Progettazione dei diagrammi",
+          "writing": "Scrittura del modello",
+          "projecting": "Indicizzazione delle viste",
+          "done": "Fine"
+        },
+        "count": "{{done}} / {{total}}",
+        "applied": "Diagrammi importati – {{count}}",
+        "appliedIndexing": "Importato – l’indicizzazione è terminata",
+        "failed": "L’importazione è fallita",
+        "layoutFallbacks": "{{count}} diagramma utilizzato con il layout di fallback.",
+        "closeHint": "L’importazione avviene sul server: è possibile chiudere questa finestra, ma i suoi progressi rimangono visualizzati nel banner.",
+        "alreadyRunning": "In questo spazio di lavoro, un processo di importazione è già in corso. Aspettate che termini prima di eseguire un altro processo di importazione; il suo stato di avanzamento è mostrato qui sotto. Nessun nuovo processo è stato avviato.",
+        "waitOver": "L’importazione che stavi aspettando è terminata. Il contenuto che hai incollato è ancora qui: puoi importarlo ora.",
+        "versionNotActive": "Questa versione non può essere importata in questo momento: la copia è ancora in preparazione o è fallita. Nessun processo è stato avviato.",
+        "queueOff": "Il server non sta eseguendo import in questo momento.",
+        "importLocally": "Importa in questa scheda invece",
+        "startFailed": "L'import non è riuscito ad iniziare: {{message}}",
+        "offline": "Non è possibile raggiungere il server, quindi l'import non è stato inviato. Riprova quando sarai di nuovo online.",
+        "unresolved": "La versione di questo spazio di lavoro non è ancora nota. Aspetta che il caricamento termini, poi riprova."
+      }
+    },
+    "settings": {
+      "title": "Impostazioni",
+      "closeAria": "Chiudi le impostazioni",
+      "appearance": {
+        "title": "Aspetto",
+        "statusSystem": "Sistema · {{resolved}}",
+        "dark": "Scuro",
+        "light": "Chiaro",
+        "darkNow": "Attiva ora la modalità scura",
+        "lightNow": "Attiva ora la modalità chiara",
+        "systemHint": "Corrisponde al tuo sistema operativo · {{resolvedHint}}",
+        "footnote": "I diagrammi tematici cambiano automaticamente nella variante luminosa o scura corrispondente per rimanere leggibili sul foglio di lavoro.",
+        "options": {
+          "light": {
+            "label": "Chiaro",
+            "description": "Luminoso e nitido"
+          },
+          "dark": {
+            "label": "Scuro",
+            "description": "Piacente per gli occhi"
+          },
+          "system": {
+            "label": "Sistema",
+            "description": "Corrisponde al tuo sistema operativo"
+          }
+        }
+      },
+      "diagrams": {
+        "title": "Diagrammi",
+        "body": "Le impostazioni dell'animazione delle connessioni sono ora configurate per ciascun diagramma. Apri il pannello Impostazioni del diagramma nella barra laterale destra per personalizzare le animazioni del diagramma attuale."
+      },
+      "offline": {
+        "title": "Disponibilità offline",
+        "versionTitle": "Questa versione del panorama",
+        "description": "Mantieni il modello completo e indicizzato in questo browser. I download sono paginati, annullabili e non includono mai altre organizzazioni o versioni.",
+        "states": {
+          "complete": "Disponibile offline",
+          "partial": "Solo elementi recenti",
+          "onlineOnly": "Solo online",
+          "downloading": "Scaricamento in corso",
+          "paused": "Scaricamento sospeso",
+          "interrupted": "Riprendimento disponibile",
+          "quotaBlocked": "In pausa – lo spazio di archiviazione è esaurito",
+          "failed": "Il download richiede attenzione"
+        },
+        "cachedSize": "{{size}} in cache · {{objects}} oggetti · {{connections}} connessioni",
+        "makeAvailable": "Disponibile anche offline",
+        "refresh": "Aggiorna la copia offline",
+        "pause": "Pausa",
+        "resume": "Riprendi il download",
+        "abandon": "Abbandona il download",
+        "remove": "Elimina la copia offline",
+        "persistenceWarning": "Il browser non ha concesso lo spazio di archiviazione persistente. Questa copia funziona offline, ma potrebbe essere eliminata in caso di pressione sullo spazio disponibile.",
+        "statusFailed": "Impossibile leggere lo stato offline di questo browser.",
+        "downloadFailed": "Impossibile completare la copia offline.",
+        "discardFailed": "Impossibile annullare il download offline incompleto.",
+        "removeFailed": "Impossibile eliminare la copia offline.",
+        "cancelled": "Il download è stato sospeso all'ultima pagina salvata.",
+        "busyElsewhere": "Un'altra scheda sta già scaricando questa versione.",
+        "outdatedCopy": "Questa copia non corrisponde più ai dati del server. Rimane disponibile fino al suo sostituzione.",
+        "quotaPaused": "L'ultima copia completa è ancora disponibile. Libera spazio nel browser, poi riprendi dall'ultima pagina salvata.",
+        "insufficientStorage": "Questo browser non può memorizzare in sicurezza la versione completa. Richiesto: {{required}}; budget cache sicuro: {{available}}.",
+        "phases": {
+          "preparing": "Verifica quota e preparazione",
+          "objects": "Memorizzazione oggetti e indice di ricerca",
+          "connections": "Memorizzazione connessioni",
+          "diagrams": "Memorizzazione composizioni dei diagrammi",
+          "verifying": "Verifica coerenza della proiezione",
+          "complete": "Copia offline pronta"
+        }
+      },
+      "ai": {
+        "title": "AI Assist",
+        "loadFailed": "Impossibile raggiungere il server per caricare le impostazioni AI.",
+        "loading": "Caricamento…"
+      }
+    }
+  }
+}

@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { moodGlsl } from './moods';
+import { sketchLayers, sketchMargin } from './sketchSky';
 
 export const screenVertex = /* glsl */`
 in vec3 position;
@@ -134,17 +135,25 @@ ${head}
 uniform sampler2D tTrail;
 uniform vec4 uPen; // from, to
 uniform vec2 uPress; // strength, decay
+uniform vec4 uCloudPath;
+uniform vec2 uCloudBrush; // viewport aspect, pressure
 float segment(vec2 p, vec2 a, vec2 b) {
   vec2 ab = b - a;
   return length(p - a - ab * clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-5), 0.0, 1.0));
 }
 void main() {
   vec2 px = 1.0 / vec2(textureSize(tTrail, 0));
-  float old = texture(tTrail, vUv).r * 0.6 + 0.1 * (
-    texture(tTrail, vUv + vec2(px.x, 0)).r + texture(tTrail, vUv - vec2(px.x, 0)).r
-    + texture(tTrail, vUv + vec2(0, px.y)).r + texture(tTrail, vUv - vec2(0, px.y)).r);
+  vec2 old = texture(tTrail, vUv).rg * 0.6 + 0.1 * (
+    texture(tTrail, vUv + vec2(px.x, 0)).rg + texture(tTrail, vUv - vec2(px.x, 0)).rg
+    + texture(tTrail, vUv + vec2(0, px.y)).rg + texture(tTrail, vUv - vec2(0, px.y)).rg);
   float d = segment(vUv, uPen.xy, uPen.zw);
-  color = vec4(clamp(old * uPress.y + uPress.x * exp(-d * d * 620.0), 0.0, 1.0), 0, 0, 1);
+  float sea = old.r * uPress.y + uPress.x * exp(-d * d * 620.0);
+  float paper = old.g * uPress.y * uPress.y;
+  if (uCloudBrush.y > 0.) {
+    float r = segment(vUv * vec2(uCloudBrush.x, 1.), uCloudPath.xy, uCloudPath.zw);
+    paper += max(0., exp(-r * r * 46.) - paper) * uCloudBrush.y;
+  }
+  color = vec4(clamp(sea, 0., 1.), paper, 0, 1);
 }
 `;
 
@@ -472,12 +481,74 @@ export const finalFragment = /* glsl */`
 ${head}
 ${moodUniforms}
 ${hash}
-uniform sampler2D tCity, tWorld, tBloom, tTile;
+uniform sampler2D tCity, tWorld, tBloom, tTile, tTrail;
+uniform sampler2D tSketch[${sketchLayers.length}], tGlider;
+uniform vec2 uLook;
+uniform vec3 uPanorama; // opening weight, camera yaw and tilt components
+uniform vec2 uFrame; // left and width of the visible diagram, in canvas widths
 uniform vec2 uSize; // CSS pixels
 uniform vec4 uAperture; // centre, radius, softness, in screen heights
 uniform vec4 uFinish; // bloom, vignette, aberration, grain
 uniform vec3 uPage;
 uniform float uTime, uWorld;
+
+vec3 glider(vec3 c, vec2 p, vec2 anchor, float side, float t) {
+  float bob = sin(t * .47);
+  vec2 offset = vec2(.016 * sin(t * .28) * side, .012 * bob);
+  float scale = min(uSize.x * mix(.4, 1., uFrame.y) / 1580., uSize.y * .00118);
+  vec2 v = (p - anchor - offset) * uSize * vec2(side, 1.) / scale;
+  float roll = .085 * cos(t * .47) + .13 * uLook.y + .07 * side * uLook.x;
+  v = mat2(1., roll, -roll, 1.) * v;
+  vec2 uv = (v + vec2(330., 48.)) / vec2(384., 208.);
+  if (any(lessThan(uv, vec2(0))) || any(greaterThan(uv, vec2(1)))) return c;
+  vec4 paper = textureLod(tGlider, vec2(uv.x, 1. - uv.y), 0.);
+  return mix(c, paper.rgb, paper.a * smoothstep(0., .12, uv.x));
+}
+
+// Each sheet has a small border beyond the frame for a full sweep from corner to corner.
+vec3 sheet(vec3 behind, sampler2D paper, vec2 p, vec2 move, float top, float bottom, float travel) {
+  p += (move - (p - .5) * vec2(${2 * sketchMargin.x}, ${2 * sketchMargin.y})) * travel;
+  if (p.y < top || p.y > bottom) return behind;
+  vec4 ink = textureLod(paper, vec2(p.x, (bottom - p.y) / (bottom - top)), 0.);
+  return behind * (1. - ink.a) + ink.rgb;
+}
+
+vec3 panorama(vec2 uv, float night) {
+  vec2 p = vec2(uv.x, 1. - uv.y);
+  vec2 look = clamp(uLook, -1., 1.) * vec2(1., .6);
+  vec2 breeze = vec2(.1 * sin(uTime * .13), .05 * cos(uTime * .22));
+  vec2 drift = clamp((uPanorama.yz - vec2(.65, .42)) * vec2(1.2, 1.6), vec2(-.14), vec2(.14));
+  vec2 wind = breeze + drift;
+  // Pull the contour, hatching and wash down together under the pointer.
+  vec2 cloud = p;
+  cloud.y -= textureLod(tTrail, p, 0.).g * mix(.052, .079, smoothstep(.45, .75, p.y));
+  vec3 paint = vec3(0.);
+  // GLSL ES needs a constant sampler index. Match the crops in drawSketchSky.
+${sketchLayers.map(({ top, bottom, travel, clouds }, i) =>
+  `  paint = sheet(paint, tSketch[${i}], ${clouds ? 'cloud, look + wind' : 'p, look'}, ${top.toFixed(3)}, ${bottom.toFixed(3)}, ${travel});`
+).join('\n')}
+  if (night > .0) {
+    float sun = smoothstep(.39, .58, paint.r - paint.b);
+    float value = dot(paint, vec3(.3, .55, .15));
+    float dusk = exp(-pow(abs(uv.y - .615) * 8., 2.));
+    vec3 ink = mix(vec3(.07, .076, .15), vec3(.27, .23, .36), 1. - smoothstep(.29, .64, uv.y));
+    vec3 dark = ink * value * value + vec3(.37, .14, .095) * dusk * value;
+    dark += vec3(.07, .06, .08) * (1. - value);
+    float stars = step(.9985, random(ivec2(gl_FragCoord.xy)).y) * smoothstep(.74, .98, uv.y);
+    dark += vec3(.78, .64, .5) * stars * (.65 + .35 * sin(uTime * 1.6 + uv.x * 31.));
+    paint = mix(paint, mix(dark, paint * vec3(1., .8, .82), sun), night);
+  }
+  if (uSize.x > uSize.y * .93) {
+    float inset = uFrame.y < .94 ? 1. : 0.;
+    vec2 turn = look * vec2(uFrame.y, 1.);
+    paint = glider(paint, p + turn * .056, vec2(uFrame.x + uFrame.y * .129, .57 - inset * .18), 1., uTime);
+    paint = glider(paint, p + turn * .046, vec2(uFrame.x + uFrame.y * .873, .392 - inset * .13), -1., uTime + 13.);
+  }
+  // The canvas uses display colours. Convert back to linear before combining
+  // with the street, compensating for the shoulder of the display curve.
+  vec3 c = pow((paint + .055) / 1.055, vec3(2.4));
+  return mix(c, .78 - .42 * log(max((1. - c) / .22, vec3(.02))), step(.78, c));
+}
 
 // Sample only the model, so labels painted on roofs stay as crisp as the
 // scenery. No additional render target, and no reads for the other skins.
@@ -488,7 +559,7 @@ vec3 pencil(vec3 shown, vec4 city, vec2 px, float open) {
   float tooth = grain(floor(px * 1.32)) - 0.5;
   float shade = dot(shown, vec3(.24, .64, .12));
   float hatch = smoothstep(.58, .99, sin((px.x + px.y * .81 + tooth * .63) * 1.52));
-  float lines = hatch * (1.0 - smoothstep(.32, .74, shade)) * .14;
+  float lines = hatch * (1.0 - smoothstep(.32, .74, shade)) * .14 * city.a;
   if (city.a > .01) {
     vec2 delta = texel * (1.08 + tooth * .55);
     vec4 dx = texture(tCity, vUv + vec2(delta.x, 0.)) - texture(tCity, vUv - vec2(delta.x, 0.));
@@ -529,6 +600,11 @@ void main() {
     if (uFinish.z > 0.0) world = vec3(texture(tWorld, vUv + away).r, world.g, texture(tWorld, vUv - away).b);
     float lens = length((vUv - 0.5) * vec2(1.0, 0.85));
     world *= 1.0 - uFinish.y * smoothstep(0.3, 0.86, lens);
+    if (uPanorama.x > 0.) {
+      float front = swept(13. + 92. * length((px - uSize * .5) / uSize.y));
+      float page = uPanorama.x * mediumAt(front).x;
+      if (page > 0.) world = mix(world, panorama(vUv, smoothstep(.03, 1., manner(front).x)), page);
+    }
     // The page condenses into mist, then the mist parts. Light catches the
     // rim on its way through.
     float clear = smoothstep(0.34, 0.96, open);

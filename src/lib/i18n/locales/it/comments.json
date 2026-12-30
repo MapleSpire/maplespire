@@ -1,0 +1,60 @@
+{
+  "comments": {
+    "type": {
+      "question": "Domanda",
+      "inaccuracy": "Inaccuratezza",
+      "idea": "Idea"
+    },
+    "toolbar": {
+      "aiAssist": "Assistenza AI",
+      "movePan": "Spostamento/panning",
+      "autoLayout": "Impostazione automatica",
+      "clickToAddComment": "Cliccare sullo schermo per aggiungere un commento",
+      "addComment": "Aggiungere un commento",
+      "diagramHistory": "Cronologia del diagramma",
+      "addShapes": "Aggiungere forme"
+    },
+    "composer": {
+      "askQuestion": "Fare domande",
+      "markAsInaccurate": "Segnala come errato",
+      "addIdea": "Aggiungere un'idea",
+      "placeholder": "Inserire il proprio commento…"
+    },
+    "author": {
+      "you": "Tu",
+      "unknown": "Autore sconosciuto"
+    },
+    "detail": {
+      "pin": "Fissa",
+      "unpin": "Disinstallare",
+      "resolve": "Risolvere",
+      "unresolve": "Annullare la risoluzione",
+      "edit": "Modifica",
+      "delete": "Elimina",
+      "replyPlaceholder": "Rispondere…"
+    },
+    "dropdown": {
+      "title": "Commenti",
+      "tabYours": "I tuoi commenti",
+      "tabMentions": "Menzioni",
+      "tabAll": "Tutti",
+      "empty": "Nessun commento per ora",
+      "resolvedComments": "Commenti risolti ({{count}})",
+      "viewAll": "Visualizza tutti i commenti",
+      "noText": "Nessun testo"
+    },
+    "panel": {
+      "filterAll": "Tutti",
+      "filterUnresolved": "Non risolti",
+      "filterResolved": "Risolti",
+      "emptyAll": "Nessun commento per ora",
+      "emptyUnresolved": "Nessun commento non risolto",
+      "emptyResolved": "Nessun commento risolto",
+      "pinned": "Fissato",
+      "justNow": "adesso",
+      "minutesAgo": "{{count}} minuti fa",
+      "hoursAgo": "{{count}} ore fa",
+      "daysAgo": "{{count}} giorni fa"
+    }
+  }
+}

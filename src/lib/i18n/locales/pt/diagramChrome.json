@@ -1,0 +1,131 @@
+{
+  "diagramChrome": {
+    "addShape": {
+      "searchPlaceholder": "Pesquisar objetos",
+      "searchHint": "Digite pelo menos 2 caracteres para pesquisar. Suas ramificações abertas e sua posição serão restauradas ao limpar o campo.",
+      "expandHere": "Desenhe suas formas dentro desta",
+      "noMatches": "Nenhum objeto corresponde à sua pesquisa",
+      "loading": "Carregando objetos do modelo…",
+      "loadError": "Os objetos do modelo não puderam ser carregados.",
+      "retry": "Tentar novamente",
+      "partialOffline": "Os resultados offline estão limitados ao conjunto de trabalho atual deste dispositivo.",
+      "completeOffline": "Offline – A cópia completa desta versão está disponível na geração {{generation}}; a versão {{date}} também contém essa cópia. As alterações feitas posteriormente por outras pessoas não são exibidas.",
+      "completeOfflineOutdated": "Esta cópia não corresponde mais aos dados do servidor. Continua disponível até ser substituída.",
+      "completeOfflineUndated": "Offline – cópia completa desta versão na geração {{generation}}. As alterações feitas por outros desde então não são exibidas.",
+      "expand": "Expandir {{name}}",
+      "collapse": "Recolher {{name}}",
+      "inDiagram": "no diagrama",
+      "copySuffix": "{{name}} (cópia)",
+      "filter": {
+        "open": "Filtrar objetos do modelo",
+        "type": "Tipo",
+        "scope": "Escopo padrão",
+        "technology": "Tecnologia",
+        "technologyLoading": "Carregando tecnologias…",
+        "technologyEmpty": "Nenhuma tecnologia selecionável",
+        "technologyUnavailable": "Catálogo de tecnologias indisponível",
+        "technologyNoOrg": "Selecione uma organização para filtrar por tecnologia",
+        "clear": "Limpar filtros"
+      },
+      "type": {
+        "group": "Grupo",
+        "system": "Sistema",
+        "actor": "Ator",
+        "app": "Aplicativo",
+        "store": "Armazenamento de dados",
+        "component": "Componente"
+      },
+      "scope": {
+        "internal": "Interno",
+        "external": "Externo",
+        "any": "Qualquer"
+      },
+      "tooltip": {
+        "alreadyInDiagram": "{{name}} (já presente no diagrama)",
+        "dragToAdd": "Arraste para adicionar {{name}}"
+      },
+      "menu": {
+        "manage": "Gerenciar objeto do modelo",
+        "viewDependencies": "Visualizar dependências",
+        "duplicate": "Duplicar objeto",
+        "getInsights": "Obter insights"
+      }
+    },
+    "createPalette": {
+      "title": "Criar",
+      "shape": {
+        "system": "Sistema",
+        "actor": "Ator",
+        "group": "Grupo",
+        "app": "Aplicativo",
+        "store": "Armazenamento de dados"
+      },
+      "defaultName": {
+        "group": "Novo grupo",
+        "other": "Novo {{type}}"
+      }
+    },
+    "transition": {
+      "diagramOfType": "Diagrama {{type}}"
+    },
+    "toolPill": {
+      "tool": {
+        "select": "Selecionar (V)",
+        "connection": "Conexão (C)",
+        "pan": "Mover (Espaço)"
+      },
+      "undo": "Desfazer ({{shortcut}})",
+      "redo": "Refazer ({{shortcut}})",
+      "undoRefused": "A alteração não pôde ser desfeita: um item mudou desde então ou está em outro diagrama.",
+      "redoRefused": "A alteração não pôde ser refeita: um item mudou desde então ou está em outro diagrama.",
+      "search": "Buscar (Ctrl+K)",
+      "draftLabel": "Rascunho: {{label}}",
+      "exitDraft": "Sair do rascunho (voltar ao modelo ativo)",
+      "reviewChanges": "Revisar alterações do rascunho",
+      "changes": "Alterações",
+      "drafts": "Rascunhos",
+      "themeShop": "Loja de temas",
+      "settings": "Configurações",
+      "help": "Ajuda",
+      "openShapesPanel": "Abrir o painel de formas",
+      "add": "Adicionar",
+      "addMenu": {
+        "open": "Criar um rascunho ou diagrama",
+        "title": "Criar",
+        "description": "Inicie um rascunho ou adicione um diagrama a este cenário.",
+        "draftTitle": "Novo rascunho",
+        "draftSubtitle": "Explore alterações sem modificar o modelo ativo",
+        "draftFormHint": "Desconecte-se com segurança do modelo ativo.",
+        "draftName": "Nome do rascunho",
+        "draftNamePlaceholder": "Ex: Redesign de pagamentos",
+        "createDraft": "Criar rascunho",
+        "creatingDraft": "Criando…",
+        "diagramSection": "Novo diagrama",
+        "blankTitle": "Diagrama em branco",
+        "blankSubtitle": "Comece com um canvas vazio",
+        "blankDefaultName": "Novo diagrama de contexto",
+        "importTitle": "Importar diagrama…",
+        "importSubtitle": "De Structurizr DSL, JSON e mais",
+        "back": "Voltar às opções de criação",
+        "cancel": "Cancelar"
+      },
+      "viewMode": "Visão do canvas",
+      "view2d": "Canvas plano",
+      "view3d": "Visão em perspectiva (clique novamente para redefinir a câmera)"
+    },
+    "expandMenu": {
+      "title": "Diagramas relacionados",
+      "noneFound": "Nenhum diagrama relacionado encontrado.",
+      "noMatches": "Nenhum diagrama corresponde à sua busca",
+      "searchPlaceholder": "Pesquisar diagramas…",
+      "createDiagram": "Criar diagrama",
+      "create": "Criar",
+      "defaultDiagramName": "Diagrama {{name}}",
+      "section": {
+        "detail": "Diagramas de detalhe",
+        "reference": "Diagramas de referência",
+        "parent": "Diagrama pai"
+      }
+    }
+  }
+}

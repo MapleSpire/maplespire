@@ -1,0 +1,170 @@
+{
+  "shareExport": {
+    "manage": {
+      "back": "Zurück",
+      "empty": "Noch keine geteilten Links vorhanden.",
+      "pinned": "Festgelegt",
+      "pinnedWithLabel": "Festgelegt · {{label}}",
+      "latest": "Neueste Version",
+      "viewCount": "{{count}} Aufrufe",
+      "enableLink": "Link aktivieren",
+      "revokeLink": "Link deaktivieren",
+      "editSettings": "Link-Einstellungen bearbeiten",
+      "noPermission": "Sie haben keine Berechtigung, diesen Link zu ändern.",
+      "somethingWentWrong": "Etwas ist schiefgelaufen."
+    },
+    "embedGrid": {
+      "title": "Einfügen in…",
+      "embedInTarget": "Einfügen in {{name}}",
+      "previewAriaLabel": "Vorschau des nur zum Lesen bereitgestellten eingebetteten Diagramms"
+    },
+    "embedInstructions": {
+      "liveReadOnly": "Live & nur zum Lesen bereit",
+      "embedLink": "Eingebetteter Link",
+      "copy": "Kopieren",
+      "copied": "Kopiert!",
+      "copyIframeSnippet": "iframe-Codeausschnitt kopieren",
+      "iframeSnippetCopied": "iframe-Codeausschnitt kopiert!"
+    },
+    "embedTargets": {
+      "confluence": {
+        "tagline": "Atlassian-Seiten",
+        "step1": "Ändern Sie die Confluence-Seite.",
+        "step2": "Geben Sie /iframe ein oder fügen Sie das Iframe-Makro hinzu.",
+        "step3": "Fügen Sie den Embed-Link ein und aktualisieren Sie die Seite."
+      },
+      "notion": {
+        "tagline": "Dokumente & Wikis",
+        "step1": "Öffnen Sie Ihre Notion-Seite.",
+        "step2": "Fügen Sie den Link ein und wählen Sie „Erstellen von Embed-Code“.",
+        "step3": "Ziehen Sie den Diagrammblock, um ihn zu vergrößern oder zu verkleinern."
+      },
+      "miro": {
+        "tagline": "Whiteboards",
+        "step1": "Öffnen Sie das Apps-Panel auf Ihrem Board.",
+        "step2": "Fügen Sie die Iframe-/Embed-Anwendung hinzu.",
+        "step3": "Fügen Sie den Embed-Link ein, um ihn dort abzulegen."
+      },
+      "sharepoint": {
+        "tagline": "Microsoft 365",
+        "step1": "Bearbeiten Sie die SharePoint-Seite.",
+        "step2": "Fügen Sie den Embed-Webpart hinzu.",
+        "step3": "Fügen Sie den Iframe-Code ein und veröffentlichen Sie die Seite."
+      },
+      "iframe": {
+        "tagline": "Überall, wo Iframes funktionieren",
+        "step1": "Kopieren Sie den Iframe-Code unten.",
+        "step2": "Fügen Sie ihn in jede Seite ein, die HTML oder Iframes unterstützt.",
+        "step3": "Passen Sie Breite und Höhe nach Bedarf an."
+      }
+    },
+    "exportView": {
+      "types": {
+        "json": {
+          "blurb": "Ihr gesamtes Modell – Objekte, Verbindungen, Abläufe, Tags und Domänen inklusive aller detaillierten Metadaten."
+        },
+        "pdf": {
+          "blurb": "Ein formatiertes Zusammenfassungsdokument zum Teilen mit Stakeholdern."
+        },
+        "markdown": {
+          "blurb": "Eine Markdown-Zusammenfassung, die direkt in ein Wiki oder ein Repository eingefügt werden kann."
+        },
+        "html": {
+          "blurb": "Eine eigenständige HTML-Zusammenfassungsseite."
+        },
+        "llms": {
+          "blurb": "Eine in Textform strukturierte Zusammenfassung für große Sprachmodelle."
+        },
+        "csv": {
+          "blurb": "Eine Tabellenausgabe mit den Objekten oder Verbindungen Ihres Modells."
+        },
+        "structurizr": {
+          "blurb": "Eine Structurizr-DSL-Arbeitsumgebung – Modell und strukturelle Ansichten, die hier oder in Structurizr wiederverwendet werden können."
+        },
+        "structurizrJson": {
+          "blurb": "Ein Structurizr-workspace.json – das gleiche Modell. Im Gegensatz zur DSL enthält es auch die Anordnung der Elemente, sodass Ihre Diagramme so angeordnet werden, wie Sie sie gezeichnet haben."
+        },
+        "mermaid": {
+          "blurb": "Ein Mermaid-C4-Diagramm – fügen Sie es in Dokumente, Wikis oder auf mermaid.live ein."
+        },
+        "svg": {
+          "blurb": "Das aktuelle Diagramm als skalierbare Vektorgrafik."
+        },
+        "png": {
+          "blurb": "Das aktuelle Diagramm als hochauflösendes Rasterbild."
+        }
+      },
+      "groups": {
+        "fullModel": "Vollständiges Modell",
+        "summary": "Zusammenfassung",
+        "data": "Daten",
+        "code": "Code",
+        "image": "Bild"
+      },
+      "labels": {
+        "scope": "Geltungsbereich",
+        "landscape": "Systemlandschaft",
+        "diagram": "Diagramm",
+        "domain": "Domäne",
+        "modelObject": "Modellobjekt",
+        "orientation": "Ausrichtung",
+        "portrait": "Hochformat",
+        "landscapeOrientation": "Querformat",
+        "diagramImage": "Diagrammabbildung",
+        "none": "Keine",
+        "include": "Einbeziehen",
+        "contents": "Inhalt",
+        "modelObjects": "Modellobjekte",
+        "connections": "Verbindungen",
+        "theme": "Design",
+        "legend": "Legende",
+        "separateFile": "Separater Ordner",
+        "inImage": "Im Bild",
+        "resolution": "Auflösung",
+        "resolutionStandard": "1× · Standard",
+        "resolutionRetina": "2× · Retina",
+        "resolutionPrint": "3× · Druck",
+        "view": "Ansicht",
+        "view2d": "2D-Board",
+        "view3d": "3D-Ansicht"
+      },
+      "unknown": "Unbekannt",
+      "currentDiagram": "Aktuell",
+      "scopeLabel": {
+        "landscape": "die gesamte Systemlandschaft",
+        "domain": "die Domäne „{{name}}“",
+        "object": "das Objekt „{{name}}“",
+        "diagram": "das Diagramm „{{name}}“"
+      },
+      "included": {
+        "imageBlocked": "Öffnen Sie zuerst ein Diagramm – Bildexporte erfassen das Diagramm, an dem Sie arbeiten.",
+        "thisDiagram": "Dieses Diagramm",
+        "wholeLandscape": "Die gesamte Systemlandschaft",
+        "namedDiagram": "Das Diagramm „{{name}}“",
+        "json": "{{scope}}: Domänen, Abläufe, Modellverbindungen, Modellobjekte, Gruppen und Tags – samt allen Metadatenfeldern.",
+        "structurizr": "{{scope}} als Structurizr-DSL-Arbeitsbereich: Modellelemente, Beziehungen und strukturelle Ansichten.",
+        "structurizrJson": "{{scope}} als Structurizr-Workspace.json: Modellelemente, Beziehungen, Ansichten – sowie die Position jeder Form auf jeder Ansicht, was die DSL nicht ausdrücken kann.",
+        "mermaidDiagram": "Das Diagramm „{{name}}“ als Mermaid-C4-Diagramm – auf seinem eigenen Level.",
+        "mermaidLandscape": "Die gesamte Systemlandschaft als ein einziges Mermaid-C4-Context-Diagramm mit Systemgrenzen.",
+        "summary": "Modellobjekte, Verbindungen, Abläufe und Tags in {{scope}}.{{diagramNote}}",
+        "summaryDiagramNote": " Das Diagramm „{{name}}“ wird in das Dokument eingefügt.",
+        "csvConnections": "Eine Zeile pro Verbindung: Sender & Empfänger, Richtung, Status, Technologie und Beschreibung.",
+        "csvObjects": "Eine Zeile pro Objekt: Name, Typ, Status, Tags, Technologie und Links. Verbindungen und Abläufe werden nicht berücksichtigt.",
+        "svg": "Das Diagramm „{{name}}“ als skalierbare Vektoren im Design {{theme}}.",
+        "png": "Das Diagramm „{{name}}“ im Design {{theme}} mit der Auflösung {{scale}}×.",
+        "png3d": "Das Live-3D-Board von „{{name}}“ genau so wie eingefasst, mit der Auflösung {{scale}}×.",
+        "legendSeparate": "Eine Legende mit den Formen und Verbindungen des Objekts wird als separates Dokument heruntergeladen.",
+        "legendEmbedded": "Eine Legende mit den Formen und Verbindungen des Objekts wird direkt in das Bild integriert."
+      },
+      "downloaded": "Heruntergeladen",
+      "modelIncomplete": "Der gesamte Landschaftsbild konnte derzeit nicht gelesen werden – die {{objects}}-Objekte sowie die {{connections}}-Verbindungen, die in den Diagrammen verwendet werden, fehlen. Landschaftsweite Formate sind bis zum Laden nicht verfügbar. Bitte verbinden Sie sich erneut oder laden Sie die Seite neu, oder exportieren Sie lediglich das aktuelle Diagramm.",
+      "notes": "Was der Export nicht genau wiedergeben konnte",
+      "preparing": "Vorbereitung…",
+      "downloadType": "{{label}} herunterladen",
+      "errors": {
+        "readModel": "Das Modell konnte nicht gelesen werden. Bitte versuchen Sie es erneut.",
+        "exportFailed": "Export fehlgeschlagen"
+      }
+    }
+  }
+}

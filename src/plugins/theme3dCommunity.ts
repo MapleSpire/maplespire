@@ -18,8 +18,8 @@ import { sanitizeEnvironment3d, sanitizeFloorSpec3d, sanitizeNodeSpec3d } from '
 import { gateAssetManifest } from '../canvas3d/assetLimits'
 import { isDark } from '../canvas3d/palette'
 import { getTheme, isCommunityTheme } from '../themes/registry'
-import type { HostToWorker, Spec3dFloorArgs, Spec3dObjectArgs, WorkerToHost } from './sandbox/snapshot'
-import { SDK_VERSION } from './sdk/version'
+import { THEME_STARTUP_TIMEOUT_MS, type HostToWorker, type Spec3dFloorArgs, type Spec3dObjectArgs, type WorkerToHost } from './sandbox/snapshot'
+import { isSdkCompatible, SDK_VERSION } from './sdk/version'
 
 /**
  * Community execution of the 3D spec hooks: the untrusted theme's
@@ -65,7 +65,7 @@ export function communityThemeFor3d(skin: SkinConfig, onUpdate: () => void): Com
   if (!theme || !isCommunityTheme(theme)) return null
   const { plugin } = theme
   const { code } = plugin
-  if (!code) return null
+  if (!code || (plugin.meta.sdkVersion !== undefined && !isSdkCompatible(plugin.meta.sdkVersion))) return null
 
   const environment = sanitizeEnvironment3d(skin.three?.environment)
   const pixelSnap = plugin.meta.pixelSnap ?? null
@@ -80,6 +80,7 @@ export function communityThemeFor3d(skin: SkinConfig, onUpdate: () => void): Com
   let requestSeq = 0
   let flushQueued = false
   let disposed = false
+  let startup: ReturnType<typeof setTimeout> | undefined
   const timeouts = new Map<number, ReturnType<typeof setTimeout>>()
 
   // caches keyed by the full args signature; `null` = "asked, derived look"
@@ -100,10 +101,20 @@ export function communityThemeFor3d(skin: SkinConfig, onUpdate: () => void): Com
     teardown()
   }
 
+  // The first scene rebuild can queue specs while the worker is compiling.
+  // Grant that batch its reply budget only after initialization succeeds.
+  const watchReply = (requestId: number) => {
+    timeouts.set(requestId, setTimeout(() => fail('spec request timed out'), SPEC_TIMEOUT_MS))
+  }
+
   const teardown = () => {
+    clearTimeout(startup)
+    startup = undefined
     for (const t of timeouts.values()) clearTimeout(t)
     timeouts.clear()
     if (worker) {
+      worker.onmessage = null
+      worker.onerror = null
       worker.terminate()
       worker = null
     }
@@ -121,11 +132,15 @@ export function communityThemeFor3d(skin: SkinConfig, onUpdate: () => void): Com
     worker.onerror = (e) => fail(`worker error: ${e.message}`)
     worker.onmessage = (e: MessageEvent<WorkerToHost>) => {
       const msg = e.data
-      if (disposed) return
+      if (disposed || failed || !worker) return
       if (msg.type === 'ready3d') {
+        if (startup === undefined) return
+        clearTimeout(startup)
+        startup = undefined
         hasObject3d = msg.hasObject3d
         hasFloor3d = msg.hasFloor3d
-        if (!hasObject3d && !hasFloor3d) teardown() // pure-declarative theme: no traffic ever
+        if (!hasObject3d && !hasFloor3d) teardown()
+        else for (const requestId of inflight.keys()) watchReply(requestId)
       } else if (msg.type === 'spec3d') {
         const t = timeouts.get(msg.requestId)
         if (t !== undefined) {
@@ -155,7 +170,12 @@ export function communityThemeFor3d(skin: SkinConfig, onUpdate: () => void): Com
         fail(msg.message)
       }
     }
-    worker.postMessage({ type: 'init3d', code: code, sdkVersion: SDK_VERSION } satisfies HostToWorker)
+    startup = setTimeout(() => fail('theme did not initialize'), THEME_STARTUP_TIMEOUT_MS)
+    try {
+      worker.postMessage({ type: 'init3d', code, sdkVersion: SDK_VERSION } satisfies HostToWorker)
+    } catch (err) {
+      fail(String(err))
+    }
   }
 
   const flush = () => {
@@ -187,7 +207,7 @@ export function communityThemeFor3d(skin: SkinConfig, onUpdate: () => void): Com
       objects,
       floor,
     } satisfies HostToWorker)
-    timeouts.set(requestId, setTimeout(() => fail('spec request timed out'), SPEC_TIMEOUT_MS))
+    if (startup === undefined) watchReply(requestId)
   }
 
   const queueFlush = () => {

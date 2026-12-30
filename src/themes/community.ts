@@ -16,6 +16,8 @@
 import { del, get, set } from 'idb-keyval'
 import type { SkinConfig } from '../skins/types'
 import type { ThemePlugin } from '../plugins/sdk/contract'
+import { isSdkCompatible } from '../plugins/sdk/version'
+import { validateAssetManifest } from '../canvas3d/assetLimits'
 import { validateTheme } from '../plugins/schema'
 import { useSkinStore } from '../stores/skinStore'
 import { addTheme, deleteTheme, getTheme } from './registry'
@@ -45,7 +47,12 @@ export function communityThemeProblem(plugin: ThemePlugin, baseConfig: SkinConfi
   if (!plugin.meta.id.startsWith(PREFIX)) return `meta.id: must start with "${PREFIX}"`
   // This is what sends its hooks to the sandbox (`isCommunityTheme`).
   if (plugin.meta.trust !== 'community') return 'meta.trust: must be "community"'
-  if (!plugin.code) return 'code: required'
+  if (typeof plugin.code !== 'string' || !plugin.code) return 'code: required'
+  if (plugin.meta.sdkVersion !== undefined && !isSdkCompatible(plugin.meta.sdkVersion)) {
+    return 'meta.sdkVersion: incompatible SDK version'
+  }
+  const assets = validateAssetManifest(plugin.meta.assets)
+  if (!assets.ok) return assets.reason ?? 'Invalid asset manifest'
   return validateTheme(plugin.meta, baseConfig)[0] ?? null
 }
 
@@ -55,7 +62,9 @@ function register(plugin: ThemePlugin, baseConfig: SkinConfig): void {
   if (problem) throw new Error(`theme "${plugin.meta.id}" refused — ${problem}`)
   // A look copied from a built-in keeps its colors, not the parts of the 3D board
   // the engine reads without a check (`BoardStyle3D`).
-  const look = baseConfig.three?.board ? { ...baseConfig, three: { ...baseConfig.three, board: undefined } } : baseConfig
+  // A code-only update also needs a distinct identity to reactivate the worker.
+  const look = { ...baseConfig, name: plugin.meta.name }
+  if (look.three?.board) look.three = { ...look.three, board: undefined }
   addTheme({ plugin, light: look, dark: look })
   // Always a new array: an update or a restore changes what an already installed
   // id resolves to, and the store's subscribers must look again.
@@ -131,6 +140,7 @@ export async function restoreCommunityThemes(): Promise<void> {
 export async function installSampleTheme(): Promise<void> {
   const { sampleCommunityTheme, sampleCommunityBaseConfig } = await import('../plugins/sandbox/sampleCommunityTheme')
   await installedIdsRead()
-  if (useSkinStore.getState().ownedSkinIds.includes(sampleCommunityTheme.meta.id)) return
+  const { installedSkinIds, ownedSkinIds } = useSkinStore.getState()
+  if (installedSkinIds.includes(sampleCommunityTheme.meta.id) || ownedSkinIds.includes(sampleCommunityTheme.meta.id)) return
   await installCommunityTheme(sampleCommunityTheme, sampleCommunityBaseConfig)
 }

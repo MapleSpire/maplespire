@@ -33,7 +33,7 @@ export class SkyBackdrop {
   constructor(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, tier: QualityTier, dark: boolean) {
     this.tier = tier
     this.stage = createSkyStage(renderer, new THREE.Scene(), camera, tier)
-    this.director = createDirector(0, dark, false)
+    this.director = createDirector('daylight', dark, false)
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2).deleteAttribute('normal'), new THREE.ShaderMaterial({
       name: 'sky-backdrop',
       uniforms: { tWorld: { value: null }, uPage: { value: new THREE.Color() }, uOpen: { value: 0 } },
@@ -68,12 +68,12 @@ export class SkyBackdrop {
     time: number; dt: number; dark: boolean; still: boolean; open: number
     page: THREE.Color; board: Board; pointer: { x: number; y: number } | null
   }): boolean {
-    const d = this.director.advance(0, at.dark, at.dt, at.still, false)
+    const d = this.director.advance('daylight', at.dark, at.dt, at.still, false)
     const { cx, cz, X, Z, scale } = at.board
     this.stage.shoot({
       time: at.time, dt: at.dt, open: at.open, page: at.page, landscape: true,
       center: { x: cx, z: cz }, scale, half: { x: X / scale, z: Z / scale },
-      mood: d.mood, next: d.next, wave: d.wave, flash: d.flash, passed: d.passed, waving: d.waving,
+      mood: d.mood, next: d.next, wave: d.wave, flash: d.flash, passed: d.passed, started: d.started, waving: d.waving,
       grow: d.rise, veil: d.veil, sun: d.sun, key: d.key, pointer: at.pointer, still: at.still,
     })
     const { uniforms } = this.mesh.material

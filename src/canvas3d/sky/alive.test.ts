@@ -21,13 +21,13 @@ const look = (list: { value: THREE.Color[] }) => list.value.map((c) => c.getHexS
 describe('the paint of the board', () => {
   it('keeps the old look outside of the wave, even when the change rebuilds the board twice', () => {
     const { shared, wear, settle } = createAlive()
-    expect(wear(0)).toBeNull()
+    expect(wear('daylight')).toBeNull()
     const studio = look(shared.uTo)
     expect(look(shared.uFrom)).toBe(studio)
-    expect(wear(1)).toBe(0)
+    expect(wear('neon')).toBe('daylight')
     const neon = look(shared.uTo)
     expect(neon).not.toBe(studio)
-    expect(wear(1)).toBe(1)
+    expect(wear('neon')).toBe('neon')
     expect(look(shared.uFrom)).toBe(studio)
     settle()
     expect(look(shared.uFrom)).toBe(neon)

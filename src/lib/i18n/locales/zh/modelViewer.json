@@ -1,0 +1,105 @@
+{
+  "modelViewer": {
+    "breadcrumb": {
+      "root": "架构全景",
+      "level": {
+        "context": "上下文",
+        "container": "容器",
+        "component": "组件"
+      },
+      "objects": "对象",
+      "connections": "连接"
+    },
+    "searchPlaceholder": "搜索对象",
+    "filterDomain": "领域",
+    "boundary": {
+      "back": "返回",
+      "backTo": "返回到 {{level}}"
+    },
+    "tile": {
+      "openLower": "打开下级",
+      "external": "外部"
+    },
+    "zoom": {
+      "in": "放大",
+      "out": "缩小",
+      "fit": "适应视图"
+    },
+    "view": {
+      "button": "视图",
+      "connections": "连接",
+      "routing": "路由",
+      "routingCurved": "曲线",
+      "routingOrthogonal": "直角",
+      "routingStraight": "直线",
+      "layout": "布局",
+      "density": "密度",
+      "densityComfortable": "宽松",
+      "densityCompact": "紧凑",
+      "descriptions": "描述",
+      "on": "开启",
+      "off": "关闭",
+      "emptyObjects": "空对象",
+      "show": "显示",
+      "hide": "隐藏",
+      "motion": "动画",
+      "zoomSpeed": "缩放速度"
+    },
+    "mode": {
+      "flat": "2D",
+      "board": "3D"
+    },
+    "panel": {
+      "objectTitle": "对象",
+      "connectionTitle": "连接",
+      "viewOnly": "仅可查看",
+      "tabDetails": "详情",
+      "tabConnections": "连接 · {{count}}",
+      "type": "类型",
+      "scope": "默认范围",
+      "status": "状态",
+      "belongsTo": "所属",
+      "domain": "领域",
+      "noDomain": "无领域",
+      "connectionsRow": "连接",
+      "connectionsCount": "{{count}} 个连接",
+      "inDiagramsRow": "在架构图中",
+      "diagramsCount": "{{count}} 张架构图",
+      "technology": "技术",
+      "tags": "标签",
+      "links": "链接",
+      "openLower": "打开下级层级",
+      "editInModelObjects": "在模型对象中打开以编辑",
+      "editInConnections": "在模型连接中打开以编辑",
+      "outgoing": "流出 · {{count}}",
+      "incoming": "流入 · {{count}}",
+      "noConnections": "无连接",
+      "flow": "流程",
+      "direct": "直接连接",
+      "directMany": "直接连接 · {{count}}",
+      "directFallback": "此层级的直接关系",
+      "lower": "下级连接",
+      "lowerCount": "下级连接 · {{count}}",
+      "noLower": "无下级连接——此为最深层级",
+      "lowerTruncated": "子树过大——此汇总可能不完整",
+      "inDiagrams": "在架构图中 · {{count}}",
+      "notInDiagrams": "尚未在任何架构图中显示"
+    },
+    "footer": {
+      "objects": "对象",
+      "connections": "连接",
+      "level": "层级"
+    },
+    "window": {
+      "loadMore": "加载下一页",
+      "loadingMore": "正在加载…",
+      "objectsLimited": "共显示 {{visible}} 个对象，总计 {{total}} 个。搜索或筛选以细化结果。",
+      "connectionsLimited": "为提升渲染性能，可见连接数已受限。调整层级以查看更多。",
+      "offlinePartial": "仅显示离线工作集。使此版本离线可用以获取完整结果。"
+    },
+    "empty": {
+      "title": "暂无可探索内容",
+      "body": "此架构全景中尚无对象。请在模型对象中添加或绘制在架构图上。"
+    }
+  }
+}

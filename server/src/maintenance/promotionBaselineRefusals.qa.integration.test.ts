@@ -308,7 +308,7 @@ describe.skipIf(!CONNECTION)('promotion step 5b under refused saves (QA)', () =>
         closed = true
         const operator = new Repo({ storage: new PostgresStorageAdapter({ db: database.pool }), network: [], saveDebounceRate: 0 })
         try {
-          const repaired = await repairSummaryFlag({ db: database.pool, repo: operator, workspace: workspace.key, apply: true })
+          const repaired = await repairSummaryFlag({ db: database.pool, repo: operator, workspace: workspace.key, apply: true, sleep: async () => undefined })
           // The shutdown flush lands the root flip this Repo still held.
           expect(repaired.blockers.map((blocker) => blocker.code)).toEqual(refuse.includes('root') ? ['not-hybrid'] : [])
         } finally {
@@ -316,7 +316,9 @@ describe.skipIf(!CONNECTION)('promotion step 5b under refused saves (QA)', () =>
         }
         const refilled = await refillStaticBaseline({
           db: database.pool, storage: workspace.storage, workspace: workspace.key, apply: true })
-        expect({ ok: refilled.ok, seed: refilled.seed?.outcome }).toEqual({ ok: true, seed: sealed ? 'already-seeded' : 'seeded' })
+        expect({ ok: refilled.ok, seed: refilled.seed?.outcome }).toEqual({
+          // The flag repair seeds too, when there was a flag to repair.
+          ok: true, seed: sealed || !refuse.includes('root') ? 'already-seeded' : 'seeded' })
         expect(await durable(workspace)).toEqual({ ...FLIPPED, sealed: true, stored: written, baseline: written })
       } finally {
         store.left.clear()

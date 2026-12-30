@@ -39,5 +39,7 @@ describe('index.ts wires AM_BASE_SHARD_STORAGE_COMPACTION into the compaction pa
     const deps = source.slice(start, end)
     expect(deps).toMatch(/\n\s*compactDocumentStorage,\n/)
     expect(deps).toMatch(/\n\s*baseShardStorageCompaction,\n/)
+    // without it the pass holds none of the documents it writes.
+    expect(deps).toMatch(/\n\s*residency: automergeResidency!,\n/)
   })
 })

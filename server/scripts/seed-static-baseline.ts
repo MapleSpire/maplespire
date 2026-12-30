@@ -60,11 +60,16 @@ async function main(): Promise<number> {
     })
     if (args.includes('--json')) console.log(JSON.stringify(result, null, 2))
     else {
-      const { seed, check } = result
+      const { seed, rows, check } = result
       if (seed) {
         console.log(`seed: ${seed.outcome}${seed.reason ? ` (${seed.reason})` : ''}; `
           + `${seed.outcome === 'seeded' ? `${seed.entities.object} objects, ${seed.entities.connection} connections` : 'nothing written'}; `
           + `${Math.round(seed.durationMs)} ms`)
+      }
+      if (rows) {
+        console.log(`rows: ${rows.outcome}${rows.reason ? ` (${rows.reason})` : ''}; `
+          + `objects ${rows.objects.written} written, ${rows.objects.removed} removed; `
+          + `connections ${rows.connections.written} written, ${rows.connections.removed} removed; ${rows.left} left`)
       }
       console.log(`check: ${check.outcome ?? 'not applicable'}${check.reason ? ` (${check.reason})` : ''}; `
         + `missing ${check.missing}, extra ${check.extra}, differing ${check.differing}; ${Math.round(check.durationMs)} ms`)

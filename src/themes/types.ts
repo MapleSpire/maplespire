@@ -14,12 +14,15 @@
 
 
 import type { SkinConfig } from '../skins/types'
+import type { Illustration } from './illustration'
 import type { ThemePlugin } from '../plugins/sdk/contract'
 
 /** One theme, whole: who it is and its 2D + 3D hooks (`plugin`), and its look in
  * a light and in a dark app. Its id is `plugin.meta.id`, and both looks carry it. */
 export interface Theme {
   plugin: ThemePlugin
+  /** Optional 2D-only palette and artwork. The 3D board keeps the original look. */
+  canvas2d?: { light: SkinConfig; dark: SkinConfig; art?: Illustration }
   light: SkinConfig
   /** The same object as `light` for a theme with a single look. */
   dark: SkinConfig

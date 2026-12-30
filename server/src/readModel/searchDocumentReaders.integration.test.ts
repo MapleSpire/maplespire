@@ -269,6 +269,9 @@ suite('search_document readers: the trigram index changes no result', () => {
   it('the baseline reports an INVALID search index loudly; REINDEX CONCURRENTLY repairs it (a database 0007 went through)', async () => {
     // The state an interrupted 0007 drop left: DROP INDEX CONCURRENTLY marks
     // the index invalid, then gives up behind an older transaction.
+    // An autovacuum on the table holds the lock the DROP takes FIRST: refused
+    // there, it gives up with the same code before it marks the index.
+    await db.pool.query('ALTER TABLE ro_objects SET (autovacuum_enabled = false)')
     const holder = await db.pool.connect()
     const dropper = await db.pool.connect()
     try {

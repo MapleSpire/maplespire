@@ -1,6 +1,21 @@
 {
   "modalsCore": {
     "import": {
+      "sources": {
+        "structurizr": {
+          "description": "Collez un espace de travail Structurizr DSL (modèle C4 et vues).",
+          "hint": "Le modèle et les vues structurelles (paysage système, contexte, conteneur et composant) sont pris en charge. Les vues dynamiques deviennent des flux. Les blocs de déploiement et de style sont ignorés. Voir docs.structurizr.com/dsl."
+        },
+        "structurizr-json": {
+          "description": "Collez ou importez un fichier JSON exporté de Structurizr avec son modèle, ses vues et leur disposition.",
+          "hint": "Les positions, les groupes et les limites de déploiement sont conservés. Les vues dynamiques deviennent des flux. Les vues sans coordonnées sont disposées automatiquement. Dans Structurizr, choisissez Workspace → JSON ou utilisez le fichier workspace.json de la ligne de commande."
+        },
+        "json": {
+          "label": "Modèle JSON",
+          "description": "Collez ou importez un fichier JSON obtenu dans MapleSpire via Partager → Exporter → JSON.",
+          "hint": "Choisissez ce paysage, un nouveau paysage ou un brouillon à réviser. Les objets dont l’identifiant existe déjà sont réutilisés sans modifier leurs propriétés."
+        }
+      },
       "title": "Importer des diagrammes",
       "close": "Fermer",
       "sourceLabel": "Source d'import",
@@ -27,11 +42,8 @@
           "desc": "Importe dans un brouillon — à fusionner ou abandonner après relecture"
         }
       },
-      "mergePreviewWillCreate": "Créera",
-      "mergePreviewObjects": "objets",
-      "mergePreviewReuseNote": "(dont {{count}} réutilisés car déjà existants — leurs propriétés restent inchangées)",
-      "mergePreviewConnections": "connexions et",
-      "mergePreviewNewDiagram": "nouveau diagramme{{plural}}.",
+      "mergePreviewSummary": "À créer → Objets : <total>{{objects}}</total> · Connexions : <total>{{connections}}</total> · Diagrammes : <total>{{diagrams}}</total>",
+      "mergePreviewReuseNote": "Objets existants réutilisés : {{count}}. Leurs propriétés resteront inchangées.",
       "newLandscapeNameLabel": "Nom du paysage",
       "newLandscapeNamePlaceholder": "Paysage importé",
       "draftLandscapeLabel": "Paysage",
@@ -45,12 +57,9 @@
       "createLandscapeAndImport": "Créer le paysage & importer",
       "createDraftAndImport": "Créer le brouillon & importer",
       "importIntoLandscape": "Importer dans ce paysage",
-      "generateDiagrams": "Générer {{count}} diagramme{{plural}}",
-      "parsedPrefix": "Analysé :",
-      "parsedObjects": "objets,",
-      "parsedConnections": "connexions,",
-      "parsedGroups": "groupes →",
-      "parsedDiagramsSuffix": "diagrammes (L1 {{level1}} · L2 {{level2}} · L3 {{level3}}).",
+      "generateDiagrams_one": "Générer {{count}} diagramme",
+      "generateDiagrams_other": "Générer {{count}} diagrammes",
+      "parsedSummary": "Objets : <total>{{objects}}</total> · Connexions : <total>{{connections}}</total> · Groupes : <total>{{groups}}</total> · Diagrammes : <total>{{diagrams}}</total> <levels>(L1 {{level1}} · L2 {{level2}} · L3 {{level3}})</levels>",
       "importedLandscapeName": "Import « {{name}} »",
       "errors": {
         "workspaceLoadFailed": "Échec du chargement de l'espace de travail : {{message}}",

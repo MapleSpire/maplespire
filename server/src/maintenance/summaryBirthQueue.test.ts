@@ -230,12 +230,15 @@ describe('classifyBirthRefusal — what a birth waits out, never overrides', () 
     expect([...SUMMARY_BIRTH_WAITED].sort()).toEqual([
       'already-summary', 'claim-coverage-missing', 'peers-connected', 'projector-instance-mismatch',
       'promotion-in-flight', 'quiesce-unproven', 'read-model-not-caught-up', 'read-model-not-sealed',
+      'witness-moved',
     ])
   })
   it('classifies', () => {
     expect(classifyBirthRefusal(['read-model-not-caught-up', 'read-model-not-sealed'])).toBe('wait')
     expect(classifyBirthRefusal(['peers-connected'])).toBe('wait')
     expect(classifyBirthRefusal(['claim-coverage-missing'])).toBe('wait')
+    // a document admitted before the mark. The next run lists it.
+    expect(classifyBirthRefusal(['witness-moved'])).toBe('wait')
     expect(classifyBirthRefusal(['promotion-in-flight'])).toBe('never-give-up')
     expect(classifyBirthRefusal(['already-summary', 'read-model-not-caught-up'])).toBe('never-give-up')
     expect(classifyBirthRefusal(['fsck-not-clean'])).toBe('refuse')
@@ -411,7 +414,7 @@ describe('the born-summary runner — the promotion path (no static row)', () =>
     expect(h.memory.rows.get('V1')!.finishes[0].audit.detail).toMatchObject({ outcome: 'refused', blockers: ['fsck-not-clean'] })
   })
   it('…but a refusal that finds a static row is NOT refused: handed back for the hybrid branch', async () => {
-    const h = harness({ promote: async () => { h.memory.setStatic('promoted'); return promotion(['witness-moved']) } })
+    const h = harness({ promote: async () => { h.memory.setStatic('promoted'); return promotion(['fsck-not-clean']) } })
     h.memory.add(KEY)
     expect((await h.queue.tick()).units[0]).toMatchObject({ result: 'retry' })
     expect(h.memory.rows.get('V1')!.state).toBe('pending')

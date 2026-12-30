@@ -32,7 +32,7 @@
  * without TEST_DATABASE_URL.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer, type Server } from 'node:http'
 import { WebSocketServer } from 'ws'
 import * as A from '@automerge/automerge'
@@ -42,9 +42,11 @@ import { NodeWSServerAdapter, BrowserWebSocketClientAdapter } from '@automerge/a
 
 import { createIsolatedSchemaDb, type IsolatedSchemaDb } from '../testing/isolatedSchema.js'
 import { AuthenticatedWSServerAdapter, fencedForwarderPeers, fencedWriteSink } from '../automergeServer.js'
+import { acknowledgeDurableHeads } from '../durableHeads.js'
 import { createSyncWriteGate } from '../syncWriteGate.js'
 import { buildBaselineWriteFence } from '../rbac/docScope.js'
 import { ensureReadModelSchema } from './schema.js'
+import { MODEL_EPOCH_DOC_ROLES } from './modelEpochStore.js'
 import { markStaticReadModelWorkspace, registerStaticReadModelDocuments } from './staticWorkspace.js'
 import { adoptScalarMetaUrls, appendMetaUrl, writeMetaUrl } from '../modelMetaUrls.js'
 import { StaticDeltaProjector } from './staticDeltaProjector.js'
@@ -625,13 +627,14 @@ describe.skipIf(!CONNECTION)('T-SUM-1 (4) — a fenced baseline write is FORWARD
     expect(reconnects).toBe(faults)
     expect(await fencedRows(), 'the baseline\'s own history is not stored').toBe(2)
     expect(forwarderLog.filter((line) => line.reason === 'unreadable')).toEqual([])
-    // The ids are random: in a new session the filter hides one of the two now
-    // and then (3 runs of 400), and only then may the server ask.
+    // The ids are random: the server's filter hides one of the two now and then,
+    // in a new session (3 runs of 400) and in the first one (4 of 400, the same
+    // four that this predicts, 2026-12-28), and only then may the server ask.
     const frozen = base.doc()! as A.Doc<ObjectDoc>
     const mine = decodeFencedChanges(A.getChanges(frozen, paul.handle.doc()! as A.Doc<ObjectDoc>))
     const sent = sentInANewSession(frozen, paul.handle.doc()! as A.Doc<ObjectDoc>)
     const hidden = mine.filter((change) => !sent.has(change.hash)).length
-    expect(resends, 'a dependency on the baseline itself is no gap: nothing is asked').toBe(faults && hidden === 1 ? 1 : 0)
+    expect(resends, 'a dependency on the baseline itself is no gap: nothing is asked').toBe(hidden === 1 ? 1 : 0)
   }, 60_000)
 
   it('a REGISTRY gap stays owed too; the recovery waits out its rest, and the missing change does not', async () => {
@@ -1002,4 +1005,272 @@ describe.skipIf(!CONNECTION)('T-SUM-1 (4) — a fenced baseline write is FORWARD
     overlayHead.merge(peer)
     expect(overlayHead.doc()?.objects?.o1).toMatchObject({ name: 'Marie', description: 'Paul', technology: 'Peer' })
   }, 30_000)
+
+  describe('what the server answers a tab that asks whether its fenced write is safe', () => {
+    /** The answer for the heads this tab holds, as the badge asks for them. */
+    const ask = async (handle: DocHandle<unknown>, heads = getHeads(handle.doc()!)) => {
+      await database.pool.query(
+        `INSERT INTO automerge_document_workspace (document_id, landscape_id, version_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+        [handle.documentId, WS.landscapeId, WS.versionId])
+      return (await acknowledgeDurableHeads(serverRepo, database.pool, WS, [{ documentId: handle.documentId, heads }]))[0]
+    }
+    const forwardNow = (documentId: string) => (projector as unknown as {
+      forwardFencedDocumentNow(key: unknown, id: string): Promise<boolean | 'gap'>
+    }).forwardFencedDocumentNow(WS, documentId)
+    const stored = (count: number) => until(`${count} change(s) recorded`, async () => await fencedRows() === count)
+    /** One change recorded straight, as the socket would have. */
+    const record = async (edit: (doc: ObjectDoc) => void, from: A.Doc<ObjectDoc> = base.doc()!) => {
+      const written = A.change(A.clone(from), edit)
+      const outcome = await recordFencedChanges(database.pool, base.documentId, decodeFencedChanges(getChanges(base.doc()!, written)))
+      return { written, heads: getHeads(written), outcome }
+    }
+
+    it('an edit: no while it is only stored, yes once it is where everyone reads it', async () => {
+      forwardingOn = false
+      const paul = await open<ObjectDoc>('paul-classic-tab', base.url)
+      paul.handle.change((doc) => { doc.objects.o1.name = 'Paul' })
+      await stored(1)
+      expect(await ask(paul.handle)).toMatchObject({ durable: false })
+      expect(await forwardNow(base.documentId)).toBe(true)
+      expect(overlayHead.doc()?.objects?.o1?.name).toBe('Paul')
+      expect(await ask(paul.handle)).toEqual({ documentId: base.documentId, durable: true })
+      // The next one is judged on its own.
+      const first = getHeads(paul.handle.doc()!)
+      paul.handle.change((doc) => { doc.objects.o2.name = 'Paul too' })
+      expect((await ask(paul.handle)).durable, 'not even received').toBe(false)
+      await stored(2)
+      expect((await ask(paul.handle)).durable, 'received, not forwarded').toBe(false)
+      expect((await ask(paul.handle, first)).durable, 'the document still owes a forward').toBe(false)
+      expect(await forwardNow(base.documentId)).toBe(true)
+      expect((await ask(paul.handle)).durable).toBe(true)
+    }, 40_000)
+
+    it('a diagram created in a frozen registry shard: the same', async () => {
+      const paul = await open<Shard>('paul-classic-tab', frozenRegistry.url)
+      forwardingOn = false
+      paul.handle.change((doc) => { doc.diagrams.mine = meta('mine') })
+      await stored(1)
+      expect((await ask(paul.handle)).durable, 'received, not forwarded').toBe(false)
+      expect(await forwardNow(frozenRegistry.documentId)).toBe(true)
+      await until('yes in the end', async () => (await ask(paul.handle)).durable, 20_000)
+      expect(Object.keys(head.doc()?.diagrams ?? {}), 'and it is in the head').toContain('mine')
+    }, 40_000)
+
+    it('refused, or past the bound: never yes, whatever was forwarded before', async () => {
+      const before = await record((doc) => { doc.objects.o1.name = 'before' })
+      expect(await forwardNow(base.documentId)).toBe(true)
+      expect((await ask(base, before.heads)).durable, 'control').toBe(true)
+      authorized = false
+      const reader = await open<ObjectDoc>('read-only-tab', base.url)
+      reader.handle.change((doc) => { doc.objects.o1.name = 'Not allowed' })
+      await until('refused', () => forwarderLog.some((line) => line.event === 'sync.baseline_fence.forward_refused'))
+      expect((await ask(reader.handle)).durable).toBe(false)
+      let writer = A.clone(before.written)
+      for (let index = 0; index <= FENCED_CHANGES_PER_DOCUMENT_CAP; index += 1) writer = A.change(writer, (doc) => { doc.objects.o1.name = `n${index}` })
+      expect(await recordFencedChanges(database.pool, base.documentId, decodeFencedChanges(getChanges(base.doc()!, writer)))).toMatchObject({ status: 'capacity' })
+      expect((await ask(base, getHeads(writer))).durable).toBe(false)
+    }, 60_000)
+
+    it('a kind the server does not forward: never yes', async () => {
+      const decisions = serverRepo.create<{ records: Record<string, string> }>({ records: {} })
+      await registerStaticReadModelDocuments(database.pool, WS, [{ documentId: decisions.documentId, kind: 'decision-record-base' }])
+      const written = A.change(A.clone(decisions.doc()!), (doc) => { doc.records.d1 = 'Paul' })
+      expect(await recordFencedChanges(database.pool, decisions.documentId, decodeFencedChanges(getChanges(decisions.doc()!, written))))
+        .toMatchObject({ status: 'not-forwardable' })
+      expect((await ask(decisions as DocHandle<unknown>, getHeads(written))).durable).toBe(false)
+    }, 30_000)
+
+    it('a change whose dependency is missing: no, even when an earlier build acknowledged it', async () => {
+      const one = A.change(A.clone(base.doc()!), (doc) => { doc.objects.o1.name = 'one' })
+      const two = A.change(A.clone(one), (doc) => { doc.objects.o2.name = 'two' })
+      await recordFencedChanges(database.pool, base.documentId, decodeFencedChanges(getChanges(one, two)))
+      expect(await fencedRows(), 'void-run guard: the later change alone').toBe(1)
+      await database.pool.query('UPDATE read_model_fenced_documents SET forwarded_revision = received_revision WHERE document_id = $1', [base.documentId])
+      expect((await ask(base, getHeads(two))).durable).toBe(false)
+    }, 30_000)
+
+    it('a field Marie had changed: the server kept hers, so Paul is not told his is saved; Marie deletes the object: nothing left to say', async () => {
+      overlayHead.change((doc) => { doc.objects.o1 = { id: 'o1', name: 'Marie' } })
+      const paul = await record((doc) => { doc.objects.o1.name = 'Paul, offline' })
+      expect(await forwardNow(base.documentId)).toBe(true)
+      expect(overlayHead.doc()?.objects?.o1?.name).toBe('Marie')
+      const answer = await ask(base, paul.heads)
+      expect(answer.durable).toBe(false)
+      expect(answer).not.toHaveProperty('deletionsLeftAside')
+      modelMeta.change((doc) => { doc.deletedObjectIds.push('o1') })
+      expect((await ask(base, paul.heads)).durable).toBe(true)
+    }, 30_000)
+
+    it('a deletion: named as left aside until ModelMeta lists it', async () => {
+      const paul = await record((doc) => { delete doc.objects.o2; doc.objects.o1.name = 'Paul' })
+      expect(await forwardNow(base.documentId)).toBe(true)
+      expect(await ask(base, paul.heads)).toMatchObject({ durable: false, deletionsLeftAside: ['o2'] })
+      modelMeta.change((doc) => { doc.deletedObjectIds.push('other') })
+      expect(await ask(base, paul.heads)).toMatchObject({ durable: false, deletionsLeftAside: ['o2'] })
+      modelMeta.change((doc) => { doc.deletedObjectIds.push('o2') })
+      expect(await ask(base, paul.heads)).toEqual({ documentId: base.documentId, durable: true })
+    }, 30_000)
+
+    it('a deletion ModelMeta holds in memory only: no while its save fails', async () => {
+      const paul = await record((doc) => { delete doc.objects.o2 })
+      expect(await forwardNow(base.documentId)).toBe(true)
+      modelMeta.change((doc) => { doc.deletedObjectIds.push('o2') })
+      const flush = vi.spyOn(serverRepo, 'flush').mockRejectedValue(new Error('storage refused (injected)'))
+      expect((await ask(base, paul.heads)).durable).toBe(false)
+      flush.mockRestore()
+      expect((await ask(base, paul.heads)).durable).toBe(true)
+    }, 30_000)
+
+    it('a baseline diagram deleted in a frozen registry shard is left aside too', async () => {
+      const written = A.change(A.clone(frozenRegistry.doc()!), (doc) => { delete doc.diagrams.base1 })
+      await recordFencedChanges(database.pool, frozenRegistry.documentId, decodeFencedChanges(getChanges(frozenRegistry.doc()!, written)))
+      expect(await forwardNow(frozenRegistry.documentId)).toBe(true)
+      expect(await ask(frozenRegistry as DocHandle<unknown>, getHeads(written))).toMatchObject({ durable: false, deletionsLeftAside: ['base1'] })
+      modelMeta.change((doc) => { doc.deletedDiagramIds.push('base1') })
+      expect((await ask(frozenRegistry as DocHandle<unknown>, getHeads(written))).durable).toBe(true)
+    }, 30_000)
+
+    it('a closed diagram renamed from the list: no while everyone reads the old name, and no composition holds it up', async () => {
+      const rename = async (edit: (doc: Shard) => void) => {
+        const written = A.change(A.clone(frozenRegistry.doc()!), edit)
+        await recordFencedChanges(database.pool, frozenRegistry.documentId, decodeFencedChanges(getChanges(frozenRegistry.doc()!, written)))
+        expect(await forwardNow(frozenRegistry.documentId)).toBe(true)
+        return getHeads(written)
+      }
+      const serve = (name: string) => database.pool.query(
+        `INSERT INTO ro_diagrams (landscape_id, version_id, id, data) VALUES ($1, $2, 'base1', $3::jsonb)
+         ON CONFLICT (landscape_id, version_id, id) DO UPDATE SET data = EXCLUDED.data`,
+        [WS.landscapeId, WS.versionId, JSON.stringify(meta('base1', name))])
+      const heads = await rename((doc) => { doc.diagrams.base1.name = 'Paul'; doc.diagrams.base1.objectIds.push('o1') })
+      expect(await ask(frozenRegistry as DocHandle<unknown>, heads), 'no row').toMatchObject({ durable: false, diagramsLeftAside: ['base1'] })
+      await serve('Diagram base1')
+      expect(await ask(frozenRegistry as DocHandle<unknown>, heads), 'the old name').toMatchObject({ durable: false, diagramsLeftAside: ['base1'] })
+      await serve('Paul')
+      expect((await ask(frozenRegistry as DocHandle<unknown>, heads)).durable).toBe(true)
+    }, 30_000)
+
+    it('the tab deletes what it had created and Marie has changed since: left aside, not saved; taken back, saved', async () => {
+      const created = await record((doc) => { doc.objects.mine = { id: 'mine', name: 'Paul' } })
+      expect(await forwardNow(base.documentId)).toBe(true)
+      overlayHead.change((doc) => { doc.objects.mine.name = 'Marie' })
+      const gone = await record((doc) => { delete doc.objects.mine }, created.written)
+      expect(await forwardNow(base.documentId)).toBe(true)
+      expect(overlayHead.doc()?.objects?.mine?.name, 'control: it stays for everyone').toBe('Marie')
+      expect(await ask(base, gone.heads)).toMatchObject({ durable: false, deletionsLeftAside: ['mine'] })
+      const back = await record((doc) => { doc.objects.mine = { id: 'mine', name: 'Marie' } }, gone.written)
+      expect(await forwardNow(base.documentId)).toBe(true)
+      expect((await ask(base, back.heads)).durable).toBe(true)
+    }, 30_000)
+
+    it('the change that made a deletion: held, stored apart, or never seen, whatever else is wrong in the document', async () => {
+      const everyones = A.change(A.clone(base.doc()!), (doc) => { delete doc.objects.o2 })
+      const early = getHeads(everyones)
+      serverRepo.handles[base.documentId].merge(serverRepo.import(A.save(everyones)) as never)
+      base.change((doc) => { doc.objects.o2 = { id: 'o2', name: 'Marie put it back' } })
+      expect(await ask(base, early), 'received by all, the object is there again').toEqual({ documentId: base.documentId, durable: true })
+      overlayHead.change((doc) => { doc.objects.o1 = { id: 'o1', name: 'Marie' } })
+      const edited = await record((doc) => { doc.objects.o1.name = 'Paul, offline' })
+      const late = await record((doc) => { delete doc.objects.o2 }, edited.written)
+      expect(await ask(base, late.heads), 'not forwarded yet').toMatchObject({ durable: false, storedApart: true })
+      expect(await forwardNow(base.documentId)).toBe(true)
+      const answer = await ask(base, late.heads)
+      expect(answer, 'beside an open conflict').toMatchObject({ durable: false, storedApart: true })
+      expect(answer, 'void-run guard: the list says nothing').not.toHaveProperty('deletionsLeftAside')
+      expect(await ask(base, early)).toMatchObject({ durable: true })
+      const unsent = A.change(A.clone(late.written), (doc) => { doc.objects.o1.name = 'never sent' })
+      expect(await ask(base, getHeads(unsent))).not.toHaveProperty('storedApart')
+    }, 30_000)
+
+    it('« missing » is not said of a write this version received', async () => {
+      const unsent = A.change(A.clone(base.doc()!), (doc) => { doc.objects.o1.name = 'never sent' })
+      const received = await record((doc) => { doc.objects.o1.name = 'received' })
+      expect(await ask(base, received.heads)).toEqual({ documentId: base.documentId, durable: false, storedApart: true })
+      expect(await ask(base, getHeads(unsent)), 'control').toEqual({ documentId: base.documentId, durable: false, missing: true })
+    }, 30_000)
+
+    it('the missing dependency reaches the document itself: judged again at the same revision', async () => {
+      const one = A.change(A.clone(base.doc()!), (doc) => { doc.objects.o1.name = 'one' })
+      const two = A.change(A.clone(one), (doc) => { doc.objects.o2.name = 'two' })
+      await recordFencedChanges(database.pool, base.documentId, decodeFencedChanges(getChanges(one, two)))
+      expect(await fencedRows(), 'void-run guard: the later change alone').toBe(1)
+      await database.pool.query('UPDATE read_model_fenced_documents SET forwarded_revision = received_revision WHERE document_id = $1', [base.documentId])
+      expect((await ask(base, getHeads(two))).durable, 'control').toBe(false)
+      base.update((doc) => A.merge(doc, one))
+      expect((await ask(base, getHeads(two))).durable).toBe(true)
+    }, 30_000)
+
+    it('a tab that also holds a head of the document itself: that head is not asked of the stored changes', async () => {
+      const paul = await record((doc) => { doc.objects.o1.name = 'Paul' })
+      base.change((doc) => { doc.objects.o2.name = 'before the promotion' })
+      expect(await forwardNow(base.documentId)).toBe(true)
+      const heads = getHeads(A.merge(A.clone(paul.written), base.doc()!))
+      expect(heads, 'void-run guard: two heads side by side').toHaveLength(2)
+      expect((await ask(base, heads)).durable).toBe(true)
+    }, 30_000)
+
+    it('a conflict somebody resolved holds nothing up', async () => {
+      overlayHead.change((doc) => { doc.objects.o1 = { id: 'o1', name: 'Marie' } })
+      const paul = await record((doc) => { doc.objects.o1.name = 'Paul, offline' })
+      expect(await forwardNow(base.documentId)).toBe(true)
+      expect((await ask(base, paul.heads)).durable, 'control').toBe(false)
+      const { rowCount } = await database.pool.query(
+        `UPDATE read_model_overlay_conflicts SET status = 'resolved', resolved_at = now() WHERE historical_document_id = $1`, [base.documentId])
+      expect(rowCount, 'void-run guard').toBe(1)
+      expect((await ask(base, paul.heads)).durable).toBe(true)
+    }, 30_000)
+
+    it('a diagram deleted and another renamed: both are named', async () => {
+      frozenRegistry.change((doc) => { doc.diagrams.base2 = meta('base2') })
+      const written = A.change(A.clone(frozenRegistry.doc()!), (doc) => { delete doc.diagrams.base1; doc.diagrams.base2.name = 'Paul' })
+      await recordFencedChanges(database.pool, frozenRegistry.documentId, decodeFencedChanges(getChanges(frozenRegistry.doc()!, written)))
+      expect(await forwardNow(frozenRegistry.documentId)).toBe(true)
+      expect(await ask(frozenRegistry as DocHandle<unknown>, getHeads(written)))
+        .toMatchObject({ durable: false, deletionsLeftAside: ['base1'], diagramsLeftAside: ['base2'] })
+    }, 30_000)
+
+    it('a document of a past epoch is never judged here: its own forward answers for it', async () => {
+      const paul = await record((doc) => { doc.objects.o1.name = 'Paul' })
+      expect(await forwardNow(base.documentId)).toBe(true)
+      expect((await ask(base, paul.heads)).durable, 'control').toBe(true)
+      await database.pool.query(
+        `INSERT INTO read_model_model_epoch_docs (document_id, landscape_id, version_id, created_epoch, role, superseded_epoch)
+         VALUES ($1, $2, $3, 0, $4, 1)`, [base.documentId, WS.landscapeId, WS.versionId, MODEL_EPOCH_DOC_ROLES[0]])
+      try {
+        expect(await ask(base, paul.heads)).toEqual({ documentId: base.documentId, durable: false, forwarded: false })
+      } finally {
+        await database.pool.query('DELETE FROM read_model_model_epoch_docs WHERE document_id = $1', [base.documentId])
+      }
+    }, 30_000)
+
+    it('two ModelMeta listed, or the document no longer listed, or a failed read: no', async () => {
+      const paul = await record((doc) => { delete doc.objects.o2 })
+      expect(await forwardNow(base.documentId)).toBe(true)
+      modelMeta.change((doc) => { doc.deletedObjectIds.push('o2') })
+      expect((await ask(base, paul.heads)).durable, 'control').toBe(true)
+      const other = serverRepo.create<Record<string, unknown>>({ deletedObjectIds: ['o2'] })
+      await registerStaticReadModelDocuments(database.pool, WS, [{ documentId: other.documentId, kind: 'model-meta' }])
+      expect((await ask(base, paul.heads)).durable).toBe(false)
+      await database.pool.query('DELETE FROM read_model_static_documents WHERE document_id = $1', [other.documentId])
+      expect((await ask(base, paul.heads)).durable, 'control').toBe(true)
+      // Not judged: neither « safe » nor « missing », which lets a repoint write over it.
+      const unsent = getHeads(A.change(A.clone(base.doc()!), (doc) => { doc.objects.o1.name = 'never sent' }))
+      expect(await ask(base, unsent), 'control').toHaveProperty('missing', true)
+      const notJudged = { documentId: base.documentId, durable: false }
+      for (const failing of ['SELECT document_id FROM read_model_fenced_documents', 'in_conflict']) {
+        const query = vi.spyOn(database.pool, 'query') as unknown as { mockImplementation(run: (...args: unknown[]) => unknown): void; mockRestore(): void }
+        const real = Object.getPrototypeOf(database.pool).query as (...args: unknown[]) => unknown
+        let failed = 0
+        query.mockImplementation((...args) => {
+          if (typeof args[0] === 'string' && args[0].includes(failing)) { failed += 1; return Promise.reject(new Error('read refused (injected)')) }
+          return real.apply(database.pool, args)
+        })
+        try {
+          expect([await ask(base, paul.heads), await ask(base, unsent)], failing).toEqual([notJudged, notJudged])
+          expect(failed, 'void-run guard').toBeGreaterThan(1)
+        } finally { query.mockRestore() }
+      }
+      await database.pool.query('DELETE FROM read_model_static_documents WHERE document_id = $1', [base.documentId])
+      expect((await ask(base, paul.heads)).durable).toBe(false)
+    }, 40_000)
+  })
 })

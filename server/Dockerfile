@@ -1,5 +1,5 @@
 # --- Build stage: install all deps (incl. dev) and compile TypeScript ---
-FROM node:22-alpine AS build
+FROM node:22-alpine3.24 AS build
 
 WORKDIR /app
 
@@ -11,7 +11,12 @@ COPY src ./src
 RUN npm run build
 
 # --- Runtime stage: production deps only + compiled output ---
-FROM node:22-alpine AS runtime
+# The Alpine release is written out because the drill stage below takes its
+# PostgreSQL client from it, and each release keeps only some majors: 3.24 has
+# postgresql16-client, 3.25 does not (2026-12-28). `node:22-alpine` moved to 3.25
+# by itself, and the drill image no longer built. Before changing it, build
+# `--target drill`.
+FROM node:22-alpine3.24 AS runtime
 
 WORKDIR /app
 

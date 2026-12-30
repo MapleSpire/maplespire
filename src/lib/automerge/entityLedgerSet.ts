@@ -165,9 +165,9 @@ export class LedgerSet implements LedgerHost {
     return this.revisionOf(ledger)
   }
 
-  remove(kind: LedgerKind, id: string, seen: Fields | undefined): number {
+  remove(kind: LedgerKind, id: string, seen: Fields | undefined, goesWith?: string[]): number {
     const ledger = this.open(kind, id)
-    ledger.remove(seen ?? ledger.deletion()?.seen ?? this.lastKnown(ledger))
+    ledger.remove(seen ?? ledger.deletion()?.seen ?? this.lastKnown(ledger), goesWith?.length ? { goesWith } : {})
     return this.revisionOf(ledger)
   }
 
@@ -370,7 +370,7 @@ export class LedgerSet implements LedgerHost {
     let version = String(here)
     for (const record of ledger.records()) {
       version += `|${record.op},${record.origin},${record.revision},${record.op === 'upsert' ? Object.keys(record.offered).length : 0}`
-      for (const out of record.outs) version += `;${out.workspace},${out.state},${out.heldBy},${out.reaped},${out.erased},${out.batch}`
+      for (const out of record.outs) version += `;${out.workspace},${out.state},${out.heldBy},${out.reaped},${out.erased},${out.batch},${out.wroteAt}`
     }
     const known = this.folded.get(ledger)
     if (known?.version === version) return known.value

@@ -1,0 +1,21 @@
+{
+  "newVersion": {
+    "news": "Uma nova versão está disponível. Recarregue a página.",
+    "reload": "Recarregar",
+    "later": "Mais tarde",
+    "saving": "Salvando alterações…",
+    "unreachable": "O servidor não pode ser alcançado, então a página não pôde ser aberta novamente. Mantenha esta aba aberta e recarregue quando a conexão for restabelecida.",
+    "retry": "Tentar novamente",
+    "working": "Uma ação ainda está em execução (importação, criação ou renomeação). Recarregar pode interrompê-la.",
+    "text": "O texto “{{text}}” pode não ter sido salvo. Você pode perdê-lo se recarregar a página.",
+    "backToText": "Voltar ao texto",
+    "unsaved_one": "O servidor ainda não confirmou {{count}} alteração.",
+    "unsaved_other": "O servidor ainda não confirmou {{count}} alterações.",
+    "unsavedNamed_one": "O servidor ainda não confirmou {{count}} alteração: {{names}}.",
+    "unsavedNamed_other": "O servidor ainda não confirmou {{count}} alterações, entre elas: {{names}}.",
+    "unsavedUnknown": "O servidor ainda não confirmou suas últimas alterações.",
+    "refused": "O servidor recusou uma ação sua. Ela não foi salva.",
+    "wait": "Aguarde",
+    "reloadAnyway": "Recarregar mesmo assim"
+  }
+}

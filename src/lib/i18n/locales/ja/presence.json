@@ -1,0 +1,9 @@
+{
+  "presence": {
+    "connectedUsers": "接続中のユーザー数",
+    "connectedUsersWithCount": "{{count}} 人のユーザーが接続中",
+    "connectedUsersWithCount_other": "{{count}} 人のユーザーが接続中です",
+    "you": "自分",
+    "online": "オンライン状態です"
+  }
+}

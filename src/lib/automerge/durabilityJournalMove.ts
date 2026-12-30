@@ -27,6 +27,21 @@ import { PLACEMENT_INTENT_JOURNAL_LAYOUT, PLACEMENT_INTENT_LEGACY_KEY } from './
 export const DURABLE_HEAD_LEDGER_KEY = 'pending-durable-heads:v1'
 /** the owed DiagramDoc edits (`bridge.ts`). */
 export const OWED_DIAGRAM_DOC_EDITS_KEY = 'owed-diagram-doc-edits:v1'
+/** when the user last named, in a tab whose registry was fenced, a
+ * diagram of it: the reloaded page then leaves the fenced document's older name. */
+export const FENCED_REGISTRY_DECISIONS_KEY = 'fenced-registry-decisions'
+/** Diagram id, then field: when. */
+export type RegistryDecisions = Record<string, Record<string, number>>
+
+export function mergeRegistryDecisions(one: RegistryDecisions | undefined, other: RegistryDecisions): RegistryDecisions {
+  const merged: RegistryDecisions = { ...one }
+  for (const [id, fields] of Object.entries(other)) {
+    const held = { ...merged[id] }
+    for (const [field, at] of Object.entries(fields)) held[field] = Math.max(held[field] ?? 0, at)
+    merged[id] = held
+  }
+  return merged
+}
 /** Pre-flag pass 8: the overlay rescues (`bridge.ts`). */
 export const OVERLAY_RESCUES_KEY = 'overlay-clear-rescues:v1'
 
@@ -266,6 +281,8 @@ export async function moveDurabilityJournals(input: {
   if (aliasKey !== undefined) return report
   await moveSingleKey(from, to, OWED_DIAGRAM_DOC_EDITS_KEY,
     (target, source) => mergeStoredOwedEdits(target, mergeStoredOwedEdits(source, {}, []), []), isEmptyRecord, {}, moved)
+  await moveSingleKey(from, to, FENCED_REGISTRY_DECISIONS_KEY,
+    (target, source) => mergeRegistryDecisions(target as RegistryDecisions | undefined, source as RegistryDecisions), isEmptyRecord, {}, moved)
   await moveSingleKey(from, to, OVERLAY_RESCUES_KEY,
     (target, source) => mergeStoredRescues(target, mergeStoredRescues(source, [], []), []), isEmptyArray, [], moved)
   return report

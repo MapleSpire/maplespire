@@ -87,6 +87,7 @@
         "modelObject": "Model object",
         "orientation": "Orientation",
         "portrait": "Portrait",
+        "landscapeOrientation": "Landscape",
         "diagramImage": "Diagram image",
         "none": "None",
         "include": "Include",

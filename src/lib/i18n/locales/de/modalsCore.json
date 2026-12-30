@@ -1,0 +1,180 @@
+{
+  "modalsCore": {
+    "import": {
+      "sources": {
+        "structurizr": {
+          "description": "Fügen Sie einen Structurizr-DSL-Arbeitsbereich mit C4-Modell und Ansichten ein.",
+          "hint": "Unterstützt werden das Modell sowie die Ansichten für Systemlandschaft, Kontext, Container und Komponenten. Dynamische Ansichten werden als Abläufe importiert. Deployment- und Stilblöcke werden ignoriert. Siehe docs.structurizr.com/dsl."
+        },
+        "structurizr-json": {
+          "description": "Fügen Sie einen Structurizr-JSON-Export mit Modell, Ansichten und Layout ein oder laden Sie die Datei hoch.",
+          "hint": "Positionen, Gruppen und Deployment-Grenzen bleiben erhalten. Dynamische Ansichten werden als Abläufe importiert. Ansichten ohne Koordinaten erhalten automatisch ein Layout. Wählen Sie in Structurizr „Workspace → JSON“ oder verwenden Sie die Datei workspace.json aus der CLI."
+        },
+        "json": {
+          "label": "JSON-Modell",
+          "description": "Fügen Sie eine über „Teilen → Exportieren → JSON“ aus MapleSpire exportierte Datei ein oder laden Sie sie hoch.",
+          "hint": "Wählen Sie diese Systemlandschaft, eine neue oder einen Entwurf zur Prüfung. Objekte mit bereits vorhandener ID werden mit unveränderten Eigenschaften wiederverwendet."
+        }
+      },
+      "title": "Diagramme importieren",
+      "close": "Schließen",
+      "sourceLabel": "Importquelle",
+      "soonBadge": "Demnächst",
+      "pasteLabel": "Inhalt von {{label}} einfügen",
+      "uploadFile": "Datei hochladen",
+      "loadSample": "Beispiel laden",
+      "hintDiagramsNoneCreated": "Es konnten keine Diagramme aus dieser Eingabe erstellt werden. Nichts wird erstellt – stellen Sie sicher, dass der Arbeitsbereich Software-Systeme sowie strukturelle Ansichten definiert.",
+      "diagramsToCreate": "Zu erstellende Diagramme",
+      "notes": "Anmerkungen",
+      "targetLabel": "Importieren in",
+      "target": {
+        "current": {
+          "label": "Aktuelle Systemlandschaft",
+          "descReadOnly": "Nur zum Ansehen – diese Systemlandschaft kann nicht bearbeitet werden",
+          "desc": "Hier können neue Diagramme und Entitäten hinzugefügt werden"
+        },
+        "new": {
+          "label": "Neue Systemlandschaft",
+          "desc": "Erstellt eine Systemlandschaft und importiert den Inhalt"
+        },
+        "draft": {
+          "label": "Entwurf zur Prüfung",
+          "desc": "Import in einen Entwurf, den Sie nach der Prüfung zusammenführen oder verwerfen können"
+        }
+      },
+      "mergePreviewSummary": "Neu anzulegen → Objekte: <total>{{objects}}</total> · Verbindungen: <total>{{connections}}</total> · Diagramme: <total>{{diagrams}}</total>",
+      "mergePreviewReuseNote": "Wiederverwendete Objekte: {{count}}. Ihre Eigenschaften bleiben unverändert.",
+      "newLandscapeNameLabel": "Name der Systemlandschaft",
+      "newLandscapeNamePlaceholder": "Importierte Systemlandschaft",
+      "draftLandscapeLabel": "Systemlandschaft",
+      "draftNameLabel": "Name des Entwurfs",
+      "draftNamePlaceholder": "Import prüfen",
+      "draftHint": "Die Daten werden in einen Entwurf der ausgewählten Systemlandschaft importiert. Prüfen Sie alle Änderungen unter „Entwürfe“. Anschließend können Sie den Entwurf zusammenführen oder verwerfen.",
+      "cancel": "Abbrechen",
+      "parsing": "Parsing…",
+      "parseAndPreview": "Analysieren und Vorschau anzeigen",
+      "importing": "Importieren…",
+      "createLandscapeAndImport": "Systemlandschaft erstellen und importieren",
+      "createDraftAndImport": "Entwurf erstellen und importieren",
+      "importIntoLandscape": "In diese Systemlandschaft importieren",
+      "generateDiagrams_one": "{{count}} Diagramm generieren",
+      "generateDiagrams_other": "{{count}} Diagramme generieren",
+      "parsedSummary": "Objekte: <total>{{objects}}</total> · Verbindungen: <total>{{connections}}</total> · Gruppen: <total>{{groups}}</total> · Diagramme: <total>{{diagrams}}</total> <levels>(L1 {{level1}} · L2 {{level2}} · L3 {{level3}})</levels>",
+      "importedLandscapeName": "Import „{{name}}“",
+      "errors": {
+        "workspaceLoadFailed": "Der Arbeitsbereich konnte nicht geladen werden: {{message}}",
+        "workspaceLoadFailedGeneric": "Der Arbeitsbereich konnte nicht geladen werden.",
+        "workspaceLoadTimeout": "Das Laden des Arbeitsbereichs ist über die Zeit hinausgegangen – versuchen Sie es erneut.",
+        "draftCreateFailed": "Der Entwurf konnte nicht erstellt werden."
+      },
+      "typeBadge": {
+        "context": "L1 · Kontext",
+        "container": "L2 · Container",
+        "component": "L3 · Komponente"
+      },
+      "mintShortfall": "{{count}} der importierten Elemente konnten keine Synchronisierungs-ID reservieren und wurden daher mit einer vorübergehenden ID erstellt. Sie sind vorhanden – lassen Sie diesen Tab einige Sekunden offen und laden Sie die Seite neu, falls eines der Elemente danach fehlt.",
+      "server": {
+        "bannerTitle": "Importieren",
+        "phase": {
+          "queued": "Warten auf Start…",
+          "parsing": "DSL lesen…",
+          "layout": "Diagramme layouten",
+          "writing": "Modell schreiben",
+          "projecting": "Für die Ansichten indizieren",
+          "done": "Fertig"
+        },
+        "count": "{{done}} / {{total}}",
+        "applied": "Importiert – {{count}} Diagramme",
+        "appliedIndexing": "Importiert – die Indizierung wird abgeschlossen",
+        "failed": "Der Import ist fehlgeschlagen.",
+        "layoutFallbacks": "{{count}} Diagramm(e) haben das Ersatzlayout verwendet.",
+        "closeHint": "Der Import läuft auf dem Server: Sie können dieses Fenster schließen; der Fortschritt bleibt im Banner erhalten.",
+        "alreadyRunning": "In diesem Arbeitsbereich läuft bereits ein Import. Warten Sie auf dessen Abschluss, bevor Sie einen weiteren starten – der Fortschritt ist unten angezeigt. Es wurde nichts Neues gestartet.",
+        "waitOver": "Der Import, auf den Sie gewartet haben, ist abgeschlossen. Ihr eingefügter Inhalt befindet sich weiterhin hier: Sie können ihn jetzt importieren.",
+        "versionNotActive": "Diese Version kann derzeit keine Importe verarbeiten: Die Kopie wird noch vorbereitet oder die Kopie ist fehlgeschlagen. Nichts wurde gestartet.",
+        "queueOff": "Der Server führt derzeit keine Importe aus.",
+        "importLocally": "Stattdessen in diesem Tab importieren",
+        "startFailed": "Der Import konnte nicht gestartet werden: {{message}}",
+        "offline": "Der Server ist nicht erreichbar, daher wurde der Import nicht gesendet. Versuchen Sie es erneut, sobald Sie wieder online sind.",
+        "unresolved": "Die Version dieses Arbeitsbereichs ist noch nicht bekannt. Warten Sie auf das Ende des Ladevorgangs und versuchen Sie es erneut."
+      }
+    },
+    "settings": {
+      "title": "Einstellungen",
+      "closeAria": "Einstellungen schließen",
+      "appearance": {
+        "title": "Darstellung",
+        "statusSystem": "System · {{resolved}}",
+        "dark": "Dunkel",
+        "light": "Hell",
+        "darkNow": "Jetzt Dunkel",
+        "lightNow": "Jetzt Hell",
+        "systemHint": "Ihrem Betriebssystem anpassen · {{resolvedHint}}",
+        "footnote": "Thematisierte Diagramme wechseln automatisch in ihre passende helle oder dunkle Variante, um auf dem Canvas lesbar zu bleiben.",
+        "options": {
+          "light": {
+            "label": "Hell",
+            "description": "Hell und klar"
+          },
+          "dark": {
+            "label": "Dunkel",
+            "description": "Augenschonend"
+          },
+          "system": {
+            "label": "System",
+            "description": "Ihrem Betriebssystem anpassen"
+          }
+        }
+      },
+      "diagrams": {
+        "title": "Diagramme",
+        "body": "Die Einstellungen für Verbindungsanimationen sind nun pro Diagramm konfigurierbar. Öffnen Sie das Panel „Diagrammeinstellungen“ in der rechten Seitenleiste, um die Animationen des aktuellen Diagramms anzupassen."
+      },
+      "offline": {
+        "title": "Offline-Verfügbarkeit",
+        "versionTitle": "Diese Landschafts-Version",
+        "description": "Bewahren Sie das vollständige indexierte Modell in diesem Browser auf. Downloads sind paginiert, können abgebrochen werden und enthalten niemals eine andere Organisation oder Version.",
+        "states": {
+          "complete": "Offline verfügbar",
+          "partial": "Nur aktuelle Elemente",
+          "onlineOnly": "Nur online",
+          "downloading": "Wird heruntergeladen",
+          "paused": "Download pausiert",
+          "interrupted": "Wiederaufnahme möglich",
+          "quotaBlocked": "Pausiert – Speicher voll",
+          "failed": "Download benötigt Aufmerksamkeit"
+        },
+        "cachedSize": "{{size}} im Cache · {{objects}} Objekte · {{connections}} Verbindungen",
+        "makeAvailable": "Offline verfügbar machen",
+        "refresh": "Offline-Kopie aktualisieren",
+        "pause": "Pausieren",
+        "resume": "Download fortsetzen",
+        "abandon": "Download aufgeben",
+        "remove": "Offline-Kopie entfernen",
+        "persistenceWarning": "Der Browser hat keinen dauerhaften Speicher zugestanden. Diese Kopie funktioniert offline, kann aber bei Speicherdruck durch den Browser entfernt werden.",
+        "statusFailed": "Der Offline-Zustand dieses Browsers konnte nicht gelesen werden.",
+        "downloadFailed": "Die Offline-Kopie konnte nicht heruntergeladen werden.",
+        "discardFailed": "Der unvollständige Offline-Download konnte nicht abgebrochen werden.",
+        "removeFailed": "Die Offline-Kopie konnte nicht entfernt werden.",
+        "cancelled": "Der Download wurde an der letzten stabilen Seite unterbrochen.",
+        "busyElsewhere": "Eine weitere Registerkarte lädt bereits diese Version.",
+        "outdatedCopy": "Diese Kopie entspricht nicht mehr den Serverdaten. Sie bleibt verfügbar, bis sie ersetzt wird.",
+        "quotaPaused": "Die letzte vollständige Kopie ist noch verfügbar. Bitte freieren Sie Speicherplatz im Browser, um dann von der letzten stabilen Seite fortzufahren.",
+        "insufficientStorage": "Dieser Browser kann die vollständige Version nicht sicher speichern. Erforderlich: {{required}}; verfügbare Puffergröße: {{available}}.",
+        "phases": {
+          "preparing": "Quota prüfen und vorbereiten",
+          "objects": "Objekte und Suchindex cachen",
+          "connections": "Verbindungen cachen",
+          "diagrams": "Diagrammkompositionen cachen",
+          "verifying": "Konsistenz der Projektionen prüfen",
+          "complete": "Offline-Kopie bereit"
+        }
+      },
+      "ai": {
+        "title": "KI-Assistent",
+        "loadFailed": "Der Server konnte nicht erreicht werden, um die KI-Einstellungen zu laden.",
+        "loading": "Wird geladen…"
+      }
+    }
+  }
+}

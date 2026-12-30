@@ -40,7 +40,8 @@ const mocks = vi.hoisted(() => ({
   listeners: new Set<(state: { diagrams: Array<{ id: string }> }) => void>(),
 }))
 
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...await importOriginal<typeof import('react-i18next')>(),
   useTranslation: () => ({
     t: (key: string, values?: Record<string, unknown>) => (values ? `${key}:${JSON.stringify(values)}` : key),
   }),
@@ -160,6 +161,15 @@ describe('ImportModal — the DSL is imported by the server', () => {
   })
   afterEach(cleanup)
 
+  it('keeps source code left-to-right inside an Arabic dialog', () => {
+    render(<div dir="rtl" lang="ar"><ImportModal open onClose={vi.fn()} /></div>)
+    const source = screen.getByTestId('import-textarea')
+    expect(source.getAttribute('dir')).toBe('ltr')
+    const dsl = 'workspace "الطلبات" {\n  model { a -> b "تأكيد" }\n}'
+    fireEvent.change(source, { target: { value: dsl } })
+    expect((source as HTMLTextAreaElement).value).toBe(dsl)
+  })
+
   it('POSTs the source to the CONCRETE version, writes nothing locally, shows the server’s progress', async () => {
     mocks.start.mockResolvedValue({ kind: 'started', job: job() })
     await generate()
@@ -183,10 +193,29 @@ describe('ImportModal — the DSL is imported by the server', () => {
     act(() => {
       mocks.diagrams = [{ id: 'd-entry' }]
       for (const listener of [...mocks.listeners]) listener({ diagrams: mocks.diagrams })
+      // The bridge ignores local navigation inside its remote store update.
+      expect(mocks.setCurrentDiagram).not.toHaveBeenCalled()
     })
     await waitFor(() => { expect(onClose).toHaveBeenCalledTimes(1) })
+    expect(mocks.setCurrentDiagram).toHaveBeenCalledTimes(1)
     expect(mocks.setCurrentDiagram).toHaveBeenCalledWith('d-entry')
     expect(mocks.importModel).not.toHaveBeenCalled()
+  })
+
+  it('cancels the pending navigation if the modal closes during the sync notification', async () => {
+    mocks.start.mockResolvedValue({ kind: 'started', job: job() })
+    const onClose = await generate()
+    await waitFor(() => { expect(screen.getByTestId('server-import-progress')).toBeTruthy() })
+    act(() => {
+      useServerImportStore.setState({ job: job({ state: 'applied', phase: 'done', outcome: { entryDiagramId: 'd-entry', counts: { diagrams: 1 } } }) })
+    })
+    expect(mocks.listeners.size).toBe(1)
+    mocks.diagrams = [{ id: 'd-entry' }]
+    for (const listener of [...mocks.listeners]) listener({ diagrams: mocks.diagrams })
+    cleanup()
+    await Promise.resolve()
+    expect(mocks.setCurrentDiagram).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
   })
 
   it('a draft: the server refuses, the local import runs', async () => {

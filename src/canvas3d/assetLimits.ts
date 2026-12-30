@@ -36,7 +36,7 @@ export function dataUriBytes(uri: string): number {
   const comma = uri.indexOf(',')
   if (comma < 0) return uri.length
   const payload = uri.length - comma - 1
-  return uri.includes(';base64') ? Math.floor((payload * 3) / 4) : payload
+  return uri.slice(0, comma).includes(';base64') ? Math.floor((payload * 3) / 4) : payload
 }
 
 /**
@@ -47,13 +47,16 @@ export function validateAssetManifest(assets: Record<string, ThemeAssetDecl> | u
   ok: boolean
   reason?: string
 } {
-  if (!assets) return { ok: true }
+  if (assets === undefined) return { ok: true }
+  if (!assets || typeof assets !== 'object' || Array.isArray(assets)) return { ok: false, reason: 'invalid asset manifest' }
   let total = 0
   for (const [id, a] of Object.entries(assets)) {
     if (!/^[\w.-]{1,64}$/.test(id)) return { ok: false, reason: `asset id "${id}" is invalid` }
     if (!a || (a.kind !== 'gltf' && a.kind !== 'texture')) return { ok: false, reason: `asset "${id}" has an unknown kind` }
     if (typeof a.dataUri !== 'string' || !a.dataUri.startsWith('data:'))
       return { ok: false, reason: `asset "${id}" must be an embedded data URI` }
+    const comma = a.dataUri.indexOf(',')
+    if (comma < 5 || comma === a.dataUri.length - 1) return { ok: false, reason: `asset "${id}" has no data` }
     const bytes = dataUriBytes(a.dataUri)
     if (bytes > ASSET_LIMITS.perAssetBytes)
       return { ok: false, reason: `asset "${id}" exceeds ${ASSET_LIMITS.perAssetBytes / 1024} KB` }

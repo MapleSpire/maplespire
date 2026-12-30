@@ -1692,9 +1692,11 @@ describe('registry shards appended after boot', () => {
     // A SHARD is what makes this reachable. Every diagram-document path is already immune after `stop()`:
     // `attachDiagramDoc` is passed `documentRetries.signal`, which the teardown
     // aborts, so the failure classifies as `aborted` and returns without
-    // degrading. Control documents are resolved with no signal at all, so an
-    // in-flight meta pass can still reach `degradeShard` after the projector is
-    // gone. That is the path with no other guard on it.
+    // degrading. A stop ends the LOOKUP of a new shard the same way,
+    // but not the initial apply of one already found: a failed write there
+    // still reaches `degradeShard` after the projector is gone. That is the
+    // path with no other guard on it, so the stop runs while the shard's own
+    // rows are being written.
     const docs = workspaceDocs({
       d1: { id: 'd1', name: 'One', objectIds: [], docUrl: 'automerge:d1doc' },
     })
@@ -1722,7 +1724,8 @@ describe('registry shards appended after boot', () => {
         objectShardUrls: ['automerge:obj-late'], connectionShardUrls: [], groups: {},
       })
       store.failWhen(/INSERT INTO ro_objects/)
-      store.holdWhen(/INSERT INTO read_model_projection_state/)
+      store.holdWhen(/INSERT INTO ro_objects/)
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
       repo.emitChange('automerge:meta')
       await vi.waitFor(() => { expect(store.held()).toBe(true) }, { timeout: 5_000 })
 
@@ -1733,8 +1736,11 @@ describe('registry shards appended after boot', () => {
       // POSITIVE first: this test is otherwise pure absence and would pass just
       // as happily if the shard apply were never attempted at all — if the SQL
       // this keys on is renamed, or the meta replacement stops producing a new
-      // shard url. Then the absence assertion means something.
+      // shard url. Then the absence assertion means something. The log line is
+      // the one next to `degradeShard`: the failure did get that far.
       expect(store.matching(/INSERT INTO ro_objects/).length).toBeGreaterThan(0)
+      expect(errors.mock.calls.map(([line]) => line)).toContain('[read-model] new object shard initial apply failed')
+      errors.mockRestore()
       expect(store.matching(MARK_DEGRADED).length).toBe(0)
     } finally {
       store.failWhen(null)
@@ -4027,8 +4033,8 @@ describe('resolveHandleWithRetry — the release guard', () => {
 
 /** A residency whose eviction can be driven from a test.
  *
- * Only three members are reached from the projector — `acquire`,
- * `releaseOwner`, `onBeforeEvict` — and `evict` here fires the listeners
+ * It carries every member the projector reaches; those of a lookup do
+ * nothing here beyond making the call. `evict` here fires the listeners
  * WITHOUT removing the handle from the repo, which is the state the resident
  * sweep exists for: the document was dropped and has come straight back, so a
  * ready handle is sitting there with no watcher on it. */
@@ -4038,6 +4044,10 @@ function fakeResidency() {
     leases: {
       acquire: () => {},
       releaseOwner: () => {},
+      lookingUp: <T>(_owner: string, call: () => T) => call(),
+      keepFound: () => {},
+      unloadFound: () => {},
+      unloadCreated: () => {},
       onBeforeEvict: (fn: (documentId: string, handle?: unknown) => void) => {
         listeners.add(fn)
         return () => { listeners.delete(fn) }

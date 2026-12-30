@@ -1,0 +1,125 @@
+{
+  "dataViewsB": {
+    "table": {
+      "headers": {
+        "objectName": "对象名称",
+        "apps": "应用",
+        "stores": "存储",
+        "components": "组件",
+        "connections": "连接",
+        "inDiagrams": "架构图中",
+        "domain": "领域"
+      },
+      "inlineAdd": {
+        "app": "应用",
+        "store": "数据存储",
+        "component": "组件"
+      },
+      "rowMenu": {
+        "duplicate": "创建副本",
+        "add": {
+          "app": "添加应用",
+          "store": "添加存储",
+          "component": "添加组件"
+        }
+      },
+      "dropHint": "拖放到兼容对象上",
+      "rootDropHint": "拖放至此以移至根节点",
+      "externalUsage_one": "在 {{count}} 张架构图的 {{external}} 部分中查看外部内容",
+      "externalUsage_other": "外部内容位于 {{count}} 张架构图的 {{external}} 部分",
+      "externalUsageHint": "默认范围：{{scope}}。每张架构图独立解析范围：优先使用其覆盖范围，其次是 C4 边界（架构图焦点之外视为外部），最后是此默认范围。"
+    },
+    "view": {
+      "searchPlaceholder": "搜索对象",
+      "addObject": "添加对象",
+      "types": {
+        "actor": "参与者",
+        "system": "系统",
+        "app": "应用",
+        "store": "数据存储",
+        "component": "组件",
+        "group": "组"
+      },
+      "filters": {
+        "type": "类型",
+        "scope": "默认范围",
+        "scopeOnDiagrams": "架构图范围",
+        "externalOnSomeDiagram": "部分架构图外部范围",
+        "status": "状态",
+        "tags": "标签",
+        "technology": "技术",
+        "teams": "团队",
+        "catalogOffline": "离线目录",
+        "noTechnologies": "没有可用的技术可供选择",
+        "domain": "领域",
+        "clearAll": "清除所有筛选条件"
+      },
+      "scope": {
+        "internal": "内部",
+        "external": "外部"
+      },
+      "status": {
+        "live": "运行中",
+        "draft": "草稿",
+        "down": "不可用",
+        "unstable": "不稳定"
+      },
+      "addMenu": {
+        "title": "添加到模型"
+      },
+      "footer": {
+        "totalObjects": "对象总数",
+        "groups": "组"
+      }
+    },
+    "diagrams": {
+      "searchPlaceholder": "搜索架构图",
+      "newDiagram": "新建架构图",
+      "loading": "正在加载…",
+      "loadMore": "加载更多",
+      "loadFailed": "无法加载架构图",
+      "partialOffline": "部分列表——离线。仅显示此设备上可用的架构图。",
+      "empty": "未找到相关架构图",
+      "copySuffix": "{{name}}（复制）",
+      "duplicateFailed": "无法复制“{{name}}”——其形状位置在此处不可用。请先打开它一次，然后再尝试。",
+      "levels": {
+        "level1": "第 1 级",
+        "level2": "第 2 级",
+        "level3": "第 3 级"
+      },
+      "filters": {
+        "c4Level": "C4 级别",
+        "domain": "领域"
+      },
+      "createMenu": {
+        "blankTitle": "空白架构图",
+        "blankSubtitle": "从空白画布开始",
+        "importTitle": "导入架构图…",
+        "importSubtitle": "来自 Structurizr DSL 等"
+      },
+      "rightPanel": {
+        "title": "架构图",
+        "c4TypeDiagram": "C4 · {{type}} 架构图",
+        "level": "级别",
+        "objects": "对象",
+        "connections": "连接",
+        "domain": "领域",
+        "openInEditor": "在编辑器中打开"
+      },
+      "footer": {
+        "diagrams": "架构图"
+      },
+      "card": {
+        "objectCount": "{{count}} 个对象",
+        "objectCount_other": "{{count}} 个对象",
+        "menu": {
+          "label": "{{name}} 的操作",
+          "openDiagram": "打开架构图",
+          "rename": "重命名",
+          "duplicate": "创建副本",
+          "duplicating": "复制中…"
+        }
+      }
+    }
+  }
+}

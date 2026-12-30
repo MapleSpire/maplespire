@@ -382,6 +382,11 @@ export async function ensureReadModelSchema(db: Queryable): Promise<void> {
 
   await db.query(`ALTER TABLE read_model_static_workspaces
     ADD COLUMN IF NOT EXISTS base_version_id TEXT`)
+  // the version of each overlay's recorded snapshot when the workspace
+  // was marked (`recordOverlaySnapshotsAtMark`). Kept with the mark, so that a
+  // repair finishing an interrupted promotion knows them too.
+  await db.query(`ALTER TABLE read_model_static_workspaces
+    ADD COLUMN IF NOT EXISTS overlay_snapshots_at_mark JSONB`)
 
   // the LAST static cold build of each summary workspace
   // (`staticColdBuild.ts`) — current state, not history, like

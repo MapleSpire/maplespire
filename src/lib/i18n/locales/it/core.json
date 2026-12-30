@@ -1,0 +1,55 @@
+{
+  "common": {
+    "cancel": "Annulla",
+    "confirm": "Conferma",
+    "back": "Indietro",
+    "save": "Salva",
+    "close": "Chiudi",
+    "delete": "Elimina",
+    "loading": "Caricamento…",
+    "technologyFilter": {
+      "searchLabel": "Cerca nel catalogo tecnologie",
+      "searchPlaceholder": "Cerca tecnologie",
+      "selected": "Selezionate",
+      "catalogOffline": "Cache catalogo offline",
+      "noOrganization": "Seleziona un'organizzazione per filtrare le tecnologie",
+      "loading": "Caricamento tecnologie…",
+      "unavailable": "Catalogo tecnologie non disponibile",
+      "noResults": "Nessuna tecnologia selezionabile trovata",
+      "shortQuery": "Inserisci almeno 3 caratteri o premi Invio per cercare un nome breve",
+      "resultsLimited": "Vengono mostrati i primi {{count}} risultati. Affina la ricerca per trovarne di più",
+      "moreSelected": "{{count}} elementi selezionati in più"
+    }
+  },
+  "language": {
+    "label": "Lingua",
+    "switchTo": "Cambia lingua"
+  },
+  "appearance": {
+    "label": "Aspetto",
+    "light": "Chiaro",
+    "dark": "Scuro",
+    "system": "Sistema"
+  },
+  "account": {
+    "menu": "Menu account",
+    "signIn": "Accedi",
+    "signInSubtitle": "Accedi alle tue organizzazioni",
+    "signInTooltip": "Accedi",
+    "signOut": "Esci",
+    "signOutFailed": "Disconnessione fallita. Controlla la connessione e riprova",
+    "settings": "Impostazioni account",
+    "organization": "Organizzazione",
+    "organizations": "Organizzazioni",
+    "searchOrganizations": "Cerca organizzazioni",
+    "noOrganizationMatch": "Nessuna organizzazione corrisponde",
+    "suspended": "Organizzazione sospesa",
+    "newOrg": "Nuova organizzazione",
+    "orgAdmin": "Amministratore organizzazione",
+    "platformAdmin": "Amministratore piattaforma",
+    "platformAdminBadge": "Amministratore piattaforma",
+    "terms": "Termini di utilizzo",
+    "privacy": "Informativa sulla privacy",
+    "switching": "In fase di cambio…"
+  }
+}

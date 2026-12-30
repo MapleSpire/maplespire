@@ -1,0 +1,180 @@
+{
+  "modalsCore": {
+    "import": {
+      "sources": {
+        "structurizr": {
+          "description": "粘贴 Structurizr DSL 工作区内容，包括 C4 模型和视图。",
+          "hint": "支持模型和结构视图（系统全景、上下文、容器和组件）。动态视图将导入为流程，部署和样式代码块会被忽略。详见 docs.structurizr.com/dsl。"
+        },
+        "structurizr-json": {
+          "description": "粘贴或上传从 Structurizr 导出的工作区 JSON 文件，包括模型、视图和布局。",
+          "hint": "保留元素位置、分组和部署边界。动态视图将导入为流程。没有坐标的视图会自动布局。在 Structurizr 中选择 Workspace → JSON，或使用命令行工具生成的 workspace.json。"
+        },
+        "json": {
+          "label": "JSON 模型",
+          "description": "粘贴或上传通过 MapleSpire 的“分享 → 导出 → JSON”导出的文件。",
+          "hint": "可导入当前架构全景、新建架构全景或待审核的草稿。如果对象的 ID 已存在，系统将复用原对象，保留其属性。"
+        }
+      },
+      "title": "导入架构图",
+      "close": "关闭",
+      "sourceLabel": "导入来源",
+      "soonBadge": "即将推出",
+      "pasteLabel": "粘贴 {{label}} 内容",
+      "uploadFile": "上传文件",
+      "loadSample": "加载示例",
+      "hintDiagramsNoneCreated": "无法从此输入生成任何架构图。将不会创建任何内容——请确保工作区定义了软件系统及其结构视图。",
+      "diagramsToCreate": "待创建的架构图",
+      "notes": "备注",
+      "targetLabel": "导入到",
+      "target": {
+        "current": {
+          "label": "当前架构全景",
+          "descReadOnly": "仅查看——无法编辑此架构全景",
+          "desc": "在此处添加新的架构图和实体"
+        },
+        "new": {
+          "label": "新建架构全景",
+          "desc": "创建架构全景并导入内容"
+        },
+        "draft": {
+          "label": "待审核的草稿",
+          "desc": "导入到草稿，审核后可合并或丢弃"
+        }
+      },
+      "mergePreviewSummary": "将创建 <total>{{objects}}</total> 个对象、<total>{{connections}}</total> 条连接和 <total>{{diagrams}}</total> 张架构图。",
+      "mergePreviewReuseNote": "将复用 {{count}} 个现有对象，其属性保持不变。",
+      "newLandscapeNameLabel": "架构全景名称",
+      "newLandscapeNamePlaceholder": "导入的架构全景",
+      "draftLandscapeLabel": "架构全景",
+      "draftNameLabel": "草稿名称",
+      "draftNamePlaceholder": "检查导入内容",
+      "draftHint": "内容将导入所选架构全景的草稿。请在“草稿”页面逐项检查更改，然后选择合并或丢弃。",
+      "cancel": "取消",
+      "parsing": "解析中……",
+      "parseAndPreview": "解析并预览",
+      "importing": "导入中…",
+      "createLandscapeAndImport": "创建架构全景并导入",
+      "createDraftAndImport": "创建草稿并导入",
+      "importIntoLandscape": "导入到此架构全景",
+      "generateDiagrams_one": "生成 {{count}} 张架构图",
+      "generateDiagrams_other": "生成 {{count}} 张架构图",
+      "parsedSummary": "对象 <total>{{objects}}</total> 个 · 连接 <total>{{connections}}</total> 条 · 组 <total>{{groups}}</total> 个 · 架构图 <total>{{diagrams}}</total> 张 <levels>(L1 {{level1}} · L2 {{level2}} · L3 {{level3}})</levels>",
+      "importedLandscapeName": "导入\"{{name}}\"",
+      "errors": {
+        "workspaceLoadFailed": "工作区加载失败：{{message}}",
+        "workspaceLoadFailedGeneric": "工作区加载失败。",
+        "workspaceLoadTimeout": "工作区加载超时，请重试。",
+        "draftCreateFailed": "无法创建草稿"
+      },
+      "typeBadge": {
+        "context": "L1 · 上下文",
+        "container": "L2 · 容器",
+        "component": "L3 · 组件"
+      },
+      "mintShortfall": "有{{count}}个导入项无法分配同步 ID，因此使用了临时 ID。这些项已存在——请保持此标签页打开几秒钟，若后续发现缺失，请刷新页面。",
+      "server": {
+        "bannerTitle": "导入",
+        "phase": {
+          "queued": "等待启动…",
+          "parsing": "读取 DSL 数据…",
+          "layout": "布局架构图",
+          "writing": "写入模型",
+          "projecting": "为视图生成索引",
+          "done": "完成"
+        },
+        "count": "{{done}} / {{total}}",
+        "applied": "已导入 — {{count}} 张架构图",
+        "appliedIndexing": "已导入 — 索引处理中",
+        "failed": "导入失败",
+        "layoutFallbacks": "{{count}} 张架构图使用了备用布局",
+        "closeHint": "导入在服务器上执行：您可以关闭此窗口，进度将保留在横幅中。",
+        "alreadyRunning": "此工作区已有导入任务正在运行。请等待其完成后再导入其他内容——进度显示如下。未启动新任务。",
+        "waitOver": "您等待的导入已完成。粘贴的内容仍在此处：现在可以导入。",
+        "versionNotActive": "此版本当前无法导入：副本仍在准备中或准备失败。未启动任何操作。",
+        "queueOff": "服务器当前未运行导入任务。",
+        "importLocally": "在此标签页中导入",
+        "startFailed": "无法启动导入：{{message}}",
+        "offline": "无法连接服务器，导入未发送。请恢复网络后重试。",
+        "unresolved": "此工作区的版本尚未确定。请等待加载完成后再试。"
+      }
+    },
+    "settings": {
+      "title": "设置",
+      "closeAria": "关闭设置",
+      "appearance": {
+        "title": "外观",
+        "statusSystem": "系统 · {{resolved}}",
+        "dark": "深色",
+        "light": "浅色",
+        "darkNow": "启用深色模式",
+        "lightNow": "启用浅色模式",
+        "systemHint": "跟随系统 · {{resolvedHint}}",
+        "footnote": "主题化架构图会自动切换至匹配的浅色或深色变体，以确保在画布背景上清晰可读。",
+        "options": {
+          "light": {
+            "label": "浅色",
+            "description": "明亮清晰"
+          },
+          "dark": {
+            "label": "深色",
+            "description": "易于视觉识别"
+          },
+          "system": {
+            "label": "系统",
+            "description": "跟随系统"
+          }
+        }
+      },
+      "diagrams": {
+        "title": "架构图",
+        "body": "连接动画设置现已按架构图配置。请在右侧边栏打开“架构图设置”面板，以自定义当前架构图的动画效果。"
+      },
+      "offline": {
+        "title": "离线可用性",
+        "versionTitle": "此架构全景版本",
+        "description": "保留完整索引模型于当前浏览器。下载内容分页存储，可取消，且不包含其他组织或版本的数据。",
+        "states": {
+          "complete": "离线可用",
+          "partial": "仅限最近项目",
+          "onlineOnly": "仅在线",
+          "downloading": "下载中",
+          "paused": "下载已暂停",
+          "interrupted": "可恢复下载",
+          "quotaBlocked": "已暂停——存储空间已满",
+          "failed": "下载异常"
+        },
+        "cachedSize": "已缓存 {{size}} · {{objects}} 个对象 · {{connections}} 个连接",
+        "makeAvailable": "设为离线可用",
+        "refresh": "刷新离线副本",
+        "pause": "暂停",
+        "resume": "继续下载",
+        "abandon": "放弃下载",
+        "remove": "删除离线副本",
+        "persistenceWarning": "浏览器未授予持久化存储权限。此副本可离线使用，但在存储压力过大时可能会被移除。",
+        "statusFailed": "无法读取此浏览器的离线状态。",
+        "downloadFailed": "离线副本下载失败。",
+        "discardFailed": "未完成的离线下载无法放弃。",
+        "removeFailed": "离线副本删除失败。",
+        "cancelled": "下载已在最后一个持久化页面处暂停。",
+        "busyElsewhere": "其他标签页正在下载此版本。",
+        "outdatedCopy": "此副本数据已过期，不再与服务器一致。它将保持可用，直到被替换。",
+        "quotaPaused": "上一份完整副本仍可用。请释放浏览器存储空间，然后从最后一个持久化页面继续下载。",
+        "insufficientStorage": "此浏览器无法安全存储完整版本。所需空间：{{required}}；可用缓存预算：{{available}}。",
+        "phases": {
+          "preparing": "检查配额并准备中",
+          "objects": "缓存对象及搜索索引",
+          "connections": "缓存连接",
+          "diagrams": "缓存架构图结构",
+          "verifying": "验证投影一致性",
+          "complete": "离线副本就绪"
+        }
+      },
+      "ai": {
+        "title": "AI 辅助",
+        "loadFailed": "无法连接服务器以加载 AI 设置。",
+        "loading": "正在加载…"
+      }
+    }
+  }
+}

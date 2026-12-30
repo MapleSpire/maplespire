@@ -1,0 +1,125 @@
+{
+  "dataViewsB": {
+    "table": {
+      "headers": {
+        "objectName": "オブジェクト名",
+        "apps": "アプリ",
+        "stores": "ストア",
+        "components": "コンポーネント",
+        "connections": "接続",
+        "inDiagrams": "ダイアグラム内",
+        "domain": "ドメイン"
+      },
+      "inlineAdd": {
+        "app": "アプリ",
+        "store": "データストア",
+        "component": "コンポーネント"
+      },
+      "rowMenu": {
+        "duplicate": "複製",
+        "add": {
+          "app": "アプリの追加",
+          "store": "ストアの追加",
+          "component": "コンポーネントの追加"
+        }
+      },
+      "dropHint": "互換性のあるオブジェクトに移動",
+      "rootDropHint": "ルートに移動するにはここへドロップ",
+      "externalUsage_one": "{{count}} 枚のダイアグラムの{{external}}にある外部オブジェクト",
+      "externalUsage_other": "外部の{{external}}にある{{count}}枚のダイアグラム",
+      "externalUsageHint": "デフォルトスコープ：{{scope}}。各ダイアグラムは独自にスコープを解決します。オーバーライド、次に C4 境界（ダイアグラムの焦点外は外部）、最後にこのデフォルト。"
+    },
+    "view": {
+      "searchPlaceholder": "オブジェクトを検索",
+      "addObject": "オブジェクトの追加",
+      "types": {
+        "actor": "アクター",
+        "system": "システム",
+        "app": "アプリ",
+        "store": "データストア",
+        "component": "コンポーネント",
+        "group": "グループ"
+      },
+      "filters": {
+        "type": "種類",
+        "scope": "デフォルトスコープ",
+        "scopeOnDiagrams": "ダイアグラム中でのスコープ",
+        "externalOnSomeDiagram": "一部のダイアグラムで外部",
+        "status": "ステータス",
+        "tags": "タグ",
+        "technology": "技術",
+        "teams": "チーム",
+        "catalogOffline": "オフラインカタログ",
+        "noTechnologies": "選択可能な技術がありません",
+        "domain": "ドメイン",
+        "clearAll": "すべてのフィルターをクリア"
+      },
+      "scope": {
+        "internal": "内部",
+        "external": "外部"
+      },
+      "status": {
+        "live": "稼働中",
+        "draft": "下書き",
+        "down": "停止中",
+        "unstable": "不安定"
+      },
+      "addMenu": {
+        "title": "モデルに追加"
+      },
+      "footer": {
+        "totalObjects": "オブジェクト総数",
+        "groups": "グループ"
+      }
+    },
+    "diagrams": {
+      "searchPlaceholder": "ダイアグラムを検索",
+      "newDiagram": "新しいダイアグラム",
+      "loading": "読み込み中…",
+      "loadMore": "さらに読み込む",
+      "loadFailed": "ダイアグラムの読み込みに失敗しました",
+      "partialOffline": "部分的なリスト – オフライン。このデバイスで利用可能なダイアグラムを表示しています",
+      "empty": "ダイアグラムが見つかりません",
+      "copySuffix": "{{name}} (コピー)",
+      "duplicateFailed": "\"{{name}}\"の複製に失敗しました。形状の配置はここでは利用できません。一度開いてから、もう一度お試しください。",
+      "levels": {
+        "level1": "レベル 1",
+        "level2": "レベル 2",
+        "level3": "レベル 3"
+      },
+      "filters": {
+        "c4Level": "C4 レベル",
+        "domain": "ドメイン"
+      },
+      "createMenu": {
+        "blankTitle": "空のダイアグラム",
+        "blankSubtitle": "空のキャンバスから開始",
+        "importTitle": "ダイアグラムを読み込む…",
+        "importSubtitle": "Structurizr DSL などから"
+      },
+      "rightPanel": {
+        "title": "ダイアグラム",
+        "c4TypeDiagram": "C4・{{type}}ダイアグラム",
+        "level": "レベル",
+        "objects": "オブジェクト",
+        "connections": "接続",
+        "domain": "ドメイン",
+        "openInEditor": "エディターで開く"
+      },
+      "footer": {
+        "diagrams": "ダイアグラム"
+      },
+      "card": {
+        "objectCount": "{{count}} 個のオブジェクト",
+        "objectCount_other": "{{count}} 個のオブジェクト",
+        "menu": {
+          "label": "{{name}}の操作",
+          "openDiagram": "ダイアグラムを開く",
+          "rename": "名前を変更",
+          "duplicate": "複製",
+          "duplicating": "複製中…"
+        }
+      }
+    }
+  }
+}

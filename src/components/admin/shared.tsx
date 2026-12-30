@@ -14,7 +14,7 @@
 
 import { useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 import { Button } from '../ui/button'
 import { Modal } from '../ui/modal'
 import { cn } from '../../lib/utils'
@@ -120,12 +120,16 @@ export function TypedConfirmModal({
     >
       <div className="mb-4 text-[13px] leading-relaxed text-fg-secondary">{description}</div>
       <p className="mb-1.5 text-[12px] text-fg-subtle">
-        {t('admin.shared.typeToConfirmPrefix')} <span className="font-semibold text-fg">{expected}</span>{' '}
-        {t('admin.shared.typeToConfirmSuffix')}
+        <Trans
+          i18nKey="admin.shared.typeToConfirm"
+          values={{ expected }}
+          components={{ value: <bdi className="font-semibold text-fg" /> }}
+        />
       </p>
       <input
         autoFocus
         data-testid={`${testidPrefix}-confirm-input`}
+        dir="auto"
         value={value}
         onChange={(e) => setValue(e.target.value)}
         className="h-9 w-full rounded-md border border-line bg-surface-50 px-3 text-[13px] text-fg outline-none focus:border-accent focus:ring-1 focus:ring-accent"

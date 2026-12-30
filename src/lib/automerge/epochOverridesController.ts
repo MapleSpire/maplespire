@@ -20,8 +20,8 @@ import { undoHistory } from '../history/undoHistory'
 import { openEntityInDiagram } from '../entityUsage'
 import { workspaceKvStore } from '../modelQuery/kvStore'
 import {
-  defaultChecked, fetchOverrides, heldDeleteOf, isReapplyMessage, MEMBER_COLLECTIONS, memberOf, missingDiagramOf, overrideTarget, planReapply, reapplyMessage, resolveOverrides, rowStatuses, UNDOABLE_OVERRIDE_COLLECTIONS,
-  toggleChecked, type EntityGroup, type OverrideCollection, type OverrideRow, type ReapplyPlan, type ReplicaView, type ResolveRequest,
+  defaultChecked, fetchOverrides, heldDeleteOf, isReapplyMessage, MEMBER_COLLECTIONS, memberOf, missingDiagramOf, overrideTarget, placesOf, planReapply, reapplyMessage, resolveOverrides, rowStatuses, UNDOABLE_OVERRIDE_COLLECTIONS,
+  toggleChecked, type DiagramPlaces, type EntityGroup, type OverrideCollection, type OverrideRow, type ReapplyPlan, type ReplicaView, type ResolveRequest,
 } from './epochOverrides'
 import {
   decideRepointOverrides, loadRepointOverrides, revertRepointOverrides, type RepointOverrideRow,
@@ -91,6 +91,12 @@ export interface EpochOverridePorts {
    * on this browser's disk: from there they are written, and counted by the
    * badge, like any other gesture. */
   applyMembers?(members: ReapplyPlan['members']): Promise<boolean>
+  /** where a diagram's shapes are now, open or not; null: cannot be told. */
+  diagramPlaces?(diagramId: string): Promise<DiagramPlaces | null>
+  /** give these shapes the user's places, as moves of now. The rows
+   * whose places are on this browser's disk: a diagram that cannot be read
+   * holds back its own only. */
+  applyPlaces?(places: ReapplyPlan['places']): Promise<string[]>
 }
 
 /**
@@ -210,7 +216,7 @@ export function publishRepointRows(rows: readonly RepointOverrideRow[]): void {
   // an object is judged « changed since » until it is read: read it, then the
   // rows the user has not touched take their default (checked) — measured in
   // the browser: « Re-apply 0 edits » on the typed text otherwise.
-  if (ports?.fetchEntities || ports?.incidentConnections) {
+  if (ports?.fetchEntities || ports?.incidentConnections || ports?.diagramPlaces) {
     void fetchMissingEntities(mergedRows()).then(() => { if (ports) applyRows(mergedRows()) }, () => undefined)
   }
 }
@@ -228,8 +234,13 @@ function replica(): ReplicaView {
     entity: (collection, id) => lookups[collection].get(id) ?? fetchedEntities[collection].get(id),
     activeDiagramId: s.currentDiagramId ?? null,
     members: (diagramId) => memberLists.get(diagramId) ?? undefined,
+    places: (diagramId) => (diagramId === s.currentDiagramId ? s.diagrams.find((d) => d.id === diagramId) : undefined)
+      ?? placesHeld.get(diagramId) ?? undefined,
   }
 }
+
+/** per diagram named by a row of places, its shapes as last read. */
+let placesHeld = new Map<string, DiagramPlaces | null>()
 
 /** Per diagram named by a member row, its lists as last read; null
  * when they could not be. */
@@ -255,6 +266,11 @@ async function readHeldIncident(rows: readonly OverrideRow[]): Promise<void> {
     lists.set(diagramId, await ports?.diagramMembers?.(diagramId).catch(() => null) ?? null)
   }
   memberLists = lists
+  const places = new Map<string, DiagramPlaces | null>()
+  for (const diagramId of new Set(rows.flatMap((row) => placesOf(row)?.diagramId ?? []))) {
+    places.set(diagramId, await ports?.diagramPlaces?.(diagramId).catch(() => null) ?? null)
+  }
+  placesHeld = places
   const port = ports?.incidentConnections
   if (!port) return
   const next = new Map(heldIncident)
@@ -375,7 +391,7 @@ async function fetchMissingEntities(rows: readonly OverrideRow[]): Promise<void>
     // The resident path has no window to complete, but its held
     // deletes are named with the list as the server and the store give it
     // now (`incidentNow` reads only this once the port exists).
-    if (ports?.incidentConnections || ports?.diagramMembers) await readHeldIncident(rows)
+    if (ports?.incidentConnections || ports?.diagramMembers || ports?.diagramPlaces) await readHeldIncident(rows)
     return
   }
   await readHeldIncident(rows)
@@ -800,10 +816,11 @@ export async function reapplyChecked(): Promise<{ batchId: string; reapplied: st
   // between the plan and the edit).
   const shown = new Map(s.rows.filter(takesConnections).map((r) => [r.id,
     heldShown.get(r.id) ?? new Set((heldDeleteOf(r) ?? memberOf(r))!.connections.map((c) => c.id))]))
-  if (shown.size > 0 || s.rows.some(memberOf)) {
+  const readFirst = (r: OverrideRow) => shown.has(r.id) || memberOf(r) !== null || placesOf(r) !== null
+  if (s.rows.some(readFirst)) {
     // Every held row, checked or not: one checked during this await is then
     // compared with a list read at the click too.
-    await readHeldIncident(s.rows.filter((r) => shown.has(r.id) || memberOf(r)))
+    await readHeldIncident(s.rows.filter(readFirst))
     // The review as it is after the read: a click that
     // overlapped another re-apply plans from its result, not from before it.
     s = useEpochOverridesStore.getState()
@@ -834,9 +851,18 @@ export async function reapplyChecked(): Promise<{ batchId: string; reapplied: st
   useEpochOverridesStore.setState({ pulled, checked, touched: new Set([...s.touched, ...heldBack]), statuses: statusesNow, refusal: null })
   if (plan.reapplied.length === 0 && plan.dismissed.length === 0) return { batchId, reapplied: [], pulled: plan.pulled }
   useEpochOverridesStore.setState({ busy: true, error: null })
-  const journaled: JournaledBatch = { batchId, reapplied: plan.reapplied, dismissed: plan.dismissed }
+  // Members and places have journals of their own, and may wait for a document:
+  // the batch names their rows once they are there, never before. A tab closed
+  // meanwhile would find the rest of it durable, and resolve them with it.
+  const namedAtOnce = (p: typeof plan) => {
+    const later = new Set([...p.members, ...p.places].map(({ rowId }) => rowId))
+    return p.reapplied.filter((id) => !later.has(id))
+  }
+  const journaled: JournaledBatch = { batchId, reapplied: namedAtOnce(plan), dismissed: plan.dismissed }
   batches.set(batchId, journaled)
   resolvingInFlight.add(batchId)
+  /** Rows whose places or members did not reach this disk. */
+  let unkept = new Set<string>()
   try {
     await journalWrite(journaled)
     if (plan.reapplied.length > 0) {
@@ -859,7 +885,7 @@ export async function reapplyChecked(): Promise<{ batchId: string; reapplied: st
           statuses: rowStatuses(s.rows, replica()),
         })
         plan = { ...fresh, dismissed: plan.dismissed, pulled: [...plan.pulled, ...elsewhere] }
-        journaled.reapplied = plan.reapplied
+        journaled.reapplied = namedAtOnce(plan)
         // The slot names only this batch's rows from now on — a recovery
         // after a crash before
         // the next write never resolves the other tab's rows in this batch's
@@ -891,7 +917,7 @@ export async function reapplyChecked(): Promise<{ batchId: string; reapplied: st
       undoHistory.seal()
       const before = undoHistory.top()
       // Before the edit, so that this browser's disk has them first.
-      const membersKept = plan.members.length > 0 ? ports.applyMembers?.(plan.members) ?? Promise.resolve(false) : Promise.resolve(true)
+      const membersKept = plan.members.length > 0 ? ports.applyMembers?.(plan.members).catch(() => false) ?? Promise.resolve(false) : Promise.resolve(true)
       applyBatchEdit(plan)
       const after = undoHistory.top()
       if (undoable && (after === null || after === before)) {
@@ -902,29 +928,40 @@ export async function reapplyChecked(): Promise<{ batchId: string; reapplied: st
         return refuse('notRecorded')
       }
       if (undoable) undoHistory.tagLastEntry(`reapply:${batchId}`)
-      // Members alone change nothing the tagged flush would write.
-      const edited = plan.members.length < plan.reapplied.length
+      // moves like the user's own, a step of their own in the undo
+      // history. After the last refusal: that one says nothing was changed.
+      if (plan.places.length > 0) undoHistory.seal()
+      const placesKept = plan.places.length > 0 ? ports.applyPlaces?.(plan.places).catch(() => []) ?? Promise.resolve([]) : Promise.resolve([])
+      // Members and places have journals of their own: nothing of them is in
+      // the tagged flush.
+      const edited = plan.members.length + plan.places.length < plan.reapplied.length
       const carriers = edited ? ports.flushTagged(reapplyMessage(batchId)) : []
+      // Not on this disk: their rows stay.
+      const placed = new Set<string>(await placesKept)
+      unkept = new Set([...(await membersKept ? [] : plan.members), ...plan.places.filter(({ rowId }) => !placed.has(rowId))].map(({ rowId }) => rowId))
+      journaled.reapplied = plan.reapplied.filter((id) => !unkept.has(id))
       // What carries it, with its heads: a recovery that no
       // longer finds the message asks the server for these heads.
       journaled.carriers = ports.carrierHeads(carriers)
       if (!undoneBeforeResolve.has(batchId)) await journalWrite(journaled).catch(() => undefined)
       // A flush that wrote NOTHING did not write the batch (an edit left in
       // the local journal, say): never "durable".
-      const durable = await membersKept && (!edited || (carriers.length > 0 && await ports.whenDurable(carriers, DURABLE_TIMEOUT_MS)))
+      const durable = !edited || (carriers.length > 0 && await ports.whenDurable(carriers, DURABLE_TIMEOUT_MS))
       // Undone while it became durable: nothing to resolve; its
       // rows stay pending, as an undone batch's do.
       if (undoneBeforeResolve.has(batchId)) return { batchId, reapplied: [], pulled: plan.pulled }
       // NOT durable in time: the journal STAYS, nothing is
       // resolved — the next review recovers it.
-      if (!durable) throw new Error('the re-applied edit is not durable yet; it is journaled and will be resolved later')
+      if (!durable) throw new Error(`the re-applied edit is not durable yet; it is journaled and will be resolved later${unkept.size > 0 ? `; ${UNKEPT}` : ''}`)
     }
-    await resolveRows({ batchId, reapplied: plan.reapplied, dismissed: plan.dismissed })
+    const reapplied = plan.reapplied.filter((id) => !unkept.has(id))
+    if (reapplied.length + plan.dismissed.length > 0) await resolveRows({ batchId, reapplied, dismissed: plan.dismissed })
     await journalDrop(batchId)
-    useEpochOverridesStore.setState({ lastBatch: journaled })
+    if (reapplied.length > 0 || unkept.size === 0) useEpochOverridesStore.setState({ lastBatch: journaled })
     resolvingInFlight.delete(batchId)
     await refreshOverrides({ force: true })
-    return { batchId, reapplied: plan.reapplied, pulled: plan.pulled }
+    if (unkept.size > 0) throw new Error(UNKEPT)
+    return { batchId, reapplied, pulled: plan.pulled }
   } catch (error) {
     useEpochOverridesStore.setState({ error: error instanceof Error ? error.message : String(error) })
     return null
@@ -933,6 +970,8 @@ export async function reapplyChecked(): Promise<{ batchId: string; reapplied: st
     useEpochOverridesStore.setState({ busy: false })
   }
 }
+
+const UNKEPT = 'some shapes could not be put back now; their rows stay in the review'
 
 /** Discard every row: one batch, nothing written. */
 export async function dismissAll(): Promise<void> {
@@ -1039,6 +1078,8 @@ export function entityLabel(group: EntityGroup): string {
   if (entity?.text) return entity.text.length > 60 ? `${entity.text.slice(0, 59)}…` : entity.text
   const member = group.rows.map(memberOf).find((m) => m?.entityName)
   if (member) return member.entityName
+  const places = group.rows.map(placesOf).find((p) => p?.diagramName)
+  if (places) return places.diagramName
   const late = group.rows.find((r) => overrideTarget(r)?.field.length === 0)?.lateValue as { name?: string } | undefined
   return late?.name ?? group.entityId
 }
@@ -1077,6 +1118,7 @@ export function installEpochOverrides(next: EpochOverridePorts): () => void {
     heldIncident = new Map()
     heldShown = new Map()
     memberLists = new Map()
+    placesHeld = new Map()
     serverRowsHeld = []
     repointRowsHeld = []
     decidedBatches.clear()

@@ -1,0 +1,125 @@
+{
+  "dataViewsB": {
+    "table": {
+      "headers": {
+        "objectName": "Nombre del objeto",
+        "apps": "Aplicaciones",
+        "stores": "Almacenes",
+        "components": "Componentes",
+        "connections": "Conexiones",
+        "inDiagrams": "En diagramas",
+        "domain": "Dominio"
+      },
+      "inlineAdd": {
+        "app": "Aplicación",
+        "store": "Almacén de datos",
+        "component": "Componente"
+      },
+      "rowMenu": {
+        "duplicate": "Duplicar",
+        "add": {
+          "app": "Agregar una aplicación",
+          "store": "Agregar un almacén",
+          "component": "Agregar un componente"
+        }
+      },
+      "dropHint": "Mover a un objeto compatible",
+      "rootDropHint": "Dejar aquí para mover al nodo raíz",
+      "externalUsage_one": "Externo en {{external}} de {{count}} diagramas",
+      "externalUsage_other": "Externo en {{external}} de {{count}} diagramas",
+      "externalUsageHint": "Alcance predeterminado: {{scope}}. Cada diagrama resuelve su propio alcance: primero la sobrescritura, luego el límite C4 (lo que está fuera del foco del diagrama es externo) y finalmente este alcance predeterminado."
+    },
+    "view": {
+      "searchPlaceholder": "Buscar objetos",
+      "addObject": "Agregar objeto",
+      "types": {
+        "actor": "Actor",
+        "system": "Sistema",
+        "app": "Aplicación",
+        "store": "Almacén de datos",
+        "component": "Componente",
+        "group": "Grupo"
+      },
+      "filters": {
+        "type": "Tipo",
+        "scope": "Alcance predeterminado",
+        "scopeOnDiagrams": "Alcance en diagramas",
+        "externalOnSomeDiagram": "Externo en algunos diagramas",
+        "status": "Estado",
+        "tags": "Etiquetas",
+        "technology": "Tecnología",
+        "teams": "Equipos",
+        "catalogOffline": "Catálogo sin conexión",
+        "noTechnologies": "No hay tecnologías disponibles para seleccionar.",
+        "domain": "Dominio",
+        "clearAll": "Borrar todos los filtros"
+      },
+      "scope": {
+        "internal": "Interno",
+        "external": "Externo"
+      },
+      "status": {
+        "live": "En servicio",
+        "draft": "Borrador",
+        "down": "Fuera de servicio",
+        "unstable": "Inestable"
+      },
+      "addMenu": {
+        "title": "Añadir al modelo"
+      },
+      "footer": {
+        "totalObjects": "Total de objetos",
+        "groups": "Grupos"
+      }
+    },
+    "diagrams": {
+      "searchPlaceholder": "Buscar diagramas",
+      "newDiagram": "Nuevo diagrama",
+      "loading": "Cargando…",
+      "loadMore": "Cargar más",
+      "loadFailed": "No se pueden cargar los diagramas",
+      "partialOffline": "Lista parcial – sin conexión. Se muestran los diagramas disponibles en este dispositivo.",
+      "empty": "No se encontraron diagramas",
+      "copySuffix": "{{name}} (copia)",
+      "duplicateFailed": "No se pudo duplicar «{{name}}»; su posición no está disponible aquí. Abra el elemento una vez y luego intente de nuevo.",
+      "levels": {
+        "level1": "Nivel 1",
+        "level2": "Nivel 2",
+        "level3": "Nivel 3"
+      },
+      "filters": {
+        "c4Level": "Nivel C4",
+        "domain": "Dominio"
+      },
+      "createMenu": {
+        "blankTitle": "Diagrama en blanco",
+        "blankSubtitle": "Comenzar desde un lienzo vacío",
+        "importTitle": "Importar diagramas…",
+        "importSubtitle": "Desde Structurizr DSL y más"
+      },
+      "rightPanel": {
+        "title": "Diagrama",
+        "c4TypeDiagram": "C4 · {{type}} diagrama",
+        "level": "Nivel",
+        "objects": "Objetos",
+        "connections": "Conexiones",
+        "domain": "Dominio",
+        "openInEditor": "Abrir en el editor"
+      },
+      "footer": {
+        "diagrams": "Diagramas"
+      },
+      "card": {
+        "objectCount": "{{count}} objeto",
+        "objectCount_other": "{{count}} objetos",
+        "menu": {
+          "label": "Acciones para {{name}}",
+          "openDiagram": "Abrir diagrama",
+          "rename": "Cambiar nombre",
+          "duplicate": "Duplicar",
+          "duplicating": "Duplicando…"
+        }
+      }
+    }
+  }
+}

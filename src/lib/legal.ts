@@ -12,13 +12,15 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { normalizeLanguage } from './i18n/languages'
+
 export const LEGAL_VERSION = '2026-08-02'
 
 export function legalDocumentUrls(language: string | null | undefined): {
   terms: string
   privacy: string
 } {
-  const locale = language?.toLowerCase().startsWith('fr') ? 'fr' : 'en'
+  const locale = normalizeLanguage(language)
   return {
     terms: `https://maplespire.ca/${locale}/termsofservice/`,
     privacy: `https://maplespire.ca/${locale}/privacystatement/`,

@@ -156,6 +156,35 @@ describe('createSyncWriteGate — stage/permission matrix', () => {
     expect(onDenied).toHaveBeenCalledWith({ peerId: 'peer-1', documentId: 'doc-1', enforced: true })
   })
 
+  it('onDropped hears of dropped writes only, and its failure changes nothing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const onDropped = vi.fn(() => { throw new Error('the hook failed (injected)') })
+      let stage: 'off' | 'dual' | 'on' = 'dual'
+      let writable = false
+      const gate = createSyncWriteGate({ stage: () => stage, canWrite: async () => writable, onDropped })
+      const deliver = vi.fn()
+      const offer = async (message = syncMsg()) => { gate.process(message, {}, deliver); await settle() }
+      await offer()
+      stage = 'on'
+      await offer(syncMsg({ data: handshake }))
+      writable = true
+      await offer()
+      expect(deliver).toHaveBeenCalledTimes(3)
+      expect(onDropped, 'nothing was dropped').not.toHaveBeenCalled()
+      writable = false
+      const refused = syncMsg()
+      await offer(refused)
+      expect(onDropped.mock.calls).toEqual([[refused]])
+      expect(deliver, 'still dropped').toHaveBeenCalledTimes(3)
+      expect(error, 'contained by the gate').not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+      error.mockRestore()
+    }
+  })
+
   it("stage 'dual': the same write is logged (enforced:false) but DELIVERED", async () => {
     const onDenied = vi.fn()
     const gate = makeGate({ stage: () => 'dual', canWrite: async () => false, onDenied })
@@ -251,6 +280,16 @@ describe('createSyncWriteGate — stage/permission matrix', () => {
     releaseSlow!(true)
     await settle()
     expect(delivered).toEqual(['fast', 'slow'])
+  })
+})
+
+describe('allows — may a tab be asked again for what was refused', () => {
+  const gate = (canWrite: () => Promise<boolean>, stage: 'on' | 'off' = 'on') => createSyncWriteGate({ stage: () => stage, canWrite })
+  it('answers what the rights say; a check that fails is a no', async () => {
+    expect(await gate(async () => true).allows('p', 'd')).toBe(true)
+    expect(await gate(async () => false).allows('p', 'd')).toBe(false)
+    expect(await gate(async () => { throw new Error('no database') }).allows('p', 'd')).toBe(false)
+    expect(await gate(async () => false, 'off').allows('p', 'd'), 'the gate is off').toBe(true)
   })
 })
 

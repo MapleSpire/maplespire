@@ -48,7 +48,7 @@
       "preview": "Aperçu",
       "markdown": "Markdown",
       "done": "Terminé",
-      "markdownPlaceholder": "## Contexte&#10;&#10;Décrivez le problème ou le contexte à l'origine de cette décision…&#10;&#10;## Décision&#10;&#10;Formulez la décision clairement…",
+      "markdownPlaceholder": "## Contexte\n\nDécrivez le problème ou le contexte à l’origine de cette décision…\n\n## Décision\n\nFormulez clairement la décision…",
       "tool": {
         "heading": "Titre",
         "bold": "Gras",

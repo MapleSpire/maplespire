@@ -16,6 +16,9 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppShell } from './AppShell'
+import { useThemeStore } from '../../stores/themeStore'
+import { interfaceColors } from '../../themes/interfaceColors'
+import { themeSkin } from '../../themes/registry'
 
 const mocks = vi.hoisted(() => ({
   editReady: false,
@@ -48,6 +51,12 @@ vi.mock('../../stores/automergeStatusStore', () => ({
 vi.mock('./LeftSidebar', () => ({ LeftSidebar: () => <nav data-testid="left-sidebar" /> }))
 vi.mock('./RightSidebar', () => ({ RightSidebar: () => <aside data-testid="right-sidebar" /> }))
 vi.mock('./BottomBar', () => ({ BottomBar: () => <section data-testid="bottom-bar" /> }))
+vi.mock('../../stores/modelStore', () => ({
+  useModelStore: (select: (state: unknown) => unknown) => select({
+    getCurrentDiagram: () => ({ skinId: 'cyberpunk' }),
+  }),
+}))
+vi.mock('idb-keyval', () => ({ get: async () => undefined, set: async () => undefined }))
 vi.mock('../diagram/EditorToolPill', () => ({
   EditorToolPill: ({ editReady }: { editReady: boolean }) => (
     <nav data-testid="editor-pill" data-edit-ready={String(editReady)} />
@@ -73,6 +82,19 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('AppShell loading chrome', () => {
+  it('keeps the active diagram palette across Drafts, All diagrams and the return to the editor', () => {
+    const mode = useThemeStore.getState().resolved
+    const expected = interfaceColors(themeSkin('cyberpunk', mode), mode)
+    const view = render(<AppShell><div /></AppShell>)
+    for (const page of ['diagram', 'drafts', 'diagrams', 'model-viewer', 'model-objects', 'connections', 'dependencies', 'decision-records', 'diagram']) {
+      mocks.currentView = page
+      view.rerender(<AppShell><div>{page}</div></AppShell>)
+      for (const key of ['--color-app', '--color-surface-100', '--color-accent'] as const) {
+        expect(document.documentElement.style.getPropertyValue(key), `${page} ${key}`).toBe(expected[key])
+      }
+    }
+  })
+
   it('keeps navigation chrome mounted and interactive while diagram editing boots', () => {
     render(<AppShell><div data-testid="canvas" /></AppShell>)
 

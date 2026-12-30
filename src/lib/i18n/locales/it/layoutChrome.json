@@ -1,0 +1,106 @@
+{
+  "layoutChrome": {
+    "loading": {
+      "model": "Caricamento del modello…"
+    },
+    "appShell": {
+      "showShapesPanel": "Pannello forme",
+      "showPropertiesPanel": "Pannello proprietà"
+    },
+    "bottomBar": {
+      "tabs": {
+        "tags": "Tag",
+        "technology": "Tecnologia",
+        "status": "Stato",
+        "teams": "Team"
+      },
+      "colorBy": "Colora per {{label}}",
+      "hostnames": "Nomi host: {{count}}",
+      "region": "Regione: {{count}}",
+      "accessibility": "Accessibilità: {{count}}",
+      "perspectives": "Prospettive",
+      "showPerspectives": "Mostra prospettive",
+      "collapseToButton": "Riduci a pulsante",
+      "collapseLine": "Riduci a una riga",
+      "expand": "Espandi prospettive",
+      "systemPerspective": "Questa prospettiva utilizza valori gestiti dall'organizzazione",
+      "managed": {
+        "pin": "Fissa {{value}}",
+        "unpin": "Rimuovi {{value}}",
+        "focus": "Metti a fuoco {{value}}",
+        "unfocus": "Rimuovi il focus da {{value}}",
+        "hide": "Nascondi {{value}}",
+        "unhide": "Mostra {{value}}"
+      },
+      "technology": {
+        "empty": "In questo diagramma non sono utilizzate tecnologie"
+      },
+      "status": {
+        "empty": "In questo diagramma non sono indicati stati",
+        "values": {
+          "live": "In servizio",
+          "draft": "Bozza",
+          "down": "Fuori servizio",
+          "unstable": "Instabile"
+        }
+      },
+      "teams": {
+        "empty": "In questo diagramma non sono assegnati proprietari"
+      },
+      "tags": {
+        "loading": "Caricamento gruppi di tag…",
+        "loadFailed": "Catalogo tag non disponibile.",
+        "createFailed": "Impossibile salvare la modifica del catalogo tag.",
+        "noGroups": "Nessun tag in questo diagramma",
+        "chooseGroup": "Seleziona un gruppo di tag",
+        "noValues": "Nessun valore in questo diagramma",
+        "newGroup": "Nuovo gruppo",
+        "newTag": "Nuovo tag",
+        "managed": "Gestito dall'amministratore",
+        "more": "Altro",
+        "pin": "Fissa {{value}}",
+        "unpin": "Rimuovi {{value}}",
+        "focus": "Metti a fuoco {{value}}",
+        "unfocus": "Rimuovi il focus da {{value}}",
+        "hide": "Nascondi {{value}}",
+        "unhide": "Mostra {{value}}",
+        "focusActive": "Focus attivo",
+        "clearFocus": "Elimina focus tag",
+        "hiddenCount": "Tag nascosti: {{count}}",
+        "showAllHidden": "Mostra tutti i tag nascosti",
+        "createGroup": "Crea gruppo di tag",
+        "createTag": "Crea un tag in {{group}}",
+        "groupName": "Nome del gruppo",
+        "tagName": "Nome del tag",
+        "color": "Colore",
+        "reorderGroup": "Riordina {{value}}",
+        "reorderTag": "Riordina {{value}}",
+        "reorderHint": "Trascina o usa le frecce sinistra e destra",
+        "reorderFailed": "Impossibile salvare il nuovo ordine"
+      },
+      "sync": {
+        "connecting": "Connessione in corso…",
+        "saving": "Salvataggio…",
+        "offline": "Offline",
+        "error": "Errore di sincronizzazione",
+        "synced": "Sincronizzato",
+        "review": "Modifiche da rivedere",
+        "reviewTitle_one": "{{count}} delle tue modifiche è rimasta esclusa dalla nuova versione predefinita. Fai clic per verificarla.",
+        "reviewTitle_other": "{{count}} delle tue modifiche sono rimaste escluse dalla nuova versione predefinita. Fai clic per verificarle.",
+        "localFallback": "Contenuto locale – server non disponibile"
+      },
+      "viewOnly": "Sola lettura",
+      "viewOnlyTooltip": "Puoi soltanto visualizzare questo panorama. Il tuo ruolo non consente modifiche."
+    },
+    "consoleShell": {
+      "backToApp": "Torna all'app"
+    },
+    "leftSidebar": {
+      "collapsePanel": "Comprimi pannello",
+      "tabs": {
+        "shapes": "Forme",
+        "flows": "Flussi"
+      }
+    }
+  }
+}

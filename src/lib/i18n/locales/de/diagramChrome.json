@@ -1,0 +1,131 @@
+{
+  "diagramChrome": {
+    "addShape": {
+      "searchPlaceholder": "Objekte suchen",
+      "searchHint": "Geben Sie mindestens 2 Zeichen ein, um zu suchen. Ihre geöffneten Zweige und Position werden wiederhergestellt, sobald Sie die Suche löschen.",
+      "expandHere": "Zeichnen Sie seine Formen innerhalb dieser Ebene",
+      "noMatches": "Keine Objekte entsprechen Ihrer Suche",
+      "loading": "Modellobjekte werden geladen…",
+      "loadError": "Modellobjekte konnten nicht geladen werden.",
+      "retry": "Erneut versuchen",
+      "partialOffline": "Offline-Ergebnisse beschränken sich auf den aktuellen Arbeitsdatensatz dieses Geräts.",
+      "completeOffline": "Offline – vollständige Kopie dieser Version, Generation {{generation}}, Stand {{date}}. Spätere Änderungen anderer Personen sind nicht sichtbar.",
+      "completeOfflineOutdated": "Diese Kopie entspricht nicht mehr den Serverdaten. Sie bleibt verfügbar, bis sie ersetzt wird.",
+      "completeOfflineUndated": "Offline – vollständige Kopie dieser Version, Generation {{generation}}. Spätere Änderungen anderer Personen sind nicht sichtbar.",
+      "expand": "{{name}} erweitern",
+      "collapse": "{{name}} zusammenfalten",
+      "inDiagram": "im Diagramm",
+      "copySuffix": "{{name}} (Kopie)",
+      "filter": {
+        "open": "Modellobjekte filtern",
+        "type": "Typ",
+        "scope": "Standardbereich",
+        "technology": "Technologie",
+        "technologyLoading": "Technologien werden geladen…",
+        "technologyEmpty": "Keine auswählbaren Technologien",
+        "technologyUnavailable": "Technologiekatalog nicht verfügbar",
+        "technologyNoOrg": "Wählen Sie eine Organisation aus, um nach Technologie zu filtern",
+        "clear": "Filter löschen"
+      },
+      "type": {
+        "group": "Gruppe",
+        "system": "System",
+        "actor": "Akteur",
+        "app": "Anwendung",
+        "store": "Datenspeicher",
+        "component": "Komponente"
+      },
+      "scope": {
+        "internal": "Intern",
+        "external": "Extern",
+        "any": "Alle"
+      },
+      "tooltip": {
+        "alreadyInDiagram": "{{name}} (bereits im Diagramm)",
+        "dragToAdd": "Ziehen, um {{name}} hinzuzufügen"
+      },
+      "menu": {
+        "manage": "Modellobjekte verwalten",
+        "viewDependencies": "Abhängigkeiten anzeigen",
+        "duplicate": "Objekt duplizieren",
+        "getInsights": "Erkenntnisse erhalten"
+      }
+    },
+    "createPalette": {
+      "title": "Erstellen",
+      "shape": {
+        "system": "System",
+        "actor": "Akteur",
+        "group": "Gruppe",
+        "app": "Anwendung",
+        "store": "Datenspeicher"
+      },
+      "defaultName": {
+        "group": "Neue Gruppe",
+        "other": "Neues {{type}}"
+      }
+    },
+    "transition": {
+      "diagramOfType": "{{type}}-Diagramm"
+    },
+    "toolPill": {
+      "tool": {
+        "select": "Auswählen (V)",
+        "connection": "Verbindung (C)",
+        "pan": "Verschieben (Leertaste)"
+      },
+      "undo": "Rückgängig ({{shortcut}})",
+      "redo": "Wiederholen ({{shortcut}})",
+      "undoRefused": "Rückgängig machen nicht möglich: Ein Element wurde seither geändert oder befindet sich auch auf einem anderen Diagramm.",
+      "redoRefused": "Wiederholen nicht möglich: Ein Element wurde seither geändert oder befindet sich auch auf einem anderen Diagramm.",
+      "search": "Suchen (Ctrl+K)",
+      "draftLabel": "Entwurf: {{label}}",
+      "exitDraft": "Entwurf beenden (zurück zum aktiven Modell)",
+      "reviewChanges": "Änderungen am Entwurf prüfen",
+      "changes": "Änderungen",
+      "drafts": "Entwürfe",
+      "themeShop": "Design-Shop",
+      "settings": "Einstellungen",
+      "help": "Hilfe",
+      "openShapesPanel": "Formen-Panel öffnen",
+      "add": "Hinzufügen",
+      "addMenu": {
+        "open": "Entwurf oder Diagramm erstellen",
+        "title": "Erstellen",
+        "description": "Starten Sie einen Entwurf oder fügen Sie ein Diagramm zu dieser Systemlandschaft hinzu.",
+        "draftTitle": "Neuer Entwurf",
+        "draftSubtitle": "Erkunden Sie Änderungen, ohne das aktive Modell zu verändern.",
+        "draftFormHint": "Sicher vom aktiven Modell abzweigen.",
+        "draftName": "Name des Entwurfs",
+        "draftNamePlaceholder": "z. B. Neugestaltung der Zahlungen",
+        "createDraft": "Entwurf erstellen",
+        "creatingDraft": "Wird erstellt…",
+        "diagramSection": "Neues Diagramm",
+        "blankTitle": "Leeres Diagramm",
+        "blankSubtitle": "Starten Sie auf einer leeren Zeichenfläche.",
+        "blankDefaultName": "Neuer Kontextdiagramm",
+        "importTitle": "Diagramm importieren…",
+        "importSubtitle": "Von Structurizr DSL, JSON und mehr",
+        "back": "Zurück zu den Erstellungs-Optionen",
+        "cancel": "Abbrechen"
+      },
+      "viewMode": "Zeichenflächenansicht",
+      "view2d": "Flache Zeichenfläche",
+      "view3d": "Perspektivansicht (nochmal klicken, um die Kamera zurückzusetzen)"
+    },
+    "expandMenu": {
+      "title": "Verwandte Diagramme",
+      "noneFound": "Keine verwandten Diagramme gefunden.",
+      "noMatches": "Keine Diagramme entsprechen Ihrer Suche.",
+      "searchPlaceholder": "Diagramme suchen…",
+      "createDiagram": "Diagramm erstellen",
+      "create": "Erstellen",
+      "defaultDiagramName": "{{name}}-Diagramm",
+      "section": {
+        "detail": "Detaildiagramme",
+        "reference": "Referenzdiagramme",
+        "parent": "Elterndiagramm"
+      }
+    }
+  }
+}

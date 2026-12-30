@@ -12,14 +12,9 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-
-import type { Theme } from '../types'
+import { illustratedTheme } from '../illustration'
 import { eightBitSkin } from './light'
 import { eightBitSkinDark } from './dark'
-import { eightbitTheme } from './plugin'
+import { artwork } from './plugin'
 
-export const eightbitDefinition: Theme = {
-  plugin: eightbitTheme,
-  light: eightBitSkin,
-  dark: eightBitSkinDark,
-}
+export const eightbitDefinition = illustratedTheme(eightBitSkin, eightBitSkinDark, artwork)

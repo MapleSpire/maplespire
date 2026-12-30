@@ -1385,7 +1385,7 @@ async function main() {
         E2E_SUMMARY_SPEC: 'members-before-attach.spec.ts',
         E2E_MEMBERS_WORKSPACES: JSON.stringify({ ordinary, fixture }),
         E2E_MEMBERS_OBSERVATIONS: path.join(logDir, 'members-before-attach-observations.jsonl'),
-      }, 30))
+      }, 38))
     } else if (args.suite === 'rotated-ordinary') {
       // the same spec, no promotion: the ordinary forwarder carries
       // Paul's late write. No static cold build witness (nothing was promoted).

@@ -12,16 +12,17 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useDepsChanged } from '../../hooks/useDepsChanged'
+import { useEffect, useState } from 'react'
+import { useGalleryInstall, useThemeGallery } from './useThemeGallery'
 import { motion, AnimatePresence } from 'framer-motion'
 import { X, Coins, Sparkles, RotateCcw, Star, Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSkinStore } from '../../stores/skinStore'
 import { confirmAction } from '../../lib/confirm'
-import { builtinThemes, DEFAULT_THEME, getThemes, isCommunityTheme } from '../../themes/registry'
+import { useThemes } from '../../themes/useThemes'
+import { builtinThemes, isCommunityTheme } from '../../themes/registry'
 import { removeCommunityTheme } from '../../themes/community'
-import { fetchGalleryThemes, galleryThemeProblem, installGalleryTheme, compareSemver, type GalleryTheme } from '../../lib/themeGallery'
+import { galleryOffer } from '../../lib/themeGallery'
 import { SkinCard } from './SkinCard'
 import { CommunityCard } from './CommunityCard'
 import { CommunityGallery } from './CommunityGallery'
@@ -50,49 +51,14 @@ export function ShopModal({ open, onClose }: ShopModalProps) {
     refreshRotation()
   }, [refreshRotation])
 
-  const shopSkins = builtinThemes.filter((theme) => theme !== DEFAULT_THEME).map((theme) => theme[theme.cover ?? 'light'])
+  const shopSkins = builtinThemes.map((theme) => theme[theme.cover ?? 'light'])
   const featured = shopSkins.filter((s) => featuredSkinIds.includes(s.id))
   const daily = shopSkins.filter((s) => dailySkinIds.includes(s.id))
-  const communityThemes = getThemes().filter(isCommunityTheme)
+  const communityThemes = useThemes().filter(isCommunityTheme)
 
-  // Gallery list, shared by the installed section (for update badges) and the
-  // gallery section below. Fetched when the Community tab is open.
-  const [galleryThemes, setGalleryThemes] = useState<GalleryTheme[]>([])
-  const [galleryStatus, setGalleryStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading')
-  const fetchGallery = useCallback(() => {
-    fetchGalleryThemes()
-      .then((themes) => { setGalleryThemes(themes); setGalleryStatus('ready') })
-      .catch(() => setGalleryStatus('unavailable'))
-  }, [])
-  const loadGallery = useCallback(() => {
-    setGalleryStatus('loading')
-    fetchGallery()
-  }, [fetchGallery])
-  // Opening the Community tab shows the loader again — reset during render,
-  // on the same deps and guard as the fetch effect.
-  const galleryInputsChanged = useDepsChanged([open, tab])
-  if (galleryInputsChanged && open && tab === 'community') setGalleryStatus('loading')
-  useEffect(() => {
-    if (open && tab === 'community') fetchGallery()
-  }, [open, tab, fetchGallery])
-  const latestById = useMemo(() => {
-    const m = new Map<string, GalleryTheme>()
-    for (const theme of galleryThemes) m.set(theme.id, theme)
-    return m
-  }, [galleryThemes])
-
+  const { themes, status, reload, latestById } = useThemeGallery(open && tab === 'community')
   const [updateNotice, setUpdateNotice] = useState<string | null>(null)
-  const handleUpdate = async (theme: GalleryTheme) => {
-    setUpdateNotice(null)
-    const problem = galleryThemeProblem(theme)
-    if (problem) {
-      console.warn(`[theme] "${theme.id}" refused: ${problem}`)
-      setUpdateNotice(t('shop.communityGallery.installRefused', { name: theme.name }))
-      return
-    }
-    const { kept } = await installGalleryTheme(theme)
-    if (!kept) setUpdateNotice(t('shop.communityGallery.installNotKept', { name: theme.name }))
-  }
+  const install = useGalleryInstall(setUpdateNotice)
 
   const handleRemove = async (id: string, name: string) => {
     if (await confirmAction({ message: t('shop.modal.confirmRemove', { name }) })) await removeCommunityTheme(id)
@@ -262,7 +228,7 @@ export function ShopModal({ open, onClose }: ShopModalProps) {
                         {communityThemes.map(({ plugin, light }) => {
                           const equipped = defaultSkinId === plugin.meta.id
                           const latest = latestById.get(plugin.meta.id)
-                          const updateAvailable = !!latest && compareSemver(latest.version, plugin.meta.version) > 0
+                          const updateAvailable = !!latest && galleryOffer(latest) === 'update'
                           return (
                             <CommunityCard
                               key={plugin.meta.id}
@@ -272,7 +238,7 @@ export function ShopModal({ open, onClose }: ShopModalProps) {
                               primaryDisabled={equipped}
                               onPrimary={() => handleEquip(plugin.meta.id)}
                               updateAvailable={updateAvailable}
-                              onUpdate={latest ? () => void handleUpdate(latest) : undefined}
+                              onUpdate={latest ? () => void install(latest, 'update') : undefined}
                               onRemove={() => void handleRemove(plugin.meta.id, plugin.meta.name)}
                             />
                           )
@@ -281,7 +247,7 @@ export function ShopModal({ open, onClose }: ShopModalProps) {
                     )}
                   </section>
 
-                  <CommunityGallery themes={galleryThemes} status={galleryStatus} reload={loadGallery} />
+                  <CommunityGallery themes={themes} status={status} reload={reload} />
                 </div>
               )}
 

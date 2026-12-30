@@ -1031,9 +1031,9 @@ export class PendingEntityIntents {
     workspaceKey: string,
     kind: EntityIntentKind,
     id: string,
-    meta?: { diagramId?: string; seen?: object },
+    meta?: { diagramId?: string; seen?: object; goesWith?: string[] },
   ): number {
-    if (isEntityPlannerKind(kind)) return this.ledgers(workspaceKey).remove(kind, id, meta?.seen as Record<string, unknown> | undefined)
+    if (isEntityPlannerKind(kind)) return this.ledgers(workspaceKey).remove(kind, id, meta?.seen as Record<string, unknown> | undefined, meta?.goesWith)
     const revision = ++this.revision
     const record: EntityDeleteIntent = {
       workspaceKey,
@@ -2094,6 +2094,14 @@ export interface MemberRowValue {
   layout3d?: unknown
 }
 
+/** the places this user gave shapes of a diagram that someone
+ * placed otherwise since. One row per diagram, applied together. */
+export interface PlacesRowValue {
+  diagramId: string
+  diagramName: string
+  places: Array<{ kind: 'object' | 'group'; id: string; space: '2d' | '3d'; at: number; position: { x: number; y: number }; size: { width: number; height: number } }>
+}
+
 /** One carried intent's typed fields a replay kept out. */
 export interface CarriedOverrideFinding {
   kind: EntityIntentKind
@@ -2116,6 +2124,8 @@ export interface CarriedOverrideFinding {
   missingDiagram?: MissingDiagram
   /** Put on, or taken off, a diagram, and not applied as it is. */
   member?: MemberRowValue
+  /** places on a diagram (`kind: 'diagram'`) someone else gave since. */
+  places?: PlacesRowValue
   /** A comment's or a flow's diagram: the review can only re-apply it there
    * (the window holds the open diagram's comments and flows alone). */
   diagramId?: string

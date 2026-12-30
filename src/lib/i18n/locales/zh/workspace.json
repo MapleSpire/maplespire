@@ -1,0 +1,18 @@
+{
+  "workspace": {
+    "checking": "正在检查访问权限……",
+    "forbiddenTitle": "您无权访问此架构全景",
+    "forbiddenBody": "此共享链接指向的架构全景或版本，您的账户无权访问。请联系该组织的管理员获取权限，或切换到您自己的架构全景。",
+    "forbiddenGoToApp": "进入我的工作区",
+    "contractChanged": {
+      "message": "此架构全景已迁移至服务器托管的注册表。请重新加载以继续编辑。",
+      "reload": "重新加载"
+    },
+    "repointed": {
+      "messageBootFallback": "管理员已更改此架构全景的默认版本，该版本尚未加载。您仍停留在本设备上保存的版本。",
+      "messageServerUnreachable": "管理员已更改此架构全景的默认版本。目前无法连接服务器：您仍看到之前的离线版本。您的更改已保存在本设备，待服务器恢复后将同步至默认版本。",
+      "follow": "前往新默认版本",
+      "dismiss": "忽略这些文件"
+    }
+  }
+}

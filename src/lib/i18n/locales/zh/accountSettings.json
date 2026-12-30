@@ -1,0 +1,35 @@
+{
+  "accountSettings": {
+    "email": "电子邮箱",
+    "firstName": "名",
+    "lastName": "姓",
+    "profileSaved": "个人资料已保存",
+    "saving": "正在保存…",
+    "apiTokens": {
+      "title": "API 令牌",
+      "description": "用于 AI 智能体的 Bearer 令牌。将 Claude Code 等工具连接到以下 MCP 服务器",
+      "copyNowWarning": "请立即复制令牌，之后将不再显示。",
+      "copyToken": "复制令牌",
+      "copied": "已复制。",
+      "namePlaceholder": "令牌名称（例如：claude-code-laptop）",
+      "creating": "正在创建…",
+      "create": "创建",
+      "createdOn": "{{prefix}} · 创建于 {{date}}",
+      "lastUsedOn": " · 上次使用于 {{date}}",
+      "neverUsed": " · 从未使用",
+      "revokeToken": "撤销令牌",
+      "noTokensYet": "暂无令牌。"
+    },
+    "newOrg": {
+      "description": "新组织将拥有自己的架构全景和一张空白架构图。您将成为该组织的管理员。",
+      "name": "名称",
+      "creating": "正在创建…",
+      "create": "创建组织"
+    },
+    "errors": {
+      "loadTokens": "无法加载令牌",
+      "createToken": "无法创建令牌",
+      "revokeToken": "无法撤销令牌"
+    }
+  }
+}

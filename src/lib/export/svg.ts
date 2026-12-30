@@ -36,7 +36,8 @@ import { legendSize, legendSvgFragment, type LegendModel } from './legend'
 import { objectTypeBadgeLabel } from '../objectTypeBadge'
 import { objectShortDescription } from '../objectDescription'
 import { resolveTechnologyIconPath } from '../technologies/iconPath'
-import { loadIconCatalog, shapeIconArtwork } from '../technologies/shapeIconArtwork'
+import { loadIconCatalog, shapeIconArtwork, usesIconCatalog } from '../technologies/shapeIconArtwork'
+import { themeIconSlots } from '../../themes/iconCatalog'
 
 /**
  * Serialise a diagram to a standalone, product-styled SVG. Pure — geometry
@@ -125,16 +126,27 @@ function cylinderPathD(x: number, y: number, w: number, h: number, capRy: number
 /**
  * The catalog asset a node paints, chosen exactly as CanvasEngine.renderObject +
  * renderTechnologyIcon choose it: only a shape with an `icon` shows technology
- * artwork, and the artwork is `shapeIconArtwork`'s — the `iconAssignment`, else
- * the catalog entry the bare `icon` name points at — for the theme. A name that
+ * artwork, and `shapeIconArtwork` resolves it for the theme. A name that
  * is not in the catalog has no artwork (the canvas draws a letter badge). The
  * catalog is a lazy chunk: callers that may hold bare names load it first
- * (`loadIconCatalog`), or those nodes see no artwork here.
+ * (`loadIconCatalog`), including for older starter usages without logo paths.
  */
 export function exportIconPath(o: C4Object, theme: 'light' | 'dark'): string | undefined {
   if (!o.icon) return undefined
   const artwork = shapeIconArtwork(o)
   return resolveTechnologyIconPath(theme, artwork?.iconLightPath, artwork?.iconDarkPath)
+}
+
+function badgeLogo(o: C4Object) {
+  return themeIconSlots(o, o.size.width).technology
+}
+
+function exportIconPaths(o: C4Object, theme: 'light' | 'dark') {
+  const main = exportIconPath(o, theme)
+  const badge = main && badgeLogo(o)
+  if (!badge) return [main]
+  const artwork = shapeIconArtwork(badge)
+  return [main, resolveTechnologyIconPath(theme, artwork?.iconLightPath, artwork?.iconDarkPath)]
 }
 
 /** Fetch the asset behind each path and return it as a `data:` URI. Inlined
@@ -181,9 +193,12 @@ export async function exportIconHrefs(
   theme: 'light' | 'dark',
   fetchFn: typeof fetch = fetch,
 ): Promise<Map<string, string>> {
-  if (objects.some((o) => o.icon && !o.iconAssignment)) await loadIconCatalog().catch(() => undefined)
+  if (objects.some((o) => {
+    const badge = badgeLogo(o)
+    return usesIconCatalog(o) || (badge && usesIconCatalog(badge))
+  })) await loadIconCatalog().catch(() => undefined)
   return inlineExportIcons(
-    objects.map((o) => exportIconPath(o, theme)).filter((p): p is string => !!p),
+    objects.flatMap((o) => exportIconPaths(o, theme)).filter((p): p is string => !!p),
     fetchFn,
   )
 }
@@ -267,8 +282,8 @@ export function renderExportSvg(
   const theme = opts?.theme ?? 'light'
   const iconIds = new Map<string, string>()
   const iconDefs: string[] = []
-  for (const o of scene.objects) {
-    const path = exportIconPath(o, theme)
+  const paths = new Map(scene.objects.map((o) => [o, exportIconPaths(o, theme)]))
+  for (const path of [...paths.values()].flat()) {
     const href = path ? opts?.icons?.get(path) : undefined
     if (!path || !href || iconIds.has(path)) continue
     const id = `ms-icon-${iconIds.size}`
@@ -403,8 +418,8 @@ export function renderExportSvg(
     const iconColor = isExternal ? objSkin.iconExternal : objSkin.icon
     const cx = x + w / 2
     const iconY = y + 22
-    const artworkPath = person ? undefined : exportIconPath(o, theme)
-    const iconId = artworkPath ? iconIds.get(artworkPath) : undefined
+    const [artworkPath, badgePath] = paths.get(o)!
+    const iconId = !person && artworkPath ? iconIds.get(artworkPath) : undefined
     if (iconId) {
       // Lifted 1px like the canvas: logos sit visually low against the title.
       parts.push(`<use href="#${iconId}" x="${n(tx(cx) - 10)}" y="${n(ty(iconY - 1) - 10)}"/>`)
@@ -485,15 +500,22 @@ export function renderExportSvg(
       })
     }
 
-    // Localised shape-type badge, bottom-centered and independent of technology.
+    // The localized type is the only text in the badge.
     const badgeText = objectTypeBadgeLabel(o.type)
-    const badgeW = Math.min(textMaxWidth, measure(badgeText, 9, 500) + 12)
+    const logoId = iconId && badgePath ? iconIds.get(badgePath) : undefined
+    const slot = logoId ? 18 : 0
+    const badgeW = Math.min(textMaxWidth, measure(badgeText, 9, 500) + 12 + slot)
     const badgeX = cx - badgeW / 2
     parts.push(
       `<rect x="${tx(badgeX)}" y="${ty(badgeY)}" width="${n(badgeW)}" height="${TYPE_BADGE_HEIGHT}" rx="4" fill="${objSkin.badgeBg}"/>`,
     )
+    if (logoId) {
+      const x = tx(badgeX + 5)
+      const y = ty(badgeY + TYPE_BADGE_HEIGHT / 2 - 7)
+      parts.push(`<use href="#${logoId}" transform="translate(${x} ${y}) scale(0.7)"/>`)
+    }
     parts.push(
-      `<text x="${tx(cx)}" y="${ty(badgeY + TYPE_BADGE_HEIGHT / 2 + 3)}" ${font(9, 500, legibleInk([objSkin.badgeText, textColor], objSkin.badgeBg, fill, 4.5))}>${esc(badgeText)}</text>`,
+      `<text x="${tx(cx + slot / 2)}" y="${ty(badgeY + TYPE_BADGE_HEIGHT / 2 + 3)}" ${font(9, 500, legibleInk([objSkin.badgeText, textColor], objSkin.badgeBg, fill, 4.5))}>${esc(badgeText)}</text>`,
     )
     parts.push('</g>')
   }

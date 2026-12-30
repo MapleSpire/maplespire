@@ -556,6 +556,8 @@ export async function resolveHandleWithRetry(
     deadlineMs?: number
     sleep?: (ms: number) => Promise<void>
     signal?: AbortSignal
+    /** Runs each call that reaches the Repo (`AutomergeResidencyLeases.lookingUp`). */
+    as?: <T>(call: () => T) => T
   } = {},
 ): Promise<DocHandle<unknown>> {
   const tries = Math.max(1, options.tries ?? 20)
@@ -563,13 +565,14 @@ export async function resolveHandleWithRetry(
   const deadlineMs = Math.max(0, options.deadlineMs ?? documentResolveDeadlineMs())
   const sleep = options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)))
   const signal = options.signal
+  const as = options.as ?? (<T>(call: () => T): T => call())
   let lastError: unknown
   for (let attempt = 0; attempt < tries; attempt += 1) {
     signal?.throwIfAborted()
     const deadline = withDeadline(signal, deadlineMs)
     try {
       const handle = await deadline.guard(
-        repo.find<unknown>(url as Parameters<Repo['find']>[0], { signal: deadline.signal }),
+        as(() => repo.find<unknown>(url as Parameters<Repo['find']>[0], { signal: deadline.signal })),
       )
       // NOT `await handle.whenReady()`. That method returns a FOREVER promise —
       // never a rejection — for any state but `ready`, so awaiting it blind
@@ -600,7 +603,7 @@ export async function resolveHandleWithRetry(
           describeDocumentResolutionFailure(url, error, 'unavailable', attempt + 1),
         )
       } else {
-        const outcome = classifyDocumentResolutionError(error, () => documentRepoState(repo, url))
+        const outcome = classifyDocumentResolutionError(error, () => as(() => documentRepoState(repo, url)))
         if (outcome === 'aborted') throw error
         if (outcome === 'invalid') {
           throw new DocumentPermanentlyUnavailableError(url, { cause: error })
@@ -618,7 +621,7 @@ export async function resolveHandleWithRetry(
       // are wrong for a document the sync gate refused: storage will never have
       // it while it is refused, and the detach deletes the synchronizer the
       // lift must traverse. See documentReleaseGuard.ts.
-      if (mayReleaseDocument(url)) await releaseUnavailableDocument(repo, url)
+      if (mayReleaseDocument(url)) await as(() => releaseUnavailableDocument(repo, url))
       if (attempt < tries - 1) await sleep(delayMs)
     } finally {
       deadline.dispose()
@@ -1154,6 +1157,26 @@ async function attachReadModelProjector(
   // — a `let` read before its initializer is a TDZ ReferenceError. Full
   // rationale on the comment block down at that section.
   let stopped = false
+  /** every ATTACH lookup takes this signal (`attachSignal`): a stopped
+   * projector starts watching nothing, so it looks for nothing more to watch.
+   * A lookup made by a pass already under way does not: that pass finishes,
+   * without a lease (`takeLease`). */
+  const stopAbort = new AbortController()
+  /** `stop()`, or an attach that fails. BEFORE `releaseOwner`, always: a
+   * lease taken after it would be nobody's to give back. */
+  const endWork = (): void => {
+    stopped = true
+    stopAbort.abort()
+    for (const ref of unfound.values()) {
+      const handle = ref.deref()
+      if (handle) residency?.unloadFound(handle, residencyOwner)
+    }
+    unfound.clear()
+  }
+  /** What a lookup gave up on (`findHere`), by url: its storage read may still
+   * bring it into memory, where nothing will use it. Weak: this list must not
+   * be what keeps it there. */
+  const unfound = new Map<string, WeakRef<DocHandle<unknown>>>()
   /** Owed rows (`ordinaryOwedRows.ts`), served by `serveOwedRows`. Here for the
    * cold build, which leaves the tombstoned entities out itself. */
   const owedRows = { object: new OwedRows(), connection: new OwedRows() }
@@ -1502,17 +1525,74 @@ async function attachReadModelProjector(
     const documentId = isValidAutomergeUrl(url) ? parseAutomergeUrl(url).documentId : null
     return !documentId || Boolean(syncedHandle(repo, documentId))
   }
-  const resolveHandle = async (
+  /** The ONE place this projector takes a residency lease. None once
+   * stopped: `releaseOwner` has run and this owner's id is never used again,
+   * so nothing would ever give the lease back, and `evict` refuses a leased
+   * document. What only this projector's lookup found after the stop is
+   * unloaded instead (`findHere`). */
+  const takeLease = (handle: DocHandle<unknown>): void => {
+    if (stopped || !residency || leasedDocumentIds.has(handle.documentId)) return
+    leasedDocumentIds.add(handle.documentId)
+    residency.acquire(handle, residencyOwner, `${key.landscapeId}/${key.versionId}`)
+  }
+  const handleNow = (url: string): DocHandle<unknown> | undefined =>
+    isValidAutomergeUrl(url) ? syncedHandle(repo, parseAutomergeUrl(url).documentId) : undefined
+  /**
+   * One lookup of this projector. What it brings into memory once the projector
+   * has STOPPED is unloaded as soon as it ends: nothing leases it, so
+   * nothing else would before the idle sweep, which `AM_IDLE_MS=0` turns off.
+   * The pass that asked for it may still read it: a handle keeps its content
+   * once unloaded. What somebody else brought there, or asked for too, stays
+   * (`AutomergeResidencyLeases.unloadFound`).
+   */
+  const findHere = async (
     url: string,
-    caller: DocumentLoadCaller = 'other',
-    /** The adopting attach's (`adoptAbort`); nothing else passes one. */
-    signal?: AbortSignal,
+    options: { tries: number; signal?: AbortSignal },
+    /** Inside, so that a stop during it is seen. */
+    found?: (handle: DocHandle<unknown>) => Promise<void> | void,
+  ): Promise<DocHandle<unknown>> => {
+    let handle: DocHandle<unknown> | undefined
+    try {
+      handle = await resolveHandleWithRetry(repo, url, {
+        ...options, deadlineMs: resolveDeadlineMs,
+        as: residency ? (call) => residency.lookingUp(residencyOwner, call) : undefined,
+      })
+      unfound.delete(url)
+      await found?.(handle)
+      return handle
+    } finally {
+      const loading = handle ?? handleNow(url)
+      if (!loading) { /* nothing of it in memory */ }
+      else if (stopped) residency?.unloadFound(loading, residencyOwner)
+      else if (handle) residency?.keepFound(handle, residencyOwner)
+      else unfound.set(url, new WeakRef(loading))
+    }
+  }
+  /** A lookup of a document this projector leases when it finds it. */
+  const lookUp = async (
+    url: string,
+    caller: DocumentLoadCaller,
+    options: { tries: number; signal?: AbortSignal },
+    /** With the lease taken. */
+    found?: (handle: DocHandle<unknown>) => Promise<void>,
   ): Promise<DocHandle<unknown>> => {
     const resident = residentNow(url)
     const startedAt = performance.now()
-    const handle = await resolveHandleWithRetry(repo, url, {
+    return findHere(url, options, async (handle) => {
+      if (!resident) noteDocumentLoad(caller, handle.documentId, startedAt)
+      takeLease(handle)
+      await found?.(handle)
+    })
+  }
+  const resolveHandle = async (
+    url: string,
+    caller: DocumentLoadCaller = 'other',
+    /** The adopting attach's (`adoptAbort`) or an attach's (`attachSignal`);
+     * nothing else passes one. */
+    signal?: AbortSignal,
+  ): Promise<DocHandle<unknown>> => {
+    return lookUp(url, caller, {
       signal,
-      deadlineMs: resolveDeadlineMs,
       // THREE, not the default twenty. The twenty was sized for attempts that
       // failed in milliseconds, where the patience actually came from the 1 s
       // delay between them — about 20 s in total. Each attempt now WAITS the
@@ -1522,7 +1602,7 @@ async function attachReadModelProjector(
       // workspace behind it. Three attempts is ~33 s: more real patience than
       // the original, an order of magnitude less starvation.
       tries: CONTROL_DOCUMENT_TRIES,
-    }).catch(async (error: unknown) => {
+    }, (handle) => rereadStored(db, handle)).catch(async (error: unknown) => {
       // A document whose bytes do not open looks like one that is not
       // there yet. The proof tells them apart, records it and names it.
       if (error instanceof DocumentTemporarilyUnavailableError && !stopped && isValidAutomergeUrl(url)) {
@@ -1531,13 +1611,6 @@ async function attachReadModelProjector(
       }
       throw error
     })
-    if (!resident) noteDocumentLoad(caller, handle.documentId, startedAt)
-    if (residency && !leasedDocumentIds.has(handle.documentId)) {
-      leasedDocumentIds.add(handle.documentId)
-      residency.acquire(handle, residencyOwner, `${key.landscapeId}/${key.versionId}`)
-    }
-    await rereadStored(db, handle)
-    return handle
   }
   /** Retired heads this projector PARKED (fold off, see `parkRetiredHead`):
    * listed, not watched, not leased. url -> what the arrival poll needs. */
@@ -1917,7 +1990,7 @@ async function attachReadModelProjector(
   // A failed attach: no stop() will ever run, so nothing is scheduled again
   // (`stopped`) and an armed debounce is cleared.
   attachFailed.push(() => {
-    stopped = true
+    endWork()
     if (adoptStampTimer) clearTimeout(adoptStampTimer)
     adoptStampTimer = null
   })
@@ -2040,23 +2113,12 @@ async function attachReadModelProjector(
   const resolveHandleRetry = async (
     url: string,
     caller: DocumentLoadCaller = 'attach',
-    /** The adopting attach's (`adoptWatchSignal`); nothing else passes one. */
-    signal?: AbortSignal,
-  ): Promise<DocHandle<unknown>> => {
-    const resident = residentNow(url)
-    const startedAt = performance.now()
-    const handle = await resolveHandleWithRetry(repo, url, {
-      signal,
-      deadlineMs: resolveDeadlineMs,
-      tries: SHARD_ARRIVAL_TRIES,
-    })
-    if (!resident) noteDocumentLoad(caller, handle.documentId, startedAt)
-    if (residency && !leasedDocumentIds.has(handle.documentId)) {
-      leasedDocumentIds.add(handle.documentId)
-      residency.acquire(handle, residencyOwner, `${key.landscapeId}/${key.versionId}`)
-    }
-    return handle
-  }
+  ): Promise<DocHandle<unknown>> => lookUp(url, caller, {
+    // Always: this waits up to SHARD_ARRIVAL_TRIES turns for a document to
+    // watch, and went on asking storage for it after the stop.
+    signal: attachSignal(),
+    tries: SHARD_ARRIVAL_TRIES,
+  })
 
   // Cold watermarks are earned from the actual durable heads after flushing.
   // A capture before extraction alone is not a safe lower bound: an older
@@ -2241,6 +2303,15 @@ async function attachReadModelProjector(
    * (a `new` shard's resolution can wait ~219 s); none otherwise — a
    * cold build's and every later resolution keep their own patience. */
   const adoptWatchSignal = (): AbortSignal | undefined => (adoptClaim && !bootComplete ? adoptAbort.signal : undefined)
+  /** What ends the lookup of a document to WATCH: the stop, and during an
+   * adopting attach its own cancellation. */
+  const attachSignal = (): AbortSignal => {
+    const adopting = adoptWatchSignal()
+    return adopting ? AbortSignal.any([adopting, stopAbort.signal]) : stopAbort.signal
+  }
+  /** `error` is the stop itself, not a document that failed: nothing to log,
+   * nothing to degrade, nothing to retry. */
+  const endedByStop = (error: unknown): boolean => stopped && classifyDocumentResolutionError(error) === 'aborted'
   let adoptStageNow: AdoptAttachStage = 'B1'
   const adoptStep = async <T>(stage: AdoptAttachStage, run: () => Promise<T>): Promise<T> => {
     adoptStageNow = stage
@@ -2494,6 +2565,7 @@ async function attachReadModelProjector(
       metaHandle = built.metaHandle
       model = built.model
     } catch (error) {
+      endWork()
       if (residency) residency.releaseOwner(residencyOwner)
       throw error
     }
@@ -2888,6 +2960,7 @@ async function attachReadModelProjector(
     retirements = await loadOrdinaryHeadRetirements(db, key)
     retirementsPointer = pointer
   } catch (error) {
+    endWork()
     if (residency) residency.releaseOwner(residencyOwner)
     throw error
   }
@@ -2905,9 +2978,8 @@ async function attachReadModelProjector(
   // throws does not leave the rest registered. `stopped` is already true by
   // then (the first `attachFailed` hook), so nothing re-arms. Detached by
   // CAS on this instance's id: a no-op unless this attach had marked itself
-  // attached. NOT covered: a resolve still in flight when this runs leases
-  // its handle afterwards (the resolvers do not check `stopped` before
-  // `acquire`) — the same residual as `stop()`.
+  // attached. A resolve still in flight when this runs leases nothing
+  // afterwards (`takeLease`), as after `stop()`.
   attachFailed.push(() => {
     for (const cleanup of cleanups.splice(0)) {
       try { cleanup() } catch (error) { console.error('[read-model] a failed attach\'s cleanup threw', error) }
@@ -3520,9 +3592,8 @@ async function attachReadModelProjector(
     docUrl: string,
     signal?: AbortSignal,
   ): Promise<void> => {
-    const handle = await resolveHandleWithRetry(repo, docUrl, {
-      tries: 1, signal, deadlineMs: resolveDeadlineMs,
-    })
+    // Never leased: found while the projector runs, it is the idle sweep's.
+    const handle = await findHere(docUrl, { tries: 1, signal })
     diagramUrlByDocumentId.set(String(handle.documentId), docUrl)
     lastKnownDiagram.set(docUrl, diagram)
     /** the heads the attach's own projection read.
@@ -4087,8 +4158,7 @@ async function attachReadModelProjector(
    *   2. `releaseSealedLease` (in the finally, durable first) — the lease
    *      goes back as a park gives it; a failed flush is logged and leaves
    *      it leased, which the park poll retries (`pollParkedSealedProducts`);
-   *      after `stop()` the lease is dropped unflushed, including one
-   *      `resolveHandle` acquired after the stop released the owner.
+   *      after `stop()` there is none to give back (`takeLease`).
    */
   const reloadSealedValues = (url: string): Promise<void> => {
     const inFlight = sealedValueReloads.get(url)
@@ -4132,8 +4202,7 @@ async function attachReadModelProjector(
           url,
         }))
       } finally {
-        if (stopped) dropLease(entry.documentId)
-        else {
+        if (!stopped) {
           await releaseSealedLease(url).catch((error: unknown) => {
             console.error(JSON.stringify({
               event: 'read_model.ordinary_sealed_product_release_failed',
@@ -4600,7 +4669,7 @@ async function attachReadModelProjector(
               ? entityValuesAtHeads(handle.doc(), collection, atHeads, ids)
               : entityValuesOf((handle.doc() as Record<string, Record<string, unknown> | undefined> | undefined)?.[field], ids)
           } finally {
-            if ((!leasedBefore || stopped) && residency && leasedDocumentIds.delete(handle.documentId)) {
+            if (!leasedBefore && residency && leasedDocumentIds.delete(handle.documentId)) {
               residency.release(handle.documentId, residencyOwner)
             }
           }
@@ -4614,10 +4683,6 @@ async function attachReadModelProjector(
           const snapshot = parked?.snapshot[field] as Record<string, unknown> | undefined
           if (parked && !entityValuesOf(snapshot, ids).size) return new Map()
           const handle = await resolveHandle(url, 'other')
-          // A stop during that load: its `releaseOwner` has run, and a lease
-          // taken now would be nobody's to give back — whatever `parked` said
-          // before the await (a park may have run meanwhile: QA lens, round 2).
-          if (stopped) dropLease(handle.documentId)
           return entityValuesAtHeads(handle.doc(), collection, atHeads, ids)
         }
         return entityValuesOf(((await resolve(url)) as Record<string, Record<string, unknown> | undefined> | undefined)?.[field], ids)
@@ -5003,11 +5068,11 @@ async function attachReadModelProjector(
     for (const entry of rotationRetries.values()) if (entry.timer) clearTimeout(entry.timer)
     rotationRetries.clear()
   })
-  const touchRotatedChild = (handle: DocHandle<unknown>): void => {
-    if (residency && !leasedDocumentIds.has(handle.documentId)) {
-      leasedDocumentIds.add(handle.documentId)
-      residency.acquire(handle, residencyOwner, `${key.landscapeId}/${key.versionId}`)
-    }
+  /** a segment created by a pass this projector's stop overtook. Its
+   * lease is refused, or given back already (`takeLease`), and nothing names it
+   * (`mayWrite` refuses every publication from here on). */
+  const unloadCreated = (handle: DocHandle<unknown> | null): void => {
+    if (stopped && handle) residency?.unloadCreated(handle)
   }
   /** A rotation child ModelMeta never named keeps no residency lease (the
    * fold's `releaseProduct`, for the rotator's orphans). Never a listed
@@ -5144,18 +5209,20 @@ async function attachReadModelProjector(
         return db.connect()
       },
       createChild: async () => {
-        let built: DocumentId | null = null
+        let built: DocHandle<unknown> | null = null
         try {
           const child = await createClaimedOverlaySegment(
-            repo, collection, (created) => { built = created.documentId; touchRotatedChild(created) },
+            repo, collection, (created) => { built = created; takeLease(created) },
             { workspace: key, rootUrl, ownerPlacement: true },
           )
           return { url: child.url, documentId: child.documentId }
         } catch (error) {
           // Created and leased, then its flush or claim threw: the rotator
           // never learns its id, so its lease goes here.
-          if (built) releaseRotationChild(built)
+          if (built) releaseRotationChild((built as DocHandle<unknown>).documentId)
           throw error
+        } finally {
+          unloadCreated(built)
         }
       },
       flush: (documentIds) => repo.flush(documentIds),
@@ -5341,10 +5408,10 @@ async function attachReadModelProjector(
         return { documentId: handle.documentId, doc: () => handle.doc() }
       },
       createProduct: async (entities, fields) => {
-        let built: DocumentId | null = null
+        let built: DocHandle<unknown> | null = null
         try {
           const product = await createClaimedOverlaySegment(
-            repo, collection, (handle) => { built = handle.documentId; touchRotatedChild(handle) },
+            repo, collection, (handle) => { built = handle; takeLease(handle) },
             { workspace: key, rootUrl, ownerPlacement: true },
             {
               entities, fields,
@@ -5370,9 +5437,11 @@ async function attachReadModelProjector(
         } catch (error) {
           // An unclaimed orphan nothing names, whatever stopped it: its lease
           // goes (after stop() `releaseOwner` took it already).
-          if (built) releaseProduct(built)
+          if (built) releaseProduct((built as DocHandle<unknown>).documentId)
           if (error instanceof OverlaySegmentAbortedError) return null
           throw error
+        } finally {
+          unloadCreated(built)
         }
       },
       flush: (documentIds) => repo.flush(documentIds),
@@ -5925,9 +5994,8 @@ async function attachReadModelProjector(
    * found it forwarded — so between one and two periods after its rotation
    * (10 to 20 minutes at the default), plus however long it takes to settle.
    *
-   * AFTER STOP: every await that can load or lease is followed by a release
-   * when `stopped` turned true meanwhile — `stop()`'s `releaseOwner` has run
-   * by then, so a lease taken after it would be nobody's to give back.
+   * AFTER STOP: `stop()`'s `releaseOwner` gave every lease back and nothing
+   * takes one any more (`takeLease`), so there is none to release here.
    */
   const retiredHeadParkMs = ordinaryRetiredHeadParkMs()
   const parksRetiredHeads = !chainFold && headRotation.rotates && Boolean(residency)
@@ -5983,11 +6051,11 @@ async function attachReadModelProjector(
   /** Give a parked head's lease back, durable first. Only between polls: the
    * poll holds the lease across a forward that reads the handle, and an
    * eviction under it would replace the document with an empty one.
-   * After `stop()`: released at once, unflushed, as `releaseOwner` does. */
+   * After `stop()`: nothing to give back, and nothing to flush. */
   const releaseParkedLease = async (url: string): Promise<void> => {
     const entry = parkedRetiredHeads.get(url)
     if (!entry || !residency || !leasedDocumentIds.has(entry.documentId)) return
-    if (stopped) { dropLease(entry.documentId); return }
+    if (stopped) return
     // A stamp keyed BY this head is consumed by its target's projection, which
     // re-reads THIS handle (`liveHeadsForStamp`): evicted first, it certifies
     // 0. Kept resident until then — ask for that projection — and the poll's
@@ -6025,12 +6093,6 @@ async function attachReadModelProjector(
       // again, so the next arrival retries this.
       if (!shardStops.has(url)) parkedRetiredHeads.set(url, entry)
       throw error
-    }
-    if (stopped) {
-      // `cleanups` ran before this watcher existed: stop it, and its lease.
-      shardStops.get(url)?.stop()
-      shardStops.delete(url)
-      dropLease(entry.documentId)
     }
   }
   /** One read for every parked head; for each with an arrival above its
@@ -6079,12 +6141,7 @@ async function attachReadModelProjector(
       foldedArrivalCost.loaded += 1
       try {
         const handle = await resolveHandle(url, 'parked-arrival')
-        // A stop during that load: its `releaseOwner` has run, and the lease
-        // `resolveHandle` just took would be nobody's to give back.
-        if (stopped) {
-          dropLease(entry.documentId)
-          return
-        }
+        if (stopped) return
         try {
           // The handover re-check: what storage holds, into the handle.
           const durableSeq = residentBefore ? await mergeDurableContent(handle) : null
@@ -6132,12 +6189,12 @@ async function attachReadModelProjector(
   /** Sealed products whose park has begun and not finished. */
   const sealedProductsParking = new Set<string>()
   /** A parked sealed product's lease back, durable first; after `stop()`
-   * released at once, unflushed, as `releaseOwner` does. No stamp can name
+   * nothing to give back, and nothing to flush. No stamp can name
    * it: a product is never forwarded. */
   const releaseSealedLease = async (url: string): Promise<void> => {
     const entry = parkedSealedProducts.get(url)
     if (!entry || !residency || !leasedDocumentIds.has(entry.documentId)) return
-    if (stopped) { dropLease(entry.documentId); return }
+    if (stopped) return
     await repo.flush([entry.documentId as DocumentId])
     // Synchronous from here to the eviction `release` starts.
     if (parkedSealedProducts.get(url) !== entry) return
@@ -6635,8 +6692,8 @@ async function attachReadModelProjector(
     extractionHeads?: readonly string[] | null,
   ) => {
     const h = applyInitial
-      ? await resolveHandleRetry(url, 'attach', adoptWatchSignal())
-      : await resolveHandle(url, 'attach', adoptWatchSignal())
+      ? await resolveHandleRetry(url, 'attach')
+      : await resolveHandle(url, 'attach', attachSignal())
     const attachDoc = h.doc()
     const attachHeads = tryGetHeads(attachDoc)
     // A fold product, mid-session or at boot, is never projected
@@ -6907,6 +6964,10 @@ async function attachReadModelProjector(
         settleTakenStamps(stamps)
       }
     }
+    // Stopped during the initial apply: that write is finished, but the
+    // cleanups have run. A watcher added now would stay for good, and project
+    // a document the stop has evicted (see `attachDiagramDoc`).
+    if (stopped) return
     const coalescer = coalescedProjection('object shard delta',
       foldProduct ? refuseFoldProductChange(url, 'object_shard') : projectLatest,
       // A failed FORWARD has its own (`scheduleForwardRetry`).
@@ -6950,8 +7011,8 @@ async function attachReadModelProjector(
     extractionHeads?: readonly string[] | null,
   ) => {
     const h = applyInitial
-      ? await resolveHandleRetry(url, 'attach', adoptWatchSignal())
-      : await resolveHandle(url, 'attach', adoptWatchSignal())
+      ? await resolveHandleRetry(url, 'attach')
+      : await resolveHandle(url, 'attach', attachSignal())
     const attachDoc = h.doc()
     const attachHeads = tryGetHeads(attachDoc)
     // A fold product, mid-session or at boot, is never projected
@@ -7104,6 +7165,10 @@ async function attachReadModelProjector(
         settleTakenStamps(stamps)
       }
     }
+    // Stopped during the initial apply: that write is finished, but the
+    // cleanups have run. A watcher added now would stay for good, and project
+    // a document the stop has evicted (see `attachDiagramDoc`).
+    if (stopped) return
     const coalescer = coalescedProjection('connection shard delta',
       foldProduct ? refuseFoldProductChange(url, 'connection_shard') : projectLatest,
       // A failed FORWARD has its own (`scheduleForwardRetry`).
@@ -7234,7 +7299,10 @@ async function attachReadModelProjector(
   /** The registry shards the boot watched, by url, for the gap check. */
   const bootRegistryHandles = new Map<string, DocHandle<unknown>>()
   const watchRegistryShard = async (url: string) => {
-    const h = await resolveHandle(url, 'attach', adoptWatchSignal())
+    const h = await resolveHandle(url, 'attach', attachSignal())
+    // Stopped after the lookup (`rereadStored`): the cleanups have run, a
+    // listener added now would stay for good.
+    stopAbort.signal.throwIfAborted()
     const onChange = registryCoalescer.trigger
     h.on('change', onChange)
     cleanups.push(() => { h.off('change', onChange) })
@@ -7326,6 +7394,7 @@ async function attachReadModelProjector(
         // An adopt being abandoned (its watch signal aborted) is not a
         // degradation of the workspace: B4's `assertAdoptLive` reports it.
         if (adoptWatchSignal()?.aborted) throw error
+        if (endedByStop(error)) return
         // Left OUT of the watched set, so the next root change re-attempts it —
         // symmetric with the meta path's handling of a new object shard.
         console.error('[read-model] new registry shard watch failed', error)
@@ -7591,7 +7660,7 @@ async function attachReadModelProjector(
       const sampled: Array<{ url: string; documentId: string; heads: string[]; current: false }> = []
       for (const source of sources) {
         const entry = shardStops.get(source)
-        const heads = entry && source !== current ? tryGetHeads((await resolveHandle(source, 'fold-settle')).doc()) : null
+        const heads = entry && source !== current ? tryGetHeads((await resolveHandle(source, 'fold-settle', attachSignal())).doc()) : null
         if (!entry || !heads) { unsettled.push(source); continue }
         sampled.push({ url: source, documentId: entry.documentId, heads: [...heads], current: false })
       }
@@ -7770,9 +7839,8 @@ async function attachReadModelProjector(
       let failed = false
       await withReconciling(async () => {
         for (const url of meta.objectShardUrls ?? []) {
-          // No `stopped` check here: the meta pass's behaviour after `stop()`
-          // is unchanged (pinned by "does not MARK degraded after it is
-          // stopped either", `projectorService.test.ts`); the RETRY checks it.
+          // No `stopped` check here: a stop ends the pass at its next lookup
+          // (`attachSignal`), and a shard already found is applied to the end.
           if (model.objectShardUrls.includes(url) || attachingShards.has(url)) continue
           if (!stillListed('object', url)) continue
           attachingShards.add(url)
@@ -7787,6 +7855,7 @@ async function attachReadModelProjector(
             model.objectShardUrls.push(url)
             degradedShards.delete(url)
           } catch (error) {
+            if (endedByStop(error)) return
             console.error('[read-model] new object shard initial apply failed', error)
             degradeShard(url, 'object_shard', error)
             if (!isReadModelAuthorityLoss(error)) failed = true
@@ -7809,6 +7878,7 @@ async function attachReadModelProjector(
             model.connectionShardUrls.push(url)
             degradedShards.delete(url)
           } catch (error) {
+            if (endedByStop(error)) return
             console.error('[read-model] new connection shard initial apply failed', error)
             degradeShard(url, 'connection_shard', error)
             if (!isReadModelAuthorityLoss(error)) failed = true
@@ -8279,7 +8349,7 @@ async function attachReadModelProjector(
 
   return () => {
     if (stopped) return
-    stopped = true
+    endWork()
     for (const fn of cleanups) fn()
     residency?.releaseOwner(residencyOwner)
     void markReadModelProjectorDetached(db, key, projectorInstanceId)
