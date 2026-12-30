@@ -24,6 +24,7 @@ export function hasLandmark(theme: SkyTheme): theme is 'sketch' | 'atlas' {
 // All dimensions here are in street units. Leave the entire carriageway
 // clear of fittings, even on narrow or asymmetric boards.
 export function trim(theme: SkyTheme, X: number, Z: number, add: Add) {
+  if (theme === 'neon') return safetyRails(X, Z, add);
   if (!hasLandmark(theme)) return;
   const box = (paint: Finish, x: number, y: number, z: number, w: number, h: number, d: number) =>
     add(new THREE.BoxGeometry(w, h, d), paint, x, y, z);
@@ -45,21 +46,6 @@ export function trim(theme: SkyTheme, X: number, Z: number, add: Add) {
         for (let i = 0; i < nz; i++) box('white', side * (X - w), y, dz * (i + .5 - nz / 2), .014, .023, dz);
       }
     }
-    // Hexagonal lacquer, sharpened cedar, graphite lead and crimped eraser.
-    const shaft = Math.min(5.6, Z * 1.35);
-    let end = -shaft * .5 - .47;
-    const part = (paint: Finish, length: number, r: number, tip = r) => {
-      const piece = new THREE.CylinderGeometry(tip, r, length, 6).rotateX(Math.PI / 2);
-      add(piece, paint, X - .107, .133, end + length / 2);
-      end += length;
-    };
-    part('maple', .38, .119);
-    part('metal', .07, .138);
-    part('walk', .22, .135);
-    part('metal', .07, .138);
-    for (let i = 0; i < 2; i++) part('gold', shaft / 2, .13);
-    part('frame', .42, .13, .04);
-    part('metal', .16, .04, .002);
   } else {
     // Dashed system boundary with registration squares at each corner.
     for (const side of [-1, 1]) {
@@ -109,5 +95,34 @@ export function landmark(theme: 'sketch' | 'atlas', x: number, z: number, add: A
     drum('roof', 2.86, .37, .21, .09);
     drum('metal', 3.23, .57, .041);
     drum('edge', 3.80, .19, .05, .014);
+  }
+}
+
+// Size the site's striped barriers and kerb lights to each side separately.
+// The lamps stand inside the road, the hazard stripes on the outer rim.
+function safetyRails(X: number, Z: number, add: Add) {
+  for (const across of [true, false]) {
+    const length = across ? X : Z, edge = across ? Z : X;
+    const span = Math.min(2, (length - .8) * .64);
+    const light = across ? 'beacon' : 'pulse';
+    for (const side of [-1, 1]) for (const end of [-1, 1]) {
+      const mount = (paint: Finish, along: number, y: number, inset: number, w: number, h: number, d: number, yaw = 0) => {
+        const shape = new THREE.BoxGeometry(w, h, d).rotateY(yaw);
+        const a = end * along, b = side * (edge - inset);
+        if (across) add(shape, paint, a, y, b);
+        else add(shape.rotateY(Math.PI / 2), paint, b, y, a);
+      };
+      const at = length - .72 - span / 2;
+      mount('metal', at, .08, .145, span, .16, .132);
+      for (let i = 0; i < 7; i++) {
+        mount('stripe', at + (i - 3) * span / 7.5, .17, .145, span * .068, .025, .14, .51);
+      }
+      mount('stripe', at, -.14, .013, span * .84, .2, .052);
+      mount('pulse', .46 * at, -.13, .01, span * .68, .08, .034);
+      const lamp = length * .46;
+      mount('metal', lamp, .15, .96, span * .84, .21, .092);
+      mount(light, lamp - .11 * span, .2, .904, span * .48, .078, .033);
+      for (let i = 0; i < 3; i++) mount(light, lamp + (.2 + i * .08) * span, .16, .904, .04 * span, .149, .033);
+    }
   }
 }

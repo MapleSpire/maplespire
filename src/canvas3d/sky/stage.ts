@@ -13,11 +13,12 @@
 // GNU Affero General Public License for more details.
 
 import * as THREE from 'three'
-import type { CameraViewportInsets } from '../camera'
 import type { PostStack, QualityTier } from '../lit/post'
+import { createAtmosphere } from './atmosphere'
 import * as glsl from './glsl'
 import { bearing, createLand, seaLevel } from './land'
 import { emptyMood, moodColors, type Mood } from './moods'
+import { panoramaFrame, type SkyShot } from './shot'
 import { drawGlider, drawSketchSky, sketchLayers } from './sketchSky'
 
 /**
@@ -32,39 +33,6 @@ import { drawGlider, drawSketchSky, sketchLayers } from './sketchSky'
 
 /** Half of the longest side of the board, in units of the landscape. */
 export const BOARD_UNITS = 6.5
-
-export interface SkyShot {
-  time: number
-  dt: number
-  /** 0 is the flat colour of the 2D canvas, 1 the whole landscape. */
-  open: number
-  page: THREE.Color
-  /** The sea of clouds; false draws a plain backdrop in the same light. */
-  landscape: boolean
-  /** Space covered by the editor panels, in CSS pixels. */
-  insets?: CameraViewportInsets
-  /** Centre of the board and size (world px) of one unit of the landscape. */
-  center: { x: number; z: number }
-  scale: number
-  /** Half sides of the board, in units of the landscape. */
-  half: { x: number; z: number }
-  mood: Mood
-  next: Mood
-  wave: number
-  flash: number
-  passed: number
-  /** The director accepted a new theme or light, even with motion paused. */
-  started: boolean
-  waving: boolean
-  grow: number
-  veil: number
-  sun: [azimuth: number, elevation: number]
-  key: THREE.Vector3
-  /** The pointer over the canvas, in CSS pixels. */
-  pointer: { x: number; y: number } | null
-  /** Paused or reduced motion: nothing grows, nothing drifts. */
-  still: boolean
-}
 
 interface Level {
   world: number
@@ -88,6 +56,7 @@ const WORLD_PIXELS = 1.5e6
 
 export interface SkyStage extends PostStack {
   readonly light: Record<string, THREE.IUniform>
+  readonly street: ReturnType<typeof createAtmosphere>['street']
   readonly time: THREE.IUniform<number>
   /** The camera as the landscape sees it, in its own units. */
   readonly eye: THREE.PerspectiveCamera
@@ -114,7 +83,7 @@ export function underBoard(camera: THREE.PerspectiveCamera, sink: number, sea: n
   return out.set(camera.position.x + ray.x * reach, camera.position.z + ray.z * reach).clampLength(0, 2 * BOARD_UNITS)
 }
 
-type SkyRenderer = Pick<THREE.WebGLRenderer,
+export type SkyRenderer = Pick<THREE.WebGLRenderer,
   | 'autoClear' | 'getRenderTarget' | 'setRenderTarget' | 'clear' | 'render'
   | 'getClearColor' | 'getClearAlpha' | 'setClearColor' | 'getDrawingBufferSize'
 >
@@ -207,7 +176,7 @@ export function createSkyStage(
   const finalProgram = program('sky-final', glsl.finalFragment, {
     ...light, uTime: time,
     tSketch: { value: sketchLayers.map(() => null) }, tGlider: { value: null },
-    uPanorama: { value: new THREE.Vector3() }, uLook: { value: new THREE.Vector2() }, tTrail: outdoors.tTrail,
+    uPanorama: { value: new THREE.Vector4() }, uLook: { value: new THREE.Vector2() }, tTrail: outdoors.tTrail,
     uFrame: { value: new THREE.Vector2(0, 1) },
     tCity: { value: city.texture }, tWorld: { value: world.texture }, tBloom: { value: null }, tTile: { value: tile.texture },
     uSize: { value: new THREE.Vector2(1, 1) }, uAperture: { value: new THREE.Vector4() },
@@ -216,6 +185,7 @@ export function createSkyStage(
   })
 
   const scenery = createLand({ ...light, ...air }, { trees: level.trees })
+  const atmosphere = createAtmosphere(scene, source, { ...light, uTime: time }, tile.texture, tier)
   const camera = new THREE.PerspectiveCamera()
   camera.matrixAutoUpdate = false
   const size = { width: 1, height: 1 }
@@ -240,15 +210,15 @@ export function createSkyStage(
   }
 
   /** The illustrated sky replaces only the landscape, never the diagram. */
-  function illustration(at: SkyShot | null) {
-    const { uPanorama, uLook, uFrame, tSketch, tGlider } = finalProgram.uniforms
-    if (!at?.landscape || at.open <= 0.002 || !(at.mood.levels.sketch || at.next.levels.sketch)) {
+  function illustration(at: SkyShot | null, frame: ReturnType<typeof panoramaFrame> | null) {
+    const { uPanorama, uFrame, tSketch, tGlider } = finalProgram.uniforms
+    uPanorama.value.w = at?.landscape && (at.mood.levels.retro || at.next.levels.retro) ? 1 - at.veil : 0
+    if (!frame || !at || !(at.mood.levels.sketch || at.next.levels.sketch)) {
       uPanorama.value.x = 0
-      uLook.value.set(0, 0)
       if (sketch.length) releaseSketch()
       return false
     }
-    uPanorama.value.set(1 - at.veil, camera.matrixWorld.elements[8], camera.matrixWorld.elements[9])
+    uPanorama.value.set(1 - at.veil, camera.matrixWorld.elements[8], camera.matrixWorld.elements[9], uPanorama.value.w)
     if (!glider) {
       const sheet = document.createElement('canvas')
       drawGlider(sheet)
@@ -256,16 +226,13 @@ export function createSkyStage(
       tGlider.value = glider
     }
 
-    const left = THREE.MathUtils.clamp((at.insets?.left ?? 0) / size.width, 0, .42)
-    const right = THREE.MathUtils.clamp((at.insets?.right ?? 0) / size.width, 0, .42)
-    const span = 1 - left - right
-    const frame = uFrame.value
+    const { left, span } = frame
     // Keep the sheets bounded on high-DPI displays and supersampled PNG exports.
     const ratio = Math.min(1, Math.sqrt(4e6 / (city.width * city.height)))
     const w = Math.max(1, Math.round(city.width * ratio)), h = Math.max(1, Math.round(city.height * ratio))
-    if (sketch[0]?.image.width !== w || sketch[0].image.height !== h || frame.x !== left || frame.y !== span) {
+    if (sketch[0]?.image.width !== w || sketch[0].image.height !== h || uFrame.value.x !== left || uFrame.value.y !== span) {
       for (const texture of sketch) texture.dispose()
-      frame.set(left, span)
+      uFrame.value.set(left, span)
       sketch = drawSketchSky(w, h, left, span).map(sheet => {
         const texture = new THREE.CanvasTexture(sheet)
         // Keep antialiased strokes free of dark edges over transparent paper.
@@ -275,14 +242,6 @@ export function createSkyStage(
         return texture
       })
       tSketch.value = sketch
-    }
-    const pointer = at.pointer
-    const x = pointer ? 2 * (pointer.x / size.width - left) / span - 1 : 0
-    const y = pointer ? 2 * pointer.y / size.height - 1 : 0
-    const look = uLook.value
-    if (!at.still) {
-      look.x = THREE.MathUtils.damp(look.x, THREE.MathUtils.clamp(x, -1, 1), 8, at.dt)
-      look.y = THREE.MathUtils.damp(look.y, THREE.MathUtils.clamp(y, -1, 1), 8, at.dt)
     }
     return at.veil === 0 && at.mood.levels.sketch === 1 && at.next.levels.sketch === 1
   }
@@ -379,6 +338,7 @@ export function createSkyStage(
     scenery.update({
       time: at.time, camera, key: at.key, lights: [blend('key'), blend('fill')],
       retro: blend('retro') > 0.5 ? 1 : 0, grow: at.grow, still: at.still,
+      neon: blend('neon'), islands: Math.max(0, 1 - blend('neon') - blend('retro') - blend('sketch')),
     })
     bearing(at.sun[0], at.sun[1], air.uSun.value)
     // Seen from far away, the air in front of the board stays clear.
@@ -424,10 +384,13 @@ export function createSkyStage(
     const color = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha()
     renderer.autoClear = false
     renderer.setClearColor(0, 0)
-    draw()
-    renderer.setRenderTarget(previous)
-    renderer.setClearColor(color, alpha)
-    renderer.autoClear = autoClear
+    try {
+      draw()
+    } finally {
+      renderer.setRenderTarget(previous)
+      renderer.setClearColor(color, alpha)
+      renderer.autoClear = autoClear
+    }
   }
 
   function prepare(at: SkyShot | null) {
@@ -477,10 +440,15 @@ export function createSkyStage(
   function render() {
     const at = shot
     prepare(at)
+    const look = finalProgram.uniforms.uLook.value
+    const frame = at?.landscape && at.open > .002 && (at.mood.levels.sketch || at.next.levels.sketch ||
+      at.mood.levels.retro || at.next.levels.retro) ? panoramaFrame(at, size, look) : null
+    if (!frame) look.set(0, 0)
+    atmosphere.prepare(renderer, at, camera.position.length(), city, frame)
     renderer.setRenderTarget(city)
     renderer.clear()
     renderer.render(scene, source)
-    const illustrated = illustration(at)
+    const illustrated = illustration(at, frame)
     surround(at, illustrated)
     const open = at ? at.open : 0
     shine(illustrated ? 0 : open)
@@ -498,6 +466,7 @@ export function createSkyStage(
 
   function dispose() {
     releaseSketch()
+    atmosphere.dispose()
     scenery.dispose()
     triangle.dispose()
     for (const material of materials) material.dispose()
@@ -506,7 +475,7 @@ export function createSkyStage(
   }
 
   return {
-    light, time, eye: camera,
+    light, time, eye: camera, street: atmosphere.street,
     passCount: 4 + 2 * level.halo,
     sceneTarget: city,
     setLighting() { /* the mood of the hour lights this world */ },

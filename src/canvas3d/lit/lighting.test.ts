@@ -12,9 +12,49 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { fitShadowCamera, mountLightRig } from './lighting'
+import { acquireRoomEnvironmentAsync, disposeRoomEnvironment, fitShadowCamera, mountLightRig, releaseRoomEnvironment } from './lighting'
+
+it('does not finish an old room capture or reuse its texture after context loss during compilation', async () => {
+  let firstWarmTarget: THREE.WebGLRenderTarget
+  const renderer = {
+    getRenderTarget: () => null,
+    setRenderTarget(target: THREE.WebGLRenderTarget | null) {
+      if (target) firstWarmTarget ??= target
+    },
+    compile: () => new Set(),
+  } as unknown as THREE.WebGLRenderer
+  const target = new THREE.WebGLRenderTarget(4, 4)
+  const next = new THREE.WebGLRenderTarget(4, 4)
+  const cancelled = vi.fn(), disposed = vi.fn(), released = vi.fn()
+  target.addEventListener('dispose', disposed)
+  next.addEventListener('dispose', released)
+  const bake = vi.spyOn(THREE.PMREMGenerator.prototype, 'fromScene')
+    .mockReturnValueOnce(target).mockReturnValueOnce(next)
+  try {
+    const lost = acquireRoomEnvironmentAsync(renderer)
+    firstWarmTarget!.addEventListener('dispose', cancelled)
+    disposeRoomEnvironment(renderer)
+    const restored = acquireRoomEnvironmentAsync(renderer)
+    await expect(lost).rejects.toThrow('released during compilation')
+    expect(await restored).toBe(target.texture)
+    expect(cancelled).toHaveBeenCalledOnce()
+    expect(bake).toHaveBeenCalledOnce()
+    expect(disposed).not.toHaveBeenCalled()
+
+    // This time the context ends after the texture has reached the cache.
+    disposeRoomEnvironment(renderer)
+    expect(disposed).toHaveBeenCalledOnce()
+    expect(await acquireRoomEnvironmentAsync(renderer)).toBe(next.texture)
+    expect(released).not.toHaveBeenCalled()
+    releaseRoomEnvironment(renderer)
+    expect(released).toHaveBeenCalledOnce()
+  } finally {
+    disposeRoomEnvironment(renderer)
+    bake.mockRestore()
+  }
+})
 
 /** Light-space NDC of a world point, through the shadow camera exactly as
  * three poses it for the shadow pass: at the light, looking at its target. */

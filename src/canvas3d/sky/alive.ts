@@ -13,7 +13,8 @@
 // GNU Affero General Public License for more details.
 
 import * as THREE from 'three'
-import { finish, finishNames, lamps, palettes, type Finish, type SkyTheme } from './paints'
+import { streetUniforms, wetSurface } from './neon/wetStreet'
+import { finish, finishNames, lamps, palettes, type DistrictLook, type Finish } from './paints'
 
 /**
  * The one material of the district. Every window, roof and tree remembers
@@ -32,6 +33,7 @@ const NODES_PER_ROW = 128
 export const ROOF_NEAR = 0.32
 
 const vertexHead = /* glsl */ `
+uniform bool uReflecting;
 uniform float uBuild;
 uniform vec4 uPulse, uCursor;
 uniform vec4 uBoard; // centre, size of a unit of the landscape, of the buildings
@@ -42,7 +44,7 @@ uniform vec2 uGlow[${paintCount}];
 attribute vec4 aPiece, aMeta;
 varying vec3 vPlace;
 varying vec2 vShine;
-varying float vSeed, vStrength, vHover, vGround;
+varying float vSeed, vStrength, vHover, vGround, vGloss;
 varying vec3 vBefore, vAfter;
 vec4 nodeData(int which) {
   int node = int(aMeta.y + 0.5);
@@ -99,11 +101,12 @@ const fragmentHead = /* glsl */ `
 uniform float uTime;
 uniform vec4 uPulse, uMist, uRimLight, uLamp, uBoard;
 uniform vec3 uFlash, uGridFrom, uGridTo, uQuiet;
-uniform vec2 uNight, uGrid;
+uniform vec2 uNight, uGrid, uNeon;
 varying vec3 vPlace;
 varying vec2 vShine;
-varying float vSeed, vStrength, vHover, vGround;
+varying float vSeed, vStrength, vHover, vGround, vGloss;
 varying vec3 vBefore, vAfter;
+${wetSurface}
 float gridLine(vec2 p, float pitch, float width) {
   vec2 q = p / pitch, w = fwidth(q);
   vec2 a = abs(fract(q - 0.5) - 0.5) / max(w * width, 1e-5);
@@ -112,8 +115,10 @@ float gridLine(vec2 p, float pitch, float width) {
 }
 `
 
-export function createAlive() {
+export function createAlive(street = streetUniforms()) {
   const shared = {
+    ...street,
+    uNeon: { value: new THREE.Vector2() },
     uTime: { value: 0 }, uBuild: { value: 2 },
     uPulse: { value: new THREE.Vector4(1e4, 1, 0, 0) },
     uCursor: { value: new THREE.Vector4() },
@@ -152,6 +157,10 @@ export function createAlive() {
         vStrength = aMeta.y > 0.5 ? nodeData(1).x : 1.0;
         vHover = aMeta.y > 0.5 ? nodeData(0).w : 0.0;
         vGround = float(pieceFinish == ${finish.ground});
+        vGloss = pieceFinish == ${finish.street} ? 1.22 : pieceFinish == ${finish.garden} ? .32 : .9 * vGround;
+        // Flatten non-luminous triangles in the mirror. In particular the
+        // board and its glowing seam must not hide the lamps above them.
+        if (uReflecting && (vShine.x == 0. || pieceFinish == ${finish.seam})) transformed = vec3(0.);
         vec3 piecePlace = (modelMatrix * vec4(transformed, 1.0)).xyz;
         vPlace = vec3((piecePlace.xz - uBoard.xy) / uBoard.z, piecePlace.y / (piecePlace.y < 0.0 ? uBoard.z : uBoard.w)).xzy;`)
   }
@@ -185,6 +194,11 @@ export function createAlive() {
         outgoingLight *= mix(1.0, 0.68 + 0.32 * smoothstep(0.02, 0.62, vPlace.y), step(0.021, vPlace.y) * step(0.0, vSeed));
         float aliveEdge = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 3.0);
         outgoingLight += uRimLight.rgb * aliveEdge * uRimLight.w;
+        float wetness = uWet.z * mix(uNeon.x, uNeon.y, aliveSwept);
+        if (vGloss > 0. && wetness > .001) {
+          vec3 reflected = wetSurface(outgoingLight, dot(normal, normalize(vViewPosition)), vGloss);
+          outgoingLight = mix(outgoingLight, reflected, wetness);
+        }
         float aliveRing = exp(-abs(length(vPlace.xz) - uPulse.x) / (0.16 + uPulse.x * 0.02)) * uPulse.z;
         outgoingLight += uFlash * aliveRing * 2.4;
         outgoingLight = mix(outgoingLight, uMist.rgb, uMist.w * smoothstep(0.1, -1.5, vPlace.y));
@@ -199,29 +213,23 @@ export function createAlive() {
   depth.onBeforeCompile = attach
   depth.customProgramCacheKey = () => 'sky-district-depth'
 
-  /** Paint the board: what it wore stays outside of the coming wave. One
-   * change of theme can rebuild the board twice; the second time the board
-   * keeps what it wore before the first. */
-  let worn: SkyTheme | null = null
-  function wear(theme: SkyTheme, own: Partial<Record<Finish, string>> = {}) {
-    const { uTo, uGridTo } = shared
-    if (theme !== worn) settle()
-    const { finishes } = palettes[theme]
-    finishNames.forEach((name, i) => uTo.value[i].set(own[name] ?? finishes[name]))
-    uGridTo.value.set(own.grid ?? finishes.grid)
-    shared.uQuiet.value.set(own.ground ?? finishes.ground)
-    if (worn === null) settle()
-    const before = worn
-    worn = theme
-    return before
-  }
-  function settle() {
-    shared.uTo.value.forEach((c, i) => shared.uFrom.value[i].copy(c))
-    shared.uGridFrom.value.copy(shared.uGridTo.value)
+  function wear({ from, to, lettering }: DistrictLook, own: Partial<Record<Finish, string>> = {}) {
+    const before = palettes[from].finishes, after = palettes[to].finishes
+    const roofs = palettes[lettering].finishes
+    finishNames.forEach((name, i) => {
+      // The editor rebuilds labels immediately, even if another wave is
+      // queued. Keep their backing and ink together on both sides of it.
+      const fixed = own[name] ?? (name === 'roof' || name === 'guest' || name === 'api' ? roofs[name] : undefined)
+      shared.uFrom.value[i].set(fixed ?? before[name])
+      shared.uTo.value[i].set(fixed ?? after[name])
+    })
+    shared.uGridFrom.value.set(own.grid ?? before.grid)
+    shared.uGridTo.value.set(own.grid ?? after.grid)
+    shared.uQuiet.value.set(own.ground ?? after.ground)
   }
 
   return {
-    shared, material, depth, wear, settle,
+    shared, material, depth, wear,
     dispose() {
       material.dispose()
       depth.dispose()

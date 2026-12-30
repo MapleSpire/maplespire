@@ -180,6 +180,17 @@ export function dressBoard(mesher: Mesher, cx: number, cz: number, X: number, Z:
 
 function plant(mesher: Mesher, { x, z, size, kind }: Tree, theme: SkyTheme): void {
   const u = UNIT, h = size, y = h * 0.67 + 0.1, leaf = finish[kind]
+  if (theme === 'neon') {
+    // A substation fits the reserved tree footprint, below the label plane.
+    // Full-size towers stay in the skyline, outside the editable diagram.
+    const top = (.28 + .31 * h) * u
+    mesher.box(finish.metal, x, .1 * u, z, .44 * u, top - .1 * u, .38 * u)
+    mesher.box(finish.glass, x, top - .24 * u, z, .46 * u, .17 * u, .39 * u)
+    const light = kind === 'pine' ? finish.pulse : kind === 'maple' ? finish.beacon : finish.sunlit
+    mesher.box(light, x, top - .16 * u, z, .47 * u, .04 * u, .4 * u)
+    for (const i of [-1, 0, 1]) mesher.box(finish.frame, x + i * .13 * u, top, z, .079 * u, .075 * u, .34 * u)
+    return
+  }
   mesher.box(finish.timber, x, 0, z, 0.085 * u, y * u, 0.085 * u)
   if (theme === 'retro') {
     mesher.box(leaf, x, (y - h * 0.24) * u, z, 0.58 * u, h * 0.48 * u, 0.58 * u)
@@ -220,9 +231,7 @@ export function plantParks(mesher: Mesher, parks: Parks, theme: SkyTheme, before
       } else plant(mesher, tree, which)
     }
   }
-  // Daylight and neon share their trees. Other transitions swap shapes at the front.
-  const changesShape = (which: SkyTheme) => which === 'retro' || hasLandmark(which)
-  const both = before !== null && (changesShape(before) || changesShape(theme))
+  const both = before !== null && before !== theme
   mesher.swap = both ? 1 : 0
   plantAll(theme)
   if (both) {

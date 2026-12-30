@@ -72,7 +72,7 @@ export class SkyBackdrop {
     const { cx, cz, X, Z, scale } = at.board
     this.stage.shoot({
       time: at.time, dt: at.dt, open: at.open, page: at.page, landscape: true,
-      center: { x: cx, z: cz }, scale, half: { x: X / scale, z: Z / scale },
+      center: { x: cx, z: cz }, scale, street: at.board.street, half: { x: X / scale, z: Z / scale },
       mood: d.mood, next: d.next, wave: d.wave, flash: d.flash, passed: d.passed, started: d.started, waving: d.waving,
       grow: d.rise, veil: d.veil, sun: d.sun, key: d.key, pointer: at.pointer, still: at.still,
     })

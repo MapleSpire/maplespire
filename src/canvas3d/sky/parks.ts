@@ -12,6 +12,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { sequence } from './sequence'
+
 /**
  * Where the lawns and trees of the district go. On the site the plan is
  * drawn by hand around five buildings; here it fills what a diagram leaves
@@ -23,16 +25,6 @@
 export interface Plot { x: number; y: number; w: number; h: number }
 export interface Tree { x: number; z: number; size: number; kind: 'leaf' | 'pine' | 'maple' | 'gold' }
 export interface Parks { lawns: Plot[]; paths: Plot[]; trees: Tree[]; benches: { x: number; z: number }[] }
-
-export function random(seed: number): () => number {
-  let s = seed >>> 0
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0
-    let t = Math.imul(s ^ (s >>> 15), 1 | s)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
 
 export interface ParkInput {
   /** The ground inside the pavement. */
@@ -79,7 +71,7 @@ export function planParks({ ground, taken, names = [], lines, verge, unit, seed,
       }
     }
   }
-  const next = random(seed)
+  const next = sequence(seed)
   const limit = Math.max(3, Math.round((unit * 4.4) / cell))
   const free = (i: number, j: number, w: number, h: number) => {
     if (i + w > cols || j + h > rows) return false

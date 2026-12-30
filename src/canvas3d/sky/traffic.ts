@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { paintFragment } from './land';
+import { reflectionLayer } from './neon/wetStreet';
 
 // Small cars go round the block in both directions, on the right-hand side.
 // They switch their lights on at dusk.
@@ -101,7 +102,7 @@ varying vec2 vBeam;
 varying vec3 vPlace;
 uniform vec4 uPlace;
 void main() {
-  vBeam = uv;
+  vBeam = vec2(uv.x - float(position.x < 0.), uv.y);
   vec4 p = modelMatrix * instanceMatrix * vec4(position, 1.0);
   vPlace = (p.xyz - uPlace.xyz) / uPlace.w;
   gl_Position = projectionMatrix * viewMatrix * p;
@@ -112,6 +113,14 @@ ${paintFragment}
 varying vec2 vBeam;
 void main() {
   vec4 style = manner(swept(length(vPlace.xz)));
+  // The short, paired pools under the rear lights turn with the car.
+  if (vBeam.x < 0.) {
+    float line = abs(abs(vBeam.y - .5) - .16);
+    float wet = (.28 + .72 * exp(-line * 19.)) * (1. - smoothstep(.25, .5, line));
+    wet *= (1. - smoothstep(.01, 1., -vBeam.x)) * smoothstep(0., .11, -vBeam.x);
+    gl_FragColor = vec4(vec3(1., .014, .042) * wet * style.z * .93, 0.);
+    return;
+  }
   // multisampling reads a little outside of the quad, where pow() has no value
   float along = clamp(vBeam.x, 0.0, 1.0), across = abs(vBeam.y - 0.5) * 2.0;
   float cone = smoothstep(0.3 + 0.7 * along, 0.0, across) * pow(1.0 - along, 1.7) * smoothstep(0.0, 0.05, along);
@@ -121,7 +130,7 @@ void main() {
 
 const paints = {
   aStudio: ['#c8532d', '#fff9ed', '#446778', '#e2a13f', '#6f8f6c', '#d9c3a8'],
-  aNeon: ['#dc368d', '#ede9ff', '#4a35d8', '#38dfff', '#8a45ff', '#6a5cff'],
+  aNeon: ['#fe1038', '#d1fbff', '#fcee0a', '#00f0ff', '#435565', '#ffc213'],
   aRetro: ['#ec5656', '#fff6cc', '#1b57a6', '#ffb72f', '#1fb377', '#fedc70'],
 };
 
@@ -146,8 +155,12 @@ export function createTraffic(shared: Record<string, THREE.IUniform>, half: { x:
     shape.setAttribute(name, new THREE.InstancedBufferAttribute(data, 3));
   }
   const cars = new THREE.InstancedMesh(shape, new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms }), count);
+  cars.layers.enable(reflectionLayer);
   const beams = new THREE.InstancedMesh(
-    new THREE.PlaneGeometry(1.25, 0.62).rotateX(-Math.PI / 2).translate(0.86, 0.034, 0),
+    mergeGeometries([
+      new THREE.PlaneGeometry(1.25, 0.62).rotateX(-Math.PI / 2).translate(0.86, 0.034, 0),
+      new THREE.PlaneGeometry(.55, .4).rotateX(-Math.PI / 2).translate(-.5, .034, 0),
+    ]),
     new THREE.ShaderMaterial({
       vertexShader: beamVertex, fragmentShader: beamFragment, uniforms, transparent: true, depthWrite: false,
       // Add light and keep the coverage of the street underneath.

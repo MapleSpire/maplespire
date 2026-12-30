@@ -235,6 +235,7 @@ interface PmremInternals {
 interface PendingRoomEnv {
   promise: Promise<THREE.Texture>
   refs: number
+  dispose(): void
 }
 const pendingRoomEnv = new WeakMap<THREE.WebGLRenderer, PendingRoomEnv>()
 
@@ -284,19 +285,25 @@ export function acquireRoomEnvironmentAsync(renderer: THREE.WebGLRenderer): Prom
   } finally {
     renderer.setRenderTarget(prev)
   }
-  const entry: PendingRoomEnv = { promise: Promise.resolve(null as unknown as THREE.Texture), refs: 1 }
+  const entry: PendingRoomEnv = {
+    promise: Promise.resolve(null as unknown as THREE.Texture), refs: 1,
+    dispose() {
+      pendingRoomEnv.delete(renderer)
+      warmTarget.dispose()
+      pmrem.dispose()
+      disposeSceneDeep(room)
+    },
+  }
   const ceiling = new Promise<void>((r) => setTimeout(r, 4000))
   entry.promise = Promise.race([Promise.all(jobs), ceiling])
     .catch(() => {})
     .then(() => {
-      warmTarget.dispose()
+      if (pendingRoomEnv.get(renderer) !== entry) throw new Error('Room environment was released during compilation')
       let target: THREE.WebGLRenderTarget
       try {
         target = pmrem.fromScene(room, 0.04)
       } finally {
-        pmrem.dispose()
-        disposeSceneDeep(room)
-        pendingRoomEnv.delete(renderer)
+        entry.dispose()
       }
       if (entry.refs > 0) roomEnvCache.set(renderer, { target, refs: entry.refs })
       else target.dispose() // every holder let go while it was building
@@ -304,6 +311,13 @@ export function acquireRoomEnvironmentAsync(renderer: THREE.WebGLRenderer): Prom
     })
   pendingRoomEnv.set(renderer, entry)
   return entry.promise
+}
+
+/** A renderer's context ended. No pending bake can be shared with its replacement. */
+export function disposeRoomEnvironment(renderer: THREE.WebGLRenderer): void {
+  pendingRoomEnv.get(renderer)?.dispose()
+  roomEnvCache.get(renderer)?.target.dispose()
+  roomEnvCache.delete(renderer)
 }
 
 export function releaseRoomEnvironment(renderer: THREE.WebGLRenderer): void {

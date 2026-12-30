@@ -17,16 +17,17 @@ import type { CameraViewportInsets } from '../camera'
 import type { LightRig } from '../lit/lighting'
 import type { QualityTier } from '../lit/post'
 import type { SkyInfo } from '../scene3dProbe'
-import { createAlive, NodeTable, ROOF_NEAR } from './alive'
+import { createAlive, NodeTable, ROOF_NEAR, type Alive } from './alive'
 import { createDirector } from './director'
 import { dressBoard, layBoard, lawnArea, lightStreets, plantParks, raise } from './district'
 import { DRUM_STOREYS, STOREY_GAP, UNIT, type Board, type SkyNode } from './layout'
 import { createLeaves } from './leaves'
 import { Mesher } from './mesher'
 import type { Mood } from './moods'
-import { skyTheme, type Finish, type SkyTheme } from './paints'
+import { reflectionLayer } from './neon/wetStreet'
+import { districtLook, skyTheme, type DistrictLook, type Finish, type SkyTheme } from './paints'
 import { planParks, type Plot } from './parks'
-import { createSkyStage, type SkyStage } from './stage'
+import { createSkyStage, type SkyRenderer, type SkyStage } from './stage'
 import { createTraffic } from './traffic'
 
 const { damp, lerp, smoothstep } = THREE.MathUtils
@@ -107,11 +108,11 @@ void main() {
 export class SkyWorld {
   readonly stage: SkyStage
   readonly tier: QualityTier
-  private renderer: THREE.WebGLRenderer
+  private renderer: Pick<THREE.WebGLRenderer, 'getSize'>
   readonly group = new THREE.Group()
   /** Cool light from behind the camera, constant like on the site. */
   readonly fill = new THREE.DirectionalLight(0xdce9ff, 0.42)
-  private alive = createAlive()
+  private alive: Alive
   private director: ReturnType<typeof createDirector>
   private direction: ReturnType<ReturnType<typeof createDirector>['advance']> | null = null
   private leaves: ReturnType<typeof createLeaves>
@@ -128,10 +129,8 @@ export class SkyWorld {
   private hovers = new Map<number, number>()
   private target = 0
   private attention = 0
-  /** The theme a wave is still replacing: its trees wait for the front. */
-  private before: SkyTheme | null = null
   private camera: THREE.PerspectiveCamera
-  private theme: SkyTheme
+  private look: DistrictLook
   private dark: boolean
   private aim = new THREE.Vector3(0, 1, 0)
   private spot = new THREE.Vector3()
@@ -140,7 +139,7 @@ export class SkyWorld {
   private ray = new THREE.Vector3()
 
   constructor(
-    renderer: THREE.WebGLRenderer,
+    renderer: SkyRenderer & Pick<THREE.WebGLRenderer, 'getSize'>,
     scene: THREE.Scene,
     camera: THREE.PerspectiveCamera,
     tier: QualityTier,
@@ -151,9 +150,10 @@ export class SkyWorld {
     this.renderer = renderer
     this.camera = camera
     this.tier = tier
-    this.theme = theme
+    this.look = districtLook(theme)
     this.dark = dark
     this.stage = createSkyStage(renderer, scene, camera, tier)
+    this.alive = createAlive(this.stage.street)
     this.director = createDirector(theme, dark, intro)
     this.leaves = createLeaves({ ...this.stage.light, uTime: this.stage.time }, leafCount[tier])
     this.shade = new THREE.ShaderMaterial({
@@ -189,11 +189,9 @@ export class SkyWorld {
     this.hovers.clear()
     this.target = 0
 
-    const worn = this.alive.wear(theme, scene.paints)
-    if (worn !== theme) this.before = worn
-    this.theme = theme
     this.scene = scene
-    if (this.direction === null) this.alive.settle()
+    this.look = districtLook(theme, this.direction)
+    this.alive.wear(this.look, scene.paints)
 
     const grounds = this.lay(scene)
     const blocks = new Mesher()
@@ -209,6 +207,7 @@ export class SkyWorld {
       if (!mesher.vertices) continue
       const mesh = new THREE.Mesh(mesher.geometry(), material)
       mesh.name = name
+      mesh.layers.enable(reflectionLayer)
       mesh.customDepthMaterial = depth
       mesh.castShadow = mesh.receiveShadow = true
       // the vertex shader moves the pieces: the bounds of the buffer lie
@@ -230,11 +229,13 @@ export class SkyWorld {
     this.group.add(this.traffic.root)
   }
 
-  private lay({ board, parks, bare, taken, names, lines, seed, theme }: SkyScene): Mesher {
+  private lay({ board, parks, bare, taken, names, lines, seed }: SkyScene): Mesher {
+    const { from, to: theme } = this.look
+    const before = from === theme ? null : from
     const grounds = new Mesher()
     this.trees = 0
     layBoard(grounds, board.cx, board.cz, board.X, board.Z, board.street)
-    if (!bare) dressBoard(grounds, board.cx, board.cz, board.X, board.Z, board.street, theme, this.before)
+    if (!bare) dressBoard(grounds, board.cx, board.cz, board.X, board.Z, board.street, theme, before)
     if (!bare) lightStreets(grounds, board.cx, board.cz, board.X, board.Z, board.street)
     if (parks) {
       const plan = planParks({
@@ -242,7 +243,7 @@ export class SkyWorld {
         taken, names, lines, verge: 0.24 * UNIT, unit: UNIT, seed, trees: 900, density: parks,
       })
       this.trees = plan.trees.length
-      plantParks(grounds, plan, theme, this.before)
+      plantParks(grounds, plan, theme, before)
     }
     return grounds
   }
@@ -255,13 +256,17 @@ export class SkyWorld {
     const { parks, bare, seed } = planting
     if (bare === scene.bare && parks === scene.parks &&
         (!parks || (seed === scene.seed && JSON.stringify(names) === JSON.stringify(scene.names)))) return false
-    const mesh = this.meshes.find((m) => m.name === 'sky-grounds')
-    if (!mesh) return false
     // Reuse this board's cars and programs across a visit to the bare board.
     if (!bare && !this.traffic) this.addTraffic(scene.board)
     this.scene = { ...scene, names, ...planting }
+    return this.replaceGrounds(this.scene)
+  }
+
+  private replaceGrounds(scene: SkyScene): boolean {
+    const mesh = this.meshes.find((m) => m.name === 'sky-grounds')
+    if (!mesh) return false
     mesh.geometry.dispose()
-    mesh.geometry = this.lay(this.scene).geometry()
+    mesh.geometry = this.lay(scene).geometry()
     return true
   }
 
@@ -354,7 +359,7 @@ export class SkyWorld {
   info(): SkyInfo {
     const d = this.direction, cursor = this.alive.shared.uCursor.value
     return {
-      theme: skyTheme(this.theme), dark: this.dark, build: d?.build ?? null, rise: d?.rise ?? null, veil: d?.veil ?? null,
+      theme: skyTheme(this.look.to), dark: this.dark, build: d?.build ?? null, rise: d?.rise ?? null, veil: d?.veil ?? null,
       wave: d?.wave ?? null, flash: d?.flash ?? null, waving: d?.waving ?? null,
       trees: this.trees, cars: this.traffic !== null && !this.scene?.bare,
       open: [...this.hovers].map(([node, value]) => ({ id: this.nodes[node - 1].id, value })),
@@ -375,12 +380,16 @@ export class SkyWorld {
     const { dt, time, still } = at
     const hadDirection = this.direction !== null
     this.dark = at.dark
-    const d = this.director.advance(this.theme, this.dark, dt, still, at.hurry)
+    const selected = this.scene?.theme ?? this.look.to
+    const d = this.director.advance(selected, this.dark, dt, still, at.hurry)
     const landed = hadDirection && this.direction!.build >= 1.3 && d.build >= 1.3
     this.direction = d
-    if (!d.waving) {
-      this.alive.settle()
-      this.before = null
+    // A queued choice takes over here, with the sky. The common case has
+    // already laid this pair during compose. A paused switch skips the wave.
+    if (d.started && this.scene && (this.look.to !== d.theme || (d.waving && this.look.from !== d.previous))) {
+      this.look = districtLook(selected, d)
+      this.alive.wear(this.look, this.scene.paints)
+      this.replaceGrounds(this.scene)
     }
 
     let casting = d.waving || !landed || d.started
@@ -433,6 +442,7 @@ export class SkyWorld {
     const tint = (name: keyof Mood['colors'], out: THREE.Color) => out.copy(d.mood.colors[name]).lerp(d.next.colors[name], d.passed)
     const tone = this.tone
     shared.uNight.value.set(d.mood.levels.night, d.next.levels.night)
+    shared.uNeon.value.set(d.mood.levels.neon, d.next.levels.neon)
     shared.uSignal.value = 1 + 1.15 * level('night')
     tint('haze', tone)
     shared.uMist.value.set(tone.r, tone.g, tone.b, 0.62)
@@ -452,7 +462,7 @@ export class SkyWorld {
     }
     this.leaves.update({
       time, dt, camera: eye, key: d.key, lights, retro: level('retro') > 0.5 ? 1 : 0,
-      amount: at.landscape ? at.open * d.rise : 0, sight, place: this.place, size: 1,
+      amount: at.landscape ? at.open * d.rise * (1 - .79 * level('neon')) : 0, sight, place: this.place, size: 1,
     })
     this.traffic?.update({ time, key: d.key, lights, amount: this.scene?.bare ? 0 : smoothstep(standing, 1.08, 1.3), night: level('night'), place: this.place })
 
@@ -460,7 +470,7 @@ export class SkyWorld {
     this.stage.shoot({
       time, dt, open: at.open, page: at.page, landscape: at.landscape, center: { x: cx, z: cz }, scale, half: { x: X / scale, z: Z / scale },
       mood: d.mood, next: d.next, wave: d.wave, flash: d.flash, passed: d.passed, started: d.started, waving: d.waving,
-      grow: d.rise, veil: d.veil, sun: d.sun, key: d.key, pointer, still, insets: at.insets,
+      grow: d.rise, veil: d.veil, sun: d.sun, key: d.key, pointer, still, insets: at.insets, street: this.board.street,
     })
     return { moving: !still && (d.waving || standing < 1.3 || this.hovers.size > 0 && casting || !settled), casting }
   }
