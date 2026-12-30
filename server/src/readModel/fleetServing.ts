@@ -16,6 +16,7 @@ import type { WorkspaceKey } from './projector.js'
 import { ProjectorOwnershipError, ProjectorStaticWorkspaceError, type ProjectorFleet } from './projectorService.js'
 import { ColdBuildAdmissionStoppedError } from './coldBuildAdmission.js'
 import type { WorkspaceCompactionDeps } from './workspaceCompaction.js'
+import type { WarmupOutcomeLog } from './warmupOutcome.js'
 
 /**
  * WHICH QUESTION EACH CALLER OF THE FLEET ASKS.
@@ -53,6 +54,45 @@ export function readRouteServes(fleet: Pick<ProjectorFleet, 'isServing' | 'touch
   if (!fleet.isServing(key)) return false
   fleet.touch(key)
   return true
+}
+
+// At most half of this route's two-second Retry-After, well inside the
+// diagram's ten-second HTTP deadline. Ready and refused reads never sleep.
+const OPENING_READ_WAIT_MS = 1_000
+
+/** A short cold start can finish within the opening request. A true result
+ * only invites another pass through the route's access and serving checks.
+ * The fleet owns the shared start, including after the HTTP wait expires. */
+export async function warmReadRoute(
+  fleet: Pick<ProjectorFleet, 'ensure'>,
+  key: WorkspaceKey,
+  outcomes: WarmupOutcomeLog,
+  openingPath?: string,
+): Promise<boolean> {
+  const serving = fleet.ensure(key, { until: 'serving' }).then(
+    started => {
+      outcomes.noteSettled(key, started)
+      return started
+    },
+    (error: unknown) => {
+      if (!outcomes.noteFailed(key, error).expected) {
+        console.error(`[read-model] background warm-up failed for ${key.landscapeId}/${key.versionId}`, error)
+      }
+      return false
+    },
+  )
+  if (openingPath !== '/api/model/diagram-render' && openingPath !== '/api/model/tree/children'
+    && openingPath !== '/api/model/objects/search') return false
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      serving,
+      new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), OPENING_READ_WAIT_MS) }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** Boot readiness's ensure of the default workspace: resolves when it is

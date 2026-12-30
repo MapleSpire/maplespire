@@ -201,7 +201,7 @@ import { VersionCopyLostChunkError } from './readModel/versionCopyStorage.js'
 import { coverWorkspace } from './rbac/claimCoverage.js'
 import { createVersionCopyQueue, versionCopyDueWorkSeam, versionCopyQueueEnabled } from './maintenance/versionCopyQueue.js'
 import { resolveHandleWithRetry } from './readModel/projectorService.js'
-import { compactionFleet, divergenceEligible, ensureServedForReadiness, readRouteServes } from './readModel/fleetServing.js'
+import { compactionFleet, divergenceEligible, ensureServedForReadiness, readRouteServes, warmReadRoute } from './readModel/fleetServing.js'
 import { ensureDefaultProjectorAtBoot } from './readModel/defaultProjectorBoot.js'
 /**
  * Per-attempt ceiling for a document resolved INSIDE an HTTP request.
@@ -1375,7 +1375,7 @@ function workspaceFromReq(req: express.Request): WorkspaceKey {
  * response itself when it doesn't. Returns the CANONICAL key on success
  * (undefined otherwise — caller returns immediately); callers query ro_* with
  * that canonical key. */
-async function ensureWorkspace(req: express.Request, res: express.Response): Promise<WorkspaceKey | undefined> {
+async function ensureWorkspace(req: express.Request, res: express.Response, mayWait = true): Promise<WorkspaceKey | undefined> {
   const key = await canonicalWorkspaceKey(pool, workspaceFromReq(req))
   if (!key) {
     res.status(404).json({ error: 'workspace not found' })
@@ -1440,32 +1440,12 @@ async function ensureWorkspace(req: express.Request, res: express.Response): Pro
   // freshness (`idle`) until its background attach is done; the durability
   // witness carries that status. A served read is also the LRU's use (`touch`).
   if (!readRouteServes(readModelFleet, key)) {
-    // Never make an interactive request await an O(workspace) cold build. The
-    // fleet memoizes the background start; callers retry the bounded query.
-    void readModelFleet.ensure(key).then(
-      // `false` means "no root URL" — `ProjectorFleet.ensure`'s own docstring
-      // says "caller should 404", and this caller discarded the boolean and
-      // answered a retryable 503 for ever. The status is unchanged here (two
-      // sibling ADR handlers below DO 404 on the same condition, so the
-      // divergence is worth deciding deliberately rather than in passing);
-      // what changes is that the answer now says which.
-      (started) => readModelWarmup.noteSettled(key, started),
-      (error) => {
-        // Queue saturation is expected backpressure: the 503 below makes the
-        // caller retry. Log only unexpected failures to avoid one warning per
-        // browser retry during a recovery burst — the expected ones are now
-        // recorded (once per transition) instead of vanishing, which is what
-        // left the backup drill's cold-API stage reporting a 118 s give-up
-        // with no cause for 24 consecutive runs.
-        //
-        // A workspace promoted to the summary contract between the static
-        // lookup above and this call is served by the StaticDeltaProjector;
-        // the ordinary fleet refusing it is the design, not a failure.
-        if (!readModelWarmup.noteFailed(key, error).expected) {
-          console.error(`[read-model] background warm-up failed for ${key.landscapeId}/${key.versionId}`, error)
-        }
-      },
-    )
+    const openingPath = mayWait && req.method === 'GET' ? req.path : undefined
+    const started = await warmReadRoute(readModelFleet, key, readModelWarmup, openingPath)
+    if (res.destroyed) return undefined
+    // Access, ownership and the version behind 'current' can change during
+    // the wait. Re-enter once with no further wait, including after eviction.
+    if (started) return ensureWorkspace(req, res, false)
     // The verdict is composed in `warmupOutcome.ts`, not here: `retryable` is
     // per REASON (and about the REQUEST, which is not the question the error
     // classes' own `retryable` answers), and it carries the verdict's AGE

@@ -26,6 +26,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ModelObjectsTable } from './ModelObjectsTable'
 import { useAutomergeStatus } from '../../stores/automergeStatusStore'
+import { useAuthStore } from '../../stores/authStore'
 import { useModelStore } from '../../stores/modelStore'
 import { useUIStore } from '../../stores/uiStore'
 import { getModelQuery } from '../../lib/modelQuery'
@@ -62,6 +63,7 @@ async function openMenu(id: string) {
 
 describe('Model Objects: adding the first child from the row menu', () => {
   beforeEach(() => {
+    useAuthStore.setState({ config: { stage: 'off', devLogin: false }, loading: false })
     useAutomergeStatus.setState({ projectedWorkspace: 'default/current' })
     useModelStore.setState({
       objects: [object('sys', 'system'), object('app', 'app'), object('store', 'store'), object('actor', 'actor')],

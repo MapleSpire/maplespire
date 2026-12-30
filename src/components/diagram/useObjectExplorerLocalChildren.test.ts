@@ -24,6 +24,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { __setModelQueryForTest, residentModelQuery } from '../../lib/modelQuery'
 import type { ObjectExplorerRow } from '../../lib/modelQuery/types'
+import { useAuthStore } from '../../stores/authStore'
 import { useModelStore } from '../../stores/modelStore'
 import type { C4Object } from '../../types'
 import { useObjectExplorer } from './useObjectExplorer'
@@ -55,7 +56,10 @@ function explore(expanded: string[]) {
   }))
 }
 
-beforeEach(() => useModelStore.setState({ objects: [], groups: [], connections: [], diagrams: [] }))
+beforeEach(() => {
+  useAuthStore.setState({ config: { stage: 'off', devLogin: false }, loading: false })
+  useModelStore.setState({ objects: [], groups: [], connections: [], diagrams: [] })
+})
 afterEach(() => __setModelQueryForTest(null))
 
 describe('object tree: children this tab holds and the source does not', () => {
