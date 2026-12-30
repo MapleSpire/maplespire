@@ -35,9 +35,11 @@ describe('Street Sketch', () => {
     material.onBeforeCompile(shader, {} as THREE.WebGLRenderer)
     const bounds = shader.uniforms.pageBounds.value
     resize(84)
-    expect(bounds.toArray()).toEqual([90, 9, 42])
+    expect(bounds.toArray()).toEqual([90, 9, 42, 9])
+    resize(84, 14)
+    expect(bounds.toArray()).toEqual([90, 9, 42, 7])
     resize(180)
-    expect(bounds.toArray()).toEqual([90, 9, 90])
+    expect(bounds.toArray()).toEqual([90, 9, 90, 9])
     material.dispose()
   })
 })

@@ -13,7 +13,10 @@
 // GNU Affero General Public License for more details.
 
 import type { C4Object, Connection, Diagram, Group, LowerConnectionRouting, Position, Size } from '../../types'
+import { deepEqual } from '../deepEqual'
 import { cleanLowerRouting, connectionRouteKey, forkRoute3d, lowerRoutingForSpace } from '../diagrams/lowerRouting'
+
+export { deepEqual }
 
 /**
  * The difference between two model-store states, keyed by ENTITY ID — never by
@@ -167,25 +170,6 @@ export function routeKey(diagramId: string, space: LayoutSpace, key: string): st
 }
 export function diagramFieldKey(diagramId: string, field: string): string {
   return `d:${diagramId}:${field}`
-}
-
-/** Structural equality for plain JSON-like values (what the store holds). */
-export function deepEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
-  if (Array.isArray(a)) {
-    if (!Array.isArray(b) || a.length !== b.length) return false
-    for (let i = 0; i < a.length; i++) if (!deepEqual(a[i], b[i])) return false
-    return true
-  }
-  if (Array.isArray(b)) return false
-  const ka = Object.keys(a as object).filter((k) => (a as Record<string, unknown>)[k] !== undefined)
-  const kb = Object.keys(b as object).filter((k) => (b as Record<string, unknown>)[k] !== undefined)
-  if (ka.length !== kb.length) return false
-  for (const k of ka) {
-    if (!deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])) return false
-  }
-  return true
 }
 
 /** The value a connection field SHOWS: a 3D twin falls back to its 2D field. */

@@ -47,6 +47,7 @@ export class BoardTooltip {
       tip.textContent = text
       tip.style.maxWidth = 'min(26rem, calc(100vw - 24px))'
       tip.style.overflowWrap = 'anywhere'
+      tip.style.whiteSpace = 'pre-line'
       tip.style.left = '0'
       tip.style.top = '0'
       document.body.appendChild(tip)

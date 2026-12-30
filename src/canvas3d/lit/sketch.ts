@@ -63,7 +63,7 @@ export function penFinish(material: THREE.Material, dark: boolean, w: number, h:
 
 /** The short and full plates share their centre even when labels reflow. */
 export function penLabel(material: THREE.Material, dark: boolean, w: number, h: number) {
-  const bounds = new THREE.Vector3(w / 2, h / 2, w / 2)
+  const bounds = new THREE.Vector4(w / 2, h / 2, w / 2, h / 2)
   material.customProgramCacheKey = () => 'ink-caption'
   material.onBeforeCompile = shader => {
     shader.uniforms.pageBounds = new THREE.Uniform(bounds)
@@ -72,16 +72,16 @@ export function penLabel(material: THREE.Material, dark: boolean, w: number, h: 
     shader.vertexShader = pos + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       vLabel = position.xz;`)
-    shader.fragmentShader = pos + 'uniform vec3 pageBounds; uniform vec3 pen;\n'
+    shader.fragmentShader = pos + 'uniform vec4 pageBounds; uniform vec3 pen;\n'
       + shader.fragmentShader.replace('#include <color_fragment>', `
         #include <color_fragment>
         vec2 p = vLabel - pageBounds.xy;
-        vec2 q = abs(p) - pageBounds.zy + 5.;
+        vec2 q = abs(p) - pageBounds.zw + 5.;
         float d = 5. - length(max(q, 0.)) - min(max(q.x,q.y), 0.);
         float line = 1. - smoothstep(.6, 1.1 + .4 * fwidth(d), d + .15 * sin(.4 * p.x));
         diffuseColor.rgb = mix(diffuseColor.rgb, pen, line * .90);`)
   }
-  return (width: number) => { bounds.z = width / 2 }
+  return (width: number, height = h) => bounds.set(w / 2, h / 2, width / 2, height / 2)
 }
 
 /** The town uses world-anchored graphite hatching. Both the ground and the

@@ -506,6 +506,7 @@ export class CanvasEngine {
   private connectionAnimationTime = 0
   private connectionHighlightStyle: ConnectionHighlightStyle = 'traveling-dot'
   private connectionAnimationsEnabled = true
+  private readonly reduceMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
 
   private readonly = false
   /** Whether this diagram has a resolvable parent to navigate up to, which is
@@ -3304,11 +3305,13 @@ export class CanvasEngine {
 
   // --- Rendering ---
 
+  private connectionAnimating(): boolean {
+    return this.isInFocusMode() && this.connectionAnimationsEnabled
+      && this.connectionHighlightStyle !== 'none' && !this.reduceMotion?.matches
+  }
+
   private renderLoop() {
-    const hasConnectionAnim =
-      this.isInFocusMode() &&
-      this.connectionAnimationsEnabled &&
-      this.connectionHighlightStyle !== 'none'
+    const hasConnectionAnim = this.connectionAnimating()
 
     // Theme-driven animation (e.g. cyberpunk glow/glitch) keeps the loop alive.
     const themeAnimating = this.themeAnimating()
@@ -3383,9 +3386,7 @@ export class CanvasEngine {
    * full render anyway, so splitting it would only add two copies).
    */
   private canLayerConnectionEffects(): boolean {
-    return this.isInFocusMode()
-      && this.connectionAnimationsEnabled
-      && this.connectionHighlightStyle !== 'none'
+    return this.connectionAnimating()
       && !this.isInteracting
       && !this.frameQuality.isDegraded()
       && !this.themeAnimating()
@@ -5058,6 +5059,12 @@ export class CanvasEngine {
     return { stroke: objSkin.stroke, strokeWidth: objSkin.strokeWidth }
   }
 
+  private objectFrame(obj: C4Object) {
+    const step = this.themeBridge.pixelSnap
+    const snap = (n: number) => step ? Math.round(n / step) * step : n
+    return { x: snap(obj.position.x), y: snap(obj.position.y), w: snap(obj.size.width), h: snap(obj.size.height) }
+  }
+
   private renderObject(ctx: CanvasRenderingContext2D, obj: C4Object) {
     const description = objectShortDescription(obj)
     const fastMode = this.isInteracting
@@ -5092,17 +5099,9 @@ export class CanvasEngine {
     const hoveredPerspectiveColor = hoveredTag?.color ?? (hoveredFacet ? facetColor(hoveredFacet) : null)
     const hiddenTagState = this.objectPerspectiveHiddenState(obj)
 
-    let x = obj.position.x
-    let y = obj.position.y
-    let w = obj.size.width
-    let h = obj.size.height
+    const frame = this.objectFrame(obj)
+    const { x, y, w, h } = frame
     const pixelSnap = this.themeBridge.pixelSnap
-    if (pixelSnap) {
-      x = Math.round(x / pixelSnap) * pixelSnap
-      y = Math.round(y / pixelSnap) * pixelSnap
-      w = Math.round(w / pixelSnap) * pixelSnap
-      h = Math.round(h / pixelSnap) * pixelSnap
-    }
     const r = 8
 
     ctx.save()
@@ -5438,7 +5437,7 @@ export class CanvasEngine {
       // Stores: pin the top-corner indicators just below the lid (see storeIndicatorCY)
       // — a fixed, clickable corner spot independent of the centred content block.
       // A person's floats above its left shoulder, beside the head.
-      const indicatorY = isStore ? y + 2 * storeCap + 4 : personLink ? personLink.cy : y + 10
+      const indicatorY = isStore ? this.storeIndicatorCY(y, w, h) : personLink ? personLink.cy : y + 10
       let drawX = anchorLeft
 
       ctx.textAlign = 'left'
@@ -5461,20 +5460,15 @@ export class CanvasEngine {
 
     // Associated-diagram affordance (top-right corner). Existing associations
     // stay visible; the create affordance only appears on shape hover in edit mode.
-    if (obj.type !== 'actor') {
+    const hasDiagram = this.relatedDiagramObjectIds.has(obj.id)
+    if (obj.type !== 'actor' && (hasDiagram || (!this.readonly && isHovered))) {
       const isExpandHovered = this.hoveredExpandId === obj.id
       const expandColor = isExpandHovered
         ? this.skin.connections.highlight
         : (isExternal ? objSkin.iconExternal : objSkin.icon)
-      // Cylinder: pin the expand bracket in the top-right corner below the lid
-      // (matches storeIndicatorCY / the click hit-area).
-      const indicatorY = isStore ? y + 2 * storeCap + 4 : y + 10
-      const anchorRight = x + w - 4
-      if (this.relatedDiagramObjectIds.has(obj.id)) {
-        this.renderExpandIcon(ctx, anchorRight - 10, indicatorY, 10, expandColor)
-      } else if (!this.readonly && this.hoveredId === obj.id) {
-        this.renderPlusIcon(ctx, anchorRight - 10, indicatorY, 10, expandColor)
-      }
+      const at = this.expandIndicatorCenter(obj, frame)
+      if (hasDiagram) this.renderExpandIcon(ctx, at.x, at.y, 10, expandColor)
+      else this.renderPlusIcon(ctx, at.x, at.y, 10, expandColor)
     }
 
     // Perspective bottom bar (tags / technology / status) — a person's spans
@@ -5650,8 +5644,8 @@ export class CanvasEngine {
   /** Center Y of a store's top corner indicators (link/expand): just below the
    *  cylinder lid. Single source of truth shared by rendering and hit-testing so
    *  the visible icon and its click area never drift apart. */
-  private storeIndicatorCY(obj: C4Object): number {
-    return obj.position.y + 2 * storeCapRy(obj.size.width, obj.size.height) + 4
+  private storeIndicatorCY(y: number, w: number, h: number): number {
+    return y + 2 * storeCapRy(w, h) + 4
   }
 
   private isClickOnLinkIndicator(obj: C4Object, worldX: number, worldY: number): boolean {
@@ -5660,7 +5654,7 @@ export class CanvasEngine {
     const personLink = this.objectSilhouette(obj) === 'person'
       ? personLinkIndicator(personGeometry(x, y, obj.size.width, obj.size.height), y)
       : null
-    const cy = obj.type === 'store' ? this.storeIndicatorCY(obj) : personLink ? personLink.cy : y + 10
+    const cy = obj.type === 'store' ? this.storeIndicatorCY(y, obj.size.width, obj.size.height) : personLink ? personLink.cy : y + 10
     // Approximate hit area for the link indicator in the top-left corner
     const left = personLink ? personLink.left : x + 4
     const hitLeft = left - 2
@@ -5670,18 +5664,20 @@ export class CanvasEngine {
     return worldX >= hitLeft && worldX <= hitRight && worldY >= hitTop && worldY <= hitBottom
   }
 
+  private expandIndicatorCenter(obj: C4Object, { x, y, w, h } = this.objectFrame(obj)) {
+    if (obj.type === 'store') {
+      return { x: x + w - 14, y: this.storeIndicatorCY(y, w, h) }
+    }
+    // Keep the 10 px glyph clear of the active theme's rounded border.
+    const radius = this.themeBridge.pixelSnap ? 0 : this.skin.objects[obj.type].cornerRadius
+    const inset = Math.max(12, 10 + Math.ceil(radius / 2))
+    return { x: x + w - inset, y: y + inset }
+  }
+
   private isClickOnExpandIndicator(obj: C4Object, worldX: number, worldY: number): boolean {
     if (this.readonly && !this.relatedDiagramObjectIds.has(obj.id)) return false
-    const x = obj.position.x
-    const y = obj.position.y
-    const w = obj.size.width
-    const cy = obj.type === 'store' ? this.storeIndicatorCY(obj) : y + 12
-    // Hit area for the expand indicator in the top-right corner
-    const hitLeft = x + w - 50
-    const hitRight = x + w - 2
-    const hitTop = cy - 12
-    const hitBottom = cy + 12
-    return worldX >= hitLeft && worldX <= hitRight && worldY >= hitTop && worldY <= hitBottom
+    const at = this.expandIndicatorCenter(obj)
+    return Math.abs(worldX - at.x) <= 12 && Math.abs(worldY - at.y) <= 12
   }
 
   private isClickOnGroupExpandIndicator(group: Group, worldX: number, worldY: number): boolean {
@@ -6720,12 +6716,10 @@ export class CanvasEngine {
     const geom = this.getConnectionGeometry(conn)
     if (!geom) return
 
-    const isHighlighted = geom.isHighlighted
-    const alpha = geom.alpha
     const { color, plain } = this.connectionColor(conn, geom)
 
     ctx.save()
-    ctx.globalAlpha = alpha
+    ctx.globalAlpha = geom.alpha
     // Drawn once (zoomed out, or while panning), a double line keeps its main
     // colour: the plain one is close to the canvas in the dark cyberpunk theme.
     ctx.strokeStyle = this.connectionDoubleColors(color, plain)[0]
@@ -6747,6 +6741,7 @@ export class CanvasEngine {
       ctx.fillStyle = color
       geom.pixelRuns ??= pixelRuns(geom.segments, pixel, conn.type)
       for (const run of geom.pixelRuns) ctx.fillRect(run.x, run.y, run.width, run.height)
+      this.drawSelectionEffect(ctx, geom)
       ctx.restore()
       return
     }
@@ -6823,15 +6818,15 @@ export class CanvasEngine {
 
     ctx.setLineDash([])
 
-    // Highlight animation effect on selected / highlighted connection. In a
-    // layered frame (see render) it is deferred and drawn between the frozen
-    // layers, so the next animation frames can redraw it alone.
-    if (isHighlighted && !this.frameQuality.isDegraded()) {
-      if (this.deferredEffects) this.deferredEffects.push({ geom, alpha })
-      else this.renderConnectionHighlightEffect(ctx, geom)
-    }
-
+    this.drawSelectionEffect(ctx, geom)
     ctx.restore()
+  }
+
+  /** Pixel and vector strokes share the same rules for selection and motion. */
+  private drawSelectionEffect(ctx: CanvasRenderingContext2D, geom: ConnectionGeometry) {
+    if (!geom.isHighlighted || !this.connectionAnimating() || this.frameQuality.isDegraded()) return
+    if (this.deferredEffects) this.deferredEffects.push({ geom, alpha: geom.alpha })
+    else this.renderConnectionHighlightEffect(ctx, geom)
   }
 
   private getBezierPoint(
@@ -6869,10 +6864,6 @@ export class CanvasEngine {
   }
 
   private renderConnectionHighlightEffect(ctx: CanvasRenderingContext2D, geom: ConnectionGeometry) {
-    if (!this.connectionAnimationsEnabled || this.connectionHighlightStyle === 'none') {
-      return
-    }
-
     // Overall endpoints used for gradient direction / perpendicular jitter (approximate
     // for waypointed paths). Point sampling + stroking below follow the full path.
     const fromX = geom.fromEdge.x

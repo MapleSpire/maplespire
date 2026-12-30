@@ -33,6 +33,7 @@
 import * as THREE from 'three'
 import type { Text } from 'troika-three-text'
 import type { C4Object, Connection, ConnectionHighlightStyle, Group, Position, Tag } from '../types'
+import { deepEqual } from '../lib/deepEqual'
 import type { SkinConfig } from '../skins/types'
 import { resolveConnectionAnimation, type ResolvedConnectionAnimation } from '../skins/connectionAnimation'
 import {
@@ -190,7 +191,10 @@ import {
   type SmartGuide,
 } from '../lib/layout/alignmentGuides'
 import { makeText, preloadFonts } from './text'
-import { boardCaption, fitTitle, inkWidth, prepareTitleFont, titleTransform, TITLE_SIZE as NAME_SIZE, TITLE_STEP, type TitleSpace } from './boardType'
+import {
+  boardCaption, connLabelPlate, CONN_LABEL_LINE_HEIGHT, CONN_LABEL_SIZE_LIT, fitTitle, inkWidth,
+  prepareTitleFont, titleTransform, TITLE_SIZE as NAME_SIZE, TITLE_STEP, type TitleSpace,
+} from './boardType'
 import { BoardTooltip } from './boardTooltip'
 import { SkyWorld } from './sky/world'
 import { SkyBackdrop } from './sky/backdrop'
@@ -300,9 +304,6 @@ const BUILDING_HEIGHT = CARD_CAP_HEIGHT + 28 // Two storeys, independent of the 
 const CARD_PAD_X = 15
 const CARD_PAD_Y = 13
 const SUB_SIZE = 10.5
-/** Lit-profile connection label (text px / plate height) — see buildConnections. */
-const CONN_LABEL_SIZE_LIT = 13
-const CONN_LABEL_PLATE_H_LIT = 21
 const PILL_SIZE = 10
 const DESCRIPTION_SIZE = 11
 const PILL_H = 16
@@ -712,6 +713,7 @@ export class Scene3D {
    * props keep off it and the greenery zone gathers beside it (placement.ts
    * `lamp`). Null without a lamp. */
   private lampFoot: { x: number; z: number; r: number } | null = null
+  private workbenchTools: THREE.Mesh | null = null
   /** The last built slab (world x/z of its top-left corner, size, top and
    * desk heights) — dev probe only (boardInfo). */
   private boardBox: { x: number; z: number; w: number; h: number; topY: number; deskY: number } | null = null
@@ -1024,6 +1026,7 @@ export class Scene3D {
   /** Background world actually built by the last buildFloor (probe/e2e). */
   private bgWorldBuilt: 'sky' | 'workbench' | 'city' | 'studio' | 'void' | null = null
   private decorBuild: DecorBuildResult | null = null
+  private decorWarming: Promise<void> | null = null
   /** Blender decor meshes in flight / arrived (see buildDecor). */
   private decorAssetsPending: Promise<void> | null = null
   private decorAssetsKey = ''
@@ -1167,6 +1170,8 @@ export class Scene3D {
           this.compiling ||
           this.connCompiling ||
           this.decorRebuildRaf !== null ||
+          this.decorAssetsPending !== null ||
+          this.decorWarming !== null ||
           this.labelJob !== null,
         enterPending: () => this.enterPending,
         /** Morph floor fade (0 = flat 2D reading, 1 = dressed board). */
@@ -1746,10 +1751,9 @@ export class Scene3D {
          * progress on it is robust to path length and frame pacing. */
         flowInfo: () => {
           if (this.cables.size) {
-            // every cable carries the signal; a selection leaves it to its own
-            const on = this.selectedIds.size > 0 && this.connAnimationsEnabled && this.highlightStyle !== 'none'
-            const lead = on ? this.cableSignals?.lead(this.signalTime.value) : null
-            const units = on ? this.cableSignals?.count ?? 0 : 0
+            const signals = this.activeCableSignals
+            const lead = signals?.lead(this.signalTime.value)
+            const units = signals?.count ?? 0
             return { units, flat: this.flowUnits.length, kinds: Array<string>(units).fill(this.highlightStyle), dotPos: lead ? { x: lead.x, z: lead.z } : null, phase: lead?.phase ?? null }
           }
           return {
@@ -2680,7 +2684,7 @@ export class Scene3D {
           : tray === 'paper-grid' ? { ground: '#f3ede0', rim: '#e2d9c6', base: '#b3a88f', grid: '#8f9da3' } : undefined
     sky.compose({
       theme: skyTheme(this.style.scenery), board: this.skyBoard, nodes, taken, names: this.skyNames(), lines: [...this.connLines.values()],
-      seed: this.sceneDecor?.seed ?? 1965, parks: this.parkDensity(), bare: this.bareBoard, paints,
+      ...this.skyPlanting(), paints,
     })
     this.applySkyGrid()
   }
@@ -2701,7 +2705,7 @@ export class Scene3D {
   private replantSky(): void {
     if (!this.sky || !this.skyReplant || this.labelHold || this.rig.dirty || this.rig.isAnimating() || this.pointer.mode !== 'idle') return
     this.skyReplant = false
-    if (this.sky.replant(this.skyNames())) this.requestRender()
+    if (this.sky.replant(this.skyNames(), this.skyPlanting())) this.requestRender()
   }
 
   private applySkyGrid(): void {
@@ -2803,6 +2807,10 @@ export class Scene3D {
   }
 
   private readonly signalPower = { value: 1.5 }
+  private get activeCableSignals(): CableSignals | null {
+    return this.cableSignals?.mesh.parent === this.connLayer ? this.cableSignals : null
+  }
+
   /** The signals outlive a rebuild of the cables they travel on. */
   private followSignals(routes: SignalRoute[]): void {
     const style = this.highlightStyle
@@ -2815,6 +2823,7 @@ export class Scene3D {
     }
     if (!routes.length || style === 'none') {
       this.cableSignals?.mesh.removeFromParent()
+      this.sparkTime.value = -1
       return
     }
     this.cableSignals ??= new CableSignals(sky?.signal.power ?? this.signalPower, CableSignals.room(routes.length), !!sky)
@@ -2824,10 +2833,12 @@ export class Scene3D {
   }
 
   private stepSignals(): void {
-    const time = this.highlightStyle === 'none' ? -1 : this.signalTime.value
+    const signals = this.activeCableSignals
+    if (!signals) return
+    const time = this.signalTime.value
     const spark = !this.sky && this.highlightStyle === 'traveling-dot'
     this.sparkTime.value = spark ? time : -1
-    this.cableSignals?.update(spark ? -1 : time, this.sky?.signal.join.value ?? 1)
+    signals.update(spark ? -1 : time, this.sky?.signal.join.value ?? 1)
   }
 
   /** The floors part under the pointer, unless the shape is being edited. */
@@ -3108,9 +3119,17 @@ export class Scene3D {
     tags: Tag[] = [],
     extras?: { expandableIds?: string[] },
   ): void {
-    this.expandableIds = new Set(extras?.expandableIds ?? [])
+    const next = { objects, connections, groups, tags }
+    const expandableIds = new Set(extras?.expandableIds ?? [])
+    // A decoration write can be echoed with fresh copies of the same data.
+    // Don't turn it into a move (rebuild cables now, rebuild the floor later).
+    // A drag already tells us the geometry changed, so skip that comparison.
+    if (this.buildSignature && this.pointer.mode === 'idle' && !this.batchDepth &&
+        this.expandableIds.size === expandableIds.size &&
+        [...expandableIds].every(id => this.expandableIds.has(id)) && deepEqual(this.data, next)) return
+    this.expandableIds = expandableIds
     this.boardTooltip.hide()
-    this.data = { objects, connections, groups, tags }
+    this.data = next
     this.refreshTagFocusMembership()
     this.rebuild()
   }
@@ -3189,14 +3208,23 @@ export class Scene3D {
   /** Install the diagram's scene decoration (sanitized upstream — decor is a
    * per-diagram SHARED setting riding the Automerge doc like skinId). */
   setSceneDecor(decor: SceneDecor3D | null): void {
-    const next = decor ? JSON.stringify(decor) : ''
-    const prev = this.sceneDecor ? JSON.stringify(this.sceneDecor) : ''
-    if (next === prev) return
+    if (deepEqual(this.sceneDecor, decor)) return
     if (this.deckDrag) this.releaseDeck(true)
     this.tabletop.forget()
     const world = this.backgroundWorld()
+    const tray = this.trayStyle()
+    const bare = this.bareBoard
+    const citySeed = this.sceneDecor?.seed
+    const deskGap = this.deskHardwareGap()
+    const slab = this.wearsDistrict ? null : this.contentBounds()
+    const shelf = this.decorShelf(slab)
     this.sceneDecor = decor
-    this.buildSignature = ''
+    // A pack normally changes only the props and parks. Rebuilding the board
+    // here also suspended the running signals until all models had loaded.
+    const cityChanged = world === 'city' && citySeed !== decor?.seed
+    const deskChanged = world === 'workbench' && deskGap !== this.deskHardwareGap()
+    if (world !== this.backgroundWorld() || tray !== this.trayStyle() || cityChanged || deskChanged ||
+        shelf !== this.decorShelf(slab) || (!this.sky && bare !== this.bareBoard)) this.buildSignature = ''
     if (!this.wearsDistrict && (world === 'sky') !== (this.backgroundWorld() === 'sky')) this.applyEnvironment()
     // The rebuild runs on the next frame, not inside the store change: a
     // decor pick arrives inside the menu's click, and the click's React
@@ -3208,9 +3236,12 @@ export class Scene3D {
     this.decorRebuildRaf = requestAnimationFrame(() => {
       this.decorRebuildRaf = null
       if (this.disposed) return
-      // a full rebuild in between (setData on mount) already used this decor
-      if (this.buildSignature !== '') return
-      this.rebuild()
+      if (!this.buildSignature) {
+        this.rebuild()
+        return
+      }
+      this.sky?.replant(this.skyNames(), this.skyPlanting())
+      this.refreshDecor()
     })
   }
   /** Pending deferred decor rebuild (setSceneDecor). */
@@ -3289,7 +3320,7 @@ export class Scene3D {
       this.rebuild()
     } else {
       this.buildConnections()
-      this.scheduleDecorRefresh()
+      this.scheduleDecorRefresh(true)
     }
   }
 
@@ -3940,19 +3971,19 @@ export class Scene3D {
    * synchronously (1 067 ms under `post.render`, enter-3D profile 2026-10-08).
    * `stack.passMaterials()` adds the passes' own quads, which live in no scene
    * and are compiled for both a buffer and the canvas (the last pass). */
-  private compileSceneFor(stack: PostStack | null, withPasses = false): Promise<unknown> {
+  private compileSceneFor(stack: PostStack | null, withPasses = false, layer?: THREE.Group): Promise<unknown> {
     const jobs: Promise<unknown>[] = []
     const prev = this.renderer.getRenderTarget()
     try {
       if (stack) this.renderer.setRenderTarget(stack.sceneTarget)
-      jobs.push(compileAndWait(this.renderer, this.scene, this.rig.camera))
+      jobs.push(compileAndWait(this.renderer, layer ?? this.scene, this.rig.camera, layer ? this.scene : null))
       // The shadow pass's depth programs: invisible to the compile above
       // (three's depth material is in no scene — lit/shadowWarm.ts). Keyed
       // like the shadow pass draws them: a target bound (linear, untoned),
       // the scene's lights and shadows, and NO fog (the pass draws with an
       // empty scene). The fog is lifted only for this synchronous call.
       if (this.renderer.shadowMap.enabled) {
-        const depthWarm = this.depthWarmer.buildWarmScene(this.scene)
+        const depthWarm = this.depthWarmer.buildWarmScene(layer ?? this.scene)
         if (depthWarm) {
           this.depthWarmTarget ??= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false })
           this.renderer.setRenderTarget(this.depthWarmTarget)
@@ -3967,6 +3998,7 @@ export class Scene3D {
           this.renderer.setRenderTarget(stack ? stack.sceneTarget : null)
         }
       }
+      if (layer) return Promise.all(jobs)
       // the landscape is in scenes of its own
       for (const { scene, target } of (stack as Partial<SkyStage> | null)?.compileJobs?.() ?? []) {
         this.renderer.setRenderTarget(target)
@@ -4167,7 +4199,8 @@ export class Scene3D {
   /** Resolves once no shader compile is pending — hosts delay the enter morph
    * on it, so the 2D board stays on screen instead of a frozen page. */
   whenCompiled(): Promise<void> {
-    if (!this.compiling || this.disposed) return Promise.resolve()
+    if (this.disposed) return Promise.resolve()
+    if (!this.compiling) return this.decorAssetsPending ?? this.decorWarming ?? Promise.resolve()
     return new Promise((resolve) => this.compileWaiters.push(resolve))
   }
 
@@ -4188,7 +4221,7 @@ export class Scene3D {
     this.wasAnimating = animating
     const fading = this.stepFloorFade(now)
     const play = this.sceneMotion && !this.rig.prefersReducedMotion() && !document.hidden
-    const signals = play && this.cables.size > 0 && this.connAnimationsEnabled && this.highlightStyle !== 'none'
+    const signals = play && !!this.activeCableSignals?.count
     const ambient = play && this.hasAmbientMotion
     const elapsed = this.lastMotionTick ? Math.min(100, Math.max(0, now - this.lastMotionTick)) : 0
     const active = signals || ambient
@@ -4853,11 +4886,15 @@ export class Scene3D {
         }
       }
       this.buildConnections()
-      this.scheduleDecorRefresh()
+      this.scheduleDecorRefresh(true)
       this.requestRender()
       return
     }
     this.buildSignature = sig
+    // This build already includes the latest pack, even if setData arrived
+    // between a menu click and its deferred refresh.
+    if (this.decorRebuildRaf !== null) cancelAnimationFrame(this.decorRebuildRaf)
+    this.decorRebuildRaf = null
     const tBuild = performance.now()
     this.clearRoot()
     this.slabGeoUsed.clear()
@@ -4947,6 +4984,21 @@ export class Scene3D {
     if (changed && !this.enterPending && !this.showcase && !leaving) this.resetCamera()
   }
 
+  private pixelsPerWorld(pose: { distance: number; fov: number }): number {
+    const vh = this.renderer.getSize(this._lodSize).y
+    return vh / (2 * pose.distance * Math.tan((pose.fov / 2) * (Math.PI / 180)))
+  }
+
+  private updateDecorLod(pxPerWorld: number): void {
+    // Hide props that would project under ~5 screen pixels.
+    if (!this.decorBuild) return
+    const visible = !this.decorWarming && pxPerWorld >= 0.35
+    if (this.decorBuild.group.visible !== visible) {
+      this.decorBuild.group.visible = visible
+      this.shadowsDirty = true
+    }
+  }
+
   /** Projected-size LOD: hide a node's readable decorations once
    * its on-screen width falls below readability — dropping it from BOTH the draw
    * and troika-text passes where nobody could read it. Recomputed only when the
@@ -4955,17 +5007,8 @@ export class Scene3D {
   private updateNodeLod(): void {
     if (this.nodeGroups.size === 0) return
     const pose = this.rig.getPose()
-    const vh = this.renderer.getSize(this._lodSize).y
-    const pxPerWorld = vh / (2 * pose.distance * Math.tan((pose.fov / 2) * (Math.PI / 180)))
-    // decor is garnish: drop the whole layer once a ~15-world-px prop would
-    // project under ~5 screen px (fit-all on huge boards)
-    if (this.decorBuild) {
-      const visible = pxPerWorld >= 0.35
-      if (this.decorBuild.group.visible !== visible) {
-        this.decorBuild.group.visible = visible
-        this.shadowsDirty = true // props cast shadows
-      }
-    }
+    const pxPerWorld = this.pixelsPerWorld(pose)
+    this.updateDecorLod(pxPerWorld)
     // Keep the original typeface and symbols. Make use of the empty rows
     // when zoomed out, including for the smaller cards in the far row.
     const projectedUnit = this.connLabelCapPx(pose) / (CONN_LABEL_SIZE_LIT * INTER_CAP_EM)
@@ -5080,6 +5123,7 @@ export class Scene3D {
       this.retire(mesh.material as THREE.Material | THREE.Material[] | undefined)
     })
     this.backgroundMaterials.clear()
+    this.workbenchTools = null
     this.boardBox = null
     this.focusBox = null
     this.refreshFloor = false
@@ -5567,6 +5611,7 @@ export class Scene3D {
     if (!build) return
     if (this.deckDrag) this.releaseDeck(true)
     this.decorBuild = null
+    this.decorWarming = null
     this.tabletop.clear()
     this.root.remove(build.group)
     const old = new Set(build.materials)
@@ -5598,7 +5643,7 @@ export class Scene3D {
   }
 
   /** The props to place around the diagram. The greenery of a district is not
-   * one of them: it is the theme's own parks (parkDensity). */
+   * one of them: it is the theme's own parks (skyPlanting). */
   private get propPack() {
     const pack = getDecorPack(this.sceneDecor?.packId)
     return pack?.id === 'greenery' && this.wearsDistrict ? null : pack
@@ -5606,10 +5651,10 @@ export class Scene3D {
 
   /** How thickly a district plants its parks: as the theme does by default,
    * as the user asks for with the greenery, not at all beside other props. */
-  private parkDensity(): number {
+  private skyPlanting() {
     const { packId, density = 'normal' } = this.sceneDecor ?? {}
-    if (!packId) return 1
-    return packId === 'greenery' ? { sparse: 0.45, normal: 1, rich: 1.8 }[density] : 0
+    const parks = !packId ? 1 : packId === 'greenery' ? { sparse: 0.45, normal: 1, rich: 1.8 }[density] : 0
+    return { parks, bare: this.bareBoard, seed: this.sceneDecor?.seed ?? 1965 }
   }
 
   /** Props see the sky as a void: there is no desk beside the board. */
@@ -5618,10 +5663,32 @@ export class Scene3D {
     return world === 'sky' ? 'void' : world
   }
 
+  private refreshDecor(reason = 'decor-refresh'): void {
+    this.timedTask(reason, () => {
+      this.buildDecor()
+      // Link just the new props and their shadow programs off the render
+      // path. The previous pack may finish after a newer one replaced it.
+      const build = this.decorBuild
+      if (build && !this.compiling && !this.contextLost) {
+        const show = () => {
+          if (this.disposed || this.decorBuild !== build) return
+          this.decorWarming = null
+          this.updateDecorLod(this.pixelsPerWorld(this.rig.getPose()))
+          this.requestRender()
+        }
+        this.decorWarming = this.compileSceneFor(this.post, false, build.group).then(show, show)
+      }
+      this.updateDecorLod(this.pixelsPerWorld(this.rig.getPose()))
+    })
+    this.requestRender()
+  }
+
   private buildDecor(): void {
     this.clearDecor()
     const decor = this.sceneDecor
     const pack = this.propPack
+    // The pack owns the space around the cutting mat while it is active.
+    if (this.workbenchTools) this.workbenchTools.visible = !pack
     if (!decor || !pack) {
       this.decorAssetsKey = ''
       this.decorAssetsPending = null
@@ -5643,12 +5710,11 @@ export class Scene3D {
         const pending = waitForModels(loading).then(() => {
           if (this.disposed || this.decorAssetsPending !== pending) return
           this.decorAssetsPending = null
-          this.timedTask('decor-settle', () => {
-            this.buildDecor()
-            this.updateNodeLod()
-          })
-          this.scheduleCompile()
-          this.requestRender()
+          this.refreshDecor('decor-settle')
+          // A full build may still be waiting for these models. A live
+          // board keeps drawing throughout an independent pack change.
+          if (this.compiling) this.scheduleCompile()
+          return this.decorWarming ?? undefined
         })
         this.decorAssetsPending = pending
         void loading.then(() => {
@@ -5803,17 +5869,17 @@ export class Scene3D {
   /** Fast-path node drags reposition WITHOUT a rebuild (dataSignature skips
    * positions) — refresh the decor shortly after the last move so props
    * clear the moved card. Cell-hashed placement keeps far props identical. */
-  private scheduleDecorRefresh(): void {
-    // lawns and trees make room for a shape or a route that moved
-    if (this.sky) this.refreshFloor = true
+  private scheduleDecorRefresh(geometryMoved = false): void {
+    // Only a shape or route move invalidates the ground's exclusion zones.
+    // Labels have their own replant pass and late models only affect props.
+    if (this.sky && geometryMoved) this.refreshFloor = true
     if (!this.propPack && !this.refreshFloor) return
     if (this.decorRefreshTimer !== null) clearTimeout(this.decorRefreshTimer)
     this.cancelDecorRefreshIdle()
     this.decorRefreshTimer = setTimeout(() => {
       this.decorRefreshTimer = null
       if (this.disposed) return
-      // The refresh is a whole decor rebuild plus a compile gate that holds
-      // the render loop: never inside a camera gesture. Scheduled from the
+      // Keep the placement work out of a camera gesture. Scheduled from the
       // enter tail (enterTargetPose / frame() when the chrome moved, a late
       // GLB arrival), it could land in the user's first orbit; an orbit, pan
       // or drag in progress pushes it back until the pointer is released…
@@ -5837,9 +5903,7 @@ export class Scene3D {
           return
         }
         if (!this.propPack) return
-        this.timedTask('decor-refresh', () => this.buildDecor())
-        this.scheduleCompile()
-        this.requestRender()
+        this.refreshDecor()
       }
       if (typeof requestIdleCallback === 'function') this.decorRefreshIdle = requestIdleCallback(run, { timeout: 500 })
       else run()
@@ -5853,6 +5917,18 @@ export class Scene3D {
   }
 
   // ── floor ──────────────────────────────────────────────────────────────────
+
+  /** On compact slabs the exhibits need room outside the group rim. */
+  private decorShelf(bounds: { width: number; height: number } | null): number {
+    if (!bounds || this.renderProfile !== 'lit' || (bounds.width >= 630 && bounds.height >= 420)) return 0
+    const pack = this.propPack?.id
+    if (!pack) return 0
+    return pack === 'canadiana' && this.homeWorld !== 'workbench' ? 150 : 112
+  }
+
+  private deskHardwareGap(): number {
+    return this.style.desk === 'console' && this.sceneDecor?.packId === 'canadiana' ? 215 : 0
+  }
 
   /** The user's explicit TRAY pick; null (absent or 'default') keeps the
    * theme's own board surface. Consumed by the lit cap only — unlit themes
@@ -6025,14 +6101,7 @@ export class Scene3D {
       }) ?? null
     if (fs?.mode === 'none') return // theme supplies ground via environment
 
-    // A compact diagram may be entirely enclosed by a group rim. Leave
-    // enough room outside it for the exhibits as well as the circulation
-    // strip. Card positions and the fitted camera remain unchanged.
-    const pack = this.propPack?.id
-    const compact = b.width < 630 || b.height < 420
-    const shelf = compact && this.renderProfile === 'lit' && pack
-      ? pack === 'canadiana' && this.homeWorld !== 'workbench' ? 150 : 112
-      : 0
+    const shelf = this.decorShelf(b)
     let padX = Math.max(fs?.pad?.x ?? 88, shelf)
     let padY = Math.max(fs?.pad?.y ?? 72, shelf)
     // Keep the raised avenue and street trees outside the floor tags, even
@@ -6349,7 +6418,7 @@ export class Scene3D {
       // reste avec du bois", 2026-10-12)
       let cityGround: THREE.Material | undefined
       if (controls) {
-        const equipment = deskHardware(slabW, slabH, this.sceneTime, this.sceneDecor?.packId === 'canadiana' ? 215 : 0, this.decorPower)
+        const equipment = deskHardware(slabW, slabH, this.sceneTime, this.deskHardwareGap(), this.decorPower)
         equipment.position.y = deskY
         this.regFloorFade(equipment.material)
         floor.add(equipment)
@@ -6467,8 +6536,9 @@ export class Scene3D {
           cutMat.renderOrder = -12
           cutMat.userData.cuttingMat = true // dev-probe marker
           floor.add(cutMat)
-          if (!this.propPack && slabW >= 420 && slabH >= 240) {
+          if (slabW >= 420 && slabH >= 240) {
             const tools = draftingTools(slabW, slabH)
+            this.workbenchTools = tools
             tools.position.set(fractureBand, deskY + CUT_MAT_LIFT, fractureBand)
             this.regFloorFade(tools.material)
             floor.add(tools)
@@ -8471,7 +8541,9 @@ export class Scene3D {
         if (!cable) continue
         if (old === cable) oldCables.delete(conn.id)
         this.cables.set(conn.id, cable)
-        signals.push({ line: cable.line, phase: seed / 0x100000000, radius: cable.radius, strength: alpha, color: signal })
+        if (highlighted && styleArmed) {
+          signals.push({ line: cable.line, phase: seed / 0x100000000, radius: cable.radius, strength: alpha, color: signal })
+        }
         this.connLines.set(conn.id, cable.line)
         cable.mesh.userData.pick = { kind: 'connection', id: conn.id } satisfies PickTarget
         this.connLayer.add(cable.mesh)
@@ -8600,7 +8672,8 @@ export class Scene3D {
       // label plate + SDF text (kit: h17 r5 plate, 10.5 muted text). Offset is
       // applied along the path normal — the 2D engine's label placement — and
       // the plate is pickable so grabbing it starts the label-slide gesture.
-      const caption = boardCaption(conn.label ?? '')
+      const labelSize = labelProfile ? CONN_LABEL_SIZE_LIT : SUB_SIZE
+      const caption = boardCaption(conn.label ?? '', labelSize)
       if (caption) {
         const draggingLabel = edit?.mode === 'label' && edit.connId === conn.id
         const t = draggingLabel ? edit.t : (conn.labelPosition ?? 0.5)
@@ -8611,9 +8684,7 @@ export class Scene3D {
         // lit profile: a larger label (the flat kit's 10.5 px read ~6 css px
         // at the iso framing of a 9-node board — illegible at 1600x1000
         // DPR 1, view3d quality loop 2026-10-08) on a taller plate
-        const labelSize = labelProfile ? CONN_LABEL_SIZE_LIT : SUB_SIZE
-        const plateH = labelProfile ? CONN_LABEL_PLATE_H_LIT : 17
-        const lw = inkWidth(caption, labelSize) + 14
+        const { w: lw, h: plateH } = connLabelPlate(caption, labelSize)
         // lit profile: the label sits ON its line, clear of the cards, drums
         // and other labels (connLabelPlacement.ts has the measurement); flat
         // profile: on the line, the 2D rule
@@ -8686,6 +8757,8 @@ export class Scene3D {
           text: caption,
           font: labelProfile ? ('inter600' as const) : ('inter400' as const),
           size: labelSize,
+          align: 'center' as const,
+          lineHeight: CONN_LABEL_LINE_HEIGHT,
           color: colorAlpha(labelCss).color,
           anchorX: 'center' as const,
           anchorY: 'middle' as const,
@@ -10082,15 +10155,15 @@ export class Scene3D {
             // (labelAbbreviations, nearest its preferred arc position on a
             // tie). What it shows at each framing is decided when the camera
             // settles (resolveConnLabelVisibility) — this only picks where.
-            const ladder = labelAbbreviations(s.fullText).slice(1)
+            const ladder = labelAbbreviations(s.fullText).slice(1).map(text => connLabelPlate(text))
             let best: { spot: LabelSpot; k: number; n: number } | null = null
             for (const sp of spots) {
               yield
               if (sp !== spots[0] && overlapsAny(sp.box, labelObstacles)) continue
               const k = floorAt(sp)
               for (let n = 0; n < ladder.length && (!best || n < best.n); n++) {
-                const w = this.connLabelPlateW(ladder[n])
-                const sub = { x: sp.box.x + (sp.box.w - w) / 2, y: sp.box.y, w, h: sp.box.h }
+                const { w, h } = ladder[n]
+                const sub = { x: sp.box.x + (sp.box.w - w) / 2, y: sp.box.y + (sp.box.h - h) / 2, w, h }
                 if (clear(quad(sub, k, sp.anchor, sp.at.lift))) {
                   best = { spot: sp, k, n }
                   break
@@ -10227,8 +10300,7 @@ export class Scene3D {
    * target of `pose` (orthographic estimate: the view-centre scale, the
    * glyph's up axis foreshortened by the polar/azimuth). */
   private connLabelCapPx(pose: { distance: number; fov: number; azimuth: number; polar: number }): number {
-    const vh = this.renderer.getSize(this._lodSize).y
-    const pxPerWorld = vh / (2 * pose.distance * Math.tan((pose.fov / 2) * (Math.PI / 180)))
+    const pxPerWorld = this.pixelsPerWorld(pose)
     const az = (pose.azimuth * Math.PI) / 180
     const polar = (Math.max(0.5, pose.polar) * Math.PI) / 180
     const upFore = Math.hypot(Math.sin(az), Math.cos(az) * Math.cos(polar))
@@ -10340,12 +10412,8 @@ export class Scene3D {
     const spotsOf = this.connLabelSpots
     const labels: ScreenLabel[] = this.connLabelScalers.map((s) => {
       const spots = spotsOf(s)
-      // each spot's WHOLE plate projected once (its four corners at the scale
-      // it wears); a narrower abbreviated plate is centred in it, so its
-      // corners lie on the whole plate's top and bottom edges — taken by
-      // interpolation (a straight edge projects straight; the parameter is
-      // off by under a tenth of a pixel across a ~100-px plate, inside the
-      // 2.5-px gap)
+      // Project the full plate once per spot. An abbreviation can lose
+      // whole rows, so inset both axes around the same centre.
       const corners: { x: number; y: number }[][] = []
       const cornersAt = (j: number) => {
         let c = corners[j]
@@ -10371,9 +10439,16 @@ export class Scene3D {
         hullFor: (shown: string, j: number) => {
           const [a, b, c, d] = cornersAt(j)
           if (shown === s.fullText) return convexHull([a, b, c, d])
-          const u = (1 - this.connLabelPlateW(shown) / s.w) / 2
+          const { w, h } = connLabelPlate(shown)
+          const u = (1 - w / s.w) / 2
+          const v = (1 - h / s.h) / 2
           const lerp = (p: { x: number; y: number }, q: { x: number; y: number }, f: number) => ({ x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f })
-          return convexHull([lerp(a, b, u), lerp(a, b, 1 - u), lerp(d, c, 1 - u), lerp(d, c, u)])
+          const topLeft = lerp(a, b, u), topRight = lerp(b, a, u)
+          const bottomLeft = lerp(d, c, u), bottomRight = lerp(c, d, u)
+          return convexHull(v === 0 ? [topLeft, topRight, bottomRight, bottomLeft] : [
+            lerp(topLeft, bottomLeft, v), lerp(topRight, bottomRight, v),
+            lerp(bottomRight, topRight, v), lerp(bottomLeft, topLeft, v),
+          ])
         },
       }
     })
@@ -10416,8 +10491,7 @@ export class Scene3D {
   /** Whether most roofs are large enough on screen for the cables to be named. */
   private skyNamesShow(): boolean {
     const pose = this.rig.getPose()
-    const vh = this.renderer.getSize(this._lodSize).y
-    const pxPerWorld = vh / (2 * pose.distance * Math.tan((pose.fov / 2) * (Math.PI / 180)))
+    const pxPerWorld = this.pixelsPerWorld(pose)
     let shown = 0
     for (const unit of this.nodeGroups.values()) {
       if (((unit.userData.lodSize as number | undefined) ?? 200) * pxPerWorld >= SKY_CABLE_NAME_PX) shown++
@@ -10484,11 +10558,6 @@ export class Scene3D {
     return true
   }
 
-  /** A lit label plate's width for `text` (buildConnections' rule). */
-  private connLabelPlateW(text: string): number {
-    return inkWidth(text, CONN_LABEL_SIZE_LIT) + 14
-  }
-
   /** Put `show` on label `s`: hidden, or its text and a plate as wide as
    * that text, centred where the whole plate is (so it stays on its wire). */
   private showConnLabel(s: (typeof this.connLabelScalers)[number], show: LabelShow): void {
@@ -10511,16 +10580,16 @@ export class Scene3D {
     if (s.plate.geometry !== s.fullGeo) s.plate.geometry.dispose()
     if (want) {
       s.plate.geometry = want
-      s.plate.userData.fitPen?.(s.w)
+      s.plate.userData.fitPen?.(s.w, s.h)
       s.plate.userData.plateText = s.fullText
       return
     }
-    const w = this.connLabelPlateW(show.text)
-    const geo = new THREE.ShapeGeometry(this.boardShape(w, s.h, s.plateR))
+    const { w, h } = connLabelPlate(show.text)
+    const geo = new THREE.ShapeGeometry(this.boardShape(w, h, s.plateR))
     geo.rotateX(-Math.PI / 2)
-    geo.translate((s.w - w) / 2, 0, 0)
+    geo.translate((s.w - w) / 2, 0, (s.h - h) / 2)
     s.plate.geometry = geo
-    s.plate.userData.fitPen?.(w)
+    s.plate.userData.fitPen?.(w, h)
     s.plate.userData.plateText = show.text
   }
 
@@ -11719,12 +11788,14 @@ export class Scene3D {
         const ht = hit?.target
         if (ht?.kind === 'decor') {
           this.boardTooltip.point(canvas, e, 'decor:' + ht.id, () => i18n.t('canvasViewChrome.camera.dragProp'))
-        } else if (this.sky && kind === 'object') {
-          this.boardTooltip.hide() // the note on the roof says it all
-        } else if (ht && (kind === 'object' || kind === 'connection' || kind === 'connLabel')) {
-          const object = kind === 'object'
-          this.boardTooltip.point(canvas, e, (object ? 'node:' : 'edge:') + ht.id, () =>
-            object ? this.data.objects.find(o => o.id === ht.id)?.name : this.data.connections.find(c => c.id === ht.id)?.label)
+        } else if (ht?.kind === 'object' && !this.sky) {
+          this.boardTooltip.point(canvas, e, 'node:' + ht.id, () => this.data.objects.find(o => o.id === ht.id)?.name)
+        } else if (ht?.kind === 'connection') {
+          // Hover normally reveals the entire plate. Only an overview
+          // that still hides it needs the screen-space reading aid.
+          this.boardTooltip.point(canvas, e, 'edge:' + ht.id, () =>
+            this.connLabelScalers.find(s => s.connId === ht.id)?.shown.state === 'hidden'
+              ? this.data.connections.find(c => c.id === ht.id)?.label : undefined)
         } else this.boardTooltip.hide()
         this.setHandleHover(
           this.editChrome && ht

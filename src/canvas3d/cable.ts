@@ -363,7 +363,7 @@ export function buildCable(o: CableOptions) {
     uniforms: {
       ...o.sky,
       uTotal: { value: total },
-      uClock: o.clock,
+      uClock: highlighted ? o.clock : { value: -1 },
       uSignal: { value: new THREE.Color(o.signal) },
       uJacket: { value: new THREE.Color(o.jacket) },
       uDash: { value: new THREE.Vector2(o.dash?.[0] ?? 0, o.dash?.[1] ?? 0) },

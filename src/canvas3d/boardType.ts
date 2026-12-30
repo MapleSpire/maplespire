@@ -65,19 +65,33 @@ function* graphemes(text: string) {
 export const TITLE_STEP = 1.13
 export const TITLE_SIZE = 13
 
-/** Board captions share a single baseline. Pasted line breaks and tabs
- * must measure exactly as they render. The editable source stays intact. */
-export function boardCaption(text: string) {
-  return text.trim().replace(/\s+/gu, ' ')
+const singleLine = (text: string) => text.trim().replace(/\s+/gu, ' ')
+
+export const CONN_LABEL_SIZE_LIT = 13
+export const CONN_LABEL_LINE_HEIGHT = 1.2
+
+/** Match the line spacing of the text mesh and leave 0.2 em above and below. */
+export function connLabelPlate(text: string, size = CONN_LABEL_SIZE_LIT) {
+  const lines = text.split('\n')
+  let widest = 0
+  for (const line of lines) widest = Math.max(widest, inkWidth(line, size))
+  return { w: widest + 14, h: Math.ceil(size * (lines.length * CONN_LABEL_LINE_HEIGHT + 0.4)) }
+}
+
+/** Respect the author's rows and keep long captions within 22 em per row.
+ * Unlike a card title, a full connection label can grow vertically. */
+export function boardCaption(text: string, size = 13) {
+  const span = (s: string) => inkWidth(s, size)
+  const room = 22 * size
+  return text.trim().split(/\r\n?|\n/u).map(row => {
+    const line = singleLine(row)
+    return span(line) <= room ? line : wrapLine(line, room, span, Infinity).lines.join('\n')
+  }).join('\n')
 }
 
 /** Word breaks first, grapheme boundaries only for a single oversize word.
  * Stop after the first overflow line, including for pasted opaque IDs. */
-export function fitTitle(value: string, width: number, height: number, measure: Measure = inkWidth) {
-  const room = Math.max(1, width)
-  const text = boardCaption(value)
-  const rows = Math.max(1, Math.min(3, Math.floor(height / (TITLE_SIZE * TITLE_STEP))))
-  const span = (s: string) => measure(s, TITLE_SIZE)
+function wrapLine(text: string, room: number, span: (s: string) => number, rows: number) {
   const lines: string[] = []
   let current = ''
   let abbreviated = false
@@ -109,6 +123,15 @@ export function fitTitle(value: string, width: number, height: number, measure: 
     current = tail.join('').trimEnd() + '…'
   }
   if (current || !lines.length) lines.push(current)
+  return { lines, abbreviated }
+}
+
+export function fitTitle(value: string, width: number, height: number, measure: Measure = inkWidth) {
+  const room = Math.max(1, width)
+  const text = singleLine(value)
+  const rows = Math.max(1, Math.min(3, Math.floor(height / (TITLE_SIZE * TITLE_STEP))))
+  const span = (s: string) => measure(s, TITLE_SIZE)
+  const { lines, abbreviated } = wrapLine(text, room, span, rows)
   // Balance two lines for a wider reading angle at overview zoom.
   if (!abbreviated && lines.length === 2 && lines.join(' ') === text) {
     let best = Math.max(...lines.map(span))

@@ -216,14 +216,16 @@ export class SkyWorld {
     if (nodes.length) this.meshes.push(this.contact(nodes))
     this.group.add(...this.meshes)
 
-    if (!scene.bare) {
-      const s = board.street
-      this.traffic = createTraffic({ ...this.stage.light, uTime: this.stage.time }, { x: board.X / s - 0.56, z: board.Z / s - 0.56 })
-      this.traffic.root.position.set(board.cx, 0.01 * s, board.cz)
-      this.traffic.root.scale.setScalar(s)
-      this.group.add(this.traffic.root)
-    }
+    if (!scene.bare) this.addTraffic(board)
     return { vertices: grounds.vertices + blocks.vertices }
+  }
+
+  private addTraffic(board: Board): void {
+    const s = board.street
+    this.traffic = createTraffic({ ...this.stage.light, uTime: this.stage.time }, { x: board.X / s - 0.56, z: board.Z / s - 0.56 })
+    this.traffic.root.position.set(board.cx, 0.01 * s, board.cz)
+    this.traffic.root.scale.setScalar(s)
+    this.group.add(this.traffic.root)
   }
 
   private lay({ board, parks, bare, taken, names, lines, seed, theme }: SkyScene): Mesher {
@@ -243,12 +245,19 @@ export class SkyWorld {
     return grounds
   }
 
-  /** Move the trees out of the way of the names of the connections, which
-   * take their place after the board is built. True when something changed. */
-  replant(names: readonly Plot[]): boolean {
+  /** Only the ground changes when a pack replaces the parks or the labels
+   * move. Leave buildings, their hover state and the assembly clock intact. */
+  replant(names: readonly Plot[], planting: Pick<SkyScene, 'parks' | 'bare' | 'seed'>): boolean {
+    const scene = this.scene
+    if (!scene) return false
+    const { parks, bare, seed } = planting
+    if (bare === scene.bare && parks === scene.parks &&
+        (!parks || (seed === scene.seed && JSON.stringify(names) === JSON.stringify(scene.names)))) return false
     const mesh = this.meshes.find((m) => m.name === 'sky-grounds')
-    if (!mesh || !this.scene?.parks || JSON.stringify(names) === JSON.stringify(this.scene.names)) return false
-    this.scene = { ...this.scene, names }
+    if (!mesh) return false
+    // Reuse this board's cars and programs across a visit to the bare board.
+    if (!bare && !this.traffic) this.addTraffic(scene.board)
+    this.scene = { ...scene, names, ...planting }
     mesh.geometry.dispose()
     mesh.geometry = this.lay(this.scene).geometry()
     return true
@@ -345,7 +354,7 @@ export class SkyWorld {
     return {
       theme: this.theme, dark: this.dark, build: d?.build ?? null, rise: d?.rise ?? null, veil: d?.veil ?? null,
       wave: d?.wave ?? null, flash: d?.flash ?? null, waving: d?.waving ?? null,
-      trees: this.trees, cars: this.traffic !== null,
+      trees: this.trees, cars: this.traffic !== null && !this.scene?.bare,
       open: [...this.hovers].map(([node, value]) => ({ id: this.nodes[node - 1].id, value })),
       cursor: { x: cursor.x, z: cursor.y, strength: cursor.z },
     }
@@ -443,7 +452,7 @@ export class SkyWorld {
       time, dt, camera: eye, key: d.key, lights, retro: level('retro') > 0.5 ? 1 : 0,
       amount: at.landscape ? at.open * d.rise : 0, sight, place: this.place, size: 1,
     })
-    this.traffic?.update({ time, key: d.key, lights, amount: smoothstep(standing, 1.08, 1.3), night: level('night'), place: this.place })
+    this.traffic?.update({ time, key: d.key, lights, amount: this.scene?.bare ? 0 : smoothstep(standing, 1.08, 1.3), night: level('night'), place: this.place })
 
     const { cx, cz, scale, X, Z } = this.board
     this.stage.shoot({
