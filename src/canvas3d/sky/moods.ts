@@ -57,10 +57,10 @@ const recipes = {
     key: 0.95, fill: 0.74, night: 1, stars: 1, fog: 0.0135,
   },
   neon: {
-    zenith: '#0a0524', horizon: '#7d2aa8', halo: '#ff4fb0', sun: '#b49bff',
-    lit: '#8a5fe0', shade: '#2c1762', deep: '#0b0528', haze: '#3e1a78',
-    glow: '#ff45c4', accent: '#38ecff', sky: '#a08dff', ground: '#6b2d86',
-    key: 1.32, fill: 1.12, night: 1, stars: 1, neon: 1, fog: 0.0128,
+    zenith: '#020810', horizon: '#11617a', halo: '#27bdcb', sun: '#fff8dc',
+    lit: '#245160', shade: '#09212e', deep: '#03070e', haze: '#0a2937',
+    glow: '#fcee0a', accent: '#00f0ff', sky: '#caedff', ground: '#226881',
+    key: 2.58, fill: 1.32, night: 1, neon: 1, fog: 0.0128,
   },
   retro: {
     zenith: '#5fbfc4', horizon: '#ffe08a', halo: '#ff9a4a', sun: '#fff0b8',

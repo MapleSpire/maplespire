@@ -13,7 +13,8 @@
 // GNU Affero General Public License for more details.
 
 import * as THREE from 'three';
-import { paintFragment, sequence } from './land';
+import { paintFragment } from './land';
+import { sequence } from './sequence';
 
 // Maple leaves cross the scene on the wind and make way for the pointer.
 

@@ -13,6 +13,7 @@
 // GNU Affero General Public License for more details.
 
 import { moodGlsl } from './moods';
+import { streetFog } from './neon/fog';
 import { sketchLayers, sketchMargin } from './sketchSky';
 
 export const screenVertex = /* glsl */`
@@ -231,6 +232,7 @@ uniform int uSteps;
 
 const float SPAN = 5.2;
 
+${streetFog}
 float star(vec3 rd) {
   vec2 p = vec2(atan(rd.x, rd.z) * 38.0, rd.y * 74.0);
   ivec2 i = ivec2(floor(p));
@@ -309,7 +311,8 @@ void main() {
   float leave = down > 1e-4 ? (ro.y - floorY) / down : (rd.y > 1e-4 ? (top - ro.y) / rd.y : 1e5);
   leave = min(leave, 420.0 + uLevels.w);
   if (cover == 1.0) leave = min(leave, landDist);
-  if (enter < leave) {
+  float neon = manner(s).z;
+  if (enter < leave && neon < 1.) {
     float span = leave - enter;
     float count = float(uSteps);
     float jitter = coarse ? 0.5 : grain(gl_FragCoord.xy);
@@ -383,6 +386,7 @@ void main() {
   }
   vec3 c = mix(back * (1.0 - cloud.a) + cloud.rgb, solid * (1.0 - front.a) + front.rgb, cover);
 
+  if (neon > 0.) c = mix(c, streets(rd, uv, solid, cover, landDist), neon);
   c = mist(c, uv, s);
   color = vec4(coarse ? dither(c, uv) : c, 1.0);
 }
@@ -484,13 +488,25 @@ ${hash}
 uniform sampler2D tCity, tWorld, tBloom, tTile, tTrail;
 uniform sampler2D tSketch[${sketchLayers.length}], tGlider;
 uniform vec2 uLook;
-uniform vec3 uPanorama; // opening weight, camera yaw and tilt components
+uniform vec4 uPanorama; // Sketch weight, camera yaw and tilt components, arcade weight
 uniform vec2 uFrame; // left and width of the visible diagram, in canvas widths
 uniform vec2 uSize; // CSS pixels
 uniform vec4 uAperture; // centre, radius, softness, in screen heights
 uniform vec4 uFinish; // bloom, vignette, aberration, grain
 uniform vec3 uPage;
 uniform float uTime, uWorld;
+
+// Blinking 8-bit stars at the edges of the sky.
+vec3 arcadeStars(vec2 px) {
+  float unit = max(2., floor(uSize.y / 215.));
+  vec2 q = floor(px / unit);
+  float side = smoothstep(.16, .42, abs(vUv.x - .5));
+  vec2 r = random(ivec2(floor(q / 28.)));
+  vec2 star = abs(mod(q, 28.) - floor(6. + r * 15.));
+  float reach = floor(1.6 + 1.42 * sin(uTime * 3.2 + r.x * 27.));
+  float light = step(max(star.x,star.y), reach) * step(min(star.x,star.y), .1);
+  return vec3(1.35,1.,.56) * light * step(.41,r.y) * side;
+}
 
 vec3 glider(vec3 c, vec2 p, vec2 anchor, float side, float t) {
   float bob = sin(t * .47);
@@ -541,8 +557,8 @@ ${sketchLayers.map(({ top, bottom, travel, clouds }, i) =>
   if (uSize.x > uSize.y * .93) {
     float inset = uFrame.y < .94 ? 1. : 0.;
     vec2 turn = look * vec2(uFrame.y, 1.);
-    paint = glider(paint, p + turn * .056, vec2(uFrame.x + uFrame.y * .129, .57 - inset * .18), 1., uTime);
-    paint = glider(paint, p + turn * .046, vec2(uFrame.x + uFrame.y * .873, .392 - inset * .13), -1., uTime + 13.);
+    paint = glider(paint, p + turn * .056, vec2(uFrame.x + uFrame.y * .136, .368 - inset * .08), 1., uTime);
+    paint = glider(paint, p + turn * .046, vec2(uFrame.x + uFrame.y * .873, .34 - inset * .08), -1., uTime + 13.);
   }
   // The canvas uses display colours. Convert back to linear before combining
   // with the street, compensating for the shoulder of the display curve.
@@ -600,9 +616,11 @@ void main() {
     if (uFinish.z > 0.0) world = vec3(texture(tWorld, vUv + away).r, world.g, texture(tWorld, vUv - away).b);
     float lens = length((vUv - 0.5) * vec2(1.0, 0.85));
     world *= 1.0 - uFinish.y * smoothstep(0.3, 0.86, lens);
-    if (uPanorama.x > 0.) {
+    if (uPanorama.x > 0. || uPanorama.w > 0.) {
       float front = swept(13. + 92. * length((px - uSize * .5) / uSize.y));
       float page = uPanorama.x * mediumAt(front).x;
+      float retro = uPanorama.w * manner(front).w;
+      if (retro > 0.) world += arcadeStars(px) * retro;
       if (page > 0.) world = mix(world, panorama(vUv, smoothstep(.03, 1., manner(front).x)), page);
     }
     // The page condenses into mist, then the mist parts. Light catches the

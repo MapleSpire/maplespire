@@ -17,7 +17,9 @@ import { SimplexNoise } from 'three/addons/math/SimplexNoise.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { airGlsl, moodUniforms } from './glsl';
+import { createSkyline } from './neon/skyline';
 import { palettes, type Finish } from './paints';
+import { sequence } from './sequence';
 
 // The opening looks at the city along this diagonal. Everything that
 // belongs to the scenery is placed relative to it.
@@ -30,17 +32,6 @@ export const bearing = (azimuth: number, elevation: number, out = new THREE.Vect
   return out.set(0, 0, 0).addScaledVector(right, Math.sin(a) * Math.cos(e))
     .addScaledVector(back, Math.cos(a) * Math.cos(e)).setY(Math.sin(e));
 };
-
-// A repeatable sequence keeps the same landscape on every visit.
-export function sequence(seed: number) {
-  let state = seed;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 export const seaLevel = -2.55;
 const inner = 30, outer = 185;
@@ -186,8 +177,8 @@ void main() {
     float line = 1.0 - smoothstep(0.0, w * 1.5 + 0.015, abs(fract(level) - 0.5) );
     float major = 1.0 - smoothstep(0.0, w * 1.8 + 0.02, abs(fract(level * 0.2) - 0.5) * 5.0);
     float close = smoothstep(150.0, 30.0, length(vPlace.xz));
-    vec3 dark = shine(vec3(0.045, 0.03, 0.12), n, s);
-    vec3 beam = mix(vec3(1.0, 0.16, 0.72), vec3(0.1, 0.82, 1.0), smoothstep(-2.0, 12.0, h));
+    vec3 dark = shine(vec3(0.008, 0.022, 0.036), n, s);
+    vec3 beam = mix(vec3(0.0, 0.82, 1.0), vec3(1.0, 0.8, 0.002), smoothstep(-2.0, 12.0, h));
     dark += beam * (line * 0.5 + major * 1.5) * (0.22 + 0.78 * close) / (1.0 + w * 3.0);
     c = mix(c, dark, style.z);
   }
@@ -230,9 +221,9 @@ void main() {
   float crown = 0.62 + 0.38 * smoothstep(-0.7, 0.8, vTree.x);
   vec3 c = shine(vPaint * crown, n, s);
   if (style.z > 0.0) {
-    vec3 dark = shine(vec3(0.05, 0.03, 0.15), n, s);
+    vec3 dark = shine(vec3(0.008, 0.038, 0.06), n, s);
     float lamp = step(0.93, vTree.y) * smoothstep(0.1, 0.5, vTree.x) * (0.55 + 0.45 * sin(uLights.z * 1.7 + vTree.y * 900.0));
-    dark += mix(vec3(1.0, 0.1, 0.62), vec3(0.05, 0.6, 1.0), step(0.5, fract(vTree.y * 37.0))) * lamp;
+    dark += mix(vec3(1.0, 0.82, 0.002), vec3(0.0, 0.8, 1.0), step(0.5, fract(vTree.y * 37.0))) * lamp;
     c = mix(c, dark, style.z);
   }
   if (style.w > 0.0) c = mix(c, shine(mix(vec3(0.03, 0.36, 0.2), vec3(0.9, 0.2, 0.16), step(0.72, vTree.y)), n, s), style.w);
@@ -306,11 +297,11 @@ const paints = {
   wood: districtPaint('base'),
   rim: districtPaint('rim'),
   ground: districtPaint('ground'),
-  face: { aStudio: '#df8250', aNeon: '#724dda', aRetro: '#e65852' },
-  side: { aStudio: '#a15232', aNeon: '#311e7f', aRetro: '#703546' },
-  icon: { aStudio: '#fff5de', aNeon: '#9ff9ff', aRetro: '#fff6cf', light: 1 },
-  lit: { aStudio: '#ffca91', aNeon: '#ec8df1', aRetro: '#ffc64d', light: 0.7 },
-  sage: { aStudio: '#78968a', aNeon: '#4a35a8', aRetro: '#3a8f7a' },
+  face: { aStudio: '#df8250', aNeon: '#007a96', aRetro: '#e65852' },
+  side: { aStudio: '#a15232', aNeon: '#123b4c', aRetro: '#703546' },
+  icon: { aStudio: '#fff5de', aNeon: '#00f0ff', aRetro: '#fff6cf', light: 1 },
+  lit: { aStudio: '#ffca91', aNeon: '#fcee0a', aRetro: '#ffc64d', light: 0.7 },
+  sage: { aStudio: '#78968a', aNeon: '#007b89', aRetro: '#3a8f7a' },
   pine: districtPaint('pine'),
   maple: districtPaint('maple'),
   gold: districtPaint('gold'),
@@ -522,7 +513,7 @@ export type LandOptions = { trees: number };
 type LandFrame = {
   time: number; camera: THREE.PerspectiveCamera;
   key: THREE.Vector3; lights: [number, number]; retro: number;
-  grow: number; still: boolean;
+  grow: number; still: boolean; neon: number; islands: number;
 };
 const { smoothstep } = THREE.MathUtils;
 
@@ -545,6 +536,7 @@ export function createLand(shared: Record<string, THREE.IUniform>, { trees }: La
   const wood = make(treeVertex, treeFragment);
   const forest = plantForest(relief, trees, wood);
   scene.add(ground, ...forest);
+  let skyline: ReturnType<typeof createSkyline> | undefined;
 
   const toy = make(toyVertex, toyFragment);
   const icons = symbols();
@@ -601,19 +593,28 @@ export function createLand(shared: Record<string, THREE.IUniform>, { trees }: La
   scene.add(...flyers);
   const travel = new THREE.Vector3(), heading = new THREE.Vector3();
 
-  function update({ time, camera, key, lights, retro, grow, still }: LandFrame) {
+  function update({ time, camera, key, lights, retro, grow, still, neon, islands: islandShare }: LandFrame) {
     const e = camera.matrixWorld.elements;
     const x = -e[8], z = -e[10], length = Math.hypot(x, z) || 1;
     uniforms.uView.value.set(x / length, z / length, camera.position.length(), 0);
     uniforms.uLights.value.set(lights[0], lights[1], time, 0);
     uniforms.uKey.value.copy(key);
     uniforms.uSteps.value = retro;
+    // Keep both sets of silhouettes until the wave has crossed the horizon.
+    const city = shared.uStyleFrom.value.z > 0 || shared.uStyleTo.value.z > 0;
+    if (city && !skyline) {
+      skyline = createSkyline(uniforms, sequence(2077));
+      scene.add(skyline.mesh);
+    }
+    if (skyline) skyline.mesh.visible = city;
+    ground.visible = birds.visible = neon < 1;
+    for (const trees of forest) trees.visible = ground.visible;
     islands.forEach((island, i) => {
       const { group, icon, at, lift, turn, link } = island;
       const sway = time * 0.42 + i * 1.9;
-      const arrive = still ? 1 : smoothstep(grow, i * 0.08, 0.68 + i * 0.08);
+      const arrive = islandShare * (still ? 1 : smoothstep(grow, i * 0.08, 0.68 + i * 0.08));
       group.visible = arrive > 0.01;
-      link.value = still ? 1 : THREE.MathUtils.clamp(grow * 1.6 - 0.6, 0, 1);
+      link.value = islandShare * (still ? 1 : THREE.MathUtils.clamp(grow * 1.6 - 0.6, 0, 1));
       group.position.set(at.x, at.y + Math.sin(sway) * 0.2 - (1 - arrive) * 9, at.z);
       group.rotation.z = Math.sin(sway * 0.8) * 0.018;
       icon.position.y = lift + Math.sin(sway * 1.35 + 1) * 0.13;
@@ -644,6 +645,7 @@ export function createLand(shared: Record<string, THREE.IUniform>, { trees }: La
   }
 
   function dispose() {
+    skyline?.disposeAtlas();
     for (const root of [scene, near]) root.traverse(object => {
       if (!(object instanceof THREE.Mesh)) return;
       object.geometry.dispose();

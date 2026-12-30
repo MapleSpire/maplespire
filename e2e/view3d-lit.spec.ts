@@ -268,7 +268,7 @@ test.describe('3D lit profile (Slate)', () => {
 
     // GL context loss under the lit profile: the PMREM env texture and every
     // composer target died with the old context — the restore path must
-    // rebuild BOTH (applyRenderProfile forceEnvRefresh) and come back lit.
+    // rebuild both and come back lit.
     await page.evaluate(() => window.__scene3d!.forceContextLoss())
     await page.waitForFunction(() => window.__scene3d!.contextInfo().lost === true, undefined, { timeout: 10000 })
     await page.evaluate(() => window.__scene3d!.forceContextRestore())

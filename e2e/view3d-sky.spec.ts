@@ -410,6 +410,47 @@ test('the world comes back after the graphics context is lost', async ({ page })
   await expect.poll(colours).toBeGreaterThan(before / 2)
 })
 
+test('Neon City restores its wet streets and closes without deleting resources from the lost context', async ({ page }) => {
+  const errors: string[] = []
+  page.on('console', message => {
+    if (/INVALID_(OPERATION|VALUE)|does not belong to this context|THREE\.WebGLProgram: Shader Error/i.test(message.text())) {
+      errors.push(message.text())
+    }
+  })
+  await page.addInitScript(() => localStorage.setItem('maplespire:3d-motion', 'paused'))
+  await openSky(page, 'neon-restore')
+  await pickTheme(page, 'cyberpunk')
+  await page.waitForFunction(() => window.__scene3d?.skyInfo()?.theme === 1)
+  await landed(page)
+  const state = () => page.evaluate(() => {
+    const scene = window.__scene3d!
+    const { textures, geometries, meshes } = scene.sceneStats()
+    return { theme: scene.skyInfo()?.theme, nodes: scene.nodeCount(), textures, geometries, meshes }
+  })
+  const before = await state()
+  expect(before.textures).toBeGreaterThan(0)
+  await page.evaluate(() => window.__scene3d!.forceContextLoss())
+  await page.waitForFunction(() => window.__scene3d!.contextInfo().lost)
+  await page.evaluate(() => window.__scene3d!.forceContextRestore())
+  await page.waitForFunction(() => window.__scene3d!.contextInfo().restores > 0)
+  await landed(page)
+  const { theme, nodes, textures, meshes } = before
+  await expect.poll(state).toMatchObject({ theme, nodes, textures, meshes })
+  // A direct restore in Neon has never drawn Studio's islands. Compare the
+  // geometry cache only after both renderers have visited the same worlds.
+  await pickTheme(page, 'studio')
+  await page.waitForFunction(() => window.__scene3d?.skyInfo()?.theme === 0)
+  await landed(page)
+  await state()
+  await pickTheme(page, 'cyberpunk')
+  await page.waitForFunction(() => window.__scene3d?.skyInfo()?.theme === 1)
+  await landed(page)
+  await expect.poll(state, { timeout: 20_000 }).toEqual(before)
+  await page.getByTestId('view-2d').click()
+  await page.waitForFunction(() => !window.__scene3d)
+  expect(errors.slice(0, 3)).toEqual([])
+})
+
 test('an orbit rests on a face or a diagonal and keeps the board in place', async ({ page }) => {
   await openSky(page, 'orbit')
   const { empty } = await places(page)

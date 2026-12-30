@@ -12,6 +12,7 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
+import { neonColors } from '../../skins/neonColors'
 import { symbol, type Glyph, type CardIllustration } from '../illustration'
 import { city } from './scene'
 import { box, paint, line, glow, grad, shadow, type Ctx } from '../ink'
@@ -20,8 +21,9 @@ function scanLines(c: Ctx, w: number, h: number, color: string) {
   for (let j = 0; j < h; j += 4) line(c, [0, j, w, j], color + '0c', 0.8)
 }
 
-const neonDark = { web: '#4cf6ff', mobile: '#4cf6ff', api: '#ff6cc5', sql: '#aa93ff', worker: '#ffc357' }
-const neonDay = { web: '#13649e', mobile: '#13649e', api: '#b21069', sql: '#5841b2', worker: '#9b4309' }
+const neonDark = { web: neonColors.cyan, mobile: neonColors.cyan, api: neonColors.yellow, sql: '#a9defc', worker: '#ff927d' }
+// Darken the signals on the light paper so they can carry small type.
+const neonDay = { web: '#006578', mobile: '#006578', api: '#815300', sql: '#165692', worker: '#b51d39' }
 function neonInk(id: Glyph, dark: boolean) {
   const colors = dark ? neonDark : neonDay
   return colors[id === 'system' || id === 'component' || id === 'actor' ? 'web' : id]
@@ -31,24 +33,24 @@ const clipped = (w: number, h: number, r: number) =>
 export const artwork: CardIllustration = {
   kind: 'cyberpunk',
   light: {
-    bg: '#e6e7ff',
-    grid: '#cccfee',
-    line: '#23578f',
-    label: '#183c70',
-    paper: '#f4efff',
-    group: '#172852',
-    accent: '#b21069',
-    signal: '#f01684',
+    bg: '#d9f0f6',
+    grid: '#acd1dc',
+    line: '#175b6d',
+    label: '#163d50',
+    paper: '#effafd',
+    group: '#0b3041',
+    accent: neonDay.web,
+    signal: '#b51d39',
   },
   dark: {
-    bg: '#0a0b23',
-    grid: '#22284b',
-    line: '#4cf6ff',
-    label: '#8af7ff',
-    paper: '#13112e',
-    group: '#d2eaff',
-    accent: '#ff6cc5',
-    signal: '#55f9ff',
+    bg: neonColors.paper,
+    grid: neonColors.grid,
+    line: neonColors.cyan,
+    label: '#a9eaf2',
+    paper: neonColors.panel,
+    group: neonColors.ink,
+    accent: neonColors.yellow,
+    signal: neonColors.cyan,
   },
   title: 'Refinery, Inter',
   titleSize: 27,
@@ -60,7 +62,7 @@ export const artwork: CardIllustration = {
   texture: scanLines,
   face(id, dark) {
     const accent = neonInk(id, dark)
-    return { text: dark ? '#f4fbff' : '#181737', sub: accent, accent }
+    return { text: dark ? neonColors.ink : neonColors.paper, sub: accent, accent }
   },
   icon(c, id, x, y, s, dark, ink) {
     symbol(c, id, x, y, s, ink, dark)
@@ -69,10 +71,9 @@ export const artwork: CardIllustration = {
     const cx = w / 2,
       hot = id === 'api'
     const color = neonInk(id, dark)
-    const violet = id === 'sql'
     const plate = dark
-      ? grad(c, 0, h, hot ? '#552048' : violet ? '#272051' : '#122c46', '#0d1028')
-      : grad(c, 0, h, '#ffffff', '#f1edff')
+      ? grad(c, 0, h, hot ? '#36351a' : neonColors.card, neonColors.paper)
+      : grad(c, 0, h, '#ffffff', hot ? '#fff8d5' : '#ecf9fc')
     const shape = new Path2D(clipped(w, h, 16))
     if (!fast) shadow(c, color + (dark ? '88' : '4d'), 15, 1)
     paint(c, shape, plate, color, 2.25)
@@ -100,8 +101,8 @@ export const artwork: CardIllustration = {
         : a.customColors
           ? a.fill
           : dark
-            ? '#161934a3'
-            : '#e9eeffb0'
+            ? '#0d202ba3'
+            : '#e0f4f9b0'
     const width = (a.strokeWidth || 1) + (a.state.selected ? 1 : 0)
     c.globalAlpha = a.fillAlpha
     paint(c, clipped(w, h, 19), fill)

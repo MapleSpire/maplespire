@@ -13,9 +13,13 @@
 // GNU Affero General Public License for more details.
 
 import * as THREE from 'three'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createDirector } from './director'
-import { createSkyStage, underBoard, type SkyShot } from './stage'
+import { boardFor } from './layout'
+import { finish, type SkyTheme } from './paints'
+import { createSkyStage, underBoard } from './stage'
+import type { SkyShot } from './shot'
+import { SkyWorld } from './world'
 
 const SEA = -2
 
@@ -55,9 +59,8 @@ describe('underBoard', () => {
   })
 })
 
-it('redraws a paused landscape on the same frame as its new palette, without advancing the clouds', () => {
-  const painted: { neon: number; drift: number }[] = []
-  const renderer = {
+function recordingRenderer(render: Parameters<typeof createSkyStage>[0]['render']) {
+  return {
     autoClear: true,
     getRenderTarget: () => null,
     getDrawingBufferSize: (size) => size.set(800, 500),
@@ -66,13 +69,18 @@ it('redraws a paused landscape on the same frame as its new palette, without adv
     setRenderTarget() {},
     setClearColor() {},
     clear() {},
-    render(scene) {
-      const quad = scene.children[0]
-      if (!(quad instanceof THREE.Mesh) || quad.material.name !== 'sky-world') return
-      const uniforms = quad.material.uniforms
-      painted.push({ neon: uniforms.uStyleTo.value.z, drift: uniforms.uDrift.value })
-    },
+    render,
   } satisfies Parameters<typeof createSkyStage>[0]
+}
+
+it('redraws a paused landscape on the same frame as its new palette, without advancing the clouds', () => {
+  const painted: { neon: number; drift: number }[] = []
+  const renderer = recordingRenderer(scene => {
+    const quad = scene.children[0]
+    if (!(quad instanceof THREE.Mesh) || quad.material.name !== 'sky-world') return
+    const uniforms = quad.material.uniforms
+    painted.push({ neon: uniforms.uStyleTo.value.z, drift: uniforms.uDrift.value })
+  })
   // Only record the fullscreen passes. No GPU or pixel readback in this test.
   const stage = createSkyStage(renderer, new THREE.Scene(), eye(66, 0), 'low')
   const director = createDirector('daylight', false, false)
@@ -80,7 +88,7 @@ it('redraws a paused landscape on the same frame as its new palette, without adv
     const d = director.advance(theme, false, 0.1, still, false)
     const shot: SkyShot = {
       ...d, grow: d.rise, still, dt: 0.1, time: 0, pointer: null, landscape: true,
-      center: { x: 0, z: 0 }, scale: 1, half: { x: 6, z: 6 }, open: 1, page: new THREE.Color(),
+      center: { x: 0, z: 0 }, scale: 1, street: 1, half: { x: 6, z: 6 }, open: 1, page: new THREE.Color(),
     }
     stage.shoot(shot)
     stage.paint()
@@ -96,4 +104,133 @@ it('redraws a paused landscape on the same frame as its new palette, without adv
   } finally {
     stage.dispose()
   }
+})
+
+it('keeps the rails in step with the sky when the next theme is requested during a wave', () => {
+  const renderer = { ...recordingRenderer(() => {}), getSize: (v: THREE.Vector2) => v.set(800, 500) }
+  const sky = new SkyWorld(renderer, new THREE.Scene(), eye(66, 0), 'low', 'daylight', false, false)
+  const board = boardFor({ cx: 0, cz: 0, width: 300, height: 200 })
+  const choose = (theme: SkyTheme) => sky.compose({
+    board, theme, nodes: [], taken: [], names: [], lines: [], seed: 1, parks: 0, bare: false,
+  })
+  const step = (dt: number, still = false) => sky.advance({
+    dt, still, time: 1, dark: false, hurry: false, open: 1, page: new THREE.Color(),
+    landscape: true, pointer: null, ground: null,
+  })
+  function rails() {
+    const mesh = sky.group.getObjectByName('sky-grounds') as THREE.Mesh
+    const meta = mesh.geometry.getAttribute('aMeta')
+    for (let i = 0; i < meta.count; i++) if (meta.getX(i) === finish.beacon) return meta.getZ(i)
+    return null
+  }
+  try {
+    choose('daylight')
+    step(0)
+    expect(rails()).toBeNull()
+    choose('neon')
+    step(.1)
+    choose('retro')
+    step(.1)
+    expect(sky.info()).toMatchObject({ theme: 1, waving: true })
+    expect(rails()).toBe(1) // arriving
+    step(.9)
+    expect(sky.info()).toMatchObject({ theme: 2, waving: true })
+    expect(rails()).toBe(2) // leaving
+    choose('atlas')
+    step(0, true)
+    expect(sky.info()).toMatchObject({ theme: 4, waving: false })
+    expect(rails()).toBeNull()
+  } finally {
+    sky.dispose()
+  }
+})
+
+it('keeps wet streets and arcade props exclusive to their outdoor theme and releases both', () => {
+  const scene = new THREE.Scene(), camera = eye(66, 0)
+  const arcadeStars: boolean[] = []
+  const releases = new Map<object, ReturnType<typeof vi.fn>>()
+  function track(resource: THREE.BufferGeometry | THREE.Material | THREE.RenderTarget | THREE.Texture) {
+    if (releases.has(resource)) return
+    const disposed = vi.fn()
+    releases.set(resource, disposed)
+    resource.addEventListener('dispose', disposed)
+  }
+  function trackMeshes(root: THREE.Object3D) {
+    root.traverse(child => {
+      if (child instanceof THREE.Mesh) {
+        track(child.geometry)
+        track(child.material)
+      }
+    })
+  }
+  const skyline: THREE.Object3D[] = []
+  const renderer = recordingRenderer(layer => {
+    const towers = layer.getObjectByName('Neon City skyline')
+    if (towers) skyline.push(towers)
+    if (layer.children[0] instanceof THREE.Mesh && layer.children[0].material.name === 'sky-final') {
+      arcadeStars.push(layer.children[0].material.uniforms.uPanorama.value.w > 0)
+    }
+  })
+  const stage = createSkyStage(renderer, scene, camera, 'low')
+  stage.setSize(800, 500)
+  const director = createDirector('daylight', false, false)
+  function draw(theme: 'neon' | 'retro' | 'atlas' | 'daylight', landscape = true) {
+    const d = director.advance(theme, false, 0, true, false)
+    stage.shoot({
+      ...d, grow: d.rise, still: true, dt: 0, time: 3, pointer: null, landscape,
+      center: { x: 0, z: 0 }, scale: 1, street: 1, half: { x: 6, z: 6 }, open: 1, page: new THREE.Color(),
+      insets: { left: 190, right: 80 },
+    })
+    stage.render(null)
+  }
+  try {
+    draw('daylight')
+    expect(scene.children).toHaveLength(0)
+    expect(stage.street.tReflection.value).toBeNull()
+    draw('neon')
+    const city = skyline.at(-1)!
+    expect(city.visible).toBe(true)
+    expect(stage.street.uWet.value.z).toBe(1)
+    const rain = scene.getObjectByName('Neon City rain') as THREE.Mesh
+    expect(rain.visible).toBe(true)
+    const reflection = stage.street.tReflection.value!
+    track(reflection.renderTarget!)
+    trackMeshes(rain)
+    trackMeshes(city)
+    const signs = city.getObjectByName('Neon City holograms') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+    // Simulate the atlas normally allocated by WebGLRenderer's onBeforeRender.
+    const atlas = new THREE.Texture()
+    signs.material.uniforms.uArt.value = atlas
+    track(atlas)
+    draw('neon', false)
+    expect(rain.visible).toBe(false)
+    expect(stage.street.uWet.value.z).toBe(0)
+    draw('retro')
+    expect(city.visible).toBe(false)
+    const scouts = scene.getObjectByName('8-Bit Retro scouts')!
+    trackMeshes(scouts)
+    expect(scouts.visible).toBe(true)
+    expect(scouts.children).toHaveLength(2)
+    for (const ship of scouts.children) {
+      const at = ship.getWorldPosition(new THREE.Vector3()).project(camera)
+      expect((at.x + 1) * 400).toBeGreaterThan(190)
+      expect((at.x + 1) * 400).toBeLessThan(720)
+      expect(at.y).toBeGreaterThan(.26)
+    }
+    draw('atlas')
+    expect(scouts.visible).toBe(false)
+    expect(rain.visible).toBe(false)
+    draw('neon')
+    expect(scene.getObjectByName('Neon City rain')).toBe(rain)
+    expect(skyline.at(-1)).toBe(city)
+    expect(stage.street.tReflection.value).toBe(reflection)
+    draw('retro')
+    expect(scene.getObjectByName('8-Bit Retro scouts')).toBe(scouts)
+    expect(arcadeStars).toEqual([false, false, false, true, false, false, true])
+    for (const disposed of releases.values()) expect(disposed).not.toHaveBeenCalled()
+  } finally {
+    stage.dispose()
+  }
+  expect(scene.children).toHaveLength(0)
+  for (const disposed of releases.values()) expect(disposed).toHaveBeenCalledOnce()
 })

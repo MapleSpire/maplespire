@@ -48,7 +48,7 @@ export const cyberpunkSkin: SkinConfig = {
       scenery: 'neon',
       town: 'neon',
       desk: 'console',
-      backdrop: '#4a3f78',
+      backdrop: '#0a2937',
     },
     // the finish of the cables
     environment: { lighting: { preset: 'studio', material: { roughness: .48, metalness: .12, clearcoat: .35 } } },

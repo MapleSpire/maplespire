@@ -13,8 +13,9 @@
 // GNU Affero General Public License for more details.
 
 import { describe, expect, it } from 'vitest'
+import { contrastRatio } from '../../lib/colorMath'
 import { createAlive } from './alive'
-import { finish, finishNames, palettes, skyPalette, skyThemeKey } from './paints'
+import { districtLook, finish, finishNames, palettes, roofPaint, skyPalette, skyThemeKey } from './paints'
 
 describe('district paints', () => {
   it('resolves roofs, cables and platforms together, independently of declaration order', () => {
@@ -23,11 +24,21 @@ describe('district paints', () => {
       [undefined, 0, '#fffbef', '#ff862f', 0.5],
       ['sketch', 3, '#fff3d0', '#ff8529', 0.48],
       ['retro', 2, '#fedc70', '#ff9a28', 0.42],
-      ['neon', 1, '#b7ecff', '#23f5ff', 0.34],
+      ['neon', 1, '#24394a', '#00f0ff', 0.34],
     ] as const) {
       const palette = skyPalette(scenery)
       expect(palette).toBe(palettes[scenery ?? 'daylight'])
       expect(palette).toMatchObject({ id, finishes: { roof }, wires: { signal }, platformOpacity: opacity })
+    }
+  })
+
+  it('keeps the yellow hub and the darker Neon City roofs legible in both modes', () => {
+    for (const dark of [false, true]) {
+      expect(roofPaint('neon', 'api', dark).css).toBe('#fcee0a')
+      for (const role of ['api', 'guest', 'roof'] as const) {
+        const { css, ink, quiet, mark } = roofPaint('neon', role, dark)
+        for (const color of [ink, quiet, mark]) expect(contrastRatio(color, css)).toBeGreaterThanOrEqual(4.5)
+      }
     }
   })
 
@@ -36,17 +47,17 @@ describe('district paints', () => {
     expect(new Set(finishNames).size).toBe(finishNames.length)
     for (const scenery of ['neon', 'sketch', undefined, 'atlas', 'retro'] as const) {
       const theme = skyThemeKey(scenery)
-      wear(theme)
+      wear(districtLook(theme))
       for (const name of finishNames) {
         const color = shared.uTo.value[finish[name]]
         expect('#' + color.getHexString()).toBe(palettes[theme].finishes[name])
       }
     }
-    wear('sketch', { grid: '#123456', ground: '#789abc' })
+    wear(districtLook('sketch'), { grid: '#123456', ground: '#789abc' })
     expect(shared.uTo.value[finish.grid].getHexString()).toBe('123456')
     expect(shared.uGridTo.value.getHexString()).toBe('123456')
     expect(shared.uQuiet.value.getHexString()).toBe('789abc')
-    wear('sketch')
+    wear(districtLook('sketch'))
     expect('#' + shared.uTo.value[finish.grid].getHexString()).toBe(palettes.sketch.finishes.grid)
   })
 })

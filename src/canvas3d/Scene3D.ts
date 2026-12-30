@@ -186,7 +186,7 @@ import {
   boardFor, CARD_FLOORS, CARD_HEIGHT, hubOf, PERSON_HEIGHT, SKY_BARS, SKY_VIEW, skyHeadroom, UNIT as SKY_UNIT, type Board as SkyBoard, type SkyNode,
 } from './sky/layout'
 import { layOnRoof, lidDetails, ROOF_STAGES, roofLook, roofStage, type RoofLook, type RoofSpot } from './sky/roof'
-import { inks as skyInks, palettes, skyPalette, skyThemeKey } from './sky/paints'
+import { roofPaint, skyPalette, skyThemeKey } from './sky/paints'
 import { CableSignals, type SignalRoute } from './cableSignals'
 import { SkyTag } from './sky/tag'
 import { INTER_CAP_EM, legibleScale, scaleAbout } from './labelLegibility'
@@ -221,6 +221,7 @@ import { boardStyle, type BoardStyle3D } from './boardStyle'
 import { assetsForProps, decorAsset, loadDecorAssets, pendingDecorAsset, releaseDecorAssetGpu } from './decor/glbAssets'
 import {
   acquireRoomEnvironmentAsync,
+  disposeRoomEnvironment,
   disposeLightRig,
   fitShadowCamera,
   mountLightRig,
@@ -913,6 +914,7 @@ export class Scene3D {
   private envSeq = 0
   /** The lit post stack (own lazy chunk; null = composer-less render). */
   private post: PostStack | null = null
+  private warmingPost: PostStack | null = null
   private postLoading = false
   /** Auto-degrade bookkeeping (lit frames only): EMA of renderFrame cost. */
   private frameCostEma = 0
@@ -1029,10 +1031,14 @@ export class Scene3D {
     this.rig = new CameraRig(() => this.requestCameraRender())
     const resume = () => {
       this.lastMotionTick = 0
+      this.skyTick = this.cloudTick = 0
+      this.lastRenderAt = this.slowFrames = this.frameCostEma = 0
       if (!document.hidden) this.requestCameraRender()
     }
     document.addEventListener('visibilitychange', resume)
+    window.addEventListener('pageshow', resume)
     this.detachFns.push(() => document.removeEventListener('visibilitychange', resume))
+    this.detachFns.push(() => window.removeEventListener('pageshow', resume))
     this.scene.add(this.root)
     this.scene.add(this.smartGuideLayer)
     this.smartGuideLayer.name = 'smart-guides'
@@ -1943,10 +1949,15 @@ export class Scene3D {
     const last = this.lastRenderAt
     this.lastRenderAt = now
     // last === 0: the previous tick did not render or the loop went idle, so
-    // this interval is not a frame time. Capped so one hidden-tab gap cannot
-    // swing the average on its own.
+    // this interval is not a frame time.
     if (this.renderProfile !== 'lit' || last === 0) return
     const inputWait = Math.max(0, this.rafRequestedAt - this.lastTickEnd)
+    // Ignore background throttling. Cap a long gap after sleep while still
+    // counting consecutive slow frames on a struggling foreground GPU.
+    if (!document.hasFocus()) {
+      this.slowFrames = this.frameCostEma = 0
+      return
+    }
     const dt = Math.min(250, Math.max(0, now - last - inputWait))
     this.frameCostEma = this.frameCostEma === 0 ? dt : this.frameCostEma * 0.9 + dt * 0.1
     // "slow" is relative to what the DISPLAY can deliver: a 30 Hz panel or
@@ -1978,10 +1989,8 @@ export class Scene3D {
   /** Flip the renderer/scene between the unlit and lit profiles from the
    * active theme's sanitized `environment.lighting` block (PBR migration).
    * Rig + IBL are created once per profile ACTIVATION — rebuilds never churn
-   * them (the leak-plateau drills are the gate). `forceEnvRefresh` regenerates
-   * the PMREM texture after a GL context restore (render-target textures do
-   * not survive the restore). */
-  private applyRenderProfile(opts: { forceEnvRefresh?: boolean } = {}): void {
+   * them (the leak-plateau drills are the gate). */
+  private applyRenderProfile(restoring: boolean): void {
     const lighting = this.lighting3d
     const sky = !!lighting && this.wearsDistrict
     this.rig.look = sky ? SKY_VIEW : null
@@ -2004,7 +2013,7 @@ export class Scene3D {
       this.litRig = mountLightRig(this.scene, this.litRig, lighting)
       if (sky) this.unmountPracticalSpot()
       else this.mountPracticalSpot()
-      if (this.renderProfile !== 'lit' || sky !== (this.sky !== null)) {
+      if (this.renderProfile !== 'lit' || (!restoring && sky !== (this.sky !== null))) {
         // entering the lit profile: pick the starting tier once — software
         // rasterizers (SwiftShader CI, VMs) never get the AO pass by default.
         // The sky and the other worlds do not cost the same: what one was
@@ -2012,18 +2021,6 @@ export class Scene3D {
         this.qualityTier = this.detectDefaultTier()
         this.frameCostEma = 0
         this.slowFrames = 0
-      }
-      if (opts.forceEnvRefresh) {
-        // GL context restore: composer targets died with the old context
-        this.disposePost()
-        this.clouds?.dispose()
-        this.clouds = null
-      }
-      if (opts.forceEnvRefresh && this.litEnvHeld) {
-        releaseRoomEnvironment(this.renderer)
-        this.litEnvHeld = false
-        this.envSeq++
-        this.scene.environment = null
       }
       if (sky && this.litEnvHeld) {
         // the hour lights this world: a studio's reflections would not
@@ -2161,6 +2158,7 @@ export class Scene3D {
    * resolves the lit scene renders composer-less (lights/shadows already
    * correct — no black frame, no blocking). */
   private ensurePost(): void {
+    if (this.contextLost) return
     if (!this.disposed && this.wearsDistrict) return this.ensureSky()
     if (this.disposed || this.qualityTier === 'low') return
     const lighting = this.lighting3d
@@ -2173,7 +2171,7 @@ export class Scene3D {
     void import('./lit/post')
       .then((m) => {
         this.postLoading = false
-        if (this.disposed || this.renderProfile !== 'lit' || this.qualityTier === 'low') return
+        if (this.disposed || this.contextLost || this.post || this.renderProfile !== 'lit' || this.qualityTier === 'low') return
         const lit = this.lighting3d
         if (!lit) return
         // What this stack is FOR: a tier change, a lighting swap or a context
@@ -2189,8 +2187,13 @@ export class Scene3D {
         // for ~1 s on the first composed frame (see compileSceneFor).
         this.postLoading = true
         const ceiling = new Promise<void>((r) => setTimeout(r, COMPILE_GATE_MAX_MS))
-        const warmed = (this.envPending ?? Promise.resolve()).then(() => this.compileSceneFor(stack, true))
+        this.warmingPost = stack
+        const warmed = (this.envPending ?? Promise.resolve()).then(() =>
+          this.warmingPost === stack ? this.compileSceneFor(stack, true) : undefined,
+        )
         return Promise.race([warmed, ceiling]).then(() => {
+          if (this.warmingPost !== stack) return
+          this.warmingPost = null
           this.postLoading = false
           const stale = gen !== this.postGen || tier !== this.qualityTier || this.lighting3d !== lit
           if (this.disposed || this.renderProfile !== 'lit' || this.qualityTier === 'low' || this.post || stale) {
@@ -2556,11 +2559,11 @@ export class Scene3D {
   }
 
   /** Scene background + fog from the environment block (skin bg when absent). */
-  private applyEnvironment(): void {
-    if (!this.skin) return
+  private applyEnvironment(restoring = false): void {
+    if (!this.skin || this.contextLost) return
     const env = this.theme3d?.environment ?? null
     this.env3d = env
-    this.applyRenderProfile()
+    this.applyRenderProfile(restoring)
     const baseBg = colorAlpha(this.skin.canvas.bg).color
     // the gradient branch re-shows it; every other background hides it
     if (this.backdrop) setBackdropTexture(this.backdrop, null)
@@ -3008,7 +3011,7 @@ export class Scene3D {
    * resizing no longer fits the camera or measures the floating controls. */
   setLandscapeInsets(insets: CameraViewportInsets): void {
     this.landscapeInsets = insets
-    if (this.style.scenery === 'sketch') this.requestRender()
+    if (this.style.scenery === 'sketch' || this.style.scenery === 'retro') this.requestRender()
   }
 
   /** The host measures what overlays the canvas (Canvas3DView: side panels,
@@ -3316,25 +3319,22 @@ export class Scene3D {
     return this.rig.dirty
   }
 
-  dispose(): void {
-    this.disposed = true
-    this.boardTooltip.hide()
-    if (getActiveScene3D() === this) setActiveScene3D(null)
-    if (this.raf) cancelAnimationFrame(this.raf)
-    if (this.decorRebuildRaf !== null) cancelAnimationFrame(this.decorRebuildRaf)
-    if (this.showcaseResumeTimer !== null) {
-      clearTimeout(this.showcaseResumeTimer)
-      this.showcaseResumeTimer = null
-    }
-    for (const fn of this.detachFns) fn()
-    this.clearSmartGuides(true)
-    this.smartGuideLayer.removeFromParent()
+  /** Release the graph while the renderer still owns its resource callbacks.
+   * After WebGL restores the context none of its old handles can be deleted.
+   * Keep the model, camera, event handlers and label channel for a rebuild. */
+  private releaseGraphics(): void {
+    this.compileSeq++
+    this.connCompileSeq++
+    this.connCompiling = false
+    this.compileGateSince = 0
+    this.envPending = null
+    this.clearSmartGuides(this.disposed)
+    this.releaseDetachedPlates()
     this.clearRoot()
+    this.connLayer.clear()
     this.flushRetiredMaterials() // no next frame: release them now
-    this.cityJob = null // a slice still queued sees disposed and stops
+    this.cityJob = null
     this.cancelLabelJob()
-    this.labelChannel?.port1.close()
-    this.labelChannel = null
     for (const m of this.connProgramKeepers.values()) m.dispose()
     this.connProgramKeepers.clear()
     if (this.cityGeom) disposeCityGeometry(this.cityGeom.geom)
@@ -3360,17 +3360,20 @@ export class Scene3D {
     disposeDecorGeometries()
     releaseDecorAssetGpu()
     // Lit-profile resources live OUTSIDE root (clearRoot never sees them).
+    if (this.warmingPost) {
+      this.warmingPost.dispose()
+      this.warmingPost = null
+      this.postLoading = false
+    }
     this.disposePost()
     this.cableSignals?.dispose()
     this.cableSignals = null
     disposeLightRig(this.scene, this.litRig)
     this.litRig = null
-    if (this.litEnvHeld) {
-      releaseRoomEnvironment(this.renderer)
-      this.litEnvHeld = false
-      this.envSeq++
-      this.scene.environment = null
-    }
+    disposeRoomEnvironment(this.renderer)
+    this.litEnvHeld = false
+    this.envSeq++
+    this.scene.environment = null
     this.clouds?.dispose()
     this.clouds = null
     disposeGradientBackdrop(this.backdrop)
@@ -3378,6 +3381,23 @@ export class Scene3D {
     this.depthWarmer.dispose()
     this.depthWarmTarget?.dispose()
     this.depthWarmTarget = null
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.boardTooltip.hide()
+    if (getActiveScene3D() === this) setActiveScene3D(null)
+    if (this.raf) cancelAnimationFrame(this.raf)
+    if (this.decorRebuildRaf !== null) cancelAnimationFrame(this.decorRebuildRaf)
+    if (this.showcaseResumeTimer !== null) {
+      clearTimeout(this.showcaseResumeTimer)
+      this.showcaseResumeTimer = null
+    }
+    for (const fn of this.detachFns) fn()
+    this.smartGuideLayer.removeFromParent()
+    this.labelChannel?.port1.close()
+    this.labelChannel = null
+    this.releaseGraphics()
     // Dispose-residue accounting (§0 leak bar): after every disposal above,
     // what does the renderer still count as allocated? Deterministic — a
     // leaked geometry/texture shows up here as residue. Stashed on a global
@@ -3556,12 +3576,14 @@ export class Scene3D {
     this.warmDraws++
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
     if (!sync) return Promise.resolve()
+    const generation = this.contextRestores
     gl.flush()
     const t0 = performance.now()
     return new Promise<void>((resolve) => {
       const poll = () => {
-        if (this.disposed || this.contextLost || performance.now() - t0 > budgetMs) {
-          if (!this.contextLost) gl.deleteSync(sync)
+        if (this.contextLost || generation !== this.contextRestores) return resolve()
+        if (this.disposed || performance.now() - t0 > budgetMs) {
+          gl.deleteSync(sync)
           resolve()
           return
         }
@@ -4459,6 +4481,7 @@ export class Scene3D {
   }
 
   private rebuild(): void {
+    if (this.contextLost) return
     if (this.batchDepth > 0) {
       this.batchDirty = true
       return
@@ -4712,6 +4735,12 @@ export class Scene3D {
     if (this.retiredMaterials.size === 0) return
     for (const m of this.retiredMaterials) m.dispose()
     this.retiredMaterials.clear()
+  }
+
+  /** An abbreviated label keeps its full plate outside the scene graph. */
+  private releaseDetachedPlates(): void {
+    for (const s of this.connLabelScalers) if (s.plate.geometry !== s.fullGeo) s.fullGeo.dispose()
+    this.connLabelScalers = []
   }
 
   private clearRoot(): void {
@@ -6985,16 +7014,9 @@ export class Scene3D {
   /** Paint and lettering of a roof of the sky world. */
   private skyRoof(o: C4Object): { css: string; ink: string; quiet: string; chip: string; mark: string } {
     const theme = skyThemeKey(this.style.scenery)
-    const hub = o.id === this.skyHub, guest = !hub && o.scope === 'external'
-    const { finishes } = palettes[theme]
-    const css = finishes[hub ? 'api' : guest ? 'guest' : 'roof']
-    // the greyed roof of a guest is mid-tone once the light is low
-    const pale = hub || theme === 'atlas' || (guest && (theme === 'neon' || this.resolvedTheme === 'dark'))
-    const ink = pale ? skyInks.light : skyInks.dark
-    return {
-      css, ink, quiet: pale ? skyInks.faint : skyInks.quiet, chip: mixColors(css, ink, pale ? 0.18 : 0.1),
-      mark: pale ? skyInks.light : finishes.timber,
-    }
+    const role = o.id === this.skyHub ? 'api' : o.scope === 'external' ? 'guest' : 'roof'
+    const { chipMix, ...paint } = roofPaint(theme, role, this.resolvedTheme === 'dark')
+    return { ...paint, chip: mixColors(paint.css, paint.ink, chipMix) }
   }
 
   /** What the pointer meets of a building the district draws. It grows with
@@ -7588,9 +7610,7 @@ export class Scene3D {
         shown: s.shown,
       })
     }
-    // an abbreviated plate wears its own geometry: the whole label's is not
-    // in the layer then, so the traverse below would not dispose it
-    for (const s of this.connLabelScalers) if (s.plate.geometry !== s.fullGeo) s.fullGeo.dispose()
+    this.releaseDetachedPlates()
     // reset layer (troika texts dispose through their own API, not traverse)
     const connTextSet = new Set<THREE.Object3D>(this.connTexts)
     const oldCables = this.cables
@@ -7634,7 +7654,6 @@ export class Scene3D {
     this.connGeoms.clear()
     this.connLabelOffsets.clear()
     this.connLabelBoxes = []
-    this.connLabelScalers = []
     this.connLabelGrowth = { kWant: 1, labels: [] }
     this.connLines.clear()
     this.arrowDebug = []
@@ -9466,17 +9485,12 @@ export class Scene3D {
         cancelAnimationFrame(this.raf)
         this.raf = 0
       }
+      this.releaseGraphics()
     }
     const onContextRestored = () => {
       this.contextLost = false
       this.contextRestores++
-      // Renderer-level profile state and the PMREM env texture died with the
-      // old GL context — re-apply before the rebuild repaints.
-      this.applyRenderProfile({ forceEnvRefresh: true })
-      // the kept connection programs died with the context too: keep the
-      // new context's own (keepConnProgram keys by the program cache key)
-      for (const m of this.connProgramKeepers.values()) m.dispose()
-      this.connProgramKeepers.clear()
+      this.applyEnvironment(true)
       this.buildSignature = '' // bust the signature → rebuild() does the full pass
       this.rebuild()
     }

@@ -18,6 +18,23 @@ import { CARD_FLOORS, CARD_HEIGHT, STOREY, UNIT } from './layout'
 import { Mesher } from './mesher'
 import { finish, type Finish } from './paints'
 
+it('keeps the Neon City lights and barriers off the traffic lanes and out of the diagram', () => {
+  for (const [x, z] of [[4.2, 4.2], [8, 28], [52, 5]]) {
+    const mesher = new Mesher()
+    dressBoard(mesher, 0, 0, x, z, 1, 'neon', null)
+    const geometry = mesher.geometry()
+    const { position, aMeta } = geometry.attributes
+    const paints = new Set<number>()
+    for (let i = 0; i < position.count; i++) {
+      paints.add(aMeta.getX(i))
+      const inset = Math.min(x - Math.abs(position.getX(i)), z - Math.abs(position.getZ(i)))
+      if (inset > 1.1 || (inset > .27 && inset < .85)) throw new Error('Neon rail outside its kerb')
+    }
+    expect(paints).toEqual(new Set([finish.metal, finish.pulse, finish.beacon, finish.stripe]))
+    geometry.dispose()
+  }
+})
+
 it('fits the notebook and dashed boundary to a rectangular board in both directions', () => {
   for (const theme of ['sketch', 'atlas'] as const) {
     const mesher = new Mesher()

@@ -12,25 +12,46 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 // GNU Affero General Public License for more details.
 
-import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { NodeTable, createAlive } from './alive'
-
-const look = (list: { value: THREE.Color[] }) => list.value.map((c) => c.getHexString()).join()
+import { createDirector } from './director'
+import { districtLook, finish, palettes, type Finish, type SkyTheme } from './paints'
 
 describe('the paint of the board', () => {
-  it('keeps the old look outside of the wave, even when the change rebuilds the board twice', () => {
-    const { shared, wear, settle } = createAlive()
-    expect(wear('daylight')).toBeNull()
-    const studio = look(shared.uTo)
-    expect(look(shared.uFrom)).toBe(studio)
-    expect(wear('neon')).toBe('daylight')
-    const neon = look(shared.uTo)
-    expect(neon).not.toBe(studio)
-    expect(wear('neon')).toBe('neon')
-    expect(look(shared.uFrom)).toBe(studio)
-    settle()
-    expect(look(shared.uFrom)).toBe(neon)
+  it('keeps the old streets outside a wave across rebuilds and a second choice, with readable roofs throughout', () => {
+    const director = createDirector('daylight', false, false)
+    const { shared, wear, dispose } = createAlive()
+    const pair = (name: Finish, from: SkyTheme, to: SkyTheme) => {
+      expect('#' + shared.uFrom.value[finish[name]].getHexString()).toBe(palettes[from].finishes[name])
+      expect('#' + shared.uTo.value[finish[name]].getHexString()).toBe(palettes[to].finishes[name])
+    }
+    const roofs = (theme: SkyTheme) => {
+      for (const role of ['roof', 'api', 'guest'] as const) pair(role, theme, theme)
+    }
+    try {
+      const studio = director.advance('daylight', false, 0, false, false)
+      wear(districtLook('daylight', studio))
+      pair('street', 'daylight', 'daylight')
+      wear(districtLook('neon', studio))
+      pair('street', 'daylight', 'neon')
+      roofs('neon')
+      const first = director.advance('neon', false, .1, false, false)
+      wear(districtLook('neon', first))
+      pair('street', 'daylight', 'neon')
+      wear(districtLook('retro', first))
+      pair('street', 'daylight', 'neon')
+      roofs('retro')
+      const second = director.advance('retro', false, 1, false, false)
+      expect(second.started).toBe(true)
+      wear(districtLook('retro', second))
+      pair('street', 'neon', 'retro')
+      roofs('retro')
+      const stopped = director.advance('retro', false, 0, true, false)
+      wear(districtLook('retro', stopped))
+      pair('street', 'retro', 'retro')
+    } finally {
+      dispose()
+    }
   })
 })
 
