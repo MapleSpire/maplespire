@@ -17,7 +17,7 @@ import pg from 'pg'
 import { Repo } from '@automerge/automerge-repo'
 import { startReadModelProjector } from './projectorService.js'
 import { documentRetryRegistry } from './documentRetryQueue.js'
-import { roObject, roGroup, roConnectionCount } from './queries.js'
+import { roObject, roGroup, roConnection, roConnectionCount } from './queries.js'
 import { roObjectCacheByIds } from './objectExplorer.js'
 import { roDiagramCacheByIds } from './diagramOffline.js'
 import { verifyWorkspaceIntegrity } from './projectionIntegrity.js'
@@ -752,10 +752,14 @@ suite('read-model projector wiring (in-process Automerge → Postgres)', () => {
     await Promise.all([os0, os1, cs0, meta, root].map((h) => h.whenReady()))
 
     const stop = await startReadModelProjector(repo, root.url, pool!, WS)
+    const poll = { timeout: 15_000, interval: 25 }
+    let previousGeneration = 0
     const current = async (label: string) => {
-      // Settle: the last change's projection must have committed.
-      await new Promise((resolve) => setTimeout(resolve, 300))
+      // A matching seal can still describe the previous generation. Wait for
+      // publication, then check the seals once so a mismatch fails immediately.
+      await expect.poll(projectedGeneration, { ...poll, message: label }).toBeGreaterThan(previousGeneration)
       const report = await verifyWorkspaceIntegrity(pool!, WS)
+      previousGeneration = report.projectedGeneration!
       for (const kind of ['object', 'connection'] as const) {
         const verdict = report.verdicts.find((v) => v.kind === kind)
         expect(verdict?.outcome, `${label}: ${kind} ${verdict?.reason ?? ''}`).toBe('match')
@@ -768,16 +772,17 @@ suite('read-model projector wiring (in-process Automerge → Postgres)', () => {
       type Objs = { objects: Record<string, unknown> }
       type Conns = { connections: Record<string, unknown> }
       os0.change((doc: Objs) => { doc.objects['o2'] = { id: 'o2', name: 'C' } })
-      await until(() => roObject(pool!, WS, 'o2'), (value) => !!value)
       await current('insert')
+      expect(await roObject(pool!, WS, 'o2')).toBeDefined()
       os0.change((doc: Objs) => { (doc.objects['o0'] as { name: string }).name = 'A2' })
       await current('update')
+      expect((await roObject(pool!, WS, 'o0'))?.name).toBe('A2')
       os0.change((doc: Objs) => { delete doc.objects['o1'] })
-      await until(() => roObject(pool!, WS, 'o1'), (value) => !value)
       await current('delete')
+      expect(await roObject(pool!, WS, 'o1')).toBeUndefined()
       os0.change((doc: Objs) => { doc.objects['o1'] = { id: 'o1', name: 'B again' } })
-      await until(() => roObject(pool!, WS, 'o1'), (value) => !!value)
       await current('re-insert')
+      expect((await roObject(pool!, WS, 'o1'))?.name).toBe('B again')
       // Two map keys, one inner id: the shard delta keeps one row.
       os0.change((doc: Objs) => { doc.objects['dupKey'] = { id: 'o2', name: 'C twin' } })
       await current('duplicate id in a shard')
@@ -785,9 +790,10 @@ suite('read-model projector wiring (in-process Automerge → Postgres)', () => {
       // (the delete path is per shard), and the seal must follow the TABLE.
       os1.change((doc: Objs) => { doc.objects['o0'] = { id: 'o0', name: 'A copy' } })
       await current('shared id')
+      expect((await roObject(pool!, WS, 'o0'))?.name).toBe('A copy')
       os1.change((doc: Objs) => { delete doc.objects['o0'] })
-      await until(() => roObject(pool!, WS, 'o0'), (value) => !value)
       await current('shared id removed from one shard')
+      expect(await roObject(pool!, WS, 'o0')).toBeUndefined()
       // Shards appended to ModelMeta AFTER boot: their first projection is the
       // watcher's initial apply (`applyInitial`), a separate call site.
       const os2 = repo.create({ objects: { late0: { id: 'late0', name: 'L' } } })
@@ -797,29 +803,31 @@ suite('read-model projector wiring (in-process Automerge → Postgres)', () => {
         doc.objectShardUrls.push(os2.url)
         doc.connectionShardUrls.push(cs1.url)
       })
-      await until(() => roObject(pool!, WS, 'late0'), (value) => !!value)
-      await until(
-        async () => (await pool!.query('SELECT 1 FROM ro_connections WHERE landscape_id = $1 AND version_id = $2 AND id = $3',
-          [WS.landscapeId, WS.versionId, 'lateC'])).rowCount,
-        (count) => count === 1,
-      )
+      // The metadata and each new shard publish separately.
+      await expect.poll(() => roObject(pool!, WS, 'late0'), poll).toBeDefined()
+      await expect.poll(() => roConnection(pool!, WS, 'lateC'), poll).toBeDefined()
       await current('shards attached after boot')
       os2.change((doc: Objs) => { delete doc.objects['late0'] })
-      await until(() => roObject(pool!, WS, 'late0'), (value) => !value)
+      await current('late object shard emptied')
+      expect(await roObject(pool!, WS, 'late0')).toBeUndefined()
       cs1.change((doc: Conns) => { delete doc.connections['lateC'] })
-      await current('late shards emptied')
+      await current('late connection shard emptied')
+      expect(await roConnection(pool!, WS, 'lateC')).toBeUndefined()
       cs0.change((doc: Conns) => { doc.connections['c1'] = { id: 'c1', fromId: 'o1', toId: 'o2' } })
       await current('connection insert')
+      expect(await roConnection(pool!, WS, 'c1')).toBeDefined()
       cs0.change((doc: Conns) => { delete doc.connections['c0'] })
       await current('connection delete')
+      expect(await roConnection(pool!, WS, 'c0')).toBeUndefined()
       // ModelMeta tombstones: `deleteObjects` / `deleteConnections` in the
       // METADATA pass, a writer no shard delta goes through.
       meta.change((doc: { deletedObjectIds?: string[]; deletedConnectionIds?: string[] }) => {
         doc.deletedObjectIds = ['s0', 'never-existed']
         doc.deletedConnectionIds = ['c1']
       })
-      await until(() => roObject(pool!, WS, 's0'), (value) => !value)
       const end = await current('tombstones')
+      expect(await roObject(pool!, WS, 's0')).toBeUndefined()
+      expect(await roConnection(pool!, WS, 'c1')).toBeUndefined()
       expect(end.projectedGeneration).toBeGreaterThan(start.projectedGeneration! + 8)
       const objects = end.verdicts.find((v) => v.kind === 'object')
       expect(objects?.actual?.n).toBe(2) // o1, o2
