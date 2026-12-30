@@ -479,6 +479,13 @@
       "/icons/dark/django-project-f895f0dc.png"
     ]
   },
+  "Dozzle": {
+    "revision": 4,
+    "retiredIcons": [
+      "/icons/light/dozzle-d64c8cd2.png",
+      "/icons/dark/dozzle-d64c8cd2.png"
+    ]
+  },
   "Elastic Agent": {
     "revision": 4,
     "retiredIcons": [

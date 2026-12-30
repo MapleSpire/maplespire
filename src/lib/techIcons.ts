@@ -36549,8 +36549,6 @@ export const ICONS: IconDefinition[] = [
     abbr: 'DO',
     packs: ['All'],
     compatibleWith: ['system', 'group'],
-    iconLight: '/icons/light/dozzle-d64c8cd2.png',
-    iconDark: '/icons/dark/dozzle-d64c8cd2.png',
   },
   {
     name: 'Process Explorer',

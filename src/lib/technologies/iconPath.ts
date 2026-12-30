@@ -14,6 +14,13 @@
 
 import { resolveThemeIcon } from '../../themes/iconCatalog'
 
+// Both immutable files decode successfully but contain only transparent pixels.
+// Old snapshots can still name them. Match the files, never a technology name.
+function visibleArtwork(path?: string | null) {
+  if (path === '/icons/light/dozzle-d64c8cd2.png' || path === '/icons/dark/dozzle-d64c8cd2.png') return undefined
+  return path ?? undefined
+}
+
 /** Resolve the immutable catalog asset for the application theme. Both fields
  * are optional so older revisions and one-variant logos degrade gracefully. */
 export function resolveTechnologyIconPath(
@@ -22,7 +29,7 @@ export function resolveTechnologyIconPath(
   iconDarkPath?: string | null,
 ): string | undefined {
   const path = resolvedTheme === 'dark'
-    ? iconDarkPath ?? iconLightPath ?? undefined
-    : iconLightPath ?? iconDarkPath ?? undefined
+    ? visibleArtwork(iconDarkPath) ?? visibleArtwork(iconLightPath)
+    : visibleArtwork(iconLightPath) ?? visibleArtwork(iconDarkPath)
   return path && resolveThemeIcon(path, resolvedTheme)
 }
