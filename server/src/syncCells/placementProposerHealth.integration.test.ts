@@ -33,7 +33,7 @@ async function until(predicate: () => boolean, ceiling = 15_000) {
   expect(predicate(), 'observable condition did not arrive').toBe(true)
 }
 
-describe.skipIf(!TEST_DATABASE_URL)('real proposer entry health and local HTTP metrics (T-14e)', () => {
+describe.skipIf(!TEST_DATABASE_URL)('real proposer entry health and local HTTP metrics', () => {
   let f: Fixture
   beforeAll(async () => { f = await createPlacementProposerFixture(TEST_DATABASE_URL!, 'proposer_health') })
   beforeEach(async () => { await f.reset() })

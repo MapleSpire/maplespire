@@ -56,14 +56,14 @@ const PATHS = [
 ]
 
 /** The security hardening rule, restated independently of the catalog. */
-function v001McpRule(path: string): boolean {
+function legacyMcpRule(path: string): boolean {
   const p = (path.split('?')[0] ?? '').toLowerCase()
   if (p.includes('\\') || /%(2e|2f|5c)/i.test(p) || p.split('/').some((s) => s === '.' || s === '..')) return false
   return p === '/api/ai' || p.startsWith('/api/ai/')
 }
 
 describe('scope catalog', () => {
-  it('knows exactly the five scopes of the ticket', () => {
+  it('knows exactly the five scopes in the catalog', () => {
     expect([...KNOWN_SCOPES].sort()).toEqual(['comments:write', 'drafts:write', 'mcp', 'model:read', 'model:write'])
   })
 
@@ -73,9 +73,9 @@ describe('scope catalog', () => {
     expect([...expandScopes(['__proto__', 'constructor'])]).toEqual([])
   })
 
-  it.each(METHODS)('mcp keeps the V0-01 reach exactly for %s', (method) => {
+  it.each(METHODS)('mcp keeps the original route permissions for %s', (method) => {
     for (const p of PATHS) {
-      expect(routeAllowedForScopes(method, p, ['mcp']), `${method} ${p}`).toBe(v001McpRule(p))
+      expect(routeAllowedForScopes(method, p, ['mcp']), `${method} ${p}`).toBe(legacyMcpRule(p))
     }
   })
 })

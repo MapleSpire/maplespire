@@ -124,7 +124,7 @@ describe('the two tiers behind the module API', () => {
     else process.env.SYNC_CELL_UNPLACED_CREATION = savedMode
   })
 
-  it('the FORKER tier answers the fence with NO flag in front — the owner tier still waits for B2-9', () => {
+  it('the FORKER tier answers the fence with NO flag in front — the owner tier still requires explicit activation', () => {
     delete process.env.SYNC_CELL_UNPLACED_CREATION
     noteServerCreationPlacement('owned', A)
     noteBootstrapPlacement('forked', B)

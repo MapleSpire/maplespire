@@ -79,7 +79,7 @@ const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 suite('an epoch forward replayed into a retired static head', () => {
   let db: IsolatedSchemaDb
   let serial = 0
-  let WS: WorkspaceKey = { landscapeId: 'ls-tsum17-0', versionId: 'v0' }
+  let WS: WorkspaceKey = { landscapeId: 'ls-epoch-forward-0', versionId: 'v0' }
   let lives: StaticDeltaProjector[] = []
   let restoreRegistration: () => void = () => {}
 
@@ -102,7 +102,7 @@ suite('an epoch forward replayed into a retired static head', () => {
 
   beforeEach(async () => {
     serial += 1
-    WS = { landscapeId: `ls-tsum17-${serial}`, versionId: `v${serial}` }
+    WS = { landscapeId: `ls-epoch-forward-${serial}`, versionId: `v${serial}` }
     lives = []
     await db.pool.query(`INSERT INTO landscapes VALUES ($1, 'f')`, [WS.landscapeId])
     await db.pool.query(`INSERT INTO versions VALUES ($1, $2, 'v', 'automerge:root')`, [WS.versionId, WS.landscapeId])

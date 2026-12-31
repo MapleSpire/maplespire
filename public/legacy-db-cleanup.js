@@ -23,8 +23,7 @@
  *
  * Only what the server can rebuild is deleted here. The legacy DURABLE stores
  * are left on disk untouched (owner decision, 2026-10-11): they may hold work
- * the server never received, and deleting it would contradict
- * docs/plan-zero-perte-et-performance.md and docs/tag-outbox-operations.md.
+ * the server never received. See docs/tag-outbox-operations.md.
  *   DURABLE, KEPT: 'maplespire-automerge' (local document changes),
  *                  'maplespire-model-index' (entity/placement crash journals,
  *                  durable-heads ledger), 'maplespire-tag-catalog-v1' and

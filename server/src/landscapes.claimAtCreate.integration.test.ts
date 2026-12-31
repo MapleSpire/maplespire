@@ -395,7 +395,7 @@ describe.skipIf(!TEST_DATABASE_URL)('É4-F — claim-at-create bootstrap publish
     expect((await coverageRow(landscape.id, snapshotId))?.covered).toBe(true)
   })
 
-  describe('B2-5d — the bootstrap scope under the real publishers', () => {
+  describe('the bootstrap scope under the real publishers', () => {
     // Same post-reset registry as `landscapes.js`, or the installed ownership
     // would be a different module instance from the one the publishers read.
     let bootstrapScopeModule: typeof import('./bootstrapScope.js')

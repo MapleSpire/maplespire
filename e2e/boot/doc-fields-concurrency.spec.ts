@@ -409,7 +409,7 @@ async function untilNoneMissing(probe: () => Promise<string[]>, timeoutMs: numbe
 }
 
 for (const arm of ['ordinary', 'fixture'] as const) {
-  test(`T-ORD-DOC-FIELDS [${arm}]: two writers editing the same open diagram lose no comment, reply, step, member, layout or view field`, async ({ browser }) => {
+  test(`Concurrent diagram edits [${arm}]: two writers editing the same open diagram lose no comment, reply, step, member, layout or view field`, async ({ browser }) => {
     test.setTimeout(900_000)
     const ws = WORKSPACES?.[arm]
     if (!ws || !DATABASE_URL) {

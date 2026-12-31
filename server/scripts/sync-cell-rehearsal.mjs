@@ -490,7 +490,7 @@ export class RehearsalObservations {
     }
     const status = this.invalid.length ? 'VOID' : this.firstFailure ? 'FAIL' : 'PASS'
     return {
-      task: 'G4-7', status, outcome: status === 'PASS' ? 'passed' : 'failed',
+      task: 'load-soak', status, outcome: status === 'PASS' ? 'passed' : 'failed',
       profile: 'fleet', usersPerWorkspace: 100, writersPerWorkspace: 10, objects: 10,
       peakActiveConnections: this.peakActiveConnections, soakCycles: cycles.length,
       requestedSoakMs: 7_200_000, actualSoakMs, durationCompleted,

@@ -60,7 +60,7 @@ const TEST_REDIS_URL = process.env.TEST_REDIS_URL
 const LANDSCAPE = 'landscape-topology'
 const VERSIONS = ['version-a', 'version-b', 'version-c']
 
-describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('topology identity at boot (B4-7c)', () => {
+describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('topology identity at boot', () => {
   const client = createClient({ url: TEST_REDIS_URL })
   const prefixes: string[] = []
   let db: IsolatedSchemaDb

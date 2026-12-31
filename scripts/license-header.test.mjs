@@ -64,19 +64,17 @@ test('collapses duplicated headers to exactly one header', () => {
   assert.equal(normalized.match(/SPDX-License-Identifier/g)?.length, 1)
 })
 
-test('evidence roots match exactly, including native Windows separators', () => {
-  for (const directory of ['reports', 'docs/plan-cellulaire/mesures/logs', 'docs\\plan-cellulaire\\mesures\\logs']) {
-    assert.equal(isEvidenceRootDirectory(directory), true, directory)
-  }
-  for (const directory of ['reports-old', 'src/reports', 'server/reports', 'docs/plan-cellulaire/mesures/logs-next', 'other/docs/plan-cellulaire/mesures/logs']) {
+test('only the root reports directory contains evidence', () => {
+  assert.equal(isEvidenceRootDirectory('reports'), true)
+  for (const directory of ['reports-old', 'src/reports', 'server/reports', 'src\\reports', 'docs/examples']) {
     assert.equal(isEvidenceRootDirectory(directory), false, directory)
   }
 })
 
 test('licence CLIs preserve evidence bytes and still reject and repair neighbouring source', async () => {
   const temporaryRoot = await mkdtemp(path.join(tmpdir(), 'maplespire-license-scope-'))
-  const evidence = ['reports/run/mutant.js', 'docs/plan-cellulaire/mesures/logs/run/vendor.ts']
-  const source = ['src/app.ts', 'server/qa/check.ts', 'scripts/check.mjs', 'server/reports/check.js', 'reports-old/check.js', 'docs/plan-cellulaire/mesures/logs-next/check.js']
+  const evidence = ['reports/run/mutant.js', 'reports/archive/vendor.ts']
+  const source = ['src/app.ts', 'server/qa/check.ts', 'scripts/check.mjs', 'server/reports/check.js', 'reports-old/check.js', 'docs/examples/check.js']
   const body = '// Original third-party or deliberately invalid fixture.\nexport const x = 1\n'
   const scripts = path.dirname(fileURLToPath(import.meta.url))
   const run = name => spawnSync(process.execPath, [path.join(scripts, name)], {
@@ -114,10 +112,10 @@ test('licence CLIs preserve evidence bytes and still reject and repair neighbour
 test('real ESLint config ignores only evidence roots and enforces source licences', async () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
   const eslint = new ESLint({ cwd: root, overrideConfigFile: path.join(root, 'eslint.config.js') })
-  for (const file of ['reports/run/mutant.js', 'docs/plan-cellulaire/mesures/logs/run/vendor.ts']) {
+  for (const file of ['reports/run/mutant.js', 'reports/archive/vendor.ts']) {
     assert.equal(await eslint.isPathIgnored(path.join(root, file)), true, file)
   }
-  for (const file of ['src/license-scope.ts', 'server/qa/license-scope.mts', 'scripts/license-scope.mjs', 'server/reports/license-scope.js', 'reports-old/license-scope.js', 'docs/plan-cellulaire/mesures/logs-next/license-scope.js']) {
+  for (const file of ['src/license-scope.ts', 'server/qa/license-scope.mts', 'scripts/license-scope.mjs', 'server/reports/license-scope.js', 'reports-old/license-scope.js', 'docs/examples/license-scope.js']) {
     assert.equal(await eslint.isPathIgnored(path.join(root, file)), false, file)
     const [result] = await eslint.lintText('export const x = 1\n', { filePath: path.join(root, file) })
     assert.ok(result.messages.some(message => message.ruleId === 'local/license-header' && message.severity === 2), file)

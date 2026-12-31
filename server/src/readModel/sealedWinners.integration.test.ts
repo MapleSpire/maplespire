@@ -119,7 +119,7 @@ function mergeEntries(list: readonly string[], read: (url: string) => Record<str
   return Object.entries(out)
 }
 
-suite('G4-16f C5 — the winners statement against the in-memory index (real PostgreSQL)', () => {
+suite('the winners statement against the in-memory index (real PostgreSQL)', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'sealed_winners_sql')
     await ensureReadModelSchema(db.pool)
@@ -592,7 +592,7 @@ async function dupCorpus(ws: Workspace, log: Log) {
   return { retired, parked }
 }
 
-suite('G4-16f C5 — sealed winners from SQL, values on demand (real projector, leases, Repo, PostgreSQL)', () => {
+suite('sealed winners from SQL, values on demand (real projector, leases, Repo, PostgreSQL)', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'sealed_winners_projector')
     await ensureReadModelSchema(db.pool)

@@ -523,7 +523,7 @@ describe.skipIf(!TEST_DATABASE_URL)('storage fence — a document with no durabl
  * `provisionallyFencedMutationCount` would be counted as an "unplaced
  * creation" it is not.
  */
-describe.skipIf(!TEST_DATABASE_URL)('storage fence — a BOOTSTRAP document under the forker\'s lease (B2-5d)', () => {
+describe.skipIf(!TEST_DATABASE_URL)('storage fence — a BOOTSTRAP document under the forker\'s lease', () => {
   let db: IsolatedSchemaDb
 
   beforeAll(async () => {

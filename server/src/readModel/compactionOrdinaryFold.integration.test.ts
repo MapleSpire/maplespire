@@ -289,7 +289,7 @@ const compactOnceAcknowledged = (passDeps: WorkspaceCompactionDeps) => until(
   (outcome) => outcome.result.skippedReason !== 'projection_not_acknowledged',
   15_000) // a pass that refuses for ever fails its caller, with the reason
 
-suite('compaction on a rotated, folded ordinary workspace (G4-16i) — real storage, projector, PostgreSQL', () => {
+suite('compaction on a rotated, folded ordinary workspace — real storage, projector, PostgreSQL', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'compaction_ordinary_fold')
     await ensureReadModelSchema(db.pool)

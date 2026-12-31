@@ -477,6 +477,10 @@
       "home": "GLOBAL",
       "why": "Resolved GLOBAL: each of its transactions mixes it only with GLOBAL tables (landscapes, versions, audit_log)."
     },
+    "summary_projection_pass_log": {
+      "home": "CELL",
+      "why": "Decided here (scripts/ only): a measurement log written by a trigger on read_model_static_document_queue (CELL) in the measured database; it must live beside that table (server/scripts/summary-absence-measure.mjs)."
+    },
     "sync_placement_history_coverage": {
       "home": "GLOBAL",
       "why": "Placement and topology: the fleet-wide map and its contract."
@@ -500,10 +504,6 @@
     "sync_workspace_placement_moves": {
       "home": "GLOBAL",
       "why": "Placement history read by the GLOBAL proposer. Written today by a trigger on the CELL table sync_workspace_ownership: that trigger is an inventoried crossing (allowlist), to be replaced by a per-cell export."
-    },
-    "t_sum_2_pass_log": {
-      "home": "CELL",
-      "why": "Decided here (scripts/ only): a measurement log written by a trigger on read_model_static_document_queue (CELL) in the measured database; it must live beside that table (server/scripts/t-sum-2-absence-measure.mjs)."
     },
     "tag_groups": {
       "home": "GLOBAL",

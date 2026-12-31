@@ -901,7 +901,7 @@ test('refuses a stale, partial or duplicated memo block instead of reading it as
     patched.replace('ENCODED_HEAD_CACHE_LIMIT = 4096', 'ENCODED_HEAD_CACHE_LIMIT = 8192'),
     patched.replace('            encodedHeadCache.clear();\n', ''),
     patched.slice(0, patched.indexOf('const encodedHeadCache')),
-    patched.replace('(docs/plan-cellulaire/mesures/G4-16b-encode-heads.json)', '(docs/plan-cellulaire/mesures/G4-16b-encode-heads.md)'),
+    patched.replace('Reuse the encoded string', 'Reuse the encoded value'),
     `${patched}\n${patched}`,
   ]
   for (const source of stale) {

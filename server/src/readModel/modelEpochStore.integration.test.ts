@@ -49,7 +49,7 @@ const doc = (id: string, role: string, created: number, superseded: number | nul
     [id, workspace.landscapeId, workspace.versionId, created, role, superseded, state, pinnedBy],
   )
 
-suite('modelEpochStore (G4-16f)', () => {
+suite('modelEpochStore', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'model_epoch_store')
     await db.pool.query(`CREATE TABLE landscapes (id TEXT PRIMARY KEY, name TEXT NOT NULL)`)

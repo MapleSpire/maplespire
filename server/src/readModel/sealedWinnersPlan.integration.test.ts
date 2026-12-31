@@ -97,7 +97,7 @@ function quadraticShapes(root: PlanNode): string[] {
 
 const urlOf = (product: number) => `automerge:PLAN${String(product).padStart(3, '0')}`
 
-suite('G4-16f — the winners statement keeps a linear plan under stale statistics (real PostgreSQL)', () => {
+suite('the winners statement keeps a linear plan under stale statistics (real PostgreSQL)', () => {
   let candidates: SealedWinnerCandidate[]
   let list: string[]
 

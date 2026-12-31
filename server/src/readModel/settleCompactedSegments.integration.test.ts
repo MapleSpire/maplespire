@@ -95,7 +95,7 @@ const outsideTransaction = async (client: PoolClient) => (await client.query<{ f
   'SELECT xact_start = query_start AS fresh FROM pg_stat_activity WHERE pid = pg_backend_pid()',
 )).rows[0]!.fresh
 
-suite('settleCompactedOrdinarySegments / compactionSegmentRefusal — real PostgreSQL, one branch per test (G4-16i)', () => {
+suite('settleCompactedOrdinarySegments / compactionSegmentRefusal — real PostgreSQL, one branch per test', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'settle_compacted_segments')
     await ensureReadModelSchema(db.pool)

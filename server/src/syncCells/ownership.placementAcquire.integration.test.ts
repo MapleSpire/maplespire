@@ -25,7 +25,7 @@ import {
 
 const TEST_REDIS_URL = process.env.TEST_REDIS_URL
 
-describe.skipIf(!TEST_REDIS_URL)('placed acquire atomic census (T-10h3)', () => {
+describe.skipIf(!TEST_REDIS_URL)('placed acquire atomic census', () => {
   const prefix = `test:placement-acquire:${randomBytes(8).toString('hex')}`
   const client = createClient({ url: TEST_REDIS_URL })
   const workspace = { landscapeId: 'land-placement', versionId: 'version-placement' }

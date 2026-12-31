@@ -31,7 +31,7 @@ import type { WorkspaceFsckReport } from './workspaceFsck.js'
  */
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL
 
-describe.skipIf(!TEST_DATABASE_URL)('the read-only fsck queue (T-27)', () => {
+describe.skipIf(!TEST_DATABASE_URL)('the read-only fsck queue', () => {
   let db: IsolatedSchemaDb
 
   beforeAll(async () => {

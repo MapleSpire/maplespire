@@ -70,7 +70,7 @@ function interceptingPool(pool: Pool, onQuery: (sql: string, params: unknown[]) 
   })
 }
 
-describe.skipIf(!CONNECTION)('T-SUM-1 — durability order and fences of the registry fold and rotation (real storage)', () => {
+describe.skipIf(!CONNECTION)('durability order and fences of the registry fold and rotation (real storage)', () => {
   let database: IsolatedSchemaDb
   let repo: Repo
   let projector: StaticDeltaProjector | null = null

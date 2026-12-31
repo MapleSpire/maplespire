@@ -30,7 +30,7 @@ const benchPath = join(here, 'sync-cell-bench.mjs')
 const workspace = { landscapeId: 'l0', versionId: 'v0' }
 const seed = {
   totalObjects: 12_000,
-  expectedObjects: { 'head-0': { name: 'QA G4-7 head-0' }, 'bg-11989': { name: 'QA G4-7 bg-11989' } },
+  expectedObjects: { 'head-0': { name: 'QA soak head-0' }, 'bg-11989': { name: 'QA soak bg-11989' } },
   inventory: { projectorInstanceId: 'ordinary-seed' },
 }
 const plan = promotedEditPlan(seed, 'run-1')
@@ -102,7 +102,7 @@ test('the large-workspace read-model work the origin is completedAt on the monot
 
 test('the large-workspace read-model work the edit targets a base witness and keeps the other witness unedited', () => {
   assert.equal(plan.objectId, 'bg-11989')
-  assert.deepEqual(plan.expectedObjects, { 'head-0': { name: 'QA G4-7 head-0' }, 'bg-11989': { name: 'G4-16h takeover edit run-1' } })
+  assert.deepEqual(plan.expectedObjects, { 'head-0': { name: 'QA soak head-0' }, 'bg-11989': { name: 'Promoted takeover edit run-1' } })
   assert.notEqual(plan.name, seed.expectedObjects['bg-11989'].name)
   assert.throws(() => promotedEditPlan({ expectedObjects: { a: {} } }, 'r'), /exactly two/)
   // The warm edit before the pause and the takeover edit after it never share a value.
@@ -126,8 +126,8 @@ const response = ({ status = 200, route = 'owner', absenceProvable = true, names
     projectionGeneration: 4,
     objects: Object.fromEntries(Object.entries(names).map(([id, name]) => [id, { id, name }])), ...body },
 })
-const kept = { 'head-0': 'QA G4-7 head-0', 'bg-11989': 'QA G4-7 bg-11989' }
-const edited = { 'head-0': 'QA G4-7 head-0', 'bg-11989': 'G4-16h takeover edit run-1' }
+const kept = { 'head-0': 'QA soak head-0', 'bg-11989': 'QA soak bg-11989' }
+const edited = { 'head-0': 'QA soak head-0', 'bg-11989': 'Promoted takeover edit run-1' }
 
 test('the large-workspace read-model work the promoted measurement is the first FRESH response that shows the edit, from completedAt', async () => {
   const clock = fakeClock()

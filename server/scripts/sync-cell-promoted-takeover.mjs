@@ -165,7 +165,7 @@ export function promotedEditPlan(seed, runId, phase = 'takeover') {
   if (ids.length !== 2) throw new Error('the promoted seed must carry exactly two witness objects')
   const [headWitness, baseWitness] = ids
   if (headWitness === baseWitness) throw new Error('the promoted seed witnesses are not distinct')
-  const name = `G4-16h ${phase} edit ${runId}`
+  const name = `Promoted ${phase} edit ${runId}`
   if (seed.expectedObjects[baseWitness]?.name === name) throw new Error('the edit would not change the witness')
   return {
     phase,
@@ -351,7 +351,7 @@ export function judgePromotedTakeover({ promotion, ordinary, promoted, takeover 
     if (!finite(promoted?.censoredAfterMs) || promoted.censoredAfterMs < PROMOTED_THRESHOLD_MS) reasons.push('the promoted arm carries no usable censored wait')
   } else if (!finite(promotedMs)) reasons.push('the promoted arm carries no freshAfterTakeoverMs')
   const base = {
-    task: 'G4-16h', origin: 'takeover completedAt (replacement ready), monotonic',
+    task: 'promoted-takeover', origin: 'takeover completedAt (replacement ready), monotonic',
     completedAt: takeover?.completedAt ?? null, takeoverMs: takeover?.takeoverMs ?? null,
     controlMinMs: CONTROL_MIN_MS, thresholdMs: PROMOTED_THRESHOLD_MS,
     ordinaryFreshAfterTakeoverMs: finite(ordinaryMs) ? ordinaryMs : null,

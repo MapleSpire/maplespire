@@ -54,7 +54,7 @@ const CONNECTION = {
   host: 'db.internal', port: 5432, user: 'maplespire', password: 'x', database: 'maplespire',
 }
 
-describe('the dump is never narrowed — R4 / B4-5', () => {
+describe('the dump is never narrowed', () => {
   it('the native transport passes no table or schema filter', () => {
     const args = pgDumpArgs({ snapshotId: 'snap-1', outputFile: '/tmp/out.dump' })
     expect(filtersIn(args)).toEqual([])

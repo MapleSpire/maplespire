@@ -94,7 +94,7 @@ function client(port: number, peerId: string, retryMs = 5_000): { repo: Repo; cl
   }
 }
 
-describe.skipIf(!CONNECTION)('T-SUM-1 (4) — a fenced baseline write is FORWARDED by the server (sync loop)', () => {
+describe.skipIf(!CONNECTION)('a fenced baseline write is FORWARDED by the server (sync loop)', () => {
   let database: IsolatedSchemaDb
   let http: Server
   let wss: WebSocketServer

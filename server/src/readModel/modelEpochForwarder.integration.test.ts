@@ -232,7 +232,7 @@ async function withFence<T>(fenceHolder: string | null, fn: (fenced: FencedTrans
 }
 const journals = async () => (await db.pool.query<{ id: string; parts: unknown[] }>('SELECT id, parts FROM read_model_model_epoch_forwards')).rows
 
-suite('the epoch forwarder (G4-16f)', () => {
+suite('the epoch forwarder', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'model_epoch_forwarder')
     await ensureReadModelSchema(db.pool)

@@ -732,7 +732,7 @@ describe('SyncCellOwnershipCoordinator', () => {
     await second.stop()
   })
 
-  it.each(['shadow', 'placed'] as const)('T-10h1: two %s cells agree, publish their mode and keep one owner per workspace', async (placementMode) => {
+  it.each(['shadow', 'placed'] as const)('two %s cells agree, publish their mode and keep one owner per workspace', async (placementMode) => {
     const redis = new FakeRedis()
     const rows = Array.from({ length: 24 }, (_, index) => ({ landscape_id: `landscape-${index}`, id: `version-${index}` }))
     const db = fakePool([], rows)
@@ -763,7 +763,7 @@ describe('SyncCellOwnershipCoordinator', () => {
   })
 
   it.each([['shadow', 'placed'], ['placed', 'shadow']] as const)(
-    'T-10h1: Redis refuses %s then %s before the inverted resolver acquires, without a shared mirror',
+    'Redis refuses %s then %s before the inverted resolver acquires, without a shared mirror',
     async (firstMode, secondMode) => {
       const redis = new FakeRedis()
       const rows = Array.from({ length: 24 }, (_, index) => ({ landscape_id: `landscape-${index}`, id: `version-${index}` }))
@@ -801,7 +801,7 @@ describe('SyncCellOwnershipCoordinator', () => {
     },
   )
 
-  it('T-10h1: a persisted shadow mirror refuses placed against empty Redis before any Redis command', async () => {
+  it('a persisted shadow mirror refuses placed against empty Redis before any Redis command', async () => {
     const db = fakePool()
     const firstRedis = new FakeRedis(), emptyRedis = new FakeRedis()
     const env = { SYNC_CELL_PARTITION_COUNT: '2', SYNC_CELL_MULTI_PARTITION: 'on' }
@@ -825,7 +825,7 @@ describe('SyncCellOwnershipCoordinator', () => {
     }
   })
 
-  it('T-10h1/T-10h3: both modes hash 1000 absent keys after the placed snapshot loads, without I/O per lookup', async () => {
+  it('both modes hash 1000 absent keys after the placed snapshot loads, without I/O per lookup', async () => {
     // Separate contracts let both homogeneous modes boot. Unknown placement
     // before that first SELECT must not be mistaken for an empty snapshot.
     const redis = new FakeRedis(), db = fakePool(), placedDb = fakePool()
@@ -1510,7 +1510,7 @@ describe('SyncCellOwnershipCoordinator', () => {
     }
   })
 
-  it.each([true, false])('T-12b resolves 100 owners with route map enabled=%s and an explicit direct-GET control', async (enabled) => {
+  it.each([true, false])('resolves 100 owners with route map enabled=%s and an explicit direct-GET control', async (enabled) => {
     vi.useFakeTimers()
     const redis = new FakeRedis()
     const coordinator = new SyncCellOwnershipCoordinator(fakePool(), redis as unknown as RedisRuntime,

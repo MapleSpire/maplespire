@@ -50,7 +50,7 @@ const workspaces = Array.from({ length: WORKSPACE_COUNT }, (_, index) => ({
   versionId: `version-${index}`,
 }))
 
-describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('placement shadow comparison (T-10c)', () => {
+describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('placement shadow comparison', () => {
   const prefix = `test:placement-shadow:${randomBytes(8).toString('hex')}`
   const client = createClient({ url: TEST_REDIS_URL })
   let db: IsolatedSchemaDb

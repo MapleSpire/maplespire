@@ -192,11 +192,11 @@ describe('judgeServerFacts — the row CONTENT, against witnesses the projector 
 })
 
 describe('judgeObjectFacts — the summary-workspace boot work: Paul\'s rename, judged on the row\'s CONTENT', () => {
-  const renamed = { id: 'o1', previousName: 'Carrier API', name: 'T-SUM-0b renamed 1', renameStartedAt: '2026-11-22T10:00:00.000Z' }
+  const renamed = { id: 'o1', previousName: 'Carrier API', name: 'Diagram renamed 1', renameStartedAt: '2026-11-22T10:00:00.000Z' }
   const good = () => ({
-    rows: [{ org_id: 'org-paul', name: 'T-SUM-0b renamed 1', data_name: 'T-SUM-0b renamed 1' }],
-    carriers: [{ documentId: 'old', name: 'Carrier API' }, { documentId: 'head', name: 'T-SUM-0b renamed 1' }],
-    holders: [{ documentId: 'head', name: 'T-SUM-0b renamed 1' }],
+    rows: [{ org_id: 'org-paul', name: 'Diagram renamed 1', data_name: 'Diagram renamed 1' }],
+    carriers: [{ documentId: 'old', name: 'Carrier API' }, { documentId: 'head', name: 'Diagram renamed 1' }],
+    holders: [{ documentId: 'head', name: 'Diagram renamed 1' }],
     queue: { revision: 3, projected_revision: 3, projected_at: '2026-11-22T10:00:01.000Z' },
     rotations: [{ old_document_id: 'old', new_document_id: 'head', status: 'published', published_at: '2026-11-22T09:59:00.000Z' }],
   })

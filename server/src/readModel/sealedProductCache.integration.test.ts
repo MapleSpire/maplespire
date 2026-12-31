@@ -75,7 +75,7 @@ const entityRows = async (key: WorkspaceKey = WS) => Number((await db.pool.query
   `SELECT count(*)::text AS n FROM read_model_sealed_product_entities WHERE landscape_id = $1 AND version_id = $2`,
   [key.landscapeId, key.versionId])).rows[0]!.n)
 
-suite('G4-16f C1 — adopt tables and the sealed-product extract cache (real schema)', () => {
+suite('adopt tables and the sealed-product extract cache (real schema)', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'sealed_product_cache_c1')
     await ensureReadModelSchema(db.pool)
@@ -188,7 +188,7 @@ async function writeAndHit(p: DocHandle<Product>): Promise<SealedProductCacheHit
   return (await readSealedProductCacheHits(readerDb.pool, WS, { object: [String(p.documentId)], connection: [] })).object.get(String(p.documentId))
 }
 
-suite('G4-16f C4 — the extract cache READER (real PostgreSQL, Repo, writer)', () => {
+suite('the extract cache READER (real PostgreSQL, Repo, writer)', () => {
   beforeAll(async () => {
     readerDb = await createIsolatedSchemaDb(connection!, 'sealed_product_cache_reader')
     await ensureReadModelSchema(readerDb.pool)

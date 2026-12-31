@@ -69,7 +69,7 @@ const LABEL = process.env.B25B_LABEL ?? 'unlabelled'
  */
 const OUT = (() => {
   const raw = process.env.B25B_OUT
-  if (raw === undefined) return 'reports/B2-5b-probe.json'
+  if (raw === undefined) return 'reports/fence-refusal-probe.json'
   if (raw.trim() === '') throw new Error('B25B_OUT is set but empty — refusing to run and lose the record')
   return raw
 })()
@@ -211,7 +211,7 @@ async function freshPromotedWorkspace(cookie, tag) {
   for (let round = 1; round <= 10; round += 1) {
     for (let i = 0; i < 4; i += 1) {
       const created = await req(`${CELL}/api/landscapes`, {
-        cookie, method: 'POST', body: { name: `B2-5b ${tag} r${round} n${i}` },
+        cookie, method: 'POST', body: { name: `Fence refusal ${tag} r${round} n${i}` },
       })
       const l = created.body?.landscape
       if (!l?.id || !l?.defaultVersionId) continue
@@ -293,7 +293,7 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) {
  * have said outright.
  */
 const record = {
-  measureId: 'B2-5b-probe',
+  measureId: 'fence-refusal-probe',
   label: LABEL,
   candidateCells: CELL_URLS,
   startedAt: new Date().toISOString(),

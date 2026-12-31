@@ -120,7 +120,7 @@ function poolBeforeQuery(before: (text: string) => Promise<void> | void) {
   }) as IsolatedSchemaDb['pool']
 }
 
-suite('G4-16f C3 — the sealed-product cache writer (real PostgreSQL, Repo, strict decoder)', () => {
+suite('the sealed-product cache writer (real PostgreSQL, Repo, strict decoder)', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'sealed_product_cache_writer')
     await ensureReadModelSchema(db.pool)

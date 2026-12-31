@@ -40,10 +40,10 @@ describe.skipIf(!URL)('an incomplete document through a backup and a restore', (
   it('keeps every row and the incident, and the lost change still applies', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    const directory = await mkdtemp(join(tmpdir(), 'maplespire-t-sto-2-'))
+    const directory = await mkdtemp(join(tmpdir(), 'maplespire-incomplete-doc-'))
     const source = await createTemporaryRestoreDatabase(URL!)
     const target = await createTemporaryRestoreDatabase(URL!)
-    const open = (url: string) => guardIdleClientErrors(new Pool({ connectionString: url, max: 2 }), 't-sto-2-backup')
+    const open = (url: string) => guardIdleClientErrors(new Pool({ connectionString: url, max: 2 }), 'incomplete-doc-backup')
     const before = open(source.url)
     const after = open(target.url)
     const repoOn = (db: Pool) => new Repo({ storage: new PostgresStorageAdapter({ db }), network: [], saveDebounceRate: 0 })

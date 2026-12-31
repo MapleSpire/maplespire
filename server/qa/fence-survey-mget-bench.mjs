@@ -236,7 +236,7 @@ async function main() {
         ? `the ${budgetedChunk}-key chunk is far inside the lease command ceiling on this host`
         : `the ${budgetedChunk}-key chunk is NOT comfortably inside the ceiling — re-size`,
       andWhatItDoesNotSay:
-        'nothing here bounds the risk off loopback; the remedy costs 60 more round trips per 10k survey (B4-7f)',
+        'nothing here bounds the risk off loopback; the remedy costs 60 more round trips per 10k survey',
     }
   } finally {
     report.sweptOnExit = await sweepPrefix(client, `${PREFIX}*`).catch(() => null)

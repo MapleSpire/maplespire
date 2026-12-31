@@ -556,7 +556,7 @@ describe('sync-cell edge router deployment', () => {
     }
   })
 
-  it('B2-10c: only the failover harness arms the bench routing bypass', () => {
+  it('only the failover harness arms the bench routing bypass', () => {
     // `SYNC_CELL_BENCH_UNROUTED=on` makes one header — and only on the AI tool
     // door — skip placement entirely. That is exactly what the router exists to
     // prevent, so the variable's SCOPE is the whole safety argument: it is an

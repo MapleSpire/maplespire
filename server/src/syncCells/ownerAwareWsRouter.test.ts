@@ -324,7 +324,7 @@ describe('owner-aware WebSocket router', () => {
   })
 })
 
-describe('T-10h3 router placement and shutdown races', () => {
+describe('router placement and shutdown races', () => {
   const workspace = { landscapeId: 'L1', versionId: 'V1' }
   const owner = (partition: number) => ({
     partition, cellId: `cell-${partition}`, token: '7', advertiseUrl: `http://cell-${partition}:3001`,

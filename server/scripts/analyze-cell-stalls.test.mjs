@@ -129,7 +129,7 @@ function benchLog() {
       cells: [cell('sync-cell-a', BOOT_A), cell('sync-cell-b', BOOT_B)] })}`)
   }
   lines.push(`G47_EVENT ${JSON.stringify({ kind: 'criterion-failed', criterion: 'event-loop', value: 104.5, service: 'sync-cell-b' })}`)
-  lines.push(JSON.stringify({ task: 'G4-7', status: 'FAIL', firstFailure: { criterion: 'event-loop', value: 104.5, service: 'sync-cell-b', phase: 'soak', cycle: 1 } }))
+  lines.push(JSON.stringify({ task: 'soak', status: 'FAIL', firstFailure: { criterion: 'event-loop', value: 104.5, service: 'sync-cell-b', phase: 'soak', cycle: 1 } }))
   return lines.join('\n')
 }
 
@@ -326,16 +326,16 @@ test('lines: CRLF, a missing final newline, and a line too long to hold — kept
   const root = mkdtempSync(join(tmpdir(), 'cell-stalls-lines-'))
   try {
     const file = join(root, 'lines.log')
-    const huge = `{"task":"G4-7","status":"FAIL","firstFailure":{"criterion":"event-loop","value":100.27,"service":"sync-cell-a","note":"a } in \\"text\\""},"episodes":[${'1,'.repeat(10_000_000)}1]}`
+    const huge = `{"task":"soak","status":"FAIL","firstFailure":{"criterion":"event-loop","value":100.27,"service":"sync-cell-a","note":"a } in \\"text\\""},"episodes":[${'1,'.repeat(10_000_000)}1]}`
     writeFileSync(file, `one\r\ntwo\n${huge}\nlast`)
     const seen = []
     await readLines(file, (line, truncated) => seen.push([line.length > 100 ? `${line.slice(0, 15)}…` : line, truncated]))
-    assert.deepEqual(seen, [['one', false], ['two', false], ['{"task":"G4-7",…', true], ['last', false]])
+    assert.deepEqual(seen, [['one', false], ['two', false], ['{"task":"soak",…', true], ['last', false]])
     // The summary survives the truncation.
     writeFileSync(file, `${benchLog()}\n${huge}\n`)
     const bench = await readBenchLog(file)
     assert.equal(bench.facts.length, 80)
-    assert.deepEqual(bench.summary, { source: 'task', truncatedLine: true, task: 'G4-7', status: 'FAIL',
+    assert.deepEqual(bench.summary, { source: 'task', truncatedLine: true, task: 'soak', status: 'FAIL',
       firstFailure: { criterion: 'event-loop', value: 100.27, service: 'sync-cell-a', note: 'a } in "text"' }, actualSoakMs: null, durationCompleted: null })
     assert.equal(jsonFieldFromPrefix('{"a":{"b":[1,{"c":"]"}]},"d":2', 'a').b[1].c, ']')
     assert.equal(jsonFieldFromPrefix('{"a":{"b":', 'a'), undefined)

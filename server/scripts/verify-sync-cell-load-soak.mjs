@@ -1541,7 +1541,7 @@ async function seedRehearsalWorkspace(config, selection, targetUrl, cookie, tota
     if (initialIds.length !== config.objects || totalObjects < config.objects) throw new Error('unexpected initial seed object count')
     const background = Array.from({ length: totalObjects - config.objects }, (_, index) => `${config.runId}-background-${index}`)
     const publication = await publishRehearsalBases({ repo, metaHandle, head: target, workspace: selection.workspace, backgroundIds: background,
-      createObject: id => makeObject(id, { name: `QA G4-7 ${id}` }),
+      createObject: id => makeObject(id, { name: `QA soak ${id}` }),
       mint: count => json(`${routerHttp(config)}/api/automerge/mint-document-ids`, {
         cookie, method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ ...selection.workspace, count }), timeoutMs: 10_000,
@@ -1556,7 +1556,7 @@ async function seedRehearsalWorkspace(config, selection, targetUrl, cookie, tota
     })
     const witnessIds = [initialIds[0], background.at(-1) ?? initialIds.at(-1)]
     const expectedObjects = Object.fromEntries(witnessIds.map(id => [id, {
-      name: objectMap(target.doc())[id]?.name ?? `QA G4-7 ${id}`,
+      name: objectMap(target.doc())[id]?.name ?? `QA soak ${id}`,
     }]))
     const inventory = await waitFor('ordinary seed fully projected at scale', async () => {
       const response = await request(`${cells(config)[selection.ownerIndex].baseUrl}/api/model/durability-witness?${workspaceQuery(selection.workspace)}`, {
@@ -1647,10 +1647,10 @@ async function preparePromotedArm(config, allCells, cookie, createdLandscapeIds,
   let selection = null
   const strays = []
   for (let attempt = 0; attempt < 30 && !selection; attempt += 1) {
-    setPhase(`G4-16h: creating the promoted workspace (attempt ${attempt + 1})`)
+    setPhase(`Promoted takeover: creating the promoted workspace (attempt ${attempt + 1})`)
     const created = await json(`${allCells[0].baseUrl}/api/landscapes`, {
       cookie, method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: `G4-16h promoted ${attempt + 1}` }),
+      body: JSON.stringify({ name: `Takeover workspace ${attempt + 1}` }),
     })
     const workspace = workspaceOf(created.landscape)
     if (!workspace) throw new Error('created landscape has no active workspace')
@@ -1664,13 +1664,13 @@ async function preparePromotedArm(config, allCells, cookie, createdLandscapeIds,
       promotedLandscapeIds.push(workspace.landscapeId)
     } else strays.push(workspace.landscapeId)
   }
-  if (!selection) throw new Error('G4-16h VOID: no fresh landscape landed on partition zero')
+  if (!selection) throw new Error('Promoted takeover VOID: no fresh landscape landed on partition zero')
   // Partition zero carries the two arms and nothing else this run created.
   await cleanupFreshLandscapes(config, allCells, cookie, strays)
-  setPhase('G4-16h: seeding the promoted arm to 12 000 objects')
+  setPhase('Promoted takeover: seeding the promoted arm to 12 000 objects')
   const target = await resolveLoadTarget(armConfig, selection, cookie)
   const seed = await seedRehearsalWorkspace(armConfig, selection, target, cookie, armConfig.seedObjectCount)
-  setPhase('G4-16h: promoting the arm to summary')
+  setPhase('Promoted takeover: promoting the arm to summary')
   const endpoint = `${routerHttp(config)}/api/platform/workspace/promote-summary`
   const post = (apply, timeoutMs) => request(endpoint, { cookie, method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ ...selection.workspace, apply }), timeoutMs })
@@ -1693,8 +1693,8 @@ async function preparePromotedArm(config, allCells, cookie, createdLandscapeIds,
         allowListSize: applied.body.plan?.allowList?.length ?? null }
       : applied.body }
   console.log('G416H_PROMOTION ' + JSON.stringify({ workspace: selection.workspace, ...promotion }))
-  if (!verdict.accepted) throw new Error(`G4-16h VOID: promotion not accepted (${verdict.reasons.join('; ')})`)
-  setPhase('G4-16h: waiting for the owner\'s static plane to attach the promoted arm')
+  if (!verdict.accepted) throw new Error(`Promoted takeover VOID: promotion not accepted (${verdict.reasons.join('; ')})`)
+  setPhase('Promoted takeover: waiting for the owner\'s static plane to attach the promoted arm')
   const ownerUrl = `${cells(config)[selection.ownerIndex].baseUrl}/api/model/durability-witness?${workspaceQuery(selection.workspace)}`
   const witnessOnOwner = expected => request(ownerUrl, { cookie, method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ objects: Object.keys(expected) }), timeoutMs: 3_000 })
@@ -1712,7 +1712,7 @@ async function preparePromotedArm(config, allCells, cookie, createdLandscapeIds,
   }, 60_000).catch(notServed('attach'))
   // The WARM edit (see sync-cell-promoted-takeover.mjs): one edit on the owner,
   // then the owner must answer fresh with it before the pause.
-  setPhase('G4-16h: warm overlay edit on the owner')
+  setPhase('Promoted takeover: warm overlay edit on the owner')
   const warmPlan = promotedEditPlan(seed, armConfig.runId, 'warm')
   const warmEditor = promotedOverlayEditor(config, { selection, plan: warmPlan }, cookie)
   let warm
@@ -1733,11 +1733,11 @@ async function preparePromotedArm(config, allCells, cookie, createdLandscapeIds,
     warm.overlay = await promotedOverlayDiagnostics(config, selection.workspace).catch(error => ({ error: error.message }))
     console.log('G416H_WARM ' + JSON.stringify({ workspace: selection.workspace, ...warm }))
   } finally {
-    await warmEditor.close().catch(error => console.error(`G4-16h: the warm edit repo did not close cleanly: ${error.message}`))
+    await warmEditor.close().catch(error => console.error(`Promoted takeover: the warm edit repo did not close cleanly: ${error.message}`))
   }
   const inventory = await rehearsalInventory(config, selection.workspace)
   if (inventory.projectorInstanceId !== attached.projectorInstanceId) {
-    throw new Error('G4-16h VOID: the owner\'s static projector instance changed before the pause')
+    throw new Error('Promoted takeover VOID: the owner\'s static projector instance changed before the pause')
   }
   const preTakeover = { observedAt: Date.now(), inventory, attached, warm }
   // From here the arm's witness is the warm state; the takeover edit changes it again.
@@ -1757,7 +1757,7 @@ function promotedOverlayEditor(config, arm, cookie) {
   const repo = new Repo({ network: [adapter] })
   return {
     // Bounded: resolveLoadHandle alone may retry for minutes.
-    apply: () => withDeadline(apply(), 60_000, `G4-16h ${arm.plan.phase} overlay edit`),
+    apply: () => withDeadline(apply(), 60_000, `Promoted ${arm.plan.phase} overlay edit`),
     close: () => closeRehearsalSeeder(repo, adapter),
   }
   async function apply() {
@@ -1786,7 +1786,7 @@ function promotedOverlayEditor(config, arm, cookie) {
  * promoted arm that never answers fresh says where its edit stopped. */
 async function promotedOverlayDiagnostics(config, workspace) {
   for (const id of [workspace.landscapeId, workspace.versionId]) {
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error('invalid G4-16h workspace id')
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error('invalid promoted workspace id')
   }
   const scope = `landscape_id = '${workspace.landscapeId}' AND version_id = '${workspace.versionId}'`
   const sql = `BEGIN READ ONLY;
@@ -1815,7 +1815,7 @@ async function promotedOverlayDiagnostics(config, workspace) {
 async function promotedTimeline(config, workspace, headUrl) {
   const documentId = String(headUrl ?? '').replace(/^automerge:/, '').split('?')[0]
   for (const id of [workspace.landscapeId, workspace.versionId, documentId]) {
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error('invalid G4-16h timeline id')
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error('invalid promoted timeline id')
   }
   const scope = `landscape_id = '${workspace.landscapeId}' AND version_id = '${workspace.versionId}'`
   const sql = `BEGIN READ ONLY;
@@ -1851,7 +1851,7 @@ async function readPromotedFreshness(config, cookie, arm, takeover, replacement,
       failedAt: Date.now(), reason: error.message, served: error.served ?? null, requests: error.requests ?? [] })}`)
     throw error
   } finally {
-    await editor.close().catch(error => console.error(`G4-16h: the edit repo did not close cleanly: ${error.message}`))
+    await editor.close().catch(error => console.error(`Promoted takeover: the edit repo did not close cleanly: ${error.message}`))
   }
   const after = await cellSnapshot(replacement, cookie, false)
   const inventory = await rehearsalInventory(config, workspace)
@@ -1875,7 +1875,7 @@ async function readBothRehearsalArms(config, cookie, seed, arm, takeover, replac
     readPromotedFreshness(config, cookie, arm, takeover, replacement, before),
   ])
   const errors = [ordinary, promoted].filter(entry => entry.status === 'rejected').map(entry => entry.reason)
-  if (errors.length) throw new AggregateError(errors, `G4-16h: ${errors.map(error => error?.message ?? error).join('; ')}`)
+  if (errors.length) throw new AggregateError(errors, `Promoted takeover: ${errors.map(error => error?.message ?? error).join('; ')}`)
   return { ordinary: ordinary.value, promoted: promoted.value }
 }
 
@@ -1904,7 +1904,7 @@ export async function runFreshnessCalibration(baseConfig) {
   activeRunLock = lock
   const allCells = cells(config)
   try {
-    setPhase('G4-7 dedicated five-object calibration')
+    setPhase('Soak dedicated five-object calibration')
     await waitFor('calibration HTTP processes', async () => {
       const health = await Promise.all(allCells.map(cell => request(`${cell.baseUrl}/api/health`).catch(() => null)))
       return health.every(row => row?.status === 200)
@@ -4058,7 +4058,7 @@ async function runLocalRehearsal(config, allCells, selections, targets, cookie, 
   const runEpisode = async (nextPhase, nextCycle, inject = null) => {
     phase = nextPhase
     cycle = nextCycle
-    setPhase(`G4-7 ${phase} ${cycle}`)
+    setPhase(`Soak ${phase} ${cycle}`)
     const before = await collectBaselineOwnership(allCells, cookie)
     let admission = null
     let raw = []
@@ -4079,7 +4079,7 @@ async function runLocalRehearsal(config, allCells, selections, targets, cookie, 
     const record = evaluatePostureEpisode({ baselineOwnership: { before, after }, baselineResults: raw,
       baselineAdmission: admission, baselineError: errorMessage }, config, phase, takeover)
     observations.episode(record, phase, cycle)
-    if (record.status === 'VOID' || observations.invalid.length) throw new Error(`G4-7 ${phase} instrument is VOID`)
+    if (record.status === 'VOID' || observations.invalid.length) throw new Error(`Soak ${phase} instrument is VOID`)
     return record
   }
   const takePartition = async (selectedSeed, countInLoad) => {
@@ -4165,7 +4165,7 @@ async function runLocalRehearsal(config, allCells, selections, targets, cookie, 
           peakActiveConnections: observations.peakActiveConnections,
           maxEventLoopP99MsByService: observations.maxEventLoopP99MsByService,
           episodes: observations.episodes.map(entry => ({ phase: entry.phase, cycle: entry.cycle, status: entry.record?.status ?? null })) },
-        note: 'G4-16h: baseline and failover episodes only, no soak and no rotation-arm verdict; a measurement, not a G4 qualification. Local Docker Desktop, capacityCertified=false.' }
+        note: 'Promoted takeover: baseline and failover episodes only, no soak or rotation verdict. Local Docker Desktop, capacityCertified=false.' }
     }
     const soakStartedMono = performance.now()
     do {
@@ -4352,7 +4352,7 @@ async function run(config) {
         }, 30_000)
         // Dated when the replacement is observed, BEFORE the unpause below:
         // the unpause is cleanup, and dating it after charged the unpause's
-        // own latency to the takeover (found on the B5.16c Kubernetes lab).
+        // own latency to the takeover (found on the Kubernetes test cluster).
         completedAt = Date.now()
       } finally {
         unpauseCell(config, originalOwner.service)

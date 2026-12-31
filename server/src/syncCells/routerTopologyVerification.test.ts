@@ -121,7 +121,7 @@ describe('the owner-aware router verifies the topology contract', () => {
     }
   }
 
-  it.each(['shadow', 'placed'] as const)('T-10h1: a %s router confirms its mode and refuses the other mode', async placementMode => {
+  it.each(['shadow', 'placed'] as const)('a %s router confirms its mode and refuses the other mode', async placementMode => {
     const config = syncCellPartitionConfig({ SYNC_CELL_PARTITION_COUNT: '2', SYNC_CELL_MULTI_PARTITION: 'on', SYNC_CELL_PLACEMENT_MODE: placementMode })
     const shadow = 'v1.e49bb6c60e8bf816|2'
     const placed = 'v1.e49bb6c60e8bf816|2|v1|mode=placed|reserved='
@@ -143,7 +143,7 @@ describe('the owner-aware router verifies the topology contract', () => {
     }
   })
 
-  it('T-10h1: a pending placed router retains its mode on the later contract read', async () => {
+  it('a pending placed router retains its mode on the later contract read', async () => {
     let contract: string | null = null
     const redis = redisHolding(() => contract)
     const config = syncCellPartitionConfig({ SYNC_CELL_PLACEMENT_MODE: 'placed', SYNC_CELL_PARTITION_COUNT: '2', SYNC_CELL_MULTI_PARTITION: 'on' })

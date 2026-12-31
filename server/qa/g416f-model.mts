@@ -70,7 +70,7 @@ import { OVERLAY_CHAIN_CEILING } from '../src/maintenance/workspaceFsck.js'
 /** Written VERBATIM into every output file of the harness: a number without
  * its hypotheses is a number nobody can re-derive. */
 export const CALIBRATION_HYPOTHESES = [
-  'rotations per landscape per working day: low 0.39 / mid 4.69 / high 19.53 (G4-16e projection)',
+  'rotations per landscape per working day: low 0.39 / mid 4.69 / high 19.53 (projected)',
   '250 working days per year',
   'e_h (distinct entities per retired head): arms 50 and 150 (400 optional)',
   'creation share 10 % (30 % optional)',

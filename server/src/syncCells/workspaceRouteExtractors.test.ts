@@ -537,9 +537,9 @@ describe('extractFromAiToolDoor — the three bootstrap tools place on the key t
       .toEqual({ kind: 'needs-lookup', landscapeId: 'L-1', draftId: 'D-9' })
     // With a QUERY STRING — the router decides the deadline on the PARSED
     // pathname, and no earlier arm sent a placed door a `?`.
-    expect(parseWorkspaceHttpRoute('/api/ai/tools/create_version?trace=b2-10a', 'POST', { input: { label: 'x' } }))
+    expect(parseWorkspaceHttpRoute('/api/ai/tools/create_version?trace=tool', 'POST', { input: { label: 'x' } }))
       .toEqual({ kind: 'needs-landscape-default', landscapeId: DEFAULT_LANDSCAPE_ID })
-    expect(isRoutedWritePath(new URL('/api/ai/tools/create_version?trace=b2-10a', 'http://sync.invalid').pathname)).toBe(true)
+    expect(isRoutedWritePath(new URL('/api/ai/tools/create_version?trace=tool', 'http://sync.invalid').pathname)).toBe(true)
     // A GET is a different operation: no entry claims it, at any name.
     expect(parseWorkspaceHttpRoute('/api/ai/tools/create_draft', 'GET', { landscapeId: 'L-1' })).toEqual({ kind: 'not-workspace' })
     // A read tool IS placed — on its body's key, not the fork key. It is a

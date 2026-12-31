@@ -607,7 +607,7 @@ describe('workspace fsck — the document-graph invariants', () => {
     }).findings.filter((f) => f.check === 'document-orphaned').map((f) => f.documentUrl).sort()
     const urls = (...ids: string[]) => ids.map((id) => `automerge:${id}`).sort()
     expect(orphanIds({ staticSource: 'performance-seed-editable' }),
-      'only the three base-shard kinds are held; an unreachable registry, head or inbox is the orphan T-SUM-11 hunts')
+      'only the three base-shard kinds are held; an unreachable registry, head or inbox is an orphan')
       .toEqual(urls(frozenRegistry, diagram, head, inbox))
     expect(orphanIds({ staticSource: null }), 'an ordinary workspace has no static manifest to retain anything')
       .toEqual(urls(...all))

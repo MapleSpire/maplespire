@@ -700,14 +700,14 @@ describe('the write families reach the owner WITH their body', () => {
       // THE QUERY STRING IS DELIBERATE. The router asks `isRoutedWritePath` for
       // the PARSED pathname; if it used the raw URL, this request would fall
       // back to the read family's five seconds and the arm would go red.
-      post(landingPort, '/api/platform/workspace/repair-summary-flag?trace=b2-5', {
+      post(landingPort, '/api/platform/workspace/repair-summary-flag?trace=repair', {
         landscapeId: 'L-7', versionId: 'V-7', apply: true,
       }),
       post(landingPort, '/api/model/durability-witness?landscapeId=L-7&versionId=V-7', { documents: [] }),
       // AND AN AI TOOL DOOR, against the same delayed owner. The door is a
       // routed write through a PREDICATE, not a pattern, so the router's use of
       // `isRoutedWritePath` for this door needs its own witness.
-      post(landingPort, '/api/ai/tools/create_draft?trace=b2-10a', { landscapeId: 'L-7', input: { label: 'slow owner' } }),
+      post(landingPort, '/api/ai/tools/create_draft?trace=tool', { landscapeId: 'L-7', input: { label: 'slow owner' } }),
       // The one routed write that is a PUT.
       fetch(`http://127.0.0.1:${landingPort}/api/landscapes/L-7/default-version`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ versionId: 'V-8' }),
@@ -801,11 +801,11 @@ describe('the write families reach the owner WITH their body', () => {
         return requested
       },
     })
-    const answer = await post(merged.port, '/api/ai/tools/merge_draft?trace=b2-10a', merge)
+    const answer = await post(merged.port, '/api/ai/tools/merge_draft?trace=tool', merge)
     expect(answer.status).toBe(200)
     expect(answer.headers.get('x-maplespire-sync-route')).toBe('proxied')
     expect(merged.received[0]!.body).toEqual(merge)
-    expect(merged.received[0]!.url).toBe('/api/ai/tools/merge_draft?trace=b2-10a')
+    expect(merged.received[0]!.url).toBe('/api/ai/tools/merge_draft?trace=tool')
 
     // create_version with NO landscape in the body: the DEFAULT landscape,
     // as `resolveAiToolCtx` would derive it — not a pass-through.

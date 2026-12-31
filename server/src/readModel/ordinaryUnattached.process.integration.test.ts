@@ -166,7 +166,7 @@ async function createDiagramAsFullModelClient(port: number, workspace: Workspace
   return repo
 }
 
-describe.skipIf(!CONNECTION)('T-ORD-UNATTACHED — a full-model client alone, after a restart (real server process)', () => {
+describe.skipIf(!CONNECTION)('a full-model client alone, after a restart (real server process)', () => {
   const database = `ord_unattached_${process.pid}_${Date.now()}`
   let admin: pg.Client
   let db: pg.Client | null = null
@@ -231,7 +231,7 @@ describe.skipIf(!CONNECTION)('T-ORD-UNATTACHED — a full-model client alone, af
     const fleet = await fetch(`http://127.0.0.1:${server!.port}/api/platform/read-model/projector-fleet`)
       .then((r) => r.json() as Promise<{ liveResidency?: { activity: number; ensured: number } }>)
     console.log(JSON.stringify({
-      event: 't-ord-unattached.measure', projected, waitedMs: Date.now() - startedAt, liveResidency: fleet.liveResidency,
+      event: 'ordinary-unattached.measure', projected, waitedMs: Date.now() - startedAt, liveResidency: fleet.liveResidency,
     }))
     expect(projected, 'the unread workspace was never projected').toBe(true)
     // Through the sync path, not through anything else that happens to attach:

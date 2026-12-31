@@ -47,7 +47,7 @@ const internals = (coordinator: SyncCellOwnershipCoordinator) => coordinator as 
 // simulated explicitly. This does not start or qualify a native Worker thread.
 // Mutable injected resolvers deliberately model independently refreshed views;
 // the production SELECT/NOTIFY trigger is covered by the move campaign.
-describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('placed Worker recovery boundaries (T-10h3)', () => {
+describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('placed Worker recovery boundaries', () => {
   const prefix = `test:placement-recovery:${randomBytes(8).toString('hex')}`
   const client = createClient({ url: TEST_REDIS_URL })
   let failedReleaseToken: string | null = null

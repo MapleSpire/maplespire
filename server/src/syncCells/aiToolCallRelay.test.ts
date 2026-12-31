@@ -540,7 +540,7 @@ describe('relayInstallFor — what the two loop doors hand the context', () => {
     expect(relayInstallFor(deps, request({ [SYNC_HTTP_ROUTED_HEADER]: 'other-cell' }))?.alreadyRouted).toBe(true)
   })
 
-  it('a process with no coordinator installs nothing — every tool executes where it lands, as before B2-10b', () => {
+  it('a process with no coordinator installs nothing — every tool executes where it lands', () => {
     expect(relayInstallFor({ repo: {} as never, rootUrl: 'automerge:x' }, request({ cookie: 'session=abc' }))).toBeUndefined()
   })
 

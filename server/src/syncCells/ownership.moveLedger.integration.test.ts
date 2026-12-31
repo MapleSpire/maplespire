@@ -44,7 +44,7 @@ const internals = (cell: SyncCellOwnershipCoordinator) => cell as unknown as Int
 // models the two cells observing a placement change; it does not qualify the
 // SELECT/NOTIFY transport. Only the recovery test supplies a simulated Worker
 // heartbeat, to enter the real workspace lease recovery path.
-describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('workspace move ledger (T-14a)', () => {
+describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('workspace move ledger', () => {
   const prefix = `test:move-ledger:${randomBytes(8).toString('hex')}`
   const redis = createClient({ url: TEST_REDIS_URL })
   const runtime = {

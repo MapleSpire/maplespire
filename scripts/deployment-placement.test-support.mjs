@@ -24,7 +24,7 @@ import {
 
 /** Both named gates run this contract, not an import of another test module. */
 export function registerDeploymentPlacementTests(test) {
-  test('T-10h1: every committed deployment retains shadow placement or omits the mode', () => {
+  test('every committed deployment retains shadow placement or omits the mode', () => {
     const { inventory, resolved } = assertCommittedPlacementPosture()
     assert.deepEqual(inventory.compose, [...COMPOSE_RECIPES].sort())
     assert.deepEqual(Object.keys(resolved.get('compose.maplespire.yml').services)
@@ -39,7 +39,7 @@ export function registerDeploymentPlacementTests(test) {
       'the external env_file must remain visible, never silently resolved')
   })
 
-  test('T-10h1: deployment discovery refuses a new path, an omitted recipe and empty coverage', () => {
+  test('deployment discovery refuses a new path, an omitted recipe and empty coverage', () => {
     const current = trackedDeploymentInventory()
     const paths = [...current.compose]
     assert.deepEqual(deploymentInventory(paths), current)
@@ -50,10 +50,10 @@ export function registerDeploymentPlacementTests(test) {
       [...paths, 'infra/terraform/modules/kubernetes-runtime/override.tf.json']]) {
       assert.throws(() => deploymentInventory(changed), /inventory|deployment YAML/)
     }
-    assert.deepEqual(deploymentInventory([...paths, 'docs/plan-cellulaire/mesures/logs/old/compose.yml']), current)
+    assert.throws(() => deploymentInventory([...paths, 'docs/examples/compose.yml']), /deployment YAML/)
   })
 
-  test('T-10h1: the Compose resolver cannot inherit an operator placement override', () => {
+  test('the Compose resolver cannot inherit an operator placement override', () => {
     const environment = composeGateEnvironment({ PATH: 'fixture-path', [MODE]: 'shadow',
       PLACEMENT_DEFAULT: 'shadow', COMPOSE_ENV_FILES: 'private.env', DOCKER_HOST: 'tcp://operator.example' })
     assert.equal(environment.PATH, 'fixture-path')
@@ -62,14 +62,14 @@ export function registerDeploymentPlacementTests(test) {
     }
   })
 
-  test('T-10h1: Compose keeps Windows installation paths for plugin discovery', () => {
+  test('Compose keeps Windows installation paths for plugin discovery', () => {
     const platform = { ProgramData: 'C:/ProgramData', ProgramFiles: 'C:/Program Files',
       'ProgramFiles(x86)': 'C:/Program Files (x86)', ProgramW6432: 'C:/Program Files' }
     const environment = composeGateEnvironment(platform)
     for (const [key, value] of Object.entries(platform)) assert.equal(environment[key], value)
   })
 
-  test('T-10h1: a technical YAML filename cannot conceal a new deployment role', () => {
+  test('a technical YAML filename cannot conceal a new deployment role', () => {
     const file = 'infra/monitoring/grafana/provisioning/dashboards/maplespire.yml'
     assert.doesNotThrow(() => assertTechnicalYamlRole(file, 'apiVersion: 1\nproviders: []\n'))
     for (const source of [
@@ -80,7 +80,7 @@ export function registerDeploymentPlacementTests(test) {
     ]) assert.throws(() => assertTechnicalYamlRole(file, source), /YAML role|YAML form/)
   })
 
-  test('T-10h1: real Compose overrides expose placed on cells, router and maintenance worker', () => {
+  test('real Compose overrides expose placed on cells, router and maintenance worker', () => {
     const file = path.join(ROOT, 'infra/compose/sync-cell-failover.yml')
     for (const name of ['sync-cell-a', 'sync-ws-router', 'global-gc-worker']) {
       const config = resolveDeploymentCompose(file, {}, { services: {
@@ -98,7 +98,7 @@ export function registerDeploymentPlacementTests(test) {
     assert.deepEqual(placementFindings(shadow), [])
   })
 
-  test('T-10h1: the declaration check rejects empty, unresolved and misspelled placement modes', () => {
+  test('the declaration check rejects empty, unresolved and misspelled placement modes', () => {
     for (const value of ['placed', '', null, 'SHADOW', ' shadow ', '${MODE}']) {
       assert.deepEqual(placementFindings({ services: { worker: { environment: { [MODE]: value } } } }),
         [{ rule: 'placement-shadow-only', service: 'worker', value }])

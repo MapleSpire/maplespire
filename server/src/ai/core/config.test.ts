@@ -28,7 +28,7 @@ describe('validateAiConfig', () => {
   const savedAllowlist = process.env.AI_ALLOWED_BASE_URLS
   beforeEach(() => {
     process.env.AI_KEY_SECRET = 'test-secret'
-    process.env.AI_ALLOWED_BASE_URLS = 'http://10.5.0.2:1234/v1,https://models.example.test/v1'
+    process.env.AI_ALLOWED_BASE_URLS = 'http://192.0.2.20:1234/v1,https://models.example.test/v1'
   })
   afterEach(() => {
     if (saved === undefined) delete process.env.AI_KEY_SECRET
@@ -67,7 +67,7 @@ describe('validateAiConfig', () => {
     ).toMatch(/http/)
     expect(
       validateAiConfig(
-        { provider: 'openai-compatible', model: 'google/gemma-4-12b-qat', baseUrl: 'http://10.5.0.2:1234/v1' },
+        { provider: 'openai-compatible', model: 'google/gemma-4-12b-qat', baseUrl: 'http://192.0.2.20:1234/v1' },
         false
       )
     ).toBeNull()
@@ -83,11 +83,11 @@ describe('validateAiConfig', () => {
   })
 
   it('normalizes an LM Studio host root to its exact allowlisted /v1 endpoint', () => {
-    expect(effectiveAiBaseUrl('lmstudio', 'http://10.5.0.2:1234')).toBe('http://10.5.0.2:1234/v1')
+    expect(effectiveAiBaseUrl('lmstudio', 'http://192.0.2.20:1234')).toBe('http://192.0.2.20:1234/v1')
     expect(validateAiConfig({
-      provider: 'lmstudio', model: 'google/gemma-4-12b-qat', baseUrl: 'http://10.5.0.2:1234',
+      provider: 'lmstudio', model: 'google/gemma-4-12b-qat', baseUrl: 'http://192.0.2.20:1234',
     }, false)).toBeNull()
-    expect(effectiveAiBaseUrl('openai-compatible', 'http://10.5.0.2:1234')).toBe('http://10.5.0.2:1234')
+    expect(effectiveAiBaseUrl('openai-compatible', 'http://192.0.2.20:1234')).toBe('http://192.0.2.20:1234')
   })
 
   it('does not reuse a stored key after the provider or endpoint changes', () => {
@@ -113,8 +113,8 @@ describe('validateAiConfig', () => {
       { provider: 'lmstudio', baseUrl: 'http://LOCALHOST:1234/v1/' }
     )).toBe(true)
     expect(sameAiCredentialTarget(
-      { provider: 'lmstudio', baseUrl: 'http://10.5.0.2:1234' },
-      { provider: 'lmstudio', baseUrl: 'http://10.5.0.2:1234/v1' }
+      { provider: 'lmstudio', baseUrl: 'http://192.0.2.20:1234' },
+      { provider: 'lmstudio', baseUrl: 'http://192.0.2.20:1234/v1' }
     )).toBe(true)
   })
 

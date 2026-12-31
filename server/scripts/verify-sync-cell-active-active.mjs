@@ -320,12 +320,12 @@ const b25Landscape = await json(`${cells[0].baseUrl}/api/landscapes`, {
   cookie: session.cookie,
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ name: `B2-5 routed write ${Date.now().toString(36)}` }),
+  body: JSON.stringify({ name: `Routed write ${Date.now().toString(36)}` }),
 })
 const b25Workspace = workspaceOf(b25Landscape.landscape)
-if (!b25Workspace) throw new Error(`B2-5 leg: create landscape returned no workspace: ${JSON.stringify(b25Landscape)}`)
+if (!b25Workspace) throw new Error(`Routed write: create landscape returned no workspace: ${JSON.stringify(b25Landscape)}`)
 const b25Root = await waitFor(
-  `B2-5 workspace route for ${b25Workspace.landscapeId}`,
+  `Workspace route for ${b25Workspace.landscapeId}`,
   () => probeRoot(b25Workspace, session.cookie),
 )
 const b25Owner = cells[b25Root.ownerIndex]
@@ -357,11 +357,11 @@ const b25Started = Date.now()
 const b25Proxied = await postRepair(b25NonOwner.baseUrl, '/API/platform/reference-integrity/repair/', applyBody)
 const b25ElapsedMs = Date.now() - b25Started
 if (b25ElapsedMs > 20_000) {
-  throw new Error(`B2-5: a routed no-op apply took ${b25ElapsedMs} ms — the 45 s deadline is not a latency budget`)
+  throw new Error(`Workspace routing: a routed no-op apply took ${b25ElapsedMs} ms — the 45 s deadline is not a latency budget`)
 }
 if (b25Proxied.status !== 200 || b25Proxied.route !== 'proxied') {
   throw new Error(
-    'B2-5: a body-bearing write on a non-owner was not proxied with a 200: '
+    'Workspace routing: a body-bearing write on a non-owner was not proxied with a 200: '
     + JSON.stringify(b25Proxied),
   )
 }
@@ -371,11 +371,11 @@ if (b25Proxied.status !== 200 || b25Proxied.route !== 'proxied') {
 // "landscapeId and versionId are required".
 if (b25Proxied.body?.landscapeId !== b25Workspace.landscapeId
   || b25Proxied.body?.versionId !== b25Workspace.versionId) {
-  throw new Error(`B2-5: the owner did not receive the body: ${JSON.stringify(b25Proxied)}`)
+  throw new Error(`Workspace routing: the owner did not receive the body: ${JSON.stringify(b25Proxied)}`)
 }
 // …and it ran the APPLY branch, not a silently downgraded dry run.
 if (b25Proxied.body?.reportOnly !== false) {
-  throw new Error(`B2-5: the apply was downgraded to a report: ${JSON.stringify(b25Proxied.body)}`)
+  throw new Error(`Workspace routing: the apply was downgraded to a report: ${JSON.stringify(b25Proxied.body)}`)
 }
 // …and wrote nothing, which is what makes the leg repeatable. `applyIntegrity`
 // is present EXACTLY when the lock was taken and the writes ran, so its absence
@@ -386,7 +386,7 @@ if (!Array.isArray(b25Proxied.body?.plans)
   || b25Proxied.body.plans.length !== 0
   || b25Proxied.body.applied !== 0
   || b25Proxied.body.applyIntegrity !== undefined) {
-  throw new Error(`B2-5: the routed apply was not a no-op on a fresh workspace: ${JSON.stringify(b25Proxied.body)}`)
+  throw new Error(`Workspace routing: the routed apply was not a no-op on a fresh workspace: ${JSON.stringify(b25Proxied.body)}`)
 }
 
 // THE POSITIVE CONTROL, on the canonical spelling against the OWNER. Without it
@@ -394,7 +394,7 @@ if (!Array.isArray(b25Proxied.body?.plans)
 // owning anything — would satisfy the assertion above.
 const b25Owned = await postRepair(b25Owner.baseUrl, '/api/platform/reference-integrity/repair', applyBody)
 if (b25Owned.status !== 200 || b25Owned.route !== 'owner') {
-  throw new Error(`B2-5: the owner did not serve its own workspace locally: ${JSON.stringify(b25Owned)}`)
+  throw new Error(`Workspace routing: the owner did not serve its own workspace locally: ${JSON.stringify(b25Owned)}`)
 }
 
 // THE REPORT IS NOT ROUTED, deliberately: `index.ts` calls the dry run "the
@@ -413,7 +413,7 @@ const b25Report = await postRepair(
   JSON.stringify(b25Workspace),
 )
 if (b25Report.status !== 200 || b25Report.route !== null || b25Report.body?.reportOnly !== true) {
-  throw new Error(`B2-5: the dry run was routed or refused: ${JSON.stringify(b25Report)}`)
+  throw new Error(`Workspace routing: the dry run was routed or refused: ${JSON.stringify(b25Report)}`)
 }
 
 // ── THE DRAFT MERGE, THE ONLY FAMILY WITH A DATABASE LOOKUP IN ITS PLACEMENT ──
@@ -431,11 +431,11 @@ const b25Draft = await json(`${b25Owner.baseUrl}/api/landscapes/${b25Workspace.l
   cookie: session.cookie,
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ label: 'B2-5 routed merge' }),
+  body: JSON.stringify({ label: 'Routed merge' }),
   timeoutMs: 60_000,
 })
 const b25DraftId = b25Draft.draft?.id
-if (!b25DraftId) throw new Error(`B2-5: create draft returned no id: ${JSON.stringify(b25Draft)}`)
+if (!b25DraftId) throw new Error(`Workspace routing: create draft returned no id: ${JSON.stringify(b25Draft)}`)
 // The draft's parent is the landscape's default version — `createDraft` sets it
 // from `landscapes.default_version_id` — which is `b25Workspace.versionId`,
 // whose owner `probeRoot` already named. So the merge must land on `b25Owner`
@@ -452,14 +452,14 @@ const b25Merge = await request(
   },
 )
 if (b25Merge.status !== 200 || b25Merge.route !== 'proxied') {
-  throw new Error(`B2-5: the draft merge was not proxied to the parent's owner: ${JSON.stringify(b25Merge)}`)
+  throw new Error(`Workspace routing: the draft merge was not proxied to the parent's owner: ${JSON.stringify(b25Merge)}`)
 }
 // A NON-EMPTY `versionId` is the proof the merge actually ran on the owner.
 // `applyMerge` answers 200 with an EMPTY `versionId` for a draft that was
 // already merged, so accepting any 200 would accept a no-op (there is no
 // idempotency key).
 if (typeof b25Merge.body?.versionId !== 'string' || b25Merge.body.versionId === '') {
-  throw new Error(`B2-5: the proxied merge produced no version: ${JSON.stringify(b25Merge)}`)
+  throw new Error(`Workspace routing: the proxied merge produced no version: ${JSON.stringify(b25Merge)}`)
 }
 // AND THE FIRST MERGE COMMITTED DURABLY, proved by REPLAYING it.
 //
@@ -489,7 +489,7 @@ const b25Replay = await request(
 )
 if (b25Replay.status !== 200 || b25Replay.route !== 'proxied' || b25Replay.body?.versionId !== '') {
   throw new Error(
-    `B2-5: replaying the merge did not report an already-merged draft: ${JSON.stringify(b25Replay)}`,
+    `Workspace routing: replaying the merge did not report an already-merged draft: ${JSON.stringify(b25Replay)}`,
   )
 }
 
@@ -515,15 +515,15 @@ const b25dDraft = await request(`${b25NonOwner.baseUrl}/api/landscapes/${b25Work
   cookie: session.cookie,
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ label: 'B2-5d routed draft' }),
+  body: JSON.stringify({ label: 'Routed draft' }),
   timeoutMs: 60_000,
 })
 if (b25dDraft.status !== 200 || b25dDraft.route !== 'proxied' || !b25dDraft.body?.draft?.id) {
-  throw new Error(`B2-5d: the draft creation was not proxied to the default version's owner: ${JSON.stringify(b25dDraft)}`)
+  throw new Error(`Bootstrap: the draft creation was not proxied to the default version's owner: ${JSON.stringify(b25dDraft)}`)
 }
 const b25dDraftRows = claimedRowsFor({ landscapeId: b25Workspace.landscapeId, versionId: b25dDraft.body.draft.id })
 if (b25dDraftRows !== 6) {
-  throw new Error(`B2-5d: the routed draft claimed ${b25dDraftRows} document(s), expected the six of an empty landscape's graph`)
+  throw new Error(`Bootstrap: the routed draft claimed ${b25dDraftRows} document(s), expected the six of an empty landscape's graph`)
 }
 // `forkFromVersionId` names the default here; the point of the leg is the
 // placement, and the DB-gated arms cover a non-active source.
@@ -531,26 +531,26 @@ const b25dVersion = await request(`${b25NonOwner.baseUrl}/api/landscapes/${b25Wo
   cookie: session.cookie,
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ label: 'B2-5d routed fork', forkFromVersionId: b25Workspace.versionId }),
+  body: JSON.stringify({ label: 'Routed fork', forkFromVersionId: b25Workspace.versionId }),
   timeoutMs: 60_000,
 })
 if (b25dVersion.status !== 200 || b25dVersion.route !== 'proxied' || !b25dVersion.body?.version?.id) {
-  throw new Error(`B2-5d: the version fork was not proxied to the default version's owner: ${JSON.stringify(b25dVersion)}`)
+  throw new Error(`Bootstrap: the version fork was not proxied to the default version's owner: ${JSON.stringify(b25dVersion)}`)
 }
 const b25dVersionRows = claimedRowsFor({ landscapeId: b25Workspace.landscapeId, versionId: b25dVersion.body.version.id })
 if (b25dVersionRows !== 6) {
-  throw new Error(`B2-5d: the routed fork claimed ${b25dVersionRows} document(s), expected six`)
+  throw new Error(`Bootstrap: the routed fork claimed ${b25dVersionRows} document(s), expected six`)
 }
 // THE POSITIVE CONTROL: the same door on the OWNER is served locally.
 const b25dOwned = await request(`${b25Owner.baseUrl}/api/landscapes/${b25Workspace.landscapeId}/drafts`, {
   cookie: session.cookie,
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ label: 'B2-5d owned draft' }),
+  body: JSON.stringify({ label: 'Owned draft' }),
   timeoutMs: 60_000,
 })
 if (b25dOwned.status !== 200 || b25dOwned.route !== 'owner') {
-  throw new Error(`B2-5d: the owner did not serve its own draft creation locally: ${JSON.stringify(b25dOwned)}`)
+  throw new Error(`Bootstrap: the owner did not serve its own draft creation locally: ${JSON.stringify(b25dOwned)}`)
 }
 
 for (const cell of cells) {

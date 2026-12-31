@@ -36,7 +36,7 @@ keep working untouched, and every change syncs live to open clients.
 | Env var | Purpose |
 |---|---|
 | `AI_KEY_SECRET` | Encrypts stored provider API keys (falls back to `AUTH_SECRET`; with neither set, key storage is refused) |
-| `AI_ALLOWED_BASE_URLS` | Comma-separated exact custom model endpoints the server may contact (for example `http://10.5.0.2:1234/v1`). Required for every `openai-compatible` and `lmstudio` endpoint, including LM Studio's implicit `http://localhost:1234/v1` default when no base URL is saved. |
+| `AI_ALLOWED_BASE_URLS` | Comma-separated exact custom model endpoints the server may contact (for example `http://localhost:1234/v1`). Required for every `openai-compatible` and `lmstudio` endpoint, including LM Studio's implicit `http://localhost:1234/v1` default when no base URL is saved. |
 
 No feature flag: routes mount always; the feature activates once an org saves
 a config. Endpoints added: `/api/ai/*`, `/api/orgs/:orgId/ai-config`,
@@ -78,10 +78,10 @@ from bypassing the new outbound-request policy.
 ### LM Studio recipe (local, free)
 
 1. LM Studio → Developer → Start server (OpenAI-compatible surface at `/v1`).
-2. Provider `lmstudio`, base URL `http://10.5.0.2:1234` (the server safely
+2. Provider `lmstudio`, base URL `http://localhost:1234` (the server safely
    normalizes a host root to its exact allowlisted `/v1` endpoint), model
    `google/gemma-4-12b-qat`, no key.
-   Add the effective URL `http://10.5.0.2:1234/v1` to the server's
+   Add the effective URL `http://localhost:1234/v1` to the server's
    `AI_ALLOWED_BASE_URLS` first. With provider `openai-compatible`, enter `/v1`
    explicitly because arbitrary compatible servers do not share LM Studio's
    path convention.

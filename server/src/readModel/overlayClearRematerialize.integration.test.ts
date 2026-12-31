@@ -40,7 +40,7 @@ type ObjShard = { objects: Record<string, Obj> }
 
 let db: IsolatedSchemaDb
 
-suite('overlay clear rematerialization on PostgreSQL (G4-16k)', () => {
+suite('overlay clear rematerialization on PostgreSQL', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'overlay_clear_rematerialize')
     await ensureReadModelSchema(db.pool)

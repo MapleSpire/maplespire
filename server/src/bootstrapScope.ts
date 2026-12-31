@@ -345,7 +345,7 @@ export function bootstrapScopeMetricSamples(): MetricSample[] {
     },
     {
       name: 'maplespire_bootstrap_scopes_refused_total',
-      help: 'Bootstrap scopes refused at open because this cell held no authority for the forker workspace — nothing was minted. Non-zero on a cell that is serving means bootstrap writes are reaching a cell that does not own their forker: routed doors should not produce this (the router proxies first, the three direct AI tool doors included since B2-10a), nor should the /api/ai/chat and /api/ai/run agent loops nor /mcp (their placed tool calls are relayed to the owner before any scope opens).',
+      help: 'Bootstrap scopes refused at open because this cell held no authority for the forker workspace — nothing was minted. Non-zero on a cell that is serving means bootstrap writes are reaching a cell that does not own their forker: routed doors should not produce this (the router proxies first, the three direct AI tool doors included), nor should the /api/ai/chat and /api/ai/run agent loops nor /mcp (their placed tool calls are relayed to the owner before any scope opens).',
       type: 'counter',
       values: [
         { value: refusedAtOpenByReason['not-owner'], labels: { reason: 'not-owner' } },

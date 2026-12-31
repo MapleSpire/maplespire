@@ -42,7 +42,7 @@ import { PostgresStorageAdapter } from '../automergeStorage.js'
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL
 
-describe.skipIf(!TEST_DATABASE_URL)('B2-9 — the OBSERVE census: no server-minted document reaches the fence unplaced', () => {
+describe.skipIf(!TEST_DATABASE_URL)('the OBSERVE census: no server-minted document reaches the fence unplaced', () => {
   let db: IsolatedSchemaDb
   let landscapes: typeof import('../landscapes.js')
   let bootstrapScope: typeof import('../bootstrapScope.js')
@@ -285,7 +285,7 @@ describe.skipIf(!TEST_DATABASE_URL)('B2-9 — the OBSERVE census: no server-mint
     expect(
       arming,
       'a committed manifest arms SYNC_CELL_UNPLACED_CREATION=refuse. That refusal lands on documents whose '
-      + 'creator may have nowhere to be routed; B2-9 arms it deliberately, after a census, not by a manifest edit',
+      + 'creator may have nowhere to be routed; enable placement only after the census',
     ).toEqual([])
   })
 })

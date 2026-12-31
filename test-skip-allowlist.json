@@ -4,11 +4,11 @@
     "server/src/gitSync/gitSync.integration.test.ts": "The Git sync from end to end: PostgreSQL, real Automerge documents, a Bitbucket in memory and the OFFICIAL Structurizr parser, which runs in its own container (scripts/structurizr-parser.mjs). CI has no such service yet, so CI does NOT run this file: run it by hand with TEST_DATABASE_URL and STRUCTURIZR_PARSER_URL before a change to the sync is committed.",
     "src/lib/structurizr/sync/gitSync.parser.test.ts": "Edits every item of the fixture workspaces and asks the OFFICIAL Structurizr parser what the result means. Same service as gitSync.integration.test.ts: not run by CI, to be run by hand before a change to cst/edit.ts or sync/gitSync.ts is committed.",
     "server/src/syncCells/placementProposerHealth.integration.test.ts": {
-      "reason": "T-14e runs the real proposer entry, ActivityWitness, authenticated HTTP metrics and signal loss/recovery against an isolated PostgreSQL schema and restricted LOGIN. CI supplies TEST_DATABASE_URL; missing fixture privileges fail setup.",
+      "reason": "Runs the real proposer entry, ActivityWitness, authenticated HTTP metrics and signal loss/recovery against an isolated PostgreSQL schema and restricted LOGIN. CI supplies TEST_DATABASE_URL; missing fixture privileges fail setup.",
       "requiresEnv": "TEST_DATABASE_URL"
     },
     "server/src/syncCells/placementProposer.integration.test.ts": {
-      "reason": "T-14d exercises a real dedicated LOGIN, SQLSTATE 42501, capture metadata, concurrent transactions and uncertain COMMIT. Requires a TEST_DATABASE_URL whose fixture administrator can create/drop its isolated role; CI supplies this service. Missing privileges fail setup, never skip.",
+      "reason": "Exercises a real dedicated LOGIN, SQLSTATE 42501, capture metadata, concurrent transactions and uncertain COMMIT. Requires a TEST_DATABASE_URL whose fixture administrator can create/drop its isolated role; CI supplies this service. Missing privileges fail setup, never skip.",
       "requiresEnv": "TEST_DATABASE_URL"
     },
     "server/src/syncCells/ownership.topologyMirror.integration.test.ts": {
@@ -33,11 +33,11 @@
       "requiresEnv": "TEST_DATABASE_URL"
     },
     "server/src/backup/restoreDatabaseCommand.integration.test.ts": {
-      "reason": "Task B4-6a. Spawns the REAL `scripts/restore-database.ts` through tsx against real scratch databases and a real pg_dump/pg_restore, so it carries the same client-binary and CREATEDB needs as its two siblings and stays opt-in via BACKUP_RESTORE_TEST_DATABASE_URL for a bare `npm test`. Both CI and `npm run ci:local` set it. It has to drive the SCRIPT rather than the library: the task's second mutant is 'delete the call from restore-database.ts', and every in-process harness stays green against it.",
+      "reason": "Spawns the REAL `scripts/restore-database.ts` through tsx against real scratch databases and a real pg_dump/pg_restore, so it carries the same client-binary and CREATEDB needs as its two siblings and stays opt-in via BACKUP_RESTORE_TEST_DATABASE_URL for a bare `npm test`. Both CI and `npm run ci:local` set it. It has to drive the SCRIPT rather than the library: the task's second mutant is 'delete the call from restore-database.ts', and every in-process harness stays green against it.",
       "requiresEnv": "BACKUP_RESTORE_TEST_DATABASE_URL"
     },
     "server/src/backup/restoreRoutingReset.integration.test.ts": {
-      "reason": "R2 (task B4-6). A real pg_dump/pg_restore into a scratch database, then the routing reset, so it carries the same client-binary and CREATEDB needs as backupRestore.integration.test.ts and stays opt-in via BACKUP_RESTORE_TEST_DATABASE_URL for a bare `npm test`. Both CI and `npm run ci:local` set it. WITH the variable set this entry becomes an assertion that the reset drill RAN — which is the point: a review measured that without it the suite can skip itself into silence and nothing disagrees.",
+      "reason": "A real pg_dump/pg_restore into a scratch database, then the routing reset, so it carries the same client-binary and CREATEDB needs as backupRestore.integration.test.ts and stays opt-in via BACKUP_RESTORE_TEST_DATABASE_URL for a bare `npm test`. Both CI and `npm run ci:local` set it. WITH the variable set this entry becomes an assertion that the reset drill RAN — which is the point: a review measured that without it the suite can skip itself into silence and nothing disagrees.",
       "requiresEnv": "BACKUP_RESTORE_TEST_DATABASE_URL"
     },
     "server/src/backup/coldApi.integration.test.ts": {

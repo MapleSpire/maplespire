@@ -63,7 +63,7 @@ describe.skipIf(!CONNECTION)('static readers fall back to the static baseline (A
   let repo: Repo
   let projector: StaticDeltaProjector
   let serial = 0
-  let WS = { landscapeId: 'ls-tsum8-0', versionId: 'v1' }
+  let WS = { landscapeId: 'ls-fallback-0', versionId: 'v1' }
 
   beforeAll(async () => {
     database = await createIsolatedSchemaDb(CONNECTION!, 'static_baseline_fallback')
@@ -86,7 +86,7 @@ describe.skipIf(!CONNECTION)('static readers fall back to the static baseline (A
 
   beforeEach(async () => {
     serial += 1
-    WS = { landscapeId: `ls-tsum8-${serial}`, versionId: 'v1' }
+    WS = { landscapeId: `ls-fallback-${serial}`, versionId: 'v1' }
     repo = new Repo({ network: [] })
     projector = new StaticDeltaProjector(repo, database.pool)
     await database.pool.query(

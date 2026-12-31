@@ -154,7 +154,7 @@ const roObjectIds = async () => (await db.pool.query<{ id: string }>(
   'SELECT id FROM ro_objects WHERE landscape_id = $1 AND version_id = $2 ORDER BY id', [WS.landscapeId, WS.versionId],
 )).rows.map((row) => row.id)
 
-describe.skipIf(!connection)('T-ZEROWM-2 (4) — an ordinary stop() under a shard pass writes no 0 for the head it evicts (real projector, leases, Repo, PostgreSQL)', () => {
+describe.skipIf(!connection)('an ordinary stop() under a shard pass writes no 0 for the head it evicts (real projector, leases, Repo, PostgreSQL)', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'zerowm2_ordinary')
     await ensureReadModelSchema(db.pool)

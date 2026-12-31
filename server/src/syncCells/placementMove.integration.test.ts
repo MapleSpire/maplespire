@@ -36,7 +36,7 @@ const TEST_REDIS_URL = process.env.TEST_REDIS_URL
  * WebSocket or separate-process qualification. The loss event below is what
  * automergeServer consumes to emit workspace_drained; the transport log and
  * socket drain themselves are not covered here. */
-describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('placed workspace move (T-10h3)', () => {
+describe.skipIf(!TEST_DATABASE_URL || !TEST_REDIS_URL)('placed workspace move', () => {
   const prefix = `test:placement-move:${randomBytes(8).toString('hex')}`
   const clients = [createClient({ url: TEST_REDIS_URL }), createClient({ url: TEST_REDIS_URL })]
   const coordinators: SyncCellOwnershipCoordinator[] = []

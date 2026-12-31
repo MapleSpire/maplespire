@@ -38,12 +38,12 @@ const here = dirname(fileURLToPath(import.meta.url))
 const benchPath = resolve(here, 'sync-cell-bench.mjs')
 const SECRET = 'f'.repeat(64)
 const remoteEnv = {
-  [REMOTE_LOAD_ENV.mode]: 'listen', [REMOTE_LOAD_ENV.bind]: '192.168.1.20',
+  [REMOTE_LOAD_ENV.mode]: 'listen', [REMOTE_LOAD_ENV.bind]: '192.168.0.10',
   [REMOTE_LOAD_ENV.controlPort]: '3446', [REMOTE_LOAD_ENV.routerPort]: '3445', [REMOTE_LOAD_SECRET_ENV]: SECRET,
 }
 
 test('LAN addresses: one private or loopback IPv4, never a wildcard or public address', () => {
-  for (const ok of ['127.0.0.1', '192.168.1.20', '10.0.0.7', '172.16.0.1', '172.31.255.254']) assert.equal(assertLanAddress(ok), ok)
+  for (const ok of ['127.0.0.1', '192.168.0.10', '10.0.0.7', '172.16.0.1', '172.31.255.254']) assert.equal(assertLanAddress(ok), ok)
   for (const bad of ['0.0.0.0', '8.8.8.8', '172.32.0.1', '192.169.0.1', '', 'localhost', '::', '[::1]', '192.168.1', '256.1.1.1', '192.168.050.1', ' 1.2.3.4x']) {
     assert.throws(() => assertLanAddress(bad), /--bind must be/, bad)
   }
@@ -89,8 +89,8 @@ test('clock: the minimum-RTT sample, with uncertainty rtt/2 + 1 ms', () => {
 })
 
 test('spawn validation: the fixed flags, the QA_* allow-list, and the router the agent connected to', () => {
-  const router = { host: '192.168.1.20', port: 3445 }
-  const env = { QA_API: 'http://192.168.1.20:3445', QA_WS: 'ws://192.168.1.20:3445/automerge', QA_SESSION_COOKIE: 'c=1' }
+  const router = { host: '192.168.0.10', port: 3445 }
+  const env = { QA_API: 'http://192.168.0.10:3445', QA_WS: 'ws://192.168.0.10:3445/automerge', QA_SESSION_COOKIE: 'c=1' }
   const args = ['--root', 'automerge:2j9knpCseyhnK8izDmLpGP5WMdZQ', '--users', '25', '--userOffset', '0', '--objectAssignment', 'per-writer']
   assert.deepEqual(validateSpawnRequest({ id: 1, args, env, ipc: true }, router), { id: 1, args, env, ipc: true })
   const refuse = (frame, pattern) => assert.throws(() => validateSpawnRequest({ id: 1, args, env, ...frame }, router), pattern)
@@ -110,7 +110,7 @@ test('spawn validation: the fixed flags, the QA_* allow-list, and the router the
   refuse({ env: { ...env, NODE_OPTIONS: '--require x' } }, /not a load client variable/)
   refuse({ env: { ...env, QA_PG: 'postgres://x' } }, /not a load client variable/)
   refuse({ env: { ...env, QA_API: 'http://10.0.0.9:3445' } }, /must be the router/)
-  refuse({ env: { ...env, QA_WS: 'ws://192.168.1.20:3445/other' } }, /must be the router/)
+  refuse({ env: { ...env, QA_WS: 'ws://192.168.0.10:3445/other' } }, /must be the router/)
   assert.ok(!FORWARDED_CLIENT_ENV.includes('QA_PG'), 'the clients never reach the database')
 })
 
@@ -119,42 +119,42 @@ test('bench options and environment: nothing without the arm, exactly the four n
   assert.deepEqual(remoteLoadEnvironment(null, 3440, {}), {}, 'a plain run adds no variable at all')
   assert.deepEqual(remoteLoadEnvironment(null, 3440, { SYNC_LOAD_REMOTE: 'listen', SYNC_LOAD_REMOTE_BIND: '10.0.0.1', PATH: '/bin' }),
     { SYNC_LOAD_REMOTE: '', SYNC_LOAD_REMOTE_BIND: '' }, 'an inherited name is blanked, not obeyed')
-  const options = remoteLoadOptions(['--leg=load-soak', '--load-remote=listen', '--bind=192.168.1.20'])
-  assert.deepEqual(options, { mode: 'listen', bind: '192.168.1.20' })
+  const options = remoteLoadOptions(['--leg=load-soak', '--load-remote=listen', '--bind=192.168.0.10'])
+  assert.deepEqual(options, { mode: 'listen', bind: '192.168.0.10' })
   assert.deepEqual(remoteLoadPorts(3440), { routerLanPort: 3445, controlPort: 3446 })
   assert.deepEqual(remoteLoadEnvironment(options, '3440', {}), {
-    SYNC_LOAD_REMOTE: 'listen', SYNC_LOAD_REMOTE_BIND: '192.168.1.20',
+    SYNC_LOAD_REMOTE: 'listen', SYNC_LOAD_REMOTE_BIND: '192.168.0.10',
     SYNC_LOAD_REMOTE_CONTROL_PORT: '3446', SYNC_LOAD_REMOTE_ROUTER_PORT: '3445',
   })
-  assert.throws(() => remoteLoadOptions(['--bind=192.168.1.20']), /needs --load-remote=listen/)
-  assert.throws(() => remoteLoadOptions(['--load-remote=connect', '--bind=192.168.1.20']), /must be listen/)
+  assert.throws(() => remoteLoadOptions(['--bind=192.168.0.10']), /needs --load-remote=listen/)
+  assert.throws(() => remoteLoadOptions(['--load-remote=connect', '--bind=192.168.0.10']), /must be listen/)
   assert.throws(() => remoteLoadOptions(['--load-remote=listen']), /needs --bind/)
   assert.throws(() => remoteLoadOptions(['--load-remote=listen', '--bind=0.0.0.0']), /never 0\.0\.0\.0/)
   assert.equal(describeRemoteLoad(null, null), '')
-  assert.equal(describeRemoteLoad(options, remoteLoadPorts(3440)), ' · load remote listen 192.168.1.20:3446 router-lan 192.168.1.20:3445')
-  assert.equal(firewallRuleCommand('192.168.1.20', remoteLoadPorts(3440)),
+  assert.equal(describeRemoteLoad(options, remoteLoadPorts(3440)), ' · load remote listen 192.168.0.10:3446 router-lan 192.168.0.10:3445')
+  assert.equal(firewallRuleCommand('192.168.0.10', remoteLoadPorts(3440)),
     'New-NetFirewallRule -DisplayName "MapleSpire remote load (LAN only)" -Direction Inbound -Action Allow -Protocol TCP'
-    + ' -LocalAddress 192.168.1.20 -LocalPort 3445,3446 -RemoteAddress 192.168.1.0/24 -Profile Private')
+    + ' -LocalAddress 192.168.0.10 -LocalPort 3445,3446 -RemoteAddress 192.168.0.0/24 -Profile Private')
 })
 
 test('the compose overlay publishes the router alone, and the exposure check refuses anything wider', () => {
-  assert.equal(remoteLoadComposeOverlay('192.168.1.20', 3445).split('\n').filter((line) => !line.startsWith('#')).join('\n'),
-    'services:\n  router:\n    ports:\n      - "192.168.1.20:3445:8080"\n')
+  assert.equal(remoteLoadComposeOverlay('192.168.0.10', 3445).split('\n').filter((line) => !line.startsWith('#')).join('\n'),
+    'services:\n  router:\n    ports:\n      - "192.168.0.10:3445:8080"\n')
   assert.throws(() => remoteLoadComposeOverlay('0.0.0.0', 3445), /never 0\.0\.0\.0/)
   const port = (host_ip, published, target = 3001) => ({ mode: 'ingress', host_ip, published: String(published), target, protocol: 'tcp' })
   const config = (extra = {}) => ({ services: {
     postgres: { ports: [port('127.0.0.1', 55603, 5432)] },
     'sync-cell-a': { ports: [port('127.0.0.1', 3441)] },
-    router: { ports: [port('127.0.0.1', 3440, 8080), port('192.168.1.20', 3445, 8080)] },
+    router: { ports: [port('127.0.0.1', 3440, 8080), port('192.168.0.10', 3445, 8080)] },
     frontend: { ports: [port('127.0.0.1', 5403, 80)] },
     ...extra,
   } })
-  assert.deepEqual(assertRemoteLoadExposure(config(), '192.168.1.20', 3445), { service: 'router', hostIp: '192.168.1.20', published: '3445', target: 8080 })
-  assert.throws(() => assertRemoteLoadExposure(config({ redis: { ports: [port('0.0.0.0', 6379, 6379)] } }), '192.168.1.20', 3445), /wildcard/)
-  assert.throws(() => assertRemoteLoadExposure(config({ redis: { ports: [port('', 6379, 6379)] } }), '192.168.1.20', 3445), /wildcard/)
-  assert.throws(() => assertRemoteLoadExposure(config({ postgres: { ports: [port('192.168.1.20', 55603, 5432)] } }), '192.168.1.20', 3445), /only the router/)
-  assert.throws(() => assertRemoteLoadExposure(config({ router: { ports: [port('127.0.0.1', 3440, 8080)] } }), '192.168.1.20', 3445), /must publish exactly/)
-  assert.throws(() => assertRemoteLoadExposure(config({ 'sync-cell-b': { ports: [port('192.168.1.20', 3445)] } }), '192.168.1.20', 3445), /must publish exactly/)
+  assert.deepEqual(assertRemoteLoadExposure(config(), '192.168.0.10', 3445), { service: 'router', hostIp: '192.168.0.10', published: '3445', target: 8080 })
+  assert.throws(() => assertRemoteLoadExposure(config({ redis: { ports: [port('0.0.0.0', 6379, 6379)] } }), '192.168.0.10', 3445), /wildcard/)
+  assert.throws(() => assertRemoteLoadExposure(config({ redis: { ports: [port('', 6379, 6379)] } }), '192.168.0.10', 3445), /wildcard/)
+  assert.throws(() => assertRemoteLoadExposure(config({ postgres: { ports: [port('192.168.0.10', 55603, 5432)] } }), '192.168.0.10', 3445), /only the router/)
+  assert.throws(() => assertRemoteLoadExposure(config({ router: { ports: [port('127.0.0.1', 3440, 8080)] } }), '192.168.0.10', 3445), /must publish exactly/)
+  assert.throws(() => assertRemoteLoadExposure(config({ 'sync-cell-b': { ports: [port('192.168.0.10', 3445)] } }), '192.168.0.10', 3445), /must publish exactly/)
   // Loopback rehearsal: every other service is on 127.0.0.1 too, and allowed.
   const loop = config({ router: { ports: [port('127.0.0.1', 3440, 8080), port('127.0.0.1', 3445, 8080)] } })
   assert.equal(assertRemoteLoadExposure(loop, '127.0.0.1', 3445).hostIp, '127.0.0.1')
@@ -167,7 +167,7 @@ test('the gate: no remote key, no extra deadline and no secret without SYNC_LOAD
   assert.equal(parseRemoteLoadConfig({ SYNC_LOAD_REMOTE: '  ' }), null)
   assert.equal(plain.runDeadlineMs, defaultRunDeadlineMs(plain))
   const remote = parseLoadSoakConfig(remoteEnv, [])
-  assert.deepEqual(remote.remoteLoad, { mode: 'listen', bind: '192.168.1.20', controlPort: 3446, routerPort: 3445, connectTimeoutMs: 900_000 })
+  assert.deepEqual(remote.remoteLoad, { mode: 'listen', bind: '192.168.0.10', controlPort: 3446, routerPort: 3445, connectTimeoutMs: 900_000 })
   assert.equal(remote.runDeadlineMs, plain.runDeadlineMs + 900_000 + 60_000)
   assert.ok(!JSON.stringify(remote).includes(SECRET), 'the secret is not part of the config')
   const { remoteLoad: _remoteLoad, runDeadlineMs: _a, ...remoteRest } = remote
@@ -210,12 +210,12 @@ test('client identity: every listed source hashes, and a difference is named', (
 })
 
 test('the agent CLI: an IPv4 LAN target, a bounded wait, the secret from env or file', () => {
-  assert.deepEqual(parseAgentArgs(['--connect=192.168.1.20:3446', '--once'], { [REMOTE_LOAD_SECRET_ENV]: SECRET }),
-    { host: '192.168.1.20', port: 3446, secret: SECRET, once: true, waitMs: null })
+  assert.deepEqual(parseAgentArgs(['--connect=192.168.0.10:3446', '--once'], { [REMOTE_LOAD_SECRET_ENV]: SECRET }),
+    { host: '192.168.0.10', port: 3446, secret: SECRET, once: true, waitMs: null })
   assert.throws(() => parseAgentArgs(['--connect=example.com:3446'], { [REMOTE_LOAD_SECRET_ENV]: SECRET }), /--connect host must be/)
-  assert.throws(() => parseAgentArgs(['--connect=192.168.1.20'], { [REMOTE_LOAD_SECRET_ENV]: SECRET }), /--connect=<host>:<port>/)
-  assert.throws(() => parseAgentArgs(['--connect=192.168.1.20:3446'], {}), /SYNC_REMOTE_LOAD_SECRET is not set/)
-  assert.throws(() => parseAgentArgs(['--connect=192.168.1.20:3446', '--wait-ms=0'], { [REMOTE_LOAD_SECRET_ENV]: SECRET }), /--wait-ms/)
+  assert.throws(() => parseAgentArgs(['--connect=192.168.0.10'], { [REMOTE_LOAD_SECRET_ENV]: SECRET }), /--connect=<host>:<port>/)
+  assert.throws(() => parseAgentArgs(['--connect=192.168.0.10:3446'], {}), /SYNC_REMOTE_LOAD_SECRET is not set/)
+  assert.throws(() => parseAgentArgs(['--connect=192.168.0.10:3446', '--wait-ms=0'], { [REMOTE_LOAD_SECRET_ENV]: SECRET }), /--wait-ms/)
 })
 
 test('the bench: one compose file and the historical run line without the arm; the arm names its overlay and its ports', () => {
@@ -227,7 +227,7 @@ console.log('OTHER ' + JSON.stringify(composeFileArgs({ SYNC_FAILOVER_PROJECT: '
 console.log('MAIN ' + JSON.stringify(composeFileArgs({ SYNC_FAILOVER_PROJECT: 'main' }, { project: 'main', file: '/tmp/o.yml' })))
 console.log('LINE ' + JSON.stringify(describeRun({ image: 'X', commit: 'Y', router, host: '127.0.0.1', bind: '127.0.0.1' })))
 console.log('REMOTE ' + JSON.stringify(describeRun({ image: 'X', commit: 'Y', router, host: '127.0.0.1', bind: '127.0.0.1',
-  remoteLoad: { options: { mode: 'listen', bind: '192.168.1.20' }, ports: { routerLanPort: 3445, controlPort: 3446 } } })))`,
+  remoteLoad: { options: { mode: 'listen', bind: '192.168.0.10' }, ports: { routerLanPort: 3445, controlPort: 3446 } } })))`,
   '--', 'ignored-argv1', '--help'], { encoding: 'utf8', timeout: 30_000 })
   assert.equal(probe.status, 0, probe.stderr)
   const line = (prefix) => JSON.parse(probe.stdout.split(/\r?\n/).find((entry) => entry.startsWith(prefix)).slice(prefix.length))
@@ -237,7 +237,7 @@ console.log('REMOTE ' + JSON.stringify(describeRun({ image: 'X', commit: 'Y', ro
   assert.deepEqual(line('MAIN '), ['-f', composeFile, '-f', '/tmp/o.yml'])
   const historical = '[bench] image X · commit Y · router worker_processes=1 worker_connections=4096 worker_rlimit_nofile=8192 · host 127.0.0.1 bind 127.0.0.1'
   assert.equal(line('LINE '), historical)
-  assert.equal(line('REMOTE '), `${historical} · load remote listen 192.168.1.20:3446 router-lan 192.168.1.20:3445`)
+  assert.equal(line('REMOTE '), `${historical} · load remote listen 192.168.0.10:3446 router-lan 192.168.0.10:3445`)
 })
 
 test('the bench refuses the arm on another leg, with --host, or without a secret, before docker', () => {
@@ -245,9 +245,9 @@ test('the bench refuses the arm on another leg, with --host, or without a secret
     env: { ...process.env, [REMOTE_LOAD_SECRET_ENV]: '', ...env } })
   const withSecret = { [REMOTE_LOAD_SECRET_ENV]: SECRET }
   const cases = [
-    [['--leg=failover', '--load-remote=listen', '--bind=192.168.1.20'], withSecret, /no other leg/],
-    [['--leg=load-soak', '--load-remote=listen', '--bind=192.168.1.20', '--host=10.0.0.2'], withSecret, /use one/],
-    [['--leg=load-soak', '--load-remote=listen', '--bind=192.168.1.20'], {}, /SYNC_REMOTE_LOAD_SECRET is not set/],
+    [['--leg=failover', '--load-remote=listen', '--bind=192.168.0.10'], withSecret, /no other leg/],
+    [['--leg=load-soak', '--load-remote=listen', '--bind=192.168.0.10', '--host=10.0.0.2'], withSecret, /use one/],
+    [['--leg=load-soak', '--load-remote=listen', '--bind=192.168.0.10'], {}, /SYNC_REMOTE_LOAD_SECRET is not set/],
     [['--leg=load-soak', '--load-remote=listen', '--bind=8.8.8.8'], withSecret, /not .*public address/],
   ]
   for (const [args, env, pattern] of cases) {
@@ -438,8 +438,8 @@ test('two bindings of the router port compare equal in either order; one binding
   const second = canonicalPortBindings({ '8080/tcp': [loop, lan] })
   assert.deepEqual(first, second)
   assert.deepEqual(first['8080/tcp'], [loop, lan])
-  const ordered = canonicalPortBindings({ '8080/tcp': [{ HostIp: '192.168.1.20', HostPort: '3445' }, loop] })
-  assert.deepEqual(ordered['8080/tcp'].map((entry) => entry.HostIp), ['127.0.0.1', '192.168.1.20'])
+  const ordered = canonicalPortBindings({ '8080/tcp': [{ HostIp: '192.168.0.10', HostPort: '3445' }, loop] })
+  assert.deepEqual(ordered['8080/tcp'].map((entry) => entry.HostIp), ['127.0.0.1', '192.168.0.10'])
   const single = { '3001/tcp': [{ HostIp: '127.0.0.1', HostPort: '3441' }], '9229/tcp': null }
   assert.deepEqual(canonicalPortBindings(structuredClone(single)), single)
   assert.equal(canonicalPortBindings(null), null)

@@ -79,7 +79,7 @@ const CELLS = (process.env.B25F_CELLS ?? 'a=http://127.0.0.1:3321,b=http://127.0
 const INTERVAL_MS = boundedEnvNumber('B25F_INTERVAL_MS', 250, 25)
 const TIMEOUT_MS = boundedEnvNumber('B25F_TIMEOUT_MS', 2_000, 100)
 const MAX_SECONDS = boundedEnvNumber('B25F_MAX_SECONDS', 900, 5)
-const OUT = process.env.B25F_OUT ?? 'reports/B2-5f-meter-series.json'
+const OUT = process.env.B25F_OUT ?? 'reports/pool-meter-series.json'
 const SERIES_OUT = OUT.replace(/\.json$/, '.ndjson')
 /** Samples between summary rewrites. The NDJSON is written every sample. */
 const FLUSH_EVERY = boundedEnvNumber('B25F_FLUSH_EVERY', 25, 1)
@@ -184,7 +184,7 @@ function summarise() {
 function writeSummary(reason) {
   const summary = summarise()
   const report = {
-    task: 'B2-5f',
+    task: 'pool-meter',
     reason,
     startedAt: new Date(startedAt).toISOString(),
     endedAt: new Date().toISOString(),

@@ -106,9 +106,9 @@ run before declaring a supported capacity.
 `sync-cell-bench.mjs --load-remote=listen --bind=<LAN IPv4>` keeps the stack,
 the gate, its criteria, the failover pause, stats sampling, calibration and
 any capture on the stack host and runs only the load-client processes
-(`qa/load-users.mjs` cohorts) on a second machine on the same LAN. Example:
-the stack on the Windows PC `192.168.1.20`, the clients on the Mac
-`192.168.1.30`.
+(`qa/load-users.mjs` cohorts) on a second machine on the same LAN. Replace
+`<stack-lan-ip>` and `<load-host-lan-ip>` with the private IPv4 addresses
+of the stack and load hosts respectively.
 
 What is exposed, and only on the address given to `--bind` (never `0.0.0.0`;
 a public address is refused):
@@ -124,7 +124,7 @@ starts anything. The operator — never the bench — allows the two ports from
 the LAN only, once, in an elevated PowerShell on the stack host:
 
 ```powershell
-New-NetFirewallRule -DisplayName "MapleSpire remote load (LAN only)" -Direction Inbound -Action Allow -Protocol TCP -LocalAddress 192.168.1.20 -LocalPort 3445,3446 -RemoteAddress 192.168.1.0/24 -Profile Private
+New-NetFirewallRule -DisplayName "MapleSpire remote load (LAN only)" -Direction Inbound -Action Allow -Protocol TCP -LocalAddress <stack-lan-ip> -LocalPort 3445,3446 -RemoteAddress <load-host-lan-ip> -Profile Private
 ```
 
 Both hosts check out the same commit and run `npm ci` in `server/`. Generate
@@ -134,12 +134,12 @@ the wire (HMAC challenge-response in both directions):
 ```powershell
 # Stack host, from server/
 $env:SYNC_REMOTE_LOAD_SECRET = '<the shared secret>'
-node scripts/sync-cell-bench.mjs --leg=load-soak --load-remote=listen --bind=192.168.1.20 <same flags as the local arm>
+node scripts/sync-cell-bench.mjs --leg=load-soak --load-remote=listen --bind=<stack-lan-ip> <same flags as the local arm>
 ```
 
 ```sh
 # Load host, from server/
-SYNC_REMOTE_LOAD_SECRET='<the shared secret>' node scripts/sync-cell-remote-load.mjs --connect=192.168.1.20:3446 --once
+SYNC_REMOTE_LOAD_SECRET='<the shared secret>' node scripts/sync-cell-remote-load.mjs --connect=<stack-lan-ip>:3446 --once
 ```
 
 The agent may start before or after the bench; it retries every 2 s. The gate

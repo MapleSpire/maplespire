@@ -274,7 +274,7 @@ async function rotatedWithNewerValue(ws: Workspace, kind: Kind) {
 
 const probe = { object: { id: 'x', field: 'name' }, connection: { id: 'c', field: 'label' } } as const
 
-suite('ordinary chain fold, projector side (G4-16b phase 4 step 1) — projector + PostgreSQL', () => {
+suite('ordinary chain fold, projector side — projector + PostgreSQL', () => {
   afterAll(async () => {
     const c = await pool!.connect()
     try {

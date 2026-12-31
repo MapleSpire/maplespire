@@ -66,7 +66,7 @@ function deps(storage: Map<string, string[] | null>, log: Array<Record<string, u
   }
 }
 
-suite('model epoch retirement (G4-16f)', () => {
+suite('model epoch retirement', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'model_epoch_retire')
     await ensureReadModelSchema(db.pool)

@@ -37,7 +37,7 @@ function refreshing(options: ConstructorParameters<typeof RouterPlacementRefresh
 
 afterEach(() => vi.useRealTimers())
 
-describe('T-10h3 router placement refresh', () => {
+describe('router placement refresh', () => {
   it('keeps shadow interval sampling without reserving a LISTEN checkout from a max=1 pool', async () => {
     vi.useFakeTimers()
     const query = vi.fn(async () => ({ rows: [row(1 - workspacePartition(workspace, 2))] }))

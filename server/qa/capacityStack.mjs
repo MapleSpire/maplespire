@@ -19,7 +19,7 @@
  *
  * Every DDL statement names a database that `isCapacityDatabase` accepted, so
  * nothing here can drop or copy a database outside the `cap_*` family — the
- * the model-epoch design template, `tsum8a-pg`, the CI databases and the demo are out of reach
+ * model-epoch template, other test stacks, CI databases and demo are out of reach
  * by construction, not by care.
  *
  * The server is stopped with SIGTERM, then SIGKILL after a grace period —

@@ -172,7 +172,7 @@ function boundStatements(calls: Captured[]): Captured[] {
   return calls.filter((call) => call.parameters.length > 0)
 }
 
-describe('B2-8 — assembled fenced SQL binds exactly what it references', () => {
+describe('assembled fenced SQL binds exactly what it references', () => {
   const repo = new Repo({ network: [] })
   const documentId = repo.create({}).documentId
 

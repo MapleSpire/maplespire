@@ -229,7 +229,7 @@ const adoptRow = async () => (await db.pool.query<{ row: Record<string, unknown>
   [WS.landscapeId, WS.versionId])).rows[0]?.row
 const fenceNow = async () => String((await fenceRow())!.write_fence)
 
-suite('verify-and-adopt in SHADOW (G4-16f C6-1) — real projector, leases, Repo, PostgreSQL', () => {
+suite('verify-and-adopt in SHADOW — real projector, leases, Repo, PostgreSQL', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'adopt_takeover_c61')
     await ensureReadModelSchema(db.pool)
@@ -790,7 +790,7 @@ async function attachOnce(ws: Workspace, log: ReturnType<typeof logLines>, o: At
   }
 }
 
-suite('verify-and-adopt ON (G4-16f C6-2a) — the claim and the background attach B1-B5, real projector, leases, Repo, PostgreSQL', () => {
+suite('verify-and-adopt ON — the claim and background attach, real projector, leases, Repo, PostgreSQL', () => {
   beforeAll(async () => {
     db = await createIsolatedSchemaDb(connection!, 'adopt_takeover_c62a')
     await ensureReadModelSchema(db.pool)

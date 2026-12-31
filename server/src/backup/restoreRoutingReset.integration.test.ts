@@ -333,7 +333,7 @@ describe.skipIf(!TEST_DATABASE_URL)('restore:reset-routing releases claims and p
     expect(await mirror(targetPool)).toEqual(beforeMirror)
   })
 
-  it('B4-6b — tells a claim written AFTER the emptiness proof apart from one carried by the dump', async () => {
+  it('tells a claim written AFTER the emptiness proof apart from one carried by the dump', async () => {
     // `recentlyAcquiredClaims` counts rows whose observed lease expiry is in the
     // future, i.e. written less than one lease TTL ago. On a restored database
     // that is either a cell claiming the target RIGHT NOW — the incident an

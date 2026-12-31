@@ -68,7 +68,7 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   return { promise, resolve }
 }
 
-describe.skipIf(!TEST_DATABASE_URL)('what makes two compactors impossible today (T-23.2)', () => {
+describe.skipIf(!TEST_DATABASE_URL)('what makes two compactors impossible today', () => {
   let db: IsolatedSchemaDb
   let pool: Pool
   // A test-only namespace, so this cannot contend with a live API on the same

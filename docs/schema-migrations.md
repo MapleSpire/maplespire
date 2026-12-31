@@ -99,9 +99,9 @@ deferred or left INVALID is retried hourly in the background
 
 ## A database that ran `0007-ro-objects-drop-search-trgm`
 
-`0007` dropped `idx_ro_objects_search_trgm`; it existed only on the branch
-`g4-16f-cold-attach` before that decision withdrew it, so only bench and QA databases
-that ran that branch can have it. On such a database, **before** booting a
+`0007` dropped `idx_ro_objects_search_trgm`; the migration was withdrawn
+before release. Only bench and QA databases that ran the experimental build
+can have it. On such a database, **before** booting a
 build of this tree:
 
 1. **The index is gone** (`SELECT 1 FROM pg_indexes WHERE indexname =

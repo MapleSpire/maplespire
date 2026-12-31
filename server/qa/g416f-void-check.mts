@@ -190,7 +190,7 @@ const report = {
   verdict,
   posture,
   postureNote: posture === 'P1'
-    ? 'P1: one compaction per simulated day, as the tree writes it since G4-16i (emptied segments settled and refolded)'
+    ? 'P1: one compaction per simulated day (emptied segments settled and refolded)'
     : null,
   compactionSettles: posture === 'P1' ? { lines: settles.length, consumed: settlesSeen } : null,
   manifestStatus: manifest.status,

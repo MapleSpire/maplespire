@@ -346,7 +346,7 @@ async function proveAbsentSummary(paul: Page, target: (typeof WORKSPACES)[number
       lastNudge = Date.now()
       const other = paulObjects.find((id) => id !== x)!
       await paul.evaluate(({ objectId, name }) => (window as ProbeWindow).__modelStore!.getState().updateObject(objectId, { name }),
-        { objectId: other, name: `T-SUM-2b Paul nudge ${Date.now()}` })
+        { objectId: other, name: `Replay Paul nudge ${Date.now()}` })
       nudges += 1
     }
     return ok
@@ -375,7 +375,7 @@ for (const target of WORKSPACES) {
       expect(DATABASE_URL, 'DATABASE_URL: the witnesses read the database').toBeTruthy()
       const db = openDb()
       await db.connect()
-      const userDataDir = mkdtempSync(path.join(tmpdir(), 'maplespire-tsum2b-'))
+      const userDataDir = mkdtempSync(path.join(tmpdir(), 'maplespire-replay-'))
       try {
         // ── 1. Marie renames X; the tab dies between the stamp and SENT ──────
         const marieContext = await chromium.launchPersistentContext(userDataDir, { baseURL })
@@ -386,7 +386,7 @@ for (const target of WORKSPACES) {
         const objects = await marie.evaluate(() => (window as ProbeWindow).__modelStore!.getState().objects.map((o) => o.id))
         expect(objects.length, 'the landing diagram must show at least two objects').toBeGreaterThanOrEqual(2)
         const x = objects[0]
-        const renamed = `T-SUM-2b Marie ${Date.now()}`
+        const renamed = `Replay Marie ${Date.now()}`
         await marie.evaluate((id) => { (window as ProbeWindow).__e2eIdbFreeze!.armedFor = id }, x)
         await marie.evaluate(({ id, name }) => (window as ProbeWindow).__modelStore!.getState().updateObject(id, { name }), { id: x, name: renamed })
         await expect.poll(() => marie.evaluate(() => (window as ProbeWindow).__e2eIdbFreeze!.frozen),
@@ -430,7 +430,7 @@ for (const target of WORKSPACES) {
           const others = paulObjects.filter((id) => id !== x)
           while (edits < 24 && !(await rotatedAway())) {
             await paul.evaluate(({ objectId, name }) => (window as ProbeWindow).__modelStore!.getState().updateObject(objectId, { name }),
-              { objectId: others[edits % others.length], name: `T-SUM-2b Paul ${edits} ${Date.now()}` })
+              { objectId: others[edits % others.length], name: `Replay Paul ${edits} ${Date.now()}` })
             edits += 1
             await paul.waitForTimeout(400)
             await syncReady(paul)
@@ -491,7 +491,7 @@ for (const target of WORKSPACES) {
       expect(DATABASE_URL, 'DATABASE_URL: the witnesses read the database').toBeTruthy()
       const db = openDb()
       await db.connect()
-      const userDataDir = mkdtempSync(path.join(tmpdir(), 'maplespire-tsum2b-'))
+      const userDataDir = mkdtempSync(path.join(tmpdir(), 'maplespire-replay-'))
       try {
         const marieContext = await chromium.launchPersistentContext(userDataDir, { baseURL })
         await marieContext.addInitScript(installIdbFreeze)
@@ -512,9 +512,9 @@ for (const target of WORKSPACES) {
         // written, let alone stamped (measured: the first run stayed at
         // "saving" with the creation dirty and unstamped).
         const warm = await marie.evaluate(() => (window as ProbeWindow).__modelStore!.getState().objects[0].id)
-        await marie.evaluate((id) => (window as ProbeWindow).__modelStore!.getState().updateObject(id, { name: `T-SUM-2b warm ${Date.now()}` }), warm)
+        await marie.evaluate((id) => (window as ProbeWindow).__modelStore!.getState().updateObject(id, { name: `Replay warm ${Date.now()}` }), warm)
         await syncReady(marie)
-        const name = `T-SUM-2b created ${Date.now()}`
+        const name = `Replay created ${Date.now()}`
         outbound.drop = true
         const n = await marie.evaluate((objectName) => {
           const state = (window as ProbeWindow).__modelStore!.getState()
@@ -591,7 +591,7 @@ for (const target of WORKSPACES) {
       expect(DATABASE_URL, 'DATABASE_URL: the witnesses read the database').toBeTruthy()
       const db = openDb()
       await db.connect()
-      const userDataDir = mkdtempSync(path.join(tmpdir(), 'maplespire-tsum2b-'))
+      const userDataDir = mkdtempSync(path.join(tmpdir(), 'maplespire-replay-'))
       try {
         const marieContext = await chromium.launchPersistentContext(userDataDir, { baseURL })
         await marieContext.addInitScript(installIdbFreeze)
@@ -610,9 +610,9 @@ for (const target of WORKSPACES) {
         expect(objects.length, 'the landing diagram must show at least two objects').toBeGreaterThanOrEqual(2)
         const x = objects[0]
         // The lazy write-head resolution needs the server (see the test above).
-        await marie.evaluate((id) => (window as ProbeWindow).__modelStore!.getState().updateObject(id, { name: `T-SUM-2b warm ${Date.now()}` }), objects[1])
+        await marie.evaluate((id) => (window as ProbeWindow).__modelStore!.getState().updateObject(id, { name: `Replay warm ${Date.now()}` }), objects[1])
         await syncReady(marie)
-        const renamed = `T-SUM-2b Marie offline ${Date.now()}`
+        const renamed = `Replay Marie offline ${Date.now()}`
         outbound.drop = true
         await marie.evaluate((id) => { (window as ProbeWindow).__e2eIdbFreeze!.armedFor = id }, x)
         await marie.evaluate(({ id, name }) => (window as ProbeWindow).__modelStore!.getState().updateObject(id, { name }), { id: x, name: renamed })
@@ -684,7 +684,7 @@ for (const target of WORKSPACES) {
       expect(DATABASE_URL, 'DATABASE_URL: the witnesses read the database').toBeTruthy()
       const db = openDb()
       await db.connect()
-      const userDataDir = mkdtempSync(path.join(tmpdir(), 'maplespire-tsum2b-'))
+      const userDataDir = mkdtempSync(path.join(tmpdir(), 'maplespire-replay-'))
       try {
         const marieContext = await chromium.launchPersistentContext(userDataDir, { baseURL })
         await marieContext.addInitScript(installIdbFreeze)
@@ -694,7 +694,7 @@ for (const target of WORKSPACES) {
         const objects = await marie.evaluate(() => (window as ProbeWindow).__modelStore!.getState().objects.map((o) => o.id))
         expect(objects.length, 'the landing diagram must show at least two objects').toBeGreaterThanOrEqual(2)
         const x = objects[0]
-        const marieName = `T-SUM-2b Marie landed ${Date.now()}`
+        const marieName = `Replay Marie landed ${Date.now()}`
         await marie.evaluate((id) => { (window as ProbeWindow).__e2eIdbFreeze!.armedFor = id }, x)
         await marie.evaluate(({ id, name }) => (window as ProbeWindow).__modelStore!.getState().updateObject(id, { name }), { id: x, name: marieName })
         await expect.poll(() => marie.evaluate(() => (window as ProbeWindow).__e2eIdbFreeze!.frozen),
@@ -721,7 +721,7 @@ for (const target of WORKSPACES) {
         await syncReady(paul, 120_000)
         const paulObjects = await paul.evaluate(() => (window as ProbeWindow).__modelStore!.getState().objects.map((o) => o.id))
         expect(paulObjects, 'VOID: Paul\'s landing diagram does not show X').toContain(x)
-        const paulName = `T-SUM-2b Paul later ${Date.now()}`
+        const paulName = `Replay Paul later ${Date.now()}`
         await paul.evaluate(({ id, name }) => (window as ProbeWindow).__modelStore!.getState().updateObject(id, { name }), { id: x, name: paulName })
         await syncReady(paul)
         await expect.poll(serverName, { timeout: 30_000, message: 'VOID: Paul\'s rename never reached ro_objects' }).toBe(paulName)
@@ -734,7 +734,7 @@ for (const target of WORKSPACES) {
           const others = paulObjects.filter((id) => id !== x)
           for (let edits = 0; edits < 24 && !(await rotatedAway()); edits += 1) {
             await paul.evaluate(({ objectId, name }) => (window as ProbeWindow).__modelStore!.getState().updateObject(objectId, { name }),
-              { objectId: others[edits % others.length], name: `T-SUM-2b Paul ${edits} ${Date.now()}` })
+              { objectId: others[edits % others.length], name: `Replay Paul ${edits} ${Date.now()}` })
             await paul.waitForTimeout(400)
             await syncReady(paul)
           }
@@ -783,7 +783,7 @@ for (const target of WORKSPACES) {
       expect(DATABASE_URL, 'DATABASE_URL: the witnesses read the database').toBeTruthy()
       const db = openDb()
       await db.connect()
-      const userDataDir = mkdtempSync(path.join(tmpdir(), 'maplespire-tsum2b-'))
+      const userDataDir = mkdtempSync(path.join(tmpdir(), 'maplespire-replay-'))
       try {
         const marieContext = await chromium.launchPersistentContext(userDataDir, { baseURL })
         await marieContext.addInitScript(installIdbFreeze)
@@ -801,7 +801,7 @@ for (const target of WORKSPACES) {
         const objects = await marie.evaluate(() => (window as ProbeWindow).__modelStore!.getState().objects.map((o) => o.id))
         expect(objects.length, 'the landing diagram must show at least two objects').toBeGreaterThanOrEqual(2)
         const x = objects[0]
-        await marie.evaluate((id) => (window as ProbeWindow).__modelStore!.getState().updateObject(id, { name: `T-SUM-2b warm ${Date.now()}` }), objects[1])
+        await marie.evaluate((id) => (window as ProbeWindow).__modelStore!.getState().updateObject(id, { name: `Replay warm ${Date.now()}` }), objects[1])
         await syncReady(marie)
         const serverHas = async () => (await db.query<{ id: string }>(
           `SELECT id FROM ro_objects WHERE landscape_id = $1 AND version_id = $2 AND id = $3`,
